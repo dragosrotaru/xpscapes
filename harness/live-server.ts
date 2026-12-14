@@ -11,9 +11,11 @@ import {
   writeFileSync,
 } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { networkInterfaces } from 'node:os'
 import { dirname, extname, join, relative, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Connect, Plugin } from 'vite'
+import { remoteAddresses } from './src/live/address.ts'
 
 /**
  * The show folder as a web service, in the dev server and the preview server.
@@ -130,6 +132,11 @@ function attach(middlewares: Connect.Server): void {
         200,
         JSON.stringify({ texts: Object.fromEntries(known.texts), images: Object.fromEntries(known.images) }),
       )
+    }
+    if (request.method === 'GET' && url.pathname === '/address') {
+      // The control window shows these, so a person can open the remote page on a phone.
+      response.setHeader('Content-Type', 'application/json')
+      return send(200, JSON.stringify(remoteAddresses(networkInterfaces(), request.socket.localPort ?? 0)))
     }
     if (request.method === 'GET' && url.pathname === '/events') {
       response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' })
