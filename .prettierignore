@@ -1,2 +1,2 @@
-# xpscapes has its own format settings: run its checks from its folder.
-xpscapes/
+# The harness has its own format settings: run its checks from its folder.
+harness/

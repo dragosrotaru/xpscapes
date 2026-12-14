@@ -1,4 +1,22 @@
-# AGENTS.md — Pal
+# AGENTS.md — XP Scapes
+
+This repository is XP Scapes. Read [docs/concept.md](docs/concept.md) first: it holds the idea and the terms (Scape, harness, player).
+
+- **The active work is [`harness/`](harness/AGENTS.md)**: the program that plays a Scape. Its manual is [harness/docs/harness.md](harness/docs/harness.md).
+- **All the other packages are prior work, from the project Pal.** The text below this section describes them. Do not change them for an XP Scapes task. Their ideas go into XP Scapes when a use for them shows.
+
+## Rules for XP Scapes work
+
+- **Write in simplified technical English (ASD-STE100)**: short sentences, one meaning for each word, active voice. The reader has little context.
+- **Docs hold facts, not tasks.** A doc has no todo list and no plan. A list of large ideas with no date goes under a heading that ends in `FUTURE_TASK`.
+- **Document only what the code does not show.** Update or delete a stale fact when you touch its subject.
+- **Run the checks of the harness from its folder** before a commit: `pnpm format:check`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build`. The root lint and format checks skip `harness/`.
+- **Art from the web must be free to use.** [harness/AGENTS.md](harness/AGENTS.md) has the rule.
+
+---
+
+# Prior work: Pal
+
 
 > AI-audience orientation guide for the entire Pal project.
 
@@ -25,7 +43,6 @@ Pal is a Lisp interpreter where:
 
 | Project                                           | Language   | Status            | Purpose                                                                          |
 | ------------------------------------------------- | ---------- | ----------------- | -------------------------------------------------------------------------------- |
-| [`xpscapes/`](xpscapes/AGENTS.md) | TypeScript | Working | Live music and visuals instrument in the browser (WebGPU, Web Audio); the show is a folder of `.pal` files |
 | [`pal-ts/`](pal-ts/AGENTS.md)                     | TypeScript | Most complete     | Lisp interpreter with GPT, filesystem-mapped env, web UI                         |
 | [`pal-rs/`](pal-rs/AGENTS.md)                     | Rust       | Early prototype   | `.pretty` DSL parser → Rust codegen (`compile()` is a stub)                      |
 | [`pal-eval/`](pal-eval/AGENTS.md)                 | Rust       | Functional        | Standalone Lisp evaluator: one S-expr in, JSON out (no deps)                    |

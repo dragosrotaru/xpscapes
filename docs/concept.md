@@ -7,13 +7,13 @@ XP Scapes is a way to make and play an experience of music and picture, live, al
 | Term    | Meaning                                                                                                                                                                                |
 | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Scape   | One experience: the picture, the scenes, the music, the samples and the art of one theme. On disk a Scape is one folder of small Lisp files and art files. The code calls it a "show". |
-| Harness | The program that plays a Scape and lets people change it while it plays. This package is one harness. [harness.md](harness.md) is its manual.                                          |
+| Harness | The program that plays a Scape and lets people change it while it plays. The folder [`harness/`](../harness/) is one harness. [harness/docs/harness.md](../harness/docs/harness.md) is its manual.                                          |
 | Player  | A person who changes a Scape while it plays. A player can write code, turn a control, or tell an agent in plain words what to change.                                                  |
 
 ## The three layers
 
 1. **The idea.** A Scape is a folder of values, and a change to a file changes the experience at once. Any person can build a harness of their own on this idea.
-2. **The harness.** One program that plays a Scape. It comes from Pal ([`pal-ts/`](../../pal-ts/)): the environment is a folder, and each file is a value.
+2. **The harness.** One program that plays a Scape. It comes from Pal ([`pal-ts/`](../pal-ts/)): the environment is a folder, and each file is a value.
 3. **The Scapes.** Finished experiences that a person can play with no knowledge of the layers below.
 
 ## Design rules

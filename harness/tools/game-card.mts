@@ -6,7 +6,7 @@ import { dirname } from 'node:path'
  * A game master (a person or an agent) keeps the state of the game in a JSON file and runs this tool after
  * each change. The show that plays then shows the new card with no reload.
  *
- *   node xpscapes/tools/game-card.mts xpscapes/live/game/state.json xpscapes/live/game/card.svg
+ *   node harness/tools/game-card.mts harness/live/game/state.json harness/live/game/card.svg
  */
 
 /** The state of the game that the card shows. Each field is optional: a card with only a title is valid. */

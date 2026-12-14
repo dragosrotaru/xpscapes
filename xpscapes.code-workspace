@@ -1,6 +1,7 @@
 {
   "folders": [
-    { "name": "pal", "path": "." },
+    { "name": "xpscapes", "path": "." },
+    { "name": "harness", "path": "harness" },
     { "name": "pal-ts", "path": "pal-ts" },
     { "name": "pal-fs-vscode", "path": "pal-fs-vscode" },
     { "name": "pal-lsp", "path": "pal-lsp" },

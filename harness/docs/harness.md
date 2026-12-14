@@ -1,6 +1,6 @@
 # The harness
 
-A live techno and visuals instrument in the browser. The control window on the laptop makes the music and controls the picture. The output window shows the picture on the TV. Code: [`xpscapes/`](../).
+A live techno and visuals instrument in the browser. The control window on the laptop makes the music and controls the picture. The output window shows the picture on the TV. Code: [`harness/`](../). The idea and the terms: [docs/concept.md](../../docs/concept.md).
 
 The show is a folder of small Lisp files. A change to a file changes the show that plays, with no reload. So a person, an editor or an agent can play it. The model comes from Pal ([`pal-ts/`](../../pal-ts/)): the environment is a folder, and each file is a value.
 
@@ -19,7 +19,7 @@ The sound comes out of the control window, through the sound output of the Mac.
 
 ## The show folder
 
-- `xpscapes/live/` is the show that plays. It is not in git. The server makes it from `xpscapes/shows/thermae/` when it is absent. "Reset all" in the control window makes it again.
+- `harness/live/` is the show that plays. It is not in git. The server makes it from `harness/shows/thermae/` when it is absent. "Reset all" in the control window makes it again.
 - Each `.pal` file is one entry. Its path without `.pal` is its name: `live/sound/filter.pal` is the entry `sound/filter`.
 - Each image file is an entry too: `live/assets/riders.png` is the entry `assets/riders`. The types are PNG, JPG, WebP, SVG and GIF.
 - Each sound file is an entry too: `live/assets/wolf.flac` is the entry `assets/wolf`. The types are WAV, MP3, OGG, FLAC and M4A.
@@ -49,7 +49,7 @@ The sound comes out of the control window, through the sound output of the Mac.
 
 ## Shows
 
-A show is one folder: the picture, the scenes, the music, the samples and the art of one theme. `xpscapes/shows/` holds the saved shows, and `live/` is the one that plays.
+A show is one folder: the picture, the scenes, the music, the samples and the art of one theme. `harness/shows/` holds the saved shows, and `live/` is the one that plays.
 
 | Show          | Theme                                                                                                                                                                                                                                                                                                                       |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -58,8 +58,8 @@ A show is one folder: the picture, the scenes, the music, the samples and the ar
 | `western`     | A ride into the sunset: a horse at a gallop, a town at high noon, a campfire, harmonica and guitar                                                                                                                                                                                                                          |
 | `horse-dream` | A dream with a herd of horses: a flight over a green field, real horses and real surf, the sea, a kaleidoscope. Hard dance at 150, as one song of 128 bars with a band. It also has one example scene for each generated layer, not in the song: `scene/land`, `scene/mandel`, `scene/julia`, `scene/bulb`, `scene/sponge`. |
 
-To save the show that plays: `rsync -a --delete xpscapes/live/ xpscapes/shows/<name>/`.
-To play a saved show: `rsync -a --delete xpscapes/shows/<name>/ xpscapes/live/`. The windows follow with no reload, and the music does not stop.
+To save the show that plays: `rsync -a --delete harness/live/ harness/shows/<name>/`.
+To play a saved show: `rsync -a --delete harness/shows/<name>/ harness/live/`. The windows follow with no reload, and the music does not stop.
 
 ## The language
 
@@ -178,7 +178,7 @@ Limits: a loop changes its pitch with the tempo. The first hit of a new sample c
 A text game can play over the picture. A game master (a person or an agent in its own session) runs it, and the players answer the game master in words.
 
 - The state of the game is one JSON file: `live/game/state.json`. Its fields are in [`game-card.mts`](../tools/game-card.mts).
-- After each turn the game master draws the card: `node xpscapes/tools/game-card.mts xpscapes/live/game/state.json xpscapes/live/game/card.svg`. The card is the image entry `game/card`, so the TV shows the new card with no reload.
+- After each turn the game master draws the card: `node harness/tools/game-card.mts harness/live/game/state.json harness/live/game/card.svg`. The card is the image entry `game/card`, so the TV shows the new card with no reload.
 - The entry `game/overlay` puts the card over the picture. The entry `game/on` shows it (1) or hides it (0).
 - The game master can also move the show with the story: the scene (`scene`), the pattern (`slot`), the palette (`look/palette`) and any other entry.
 - The tool breaks the story into lines. About 420 characters of story and three choices of 95 characters fit on one card.
@@ -278,7 +278,7 @@ The videos are from [Pexels](https://www.pexels.com/license/), under the Pexels 
 - **A fault never stops the show.** A picture with a fault does not show: the old picture stays, and the code box of the control window shows the fault under `picture`. A control or a pattern with a fault keeps its last good form.
 - **A change of a number is free. A change of the shape of the picture compiles.** The picture becomes code for the graphics card. The value of an entry that the picture names goes to the card on each frame. A new layer or a new literal number in a layer compiles again and fades in.
 - **The picture has no loop and no recursion.** The graphics card does not allow them. An entry that names itself is a fault.
-- **It runs only on the Mac.** It has no deploy and no secret. The live server ([`live-server.ts`](../live-server.ts)) is part of the dev server, so the app needs `pnpm dev`. The folder `live/` has no backup: copy a show to `xpscapes/shows/<name>/` to keep it in git.
+- **It runs only on the Mac.** It has no deploy and no secret. The live server ([`live-server.ts`](../live-server.ts)) is part of the dev server, so the app needs `pnpm dev`. The folder `live/` has no backup: copy a show to `harness/shows/<name>/` to keep it in git.
 - **Sync delay.** AirPlay and Bluetooth play the sound later than the Mac sends it, and the browser cannot measure that. The entry `look/delay` makes the picture wait. Set it by eye: the flash of the kick must come with the sound of the kick.
 - **The two windows must be in the same Chrome profile.** The beats go from the control window to the TV window through a `BroadcastChannel`, which does not cross profiles or browsers.
 - **The fan of the windmill is a second model.** A model turns only around its up axis and tips toward us. The fan must turn around the line of sight, so the entry `windmill` draws the fan as its own model and turns that picture with `rotate`.

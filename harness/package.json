@@ -1,5 +1,5 @@
 {
-  "name": "xpscapes",
+  "name": "@xpscapes/harness",
   "version": "0.1.0",
   "private": true,
   "description": "XP Scapes harness: a live music and visuals instrument in the browser. The show is a folder of small Lisp files.",

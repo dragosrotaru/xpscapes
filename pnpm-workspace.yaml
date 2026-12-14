@@ -5,4 +5,4 @@ packages:
   - "pal-lsp-example"
   - "hyper-ts"
   - "hyper-fs"
-  - "xpscapes"
+  - "harness"

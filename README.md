@@ -1,4 +1,29 @@
-# Pal
+# XP Scapes
+
+**Make and play an experience of music and picture, live, alone or with other people.** "XP" is short for "experience".
+
+A Scape is one experience: a folder of small Lisp files and art files. A change to a file changes the experience that plays, with no reload. So a person, an editor or an agent can play it.
+
+- [docs/concept.md](docs/concept.md): the idea, the terms and the three layers (the idea, the harness, the Scapes).
+- [harness/](harness/): the program that plays a Scape, in the browser (WebGPU and Web Audio). Its manual is [harness/docs/harness.md](harness/docs/harness.md).
+- [harness/shows/](harness/shows/): the saved Scapes.
+
+## Run
+
+Requires Node 24, pnpm and Google Chrome.
+
+```bash
+pnpm install
+pnpm --dir harness dev
+```
+
+Open `http://localhost:5181` in Google Chrome and press Space.
+
+## Where it comes from
+
+XP Scapes grows out of Pal, a research project that started in 2019. The core idea of Pal is the core idea of a Scape: the environment is a folder, and each file is a value. All the Pal packages in this repository are prior work. Their ideas go into XP Scapes when a use for them shows.
+
+## Prior work: Pal
 
 **A personal AI programming environment.** Pal is a long-running research project into what programming and personal computing could look like if they were redesigned today, with language models as a native part of the system rather than an add-on.
 
@@ -8,7 +33,7 @@ The core idea:
 
 Pal started in 2019 as *changetheweb.xyz*, an attempt to redesign the web from first principles. Since then it has produced a series of prototypes across language design, interpreters, language servers, filesystems, peer-to-peer data models and GPU-rendered editors. This monorepo collects them. The [`notes/`](notes/) folder holds the research behind them.
 
-## Highlights
+### Highlights
 
 **A Lisp whose environment is a directory on disk** ([`pal-ts/src/core/`](pal-ts/src/core)). The interpreter's environment is a reactive map, kept in two-way sync with a real folder through a filesystem watcher, with loop prevention so the two don't echo each other's writes. A file's path is its symbol and its extension is its type: drop a `.json` file in the folder and it becomes a JSON value; define a value in the REPL and it appears on disk. Any tool that can edit files can therefore take part in a Pal session: an editor, a shell, another program.
 
@@ -22,11 +47,10 @@ Pal started in 2019 as *changetheweb.xyz*, an attempt to redesign the web from f
 
 **Macros and file-extension types** ([`pal-ts/src/specialforms/macro.ts`](pal-ts/src/specialforms/macro.ts), [`pal-ts/src/language/typesystem.ts`](pal-ts/src/language/typesystem.ts)). User-defined macros, and a type system in which file formats are types with their own parsers.
 
-## Packages
+### Packages
 
 | Package | Language | Status | What it is |
 |---|---|---|---|
-| [`xpscapes`](xpscapes/) | TypeScript | Working | XP Scapes: a live music and visuals instrument in the browser. The show is a folder of Lisp files that a person or an agent changes while it plays |
 | [`pal-ts`](pal-ts/) | TypeScript | Most complete | The Lisp interpreter: filesystem-backed environment, `gpt` form, macros, REPL, web UI |
 | [`pal-eval`](pal-eval/) | Rust | Working | Standalone evaluator, one S-expression in and JSON out; used for cross-implementation tests |
 | [`pal-lsp`](pal-lsp/) | Rust + TS | Working | Language server and VS Code client |
@@ -38,7 +62,7 @@ Pal started in 2019 as *changetheweb.xyz*, an attempt to redesign the web from f
 | [`pal-os`](pal-os/) | Docker | Experiment | Linux From Scratch base for a Pal-native OS |
 | [`pal-lsp-example`](pal-lsp-example/) | TypeScript | Template | Minimal LSP client skeleton |
 
-## Getting started
+### Getting started
 
 Requires Node 22+, pnpm and Rust 1.84+. The `gpt` form needs an OpenAI API key in `.env` (see [`.env.example`](.env.example)).
 
@@ -52,6 +76,6 @@ pnpm --filter pal-ts start              # start the TypeScript REPL
 pnpm run test:unit                      # unit tests + TS/Rust cross-implementation suite
 ```
 
-## Status
+### Status
 
 Pal is primarily a vehicle for research and learning, not a finished tool. The pieces above are independent prototypes that aren't yet wired into one runtime. [`AGENTS.md`](AGENTS.md) has a detailed map of each package, the known bugs and what's connected to what.
