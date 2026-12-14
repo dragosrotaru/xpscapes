@@ -1,7 +1,3 @@
 /dist/
 # The show that plays. The server makes it from shows/thermae when it is absent.
 /live/
-# Art, sound, model and video files are not in git: each file needs a licence check first.
-/shows/*/assets/
-# The state of a text game is play data, not a part of the show.
-/shows/*/game/

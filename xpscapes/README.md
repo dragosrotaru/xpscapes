@@ -21,4 +21,4 @@ Open `http://localhost:5181` in Google Chrome and press Space.
 
 ## Art files
 
-The art, sound, model and video files of the saved Scapes are not in git. The starter Scape `thermae` uses no art files, so it plays from a fresh clone. A scene of another saved Scape that names an art file shows a fault until the file is in its `assets/` folder. The table "Art" in [docs/harness.md](docs/harness.md) gives the source of each file.
+The art, sound, model and video files of the saved Scapes are in git, in `shows/<name>/assets/`. The table "Art" in [docs/harness.md](docs/harness.md) gives the source and the licence of each file.

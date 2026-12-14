@@ -1,0 +1,2 @@
+; The card of the game, over the whole picture. The game master draws it again after each turn.
+(fade game/on (zoom 2 (image game/card)))
