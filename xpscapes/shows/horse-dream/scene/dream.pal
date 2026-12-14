@@ -1,0 +1,22 @@
+; The dream. The herd runs through a field in colours that are not real, and the whole world turns its hue
+; with the bars. Horses and foam fold into kaleidoscopes, two heads of a bronze horse come out of the sky, and rings of
+; light run out on each beat.
+(stack
+  (tint (+ 0.45 (* 0.4 (sin (* 0.8 bars))))
+    (hue (* 0.1 bars)
+      (field :herd assets/gallop :count 10
+             :along (* 10 time) :forward (* 3 time)
+             :eye (+ 2 (sin (* 0.5 time)))
+             :roll (* 0.3 (sin (* 0.37 time)))
+             :tilt (* 0.15 (sin (* 0.23 time)))
+             :dusk 0.9)))
+  (fade (+ 0.45 (* 0.4 (sin (* 0.785 bars))))
+    (kaleid 8 (rotate (* -0.15 time) (zoom (+ 1.3 (* 0.3 bass)) (hue (* 0.07 bars) (video assets/close :speed 1.8 :repeat 1))))))
+  (fade (* 0.5 (tri (/ bars 4))) (swirl (* 2 (sin (* 0.3 time))) (zoom 2 (video assets/foam :speed 2))))
+  ; two heads of a bronze horse, as large as the sky, look at each other over the field. They come and go
+  ; each 16 bars, and they nod with the bass.
+  (fade (smoothstep 0.1 0.7 (sin (* 0.39 bars)))
+    (mirror (move 0.95 (+ 0.15 (* 0.05 bass)) (zoom 1.5
+      (hue (* 0.13 bars)
+        (model assets/aurelius-horse :turn (+ 0.9 (* 0.5 (sin (* 0.4 time)))) :tilt (+ 0.15 (* 0.1 bass)) :light 0.8 :tint 0.45))))))
+  (light (* 0.14 (pow (tri (- (* 2 r) (* 2 beat))) 8))))

@@ -1,0 +1,152 @@
+import { compilePicture, MAX_IMAGES, MAX_SLOTS, type Picture, type Show } from '../lisp/compile'
+import type { LiveEnv } from '../live/env'
+import { CHANGE_SECONDS, type VisualDriver } from './driver'
+import { ImageStore } from './images'
+import { ModelStore } from './models'
+import { Renderer } from './renderer'
+import { VideoStore } from './videos'
+
+/** The entry of the show that holds the picture, and the one that holds the scene that shows. */
+const PICTURE = 'picture'
+const SCENE = 'scene'
+const SCENE_FADE_SECONDS = CHANGE_SECONDS * 0.7
+const EDIT_FADE_SECONDS = 0.35
+const FALLBACK = ['mosaic'] as const
+
+/**
+ * Gives each image and model that a picture needs one of the texture places.
+ * One that had a place keeps it. A new one gets a place that the picture on the screen does not use, so the
+ * fade from the old picture to the new one shows the right images. `clash` is true when there was no such place.
+ */
+function arrange(old: readonly string[], needed: readonly string[], shown: readonly string[]) {
+  const places = Array.from({ length: MAX_IMAGES }, (_, i) => (needed.includes(old[i] ?? '') ? old[i]! : ''))
+  let clash = false
+  for (const key of needed) {
+    if (places.includes(key)) continue
+    let index = places.findIndex((taken, i) => taken === '' && !shown.includes(old[i] ?? ''))
+    if (index < 0) {
+      index = places.indexOf('')
+      clash = true
+    }
+    places[index] = key
+  }
+  return { places, clash }
+}
+
+/**
+ * Draws the picture of the show on `canvas` for as long as the page lives.
+ * When an entry changes, it compiles the picture again and fades the new one in. A picture with a fault never
+ * shows: the old one stays, and the fault goes in the faults of the show, under `picture`.
+ * `onFault` gets a message when the graphics itself cannot start or stops.
+ */
+export async function runPicture(
+  canvas: HTMLCanvasElement,
+  env: LiveEnv,
+  driver: VisualDriver,
+  onFault: (message: string) => void,
+): Promise<void> {
+  let renderer: Renderer
+  try {
+    renderer = await Renderer.create(canvas)
+  } catch (error) {
+    onFault(error instanceof Error ? error.message : String(error))
+    return
+  }
+  const store = new ImageStore(renderer, env)
+  const models = new ModelStore(renderer, env)
+  const videos = new VideoStore(renderer, env)
+  const show: Show = {
+    lookup: env.form,
+    isImage: (name) => env.image(name) !== undefined,
+    isModel: (name) => env.model(name) !== undefined,
+    isVideo: (name) => env.video(name) !== undefined,
+    // A number that the driver has and that is no entry: the parts of the song.
+    isWord: (name) => typeof driver.signals[name] === 'number',
+  }
+
+  // An entry keeps its slot and an image keeps its texture place from one picture to the next, so the two
+  // pictures of a fade read the same numbers and the same images.
+  let slots: string[] = []
+  /** The image or the model in each texture place. '' is a free place. */
+  let places: string[] = []
+  /** The images and the models of the picture that is on the screen now. */
+  let shown: readonly string[] = []
+  let wanted = ''
+  let scene = env.text(SCENE)
+
+  const build = (): void => {
+    const root = env.form(PICTURE)
+    let picture: Picture
+    let clash = false
+    try {
+      if (root === undefined) throw new Error('The show has no entry "picture".')
+      if (slots.length >= MAX_SLOTS) slots = []
+      // The first compile tells which images and models the picture needs. The second gives each one its place.
+      const needed = compilePicture(root, show, slots, []).images
+      const next = arrange(places, needed, shown)
+      picture = compilePicture(root, show, slots, next.places)
+      places = next.places
+      clash = next.clash
+    } catch (error) {
+      env.fault(PICTURE, error)
+      // A window that opens while the picture has a fault has no old picture to keep. It shows a plain scene.
+      if (wanted !== '') return
+      wanted = compilePicture(FALLBACK, show, slots, []).wgsl
+      void renderer.load(wanted, 0)
+      return
+    }
+    const code = picture.wgsl
+    driver.slots = slots
+    // A file can change with no change of the picture code, so look at the images and the models on each build.
+    store.sync(places)
+    models.sync(picture.models)
+    videos.sync(picture.videos)
+    if (code === wanted) return env.clear(PICTURE)
+    wanted = code
+    const needed = picture.images.filter((name) => name !== '')
+    // With a clash, the old picture would show the images of the new one in the fade: change with no fade.
+    const newScene = env.text(SCENE) !== scene
+    const fade = clash ? 0 : newScene ? SCENE_FADE_SECONDS : EDIT_FADE_SECONDS
+    scene = env.text(SCENE)
+    // A new scene comes with the effect that the entry `look/change` names: a melt, a zoom or a swirl.
+    if (newScene) driver.startChange()
+    renderer.load(code, fade).then(
+      () => {
+        if (code !== wanted) return
+        shown = needed
+        env.clear(PICTURE)
+      },
+      (error: unknown) => code === wanted && env.fault(PICTURE, error),
+    )
+  }
+
+  let scheduled = false
+  env.onChange(() => {
+    if (scheduled) return
+    scheduled = true
+    queueMicrotask(() => {
+      scheduled = false
+      build()
+    })
+  })
+  build()
+
+  let running = true
+  void renderer.lost.then((reason) => {
+    running = false
+    onFault(`The graphics device stopped (${reason}). Load the page again.`)
+  })
+  let last = performance.now()
+  const loop = (time: number): void => {
+    if (!running) return
+    // A hidden window gets no frames. The limit keeps the first frame after that from a large jump.
+    const dt = Math.min(0.1, (time - last) / 1000)
+    last = time
+    const [width, height] = renderer.fit()
+    const numbers = driver.frame(width, height, dt)
+    videos.copy(driver.signals)
+    renderer.draw(numbers, dt, (encoder) => models.draw(encoder, driver.signals))
+    requestAnimationFrame(loop)
+  }
+  requestAnimationFrame(loop)
+}

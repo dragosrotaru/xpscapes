@@ -1,0 +1,2 @@
+; A clap on the second and the fourth beat.
+(clap :when (. . . .  x . . .) :level 0.75 :hall 0.25 :in (herd gallop dream))

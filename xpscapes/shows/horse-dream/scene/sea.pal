@@ -1,0 +1,11 @@
+; The sea, at the end of the day. The camera walks from the sand into the water. A rider and the real surf
+; come and go over the picture.
+(stack
+  (ocean :along (* 1.5 time)
+         :out (+ -2.5 (* 3.5 part))
+         :eye (+ 1.3 (* 0.4 part))
+         :turn (- 0.9 (* 0.5 part))
+         :dusk 0.75
+         :swell (+ 0.8 (* 0.6 bass)))
+  (fade (* 0.5 (tri (* 2 part))) (zoom 2 (video assets/rider)))
+  (fade (* 0.35 (smoothstep 0.5 1 part)) (zoom 2.1 (video assets/surf))))

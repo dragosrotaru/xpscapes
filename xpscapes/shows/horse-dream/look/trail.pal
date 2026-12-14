@@ -1,0 +1,2 @@
+; How much of the last frame stays: more in the dream, and more as a build goes on.
+(+ (* 0.15 herd) (* 0.32 gallop) (* 0.58 dream) (* 0.35 sea) (* 0.4 climb part) (* 0.5 surge part) (* 0.25 dusk))

@@ -1,0 +1,117 @@
+import { describe, expect, it } from 'vitest'
+import { parse, type Ast } from '../lisp/parse'
+import type { Sound } from '../shared/state'
+import { hitAt, inPart, noteOf, numberOf, readInstrument } from './band'
+import type { LiveEnv } from './env'
+import { readSong, sceneOfPart, songNumbers } from './song'
+
+/** A show with only what the band and the song read. */
+function show(entries: Record<string, string>, sounds: string[] = ['assets/whinny']) {
+  const faults = new Map<string, string>()
+  const env = {
+    form: (name: string): Ast | undefined => (name in entries ? parse(entries[name]!) : undefined),
+    text: (name: string) => entries[name],
+    sound: (name: string) => (sounds.includes(name) ? `/live/file/${name}.wav?v=1` : undefined),
+    fault: (name: string, error: unknown) => faults.set(name, error instanceof Error ? error.message : String(error)),
+    clear: (name: string) => faults.delete(name),
+  } as unknown as LiveEnv
+  const scope = (signals: Record<string, number> = {}) => ({ signals, lookup: env.form })
+  return { env, faults, scope }
+}
+
+const SOUND = { root: 5, scale: 'aeolian' } as Sound
+
+describe('band', () => {
+  it('reads an instrument, its options and its parts', () => {
+    const { env, scope, faults } = show({ 'band/donk': '(donk :notes (. . 0 .) :level (* 2 kick) :in (peak dusk))' })
+    const donk = readInstrument(env, 'band/donk')!
+    expect(donk.kind).toBe('donk')
+    expect(donk.parts).toEqual(['peak', 'dusk'])
+    expect(numberOf(donk, 'level', 0.8, scope({ kick: 0.25 }))).toBe(0.5)
+    expect(numberOf(donk, 'hall', 0.1, scope())).toBe(0.1)
+    expect(faults.size).toBe(0)
+  })
+
+  it('plays an instrument only in its parts, and an instrument with no parts in each part', () => {
+    const { env } = show({ 'band/a': '(kick :when (x . . .) :in (peak))', 'band/b': '(kick :when (x . . .))' })
+    const a = readInstrument(env, 'band/a')!
+    const b = readInstrument(env, 'band/b')!
+    expect([inPart(a, { peak: 1 }), inPart(a, { peak: 0, dawn: 1 }), inPart(b, { dawn: 1 })]).toEqual([
+      true,
+      false,
+      true,
+    ])
+  })
+
+  it('gives the hit at a place of a row that is many bars long', () => {
+    const { env, scope } = show({
+      'band/bass': '(sub :notes (0 . . .  . . . .  . . . .  . . . .  5 . . .) :accent (x .) :slide (. x)',
+      'band/hat': '(hat :when (. . x .))',
+      'band/lead': '(pluck :notes (0 2 4 7) :when (= (mod step 2) 0))',
+    })
+    const bass = readInstrument(env, 'band/bass')
+    // A form with a fault gives nothing.
+    expect(bass).toBeUndefined()
+    const hat = readInstrument(env, 'band/hat')!
+    expect([0, 2, 6].map((place) => hitAt(hat, place, scope()) !== undefined)).toEqual([false, true, true])
+    const lead = readInstrument(env, 'band/lead')!
+    expect(hitAt(lead, 2, scope({ step: 2 }))).toEqual({ degree: 4, accent: false, slide: false })
+    expect(hitAt(lead, 3, scope({ step: 3 }))).toBeUndefined()
+  })
+
+  it('reads the accent and the slide of a note from their rows', () => {
+    const { env, scope } = show({ 'band/acid': '(acid :notes (0 . 3 5) :accent (x . . .) :slide (. . . x))' })
+    const acid = readInstrument(env, 'band/acid')!
+    expect(hitAt(acid, 0, scope())).toEqual({ degree: 0, accent: true, slide: false })
+    expect(hitAt(acid, 1, scope())).toBeUndefined()
+    expect(hitAt(acid, 7, scope())).toEqual({ degree: 5, accent: false, slide: true })
+  })
+
+  it('gives a note its pitch from the key and the scale of the show', () => {
+    const { env, scope } = show({ 'band/stab': '(saw :notes (0 7) :octave -1 :chord (0 2 4) :gate 2 :bars 4)' })
+    const stab = readInstrument(env, 'band/stab')!
+    const note = noteOf(stab, hitAt(stab, 1, scope())!, SOUND, 0.1, scope())
+    // The octave of a saw starts at C4 (60). F is 5 above it. One octave down, then the 7th degree: one octave up.
+    expect(note.midi).toBe(65)
+    // A triad of F minor: F, A flat, C.
+    expect(note.chord).toEqual([0, 3, 7])
+    expect(note.gate).toBe(2)
+    expect(note.seconds).toBeCloseTo(6.4)
+  })
+
+  it('refuses an instrument with no kind, no pattern, an option that it does not have, or no sound file', () => {
+    const { env, faults } = show({
+      'band/a': '(banjo :when (x . . .))',
+      'band/b': '(kick :level 0.5)',
+      'band/c': '(kick :when (x . . .) :loud 1)',
+      'band/d': '(sample assets/none :when (x . . .))',
+      'band/e': '(sample assets/whinny :when (x . . .))',
+    })
+    for (const name of ['band/a', 'band/b', 'band/c', 'band/d']) expect(readInstrument(env, name)).toBeUndefined()
+    expect(readInstrument(env, 'band/e')!.sound).toBe('assets/whinny')
+    expect([...faults.keys()]).toEqual(['band/a', 'band/b', 'band/c', 'band/d'])
+  })
+})
+
+describe('song', () => {
+  it('gives the numbers of the part that plays', () => {
+    const { env } = show({ song: '((dawn 2) (peak 4))' })
+    const song = readSong(env)
+    const at = (bars: number): Record<string, number> => {
+      const to: Record<string, number> = {}
+      songNumbers(song, bars, to)
+      return to
+    }
+    expect(at(1)).toMatchObject({ dawn: 1, peak: 0, partbar: 1, part: 0.5 })
+    expect(at(3)).toMatchObject({ dawn: 0, peak: 1, partbar: 1, part: 0.25 })
+    // The song starts again after its last part.
+    expect(at(7)).toMatchObject({ dawn: 1, peak: 0, partbar: 1 })
+  })
+
+  it('gives the scene of a part, and the kind of change into it', () => {
+    const { env } = show({ journey: '((dawn scene/dawn) (peak scene/peak zoom))' })
+    expect(sceneOfPart(env, 'dawn')).toEqual({ scene: 'scene/dawn', change: undefined })
+    expect(sceneOfPart(env, 'peak')).toEqual({ scene: 'scene/peak', change: 'zoom' })
+    expect(sceneOfPart(env, 'dusk')).toBeUndefined()
+  })
+})

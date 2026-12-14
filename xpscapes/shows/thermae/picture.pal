@@ -1,0 +1,6 @@
+; The picture. The layers go from the back to the front.
+(stack
+  scene
+  (columns look/columns)
+  (mist look/mist)
+  (steam look/mist))

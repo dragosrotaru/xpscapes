@@ -1,0 +1,5 @@
+; Water drops: high notes at places that change on each bar.
+; The row before this one was: (4 . . .  . . 5 .  . . . .  4 . 2 .)
+(if (> (noise (* step 7.3) (* 5.1 (floor bars))) 0.66)
+    (+ 3 (floor (* 5 (noise (* step 2.9) (* 3.7 (floor bars))))))
+    -1)

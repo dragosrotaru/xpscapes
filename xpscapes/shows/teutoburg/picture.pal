@@ -1,0 +1,10 @@
+; The picture. The layers go from the back to the front.
+(stack
+  scene
+  ; Shadow that grows from the edges to the centre.
+  (shade 0 (* 0.85 (smoothstep 0.25 1.3 r)))
+  (columns look/columns)
+  (mist look/mist)
+  (steam look/mist)
+  ; the code rain, in front of everything
+  matrix)

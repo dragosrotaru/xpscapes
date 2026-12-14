@@ -1,0 +1,2 @@
+; A shot at the end of each 8th bar, and shots on a drop.
+(sample assets/gunshot :when (max (* (= step 12) (= (mod (floor bars) 8) 7)) (> drop 0.5)) :level 0.6 :hall 0.8 :echo 0.5)

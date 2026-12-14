@@ -25,6 +25,7 @@ Pal is a Lisp interpreter where:
 
 | Project                                           | Language   | Status            | Purpose                                                                          |
 | ------------------------------------------------- | ---------- | ----------------- | -------------------------------------------------------------------------------- |
+| [`xpscapes/`](xpscapes/AGENTS.md) | TypeScript | Working | Live music and visuals instrument in the browser (WebGPU, Web Audio); the show is a folder of `.pal` files |
 | [`pal-ts/`](pal-ts/AGENTS.md)                     | TypeScript | Most complete     | Lisp interpreter with GPT, filesystem-mapped env, web UI                         |
 | [`pal-rs/`](pal-rs/AGENTS.md)                     | Rust       | Early prototype   | `.pretty` DSL parser → Rust codegen (`compile()` is a stub)                      |
 | [`pal-eval/`](pal-eval/AGENTS.md)                 | Rust       | Functional        | Standalone Lisp evaluator: one S-expr in, JSON out (no deps)                    |

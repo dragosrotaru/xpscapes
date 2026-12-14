@@ -1,0 +1,2 @@
+; An open hat on each off beat.
+(hat :when (. . x .) :decay 0.5 :tone 0.3 :level 0.75 :in (herd gallop dream dusk))

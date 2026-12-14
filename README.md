@@ -26,6 +26,7 @@ Pal started in 2019 as *changetheweb.xyz*, an attempt to redesign the web from f
 
 | Package | Language | Status | What it is |
 |---|---|---|---|
+| [`xpscapes`](xpscapes/) | TypeScript | Working | XP Scapes: a live music and visuals instrument in the browser. The show is a folder of Lisp files that a person or an agent changes while it plays |
 | [`pal-ts`](pal-ts/) | TypeScript | Most complete | The Lisp interpreter: filesystem-backed environment, `gpt` form, macros, REPL, web UI |
 | [`pal-eval`](pal-eval/) | Rust | Working | Standalone evaluator, one S-expression in and JSON out; used for cross-implementation tests |
 | [`pal-lsp`](pal-lsp/) | Rust + TS | Working | Language server and VS Code client |

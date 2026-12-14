@@ -21,6 +21,7 @@
     }
   ],
   "ignorePatterns": [
+    "xpscapes/**",
     "**/node_modules/**",
     "**/build/**",
     "**/lib/**",

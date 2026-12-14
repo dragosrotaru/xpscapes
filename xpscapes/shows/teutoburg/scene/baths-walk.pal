@@ -1,0 +1,7 @@
+; A walk through the baths: the hall comes toward us, one row of arches after the other.
+; Two copies of the hall, half a row apart, fade into each other, so the walk has no end.
+; The first line is the walk itself: a slow sway from side to side, and two small steps for each beat.
+(move (* 0.04 (sin (* 3.1416 bars))) (* 0.012 (sin (* 12.566 beat)))
+  (blend (- 1 (tri walk/at))
+    (move 0 -0.42 (zoom (pow 1.724 (fract walk/at)) (move 0 0.42 (caldarium))))
+    (move 0 -0.42 (zoom (pow 1.724 (fract (+ walk/at 0.5))) (move 0 0.42 (caldarium))))))

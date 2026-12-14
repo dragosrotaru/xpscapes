@@ -1,0 +1,2 @@
+; How near warrior 5 is: 0 is far in the fog, 1 is at us. Then he starts again.
+(fract (+ (* 0.05 time) 1.15))

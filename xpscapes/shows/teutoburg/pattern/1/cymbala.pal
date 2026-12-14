@@ -1,0 +1,2 @@
+; A few bright drops, at places that change on each bar.
+(> (noise (* step 3.7) (+ 9 (* 4.3 (floor bars)))) 0.78)

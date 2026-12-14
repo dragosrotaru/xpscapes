@@ -1,0 +1,8 @@
+; Dusk. The herd slows down in the last light, and the riders on the beach come back like a memory.
+(stack
+  (field :herd assets/gallop :count 6
+         :along (* 3 time)
+         :eye 1.6
+         :turn (* -0.2 part)
+         :dusk (+ 0.7 (* 0.3 part)))
+  (fade (* 0.45 part) (zoom 2 (video assets/beach))))

@@ -1,0 +1,3 @@
+; A horse that calls at the end of each 4th bar. Each call is at a new pitch.
+(sample assets/whinny :when (* (= step 0) (= (mod (floor partbar) 4) 3))
+        :notes (* 2 (mod (floor (/ partbar 4)) 4)) :level 0.5 :hall 0.4 :echo 0.4 :in (herd gallop dream))

@@ -1,0 +1,10 @@
+; For a drop: wheels and stars in a kaleidoscope that turns. Each wheel is a 3D model that rocks from side to side.
+(stack
+  (shade (+ 0.1 (* 0.2 (sin (+ (* 6 r) (* -1 time))))))
+  (rotate (* 0.2 time)
+    (kaleid 8
+      (stack
+        (move 0.62 0.12 (rotate (* 0.9 time) (zoom (+ 0.42 (* 0.15 kick)) (model assets/wagon-wheel :turn (* 0.6 (sin (* 0.5 time)))))))
+        (move 1.25 0.25 (rotate (* -0.6 time) (zoom 0.32 assets/star))))))
+  (zoom (+ 0.7 (* 0.15 kick)) (model assets/hat :turn (* 0.8 time) :tilt 0.5))
+  (light (* 0.4 (pow (tri (- (* 2 r) (* 2 beat))) 8))))

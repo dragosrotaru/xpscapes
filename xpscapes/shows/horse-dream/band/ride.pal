@@ -1,0 +1,1 @@
+(ride :when (x . x .) :decay 0.3 :level 0.55 :pan -0.3 :in (gallop dream))

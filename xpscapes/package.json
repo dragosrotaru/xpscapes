@@ -1,0 +1,26 @@
+{
+  "name": "xpscapes",
+  "version": "0.1.0",
+  "private": true,
+  "description": "XP Scapes harness: a live music and visuals instrument in the browser. The show is a folder of small Lisp files.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint src/ tools/ live-server.ts",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "^25.3.5",
+    "@webgpu/types": "^0.1.74",
+    "oxfmt": "^0.74.0",
+    "oxlint": "^1.89.0",
+    "typescript": "^5.9.3",
+    "vite": "^8.3.8",
+    "vitest": "^5.0.5"
+  }
+}

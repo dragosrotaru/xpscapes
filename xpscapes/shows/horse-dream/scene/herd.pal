@@ -1,0 +1,9 @@
+; The herd joins. The camera runs to the right with nine horses, and its head moves with each stride.
+(stack
+  (field :herd assets/gallop :count 9
+         :along (* 7 time) :forward 0
+         :eye (+ 1.5 (* 0.12 (sin (* 6.283 beat))))
+         :turn (* 0.15 (sin (* 0.2 time)))
+         :dusk (* 0.3 (- 1 part)))
+  ; real horses, faint at first, like a memory that comes back
+  (fade (* 0.4 (smoothstep 0.3 0.9 part)) (zoom 2 (video assets/herd))))

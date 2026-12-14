@@ -1,0 +1,27 @@
+; Night in the desert: stars, a moon, the land in the dark, horses that rest, and a fire that moves with the bass.
+(stack
+  (shade (+ 0.05 (* 0.3 (smoothstep 0.2 -0.7 y))))
+  ; stars. Some flash on each hat.
+  (light (* (> (noise (floor (* x 70)) (floor (* y 70))) 0.985)
+            (> y -0.1)
+            (+ 0.5 (* 0.5 (sin (+ (* 3 real) (* 40 (noise (floor (* x 70)) 2.2))))) hat)))
+  ; the moon
+  (move 0.9 0.55 (light (+ (* 0.8 (< r 0.11)) (* 0.2 (smoothstep 0.5 0.1 r)))))
+  (shade 0.03 (< y -0.3))
+  (bright 0.18 land)
+  (bright 0.3 (move -1.15 -0.1 (zoom 0.75 windmill)))
+  (bright 0.4 (move 1.3 -0.3 (zoom 0.7 (model assets/saguaro :turn 2.4 :light -1.2))))
+  ; the horses rest by the fire: a real statue, lit from the side of the fire
+  (bright (+ 0.3 (* 0.4 bass)) (move 0.75 -0.55 (zoom 0.8 (model assets/horse-statue :turn -0.5 :tilt 0.25 :light -1.3 :tint 0.7))))
+  ; the light of the fire on the ground
+  (move -0.2 -0.62 (rgb 1 0.45 0.1 (* (+ 0.35 (* 0.5 bass) (* 0.3 kick)) (smoothstep 0.9 0 (sqrt (+ (* x x 0.4) (* y y 3)))))))
+  ; the fire: flames that rise and break up
+  (move -0.2 -0.6
+    (rgb 1 (+ 0.35 (* 0.5 y)) 0.08
+      (* (> y 0) (< y 0.44)
+         (smoothstep (* 0.16 (- 1 (* 2.2 y))) 0 (abs (+ x (* 0.06 (sin (+ (* 14 y) (* 6 real)))))))
+         (> (noise (* x 14) (- (* y 9) (* 5 real))) (* 1.6 y)))))
+  ; sparks
+  (move -0.2 -0.6
+    (light (* (> (noise (floor (+ (* x 40) (* 3 (sin (* 2 real))))) (floor (- (* y 26) (* 6 real)))) 0.975)
+              (< (abs x) (+ 0.05 (* 0.5 y))) (> y 0.1) (< y 0.9) (- 1 y)))))

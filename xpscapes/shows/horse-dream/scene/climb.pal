@@ -1,0 +1,11 @@
+; The build. The camera goes up and tips down, the land turns under it, and the real horses come through.
+(stack
+  (field :herd assets/gallop :count 10
+         :along (* 9 time) :forward (* 2 time)
+         :eye (+ 1.5 (* 10 part part))
+         :tilt (* -0.4 part)
+         :turn (* 0.7 part)
+         :roll (* 0.22 (sin (* 12 part))))
+  (fade (* 0.75 part)
+    (hue (* 0.12 part)
+      (zoom (+ 2 (* 0.7 part)) (video assets/hills :speed (+ 1 (* 1.5 part)))))))

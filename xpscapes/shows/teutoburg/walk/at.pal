@@ -1,0 +1,2 @@
+; How far we walked. 1 is one row of arches. A larger number in front walks faster.
+(* 0.1 time)
