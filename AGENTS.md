@@ -3,6 +3,7 @@
 This repository is XP Scapes. Read [docs/concept.md](docs/concept.md) first: it holds the idea and the terms (Scape, harness, player).
 
 - **The active work is [`harness/`](harness/AGENTS.md)**: the program that plays a Scape. Its manual is [harness/docs/harness.md](harness/docs/harness.md).
+- **[`site/`](site/README.md) is the public website**: a Next.js app on Vercel. Its checks run from its folder.
 - **All the other packages are prior work, from the project Pal.** The text below this section describes them. Do not change them for an XP Scapes task. Their ideas go into XP Scapes when a use for them shows.
 
 ## Rules for XP Scapes work

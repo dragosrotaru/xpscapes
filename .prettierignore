@@ -1,2 +1,3 @@
-# The harness has its own format settings: run its checks from its folder.
+# The harness and the site have their own format settings: run their checks from their folders.
 harness/
+site/
