@@ -17,6 +17,12 @@ pnpm --dir xpscapes dev
 
 The sound comes out of the control window, through the sound output of the Mac.
 
+### The remote
+
+A second person can play from a phone or a laptop on the same network. The control window shows the address of the remote page in its header, for example `192.168.2.21:5181/remote.html`. Open it in the browser of the phone.
+
+The remote has the scene buttons, the palettes, the picture sliders, the tempo, and a mute button and a loudness slider for each instrument. It makes no sound and draws no picture: those stay on the main computer. It has no code box and no reset.
+
 ## The show folder
 
 - `harness/live/` is the show that plays. It is not in git. The server makes it from `harness/shows/thermae/` when it is absent. "Reset all" in the control window makes it again.
@@ -279,6 +285,10 @@ The videos are from [Pexels](https://www.pexels.com/license/), under the Pexels 
 - **A change of a number is free. A change of the shape of the picture compiles.** The picture becomes code for the graphics card. The value of an entry that the picture names goes to the card on each frame. A new layer or a new literal number in a layer compiles again and fades in.
 - **The picture has no loop and no recursion.** The graphics card does not allow them. An entry that names itself is a fault.
 - **It runs only on the Mac.** It has no deploy and no secret. The live server ([`live-server.ts`](../live-server.ts)) is part of the dev server, so the app needs `pnpm dev`. The folder `live/` has no backup: copy a show to `harness/shows/<name>/` to keep it in git.
+- **The server has no sign-in.** It listens on each network of the computer (the home Wi-Fi, and a VPN such as Tailscale when one is on). Each device that can reach it can open the control window and change the show. Use it only on a network that you trust.
+- **Two people can change the same control.** The last change wins. A slider that a finger holds on the remote does not follow a change from another device until the finger lifts.
+- **The remote does not replace a rule.** When a form computes an entry (as `look/colour` in `horse-dream`), the remote shows its slider as locked, with the word "song". The control window can replace the form with a number; the remote cannot.
+- **The remote needs no secure page.** It uses no sound engine and no WebGPU, so it works on a plain `http` address of the network. The control window and the TV window do not: they work only on `localhost`.
 - **Sync delay.** AirPlay and Bluetooth play the sound later than the Mac sends it, and the browser cannot measure that. The entry `look/delay` makes the picture wait. Set it by eye: the flash of the kick must come with the sound of the kick.
 - **The two windows must be in the same Chrome profile.** The beats go from the control window to the TV window through a `BroadcastChannel`, which does not cross profiles or browsers.
 - **The fan of the windmill is a second model.** A model turns only around its up axis and tips toward us. The fan must turn around the line of sight, so the entry `windmill` draws the fan as its own model and turns that picture with `rotate`.

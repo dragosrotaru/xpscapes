@@ -440,6 +440,18 @@ async function start(): Promise<void> {
     }, TV_MUST_ANSWER_MS)
   }
 
+  // The address of the remote page, for a phone on the same network. The server knows the address of this computer.
+  const remoteBox = el('div', 'remote-link hidden')
+  remoteBox.title = 'Open this address on a phone or a second laptop on the same network.'
+  void fetch('/live/address')
+    .then((response) => response.json() as Promise<string[]>)
+    .then((addresses) => {
+      if (addresses.length === 0) return
+      remoteBox.textContent = `Remote: ${addresses.join(' · ').replaceAll('http://', '')}`
+      remoteBox.classList.remove('hidden')
+    })
+    .catch(() => undefined)
+
   const header = el(
     'header',
     'top',
@@ -457,6 +469,7 @@ async function start(): Promise<void> {
       ),
       tvStatus,
     ),
+    remoteBox,
   )
 
   // ------------------------------------------------------------------ sequencer

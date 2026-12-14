@@ -26,6 +26,7 @@ export class LiveEnv {
   private readonly broken = new Set<string>()
   private readonly listeners = new Set<(name: string) => void>()
   private readonly writes = new Map<string, number>()
+  private readonly linkListeners = new Set<(up: boolean) => void>()
   /** Marks the writes of this window, so their echo from the server is not applied a second time. */
   private readonly id = Math.random().toString(36).slice(2)
 
@@ -46,7 +47,18 @@ export class LiveEnv {
       if (change.image !== undefined) env.applyImage(change.name, change.image)
       else if (change.from !== env.id) env.apply(change.name, change.text ?? null)
     })
+    events.addEventListener('open', () => env.tellLink(true))
+    events.addEventListener('error', () => env.tellLink(false))
     return env
+  }
+
+  private tellLink(up: boolean): void {
+    for (const listener of this.linkListeners) listener(up)
+  }
+
+  /** `listener` gets `false` when the link to the server drops, and `true` when it is back. */
+  onLink(listener: (up: boolean) => void): void {
+    this.linkListeners.add(listener)
   }
 
   private apply(name: string, text: string | null): void {

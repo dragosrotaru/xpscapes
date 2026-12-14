@@ -1,0 +1,234 @@
+@import '../shared/theme.css';
+
+/* The remote is made for a thumb on a phone: each control is at least 44 px high. */
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  min-height: 100%;
+  background: radial-gradient(ellipse at 50% -10%, rgb(90 16 39 / 0.4), transparent 55%), var(--bg);
+  color: var(--text);
+  font:
+    16px/1.3 'Iowan Old Style',
+    'Palatino Linotype',
+    Palatino,
+    'Book Antiqua',
+    serif;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+#app {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: calc(14px + env(safe-area-inset-top)) 16px calc(28px + env(safe-area-inset-bottom));
+}
+
+h1,
+h2,
+button,
+.dial-label {
+  font-family: inherit;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+}
+
+h1 {
+  margin: 0 0 4px;
+  font-size: 20px;
+  font-weight: 400;
+  letter-spacing: 0.32em;
+  color: var(--gold-bright);
+  text-align: center;
+}
+
+h2 {
+  margin: 26px 0 10px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--gold);
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 6px;
+}
+
+.hidden {
+  display: none;
+}
+
+.notice {
+  margin-top: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--gold);
+  background: rgb(90 16 39 / 0.5);
+  color: var(--gold-bright);
+}
+
+button {
+  min-height: 48px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+button:active {
+  border-color: var(--gold);
+}
+
+button:disabled {
+  color: var(--dim);
+  cursor: default;
+}
+
+.scenes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
+}
+
+.scene {
+  min-height: 60px;
+}
+
+.scene.on {
+  border-color: var(--gold-bright);
+  background: var(--wine);
+  color: var(--gold-bright);
+}
+
+.palettes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: 8px;
+}
+
+.palette {
+  min-height: 56px;
+  color: #fff;
+  text-shadow: 0 1px 3px #000;
+  opacity: 0.6;
+}
+
+.palette.on {
+  border: 2px solid var(--gold-bright);
+  opacity: 1;
+}
+
+.dials {
+  display: grid;
+  gap: 4px;
+}
+
+.dial {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr) 44px;
+  gap: 10px;
+  align-items: center;
+  min-height: 48px;
+}
+
+.dial-label {
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.dial-value {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--gold-bright);
+}
+
+.dial.locked .dial-value {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--dim);
+}
+
+input[type='range'] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 44px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type='range']::-webkit-slider-runnable-track {
+  height: 6px;
+  background: linear-gradient(90deg, var(--wine), var(--gold));
+}
+
+input[type='range']::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 26px;
+  height: 26px;
+  margin-top: -10px;
+  background: var(--gold-bright);
+  border: 1px solid #1a0b06;
+  border-radius: 50%;
+}
+
+input[type='range']::-moz-range-track {
+  height: 6px;
+  background: linear-gradient(90deg, var(--wine), var(--gold));
+}
+
+input[type='range']::-moz-range-thumb {
+  width: 26px;
+  height: 26px;
+  background: var(--gold-bright);
+  border: 1px solid #1a0b06;
+  border-radius: 50%;
+}
+
+input[type='range']:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.mixer {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.mixer-row {
+  display: grid;
+  grid-template-columns: 116px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+}
+
+.mixer-row .dial {
+  grid-template-columns: minmax(0, 1fr) 44px;
+}
+
+.mixer-row .dial-label {
+  display: none;
+}
+
+.mute {
+  border-color: var(--gold);
+  color: var(--gold-bright);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mute.muted {
+  border-color: var(--line);
+  color: var(--dim);
+  text-decoration: line-through;
+}

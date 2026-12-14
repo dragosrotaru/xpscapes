@@ -1,0 +1,12 @@
+/* The colours of each page of the harness. */
+:root {
+  --bg: #0a0508;
+  --panel: #150a10;
+  --line: #3a2218;
+  --wine: #5a1027;
+  --gold: #c8923a;
+  --gold-bright: #ffe6b0;
+  --text: #e2d1b3;
+  --dim: #8d7860;
+  color-scheme: dark;
+}
