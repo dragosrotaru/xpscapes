@@ -4,8 +4,22 @@
     {
       "name": "harness",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["--dir", "harness", "dev"],
+      "runtimeArgs": [
+        "--dir",
+        "harness",
+        "dev"
+      ],
       "port": 5181
+    },
+    {
+      "name": "site",
+      "runtimeExecutable": "pnpm",
+      "runtimeArgs": [
+        "--dir",
+        "site",
+        "dev"
+      ],
+      "port": 3000
     }
   ]
 }

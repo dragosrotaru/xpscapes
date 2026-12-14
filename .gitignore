@@ -7,8 +7,6 @@ lib
 out
 dist
 
-# pnpm
-pnpm-lock.yaml
 
 # rust
 target

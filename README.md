@@ -7,6 +7,7 @@ A Scape is one experience: a folder of small Lisp files and art files. A change 
 - [docs/concept.md](docs/concept.md): the idea, the terms and the three layers (the idea, the harness, the Scapes).
 - [harness/](harness/): the program that plays a Scape, in the browser (WebGPU and Web Audio). Its manual is [harness/docs/harness.md](harness/docs/harness.md).
 - [harness/shows/](harness/shows/): the saved Scapes.
+- [site/](site/): the public website.
 
 ## Run
 

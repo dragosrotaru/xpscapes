@@ -22,6 +22,7 @@
   ],
   "ignorePatterns": [
     "harness/**",
+    "site/**",
     "**/node_modules/**",
     "**/build/**",
     "**/lib/**",
