@@ -1,16 +1,3 @@
-/* The colours of the brand. The source is xp-scapes-source/brand/tokens.json: when a colour changes there, change it here. */
-:root {
-  --carbon: #18191d;
-  --graphite: #292b30;
-  --acid-green: #c1ff00;
-  --hot-pink: #ff168f;
-  --electric-blue: #246bff;
-  --soft-white: #e9eaee;
-  --worlds: var(--acid-green);
-  --live: var(--hot-pink);
-  --signal: var(--electric-blue);
-}
-
 * {
   box-sizing: border-box;
 }
@@ -19,32 +6,21 @@ html,
 body {
   margin: 0;
   min-height: 100%;
-  background: var(--carbon);
-  color: var(--soft-white);
-  font-family: system-ui, sans-serif;
+  background: #0a0508;
+  color: #ffe6b0;
+  font-family: Palatino, 'Palatino Linotype', 'Book Antiqua', serif;
 }
 
 main {
   display: grid;
   min-height: 100vh;
-  place-content: center;
-  gap: 0.5rem;
-  padding: 2rem;
+  place-items: center;
 }
 
 h1 {
   margin: 0;
-  color: var(--acid-green);
-  font-size: clamp(48px, 13vw, 160px);
-  font-style: italic;
-  font-weight: 900;
-  line-height: 0.95;
-  letter-spacing: -0.06em;
-}
-
-.tagline {
-  margin: 0;
-  font-size: clamp(18px, 4vw, 38px);
-  font-weight: 800;
-  letter-spacing: -0.03em;
+  font-size: clamp(28px, 6vw, 72px);
+  font-weight: 400;
+  letter-spacing: 0.32em;
+  text-transform: uppercase;
 }

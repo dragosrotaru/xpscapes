@@ -1,9 +1,8 @@
-/** The home page. It holds only the name and the line of the brand until the content is written. */
+/** The home page. It holds only the name until the content is written. */
 export default function Home() {
   return (
     <main>
-      <h1>XP SCAPES</h1>
-      <p className="tagline">REALITY IS A SETTING.</p>
+      <h1>XP Scapes</h1>
     </main>
   )
 }
