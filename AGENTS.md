@@ -14,3 +14,12 @@ This repository is XP Scapes. Read [docs/concept.md](docs/concept.md) first: it 
 - **Run the checks of the harness from its folder** before a commit: `pnpm format:check`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build`.
 - **Only the owner merges.** Each change goes to `main` through a pull request. A pull request from another person needs the approval of the owner ([.github/CODEOWNERS](.github/CODEOWNERS)), and that person cannot merge it without the approval.
 - **Art from the web must be free to use.** [harness/AGENTS.md](harness/AGENTS.md) has the rule.
+
+## Work in parallel
+
+- Read [docs/workspaces.md](docs/workspaces.md). Start each task in its own Git worktree on its own branch. Name it after the change. Keep one writer per worktree.
+- Before edits, check the current path, branch and status. Work only in the assigned folder. Leave other sessions, folders and branches alone. Never commit to `main`.
+- Use the issue for the scope and the interfaces that other tasks need. Record a change to a shared interface before another task uses it. Keep experiments on separate branches.
+- Use `pnpm work:open` for the local harness. Do not copy another task's live folder or credentials. Save a Scape under `harness/shows/` if it must travel with a commit.
+- Make small commits after the checks pass. For a handoff, report the branch, commit, scope, checks, preview instructions and known limits. State which changes remain outside Git. Stop writing before the next session takes over.
+- With permission to publish, push the task branch and open a draft pull request. Do not merge, force-push or close another person's work. The owner decides what goes into `main`.

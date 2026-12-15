@@ -4,7 +4,16 @@
   "type": "module",
   "scripts": {
     "harness": "pnpm --dir harness dev",
-    "site": "pnpm --dir site dev"
+    "site": "pnpm --dir site dev",
+    "work:new": "node scripts/work.mjs new",
+    "work:setup": "node scripts/work.mjs setup",
+    "work:list": "node scripts/work.mjs list",
+    "work:open": "node scripts/work.mjs open",
+    "work:path": "node scripts/work.mjs path",
+    "work:check": "node scripts/work.mjs check",
+    "work:handoff": "node scripts/work.mjs handoff",
+    "work:remove": "node scripts/work.mjs remove",
+    "work:test": "node --test scripts/work.test.mjs"
   },
   "engines": {
     "node": ">=24",

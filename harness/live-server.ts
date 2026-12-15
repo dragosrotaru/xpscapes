@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import {
   cpSync,
   createReadStream,
@@ -5,6 +6,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   watch,
@@ -132,6 +134,9 @@ function attach(middlewares: Connect.Server): void {
         200,
         JSON.stringify({ texts: Object.fromEntries(known.texts), images: Object.fromEntries(known.images) }),
       )
+    }
+    if (request.method === 'GET' && url.pathname === '/workspace') {
+      return send(200, createHash('sha256').update(realpathSync(HERE)).digest('hex'))
     }
     if (request.method === 'GET' && url.pathname === '/address') {
       // The control window shows these, so a person can open the remote page on a phone.
