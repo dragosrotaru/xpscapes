@@ -1,5 +1,5 @@
-import { CONSTANTS, OPS, SIGNALS } from './ops'
-import { isList, isText, LispError, type Ast } from './parse'
+import { CONSTANTS, OPS, SIGNALS } from './ops.ts'
+import { isList, isText, LispError, type Ast } from './parse.ts'
 
 /**
  * Evaluates the number forms of the show in the browser: each control, and each step of a pattern.

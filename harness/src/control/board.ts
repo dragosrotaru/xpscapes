@@ -4,14 +4,15 @@ import { OPS } from '../lisp/ops'
 import { DEFAULT_VOLUME } from '../live/sound'
 import type { LiveEnv } from '../live/env'
 import { KEYS, SCALES } from '../shared/state'
-import { groupsOf, layersOf, type Field, type Group } from './forms'
+import { describeField, groupsOf, layersOf, limits, type Field, type Group } from '../core/forms'
 import { editEntry, literalRow, pick, rowEditor, tree, type Edit, type Open } from './editor'
+import { inspector } from './inspect'
 import { shape, trace } from './plots'
-import { limits, type Surface } from './surface'
+import type { Surface } from './surface'
 import { button, el, slider } from './ui'
 
 type View = { node: HTMLElement; current: () => boolean; tick: () => void }
-type Host = { env: LiveEnv; open?: Open; scope?: Scope; reveal: Open }
+type Host = { env: LiveEnv; open?: Open; scope?: Scope; reveal: Open; inspector: ReturnType<typeof inspector> }
 
 function label(name: string) {
   if (name === 'sound/kickdepth') return 'Kick depth'
@@ -39,11 +40,11 @@ function dial(edit: Edit, field: Field, step: number, unit: string) {
     format: (x) => showNumber(x) + unit,
     set: (x) => {
       if (!edit.current()) return
-      if (field.insert) {
+      if (field.insert !== undefined) {
         const block = at(edit.form(), field.path)
         if (!block || !isList(block)) return
         edit.number(field.path, x, field.insert)
-        field.path += '/' + (block.length + 1)
+        field.path += '/' + (block.length + (field.insert ? 1 : 0))
         field.insert = undefined
       } else edit.number(field.path, x)
       value = x
@@ -78,6 +79,12 @@ function makeView(host: Host, name: string, compact: boolean): View {
     const summary = el('summary', '', el('span', '', key + ' ƒ'), result)
     summary.title = show(value)
     box.append(summary)
+    if ((path || name.startsWith('control/')) && number(value) !== undefined)
+      box.append(
+        button('Audition', 'formula', 'Compare changes to ' + key, () =>
+          host.inspector.focus(name, path, path ? key : 'value'),
+        ),
+      )
     if (scope) {
       const history: number[] = []
       const plot = trace('Recent values of ' + key)
@@ -130,7 +137,10 @@ function makeView(host: Host, name: string, compact: boolean): View {
         const current = at(edit.form(), path)
         if (!current || !isList(current)) return
         const params = new Map(
-          fields.map((f) => [f.key, f.insert ? f.fallback : (number(at(edit.form(), f.path)) ?? f.fallback)]),
+          fields.map((f) => [
+            f.key,
+            f.insert !== undefined ? f.fallback : (number(at(edit.form(), f.path)) ?? f.fallback),
+          ]),
         )
         const id = JSON.stringify([current[1], current[2], [...params.values()]])
         if (id === last) return
@@ -138,19 +148,19 @@ function makeView(host: Host, name: string, compact: boolean): View {
         plot.draw(shape(current, (key) => params.get(key) ?? 0))
       })
     }
-    if (kind === 'osc' && block[1] === 'table' && block[2] && isList(block[2])) {
+    if (group.harmonics) {
       const harmonics = el('div', 'harmonics')
-      block[2].forEach((value, i) => {
-        const pathToHarmonic = path + '/2/' + i
+      group.harmonics.forEach((f, i) => {
+        const { value, path: pathToHarmonic } = f
         if (typeof value !== 'number') {
-          harmonics.append(formula('H' + (i + 1), pathToHarmonic, value))
+          harmonics.append(formula(f.key, pathToHarmonic, value))
           return
         }
         const bar = el('input')
         bar.type = 'range'
-        bar.min = '-1'
-        bar.max = '1'
-        bar.step = '0.01'
+        bar.min = String(f.min)
+        bar.max = String(f.max)
+        bar.step = String(describeField(f, 'synth').step)
         bar.value = String(value)
         bar.setAttribute('aria-label', 'Harmonic ' + (i + 1))
         bar.addEventListener('input', () => edit.number(pathToHarmonic, bar.valueAsNumber))
@@ -163,15 +173,8 @@ function makeView(host: Host, name: string, compact: boolean): View {
         part.append(formula(f.key, f.path, f.value))
         continue
       }
-      const step = ['voices', 'octave', 'cutoff', 'down', 'tiles', 'panels', 'count', 'seed'].includes(f.key)
-        ? 1
-        : 0.001
-      const unit = ['rate', 'cutoff'].includes(f.key)
-        ? ' Hz'
-        : ['attack', 'release', 'decay', 'size'].includes(f.key) && formIsSynth
-          ? ' s'
-          : ''
-      part.append(dial(edit, f, step, unit))
+      const { step, unit } = describeField(f, formIsSynth ? 'synth' : groups.length ? 'instrument' : 'layer')
+      part.append(dial(edit, f, step, unit ? ' ' + unit : ''))
     }
     if (!groups.length) return part
     block.forEach((word, i) => {
@@ -199,7 +202,15 @@ function makeView(host: Host, name: string, compact: boolean): View {
     node.append(...groups.map(blockView))
   } else if (typeof form === 'number') {
     const { min, max, step, unit } = limits(name, form)
-    node.append(dial(edit, { key: label(name), min, max, value: form, fallback: form, path: '' }, step, unit ?? ''))
+    node.append(
+      dial(edit, { key: label(name), min, max, value: form, fallback: form, path: '' }, step, unit ? ' ' + unit : ''),
+    )
+    if (name.startsWith('control/'))
+      node.append(
+        button('Explore links', 'formula', 'See what this control changes', () =>
+          host.inspector.focus(name, '', 'value'),
+        ),
+      )
   } else if (typeof form === 'string' && ['key', 'scale', 'look/change'].includes(name)) {
     const choices = name === 'key' ? KEYS : name === 'scale' ? Object.keys(SCALES) : ['fade', 'melt', 'zoom', 'swirl']
     node.append(
@@ -290,12 +301,13 @@ function region(host: Host, node: HTMLElement, compact: boolean) {
 }
 
 export function board(env: LiveEnv, open?: Open, signals?: Scope['signals']) {
-  const host = { env, open, reveal, scope: signals ? { signals, lookup: env.form } : undefined }
+  const listening = inspector(env, signals)
+  const host = { env, open, reveal, inspector: listening, scope: signals ? { signals, lookup: env.form } : undefined }
   const transport = region(host, el('div', 'transport-values'), true)
   const tabs = el('nav', 'rack-tabs')
   const rack = region(host, el('div', 'patch-grid'), false)
   const jump = el('div', 'jump')
-  const panel = el('section', 'panel board', tabs, jump, rack.node)
+  const panel = el('section', 'panel board', listening.node, tabs, jump, rack.node)
   const rails = el('div', 'rails')
   const sections = ['Shared controls', 'Sound', 'Picture controls'].map((title) => {
     const part = region(host, el('div', 'sliders'), true)
@@ -339,6 +351,7 @@ export function board(env: LiveEnv, open?: Open, signals?: Scope['signals']) {
   }
   function refresh(next: Surface) {
     surface = next
+    listening.refresh()
     deps = JSON.stringify([next.names.filter((n) => n !== 'sound/volume'), env.fileNames()])
     transport.refresh(next.transport, deps)
     const lists = [next.shared, next.sound, next.looks]
@@ -351,7 +364,7 @@ export function board(env: LiveEnv, open?: Open, signals?: Scope['signals']) {
       'hidden',
       lists.every((list) => !list.length),
     )
-    panel.classList.toggle('hidden', !next.groups.length)
+    panel.classList.toggle('hidden', !next.groups.length && listening.node.hidden)
     const key = JSON.stringify(next.groups)
     if (key !== previous) {
       previous = key

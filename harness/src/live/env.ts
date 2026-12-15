@@ -13,6 +13,7 @@ const MODEL_FILE = /\.(glb|obj|stl)\?/
 const SOUND_FILE = /\.(wav|mp3|ogg|flac|m4a)\?/
 const VIDEO_FILE = /\.(mp4|webm)\?/
 
+type Snapshot = { texts: Record<string, string>; images: Record<string, string> }
 type Change = { name: string; text?: string | null; image?: string | null; from: string | null }
 
 export class LiveEnv {
@@ -30,7 +31,36 @@ export class LiveEnv {
   /** Marks the writes of this window, so their echo from the server is not applied a second time. */
   private readonly id = Math.random().toString(36).slice(2)
 
+  private trial?: { name: string; form: Ast }
   private constructor() {}
+
+  /** Only playback sees an audition. Editors keep their source while the player compares the two versions. */
+  audition(edit?: { name: string; after: string }): void {
+    const previous = this.trial?.name
+    this.trial = edit ? { name: edit.name, form: parse(edit.after) } : undefined
+    if (previous && previous !== edit?.name) for (const listener of this.listeners) listener(previous)
+    if (edit) for (const listener of this.listeners) listener(edit.name)
+  }
+
+  snapshot(): Record<string, string> {
+    return Object.fromEntries(this.texts)
+  }
+
+  async keep(change: { name: string; before: string; after: string }, expected: Record<string, string>): Promise<void> {
+    const { name, before, after } = change
+    if (this.texts.get(name) !== before || this.writes.has(name))
+      throw new Error('The source changed or is still saving. Try again.')
+    const response = await fetch('/live/entry/' + name + '?from=' + this.id, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ before, after, expected }),
+    })
+    if (!response.ok)
+      throw new Error(
+        response.status === 409 ? 'The source changed. Preview the new version first.' : 'Could not save this edit.',
+      )
+    if (this.texts.get(name) === before) this.apply(name, after)
+  }
 
   /** Reads the show from the server and follows its changes. */
   static async connect(): Promise<LiveEnv> {
@@ -38,10 +68,9 @@ export class LiveEnv {
     const response = await fetch('/live/all')
     if (!response.ok)
       throw new Error(`The show folder did not load (${response.status}). Start the app with "pnpm dev".`)
-    const all = (await response.json()) as { texts: Record<string, string>; images: Record<string, string> }
-    for (const [name, text] of Object.entries(all.texts)) env.apply(name, text)
-    for (const [name, address] of Object.entries(all.images)) env.images.set(name, address)
+    env.sync((await response.json()) as Snapshot)
     const events = new EventSource('/live/events')
+    events.addEventListener('snapshot', (event: MessageEvent<string>) => env.sync(JSON.parse(event.data) as Snapshot))
     events.addEventListener('message', (event: MessageEvent<string>) => {
       const change = JSON.parse(event.data) as Change
       if (change.image !== undefined) env.applyImage(change.name, change.image)
@@ -50,6 +79,16 @@ export class LiveEnv {
     events.addEventListener('open', () => env.tellLink(true))
     events.addEventListener('error', () => env.tellLink(false))
     return env
+  }
+
+  private sync(all: Snapshot): void {
+    for (const name of new Set([...this.texts.keys(), ...Object.keys(all.texts)])) {
+      if (!this.writes.has(name)) this.apply(name, Object.hasOwn(all.texts, name) ? all.texts[name]! : null)
+    }
+    for (const name of new Set([...this.images.keys(), ...Object.keys(all.images)])) {
+      const address = Object.hasOwn(all.images, name) ? all.images[name] : undefined
+      if (this.images.get(name) !== address) this.applyImage(name, address ?? null)
+    }
   }
 
   private tellLink(up: boolean): void {
@@ -139,7 +178,8 @@ export class LiveEnv {
     return this.texts.get(name)
   }
 
-  readonly form = (name: string): Ast | undefined => this.forms.get(name)
+  readonly form = (name: string): Ast | undefined =>
+    this.trial?.name === name ? this.trial.form : this.forms.get(name)
 
   /** Changes an entry here at once, and writes its file a moment later (a slider sends many values). */
   set(name: string, text: string): void {
@@ -156,6 +196,7 @@ export class LiveEnv {
 
   remove(name: string): void {
     clearTimeout(this.writes.get(name))
+    this.writes.delete(name)
     this.apply(name, null)
     void fetch(`/live/entry/${name}?from=${this.id}`, { method: 'DELETE' })
   }
@@ -172,7 +213,7 @@ export class LiveEnv {
 
   /** The value of a number entry now. A fault gives `fallback` and goes in `faults`. */
   number(name: string, signals: Scope['signals'], fallback = 0): number {
-    const form = this.forms.get(name)
+    const form = this.form(name)
     if (form === undefined) return fallback
     // A sample player is a number that the caller has under its name: 1 when its sound starts, then it falls.
     if (isList(form) && form[0] === 'sample') return signals[name] ?? 0

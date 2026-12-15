@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parse } from '../lisp/parse'
-import { groupsOf, sourceOf } from './forms'
+import { groupsOf, sourceOf } from '../core/forms'
 import { patchOf } from '../live/synth'
 
 describe('controls from forms', () => {

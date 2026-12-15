@@ -42,12 +42,16 @@ function perTrack<T>(read: (track: Track) => T): Record<Track, T> {
 }
 
 /** The sound settings now. A setting can follow the music, so read them again on each step. */
+export function tempoOf(env: LiveEnv, signals: Scope['signals']): number {
+  return clamp(env.number('tempo', signals, 122), 40, 220)
+}
+
 export function readSound(env: LiveEnv, signals: Scope['signals']): Sound {
   const unit = (name: string, fallback: number): number => clamp(env.number(name, signals, fallback), 0, 1)
   const key = KEYS.indexOf(env.word('key', 'a') as (typeof KEYS)[number])
   const scale = env.word('scale', 'phrygian')
   return {
-    bpm: clamp(env.number('tempo', signals, 122), 40, 220),
+    bpm: tempoOf(env, signals),
     swing: clamp(env.number('swing', signals, 0), 0, 0.9),
     root: key < 0 ? 9 : key,
     scale: scale in SCALES ? (scale as ScaleName) : 'phrygian',

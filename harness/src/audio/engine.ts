@@ -396,6 +396,12 @@ export class Engine {
     return strip
   }
 
+  /** The fader reaches sounding notes independently of the note scheduler. */
+  setTrim(name: string, value: number): void {
+    const gain = this.strip(name).input.gain
+    gain.setTargetAtTime(Math.min(1, Math.max(0, value)), this.ctx.currentTime, 0.012)
+  }
+
   /** Sets the mixer strip of one instrument of the band. `pump` is how much of it gets quiet on each kick. */
   setStrip(name: string, settings: StripSettings, time: number): void {
     const strip = this.strip(name)

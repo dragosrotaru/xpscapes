@@ -79,13 +79,13 @@ function readAll(): Show {
   return { texts, images }
 }
 
-function body(request: IncomingMessage): Promise<string> {
+function body(request: IncomingMessage, limit = MAX_BYTES): Promise<string> {
   return new Promise((resolve, reject) => {
     let text = ''
     request.setEncoding('utf8')
     request.on('data', (chunk: string) => {
       text += chunk
-      if (text.length > MAX_BYTES) reject(new Error('too large'))
+      if (text.length > limit) reject(new Error('too large'))
     })
     request.on('end', () => resolve(text))
     request.on('error', reject)
@@ -145,7 +145,9 @@ function attach(middlewares: Connect.Server): void {
     }
     if (request.method === 'GET' && url.pathname === '/events') {
       response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' })
-      response.write(': open\n\n')
+      // This is also the catch-up point for clients reconnecting after missed file events.
+      const snapshot = { texts: Object.fromEntries(known.texts), images: Object.fromEntries(known.images) }
+      response.write('event: snapshot\ndata: ' + JSON.stringify(snapshot) + '\n\n')
       listeners.add(response)
       request.on('close', () => listeners.delete(response))
       return
@@ -189,6 +191,46 @@ function attach(middlewares: Connect.Server): void {
       if (!NAME.test(name)) return send(400, 'bad name')
       const path = join(LIVE, ...name.split('/')) + EXTENSION
       const from = url.searchParams.get('from')
+      if (request.method === 'PATCH') {
+        // A browser may have missed a file watch event. Check disk again before accepting the edit.
+        body(request, MAX_BYTES * 16).then(
+          (data) => {
+            try {
+              const { before, after, expected } = JSON.parse(data)
+              if (
+                typeof before !== 'string' ||
+                typeof after !== 'string' ||
+                !expected ||
+                typeof expected !== 'object' ||
+                !after.trim() ||
+                after.length > MAX_BYTES
+              )
+                return send(400, 'bad edit')
+              const current = readAll()
+              if (
+                current.texts.get(name) !== before ||
+                Object.entries(expected).some(([key, text]) => current.texts.get(key) !== text)
+              ) {
+                rescan()
+                return send(409, 'source changed')
+              }
+              const raw = readFileSync(path, 'utf8')
+              if (raw.trim() !== before) return send(409, 'source changed')
+              writeFileSync(
+                path,
+                raw.slice(0, raw.length - raw.trimStart().length) + after.trim() + raw.slice(raw.trimEnd().length),
+              )
+              known.texts.set(name, after.trim())
+              tell({ name, text: after.trim(), from })
+              send(204)
+            } catch {
+              return send(400, 'bad edit')
+            }
+          },
+          () => send(413, 'too large'),
+        )
+        return
+      }
       if (request.method === 'PUT') {
         body(request).then(
           (text) => {

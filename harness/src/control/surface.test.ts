@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { parse } from '../lisp/parse'
 import type { LiveEnv } from '../live/env'
 import { editEntry } from './editor'
-import { layersOf, sourceOf, groupsOf } from './forms'
+import { layersOf, sourceOf, groupsOf } from '../core/forms'
 import { surfaceOf } from './surface'
 import { shape } from './plots'
 

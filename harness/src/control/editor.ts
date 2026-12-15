@@ -1,6 +1,6 @@
 import { isList, isText, parse, show, showNumber, type Ast } from '../lisp/parse'
 import type { LiveEnv } from '../live/env'
-import { sourceOf } from './forms'
+import { sourceOf } from '../core/forms'
 import { button, el } from './ui'
 
 export type Open = (name: string) => void

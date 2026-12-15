@@ -49,7 +49,9 @@ const TV_GONE_AFTER_MS = 5000
 const TV_MUST_ANSWER_MS = 5000
 const TV_NOT_LINKED =
   'The TV window did not connect. The two windows must be in the same browser. ' +
-  'Close the TV window, open http://localhost:5181 in Google Chrome, and click "Open TV window" there.'
+  'Close the TV window, open ' +
+  location.origin +
+  ' in Google Chrome, and click "Open TV window" there.'
 const CODE_APPLIES_AFTER_MS = 250
 /** A control that a form computes shows its value this often. */
 const COMPUTED_SHOWS_EVERY_MS = 150
@@ -229,10 +231,11 @@ async function start(): Promise<void> {
         if (!hit) continue
         const number = (key: string, fallback: number): number =>
           Math.min(1, Math.max(0, numberOf(instrument, key, fallback, here)))
+        engine.setTrim(name, env.number('level/' + name, scope, 1))
         engine.setStrip(
           name,
           {
-            level: number('level', 0.8) * env.number(`level/${name}`, scope, 1),
+            level: number('level', 0.8),
             pan: numberOf(instrument, 'pan', 0, here),
             hall: number('hall', 0),
             echo: number('echo', 0),
@@ -1042,7 +1045,11 @@ async function start(): Promise<void> {
 
   // One repaint for a group of changes: a reset sends each entry.
   let repaint = false
-  env.onChange(() => {
+  env.onChange((key) => {
+    if (engine && (key.startsWith('level/band/') || key.startsWith('mute/band/'))) {
+      const name = key.slice(key.indexOf('/') + 1)
+      engine.setTrim(name, env.number('mute/' + name, signals, 0) > 0.5 ? 0 : env.number('level/' + name, signals, 1))
+    }
     if (repaint) return
     repaint = true
     requestAnimationFrame(() => {

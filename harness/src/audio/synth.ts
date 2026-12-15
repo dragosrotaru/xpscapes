@@ -49,6 +49,12 @@ export class Synth {
         filter.Q.value = effect.res * 12
         if (effect.depth) modulate(filter.detune, effect.rate, effect.depth * 1200)
         tail = tail.connect(filter)
+      } else if (effect.kind === 'pan') {
+        const panner = ctx.createStereoPanner()
+        panner.pan.value = effect.position
+        const width = effect.depth * (1 - Math.abs(effect.position))
+        if (width) modulate(panner.pan, effect.rate, width)
+        tail = tail.connect(panner)
       } else if (effect.kind === 'drive') {
         const drive = ctx.createWaveShaper()
         drive.curve = Float32Array.from({ length: 1025 }, (_, i) => Math.tanh((i / 512 - 1) * (1 + effect.amount * 12)))

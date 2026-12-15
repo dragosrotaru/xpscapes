@@ -11,7 +11,7 @@ pnpm install
 pnpm harness
 ```
 
-1. Open the control window in Google Chrome: `open -a "Google Chrome" http://localhost:5181`. The visuals use WebGPU, so a browser with no WebGPU does not show the picture.
+1. Open the address that the harness prints in Google Chrome. The default is `http://localhost:5181`. Each worktree can use a different port. The visuals use WebGPU, so a browser with no WebGPU does not show the picture.
 2. Set AirPlay to "Use As Separate Display", not to mirror. The TV must be a second screen.
 3. Click "Open TV window", then click in that window for full screen. Chrome asks one time for the permission to manage windows on all displays. With it, the window opens on the TV.
 4. Press Space.
@@ -163,6 +163,33 @@ A slider can show a default. The first change adds the option to the file. The m
 Click ↗ to open an entry in Code. The view below the text follows the structure of the expression. Change a number or text there, or follow a name to its file.
 Use Code to change the structure of an expression.
 
+### Audition and recording
+
+Press Play in the control window. In Audition, select a control and move the slider or type a value. The list shows which values change. This preview stays in this window. The TV and other players get the change when you click **Keep edit**. The other sliders on the board still write directly to the live files.
+
+In Aurora, select the filter cutoff in `synth/veil`. Type `1740` and press Tab.
+
+- **Shared · light** sets `control/light` to 0.8. The filter opens, the bells change and the mist increases. The shared choice is available when the formula is linear in one numeric control.
+- **veil only** changes the constant in the filter formula. Light still controls the filter. Each track that uses Veil gets the new cutoff on its next note.
+- **Hear original** and **Hear edit** switch between the two versions. **View proposed source** shows the exact entry. **Cancel** drops the preview.
+- **Keep edit** writes one entry in `live/`. The server checks the entry and its known links for changes first. **Undo** restores the last entry you kept in this window if that entry still has the expected text.
+
+Click **Explore links** under a numeric control such as Light. Click **Record move**, move the slider, then click **Finish take**. The result is a Lisp expression. It uses up to six bars in steps of a sixteenth note. Restart playback to hear it from bar zero. The last value holds. Click **Keep edit** to replace the number with the expression.
+
+### Read or copy an instrument from the terminal
+
+Run these commands in `harness/` with Node 24. They use the same control descriptions as the board. Each command prints JSON.
+
+```bash
+pnpm --silent scape shows/aurora --entry control/light
+pnpm --silent scape shows/aurora --control 'synth/veil#/3:cutoff' --value 1740 --shared
+pnpm --silent scape shows/aurora --entry band/pad --export /tmp/aurora-pad
+```
+
+Omit `--entry` to list the whole show. The control ID includes the position of a form. Read the ID again after a change to the structure. Use `--bars 2.5` to set a time for the calculation. A value request shows the proposed edit and leaves the files unchanged. Omit `--shared` for a local edit.
+
+Export needs a new folder. It copies the selected entry and the files it names, including indirect links. In this example it copies Pad, Veil and Light. The receiving show supplies global settings such as tempo. The original licences still apply to media.
+
 ### Synths
 
 A file in `synth/` defines a sound. Use its name as the kind in a band entry.
@@ -183,7 +210,7 @@ A chord can have up to eight notes. Use 0 to include the root.
 The harness mixes one to four sources. It applies up to six effects in the order in the file.
 One optional envelope sets the volume after the effects.
 The harness reads number forms at each hit. A fault keeps the last good sound.
-Notes that already play keep their settings. The filter, chorus and tremolo move during the note.
+Notes that already play keep their settings. The filter, chorus, pan and tremolo can move during the note. The mixer level also changes notes that already play.
 In `shows/aurora`, change `control/light` from 0 to 1 to increase the mist, open the filter and brighten the bells.
 
 - `(osc sine)` also takes `saw`, `triangle`, `square` or `table`. In `(osc table (1 0.4 0.1))`, each number sets a harmonic, from the first up to the 64th. Use levels from -1 to 1.
@@ -192,6 +219,7 @@ In `shows/aurora`, change `control/light` from 0 to 1 to increase the mist, open
 - `(grain assets/wolf :position 0.5 :spread 0.2 :size 0.12 :density 16)` plays short pieces of a sample. Position and total random spread are fractions of the available start range. Size is in seconds (0.01 to 1). Density is pieces per second per pitch (1 to 60). Middle C gives the original speed. The first hit can be silent while the sample loads.
 - `filter` takes `lowpass`, `highpass` or `bandpass`. Set `:cutoff` in Hz, `:res` from 0 to 1 and `:depth` in octaves (0 to 8).
 - `chorus` and `tremolo` take `:depth` from 0 to 1. They and the filter take `:rate` in Hz. `drive` takes `:amount` from 0 to 1.
+- `(pan :position 0 :depth 0.5 :rate 0.25)` moves the sound from side to side. Position goes from -1 (left) to 1 (right). Depth sets the fraction of the distance to the nearer side. At 0 the position stays fixed. Rate is in Hz.
 - `env` takes attack, decay and release in seconds. Sustain is a level from 0 to 1. Release starts at the end of the gate.
 
 The harness holds a gate for up to 30 seconds. It schedules up to 256 grains per hit.

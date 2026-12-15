@@ -1,7 +1,7 @@
-import { LAYER_NAMES } from '../lisp/compile'
-import { layerDefaults } from '../lisp/layers'
-import { isList, parse, showNumber, type Ast, type Span } from '../lisp/parse'
-import { readBlock, type Parameter } from '../live/synth'
+import { LAYER_NAMES } from '../lisp/compile.ts'
+import { layerDefaults, layerAmount } from '../lisp/layers.ts'
+import { isList, parse, splitArguments, showNumber, type Ast, type Span } from '../lisp/parse.ts'
+import { readBlock, type Parameter } from './synth.ts'
 
 export function sourceOf(text: string) {
   const spans = new Map<string, Span>()
@@ -13,15 +13,39 @@ export function sourceOf(text: string) {
   function change(path: string, value: number, key?: string) {
     const span = spans.get(path)!
     const number = showNumber(value)
-    return key
-      ? text.slice(0, span.end - 1) + ' :' + key + ' ' + number + text.slice(span.end - 1)
+    return key !== undefined
+      ? text.slice(0, span.end - 1) + (key ? ' :' + key : '') + ' ' + number + text.slice(span.end - 1)
       : replace(path, number)
   }
-  return { form, change, replace }
+  return { form, spans, change, replace }
 }
 
+/** The empty insert key appends a positional argument. Omitted insert means replace a token. */
 export type Field = Parameter & { value: Ast; path: string; insert?: string }
-export type Group = { title: string; fields: Field[]; path: string; block: readonly Ast[] }
+export function describeField(field: Field, role: 'synth' | 'instrument' | 'layer') {
+  const { key } = field
+  const unit =
+    role === 'synth' && ['rate', 'cutoff'].includes(key)
+      ? 'Hz'
+      : role === 'synth' && ['attack', 'release', 'decay', 'size'].includes(key)
+        ? 's'
+        : key === 'pitch'
+          ? 'semitones'
+          : key === 'gate'
+            ? 'steps'
+            : key === 'bars' || key === 'loop'
+              ? 'bars'
+              : ''
+  const step = /^H\d+$/.test(key)
+    ? 0.01
+    : ['voices', 'octave', 'cutoff', 'down', 'tiles', 'panels', 'count', 'seed'].includes(key)
+      ? 1
+      : 0.001
+  const timing = role === 'layer' ? 'frame' : 'note'
+  return { unit, step, timing }
+}
+
+export type Group = { title: string; fields: Field[]; harmonics?: Field[]; path: string; block: readonly Ast[] }
 
 export function groupsOf(name: string, form: Ast): Group[] {
   if (!isList(form)) return []
@@ -33,7 +57,18 @@ export function groupsOf(name: string, form: Ast): Group[] {
         ? { ...p, value: p.fallback, path, insert: p.key }
         : { ...p, value: block[index + 1]!, path: path + '/' + (index + 1) }
     })
-    groups.push({ title, fields, path, block })
+    const harmonics =
+      block[0] === 'osc' && block[1] === 'table' && isList(block[2]!)
+        ? block[2]!.map((value, i) => ({
+            key: 'H' + (i + 1),
+            value,
+            path: path + '/2/' + i,
+            min: -1,
+            max: 1,
+            fallback: 0,
+          }))
+        : undefined
+    groups.push({ title, fields, path, block, harmonics })
   }
   if (form[0] === 'synth') {
     form.slice(1).forEach((block, i) => {
@@ -42,9 +77,10 @@ export function groupsOf(name: string, form: Ast): Group[] {
       const info = readBlock(block, { signals: {}, lookup: () => undefined }, (p) => params.push(p))
       const label =
         info.kind === 'osc' ? info.wave : info.kind === 'filter' ? info.type : info.kind === 'grain' ? info.sound : ''
-      group(`${i + 1} · ${info.kind} ${label}`, block, '/' + (i + 1), params)
+      group(`${i + 1} · ${info.kind} ${label}`.trimEnd(), block, '/' + (i + 1), params)
     })
   } else if (name.startsWith('band/') || name.startsWith('play/')) {
+    splitArguments(form.slice(1))
     const band = name.startsWith('band/')
     const params: Parameter[] = []
     function add(key: string, fallback: number, min = 0, max = 1) {
@@ -89,6 +125,10 @@ export function layersOf(form: Ast) {
       ? layerDefaults[title as keyof typeof layerDefaults]
       : {}
     const fields: Field[] = []
+    const args = splitArguments(block.slice(1))
+    const amount = layerAmount[title]
+    if (amount !== undefined && !args.plain.length)
+      fields.push({ key: 'amount', path, insert: '', min: 0, max: 1, fallback: amount, value: amount })
     function field(key: string, value: Ast, index: number) {
       const [min, max] = layerRange(title, key, typeof value === 'number' ? value : 0)
       fields.push({
@@ -161,4 +201,24 @@ function layerRange(title: string, key: string, value: number): [number, number]
     max = 24
   else if (['glow', 'heat', 'peaks', 'swell', 'speed'].includes(key) || title === 'bright') max = 4
   return [Math.min(min, value), Math.max(max, value)]
+}
+
+export function limits(name: string, value: number) {
+  switch (name) {
+    case 'tempo':
+      return { min: 40, max: 220, step: 1, unit: 'bpm' }
+    case 'swing':
+      return { min: 0, max: 0.9, step: 0.01 }
+    case 'look/auto':
+      return { min: 0, max: 64, step: 1, unit: 'bars' }
+    case 'look/delay':
+      return { min: 0, max: 2500, step: 1, unit: 'ms' }
+    case 'look/trail-turn':
+    case 'look/trail-zoom':
+      return { min: -0.1, max: 0.1, step: 0.001 }
+    case 'look/melt':
+      return { min: 0, max: 2, step: 0.001 }
+  }
+  const size = Math.min(Number.MAX_VALUE, Math.max(1, 10 ** Math.ceil(Math.log10(Math.abs(value) || 1))))
+  return { min: value < 0 ? -size : 0, max: size, step: size / 1000 }
 }

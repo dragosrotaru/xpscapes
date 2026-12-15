@@ -1,4 +1,4 @@
-import type { Ast } from './parse'
+import type { Ast } from './parse.ts'
 
 /** Layer options used by both the compiler and the controls. */
 export const layerDefaults = {
@@ -50,3 +50,6 @@ export const layerDefaults = {
   bulb: { power: 8, turn: ['*', 0.3, 'time'], tilt: 0.3, far: 2.6, shift: 0 },
   sponge: { forward: ['*', 0.5, 'time'], turn: 0, tilt: 0, roll: 0, twist: 0, shift: 0 },
 } satisfies Record<string, Record<string, Ast>>
+
+/** Optional positional amounts accepted by the picture compiler. */
+export const layerAmount: Partial<Record<string, number>> = { columns: 0.7, mist: 0.5, steam: 0.5 }

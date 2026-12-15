@@ -321,3 +321,133 @@ summary:focus-visible {
   border: 1px solid var(--line);
   color: var(--text);
 }
+
+.listening {
+  border-bottom: 1px solid var(--line);
+  padding: 11px 0 14px;
+  margin-bottom: 3px;
+  min-width: 0;
+}
+.listen-header,
+.listen-options,
+.listen-actions,
+.listen-target {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+.listen-header strong {
+  color: var(--signal);
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  font: 600 11px var(--mono);
+}
+.listen-header select,
+.listen-target input[type='number'] {
+  background: var(--panel);
+  color: var(--gold-bright);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font: 12px var(--mono);
+  padding: 7px;
+  max-width: 100%;
+  min-width: 0;
+}
+.listen-header select {
+  flex: 1 1 190px;
+}
+.listen-options:not(:empty),
+.listen-target,
+.listen-actions {
+  margin-top: 9px;
+}
+.listen-target input[type='range'] {
+  flex: 1 1 100px;
+  min-width: 0;
+  accent-color: var(--signal);
+}
+.listen-target input[type='number'] {
+  width: 86px;
+  font-weight: 600;
+  font-size: 15px;
+}
+.listen-target span,
+.listen-context,
+.listen-result,
+.listen-source summary {
+  font: 12px/1.5 var(--mono);
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.listen-context {
+  margin: 6px 0;
+}
+.listening button {
+  font: 500 12px/1.4 system-ui;
+  padding: 6px 10px;
+  text-transform: capitalize;
+  letter-spacing: normal;
+  min-height: 30px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--dim);
+}
+.listening button[aria-pressed='true'],
+.listening button:hover {
+  border-color: var(--signal);
+  color: var(--signal);
+  background: rgb(130 223 203 / 0.07);
+}
+.listening .keep-edit {
+  background: var(--signal);
+  color: #101816;
+}
+.routes {
+  display: grid;
+  gap: 2px;
+}
+.listen-route {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 10px;
+  align-items: center;
+  padding: 5px 8px;
+  background: rgb(255 255 255 / 0.034);
+  font: 12px var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.listen-route span:first-child {
+  overflow-wrap: anywhere;
+  color: var(--text);
+  text-transform: capitalize;
+}
+.listen-route span:nth-child(2) {
+  color: var(--gold-bright);
+}
+.listen-route strong,
+.listen-result {
+  color: var(--signal);
+}
+.listen-result:not(:empty),
+.listen-source {
+  margin-top: 8px;
+}
+.listen-source summary {
+  cursor: pointer;
+}
+.listen-source pre {
+  font: 12px/1.6 var(--mono);
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--text);
+  user-select: text;
+}
+@media (pointer: coarse) {
+  .listening button,
+  .listening select,
+  .listen-target input {
+    min-height: 44px;
+  }
+}

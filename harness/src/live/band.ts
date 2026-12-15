@@ -48,16 +48,24 @@ export type Instrument = {
   parts: readonly string[]
 }
 
-const cache = new Map<string, { text: string | undefined; instrument: Instrument | undefined }>()
+type Cached = { form: Ast | undefined; sample?: string; address?: string; instrument?: Instrument }
+const caches = new WeakMap<LiveEnv, Map<string, Cached>>()
 
 /** Reads a band entry. A form with a fault gives nothing and goes in the faults of the show. */
 export function readInstrument(env: LiveEnv, name: string): Instrument | undefined {
-  const text = env.text(name)
-  const known = cache.get(name)
-  if (known && known.text === text) return known.instrument
+  let cache = caches.get(env)
+  if (!cache) {
+    cache = new Map()
+    caches.set(env, cache)
+  }
+  let form: Ast | undefined
   let instrument: Instrument | undefined
+  let sample: string | undefined
   try {
-    const form = env.form(name)
+    form = env.form(name)
+    const known = cache.get(name)
+    if (known && known.form === form && (!known.sample || env.sound(known.sample) === known.address))
+      return known.instrument
     const kind = form !== undefined && isList(form) ? form[0] : undefined
     if (
       form === undefined ||
@@ -74,6 +82,7 @@ export function readInstrument(env: LiveEnv, name: string): Instrument | undefin
       if (!OPTIONS.includes(key)) throw new LispError(`"${kind}" has no ":${key}".`)
     }
     const sound = args.plain[0]
+    if (kind === 'sample' && typeof sound === 'string') sample = sound
     if (kind === 'sample' && (typeof sound !== 'string' || env.sound(sound) === undefined)) {
       throw new LispError('"sample" needs the name of a sound file of the show, as assets/whinny.')
     }
@@ -92,7 +101,7 @@ export function readInstrument(env: LiveEnv, name: string): Instrument | undefin
   } catch (error) {
     env.fault(name, error)
   }
-  cache.set(name, { text, instrument })
+  cache.set(name, { form, instrument, sample, address: sample ? env.sound(sample) : undefined })
   return instrument
 }
 

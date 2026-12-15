@@ -1,6 +1,6 @@
-import { layerDefaults } from './layers'
-import { CONSTANTS, OPS, PLACES, SIGNALS, table } from './ops'
-import { isList, isText, LispError, show as write, splitArguments, type Arguments, type Ast } from './parse'
+import { layerDefaults, layerAmount } from './layers.ts'
+import { CONSTANTS, OPS, PLACES, SIGNALS, table } from './ops.ts'
+import { isList, isText, LispError, show as write, splitArguments, type Arguments, type Ast } from './parse.ts'
 
 /**
  * Turns the picture form of the show into WGSL, the language of the graphics card.
@@ -81,11 +81,13 @@ class Compiler {
   readonly models: ModelUse[] = []
   readonly videos: VideoUse[] = []
 
-  constructor(
-    private readonly show: Show,
-    private readonly slots: string[],
-    private readonly images: string[],
-  ) {
+  private readonly show: Show
+  private readonly slots: string[]
+  private readonly images: string[]
+  constructor(show: Show, slots: string[], images: string[]) {
+    this.show = show
+    this.slots = slots
+    this.images = images
     this.lookup = show.lookup
   }
 
@@ -300,15 +302,15 @@ const LAYERS: Record<string, LayerForm> = table({
   columns: (c, args, name) => {
     count(args, name, 0, 1)
     const n = options(c, args, name, layerDefaults.columns)
-    return `return columnsLayer(p, ${c.number(args.plain[0] ?? 0.7)}, ${n.width}, ${n.glow});`
+    return `return columnsLayer(p, ${c.number(args.plain[0] ?? layerAmount[name]!)}, ${n.width}, ${n.glow});`
   },
   mist: (c, args, name) => {
     count(args, name, 0, 1)
-    return `return mistLayer(p, ${c.number(args.plain[0] ?? 0.5)});`
+    return `return mistLayer(p, ${c.number(args.plain[0] ?? layerAmount[name]!)});`
   },
   steam: (c, args, name) => {
     count(args, name, 0, 1)
-    return `return steamLayer(p, ${c.number(args.plain[0] ?? 0.5)});`
+    return `return steamLayer(p, ${c.number(args.plain[0] ?? layerAmount[name]!)});`
   },
   /** `(shade value)` or `(shade value cover)`: a colour of the palette, 0 is the shadow and 1 is the highlight. */
   shade: (c, args, name) => {

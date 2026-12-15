@@ -91,23 +91,3 @@ export function surfaceOf(env: Pick<LiveEnv, 'names' | 'form'>, slot: number) {
   }
 }
 export type Surface = ReturnType<typeof surfaceOf>
-
-export function limits(name: string, value: number) {
-  switch (name) {
-    case 'tempo':
-      return { min: 40, max: 220, step: 1, unit: ' bpm' }
-    case 'swing':
-      return { min: 0, max: 0.9, step: 0.01 }
-    case 'look/auto':
-      return { min: 0, max: 64, step: 1, unit: ' bars' }
-    case 'look/delay':
-      return { min: 0, max: 2500, step: 1, unit: ' ms' }
-    case 'look/trail-turn':
-    case 'look/trail-zoom':
-      return { min: -0.1, max: 0.1, step: 0.001 }
-    case 'look/melt':
-      return { min: 0, max: 2, step: 0.001 }
-  }
-  const size = Math.min(Number.MAX_VALUE, Math.max(1, 10 ** Math.ceil(Math.log10(Math.abs(value) || 1))))
-  return { min: value < 0 ? -size : 0, max: size, step: size / 1000 }
-}

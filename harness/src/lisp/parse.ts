@@ -110,6 +110,7 @@ export function splitArguments(items: readonly Ast[]): Arguments {
     if (typeof item === 'string' && item.startsWith(':')) {
       const value = items[i + 1]
       if (value === undefined) throw new LispError(`"${item}" has no value after it.`)
+      if (named.has(item.slice(1))) throw new LispError(`"${item}" occurs twice. Keep one value.`)
       named.set(item.slice(1), value)
       i += 1
     } else {
