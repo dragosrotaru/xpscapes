@@ -1,0 +1,2 @@
+; A horse, near the end of each 8th bar.
+(sample assets/whinny :when (x . . . . . . . . . . . . . . .) :level 0.5 :hall 0.5)

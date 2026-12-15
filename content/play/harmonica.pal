@@ -1,0 +1,2 @@
+; A harmonica phrase, 8 bars long, each 16 bars. It is in A minor, like the show.
+(sample assets/harmonica-a :when (* (= step 0) (= (mod (floor bars) 16) 4)) :level 0.5 :hall 0.6)

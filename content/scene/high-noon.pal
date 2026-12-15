@@ -1,0 +1,14 @@
+; High noon. A white sky, the land, and the things a rider leaves: a hat, a wheel, a skull, a star.
+(stack
+  (shade (+ 0.62 (* 0.3 (smoothstep 1 -0.4 y))))
+  ; the sun, with rays that turn
+  (move 0 0.6 (light (+ (* 0.9 (< r 0.13)) (* 0.25 (smoothstep 0.9 0.1 r) (+ 0.6 (* 0.4 (sin (+ (* 14 a) (* 0.5 time)))))))))
+  (shade 0.3 (< y -0.3))
+  land
+  (move 1.2 -0.05 (zoom 0.7 windmill))
+  ; the skull of a beast from the badlands, a real fossil. It rocks a little.
+  (move -1.05 -0.45 (rotate (* 0.04 (sin (* 0.8 time))) (zoom 0.62 (model assets/skull :tilt -1.5708 :light 0.9))))
+  ; a wagon wheel that rolls across
+  (move (- 2.4 (mod (* 0.25 time) 4.8)) -0.5 (rotate (* -1.2 time) (zoom 0.4 (model assets/wagon-wheel :turn 0.35 :light 0.9))))
+  ; the hat. It turns slowly and jumps on each kick.
+  (move 0 (+ -0.02 (* 0.05 kick)) (zoom 1.0 (model assets/hat :turn (* 0.35 time) :tilt 0.42 :light 0.9))))

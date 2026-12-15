@@ -1,1 +1,7 @@
-(stack (oculus :panels 18 :eye (+ 0.1 (* 0.2 control/glow))) (rings :glow control/glow) (mist control/glow))
+; The picture. The layers go from the back to the front.
+(stack
+  scene
+  ; dust that lies low and moves with the wind
+  (mist look/mist)
+  ; the card of the game, in front of everything
+  )
