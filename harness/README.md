@@ -10,7 +10,7 @@ The program that plays a Scape: a live music and visuals instrument in the brows
 
 ```bash
 pnpm install
-pnpm --dir harness dev
+pnpm harness
 ```
 
 Open `http://localhost:5181` in Google Chrome and press Space.
