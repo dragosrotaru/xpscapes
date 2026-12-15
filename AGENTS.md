@@ -12,6 +12,7 @@ This repository is XP Scapes. Read [docs/concept.md](docs/concept.md) first: it 
 - **Docs hold facts, not tasks.** A doc has no todo list and no plan. A list of large ideas with no date goes under a heading that ends in `FUTURE_TASK`.
 - **Document only what the code does not show.** Update or delete a stale fact when you touch its subject.
 - **Run the checks of the harness from its folder** before a commit: `pnpm format:check`, `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm build`. The root lint and format checks skip `harness/`.
+- **Only the owner merges.** Each change goes to `main` through a pull request. A pull request from another person needs the approval of the owner ([.github/CODEOWNERS](.github/CODEOWNERS)), and that person cannot merge it without the approval.
 - **Art from the web must be free to use.** [harness/AGENTS.md](harness/AGENTS.md) has the rule.
 
 ---
