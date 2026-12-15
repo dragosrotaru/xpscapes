@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import { contentPath, readContent, scapeTitle } from '../content'
 import { compilePicture } from './lisp/compile'
 import { parse } from './lisp/parse'
+import { readSong, songNumbers } from './live/song'
 
 describe('one Scape per branch', () => {
   it('uses a nonempty, quoted name', () => {
@@ -30,6 +31,15 @@ describe('one Scape per branch', () => {
     const { texts, files } = readContent()
     if (!texts.picture) return
     const forms = new Map(Object.entries(texts).map(([name, text]) => [name, parse(text)]))
+    const parts = readSong({
+      form: (name) => forms.get(name),
+      clear: () => {},
+      fault: (_, error) => {
+        throw error
+      },
+    })
+    const signals: Record<string, number> = {}
+    songNumbers(parts, 0, signals)
     const picture = compilePicture(
       forms.get('picture')!,
       {
@@ -37,7 +47,7 @@ describe('one Scape per branch', () => {
         isImage: (name) => /\.(png|jpg|jpeg|webp|gif|svg)$/.test(files.get(name) ?? ''),
         isModel: (name) => /\.(glb|obj|stl)$/.test(files.get(name) ?? ''),
         isVideo: (name) => /\.(mp4|webm)$/.test(files.get(name) ?? ''),
-        isWord: () => false,
+        isWord: (name) => typeof signals[name] === 'number',
       },
       [],
       [],

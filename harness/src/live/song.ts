@@ -10,7 +10,7 @@ import type { LiveEnv } from './env'
 export type Part = { name: string; bars: number }
 
 /** The parts of the song, or an empty list when the Scape has no entry `song` or the entry has a fault. */
-export function readSong(env: LiveEnv): Part[] {
+export function readSong(env: Pick<LiveEnv, 'form' | 'clear' | 'fault'>): Part[] {
   const form = env.form('song')
   if (form === undefined || !isList(form)) return []
   const parts: Part[] = []
