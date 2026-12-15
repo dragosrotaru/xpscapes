@@ -6,7 +6,7 @@ The public website of XP Scapes: a Next.js app, hosted on Vercel.
 
 ```bash
 pnpm install
-pnpm --dir site dev
+pnpm site
 ```
 
 Open `http://localhost:3000`.

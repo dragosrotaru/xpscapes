@@ -7,7 +7,8 @@ The show is a folder of small Lisp files. A change to a file changes the show th
 ## Run
 
 ```bash
-pnpm --dir xpscapes dev
+pnpm install
+pnpm harness
 ```
 
 1. Open the control window in Google Chrome: `open -a "Google Chrome" http://localhost:5181`. The visuals use WebGPU, so a browser with no WebGPU does not show the picture.
