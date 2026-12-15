@@ -1,0 +1,11 @@
+:root {
+  --carbon: #18191D;
+  --graphite: #292B30;
+  --acid-green: #C1FF00;
+  --hot-pink: #FF168F;
+  --electric-blue: #246BFF;
+  --soft-white: #E9EAEE;
+  --worlds: var(--acid-green);
+  --live: var(--hot-pink);
+  --signal: var(--electric-blue);
+}
