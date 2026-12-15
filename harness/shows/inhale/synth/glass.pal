@@ -1,0 +1,4 @@
+(synth
+  (osc sine :fm (* 3 control/light) :ratio 3.01)
+  (tremolo :rate 4 :depth 0.2)
+  (env :attack 0.008 :decay 0.3 :sustain 0.1 :release 0.8))

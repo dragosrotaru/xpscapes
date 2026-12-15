@@ -235,7 +235,12 @@ function attach(middlewares: Connect.Server): void {
         body(request).then(
           (text) => {
             mkdirSync(dirname(path), { recursive: true })
-            writeFileSync(path, text.trim() + '\n')
+            try {
+              writeFileSync(path, text.trim() + '\n', { flag: request.headers['if-none-match'] === '*' ? 'wx' : 'w' })
+            } catch (e) {
+              if ((e as NodeJS.ErrnoException).code === 'EEXIST') return send(412, 'already exists')
+              return send(500, 'could not write entry')
+            }
             known.texts.set(name, text.trim())
             tell({ name, text: text.trim(), from })
             send(204)

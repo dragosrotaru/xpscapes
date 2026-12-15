@@ -91,7 +91,11 @@ export function literalRow(value: Ast): value is readonly Ast[] {
 export function tree(edit: Edit, open: Open | undefined, value: Ast = edit.form(), path = ''): HTMLElement {
   if (isList(value)) {
     const group = el('span', 'expression-list')
-    value.forEach((v, i) => group.append(tree(edit, open, v, path + '/' + i)))
+    value.forEach((v, i) => {
+      if (i === 0 && typeof v === 'string' && open && edit.env.text('words/' + v) !== undefined)
+        group.append(button(v, 'formula', 'Open words/' + v, () => open('words/' + v)))
+      else group.append(tree(edit, open, v, path + '/' + i))
+    })
     if (!value.length) group.textContent = '()'
     return group
   }

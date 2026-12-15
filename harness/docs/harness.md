@@ -60,6 +60,8 @@ A show is one folder: the picture, the scenes, the music, the samples and the ar
 
 | Show          | Theme                                                                                                                                                                                                                                                                                                                       |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `inhale`      | A four-bar word named Breath moves the pad filter, the bells and the mist at 96 beats per minute.                                                                                                                                                                                                                           |
+| `ebb`         | The same word moves the sea and filter over eight bars. It moves the upper oscillator level over two bars. The tempo is 72 beats per minute.                                                                                                                                                                                |
 | `aurora`      | A pad, FM bells and a bass at 96 beats per minute. One control changes the music and the mist.                                                                                                                                                                                                                              |
 | `thermae`     | The starter: a Roman bath house, techno                                                                                                                                                                                                                                                                                     |
 | `teutoburg`   | The Teutoburg forest at night: warriors, wolves, war drums, a bust of Augustus                                                                                                                                                                                                                                              |
@@ -162,6 +164,40 @@ Each entry under `control/` has a shared control. A number from 0 to 1 gives a s
 A slider can show a default. The first change adds the option to the file. The master volume of a show with audio starts at 0.8 if the show has no `sound/volume`.
 Click ↗ to open an entry in Code. The view below the text follows the structure of the expression. Change a number or text there, or follow a name to its file.
 Use Code to change the structure of an expression.
+
+### Define a word
+
+A word is a named expression that gives a number. Use it in a control, a pattern rule, a synth or a picture. A word can call other words. A word cannot call itself, even through another word.
+
+In **Code**, click **New word**. Enter a name such as `swell` and click **Create word**. Edit the starter expression in Code. The name after `define` must match the file name. Start the name with a lower-case letter. Use lower-case letters, digits, hyphens or underscores. The built-in names are reserved.
+
+In `shows/inhale/words/breath.pal` the definition is
+
+```lisp
+(define breath
+  :length (bars 4)
+  :depth (range 0 0.5 0.4 0.01)
+  (- 0.5 (* depth (cos (* 2 pi (/ bars length))))))
+```
+
+Each named parameter gives the board a slider. The last expression gives the output. A parameter name applies only inside the word. `bars` in the last expression counts the bars since playback started.
+
+- `(bars 4)` gives a default of four bars. The slider goes from 0.25 to 64 in steps of 0.25.
+- `(range 0 0.5 0.4 0.01)` gives the minimum, maximum, default and step. The default step is 0.001. An optional unit follows the step, as in `(range 20 20000 1200 1 "Hz")`.
+- An argument can be a number or another expression. A number outside its limits causes a fault. The harness limits a moving input to its range.
+
+In **Words**, change the default length. Each call to `(breath)` follows that change. In **Shared controls**, change Length under Light. This writes the length into that call only, as in `(breath :length 8)`. Click **Inherit length** to use the default again. The sliders write directly to the live folder. Use **Audition** to compare first.
+
+The curve shows eight bars. It samples the expression every sixteenth note. Signals other than the musical clock keep their values in the sketch. The number above the curve follows playback in the control window.
+
+To use a new word named `swell` in Inhale, open `control/light` in Code and change `(breath)` to `(swell)`. Open the word with the arrow on its panel. In Ebb, look in **Synths** and **Layers** for calls with different lengths.
+
+**Download .pal** saves one definition. In another Scape, click **Import word** in Code and choose the file. The harness reads the name from the definition. An import stops if the name already exists. For a word with linked files, use the terminal export to copy the full set.
+
+```bash
+pnpm --silent scape shows/inhale --entry words/breath --export /tmp/inhale-breath
+pnpm --silent scape shows/inhale --control 'control/light#@breath:length' --value 8 --bars 2
+```
 
 ### Audition and recording
 

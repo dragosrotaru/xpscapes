@@ -109,20 +109,23 @@ describe('controls from a show', () => {
     string,
     string
   >
-  it.each(['aurora', 'thermae', 'teutoburg', 'horse-dream', 'western'])('builds controls for %s', (show) => {
-    const prefix = '../../shows/' + show + '/'
-    const entries = Object.fromEntries(
-      Object.entries(files)
-        .filter(([file]) => file.startsWith(prefix))
-        .map(([file, text]) => [file.slice(prefix.length, -4), text]),
-    )
-    const view = inventory(entries)
-    expect(view.audio && view.picture).toBe(true)
-    for (const { names } of view.groups)
-      for (const name of names) {
-        const form = sourceOf(entries[name]!).form
-        groupsOf(name, form)
-        layersOf(form)
-      }
-  })
+  it.each(['inhale', 'ebb', 'aurora', 'thermae', 'teutoburg', 'horse-dream', 'western'])(
+    'builds controls for %s',
+    (show) => {
+      const prefix = '../../shows/' + show + '/'
+      const entries = Object.fromEntries(
+        Object.entries(files)
+          .filter(([file]) => file.startsWith(prefix))
+          .map(([file, text]) => [file.slice(prefix.length, -4), text]),
+      )
+      const view = inventory(entries)
+      expect(view.audio && view.picture).toBe(true)
+      for (const { names } of view.groups)
+        for (const name of names) {
+          const form = sourceOf(entries[name]!).form
+          groupsOf(name, form)
+          layersOf(form)
+        }
+    },
+  )
 })

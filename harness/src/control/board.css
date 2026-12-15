@@ -451,3 +451,67 @@ summary:focus-visible {
     min-height: 44px;
   }
 }
+
+.word-panel {
+  padding: 4px 0 8px;
+  min-width: 0;
+}
+.word-meta,
+.word-scale,
+.word-links {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.word-meta,
+.word-scale {
+  justify-content: space-between;
+}
+.word-meta strong {
+  color: var(--gold-bright);
+  font: 500 12px system-ui;
+  text-transform: capitalize;
+}
+.word-value {
+  font: 13px var(--mono);
+  color: var(--signal);
+}
+.word-curve {
+  position: relative;
+  overflow: hidden;
+  padding: 0;
+  background-image:
+    linear-gradient(#82dfcb15 1px, transparent 1px), linear-gradient(90deg, #82dfcb1e 1px, transparent 1px),
+    linear-gradient(0deg, #11302e66, transparent);
+}
+.word-curve svg {
+  height: 88px;
+}
+.rails .word-curve svg {
+  height: 54px;
+}
+.word-position {
+  position: absolute;
+  width: 1px;
+  top: 0;
+  bottom: 0;
+  background: var(--gold-bright);
+  box-shadow: 0 0 5px var(--gold);
+}
+.word-scale {
+  font: 10px var(--mono);
+  color: var(--dim);
+  margin: 0 0 9px;
+}
+.word-links {
+  margin-top: 6px;
+}
+.word-error {
+  font: 12px system-ui;
+  color: var(--gold-bright);
+  overflow-wrap: anywhere;
+}
+.word-panel .slider {
+  grid-template-columns: minmax(52px, auto) minmax(38px, 1fr) max-content;
+}

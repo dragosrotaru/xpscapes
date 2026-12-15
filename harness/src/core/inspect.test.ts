@@ -26,18 +26,21 @@ function saved(name: string) {
 }
 
 describe('portable Scape descriptions', () => {
-  it.each(['aurora', 'horse-dream', 'thermae', 'teutoburg', 'western'])('reads all of %s without a browser', (name) => {
-    const { texts, assets } = saved(name)
-    const inv = inspect(texts, {}, assets)
-    expect(Object.keys(inv.entries).length).toBeGreaterThan(0)
-    expect(
-      Object.values(inv.entries)
-        .filter((c) => c.missing.length || c.fault)
-        .map((c) => [c.name, c.missing, c.fault]),
-    ).toEqual([])
-    const ids = controlsOf(inv).map((c) => c.id)
-    expect(new Set(ids).size).toEqual(ids.length)
-  })
+  it.each(['inhale', 'ebb', 'aurora', 'horse-dream', 'thermae', 'teutoburg', 'western'])(
+    'reads all of %s without a browser',
+    (name) => {
+      const { texts, assets } = saved(name)
+      const inv = inspect(texts, {}, assets)
+      expect(Object.keys(inv.entries).length).toBeGreaterThan(0)
+      expect(
+        Object.values(inv.entries)
+          .filter((c) => c.missing.length || c.fault)
+          .map((c) => [c.name, c.missing, c.fault]),
+      ).toEqual([])
+      const ids = controlsOf(inv).map((c) => c.id)
+      expect(new Set(ids).size).toEqual(ids.length)
+    },
+  )
   it('traces both directions without collecting siblings in an export', () => {
     const inv = inspect(saved('aurora').texts)
     expect(related(inv, 'band/pad', 'reads')).toEqual(['synth/veil', 'control/light'])

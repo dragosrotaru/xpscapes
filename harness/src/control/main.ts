@@ -1,5 +1,6 @@
 import './style.css'
 import './board.css'
+import { wordEntry, starterWord } from './word'
 import { board } from './board'
 import { expressionView, literalRow } from './editor'
 import { surfaceOf } from './surface'
@@ -967,6 +968,56 @@ async function start(): Promise<void> {
     paintCode()
   })
 
+  const wordFile = el('input')
+  wordFile.type = 'file'
+  wordFile.hidden = true
+  wordFile.accept = '.pal'
+  const wordStatus = el('div', 'word-status')
+  wordStatus.setAttribute('role', 'status')
+  const wordName = el('input', 'word-name')
+  wordName.placeholder = 'Word name, e.g. swell'
+  wordName.setAttribute('aria-label', 'Word name')
+  wordName.autocomplete = 'off'
+  const addWord = el('button', 'tool wide', 'Create word')
+  addWord.type = 'submit'
+  const wordForm = el(
+    'form',
+    'code-bar',
+    wordName,
+    addWord,
+    button('Cancel', 'tool wide', 'Close the new word form', () => {
+      wordForm.hidden = true
+      wordStatus.textContent = ''
+    }),
+  )
+  wordForm.hidden = true
+  wordForm.addEventListener('submit', (e) => {
+    e.preventDefault()
+    void createWord(() => starterWord(wordName.value.trim().toLowerCase()))
+  })
+  async function createWord(make: () => string | Promise<string>) {
+    try {
+      const text = await make()
+      const entry = wordEntry(text)
+      await env.create(entry, text)
+      wordForm.hidden = true
+      wordName.value = ''
+      openEntry(entry)
+      wordStatus.textContent = 'Use (' + entry.slice(6) + ') in any number field. Change its defaults in Words.'
+      requestAnimationFrame(() => controls.reveal(entry))
+    } catch (e) {
+      wordStatus.textContent = e instanceof Error ? e.message : String(e)
+    }
+  }
+  wordFile.addEventListener('change', () => {
+    const file = wordFile.files?.[0]
+    if (file)
+      void createWord(() => {
+        if (file.size > 65536) throw new Error('A word file can contain up to 64 KB.')
+        return file.text()
+      })
+    wordFile.value = ''
+  })
   const code = el(
     'section',
     'code panel',
@@ -983,10 +1034,19 @@ async function start(): Promise<void> {
         if (env.text(name) === undefined) env.set(name, name.startsWith('scene/') ? '(garden)' : '0')
         openEntry(name)
       }),
+      button('New word', 'tool wide', 'Create a reusable movement', () => {
+        wordStatus.textContent = ''
+        wordForm.hidden = false
+        wordName.focus()
+      }),
+      button('Import word', 'tool wide', 'Add a .pal definition to this Scape', () => wordFile.click()),
       button('Delete', 'tool wide', 'Delete the entry that shows', () => {
         if (openName && confirm(`Delete the entry "${openName}"?`)) env.remove(openName)
       }),
     ),
+    wordFile,
+    wordForm,
+    wordStatus,
     codeText,
     expression.node,
     codeFault,

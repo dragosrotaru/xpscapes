@@ -1,7 +1,8 @@
+import { expandWord } from '../lisp/words.ts'
 import { evalNumber, type Scope } from '../lisp/eval.ts'
 import { CONSTANTS, OPS, PLACES, SIGNALS } from '../lisp/ops.ts'
 import { isList, type Ast, type Span } from '../lisp/parse.ts'
-import { describeField, groupsOf, layersOf, limits, sourceOf, type Field } from './forms.ts'
+import { describeField, groupsOf, layersOf, limits, sourceOf, wordGroups, readDefinition, type Field } from './forms.ts'
 
 export type Texts = Readonly<Record<string, string>>
 export type Control = Field & {
@@ -26,17 +27,27 @@ export type Description = {
 }
 
 /** Names in the expression, including a missing asset or named entry. Never treat a quoted string as a link. */
-function references(ast: Ast, names: Set<string>, numeric = false) {
+function references(ast: Ast, names: Set<string>, numeric = false, locals = new Set<string>()) {
   const found = new Set<string>()
   function visit(value: Ast) {
     if (typeof value === 'string') {
-      if (value.startsWith(':') || value in SIGNALS || value in CONSTANTS || value === 'step' || value === '/') return
+      if (
+        locals.has(value) ||
+        value.startsWith(':') ||
+        value in SIGNALS ||
+        value in CONSTANTS ||
+        value === 'step' ||
+        value === '/'
+      )
+        return
       if (names.has(value) || (value.includes('/') && value !== '/') || (numeric && !(value in PLACES)))
         found.add(value)
     } else if (isList(value)) {
       const op = value[0]
       if (typeof op === 'string' && op.startsWith('synth/')) found.add(op)
-      const start = typeof op === 'string' && (!numeric || op in OPS) ? 1 : 0
+      const call = typeof op === 'string' && !(op in OPS) && numeric && /^[a-z][a-z0-9_-]*$/.test(op)
+      if (call) found.add('words/' + op)
+      const start = typeof op === 'string' && (!numeric || op in OPS || call) ? 1 : 0
       for (let i = start; i < value.length; i++) {
         // Shape names, part names and waveforms have their own namespaces.
         if ((i === 1 && (op === 'osc' || op === 'filter')) || value[i - 1] === ':in') continue
@@ -79,7 +90,17 @@ export function inspect(texts: Texts, signals: Scope['signals'] = {}, assets: re
       continue
     }
     const { form, spans } = source
-    const dependencies = new Set(references(form, available))
+    const dependencies = new Set<string>()
+    try {
+      if (name.startsWith('words/')) {
+        const def = readDefinition(name, form)
+        for (const ref of references(def.body, available, true, new Set(def.inputs.map((p) => p.key))))
+          if (!songWords.has(ref)) dependencies.add(ref)
+      } else for (const ref of references(form, available)) dependencies.add(ref)
+    } catch (e) {
+      item.fault = error(e)
+      continue
+    }
     function add(group: string, block: string, field: Field, meta: ReturnType<typeof describeField>) {
       const reads = references(field.value, available, true).filter((n) => !songWords.has(n) && !(n in signals))
       for (const ref of reads) dependencies.add(ref)
@@ -94,6 +115,23 @@ export function inspect(texts: Texts, signals: Scope['signals'] = {}, assets: re
       item.controls.push({ ...field, ...meta, id, entry: name, group, span: spans.get(field.path)!, reads, current })
     }
     try {
+      const words = wordGroups(name, form, scope.lookup)
+      for (const group of words) {
+        const entry = 'words/' + group.word
+        if (!group.defaults) dependencies.add(entry)
+        expandWord(group.block, scope.lookup)
+        const timing = group.defaults
+          ? 'default'
+          : name.startsWith('synth/') || name.startsWith('band/') || name.startsWith('play/')
+            ? 'note'
+            : name === 'picture' || name.startsWith('scene/')
+              ? 'frame'
+              : 'word'
+        for (const field of group.fields) {
+          add(group.title, group.path + '@' + group.word, field, { step: field.step!, unit: field.unit!, timing })
+          if (!group.defaults && field.insert !== undefined) item.controls.at(-1)!.reads.push(entry)
+        }
+      }
       const blocks = groupsOf(name, form)
       const role = blocks.length ? (isList(form) && form[0] === 'synth' ? 'synth' : 'instrument') : 'layer'
       for (const block of blocks.length ? blocks : layersOf(form)) {
@@ -102,6 +140,7 @@ export function inspect(texts: Texts, signals: Scope['signals'] = {}, assets: re
       }
       if (
         name.startsWith('control/') ||
+        words.some((w) => !w.defaults && w.path === '') ||
         typeof form === 'number' ||
         (isList(form) && typeof form[0] === 'string' && form[0] in OPS)
       ) {

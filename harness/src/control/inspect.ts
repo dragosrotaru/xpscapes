@@ -3,7 +3,7 @@ import { describeChange, propose, sharedInput, type Proposal, type Change } from
 import { gesture, type Point } from '../core/gesture'
 import { sourceOf } from '../core/forms'
 import { showNumber } from '../lisp/parse'
-import type { Scope } from '../lisp/eval'
+import { evalNumber, type Scope } from '../lisp/eval'
 import type { LiveEnv } from '../live/env'
 import { tempoOf } from '../live/sound'
 import { button, el } from './ui'
@@ -14,15 +14,29 @@ const amount = (value: number, unit: string) => showNumber(value) + (unit ? ' ' 
 function label(c: Control) {
   const name = pretty(c.entry)
   if (c.timing === 'input') return name
+  if (c.timing === 'default' || c.timing === 'word') return name + ' · ' + c.key
   return name + ' · ' + (c.timing === 'frame' ? c.group + ' ' : '') + c.key
 }
 
-function route(control: Control, next: number) {
-  const title = el('span', '', label(control))
-  const before = control.current!
-  const line = el('div', 'listen-route', title, el('span', '', amount(before, control.unit)))
-  if (Math.abs(next - before) > 1e-9) line.append(el('strong', '', '→ ' + amount(next, control.unit)))
-  return line
+function route(control: Control, trial: Control | undefined, original: Scope, preview: Scope) {
+  const before = el('span')
+  const after = el('strong')
+  const line = el('div', 'listen-route', el('span', '', label(control)), before, after)
+  function update() {
+    try {
+      const current = evalNumber(control.value, original)
+      const next = trial ? evalNumber(trial.value, preview) : current
+      before.title = ''
+      before.textContent = amount(current, control.unit)
+      after.hidden = Math.abs(next - current) < 1e-9
+      if (!after.hidden) after.textContent = '→ ' + amount(next, control.unit)
+    } catch (e) {
+      before.title = e instanceof Error ? e.message : String(e)
+      before.textContent = '—'
+      after.hidden = true
+    }
+  }
+  return { line, update }
 }
 
 /** A proposal always uses a frozen source and clock. An audition changes playback in this window only. */
@@ -139,6 +153,12 @@ export function inspector(env: LiveEnv, signals?: Scope['signals']) {
     }
   }
 
+  let saved: Scope['lookup'] = env.form
+  const rows: (() => void)[] = []
+  function tick() {
+    if (node.hidden) return
+    for (const update of rows) update()
+  }
   function showRoutes() {
     if (!field) return
     const input = sharedInput(inventory, field)
@@ -150,13 +170,30 @@ export function inspector(env: LiveEnv, signals?: Scope['signals']) {
         (c.id === field!.id || (deps.has(c.entry) && c.reads.some((x) => x === name || deps.has(x)))),
     )
     destinations.replaceChildren()
+    rows.length = 0
+    const next =
+      active && proposal ? inspect({ ...texts, [proposal.name]: proposal.after }, clock, env.fileNames()) : undefined
     for (const c of controls) {
-      const n =
-        (active && proposal ? proposal.differences.find((d) => d.control.id === c.id)?.next : undefined) ?? c.current!
-      destinations.append(route(c, n))
+      const trial = next?.entries[c.entry]?.controls.find((f) => f.id === c.id)
+      const row = route(
+        c,
+        trial,
+        { lookup: saved, signals: signals ?? clock },
+        { lookup: env.form, signals: signals ?? clock },
+      )
+      destinations.append(row.line)
+      rows.push(row.update)
     }
+    tick()
     const consumers = related(inventory, field.entry, 'usedBy')
-    const timing = field.timing === 'note' ? 'Next note' : field.timing === 'frame' ? 'Next frame' : 'Shared input'
+    const timing =
+      field.timing === 'note'
+        ? 'Next note'
+        : field.timing === 'frame'
+          ? 'Next frame'
+          : field.timing === 'default'
+            ? 'Default for calls without an override'
+            : 'Shared input'
     context.textContent = [
       timing,
       input ? 'Linked to ' + input.name : '',
@@ -175,7 +212,8 @@ export function inspector(env: LiveEnv, signals?: Scope['signals']) {
     source.textContent = link ? 'Shared · ' + pretty(link.name) : ''
     source.setAttribute('aria-pressed', String(shared))
     local.setAttribute('aria-pressed', String(!shared))
-    capture.hidden = !signals || !field.entry.startsWith('control/') || typeof field.value !== 'number'
+    capture.hidden =
+      !signals || field.timing !== 'input' || !field.entry.startsWith('control/') || typeof field.value !== 'number'
     const bounds = shared && link ? link : field
     for (const input of [range, value]) {
       input.min = String(bounds.min)
@@ -210,6 +248,7 @@ export function inspector(env: LiveEnv, signals?: Scope['signals']) {
   function preview(n: number) {
     if (!field || busy || !Number.isFinite(n)) return
     try {
+      if (!proposal && !points) clock = { ...signals }
       const plan = propose(texts, field.id, n, shared ? 'shared' : 'local', clock)
       if (points) {
         const step = Math.max(1, Math.round(((performance.now() - started) * tempo) / 15000))
@@ -260,6 +299,8 @@ export function inspector(env: LiveEnv, signals?: Scope['signals']) {
     clear()
     originalKey = key
     texts = next
+    const forms = new Map(Object.keys(texts).map((name) => [name, env.form(name)]))
+    saved = (name) => forms.get(name)
     clock = { ...signals }
     inventory = inspect(texts, clock, env.fileNames())
     const fields = controlsOf(inventory).filter(
@@ -269,7 +310,11 @@ export function inspector(env: LiveEnv, signals?: Scope['signals']) {
     if (!fields.length) return
     const linked = fields.filter((c) => sharedInput(inventory, c))
     const initial =
-      linked.find((c) => c.unit) || linked[0] || fields.find((c) => c.entry.startsWith('control/')) || fields[0]!
+      fields.find((c) => c.timing === 'word') ||
+      linked.find((c) => c.unit) ||
+      linked[0] ||
+      fields.find((c) => c.entry.startsWith('control/')) ||
+      fields[0]!
     const retained = fields.find((c) => c.id === field?.id)
     field = retained ?? initial
     if (!retained) shared = !!sharedInput(inventory, field)
@@ -306,5 +351,5 @@ export function inspector(env: LiveEnv, signals?: Scope['signals']) {
     node.scrollIntoView({ block: 'nearest' })
     range.focus({ preventScroll: true })
   }
-  return { node, refresh, focus }
+  return { node, refresh, focus, tick }
 }

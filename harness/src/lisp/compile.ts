@@ -1,3 +1,4 @@
+import { expandWord, wordOf } from './words.ts'
 import { layerDefaults, layerAmount } from './layers.ts'
 import { CONSTANTS, OPS, PLACES, SIGNALS, table } from './ops.ts'
 import { isList, isText, LispError, show as write, splitArguments, type Arguments, type Ast } from './parse.ts'
@@ -165,7 +166,10 @@ class Compiler {
       return other === undefined ? this.show.isWord(ast) : this.isNumber(other, depth + 1)
     }
     // A sample player is a number too: 1 when its sound starts, then it falls.
-    return typeof ast[0] === 'string' && (ast[0] in OPS || ast[0] === 'sample')
+    return (
+      typeof ast[0] === 'string' &&
+      (ast[0] in OPS || ast[0] === 'sample' || (!(ast[0] in LAYERS) && !!wordOf(ast[0], this.lookup)))
+    )
   }
 
   /** WGSL for a number, in a function that has the position `p`. */
@@ -181,6 +185,10 @@ class Compiler {
     }
     const [head, ...rest] = ast
     const op = typeof head === 'string' ? OPS[head] : undefined
+    if (!op) {
+      const expanded = expandWord(ast, this.lookup)
+      if (expanded !== undefined) return this.number(expanded)
+    }
     if (!op) throw new LispError(`"${typeof head === 'string' ? head : '(...)'}" is not a number function.`)
     if (rest.length < op.min || rest.length > op.max)
       throw new LispError(`"${head}" has the wrong number of arguments.`)
@@ -206,6 +214,7 @@ class Compiler {
     if (depth > MAX_DEPTH) return false
     // The `x` in the row of a sample player is a step, not the position.
     if (isList(ast) && ast[0] === 'sample') return false
+    if (isList(ast) && wordOf(ast[0], this.lookup)) return this.usesPlace(expandWord(ast, this.lookup)!, depth + 1)
     if (typeof ast === 'string') {
       if (ast in PLACES) return true
       const other = ast in SIGNALS || ast in CONSTANTS ? undefined : this.lookup(ast)

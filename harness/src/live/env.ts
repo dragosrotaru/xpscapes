@@ -1,3 +1,4 @@
+import { readDefinition } from '../core/forms'
 import { evalNumber, type Scope } from '../lisp/eval'
 import { isList, isText, LispError, parse, type Ast } from '../lisp/parse'
 
@@ -31,11 +32,14 @@ export class LiveEnv {
   /** Marks the writes of this window, so their echo from the server is not applied a second time. */
   private readonly id = Math.random().toString(36).slice(2)
 
+  revision = 0
   private trial?: { name: string; form: Ast }
   private constructor() {}
 
   /** Only playback sees an audition. Editors keep their source while the player compares the two versions. */
   audition(edit?: { name: string; after: string }): void {
+    if (!edit && !this.trial) return
+    this.revision++
     const previous = this.trial?.name
     this.trial = edit ? { name: edit.name, form: parse(edit.after) } : undefined
     if (previous && previous !== edit?.name) for (const listener of this.listeners) listener(previous)
@@ -110,7 +114,9 @@ export class LiveEnv {
       if (this.texts.get(name) === text) return
       this.texts.set(name, text)
       try {
-        this.forms.set(name, parse(text))
+        const form = parse(text)
+        if (name.startsWith('words/')) readDefinition(name, form)
+        this.forms.set(name, form)
         this.faults.delete(name)
         this.broken.delete(name)
       } catch (error) {
@@ -119,6 +125,7 @@ export class LiveEnv {
         this.broken.add(name)
       }
     }
+    this.revision++
     for (const listener of this.listeners) listener(name)
   }
 
@@ -180,6 +187,19 @@ export class LiveEnv {
 
   readonly form = (name: string): Ast | undefined =>
     this.trial?.name === name ? this.trial.form : this.forms.get(name)
+
+  /** A definition imported from another Scape must never replace an existing file. */
+  async create(name: string, text: string) {
+    if (this.texts.has(name) || this.writes.has(name)) throw new Error(name + ' already exists. Choose another name.')
+    const response = await fetch('/live/entry/' + name + '?from=' + this.id, {
+      method: 'PUT',
+      headers: { 'If-None-Match': '*' },
+      body: text,
+    })
+    if (response.status === 412) throw new Error(name + ' already exists. Choose another name.')
+    if (!response.ok) throw new Error('Could not save ' + name + '.')
+    if (!this.texts.has(name)) this.apply(name, text.trim())
+  }
 
   /** Changes an entry here at once, and writes its file a moment later (a slider sends many values). */
   set(name: string, text: string): void {

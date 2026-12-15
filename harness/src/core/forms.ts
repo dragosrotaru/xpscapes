@@ -1,3 +1,4 @@
+import { argumentsOf, definition, wordOf, type Lookup } from '../lisp/words.ts'
 import { LAYER_NAMES } from '../lisp/compile.ts'
 import { layerDefaults, layerAmount } from '../lisp/layers.ts'
 import { isList, parse, splitArguments, showNumber, type Ast, type Span } from '../lisp/parse.ts'
@@ -21,7 +22,7 @@ export function sourceOf(text: string) {
 }
 
 /** The empty insert key appends a positional argument. Omitted insert means replace a token. */
-export type Field = Parameter & { value: Ast; path: string; insert?: string }
+export type Field = Parameter & { value: Ast; path: string; insert?: string; unit?: string; step?: number }
 export function describeField(field: Field, role: 'synth' | 'instrument' | 'layer') {
   const { key } = field
   const unit =
@@ -221,4 +222,60 @@ export function limits(name: string, value: number) {
   }
   const size = Math.min(Number.MAX_VALUE, Math.max(1, 10 ** Math.ceil(Math.log10(Math.abs(value) || 1))))
   return { min: value < 0 ? -size : 0, max: size, step: size / 1000 }
+}
+
+export function readDefinition(entry: string, form: Ast) {
+  const def = definition(entry, form)
+  if (LAYER_NAMES.includes(def.name)) throw new Error('The picture already uses the name ' + def.name + '.')
+  return def
+}
+export type WordGroup = Group & { word: string; defaults: boolean }
+export function wordGroups(name: string, form: Ast, lookup: Lookup): WordGroup[] {
+  if (name.startsWith('words/')) {
+    const def = readDefinition(name, form)
+    return [
+      {
+        title: def.name + ' · defaults',
+        word: def.name,
+        defaults: true,
+        path: '',
+        block: [def.name],
+        fields: def.inputs.map((p) => ({ ...p, value: p.fallback })),
+      },
+    ]
+  }
+  // Section names are data, even if a word of the same name exists.
+  if (name === 'song' || name === 'journey') return []
+  const out: WordGroup[] = []
+  function visit(value: Ast, path: string, context: string) {
+    if (!isList(value)) return
+    const word = wordOf(value[0], lookup)
+    if (word) {
+      const fields = argumentsOf(word, value).map(({ index, ...p }) => ({
+        ...p,
+        path: index ? path + '/' + index : path,
+        insert: index ? undefined : p.key,
+      }))
+      out.push({
+        title: word.name + (context ? ' · ' + context : ''),
+        word: word.name,
+        defaults: false,
+        block: value,
+        path,
+        fields,
+      })
+    }
+    value.forEach((child, i) => {
+      const prev = value[i - 1]
+      const label =
+        typeof prev === 'string' && prev.startsWith(':')
+          ? prev.slice(1)
+          : typeof value[0] === 'string' && LAYER_NAMES.includes(value[0])
+            ? value[0]
+            : context
+      if (prev !== ':in' && isList(child)) visit(child, path + '/' + i, label)
+    })
+  }
+  visit(form, '', '')
+  return out
 }

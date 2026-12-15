@@ -4,8 +4,9 @@ import { OPS } from '../lisp/ops'
 import { DEFAULT_VOLUME } from '../live/sound'
 import type { LiveEnv } from '../live/env'
 import { KEYS, SCALES } from '../shared/state'
-import { describeField, groupsOf, layersOf, limits, type Field, type Group } from '../core/forms'
+import { describeField, groupsOf, layersOf, limits, wordGroups, type Field, type Group } from '../core/forms'
 import { editEntry, literalRow, pick, rowEditor, tree, type Edit, type Open } from './editor'
+import { wordPanel } from './word'
 import { inspector } from './inspect'
 import { shape, trace } from './plots'
 import type { Surface } from './surface'
@@ -192,11 +193,31 @@ function makeView(host: Host, name: string, compact: boolean): View {
 
   const formIsSynth = isList(form) && form[0] === 'synth'
   const groups = groupsOf(name, form)
+  const words = wordGroups(name, form, env.form)
+  for (const group of words) {
+    const panel = wordPanel(
+      edit,
+      group,
+      scope,
+      (f) =>
+        typeof f.value === 'number'
+          ? dial(edit, f, f.step!, f.unit ? ' ' + f.unit : '')
+          : formula(f.key, f.path, f.value),
+      (f) => host.inspector.focus(name, f.path, f.key),
+      host.reveal,
+    )
+    node.append(panel.node)
+    updates.push(panel.tick)
+  }
   if (!compact) {
     const title = el('div', 'patch-title', el('strong', '', label(name)))
     title.title = name
     if (open) title.append(button('↗', 'open-source', 'Open ' + name, () => open(name)))
-    node.append(title)
+    node.prepend(title)
+  }
+  if (words.some((w) => w.path === '')) {
+    tick()
+    return view
   }
   if (groups.length) {
     node.append(...groups.map(blockView))
@@ -262,7 +283,11 @@ function region(host: Host, node: HTMLElement, compact: boolean) {
   const views = new Map<string, View>()
   let order = ''
   let latest = ''
+  let lastWords = ''
   function refresh(names: string[], dependencies: string) {
+    const wordSources = JSON.stringify(host.env.names('words').map((key) => host.env.text(key)))
+    const rebuildWords = wordSources !== lastWords
+    lastWords = wordSources
     const rebuild = latest !== dependencies
     latest = dependencies
     const key = names.join('|')
@@ -271,7 +296,7 @@ function region(host: Host, node: HTMLElement, compact: boolean) {
     if (changed) for (const name of views.keys()) if (!names.includes(name)) views.delete(name)
     for (const name of names) {
       const old = views.get(name)
-      if (!rebuild && old?.current()) continue
+      if (!rebuild && (!rebuildWords || name.startsWith('words/')) && old?.current()) continue
       let next: View
       try {
         next = makeView(host, name, compact)
@@ -382,6 +407,7 @@ export function board(env: LiveEnv, open?: Open, signals?: Scope['signals']) {
     tick()
   }
   function tick() {
+    listening.tick()
     transport.tick()
     rack.tick()
     for (const { part } of sections) part.tick()

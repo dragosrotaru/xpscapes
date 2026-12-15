@@ -462,8 +462,15 @@ input[type='range']::-webkit-slider-thumb {
 
 /* ---------------------------------------------------------------- code */
 
+.word-status:not(:empty) {
+  font: 12px system-ui;
+  color: var(--signal);
+  margin: 6px 0 10px;
+  overflow-wrap: anywhere;
+}
 .code-bar {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 8px;
 }
@@ -474,7 +481,7 @@ input[type='range']::-webkit-slider-thumb {
 }
 
 .code-file {
-  flex: 1;
+  flex: 1 1 120px;
   min-width: 0;
 }
 
@@ -574,4 +581,14 @@ main.solo {
   .row {
     min-width: 560px;
   }
+}
+
+.word-name {
+  min-width: 100px;
+  flex: 1;
+  padding: 7px 9px;
+  font: 13px var(--mono);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--text);
 }
