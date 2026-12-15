@@ -1,2 +1,0 @@
-; A rattlesnake as a shaker, each second bar.
-(sample assets/rattle :when (x . . . . . . . . . . . . . . .) :level 0.3 :hall 0.3)

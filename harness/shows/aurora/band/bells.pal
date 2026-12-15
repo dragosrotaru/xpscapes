@@ -1,1 +1,0 @@
-(synth/glass :notes (. . 4 . . 8 . . . 7 . . 4 . 2 .) :octave 1 :gate 2 :echo 0.4 :hall 0.5 :level 0.45)

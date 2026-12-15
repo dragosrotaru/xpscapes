@@ -3,7 +3,7 @@ import { parse, type Ast } from '../lisp/parse'
 import type { LiveEnv } from './env'
 import { playerNumber, playerStarts, playerSteps, readPlayer, voiceOf, withSteps } from './players'
 
-/** A show with only what the players read. */
+/** A Scape with only what the players read. */
 function show(entries: Record<string, string>, sounds: string[] = ['assets/horn']) {
   const faults = new Map<string, string>()
   const env = {

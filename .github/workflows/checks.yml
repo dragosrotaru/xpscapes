@@ -2,9 +2,9 @@ name: Project checks
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'scape/**']
   push:
-    branches: [main]
+    branches: [main, 'scape/**']
 
 permissions:
   contents: read

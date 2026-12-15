@@ -1,6 +1,0 @@
-; The acid line. Its filter opens as the part goes on. It starts in the second half of the gallop.
-(acid :notes (0 0 7 0  3 0 0 7  0 5 0 0  7 0 3 6)
-      :accent (x . . x  . . x .  . x . .  x . . x)
-      :slide (. . x .  . . . x  . . x .  . . x .)
-      :tone (+ 0.2 (* 0.55 part)) :res 0.75 :decay 0.3 :gate 0.9
-      :level (if (> dream 0.5) 0.5 (* 0.5 (smoothstep 0.45 0.55 part))) :pump 0.5 :echo 0.15 :in (gallop dream))

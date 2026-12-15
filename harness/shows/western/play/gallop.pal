@@ -1,2 +1,0 @@
-; Six horses gallop past, each 16 bars.
-(sample assets/gallop :when (. . . x . . . . x . . . . . . .) :level 0.45 :hall 0.4)

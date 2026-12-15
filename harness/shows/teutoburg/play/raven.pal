@@ -1,2 +1,0 @@
-; A raven, each 4 bars, a little after the beat.
-(sample assets/raven :when (* (= step 6) (= (mod (floor bars) 4) 2)) :level 0.3 :hall 0.7 :echo 0.3)

@@ -13,7 +13,7 @@ import {
 } from '../shared/state'
 import type { LiveEnv } from './env'
 
-/** How the music reads the show: the names of the entries, the sound settings, and the patterns. */
+/** How the music reads the Scape: the names of the entries, the sound settings, and the patterns. */
 
 export const DEFAULT_VOLUME = 0.8
 
@@ -71,7 +71,7 @@ export function readSound(env: LiveEnv, signals: Scope['signals']): Sound {
 
 /**
  * What a track plays at one step of its pattern: `REST`, or 1 for a drum, or the scale degree for a note.
- * A fault in the pattern gives `REST` and goes in the faults of the show.
+ * A fault in the pattern gives `REST` and goes in the faults of the Scape.
  */
 export function stepOf(env: LiveEnv, slot: number, track: Track, step: number, signals: Scope['signals']): number {
   const name = patternName(slot, track)
@@ -93,7 +93,7 @@ export function barOf(env: LiveEnv, slot: number, track: Track, signals: Scope['
   return Array.from({ length: STEPS }, (_, step) => stepOf(env, slot, track, step, signals))
 }
 
-/** The text of a row of steps, as the grid writes it to the show. */
+/** The text of a row of steps, as the grid writes it to the Scape. */
 export function rowText(track: Track, steps: readonly number[]): string {
   const cells = steps.map((value) => (value === REST ? '.' : isDrum(track) ? 'x' : showNumber(value)))
   const beats = [0, 4, 8, 12].map((start) => cells.slice(start, start + 4).join(' '))

@@ -10,7 +10,7 @@ export type Message =
    * since the last hello, so the control window can tell a TV window that is open from one that works.
    */
   | { type: 'hello'; frames: number; hits: number }
-  /** The two switches that are not in the show: they last only while a button is down or on. */
+  /** The two switches that are not in the Scape: they last only while a button is down or on. */
   | { type: 'fx'; strobe: boolean; blackout: boolean }
   | { type: 'transport'; playing: boolean; bpm: number }
   /** A 16th-note step that starts at `at`. `step` counts up from 0 at each start of the transport. */

@@ -1,2 +1,0 @@
-; A dive into the Mandelbrot set. It goes in for 60 seconds, then starts again.
-(mandel :zoom (mod (* 0.25 time) 15) :turn (* 0.05 time) :shift (* 0.03 time))

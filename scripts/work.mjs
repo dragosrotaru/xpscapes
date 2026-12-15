@@ -1,25 +1,16 @@
+import { readTitle } from '../harness/content.ts'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import {
-  cpSync,
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  realpathSync,
-  renameSync,
-  rmdirSync,
-  writeFileSync,
-} from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 
-const usage = `pnpm work:new <task> [--from <ref>] [--show <show>] [--skip-install]
-pnpm work:setup [task] [--show <show>] [--skip-install]
+const usage = `pnpm work:new <task> [--from <ref>] [--skip-install]
+pnpm work:scape <name> [--from <ref>] [--skip-install]
+pnpm work:setup [task] [--skip-install]
 pnpm work:list [--prs] [--json]
 pnpm work:path <task>
 pnpm work:open [task] [--no-browser] [--lan]
@@ -48,7 +39,7 @@ const root = git(process.cwd(), 'rev-parse', '--show-toplevel')
 const common = git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir')
 const settings = (cwd) => join(git(cwd, 'rev-parse', '--absolute-git-dir'), 'xpscapes.json')
 const valid = (name) => /^[a-z0-9][a-z0-9-]{0,62}$/.test(name)
-const live = (cwd) => join(cwd, 'harness', 'live')
+const legacy = (cwd) => join(cwd, 'harness', 'live')
 
 function inventory() {
   const records = read(root, 'git', ['worktree', 'list', '--porcelain', '-z']).split('\0\0')
@@ -119,31 +110,9 @@ async function nextPort() {
   throw new Error('No preview port available.')
 }
 
-// Snapshot only the initial saved show. The files under live/ are ignored by Git.
-function digest(dir) {
-  const hash = createHash('sha256')
-  function visit(path) {
-    const stat = lstatSync(path)
-    requireThat(stat.isDirectory() || stat.isFile(), `Check the special file at ${path}.`)
-    if (stat.isDirectory()) {
-      hash.update('[')
-      for (const name of readdirSync(path).sort()) {
-        hash.update(JSON.stringify(name))
-        visit(join(path, name))
-      }
-      hash.update(']')
-    } else hash.update(createHash('sha256').update(readFileSync(path)).digest())
-  }
-  visit(dir)
-  return hash.digest('hex')
-}
-function prepare(cwd, name, branch, port, base, show) {
-  const saved = join(cwd, 'harness', 'shows', show)
-  const initial = digest(saved)
-  const state = { name, branch, base, port, show, initial }
+function prepare(cwd, name, branch, port, base) {
+  const state = { name, branch, base, port }
   writeFileSync(settings(cwd), JSON.stringify(state) + '\n', { flag: 'wx' })
-  if (!existsSync(live(cwd))) cpSync(saved, live(cwd), { recursive: true, force: false, errorOnExist: true })
-  return state
 }
 function checkName(name) {
   requireThat(
@@ -161,49 +130,50 @@ function resolveBase(from) {
   }
   return git(root, 'rev-parse', '--verify', '--end-of-options', ref + '^{commit}')
 }
-async function create(name, args) {
+async function create(name, args, scape = false) {
   checkName(name)
-  const branch = 'work/' + name
+  const branch = (scape ? 'scape/' : 'work/') + name
   const parent = join(homedir(), '.codex', 'worktrees', name)
   const path = join(parent, basename(inventory()[0].path))
-  const show = args.show ?? 'thermae'
-  requireThat(valid(show), 'Use the folder name of one saved show.')
-  const base = resolveBase(args.from)
-  const entry = git(root, 'ls-tree', base, '--', 'harness/shows/' + show)
-  requireThat(entry.startsWith('040000 tree '), `Saved Scape ${show} does not exist at ${base}.`)
+  const current = git(root, 'branch', '--show-current')
+  const existing = scape && git(root, 'branch', '--list', branch)
+  const remote = scape && git(root, 'branch', '-r', '--list', 'origin/' + branch)
+  requireThat(!args.from || (!existing && !remote), 'That Scape already exists. Omit --from to open it.')
+  const parentRef = !scape && current.startsWith('scape/') ? current : undefined
+  const ref = existing ? 'refs/heads/' + branch : remote ? 'refs/remotes/origin/' + branch : (args.from ?? parentRef)
+  const base = resolveBase(ref)
+  const entry = git(root, 'ls-tree', base, '--', 'content', 'scape.pal')
+  requireThat(
+    entry.includes('tree ') && entry.includes('blob ') && entry.endsWith('scape.pal'),
+    'Choose a commit with content/ and scape.pal. Use --from <branch>.',
+  )
   await locked(async () => {
     requireThat(
       !inventory().some((w) => w.name === name || w.branch === branch) && !existsSync(path),
       'Task or path already in use.',
     )
     const port = await nextPort()
-    run(root, 'git', ['worktree', 'add', '-b', branch, path, base])
-    prepare(path, name, branch, port, base, show)
+    const checkout = existing ? [path, branch] : ['-b', branch, path, base]
+    run(root, 'git', ['worktree', 'add', ...checkout])
+    prepare(path, name, branch, port, base)
   })
   return find(name)
 }
 
-async function setup(name, args) {
+async function setup(name) {
   const current = find()
   requireThat(
     !current.primary && current.branch && current.branch !== 'main',
     'Run setup in a linked task worktree on a branch.',
   )
   if (current.info) {
-    requireThat(
-      (!name || name === current.name) && (!args.show || args.show === current.info.show),
-      'Setup cannot rename a task or replace its show.',
-    )
-    if (!existsSync(live(root)))
-      cpSync(join(root, 'harness', 'shows', current.info.show), live(root), { recursive: true })
+    requireThat(!name || name === current.name, 'Setup cannot rename a task.')
   } else {
     const task = name ?? current.branch.split('/').at(-1)
-    const show = args.show ?? 'thermae'
     checkName(task)
-    requireThat(valid(show), 'Use the folder name of one saved show.')
     await locked(async () => {
       requireThat(!inventory().some((w) => w.path !== root && w.name === task), 'Task name in use.')
-      prepare(root, task, current.branch, await nextPort(), current.head, show)
+      prepare(root, task, current.branch, await nextPort(), current.head)
     })
   }
   return find()
@@ -239,10 +209,13 @@ async function status(work) {
   }
   return 'busy'
 }
-function liveStatus(work) {
-  if (!existsSync(live(work.path))) return 'absent'
-  if (!work.info) return 'local'
-  return digest(live(work.path)) === work.info.initial ? 'initial' : 'modified'
+function scapeName(work) {
+  if (!existsSync(join(work.path, 'scape.pal'))) return null
+  try {
+    return readTitle(work.path)
+  } catch {
+    return 'Invalid scape.pal'
+  }
 }
 async function list(args) {
   const prs = new Map()
@@ -271,7 +244,8 @@ async function list(args) {
         state: await status(work),
         dirty,
         locked: work.locked,
-        live: liveStatus(work),
+        scape: scapeName(work),
+        legacy: existsSync(legacy(path)),
         pr: prs.get(branch) ?? null,
         path,
       }
@@ -285,7 +259,8 @@ async function list(args) {
         row.branch + '@' + row.head,
         row.port ? row.state + ' :' + row.port : row.state,
         row.state === 'missing' ? null : row.dirty ? 'Git changes' : 'Git clean',
-        'live ' + row.live,
+        row.scape,
+        row.legacy && 'legacy live folder outside Git',
         row.locked && 'locked',
         row.pr,
       ]
@@ -309,14 +284,15 @@ function handoff(work) {
     console.log('Base ' + work.info.base)
     run(work.path, 'git', ['log', '--oneline', work.info.base + '..HEAD'])
   }
-  console.log('Live show:', liveStatus(work), '(outside Git)')
+  console.log('Scape', scapeName(work) ?? 'unavailable')
+  if (existsSync(legacy(work.path))) console.log('Legacy live folder outside Git', legacy(work.path))
   run(work.path, 'git', ['status', '--short', '--branch'])
 }
 async function serve(work, args) {
   requireThat(work.port, 'Run pnpm work:setup in that linked checkout first.')
   requireThat(await free(work.port), 'Port ' + work.port + ' is in use. Run pnpm work:list to check the preview.')
   const flags = ['--port', String(work.port), '--strictPort']
-  if (!work.primary) flags.push('--host', args.lan ? '0.0.0.0' : 'localhost')
+  flags.push('--host', args.lan ? '0.0.0.0' : 'localhost')
   if (!args['no-browser']) flags.push('--open')
   console.log(`${work.name}  http://localhost:${work.port}/`)
   run(join(work.path, 'harness'), 'pnpm', ['exec', 'vite', ...flags])
@@ -356,9 +332,12 @@ async function remove(name, args) {
         ].includes(file) && basename(file) !== '.DS_Store',
     )
     requireThat(!unknown.length, 'Save these ignored files outside the checkout first: ' + unknown.join(', '))
-    const dir = live(w.path)
-    if (existsSync(dir) && (args.archive || digest(dir) !== w.info.initial)) {
-      requireThat(args.archive, 'The live Scape changed. Save it or use --archive to keep a copy outside the checkout.')
+    const dir = legacy(w.path)
+    if (existsSync(dir)) {
+      requireThat(
+        args.archive,
+        'This checkout has a legacy live folder. Save it or use --archive to keep a copy outside the checkout.',
+      )
       const backup = join(dirname(w.path), name + '-live-' + randomUUID())
       renameSync(dir, backup)
       console.log('Live Scape saved at ' + backup)
@@ -372,7 +351,6 @@ async function main() {
   const [action, ...argv] = process.argv.slice(2)
   const options = {
     from: 'string',
-    show: 'string',
     'skip-install': 'boolean',
     json: 'boolean',
     prs: 'boolean',
@@ -383,8 +361,9 @@ async function main() {
     archive: 'boolean',
   }
   const allowed = {
-    new: ['from', 'show', 'skip-install'],
-    setup: ['show', 'skip-install'],
+    new: ['from', 'skip-install'],
+    scape: ['from', 'skip-install'],
+    setup: ['skip-install'],
     list: ['json', 'prs'],
     path: [],
     open: ['no-browser', 'lan'],
@@ -403,8 +382,10 @@ async function main() {
   switch (action) {
     case 'new':
       return finish(await create(task, values), values)
+    case 'scape':
+      return finish(await create(task, values, true), values)
     case 'setup':
-      return finish(await setup(task, values), values)
+      return finish(await setup(task), values)
     case 'list':
       return list(values)
     case 'path':

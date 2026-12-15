@@ -1,6 +1,0 @@
-(synth
-  (osc saw :voices 5 :detune 0.16)
-  (osc sine :octave -1 :level 0.6)
-  (filter lowpass :cutoff (+ 300 (* 1800 control/light)) :depth 0.8 :rate 0.25)
-  (chorus :depth 0.6)
-  (env :attack 0.6 :decay 0.4 :sustain 0.6 :release 2))

@@ -4,17 +4,23 @@ XP Scapes is a way to make and play an experience of music and picture, live, al
 
 ## Terms
 
-| Term    | Meaning                                                                                                                                                                                |
-| ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Scape   | One experience: the picture, the scenes, the music, the samples and the art of one theme. On disk a Scape is one folder of small Lisp files and art files. The code calls it a "show". |
-| Harness | The program that plays a Scape and lets people change it while it plays. The folder [`harness/`](../harness/) is one harness. [harness/docs/harness.md](../harness/docs/harness.md) is its manual.                                          |
-| Player  | A person who changes a Scape while it plays. A player can write code, turn a control, or tell an agent in plain words what to change.                                                  |
+- **Scape** means one playable experience. A branch holds the complete Scape. A commit selects one version of its code, music, picture and art.
+- **Harness** means the program that reads the files, runs the clock, plays the music, draws the picture and builds the controls.
+- **Player** means a person who changes a Scape while it plays. A player can write code, use a control or tell an agent what to change.
 
-## The three layers
+## Where a change belongs
 
-1. **The idea.** A Scape is a folder of values, and a change to a file changes the experience at once. Any person can build a harness of their own on this idea.
-2. **The harness.** One program that plays a Scape. It comes from Pal ([`roots/pal-ts/`](../roots/pal-ts/)): the environment is a folder, and each file is a value.
-3. **The Scapes.** Finished experiences that a person can play with no knowledge of the layers below.
+Each branch has the same structure. [scape.pal](../scape.pal) gives the Scape its name. Git selects which version to play.
+
+| Place | Put a change here when | Example |
+| --- | --- | --- |
+| [content/](../content/) | The language can express it or the player supplies a media file. | A synth patch, a song, a palette, a word such as `breath` or a recording. |
+| [plugins/](../plugins/) | The language needs a new operation. TypeScript describes how the operation runs and which controls it has. | A voice or a picture layer such as `rings`. |
+| [harness/](../harness/) | The same rule applies across operations. | The Lisp reader, timing, file updates, plugin registration and control generation. |
+
+A patch can use many oscillators. The patch is content. The oscillator implementation belongs to the synthesis plugin. The harness schedules a note and connects the controls to the file.
+
+The file model comes from [Pal](../roots/pal-ts/). Each file is one value. See the [manual](../harness/docs/harness.md) for the language and [Workspaces](workspaces.md) for branches.
 
 ## Design rules
 
@@ -28,7 +34,7 @@ XP Scapes is a way to make and play an experience of music and picture, live, al
 These are large ideas with no plan and no date.
 
 - **Hardware levels.** The same Scape plays in a browser tab, at home on a laptop and a TV, and at an event with projectors, lights and lasers. A set-up helper finds the hardware of the place and fits the Scape to it.
-- **A plugin system.** A connector for each kind of gear and each source of data is a plugin. Other harnesses can use the same plugins.
+- **Hardware plugins.** Connect gear and external data sources to a Scape.
 - **A platform.** A place on the web where people make Scapes, see the Scapes of other people and play them in the browser.
 - **Before an event.** Questions and polls tell the organizer what experience the guests want.
 - **During an event.** The guests give feedback that changes the Scape while it plays.

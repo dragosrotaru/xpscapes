@@ -1,6 +1,0 @@
-(synth
-  (osc triangle :voices 3 :detune 0.1)
-  (osc sine :octave 1 :level (breath :length 2 :depth 0.25))
-  (filter lowpass :cutoff (+ 550 (* 2500 (breath :length 8))))
-  (pan :depth 0.6 :rate 0.15)
-  (env :attack 0.35 :decay 0.5 :sustain 0.5 :release 1.6))

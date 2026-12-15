@@ -1,48 +1,38 @@
+import { readContent, readTitle } from '../../content.ts'
 import { describe, expect, it } from 'vitest'
 import { controlsOf, inspect, related } from './inspect'
 import { propose, sharedInput } from './edit'
 import { gesture } from './gesture'
 import { parse, splitArguments } from '../lisp/parse'
 import { evalNumber } from '../lisp/eval'
-import { patchOf } from './synth'
+import { patchOf } from '../../../plugins/synthesis/index.ts'
 import { groupsOf, layersOf, sourceOf } from './forms'
 
-const files = import.meta.glob('../../shows/**/*.pal', { eager: true, query: '?raw', import: 'default' }) as Record<
-  string,
-  string
->
-const media = Object.keys(
-  import.meta.glob('../../shows/**/*.{png,jpg,webp,svg,gif,flac,ogg,mp3,wav,m4a,glb,obj,stl,mp4,webm}'),
-)
-function saved(name: string) {
-  const prefix = '../../shows/' + name + '/'
-  const texts = Object.fromEntries(
-    Object.entries(files)
-      .filter(([f]) => f.startsWith(prefix))
-      .map(([key, text]) => [key.slice(prefix.length, -4), text]),
-  )
-  const assets = media.filter((f) => f.startsWith(prefix)).map((f) => f.slice(prefix.length).replace(/\.[^.]+$/, ''))
-  return { texts, assets }
+const linked = {
+  'control/light': '0.55',
+  'synth/veil': '(synth (osc saw) (filter lowpass :cutoff (+ 300 (* 1800 control/light))))',
+  'synth/glass': '(synth (osc sine :fm (* 3 control/light)))',
+  'band/pad': '(synth/veil :notes (0 .))',
+  'band/bells': '(synth/glass :notes (. 4))',
+  picture: '(mist control/light)',
 }
 
 describe('portable Scape descriptions', () => {
-  it.each(['inhale', 'ebb', 'aurora', 'horse-dream', 'thermae', 'teutoburg', 'western'])(
-    'reads all of %s without a browser',
-    (name) => {
-      const { texts, assets } = saved(name)
-      const inv = inspect(texts, {}, assets)
-      expect(Object.keys(inv.entries).length).toBeGreaterThan(0)
-      expect(
-        Object.values(inv.entries)
-          .filter((c) => c.missing.length || c.fault)
-          .map((c) => [c.name, c.missing, c.fault]),
-      ).toEqual([])
-      const ids = controlsOf(inv).map((c) => c.id)
-      expect(new Set(ids).size).toEqual(ids.length)
-    },
-  )
+  it('reads the complete Scape on this branch without a browser', () => {
+    expect(readTitle()).toBeTruthy()
+    const { texts, assets } = readContent()
+    const inv = inspect(texts, {}, assets)
+    expect(Object.keys(inv.entries).length).toBeGreaterThan(0)
+    expect(
+      Object.values(inv.entries)
+        .filter((c) => c.missing.length || c.fault)
+        .map((c) => [c.name, c.missing, c.fault]),
+    ).toEqual([])
+    const ids = controlsOf(inv).map((c) => c.id)
+    expect(new Set(ids).size).toEqual(ids.length)
+  })
   it('traces both directions without collecting siblings in an export', () => {
-    const inv = inspect(saved('aurora').texts)
+    const inv = inspect(linked)
     expect(related(inv, 'band/pad', 'reads')).toEqual(['synth/veil', 'control/light'])
     expect(related(inv, 'control/light', 'usedBy')).toEqual([
       'picture',
@@ -110,7 +100,7 @@ describe('portable Scape descriptions', () => {
 })
 
 describe('playable edits', () => {
-  const { texts } = saved('aurora')
+  const texts = linked
   const inv = inspect(texts)
   const field = controlsOf(inv).find((c) => c.key === 'cutoff')!
   it('discovers the cutoff and the input without knowing the synth name', () => {

@@ -21,7 +21,7 @@ export const TRACK_LABELS: Record<Track, string> = {
   lyre: 'Lyre',
 }
 
-/** The scales, by the word that the entry `scale` of the show holds. */
+/** The scales, by the word that the entry `scale` of the Scape holds. */
 export const SCALES = {
   phrygian: { label: 'Phrygian', semitones: [0, 1, 3, 5, 7, 8, 10, 12] },
   'phrygian-dominant': { label: 'Phrygian dominant', semitones: [0, 1, 4, 5, 7, 8, 10, 12] },
@@ -30,10 +30,10 @@ export const SCALES = {
 } as const
 export type ScaleName = keyof typeof SCALES
 
-/** The keys, by the word that the entry `key` of the show holds. The place in the list is the semitone above C. */
+/** The keys, by the word that the entry `key` of the Scape holds. The place in the list is the semitone above C. */
 export const KEYS = ['c', 'c#', 'd', 'd#', 'e', 'f', 'f#', 'g', 'g#', 'a', 'a#', 'b'] as const
 
-/** What the sound engine needs to know. [[../live/sound.ts]] reads it from the show on each step. */
+/** What the sound engine needs to know. [[../live/sound.ts]] reads it from the Scape on each step. */
 export type Sound = {
   bpm: number
   swing: number

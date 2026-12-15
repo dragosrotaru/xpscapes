@@ -1,5 +1,5 @@
 /**
- * The number functions of the show language. Each one has two forms that must agree:
+ * The number functions of the Scape language. Each one has two forms that must agree:
  * `js` runs in the browser (controls, patterns), `wgsl` is the code for the graphics card (the picture).
  */
 
@@ -11,14 +11,14 @@ export type Op = {
   wgsl: (...args: string[]) => string
 }
 
-/** A table with no inherited names, so a word like `constructor` in a show file finds nothing. */
+/** A table with no inherited names, so a word like `constructor` in a Scape file finds nothing. */
 export function table<T>(entries: Record<string, T>): Record<string, T> {
   return Object.assign(Object.create(null) as Record<string, T>, entries)
 }
 
 const fract = (x: number): number => x - Math.floor(x)
 
-/** The same noise as `hash21` and `vnoise` in [[../visual/lib.wgsl]], so a control and the picture agree. */
+/** The same noise as `hash21` and `vnoise` in [[../../../plugins/visuals/lib.wgsl]], so a control and the picture agree. */
 function hash21(x: number, y: number): number {
   let qx = fract(x * 123.34)
   let qy = fract(y * 456.21)

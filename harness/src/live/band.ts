@@ -1,12 +1,13 @@
 import { degreeSemitones } from '../audio/engine'
-import { OCTAVES, VOICES, type Note } from '../audio/voices'
+import { VOICES } from '../../../plugins/index.ts'
+import type { Note } from '../plugins.ts'
 import { evalNumber, patternValue, REST, type Scope } from '../lisp/eval'
 import { isList, LispError, splitArguments, type Ast } from '../lisp/parse'
 import type { Sound, Track } from '../shared/state'
 import type { LiveEnv } from './env'
 
 /**
- * The band of a show: each entry under `band/` is one instrument.
+ * The band of a Scape: each entry under `band/` is one instrument.
  * `(donk :notes (. . 0 .) :level 0.8 :in (peak))` is a donk bass that plays its row in the part `peak`.
  * The first word is the kind of instrument: a name in `VOICES`, a synth entry, or `sample` with the name of a sound file.
  */
@@ -51,7 +52,7 @@ export type Instrument = {
 type Cached = { form: Ast | undefined; sample?: string; address?: string; instrument?: Instrument }
 const caches = new WeakMap<LiveEnv, Map<string, Cached>>()
 
-/** Reads a band entry. A form with a fault gives nothing and goes in the faults of the show. */
+/** Reads a band entry. A form with a fault gives nothing and goes in the faults of the Scape. */
 export function readInstrument(env: LiveEnv, name: string): Instrument | undefined {
   let cache = caches.get(env)
   if (!cache) {
@@ -84,7 +85,7 @@ export function readInstrument(env: LiveEnv, name: string): Instrument | undefin
     const sound = args.plain[0]
     if (kind === 'sample' && typeof sound === 'string') sample = sound
     if (kind === 'sample' && (typeof sound !== 'string' || env.sound(sound) === undefined)) {
-      throw new LispError('"sample" needs the name of a sound file of the show, as assets/whinny.')
+      throw new LispError('"sample" needs the name of a sound file of the Scape, as assets/whinny.')
     }
     if (!args.named.has('when') && !args.named.has('notes')) {
       throw new LispError(`"${kind}" needs a pattern: ":when (x . . .)" for a drum, or ":notes (0 . 3 .)" for a note.`)
@@ -144,11 +145,14 @@ export function hitAt(instrument: Instrument, index: number, scope: Scope): Hit 
 
 const unit = (value: number): number => Math.min(1, Math.max(0, value))
 
-/** The note that the engine plays for a hit: its pitch from the key and the scale of the show, and its sound. */
+/** The note that the engine plays for a hit: its pitch from the key and the scale of the Scape, and its sound. */
 export function noteOf(instrument: Instrument, hit: Hit, sound: Sound, stepSeconds: number, scope: Scope): Note {
   const n = (key: string, fallback: number): number => numberOf(instrument, key, fallback, scope)
   const chord = instrument.options.get('chord')
-  const base = (OCTAVES[instrument.kind] ?? 48) + sound.root + 12 * Math.round(n('octave', 0))
+  const base =
+    (instrument.kind === 'sample' ? 60 : (VOICES[instrument.kind]?.base ?? 48)) +
+    sound.root +
+    12 * Math.round(n('octave', 0))
   return {
     midi: base + degreeSemitones(sound, Math.round(hit.degree)) + n('pitch', 0),
     stepSeconds,

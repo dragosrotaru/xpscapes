@@ -3,14 +3,14 @@ import { CONSTANTS, OPS, SIGNALS } from './ops.ts'
 import { isList, isText, LispError, type Ast } from './parse.ts'
 
 /**
- * Evaluates the number forms of the show in the browser: each control, and each step of a pattern.
+ * Evaluates the number forms of the Scape in the browser: each control, and each step of a pattern.
  * The picture does not come here: [[compile.ts]] turns it into code for the graphics card.
  */
 
 export type Scope = {
   /** The numbers from the music, by the names in `SIGNALS`, and `step` in a pattern. */
   signals: Readonly<Record<string, number>>
-  /** The form of another entry of the show, by its name. */
+  /** The form of another entry of the Scape, by its name. */
   lookup: (name: string) => Ast | undefined
 }
 

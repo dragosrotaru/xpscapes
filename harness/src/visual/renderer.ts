@@ -1,6 +1,6 @@
 import { MAX_IMAGES } from '../lisp/compile'
 import { IMAGES_AT, UNIFORM_FLOATS } from './driver'
-import library from './lib.wgsl?raw'
+import library from '../../../plugins/visuals/lib.wgsl?raw'
 import lastStep from './post.wgsl?raw'
 
 /** The most pixels across that the canvas gets. More costs frame rate and shows no more detail on a TV. */
@@ -26,7 +26,7 @@ fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
 
 /**
  * Draws the picture. It can hold two pictures at one time: the one that shows, and a new one that fades in.
- * So a change of the show never gives a black frame.
+ * So a change of the Scape never gives a black frame.
  * It also keeps the frame before this one, and gives it to the picture: trails and melts read it.
  */
 export class Renderer {

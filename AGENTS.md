@@ -2,7 +2,7 @@
 
 This repository is XP Scapes. Read [docs/concept.md](docs/concept.md) first: it holds the idea and the terms (Scape, harness, player).
 
-- **The active work is [`harness/`](harness/AGENTS.md)**: the program that plays a Scape. Its manual is [harness/docs/harness.md](harness/docs/harness.md).
+- **One branch holds one Scape.** Read [the harness rules](harness/AGENTS.md) for edits to `content/`, `plugins/` and `harness/`. Its manual is [harness/docs/harness.md](harness/docs/harness.md).
 - **[`site/`](site/README.md) is the public website**: a Next.js app on Vercel. Its checks run from its folder.
 - **[`roots/`](roots/AGENTS.md) holds the roots of XP Scapes**: the project Pal, the research before it. Do not change it for an XP Scapes task. Its ideas go into XP Scapes when a use for them shows.
 
@@ -20,6 +20,6 @@ This repository is XP Scapes. Read [docs/concept.md](docs/concept.md) first: it 
 - Read [docs/workspaces.md](docs/workspaces.md). Start each task in its own Git worktree on its own branch. Name it after the change. Keep one writer per worktree.
 - Before edits, check the current path, branch and status. Work only in the assigned folder. Leave other sessions, folders and branches alone. Never commit to `main`.
 - Use the issue for the scope and the interfaces that other tasks need. Record a change to a shared interface before another task uses it. Keep experiments on separate branches.
-- Use `pnpm work:open` for the local harness. Do not copy another task's live folder or credentials. Save a Scape under `harness/shows/` if it must travel with a commit.
+- Use `pnpm work:open` for the local harness. Keep credentials private. Track the name in `scape.pal` and the entries in `content/`. Return an experiment to its Scape branch. Send shared changes to `main` in a separate pull request.
 - Make small commits after the checks pass. For a handoff, report the branch, commit, scope, checks, preview instructions and known limits. State which changes remain outside Git. Stop writing before the next session takes over.
 - With permission to publish, push the task branch and open a draft pull request. Do not merge, force-push or close another person's work. The owner decides what goes into `main`.

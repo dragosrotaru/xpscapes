@@ -1,3 +1,4 @@
+import { readContent } from '../../content.ts'
 import { describe, expect, it } from 'vitest'
 import { parse } from '../lisp/parse'
 import { patchOf, readPatch } from './synth'
@@ -45,14 +46,10 @@ describe('synth', () => {
     expect(read()?.sources[0]).toMatchObject({ wave: 'square' })
     expect(fault).toBe(false)
   })
-  it('loads each instrument in Aurora', () => {
-    const files = import.meta.glob('../../shows/aurora/**/*.pal', {
-      eager: true,
-      query: '?raw',
-      import: 'default',
-    }) as Record<string, string>
-    const text = (name: string) => files[`../../shows/aurora/${name}.pal`]
-    const form = (name: string) => parse(text(name)!)
+  it('loads each synth instrument in the active Scape', () => {
+    const { texts } = readContent()
+    const text = (name: string) => texts[name]
+    const form = (name: string) => (text(name) === undefined ? undefined : parse(text(name)!))
     const env = {
       text,
       form,
@@ -61,9 +58,11 @@ describe('synth', () => {
         throw error
       },
     } as unknown as LiveEnv
-    for (const track of ['pad', 'bells', 'bass']) {
-      const instrument = readInstrument(env, 'band/' + track)!
-      expect(readPatch(env, instrument.kind, { signals: {}, lookup: form })).toBeDefined()
+    for (const name of Object.keys(texts).filter((n) => n.startsWith('band/'))) {
+      const entry = form(name)
+      if (!Array.isArray(entry) || !String(entry[0]).startsWith('synth/')) continue
+      const instrument = readInstrument(env, name)!
+      expect(readPatch(env, instrument.kind, { signals: { bars: 0 }, lookup: form })).toBeDefined()
     }
   })
 })

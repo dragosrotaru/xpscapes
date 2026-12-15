@@ -16,6 +16,6 @@
     "types": ["vite/client", "@webgpu/types", "node"],
     "allowImportingTsExtensions": true
   },
-  "include": ["src", "tools", "*.ts"],
+  "include": ["src", "tools", "*.ts", "../plugins/**/*.ts"],
   "exclude": ["node_modules", "dist"]
 }

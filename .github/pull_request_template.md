@@ -4,7 +4,7 @@
 
 ## How to try it
 
-<!-- Give the saved Scape, controls and expected result. Include the base commit for a dependent branch. -->
+<!-- Give the Scape branch, controls and expected result. Include the base commit for a dependent branch. -->
 
 ## Checks and limits
 

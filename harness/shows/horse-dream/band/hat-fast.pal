@@ -1,2 +1,0 @@
-; Fast closed hats, a little to the right.
-(hat :when (x x . x) :accent (x . . .) :decay 0.12 :tone 0.7 :level 0.5 :pan 0.3 :in (climb gallop surge dream))

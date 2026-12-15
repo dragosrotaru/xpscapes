@@ -1,8 +1,9 @@
 /** A file-only client of the same inspection and edit functions as the board. */
 import { parseArgs } from 'node:util'
-import { existsSync, readFileSync, readdirSync, copyFileSync, mkdirSync } from 'node:fs'
-import { dirname, join, relative, resolve, sep, extname } from 'node:path'
+import { existsSync, readFileSync, copyFileSync, mkdirSync } from 'node:fs'
+import { dirname, join, relative, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
+import { CONTENT, readContent, readTitle } from '../content.ts'
 import { inspect, related } from '../src/core/inspect.ts'
 import { propose } from '../src/core/edit.ts'
 
@@ -19,24 +20,10 @@ const { values, positionals } = parseArgs({
 })
 if (values.export && (values.control || values.value !== undefined))
   throw Error('Use export separately from an edit preview.')
-const [folder] = positionals
-if (!folder || positionals.length !== 1) throw Error('Give one folder, for example shows/aurora.')
+const [folder = CONTENT] = positionals
+if (positionals.length > 1) throw Error('Give at most one content folder.')
 const root = resolve(folder)
-const texts: Record<string, string> = Object.create(null)
-const files = new Map<string, string>()
-const assets: string[] = []
-for (const item of readdirSync(root, { recursive: true, withFileTypes: true })) {
-  if (!item.isFile()) continue
-  const path = join(item.parentPath, item.name)
-  const extension = extname(path).toLowerCase()
-  if (!/^\.(pal|jpg|png|webp|svg|gif|flac|ogg|mp3|wav|m4a|glb|obj|stl|mp4|webm)$/.test(extension)) continue
-  const name = relative(root, path).split(sep).join('/').slice(0, -extension.length)
-  if (!/^[a-z0-9][a-z0-9_-]*(\/[a-z0-9][a-z0-9_-]*)*$/.test(name)) continue
-  if (files.has(name)) throw Error('Two files use the name ' + name)
-  files.set(name, path)
-  if (extension === '.pal') texts[name] = readFileSync(path, 'utf8')
-  else assets.push(name)
-}
+const { texts, files, assets } = readContent(root)
 if (!Object.keys(texts).length) throw Error('No Scape entries in ' + folder)
 const bars = Number(values.bars ?? 0)
 if (!Number.isFinite(bars) || bars < 0) throw Error('Give a non-negative bar position.')
@@ -45,7 +32,7 @@ const inventory = inspect(texts, signals, assets)
 const name = values.entry
 if (name && !inventory.entries[name]) throw Error('Unknown entry ' + name)
 if (values.export && !name) throw Error('Select an --entry to export.')
-let result: unknown = inventory
+let result: unknown = root === CONTENT ? { title: readTitle(), ...inventory } : inventory
 if (name) {
   const reads = related(inventory, name, 'reads')
   result = {
