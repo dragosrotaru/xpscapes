@@ -1,0 +1,12 @@
+; The second build. The camera flies out over the water and up, the waves grow, and the surf from above
+; folds into a kaleidoscope with more and more sides.
+(stack
+  (ocean :along (* 4 time)
+         :out (+ 1 (* 25 part))
+         :eye (+ 1.5 (* 10 part part))
+         :turn (+ 0.4 (* 0.5 part))
+         :tilt (* -0.3 part)
+         :roll (* 0.3 (sin (* 9 part)))
+         :dusk (- 0.75 (* 0.4 part))
+         :swell (+ 1 (* 1.5 part)))
+  (fade (* 0.65 part) (kaleid (+ 3 (* 5 part)) (zoom 1.5 (video assets/shore :speed 2 :repeat 1)))))

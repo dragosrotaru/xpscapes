@@ -1,0 +1,2 @@
+; Six horses gallop past, at the start of each calm part.
+(sample assets/hooves :when (if (< partbar 0.03) (= step 0) 0) :level 0.3 :hall 0.3 :in (dawn sea dusk))

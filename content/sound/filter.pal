@@ -1,0 +1,2 @@
+; The whole mix gets dark at the sea, and opens again as that part goes on.
+(if (> sea 0.5) (+ 0.3 (* 0.6 part)) 1)

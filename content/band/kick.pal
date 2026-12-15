@@ -1,0 +1,2 @@
+; A hard kick on each beat.
+(kick :when (x . . .) :tone 0.08 :decay 0.5 :drive 0.8 :level 0.85 :in (herd gallop dream dusk))

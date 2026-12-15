@@ -1,0 +1,4 @@
+; The build: a chord on each beat. It gets brighter and louder for 8 bars, then stops for two beats.
+(saw :notes 7 :when (* (= (mod step 4) 0) (< partbar 7.5))
+     :octave -1 :chord (0 2 4) :tone (+ 0.15 (* 0.75 part)) :decay 0.2 :gate 1.5
+     :level (+ 0.25 (* 0.45 part)) :hall 0.3 :echo 0.2 :in (climb surge))

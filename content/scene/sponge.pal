@@ -1,0 +1,2 @@
+; A flight through a sponge with no end. The hole twists, and the camera rolls.
+(sponge :forward (* 0.7 time) :twist (* 0.35 (sin (* 0.1 time))) :roll (* 0.1 time) :shift (* 0.02 time))

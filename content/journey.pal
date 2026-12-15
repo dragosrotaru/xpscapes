@@ -1,0 +1,3 @@
+; The scene of each part of the song, and how the picture changes into it.
+((dawn scene/dawn fade) (herd scene/herd zoom) (climb scene/climb swirl) (gallop scene/gallop zoom)
+ (sea scene/sea melt) (surge scene/surge swirl) (dream scene/dream melt) (dusk scene/dusk melt))

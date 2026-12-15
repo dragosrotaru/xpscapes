@@ -1,0 +1,2 @@
+; The build: the kick stays for the first 4 bars, then leaves the room to the drum roll.
+(kick :when (* (= (mod step 4) 0) (< partbar 4)) :tone 0.08 :decay 0.5 :drive 0.8 :level 0.85 :in (climb surge))

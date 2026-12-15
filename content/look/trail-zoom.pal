@@ -1,0 +1,2 @@
+; The trails fly toward us: a little on each kick, more in the dream.
+(+ (* 0.01 gallop) (* 0.022 dream) (* 0.006 kick))

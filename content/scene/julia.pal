@@ -1,0 +1,2 @@
+; A Julia set that flows: its number goes around a circle, and the bass pushes it.
+(julia :cx (* 0.7885 (cos (* 0.15 time))) :cy (* 0.7885 (sin (* 0.15 time))) :zoom (* 0.2 bass) :shift (* 0.02 time))
