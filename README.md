@@ -59,7 +59,7 @@ A Scape is a folder of small files. A change to a file changes the experience th
 
 ## Where it comes from
 
-XP SCAPES began with two people, a television and a Roman bath house: a live set of music and picture, made for one evening. The [brand bible](xp-scapes-source/BRAND.md) tells the story.
+XP SCAPES began with two people, a television and a Roman bath house: a live set of music and picture. The [brand bible](xp-scapes-source/BRAND.md) tells the story.
 
 Its roots are older. XP SCAPES grows out of Pal, a research project that started in 2019. The core idea of Pal is the core idea of a Scape: the environment is a folder, and each file is a value. The Pal packages and the research notes are in [`roots/`](roots/).
 
