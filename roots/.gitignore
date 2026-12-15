@@ -1,0 +1,17 @@
+# secrets
+.env
+
+# typescript build output
+build
+lib
+out
+
+# rust
+target
+pkg
+
+# Each package once had its own lockfile. The workspace lockfile is ./pnpm-lock.yaml.
+/hyper-fs/pnpm-lock.yaml
+/hyper-ts/pnpm-lock.yaml
+/pal-fs-vscode/pnpm-lock.yaml
+/pal-lsp/client/pnpm-lock.yaml

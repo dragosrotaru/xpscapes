@@ -1,6 +1,8 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["import"],
+  "plugins": [
+    "import"
+  ],
   "categories": {
     "correctness": "error",
     "suspicious": "warn"
@@ -14,21 +16,21 @@
   },
   "overrides": [
     {
-      "files": ["**/*.test.ts", "**/*.test.tsx"],
+      "files": [
+        "**/*.test.ts",
+        "**/*.test.tsx"
+      ],
       "rules": {
         "no-console": "off"
       }
     }
   ],
   "ignorePatterns": [
-    "harness/**",
-    "site/**",
     "**/node_modules/**",
     "**/build/**",
     "**/lib/**",
     "**/out/**",
     "**/dist/**",
-    "**/.next/**",
     "**/target/**"
   ]
 }

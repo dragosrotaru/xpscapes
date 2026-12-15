@@ -1,0 +1,7 @@
+packages:
+  - "pal-ts"
+  - "pal-fs-vscode"
+  - "pal-lsp/client"
+  - "pal-lsp-example"
+  - "hyper-ts"
+  - "hyper-fs"

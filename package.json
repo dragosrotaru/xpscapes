@@ -3,39 +3,18 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "notes": "node --experimental-strip-types scripts/notes-build.ts",
-    "build": "pnpm -r --if-present --no-bail run build",
-    "test": "pnpm -r --if-present --no-bail run test",
-    "test:unit": "vitest run",
-    "test:unit:watch": "vitest watch",
-    "typecheck": "pnpm -r --if-present run typecheck",
-    "lint": "oxlint -c .oxlintrc.json .",
-    "lint:fix": "oxlint -c .oxlintrc.json --fix .",
-    "format": "oxfmt .",
-    "format:check": "oxfmt --check ."
-  },
-  "devDependencies": {
-    "@types/node": "^25.3.2",
-    "@typescript/native-preview": "7.0.0-dev.20260228.1",
-    "oxfmt": "^0.35.0",
-    "oxlint": "^1.50.0",
-    "typescript": "^5.9.3",
-    "vitest": "^4.0.18"
+    "harness": "pnpm --dir harness dev",
+    "site": "pnpm --dir site dev"
   },
   "engines": {
-    "node": "24.13.0",
+    "node": ">=24",
     "pnpm": ">=10.0.0"
   },
   "packageManager": "pnpm@10.29.3",
   "pnpm": {
     "onlyBuiltDependencies": [
       "esbuild",
-      "fsevents",
-      "fuse-native",
-      "leveldown"
+      "fsevents"
     ]
-  },
-  "dependencies": {
-    "dotenv": "^17.3.1"
   }
 }

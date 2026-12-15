@@ -2,7 +2,7 @@
 
 A live techno and visuals instrument in the browser. The control window on the laptop makes the music and controls the picture. The output window shows the picture on the TV. Code: [`harness/`](../). The idea and the terms: [docs/concept.md](../../docs/concept.md).
 
-The show is a folder of small Lisp files. A change to a file changes the show that plays, with no reload. So a person, an editor or an agent can play it. The model comes from Pal ([`pal-ts/`](../../pal-ts/)): the environment is a folder, and each file is a value.
+The show is a folder of small Lisp files. A change to a file changes the show that plays, with no reload. So a person, an editor or an agent can play it. The model comes from Pal ([`roots/pal-ts/`](../../roots/pal-ts/)): the environment is a folder, and each file is a value.
 
 ## Run
 

@@ -20,14 +20,14 @@ The branch `main` is protected: each change goes through a pull request.
 
 ## Hosting
 
-| Part | Where | What |
-|---|---|---|
-| Site | Vercel, project `xpscapes` | Builds the folder `site/` of the branch `main`. Each other branch gets a preview. |
-| Main domain | `xpscapes.com` | The public address of the site |
-| Other domains | `www.xpscapes.com`, and `xpscapes.net`, `.ca`, `.ai`, `.io`, `.org`, `.art`, `.live`, `.online`, `.space`, `.tech`, `.xyz`, each with its `www` | Vercel sends each one to `xpscapes.com` with a permanent redirect (308) |
-| DNS | Cloudflare, one zone for each of the 12 domains (free plan) | `A` record of the domain: `216.150.1.1`. `CNAME` record of `www`: `f12f8f6266859d85.vercel-dns-016.com`. |
-| Registrar | Namecheap | Each domain uses the Cloudflare nameservers `may.ns.cloudflare.com` and `stan.ns.cloudflare.com` |
-| Analytics | Vercel | Web Analytics and Speed Insights are on for the project |
+| Part          | Where                                                                                                                                           | What                                                                                                     |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Site          | Vercel, project `xpscapes`                                                                                                                      | Builds the folder `site/` of the branch `main`. Each other branch gets a preview.                        |
+| Main domain   | `xpscapes.com`                                                                                                                                  | The public address of the site                                                                           |
+| Other domains | `www.xpscapes.com`, and `xpscapes.net`, `.ca`, `.ai`, `.io`, `.org`, `.art`, `.live`, `.online`, `.space`, `.tech`, `.xyz`, each with its `www` | Vercel sends each one to `xpscapes.com` with a permanent redirect (308)                                  |
+| DNS           | Cloudflare, one zone for each of the 12 domains (free plan)                                                                                     | `A` record of the domain: `216.150.1.1`. `CNAME` record of `www`: `f12f8f6266859d85.vercel-dns-016.com`. |
+| Registrar     | Namecheap                                                                                                                                       | Each domain uses the Cloudflare nameservers `may.ns.cloudflare.com` and `stan.ns.cloudflare.com`         |
+| Analytics     | Vercel                                                                                                                                          | Web Analytics and Speed Insights are on for the project                                                  |
 
 - **The Cloudflare proxy must stay off for the two Vercel records** ("DNS only", the grey cloud). With the proxy on, Vercel cannot make or renew the certificate of the domain.
 - **A new domain needs three steps:** add it to the Vercel project, add its zone with the two records in Cloudflare, and set the Cloudflare nameservers at the registrar.

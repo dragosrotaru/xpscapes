@@ -1,18 +1,14 @@
+# secrets
 .env
 
-# typescript
+# installed packages and build output
 node_modules
-build
-lib
-out
 dist
+.next
+*.tsbuildinfo
 
-
-# rust
-target
-pkg
-# local-only: personal notes and machine-specific Claude settings
+# files of one machine
+.DS_Store
 .private
 .claude/MEMORY.md
 .claude/settings.local.json
-*.tsbuildinfo
