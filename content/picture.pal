@@ -1,1 +1,1 @@
-(stack (oculus :panels 18 :eye (+ 0.1 (* 0.2 control/glow))) (rings :glow control/glow) (mist control/glow))
+(stack (oculus) (mist control/light))

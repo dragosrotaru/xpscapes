@@ -1,0 +1,4 @@
+(synth
+  (osc table (1 0.4 0.1 0.2) :octave -1)
+  (drive :amount 0.08)
+  (env :attack 0.01 :decay 0.18 :sustain 0.2 :release 0.1))
