@@ -1,0 +1,19 @@
+# Contributing to XP Scapes
+
+**One Scape lives on one published branch.** Each branch includes the program that plays the piece. This keeps the music, picture and code together as they change. A commit ID selects a version. A local worktree gives each person or agent a place to work.
+
+For example, someone changing the sound of Aurora can start from the published version.
+
+```bash
+git fetch origin
+pnpm work:new aurora-bells --from origin/scape/aurora
+pnpm work:open aurora-bells
+```
+
+Open the folder that the first workspace command prints. Its edits stay separate from the original. The owner reviews the change in a draft pull request to `scape/aurora`. A new plugin that other Scapes can use belongs in a separate change for `main`.
+
+For a new piece, use `pnpm work:scape <name>`. Keep the complete piece on `scape/<name>`. Publish that branch to `origin` when authorized. The [branch guide](docs/workspaces.md#share-a-branch) explains how to publish and check it.
+
+Run `pnpm work:check` before a commit. At handoff, `pnpm work:handoff` compares the branch on `origin` with the local commit. Share the branch, commit, checks, how to play it and anything that remains local. Only the owner merges.
+
+Read [the design notes](docs/design.md) for the reasons behind the controls. The [agent instructions](AGENTS.md) apply to work in this repository.

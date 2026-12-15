@@ -2,6 +2,8 @@
 
 Read [docs/harness.md](docs/harness.md) first. It holds the Scape language.
 
+One Scape includes the harness that plays it. Its shared home is `origin/scape/<name>`. A local folder or commit stays on this machine until someone pushes the branch. Follow [the repository rules](../AGENTS.md#one-scape-per-published-branch) for a handoff. Read [the design notes](../docs/design.md) before changing how a control reads or writes a value.
+
 ## In a live Scape
 
 - **Change the Scape through the files in `content/` at the repository root.** A write to a `.pal` file changes the picture or the music with no reload. The music does not stop.
