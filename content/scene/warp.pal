@@ -1,0 +1,8 @@
+; Psy: the garden in a kaleidoscope that turns and breathes with the bass.
+; Three rings of light run outward on each beat.
+(stack
+  (kaleid 6
+    (rotate (* 0.15 time)
+      (zoom (+ 1.2 (* 0.25 bass))
+        (garden :fold (+ 0.88 (* 0.06 (sin (* 0.4 time)))) :turn 0.5))))
+  (light (* 0.5 (pow (tri (- (* 3 r) (* 3 beat))) 6))))

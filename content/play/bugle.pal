@@ -1,0 +1,2 @@
+; The call of the legion, slow and low, each 16 bars.
+(sample assets/bugle :when (* (= step 0) (= (mod (floor bars) 16) 12)) :level 0.35 :pitch -4 :hall 0.9)

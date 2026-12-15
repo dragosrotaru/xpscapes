@@ -1,0 +1,2 @@
+; A real frame drum under the kick. It plays the kick row of pattern I.
+(sample assets/war-drum :when pattern/1/kick :level 0.7 :hall 0.5)
