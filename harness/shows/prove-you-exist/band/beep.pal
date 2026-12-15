@@ -1,0 +1,4 @@
+; The forklift backs up through the temple: BEEP, BEEP, BEEP. The sound comes from somewhere behind your head.
+(blip :notes (0 . . . . . . . 0 . . . . . . .  0 . . . . . . . . . . . . . . .
+              . . . . . . . . . . . . . . . .  . . . . . . . . . . . . . . . .)
+      :tone 0 :decay 1 :gate 4 :res 0.2 :level 0.16 :hall 0.8 :echo 0.3 :pan -0.5 :in (tuesday remembrance))

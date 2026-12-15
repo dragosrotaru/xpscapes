@@ -1,0 +1,3 @@
+; Quiet snares at the end of each second bar.
+(snare :when (* (= (mod (floor partbar) 2) 1) (+ (= step 13) (= step 15))) :tone 0.5 :decay 0.2 :level 0.2
+       :in (apophenia declare home verified justcause freeplay))

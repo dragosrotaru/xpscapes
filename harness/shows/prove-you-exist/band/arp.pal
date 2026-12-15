@@ -1,0 +1,4 @@
+; A pluck that runs up the chord in 8th notes, for the groove.
+(pluck :notes (+ harmony (if (= (mod step 8) 0) 7 (if (= (mod step 8) 2) 9 (if (= (mod step 8) 4) 11 14))))
+       :when (= (mod step 2) 0) :octave -1 :tone 0.5 :decay 0.35 :level 0.24 :echo 0.4 :hall 0.3
+       :pan (* 0.5 (sin (* 1.5 bars))) :in (apophenia declare home freeplay))

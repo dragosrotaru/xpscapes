@@ -1,0 +1,6 @@
+; The chime of the game show: each time a score changes. Two notes, high then higher.
+(bell :notes (if (> (+ (* verified (= (mod (floor partbar) 2) 0) (> partbar 3.9))
+                        (* home (> partbar 3.9) (< partbar 14)))
+                     0)
+                 (if (= step 0) 14 (if (= step 2) 18 -1)) -1)
+      :tone 0.9 :decay 0.35 :accent (x) :level 0.3 :hall 0.4 :in (verified home))

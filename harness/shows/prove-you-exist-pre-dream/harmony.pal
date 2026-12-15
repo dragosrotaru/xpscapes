@@ -1,0 +1,1 @@
+(if (< (mod partbar 8) 4) 0 (if (< (mod partbar 8) 6) 5 3))

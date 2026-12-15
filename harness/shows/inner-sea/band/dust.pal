@@ -1,0 +1,4 @@
+(hat :when (* opening (if (< part 0.35) (= (mod step 4) 2)
+ (if (< part 0.75) (+ (= (mod step 2) 0) (= (mod step 3) 1)) 1)))
+ :accent (x . . x . . x . . x . . x . . .) :tone 0.6 :decay (if (= step 14) 0.32 0.08)
+ :level (+ 0.095 (* 0.085 part)) :pan (* 0.48 (sin (* 5 bars))) :in (engine fall bloom))

@@ -1,0 +1,3 @@
+; A noise that climbs through each build, and through the second half of the ritual.
+(sweep :when (* (= step 0) (+ (< partbar 0.03) (* authority (= (floor partbar) 8))))
+       :bars 8 :tone 0.6 :res 0.4 :level 0.42 :hall 0.3 :in (delivered talent offair authority))

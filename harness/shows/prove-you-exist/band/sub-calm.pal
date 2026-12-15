@@ -1,0 +1,3 @@
+; In the dream, the sub comes in at the second half of the part: one long note for each chord.
+(sub :notes (if (* (= step 0) (= (mod (floor partbar) 2) 0) (> partbar 7.9)) harmony -1) :gate 30 :drive 0.2
+     :level 0.4 :in (tuesday remembrance))

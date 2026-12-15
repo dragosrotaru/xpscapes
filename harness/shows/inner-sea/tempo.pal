@@ -1,0 +1,5 @@
+(+ 84 (floor (+ (* 20 (smoothstep 24 64 songbar))
+                (* 24 (smoothstep 96 128 songbar))
+                (* 20 (smoothstep 160 216 songbar))
+                (* -52 (smoothstep 288 320 songbar))
+                (* -12 (smoothstep 344 368 songbar)))))

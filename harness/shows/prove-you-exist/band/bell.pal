@@ -1,0 +1,8 @@
+; The hook: a glass bell, eight bars long, over the four chords. Echo carries it.
+(bell :notes (9 . . .  . . 7 .  . . . .  4 . . .  7 . . .  6 . . .  4 . . .  . . . .
+             9 . . .  . . 7 .  . . . .  5 . . .  7 . . .  6 . . .  5 . . .  . . . .
+             11 . . .  . . 9 .  . . . .  6 . . .  9 . . .  8 . . .  6 . . .  . . . .
+             10 . . .  . . 8 .  . . . .  6 . . .  8 . . .  7 . . .  4 . . .  3 . . .)
+      :tone 0.45 :decay 0.55 :octave -1
+      :level (if (> tuesday 0.5) (* 0.42 (smoothstep 3.9 4 partbar)) 0.42) :echo 0.45 :hall 0.5
+      :in (tuesday apophenia declare home resources freeplay remembrance))

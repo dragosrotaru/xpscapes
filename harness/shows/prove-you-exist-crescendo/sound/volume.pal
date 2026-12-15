@@ -1,0 +1,3 @@
+(if remembrance (- 0.95 (* 0.34 part))
+  (if tuesday (+ 0.86 (* 0.1 part))
+    (if (+ verified justcause freeplay) 1 (if aftercare 0.84 0.95))))

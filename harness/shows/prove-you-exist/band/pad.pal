@@ -1,0 +1,6 @@
+; The pad: a soft wide chord of four notes, one each two bars. It is under each part but the drops, where it
+; gets brighter. The filter opens through a build.
+(pad :notes (if (* (= step 0) (= (mod (floor partbar) 2) 0)) harmony -1)
+     :chord (0 2 4 6) :gate 31 :attack 0.55 :decay 0.6
+     :tone (+ 0.3 (* 0.25 (+ verified justcause freeplay)) (* 0.4 part (+ delivered talent offair)))
+     :level (+ 0.26 (* 0.06 (+ tuesday resources remembrance))) :hall 0.6 :pump 0.35)

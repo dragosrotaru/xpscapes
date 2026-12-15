@@ -35,6 +35,8 @@ const OPTIONS = [
   'down',
   'pitch',
   'from',
+  'wobble',
+  'attack',
 ]
 
 export type Instrument = {
@@ -155,6 +157,8 @@ export function noteOf(instrument: Instrument, hit: Hit, sound: Sound, stepSecon
         : [],
     seconds: n('bars', 1) * 16 * stepSeconds,
     down: n('down', 0) > 0.5,
+    wobble: Math.max(0, n('wobble', 0)),
+    attack: unit(n('attack', 0.3)),
   }
 }
 
@@ -170,4 +174,9 @@ export const TRACK_OF: Record<string, Track> = {
   acid: 'bass',
   saw: 'lyre',
   pluck: 'lyre',
+  growl: 'bass',
+  pad: 'lyre',
+  bell: 'lyre',
+  vox: 'lyre',
+  blip: 'hat',
 }

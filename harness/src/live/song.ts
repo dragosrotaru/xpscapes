@@ -53,15 +53,20 @@ export function songNumbers(parts: readonly Part[], bars: number, to: Record<str
 
 /**
  * The scene of each part of the song. The entry `journey` is a list of a part, a scene and, if wanted, the kind
- * of change into it: `((dawn scene/dawn melt) (herd scene/herd zoom))`.
- * Gives the scene and the kind of change for the part that plays, or nothing when that part has no scene.
+ * of change into it and a palette: `((dawn scene/dawn melt) (herd scene/herd zoom dusk))`.
+ * Gives the scene, the kind of change and the palette for the part that plays, or nothing when that part has no scene.
  */
-export function sceneOfPart(env: LiveEnv, part: string): { scene: string; change?: string } | undefined {
+export function sceneOfPart(
+  env: LiveEnv,
+  part: string,
+): { scene: string; change?: string; palette?: string } | undefined {
   const form = env.form('journey')
   if (form === undefined || !isList(form)) return undefined
   for (const item of form) {
     if (isList(item) && item[0] === part && typeof item[1] === 'string') {
-      return { scene: item[1], change: typeof item[2] === 'string' ? item[2] : undefined }
+      const word = (index: number): string | undefined => (typeof item[index] === 'string' ? item[index] : undefined)
+      const palette = word(3)
+      return palette === undefined ? { scene: item[1], change: word(2) } : { scene: item[1], change: word(2), palette }
     }
   }
   return undefined

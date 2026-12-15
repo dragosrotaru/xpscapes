@@ -58,12 +58,13 @@ The remote has the scene buttons, the palettes, the picture sliders, the tempo, 
 
 A show is one folder: the picture, the scenes, the music, the samples and the art of one theme. `harness/shows/` holds the saved shows, and `live/` is the one that plays.
 
-| Show          | Theme                                                                                                                                                                                                                                                                                                                       |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `thermae`     | The starter: a Roman bath house, techno                                                                                                                                                                                                                                                                                     |
-| `teutoburg`   | The Teutoburg forest at night: warriors, wolves, war drums, a bust of Augustus                                                                                                                                                                                                                                              |
-| `western`     | A ride into the sunset: a horse at a gallop, a town at high noon, a campfire, harmonica and guitar                                                                                                                                                                                                                          |
-| `horse-dream` | A dream with a herd of horses: a flight over a green field, real horses and real surf, the sea, a kaleidoscope. Hard dance at 150, as one song of 128 bars with a band. It also has one example scene for each generated layer, not in the song: `scene/land`, `scene/mandel`, `scene/julia`, `scene/bulb`, `scene/sponge`. |
+| Show              | Theme                                                                                                                                                                                                                                                                                                                       |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `thermae`         | The starter: a Roman bath house, techno                                                                                                                                                                                                                                                                                     |
+| `teutoburg`       | The Teutoburg forest at night: warriors, wolves, war drums, a bust of Augustus                                                                                                                                                                                                                                              |
+| `western`         | A ride into the sunset: a horse at a gallop, a town at high noon, a campfire, harmonica and guitar                                                                                                                                                                                                                          |
+| `prove-you-exist` | The novel "Prove You Exist" as a music video: one scene for each chapter, with its title and the words of its screens, from a dream temple to the rounds of the game show CONQUEST. Half-time bass music at 140 in D minor, as one song of 216 bars with a band. See "Prove You Exist" under "Art".                         |
+| `horse-dream`     | A dream with a herd of horses: a flight over a green field, real horses and real surf, the sea, a kaleidoscope. Hard dance at 150, as one song of 128 bars with a band. It also has one example scene for each generated layer, not in the song: `scene/land`, `scene/mandel`, `scene/julia`, `scene/bulb`, `scene/sponge`. |
 
 To save the show that plays: `rsync -a --delete harness/live/ harness/shows/<name>/`.
 To play a saved show: `rsync -a --delete harness/shows/<name>/ harness/live/`. The windows follow with no reload, and the music does not stop.
@@ -120,7 +121,7 @@ The first shows have 7 fixed tracks and 4 patterns. A show with a `song` and a `
 
 **The song.** `song` is a list of parts with their length in bars: `((dawn 8) (peak 32))`. The parts play in order, then the song starts again. The name of a part must not be a word of the language (`drop`, `rise`, `kick`).
 
-**The journey.** `journey` gives a part its scene: `((dawn scene/dawn melt) (peak scene/peak zoom))`. When the part starts, the control window writes the scene to the entry `scene`, and the third word to `look/change`.
+**The journey.** `journey` gives a part its scene: `((dawn scene/dawn melt) (peak scene/peak zoom))`. When the part starts, the control window writes the scene to the entry `scene`, the third word to `look/change`, and a fourth word, if there is one, to `look/palette`: `(peak scene/peak zoom night)`.
 
 **An instrument** is an entry under `band/`: `(donk :notes (. . 0 .) :level 0.6 :in (peak))`. The first word is its kind.
 
@@ -130,6 +131,9 @@ The first shows have 7 fixed tracks and 4 patterns. A show with a `song` and a `
 | `donk` `sub` `acid`                | Basses: a hollow knock with a pitch, a clean low tone, a saw in a sharp filter |
 | `saw` `pluck`                      | A wide saw chord, a short bright note                                          |
 | `sweep` `impact`                   | Noise that climbs or falls for `:bars` bars, and a boom with a crash           |
+| `growl`                            | The bass of bass music: two saws and a square in a sharp filter that wobbles   |
+| `pad` `vox`                        | A soft wide chord, and a voice with no words that sings a vowel                |
+| `bell` `blip`                      | A glass bell, and a short square tone: a beep, or a zap that falls             |
 | `sample name`                      | A sound file of the show, at the pitch of its note                             |
 
 | Option                                  | Is                                                                                                |
@@ -143,6 +147,9 @@ The first shows have 7 fixed tracks and 4 patterns. A show with a `song` and a `
 | `:tone` `:decay` `:drive` `:res`        | The sound of the voice, 0 to 1 each                                                               |
 | `:chord`                                | For `saw`: scale degrees over the note, `(0 2 4)` is a triad                                      |
 | `:bars` `:down`                         | For `sweep`: its length, and 1 for a sweep that falls                                             |
+| `:wobble`                               | For `growl`: how many times its filter opens in one beat. 0 keeps it still.                       |
+| `:attack`                               | For `pad` and `vox`: 0 to 1, how slowly the note comes in                                         |
+| `:tone` of `vox` and `blip`             | The vowel of `vox`: "oo" (0), "ah" (0.5), "ee" (1). For `blip`: 0 holds the pitch, 1 falls fast.  |
 
 A row counts from the start of the part, so a row of 64 steps is a phrase of 4 bars. In a rule, `step` is the step of the bar (0 to 15), and `partbar` and `part` give the place in the part. Each option is a number form, so `:tone (* 0.8 part)` opens a filter through a build.
 
@@ -279,6 +286,39 @@ The videos are from [Pexels](https://www.pexels.com/license/), under the Pexels 
 | `gallop.gif`               | `horse.gif` of the western show, with the rider taken off each frame                                                                                                                                                                                                                                                                                 | Public domain |
 | `whinny.wav`, `hooves.wav` | The same sources as `whinny.wav` and `gallop.wav` of the western show                                                                                                                                                                                                                                                                                | As there      |
 | `aurelius-horse.stl`       | [Hesten fra Marcus Aurelius rytterstatue, KAS1133-2](https://commons.wikimedia.org/wiki/File:Ubekendt,_Hesten_fra_Marcus_Aurelius_rytterstatue,_,_KAS1133-2,_Statens_Museum_for_Kunst,_3D_model.stl): a scan of the plaster cast of the head of the horse of Marcus Aurelius, Statens Museum for Kunst. Made lighter: 1,043,256 triangles to 99,280. | Public domain |
+
+### Prove You Exist
+
+The show `prove-you-exist` is made from the novel "Prove You Exist". The words on the screen come from the novel. The music tries for the feel of "Remembrance" by Ferrofluid (downtempo, experimental bass music): a half-time beat, a growl bass that wobbles, a glass bell for the hook, and voices with no words.
+
+- **The cards.** Each title and each screen of the game show is an SVG in `card/`, 1536 by 864, with a clear background. [`tools/pye-cards.mts`](../tools/pye-cards.mts) draws them again: `node harness/tools/pye-cards.mts harness/shows/prove-you-exist/card`. They use the fonts of the Mac (Didot, Futura, Bradley Hand, Menlo).
+- **The score.** The entry `score` is the number on the screen of a round. `layer/digits` writes it with two copies of `card/digits`, a column of the digits 0 to 9. A `move` brings the right digit to the line, and a `fade` on `y` hides the others.
+- **The places.** The drops (`verified`, `justcause`, `freeplay`) use 5 to 7 images, so the change into them and out of them is a cut, not a melt.
+
+The videos are from Pexels, under the Pexels licence, as for "Horse dream". Each is cut to 10 seconds or less at 1280 by 720, with no sound.
+
+| File in `assets/`    | Source                                                                                                                                                                                                                          | Licence       |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
+| `columns.mp4`        | [Parthenon columns in Nashville, Tennessee](https://www.pexels.com/video/parthenon-columns-in-nashville-tennessee-35897380/)                                                                                                    | Pexels        |
+| `forklift.mp4`       | [A person operating a fork lifter](https://www.pexels.com/video/a-person-operating-a-fork-lifter-6079419/)                                                                                                                      | Pexels        |
+| `smoke.mp4`          | [Blowing cigarette smoke in the air](https://www.pexels.com/video/blowing-cigarette-smoke-in-the-air-5152378/)                                                                                                                  | Pexels        |
+| `highway.mp4`        | [Nighttime highway drive with headlights](https://www.pexels.com/video/nighttime-highway-drive-with-headlights-863860/)                                                                                                         | Pexels        |
+| `hall.mp4`           | [Dramatic foggy light show in dark hallway](https://www.pexels.com/video/dramatic-foggy-light-show-in-dark-hallway-28957437/)                                                                                                   | Pexels        |
+| `stage.mp4`          | [Dynamic stage lighting with fog effects](https://www.pexels.com/video/dynamic-stage-lighting-with-fog-effects-39472140/)                                                                                                       | Pexels        |
+| `tunnel.mp4`         | [Fluorescent lights in the underpass hallway](https://www.pexels.com/video/fluorescent-lights-in-the-underpass-hallway-4761733/)                                                                                                | Pexels        |
+| `tubes.mp4`          | [Video of a fluorescent lights](https://www.pexels.com/video/video-of-a-fluorescent-lights-9945020/)                                                                                                                            | Pexels        |
+| `altar.mp4`          | [Candlelit altar in a dimly lit church](https://www.pexels.com/video/candlelit-altar-in-a-dimly-lit-church-31799465/)                                                                                                           | Pexels        |
+| `candles.mp4`        | [Sacred candles flickering in dark church](https://www.pexels.com/video/sacred-candles-flickering-in-dark-church-31799466/)                                                                                                     | Pexels        |
+| `static.mp4`         | [CRT no signal static](https://www.pexels.com/video/crt-no-signal-static-20063221/)                                                                                                                                             | Pexels        |
+| `glitch.mp4`         | [Black and white glitch effect](https://www.pexels.com/video/black-and-white-glitch-effect-8482843/)                                                                                                                            | Pexels        |
+| `priestess.jpg`      | [RWS Tarot 02 High Priestess.jpg](https://commons.wikimedia.org/wiki/File:RWS_Tarot_02_High_Priestess.jpg): Rider–Waite tarot, drawn by Pamela Colman Smith, 1909                                                               | Public domain |
+| `wheel.jpg`          | [RWS Tarot 10 Wheel of Fortune.jpg](https://commons.wikimedia.org/wiki/File:RWS_Tarot_10_Wheel_of_Fortune.jpg): Rider–Waite tarot, drawn by Pamela Colman Smith, 1909                                                           | Public domain |
+| `judgement.jpg`      | [RWS Tarot 20 Judgement.jpg](https://commons.wikimedia.org/wiki/File:RWS_Tarot_20_Judgement.jpg): Rider–Waite tarot, drawn by Pamela Colman Smith, 1909                                                                         | Public domain |
+| `lovers.jpg`         | [RWS Tarot 06 Lovers.jpg](https://commons.wikimedia.org/wiki/File:RWS_Tarot_06_Lovers.jpg): Rider–Waite tarot, drawn by Pamela Colman Smith, 1909                                                                               | Public domain |
+| `goddess.stl`        | [MSR-Tranquillina-Ra166.stl](https://commons.wikimedia.org/wiki/File:MSR-Tranquillina-Ra166.stl): a scan of a marble head of the empress Tranquillina, Musée Saint-Raymond, Toulouse. It stands in for the statue of Aphrodite. | CC0           |
+| `applause.flac`      | [Sound Effects - Applause after a concert.ogg](https://commons.wikimedia.org/wiki/File:Sound_Effects_-_Applause_after_a_concert.ogg)                                                                                            | CC0           |
+| `applause-slow.flac` | [Slow starting applause.ogg](https://commons.wikimedia.org/wiki/File:Slow_starting_applause.ogg)                                                                                                                                | Public domain |
+| `card/*.svg`         | Drawn for this show by [`tools/pye-cards.mts`](../tools/pye-cards.mts)                                                                                                                                                          | Ours          |
 
 ## Facts that the code does not show
 

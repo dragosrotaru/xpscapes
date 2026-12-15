@@ -217,6 +217,7 @@ async function start(): Promise<void> {
         if (next.change) env.set('look/change', next.change)
         env.set('scene', next.scene)
       }
+      if (next?.palette && env.word('look/palette', '') !== next.palette) env.set('look/palette', next.palette)
     }
     // The band. A row counts from the start of the part of the song, so it can be many bars long.
     const place = song.length > 0 ? Math.round((scope.partbar ?? 0) * STEPS) : tick.step

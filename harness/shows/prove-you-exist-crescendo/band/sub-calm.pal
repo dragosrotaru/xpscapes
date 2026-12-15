@@ -1,0 +1,4 @@
+(sub :notes 0 :when (* (= step 0) (if (* tuesday (> part 0.49)) 1 (= (mod (floor partbar) 2) 0)))
+     :gate (if tuesday (if (< part 0.5) 10 14) 23)
+     :drive 0.27 :level (if tuesday (+ 0.24 (* 0.19 part)) (* 0.35 (- 1 part)))
+     :in (tuesday remembrance aftercare))

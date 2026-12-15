@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1536" height="864" viewBox="0 0 1536 864">
+<defs>
+  <filter id="glow" x="-20%" y="-50%" width="140%" height="200%">
+    <feGaussianBlur in="SourceGraphic" stdDeviation="7" result="blur"/>
+    <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="soft"><feGaussianBlur stdDeviation="2"/></filter>
+</defs>
+<text x="768" y="250" font-family="Menlo, 'Courier New', monospace" font-size="60" fill="#ff9b9b" text-anchor="middle" letter-spacing="0">UNAUTHORIZED REST DETECTED.</text>
+<text x="768" y="480" font-family="Menlo, 'Courier New', monospace" font-size="60" fill="#fff" text-anchor="middle" letter-spacing="0">COVERAGE TRANSFER COMPLETE.</text>
+<text x="768" y="640" font-family="Menlo, 'Courier New', monospace" font-size="60" fill="#b8e6ff" text-anchor="middle" letter-spacing="0">HOST — REST AUTHORIZED.</text>
+</svg>

@@ -1,0 +1,2 @@
+; In the drops one more kick pushes the first half.
+(kick :when (. . . x . . . . . . . . . . . .) :tone 0.04 :decay 0.45 :drive 0.6 :level 0.7 :in (verified justcause freeplay))

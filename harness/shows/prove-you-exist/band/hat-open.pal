@@ -1,0 +1,2 @@
+; An open hat at the end of each bar of the drops.
+(hat :when (. . . . . . . . . . . . . . x .) :decay 0.45 :tone 0.4 :level 0.4 :in (verified justcause freeplay))

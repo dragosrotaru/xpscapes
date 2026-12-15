@@ -1,0 +1,8 @@
+; The growl: the bass of the drops. Five hits in each bar, on the root of the chord. The long hit after the
+; snare wobbles three times in a beat. In the court it is harder and wobbles faster.
+(growl :notes (if (+ (= step 0) (= step 3) (= step 6) (= step 10) (= step 14)) harmony -1)
+       :gate (if (= step 0) 3 (if (= step 10) 4 2))
+       :accent (x . . . . . . . . . x . . . . .)
+       :wobble (if (= step 10) (+ 3 (* 3 justcause)) (if (= step 6) 2 0))
+       :tone (+ 0.35 (* 0.15 justcause) (* 0.1 freeplay)) :res 0.55 :drive (+ 0.55 (* 0.35 justcause)) :decay 0.25
+       :level 0.5 :pump 0.5 :in (verified justcause freeplay))

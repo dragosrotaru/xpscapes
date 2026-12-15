@@ -1,0 +1,5 @@
+(kick :when (* space (if (= (mod (floor partbar) 2) 0)
+                     (+ (= step 6) (* (= step 13) (> part 0.5)))
+                     (* (= step 14) (> part 0.25))))
+      :tone 0.2 :drive 0.46 :decay 0.32 :level (+ 0.32 (* 0.1 part))
+      :hall 0.08 :in (verified offair justcause freeplay))

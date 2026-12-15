@@ -1,0 +1,4 @@
+(sub :notes (if (= step 0) 0 (if (= step 6) 4 root))
+ :when (* opening (+ (= step 0) (* (= step 10) (+ engine bloom fall)) (* bloom (> part 0.5) (= step 6))))
+ :gate (if (= step 0) (if nave 13 (if (* bloom (> part 0.5)) 5.7 9.5)) (if (= step 6) 3.5 5.4))
+ :drive (if bloom 0.46 0.29) :level (if bloom 0.55 0.43) :pump 0.56 :in (nave engine fall bloom))

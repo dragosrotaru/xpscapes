@@ -1,0 +1,5 @@
+; The drum roll of a build: quarters, then 8ths, then 16ths, louder and louder, then two beats of silence.
+(snare :when (if (> (mod partbar 8) 7.5) 0
+              (if (< (mod partbar 8) 4) (= (mod step 4) 0) (if (< (mod partbar 8) 6) (= (mod step 2) 0) 1)))
+       :tone (* 0.8 (/ (mod partbar 8) 8)) :decay 0.3 :level (+ 0.3 (* 0.55 (/ (mod partbar 8) 8))) :hall 0.2
+       :in (delivered talent offair))

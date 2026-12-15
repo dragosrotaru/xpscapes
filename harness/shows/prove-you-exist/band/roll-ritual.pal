@@ -1,0 +1,4 @@
+; The ritual builds in its second half: the same roll in its last 8 bars.
+(snare :when (if (< partbar 8) 0 (if (> partbar 15.5) 0
+              (if (< partbar 12) (= (mod step 4) 0) (if (< partbar 14) (= (mod step 2) 0) 1))))
+       :tone (* 0.8 (- part 0.5) 2) :decay 0.3 :level (+ 0.3 (* 0.9 (- part 0.5))) :hall 0.3 :in (authority))

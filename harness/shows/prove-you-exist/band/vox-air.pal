@@ -1,0 +1,4 @@
+; A voice that holds an "oo" over the chord: the fifth of the chord, an octave up.
+(vox :notes (if (* (= step 0) (= (mod (floor partbar) 2) 0)) (+ harmony 4) -1)
+     :gate 30 :tone 0.08 :attack 0.7 :decay 0.6 :level 0.24 :hall 0.75 :echo 0.2
+     :in (tuesday apophenia aftercare resources remembrance))

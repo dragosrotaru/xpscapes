@@ -1,0 +1,7 @@
+(bell :notes (if (< (mod partbar 8) 1) 7 (if (< (mod partbar 8) 2) 11 (if (< (mod partbar 8) 4) 8 4)))
+ :when (* opening (+ (* (= (mod (floor partbar) 8) 0) (= step 0))
+ (* (= (mod (floor partbar) 8) 1) (= step 8))
+ (* (= (mod (floor partbar) 8) 3) (= step 0))
+ (* (= (mod (floor partbar) 8) 5) (= step 4))))
+ :level 0.28 :octave -1 :tone 0.25 :decay 0.88 :echo 0.43 :hall 0.72 :pan (* 0.42 (sin bars))
+ :in (inhale nave bloom tide exhale))

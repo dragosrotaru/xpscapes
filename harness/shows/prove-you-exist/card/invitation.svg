@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1536" height="864" viewBox="0 0 1536 864">
+<defs>
+  <filter id="glow" x="-20%" y="-50%" width="140%" height="200%">
+    <feGaussianBlur in="SourceGraphic" stdDeviation="7" result="blur"/>
+    <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="soft"><feGaussianBlur stdDeviation="2"/></filter>
+</defs>
+<g transform="rotate(2 768 432)">
+<rect x="418" y="92" width="700" height="680" fill="#efe6d2"/>
+<rect x="440" y="114" width="656" height="636" fill="none" stroke="#6b5a3a" stroke-width="2"/>
+<text x="768" y="250" font-family="Didot, 'Bodoni 72', serif" font-size="80" fill="#1d150b" text-anchor="middle" letter-spacing="8">CONQUEST</text>
+<text x="768" y="350" font-family="Didot, 'Bodoni 72', serif" font-size="34" fill="#1d150b" text-anchor="middle" letter-spacing="5">ONE CONTESTANT</text>
+<text x="768" y="410" font-family="Didot, 'Bodoni 72', serif" font-size="34" fill="#1d150b" text-anchor="middle" letter-spacing="5">ONE HOST</text>
+<text x="768" y="470" font-family="Didot, 'Bodoni 72', serif" font-size="34" fill="#1d150b" text-anchor="middle" letter-spacing="5">SIX ROUNDS</text>
+<text x="768" y="560" font-family="Didot, 'Bodoni 72', serif" font-size="32" fill="#1d150b" text-anchor="middle" letter-spacing="3">WINNER KEEPS THE WORLD</text>
+<text x="768" y="680" font-family="Didot, 'Bodoni 72', serif" font-size="30" fill="#1d150b" text-anchor="middle" letter-spacing="8">TONIGHT.</text>
+</g>
+</svg>

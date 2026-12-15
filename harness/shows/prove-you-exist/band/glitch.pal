@@ -1,0 +1,4 @@
+; Zaps and clicks that fall fast in pitch: the experimental part of the sound. A new place in each bar.
+(blip :notes (if (= (mod (+ step (* 5 (floor partbar))) 7) 3) (mod (* 3 (+ step partbar)) 15) -1)
+      :tone 0.92 :decay 0.25 :gate 1 :res 0.4 :drive 0.3 :level 0.22 :pan (* 0.7 (sin (* 13 (+ step partbar))))
+      :echo 0.3 :in (apophenia declare home verified justcause freeplay))

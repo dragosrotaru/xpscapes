@@ -1,0 +1,3 @@
+; A sharp string chord on each line of the screen: HUMANITY HAS A VACANCY. GOD IS DEAD. PLEASE CHOOSE A REPLACEMENT.
+(saw :notes 0 :when (* (= step 0) (+ (= (floor partbar) 3) (= (floor partbar) 5) (= (floor partbar) 7)))
+     :chord (0 2 4) :octave -1 :tone 0.85 :res 0.3 :decay 0.6 :gate 6 :level 0.5 :hall 0.6 :in (authority))

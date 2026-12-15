@@ -1,0 +1,3 @@
+; Off air: the signal breaks. Fast zaps on each step, more and more as the part goes on.
+(blip :notes (if (< (noise (* 3 step) (floor (* 4 partbar))) (* 0.85 part)) (mod (* 5 step) 14) -1)
+      :tone 0.85 :decay 0.2 :gate 1 :level 0.25 :pan (* 0.8 (sin (* 7 step))) :echo 0.2 :in (offair))

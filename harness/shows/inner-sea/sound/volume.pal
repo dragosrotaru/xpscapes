@@ -1,0 +1,2 @@
+(* 0.87 (if exhale (- 1 (smoothstep 15 23 partbar)) 1)
+ (if fall (- 1 (smoothstep 45.8 46.4 partbar)) 1))

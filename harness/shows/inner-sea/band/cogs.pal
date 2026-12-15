@@ -1,0 +1,3 @@
+(donk :notes (0 . 7 . 4 . 3 . . 4 . 7 . . 3)
+ :when (* opening (if nave (> part 0.21) 1)) :drive 0.31 :decay 0.44 :tone (+ 0.08 (* 0.21 part))
+ :accent (x . . . . x . . . . x . . . .) :level 0.24 :echo 0.18 :pump 0.38 :in (nave engine fall bloom))

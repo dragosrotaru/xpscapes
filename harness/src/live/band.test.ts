@@ -79,6 +79,21 @@ describe('band', () => {
     expect(note.seconds).toBeCloseTo(6.4)
   })
 
+  it('gives a growl its wobble and a pad its attack', () => {
+    const { env, scope, faults } = show({
+      'band/growl': '(growl :notes (0) :wobble (* 2 step) :res 0.6)',
+      'band/pad': '(pad :notes (0) :attack 2 :chord (0 2 4))',
+    })
+    const growl = readInstrument(env, 'band/growl')!
+    const pad = readInstrument(env, 'band/pad')!
+    expect(faults.size).toBe(0)
+    // The growl plays in the octave of C2 (36): F is 41.
+    const low = noteOf(growl, hitAt(growl, 3, scope({ step: 3 }))!, SOUND, 0.1, scope({ step: 3 }))
+    expect([low.midi, low.wobble, low.attack]).toEqual([41, 6, 0.3])
+    // The attack is 0 to 1, as the other sound options.
+    expect(noteOf(pad, hitAt(pad, 0, scope())!, SOUND, 0.1, scope()).attack).toBe(1)
+  })
+
   it('refuses an instrument with no kind, no pattern, an option that it does not have, or no sound file', () => {
     const { env, faults } = show({
       'band/a': '(banjo :when (x . . .))',
@@ -113,5 +128,10 @@ describe('song', () => {
     expect(sceneOfPart(env, 'dawn')).toEqual({ scene: 'scene/dawn', change: undefined })
     expect(sceneOfPart(env, 'peak')).toEqual({ scene: 'scene/peak', change: 'zoom' })
     expect(sceneOfPart(env, 'dusk')).toBeUndefined()
+  })
+
+  it('gives the palette of a part when the journey names one', () => {
+    const { env } = show({ journey: '((dawn scene/dawn fade night))' })
+    expect(sceneOfPart(env, 'dawn')).toEqual({ scene: 'scene/dawn', change: 'fade', palette: 'night' })
   })
 })

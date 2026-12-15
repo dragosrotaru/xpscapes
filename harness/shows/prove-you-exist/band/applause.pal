@@ -1,0 +1,2 @@
+; The audience. It swells under the talent hold, and greets the drops.
+(sample assets/applause-slow :when (if (< partbar 0.03) (= step 0) 0) :level 0.4 :hall 0.3 :in (talent))

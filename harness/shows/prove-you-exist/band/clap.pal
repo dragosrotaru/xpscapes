@@ -1,0 +1,2 @@
+; A clap on the snare, for its body.
+(clap :when (. . . . . . . . x . . . . . . .) :tone 0.4 :decay 0.35 :level 0.35 :hall 0.4 :in (apophenia declare home verified justcause freeplay))

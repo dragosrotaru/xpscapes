@@ -1,0 +1,2 @@
+; The chord that plays, as a degree of D minor: Dm, Bb, F, C, two bars each.
+(if (< (mod partbar 8) 2) 0 (if (< (mod partbar 8) 4) 5 (if (< (mod partbar 8) 6) 2 6)))

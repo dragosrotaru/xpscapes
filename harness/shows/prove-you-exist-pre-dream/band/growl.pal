@@ -1,0 +1,8 @@
+(growl :notes 0
+       :when (* space (+ (= step 2) (= step 10)
+                         (* (> part 0.45) (= (mod (floor partbar) 2) 1) (= step 14))))
+       :gate (if (= step 2) 5 (if (= step 10) 3 1.5))
+       :wobble (if (= step 2) 0.8 (if (= step 10) (+ 1.3 (* 1.3 part)) 3))
+       :res 0.39 :drive 0.46 :tone (+ 0.08 (* 0.19 part) (* 0.07 justcause))
+       :level (+ 0.15 (* 0.05 justcause)) :pump 0.6 :decay 0.13
+       :in (verified justcause freeplay))

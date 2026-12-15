@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1536" height="864" viewBox="0 0 1536 864">
+<defs>
+  <filter id="glow" x="-20%" y="-50%" width="140%" height="200%">
+    <feGaussianBlur in="SourceGraphic" stdDeviation="7" result="blur"/>
+    <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="soft"><feGaussianBlur stdDeviation="2"/></filter>
+</defs>
+<text x="768" y="140" font-family="'Futura Condensed ExtraBold', 'Futura-CondensedExtraBold', 'Avenir Next Condensed', Impact, sans-serif" font-size="96" fill="#fff" text-anchor="middle" letter-spacing="10" filter="url(#glow)">SELECT YOUR MARA</text>
+<text x="153.6" y="780" font-family="'Futura Condensed ExtraBold', 'Futura-CondensedExtraBold', 'Avenir Next Condensed', Impact, sans-serif" font-size="42" fill="#fff" text-anchor="middle" letter-spacing="1" filter="url(#glow)">THE MYSTIC</text>
+<text x="460.79999999999995" y="780" font-family="'Futura Condensed ExtraBold', 'Futura-CondensedExtraBold', 'Avenir Next Condensed', Impact, sans-serif" font-size="42" fill="#fff" text-anchor="middle" letter-spacing="1" filter="url(#glow)">THE SKEPTIC</text>
+<text x="768" y="780" font-family="'Futura Condensed ExtraBold', 'Futura-CondensedExtraBold', 'Avenir Next Condensed', Impact, sans-serif" font-size="42" fill="#fff" text-anchor="middle" letter-spacing="1" filter="url(#glow)">THE GRIFTER</text>
+<text x="1075.2" y="780" font-family="'Futura Condensed ExtraBold', 'Futura-CondensedExtraBold', 'Avenir Next Condensed', Impact, sans-serif" font-size="31" fill="#fff" text-anchor="middle" letter-spacing="1" filter="url(#glow)">THE GOOD FEMINIST</text>
+<text x="1382.3999999999999" y="780" font-family="'Futura Condensed ExtraBold', 'Futura-CondensedExtraBold', 'Avenir Next Condensed', Impact, sans-serif" font-size="31" fill="#fff" text-anchor="middle" letter-spacing="1" filter="url(#glow)">THE COOL GIRL</text>
+</svg>

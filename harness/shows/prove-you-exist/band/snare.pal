@@ -1,0 +1,3 @@
+; The snare on the third beat: the back beat of half time.
+(snare :when (. . . . . . . . x . . . . . . .) :tone 0.3 :decay 0.5 :level 0.62 :hall 0.3
+       :in (apophenia declare home verified justcause freeplay authority))

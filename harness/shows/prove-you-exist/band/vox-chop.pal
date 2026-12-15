@@ -1,0 +1,4 @@
+; Cut-up voice in the drops: short "ah"s on the notes of the chord, with a long echo.
+(vox :notes (if (+ (= step 0) (= step 3) (= step 6) (= step 12)) (+ harmony (if (= step 6) 4 (if (= step 12) 2 7))) -1)
+     :gate (if (= step 12) 3 1) :tone (+ 0.45 (* 0.1 (sin (* 3 step)))) :attack 0 :decay 0.15
+     :level 0.32 :echo 0.5 :hall 0.4 :pan (* 0.3 (sin (* 5 step))) :in (verified justcause freeplay declare))

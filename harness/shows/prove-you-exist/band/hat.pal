@@ -1,0 +1,3 @@
+; Fast closed hats with a shuffle of accents. They move from side to side.
+(hat :when (x . x x  . x . x  x . x .  x . x x) :accent (x . . .  . . x .  x . . .  . . x .)
+     :decay 0.08 :tone 0.75 :level 0.3 :pan (* 0.4 (sin (* 2 bars))) :in (apophenia declare home verified justcause freeplay offair))

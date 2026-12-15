@@ -1,0 +1,16 @@
+; One part for each chapter of the novel, with its length in bars. One bar is 1.71 seconds at 140.
+; The song is 216 bars, about six minutes, then it starts again at the temple.
+((tuesday 16)
+ (apophenia 16)
+ (delivered 8)
+ (declare 16)
+ (talent 8)
+ (verified 32)
+ (aftercare 8)
+ (home 16)
+ (authority 16)
+ (offair 8)
+ (justcause 32)
+ (resources 16)
+ (freeplay 16)
+ (remembrance 8))

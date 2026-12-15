@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1536" height="864" viewBox="0 0 1536 864">
+<defs>
+  <filter id="glow" x="-20%" y="-50%" width="140%" height="200%">
+    <feGaussianBlur in="SourceGraphic" stdDeviation="7" result="blur"/>
+    <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="soft"><feGaussianBlur stdDeviation="2"/></filter>
+</defs>
+<text x="768" y="250" font-family="Didot, 'Bodoni 72', serif" font-size="92" fill="#fff" text-anchor="middle" letter-spacing="6" filter="url(#glow)">HUMANITY HAS A VACANCY.</text>
+<text x="768" y="470" font-family="Didot, 'Bodoni 72', serif" font-size="150" fill="#fff" text-anchor="middle" letter-spacing="10" filter="url(#glow)">GOD IS DEAD.</text>
+<text x="768" y="670" font-family="Didot, 'Bodoni 72', serif" font-size="74" fill="#fff" text-anchor="middle" letter-spacing="6" filter="url(#glow)">PLEASE CHOOSE A REPLACEMENT.</text>
+</svg>

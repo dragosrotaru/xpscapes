@@ -1,0 +1,3 @@
+; The sub bass under the groove and the drops: the root of the chord, on the first step and the off beat of the bar.
+(sub :notes (if (+ (= step 0) (= step 10)) harmony -1) :gate (if (= step 0) 7 5) :drive 0.35
+     :level 0.42 :pump 0.6 :in (apophenia declare home verified justcause freeplay resources authority))
