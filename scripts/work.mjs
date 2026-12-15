@@ -153,7 +153,11 @@ async function create(name, args, scape = false) {
       'Task or path already in use.',
     )
     const port = await nextPort()
-    const checkout = existing ? [path, branch] : ['-b', branch, path, base]
+    const checkout = existing
+      ? [path, branch]
+      : remote
+        ? ['--track', '-b', branch, path, 'refs/remotes/origin/' + branch]
+        : ['-b', branch, path, base]
     run(root, 'git', ['worktree', 'add', ...checkout])
     prepare(path, name, branch, port, base)
   })
@@ -277,6 +281,25 @@ function check(work, args) {
   }
   if (args.site || args.all) for (const step of [...steps, 'build']) run(join(work.path, 'site'), 'pnpm', [step])
 }
+// A cached origin ref can outlive a deleted branch. Check the actual remote for handoff.
+function publication(work) {
+  if (!work.branch) return 'Detached HEAD. No branch to verify.'
+  if (!git(work.path, 'remote').split('\n').includes('origin')) return 'No origin remote. Publication unverified.'
+  const ref = 'refs/heads/' + work.branch
+  const result = spawnSync('git', ['ls-remote', '--exit-code', '--heads', 'origin', ref], {
+    cwd: work.path,
+    encoding: 'utf8',
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    timeout: 10000,
+  })
+  const target = 'origin/' + work.branch
+  if (result.status === 2) return target + ' is missing. This branch is local only.'
+  if (result.status !== 0) return 'Could not verify ' + target + '. Check access and connectivity.'
+  const hash = result.stdout.trim().split(/\s+/)[0]
+  if (hash !== work.head) return target + ' points to ' + hash + '. Fetch and compare before sharing.'
+  return target + ' matches HEAD.'
+}
+
 function handoff(work) {
   console.log(`${work.name}  ${work.branch ?? 'detached'}  ${work.path}\nHEAD ${work.head}`)
   if (work.port) console.log('Preview http://localhost:' + work.port + '/')
@@ -285,6 +308,9 @@ function handoff(work) {
     run(work.path, 'git', ['log', '--oneline', work.info.base + '..HEAD'])
   }
   console.log('Scape', scapeName(work) ?? 'unavailable')
+  console.log(publication(work))
+  if (git(work.path, 'status', '--porcelain', '--untracked-files=normal'))
+    console.log('Uncommitted changes stay in this worktree. They are outside the shared commit.')
   if (existsSync(legacy(work.path))) console.log('Legacy live folder outside Git', legacy(work.path))
   run(work.path, 'git', ['status', '--short', '--branch'])
 }
