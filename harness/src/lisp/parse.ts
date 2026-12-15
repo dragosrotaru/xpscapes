@@ -20,11 +20,12 @@ export function isList(ast: Ast): ast is readonly Ast[] {
 
 const NUMBER = /^-?(\d+\.?\d*|\.\d+)$/
 
-function tokens(source: string): (string | Text)[] {
+function tokens(source: string, offsets?: number[]): (string | Text)[] {
   const out: (string | Text)[] = []
   let i = 0
   while (i < source.length) {
     const c = source[i]!
+    if (!/\s/.test(c) && c !== ';') offsets?.push(i)
     if (/\s/.test(c)) {
       i += 1
     } else if (c === ';') {
@@ -48,10 +49,24 @@ function tokens(source: string): (string | Text)[] {
 }
 
 /** Reads the one form of a file. */
-export function parse(source: string): Ast {
-  const list = tokens(source)
+export type Span = { start: number; end: number }
+export function parse(source: string, spans?: Map<string, Span>): Ast {
+  const offsets = spans ? ([] as number[]) : undefined
+  const list = tokens(source, offsets)
   let at = 0
-  const form = (): Ast => {
+  const form = (path: string): Ast => {
+    const first = at
+    const value = read(path)
+    if (offsets) {
+      const token = list[at - 1]!
+      spans!.set(path, {
+        start: offsets[first]!,
+        end: offsets[at - 1]! + (typeof token === 'string' ? token.length : token.text.length + 2),
+      })
+    }
+    return value
+  }
+  const read = (path: string): Ast => {
     const token = list[at]
     at += 1
     if (token === undefined) throw new LispError('A parenthesis is not closed.')
@@ -61,13 +76,13 @@ export function parse(source: string): Ast {
     const items: Ast[] = []
     while (list[at] !== ')') {
       if (at >= list.length) throw new LispError('A parenthesis is not closed.')
-      items.push(form())
+      items.push(form(offsets ? path + '/' + items.length : ''))
     }
     at += 1
     return items
   }
   if (list.length === 0) throw new LispError('The file is empty.')
-  const result = form()
+  const result = form('')
   if (at < list.length) throw new LispError('The file has more than one form. Put them in one list.')
   return result
 }

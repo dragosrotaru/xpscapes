@@ -8,7 +8,7 @@ import type { LiveEnv } from './env'
 /**
  * The band of a show: each entry under `band/` is one instrument.
  * `(donk :notes (. . 0 .) :level 0.8 :in (peak))` is a donk bass that plays its row in the part `peak`.
- * The first word is the kind of instrument: a name in `VOICES`, or `sample` with the name of a sound file.
+ * The first word is the kind of instrument: a name in `VOICES`, a synth entry, or `sample` with the name of a sound file.
  */
 
 export const BAND = 'band'
@@ -59,8 +59,15 @@ export function readInstrument(env: LiveEnv, name: string): Instrument | undefin
   try {
     const form = env.form(name)
     const kind = form !== undefined && isList(form) ? form[0] : undefined
-    if (form === undefined || !isList(form) || typeof kind !== 'string' || !(kind in VOICES || kind === 'sample')) {
-      throw new LispError(`An instrument starts with its kind: ${[...Object.keys(VOICES), 'sample'].join(', ')}.`)
+    if (
+      form === undefined ||
+      !isList(form) ||
+      typeof kind !== 'string' ||
+      !(kind.startsWith('synth/') || kind in VOICES || kind === 'sample')
+    ) {
+      throw new LispError(
+        `An instrument starts with its kind: ${[...Object.keys(VOICES), 'synth/name', 'sample'].join(', ')}.`,
+      )
     }
     const args = splitArguments(form.slice(1))
     for (const key of args.named.keys()) {

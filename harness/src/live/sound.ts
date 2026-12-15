@@ -1,9 +1,21 @@
 import { patternAt, REST, type Scope } from '../lisp/eval'
 import { showNumber } from '../lisp/parse'
-import { KEYS, ROLL_ROWS, SCALES, STEPS, TRACKS, type ScaleName, type Sound, type Track } from '../shared/state'
+import {
+  KEYS,
+  ROLL_ROWS,
+  SCALES,
+  STEPS,
+  TRACKS,
+  type Drum,
+  type ScaleName,
+  type Sound,
+  type Track,
+} from '../shared/state'
 import type { LiveEnv } from './env'
 
 /** How the music reads the show: the names of the entries, the sound settings, and the patterns. */
+
+export const DEFAULT_VOLUME = 0.8
 
 const clamp = (value: number, low: number, high: number): number => Math.min(high, Math.max(low, value))
 
@@ -21,7 +33,7 @@ export function slotOf(env: LiveEnv, signals: Scope['signals']): number {
   return clamp(Math.round(env.number('slot', signals, 1)), 1, 4)
 }
 
-export function isDrum(track: Track): boolean {
+export function isDrum(track: Track): track is Drum {
   return track !== 'bass' && track !== 'lyre'
 }
 
@@ -47,7 +59,7 @@ export function readSound(env: LiveEnv, signals: Scope['signals']): Sound {
     pad: unit('sound/pad', 0.4),
     bassTone: unit('sound/basstone', 0.4),
     kickDepth: unit('sound/kickdepth', 0.6),
-    volume: unit('sound/volume', 0.8),
+    volume: unit('sound/volume', DEFAULT_VOLUME),
     levels: perTrack((track) => unit(`level/${fileOf(track)}`, 0.6)),
     mutes: perTrack((track) => env.number(`mute/${fileOf(track)}`, signals, 0) > 0.5),
   }

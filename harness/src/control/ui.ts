@@ -42,40 +42,20 @@ export function slider(options: SliderOptions): { node: HTMLElement; refresh: ()
   input.max = String(max)
   input.step = String(step)
   const value = el('span', 'slider-value')
+  function paint(x: number) {
+    input.style.setProperty('--fill', String(((input.valueAsNumber - min) / (max - min)) * 100) + '%')
+    value.textContent = format(x)
+  }
   const refresh = (): void => {
     input.value = String(options.get())
-    value.textContent = format(options.get())
+    paint(options.get())
   }
   input.addEventListener('input', () => {
     options.set(Number(input.value))
-    value.textContent = format(Number(input.value))
+    paint(Number(input.value))
   })
   const node = el('label', 'slider', el('span', 'slider-label', options.label), input, value)
   node.title = options.title
-  refresh()
-  return { node, refresh }
-}
-
-export function select<T extends string | number>(
-  title: string,
-  choices: { value: T; label: string }[],
-  get: () => T,
-  set: (value: T) => void,
-): { node: HTMLSelectElement; refresh: () => void } {
-  const node = el('select')
-  node.title = title
-  for (const choice of choices) {
-    const option = el('option', '', choice.label)
-    option.value = String(choice.value)
-    node.append(option)
-  }
-  const refresh = (): void => {
-    node.value = String(get())
-  }
-  node.addEventListener('change', () => {
-    const chosen = choices.find((choice) => String(choice.value) === node.value)
-    if (chosen) set(chosen.value)
-  })
   refresh()
   return { node, refresh }
 }

@@ -1,0 +1,164 @@
+import { LAYER_NAMES } from '../lisp/compile'
+import { layerDefaults } from '../lisp/layers'
+import { isList, parse, showNumber, type Ast, type Span } from '../lisp/parse'
+import { readBlock, type Parameter } from '../live/synth'
+
+export function sourceOf(text: string) {
+  const spans = new Map<string, Span>()
+  const form = parse(text, spans)
+  function replace(path: string, literal: string) {
+    const span = spans.get(path)!
+    return text.slice(0, span.start) + literal + text.slice(span.end)
+  }
+  function change(path: string, value: number, key?: string) {
+    const span = spans.get(path)!
+    const number = showNumber(value)
+    return key
+      ? text.slice(0, span.end - 1) + ' :' + key + ' ' + number + text.slice(span.end - 1)
+      : replace(path, number)
+  }
+  return { form, change, replace }
+}
+
+export type Field = Parameter & { value: Ast; path: string; insert?: string }
+export type Group = { title: string; fields: Field[]; path: string; block: readonly Ast[] }
+
+export function groupsOf(name: string, form: Ast): Group[] {
+  if (!isList(form)) return []
+  const groups: Group[] = []
+  function group(title: string, block: readonly Ast[], path: string, params: Parameter[]) {
+    const fields = params.map((p) => {
+      const index = block.indexOf(':' + p.key)
+      return index < 0
+        ? { ...p, value: p.fallback, path, insert: p.key }
+        : { ...p, value: block[index + 1]!, path: path + '/' + (index + 1) }
+    })
+    groups.push({ title, fields, path, block })
+  }
+  if (form[0] === 'synth') {
+    form.slice(1).forEach((block, i) => {
+      if (!isList(block)) return
+      const params: Parameter[] = []
+      const info = readBlock(block, { signals: {}, lookup: () => undefined }, (p) => params.push(p))
+      const label =
+        info.kind === 'osc' ? info.wave : info.kind === 'filter' ? info.type : info.kind === 'grain' ? info.sound : ''
+      group(`${i + 1} · ${info.kind} ${label}`, block, '/' + (i + 1), params)
+    })
+  } else if (name.startsWith('band/') || name.startsWith('play/')) {
+    const band = name.startsWith('band/')
+    const params: Parameter[] = []
+    function add(key: string, fallback: number, min = 0, max = 1) {
+      params.push({ key, fallback, min, max })
+    }
+    add('level', 0.8)
+    if (band) add('pan', 0, -1)
+    for (const key of ['hall', 'echo', 'pump']) add(key, !band && key === 'hall' ? 0.2 : 0)
+    const kind = String(form[0])
+    const pitched = kind.startsWith('synth/') || ['acid', 'saw', 'donk', 'sub', 'pluck', 'sample'].includes(kind)
+    if (kind.startsWith('synth/') || ['acid', 'saw', 'sub'].includes(kind) || form.includes(':gate'))
+      add('gate', 1, 0.1, 32)
+    if (pitched && band) {
+      add('octave', 0, -4, 4)
+    }
+    if (pitched) add('pitch', 0, -48, 48)
+    if (form[0] === 'sample') add('from', 0)
+    if (!kind.startsWith('synth/') && kind !== 'sample') {
+      if (!['sub', 'impact'].includes(kind)) add('tone', 0.5)
+      if (!['sub', 'sweep'].includes(kind)) add('decay', 0.5)
+      if (['kick', 'sub', 'donk'].includes(kind)) add('drive', 0.4)
+      if (['saw', 'pluck', 'acid', 'sweep'].includes(kind)) add('res', 0.3)
+      if (kind === 'sweep') {
+        add('bars', 1, 0.1, 32)
+        add('down', 0)
+      }
+    }
+    if (!band) add('loop', 0, 0, 32)
+    group(String(form[0]), form, '', params)
+  }
+  return groups
+}
+
+/** Walk nested picture layers. The same option can occur on several layers of a stack. */
+export function layersOf(form: Ast) {
+  const groups: Group[] = []
+  function visit(block: Ast, path: string) {
+    if (!isList(block) || typeof block[0] !== 'string') return
+    const title = block[0]
+    if (!LAYER_NAMES.includes(title)) return
+    const defaults: Record<string, Ast> = Object.hasOwn(layerDefaults, title)
+      ? layerDefaults[title as keyof typeof layerDefaults]
+      : {}
+    const fields: Field[] = []
+    function field(key: string, value: Ast, index: number) {
+      const [min, max] = layerRange(title, key, typeof value === 'number' ? value : 0)
+      fields.push({
+        key,
+        value,
+        path: index < 0 ? path : path + '/' + index,
+        insert: index < 0 ? key : undefined,
+        fallback: typeof value === 'number' ? value : 0,
+        min,
+        max,
+      })
+    }
+    for (const [key, fallback] of Object.entries(defaults)) {
+      const index = block.indexOf(':' + key)
+      if (index < 0 && typeof fallback !== 'number') continue
+      if (title === 'field' && !block.includes(':herd') && ['count', 'gallop'].includes(key)) continue
+      if (index < 0) field(key, fallback, -1)
+      else if (block[index + 1] !== undefined) field(key, block[index + 1]!, index + 1)
+    }
+    for (let i = 1; i < block.length; i++) {
+      const item = block[i]!
+      if (typeof item === 'string' && item.startsWith(':')) {
+        const key = item.slice(1)
+        const value = block[++i]
+        if (value !== undefined && !Object.hasOwn(defaults, key) && key !== 'herd') field(key, value, i)
+      } else if (typeof item === 'number' || numericArgument(title, i)) field(plainLabel(title, i), item, i)
+      else visit(item, path + '/' + i)
+    }
+    if (fields.length || title === 'model') groups.push({ title, block, path, fields })
+  }
+  visit(form, '')
+  return groups
+}
+function numericArgument(title: string, index: number) {
+  if (['rgb', 'light', 'shade', 'mist', 'columns', 'steam'].includes(title)) return true
+  if (title === 'move') return index <= 2
+  return (
+    index === 1 &&
+    ['blend', 'tint', 'fade', 'bright', 'hue', 'rotate', 'zoom', 'kaleid', 'swirl', 'warp', 'tile', 'pixel'].includes(
+      title,
+    )
+  )
+}
+function plainLabel(title: string, i: number) {
+  if (title === 'rgb') return ['red', 'green', 'blue', 'cover'][i - 1] ?? 'value'
+  if (title === 'move') return i === 1 ? 'x' : 'y'
+  if (title === 'shade') return i === 1 ? 'value' : 'cover'
+  return 'amount'
+}
+function layerRange(title: string, key: string, value: number): [number, number] {
+  let min = 0,
+    max = 1
+  if (['panels', 'tiles', 'seed'].includes(key)) {
+    min = 1
+    max = 100
+  } else if (['turn', 'tilt', 'roll', 'spin', 'rotate', 'twist'].includes(key) || title === 'rotate') {
+    min = -6.284
+    max = 6.284
+  } else if (['along', 'out', 'forward'].includes(key)) {
+    min = -100
+    max = 100
+  } else if (['x', 'y', 'cx', 'cy'].includes(key)) {
+    min = -2
+    max = 2
+  } else if (
+    ['zoom', 'power', 'far', 'count'].includes(key) ||
+    (key === 'eye' && title !== 'oculus') ||
+    ['zoom', 'kaleid', 'tile', 'pixel'].includes(title)
+  )
+    max = 24
+  else if (['glow', 'heat', 'peaks', 'swell', 'speed'].includes(key) || title === 'bright') max = 4
+  return [Math.min(min, value), Math.max(max, value)]
+}

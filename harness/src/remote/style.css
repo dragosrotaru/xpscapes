@@ -232,3 +232,46 @@ input[type='range']:disabled {
   color: var(--dim);
   text-decoration: line-through;
 }
+.transport-values {
+  margin-top: 16px;
+}
+.transport-values .parameter {
+  flex: auto;
+}
+.rails {
+  gap: 0;
+}
+.board {
+  margin-top: 16px;
+}
+.patch-grid {
+  grid-template-columns: 1fr;
+}
+.slider input[type='range'] {
+  height: 44px;
+}
+.slider-label,
+.module h3,
+.module h4,
+.rule summary {
+  font-size: 14px;
+}
+.patch .slider,
+.slider,
+.transport-values .slider {
+  grid-template-columns: 84px minmax(70px, 1fr) 64px;
+  gap: 10px;
+}
+.rule summary,
+.mini-grid input,
+.expression input,
+select,
+.step-key {
+  min-height: 44px;
+}
+.slider-value {
+  font-size: 13px;
+}
+.mini-grid {
+  grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
+}

@@ -79,7 +79,8 @@ export async function runPicture(
     let picture: Picture
     let clash = false
     try {
-      if (root === undefined) throw new Error('The show has no entry "picture".')
+      // A show can have sound alone. The reader already reports a malformed picture.
+      if (root === undefined) return
       if (slots.length >= MAX_SLOTS) slots = []
       // The first compile tells which images and models the picture needs. The second gives each one its place.
       const needed = compilePicture(root, show, slots, []).images
@@ -142,6 +143,11 @@ export async function runPicture(
     // A hidden window gets no frames. The limit keeps the first frame after that from a large jump.
     const dt = Math.min(0.1, (time - last) / 1000)
     last = time
+    if (env.form(PICTURE) === undefined) {
+      driver.frame(1, 1, dt)
+      requestAnimationFrame(loop)
+      return
+    }
     const [width, height] = renderer.fit()
     const numbers = driver.frame(width, height, dt)
     videos.copy(driver.signals)

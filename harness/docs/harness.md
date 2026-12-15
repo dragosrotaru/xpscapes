@@ -20,9 +20,9 @@ The sound comes out of the control window, through the sound output of the Mac.
 
 ### The remote
 
-A second person can play from a phone or a laptop on the same network. The control window shows the address of the remote page in its header, for example `192.168.2.21:5181/remote.html`. Open it in the browser of the phone.
+A second person can play from a phone or a laptop on the same network. The control window shows the address of the remote page at the bottom, for example `192.168.2.21:5181/remote.html`. Open it in the browser of the phone.
 
-The remote has the scene buttons, the palettes, the picture sliders, the tempo, and a mute button and a loudness slider for each instrument. It makes no sound and draws no picture: those stay on the main computer. It has no code box and no reset.
+The remote reads the same files as the control window. It has the same instrument, synth, layer and palette controls. It can change the mixer and select a pattern. The main computer plays the sound and draws the picture. The remote has no playback button, code box or reset.
 
 ## The show folder
 
@@ -60,6 +60,7 @@ A show is one folder: the picture, the scenes, the music, the samples and the ar
 
 | Show          | Theme                                                                                                                                                                                                                                                                                                                       |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `aurora`      | A pad, FM bells and a bass at 96 beats per minute. One control changes the music and the mist.                                                                                                                                                                                                                              |
 | `thermae`     | The starter: a Roman bath house, techno                                                                                                                                                                                                                                                                                     |
 | `teutoburg`   | The Teutoburg forest at night: warriors, wolves, war drums, a bust of Augustus                                                                                                                                                                                                                                              |
 | `western`     | A ride into the sunset: a horse at a gallop, a town at high noon, a campfire, harmonica and guitar                                                                                                                                                                                                                          |
@@ -80,7 +81,7 @@ To play a saved show: `rsync -a --delete harness/shows/<name>/ harness/live/`. T
 - `rise` and `drop`: the Rise button.
 - The song: one word for each part (1 while that part plays), `part` (the place in the part, 0 to 1), `partbar` (bars since the part started), `song` and `songbar` (the same for the whole song).
 
-**A control** is a number form: `(+ 0.5 (* 0.4 (sin (* bars 3))))`. A slider whose entry is a form shows `ƒ` and follows the value. A move of that slider replaces the form with a number.
+**A control** is a number form: `(+ 0.5 (* 0.4 (sin (* bars 3))))`. A control with `ƒ` gets its value from a form. Open it to see the form. The main window plots recent values when it can compute one number for the form.
 
 **A pattern** is a row of steps or a rule.
 
@@ -116,7 +117,7 @@ Example:
 
 ## Song and band
 
-The first shows have 7 fixed tracks and 4 patterns. A show with a `song` and a `band` has parts and its own instruments. The control window shows the tracks only when the show has an entry under `pattern/`.
+The first shows use up to seven tracks and four pattern slots. Each slot shows only the tracks with a file in that slot. A show with a `song` and a `band` has parts and its own instruments.
 
 **The song.** `song` is a list of parts with their length in bars: `((dawn 8) (peak 32))`. The parts play in order, then the song starts again. The name of a part must not be a word of the language (`drop`, `rise`, `kick`).
 
@@ -141,10 +142,60 @@ The first shows have 7 fixed tracks and 4 patterns. A show with a `song` and a `
 | `:level` `:pan` `:hall` `:echo` `:pump` | The mixer strip: loudness, side (-1 to 1), reverb, echo, and how much it gets quiet on each kick  |
 | `:octave` `:pitch` `:gate`              | Octaves up or down, semitones up or down, the length of the note in steps                         |
 | `:tone` `:decay` `:drive` `:res`        | The sound of the voice, 0 to 1 each                                                               |
-| `:chord`                                | For `saw`: scale degrees over the note, `(0 2 4)` is a triad                                      |
+| `:chord`                                | For `saw` and synths: scale degrees over the note, `(0 2 4)` is a triad                           |
 | `:bars` `:down`                         | For `sweep`: its length, and 1 for a sweep that falls                                             |
 
 A row counts from the start of the part, so a row of 64 steps is a phrase of 4 bars. In a rule, `step` is the step of the bar (0 to 15), and `partbar` and `part` give the place in the part. Each option is a number form, so `:tone (* 0.8 part)` opens a filter through a build.
+
+### Controls for the show
+
+The control window and the remote follow the live files. A show with only a picture has no mixer. A show with only music has no picture panel.
+Each entry under `control/` has a shared control. A number from 0 to 1 gives a slider with that range.
+
+- **Instruments** shows each band instrument and sample player. Click ≡ on a band row to find its settings. The row slider multiplies the track level. At 1 it leaves the level unchanged.
+- **Synths** shows each synth file once. Level in Instruments changes the track. Level under an oscillator changes only that oscillator. All tracks that use the synth hear the change on their next notes. The plots show the shape of a signal or envelope. They do not measure the audio output.
+- **Arrangement** shows the parts of the song and the scenes in the journey.
+- **Layers** shows the picture and its scenes. **Colours** has a colour picker for each hex colour in a palette.
+- **Patterns** shows the rows in the files. Use a blank note for a rest. A click on a rule in the main grid opens Code.
+- **Entries** shows other files, including controls with names specific to the show.
+
+A slider can show a default. The first change adds the option to the file. The master volume of a show with audio starts at 0.8 if the show has no `sound/volume`.
+Click ↗ to open an entry in Code. The view below the text follows the structure of the expression. Change a number or text there, or follow a name to its file.
+Use Code to change the structure of an expression.
+
+### Synths
+
+A file in `synth/` defines a sound. Use its name as the kind in a band entry.
+For example, put this sound in `synth/air.pal`.
+
+```lisp
+(synth
+  (osc saw :voices 3 :detune 0.12)
+  (osc sine :octave -1 :level 0.4)
+  (filter lowpass :cutoff 1200 :depth 1 :rate 0.25)
+  (chorus :depth 0.5)
+  (env :attack 0.2 :decay 0.3 :sustain 0.6 :release 1))
+```
+
+Put `(synth/air :notes (0 . . . 3 . . .) :chord (0 2 4) :gate 4 :hall 0.3)` in `band/pad.pal`.
+A chord can have up to eight notes. Use 0 to include the root.
+
+The harness mixes one to four sources. It applies up to six effects in the order in the file.
+One optional envelope sets the volume after the effects.
+The harness reads number forms at each hit. A fault keeps the last good sound.
+Notes that already play keep their settings. The filter, chorus and tremolo move during the note.
+In `shows/aurora`, change `control/light` from 0 to 1 to increase the mist, open the filter and brighten the bells.
+
+- `(osc sine)` also takes `saw`, `triangle`, `square` or `table`. In `(osc table (1 0.4 0.1))`, each number sets a harmonic, from the first up to the 64th. Use levels from -1 to 1.
+- `:voices` sets the number of copies (1 to 8). `:detune` sets the pitch spread on each side in semitones (0 to 1). `:octave`, `:pitch` in semitones and `:level` apply to all copies.
+- `(osc sine :fm 2 :ratio 3)` changes the frequency with a sine wave at three times the base frequency. `:fm` sets the peak change as a multiple of the base frequency (0 to 12).
+- `(grain assets/wolf :position 0.5 :spread 0.2 :size 0.12 :density 16)` plays short pieces of a sample. Position and total random spread are fractions of the available start range. Size is in seconds (0.01 to 1). Density is pieces per second per pitch (1 to 60). Middle C gives the original speed. The first hit can be silent while the sample loads.
+- `filter` takes `lowpass`, `highpass` or `bandpass`. Set `:cutoff` in Hz, `:res` from 0 to 1 and `:depth` in octaves (0 to 8).
+- `chorus` and `tremolo` take `:depth` from 0 to 1. They and the filter take `:rate` in Hz. `drive` takes `:amount` from 0 to 1.
+- `env` takes attack, decay and release in seconds. Sustain is a level from 0 to 1. Release starts at the end of the gate.
+
+The harness holds a gate for up to 30 seconds. It schedules up to 256 grains per hit.
+When 16 synth hits overlap across the band, the next hit fades out the oldest one.
 
 ## Trails and scene changes
 
@@ -287,8 +338,8 @@ The videos are from [Pexels](https://www.pexels.com/license/), under the Pexels 
 - **The picture has no loop and no recursion.** The graphics card does not allow them. An entry that names itself is a fault.
 - **It runs only on the Mac.** It has no deploy and no secret. The live server ([`live-server.ts`](../live-server.ts)) is part of the dev server, so the app needs `pnpm dev`. The folder `live/` has no backup: copy a show to `harness/shows/<name>/` to keep it in git.
 - **The server has no sign-in.** It listens on each network of the computer (the home Wi-Fi, and a VPN such as Tailscale when one is on). Each device that can reach it can open the control window and change the show. Use it only on a network that you trust.
-- **Two people can change the same control.** The last change wins. A slider that a finger holds on the remote does not follow a change from another device until the finger lifts.
-- **The remote does not replace a rule.** When a form computes an entry (as `look/colour` in `horse-dream`), the remote shows its slider as locked, with the word "song". The control window can replace the form with a number; the remote cannot.
+- **Two people can change the same control.** The last change wins. If two controls write to the same file, the last write applies to the whole file.
+- **The remote has no local music clock.** It shows `linked` for a formula. You can change a number inside it. The formula stays in the file.
 - **The remote needs no secure page.** It uses no sound engine and no WebGPU, so it works on a plain `http` address of the network. The control window and the TV window do not: they work only on `localhost`.
 - **Sync delay.** AirPlay and Bluetooth play the sound later than the Mac sends it, and the browser cannot measure that. The entry `look/delay` makes the picture wait. Set it by eye: the flash of the kick must come with the sound of the kick.
 - **The two windows must be in the same Chrome profile.** The beats go from the control window to the TV window through a `BroadcastChannel`, which does not cross profiles or browsers.
