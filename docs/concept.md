@@ -13,7 +13,7 @@ XP Scapes is a way to make and play an experience of music and picture, live, al
 ## The three layers
 
 1. **The idea.** A Scape is a folder of values, and a change to a file changes the experience at once. Any person can build a harness of their own on this idea.
-2. **The harness.** One program that plays a Scape. It comes from Pal ([`pal-ts/`](../pal-ts/)): the environment is a folder, and each file is a value.
+2. **The harness.** One program that plays a Scape. It comes from Pal ([`roots/pal-ts/`](../roots/pal-ts/)): the environment is a folder, and each file is a value.
 3. **The Scapes.** Finished experiences that a person can play with no knowledge of the layers below.
 
 ## Design rules
