@@ -13,4 +13,4 @@ about: Define one result that the owner can try
 
 ## Coordination
 
-<!-- Name the base commit, related issues and any other task that uses the same interface. -->
+<!-- Name the Scape or shared capability, the published base branch and commit, and the intended destination branch. Link any other task that uses the same interface. -->

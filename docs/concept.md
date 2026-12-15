@@ -8,6 +8,12 @@ XP Scapes is a way to make and play an experience of music and picture, live, al
 - **Harness** means the program that reads the files, runs the clock, plays the music, draws the picture and builds the controls.
 - **Player** means a person who changes a Scape while it plays. A player can write code, use a control or tell an agent what to change.
 
+## What travels together
+
+A Scape has one long-lived Git branch, `scape/<name>`. The copy on `origin` is the shared version. A commit fixes the exact harness, plugins and content for a performance. A worktree is a local checkout. A player can change the files there while the Scape plays. The next person can fetch a change after its author commits it and pushes the branch.
+
+See [the design notes](design.md) for a worked example of how a single value connects a synth, a picture and the board.
+
 ## Where a change belongs
 
 Each branch has the same structure. [scape.pal](../scape.pal) gives the Scape its name. Git selects which version to play.

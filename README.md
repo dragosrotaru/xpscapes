@@ -2,7 +2,9 @@
 
 **Make and play an experience of music and picture, live, alone or with other people.** "XP" is short for "experience".
 
-One Git branch holds one complete Scape. The starter plays **First Light**. Its `swell` word changes the upper oscillator, the rings and the mist together.
+**One Scape lives on one published Git branch.** A branch such as `scape/aurora` includes the version of the harness, plugins, Lisp and media that play together. Anyone with repository access can fetch the same commit. A worktree is a local place to play or edit it.
+
+`main` is the home of the shared starter. The starter plays **First Light**. Its `swell` word changes the upper oscillator, the rings and the mist together.
 
 - [scape.pal](scape.pal) names this Scape.
 - [content/](content/) holds its Lisp entries and media. Edit an entry while it plays.
@@ -10,7 +12,7 @@ One Git branch holds one complete Scape. The starter plays **First Light**. Its 
 - [harness/](harness/) runs the language and builds the controls. See the [manual](harness/docs/harness.md).
 - [site/](site/) holds the public website.
 
-See [the concept](docs/concept.md) for the boundary between content, plugins and the harness.
+See [the concept](docs/concept.md) for the terms, [the design notes](docs/design.md) for the reasons and [Contributing](CONTRIBUTING.md) for how to share work.
 
 ## Run
 
@@ -28,11 +30,12 @@ Open the address printed by the server in Google Chrome and press Space. The mai
 From the repository root, open a branch in its own folder. This leaves the current Scape in place.
 
 ```bash
+git fetch origin
 pnpm work:scape aurora
 pnpm work:open aurora
 ```
 
-Use `pnpm work:list` for the paths and ports. Use `pnpm work:new brighter-bells --from scape/aurora` for an experiment. Each change to music and picture appears in Git. See [Workspaces](docs/workspaces.md) for the branch rules, checks and handoffs.
+Use `pnpm work:list` for the paths and ports. Use `pnpm work:new brighter-bells --from scape/aurora` for an experiment. Run `pnpm work:handoff` to check what another person can fetch. See [Workspaces](docs/workspaces.md) for the branch rules, checks and handoffs.
 
 ## Where it comes from
 
