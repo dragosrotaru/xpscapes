@@ -22,6 +22,24 @@ function show(entries: Record<string, string>, sounds: string[] = ['assets/whinn
 const SOUND = { root: 5, scale: 'aeolian' } as Sound
 
 describe('band', () => {
+  it('responds when a sample arrives, disappears or belongs to another show', () => {
+    const sounds: string[] = []
+    const entries = { 'band/shared': '(sample assets/horn :when (x .))' }
+    const { env, faults } = show(entries, sounds)
+    // Use a stable AST like LiveEnv, so a changed asset is the only invalidation.
+    const form = parse(entries['band/shared'])
+    Object.assign(env, { form: () => form })
+    const read = () => readInstrument(env, 'band/shared')
+    expect(read()).toBeUndefined()
+    sounds.push('assets/horn')
+    expect(read()?.sound).toBe('assets/horn')
+    expect(faults.size).toBe(0)
+    const other = show(entries, []).env
+    Object.assign(other, { form: () => form })
+    expect(readInstrument(other, 'band/shared')).toBeUndefined()
+    sounds.pop()
+    expect(read()).toBeUndefined()
+  })
   it('reads an instrument, its options and its parts', () => {
     const { env, scope, faults } = show({ 'band/donk': '(donk :notes (. . 0 .) :level (* 2 kick) :in (peak dusk))' })
     const donk = readInstrument(env, 'band/donk')!

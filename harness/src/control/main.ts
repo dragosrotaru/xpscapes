@@ -1,10 +1,14 @@
 import './style.css'
+import './board.css'
+import { wordEntry, starterWord } from './word'
+import { board } from './board'
+import { expressionView, literalRow } from './editor'
+import { surfaceOf } from './surface'
+import { readPatch } from '../live/synth'
 import { Engine, RISE_SECONDS, type Tick } from '../audio/engine'
 import { SampleBank } from '../audio/samples'
-import { LAYER_NAMES } from '../lisp/compile'
 import { REST } from '../lisp/eval'
-import { SIGNALS } from '../lisp/ops'
-import { showNumber } from '../lisp/parse'
+import { isList, showNumber } from '../lisp/parse'
 import { LiveEnv } from '../live/env'
 import { BAND, hitAt, inPart, noteOf, numberOf, readInstrument, TRACK_OF } from '../live/band'
 import { PLAYERS, playerNumber, playerStarts, playerSteps, readPlayer, voiceOf, withSteps } from '../live/players'
@@ -12,7 +16,6 @@ import { readSong, sceneOfPart, songNumbers } from '../live/song'
 import { barOf, fileOf, isDrum, patternName, readSound, rowText, slotOf, stepOf } from '../live/sound'
 import { openBus, type Message } from '../shared/bus'
 import {
-  DRUMS,
   KEYS,
   ROLL_ROWS,
   SCALES,
@@ -22,13 +25,12 @@ import {
   TRACKS,
   type Drum,
   type Roll,
-  type ScaleName,
   type Track,
 } from '../shared/state'
 import { VisualDriver } from '../visual/driver'
 import { runPicture } from '../visual/picture'
 import { rollDrum, rollNotes } from './dice'
-import { button, el, select, slider } from './ui'
+import { button, el } from './ui'
 
 /**
  * The control window: it makes the sound, and it is one editor of the show.
@@ -48,7 +50,9 @@ const TV_GONE_AFTER_MS = 5000
 const TV_MUST_ANSWER_MS = 5000
 const TV_NOT_LINKED =
   'The TV window did not connect. The two windows must be in the same browser. ' +
-  'Close the TV window, open http://localhost:5181 in Google Chrome, and click "Open TV window" there.'
+  'Close the TV window, open ' +
+  location.origin +
+  ' in Google Chrome, and click "Open TV window" there.'
 const CODE_APPLIES_AFTER_MS = 250
 /** A control that a form computes shows its value this often. */
 const COMPUTED_SHOWS_EVERY_MS = 150
@@ -84,8 +88,6 @@ async function start(): Promise<void> {
   let tvSeenAt = -TV_GONE_AFTER_MS
   /** The frames that the TV window drew in its last two seconds. 0 means that it is open but shows nothing new. */
   let tvFrames = 0
-  /** Each function shows one part of the show again. All run after a change. */
-  const refreshers: (() => void)[] = []
 
   const faultBox = el('div', 'fault hidden')
   function showFault(text: string): void {
@@ -121,6 +123,8 @@ async function start(): Promise<void> {
   }
 
   const slot = (): number => slotOf(env, signals)
+  let surface = surfaceOf(env, slot())
+  const controls = board(env, openEntry, signals)
 
   // ------------------------------------------------------------------ transport
 
@@ -228,10 +232,11 @@ async function start(): Promise<void> {
         if (!hit) continue
         const number = (key: string, fallback: number): number =>
           Math.min(1, Math.max(0, numberOf(instrument, key, fallback, here)))
+        engine.setTrim(name, env.number('level/' + name, scope, 1))
         engine.setStrip(
           name,
           {
-            level: number('level', 0.8) * env.number(`level/${name}`, scope, 1),
+            level: number('level', 0.8),
             pan: numberOf(instrument, 'pan', 0, here),
             hall: number('hall', 0),
             echo: number('echo', 0),
@@ -240,7 +245,11 @@ async function start(): Promise<void> {
           tick.time,
         )
         const note = noteOf(instrument, hit, sound, tick.stepSeconds, here)
-        if (instrument.kind === 'sample') {
+        if (instrument.kind.startsWith('synth/')) {
+          const patch = readPatch(env, instrument.kind, here)
+          if (!patch) continue
+          engine.playSynth(name, tick.time, note, patch, (key) => bank?.get(key))
+        } else if (instrument.kind === 'sample') {
           const buffer = bank?.get(instrument.sound ?? '')
           // The file is at the pitch of the first note of the scale, in the octave of middle C.
           const rate = 2 ** ((note.midi - 60 - sound.root) / 12)
@@ -309,30 +318,6 @@ async function start(): Promise<void> {
     else void play()
   }
 
-  // ------------------------------------------------------------------ controls that own one entry
-
-  /** A slider for one number entry. When a form computes the entry, the slider follows and a move replaces the form. */
-  function bound(
-    parent: HTMLElement,
-    name: string,
-    label: string,
-    title: string,
-    range: { min?: number; max?: number; step?: number; format?: (value: number) => string } = {},
-  ): void {
-    const made = slider({
-      label,
-      title: `${title}\nEntry: ${name}`,
-      ...range,
-      get: () => env.number(name, signals, 0),
-      set: (value) => env.set(name, showNumber(value)),
-    })
-    refreshers.push(() => {
-      made.node.classList.toggle('computed', !env.isPlain(name))
-      made.refresh()
-    })
-    parent.append(made.node)
-  }
-
   // ------------------------------------------------------------------ header
 
   const riseButton = el('button', 'rise', 'Rise')
@@ -363,39 +348,32 @@ async function start(): Promise<void> {
     playButton.classList.toggle('on', playing)
   }
 
-  const transport = el('div', 'transport', playButton, riseButton)
-  bound(transport, 'tempo', 'Tempo', 'Beats in one minute', {
-    min: 90,
-    max: 180,
-    step: 1,
-    format: (v) => `${Math.round(v)}`,
-  })
-  bound(transport, 'swing', 'Swing', 'Moves each second 16th note later, for a looser groove', { max: 0.6 })
-  const keySelect = select(
-    'The key of the bass and the lyre. Entry: key',
-    KEYS.map((value) => ({ value, label: value.toUpperCase() })),
-    () => env.word('key', 'a'),
-    (value) => env.set('key', value),
-  )
-  const scaleSelect = select<string>(
-    'The scale of the bass and the lyre. Entry: scale',
-    (Object.keys(SCALES) as ScaleName[]).map((value) => ({ value, label: SCALES[value].label })),
-    () => env.word('scale', 'phrygian'),
-    (value) => env.set('scale', value),
-  )
-  refreshers.push(keySelect.refresh, scaleSelect.refresh)
-  transport.append(el('label', 'pick', el('span', 'slider-label', 'Key'), keySelect.node, scaleSelect.node))
-
-  const slotButtons = SLOT_NAMES.map((name, i) =>
-    button(name, 'slot', 'Go to this pattern at the next bar. Shift-click: copy the current pattern here.', (event) =>
-      chooseSlot(i + 1, event.shiftKey),
-    ),
-  )
+  const transport = el('div', 'transport', playButton, riseButton, controls.transport)
+  const slots = el('div', 'slots')
+  const slotButtons = new Map<number, HTMLButtonElement>()
+  function syncSlots() {
+    if ([...slotButtons.keys()].join() === surface.slots.join()) return
+    slotButtons.clear()
+    slots.replaceChildren(el('span', 'slider-label', 'Pattern'))
+    for (const index of surface.slots) {
+      const node = button(
+        SLOT_NAMES[index - 1]!,
+        'slot',
+        'Select on the next bar. Shift-click to copy the current pattern.',
+        (event) => chooseSlot(index, event.shiftKey),
+      )
+      slotButtons.set(index, node)
+      slots.append(node)
+    }
+    if (queuedSlot !== null && !slotButtons.has(queuedSlot)) queuedSlot = null
+  }
   function chooseSlot(target: number, copy: boolean): void {
     const current = slot()
     if (copy && target !== current) {
       for (const track of TRACKS) {
-        env.set(patternName(target, track), env.text(patternName(current, track)) ?? '()')
+        const text = env.text(patternName(current, track))
+        if (text !== undefined || env.text(patternName(target, track)) !== undefined)
+          env.set(patternName(target, track), text ?? '()')
       }
     }
     if (playing) queuedSlot = target === current ? null : target
@@ -405,8 +383,8 @@ async function start(): Promise<void> {
   function paintSlots(): void {
     const current = slot()
     slotButtons.forEach((node, i) => {
-      node.classList.toggle('on', i + 1 === current)
-      node.classList.toggle('queued', i + 1 === queuedSlot)
+      node.classList.toggle('on', i === current)
+      node.classList.toggle('queued', i === queuedSlot)
     })
   }
 
@@ -440,7 +418,7 @@ async function start(): Promise<void> {
     }, TV_MUST_ANSWER_MS)
   }
 
-  // The address of the remote page, for a phone on the same network. The server knows the address of this computer.
+  // The server knows the addresses on the local network.
   const remoteBox = el('div', 'remote-link hidden')
   remoteBox.title = 'Open this address on a phone or a second laptop on the same network.'
   void fetch('/live/address')
@@ -452,25 +430,13 @@ async function start(): Promise<void> {
     })
     .catch(() => undefined)
 
-  const header = el(
-    'header',
-    'top',
-    el('h1', '', 'XP Scapes'),
-    transport,
-    el('div', 'slots', el('span', 'slider-label', 'Pattern'), ...slotButtons),
-    el(
-      'div',
-      'tv',
-      button(
-        'Open TV window',
-        'tv-open',
-        'Opens the window for the TV. Click in it for full screen.',
-        () => void openTv(),
-      ),
-      tvStatus,
-    ),
-    remoteBox,
+  const tv = el(
+    'div',
+    'tv',
+    button('Open TV window', 'tv-open', 'Open the picture on a second screen', () => void openTv()),
+    tvStatus,
   )
+  const header = el('header', 'top', el('h1', '', 'XP Scapes'), transport, slots, tv)
 
   // ------------------------------------------------------------------ sequencer
 
@@ -478,15 +444,21 @@ async function start(): Promise<void> {
   /** For each roll: one list of step cells for each scale degree. */
   const rollCells = new Map<Roll, HTMLButtonElement[][]>()
   const columns: HTMLButtonElement[][] = Array.from({ length: STEPS }, () => [])
-  const muteButtons = new Map<Track, HTMLButtonElement>()
+  const trackMix = new Map<Track, { mute: HTMLButtonElement; level: HTMLInputElement }>()
   const noteNames = new Map<Roll, HTMLElement[]>()
 
   /** What a drag over the grid does. It starts on a press and stops when the button comes up. */
   let paint: { track: Track; on: boolean } | null = null
   window.addEventListener('pointerup', () => (paint = null))
 
-  /** Writes the row of a track to the show, with one step changed. A rule becomes a row of steps. */
+  /** A click on a rule opens its source. Only literal rows support painting. */
   function setStep(track: Track, step: number, value: number): void {
+    const name = patternName(slot(), track)
+    const form = env.form(name)
+    if (form === undefined || (!literalRow(form) && !(isList(form) && !form.length))) {
+      openEntry(name)
+      return
+    }
     const steps = barOf(env, slot(), track, signals)
     if (steps[step] === value) return
     steps[step] = value
@@ -516,7 +488,6 @@ async function start(): Promise<void> {
     const mute = button(TRACK_LABELS[track], 'track-name', 'Click to mute or unmute this track', () =>
       env.set(muteName, env.number(muteName, signals, 0) > 0.5 ? '0' : '1'),
     )
-    muteButtons.set(track, mute)
     const levelName = `level/${fileOf(track)}`
     const level = el('input', 'level')
     level.type = 'range'
@@ -525,9 +496,7 @@ async function start(): Promise<void> {
     level.step = '0.01'
     level.title = `Loudness of ${TRACK_LABELS[track]}\nEntry: ${levelName}`
     level.addEventListener('input', () => env.set(levelName, showNumber(Number(level.value))))
-    refreshers.push(() => {
-      level.value = String(env.number(levelName, signals, 0))
-    })
+    trackMix.set(track, { mute, level })
     return el('div', 'track-head', mute, level)
   }
 
@@ -620,13 +589,21 @@ async function start(): Promise<void> {
         cells.forEach((cell, step) => cell.classList.toggle('on', steps[step] === degree))
       })
     }
-    for (const [track, node] of muteButtons) node.classList.toggle('muted', sound.mutes[track])
+    for (const [track, row] of trackMix) {
+      row.mute.classList.toggle('muted', sound.mutes[track])
+      row.level.value = String(sound.levels[track])
+      lockMix(fileOf(track), row)
+    }
     paintSlots()
   }
 
   let playhead = -1
   function showPlayhead(step: number): void {
     if (playhead >= 0) for (const cell of columns[playhead]!) cell.classList.remove('now')
+    for (const row of bandRows.values()) {
+      row.cells[playhead]?.classList.remove('now')
+      row.cells[step]?.classList.add('now')
+    }
     playhead = step
     if (playhead >= 0) for (const cell of columns[playhead]!) cell.classList.add('now')
   }
@@ -666,8 +643,12 @@ async function start(): Promise<void> {
     return player ? playerSteps(player, { signals, lookup: env.form }) : []
   }
 
-  /** Writes the row of a player to the show, with one step changed. A rule becomes a row of steps. */
   function setPlayerStep(name: string, step: number, on: boolean): void {
+    const pattern = readPlayer(env, name)?.options.get('when')
+    if (pattern !== undefined && !literalRow(pattern)) {
+      openEntry(name)
+      return
+    }
     const steps = stepsOf(name)
     if (steps.length === 0 || steps[step] === on) return
     steps[step] = on
@@ -685,7 +666,7 @@ async function start(): Promise<void> {
     level.min = '0'
     level.max = '1'
     level.step = '0.01'
-    level.title = `Loudness of ${leaf(name)}\nEntry: ${levelName}`
+    level.title = `Mixer trim for ${leaf(name)}\nEntry: ${levelName}`
     level.addEventListener('input', () => env.set(levelName, showNumber(Number(level.value))))
     const cells = Array.from({ length: STEPS }, (_, step) =>
       stepCell(
@@ -746,6 +727,7 @@ async function start(): Promise<void> {
       row.cells.forEach((cell, step) => cell.classList.toggle('on', steps[step] === true))
       row.mute.classList.toggle('muted', env.number(`mute/${name}`, signals, 0) > 0.5)
       row.level.value = String(env.number(`level/${name}`, signals, 1))
+      lockMix(name, row)
     }
   }
 
@@ -768,19 +750,21 @@ async function start(): Promise<void> {
     level.min = '0'
     level.max = '1'
     level.step = '0.01'
-    level.title = `Loudness of ${leaf(name)}\nEntry: ${levelName}`
+    level.title = `Mixer trim for ${leaf(name)}\nEntry: ${levelName}`
     level.addEventListener('input', () => env.set(levelName, showNumber(Number(level.value))))
     const cells = Array.from({ length: STEPS }, (_, step) =>
       el('span', step % 4 === 0 ? 'cell beat show' : 'cell show'),
     )
     bandRows.set(name, { cells, mute, level })
     const open = button('✎', 'tool', 'Open this instrument in the code box', () => openEntry(name))
+    const settings = button('≡', 'tool', 'Show settings for ' + name, () => controls.reveal(name))
+    settings.setAttribute('aria-label', 'Show settings for ' + name)
     return el(
       'div',
       'row',
       el('div', 'track-head', mute, level),
       el('div', 'steps', ...cells),
-      el('div', 'track-tools', open),
+      el('div', 'track-tools', settings, open),
     )
   }
 
@@ -814,32 +798,37 @@ async function start(): Promise<void> {
       row.mute.classList.toggle('muted', env.number(`mute/${name}`, signals, 0) > 0.5)
       row.mute.classList.toggle('resting', !plays)
       row.level.value = String(env.number(`level/${name}`, signals, 1))
+      lockMix(name, row)
     }
   }
 
-  // The seven fixed tracks of the first shows. A show with no entry under `pattern/` does not show them.
-  const classic = el(
-    'div',
-    'classic',
-    el('h2', '', 'Drums'),
-    ...DRUMS.map(drumRow),
-    el('h2', '', 'Bass'),
-    rollBlock('bass'),
-    el('h2', '', 'Lyre'),
-    rollBlock('lyre'),
-  )
-
-  const sequencer = el(
-    'section',
-    'sequencer panel',
-    bandTitle,
-    bandBox,
-    classic,
-    el('h2', '', 'Samples'),
-    playerBox,
-    addBar,
-    noSounds,
-  )
+  function lockMix(name: string, row: { mute: HTMLButtonElement; level: HTMLInputElement }) {
+    row.level.disabled = env.text('level/' + name) !== undefined && !env.isPlain('level/' + name)
+    row.mute.disabled = env.text('mute/' + name) !== undefined && !env.isPlain('mute/' + name)
+  }
+  const classic = el('div', 'classic')
+  let drawnTracks = ''
+  function syncTracks() {
+    if (drawnTracks === surface.tracks.join()) return
+    drawnTracks = surface.tracks.join()
+    for (const cells of [...drumCells.values(), ...[...rollCells.values()].flat()]) {
+      cells.forEach((cell, i) => {
+        const col = columns[i]!
+        col.splice(col.indexOf(cell), 1)
+      })
+    }
+    trackMix.clear()
+    noteNames.clear()
+    drumCells.clear()
+    rollCells.clear()
+    classic.replaceChildren()
+    const drums = surface.tracks.filter(isDrum)
+    if (drums.length) classic.append(el('h2', '', 'Drums'), ...drums.map(drumRow))
+    for (const track of surface.tracks)
+      if (!isDrum(track)) classic.append(el('h2', '', TRACK_LABELS[track]), rollBlock(track))
+  }
+  const samples = el('div', '', el('h2', '', 'Samples'), playerBox, addBar, noSounds)
+  const sequencer = el('section', 'sequencer panel', bandTitle, bandBox, classic, samples)
 
   // ------------------------------------------------------------------ picture
 
@@ -847,7 +836,7 @@ async function start(): Promise<void> {
   const previewFault = el('div', 'preview-fault')
 
   function nextScene(): void {
-    const scenes = env.names('scene')
+    const scenes = surface.scenes
     if (scenes.length === 0) return
     env.set('scene', scenes[(scenes.indexOf(env.word('scene', '')) + 1) % scenes.length]!)
   }
@@ -857,8 +846,7 @@ async function start(): Promise<void> {
   const paletteBox = el('div', 'choices swatches')
   let choicesKey = ''
   function paintChoices(): void {
-    const scenes = env.names('scene')
-    const palettes = env.names('palette')
+    const { scenes, palettes } = surface
     const key = [...scenes, ...palettes.map((name) => name + env.text(name))].join('|')
     if (key !== choicesKey) {
       choicesKey = key
@@ -903,29 +891,6 @@ async function start(): Promise<void> {
     strobeButton.addEventListener(name, () => fx.strobe && setFx({ strobe: false }))
   }
 
-  const autoSelect = select(
-    'Go to the next scene after this many bars. Entry: look/auto',
-    [0, 4, 8, 16, 32].map((value) => ({ value, label: value === 0 ? 'Off' : `${value} bars` })),
-    () => Math.round(env.number('look/auto', signals, 0)),
-    (value) => env.set('look/auto', String(value)),
-  )
-  refreshers.push(autoSelect.refresh)
-
-  const lookSliders = el('div', 'sliders')
-  bound(lookSliders, 'look/intensity', 'Intensity', 'How bright and strong the picture is')
-  bound(lookSliders, 'look/mist', 'Mist', 'How much mist lies over the floor, and how much steam is in the air')
-  bound(lookSliders, 'look/columns', 'Columns', 'Marble columns at the sides of the picture. Fully left is none.')
-  bound(lookSliders, 'look/warp', 'Warp', 'How much the bass bends the picture')
-  bound(lookSliders, 'look/speed', 'Speed', 'How fast the picture moves')
-  bound(lookSliders, 'look/flash', 'Kick flash', 'How much each kick lights the picture')
-  bound(
-    lookSliders,
-    'look/delay',
-    'Sync delay',
-    'Makes the picture wait, when the sound gets to the speakers late (AirPlay, Bluetooth)',
-    { max: 2500, step: 10, format: (v) => `${Math.round(v)} ms` },
-  )
-
   const picture = el(
     'section',
     'visuals panel',
@@ -933,41 +898,15 @@ async function start(): Promise<void> {
     el('div', 'preview-box', preview, previewFault),
     sceneBox,
     paletteBox,
-    lookSliders,
-    el(
-      'div',
-      'choices',
-      strobeButton,
-      blackoutButton,
-      el('label', 'pick', el('span', 'slider-label', 'Auto scene'), autoSelect.node),
-    ),
+    el('div', 'choices', strobeButton, blackoutButton),
   )
-
-  // ------------------------------------------------------------------ sound
-
-  const soundSliders = el('div', 'sliders')
-  bound(soundSliders, 'sound/filter', 'Filter', 'Closes the sound down to the low frequencies. Fully right is open.')
-  bound(soundSliders, 'sound/reverb', 'Bath hall', 'The echo of the stone room')
-  bound(soundSliders, 'sound/echo', 'Echo', 'Repeats of the lyre, the cymbala and the clap')
-  bound(soundSliders, 'sound/drive', 'Drive', 'Makes the mix louder and rougher')
-  bound(soundSliders, 'sound/pump', 'Pump', 'How much the bass and the room get quiet on each kick')
-  bound(soundSliders, 'sound/pad', 'Air', 'The slow chord under the music')
-  bound(soundSliders, 'sound/basstone', 'Bass tone', 'Dark and round on the left, bright and sharp on the right')
-  bound(soundSliders, 'sound/kickdepth', 'Kick depth', 'A longer and lower kick')
-  bound(soundSliders, 'sound/volume', 'Volume', 'The loudness of everything')
-
-  const soundPanel = el(
-    'section',
-    'sound panel',
-    el('h2', '', 'Sound'),
-    soundSliders,
-    button('Reset all', 'tool wide', 'Puts the starter show back: each pattern, each control and the picture', () => {
-      if (confirm('Put the starter show back? This removes each change in the folder "live".')) void env.reset()
-    }),
-  )
+  const reset = button('Reset all', 'tool wide', 'Restore the starter show', () => {
+    if (confirm('Put the starter show back? This removes each change in the folder "live".')) void env.reset()
+  })
 
   // ------------------------------------------------------------------ code
 
+  const expression = expressionView(env, openEntry)
   let openName = 'picture'
   const fileSelect = el('select', 'code-file')
   fileSelect.title = 'The entry of the show that the box below shows'
@@ -992,6 +931,7 @@ async function start(): Promise<void> {
     }
     if (!names.includes(openName)) openName = names.includes('picture') ? 'picture' : (names[0] ?? '')
     fileSelect.value = openName
+    expression.refresh(openName)
     // What the person types stays. A change from the disk shows when the box does not have the focus.
     if (document.activeElement !== codeText) codeText.value = env.text(openName) ?? ''
     codeFault.textContent = env.faults.get(openName) ?? ''
@@ -1004,18 +944,80 @@ async function start(): Promise<void> {
     )
   }
   function openEntry(name: string): void {
-    openName = name
     codeText.blur()
+    openName = name
     paintCode()
+    codeText.scrollIntoView({ block: 'nearest' })
   }
   fileSelect.addEventListener('change', () => openEntry(fileSelect.value))
   codeText.addEventListener('input', () => {
     clearTimeout(codeTimer)
     const name = openName
-    codeTimer = window.setTimeout(() => env.set(name, codeText.value), CODE_APPLIES_AFTER_MS)
+    const text = codeText.value
+    codeTimer = window.setTimeout(() => {
+      codeTimer = 0
+      env.set(name, text)
+    }, CODE_APPLIES_AFTER_MS)
   })
-  codeText.addEventListener('blur', paintCode)
+  codeText.addEventListener('blur', () => {
+    if (codeTimer) {
+      clearTimeout(codeTimer)
+      codeTimer = 0
+      env.set(openName, codeText.value)
+    }
+    paintCode()
+  })
 
+  const wordFile = el('input')
+  wordFile.type = 'file'
+  wordFile.hidden = true
+  wordFile.accept = '.pal'
+  const wordStatus = el('div', 'word-status')
+  wordStatus.setAttribute('role', 'status')
+  const wordName = el('input', 'word-name')
+  wordName.placeholder = 'Word name, e.g. swell'
+  wordName.setAttribute('aria-label', 'Word name')
+  wordName.autocomplete = 'off'
+  const addWord = el('button', 'tool wide', 'Create word')
+  addWord.type = 'submit'
+  const wordForm = el(
+    'form',
+    'code-bar',
+    wordName,
+    addWord,
+    button('Cancel', 'tool wide', 'Close the new word form', () => {
+      wordForm.hidden = true
+      wordStatus.textContent = ''
+    }),
+  )
+  wordForm.hidden = true
+  wordForm.addEventListener('submit', (e) => {
+    e.preventDefault()
+    void createWord(() => starterWord(wordName.value.trim().toLowerCase()))
+  })
+  async function createWord(make: () => string | Promise<string>) {
+    try {
+      const text = await make()
+      const entry = wordEntry(text)
+      await env.create(entry, text)
+      wordForm.hidden = true
+      wordName.value = ''
+      openEntry(entry)
+      wordStatus.textContent = 'Use (' + entry.slice(6) + ') in any number field. Change its defaults in Words.'
+      requestAnimationFrame(() => controls.reveal(entry))
+    } catch (e) {
+      wordStatus.textContent = e instanceof Error ? e.message : String(e)
+    }
+  }
+  wordFile.addEventListener('change', () => {
+    const file = wordFile.files?.[0]
+    if (file)
+      void createWord(() => {
+        if (file.size > 65536) throw new Error('A word file can contain up to 64 KB.')
+        return file.text()
+      })
+    wordFile.value = ''
+  })
   const code = el(
     'section',
     'code panel',
@@ -1032,55 +1034,82 @@ async function start(): Promise<void> {
         if (env.text(name) === undefined) env.set(name, name.startsWith('scene/') ? '(garden)' : '0')
         openEntry(name)
       }),
+      button('New word', 'tool wide', 'Create a reusable movement', () => {
+        wordStatus.textContent = ''
+        wordForm.hidden = false
+        wordName.focus()
+      }),
+      button('Import word', 'tool wide', 'Add a .pal definition to this Scape', () => wordFile.click()),
       button('Delete', 'tool wide', 'Delete the entry that shows', () => {
         if (openName && confirm(`Delete the entry "${openName}"?`)) env.remove(openName)
       }),
     ),
+    wordFile,
+    wordForm,
+    wordStatus,
     codeText,
+    expression.node,
     codeFault,
     faultList,
-    el(
-      'div',
-      'code-help',
-      `Layers: ${LAYER_NAMES.join(' ')}`,
-      el('br'),
-      `Music: ${Object.keys(SIGNALS).join(' ')}`,
-      el('br'),
-      'Place in a layer: x y r a · In a pattern: step · Any entry by its name: look/mist',
-    ),
+    reset,
   )
 
   // ------------------------------------------------------------------ page
 
+  const help = el('footer', 'help')
+  const side = el('div', 'side monitor', picture, controls.rails)
+  const main = el('main', '', el('div', 'side', sequencer, controls.node, code), side)
+  app.append(header, faultBox, main, help, remoteBox)
+  let previewStarted = false
   function refreshAll(): void {
+    surface = surfaceOf(env, slot())
+    const { clock, audio, tracks, slots: available, band, players, picture: visual } = surface
+    const hasSamples = !!(players.length || (audio && env.soundNames().length))
+    if (!clock && playing) stop()
+    playButton.classList.toggle('hidden', !clock)
+    riseButton.classList.toggle('hidden', !audio)
+    slots.classList.toggle('hidden', !available.length)
+    samples.classList.toggle('hidden', !hasSamples)
+    sequencer.classList.toggle('hidden', !tracks.length && !band.length && !hasSamples)
+    tv.classList.toggle('hidden', !visual)
+    picture.classList.toggle('hidden', !visual)
+    const sidebar = visual || surface.looks.length || surface.sound.length || surface.shared.length
+    side.classList.toggle('hidden', !sidebar)
+    main.classList.toggle('solo', !sidebar)
+    if (visual && !previewStarted) {
+      previewStarted = true
+      void runPicture(preview, env, driver, (message) => (previewFault.textContent = message))
+    }
+    help.textContent = [
+      clock ? 'Space · play or stop' : '',
+      surface.scenes.length ? '1–9 · scene' : '',
+      visual ? 'B · blackout     S · hold for strobe' : '',
+      audio ? 'R · hold for rise' : '',
+    ]
+      .filter(Boolean)
+      .join('     ')
     applySound(signals)
-    for (const refresh of refreshers) refresh()
+    syncSlots()
+    syncTracks()
     paintGrid()
     paintPlayers()
     paintBand()
-    classic.classList.toggle('hidden', env.names('pattern').length === 0)
+    controls.refresh(surface)
     paintNoteNames()
     paintChoices()
     paintTransport()
     paintTvStatus()
     paintCode()
   }
-
-  app.append(
-    header,
-    faultBox,
-    el('main', '', el('div', 'side', sequencer, code), el('div', 'side', picture, soundPanel)),
-    el(
-      'footer',
-      'help',
-      'Space: play or stop · 1 to 9: scene · B: blackout · hold S: strobe · hold R: rise, let go for the drop · drag over the grid to draw',
-    ),
-  )
   refreshAll()
 
   // One repaint for a group of changes: a reset sends each entry.
   let repaint = false
-  env.onChange(() => {
+  env.onChange((key) => {
+    if (engine && (key.startsWith('level/band/') || key.startsWith('mute/band/'))) {
+      const name = key.slice(key.indexOf('/') + 1)
+      engine.setTrim(name, env.number('mute/' + name, signals, 0) > 0.5 ? 0 : env.number('level/' + name, signals, 1))
+    }
     if (repaint) return
     repaint = true
     requestAnimationFrame(() => {
@@ -1089,28 +1118,32 @@ async function start(): Promise<void> {
     })
   })
   setInterval(() => {
-    if (!repaint) for (const refresh of refreshers) refresh()
+    if (!repaint) controls.tick()
   }, COMPUTED_SHOWS_EVERY_MS)
-
-  void runPicture(preview, env, driver, (message) => (previewFault.textContent = message))
 
   window.addEventListener('keydown', (event) => {
     if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return
     const target = event.target
-    if (target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement) return
-    if (event.code === 'Space') {
+    if (
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLSelectElement ||
+      target instanceof HTMLTextAreaElement
+    )
+      return
+    if (event.code === 'Space' && target instanceof HTMLElement && target.tagName === 'SUMMARY') return
+    if (surface.clock && event.code === 'Space') {
       event.preventDefault()
       // A button with focus would also fire on Space. Take the focus away first.
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
       togglePlay()
     } else if (event.key.length === 1 && event.key >= '1' && event.key <= '9') {
       const name = env.names('scene')[Number(event.key) - 1]
-      if (name) env.set('scene', name)
-    } else if (event.key === 'b' || event.key === 'B') {
+      if (name && surface.picture) env.set('scene', name)
+    } else if (surface.picture && (event.key === 'b' || event.key === 'B')) {
       setFx({ blackout: !fx.blackout })
-    } else if (event.key === 's' || event.key === 'S') {
+    } else if (surface.picture && (event.key === 's' || event.key === 'S')) {
       setFx({ strobe: true })
-    } else if (event.key === 'r' || event.key === 'R') {
+    } else if (surface.audio && (event.key === 'r' || event.key === 'R')) {
       setRise(true)
     }
   })
@@ -1120,7 +1153,11 @@ async function start(): Promise<void> {
   })
 
   // The loudness of the mix, for the picture. It runs on each frame of this window.
+  let lastFrame = performance.now()
   function sendLevels(): void {
+    const now = performance.now()
+    if (!previewStarted || previewFault.textContent) driver.frame(1, 1, Math.min(0.1, (now - lastFrame) / 1000))
+    lastFrame = now
     if (engine) emit({ type: 'levels', ...engine.levels() })
     requestAnimationFrame(sendLevels)
   }

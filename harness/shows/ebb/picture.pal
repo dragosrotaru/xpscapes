@@ -1,0 +1,3 @@
+(stack
+  (ocean :along (* 1.5 time) :swell (breath :length 8))
+  (mist (* 0.45 (- 1 (breath :length 8)))))

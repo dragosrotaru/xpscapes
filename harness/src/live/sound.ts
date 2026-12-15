@@ -1,9 +1,21 @@
 import { patternAt, REST, type Scope } from '../lisp/eval'
 import { showNumber } from '../lisp/parse'
-import { KEYS, ROLL_ROWS, SCALES, STEPS, TRACKS, type ScaleName, type Sound, type Track } from '../shared/state'
+import {
+  KEYS,
+  ROLL_ROWS,
+  SCALES,
+  STEPS,
+  TRACKS,
+  type Drum,
+  type ScaleName,
+  type Sound,
+  type Track,
+} from '../shared/state'
 import type { LiveEnv } from './env'
 
 /** How the music reads the show: the names of the entries, the sound settings, and the patterns. */
+
+export const DEFAULT_VOLUME = 0.8
 
 const clamp = (value: number, low: number, high: number): number => Math.min(high, Math.max(low, value))
 
@@ -21,7 +33,7 @@ export function slotOf(env: LiveEnv, signals: Scope['signals']): number {
   return clamp(Math.round(env.number('slot', signals, 1)), 1, 4)
 }
 
-export function isDrum(track: Track): boolean {
+export function isDrum(track: Track): track is Drum {
   return track !== 'bass' && track !== 'lyre'
 }
 
@@ -30,12 +42,16 @@ function perTrack<T>(read: (track: Track) => T): Record<Track, T> {
 }
 
 /** The sound settings now. A setting can follow the music, so read them again on each step. */
+export function tempoOf(env: LiveEnv, signals: Scope['signals']): number {
+  return clamp(env.number('tempo', signals, 122), 40, 220)
+}
+
 export function readSound(env: LiveEnv, signals: Scope['signals']): Sound {
   const unit = (name: string, fallback: number): number => clamp(env.number(name, signals, fallback), 0, 1)
   const key = KEYS.indexOf(env.word('key', 'a') as (typeof KEYS)[number])
   const scale = env.word('scale', 'phrygian')
   return {
-    bpm: clamp(env.number('tempo', signals, 122), 40, 220),
+    bpm: tempoOf(env, signals),
     swing: clamp(env.number('swing', signals, 0), 0, 0.9),
     root: key < 0 ? 9 : key,
     scale: scale in SCALES ? (scale as ScaleName) : 'phrygian',
@@ -47,7 +63,7 @@ export function readSound(env: LiveEnv, signals: Scope['signals']): Sound {
     pad: unit('sound/pad', 0.4),
     bassTone: unit('sound/basstone', 0.4),
     kickDepth: unit('sound/kickdepth', 0.6),
-    volume: unit('sound/volume', 0.8),
+    volume: unit('sound/volume', DEFAULT_VOLUME),
     levels: perTrack((track) => unit(`level/${fileOf(track)}`, 0.6)),
     mutes: perTrack((track) => env.number(`mute/${fileOf(track)}`, signals, 0) > 0.5),
   }

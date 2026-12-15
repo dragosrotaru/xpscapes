@@ -1,5 +1,7 @@
-import { CONSTANTS, OPS, PLACES, SIGNALS, table } from './ops'
-import { isList, isText, LispError, show as write, splitArguments, type Arguments, type Ast } from './parse'
+import { expandWord, wordOf } from './words.ts'
+import { layerDefaults, layerAmount } from './layers.ts'
+import { CONSTANTS, OPS, PLACES, SIGNALS, table } from './ops.ts'
+import { isList, isText, LispError, show as write, splitArguments, type Arguments, type Ast } from './parse.ts'
 
 /**
  * Turns the picture form of the show into WGSL, the language of the graphics card.
@@ -80,11 +82,13 @@ class Compiler {
   readonly models: ModelUse[] = []
   readonly videos: VideoUse[] = []
 
-  constructor(
-    private readonly show: Show,
-    private readonly slots: string[],
-    private readonly images: string[],
-  ) {
+  private readonly show: Show
+  private readonly slots: string[]
+  private readonly images: string[]
+  constructor(show: Show, slots: string[], images: string[]) {
+    this.show = show
+    this.slots = slots
+    this.images = images
     this.lookup = show.lookup
   }
 
@@ -162,7 +166,10 @@ class Compiler {
       return other === undefined ? this.show.isWord(ast) : this.isNumber(other, depth + 1)
     }
     // A sample player is a number too: 1 when its sound starts, then it falls.
-    return typeof ast[0] === 'string' && (ast[0] in OPS || ast[0] === 'sample')
+    return (
+      typeof ast[0] === 'string' &&
+      (ast[0] in OPS || ast[0] === 'sample' || (!(ast[0] in LAYERS) && !!wordOf(ast[0], this.lookup)))
+    )
   }
 
   /** WGSL for a number, in a function that has the position `p`. */
@@ -178,6 +185,10 @@ class Compiler {
     }
     const [head, ...rest] = ast
     const op = typeof head === 'string' ? OPS[head] : undefined
+    if (!op) {
+      const expanded = expandWord(ast, this.lookup)
+      if (expanded !== undefined) return this.number(expanded)
+    }
     if (!op) throw new LispError(`"${typeof head === 'string' ? head : '(...)'}" is not a number function.`)
     if (rest.length < op.min || rest.length > op.max)
       throw new LispError(`"${head}" has the wrong number of arguments.`)
@@ -203,6 +214,7 @@ class Compiler {
     if (depth > MAX_DEPTH) return false
     // The `x` in the row of a sample player is a step, not the position.
     if (isList(ast) && ast[0] === 'sample') return false
+    if (isList(ast) && wordOf(ast[0], this.lookup)) return this.usesPlace(expandWord(ast, this.lookup)!, depth + 1)
     if (typeof ast === 'string') {
       if (ast in PLACES) return true
       const other = ast in SIGNALS || ast in CONSTANTS ? undefined : this.lookup(ast)
@@ -291,23 +303,23 @@ const LAYERS: Record<string, LayerForm> = table({
     const lines = rest.map((layer) => `sum = over(sum, ${layer}(p));`)
     return [`var sum = ${first}(p);`, ...lines, 'return sum;'].join('\n  ')
   },
-  mosaic: scene('mosaic', { tiles: 34, spin: ['*', 0.2, 'time'] }),
-  caldarium: scene('caldarium', { heat: 1 }),
-  garden: scene('garden', { fold: 0.92, turn: 0.35 }),
-  oculus: scene('oculus', { panels: 28, eye: 0.2 }),
+  mosaic: scene('mosaic', layerDefaults.mosaic),
+  caldarium: scene('caldarium', layerDefaults.caldarium),
+  garden: scene('garden', layerDefaults.garden),
+  oculus: scene('oculus', layerDefaults.oculus),
   /** `(columns amount :width 0.1 :glow 1)` */
   columns: (c, args, name) => {
     count(args, name, 0, 1)
-    const n = options(c, args, name, { width: 0.1, glow: 1 })
-    return `return columnsLayer(p, ${c.number(args.plain[0] ?? 0.7)}, ${n.width}, ${n.glow});`
+    const n = options(c, args, name, layerDefaults.columns)
+    return `return columnsLayer(p, ${c.number(args.plain[0] ?? layerAmount[name]!)}, ${n.width}, ${n.glow});`
   },
   mist: (c, args, name) => {
     count(args, name, 0, 1)
-    return `return mistLayer(p, ${c.number(args.plain[0] ?? 0.5)});`
+    return `return mistLayer(p, ${c.number(args.plain[0] ?? layerAmount[name]!)});`
   },
   steam: (c, args, name) => {
     count(args, name, 0, 1)
-    return `return steamLayer(p, ${c.number(args.plain[0] ?? 0.5)});`
+    return `return steamLayer(p, ${c.number(args.plain[0] ?? layerAmount[name]!)});`
   },
   /** `(shade value)` or `(shade value cover)`: a colour of the palette, 0 is the shadow and 1 is the highlight. */
   shade: (c, args, name) => {
@@ -356,7 +368,7 @@ const LAYERS: Record<string, LayerForm> = table({
   image: (c, args, name) => {
     count(args, name, 1)
     const index = c.texture(args.plain[0], name)
-    const n = options(c, args, name, { frame: 0, repeat: 0, tint: 0, ink: 0 })
+    const n = options(c, args, name, layerDefaults.image)
     return `return imageLayer(p, tex${index}, u.img[${index}], ${n.frame}, ${n.repeat}, ${n.tint}, ${n.ink});`
   },
   /**
@@ -388,7 +400,7 @@ const LAYERS: Record<string, LayerForm> = table({
     const speed = args.named.get('speed') ?? 1
     args.named.delete('speed')
     const index = c.video(args.plain[0], name, speed)
-    const n = options(c, args, name, { tint: 0, repeat: 0 })
+    const n = options(c, args, name, layerDefaults.video)
     return `return imageLayer(p, tex${index}, u.img[${index}], 0.0, ${n.repeat}, ${n.tint}, 0.0);`
   },
   /**
@@ -402,17 +414,7 @@ const LAYERS: Record<string, LayerForm> = table({
     count(args, name, 0)
     const herd = args.named.get('herd')
     args.named.delete('herd')
-    const n = options(c, args, name, {
-      along: 0,
-      forward: ['*', 3, 'time'],
-      eye: 1.7,
-      turn: 0,
-      tilt: 0,
-      roll: 0,
-      dusk: 0,
-      count: 6,
-      gallop: ['+', 'beat', ['*', 2, 'real', ['-', 1, 'playing']]],
-    })
+    const n = options(c, args, name, layerDefaults.field)
     const index = herd === undefined ? -1 : c.texture(herd, name)
     const horses = index < 0 ? 'tex0, vec4f(1.0), 0.0' : `tex${index}, u.img[${index}], ${n.count}`
     const look = `vec3f(${n.turn}, ${n.tilt}, ${n.roll})`
@@ -426,16 +428,7 @@ const LAYERS: Record<string, LayerForm> = table({
    */
   ocean: (c, args, name) => {
     count(args, name, 0)
-    const n = options(c, args, name, {
-      along: ['*', 1.5, 'time'],
-      out: -1.5,
-      eye: 1.5,
-      turn: 0.5,
-      tilt: 0,
-      roll: 0,
-      dusk: 0,
-      swell: 1,
-    })
+    const n = options(c, args, name, layerDefaults.ocean)
     const look = `vec3f(${n.turn}, ${n.tilt}, ${n.roll})`
     return `return oceanLayer(p, vec3f(${n.along}, ${n.eye}, ${n.out}), ${look}, ${n.dusk}, ${n.swell});`
   },
@@ -448,21 +441,7 @@ const LAYERS: Record<string, LayerForm> = table({
    */
   land: (c, args, name) => {
     count(args, name, 0)
-    const n = options(c, args, name, {
-      seed: 1,
-      along: 0,
-      forward: ['*', 8, 'time'],
-      eye: 6,
-      turn: 0,
-      tilt: 0,
-      roll: 0,
-      dusk: 0,
-      peaks: 1,
-      rough: 0.5,
-      water: 0.3,
-      snow: 0.6,
-      green: 0.7,
-    })
+    const n = options(c, args, name, layerDefaults.land)
     const look = `vec3f(${n.turn}, ${n.tilt}, ${n.roll})`
     const shape = `vec4f(${n.seed}, ${n.peaks}, ${n.rough}, ${n.water})`
     return `return landLayer(p, vec2f(${n.along}, ${n.forward}), ${n.eye}, ${look}, ${n.dusk}, ${shape}, vec2f(${n.snow}, ${n.green}));`
@@ -474,7 +453,7 @@ const LAYERS: Record<string, LayerForm> = table({
    */
   mandel: (c, args, name) => {
     count(args, name, 0)
-    const n = options(c, args, name, { x: -0.7436439, y: 0.1318259, zoom: 0, turn: 0, shift: 0 })
+    const n = options(c, args, name, layerDefaults.mandel)
     return `return fractalLayer(p, vec2f(${n.x}, ${n.y}), ${n.zoom}, ${n.turn}, vec2f(0.0), 0.0, ${n.shift});`
   },
   /**
@@ -483,7 +462,7 @@ const LAYERS: Record<string, LayerForm> = table({
    */
   julia: (c, args, name) => {
     count(args, name, 0)
-    const n = options(c, args, name, { cx: -0.8, cy: 0.156, x: 0, y: 0, zoom: 0, turn: 0, shift: 0 })
+    const n = options(c, args, name, layerDefaults.julia)
     return `return fractalLayer(p, vec2f(${n.x}, ${n.y}), ${n.zoom}, ${n.turn}, vec2f(${n.cx}, ${n.cy}), 1.0, ${n.shift});`
   },
   /**
@@ -493,7 +472,7 @@ const LAYERS: Record<string, LayerForm> = table({
    */
   bulb: (c, args, name) => {
     count(args, name, 0)
-    const n = options(c, args, name, { power: 8, turn: ['*', 0.3, 'time'], tilt: 0.3, far: 2.6, shift: 0 })
+    const n = options(c, args, name, layerDefaults.bulb)
     return `return bulbLayer(p, ${n.power}, vec2f(${n.turn}, ${n.tilt}), ${n.far}, ${n.shift});`
   },
   /**
@@ -503,7 +482,7 @@ const LAYERS: Record<string, LayerForm> = table({
    */
   sponge: (c, args, name) => {
     count(args, name, 0)
-    const n = options(c, args, name, { forward: ['*', 0.5, 'time'], turn: 0, tilt: 0, roll: 0, twist: 0, shift: 0 })
+    const n = options(c, args, name, layerDefaults.sponge)
     return `return spongeLayer(p, ${n.forward}, vec3f(${n.turn}, ${n.tilt}, ${n.roll}), ${n.twist}, ${n.shift});`
   },
   /** `(tint amount layer)`: gives the layer the colours of the palette. 0 keeps its own colours. */

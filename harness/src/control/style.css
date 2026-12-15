@@ -85,8 +85,34 @@ h2::after {
   gap: 8px 16px;
 }
 
-.transport .slider {
-  width: 190px;
+.transport-values .slider-label {
+  white-space: nowrap;
+}
+.transport-values .slider {
+  width: 188px;
+}
+@media (min-width: 901px) and (max-width: 1250px) {
+  .top {
+    gap: 8px 14px;
+  }
+  .top h1 {
+    font-size: 17px;
+    letter-spacing: 0.18em;
+  }
+  .top .transport {
+    gap: 8px;
+  }
+  .top .tv {
+    flex-direction: column;
+    gap: 3px;
+  }
+  .top .transport-values {
+    gap: 8px;
+  }
+  .top .play,
+  .top .rise {
+    min-width: 70px;
+  }
 }
 
 button,
@@ -178,19 +204,21 @@ button.on {
 }
 
 .hidden {
-  display: none;
+  display: none !important;
 }
 
 main {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 400px;
+  grid-template-columns: minmax(0, 1fr) clamp(270px, 28vw, 380px);
   gap: 14px;
   margin-top: 12px;
   align-items: start;
 }
 
 .side {
+  min-width: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
 }
 
@@ -357,7 +385,7 @@ input[type='range'] {
 
 input[type='range']::-webkit-slider-runnable-track {
   height: 3px;
-  background: linear-gradient(90deg, var(--wine), var(--gold));
+  background: var(--line);
 }
 
 input[type='range']::-webkit-slider-thumb {
@@ -367,7 +395,7 @@ input[type='range']::-webkit-slider-thumb {
   margin-top: -4px;
   background: var(--gold-bright);
   border: 1px solid #1a0b06;
-  transform: rotate(45deg);
+  border-radius: 50%;
 }
 
 /* ---------------------------------------------------------------- picture */
@@ -426,7 +454,7 @@ input[type='range']::-webkit-slider-thumb {
 }
 
 /* A narrow window: the picture and the sound go under the sequencer. */
-@media (max-width: 1100px) {
+@media (max-width: 900px) {
   main {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -434,17 +462,15 @@ input[type='range']::-webkit-slider-thumb {
 
 /* ---------------------------------------------------------------- code */
 
-/* A slider whose entry is a form, not one number: the form moves it. */
-.slider.computed .slider-label {
-  color: var(--gold);
+.word-status:not(:empty) {
+  font: 12px system-ui;
+  color: var(--signal);
+  margin: 6px 0 10px;
+  overflow-wrap: anywhere;
 }
-
-.slider.computed .slider-label::after {
-  content: ' ƒ';
-}
-
 .code-bar {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 8px;
 }
@@ -455,7 +481,7 @@ input[type='range']::-webkit-slider-thumb {
 }
 
 .code-file {
-  flex: 1;
+  flex: 1 1 120px;
   min-width: 0;
 }
 
@@ -527,4 +553,42 @@ input[type='range']::-webkit-slider-thumb {
   color: var(--gold-bright);
   letter-spacing: 0.06em;
   text-transform: none;
+}
+
+main.solo {
+  grid-template-columns: minmax(0, 1fr);
+}
+.help {
+  white-space: pre-wrap;
+}
+.remote-link {
+  text-align: center;
+  margin: 8px 0;
+}
+.track-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (max-width: 900px) {
+  .monitor {
+    grid-row: 1;
+    grid-template-columns: repeat(auto-fit, minmax(min(265px, 100%), 1fr));
+    align-items: start;
+  }
+  .sequencer {
+    overflow-x: auto;
+  }
+  .row {
+    min-width: 560px;
+  }
+}
+
+.word-name {
+  min-width: 100px;
+  flex: 1;
+  padding: 7px 9px;
+  font: 13px var(--mono);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--text);
 }

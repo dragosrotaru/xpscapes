@@ -18,7 +18,11 @@ pnpm install
 pnpm --dir harness dev
 ```
 
-Open `http://localhost:5181` in Google Chrome and press Space.
+Open the address printed by the server in Google Chrome and press Space. The main checkout uses `http://localhost:5181`.
+
+## Parallel work
+
+Each task has its own Git branch, folder, preview port and live Scape. Run `pnpm work:new spatial-audio` to start a task. Run `pnpm work:list` to find the folder and `pnpm work:open spatial-audio` to try it. See [Workspaces](docs/workspaces.md) for checks, handoffs and cleanup.
 
 ## Where it comes from
 

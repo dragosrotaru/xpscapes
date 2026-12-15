@@ -13,7 +13,7 @@ pnpm install
 pnpm harness
 ```
 
-Open `http://localhost:5181` in Google Chrome and press Space.
+Open the address printed by the server in Chrome and press Space. The main checkout uses port 5181. Each [task worktree](../docs/workspaces.md) has its own port.
 
 ## Art files
 

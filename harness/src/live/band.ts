@@ -8,7 +8,7 @@ import type { LiveEnv } from './env'
 /**
  * The band of a show: each entry under `band/` is one instrument.
  * `(donk :notes (. . 0 .) :level 0.8 :in (peak))` is a donk bass that plays its row in the part `peak`.
- * The first word is the kind of instrument: a name in `VOICES`, or `sample` with the name of a sound file.
+ * The first word is the kind of instrument: a name in `VOICES`, a synth entry, or `sample` with the name of a sound file.
  */
 
 export const BAND = 'band'
@@ -48,25 +48,41 @@ export type Instrument = {
   parts: readonly string[]
 }
 
-const cache = new Map<string, { text: string | undefined; instrument: Instrument | undefined }>()
+type Cached = { form: Ast | undefined; sample?: string; address?: string; instrument?: Instrument }
+const caches = new WeakMap<LiveEnv, Map<string, Cached>>()
 
 /** Reads a band entry. A form with a fault gives nothing and goes in the faults of the show. */
 export function readInstrument(env: LiveEnv, name: string): Instrument | undefined {
-  const text = env.text(name)
-  const known = cache.get(name)
-  if (known && known.text === text) return known.instrument
+  let cache = caches.get(env)
+  if (!cache) {
+    cache = new Map()
+    caches.set(env, cache)
+  }
+  let form: Ast | undefined
   let instrument: Instrument | undefined
+  let sample: string | undefined
   try {
-    const form = env.form(name)
+    form = env.form(name)
+    const known = cache.get(name)
+    if (known && known.form === form && (!known.sample || env.sound(known.sample) === known.address))
+      return known.instrument
     const kind = form !== undefined && isList(form) ? form[0] : undefined
-    if (form === undefined || !isList(form) || typeof kind !== 'string' || !(kind in VOICES || kind === 'sample')) {
-      throw new LispError(`An instrument starts with its kind: ${[...Object.keys(VOICES), 'sample'].join(', ')}.`)
+    if (
+      form === undefined ||
+      !isList(form) ||
+      typeof kind !== 'string' ||
+      !(kind.startsWith('synth/') || kind in VOICES || kind === 'sample')
+    ) {
+      throw new LispError(
+        `An instrument starts with its kind: ${[...Object.keys(VOICES), 'synth/name', 'sample'].join(', ')}.`,
+      )
     }
     const args = splitArguments(form.slice(1))
     for (const key of args.named.keys()) {
       if (!OPTIONS.includes(key)) throw new LispError(`"${kind}" has no ":${key}".`)
     }
     const sound = args.plain[0]
+    if (kind === 'sample' && typeof sound === 'string') sample = sound
     if (kind === 'sample' && (typeof sound !== 'string' || env.sound(sound) === undefined)) {
       throw new LispError('"sample" needs the name of a sound file of the show, as assets/whinny.')
     }
@@ -85,7 +101,7 @@ export function readInstrument(env: LiveEnv, name: string): Instrument | undefin
   } catch (error) {
     env.fault(name, error)
   }
-  cache.set(name, { text, instrument })
+  cache.set(name, { form, instrument, sample, address: sample ? env.sound(sample) : undefined })
   return instrument
 }
 
