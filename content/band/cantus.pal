@@ -1,0 +1,3 @@
+(vox :notes (+ root 4) :when (* opening (= step 0) (= (mod (floor partbar) 4) 0))
+ :gate 49 :attack 0.94 :decay 0.92 :tone (+ 0.09 (* 0.35 part)) :hall 0.92 :level 0.18 :pan -0.27
+ :in (nave bloom tide))

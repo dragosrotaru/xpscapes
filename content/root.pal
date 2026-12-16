@@ -1,0 +1,4 @@
+; F minor, Db, Ab and Eb. The last chord turns back to F over the sea.
+(if (< (mod partbar 16) 4) 0
+ (if (< (mod partbar 16) 8) 5
+  (if (< (mod partbar 16) 12) 2 (if (+ tide exhale) 0 6))))

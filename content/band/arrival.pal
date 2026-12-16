@@ -1,0 +1,1 @@
+(impact :when (* (= step 0) (< partbar 0.05)) :tone 0.24 :decay 0.79 :level 0.38 :hall 0.57 :in (nave fall bloom tide))
