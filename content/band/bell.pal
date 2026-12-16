@@ -1,0 +1,3 @@
+(bell :notes (. . . . . 4 . . . . . 8 . . 7 .  . . . . 2 . . . . . . . . . . .)
+      :when (< (mod partbar 4) 2) :octave -1 :tone 0.13 :decay 0.52
+      :level 0.11 :echo 0.36 :hall 0.58 :pan -0.24 :in (tuesday apophenia home resources remembrance freeplay))

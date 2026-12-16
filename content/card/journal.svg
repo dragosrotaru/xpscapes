@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1536" height="864" viewBox="0 0 1536 864">
+<defs>
+  <filter id="glow" x="-20%" y="-50%" width="140%" height="200%">
+    <feGaussianBlur in="SourceGraphic" stdDeviation="7" result="blur"/>
+    <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="soft"><feGaussianBlur stdDeviation="2"/></filter>
+</defs>
+<g transform="rotate(-4 768 432)">
+<text x="560" y="230" font-family="'Bradley Hand', Noteworthy, cursive" font-size="84" fill="#f6f0e6" text-anchor="start" letter-spacing="0">FORKLIFT.</text>
+<text x="560" y="335" font-family="'Bradley Hand', Noteworthy, cursive" font-size="84" fill="#f6f0e6" text-anchor="start" letter-spacing="0">TEMPLE.</text>
+<text x="560" y="440" font-family="'Bradley Hand', Noteworthy, cursive" font-size="84" fill="#f6f0e6" text-anchor="start" letter-spacing="0">HOST.</text>
+<text x="560" y="545" font-family="'Bradley Hand', Noteworthy, cursive" font-size="84" fill="#f6f0e6" text-anchor="start" letter-spacing="0">PASSAGE.</text>
+<text x="560" y="650" font-family="'Bradley Hand', Noteworthy, cursive" font-size="84" fill="#f6f0e6" text-anchor="start" letter-spacing="0">THURSDAY.</text>
+<path d="M555 678 C 700 672, 860 684, 1000 676" stroke="#f6f0e6" stroke-width="5" fill="none" stroke-linecap="round"/>
+<path d="M565 696 C 710 690, 850 700, 990 694" stroke="#f6f0e6" stroke-width="4" fill="none" stroke-linecap="round"/>
+</g>
+</svg>

@@ -1,0 +1,2 @@
+(kick :when (* space (+ (= step 0) (= step 10) (* (= step 6) (= (mod (floor partbar) 2) 1))))
+      :tone 0.08 :decay 0.23 :drive 0.16 :level 0.46 :in (apophenia declare home verified justcause freeplay authority resources))

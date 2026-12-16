@@ -1,0 +1,2 @@
+; The audience claps on the first beat of a round and at the end of the show.
+(sample assets/applause :when (if (< partbar 0.03) (= step 0) 0) :level 0.055 :hall 0.35 :in (verified aftercare freeplay home))

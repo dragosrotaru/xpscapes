@@ -1,0 +1,2 @@
+(snare :when (= step 8) :tone 0.54 :decay 0.38 :level 0.95
+       :hall (if space 0.16 0.68) :in (apophenia declare home verified justcause freeplay authority resources))

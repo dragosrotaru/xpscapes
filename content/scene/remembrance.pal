@@ -1,0 +1,7 @@
+; The end: the temple again. Smoke that does not rise, the statue, and the title. 0/6.
+(stack
+  (bright (- 0.55 (* 0.45 part)) (zoom 2.1 (video assets/columns :speed 0.25)))
+  (fade 0.55 (add (zoom 2.05 (video assets/smoke :speed 0.4))))
+  (fade (* 0.9 (smoothstep 8 5 partbar))
+    (move 0 -0.05 (zoom 1.6 (model assets/goddess :turn (+ 0.3 (* 0.1 time)) :light 0.9 :tint 0.5))))
+  (fade (* (smoothstep 1 2.2 partbar) (smoothstep 8.05 6.8500000000000005 partbar)) (zoom 2 card/title)))
