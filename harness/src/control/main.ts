@@ -221,6 +221,7 @@ async function start(): Promise<void> {
         if (next.change) env.set('look/change', next.change)
         env.set('scene', next.scene)
       }
+      if (next?.palette && env.word('look/palette', '') !== next.palette) env.set('look/palette', next.palette)
     }
     // The band. A row counts from the start of the part of the song, so it can be many bars long.
     const place = song.length > 0 ? Math.round((scope.partbar ?? 0) * STEPS) : tick.step
@@ -397,7 +398,7 @@ async function start(): Promise<void> {
   }
   setInterval(paintTvStatus, 1000)
 
-  async function openTv(): Promise<void> {
+  async function openTv(url = '/output.html'): Promise<void> {
     let features = 'popup,width=1280,height=720'
     try {
       // With permission, Chrome tells us where the second display is, and the window opens there.
@@ -410,8 +411,9 @@ async function start(): Promise<void> {
       // Permission refused: the window opens on this display, and the user moves it.
     }
     const openedAt = performance.now()
-    const opened = window.open('/output.html', 'rave-output', features)
+    const opened = window.open(url, 'rave-output', features)
     showFault(opened ? '' : 'The browser blocked the TV window. Click "Open TV window" again.')
+    if (url !== '/output.html') return
     // A window that opened in another browser cannot hear this one. This happens when this page is not in Chrome.
     window.setTimeout(() => {
       if (tvSeenAt < openedAt) showFault(TV_NOT_LINKED)
@@ -430,12 +432,10 @@ async function start(): Promise<void> {
     })
     .catch(() => undefined)
 
-  const tv = el(
-    'div',
-    'tv',
-    button('Open TV window', 'tv-open', 'Open the picture on a second screen', () => void openTv()),
-    tvStatus,
-  )
+  const outputButton = button('Open TV window', 'tv-open', 'Open the picture on a second screen', () => void openTv())
+  const screenButtons = el('div', 'tv')
+  let lastScreens = ''
+  const tv = el('div', 'tv', outputButton, screenButtons, tvStatus)
   const header = el('header', 'top', el('h1', '', env.title), transport, slots, tv)
 
   // ------------------------------------------------------------------ sequencer
@@ -1066,7 +1066,19 @@ async function start(): Promise<void> {
     slots.classList.toggle('hidden', !available.length)
     samples.classList.toggle('hidden', !hasSamples)
     sequencer.classList.toggle('hidden', !tracks.length && !band.length && !hasSamples)
-    tv.classList.toggle('hidden', !visual)
+    const screenKey = JSON.stringify(surface.screens)
+    if (lastScreens !== screenKey) {
+      lastScreens = screenKey
+      screenButtons.replaceChildren(
+        ...surface.screens.map(({ title, url }) =>
+          button('Open ' + title, 'tv-open', 'Open ' + title + ' on a second screen', () => void openTv(url)),
+        ),
+      )
+    }
+    screenButtons.classList.toggle('hidden', !surface.screens.length)
+    outputButton.classList.toggle('hidden', !visual)
+    tvStatus.classList.toggle('hidden', !visual)
+    tv.classList.toggle('hidden', !visual && !surface.screens.length)
     picture.classList.toggle('hidden', !visual)
     const sidebar = visual || surface.looks.length || surface.sound.length || surface.shared.length
     side.classList.toggle('hidden', !sidebar)

@@ -15,6 +15,7 @@ const files = [
   'harness',
   'scripts',
   'plugins',
+  'public',
   'content',
   'scape.pal',
   'site/package.json',

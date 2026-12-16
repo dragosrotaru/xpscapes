@@ -144,17 +144,22 @@ The first Scapes use up to seven tracks and four pattern slots. Each slot shows 
 
 **The song.** `song` is a list of parts with their length in bars: `((dawn 8) (peak 32))`. The parts play in order, then the song starts again. The name of a part must not be a word of the language (`drop`, `rise`, `kick`).
 
-**The journey.** `journey` gives a part its scene: `((dawn scene/dawn melt) (peak scene/peak zoom))`. When the part starts, the control window writes the scene to the entry `scene`, and the third word to `look/change`.
+**The journey.** Each part can select a scene, a transition and a palette. In `((dawn scene/dawn melt) (peak scene/peak zoom dusk))`, the second part also selects `palette/dusk`. The board offers a palette control for that fourth word. It updates `look/palette` even when two parts use the same scene.
+
+**Extra screens.** The file `content/screen/prologue.pal` with `(page "Prologue")` adds an **Open Prologue** button. The player opens `/screens/prologue/index.html` on the second screen when available. Use `public/screens/prologue/` for a self-contained page. Use `harness/screens/prologue/` for source modules that Vite builds. The file name selects a local page. The label is plain text. Only publish trusted code in those folders. The public folder is visible to visitors.
 
 **An instrument** is an entry under `band/`: `(donk :notes (. . 0 .) :level 0.6 :in (peak))`. The first word is its kind.
 
-| Kind                               | Sound                                                                          |
-| ---------------------------------- | ------------------------------------------------------------------------------ |
-| `kick` `clap` `snare` `hat` `ride` | Drums. A `hat` with a long `:decay` is an open hat.                            |
-| `donk` `sub` `acid`                | Basses: a hollow knock with a pitch, a clean low tone, a saw in a sharp filter |
-| `saw` `pluck`                      | A wide saw chord, a short bright note                                          |
-| `sweep` `impact`                   | Noise that climbs or falls for `:bars` bars, and a boom with a crash           |
-| `sample name`                      | A sound file of the Scape, at the pitch of its note                            |
+| Kind                               | Sound                                                                                                             |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `kick` `clap` `snare` `hat` `ride` | Drums. A `hat` with a long `:decay` is an open hat.                                                               |
+| `donk` `sub` `acid`                | Basses: a hollow knock with a pitch, a clean low tone, a saw in a sharp filter                                    |
+| `saw` `pluck`                      | A wide saw chord, a short bright note                                                                             |
+| `sweep` `impact`                   | Noise that climbs or falls for `:bars` bars, and a boom with a crash                                              |
+| `sample name`                      | A sound file of the Scape, at the pitch of its note                                                               |
+| `growl`                            | A bass with a moving filter. `:wobble` sets the cycles per beat, from 0 to 16.                                    |
+| `pad` and `vox`                    | A wide chord and a vowel. `:attack` sets the rise from 0 to 1. For `vox`, `:tone` moves from oo through ah to ee. |
+| `bell` and `blip`                  | A glass bell and a square beep. The `:tone` of a blip sets the pitch drop.                                        |
 
 | Option                                  | Is                                                                                                 |
 | --------------------------------------- | -------------------------------------------------------------------------------------------------- |
