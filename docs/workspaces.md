@@ -64,6 +64,12 @@ The owner reviews changes to the starter on `main`. A Scape can take a shared ch
 
 For a Lisp word, copy its definition and dependencies. In a checkout of `scape/inhale`, run `pnpm --dir harness --silent scape --entry words/breath --export /tmp/inhale-breath`. Review the files before adding them under `content/` in the receiving checkout. A TypeScript plugin also needs an entry in [plugins/index.ts](../plugins/index.ts). The [plugin guide](../plugins/README.md) gives the interface.
 
+## Compare capabilities
+
+Run `git fetch origin --prune` and `pnpm work:delta` from the architecture checkout. The report uses the fetched commits. It ignores uncommitted files. Use `pnpm --silent work:delta --json` for file lists and commit IDs.
+
+The piece includes `scape.pal`, `content/`, author tools and custom screens. The other files describe shared code and support files. The report skips identical files. It names a shared file if it changed on the Scape since the common ancestor. It flags files that changed on both sides. The other differences are updates from `main`. Review the named files for reusable ideas before moving code. A file count alone cannot measure a capability.
+
 ## Run and compare
 
 The main checkout uses port 5181. Git lists the linked checkouts. Each registered task keeps its port in its own Git directory, even when the preview stops. Each preview listens on localhost by default. Use `--lan` only on a trusted network for a phone remote. The harness has no sign-in.
