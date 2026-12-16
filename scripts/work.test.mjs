@@ -62,6 +62,19 @@ test('two sessions can start tasks at the same time', async (t) => {
   assert.notEqual(tasks[0].port, tasks[1].port)
 })
 
+test('a linked main checkout gets its own port and cannot be removed as a task', (t) => {
+  const { home, git, call, rows, fails } = fixture(t)
+  git('switch', '-qc', 'scape/river')
+  const main = join(home, 'architecture')
+  git('worktree', 'add', '-q', main, 'main')
+  call(main, process.execPath, [cli, 'setup', '--skip-install'])
+  const work = rows().find((row) => row.name === 'architecture')
+  assert.equal(work.branch, 'main')
+  assert.ok(work.port > 5181)
+  fails(/original branch/, 'remove', 'architecture')
+  assert.equal(existsSync(join(main, 'scape.pal')), true)
+})
+
 test('a Git lock protects the worktree and its content from removal', (t) => {
   const { run, git, fails } = fixture(t)
   run('new', 'in-use', '--skip-install')

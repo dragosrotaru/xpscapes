@@ -1,6 +1,6 @@
 # Parallel work on XP Scapes
 
-The owner selects the work and merges the pull requests. Git holds the changes. Each person or agent uses the same commands. No command starts or directs an AI agent.
+The owner selects the work and controls publication. Git holds the changes. Each person or agent uses the same commands. No command starts or directs an AI agent.
 
 ## Share a branch
 
@@ -9,8 +9,12 @@ Each Scape has one long-lived branch on `origin`. That branch holds the player a
 | What changes | Where the work starts | Where the result goes |
 | --- | --- | --- |
 | A new Scape | The starter or another Scape | Publish `scape/<name>` on `origin`. Keep the branch. |
-| Music or picture in an existing Scape | A task branch from that Scape | A draft pull request back to `scape/<name>`. |
-| A shared harness rule or plugin | A task branch from the starter | A draft pull request to `main`. Each Scape can take the change separately. |
+| Music or picture in an existing Scape | The author’s Scape branch or a local worktree from it | Publish to the author’s Scape branch with permission. |
+| A shared harness rule or plugin | The owner’s architecture checkout | Test the change on `main`. Push directly with the owner’s authority. |
+
+During architecture work, the owner and the designated Codex session share one writer on `main`. They fetch before editing and run `pnpm work:check --all` before a direct push. A normal push stops if another writer has advanced the branch. Fetch and check the combined change before retrying. Never force a push. Other people and agents keep their own branches. Repository protection still applies to them.
+
+A linked checkout of `main` can run `pnpm work:setup architecture` to reserve its own preview port. The removal command protects this checkout.
 
 For example, the author of a new Scape named River runs these commands in its worktree after checking and committing the files. The push requires permission to publish.
 
@@ -45,8 +49,8 @@ Give each session write access only to its own folder and the Git operations it 
 | Open Aurora | `pnpm work:scape aurora` | Check out `scape/aurora` in its own folder. |
 | Make a new Scape | `pnpm work:scape river` | If no local or fetched branch exists, create `scape/river` from the starter. Give it a name in `scape.pal`. |
 | Start with another Scape | `pnpm work:scape delta --from scape/river` | Create `scape/delta` at the selected commit. An existing branch keeps its history. |
-| Try a change in Aurora | `pnpm work:new bells --from scape/aurora` | Create `work/bells`. Send the pull request to `scape/aurora`. |
-| Change the shared player | `pnpm work:new timing --from main` | Create `work/timing` from local `main`. Send the pull request to `main`. |
+| Try a change in Aurora | `pnpm work:new bells --from scape/aurora` | Create `work/bells`. Keep the experiment local until its author wants to publish it. |
+| Change the shared player | `pnpm work:check --all` in the architecture checkout | Test the shared change before the owner publishes it. |
 
 Run `git fetch origin` to see newly published branches. A local Scape branch takes precedence over its fetched copy. When only the fetched copy exists, `work:scape` makes a local branch that tracks it. An existing local branch keeps its own commit. Use `work:list` if that branch is already open.
 
@@ -80,7 +84,7 @@ A GitHub issue holds a proposal, the files in scope and the result the owner can
 
 For example, one branch can add a synth form and its tests. A second branch can make a Scape that uses that form. Start the second branch from the tested synth commit. If the form changes, share the new commit with the second session. Worktrees do not exchange uncommitted edits or chat history.
 
-For a handoff, stop the first writer. Give the next writer the path, the output of `work:handoff`, the checks and the open questions. For a review from another computer, share a pushed commit and a draft pull request. Include the Scape branch and the steps to hear or see the change. A localhost URL only works on its own computer.
+For a handoff, stop the first writer. Give the next writer the path, the output of `work:handoff`, the checks and the open questions. For a review from another computer, share a published commit and the target branch. Include the Scape branch and the steps to hear or see the change. A localhost URL only works on its own computer.
 
 ## Share a board
 
@@ -140,7 +144,7 @@ git xp codex read 18
 git xp codex verify 18
 ```
 
-Use `-` for text to read a report from standard input. A request records the author, reviewer, two remote commits and their common ancestor. The diff starts at that ancestor. The checks run on the source commit alone. Verify the IDs again before using a result. If a branch moves or disappears, the check stops. The author can use `git xp codex cancel 18 "Branch changed"` on an open request and ask again. A review gives advice. Only the owner merges the pull request.
+Use `-` for text to read a report from standard input. A request records the author, reviewer, two remote commits and their common ancestor. The diff starts at that ancestor. The checks run on the source commit alone. Verify the IDs again before using a result. If a branch moves or disappears, the check stops. The author can use `git xp codex cancel 18 "Branch changed"` on an open request and ask again. A review gives advice. Only the owner authorizes integration.
 
 ### Run code in Docker Engine
 

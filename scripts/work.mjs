@@ -166,14 +166,11 @@ async function create(name, args, scape = false) {
 
 async function setup(name) {
   const current = find()
-  requireThat(
-    !current.primary && current.branch && current.branch !== 'main',
-    'Run setup in a linked task worktree on a branch.',
-  )
+  requireThat(!current.primary && current.branch, 'Run setup in a linked task worktree on a branch.')
   if (current.info) {
     requireThat(!name || name === current.name, 'Setup cannot rename a task.')
   } else {
-    const task = name ?? current.branch.split('/').at(-1)
+    const task = name ?? (current.branch === 'main' ? 'architecture' : current.branch.split('/').at(-1))
     checkName(task)
     await locked(async () => {
       requireThat(!inventory().some((w) => w.path !== root && w.name === task), 'Task name in use.')

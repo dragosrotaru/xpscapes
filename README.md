@@ -1,6 +1,10 @@
 # XP Scapes
 
-**Make and play an experience of music and picture, live, alone or with other people.** "XP" is short for "experience".
+[Welcome to XP SCAPES](docs/welcome.md) · [How to contribute](CONTRIBUTING.md)
+
+## Architecture
+
+`main` holds the shared player, plugins, language and tools. The starter exercises those parts together. Experiment on a Scape branch. Bring reusable capabilities back as small, tested changes.
 
 **One Scape lives on one published Git branch.** A branch such as `scape/aurora` includes the version of the harness, plugins, Lisp and media that play together. Anyone with repository access can fetch the same commit. A worktree is a local place to play or edit it.
 
