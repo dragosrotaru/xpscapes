@@ -1,2 +1,0 @@
-; Wolves, far away, at the start of each 8th bar.
-(sample assets/wolf :when (. . . . . . . . . . . . . . . .) :level 0.45 :hall 0.8)

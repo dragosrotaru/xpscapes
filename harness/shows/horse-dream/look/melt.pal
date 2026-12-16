@@ -1,2 +1,0 @@
-; How much the trails bend like a liquid.
-(+ (* 0.7 sea) (* 1.3 dream) (* 0.3 gallop) (* 0.5 dusk))

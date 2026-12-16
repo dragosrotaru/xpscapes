@@ -10,8 +10,8 @@ import { TRACK_LABELS, SLOT_NAMES } from '../shared/state'
 
 /**
  * The remote: a page for a phone or a second laptop on the same network.
- * It changes the show that plays on the main computer through the same entries as the control window.
- * It makes no sound and draws no picture, and it has no code box and no reset.
+ * It changes the Scape that plays on the main computer through the same entries as the control window.
+ * It makes no sound and draws no picture, and it has no code box.
  */
 
 const RETRY_AFTER_MS = 3000
@@ -101,7 +101,7 @@ function section(title: string, ...children: Node[]): HTMLElement {
 }
 
 function run(env: LiveEnv, app: HTMLElement): void {
-  const linkBox = el('div', 'notice hidden', 'No link to the show. The page starts again when the link is back.')
+  const linkBox = el('div', 'notice hidden', 'No link to the Scape. The page starts again when the link is back.')
   const sceneBox = el('div', 'scenes')
   const paletteBox = el('div', 'palettes')
   const controls = board(env)
@@ -111,7 +111,7 @@ function run(env: LiveEnv, app: HTMLElement): void {
   const paletteSection = section('Colours', paletteBox)
   const musicSection = section('Mixer', slots, mixerBox)
   app.replaceChildren(
-    el('header', '', el('h1', '', 'XP Scapes')),
+    el('header', '', el('h1', '', env.title)),
     linkBox,
     controls.transport,
     sceneSection,
@@ -124,7 +124,7 @@ function run(env: LiveEnv, app: HTMLElement): void {
   let parts: Part[] = []
   let shape = ''
 
-  /** Makes the buttons and the sliders again when the show has other scenes, palettes, controls or instruments. */
+  /** Makes the buttons and the sliders again when the Scape has other scenes, palettes, controls or instruments. */
   function build(): void {
     const surface = surfaceOf(env, slotOf(env, {}))
     controls.refresh(surface)
@@ -186,7 +186,7 @@ function run(env: LiveEnv, app: HTMLElement): void {
 
   let dropped = false
   env.onLink((up) => {
-    // The changes that the page did not get while the link was down are lost, so the page reads the show again.
+    // The changes that the page did not get while the link was down are lost, so the page reads the Scape again.
     if (up && dropped) location.reload()
     if (!up) dropped = true
     linkBox.classList.toggle('hidden', up)
@@ -203,7 +203,7 @@ async function start(): Promise<void> {
   } catch {
     app.replaceChildren(
       el('header', '', el('h1', '', 'XP Scapes')),
-      el('div', 'notice', 'The show does not answer. This page tries again each 3 seconds.'),
+      el('div', 'notice', 'The Scape does not answer. This page tries again each 3 seconds.'),
     )
     setTimeout(() => void start(), RETRY_AFTER_MS)
   }

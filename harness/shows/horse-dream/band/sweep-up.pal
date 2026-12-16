@@ -1,2 +1,0 @@
-; A noise that climbs for the 8 bars of a build.
-(sweep :when (if (< partbar 0.03) (= step 0) 0) :bars 8 :tone 0.6 :res 0.4 :level 0.5 :hall 0.3 :in (climb surge))

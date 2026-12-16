@@ -33,8 +33,8 @@ import { rollDrum, rollNotes } from './dice'
 import { button, el } from './ui'
 
 /**
- * The control window: it makes the sound, and it is one editor of the show.
- * The show is the folder `live/` ([[../live/env.ts]]). Each control here reads one entry and writes one entry,
+ * The control window: it makes the sound, and it is one editor of the Scape.
+ * The Scape is the folder `content/` ([[../live/env.ts]]). Each control here reads one entry and writes one entry,
  * so a control, the code box and a file on disk always agree.
  */
 
@@ -71,7 +71,7 @@ async function start(): Promise<void> {
   const signals = driver.signals
 
   let engine: Engine | null = null
-  /** The sound files of the show, ready to play. It needs the sound engine, so it starts with the first Play. */
+  /** The sound files of the Scape, ready to play. It needs the sound engine, so it starts with the first Play. */
   let bank: SampleBank | null = null
   let engineStarting: Promise<Engine> | null = null
   let playing = false
@@ -110,7 +110,7 @@ async function start(): Promise<void> {
     driver.handle(message)
   }
 
-  /** Reads the sound settings from the show and gives them to the engine when one changed. */
+  /** Reads the sound settings from the Scape and gives them to the engine when one changed. */
   function applySound(scope: Readonly<Record<string, number>>): void {
     const next = readSound(env, scope)
     const key = JSON.stringify(next)
@@ -436,7 +436,7 @@ async function start(): Promise<void> {
     button('Open TV window', 'tv-open', 'Open the picture on a second screen', () => void openTv()),
     tvStatus,
   )
-  const header = el('header', 'top', el('h1', '', 'XP Scapes'), transport, slots, tv)
+  const header = el('header', 'top', el('h1', '', env.title), transport, slots, tv)
 
   // ------------------------------------------------------------------ sequencer
 
@@ -614,7 +614,7 @@ async function start(): Promise<void> {
   // One row for each sample player: an entry under `play/`. A new file gives a new row.
   const playerBox = el('div', 'players')
   const soundSelect = el('select', 'code-file')
-  soundSelect.title = 'A sound file of the show'
+  soundSelect.title = 'A sound file of the Scape'
   const addPlayer = button(
     'Add sample',
     'tool wide',
@@ -631,7 +631,7 @@ async function start(): Promise<void> {
   const noSounds = el(
     'div',
     'code-help',
-    'To use a sample, put a .wav, .mp3, .ogg, .flac or .m4a file in the folder live/assets.',
+    'To use a sample, put a .wav, .mp3, .ogg, .flac or .m4a file in the folder content/assets.',
   )
   let playerRows = new Map<string, { cells: HTMLButtonElement[]; mute: HTMLButtonElement; level: HTMLInputElement }>()
   let playersKey = ''
@@ -900,16 +900,12 @@ async function start(): Promise<void> {
     paletteBox,
     el('div', 'choices', strobeButton, blackoutButton),
   )
-  const reset = button('Reset all', 'tool wide', 'Restore the starter show', () => {
-    if (confirm('Put the starter show back? This removes each change in the folder "live".')) void env.reset()
-  })
-
   // ------------------------------------------------------------------ code
 
   const expression = expressionView(env, openEntry)
   let openName = 'picture'
   const fileSelect = el('select', 'code-file')
-  fileSelect.title = 'The entry of the show that the box below shows'
+  fileSelect.title = 'The entry of the Scape that the box below shows'
   const codeText = el('textarea', 'code-text')
   codeText.spellcheck = false
   const codeFault = el('div', 'code-fault')
@@ -1026,7 +1022,7 @@ async function start(): Promise<void> {
       'div',
       'code-bar',
       fileSelect,
-      button('New', 'tool wide', 'Make a new entry of the show', () => {
+      button('New', 'tool wide', 'Make a new entry of the Scape', () => {
         const name = prompt('The name of the new entry, for example: scene/temple')?.trim().toLowerCase()
         if (!name) return
         if (!ENTRY_NAME.test(name))
@@ -1051,7 +1047,6 @@ async function start(): Promise<void> {
     expression.node,
     codeFault,
     faultList,
-    reset,
   )
 
   // ------------------------------------------------------------------ page
@@ -1103,7 +1098,7 @@ async function start(): Promise<void> {
   }
   refreshAll()
 
-  // One repaint for a group of changes: a reset sends each entry.
+  // One repaint for a group of changes: several files can change together.
   let repaint = false
   env.onChange((key) => {
     if (engine && (key.startsWith('level/band/') || key.startsWith('mute/band/'))) {

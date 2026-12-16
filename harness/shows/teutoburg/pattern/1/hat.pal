@@ -1,2 +1,0 @@
-; Each 16th note that is not on a beat.
-(if (= (mod step 4) 0) 0 1)

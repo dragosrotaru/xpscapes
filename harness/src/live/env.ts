@@ -3,7 +3,7 @@ import { evalNumber, type Scope } from '../lisp/eval'
 import { isList, isText, LispError, parse, type Ast } from '../lisp/parse'
 
 /**
- * The show, as this window sees it: each entry of the folder `live/`, by its name.
+ * The Scape, as this window sees it: each entry of the folder `content/`, by its name.
  * It stays the same as the folder in the two directions, through [[../../live-server.ts]]:
  * `set` writes the file, and a file that changes on disk changes the entry here.
  */
@@ -14,13 +14,13 @@ const MODEL_FILE = /\.(glb|obj|stl)\?/
 const SOUND_FILE = /\.(wav|mp3|ogg|flac|m4a)\?/
 const VIDEO_FILE = /\.(mp4|webm)\?/
 
-type Snapshot = { texts: Record<string, string>; images: Record<string, string> }
+type Snapshot = { title: string; texts: Record<string, string>; images: Record<string, string> }
 type Change = { name: string; text?: string | null; image?: string | null; from: string | null }
 
 export class LiveEnv {
   private readonly texts = new Map<string, string>()
   private readonly forms = new Map<string, Ast>()
-  /** The file entries: the address of each image, 3D model and sound file of the show, by name. */
+  /** The file entries: the address of each image, 3D model and sound file of the Scape, by name. */
   private readonly images = new Map<string, string>()
   /** The faults of the entries, by name: a form that does not read, or a value that does not compute. */
   readonly faults = new Map<string, string>()
@@ -34,7 +34,7 @@ export class LiveEnv {
 
   revision = 0
   private trial?: { name: string; form: Ast }
-  private constructor() {}
+  private constructor(readonly title: string) {}
 
   /** Only playback sees an audition. Editors keep their source while the player compares the two versions. */
   audition(edit?: { name: string; after: string }): void {
@@ -66,13 +66,15 @@ export class LiveEnv {
     if (this.texts.get(name) === before) this.apply(name, after)
   }
 
-  /** Reads the show from the server and follows its changes. */
+  /** Reads the Scape from the server and follows its changes. */
   static async connect(): Promise<LiveEnv> {
-    const env = new LiveEnv()
     const response = await fetch('/live/all')
     if (!response.ok)
-      throw new Error(`The show folder did not load (${response.status}). Start the app with "pnpm dev".`)
-    env.sync((await response.json()) as Snapshot)
+      throw new Error(`The Scape folder did not load (${response.status}). Start the app with "pnpm dev".`)
+    const snapshot = (await response.json()) as Snapshot
+    const env = new LiveEnv(snapshot.title)
+    document.title = snapshot.title + ' · ' + document.title
+    env.sync(snapshot)
     const events = new EventSource('/live/events')
     events.addEventListener('snapshot', (event: MessageEvent<string>) => env.sync(JSON.parse(event.data) as Snapshot))
     events.addEventListener('message', (event: MessageEvent<string>) => {
@@ -219,11 +221,6 @@ export class LiveEnv {
     this.writes.delete(name)
     this.apply(name, null)
     void fetch(`/live/entry/${name}?from=${this.id}`, { method: 'DELETE' })
-  }
-
-  /** Puts the starter show back. The server sends each entry again. */
-  async reset(): Promise<void> {
-    await fetch('/live/reset', { method: 'POST' })
   }
 
   /** True when the entry is one number, and not a form that computes one. A slider can then own it. */

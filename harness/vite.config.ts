@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { defineConfig } from 'vite'
 import { liveServer } from './live-server.ts'
 
-// Keep the phone remote on the main checkout. A task needs an explicit --host to share its preview.
+// A network guest can edit tracked content. Share a preview only with an explicit --host.
 function previewAddress() {
   if (statSync(join(import.meta.dirname, '..', '.git'), { throwIfNoEntry: false })?.isFile()) {
     const gitDir = execFileSync('git', ['rev-parse', '--absolute-git-dir'], {
@@ -17,7 +17,7 @@ function previewAddress() {
       return { host: 'localhost', port, strictPort: true }
     }
   }
-  return { host: true, port: 5181, strictPort: true }
+  return { host: 'localhost', port: 5181, strictPort: true }
 }
 const address = previewAddress()
 
@@ -25,7 +25,7 @@ export default defineConfig({
   plugins: [liveServer()],
   // Three pages: index.html is the control window, output.html is the TV window, remote.html is the remote for a phone.
   build: { rolldownOptions: { input: ['index.html', 'output.html', 'remote.html'] } },
-  // A change in the show folder must not load the page again: the app reads it through the live server.
-  server: { ...address, watch: { ignored: ['**/live/**', '**/shows/**'] } },
+  // A change in content/ must not load the page again: the app reads it through the live server.
+  server: { ...address, watch: { ignored: ['**/content/**'] } },
   preview: address,
 })

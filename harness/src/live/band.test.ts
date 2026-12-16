@@ -5,7 +5,7 @@ import { hitAt, inPart, noteOf, numberOf, readInstrument } from './band'
 import type { LiveEnv } from './env'
 import { readSong, sceneOfPart, songNumbers } from './song'
 
-/** A show with only what the band and the song read. */
+/** A Scape with only what the band and the song read. */
 function show(entries: Record<string, string>, sounds: string[] = ['assets/whinny']) {
   const faults = new Map<string, string>()
   const env = {
@@ -22,7 +22,7 @@ function show(entries: Record<string, string>, sounds: string[] = ['assets/whinn
 const SOUND = { root: 5, scale: 'aeolian' } as Sound
 
 describe('band', () => {
-  it('responds when a sample arrives, disappears or belongs to another show', () => {
+  it('responds when a sample arrives, disappears or belongs to another Scape', () => {
     const sounds: string[] = []
     const entries = { 'band/shared': '(sample assets/horn :when (x .))' }
     const { env, faults } = show(entries, sounds)
@@ -85,7 +85,7 @@ describe('band', () => {
     expect(hitAt(acid, 7, scope())).toEqual({ degree: 5, accent: false, slide: true })
   })
 
-  it('gives a note its pitch from the key and the scale of the show', () => {
+  it('gives a note its pitch from the key and the scale of the Scape', () => {
     const { env, scope } = show({ 'band/stab': '(saw :notes (0 7) :octave -1 :chord (0 2 4) :gate 2 :bars 4)' })
     const stab = readInstrument(env, 'band/stab')!
     const note = noteOf(stab, hitAt(stab, 1, scope())!, SOUND, 0.1, scope())

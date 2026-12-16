@@ -1,3 +1,0 @@
-; A low bass that rolls between the kicks, like hooves.
-(sub :notes (. 0 0 0  . 0 0 0  . 0 0 0  . 0 0 0  . 0 0 0  . 0 0 0  . 0 0 0  . 0 0 0  . 5 5 5  . 5 5 5  . 5 5 5  . 5 5 5  . 6 6 6  . 6 6 6  . 6 6 6  . 6 6 6)
-     :gate 0.75 :drive 0.5 :level 0.32 :pump 0.9 :in (gallop dream))

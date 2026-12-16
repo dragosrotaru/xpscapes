@@ -2,7 +2,7 @@ import { isList, LispError, parse, showNumber, type Ast } from '../lisp/parse.ts
 import type { Scope } from '../lisp/eval.ts'
 import { sourceOf } from './forms.ts'
 import { controlsOf, inspect, related, type Control, type Inventory, type Texts } from './inspect.ts'
-import { patchOf } from './synth.ts'
+import { patchOf } from '../../../plugins/synthesis/index.ts'
 
 export type Change = { name: string; before: string; after: string }
 export type Proposal = Change & {

@@ -1,5 +1,0 @@
-; One row of tree trunks: one place for a trunk in each 1 of x. The width changes from trunk to trunk,
-; and some places are empty. The bark gets its lines from the last number of the shade.
-(shade (+ 0.2 (* 0.14 (noise (* x 46) (* y 2.5))))
-       (* (< (abs (- (fract x) 0.5)) (* 0.24 (+ 0.3 (noise (floor x) 3.3))))
-          (> (noise (floor x) 9.1) 0.3)))

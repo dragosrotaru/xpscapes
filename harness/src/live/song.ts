@@ -4,13 +4,13 @@ import type { LiveEnv } from './env'
 /**
  * The parts of a song. The entry `song` is a list of parts, each with a name and a length in bars:
  * `((dawn 8) (herd 16) (peak 16))`. The song starts again after its last part.
- * Each part gives the show language numbers that the music and the picture can use.
+ * Each part gives the Scape language numbers that the music and the picture can use.
  */
 
 export type Part = { name: string; bars: number }
 
-/** The parts of the song, or an empty list when the show has no entry `song` or the entry has a fault. */
-export function readSong(env: LiveEnv): Part[] {
+/** The parts of the song, or an empty list when the Scape has no entry `song` or the entry has a fault. */
+export function readSong(env: Pick<LiveEnv, 'form' | 'clear' | 'fault'>): Part[] {
   const form = env.form('song')
   if (form === undefined || !isList(form)) return []
   const parts: Part[] = []

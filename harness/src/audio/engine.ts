@@ -1,9 +1,9 @@
-import { Synth } from './synth'
-import type { Patch } from '../live/synth'
+import { Synth, stopLines, type Patch } from '../../../plugins/synthesis/index.ts'
+import { VOICES } from '../../../plugins/index.ts'
 import { wallNow } from '../shared/bus'
 import { SCALES, type Sound, type Track } from '../shared/state'
 import clockUrl from './clock.worklet.js?url&no-inline'
-import { stopLines, VOICES, type Kit, type Note } from './voices'
+import type { Kit, Note } from '../plugins.ts'
 
 export type Tick = { step: number; time: number; stepSeconds: number }
 export type Levels = { rms: number; low: number; mid: number; high: number }
@@ -421,7 +421,7 @@ export class Engine {
   playVoice(kind: string, name: string, time: number, note: Note): void {
     const voice = VOICES[kind]
     if (!voice) return
-    voice(this.ctx, this.strip(name).input, time, note, { ...this.kit, name })
+    voice.play(this.ctx, this.strip(name).input, time, note, { ...this.kit, name })
     if (kind === 'kick') this.duck(time)
   }
 

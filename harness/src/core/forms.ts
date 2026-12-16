@@ -1,8 +1,8 @@
 import { argumentsOf, definition, wordOf, type Lookup } from '../lisp/words.ts'
 import { LAYER_NAMES } from '../lisp/compile.ts'
-import { layerDefaults, layerAmount } from '../lisp/layers.ts'
+import { LAYERS, VOICES } from '../../../plugins/index.ts'
 import { isList, parse, splitArguments, showNumber, type Ast, type Span } from '../lisp/parse.ts'
-import { readBlock, type Parameter } from './synth.ts'
+import { readBlock, type Parameter } from '../../../plugins/synthesis/index.ts'
 
 export function sourceOf(text: string) {
   const spans = new Map<string, Span>()
@@ -91,23 +91,16 @@ export function groupsOf(name: string, form: Ast): Group[] {
     if (band) add('pan', 0, -1)
     for (const key of ['hall', 'echo', 'pump']) add(key, !band && key === 'hall' ? 0.2 : 0)
     const kind = String(form[0])
-    const pitched = kind.startsWith('synth/') || ['acid', 'saw', 'donk', 'sub', 'pluck', 'sample'].includes(kind)
-    if (kind.startsWith('synth/') || ['acid', 'saw', 'sub'].includes(kind) || form.includes(':gate'))
-      add('gate', 1, 0.1, 32)
-    if (pitched && band) {
-      add('octave', 0, -4, 4)
-    }
+    const voice = VOICES[kind]
+    const pitched = kind.startsWith('synth/') || kind === 'sample' || voice?.base !== undefined
+    if (kind.startsWith('synth/') || voice?.controls.includes('gate') || form.includes(':gate')) add('gate', 1, 0.1, 32)
+    if (pitched && band) add('octave', 0, -4, 4)
     if (pitched) add('pitch', 0, -48, 48)
-    if (form[0] === 'sample') add('from', 0)
-    if (!kind.startsWith('synth/') && kind !== 'sample') {
-      if (!['sub', 'impact'].includes(kind)) add('tone', 0.5)
-      if (!['sub', 'sweep'].includes(kind)) add('decay', 0.5)
-      if (['kick', 'sub', 'donk'].includes(kind)) add('drive', 0.4)
-      if (['saw', 'pluck', 'acid', 'sweep'].includes(kind)) add('res', 0.3)
-      if (kind === 'sweep') {
-        add('bars', 1, 0.1, 32)
-        add('down', 0)
-      }
+    if (kind === 'sample') add('from', 0)
+    for (const key of voice?.controls ?? []) {
+      if (key === 'gate') continue
+      if (key === 'bars') add(key, 1, 0.1, 32)
+      else add(key, { tone: 0.5, decay: 0.5, res: 0.3, drive: 0.4, down: 0 }[key])
     }
     if (!band) add('loop', 0, 0, 32)
     group(String(form[0]), form, '', params)
@@ -121,13 +114,12 @@ export function layersOf(form: Ast) {
   function visit(block: Ast, path: string) {
     if (!isList(block) || typeof block[0] !== 'string') return
     const title = block[0]
-    if (!LAYER_NAMES.includes(title)) return
-    const defaults: Record<string, Ast> = Object.hasOwn(layerDefaults, title)
-      ? layerDefaults[title as keyof typeof layerDefaults]
-      : {}
+    const layer = LAYERS[title]
+    if (!layer) return
+    const defaults = layer.defaults ?? {}
     const fields: Field[] = []
     const args = splitArguments(block.slice(1))
-    const amount = layerAmount[title]
+    const amount = layer.amount
     if (amount !== undefined && !args.plain.length)
       fields.push({ key: 'amount', path, insert: '', min: 0, max: 1, fallback: amount, value: amount })
     function field(key: string, value: Ast, index: number) {

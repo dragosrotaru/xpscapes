@@ -1,3 +1,0 @@
-; A drum roll that gets faster and louder for 8 bars, then stops for two beats.
-(snare :when (x . . .  x . . .  x . . .  x . . .  x . . .  x . . .  x . . .  x . . .  x . x .  x . x .  x . x .  x . x .  x . x .  x . x .  x . x .  x . x .  x x x x  x x x x  x x x x  x x x x  x x x x  x x x x  x x x x  x x x x  x x x x  x x x x  x x x x  x x x x  x x x x  x x x x  . . . .  . . . .)
-       :tone (* 0.8 part) :decay 0.3 :level (+ 0.45 (* 0.5 part)) :hall 0.2 :in (climb surge))

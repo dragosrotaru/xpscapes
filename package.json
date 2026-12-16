@@ -6,6 +6,7 @@
     "harness": "pnpm --dir harness dev",
     "site": "pnpm --dir site dev",
     "work:new": "node scripts/work.mjs new",
+    "work:scape": "node scripts/work.mjs scape",
     "work:setup": "node scripts/work.mjs setup",
     "work:list": "node scripts/work.mjs list",
     "work:open": "node scripts/work.mjs open",

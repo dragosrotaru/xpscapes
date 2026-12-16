@@ -1,5 +1,0 @@
-; The windmill: a 3D tower, and its fan as a second model that turns in front of it. The fan turns faster
-; with the loudness of the music.
-(stack
-  (model assets/windmill :light land/sun)
-  (move 0 0.315 (zoom 0.512 (rotate (* -1 windmill/turn) (model assets/fan :light land/sun)))))

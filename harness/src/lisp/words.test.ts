@@ -6,15 +6,15 @@ import { expandWord } from './words'
 import { controlsOf, inspect, related } from '../core/inspect'
 import { propose } from '../core/edit'
 import { inherit, wordCurve, wordEntry, starterWord } from '../control/word'
-import breath from '../../shows/inhale/words/breath.pal?raw'
-import ebb from '../../shows/ebb/words/breath.pal?raw'
-import veil from '../../shows/inhale/synth/veil.pal?raw'
-import { patchOf } from '../core/synth'
+import { patchOf } from '../../../plugins/synthesis/index.ts'
 
 function scope(files: Record<string, string>, bars = 0) {
   const map = new Map<string, Ast>(Object.entries(files).map(([name, text]) => [name, parse(text)]))
   return { signals: { bars }, lookup: (s: string) => map.get(s) }
 }
+const breath =
+  '(define breath :length (bars 4) :depth (range 0 0.5 0.4 0.01) (- 0.5 (* depth (cos (* 2 pi (/ bars length))))))'
+const veil = '(synth (osc saw) (filter lowpass :cutoff (+ 300 (* 1800 control/light))))'
 const files = {
   'words/breath': breath,
   'control/light': '(breath)',
@@ -31,8 +31,7 @@ function renderPicture(expr: string, inputs: Record<string, string>) {
 }
 
 describe('numeric words', () => {
-  it('reads the same file in two shows and evaluates on the musical clock', () => {
-    expect(breath).toBe(ebb)
+  it('uses an imported word on the musical clock', () => {
     expect(wordEntry(breath)).toBe('words/breath')
     expect(wordEntry(starterWord('drift'))).toBe('words/drift')
     for (const [bars, cutoff] of [
@@ -119,7 +118,7 @@ describe('numeric words', () => {
   ])('rejects an invalid import %s', (expr) => {
     expect(() => wordEntry(expr)).toThrow()
   })
-  it('refreshes nested definitions when a different show uses the same call', () => {
+  it('refreshes nested definitions when a different Scape uses the same call', () => {
     const call = parse('(outer)')
     const outer = '(define outer (inner))'
     const withInner = (n: number) => scope({ 'words/outer': outer, 'words/inner': '(define inner ' + n + ')' })

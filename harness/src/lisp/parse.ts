@@ -1,5 +1,5 @@
 /**
- * The reader of the show language. The syntax is that of Pal: S-expressions.
+ * The reader of the Scape language. The syntax is that of Pal: S-expressions.
  * A file holds one form: a number, a word, a text in double quotes, or a list in parentheses.
  */
 
@@ -7,7 +7,7 @@
 export type Ast = number | string | Text | readonly Ast[]
 export type Text = { readonly text: string }
 
-/** A fault in a file of the show. The message is for the person who edits the file. */
+/** A fault in a file of the Scape. The message is for the person who edits the file. */
 export class LispError extends Error {}
 
 export function isText(ast: Ast): ast is Text {

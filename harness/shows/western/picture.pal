@@ -1,7 +1,0 @@
-; The picture. The layers go from the back to the front.
-(stack
-  scene
-  ; dust that lies low and moves with the wind
-  (mist look/mist)
-  ; the card of the game, in front of everything
-  )

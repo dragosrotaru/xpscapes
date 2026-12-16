@@ -1,2 +1,0 @@
-; How far the legs swing. One gallop for each beat.
-(* 0.3 (sin (* 6.283 beat)))

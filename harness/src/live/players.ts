@@ -5,7 +5,7 @@ import type { LiveEnv } from './env'
 import { fileOf } from './sound'
 
 /**
- * How the music reads the samples of the show.
+ * How the music reads the samples of the Scape.
  * A sample player is an entry under `play/`: `(sample assets/horn :when (x . . .) :level 0.8)`.
  * A track plays a sound file in place of its own sound when the entry `voice/<track>` names one.
  */
@@ -22,7 +22,7 @@ export type Player = {
   options: ReadonlyMap<string, Ast>
 }
 
-/** Reads a player entry. A form with a fault gives nothing and goes in the faults of the show. */
+/** Reads a player entry. A form with a fault gives nothing and goes in the faults of the Scape. */
 export function readPlayer(env: LiveEnv, name: string): Player | undefined {
   try {
     const form = env.form(name)
@@ -36,7 +36,7 @@ export function readPlayer(env: LiveEnv, name: string): Player | undefined {
     }
     if (env.sound(sound) === undefined) {
       throw new LispError(
-        `"${sound}" is not a sound file of the show. Put a .wav, .mp3, .ogg, .flac or .m4a file in live/assets.`,
+        `"${sound}" is not a sound file of the Scape. Put a .wav, .mp3, .ogg, .flac or .m4a file in content/assets.`,
       )
     }
     for (const key of args.named.keys()) {
@@ -105,7 +105,7 @@ export function voiceOf(env: LiveEnv, track: Track): string | undefined {
   const word = env.word(entry, '')
   if (word === '') return undefined
   if (env.sound(word) === undefined) {
-    env.fault(entry, new LispError(`"${word}" is not a sound file of the show.`))
+    env.fault(entry, new LispError(`"${word}" is not a sound file of the Scape.`))
     return undefined
   }
   env.clear(entry)

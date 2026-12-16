@@ -1,2 +1,0 @@
-; How deep the colours are. 0.5 is the usual picture. The loud parts get the deepest colours.
-(+ 0.78 (* 0.22 (max gallop dream)))

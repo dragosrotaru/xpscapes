@@ -1,8 +1,8 @@
 import type { Scope } from '../lisp/eval'
 import { LispError } from '../lisp/parse'
 import type { LiveEnv } from './env'
-import { patchOf, type Patch } from '../core/synth'
-export { patchOf, type Patch } from '../core/synth'
+import { patchOf, type Patch } from '../../../plugins/synthesis/index.ts'
+export { patchOf, type Patch } from '../../../plugins/synthesis/index.ts'
 
 const previous = new WeakMap<LiveEnv, Map<string, Patch>>()
 export function readPatch(env: LiveEnv, name: string, scope: Scope) {

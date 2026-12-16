@@ -17,4 +17,4 @@ Open the address printed by the server in Chrome and press Space. The main check
 
 ## Art files
 
-The art, sound, model and video files of the saved Scapes are in git, in `shows/<name>/assets/`. The table "Art" in [docs/harness.md](docs/harness.md) gives the source and the licence of each file.
+Git tracks art, sound, models and video under `content/assets/` at the root of each Scape branch. The table "Art" in [docs/harness.md](docs/harness.md) gives the source and the licence of each file.

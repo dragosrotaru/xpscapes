@@ -1,10 +1,14 @@
+## Branch and scope
+
+<!-- Name the published branch and commit. Target scape/<name> for work on that Scape or main for shared changes. A new Scape stays on its own branch. -->
+
 ## What changed
 
 <!-- Link the issue. Explain the effect on the player. -->
 
 ## How to try it
 
-<!-- Give the saved Scape, controls and expected result. Include the base commit for a dependent branch. -->
+<!-- Give the Scape branch, controls and expected result. Include the base commit for a dependent branch. -->
 
 ## Checks and limits
 

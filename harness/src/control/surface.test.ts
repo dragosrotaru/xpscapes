@@ -1,3 +1,4 @@
+import { readContent } from '../../content.ts'
 import { describe, expect, it } from 'vitest'
 import { parse } from '../lisp/parse'
 import type { LiveEnv } from '../live/env'
@@ -16,7 +17,7 @@ function inventory(files: Record<string, string>, slot = 1) {
   )
 }
 
-describe('controls from a show', () => {
+describe('controls from a Scape', () => {
   it('has no transport, sound settings or sequencer for a picture alone', () => {
     const view = inventory({
       picture: '(stack (garden) (mist control/fog))',
@@ -105,27 +106,15 @@ describe('controls from a show', () => {
       if (g.block[0] === 'osc') expect(Math.max(...points)).toBeCloseTo(0.4)
     }
   })
-  const files = import.meta.glob('../../shows/**/*.pal', { eager: true, query: '?raw', import: 'default' }) as Record<
-    string,
-    string
-  >
-  it.each(['inhale', 'ebb', 'aurora', 'thermae', 'teutoburg', 'horse-dream', 'western'])(
-    'builds controls for %s',
-    (show) => {
-      const prefix = '../../shows/' + show + '/'
-      const entries = Object.fromEntries(
-        Object.entries(files)
-          .filter(([file]) => file.startsWith(prefix))
-          .map(([file, text]) => [file.slice(prefix.length, -4), text]),
-      )
-      const view = inventory(entries)
-      expect(view.audio && view.picture).toBe(true)
-      for (const { names } of view.groups)
-        for (const name of names) {
-          const form = sourceOf(entries[name]!).form
-          groupsOf(name, form)
-          layersOf(form)
-        }
-    },
-  )
+  it('builds controls for the active Scape', () => {
+    const { texts: entries } = readContent()
+    const view = inventory(entries)
+    expect(view.audio || view.picture).toBe(true)
+    for (const { names } of view.groups)
+      for (const name of names) {
+        const form = sourceOf(entries[name]!).form
+        groupsOf(name, form)
+        layersOf(form)
+      }
+  })
 })

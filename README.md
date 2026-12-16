@@ -2,12 +2,17 @@
 
 **Make and play an experience of music and picture, live, alone or with other people.** "XP" is short for "experience".
 
-A Scape is one experience: a folder of small Lisp files and art files. A change to a file changes the experience that plays, with no reload. So a person, an editor or an agent can play it.
+**One Scape lives on one published Git branch.** A branch such as `scape/aurora` includes the version of the harness, plugins, Lisp and media that play together. Anyone with repository access can fetch the same commit. A worktree is a local place to play or edit it.
 
-- [docs/concept.md](docs/concept.md): the idea, the terms and the three layers (the idea, the harness, the Scapes).
-- [harness/](harness/): the program that plays a Scape, in the browser (WebGPU and Web Audio). Its manual is [harness/docs/harness.md](harness/docs/harness.md).
-- [harness/shows/](harness/shows/): the saved Scapes.
-- [site/](site/): the public website.
+`main` is the home of the shared starter. The starter plays **First Light**. Its `swell` word changes the upper oscillator, the rings and the mist together.
+
+- [scape.pal](scape.pal) names this Scape.
+- [content/](content/) holds its Lisp entries and media. Edit an entry while it plays.
+- [plugins/](plugins/) adds voices and picture layers in TypeScript.
+- [harness/](harness/) runs the language and builds the controls. See the [manual](harness/docs/harness.md).
+- [site/](site/) holds the public website.
+
+See [the concept](docs/concept.md) for the terms, [the design notes](docs/design.md) for the reasons and [Contributing](CONTRIBUTING.md) for how to share work.
 
 ## Run
 
@@ -15,14 +20,22 @@ Requires Node 24, pnpm and Google Chrome.
 
 ```bash
 pnpm install
-pnpm --dir harness dev
+pnpm harness
 ```
 
 Open the address printed by the server in Google Chrome and press Space. The main checkout uses `http://localhost:5181`.
 
-## Parallel work
+## Play another Scape
 
-Each task has its own Git branch, folder, preview port and live Scape. Run `pnpm work:new spatial-audio` to start a task. Run `pnpm work:list` to find the folder and `pnpm work:open spatial-audio` to try it. See [Workspaces](docs/workspaces.md) for checks, handoffs and cleanup.
+From the repository root, open a branch in its own folder. This leaves the current Scape in place.
+
+```bash
+git fetch origin
+pnpm work:scape aurora
+pnpm work:open aurora
+```
+
+Use `pnpm work:list` for the paths and ports. Use `pnpm work:new brighter-bells --from scape/aurora` for an experiment. Run `pnpm work:handoff` to check what another person can fetch. See [Workspaces](docs/workspaces.md) for the branch rules, checks and handoffs.
 
 ## Where it comes from
 

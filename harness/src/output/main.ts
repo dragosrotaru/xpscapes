@@ -3,7 +3,7 @@ import { openBus } from '../shared/bus'
 import { VisualDriver } from '../visual/driver'
 import { runPicture } from '../visual/picture'
 
-/** The TV window. It draws the picture of the show, moved by what the control window sends. It has no controls. */
+/** The TV window. It draws the picture of the Scape, moved by what the control window sends. It has no controls. */
 
 const HELLO_EVERY_MS = 2000
 const HINT_SHOWS_MS = 6000

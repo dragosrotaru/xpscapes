@@ -2,11 +2,11 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 
 /**
- * Draws the card of a text game as an SVG file, for the layer `(image game/card)` of a show.
+ * Draws the card of a text game as an SVG file, for the layer `(image game/card)` of a Scape.
  * A game master (a person or an agent) keeps the state of the game in a JSON file and runs this tool after
- * each change. The show that plays then shows the new card with no reload.
+ * each change. The Scape that plays then shows the new card with no reload.
  *
- *   node harness/tools/game-card.mts harness/live/game/state.json harness/live/game/card.svg
+ *   node harness/tools/game-card.mts content/game/state.json content/game/card.svg
  */
 
 /** The state of the game that the card shows. Each field is optional: a card with only a title is valid. */

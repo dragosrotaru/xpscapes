@@ -6,8 +6,8 @@ import type { MeshReply, MeshRequest } from './mesh-worker'
 import type { Renderer } from './renderer'
 
 /**
- * Draws the 3D models of the show. Each use of `(model name ...)` in the picture gets a small picture of its
- * own, drawn again on each frame with the turn that its numbers give now. The show picture then reads that
+ * Draws the 3D models of the Scape. Each use of `(model name ...)` in the picture gets a small picture of its
+ * own, drawn again on each frame with the turn that its numbers give now. The Scape picture then reads that
  * small picture like an image file, so each layer tool works on a model.
  */
 
@@ -201,7 +201,7 @@ export class ModelStore {
 
   /**
    * `uses` is the list of models from the compiler. Makes a small picture for each new use, and loads each
-   * model whose file is new or changed. A file with a fault draws nothing and goes in the faults of the show.
+   * model whose file is new or changed. A file with a fault draws nothing and goes in the faults of the Scape.
    */
   sync(uses: readonly ModelUse[]): void {
     for (const [index, instance] of this.instances) {

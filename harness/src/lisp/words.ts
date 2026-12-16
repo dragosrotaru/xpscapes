@@ -1,3 +1,4 @@
+import { VOICES } from '../../../plugins/index.ts'
 import { CONSTANTS, OPS, PLACES, SIGNALS } from './ops.ts'
 import { isList, isText, LispError, splitArguments, type Ast } from './parse.ts'
 
@@ -32,18 +33,7 @@ const special = new Set([
   'partbar',
   'song',
   'songbar',
-  'kick',
-  'clap',
-  'hat',
-  'pluck',
-  'acid',
-  'saw',
-  'donk',
-  'sub',
-  'impact',
-  'sweep',
-  'snare',
-  'ride',
+  ...Object.keys(VOICES),
 ])
 function reserved(name: string) {
   return name in OPS || name in SIGNALS || name in PLACES || name in CONSTANTS || special.has(name)

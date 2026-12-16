@@ -1,0 +1,4 @@
+(synth
+  (osc triangle :level 0.8)
+  (osc sine :octave 1 :level control/glow)
+  (env :attack 0.04 :decay 0.18 :sustain 0.45 :release 0.7))
