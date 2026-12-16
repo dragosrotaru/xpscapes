@@ -37,6 +37,8 @@ pnpm work:open aurora
 
 Use `pnpm work:list` for the paths and ports. Use `pnpm work:new brighter-bells --from scape/aurora` for an experiment. Run `pnpm work:handoff` to check what another person can fetch. See [Workspaces](docs/workspaces.md) for the branch rules, checks and handoffs.
 
+Use the [shared board](docs/workspaces.md#share-a-board) to give tasks to people and agents. Each review names the published commits. Docker Engine runs the harness checks in a fresh container.
+
 ## Where it comes from
 
 XP Scapes grows out of Pal, a research project that started in 2019. The core idea of Pal is the core idea of a Scape: the environment is a folder, and each file is a value. The Pal packages and the research notes are in [roots/](roots/). Their ideas go into XP Scapes when a use for them shows.

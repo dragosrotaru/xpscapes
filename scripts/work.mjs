@@ -275,8 +275,8 @@ function check(work, args) {
   requireThat(!(args.site && args.all), 'Use either --site or --all.')
   const steps = ['format:check', 'typecheck', 'lint']
   if (!args.site) {
-    if (existsSync(join(work.path, 'scripts', 'work.test.mjs')))
-      run(work.path, process.execPath, ['--test', 'scripts/work.test.mjs'])
+    const tests = ['scripts/work.test.mjs', 'scripts/team.test.mjs'].filter((path) => existsSync(join(work.path, path)))
+    if (tests.length) run(work.path, process.execPath, ['--test', ...tests])
     for (const step of [...steps, 'test', 'build']) run(join(work.path, 'harness'), 'pnpm', [step])
   }
   if (args.site || args.all) for (const step of [...steps, 'build']) run(join(work.path, 'site'), 'pnpm', [step])

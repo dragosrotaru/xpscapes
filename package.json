@@ -5,6 +5,8 @@
   "scripts": {
     "harness": "pnpm --dir harness dev",
     "site": "pnpm --dir site dev",
+    "xp": "node scripts/team.mjs",
+    "team:test": "node --test scripts/team.test.mjs",
     "work:new": "node scripts/work.mjs new",
     "work:scape": "node scripts/work.mjs scape",
     "work:setup": "node scripts/work.mjs setup",
@@ -26,5 +28,8 @@
       "esbuild",
       "fsevents"
     ]
+  },
+  "dependencies": {
+    "@vercel/board": "0.86.0"
   }
 }
