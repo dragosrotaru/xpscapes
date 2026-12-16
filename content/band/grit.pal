@@ -1,0 +1,8 @@
+(saw :notes (0 . . . . . 0 . . 4 . . . 0 . .
+             0 . . . . 4 . 0 . . . . 0 . . 6)
+     :when space :octave -2 :chord (0 4)
+     :gate (if (= step 0) 1.7 (if (= step 13) 1.4 0.55))
+     :accent (x . . . . . . . . . . . . x . .)
+     :tone (+ 0.04 (* 0.1 part)) :res 0.19 :decay 0.19
+     :level (+ 0.075 (* 0.045 part)) :pump 0.65 :echo 0.12 :hall 0.08
+     :in (verified justcause freeplay))

@@ -1,1 +1,5 @@
-(stack (oculus :panels 18 :eye (+ 0.1 (* 0.2 control/glow))) (rings :glow control/glow) (mist control/glow))
+; The scene of the part that plays, with grain like film and dark edges over each scene.
+(stack
+  scene
+  (fade 0.06 (shade (noise (* 400 x) (+ (* 400 y) (* 61 real)))))
+  (fade (* 0.6 (smoothstep 0.8 1.95 r)) (rgb 0 0 0)))

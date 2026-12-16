@@ -1,0 +1,12 @@
+; CHAPTER THREE: DELIVERED. A thick cream envelope with no stamp. An invitation to CONQUEST, and a Polaroid of
+; the temple with the forklift in it. TOLD YOU THURSDAY. The first build.
+(stack
+  (bright (+ 0.35 (* 0.4 part)) (zoom 2.05 (video assets/smoke :speed (+ 0.6 part))))
+  (fade (* (smoothstep 0.1 0.5 partbar) (smoothstep 2.6 2.2 partbar)) (zoom 2 card/ch3-delivered))
+  (fade (* (smoothstep 2.5 2.9 partbar) (smoothstep 5.6 5.199999999999999 partbar)) (rotate (* 0.02 (sin (* 0.5 time))) (zoom (+ 1.9 (* 0.25 (smoothstep 2.5 5.6 partbar))) card/invitation)))
+  ; the Polaroid: the forklift in the temple, in its frame
+  (fade (* (smoothstep 5.5 5.9 partbar) (smoothstep 8.1 7.699999999999999 partbar))
+    (stack
+      (fade (* (smoothstep 0.6 0.58 (abs x)) (smoothstep -0.5 -0.47 y) (smoothstep 0.79 0.76 y)) (move 0 0.15 (zoom 1.3 (video assets/forklift :speed 0.8))))
+      (zoom 2 card/polaroid)))
+  (light (* 1.2 (smoothstep 7.6 8 partbar))))

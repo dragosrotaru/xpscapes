@@ -1,0 +1,8 @@
+; Accents in groups of three cross the backbeat. The last two steps bring them back to the bar.
+(hat :when (* space (if (< part 0.25) (= (mod step 4) 2)
+                    (if (< part 0.5) (= (mod step 2) 0)
+                      (if (< part 0.75) (+ (= (mod step 2) 0) (= (mod step 3) 0)) 1))))
+     :accent (x . . x . . x . x . . x . . x .)
+     :tone (+ 0.4 (* 0.35 part)) :decay (if (= (mod step 3) 0) 0.22 0.06)
+     :level (+ 0.1 (* 0.14 part)) :pan (* 0.36 (sin (* 5 bars)))
+     :in (delivered talent verified authority offair justcause freeplay))

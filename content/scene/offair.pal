@@ -1,0 +1,9 @@
+; CHAPTER TEN: OFF AIR. Mara wakes to the second screen: CONQUEST LIVE, a fluorescent room, 184,809 people
+; watching. The signal breaks up. The third build.
+(stack
+  (bright (+ 0.5 (* 0.4 (noise (* 30 real) 1))) (zoom 2.05 (video assets/tubes)))
+  (fade (* 0.75 part part) (zoom 2.05 (video assets/static)))
+  (fade (* (smoothstep 0.1 0.5 partbar) (smoothstep 3.1 2.7 partbar)) (zoom 2 card/ch10-offair))
+  (fade (* (smoothstep 2.5 2.9 partbar) (smoothstep 8.1 7.699999999999999 partbar))
+    (pixel (+ 1 (* 18 part (= (mod (floor (* 8 bars)) 5) 2))) (move (* 0.03 hat (sin (* 50 time))) 0 (zoom 2 card/live))))
+  (light (* 1.5 (smoothstep 7.5 8 partbar))))

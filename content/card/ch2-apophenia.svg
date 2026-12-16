@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1536" height="864" viewBox="0 0 1536 864">
+<defs>
+  <filter id="glow" x="-20%" y="-50%" width="140%" height="200%">
+    <feGaussianBlur in="SourceGraphic" stdDeviation="7" result="blur"/>
+    <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="soft"><feGaussianBlur stdDeviation="2"/></filter>
+</defs>
+<text x="768" y="300" font-family="Didot, 'Bodoni 72', serif" font-size="30" fill="#fff" text-anchor="middle" letter-spacing="18">CHAPTER TWO</text>
+<text x="768" y="460" font-family="Didot, 'Bodoni 72', serif" font-size="150" fill="#fff" text-anchor="middle" letter-spacing="8">APOPHENIA</text>
+<rect x="678" y="510" width="180" height="2" fill="#fff" opacity="0.7"/>
+<text x="768" y="590" font-family="Baskerville, 'Bodoni 72', serif" font-size="38" fill="#f3ece2" text-anchor="middle" letter-spacing="0" font-style="italic">Science has clarified nothing.</text>
+</svg>
