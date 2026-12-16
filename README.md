@@ -1,6 +1,10 @@
 # XP Scapes
 
-**Make and play an experience of music and picture, live, alone or with other people.** "XP" is short for "experience".
+[Welcome to XP SCAPES](docs/welcome.md) · [How to contribute](CONTRIBUTING.md)
+
+## Architecture
+
+`main` holds the shared player, plugins, language and tools. The starter exercises those parts together. Experiment on a Scape branch. Bring reusable capabilities back as small, tested changes.
 
 **One Scape lives on one published Git branch.** A branch such as `scape/aurora` includes the version of the harness, plugins, Lisp and media that play together. Anyone with repository access can fetch the same commit. A worktree is a local place to play or edit it.
 
@@ -36,6 +40,8 @@ pnpm work:open aurora
 ```
 
 Use `pnpm work:list` for the paths and ports. Use `pnpm work:new brighter-bells --from scape/aurora` for an experiment. Run `pnpm work:handoff` to check what another person can fetch. See [Workspaces](docs/workspaces.md) for the branch rules, checks and handoffs.
+
+Use the [shared board](docs/workspaces.md#share-a-board) to give tasks to people and agents. Each review names the published commits. Docker Engine runs the harness checks in a fresh container.
 
 ## Where it comes from
 

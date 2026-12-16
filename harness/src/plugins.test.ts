@@ -33,6 +33,7 @@ describe('Scape plugins', () => {
     for (const [name, voice] of Object.entries(VOICES)) {
       const fields = groupsOf('band/test', parse('(' + name + ' :notes (0 .))'))[0]!.fields.map((f) => f.key)
       expect(fields).toEqual(expect.arrayContaining([...voice.controls]))
+      for (const { key } of voice.parameters ?? []) expect(fields).toContain(key)
       expect(fields.includes('pitch')).toBe(voice.base !== undefined)
       expect(fields.includes('octave')).toBe(voice.base !== undefined)
       expect(new Set(fields).size).toBe(fields.length)
@@ -40,6 +41,11 @@ describe('Scape plugins', () => {
   })
   it('refuses ambiguous registrations', () => {
     const voice = VOICES.kick!
+    const param = { key: 'level', min: 0, max: 1, fallback: 0 }
+    expect(() => registerPlugins({ voices: { test: { ...voice, parameters: [param] } } })).toThrow(/parameter/)
+    expect(() =>
+      registerPlugins({ voices: { test: { ...voice, parameters: [{ ...param, key: 'speed', max: -1 }] } } }),
+    ).toThrow(/parameter/)
     expect(() => registerPlugins(rings, rings)).toThrow(/duplicate/)
     expect(() => registerPlugins(rings, { voices: { rings: voice } })).toThrow(/duplicate/)
     expect(() => registerPlugins({ voices: { cos: voice } })).toThrow(/duplicate/)

@@ -52,6 +52,29 @@ function fixture(t) {
   return { home, repo, env, run, git, call, fails, rows }
 }
 
+test('delta separates the piece from shared edits and updates on main', (t) => {
+  const { repo, git, run } = fixture(t)
+  git('switch', '-qc', 'scape/music')
+  for (const name of ['content/tempo.pal', 'voice.ts', 'shared.ts', 'same.ts']) writeFileSync(join(repo, name), '1')
+  git('add', '.')
+  git('commit', '-qm', 'Scape')
+  git('update-ref', 'refs/remotes/origin/scape/music', 'HEAD')
+  git('switch', '-q', 'main')
+  for (const name of ['shared.ts', 'other.ts']) writeFileSync(join(repo, name), '2')
+  writeFileSync(join(repo, 'same.ts'), '1')
+  git('add', '.')
+  git('commit', '-qm', 'Core')
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+  const {
+    scapes: [row],
+  } = JSON.parse(run('delta', '--json'))
+  assert.equal(row.branch, 'scape/music')
+  assert.deepEqual(row.piece, ['content/tempo.pal'])
+  assert.deepEqual(row.introduced, ['shared.ts', 'voice.ts'])
+  assert.deepEqual(row.behind, ['other.ts'])
+  assert.deepEqual(row.both, ['shared.ts'])
+})
+
 test('two sessions can start tasks at the same time', async (t) => {
   const { repo, env, rows } = fixture(t)
   const start = (name) =>
@@ -60,6 +83,19 @@ test('two sessions can start tasks at the same time', async (t) => {
   const tasks = rows().filter((row) => row.name !== 'main')
   assert.equal(tasks.length, 2)
   assert.notEqual(tasks[0].port, tasks[1].port)
+})
+
+test('a linked main checkout gets its own port and cannot be removed as a task', (t) => {
+  const { home, git, call, rows, fails } = fixture(t)
+  git('switch', '-qc', 'scape/river')
+  const main = join(home, 'architecture')
+  git('worktree', 'add', '-q', main, 'main')
+  call(main, process.execPath, [cli, 'setup', '--skip-install'])
+  const work = rows().find((row) => row.name === 'architecture')
+  assert.equal(work.branch, 'main')
+  assert.ok(work.port > 5181)
+  fails(/original branch/, 'remove', 'architecture')
+  assert.equal(existsSync(join(main, 'scape.pal')), true)
 })
 
 test('a Git lock protects the worktree and its content from removal', (t) => {

@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "assets": "node tools/assets.ts",
     "scape": "node tools/scape.ts",
     "build": "vite build",
     "preview": "vite preview",

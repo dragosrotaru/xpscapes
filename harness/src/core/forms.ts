@@ -97,6 +97,7 @@ export function groupsOf(name: string, form: Ast): Group[] {
     if (pitched && band) add('octave', 0, -4, 4)
     if (pitched) add('pitch', 0, -48, 48)
     if (kind === 'sample') add('from', 0)
+    for (const { key, min, max, fallback } of voice?.parameters ?? []) add(key, fallback, min, max)
     for (const key of voice?.controls ?? []) {
       if (key === 'gate') continue
       if (key === 'bars') add(key, 1, 0.1, 32)

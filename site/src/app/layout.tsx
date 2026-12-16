@@ -6,7 +6,7 @@ import './globals.css'
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://xpscapes.com'),
-  title: 'XP Scapes',
+  title: 'XP SCAPES',
   description: 'Make and play an experience of music and picture, live, alone or with other people.',
 }
 
