@@ -13,10 +13,13 @@ Open `http://localhost:3000`.
 
 ## How a change goes live
 
-1. Make a branch and push it. Vercel builds a preview of each branch and puts its address on the pull request.
-2. Merge the pull request into `main`. Vercel then builds the public site.
+Vercel builds the public site from `main`. A push to that branch can change the live page. Other branches get previews. Check the preview and the intended words with the owner before publication.
 
-The branch `main` is protected: each change goes through a pull request.
+## Brand
+
+Read [BRAND.md](../xp-scapes-source/BRAND.md), the [manifesto](../xp-scapes-source/MANIFESTO.md) and the [record of approved words](../xp-scapes-source/CHANGELOG.md) before changing public text. Use XP SCAPES in public. Keep approved words unless the owner changes them. The logo and typeface are concepts.
+
+[The palette](../xp-scapes-source/brand/tokens.json) supplies the colours for [the site](src/app/globals.css) and [the welcome artwork](../docs/assets/). Keep those copies in sync. The Markdown brand source and [its HTML version](../xp-scapes-source/index.html) carry the same words.
 
 ## Hosting
 
