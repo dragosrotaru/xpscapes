@@ -262,6 +262,15 @@ function makeView(host: Host, name: string, compact: boolean): View {
             edit.replace('/' + i + '/2', word),
           ),
         )
+      if (typeof item[3] === 'string')
+        line.append(
+          pick(
+            'Palette for ' + item[0],
+            env.names('palette').map((name) => name.slice('palette/'.length)),
+            item[3],
+            (word) => edit.replace('/' + i + '/3', word),
+          ),
+        )
       node.append(line)
     }
   } else if (compact || (isList(form) && typeof form[0] === 'string' && OPS[form[0]])) {
