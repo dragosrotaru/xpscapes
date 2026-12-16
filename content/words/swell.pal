@@ -1,4 +1,0 @@
-(define swell
-  :length (bars 4)
-  :depth (range 0 0.5 0.35 0.01)
-  (- 0.5 (* depth (cos (* 2 pi (/ bars length))))))
