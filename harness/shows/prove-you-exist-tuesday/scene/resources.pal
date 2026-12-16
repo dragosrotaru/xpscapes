@@ -1,7 +1,0 @@
-; CHAPTER TWELVE: HUMAN RESOURCES. A tunnel of cold light. UNAUTHORIZED REST DETECTED. Mara gives her rest to
-; Host: COVERAGE TRANSFER COMPLETE. HOST — REST AUTHORIZED. The Lovers, quietly.
-(stack
-  (bright (* 0.7 (smoothstep 0 3 partbar)) (zoom 2.05 (video assets/tunnel :speed 0.5)))
-  (fade (* 0.85 (smoothstep 7 10 partbar)) (move 1.05 0 (zoom 1.45 (image assets/lovers))))
-  (fade (* (smoothstep 0.6 1.0 partbar) (smoothstep 5.2 4.8 partbar)) (zoom 2 card/ch12-resources))
-  (fade (* (* (smoothstep 5 5.4 partbar) (smoothstep 15.7 15.299999999999999 partbar)) (if (> y 0.25) (smoothstep 5 5.2 partbar) (if (> y -0.2) (smoothstep 8 8.2 partbar) (smoothstep 10 10.2 partbar)))) (move -0.25 0 (zoom 1.8 card/alerts))))

@@ -1,6 +1,0 @@
-(kick :when (* opening (if nave (if (< part 0.5) (= step 0) (+ (= step 0) (= step 10)))
- (if engine (= (mod step 4) 0)
- (if fall (if (< part 0.7) (+ (= step 0) (= step 6) (= step 10)) (= (mod step 4) 0))
- (+ (= step 0) (= step 10) (* (= step 6) (= (mod (floor partbar) 2) 1))
- (* (> part 0.5) (= step 13)))))))
- :tone 0.09 :drive 0.28 :decay 0.36 :level (if nave 0.42 0.6) :in (nave engine fall bloom))

@@ -1,4 +1,0 @@
-; The build: a fast acid note that climbs the scale as the 8 bars go on.
-(acid :notes (floor (* 14 part part)) :when (< partbar 7.5)
-      :accent (x . . x) :tone (+ 0.2 (* 0.7 part)) :res 0.7 :decay 0.2 :gate 0.6
-      :level (+ 0.2 (* 0.35 part)) :echo 0.2 :in (climb surge))

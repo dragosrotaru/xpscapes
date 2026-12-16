@@ -1,13 +1,22 @@
 # XP Scapes
 
-**Make and play an experience of music and picture, live, alone or with other people.** "XP" is short for "experience".
+[Welcome to XP SCAPES](docs/welcome.md) · [How to contribute](CONTRIBUTING.md)
 
-A Scape is one experience: a folder of small Lisp files and art files. A change to a file changes the experience that plays, with no reload. So a person, an editor or an agent can play it.
+## Architecture
 
-- [docs/concept.md](docs/concept.md): the idea, the terms and the three layers (the idea, the harness, the Scapes).
-- [harness/](harness/): the program that plays a Scape, in the browser (WebGPU and Web Audio). Its manual is [harness/docs/harness.md](harness/docs/harness.md).
-- [harness/shows/](harness/shows/): the saved Scapes.
-- [site/](site/): the public website.
+`main` holds the shared player, plugins, language and tools. The starter exercises those parts together. Experiment on a Scape branch. Bring reusable capabilities back as small, tested changes.
+
+**One Scape lives on one published Git branch.** A branch such as `scape/aurora` includes the version of the harness, plugins, Lisp and media that play together. Anyone with repository access can fetch the same commit. A worktree is a local place to play or edit it.
+
+`main` is the home of the shared starter. The starter plays **First Light**. Its `swell` word changes the upper oscillator, the rings and the mist together.
+
+- [scape.pal](scape.pal) names this Scape.
+- [content/](content/) holds its Lisp entries and media. Edit an entry while it plays.
+- [plugins/](plugins/) adds voices and picture layers in TypeScript.
+- [harness/](harness/) runs the language and builds the controls. See the [manual](harness/docs/harness.md).
+- [site/](site/) holds the public website.
+
+See [the concept](docs/concept.md) for the terms, [the design notes](docs/design.md) for the reasons and [Contributing](CONTRIBUTING.md) for how to share work.
 
 ## Run
 
@@ -15,10 +24,24 @@ Requires Node 24, pnpm and Google Chrome.
 
 ```bash
 pnpm install
-pnpm --dir harness dev
+pnpm harness
 ```
 
-Open `http://localhost:5181` in Google Chrome and press Space.
+Open the address printed by the server in Google Chrome and press Space. The main checkout uses `http://localhost:5181`.
+
+## Play another Scape
+
+From the repository root, open a branch in its own folder. This leaves the current Scape in place.
+
+```bash
+git fetch origin
+pnpm work:scape aurora
+pnpm work:open aurora
+```
+
+Use `pnpm work:list` for the paths and ports. Use `pnpm work:new brighter-bells --from scape/aurora` for an experiment. Run `pnpm work:handoff` to check what another person can fetch. See [Workspaces](docs/workspaces.md) for the branch rules, checks and handoffs.
+
+Use the [shared board](docs/workspaces.md#share-a-board) to give tasks to people and agents. Each review names the published commits. Docker Engine runs the harness checks in a fresh container.
 
 ## Where it comes from
 

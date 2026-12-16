@@ -1,3 +1,0 @@
-(pad :notes root :chord (0 4 7 9) :when (* opening (= step 0) (= (mod (floor partbar) 2) 0))
- :tone (+ 0.22 (* 0.28 part)) :attack 0.84 :gate 30 :decay 0.86 :level (if bloom 0.21 0.26) :hall 0.77 :pump 0.65
- :in (nave engine bloom tide))

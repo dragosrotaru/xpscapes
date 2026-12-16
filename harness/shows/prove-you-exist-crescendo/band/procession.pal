@@ -1,8 +1,0 @@
-; A low drum answers the chant. The two strokes before the downbeat become a roll.
-(donk :notes (0 . . 4 . . 0 . . . 3 . . 4 . 7
-              0 . . 4 . 7 0 . . 4 . 3 7 4 3 0)
-      :when (* space (if (< part 0.5) (< step 12) 1))
-      :accent (x . . . . . x . . . . . x . . .)
-      :tone (+ 0.1 (* 0.24 part)) :drive 0.48 :decay 0.65
-      :level (+ 0.19 (* 0.1 part)) :pump 0.35 :hall 0.21
-      :in (talent verified authority offair justcause freeplay))

@@ -1,2 +1,0 @@
-(sweep :when (* (= step 0) (= (mod (floor partbar) 16) 12) (< part 0.94))
- :bars (if fall 2 4) :level 0.14 :tone 0.24 :res 0.29 :hall 0.47 :in (nave engine fall bloom))

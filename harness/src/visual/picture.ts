@@ -1,4 +1,4 @@
-import { compilePicture, MAX_IMAGES, MAX_SLOTS, type Picture, type Show } from '../lisp/compile'
+import { compilePicture, MAX_IMAGES, MAX_SLOTS, type Picture, type Scape } from '../lisp/compile'
 import type { LiveEnv } from '../live/env'
 import { CHANGE_SECONDS, type VisualDriver } from './driver'
 import { ImageStore } from './images'
@@ -6,7 +6,7 @@ import { ModelStore } from './models'
 import { Renderer } from './renderer'
 import { VideoStore } from './videos'
 
-/** The entry of the show that holds the picture, and the one that holds the scene that shows. */
+/** The entry of the Scape that holds the picture, and the one that holds the scene that shows. */
 const PICTURE = 'picture'
 const SCENE = 'scene'
 const SCENE_FADE_SECONDS = CHANGE_SECONDS * 0.7
@@ -34,9 +34,9 @@ function arrange(old: readonly string[], needed: readonly string[], shown: reado
 }
 
 /**
- * Draws the picture of the show on `canvas` for as long as the page lives.
+ * Draws the picture of the Scape on `canvas` for as long as the page lives.
  * When an entry changes, it compiles the picture again and fades the new one in. A picture with a fault never
- * shows: the old one stays, and the fault goes in the faults of the show, under `picture`.
+ * shows: the old one stays, and the fault goes in the faults of the Scape, under `picture`.
  * `onFault` gets a message when the graphics itself cannot start or stops.
  */
 export async function runPicture(
@@ -55,7 +55,7 @@ export async function runPicture(
   const store = new ImageStore(renderer, env)
   const models = new ModelStore(renderer, env)
   const videos = new VideoStore(renderer, env)
-  const show: Show = {
+  const scape: Scape = {
     lookup: env.form,
     isImage: (name) => env.image(name) !== undefined,
     isModel: (name) => env.model(name) !== undefined,
@@ -79,19 +79,20 @@ export async function runPicture(
     let picture: Picture
     let clash = false
     try {
-      if (root === undefined) throw new Error('The show has no entry "picture".')
+      // A Scape can have sound alone. The reader already reports a malformed picture.
+      if (root === undefined) return
       if (slots.length >= MAX_SLOTS) slots = []
       // The first compile tells which images and models the picture needs. The second gives each one its place.
-      const needed = compilePicture(root, show, slots, []).images
+      const needed = compilePicture(root, scape, slots, []).images
       const next = arrange(places, needed, shown)
-      picture = compilePicture(root, show, slots, next.places)
+      picture = compilePicture(root, scape, slots, next.places)
       places = next.places
       clash = next.clash
     } catch (error) {
       env.fault(PICTURE, error)
       // A window that opens while the picture has a fault has no old picture to keep. It shows a plain scene.
       if (wanted !== '') return
-      wanted = compilePicture(FALLBACK, show, slots, []).wgsl
+      wanted = compilePicture(FALLBACK, scape, slots, []).wgsl
       void renderer.load(wanted, 0)
       return
     }
@@ -142,6 +143,11 @@ export async function runPicture(
     // A hidden window gets no frames. The limit keeps the first frame after that from a large jump.
     const dt = Math.min(0.1, (time - last) / 1000)
     last = time
+    if (env.form(PICTURE) === undefined) {
+      driver.frame(1, 1, dt)
+      requestAnimationFrame(loop)
+      return
+    }
     const [width, height] = renderer.fit()
     const numbers = driver.frame(width, height, dt)
     videos.copy(driver.signals)

@@ -4,13 +4,13 @@ import type { LiveEnv } from './env'
 /**
  * The parts of a song. The entry `song` is a list of parts, each with a name and a length in bars:
  * `((dawn 8) (herd 16) (peak 16))`. The song starts again after its last part.
- * Each part gives the show language numbers that the music and the picture can use.
+ * Each part gives the Scape language numbers that the music and the picture can use.
  */
 
 export type Part = { name: string; bars: number }
 
-/** The parts of the song, or an empty list when the show has no entry `song` or the entry has a fault. */
-export function readSong(env: LiveEnv): Part[] {
+/** The parts of the song, or an empty list when the Scape has no entry `song` or the entry has a fault. */
+export function readSong(env: Pick<LiveEnv, 'form' | 'clear' | 'fault'>): Part[] {
   const form = env.form('song')
   if (form === undefined || !isList(form)) return []
   const parts: Part[] = []
@@ -53,8 +53,8 @@ export function songNumbers(parts: readonly Part[], bars: number, to: Record<str
 
 /**
  * The scene of each part of the song. The entry `journey` is a list of a part, a scene and, if wanted, the kind
- * of change into it and a palette: `((dawn scene/dawn melt) (herd scene/herd zoom dusk))`.
- * Gives the scene, the kind of change and the palette for the part that plays, or nothing when that part has no scene.
+ * of change into it: `((dawn scene/dawn melt) (herd scene/herd zoom))`.
+ * Gives the scene and the kind of change for the part that plays, or nothing when that part has no scene.
  */
 export function sceneOfPart(
   env: LiveEnv,
@@ -64,9 +64,8 @@ export function sceneOfPart(
   if (form === undefined || !isList(form)) return undefined
   for (const item of form) {
     if (isList(item) && item[0] === part && typeof item[1] === 'string') {
-      const word = (index: number): string | undefined => (typeof item[index] === 'string' ? item[index] : undefined)
-      const palette = word(3)
-      return palette === undefined ? { scene: item[1], change: word(2) } : { scene: item[1], change: word(2), palette }
+      const word = (index: number) => (typeof item[index] === 'string' ? item[index] : undefined)
+      return { scene: item[1], change: word(2), palette: word(3) }
     }
   }
   return undefined

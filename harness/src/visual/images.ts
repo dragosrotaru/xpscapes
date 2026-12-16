@@ -2,8 +2,8 @@ import type { LiveEnv } from '../live/env'
 import type { Renderer } from './renderer'
 
 /**
- * Loads the image files of the show into the graphics card, for the layer `(image name)`.
- * A still image is one frame. A GIF is one frame for each of its pictures, and the show picks the frame.
+ * Loads the image files of the Scape into the graphics card, for the layer `(image name)`.
+ * A still image is one frame. A GIF is one frame for each of its pictures, and the Scape picks the frame.
  */
 
 /** The longest side of a still image, and of one frame of a GIF, in pixels. A larger file is made smaller. */
@@ -100,7 +100,7 @@ export class ImageStore {
 
   /**
    * `names` is the list of images from the compiler, by texture place. Loads each image whose file is new
-   * or changed. A file with a fault leaves the place empty and goes in the faults of the show.
+   * or changed. A file with a fault leaves the place empty and goes in the faults of the Scape.
    */
   sync(names: readonly string[]): void {
     names.forEach((name, index) => {

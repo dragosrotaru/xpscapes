@@ -1,2 +1,0 @@
-(stack (oculus :panels 18 :eye (+ 0.14 (* 0.21 low)))
- (mist (+ 0.08 (* 0.18 low))) (fade (* 0.22 kick) (light 0.35)))

@@ -1,4 +1,0 @@
-(pluck :notes (7 . . 11 . . 8 . . . 4 . . 8 . .  7 . 11 . . 8 . 4 . . 7 . 8 . 11 .)
- :when (* opening (if nave (> part 0.5) 1))
- :octave -1 :tone (+ 0.07 (* 0.28 part)) :decay 0.32 :res 0.25 :hall 0.25 :echo 0.32
- :pan (* 0.54 (sin (* 2.3 bars))) :level 0.17 :pump 0.55 :in (nave engine bloom))

@@ -1,9 +1,0 @@
-; CHAPTER FOUR: NOTHING TO DECLARE. The drive to the border at night, and a billboard on the American side:
-; YOU DESERVE TO BE SEEN.
-(stack
-  (tint 0.3 (zoom (+ 2.05 (* 0.03 kick)) (video assets/highway)))
-  (light (* 0.12 kick (smoothstep 1.3 0 r)))
-  (fade (* (smoothstep 0.2 0.6000000000000001 partbar) (smoothstep 5.5 5.1 partbar)) (zoom 2 card/ch4-declare))
-  ; the billboard: it flickers like a light that is old
-  (fade (* (* (smoothstep 7 7.4 partbar) (smoothstep 15.6 15.2 partbar)) (+ 0.8 (* 0.2 (noise (* 25 real) 3))))
-    (move 0 (* 0.015 (sin time)) (zoom (+ 1.85 (* 0.2 (smoothstep 7 16 partbar))) card/billboard))))

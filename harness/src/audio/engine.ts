@@ -1,7 +1,9 @@
+import { Synth, stopLines, type Patch } from '../../../plugins/synthesis/index.ts'
+import { VOICES } from '../../../plugins/index.ts'
 import { wallNow } from '../shared/bus'
 import { SCALES, type Sound, type Track } from '../shared/state'
 import clockUrl from './clock.worklet.js?url&no-inline'
-import { stopLines, VOICES, type Kit, type Note } from './voices'
+import type { Kit, Note } from '../plugins.ts'
 
 export type Tick = { step: number; time: number; stepSeconds: number }
 export type Levels = { rms: number; low: number; mid: number; high: number }
@@ -135,6 +137,7 @@ export class Engine {
   private readonly reverb: ConvolverNode
   /** One mixer strip for each instrument of the band, by the name of its entry. */
   private readonly strips = new Map<string, Strip>()
+  private readonly synth = new Synth()
   private readonly kit: Kit
   /** The samples that play now. `stop` ends them, so a loop does not go on after the music. */
   private readonly playing = new Set<{ source: AudioBufferSourceNode; amp: GainNode; choke?: string }>()
@@ -278,6 +281,7 @@ export class Engine {
     this.clock.port.postMessage({ type: 'stop' })
     this.endRise(this.ctx.currentTime, false)
     for (const voice of this.playing) this.fadeOut(voice, this.ctx.currentTime)
+    this.synth.stop(this.ctx.currentTime)
     stopLines(this.kit, this.ctx.currentTime)
     this.stopPad()
   }
@@ -392,6 +396,12 @@ export class Engine {
     return strip
   }
 
+  /** The fader reaches sounding notes independently of the note scheduler. */
+  setTrim(name: string, value: number): void {
+    const gain = this.strip(name).input.gain
+    gain.setTargetAtTime(Math.min(1, Math.max(0, value)), this.ctx.currentTime, 0.012)
+  }
+
   /** Sets the mixer strip of one instrument of the band. `pump` is how much of it gets quiet on each kick. */
   setStrip(name: string, settings: StripSettings, time: number): void {
     const strip = this.strip(name)
@@ -403,11 +413,15 @@ export class Engine {
     strip.echo.gain.setTargetAtTime(settings.level * settings.echo, time, glide)
   }
 
+  playSynth(name: string, time: number, note: Note, patch: Patch, sample: (name: string) => AudioBuffer | undefined) {
+    this.synth.play(this.ctx, this.strip(name).input, time, note, patch, sample)
+  }
+
   /** Plays one note of an instrument of the band: `kind` is a name in `VOICES`, `name` the entry of the instrument. */
   playVoice(kind: string, name: string, time: number, note: Note): void {
     const voice = VOICES[kind]
     if (!voice) return
-    voice(this.ctx, this.strip(name).input, time, note, { ...this.kit, name })
+    voice.play(this.ctx, this.strip(name).input, time, note, { ...this.kit, name })
     if (kind === 'kick') this.duck(time)
   }
 

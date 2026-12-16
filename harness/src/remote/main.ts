@@ -1,28 +1,18 @@
+import '../control/board.css'
 import './style.css'
 import { button, el } from '../control/ui'
-import { BAND } from '../live/band'
+import { board } from '../control/board'
+import { surfaceOf } from '../control/surface'
 import { LiveEnv } from '../live/env'
-import { PLAYERS } from '../live/players'
-import { fileOf } from '../live/sound'
+import { slotOf, fileOf } from '../live/sound'
 import { showNumber } from '../lisp/parse'
-import { TRACK_LABELS, TRACKS } from '../shared/state'
+import { TRACK_LABELS, SLOT_NAMES } from '../shared/state'
 
 /**
  * The remote: a page for a phone or a second laptop on the same network.
- * It changes the show that plays on the main computer through the same entries as the control window.
- * It makes no sound and draws no picture, and it has no code box and no reset.
+ * It changes the Scape that plays on the main computer through the same entries as the control window.
+ * It makes no sound and draws no picture, and it has no code box.
  */
-
-/** The picture controls, in the order of the page. A control shows only when the show has its entry. */
-const LOOKS: readonly { name: string; label: string }[] = [
-  { name: 'look/intensity', label: 'Intensity' },
-  { name: 'look/colour', label: 'Colour' },
-  { name: 'look/speed', label: 'Speed' },
-  { name: 'look/warp', label: 'Warp' },
-  { name: 'look/flash', label: 'Kick flash' },
-  { name: 'look/mist', label: 'Mist' },
-  { name: 'look/columns', label: 'Columns' },
-]
 
 const RETRY_AFTER_MS = 3000
 
@@ -94,7 +84,7 @@ function mixerRow(env: LiveEnv, name: string, text: string): Part {
     const now = plain(env, muteName, 0)
     if (now !== undefined) env.set(muteName, now > 0.5 ? '0' : '1')
   })
-  const level = dial(env, { name: `level/${name}`, label: '', fallback: 1 })
+  const level = dial(env, { name: `level/${name}`, label: text, fallback: name.includes('/') ? 1 : 0.6 })
   const node = el('div', 'mixer-row', mute, level.node)
   const refresh = (): void => {
     const now = plain(env, muteName, 0)
@@ -106,61 +96,54 @@ function mixerRow(env: LiveEnv, name: string, text: string): Part {
   return { node, refresh }
 }
 
-/** The instruments of the show: the band, the sample players, and the seven tracks of a show with patterns. */
-function mixerNames(env: LiveEnv): { name: string; text: string }[] {
-  const classic = env.names('pattern').length > 0
-  return [
-    ...env.names(BAND).map((name) => ({ name, text: label(name) })),
-    ...(classic ? TRACKS.map((track) => ({ name: fileOf(track), text: TRACK_LABELS[track] })) : []),
-    ...env.names(PLAYERS).map((name) => ({ name, text: label(name) })),
-  ]
-}
-
 function section(title: string, ...children: Node[]): HTMLElement {
   return el('section', '', el('h2', '', title), ...children)
 }
 
 function run(env: LiveEnv, app: HTMLElement): void {
-  const linkBox = el('div', 'notice hidden', 'No link to the show. The page starts again when the link is back.')
+  const linkBox = el('div', 'notice hidden', 'No link to the Scape. The page starts again when the link is back.')
   const sceneBox = el('div', 'scenes')
   const paletteBox = el('div', 'palettes')
-  const lookBox = el('div', 'dials')
+  const controls = board(env)
   const mixerBox = el('div', 'mixer')
-  const tempo = dial(env, {
-    name: 'tempo',
-    label: 'Tempo',
-    fallback: 126,
-    min: 90,
-    max: 180,
-    step: 1,
-    format: (v) => `${Math.round(v)}`,
-  })
+  const slots = el('div', 'scenes')
   const sceneSection = section('Scene', sceneBox)
   const paletteSection = section('Colours', paletteBox)
-  const lookSection = section('Picture', lookBox)
-  const musicSection = section('Music', el('div', 'dials', tempo.node), mixerBox)
+  const musicSection = section('Mixer', slots, mixerBox)
   app.replaceChildren(
-    el('header', '', el('h1', '', 'XP Scapes')),
+    el('header', '', el('h1', '', env.title)),
     linkBox,
+    controls.transport,
     sceneSection,
     paletteSection,
-    lookSection,
     musicSection,
+    controls.rails,
+    controls.node,
   )
 
   let parts: Part[] = []
   let shape = ''
 
-  /** Makes the buttons and the sliders again when the show has other scenes, palettes, controls or instruments. */
+  /** Makes the buttons and the sliders again when the Scape has other scenes, palettes, controls or instruments. */
   function build(): void {
-    const scenes = env.names('scene')
-    const palettes = env.names('palette')
-    const looks = LOOKS.filter((look) => env.form(look.name) !== undefined)
-    const mixer = mixerNames(env)
-    const now = JSON.stringify([scenes, palettes.map((name) => [name, env.text(name)]), looks, mixer])
+    const surface = surfaceOf(env, slotOf(env, {}))
+    controls.refresh(surface)
+    const { scenes, palettes, tracks, band, players } = surface
+    const mixer = [
+      ...[...band, ...players].map((name) => ({ name, text: label(name) })),
+      ...tracks.map((track) => ({ name: fileOf(track), text: TRACK_LABELS[track] })),
+    ]
+    const now = JSON.stringify([scenes, palettes.map((n) => env.text(n)), mixer, surface.slots, surface.picture])
     if (now === shape) return
     shape = now
-    parts = [tempo]
+    parts = []
+    slots.replaceChildren(
+      ...surface.slots.map((i) => {
+        const node = button(SLOT_NAMES[i - 1]!, 'scene', 'Select pattern ' + i, () => env.set('slot', String(i)))
+        parts.push({ node, refresh: () => node.classList.toggle('on', slotOf(env, {}) === i) })
+        return node
+      }),
+    )
 
     sceneBox.replaceChildren(
       ...scenes.map((name) => {
@@ -181,15 +164,13 @@ function run(env: LiveEnv, app: HTMLElement): void {
         return node
       }),
     )
-    const dials = looks.map((look) => dial(env, { ...look, fallback: 0 }))
-    lookBox.replaceChildren(...dials.map((part) => part.node))
     const rows = mixer.map((item) => mixerRow(env, item.name, item.text))
     mixerBox.replaceChildren(...rows.map((part) => part.node))
-    parts.push(...dials, ...rows)
+    parts.push(...rows)
 
-    sceneSection.classList.toggle('hidden', scenes.length === 0)
-    paletteSection.classList.toggle('hidden', palettes.length === 0)
-    lookSection.classList.toggle('hidden', looks.length === 0)
+    sceneSection.classList.toggle('hidden', !surface.picture || scenes.length === 0)
+    paletteSection.classList.toggle('hidden', !surface.picture || palettes.length === 0)
+    musicSection.classList.toggle('hidden', !mixer.length && !surface.slots.length)
   }
 
   let frame = 0
@@ -205,7 +186,7 @@ function run(env: LiveEnv, app: HTMLElement): void {
 
   let dropped = false
   env.onLink((up) => {
-    // The changes that the page did not get while the link was down are lost, so the page reads the show again.
+    // The changes that the page did not get while the link was down are lost, so the page reads the Scape again.
     if (up && dropped) location.reload()
     if (!up) dropped = true
     linkBox.classList.toggle('hidden', up)
@@ -222,7 +203,7 @@ async function start(): Promise<void> {
   } catch {
     app.replaceChildren(
       el('header', '', el('h1', '', 'XP Scapes')),
-      el('div', 'notice', 'The show does not answer. This page tries again each 3 seconds.'),
+      el('div', 'notice', 'The Scape does not answer. This page tries again each 3 seconds.'),
     )
     setTimeout(() => void start(), RETRY_AFTER_MS)
   }

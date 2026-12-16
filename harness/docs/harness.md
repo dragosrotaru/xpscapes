@@ -2,7 +2,7 @@
 
 A live techno and visuals instrument in the browser. The control window on the laptop makes the music and controls the picture. The output window shows the picture on the TV. Code: [`harness/`](../). The idea and the terms: [docs/concept.md](../../docs/concept.md).
 
-The show is a folder of small Lisp files. A change to a file changes the show that plays, with no reload. So a person, an editor or an agent can play it. The model comes from Pal ([`roots/pal-ts/`](../../roots/pal-ts/)): the environment is a folder, and each file is a value.
+One branch holds the Scape. The server reads the name from `scape.pal` on startup. A change to a file in `content/` changes the Scape that plays, with no reload. So a person, an editor or an agent can play it. The model comes from Pal ([`roots/pal-ts/`](../../roots/pal-ts/)): the environment is a folder, and each file is a value.
 
 ## Run
 
@@ -11,7 +11,7 @@ pnpm install
 pnpm harness
 ```
 
-1. Open the control window in Google Chrome: `open -a "Google Chrome" http://localhost:5181`. The visuals use WebGPU, so a browser with no WebGPU does not show the picture.
+1. Open the address that the harness prints in Google Chrome. The default is `http://localhost:5181`. Each worktree can use a different port. The visuals use WebGPU, so a browser with no WebGPU does not show the picture.
 2. Set AirPlay to "Use As Separate Display", not to mirror. The TV must be a second screen.
 3. Click "Open TV window", then click in that window for full screen. Chrome asks one time for the permission to manage windows on all displays. With it, the window opens on the TV.
 4. Press Space.
@@ -20,18 +20,18 @@ The sound comes out of the control window, through the sound output of the Mac.
 
 ### The remote
 
-A second person can play from a phone or a laptop on the same network. The control window shows the address of the remote page in its header, for example `192.168.2.21:5181/remote.html`. Open it in the browser of the phone.
+Use `pnpm work:open --lan` on a trusted network. A second person can play from a phone or a laptop on the same network. The control window shows the address of the remote page at the bottom, for example `192.168.2.21:5181/remote.html`. Open it in the browser of the phone.
 
-The remote has the scene buttons, the palettes, the picture sliders, the tempo, and a mute button and a loudness slider for each instrument. It makes no sound and draws no picture: those stay on the main computer. It has no code box and no reset.
+The remote reads the same files as the control window. It has the same instrument, synth, layer and palette controls. It can change the mixer and select a pattern. The main computer plays the sound and draws the picture. The remote has no playback button or code box.
 
-## The show folder
+## The content folder
 
-- `harness/live/` is the show that plays. It is not in git. The server makes it from `harness/shows/thermae/` when it is absent. "Reset all" in the control window makes it again.
-- Each `.pal` file is one entry. Its path without `.pal` is its name: `live/sound/filter.pal` is the entry `sound/filter`.
-- Each image file is an entry too: `live/assets/riders.png` is the entry `assets/riders`. The types are PNG, JPG, WebP, SVG and GIF.
-- Each sound file is an entry too: `live/assets/wolf.flac` is the entry `assets/wolf`. The types are WAV, MP3, OGG, FLAC and M4A.
-- Each 3D model file is an entry too: `live/assets/augustus.stl` is the entry `assets/augustus`. The types are GLB, OBJ and STL.
-- Each video file is an entry too: `live/assets/herd.mp4` is the entry `assets/herd`. The types are MP4 and WebM.
+- Git tracks `content/` at the root of the repository. The board reads and writes these files. Check `git status` to see changes, including new files. A commit saves a version.
+- Each `.pal` file is one entry. Its path without `.pal` is its name: `content/sound/filter.pal` is the entry `sound/filter`.
+- Each image file is an entry too: `content/assets/riders.png` is the entry `assets/riders`. The types are PNG, JPG, WebP, SVG and GIF.
+- Each sound file is an entry too: `content/assets/wolf.flac` is the entry `assets/wolf`. The types are WAV, MP3, OGG, FLAC and M4A.
+- Each 3D model file is an entry too: `content/assets/augustus.stl` is the entry `assets/augustus`. The types are GLB, OBJ and STL.
+- Each video file is an entry too: `content/assets/herd.mp4` is the entry `assets/herd`. The types are MP4 and WebM.
 - Each control of the control window reads and writes one entry. The tooltip of a control gives the name.
 - An entry holds one form: a number, a word, a list of texts, or a list in parentheses. `;` starts a comment.
 - A form can use the name of another entry. A new file is a new word.
@@ -54,20 +54,43 @@ The remote has the scene buttons, the palettes, the picture sliders, the tempo, 
 | `band/<name>`                              | One instrument of the band. Each one gets a row in the control window.                                                                                                                                                                   |
 | `mute/band/<name>`, `level/band/<name>`    | The mute and the loudness of an instrument, from its row                                                                                                                                                                                 |
 
-## Shows
+### Make a private copy with separate media
 
-A show is one folder: the picture, the scenes, the music, the samples and the art of one theme. `harness/shows/` holds the saved shows, and `live/` is the one that plays.
+Run these commands from the project root. Choose new output folders. Each parent folder must exist.
 
-| Show              | Theme                                                                                                                                                                                                                                                                                                                       |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `thermae`         | The starter: a Roman bath house, techno                                                                                                                                                                                                                                                                                     |
-| `teutoburg`       | The Teutoburg forest at night: warriors, wolves, war drums, a bust of Augustus                                                                                                                                                                                                                                              |
-| `western`         | A ride into the sunset: a horse at a gallop, a town at high noon, a campfire, harmonica and guitar                                                                                                                                                                                                                          |
-| `prove-you-exist` | The novel "Prove You Exist" as a music video: one scene for each chapter, with its title and the words of its screens, from a dream temple to the rounds of the game show CONQUEST. Half-time bass music at 140 in D minor, as one song of 216 bars with a band. See "Prove You Exist" under "Art".                         |
-| `horse-dream`     | A dream with a herd of horses: a flight over a green field, real horses and real surf, the sea, a kaleidoscope. Hard dance at 150, as one song of 128 bars with a band. It also has one example scene for each generated layer, not in the song: `scene/land`, `scene/mandel`, `scene/julia`, `scene/bulb`, `scene/sponge`. |
+```bash
+node harness/tools/assets.ts pack content ../packed --store ../media
+node harness/tools/assets.ts restore ../packed ../restored --store ../media
+```
 
-To save the show that plays: `rsync -a --delete harness/live/ harness/shows/<name>/`.
-To play a saved show: `rsync -a --delete harness/shows/<name>/ harness/live/`. The windows follow with no reload, and the music does not stop.
+Keep both the packed folder and the media store. Use the restored folder for playback.
+This copies only `content/`. Keep the Git commit for the harness, plugins and title.
+The copy includes private files such as game notes. Do not publish the folder as a player view.
+
+The entry name stays local to the Scape. The [HyperFS file ID](../../roots/hyper-fs/src/hash-id.ts)
+uses the SHA-256 hash of the original bytes and their count. Two names can share one recording.
+The packed copy uses the three required fields of a [Git LFS pointer](https://github.com/git-lfs/git-lfs/blob/main/docs/spec.md).
+The tool does not change Git settings or contact a server. Restore checks each file against its ID.
+On a file system with Unix permissions, new objects are private to the owner. Restore uses the
+permissions of the pointer. Keep the store private on volumes that do not support permissions.
+On a volume without hard links, the store copies the file with exclusive access. A concurrent
+reader can fail verification until the copy is complete. Retry after the writer finishes.
+
+## Scape branches
+
+The starter **First Light** uses a word named `swell`. In **Words**, change Length to change the cycle of the upper oscillator, the rings and the mist. The Scape branches each carry the harness version that plays their content.
+
+| Branch              | Theme                                                                                                                                                                                                                                                                                                                       |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `scape/inhale`      | A four-bar word named Breath moves the pad filter, the bells and the mist at 96 beats per minute.                                                                                                                                                                                                                           |
+| `scape/ebb`         | The same word moves the sea and filter over eight bars. It moves the upper oscillator level over two bars. The tempo is 72 beats per minute.                                                                                                                                                                                |
+| `scape/aurora`      | A pad, FM bells and a bass at 96 beats per minute. One control changes the music and the mist.                                                                                                                                                                                                                              |
+| `scape/thermae`     | A Roman bath house with techno                                                                                                                                                                                                                                                                                              |
+| `scape/teutoburg`   | The Teutoburg forest at night: warriors, wolves, war drums, a bust of Augustus                                                                                                                                                                                                                                              |
+| `scape/western`     | A ride into the sunset: a horse at a gallop, a town at high noon, a campfire, harmonica and guitar                                                                                                                                                                                                                          |
+| `scape/horse-dream` | A dream with a herd of horses: a flight over a green field, real horses and real surf, the sea, a kaleidoscope. Hard dance at 150, as one song of 128 bars with a band. It also has one example scene for each generated layer, not in the song: `scene/land`, `scene/mandel`, `scene/julia`, `scene/bulb`, `scene/sponge`. |
+
+From the repository root, run `pnpm work:scape aurora` and `pnpm work:open aurora`. See [Workspaces](../../docs/workspaces.md) for task branches and ports.
 
 ## The language
 
@@ -81,7 +104,7 @@ To play a saved show: `rsync -a --delete harness/shows/<name>/ harness/live/`. T
 - `rise` and `drop`: the Rise button.
 - The song: one word for each part (1 while that part plays), `part` (the place in the part, 0 to 1), `partbar` (bars since the part started), `song` and `songbar` (the same for the whole song).
 
-**A control** is a number form: `(+ 0.5 (* 0.4 (sin (* bars 3))))`. A slider whose entry is a form shows `ƒ` and follows the value. A move of that slider replaces the form with a number.
+**A control** is a number form: `(+ 0.5 (* 0.4 (sin (* bars 3))))`. A control with `ƒ` gets its value from a form. Open it to see the form. The main window plots recent values when it can compute one number for the form.
 
 **A pattern** is a row of steps or a rule.
 
@@ -93,7 +116,7 @@ To play a saved show: `rsync -a --delete harness/shows/<name>/ harness/live/`. T
 | Kind           | Forms                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Scenes         | `(mosaic :tiles 34 :spin n)` `(caldarium :heat 1)` `(garden :fold 0.92 :turn 0.35)` `(oculus :panels 28 :eye 0.2)`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| In front       | `(columns amount :width 0.1 :glow 1)` `(mist amount)` `(steam amount)`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| In front       | `(columns amount :width 0.1 :glow 1)` `(mist amount)` `(steam amount)` `(rings :speed 0.25 :glow 0.6)`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | Colour         | `(shade value)` or `(shade value cover)`: a colour of the palette. `(rgb r g b)`. `(light value)` adds light. A bare number form is a shade.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | Image          | `(image name :frame 0 :repeat 0 :tint 0 :ink 0)`, or the bare name of an image entry. See "Images" below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | 3D model       | `(model name :turn 0 :tilt 0 :light 0.6 :tint 0)`, or the bare name of a model entry. See "3D models" below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
@@ -117,41 +140,152 @@ Example:
 
 ## Song and band
 
-The first shows have 7 fixed tracks and 4 patterns. A show with a `song` and a `band` has parts and its own instruments. The control window shows the tracks only when the show has an entry under `pattern/`.
+The first Scapes use up to seven tracks and four pattern slots. Each slot shows only the tracks with a file in that slot. A Scape with a `song` and a `band` has parts and its own instruments.
 
 **The song.** `song` is a list of parts with their length in bars: `((dawn 8) (peak 32))`. The parts play in order, then the song starts again. The name of a part must not be a word of the language (`drop`, `rise`, `kick`).
 
-**The journey.** `journey` gives a part its scene: `((dawn scene/dawn melt) (peak scene/peak zoom))`. When the part starts, the control window writes the scene to the entry `scene`, the third word to `look/change`, and a fourth word, if there is one, to `look/palette`: `(peak scene/peak zoom night)`.
+**The journey.** Each part can select a scene, a transition and a palette. In `((dawn scene/dawn melt) (peak scene/peak zoom dusk))`, the second part also selects `palette/dusk`. The board offers a palette control for that fourth word. It updates `look/palette` even when two parts use the same scene.
+
+**Extra screens.** The file `content/screen/prologue.pal` with `(page "Prologue")` adds an **Open Prologue** button. The player opens `/screens/prologue/index.html` on the second screen when available. Use `public/screens/prologue/` for a self-contained page. Use `harness/screens/prologue/` for source modules that Vite builds. The file name selects a local page. The label is plain text. Only publish trusted code in those folders. The public folder is visible to visitors.
 
 **An instrument** is an entry under `band/`: `(donk :notes (. . 0 .) :level 0.6 :in (peak))`. The first word is its kind.
 
-| Kind                               | Sound                                                                          |
-| ---------------------------------- | ------------------------------------------------------------------------------ |
-| `kick` `clap` `snare` `hat` `ride` | Drums. A `hat` with a long `:decay` is an open hat.                            |
-| `donk` `sub` `acid`                | Basses: a hollow knock with a pitch, a clean low tone, a saw in a sharp filter |
-| `saw` `pluck`                      | A wide saw chord, a short bright note                                          |
-| `sweep` `impact`                   | Noise that climbs or falls for `:bars` bars, and a boom with a crash           |
-| `growl`                            | The bass of bass music: two saws and a square in a sharp filter that wobbles   |
-| `pad` `vox`                        | A soft wide chord, and a voice with no words that sings a vowel                |
-| `bell` `blip`                      | A glass bell, and a short square tone: a beep, or a zap that falls             |
-| `sample name`                      | A sound file of the show, at the pitch of its note                             |
+| Kind                               | Sound                                                                                                             |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `kick` `clap` `snare` `hat` `ride` | Drums. A `hat` with a long `:decay` is an open hat.                                                               |
+| `donk` `sub` `acid`                | Basses: a hollow knock with a pitch, a clean low tone, a saw in a sharp filter                                    |
+| `saw` `pluck`                      | A wide saw chord, a short bright note                                                                             |
+| `sweep` `impact`                   | Noise that climbs or falls for `:bars` bars, and a boom with a crash                                              |
+| `sample name`                      | A sound file of the Scape, at the pitch of its note                                                               |
+| `growl`                            | A bass with a moving filter. `:wobble` sets the cycles per beat, from 0 to 16.                                    |
+| `pad` and `vox`                    | A wide chord and a vowel. `:attack` sets the rise from 0 to 1. For `vox`, `:tone` moves from oo through ah to ee. |
+| `bell` and `blip`                  | A glass bell and a square beep. The `:tone` of a blip sets the pitch drop.                                        |
 
-| Option                                  | Is                                                                                                |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `:when`                                 | A pattern, as for a drum                                                                          |
-| `:notes`                                | A pattern of scale degrees. 7 is one octave up. The key and the scale of the show give the pitch. |
-| `:accent`, `:slide`                     | Patterns: the steps that are louder, and (for `acid`) the steps that bend from the note before    |
-| `:in`                                   | The parts of the song that the instrument plays in. With no `:in`, it plays in each part.         |
-| `:level` `:pan` `:hall` `:echo` `:pump` | The mixer strip: loudness, side (-1 to 1), reverb, echo, and how much it gets quiet on each kick  |
-| `:octave` `:pitch` `:gate`              | Octaves up or down, semitones up or down, the length of the note in steps                         |
-| `:tone` `:decay` `:drive` `:res`        | The sound of the voice, 0 to 1 each                                                               |
-| `:chord`                                | For `saw`: scale degrees over the note, `(0 2 4)` is a triad                                      |
-| `:bars` `:down`                         | For `sweep`: its length, and 1 for a sweep that falls                                             |
-| `:wobble`                               | For `growl`: how many times its filter opens in one beat. 0 keeps it still.                       |
-| `:attack`                               | For `pad` and `vox`: 0 to 1, how slowly the note comes in                                         |
-| `:tone` of `vox` and `blip`             | The vowel of `vox`: "oo" (0), "ah" (0.5), "ee" (1). For `blip`: 0 holds the pitch, 1 falls fast.  |
+| Option                                  | Is                                                                                                 |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `:when`                                 | A pattern, as for a drum                                                                           |
+| `:notes`                                | A pattern of scale degrees. 7 is one octave up. The key and the scale of the Scape give the pitch. |
+| `:accent`, `:slide`                     | Patterns: the steps that are louder, and (for `acid`) the steps that bend from the note before     |
+| `:in`                                   | The parts of the song that the instrument plays in. With no `:in`, it plays in each part.          |
+| `:level` `:pan` `:hall` `:echo` `:pump` | The mixer strip: loudness, side (-1 to 1), reverb, echo, and how much it gets quiet on each kick   |
+| `:octave` `:pitch` `:gate`              | Octaves up or down, semitones up or down, the length of the note in steps                          |
+| `:tone` `:decay` `:drive` `:res`        | The sound of the voice, 0 to 1 each                                                                |
+| `:chord`                                | For `saw` and synths: scale degrees over the note, `(0 2 4)` is a triad                            |
+| `:bars` `:down`                         | For `sweep`: its length, and 1 for a sweep that falls                                              |
 
 A row counts from the start of the part, so a row of 64 steps is a phrase of 4 bars. In a rule, `step` is the step of the bar (0 to 15), and `partbar` and `part` give the place in the part. Each option is a number form, so `:tone (* 0.8 part)` opens a filter through a build.
+
+### Controls for the Scape
+
+The control window and the remote follow the files in `content/`. A Scape with only a picture has no mixer. A Scape with only music has no picture panel.
+Each entry under `control/` has a shared control. A number from 0 to 1 gives a slider with that range.
+
+- **Instruments** shows each band instrument and sample player. Click ≡ on a band row to find its settings. The row slider multiplies the track level. At 1 it leaves the level unchanged.
+- **Synths** shows each synth file once. Level in Instruments changes the track. Level under an oscillator changes only that oscillator. All tracks that use the synth hear the change on their next notes. The plots show the shape of a signal or envelope. They do not measure the audio output.
+- **Arrangement** shows the parts of the song and the scenes in the journey.
+- **Layers** shows the picture and its scenes. **Colours** has a colour picker for each hex colour in a palette.
+- **Patterns** shows the rows in the files. Use a blank note for a rest. A click on a rule in the main grid opens Code.
+- **Entries** shows other files, including controls with names specific to the Scape.
+
+A slider can show a default. The first change adds the option to the file. The master volume of a Scape with audio starts at 0.8 if the Scape has no `sound/volume`.
+Click ↗ to open an entry in Code. The view below the text follows the structure of the expression. Change a number or text there, or follow a name to its file.
+Use Code to change the structure of an expression.
+
+### Define a word
+
+A word is a named expression that gives a number. Use it in a control, a pattern rule, a synth or a picture. A word can call other words. A word cannot call itself, even through another word.
+
+In **Code**, click **New word**. Enter a name such as `swell` and click **Create word**. Edit the starter expression in Code. The name after `define` must match the file name. Start the name with a lower-case letter. Use lower-case letters, digits, hyphens or underscores. The built-in names are reserved.
+
+On `scape/inhale`, in `content/words/breath.pal`, the definition is
+
+```lisp
+(define breath
+  :length (bars 4)
+  :depth (range 0 0.5 0.4 0.01)
+  (- 0.5 (* depth (cos (* 2 pi (/ bars length))))))
+```
+
+Each named parameter gives the board a slider. The last expression gives the output. A parameter name applies only inside the word. `bars` in the last expression counts the bars since playback started.
+
+- `(bars 4)` gives a default of four bars. The slider goes from 0.25 to 64 in steps of 0.25.
+- `(range 0 0.5 0.4 0.01)` gives the minimum, maximum, default and step. The default step is 0.001. An optional unit follows the step, as in `(range 20 20000 1200 1 "Hz")`.
+- An argument can be a number or another expression. A number outside its limits causes a fault. The harness limits a moving input to its range.
+
+In **Words**, change the default length. Each call to `(breath)` follows that change. In **Shared controls**, change Length under Light. This writes the length into that call only, as in `(breath :length 8)`. Click **Inherit length** to use the default again. The sliders write directly to `content/`. Use **Audition** to compare first.
+
+The curve shows eight bars. It samples the expression every sixteenth note. Signals other than the musical clock keep their values in the sketch. The number above the curve follows playback in the control window.
+
+To use a new word named `swell` in Inhale, open `control/light` in Code and change `(breath)` to `(swell)`. Open the word with the arrow on its panel. In Ebb, look in **Synths** and **Layers** for calls with different lengths.
+
+**Download .pal** saves one definition. In another Scape, click **Import word** in Code and choose the file. The harness reads the name from the definition. An import stops if the name already exists. For a word with linked files, use the terminal export to copy the full set. Run this example from `harness/` on `scape/inhale`.
+
+```bash
+pnpm --silent scape --entry words/breath --export /tmp/inhale-breath
+pnpm --silent scape --control 'control/light#@breath:length' --value 8 --bars 2
+```
+
+### Audition and recording
+
+Press Play in the control window. In Audition, select a control and move the slider or type a value. The list shows which values change. This preview stays in this window. The TV and other players get the change when you click **Keep edit**. The other sliders on the board still write directly to the files in `content/`.
+
+In Aurora, select the filter cutoff in `synth/veil`. Type `1740` and press Tab.
+
+- **Shared · light** sets `control/light` to 0.8. The filter opens, the bells change and the mist increases. The shared choice is available when the formula is linear in one numeric control.
+- **veil only** changes the constant in the filter formula. Light still controls the filter. Each track that uses Veil gets the new cutoff on its next note.
+- **Hear original** and **Hear edit** switch between the two versions. **View proposed source** shows the exact entry. **Cancel** drops the preview.
+- **Keep edit** writes one entry in `content/`. The server checks the entry and its known links for changes first. **Undo** restores the last entry you kept in this window if that entry still has the expected text.
+
+Click **Explore links** under a numeric control such as Light. Click **Record move**, move the slider, then click **Finish take**. The result is a Lisp expression. It uses up to six bars in steps of a sixteenth note. Restart playback to hear it from bar zero. The last value holds. Click **Keep edit** to replace the number with the expression.
+
+### Read or copy an instrument from the terminal
+
+Run these commands in `harness/` on `scape/aurora` with Node 24. The command reads `../content/` by default. A folder argument selects an exported set of entries. They use the same control descriptions as the board. Each command prints JSON.
+
+```bash
+pnpm --silent scape --entry control/light
+pnpm --silent scape --control 'synth/veil#/3:cutoff' --value 1740 --shared
+pnpm --silent scape --entry band/pad --export /tmp/aurora-pad
+```
+
+Omit `--entry` to list the whole Scape. The control ID includes the position of a form. Read the ID again after a change to the structure. Use `--bars 2.5` to set a time for the calculation. A value request shows the proposed edit and leaves the files unchanged. Omit `--shared` for a local edit.
+
+Export needs a new folder. It copies the selected entry and the files it names, including indirect links. In this example it copies Pad, Veil and Light. The receiving Scape supplies global settings such as tempo. The original licences still apply to media.
+
+### Synths
+
+A file in `synth/` defines a sound. Use its name as the kind in a band entry.
+For example, put this sound in `synth/air.pal`.
+
+```lisp
+(synth
+  (osc saw :voices 3 :detune 0.12)
+  (osc sine :octave -1 :level 0.4)
+  (filter lowpass :cutoff 1200 :depth 1 :rate 0.25)
+  (chorus :depth 0.5)
+  (env :attack 0.2 :decay 0.3 :sustain 0.6 :release 1))
+```
+
+Put `(synth/air :notes (0 . . . 3 . . .) :chord (0 2 4) :gate 4 :hall 0.3)` in `band/pad.pal`.
+A chord can have up to eight notes. Use 0 to include the root.
+
+The harness mixes one to four sources. It applies up to six effects in the order in the file.
+One optional envelope sets the volume after the effects.
+The harness reads number forms at each hit. A fault keeps the last good sound.
+Notes that already play keep their settings. The filter, chorus, pan and tremolo can move during the note. The mixer level also changes notes that already play.
+On `scape/aurora`, change `control/light` from 0 to 1 to increase the mist, open the filter and brighten the bells.
+
+- `(osc sine)` also takes `saw`, `triangle`, `square` or `table`. In `(osc table (1 0.4 0.1))`, each number sets a harmonic, from the first up to the 64th. Use levels from -1 to 1.
+- `:voices` sets the number of copies (1 to 8). `:detune` sets the pitch spread on each side in semitones (0 to 1). `:octave`, `:pitch` in semitones and `:level` apply to all copies.
+- `(osc sine :fm 2 :ratio 3)` changes the frequency with a sine wave at three times the base frequency. `:fm` sets the peak change as a multiple of the base frequency (0 to 12).
+- `(grain assets/wolf :position 0.5 :spread 0.2 :size 0.12 :density 16)` plays short pieces of a sample. Position and total random spread are fractions of the available start range. Size is in seconds (0.01 to 1). Density is pieces per second per pitch (1 to 60). Middle C gives the original speed. The first hit can be silent while the sample loads.
+- `filter` takes `lowpass`, `highpass` or `bandpass`. Set `:cutoff` in Hz, `:res` from 0 to 1 and `:depth` in octaves (0 to 8).
+- `chorus` and `tremolo` take `:depth` from 0 to 1. They and the filter take `:rate` in Hz. `drive` takes `:amount` from 0 to 1.
+- `(pan :position 0 :depth 0.5 :rate 0.25)` moves the sound from side to side. Position goes from -1 (left) to 1 (right). Depth sets the fraction of the distance to the nearer side. At 0 the position stays fixed. Rate is in Hz.
+- `env` takes attack, decay and release in seconds. Sustain is a level from 0 to 1. Release starts at the end of the gate.
+
+The harness holds a gate for up to 30 seconds. It schedules up to 256 grains per hit.
+When 16 synth hits overlap across the band, the next hit fades out the oldest one.
 
 ## Trails and scene changes
 
@@ -161,9 +295,9 @@ A row counts from the start of the part, so a row of 64 steps is a phrase of 4 b
 
 ## Samples
 
-A sample is a sound file of the show. There are two ways to play one.
+A sample is a sound file of the Scape. There are two ways to play one.
 
-**A track takes it as its sound.** The entry `voice/kick` holds the name of a sound entry, for example `assets/war-drum`. The kick row of the grid then plays that file. The loudness, the mute, the reverb and the echo of the track stay. The bass and the lyre play the file higher for a higher note: degree 0 is the pitch of the file. The key of the show does not move a sample.
+**A track takes it as its sound.** The entry `voice/kick` holds the name of a sound entry, for example `assets/war-drum`. The kick row of the grid then plays that file. The loudness, the mute, the reverb and the echo of the track stay. The bass and the lyre play the file higher for a higher note: degree 0 is the pitch of the file. The key of the Scape does not move a sample.
 
 **A player has its own pattern.** Each entry under `play/` is one player:
 
@@ -178,7 +312,7 @@ A sample is a sound file of the show. There are two ways to play one.
 | `:pitch`         | Semitones up or down. It changes the speed too.                                                                                                                |
 | `:hall`, `:echo` | How much goes to the reverb and to the echo, 0 to 1                                                                                                            |
 | `:from`          | Where in the file the sound starts, 0 to 1                                                                                                                     |
-| `:loop n`        | Fits the file to `n` bars at the tempo of the show, by its speed. With no `:when`, it starts again each `n` bars.                                              |
+| `:loop n`        | Fits the file to `n` bars at the tempo of the Scape, by its speed. With no `:when`, it starts again each `n` bars.                                             |
 | `:pump 1`        | The sound gets quiet on each kick, like the bass                                                                                                               |
 
 Each number option is a form, so it can follow the music and use the word `step`.
@@ -191,10 +325,10 @@ Limits: a loop changes its pitch with the tempo. The first hit of a new sample c
 
 A text game can play over the picture. A game master (a person or an agent in its own session) runs it, and the players answer the game master in words.
 
-- The state of the game is one JSON file: `live/game/state.json`. Its fields are in [`game-card.mts`](../tools/game-card.mts).
-- After each turn the game master draws the card: `node harness/tools/game-card.mts harness/live/game/state.json harness/live/game/card.svg`. The card is the image entry `game/card`, so the TV shows the new card with no reload.
+- The state of the game is one JSON file: `content/game/state.json`. Its fields are in [`game-card.mts`](../tools/game-card.mts).
+- After each turn the game master draws the card: `node harness/tools/game-card.mts content/game/state.json content/game/card.svg`. The card is the image entry `game/card`, so the TV shows the new card with no reload.
 - The entry `game/overlay` puts the card over the picture. The entry `game/on` shows it (1) or hides it (0).
-- The game master can also move the show with the story: the scene (`scene`), the pattern (`slot`), the palette (`look/palette`) and any other entry.
+- The game master can also move the Scape with the story: the scene (`scene`), the pattern (`slot`), the palette (`look/palette`) and any other entry.
 - The tool breaks the story into lines. About 420 characters of story and three choices of 95 characters fit on one card.
 
 ## Images
@@ -226,7 +360,7 @@ Limits:
 
 ### Art
 
-The show `teutoburg`. The warriors of the forest scene are engravings from "Germania antiqua" by Philipp Clüver (made 1614 to 1616). The Rijksmuseum gives them with the licence CC0. The files come from Wikimedia Commons. The sky and the paper are cut away with ffmpeg.
+The Scape `teutoburg`. The warriors of the forest scene are engravings from "Germania antiqua" by Philipp Clüver (made 1614 to 1616). The Rijksmuseum gives them with the licence CC0. The files come from Wikimedia Commons. The sky and the paper are cut away with ffmpeg.
 
 | File in `assets/`     | Source                                                                                                                                             |
 | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -246,20 +380,20 @@ The sounds are from Wikimedia Commons. Each is cut and made even in loudness wit
 | `bugle.flac`      | [Assembly bugle call.ogg](https://commons.wikimedia.org/wiki/File:Assembly_bugle_call.ogg), U.S. Marine Corps                                                     | Public domain |
 | `war-drum.flac`   | [Bęben obręczowy uderzenia pojedyncze.flac](https://commons.wikimedia.org/wiki/File:B%C4%99ben_obr%C4%99czowy_uderzenia_pojedyncze.flac), Swietliste              | CC0           |
 
-The show `western`:
+The Scape `western`:
 
-| File in `assets/`                                                                  | Source                                                                                                                                                                                                                  | Licence       |
-| ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
-| `horse.gif`                                                                        | [Muybridge race horse ~ big transp.gif](https://commons.wikimedia.org/wiki/File:Muybridge_race_horse_~_big_transp.gif): 15 photographs by Eadweard Muybridge, 1878                                                      | Public domain |
-| `harmonica-a.flac`, `harmonica-b.flac`                                             | [Harmonica 02.ogg](https://commons.wikimedia.org/wiki/File:Harmonica_02.ogg), [Harmonica 03.ogg](https://commons.wikimedia.org/wiki/File:Harmonica_03.ogg), mastermesh. Both are in A minor, so the show is in A minor. | Public domain |
-| `gunshot.wav`                                                                      | [Gunshots 8.ogg](https://commons.wikimedia.org/wiki/File:Gunshots_8.ogg), aradlaw                                                                                                                                       | Public domain |
-| `gallop.wav`                                                                       | [Six Horses Galloping By.ogg](https://commons.wikimedia.org/wiki/File:Six_Horses_Galloping_By.ogg)                                                                                                                      | CC0           |
-| `rattle.wav`                                                                       | [Rattlesnake.ogg](https://commons.wikimedia.org/wiki/File:Rattlesnake.ogg)                                                                                                                                              | Public domain |
-| `whinny.wav`                                                                       | [Wiehern.ogg](https://commons.wikimedia.org/wiki/File:Wiehern.ogg)                                                                                                                                                      | Public domain |
-| `star.svg`                                                                         | Drawn for this show                                                                                                                                                                                                     | Ours          |
-| `saguaro.glb`, `mesa.glb`, `windmill.glb`, `fan.glb`, `wagon-wheel.glb`, `hat.glb` | 3D models that a script built for this show: a ribbed cactus with arms and flowers, a strip of land with rock towers, a lattice tower, its fan, a wheel with 14 spokes, a hat                                           | Ours          |
-| `skull.stl`                                                                        | [Archaeotherium mortoni skull](https://commons.wikimedia.org/wiki/File:Archaeotherium_mortoni_Leidy,_1850_A_Skull.stl), a fossil scan by the Smithsonian. Made lighter from 3.8 million to 235,000 triangles.           | CC0           |
-| `horse-statue.stl`                                                                 | [Horse-ingrid-mol-statue.stl](https://commons.wikimedia.org/wiki/File:Horse-ingrid-mol-statue.stl), a scan of a statue of horses that rest. Made lighter from 890,000 to 254,000 triangles.                             | CC0           |
+| File in `assets/`                                                                  | Source                                                                                                                                                                                                                   | Licence       |
+| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------- |
+| `horse.gif`                                                                        | [Muybridge race horse ~ big transp.gif](https://commons.wikimedia.org/wiki/File:Muybridge_race_horse_~_big_transp.gif): 15 photographs by Eadweard Muybridge, 1878                                                       | Public domain |
+| `harmonica-a.flac`, `harmonica-b.flac`                                             | [Harmonica 02.ogg](https://commons.wikimedia.org/wiki/File:Harmonica_02.ogg), [Harmonica 03.ogg](https://commons.wikimedia.org/wiki/File:Harmonica_03.ogg), mastermesh. Both are in A minor, so the Scape is in A minor. | Public domain |
+| `gunshot.wav`                                                                      | [Gunshots 8.ogg](https://commons.wikimedia.org/wiki/File:Gunshots_8.ogg), aradlaw                                                                                                                                        | Public domain |
+| `gallop.wav`                                                                       | [Six Horses Galloping By.ogg](https://commons.wikimedia.org/wiki/File:Six_Horses_Galloping_By.ogg)                                                                                                                       | CC0           |
+| `rattle.wav`                                                                       | [Rattlesnake.ogg](https://commons.wikimedia.org/wiki/File:Rattlesnake.ogg)                                                                                                                                               | Public domain |
+| `whinny.wav`                                                                       | [Wiehern.ogg](https://commons.wikimedia.org/wiki/File:Wiehern.ogg)                                                                                                                                                       | Public domain |
+| `star.svg`                                                                         | Drawn for this Scape                                                                                                                                                                                                     | Ours          |
+| `saguaro.glb`, `mesa.glb`, `windmill.glb`, `fan.glb`, `wagon-wheel.glb`, `hat.glb` | 3D models that a script built for this Scape: a ribbed cactus with arms and flowers, a strip of land with rock towers, a lattice tower, its fan, a wheel with 14 spokes, a hat                                           | Ours          |
+| `skull.stl`                                                                        | [Archaeotherium mortoni skull](https://commons.wikimedia.org/wiki/File:Archaeotherium_mortoni_Leidy,_1850_A_Skull.stl), a fossil scan by the Smithsonian. Made lighter from 3.8 million to 235,000 triangles.            | CC0           |
+| `horse-statue.stl`                                                                 | [Horse-ingrid-mol-statue.stl](https://commons.wikimedia.org/wiki/File:Horse-ingrid-mol-statue.stl), a scan of a statue of horses that rest. Made lighter from 890,000 to 254,000 triangles.                              | CC0           |
 
 The cut-out command, for a file `in.jpg` that is 1280 pixels wide:
 
@@ -283,52 +417,19 @@ The videos are from [Pexels](https://www.pexels.com/license/), under the Pexels 
 | `surf.mp4`                 | [Drone footage of waves crashing on shoreline](https://www.pexels.com/video/drone-footage-of-waves-crashing-on-shoreline-11428581/)                                                                                                                                                                                                                  | Pexels        |
 | `foam.mp4`                 | [Close-up drone footage of waves](https://www.pexels.com/video/close-up-drone-footage-of-waves-8303107/)                                                                                                                                                                                                                                             | Pexels        |
 | `shore.mp4`                | [Top view of breaking waves on the beach](https://www.pexels.com/video/top-view-of-breaking-waves-on-the-beach-10540776/)                                                                                                                                                                                                                            | Pexels        |
-| `gallop.gif`               | `horse.gif` of the western show, with the rider taken off each frame                                                                                                                                                                                                                                                                                 | Public domain |
-| `whinny.wav`, `hooves.wav` | The same sources as `whinny.wav` and `gallop.wav` of the western show                                                                                                                                                                                                                                                                                | As there      |
+| `gallop.gif`               | `horse.gif` of the Western Scape, with the rider taken off each frame                                                                                                                                                                                                                                                                                | Public domain |
+| `whinny.wav`, `hooves.wav` | The same sources as `whinny.wav` and `gallop.wav` of the Western Scape                                                                                                                                                                                                                                                                               | As there      |
 | `aurelius-horse.stl`       | [Hesten fra Marcus Aurelius rytterstatue, KAS1133-2](https://commons.wikimedia.org/wiki/File:Ubekendt,_Hesten_fra_Marcus_Aurelius_rytterstatue,_,_KAS1133-2,_Statens_Museum_for_Kunst,_3D_model.stl): a scan of the plaster cast of the head of the horse of Marcus Aurelius, Statens Museum for Kunst. Made lighter: 1,043,256 triangles to 99,280. | Public domain |
-
-### Prove You Exist
-
-The show `prove-you-exist` is made from the novel "Prove You Exist". The words on the screen come from the novel. The music tries for the feel of "Remembrance" by Ferrofluid (downtempo, experimental bass music): a half-time beat, a growl bass that wobbles, a glass bell for the hook, and voices with no words.
-
-- **The cards.** Each title and each screen of the game show is an SVG in `card/`, 1536 by 864, with a clear background. [`tools/pye-cards.mts`](../tools/pye-cards.mts) draws them again: `node harness/tools/pye-cards.mts harness/shows/prove-you-exist/card`. They use the fonts of the Mac (Didot, Futura, Bradley Hand, Menlo).
-- **The score.** The entry `score` is the number on the screen of a round. `layer/digits` writes it with two copies of `card/digits`, a column of the digits 0 to 9. A `move` brings the right digit to the line, and a `fade` on `y` hides the others.
-- **The places.** The drops (`verified`, `justcause`, `freeplay`) use 5 to 7 images, so the change into them and out of them is a cut, not a melt.
-
-The videos are from Pexels, under the Pexels licence, as for "Horse dream". Each is cut to 10 seconds or less at 1280 by 720, with no sound.
-
-| File in `assets/`    | Source                                                                                                                                                                                                                          | Licence       |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- |
-| `columns.mp4`        | [Parthenon columns in Nashville, Tennessee](https://www.pexels.com/video/parthenon-columns-in-nashville-tennessee-35897380/)                                                                                                    | Pexels        |
-| `forklift.mp4`       | [A person operating a fork lifter](https://www.pexels.com/video/a-person-operating-a-fork-lifter-6079419/)                                                                                                                      | Pexels        |
-| `smoke.mp4`          | [Blowing cigarette smoke in the air](https://www.pexels.com/video/blowing-cigarette-smoke-in-the-air-5152378/)                                                                                                                  | Pexels        |
-| `highway.mp4`        | [Nighttime highway drive with headlights](https://www.pexels.com/video/nighttime-highway-drive-with-headlights-863860/)                                                                                                         | Pexels        |
-| `hall.mp4`           | [Dramatic foggy light show in dark hallway](https://www.pexels.com/video/dramatic-foggy-light-show-in-dark-hallway-28957437/)                                                                                                   | Pexels        |
-| `stage.mp4`          | [Dynamic stage lighting with fog effects](https://www.pexels.com/video/dynamic-stage-lighting-with-fog-effects-39472140/)                                                                                                       | Pexels        |
-| `tunnel.mp4`         | [Fluorescent lights in the underpass hallway](https://www.pexels.com/video/fluorescent-lights-in-the-underpass-hallway-4761733/)                                                                                                | Pexels        |
-| `tubes.mp4`          | [Video of a fluorescent lights](https://www.pexels.com/video/video-of-a-fluorescent-lights-9945020/)                                                                                                                            | Pexels        |
-| `altar.mp4`          | [Candlelit altar in a dimly lit church](https://www.pexels.com/video/candlelit-altar-in-a-dimly-lit-church-31799465/)                                                                                                           | Pexels        |
-| `candles.mp4`        | [Sacred candles flickering in dark church](https://www.pexels.com/video/sacred-candles-flickering-in-dark-church-31799466/)                                                                                                     | Pexels        |
-| `static.mp4`         | [CRT no signal static](https://www.pexels.com/video/crt-no-signal-static-20063221/)                                                                                                                                             | Pexels        |
-| `glitch.mp4`         | [Black and white glitch effect](https://www.pexels.com/video/black-and-white-glitch-effect-8482843/)                                                                                                                            | Pexels        |
-| `priestess.jpg`      | [RWS Tarot 02 High Priestess.jpg](https://commons.wikimedia.org/wiki/File:RWS_Tarot_02_High_Priestess.jpg): Rider–Waite tarot, drawn by Pamela Colman Smith, 1909                                                               | Public domain |
-| `wheel.jpg`          | [RWS Tarot 10 Wheel of Fortune.jpg](https://commons.wikimedia.org/wiki/File:RWS_Tarot_10_Wheel_of_Fortune.jpg): Rider–Waite tarot, drawn by Pamela Colman Smith, 1909                                                           | Public domain |
-| `judgement.jpg`      | [RWS Tarot 20 Judgement.jpg](https://commons.wikimedia.org/wiki/File:RWS_Tarot_20_Judgement.jpg): Rider–Waite tarot, drawn by Pamela Colman Smith, 1909                                                                         | Public domain |
-| `lovers.jpg`         | [RWS Tarot 06 Lovers.jpg](https://commons.wikimedia.org/wiki/File:RWS_Tarot_06_Lovers.jpg): Rider–Waite tarot, drawn by Pamela Colman Smith, 1909                                                                               | Public domain |
-| `goddess.stl`        | [MSR-Tranquillina-Ra166.stl](https://commons.wikimedia.org/wiki/File:MSR-Tranquillina-Ra166.stl): a scan of a marble head of the empress Tranquillina, Musée Saint-Raymond, Toulouse. It stands in for the statue of Aphrodite. | CC0           |
-| `applause.flac`      | [Sound Effects - Applause after a concert.ogg](https://commons.wikimedia.org/wiki/File:Sound_Effects_-_Applause_after_a_concert.ogg)                                                                                            | CC0           |
-| `applause-slow.flac` | [Slow starting applause.ogg](https://commons.wikimedia.org/wiki/File:Slow_starting_applause.ogg)                                                                                                                                | Public domain |
-| `card/*.svg`         | Drawn for this show by [`tools/pye-cards.mts`](../tools/pye-cards.mts)                                                                                                                                                          | Ours          |
 
 ## Facts that the code does not show
 
-- **A fault never stops the show.** A picture with a fault does not show: the old picture stays, and the code box of the control window shows the fault under `picture`. A control or a pattern with a fault keeps its last good form.
+- **A fault never stops the Scape.** A picture with a fault does not show: the old picture stays, and the code box of the control window shows the fault under `picture`. A control or a pattern with a fault keeps its last good form.
 - **A change of a number is free. A change of the shape of the picture compiles.** The picture becomes code for the graphics card. The value of an entry that the picture names goes to the card on each frame. A new layer or a new literal number in a layer compiles again and fades in.
 - **The picture has no loop and no recursion.** The graphics card does not allow them. An entry that names itself is a fault.
-- **It runs only on the Mac.** It has no deploy and no secret. The live server ([`live-server.ts`](../live-server.ts)) is part of the dev server, so the app needs `pnpm dev`. The folder `live/` has no backup: copy a show to `harness/shows/<name>/` to keep it in git.
-- **The server has no sign-in.** It listens on each network of the computer (the home Wi-Fi, and a VPN such as Tailscale when one is on). Each device that can reach it can open the control window and change the show. Use it only on a network that you trust.
-- **Two people can change the same control.** The last change wins. A slider that a finger holds on the remote does not follow a change from another device until the finger lifts.
-- **The remote does not replace a rule.** When a form computes an entry (as `look/colour` in `horse-dream`), the remote shows its slider as locked, with the word "song". The control window can replace the form with a number; the remote cannot.
+- **The backend runs locally.** The [live server](../live-server.ts) runs with the dev server and the preview server. A static copy of the HTML cannot edit the Scape.
+- **The server has no sign-in.** It listens on localhost by default. With `--lan`, each device that can reach it can edit the files in `content/`.
+- **Two people can change the same control.** The last change wins. If two controls write to the same file, the last write applies to the whole file.
+- **The remote has no local music clock.** It shows `linked` for a formula. You can change a number inside it. The formula stays in the file.
 - **The remote needs no secure page.** It uses no sound engine and no WebGPU, so it works on a plain `http` address of the network. The control window and the TV window do not: they work only on `localhost`.
 - **Sync delay.** AirPlay and Bluetooth play the sound later than the Mac sends it, and the browser cannot measure that. The entry `look/delay` makes the picture wait. Set it by eye: the flash of the kick must come with the sound of the kick.
 - **The two windows must be in the same Chrome profile.** The beats go from the control window to the TV window through a `BroadcastChannel`, which does not cross profiles or browsers.
@@ -336,8 +437,8 @@ The videos are from Pexels, under the Pexels licence, as for "Horse dream". Each
 - **A large model file loads in a worker.** [`mesh-worker.ts`](../src/visual/mesh-worker.ts) reads the file and makes it lighter off the main thread. On the main thread, a museum scan stops the picture for some seconds.
 - **A video plays only while a scene shows it.** The TV window decodes each video that the picture names and copies its frame to the graphics card on each frame of the picture. The clips of `horse-dream` are 9 to 12 seconds long, at 1280 by 720.
 - **Images, 3D models and videos share 8 places.** One picture can name 8 of them in total. A scene change needs the places of the old and of the new scene at the same time. When they do not fit, the new scene shows with no effect.
-- **The journey writes to the show.** While the song plays, the control window saves the scene of each part to the entry `scene`. A click on a scene button holds only until the next part starts.
-- **The loudness of a band show was set with a meter, not by ear.** The loud parts of `horse-dream` are at -7 dB RMS with peaks at -2 dB, and the calm parts are 8 to 9 dB under them. An instrument that is louder than the others pushes the whole mix into the limiter.
+- **The journey writes to the Scape.** While the song plays, the control window saves the scene of each part to the entry `scene`. A click on a scene button holds only until the next part starts.
+- **The loudness of a Scape with a band was set with a meter, not by ear.** The loud parts of `horse-dream` are at -7 dB RMS with peaks at -2 dB, and the calm parts are 8 to 9 dB under them. An instrument that is louder than the others pushes the whole mix into the limiter.
 - **The Mandelbrot set turns to blocks past zoom 15.** The graphics card counts with 7 digits. The picture is clean at `:zoom 14` and is blocks at `:zoom 20`. For a long dive, let the zoom start again: `(mod (* 0.25 time) 15)`.
 - **The seed of a land moves it.** A change of `:seed` by a small number makes the land slide, so use whole numbers, and change the seed at a scene change.
-- **A new layer needs code.** A layer is a function in [`lib.wgsl`](../src/visual/lib.wgsl) and one line in the table `LAYERS` of [`compile.ts`](../src/lisp/compile.ts). A new number function goes in [`ops.ts`](../src/lisp/ops.ts), in JavaScript and in WGSL. The struct `U` in the library and the numbers in [`driver.ts`](../src/visual/driver.ts) must have the same order.
+- **A plugin adds a picture layer.** See the [plugin guide](../../plugins/README.md). The struct `U` in [the shader library](../../plugins/visuals/lib.wgsl) and the numbers in [driver.ts](../src/visual/driver.ts) must have the same order.

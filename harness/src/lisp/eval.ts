@@ -1,15 +1,16 @@
-import { CONSTANTS, OPS, SIGNALS } from './ops'
-import { isList, isText, LispError, type Ast } from './parse'
+import { expandWord } from './words.ts'
+import { CONSTANTS, OPS, SIGNALS } from './ops.ts'
+import { isList, isText, LispError, type Ast } from './parse.ts'
 
 /**
- * Evaluates the number forms of the show in the browser: each control, and each step of a pattern.
+ * Evaluates the number forms of the Scape in the browser: each control, and each step of a pattern.
  * The picture does not come here: [[compile.ts]] turns it into code for the graphics card.
  */
 
 export type Scope = {
   /** The numbers from the music, by the names in `SIGNALS`, and `step` in a pattern. */
   signals: Readonly<Record<string, number>>
-  /** The form of another entry of the show, by its name. */
+  /** The form of another entry of the Scape, by its name. */
   lookup: (name: string) => Ast | undefined
 }
 
@@ -35,7 +36,11 @@ export function evalNumber(ast: Ast, scope: Scope, depth = 0): number {
   const [head, ...rest] = ast
   if (typeof head !== 'string') throw new LispError('A list must start with the name of a function.')
   const op = OPS[head]
-  if (!op) throw new LispError(`"${head}" is not a number function.`)
+  if (!op) {
+    const expanded = expandWord(ast, scope.lookup)
+    if (expanded !== undefined) return evalNumber(expanded, scope, depth + 1)
+    throw new LispError(`"${head}" is not a number function.`)
+  }
   if (rest.length < op.min || rest.length > op.max) throw new LispError(`"${head}" has the wrong number of arguments.`)
   return op.js(...rest.map((item) => evalNumber(item, scope, depth + 1)))
 }

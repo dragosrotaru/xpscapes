@@ -1,7 +1,0 @@
-(saw :notes (if (= step 0) harmony 0)
-     :when (* space (if (= step 0) (= (mod (floor partbar) 2) 0)
-              (* (= step 12) (= (mod (floor partbar) 2) 1) (> part 0.45))))
-     :octave -1 :chord (0 4 7) :gate (if (= step 0) 5.5 2.4)
-     :tone (+ 0.16 (* 0.19 part)) :res 0.16 :decay 0.48
-     :level (+ 0.17 (* 0.06 freeplay)) :hall 0.44 :pump 0.38
-     :in (declare verified authority justcause freeplay))

@@ -1,5 +1,0 @@
-; The horse and its rider, from the photographs of Eadweard Muybridge (1878).
-; The number after :frame picks the photograph: one gallop for each beat. With no music, it runs by the clock.
-(move 0 (+ -0.47 (* 0.015 kick))
-  (zoom 0.55
-    (image assets/horse :frame (* rider/frames (+ beat (* 2.2 real (- 1 playing)))))))

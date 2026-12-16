@@ -1,1 +1,0 @@
-(clap :when (= step 8) :decay 0.14 :tone 0.35 :level 0.48 :hall 0.23 :in (apophenia declare home verified justcause freeplay authority resources))

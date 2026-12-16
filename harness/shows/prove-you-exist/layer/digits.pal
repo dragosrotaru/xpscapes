@@ -1,6 +1,0 @@
-; The two digits of the score, in the gap of the cards card/score and card/house. Each digit is a tenth of the
-; column card/digits: the move brings the right one to the line, and the fade hides the others.
-(fade (smoothstep 0.26 0.22 (abs (+ y 0.07)))
-  (stack
-    (move -0.17 (- -0.07 (* 4.6 (- 0.45 (* 0.1 (floor (/ score 10)))))) (zoom 4.6 card/digits))
-    (move 0.17 (- -0.07 (* 4.6 (- 0.45 (* 0.1 (mod score 10))))) (zoom 4.6 card/digits))))

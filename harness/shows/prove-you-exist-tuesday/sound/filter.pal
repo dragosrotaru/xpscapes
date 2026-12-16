@@ -1,5 +1,0 @@
-; The mix is dark in the dream and after the show, and opens through a build. At the end it closes again.
-(if (> tuesday 0.5) (+ 0.35 (* 0.65 (smoothstep 0 12 partbar)))
-  (if (> aftercare 0.5) (+ 0.4 (* 0.4 part))
-    (if (> remembrance 0.5) (- 1 (* 0.75 part))
-      (if (> (+ delivered talent offair) 0.5) (+ 0.45 (* 0.55 part)) 1))))

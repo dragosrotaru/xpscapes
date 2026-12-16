@@ -1,1 +1,0 @@
-(sweep :when (* (= step 0) (= (mod (floor partbar) 4) 0)) :down 1 :bars 4 :level 0.095 :tone 0.12 :res 0.12 :hall 0.65 :in (tide))

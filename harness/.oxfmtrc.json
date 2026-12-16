@@ -5,5 +5,5 @@
   "semi": false,
   "tabWidth": 2,
   "printWidth": 120,
-  "ignorePatterns": ["dist", "node_modules", "**/*.min.js"]
+  "ignorePatterns": ["dist", "node_modules"]
 }

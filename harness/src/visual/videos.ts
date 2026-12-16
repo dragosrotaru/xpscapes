@@ -4,7 +4,7 @@ import type { LiveEnv } from '../live/env'
 import type { Renderer } from './renderer'
 
 /**
- * Plays the video files of the show, for the layer `(video name)`.
+ * Plays the video files of the Scape, for the layer `(video name)`.
  * Each video plays in a loop with no sound, and each new frame goes to the graphics card.
  */
 

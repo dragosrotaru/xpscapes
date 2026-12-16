@@ -1,2 +1,0 @@
-; The second harmonica phrase: long chords, 8 bars after the first.
-(sample assets/harmonica-b :when (x . . . . . . . . . . . . . . .) :level 0.4 :hall 0.7)

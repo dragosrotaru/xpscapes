@@ -5,7 +5,7 @@ import { hitAt, inPart, noteOf, numberOf, readInstrument } from './band'
 import type { LiveEnv } from './env'
 import { readSong, sceneOfPart, songNumbers } from './song'
 
-/** A show with only what the band and the song read. */
+/** A Scape with only what the band and the song read. */
 function show(entries: Record<string, string>, sounds: string[] = ['assets/whinny']) {
   const faults = new Map<string, string>()
   const env = {
@@ -22,6 +22,43 @@ function show(entries: Record<string, string>, sounds: string[] = ['assets/whinn
 const SOUND = { root: 5, scale: 'aeolian' } as Sound
 
 describe('band', () => {
+  it('gives a growl its wobble and a pad its attack', () => {
+    const { env, scope, faults } = show({
+      'band/growl': '(growl :notes (0) :wobble (* 2 step) :res 0.6)',
+      'band/pad': '(pad :notes (0) :attack 2 :chord (0 2 4))',
+    })
+    const growl = readInstrument(env, 'band/growl')!
+    const pad = readInstrument(env, 'band/pad')!
+    expect(faults.size).toBe(0)
+    // The growl plays in the octave of C2 (36): F is 41.
+    const low = noteOf(growl, hitAt(growl, 3, scope({ step: 3 }))!, SOUND, 0.1, scope({ step: 3 }))
+    expect([low.midi, low.parameters.wobble, low.parameters.attack]).toEqual([41, 6, undefined])
+    // The attack is 0 to 1, as the other sound options.
+    expect(noteOf(pad, hitAt(pad, 0, scope())!, SOUND, 0.1, scope()).parameters.attack).toBe(1)
+  })
+  it('keeps custom parameters local to the declaring voice', () => {
+    const { env, faults } = show({ 'band/bell': '(bell :notes (0) :wobble 1)' })
+    expect(readInstrument(env, 'band/bell')).toBeUndefined()
+    expect(faults.get('band/bell')).toMatch(/wobble/)
+  })
+  it('responds when a sample arrives, disappears or belongs to another Scape', () => {
+    const sounds: string[] = []
+    const entries = { 'band/shared': '(sample assets/horn :when (x .))' }
+    const { env, faults } = show(entries, sounds)
+    // Use a stable AST like LiveEnv, so a changed asset is the only invalidation.
+    const form = parse(entries['band/shared'])
+    Object.assign(env, { form: () => form })
+    const read = () => readInstrument(env, 'band/shared')
+    expect(read()).toBeUndefined()
+    sounds.push('assets/horn')
+    expect(read()?.sound).toBe('assets/horn')
+    expect(faults.size).toBe(0)
+    const other = show(entries, []).env
+    Object.assign(other, { form: () => form })
+    expect(readInstrument(other, 'band/shared')).toBeUndefined()
+    sounds.pop()
+    expect(read()).toBeUndefined()
+  })
   it('reads an instrument, its options and its parts', () => {
     const { env, scope, faults } = show({ 'band/donk': '(donk :notes (. . 0 .) :level (* 2 kick) :in (peak dusk))' })
     const donk = readInstrument(env, 'band/donk')!
@@ -67,7 +104,7 @@ describe('band', () => {
     expect(hitAt(acid, 7, scope())).toEqual({ degree: 5, accent: false, slide: true })
   })
 
-  it('gives a note its pitch from the key and the scale of the show', () => {
+  it('gives a note its pitch from the key and the scale of the Scape', () => {
     const { env, scope } = show({ 'band/stab': '(saw :notes (0 7) :octave -1 :chord (0 2 4) :gate 2 :bars 4)' })
     const stab = readInstrument(env, 'band/stab')!
     const note = noteOf(stab, hitAt(stab, 1, scope())!, SOUND, 0.1, scope())
@@ -77,21 +114,6 @@ describe('band', () => {
     expect(note.chord).toEqual([0, 3, 7])
     expect(note.gate).toBe(2)
     expect(note.seconds).toBeCloseTo(6.4)
-  })
-
-  it('gives a growl its wobble and a pad its attack', () => {
-    const { env, scope, faults } = show({
-      'band/growl': '(growl :notes (0) :wobble (* 2 step) :res 0.6)',
-      'band/pad': '(pad :notes (0) :attack 2 :chord (0 2 4))',
-    })
-    const growl = readInstrument(env, 'band/growl')!
-    const pad = readInstrument(env, 'band/pad')!
-    expect(faults.size).toBe(0)
-    // The growl plays in the octave of C2 (36): F is 41.
-    const low = noteOf(growl, hitAt(growl, 3, scope({ step: 3 }))!, SOUND, 0.1, scope({ step: 3 }))
-    expect([low.midi, low.wobble, low.attack]).toEqual([41, 6, 0.3])
-    // The attack is 0 to 1, as the other sound options.
-    expect(noteOf(pad, hitAt(pad, 0, scope())!, SOUND, 0.1, scope()).attack).toBe(1)
   })
 
   it('refuses an instrument with no kind, no pattern, an option that it does not have, or no sound file', () => {
@@ -109,6 +131,10 @@ describe('band', () => {
 })
 
 describe('song', () => {
+  it('selects the palette of a part when a journey names one', () => {
+    const { env } = show({ journey: '((dawn scene/dawn fade night))' })
+    expect(sceneOfPart(env, 'dawn')).toEqual({ scene: 'scene/dawn', change: 'fade', palette: 'night' })
+  })
   it('gives the numbers of the part that plays', () => {
     const { env } = show({ song: '((dawn 2) (peak 4))' })
     const song = readSong(env)
@@ -128,10 +154,5 @@ describe('song', () => {
     expect(sceneOfPart(env, 'dawn')).toEqual({ scene: 'scene/dawn', change: undefined })
     expect(sceneOfPart(env, 'peak')).toEqual({ scene: 'scene/peak', change: 'zoom' })
     expect(sceneOfPart(env, 'dusk')).toBeUndefined()
-  })
-
-  it('gives the palette of a part when the journey names one', () => {
-    const { env } = show({ journey: '((dawn scene/dawn fade night))' })
-    expect(sceneOfPart(env, 'dawn')).toEqual({ scene: 'scene/dawn', change: 'fade', palette: 'night' })
   })
 })

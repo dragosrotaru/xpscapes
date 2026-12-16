@@ -1,4 +1,0 @@
-; A Mandelbulb that turns over the land. Its form changes slowly, and it comes closer on each kick.
-(stack
-  (land :seed 5 :forward (* 6 time) :eye 30 :dusk 0.8 :water 0.4)
-  (bulb :power (+ 7 (* 2 (sin (* 0.1 time)))) :far (- 2.8 (* 0.2 kick)) :shift (* 0.02 time)))

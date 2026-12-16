@@ -1,3 +1,0 @@
-(if fall (< partbar 46)
- (if bloom (if (< partbar 64) (< (mod partbar 16) 15.5) (< partbar 79))
-  (if exhale (< partbar 20) 1)))

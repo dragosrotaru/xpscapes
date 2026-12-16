@@ -1,2 +1,0 @@
-(pad :notes 0 :chord (0 4 8 11) :when (* opening (= step 0) (= (mod (floor partbar) 4) 0))
- :attack 1 :gate 53 :decay 1 :tone (+ 0.12 (* 0.24 part)) :hall 0.86 :level 0.29 :in (inhale exhale))

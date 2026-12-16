@@ -1,2 +1,0 @@
-; The trails fly toward us in the drops, a little more on each kick.
-(+ (* 0.008 verified) (* 0.014 justcause) (* 0.01 freeplay) (* 0.012 talent part) (* 0.004 kick))

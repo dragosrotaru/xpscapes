@@ -1,7 +1,7 @@
 import type { LiveEnv } from '../live/env'
 
 /**
- * The sound files of the show, ready to play. A file loads the first time that something asks for it,
+ * The sound files of the Scape, ready to play. A file loads the first time that something asks for it,
  * so the first hit of a new sample can be silent.
  */
 export class SampleBank {

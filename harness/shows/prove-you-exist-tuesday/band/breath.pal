@@ -1,2 +1,0 @@
-(vox :notes 0 :when (* (= (mod (floor partbar) 8) 7) (= step 12))
-     :octave -1 :gate 1.3 :tone 0.39 :attack 0.02 :decay 0.23 :level 0.12 :hall 0.38 :in (verified justcause freeplay delivered talent offair))

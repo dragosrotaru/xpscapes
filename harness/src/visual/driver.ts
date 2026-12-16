@@ -3,7 +3,7 @@ import { readSong, songNumbers, type Part } from '../live/song'
 import { wallNow, type Message } from '../shared/bus'
 import { STEPS, type Track } from '../shared/state'
 
-/** 29 vec4f: the struct U in [[lib.wgsl]]. The renderer writes the 8 lines of `img`. */
+/** 29 vec4f: the struct U in [[../../../plugins/visuals/lib.wgsl]]. The renderer writes the 8 lines of `img`. */
 export const UNIFORM_FLOATS = 116
 export const IMAGES_AT = 80
 const CHANGE_AT = 112
@@ -44,7 +44,7 @@ function hexToLinear(hex: string): [number, number, number] {
 }
 
 /**
- * Turns the messages from the control window and the entries of the show into the numbers that the picture reads.
+ * Turns the messages from the control window and the entries of the Scape into the numbers that the picture reads.
  * The control window (for its preview) and the TV window each have one.
  */
 export class VisualDriver {
@@ -56,8 +56,8 @@ export class VisualDriver {
   /** The entries that the picture reads, by slot. The picture host owns this list. */
   slots: readonly string[] = []
   /**
-   * The numbers from the music, by the names of the show language. This object changes on each frame.
-   * The entries of the show are evaluated with it.
+   * The numbers from the music, by the names of the Scape language. This object changes on each frame.
+   * The entries of the Scape are evaluated with it.
    */
   readonly signals: Record<string, number> = {}
 
@@ -136,7 +136,7 @@ export class VisualDriver {
     this.change = 1
   }
 
-  /** The colours of the palette that the show names, when they changed. */
+  /** The colours of the palette that the Scape names, when they changed. */
   private readPalette(): void {
     const name = this.env.word('look/palette', 'wine')
     const colors = this.env.texts4(`palette/${name}`) ?? FALLBACK_PALETTE
@@ -258,7 +258,7 @@ export class VisualDriver {
     u.set([this.strobe ? 1 : 0, this.blackout, this.rise, this.drop], 28)
     u.set(this.colors, 32)
     for (let i = 0; i < this.slots.length; i++) {
-      // A slot is an entry of the show, or a number that only this driver knows, as the part of the song.
+      // A slot is an entry of the Scape, or a number that only this driver knows, as the part of the song.
       const name = this.slots[i]!
       u[SLOTS_AT + i] = env.form(name) === undefined ? (s[name] ?? 0) : env.number(name, s, 0)
     }

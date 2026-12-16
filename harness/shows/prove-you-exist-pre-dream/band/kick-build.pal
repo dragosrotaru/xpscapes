@@ -1,2 +1,0 @@
-(kick :when (* space (if (< partbar 4) (= step 0) (= (mod step 4) 0)))
-      :tone 0.06 :decay 0.28 :level (+ 0.18 (* 0.24 part)) :in (delivered talent offair))

@@ -1,3 +1,0 @@
-(donk :notes (. . 7 . 4 . . 7 . 4 . . 7 . 3 .  . . 7 . 4 . 3 . . 4 . 7 . . 4 .)
-      :tone (+ 0.06 (* 0.1 (sin bars)) 0.06) :drive 0.12 :decay 0.44
-      :level (* space (+ 0.21 (* 0.09 (sin (* 3 bars))))) :echo 0.14 :pan (* 0.3 (sin bars)) :in (apophenia declare home verified justcause freeplay authority resources delivered talent offair))

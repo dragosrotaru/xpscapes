@@ -1,3 +1,0 @@
-(pad :notes harmony :when (* (= step 0) (= (mod (floor partbar) 2) 0))
-     :chord (0 4 8) :attack 0.58 :decay 0.42 :gate 26 :tone 0.19
-     :level (if (+ verified justcause freeplay) 0.11 0.23) :hall 0.64 :pump 0.42)

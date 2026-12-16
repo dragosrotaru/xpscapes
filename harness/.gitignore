@@ -1,3 +1,3 @@
 /dist/
-# The show that plays. The server makes it from shows/thermae when it is absent.
+# Preserve untracked edits in checkouts that used the old live folder.
 /live/

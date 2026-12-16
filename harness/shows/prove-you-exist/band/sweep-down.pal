@@ -1,3 +1,0 @@
-; A noise that falls at the start of a part.
-(sweep :when (if (< partbar 0.03) (= step 0) 0) :down 1 :bars 2 :level 0.32 :hall 0.4
-       :in (apophenia declare aftercare home resources remembrance))

@@ -1,5 +1,0 @@
-; A dome that turns, seen through a ring of gold light.
-(stack
-  (rotate (* 0.05 time) (oculus :panels 16))
-  (light (* (+ 0.2 kick) (smoothstep 0.08 0 (abs (- r (+ 0.6 (* 0.1 (sin (* 2 time)))))))))
-  (fade 0.5 (kaleid 6 (garden))))

@@ -1,3 +1,0 @@
-; The choir of the ritual: three voices on "ah" sing the chord, one each two bars.
-(vox :notes (if (* (= step 0) (= (mod (floor partbar) 2) 0)) (+ harmony 4) -1)
-     :gate 30 :tone 0.48 :attack 0.6 :decay 0.7 :level 0.22 :hall 0.85 :pan 0.4 :in (authority aftercare))

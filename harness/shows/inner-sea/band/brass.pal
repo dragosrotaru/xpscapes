@@ -1,2 +1,0 @@
-(saw :notes root :when (* opening (= step 0) (= (mod (floor partbar) 4) 0))
- :chord (0 4 7) :octave -1 :gate 7 :decay 0.8 :tone 0.19 :res 0.14 :pump 0.57 :level 0.22 :hall 0.59 :in (bloom))

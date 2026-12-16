@@ -2,16 +2,18 @@
   "name": "@xpscapes/harness",
   "version": "0.1.0",
   "private": true,
-  "description": "XP Scapes harness: a live music and visuals instrument in the browser. The show is a folder of small Lisp files.",
+  "description": "XP Scapes harness: a live music and visuals instrument in the browser. Each branch plays one Scape.",
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "assets": "node tools/assets.ts",
+    "scape": "node tools/scape.ts",
     "build": "vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "lint": "oxlint src/ tools/ live-server.ts",
-    "format": "oxfmt",
-    "format:check": "oxfmt --check",
+    "lint": "cd .. && oxlint -c harness/.oxlintrc.json harness/src harness/tools harness/*.ts plugins",
+    "format": "cd .. && oxfmt --config harness/.oxfmtrc.json harness plugins scripts",
+    "format:check": "cd .. && oxfmt --config harness/.oxfmtrc.json --check harness plugins scripts",
     "test": "vitest run"
   },
   "devDependencies": {

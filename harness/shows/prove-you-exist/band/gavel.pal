@@ -1,2 +1,0 @@
-; The gavel of the court: a boom and a crash each 4 bars.
-(impact :when (* (= step 0) (= (mod (floor partbar) 4) 0)) :decay 0.4 :level 0.75 :hall 0.4 :in (justcause))

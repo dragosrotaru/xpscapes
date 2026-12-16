@@ -1,4 +1,0 @@
-(blip :notes (14 . . 4 11 . 7 . . . 4 . 8 .)
- :when (* opening (> (mod partbar 8) 4))
- :tone 0.81 :octave -2 :decay 0.17 :gate 0.41 :res 0.35 :level 0.12 :echo 0.38 :pan (* 0.74 (sin (* 7 bars)))
- :in (engine fall))

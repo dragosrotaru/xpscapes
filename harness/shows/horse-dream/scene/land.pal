@@ -1,3 +1,0 @@
-; A land that the numbers make: mountains with snow, woods, and lakes. The camera flies over it.
-; Change :seed for a new land.
-(land :seed 3 :forward (* 14 time) :eye 22 :turn (* 0.3 (sin (* 0.07 time))))
