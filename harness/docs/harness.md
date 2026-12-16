@@ -54,6 +54,28 @@ The remote reads the same files as the control window. It has the same instrumen
 | `band/<name>`                              | One instrument of the band. Each one gets a row in the control window.                                                                                                                                                                   |
 | `mute/band/<name>`, `level/band/<name>`    | The mute and the loudness of an instrument, from its row                                                                                                                                                                                 |
 
+### Make a private copy with separate media
+
+Run these commands from the project root. Choose new output folders. Each parent folder must exist.
+
+```bash
+node harness/tools/assets.ts pack content ../packed --store ../media
+node harness/tools/assets.ts restore ../packed ../restored --store ../media
+```
+
+Keep both the packed folder and the media store. Use the restored folder for playback.
+This copies only `content/`. Keep the Git commit for the harness, plugins and title.
+The copy includes private files such as game notes. Do not publish the folder as a player view.
+
+The entry name stays local to the Scape. The [HyperFS file ID](../../roots/hyper-fs/src/hash-id.ts)
+uses the SHA-256 hash of the original bytes and their count. Two names can share one recording.
+The packed copy uses the three required fields of a [Git LFS pointer](https://github.com/git-lfs/git-lfs/blob/main/docs/spec.md).
+The tool does not change Git settings or contact a server. Restore checks each file against its ID.
+On a file system with Unix permissions, new objects are private to the owner. Restore uses the
+permissions of the pointer. Keep the store private on volumes that do not support permissions.
+On a volume without hard links, the store copies the file with exclusive access. A concurrent
+reader can fail verification until the copy is complete. Retry after the writer finishes.
+
 ## Scape branches
 
 The starter **First Light** uses a word named `swell`. In **Words**, change Length to change the cycle of the upper oscillator, the rings and the mist. The Scape branches each carry the harness version that plays their content.
