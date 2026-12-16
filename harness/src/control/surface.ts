@@ -1,4 +1,4 @@
-import { isList, type Ast } from '../lisp/parse'
+import { isList, isText, type Ast } from '../lisp/parse'
 import type { LiveEnv } from '../live/env'
 import { fileOf, patternName } from '../live/sound'
 import { SLOT_NAMES, TRACKS } from '../shared/state'
@@ -19,6 +19,21 @@ export function surfaceOf(env: Pick<LiveEnv, 'names' | 'form'>, slot: number) {
   const synths = under('synth')
   const words = under('words')
   const picture = entries.has('picture')
+  const screens = under('screen').flatMap((name) => {
+    const id = name.slice('screen/'.length)
+    const form = env.form(name)
+    if (
+      !/^[a-z0-9][a-z0-9_-]*$/.test(id) ||
+      form === undefined ||
+      !isList(form) ||
+      form.length !== 2 ||
+      form[0] !== 'page' ||
+      !isText(form[1]!) ||
+      !form[1].text.trim()
+    )
+      return []
+    return [{ title: form[1].text.trim(), url: '/screens/' + id + '/index.html' }]
+  })
   const scenes = under('scene')
   const palettes = under('palette')
   const audio = !!(slots.length || band.length || players.length || entries.has('sound/pad'))
@@ -82,6 +97,7 @@ export function surfaceOf(env: Pick<LiveEnv, 'names' | 'form'>, slot: number) {
     band,
     players,
     picture,
+    screens,
     scenes,
     palettes,
     audio,
