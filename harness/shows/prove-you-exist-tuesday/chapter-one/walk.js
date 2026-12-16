@@ -143,14 +143,14 @@ function render(b) {
     actor(b, camera.position)
     templeTime(b)
     corridor(b)
-    if (descent) atmosphere(0x010105, 0.065, 0.04, 0)
-    else if (b >= 146) atmosphere(0x231f25, 0.066, 0.55, 1.1)
-    else if (b >= 101) atmosphere(0x675749, 0.069, 0.77, 1.2)
-    else atmosphere(0xc5a686, 0.064, 1.1, 3.1)
+    if (descent) atmosphere(0x090c12, 0.055, 0.08, 0)
+    else if (b >= 146) atmosphere(0x272a30, 0.035, 0.42, 1.4)
+    else if (b >= 101) atmosphere(0x77766f, 0.032, 0.5, 1.8)
+    else atmosphere(0x8d9697, 0.027, 0.58, 2.2)
   } else {
     abyss.visible = false
     morning(b)
-    atmosphere(0xffedd2, 0.07, 1.24, 1.8)
+    atmosphere(0xb8b2a4, 0.025, 0.72, 1.7)
   }
   blink.style.opacity = blackout
     ? 1

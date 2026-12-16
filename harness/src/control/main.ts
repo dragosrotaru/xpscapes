@@ -371,7 +371,9 @@ async function start(): Promise<void> {
     step: 1,
     format: (v) => `${Math.round(v)}`,
   })
-  bound(transport, 'swing', 'Swing', 'Moves each second 16th note later, for a looser groove', { max: 0.6 })
+  bound(transport, 'swing', 'Swing', 'Moves each second 16th note later, for a looser groove', {
+    max: 0.6,
+  })
   const keySelect = select(
     'The key of the bass and the lyre. Entry: key',
     KEYS.map((value) => ({ value, label: value.toUpperCase() })),
@@ -441,6 +443,20 @@ async function start(): Promise<void> {
     }, TV_MUST_ANSWER_MS)
   }
 
+  async function openChapterOne(): Promise<void> {
+    let features = 'popup,width=1280,height=720'
+    try {
+      const details = await window.getScreenDetails?.()
+      const other = details?.screens.find((screen) => screen !== details.currentScreen)
+      if (other)
+        features = `popup,left=${other.availLeft},top=${other.availTop},width=${other.availWidth},height=${other.availHeight}`
+    } catch {
+      // Permission refused: the window opens on this display, and the user moves it.
+    }
+    const opened = window.open('/shows/prove-you-exist-tuesday/chapter-one/index.html', 'rave-output', features)
+    showFault(opened ? '' : 'The browser blocked the dream walkthrough. Click "Open Chapter One on TV" again.')
+  }
+
   // The address of the remote page, for a phone on the same network. The server knows the address of this computer.
   const remoteBox = el('div', 'remote-link hidden')
   remoteBox.title = 'Open this address on a phone or a second laptop on the same network.'
@@ -467,6 +483,12 @@ async function start(): Promise<void> {
         'tv-open',
         'Opens the window for the TV. Click in it for full screen.',
         () => void openTv(),
+      ),
+      button(
+        'Open Chapter One on TV',
+        'tv-open',
+        'Opens Mara’s dream walkthrough on the TV display.',
+        () => void openChapterOne(),
       ),
       tvStatus,
     ),

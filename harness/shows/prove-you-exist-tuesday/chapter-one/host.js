@@ -1,5 +1,7 @@
 import {
   T,
+  form,
+  contact,
   PI,
   scene,
   v,
@@ -33,6 +35,7 @@ box(lift, black, 0, 0.38, 0, 1.39, 0.18, 2.1)
 box(lift, amber, 0, 1, -0.7, 1.37, 0.4, 0.78)
 box(lift, black, 0, 1, -0.21, 0.74, 0.22, 0.55)
 box(lift, black, 0, 1.29, -0.45, 0.76, 0.66, 0.12)
+contact(lift, 0, 0.008, 0, 2.6, 3.65)
 const wheels = []
 for (const s of [-1, 1]) {
   for (const z of [-0.72, 0.76]) {
@@ -67,52 +70,137 @@ mesh(lift, new T.TorusGeometry(0.201, 0.019, 8, 28), black, 0, 1.36, 0.34).rotat
 label(lift, '07', -0.696, 0.67, -0.42, 0.41, 0.26, null, '#252120', 'Arial').rotation.y = -PI / 2
 const beacon = cyl(lift, flat(0xff9223), -0.49, 2.74, -0.45, 0.09, 0.23)
 const body = group(host, 0, 1.04, 0)
-ball(body, black, 0, 0.31, 0, 0.298, 0.413, 0.168)
-mesh(body, new T.CylinderGeometry(0.32, 0.236, 0.68, 32), vest, 0, 0.31, 0).scale.z = 0.69
-for (const y of [0.14, 0.24]) cyl(body, tape, 0, y, 0, 0.25 + y * 0.135, 0.047).scale.z *= 0.715
-box(body, black, 0, 0.33, 0.198, 0.045, 0.66, 0.026)
-for (let i = 0; i < 27; i++) box(body, steel, 0, 0.041 + 0.022 * i, 0.214, 0.014, 0.006, 0.004)
-box(body, vest, -0.14, 0.36, 0.175, 0.158, 0.145, 0.035)
-box(body, black, -0.14, 0.41, 0.196, 0.14, 0.009, 0.005)
-box(body, black, 0.138, 0.419, 0.18, 0.136, 0.072, 0.029)
-label(body, 'HOST', 0.138, 0.42, 0.196, 0.122, 0.053, '#282326', '#edeadd', 'Arial')
-cyl(body, black, 0, 0.684, 0, 0.159, 0.054).scale.z *= 0.87
-for (const s of [-1, 1]) rod(body, tape, [s * 0.145, 0.16, 0.157], [s * 0.192, 0.65, 0.17], 0.029)
-cyl(body, skin, 0, 0.72, -0.02, 0.108, 0.2)
-const head = group(body, 0, 0.943, 0.044)
-const geo = new T.SphereGeometry(1, 72, 52),
-  pos = geo.attributes.position
-for (let i = 0; i < pos.count; i++) {
-  let x = pos.getX(i),
-    y = pos.getY(i),
-    z = pos.getZ(i)
-  geo.attributes.uv.setXY(i, 0.5 + x * 0.433, 0.51 + y * 0.477)
-  let nose = 0.043 * Math.exp(-x * x * 37 - (y + 0.14) ** 2 * 12)
-  pos.setXYZ(i, x * 0.157 * (1 - 0.12 * Math.max(0, -y)), y * 0.194, z * 0.165 + (z > 0 ? nose : 0))
-}
-mesh(head, geo, mat(0xffffff, { map: texture('host.png') }))
-ball(head, hair, 0, 0.032, -0.053, 0.163, 0.173, 0.147)
-for (const s of [-1, 1]) ball(head, skin, s * 0.153, -0.021, 0, 0.023, 0.04, 0.02)
-const smoke = group(head, 0.035, -0.07, 0.149)
-rod(smoke, mat(0xeae1ce), [0, 0, 0], [0.09, -0.024, 0.081], 0.007)
-ball(smoke, flat(0xff6610), 0.09, -0.024, 0.081, 0.008)
+const cloth = texture('vest.png')
+const jacket = mat(0xfffdfa, { map: cloth, bumpMap: cloth, bumpScale: 0.007, roughness: 0.86 })
+const neck = mat(0x995a41, { roughness: 0.8 })
+form(body, neck, [
+  [0.55, 0.144, 0.108],
+  [0.674, 0.135, 0.102],
+  [0.741, 0.105, 0.083, -0.002],
+  [0.796, 0.093, 0.083, 0.006],
+  [0.85, 0.102, 0.09, 0.017],
+])
+const coat = form(
+  body,
+  jacket,
+  [
+    [-0.089, 0.293, 0.196],
+    [-0.06, 0.301, 0.197],
+    [0.005, 0.282, 0.189],
+    [0.07, 0.263, 0.188],
+    [0.115, 0.269, 0.194],
+    [0.149, 0.255, 0.189],
+    [0.193, 0.26, 0.195],
+    [0.24, 0.251, 0.186],
+    [0.278, 0.252, 0.19],
+    [0.307, 0.243, 0.188],
+    [0.354, 0.251, 0.19],
+    [0.396, 0.267, 0.192],
+    [0.425, 0.284, 0.201],
+    [0.46, 0.289, 0.2],
+    [0.52, 0.307, 0.194],
+    [0.578, 0.322, 0.177],
+    [0.617, 0.312, 0.154],
+    [0.636, 0.271, 0.143],
+    [0.666, 0.212, 0.121],
+    [0.687, 0.143, 0.106],
+    [0.691, 0.097, 0.092],
+  ],
+  0.006,
+  72,
+)
+form(
+  body,
+  black,
+  [
+    [0.651, 0.155, 0.128],
+    [0.679, 0.141, 0.121],
+    [0.699, 0.114, 0.112],
+    [0.697, 0.097, 0.093],
+  ],
+  0.002,
+)
+
+import { portrait } from './portrait.js'
+const { head, expression } = portrait(body)
+const bounce = light(body, 0xffeddc, 0.33, 0.32, 1.08, 0.49, 1.08)
 const legs = [],
   arms = []
 for (const s of [-1, 1]) {
-  const hip = group(host, s * 0.145, 1.04, 0),
+  const hip = group(host, s * 0.126, 1.04, 0),
     knee = group(hip, 0, -0.47, 0)
-  cyl(hip, denim, 0, -0.22, 0, 0.124, 0.55)
-  cyl(knee, denim, 0, -0.224, 0, 0.103, 0.482)
+  form(
+    hip,
+    denim,
+    [
+      [-0.54, 0.099, 0.105],
+      [-0.49, 0.118, 0.129],
+      [-0.432, 0.107, 0.114],
+      [-0.31, 0.116, 0.125],
+      [-0.218, 0.128, 0.146],
+      [-0.1, 0.13, 0.141],
+      [0.038, 0.133, 0.135],
+    ],
+    0.006,
+  )
+  form(
+    knee,
+    denim,
+    [
+      [-0.49, 0.095, 0.099],
+      [-0.435, 0.114, 0.114],
+      [-0.4, 0.103, 0.098],
+      [-0.37, 0.115, 0.106],
+      [-0.3, 0.1, 0.11],
+      [-0.15, 0.11, 0.126],
+      [-0.06, 0.104, 0.12],
+      [0, 0.11, 0.113],
+    ],
+    0.006,
+  )
   ball(knee, black, 0, -0.49, 0.055, 0.112, 0.08, 0.185)
   legs.push({ hip, knee, s })
-  const shoulder = group(body, s * 0.316, 0.565, 0)
-  ball(shoulder, black, 0, -0.061, 0, 0.129, 0.188, 0.133)
-  cyl(shoulder, skin, 0, -0.24, 0, 0.085, 0.24)
+  const shoulder = group(body, s * 0.278, 0.57, 0)
+  form(
+    shoulder,
+    black,
+    [
+      [-0.225, 0.105, 0.11],
+      [-0.219, 0.108, 0.115],
+      [-0.205, 0.11, 0.114],
+      [-0.18, 0.105, 0.119],
+      [-0.12, 0.117, 0.121],
+      [-0.06, 0.119, 0.124],
+      [0.012, 0.102, 0.115],
+      [0.062, 0.081, 0.096, 0, -s * 0.028],
+      [0.091, 0.048, 0.065, 0, -s * 0.062],
+      [0.105, 0.006, 0.022, 0, -s * 0.105],
+    ],
+    0.004,
+  )
+  form(shoulder, neck, [
+    [-0.38, 0.052, 0.054],
+    [-0.34, 0.063, 0.069],
+    [-0.28, 0.079, 0.086],
+    [-0.21, 0.093, 0.102],
+    [-0.15, 0.105, 0.105],
+  ])
   const elbow = group(shoulder, 0, -0.35, 0)
-  ball(elbow, skin, 0, -0.142, 0, 0.078, 0.221, 0.078)
-  const palm = hand(elbow, skin, 0, -0.37, 0)
+  form(elbow, neck, [
+    [-0.358, 0.038, 0.042],
+    [-0.29, 0.042, 0.047],
+    [-0.22, 0.052, 0.05],
+    [-0.13, 0.068, 0.064],
+    [-0.085, 0.072, 0.071],
+    [-0.04, 0.068, 0.069],
+    [0.015, 0.06, 0.066],
+    [0.062, 0.043, 0.055],
+  ])
+
+  const palm = hand(elbow, neck, 0, -0.38, 0)
   palm.rotation.z = PI
-  palm.scale.setScalar(1.23)
+  palm.scale.set(s * 1.19, 1.19, 1.19)
+  palm.rotation.y = s * 0.76
   arms.push({ shoulder, elbow, s })
 }
 export function actor(b, cam) {
@@ -169,7 +257,12 @@ export function actor(b, cam) {
     seat * (-0.36 + 0.23 * Math.sin(0.51 * b)) +
     0.56 * ease(73, 76, b) * (1 - ease(78, 80, b)) -
     0.7 * ease(159, 161, b) * (1 - ease(164, 166, b))
-  head.rotation.x = 0.14 * (1 - seat) + 0.055 * Math.sin(b * 0.62) + 0.32 * ease(187, 188, b)
+  coat.scale.z = 1 + 0.023 * Math.sin(b * 3.1)
+  head.rotation.x =
+    0.14 * (1 - seat) +
+    0.31 * ease(26, 29, b) * (1 - ease(36, 40, b)) +
+    0.055 * Math.sin(b * 0.62) +
+    0.52 * ease(187, 188, b)
   body.rotation.x = 0.29 * ease(36, 39, b) * (1 - ease(40, 42, b)) + 0.23 * ease(159, 161, b) * (1 - ease(164, 166, b))
   for (const { hip, knee, s } of legs) {
     const a =
@@ -184,9 +277,10 @@ export function actor(b, cam) {
   for (const { shoulder, elbow, s } of arms) {
     const reach = s === 1 ? ease(36, 39, b) * (1 - ease(40, 42, b)) + ease(160, 162, b) * (1 - ease(164, 166, b)) : 0
     shoulder.rotation.x = -0.52 * seat - 0.83 * reach
-    shoulder.rotation.z = s * (0.15 + 0.91 * ease(108, 110, b) * (1 - ease(113, 115, b)) * (s === 1 ? 1 : 0))
-    elbow.rotation.x = -0.91 * seat - 0.22
+    shoulder.rotation.z = s * (0.13 + 0.91 * ease(108, 110, b) * (1 - ease(113, 115, b)) * (s === 1 ? 1 : 0))
+    elbow.rotation.x = -0.78 * seat - 0.34 + 0.064 * Math.sin(2 * b + s)
   }
-  smoke.visible = b < 136
+  expression(b)
+  bounce.intensity = b > 140 ? 0.22 : 0.33
   beacon.material.color.setHex(b < 143 && Math.cos(b * 13) > 0.2 ? 0xffae38 : 0x653111)
 }

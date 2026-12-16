@@ -30,13 +30,13 @@ import {
 export const temple = group(scene)
 let seed = 471
 export const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647
-const floor = stone(0xcb8b5d)
+const floor = stone(0x9e9182, 0.9)
 floor.map = floor.map.clone()
-floor.map.repeat.set(3, 18)
+floor.map.repeat.set(5, 26)
 box(temple, floor, 0, -0.1, -13, 15, 0.2, 40)
-const grout = mat(0x82593e)
-for (let i = -7; i < 8; i++) box(temple, grout, i, 0.001, -13, 0.01, 0.002, 40)
-for (let i = -32; i < 6; i++) box(temple, grout, 0, 0.001, i, 15, 0.002, 0.011)
+const grout = mat(0x514a43, { roughness: 1 })
+for (let i = -7; i < 8; i++) box(temple, grout, i, 0.002, -13, 0.025, 0.007, 40)
+for (let i = -32; i < 6; i++) box(temple, grout, 0, 0.002, i, 15, 0.007, 0.025)
 const pillar = new T.CylinderGeometry(0.416, 0.495, 6.15, 128)
 let p = pillar.attributes.position
 for (let i = 0; i < p.count; i++) {
@@ -63,6 +63,22 @@ for (let s of [-1, 1]) {
   for (let y of [0.38, 0.55, 2.7, 5.7]) box(temple, y === 0.55 ? gold : ivory, s * 5.73, y, -10, 0.3, 0.11, 31)
 }
 for (let z = 4; z > -25; z -= 4) box(temple, ivory, 0, 7.55, z, 12, 0.5, 0.86)
+for (let z = 4; z > -29; z -= 4) {
+  box(temple, mat(0x807463, { roughness: 0.95 }), 0, 7.22, z - 1.9, 11.2, 0.08, 0.08)
+  for (const x of [-5.2, -2.6, 0, 2.6, 5.2]) {
+    box(temple, mat(0x786a59, { roughness: 0.92 }), x, 7.24, z, 0.075, 0.065, 3.6)
+  }
+}
+// Broad side-wall bays, shallow mouldings and socket blocks make the colonnade read as built architecture.
+for (const side of [-1, 1]) {
+  for (let z = 2; z >= -26; z -= 8) {
+    box(temple, mat(0x8a7e6c, { roughness: 0.94 }), side * 5.74, 3.65, z - 2, 0.13, 6.55, 0.11)
+    box(temple, mat(0x73695e, { roughness: 0.96 }), side * 5.68, 3.4, z - 2, 0.12, 4.8, 0.08)
+    box(temple, mat(0xb6a58a, { roughness: 0.86 }), side * 5.58, 3.4, z - 2, 0.08, 4.45, 0.055)
+    box(temple, mat(0x756858, { roughness: 0.95 }), side * 5.48, 0.34, z - 2, 0.28, 0.16, 7.2)
+  }
+}
+
 for (let i = 0; i < 6; i++) {
   let shaft = box(
     temple,
@@ -119,15 +135,15 @@ fetch('/live/file/assets/goddess.stl')
     again.position.set(-1.66, 0, -21.8)
     temple.add(again)
   })
-light(temple, 0xffdea9, 11, -1.7, 4, -3)
-light(temple, 0xffcc85, 4, 0.6, 2.7, -3.65)
+light(temple, 0xffd59a, 7, -1.7, 4, -3)
+light(temple, 0xffbd78, 2.4, 0.6, 2.7, -3.65)
 const motes = new T.BufferGeometry(),
   dust = []
-for (let i = 0; i < 2400; i++) dust.push(rand() * 10 - 5, rand() * 6, rand() * 28 - 25)
+for (let i = 0; i < 720; i++) dust.push(rand() * 10 - 5, rand() * 6, rand() * 28 - 25)
 motes.setAttribute('position', new T.Float32BufferAttribute(dust, 3))
 const air = new T.Points(
   motes,
-  new T.PointsMaterial({ color: 0xffe4b4, size: 0.011, transparent: true, opacity: 0.52, depthWrite: false }),
+  new T.PointsMaterial({ color: 0xffe4b4, size: 0.018, transparent: true, opacity: 0.2, depthWrite: false }),
 )
 temple.add(air)
 const scribbles = art(temple, -5.79, 2.1, -4.4, 4, 2.3, (g, W, H) => {

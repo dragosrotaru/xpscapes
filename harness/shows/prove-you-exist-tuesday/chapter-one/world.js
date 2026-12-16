@@ -16,7 +16,7 @@ export function path(t, keys) {
   return a.slice(1).map((n, j) => n + (b[j + 1] - n) * u)
 }
 export const scene = new T.Scene(),
-  camera = new T.PerspectiveCamera(62, 1, 0.018, 110)
+  camera = new T.PerspectiveCamera(68, 1, 0.08, 125)
 scene.add(camera)
 const renderer = new T.WebGLRenderer({
   canvas: document.querySelector('canvas'),
@@ -25,7 +25,8 @@ const renderer = new T.WebGLRenderer({
 })
 renderer.toneMapping = T.ACESFilmicToneMapping
 renderer.shadowMap.enabled = true
-renderer.shadowMap.type = T.PCFShadowMap
+renderer.shadowMap.type = T.PCFSoftShadowMap
+renderer.toneMappingExposure = 1.12
 function resize() {
   camera.aspect = innerWidth / innerHeight
   camera.fov = Math.max(57, (2 * Math.atan(0.91 / camera.aspect) * 180) / PI)
@@ -36,7 +37,7 @@ function resize() {
 resize()
 addEventListener('resize', resize)
 export const draw = () => renderer.render(scene, camera)
-export const mat = (color, opts = {}) => new T.MeshStandardMaterial({ color, roughness: 0.62, ...opts })
+export const mat = (color, opts = {}) => new T.MeshStandardMaterial({ color, roughness: 0.78, ...opts })
 export const flat = (color) => new T.MeshBasicMaterial({ color })
 export function texture(name) {
   const map = new T.TextureLoader().load(new URL(name, import.meta.url).href)
@@ -45,12 +46,55 @@ export function texture(name) {
   map.anisotropy = 4
   return map
 }
+// Ring-based body forms give clothing and faces a shaped silhouette without
+// relying on high polygon counts.
+export function form(parent, material, rings, folds = 0, steps = 40) {
+  const positions = [],
+    uv = [],
+    indices = []
+  for (let j = 0; j < rings.length; j++) {
+    const [y, w, d, z = 0, x = 0] = rings[j]
+    const h = (y - rings[0][0]) / (rings.at(-1)[0] - rings[0][0])
+    for (let i = 0; i <= steps; i++) {
+      const a = (i / steps - 0.5) * 2 * PI,
+        s = Math.sin(a),
+        c = Math.cos(a)
+      const ripple =
+        folds * (Math.sin(a * 9 + 3 * h) + 0.6 * Math.sin(31 * h + 4 * s) + 0.28 * Math.cos(71 * h - 7 * s))
+      positions.push(x + (w + ripple) * s, y, z + (d + ripple) * c)
+      uv.push(0.5 + s * 0.484, h)
+      if (i && j) {
+        const k = positions.length / 3 - 1
+        indices.push(k - steps - 2, k - steps - 1, k, k - steps - 2, k, k - 1)
+      }
+    }
+  }
+  const geometry = new T.BufferGeometry()
+  geometry.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
+  geometry.setAttribute('uv', new T.Float32BufferAttribute(uv, 2))
+  geometry.setIndex(indices)
+  geometry.computeVertexNormals()
+  return mesh(parent, geometry, material)
+}
+export function contact(parent, x, y, z, w, h) {
+  const shadow = art(parent, x, y, z, w, h, (ctx, W, H) => {
+    ctx.scale(W, H)
+    const gradient = ctx.createRadialGradient(0.5, 0.5, 0, 0.5, 0.5, 0.5)
+    gradient.addColorStop(0, 'rgba(10,5,3,.88)')
+    gradient.addColorStop(0.46, 'rgba(14,7,3,.55)')
+    gradient.addColorStop(1, 'rgba(10,4,1,0)')
+    ctx.fillStyle = gradient
+    ctx.fillRect(0, 0, 1, 1)
+  })
+  shadow.rotation.x = -PI / 2
+  return shadow
+}
 const marble = texture('marble.png')
 export const stone = (color = 0xfff2db, roughness = 0.45) =>
-  mat(color, { map: marble, bumpMap: marble, bumpScale: 0.012, roughness })
-export const ivory = stone(),
-  gold = mat(0xba8436, { metalness: 0.48, roughness: 0.27 }),
-  steel = mat(0x65727c, { metalness: 0.42 }),
+  mat(color, { map: marble, bumpMap: marble, bumpScale: 0.018, roughness: Math.max(roughness, 0.7) })
+export const ivory = stone(0xb9aa91, 0.82),
+  gold = mat(0x9c773d, { metalness: 0.28, roughness: 0.48 }),
+  steel = mat(0x59616a, { metalness: 0.26, roughness: 0.62 }),
   black = mat(0x151419),
   wood = stone(0x60311e),
   skin = mat(0xc18a6b)
@@ -144,6 +188,7 @@ export function light(p, color, power, x, y, z, range = 12) {
 export const sun = add(scene, new T.DirectionalLight(0xffe0ac, 3))
 sun.castShadow = true
 sun.shadow.mapSize.set(2048, 2048)
+sun.shadow.radius = 3
 Object.assign(sun.shadow.camera, { left: -10, right: 10, top: 10, bottom: -10, near: 0.1, far: 48 })
 sun.shadow.normalBias = 0.012
 sun.shadow.bias = -0.00015
