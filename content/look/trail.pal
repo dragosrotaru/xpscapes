@@ -1,0 +1,4 @@
+; How much of the last frame stays: a lot in the dream and after the show, a little in the drops.
+(+ (* 0.5 tuesday) (* 0.3 apophenia) (* 0.25 delivered) (* 0.2 declare) (* 0.3 talent part) (* 0.15 verified)
+   (* 0.45 aftercare) (* 0.2 home) (* 0.35 authority) (* 0.15 offair) (* 0.2 justcause) (* 0.45 resources)
+   (* 0.2 freeplay) (* 0.6 remembrance))

@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1536" height="864" viewBox="0 0 1536 864">
+<defs>
+  <filter id="glow" x="-20%" y="-50%" width="140%" height="200%">
+    <feGaussianBlur in="SourceGraphic" stdDeviation="7" result="blur"/>
+    <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="soft"><feGaussianBlur stdDeviation="2"/></filter>
+</defs>
+<text x="256" y="470" font-family="'Futura Condensed ExtraBold', 'Futura-CondensedExtraBold', 'Avenir Next Condensed', Impact, sans-serif" font-size="104" fill="#fff" text-anchor="middle" letter-spacing="4" filter="url(#glow)">FORGIVE.</text>
+<text x="768" y="470" font-family="'Futura Condensed ExtraBold', 'Futura-CondensedExtraBold', 'Avenir Next Condensed', Impact, sans-serif" font-size="104" fill="#fff" text-anchor="middle" letter-spacing="4" filter="url(#glow)">PUNISH.</text>
+<text x="1280" y="470" font-family="'Futura Condensed ExtraBold', 'Futura-CondensedExtraBold', 'Avenir Next Condensed', Impact, sans-serif" font-size="104" fill="#fff" text-anchor="middle" letter-spacing="4" filter="url(#glow)">DESTROY.</text>
+<text x="768" y="720" font-family="'Futura Condensed ExtraBold', 'Futura-CondensedExtraBold', 'Avenir Next Condensed', Impact, sans-serif" font-size="46" fill="#ffb3b3" text-anchor="middle" letter-spacing="16" filter="url(#glow)">NO REVISED VERDICTS.</text>
+</svg>

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="110" height="1500" viewBox="0 0 110 1500">
+<defs>
+  <filter id="glow" x="-20%" y="-50%" width="140%" height="200%">
+    <feGaussianBlur in="SourceGraphic" stdDeviation="7" result="blur"/>
+    <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="soft"><feGaussianBlur stdDeviation="2"/></filter>
+</defs>
+<text x="55" y="129" font-family="'Futura Condensed ExtraBold', 'Futura-CondensedExtraBold', 'Avenir Next Condensed', Impact, sans-serif" font-size="172" fill="#fff" text-anchor="middle" letter-spacing="0">0</text>
+<text x="55" y="279" font-family="'Futura Condensed ExtraBold', 'Futura-CondensedExtraBold', 'Avenir Next Condensed', Impact, sans-serif" font-size="172" fill="#fff" text-anchor="middle" letter-spacing="0">1</text>
+<text x="55" y="429" font-family="'Futura Condensed ExtraBold', 'Futura-CondensedExtraBold', 'Avenir Next Condensed', Impact, sans-serif" font-size="172" fill="#fff" text-anchor="middle" letter-spacing="0">2</text>
+<text x="55" y="579" font-family="'Futura Condensed ExtraBold', 'Futura-CondensedExtraBold', 'Avenir Next Condensed', Impact, sans-serif" font-size="172" fill="#fff" text-anchor="middle" letter-spacing="0">3</text>
+<text x="55" y="729" font-family="'Futura Condensed ExtraBold', 'Futura-CondensedExtraBold', 'Avenir Next Condensed', Impact, sans-serif" font-size="172" fill="#fff" text-anchor="middle" letter-spacing="0">4</text>
+<text x="55" y="879" font-family="'Futura Condensed ExtraBold', 'Futura-CondensedExtraBold', 'Avenir Next Condensed', Impact, sans-serif" font-size="172" fill="#fff" text-anchor="middle" letter-spacing="0">5</text>
+<text x="55" y="1029" font-family="'Futura Condensed ExtraBold', 'Futura-CondensedExtraBold', 'Avenir Next Condensed', Impact, sans-serif" font-size="172" fill="#fff" text-anchor="middle" letter-spacing="0">6</text>
+<text x="55" y="1179" font-family="'Futura Condensed ExtraBold', 'Futura-CondensedExtraBold', 'Avenir Next Condensed', Impact, sans-serif" font-size="172" fill="#fff" text-anchor="middle" letter-spacing="0">7</text>
+<text x="55" y="1329" font-family="'Futura Condensed ExtraBold', 'Futura-CondensedExtraBold', 'Avenir Next Condensed', Impact, sans-serif" font-size="172" fill="#fff" text-anchor="middle" letter-spacing="0">8</text>
+<text x="55" y="1479" font-family="'Futura Condensed ExtraBold', 'Futura-CondensedExtraBold', 'Avenir Next Condensed', Impact, sans-serif" font-size="172" fill="#fff" text-anchor="middle" letter-spacing="0">9</text>
+</svg>

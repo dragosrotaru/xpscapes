@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1536" height="864" viewBox="0 0 1536 864">
+<defs>
+  <filter id="glow" x="-20%" y="-50%" width="140%" height="200%">
+    <feGaussianBlur in="SourceGraphic" stdDeviation="7" result="blur"/>
+    <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="soft"><feGaussianBlur stdDeviation="2"/></filter>
+</defs>
+<text x="768" y="170" font-family="'Futura Condensed ExtraBold', 'Futura-CondensedExtraBold', 'Avenir Next Condensed', Impact, sans-serif" font-size="58" fill="#fff" text-anchor="middle" letter-spacing="2" filter="url(#glow)">WOULD YOU WANT TO STAY IN THIS HOME?</text>
+<text x="300" y="470" font-family="'Futura Condensed ExtraBold', 'Futura-CondensedExtraBold', 'Avenir Next Condensed', Impact, sans-serif" font-size="90" fill="#ffe6f2" text-anchor="start" letter-spacing="6" filter="url(#glow)">HOUSE</text>
+<text x="940" y="530" font-family="'Futura Condensed ExtraBold', 'Futura-CondensedExtraBold', 'Avenir Next Condensed', Impact, sans-serif" font-size="190" fill="#fff" text-anchor="start" letter-spacing="0" filter="url(#glow)">%</text>
+<text x="768" y="760" font-family="'Futura Condensed ExtraBold', 'Futura-CondensedExtraBold', 'Avenir Next Condensed', Impact, sans-serif" font-size="50" fill="#c9fff0" text-anchor="middle" letter-spacing="5" filter="url(#glow)">HOUSE MUST FINISH AT 51% OR HIGHER</text>
+</svg>

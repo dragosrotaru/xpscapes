@@ -1,1 +1,6 @@
-96
+; Each climb ends at a new tempo. The chant takes the song back to its opening pulse.
+(+ 104 (floor (+ (* 12 (smoothstep 16 40 songbar))
+                 (* 12 (smoothstep 56 64 songbar))
+                 (* 16 (smoothstep 120 144 songbar))
+                 (* 12 (smoothstep 184 200 songbar))
+                 (* -52 (smoothstep 208 216 songbar)))))

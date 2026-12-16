@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1536" height="864" viewBox="0 0 1536 864">
+<defs>
+  <filter id="glow" x="-20%" y="-50%" width="140%" height="200%">
+    <feGaussianBlur in="SourceGraphic" stdDeviation="7" result="blur"/>
+    <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+  <filter id="soft"><feGaussianBlur stdDeviation="2"/></filter>
+</defs>
+<text x="768" y="300" font-family="'Futura Condensed ExtraBold', 'Futura-CondensedExtraBold', 'Avenir Next Condensed', Impact, sans-serif" font-size="80" fill="#fff1f8" text-anchor="middle" letter-spacing="30" filter="url(#glow)">ROUND TWO</text>
+<path d="M560 420 L768 300 L976 420" stroke="#fff" stroke-width="14" fill="none" stroke-linejoin="round" filter="url(#glow)"/>
+<text x="768" y="600" font-family="'Futura Condensed ExtraBold', 'Futura-CondensedExtraBold', 'Avenir Next Condensed', Impact, sans-serif" font-size="230" fill="#fff" text-anchor="middle" letter-spacing="20" filter="url(#glow)">HOME</text>
+</svg>

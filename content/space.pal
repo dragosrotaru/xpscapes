@@ -1,0 +1,1 @@
+(if (= (mod (floor partbar) 8) 7) (< step 8) 1)
