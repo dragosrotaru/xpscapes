@@ -1,4 +1,5 @@
 import type { LayerCompiler } from './lisp/compile.ts'
+import type { Track } from './shared/state.ts'
 import { CONSTANTS, OPS, PLACES, table } from './lisp/ops.ts'
 import type { Arguments, Ast } from './lisp/parse.ts'
 
@@ -23,6 +24,8 @@ export type Note = {
   /** For a sweep: how many seconds it takes, and true when it falls. */
   seconds: number
   down: boolean
+  /** Numeric options declared by this voice, evaluated on each hit. */
+  parameters: Readonly<Record<string, number>>
 }
 
 export type Voice = (ctx: BaseAudioContext, out: AudioNode, time: number, note: Note, kit: Kit) => void
@@ -39,10 +42,36 @@ export type Kit = {
 
 type AcidLine = { osc: OscillatorNode; filter: BiquadFilterNode; amp: GainNode }
 
+export const BAND_OPTIONS = [
+  'when',
+  'notes',
+  'accent',
+  'slide',
+  'in',
+  'level',
+  'pan',
+  'hall',
+  'echo',
+  'pump',
+  'octave',
+  'gate',
+  'tone',
+  'decay',
+  'drive',
+  'res',
+  'chord',
+  'bars',
+  'down',
+  'pitch',
+  'from',
+]
+
 export type VoiceSpec = {
   play: Voice
   /** MIDI pitch for scale degree zero. Omit this for drums and effects. */
   base?: number
+  track?: Track
+  parameters?: readonly { key: string; min: number; max: number; fallback: number }[]
   controls: readonly ('gate' | 'tone' | 'decay' | 'drive' | 'res' | 'bars' | 'down')[]
 }
 
@@ -78,6 +107,21 @@ export function registerPlugins(...plugins: ScapePlugin[]) {
     }
   }
   for (const plugin of plugins) {
+    for (const voice of Object.values(plugin.voices ?? {})) {
+      const keys = new Set(BAND_OPTIONS)
+      for (const { key, min, max, fallback } of voice.parameters ?? []) {
+        if (
+          !/^[a-z][a-z0-9_-]*$/.test(key) ||
+          keys.has(key) ||
+          ![min, max, fallback].every(Number.isFinite) ||
+          min >= max ||
+          fallback < min ||
+          fallback > max
+        )
+          throw Error('Invalid voice parameter: ' + key)
+        keys.add(key)
+      }
+    }
     add(VOICES, plugin.voices)
     add(LAYERS, plugin.layers)
   }

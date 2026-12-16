@@ -12,6 +12,7 @@ const usage = `pnpm work:new <task> [--from <ref>] [--skip-install]
 pnpm work:scape <name> [--from <ref>] [--skip-install]
 pnpm work:setup [task] [--skip-install]
 pnpm work:list [--prs] [--json]
+pnpm work:delta [--json]
 pnpm work:path <task>
 pnpm work:open [task] [--no-browser] [--lan]
 pnpm work:check [task] [--site | --all]
@@ -166,14 +167,11 @@ async function create(name, args, scape = false) {
 
 async function setup(name) {
   const current = find()
-  requireThat(
-    !current.primary && current.branch && current.branch !== 'main',
-    'Run setup in a linked task worktree on a branch.',
-  )
+  requireThat(!current.primary && current.branch, 'Run setup in a linked task worktree on a branch.')
   if (current.info) {
     requireThat(!name || name === current.name, 'Setup cannot rename a task.')
   } else {
-    const task = name ?? current.branch.split('/').at(-1)
+    const task = name ?? (current.branch === 'main' ? 'architecture' : current.branch.split('/').at(-1))
     checkName(task)
     await locked(async () => {
       requireThat(!inventory().some((w) => w.path !== root && w.name === task), 'Task name in use.')
@@ -275,8 +273,8 @@ function check(work, args) {
   requireThat(!(args.site && args.all), 'Use either --site or --all.')
   const steps = ['format:check', 'typecheck', 'lint']
   if (!args.site) {
-    if (existsSync(join(work.path, 'scripts', 'work.test.mjs')))
-      run(work.path, process.execPath, ['--test', 'scripts/work.test.mjs'])
+    const tests = ['scripts/work.test.mjs', 'scripts/team.test.mjs'].filter((path) => existsSync(join(work.path, path)))
+    if (tests.length) run(work.path, process.execPath, ['--test', ...tests])
     for (const step of [...steps, 'test', 'build']) run(join(work.path, 'harness'), 'pnpm', [step])
   }
   if (args.site || args.all) for (const step of [...steps, 'build']) run(join(work.path, 'site'), 'pnpm', [step])
@@ -373,6 +371,49 @@ async function remove(name, args) {
   })
 }
 
+// Compare the two tips first. Use their common ancestor only to attribute differences.
+function delta(json) {
+  const base = git(root, 'rev-parse', '--verify', 'refs/remotes/origin/main^{commit}')
+  const rows = git(root, 'for-each-ref', '--format=%(refname:strip=3) %(objectname)', 'refs/remotes/origin/scape/')
+  const changes = (a, b) =>
+    git(root, 'diff', '-z', '--name-only', '--no-renames', a, b, '--').split('\0').filter(Boolean)
+  const report = rows
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => {
+      const [branch, head] = line.split(' ')
+      const ancestor = git(root, 'merge-base', base, head)
+      const files = changes(base, head)
+      const own = new Set(changes(ancestor, head))
+      const upstream = new Set(changes(ancestor, base))
+      const piece = files.filter((path) =>
+        /^(scape\.pal$|content\/|author\/|public\/screens\/|harness\/screens\/)/.test(path),
+      )
+      const local = new Set(piece)
+      const shared = files.filter((path) => !local.has(path))
+      const introduced = shared.filter((path) => own.has(path))
+      const behind = shared.filter((path) => !own.has(path))
+      const both = introduced.filter((path) => upstream.has(path))
+      return { branch, head, ancestor, piece, introduced, behind, both }
+    })
+  if (json) return console.log(JSON.stringify({ base, scapes: report }, null, 2))
+  console.log('Fetched origin/main ' + base.slice(0, 8))
+  for (const row of report) {
+    console.log(
+      row.branch +
+        '@' +
+        row.head.slice(0, 8) +
+        '  piece ' +
+        row.piece.length +
+        '  shared changes ' +
+        row.introduced.length +
+        '  updates from main ' +
+        row.behind.length,
+    )
+    for (const file of row.introduced) console.log('  ' + file + (row.both.includes(file) ? ' (both changed)' : ''))
+  }
+}
+
 async function main() {
   const [action, ...argv] = process.argv.slice(2)
   const options = {
@@ -391,6 +432,7 @@ async function main() {
     scape: ['from', 'skip-install'],
     setup: ['skip-install'],
     list: ['json', 'prs'],
+    delta: ['json'],
     path: [],
     open: ['no-browser', 'lan'],
     check: ['site', 'all'],
@@ -404,7 +446,7 @@ async function main() {
     options: Object.fromEntries(allowed[action].map((k) => [k, { type: options[k] }])),
   })
   const [task] = positionals
-  requireThat(positionals.length <= (action === 'list' ? 0 : 1), usage)
+  requireThat(positionals.length <= (['list', 'delta'].includes(action) ? 0 : 1), usage)
   switch (action) {
     case 'new':
       return finish(await create(task, values), values)
@@ -414,6 +456,8 @@ async function main() {
       return finish(await setup(task), values)
     case 'list':
       return list(values)
+    case 'delta':
+      return delta(values.json)
     case 'path':
       console.log(find(task).path)
       return
