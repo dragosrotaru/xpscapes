@@ -1,6 +1,6 @@
 import { degreeSemitones } from '../audio/engine'
 import { VOICES } from '../../../plugins/index.ts'
-import type { Note } from '../plugins.ts'
+import { BAND_OPTIONS as OPTIONS, type Note } from '../plugins.ts'
 import { evalNumber, patternValue, REST, type Scope } from '../lisp/eval'
 import { isList, LispError, splitArguments, type Ast } from '../lisp/parse'
 import type { Sound, Track } from '../shared/state'
@@ -13,30 +13,6 @@ import type { LiveEnv } from './env'
  */
 
 export const BAND = 'band'
-
-const OPTIONS = [
-  'when',
-  'notes',
-  'accent',
-  'slide',
-  'in',
-  'level',
-  'pan',
-  'hall',
-  'echo',
-  'pump',
-  'octave',
-  'gate',
-  'tone',
-  'decay',
-  'drive',
-  'res',
-  'chord',
-  'bars',
-  'down',
-  'pitch',
-  'from',
-]
 
 export type Instrument = {
   /** The name of the entry. */
@@ -80,7 +56,8 @@ export function readInstrument(env: LiveEnv, name: string): Instrument | undefin
     }
     const args = splitArguments(form.slice(1))
     for (const key of args.named.keys()) {
-      if (!OPTIONS.includes(key)) throw new LispError(`"${kind}" has no ":${key}".`)
+      if (!OPTIONS.includes(key) && !VOICES[kind]?.parameters?.some((p) => p.key === key))
+        throw new LispError(`"${kind}" has no ":${key}".`)
     }
     const sound = args.plain[0]
     if (kind === 'sample' && typeof sound === 'string') sample = sound
@@ -149,6 +126,9 @@ const unit = (value: number): number => Math.min(1, Math.max(0, value))
 export function noteOf(instrument: Instrument, hit: Hit, sound: Sound, stepSeconds: number, scope: Scope): Note {
   const n = (key: string, fallback: number): number => numberOf(instrument, key, fallback, scope)
   const chord = instrument.options.get('chord')
+  const parameters: Record<string, number> = Object.create(null)
+  for (const { key, fallback, min, max } of VOICES[instrument.kind]?.parameters ?? [])
+    parameters[key] = Math.max(min, Math.min(max, n(key, fallback)))
   const base =
     (instrument.kind === 'sample' ? 60 : (VOICES[instrument.kind]?.base ?? 48)) +
     sound.root +
@@ -175,6 +155,7 @@ export function noteOf(instrument: Instrument, hit: Hit, sound: Sound, stepSecon
         : [],
     seconds: n('bars', 1) * 16 * stepSeconds,
     down: n('down', 0) > 0.5,
+    parameters,
   }
 }
 
@@ -190,4 +171,9 @@ export const TRACK_OF: Record<string, Track> = {
   acid: 'bass',
   saw: 'lyre',
   pluck: 'lyre',
+  ...Object.fromEntries(
+    Object.entries(VOICES)
+      .filter(([, voice]) => voice.track)
+      .map(([kind, voice]) => [kind, voice.track!]),
+  ),
 }
