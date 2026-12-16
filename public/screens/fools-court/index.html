@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <title>Fool’s Court · XP Scapes</title>
+    <link rel="stylesheet" href="./court.css" />
+  </head>
+  <body>
+    <main>
+      <canvas aria-hidden="true"></canvas>
+      <header>
+        <button id="audio" aria-label="Mute music" title="Sound (M)">
+          <svg viewBox="0 0 24 24">
+            <path d="M3 9h4l5-4v14l-5-4H3Z" />
+            <path id="waves" d="M16 8q4 4 0 8M19 5q7 7 0 14" />
+          </svg>
+        </button>
+        <div id="score" hidden></div>
+        <button id="full" aria-label="Full screen" title="Full screen (F)">
+          <svg viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6" /></svg>
+        </button>
+      </header>
+      <section aria-live="polite">
+        <div id="act">THE ROYAL AUDITION</div>
+        <h1>Fool’s Court</h1>
+        <p id="hint">The jesters play. You copy. The king judges.</p>
+      </section>
+      <div id="beats"></div>
+      <div id="cast">
+        <button data-note="0" aria-label="Play Pip with A"><span>A</span></button>
+        <button data-note="1" aria-label="Play Lord Toot with S"><span>S</span></button>
+        <button data-note="2" aria-label="Play Fig with D"><span>D</span></button>
+      </div>
+      <footer>
+        <button id="start">Begin audition</button>
+        <div id="guide" hidden></div>
+      </footer>
+      <div id="error" role="alert"></div>
+    </main>
+    <script type="module" src="./court.js"></script>
+  </body>
+</html>
