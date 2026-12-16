@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { readContent } from '../../content.ts'
 import { describe, expect, it } from 'vitest'
 import { parse } from '../lisp/parse'
@@ -18,6 +19,16 @@ function inventory(files: Record<string, string>, slot = 1) {
 }
 
 describe('controls from a Scape', () => {
+  it('offers only local pages declared by the Scape, including pieces with no standard picture', () => {
+    const view = inventory({
+      'screen/prologue': '(page "Prologue")',
+      'screen/../escape': '(page "Bad")',
+      'screen/other': '(page "A" "url")',
+    })
+    expect(view.screens).toEqual([{ title: 'Prologue', url: '/screens/prologue/index.html' }])
+    expect(view.picture).toBe(false)
+    expect(inventory({}).screens).toEqual([])
+  })
   it('has no transport, sound settings or sequencer for a picture alone', () => {
     const view = inventory({
       picture: '(stack (garden) (mist control/fog))',
@@ -109,7 +120,13 @@ describe('controls from a Scape', () => {
   it('builds controls for the active Scape', () => {
     const { texts: entries } = readContent()
     const view = inventory(entries)
-    expect(view.audio || view.picture).toBe(true)
+    expect(view.audio || view.picture || view.screens.length > 0).toBe(true)
+    for (const { url } of view.screens)
+      expect(
+        existsSync(new URL('../..' + url, import.meta.url)) ||
+          existsSync(new URL('../../../public' + url, import.meta.url)),
+        url,
+      ).toBe(true)
     for (const { names } of view.groups)
       for (const name of names) {
         const form = sourceOf(entries[name]!).form
