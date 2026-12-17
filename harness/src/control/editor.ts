@@ -1,4 +1,4 @@
-import { isList, isText, parse, show, showNumber, type Ast } from '../lisp/parse'
+import { isList, isText, parse, print, show, showNumber, type Ast } from '../lisp/parse'
 import type { LiveEnv } from '../live/env'
 import { sourceOf } from '../core/forms'
 import { button, el } from './ui'
@@ -9,13 +9,13 @@ export type Edit = ReturnType<typeof editEntry>
 /** The current source and spans move together. An external edit invalidates old event handlers. */
 export function editEntry(env: LiveEnv, name: string, fallback = '') {
   let text = env.text(name)
-  let source = sourceOf(text ?? fallback)
+  let source = sourceOf(text ?? fallback, env.language)
   let structural = false
   const current = () => !structural && env.text(name) === text
   function write(next: string) {
     if (!current()) return
     const trimmed = next.trim()
-    source = sourceOf(trimmed)
+    source = sourceOf(trimmed, env.language)
     text = trimmed
     env.set(name, trimmed)
   }
@@ -117,8 +117,11 @@ export function tree(edit: Edit, open: Open | undefined, value: Ast = edit.form(
     if (/^#[0-9a-f]{6}$/i.test(value.text)) input.type = 'color'
     input.value = value.text
     input.addEventListener('change', () => {
-      if (!input.value.includes('"')) edit.replace(path, '"' + input.value + '"')
-      else input.value = value.text
+      try {
+        edit.replace(path, print({ text: input.value }, edit.env.language))
+      } catch {
+        input.value = value.text
+      }
     })
   } else {
     // Only accept one symbol. A new expression belongs in the code box.
@@ -127,7 +130,7 @@ export function tree(edit: Edit, open: Open | undefined, value: Ast = edit.form(
     input.size = Math.max(1, value.length)
     input.addEventListener('change', () => {
       try {
-        if (parse(input.value) === input.value) {
+        if (parse(input.value, { language: edit.env.language }) === input.value) {
           edit.symbol(path, input.value)
           return
         }

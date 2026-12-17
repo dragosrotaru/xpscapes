@@ -1,6 +1,7 @@
+import type { Contract } from '../core/header'
 import type { Media } from './media'
 
-export type Snapshot = {
+export type Snapshot = Partial<Contract> & {
   title: string
   texts: Record<string, string>
   media: Record<string, Media>
@@ -98,6 +99,9 @@ export function memorySource(seed: Snapshot): ContentSource {
     async all() {
       return {
         title: seed.title,
+        language: seed.language,
+        requires: seed.requires,
+        used: seed.used,
         texts: Object.fromEntries(texts),
         media: structuredClone(seed.media),
         session: Object.fromEntries(session),

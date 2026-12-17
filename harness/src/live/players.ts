@@ -1,5 +1,5 @@
 import { evalNumber, patternAt, type Scope } from '../lisp/eval'
-import { isList, LispError, show, splitArguments, type Ast } from '../lisp/parse'
+import { isList, LispError, print, splitArguments, type Ast } from '../lisp/parse'
 import { STEPS, type Track } from '../shared/state'
 import type { LiveEnv } from './env'
 import { fileOf } from './sound'
@@ -96,7 +96,7 @@ export function withSteps(env: LiveEnv, name: string, steps: readonly boolean[])
   }
   if (!placed) next.push(':when', row)
   const comments = (env.text(name) ?? '').split('\n').filter((line) => line.trimStart().startsWith(';'))
-  return [...comments, show(next)].join('\n')
+  return [...comments, print(next, env.language)].join('\n')
 }
 
 /** The sound entry that a track plays in place of its own sound, if the entry `voice/<track>` names one. */

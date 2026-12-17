@@ -2,7 +2,7 @@
 
 A live techno and visuals instrument in the browser. The control window on the laptop makes the music and controls the picture. The output window shows the picture on the TV. Code: [`harness/`](../). The idea and the terms: [docs/concept.md](../../docs/concept.md).
 
-One branch holds the Scape. The server reads the name from `scape.pal` on startup. A change to a file in `content/` changes the Scape that plays, with no reload. So a person, an editor or an agent can play it. The model comes from Pal ([`roots/pal-ts/`](../../roots/pal-ts/)): the environment is a folder, and each file is a value.
+One branch holds the Scape. The server reads the name, language and capabilities from `scape.pal` on startup. A change to a file in `content/` changes the Scape that plays, with no reload. So a person, an editor or an agent can play it. The model comes from Pal ([`roots/pal-ts/`](../../roots/pal-ts/)): the environment is a folder, and each file is a value.
 
 ## Run
 
@@ -93,6 +93,17 @@ The starter **First Light** uses a word named `swell`. In **Words**, change Leng
 From the repository root, run `pnpm work:scape aurora` and `pnpm work:open aurora`. See [Workspaces](../../docs/workspaces.md) for task branches and ports.
 
 ## The language
+
+The header of a Scape uses the first reader. Restart the server after a change to the header.
+
+```lisp
+(scape "Night" :language 2 :used (layer/rings@1 voice/sample@1) :requires (layer/rings@1))
+```
+
+- `(scape "Night")` selects language 1. It reads `1e-7` as a word. Language 2 reads it as a number. It also reads `\"`, `\\`, `\n` and `\t` inside text.
+- `:used` lists the capabilities of this Scape. `:requires` lists those that must be present. Without `:used`, the declared list contains only the required items. The file client also reports the operations it detects in the entries.
+- The number after `@` is the capability version. The player stops before playback if a required version is missing. The board lists missing optional capabilities. A capability gives no permission to run a program.
+- The full profile lists registered layers and voices. The audio profile omits visual features. A headless player and a hardware player supply their capabilities explicitly.
 
 **Numbers.** `+ - * / sin cos abs floor fract sqrt exp tri min max pow mod mix clamp smoothstep < > = if noise`. `(if test a b)` takes `a` when `test` is more than 0.
 

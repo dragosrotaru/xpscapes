@@ -3,9 +3,10 @@ import { parseArgs } from 'node:util'
 import { existsSync, readFileSync, copyFileSync, mkdirSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
-import { CONTENT, ROOT, readContent, readTitle } from '../content.ts'
+import { CONTENT, ROOT, readContent, readScape } from '../content.ts'
 import { inventoryDirectory } from '../inventory.ts'
 import { inspect, related } from '../src/core/inspect.ts'
+import { usage } from '../src/core/capabilities.ts'
 import { propose } from '../src/core/edit.ts'
 
 const { values, positionals } = parseArgs({
@@ -34,19 +35,23 @@ if (values.export && (values.control || values.value !== undefined))
 const [folder = CONTENT] = positionals
 if (positionals.length > 1) throw Error('Give at most one content folder.')
 const root = resolve(folder)
-const { texts, files, assets } = readContent(root)
+const { texts, files, assets, media } = readContent(root)
+const manifest = existsSync(join(dirname(root), 'scape.pal')) ? readScape(dirname(root)) : undefined
+const language = manifest?.language ?? 1
+const detected = usage(texts, language, media.values())
 if (!Object.keys(texts).length) throw Error('No Scape entries in ' + folder)
 const bars = Number(values.bars ?? 0)
 if (!Number.isFinite(bars) || bars < 0) throw Error('Give a non-negative bar position.')
 const signals = { bars, bar: bars % 1, beat: (bars * 4) % 1, step: Math.floor(bars * 16) % 16 }
-const inventory = inspect(texts, signals, assets)
+const inventory = inspect(texts, signals, assets, language)
 const name = values.entry
 if (name && !inventory.entries[name]) throw Error('Unknown entry ' + name)
 if (values.export && !name) throw Error('Select an --entry to export.')
-let result: unknown = root === CONTENT ? { title: readTitle(), ...inventory } : inventory
+let result: unknown = { ...manifest, language, detected, ...inventory }
 if (name) {
   const reads = related(inventory, name, 'reads')
   result = {
+    language,
     version: inventory.version,
     ...inventory.entries[name],
     dependencies: reads,
@@ -67,12 +72,18 @@ if (name) {
       mkdirSync(dirname(target), { recursive: true })
       copyFileSync(part.path, target)
     }
-    result = { version: inventory.version, entry: name, files: parts.map(({ file, sha256 }) => ({ file, sha256 })) }
+    result = {
+      language,
+      requires: manifest?.requires ?? [],
+      version: inventory.version,
+      entry: name,
+      files: parts.map(({ file, sha256 }) => ({ file, sha256 })),
+    }
   }
 }
 if (values.control || values.value !== undefined) {
   if (name || !values.control || values.value === undefined)
     throw Error('Use --control and --value together without --entry.')
-  result = propose(texts, values.control, Number(values.value), values.shared ? 'shared' : 'local', signals)
+  result = propose(texts, values.control, Number(values.value), values.shared ? 'shared' : 'local', signals, language)
 }
 process.stdout.write(JSON.stringify(result, null, 2) + '\n')

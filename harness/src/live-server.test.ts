@@ -10,7 +10,12 @@ vi.mock('../content.ts', async (original) => {
   const content = await original<typeof import('../content.ts')>()
   const root = mkdtempSync(join(tmpdir(), 'scape-server-'))
   fixture.root = root
-  return { ...content, CONTENT: root, readContent: () => content.readContent(root) }
+  return {
+    ...content,
+    CONTENT: root,
+    readScape: () => ({ title: 'Test', language: 2, used: ['layer/rings@1'], requires: [] }),
+    readContent: () => content.readContent(root),
+  }
 })
 
 describe('live requests', () => {
@@ -61,6 +66,7 @@ describe('live requests', () => {
 
   it('includes the media kind and MIME type in the snapshot', async () => {
     const snapshot = await (await fetch(origin + '/live/all')).json()
+    expect(snapshot).toMatchObject({ title: 'Test', language: 2, used: ['layer/rings@1'], requires: [] })
     expect(snapshot.media.art).toMatchObject({
       kind: 'image',
       mime: 'image/svg+xml',

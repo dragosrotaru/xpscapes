@@ -430,6 +430,8 @@ async function start(): Promise<void> {
   let lastScreens = ''
   const tv = el('div', 'tv', outputButton, screenButtons, tvStatus)
   const header = el('header', 'top', el('h1', '', env.title), transport, slots, tv)
+  if (env.unsupported.length) header.append(el('span', 'notice', 'Unavailable here: ' + env.unsupported.join(', ')))
+  if (env.viewer) header.append(el('span', 'notice', 'Changes last for this session.'))
 
   // ------------------------------------------------------------------ sequencer
 
@@ -987,7 +989,7 @@ async function start(): Promise<void> {
   async function createWord(make: () => string | Promise<string>) {
     try {
       const text = await make()
-      const entry = wordEntry(text)
+      const entry = wordEntry(text, env.language)
       await env.create(entry, text)
       wordForm.hidden = true
       wordName.value = ''

@@ -13,7 +13,7 @@ import {
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { networkInterfaces } from 'node:os'
 import { dirname, extname, relative, sep } from 'node:path'
-import { CONTENT, EXTENSION, FILE_TYPES, NAME, readContent, contentPath, readTitle } from './content.ts'
+import { CONTENT, EXTENSION, FILE_TYPES, NAME, readContent, contentPath, readScape } from './content.ts'
 import type { Connect, Plugin } from 'vite'
 import type { Media } from './src/live/media.ts'
 import type { Change, Snapshot } from './src/live/source.ts'
@@ -71,7 +71,7 @@ function localRequest(request: IncomingMessage, host: string | boolean | undefin
 }
 
 function attach(middlewares: Connect.Server, host: string | boolean | undefined): () => void {
-  const title = readTitle()
+  const manifest = readScape()
   let known = readAll()
   const listeners = new Set<ServerResponse>()
   const session = new Map<string, string>()
@@ -126,7 +126,7 @@ function attach(middlewares: Connect.Server, host: string | boolean | undefined)
         ? remoteAddresses(networkInterfaces(), request.socket.localPort ?? 0)
         : []
     const snapshot = (): Snapshot => ({
-      title,
+      ...manifest,
       texts: Object.fromEntries(known.texts),
       media: Object.fromEntries(known.media),
       addresses: addresses(),

@@ -1,20 +1,19 @@
 import { lstatSync, readFileSync, readdirSync } from 'node:fs'
 import { extname, join, relative, sep } from 'node:path'
 import { mediaKind, type Media } from './src/live/media.ts'
-import { isList, isText, parse } from './src/lisp/parse.ts'
+import { header } from './src/core/header.ts'
 
 export const ROOT = join(import.meta.dirname, '..')
 export const CONTENT = join(ROOT, 'content')
 
 export function scapeTitle(source: string): string {
-  const form = parse(source)
-  if (!isList(form) || form.length !== 2 || form[0] !== 'scape' || !isText(form[1]!) || !form[1].text.trim())
-    throw new Error('Use (scape "Name") in scape.pal.')
-  return form[1].text.trim()
+  return header(source).title
 }
-
+export function readScape(folder = ROOT) {
+  return header(readFileSync(join(folder, 'scape.pal'), 'utf8'))
+}
 export function readTitle(folder = ROOT) {
-  return scapeTitle(readFileSync(join(folder, 'scape.pal'), 'utf8'))
+  return readScape(folder).title
 }
 
 export const EXTENSION = '.pal'

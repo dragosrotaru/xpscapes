@@ -1,7 +1,7 @@
 import { expandWord } from '../lisp/words.ts'
 import { evalNumber, type Scope } from '../lisp/eval.ts'
 import { CONSTANTS, OPS, PLACES, SIGNALS } from '../lisp/ops.ts'
-import { isList, type Ast, type Span } from '../lisp/parse.ts'
+import { isList, type Language, type Ast, type Span } from '../lisp/parse.ts'
 import { describeField, groupsOf, layersOf, limits, sourceOf, wordGroups, readDefinition, type Field } from './forms.ts'
 
 export type Texts = Readonly<Record<string, string>>
@@ -60,7 +60,12 @@ function references(ast: Ast, names: Set<string>, numeric = false, locals = new 
 }
 
 const error = (e: unknown) => (e instanceof Error ? e.message : String(e))
-export function inspect(texts: Texts, signals: Scope['signals'] = {}, assets: readonly string[] = []) {
+export function inspect(
+  texts: Texts,
+  signals: Scope['signals'] = {},
+  assets: readonly string[] = [],
+  language: Language = 1,
+) {
   const names = Object.keys(texts).toSorted()
   const available = new Set([...names, ...assets])
   const forms = new Map<string, Ast>()
@@ -68,7 +73,7 @@ export function inspect(texts: Texts, signals: Scope['signals'] = {}, assets: re
   const sources = new Map<string, ReturnType<typeof sourceOf>>()
   for (const name of names) {
     try {
-      const source = sourceOf(texts[name]!)
+      const source = sourceOf(texts[name]!, language)
       sources.set(name, source)
       forms.set(name, source.form)
     } catch (e) {

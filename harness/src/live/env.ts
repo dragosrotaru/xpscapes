@@ -1,3 +1,5 @@
+import { contract, type Contract } from '../core/header'
+import { compatibility, playerProfile } from '../core/capabilities'
 import { readDefinition } from '../core/forms'
 import { evalNumber, type Scope } from '../lisp/eval'
 import { isList, isText, LispError, parse, type Ast } from '../lisp/parse'
@@ -28,7 +30,12 @@ export class LiveEnv {
     readonly title: string,
     private readonly source: ContentSource,
     readonly addresses: string[],
+    readonly version: Contract,
+    readonly unsupported: readonly string[],
   ) {}
+  get language() {
+    return this.version.language
+  }
   get viewer(): boolean {
     return this.source.mode === 'viewer'
   }
@@ -38,7 +45,7 @@ export class LiveEnv {
     if (!edit && !this.trial) return
     this.revision++
     const previous = this.trial?.name
-    this.trial = edit ? { name: edit.name, form: parse(edit.after) } : undefined
+    this.trial = edit ? { name: edit.name, form: parse(edit.after, { language: this.language }) } : undefined
     if (previous && previous !== edit?.name) for (const listener of this.listeners) listener(previous)
     if (edit) for (const listener of this.listeners) listener(edit.name)
   }
@@ -55,9 +62,12 @@ export class LiveEnv {
     if (this.texts.get(name) === before) this.apply(name, after)
   }
 
-  static async connect(source: ContentSource = liveSource()): Promise<LiveEnv> {
+  static async connect(source: ContentSource = liveSource(), provided = playerProfile('full')): Promise<LiveEnv> {
     const snapshot = await source.all()
-    const env = new LiveEnv(snapshot.title, source, snapshot.addresses ?? [])
+    const version = contract(snapshot)
+    const { missing, optional } = compatibility(version, provided)
+    if (missing.length) throw Error('This player needs ' + missing.join(', ') + '.')
+    const env = new LiveEnv(snapshot.title, source, snapshot.addresses ?? [], version, optional)
     if (typeof document !== 'undefined') document.title = snapshot.title + ' · ' + document.title
     env.sync(snapshot)
     env.unsubscribe = source.events({
@@ -82,6 +92,10 @@ export class LiveEnv {
   }
 
   private sync(all: Snapshot): void {
+    if (all.title !== this.title || JSON.stringify(contract(all)) !== JSON.stringify(this.version)) {
+      this.fault('scape.pal', 'The Scape header changed. Open the player again.')
+      return
+    }
     for (const name of new Set([...this.texts.keys(), ...Object.keys(all.texts)])) {
       if (!this.writes.has(name)) this.apply(name, Object.hasOwn(all.texts, name) ? all.texts[name]! : null)
     }
@@ -137,7 +151,7 @@ export class LiveEnv {
       if (this.texts.get(name) === text) return
       this.texts.set(name, text)
       try {
-        const form = parse(text)
+        const form = parse(text, { language: this.language })
         if (name.startsWith('words/')) readDefinition(name, form)
         this.forms.set(name, form)
         this.faults.delete(name)

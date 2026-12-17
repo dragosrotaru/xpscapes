@@ -1,4 +1,4 @@
-import { isList, LispError, parse, showNumber, type Ast } from '../lisp/parse.ts'
+import { isList, LispError, parse, print, type Language, type Ast } from '../lisp/parse.ts'
 import type { Scope } from '../lisp/eval.ts'
 import { sourceOf } from './forms.ts'
 import { controlsOf, inspect, related, type Control, type Inventory, type Texts } from './inspect.ts'
@@ -54,14 +54,15 @@ export function describeChange(
   name: string,
   after: string,
   signals: Scope['signals'] = {},
+  language: Language = 1,
 ): Proposal {
   const before = texts[name]
   if (before === undefined) throw new LispError('The entry no longer exists.')
   const changed = { ...texts, [name]: after }
   const affected = [name, ...related(inventory, name, 'usedBy')]
-  const next = inspect(changed, signals)
+  const next = inspect(changed, signals, [], language)
   const differences: Proposal['differences'] = []
-  const lookup = (key: string) => (Object.hasOwn(changed, key) ? parse(changed[key]!) : undefined)
+  const lookup = (key: string) => (Object.hasOwn(changed, key) ? parse(changed[key]!, { language }) : undefined)
   for (const key of affected) {
     const entry = next.entries[key]!
     if (entry.fault) throw new LispError(key + ' · ' + entry.fault)
@@ -82,27 +83,28 @@ export function propose(
   value: number,
   mode: 'local' | 'shared',
   signals: Scope['signals'] = {},
+  language: Language = 1,
 ) {
-  const inventory = inspect(texts, signals)
+  const inventory = inspect(texts, signals, [], language)
   const field = controlsOf(inventory).find((c) => c.id === id)
   if (!field || field.current === undefined) throw new LispError('Select a control with a current value.')
   if (!Number.isFinite(value) || value < field.min || value > field.max)
     throw new LispError('Outside the control range.')
   const link = sharedInput(inventory, field)
-  if (Math.abs(value - field.current) < 1e-9) {
+  if (value === field.current) {
     const name = mode === 'shared' && link ? link.name : field.entry
-    return describeChange(texts, inventory, name, texts[name]!, signals)
+    return describeChange(texts, inventory, name, texts[name]!, signals, language)
   }
   if (mode === 'shared') {
     if (!link || value < link.min || value > link.max) throw new LispError('This value is outside the shared range.')
-    const source = sourceOf(texts[link.name]!)
+    const source = sourceOf(texts[link.name]!, language)
     // Three decimals on the input can be a whole hertz or more at the output.
     const raw = (value - link.offset) / link.factor
-    const literal = raw.toFixed(12).replace(/\.?0+$/, '')
-    return describeChange(texts, inventory, link.name, source.replace('', literal), signals)
+    const literal = print(raw, language)
+    return describeChange(texts, inventory, link.name, source.replace('', literal), signals, language)
   }
   const text = texts[field.entry]!
-  const source = sourceOf(text)
+  const source = sourceOf(text, language)
   let after
   if (typeof field.value === 'number') after = source.change(field.path, value, field.insert)
   else {
@@ -115,7 +117,7 @@ export function propose(
     after =
       typeof literal === 'number'
         ? source.change(field.path + '/' + index, literal + delta)
-        : source.replace(field.path, '(+ ' + previous + ' ' + showNumber(delta) + ')')
+        : source.replace(field.path, '(+ ' + previous + ' ' + print(delta, language) + ')')
   }
-  return describeChange(texts, inventory, field.entry, after, signals)
+  return describeChange(texts, inventory, field.entry, after, signals, language)
 }

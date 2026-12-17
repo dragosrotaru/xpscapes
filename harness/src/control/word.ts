@@ -1,5 +1,5 @@
 import { evalNumber, type Scope } from '../lisp/eval'
-import { parse, isList, showNumber, type Ast } from '../lisp/parse'
+import { parse, isList, showNumber, type Language, type Ast } from '../lisp/parse'
 import { readDefinition, sourceOf, type WordGroup, type Field } from '../core/forms'
 import { trace } from './plots'
 import { el, button } from './ui'
@@ -51,7 +51,7 @@ export function wordPanel(
       const reset = button('Inherit ' + f.key, 'formula', 'Use the default from words/' + word, () => {
         if (!edit.current() || f.insert !== undefined) return
         const text = env.text(name)!
-        env.set(name, inherit(text, group.path, f.key))
+        env.set(name, inherit(text, group.path, f.key, env.language))
       })
       footer.append(reset)
       actions.push(() => {
@@ -109,8 +109,8 @@ export function wordPanel(
   return { node: panel, tick }
 }
 
-export function inherit(text: string, path: string, key: string) {
-  const source = sourceOf(text)
+export function inherit(text: string, path: string, key: string, language: Language = 1) {
+  const source = sourceOf(text, language)
   let block = source.form
   for (const n of path.split('/').slice(1)) {
     if (!isList(block)) return text
@@ -125,8 +125,8 @@ export function inherit(text: string, path: string, key: string) {
   return text.slice(0, label.start).replace(/[ \t]+$/, '') + (gap.includes(';') ? gap : '') + text.slice(literal.end)
 }
 
-export function wordEntry(text: string) {
-  const form = parse(text)
+export function wordEntry(text: string, language: Language = 1) {
+  const form = parse(text, { language })
   if (!isList(form) || form[0] !== 'define' || typeof form[1] !== 'string')
     throw new Error('Select a .pal file with one definition.')
   const entry = 'words/' + form[1]
