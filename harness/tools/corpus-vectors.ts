@@ -1,7 +1,7 @@
 /** Export deterministic 15-branch .pal corpus test vectors + adversarial canonicalization cases (E1). */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { ROOT } from '../content.ts'
 import { parse } from '../src/lisp/parse.ts'
@@ -228,11 +228,13 @@ const refs = execFileSync(
   .filter(Boolean)
   .toSorted()
 
+const branches: Record<string, string> = {}
 const blobMap = new Map<string, string>()
 const entries: CorpusEntry[] = []
 
 for (const line of refs) {
   const [branch, head] = line.split(' ')
+  branches[branch!] = head!
   const files = execFileSync('git', ['ls-tree', '-r', '-z', '--name-only', head!, '--', 'scape.pal', 'content'], {
     cwd: ROOT,
     encoding: 'utf8',
@@ -260,27 +262,55 @@ const sortedBlobs: Record<string, string> = {}
 for (const key of [...blobMap.keys()].toSorted()) sortedBlobs[key] = blobMap.get(key)!
 
 const outPath = join(ROOT, 'harness', 'test-vectors', 'pal-corpus-v1.json')
-mkdirSync(dirname(outPath), { recursive: true })
 const payload = {
   version: 1 as const,
   branchCount: refs.length,
   entryCount: entries.length,
   uniqueBlobCount: blobMap.size,
+  branches,
   blobs: sortedBlobs,
   entries,
   adversarial: ADVERSARIAL_VECTORS,
 }
-writeFileSync(outPath, JSON.stringify(payload, null, 2) + '\n')
-process.stdout.write(
-  JSON.stringify(
-    {
-      wrote: outPath,
-      branchCount: payload.branchCount,
-      entryCount: payload.entryCount,
-      uniqueBlobCount: payload.uniqueBlobCount,
-      adversarialCount: payload.adversarial.length,
-    },
-    null,
-    2,
-  ) + '\n',
-)
+if (process.argv.includes('--verify')) {
+  const existing = JSON.parse(readFileSync(outPath, 'utf8')) as typeof payload
+  const pinnedBranches = Object.entries(existing.branches).toSorted(([a], [b]) => a.localeCompare(b))
+  const expectedEntries: CorpusEntry[] = []
+  for (const [branch, commit] of pinnedBranches) {
+    const files = execFileSync('git', ['ls-tree', '-r', '-z', '--name-only', commit, '--', 'scape.pal', 'content'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+    })
+      .split('\0')
+      .filter((f) => f.toLowerCase().endsWith('.pal'))
+      .toSorted()
+    for (const path of files) {
+      const source = execFileSync('git', ['show', `${commit}:${path}`], { cwd: ROOT, encoding: 'utf8' })
+      const sha256 = createHash('sha256').update(source, 'utf8').digest('hex')
+      if (existing.blobs[sha256] !== source) throw Error(`Blob content mismatch for ${branch}:${path} (${commit})`)
+      expectedEntries.push({ branch, path, sha256, bytes: Buffer.byteLength(source, 'utf8') })
+    }
+  }
+  if (JSON.stringify(expectedEntries) !== JSON.stringify(existing.entries))
+    throw Error('Pinned branch entries do not match pal-corpus-v1.json')
+  process.stdout.write(
+    JSON.stringify({ ok: true, verifiedBranches: pinnedBranches.length, verifiedEntries: expectedEntries.length }) +
+      '\n',
+  )
+} else {
+  mkdirSync(dirname(outPath), { recursive: true })
+  writeFileSync(outPath, JSON.stringify(payload, null, 2) + '\n')
+  process.stdout.write(
+    JSON.stringify(
+      {
+        wrote: outPath,
+        branchCount: payload.branchCount,
+        entryCount: payload.entryCount,
+        uniqueBlobCount: payload.uniqueBlobCount,
+        adversarialCount: payload.adversarial.length,
+      },
+      null,
+      2,
+    ) + '\n',
+  )
+}

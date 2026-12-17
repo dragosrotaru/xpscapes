@@ -1,11 +1,9 @@
-import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { parse } from './lisp/parse.ts'
 
-const REPO_ROOT = join(import.meta.dirname, '..', '..')
 const CORPUS_PATH = join(import.meta.dirname, '..', 'test-vectors', 'pal-corpus-v1.json')
 
 interface CorpusEntry {
@@ -29,20 +27,25 @@ interface PalCorpusV1 {
   branchCount: number
   entryCount: number
   uniqueBlobCount: number
+  branches: Record<string, string>
   blobs: Record<string, string>
   entries: CorpusEntry[]
   adversarial: AdversarialVector[]
 }
 
-describe('15-branch .pal corpus test vectors (E1)', () => {
-  it('stores all 769 branch entries with verified sha256 blobs that parse under language 1', () => {
+describe('15-branch .pal corpus test vectors (E1, archive-safe without .git)', () => {
+  it('stores all 784 pinned branch entries with verified sha256 blobs that parse under language 1', () => {
     const corpus = JSON.parse(readFileSync(CORPUS_PATH, 'utf8')) as PalCorpusV1
     expect(corpus.version).toBe(1)
     expect(corpus.branchCount).toBe(15)
+    expect(Object.keys(corpus.branches).length).toBe(15)
+    for (const commit of Object.values(corpus.branches)) {
+      expect(commit).toMatch(/^[0-9a-f]{40,64}$/)
+    }
     expect(corpus.entries.length).toBe(corpus.entryCount)
-    expect(corpus.entryCount).toBeGreaterThanOrEqual(769)
+    expect(corpus.entryCount).toBe(784)
     expect(Object.keys(corpus.blobs).length).toBe(corpus.uniqueBlobCount)
-    expect(corpus.uniqueBlobCount).toBeGreaterThanOrEqual(370)
+    expect(corpus.uniqueBlobCount).toBe(386)
 
     for (const [digest, text] of Object.entries(corpus.blobs)) {
       const actual = createHash('sha256').update(text, 'utf8').digest('hex')
@@ -50,11 +53,15 @@ describe('15-branch .pal corpus test vectors (E1)', () => {
       expect(() => parse(text)).not.toThrow()
     }
 
+    const seenBranches = new Set<string>()
     for (const entry of corpus.entries) {
+      expect(corpus.branches[entry.branch]).toBeDefined()
+      seenBranches.add(entry.branch)
       const blob = corpus.blobs[entry.sha256]
       expect(blob).toBeDefined()
       expect(Buffer.byteLength(blob!, 'utf8')).toBe(entry.bytes)
     }
+    expect(seenBranches.size).toBe(15)
   })
 
   it('includes adversarial canonicalization and parser edge cases for the Slice 2 bake-off', () => {
@@ -71,7 +78,7 @@ describe('15-branch .pal corpus test vectors (E1)', () => {
     ]) {
       expect(categories.has(needed)).toBe(true)
     }
-    expect(corpus.adversarial.length).toBeGreaterThanOrEqual(20)
+    expect(corpus.adversarial.length).toBeGreaterThanOrEqual(24)
     for (const vec of corpus.adversarial) {
       if (!vec.validLang1) {
         expect(() => parse(vec.source)).toThrow()
@@ -79,21 +86,5 @@ describe('15-branch .pal corpus test vectors (E1)', () => {
         expect(() => parse(vec.source)).not.toThrow()
       }
     }
-  })
-
-  it('matches live origin/scape/* branch .pal trees when remote refs are available', () => {
-    const refs = execFileSync('git', ['for-each-ref', '--format=%(refname:strip=3)', 'refs/remotes/origin/scape/'], {
-      cwd: REPO_ROOT,
-      encoding: 'utf8',
-    })
-      .trim()
-      .split('\n')
-      .filter(Boolean)
-      .toSorted()
-    if (refs.length < 15) return
-
-    const corpus = JSON.parse(readFileSync(CORPUS_PATH, 'utf8')) as PalCorpusV1
-    const branchesInCorpus = [...new Set(corpus.entries.map((e) => e.branch))].toSorted()
-    expect(branchesInCorpus).toEqual(refs)
   })
 })

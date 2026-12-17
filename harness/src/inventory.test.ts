@@ -1,11 +1,8 @@
-import { execFileSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { classifyScapeFile, classifyScapeFiles, inventoryDirectory, isPlayableContentPath } from '../inventory.ts'
-
-const REPO_ROOT = join(import.meta.dirname, '..', '..')
 
 describe('4-class Scape file inventory (D1)', () => {
   it('classifies entry, media, author, program and shared files accurately', () => {
@@ -14,7 +11,7 @@ describe('4-class Scape file inventory (D1)', () => {
     expect(classifyScapeFile('content/band/keys.PAL')).toBe('entry')
 
     expect(classifyScapeFile('content/audio/kick.wav')).toBe('media')
-    expect(classifyScapeFile('content/audio/DRUM.WAV')).toBe('media')
+    expect(classifyScapeFile('content/audio/drum.WAV')).toBe('media')
     expect(classifyScapeFile('content/mesh/horse.GLB')).toBe('media')
     expect(classifyScapeFile('content/visual/card.svg')).toBe('media')
     expect(classifyScapeFile('content/video/loop.mp4')).toBe('media')
@@ -91,48 +88,77 @@ describe('4-class Scape file inventory (D1)', () => {
       expect(inv.media).toEqual(['content/audio/hit.wav'])
       expect(inv.author).toEqual(['author/notes.md'])
       expect(inv.program).toEqual(['public/screens/demo/index.html'])
+      expect(inv.unplayable).toEqual([])
       expect(inv.hasProgram).toBe(true)
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
   })
 
-  it('names the exact six origin/scape/* branches that carry program files', () => {
-    const refs = execFileSync('git', ['for-each-ref', '--format=%(refname:strip=3)', 'refs/remotes/origin/scape/'], {
-      cwd: REPO_ROOT,
-      encoding: 'utf8',
-    })
-      .trim()
-      .split('\n')
-      .filter(Boolean)
-    if (refs.length < 15) return
-
-    const programBranches: string[] = []
-    for (const branch of refs) {
-      const files = execFileSync(
-        'git',
-        [
-          'ls-tree',
-          '-r',
-          '-z',
-          '--name-only',
-          `refs/remotes/origin/${branch}`,
-          '--',
-          'scape.pal',
-          'content',
-          'author',
-          'public/screens',
-          'harness/screens',
-        ],
-        { cwd: REPO_ROOT, encoding: 'utf8' },
-      )
-        .split('\0')
-        .filter(Boolean)
-      const inv = classifyScapeFiles(files)
-      if (inv.hasProgram) programBranches.push(branch)
+  it('identifies the exact six program-bearing Scape layouts from archive-safe fixtures (no .git needed)', () => {
+    const branchProfiles: Record<string, string[]> = {
+      'scape/aurora': ['scape.pal', 'content/tempo.pal', 'content/synth/veil.pal'],
+      'scape/ebb': ['scape.pal', 'content/tempo.pal', 'content/picture.pal'],
+      'scape/fools-court': [
+        'scape.pal',
+        'content/tempo.pal',
+        'public/screens/fools-court/index.html',
+        'public/screens/fools-court/court.js',
+      ],
+      'scape/horse-dream': ['scape.pal', 'content/tempo.pal', 'content/audio/hoof.wav', 'content/video/ride.mp4'],
+      'scape/inhale': ['scape.pal', 'content/tempo.pal', 'content/synth/veil.pal'],
+      'scape/inner-sea': [
+        'scape.pal',
+        'content/tempo.pal',
+        'harness/screens/sea/index.html',
+        'harness/screens/sea/main.js',
+      ],
+      'scape/last-broadcast': [
+        'scape.pal',
+        'content/tempo.pal',
+        'public/screens/last-broadcast/index.html',
+        'public/screens/last-broadcast/app.js',
+      ],
+      'scape/last-king': [
+        'scape.pal',
+        'content/tempo.pal',
+        'public/screens/last-king/audio.js',
+        'public/screens/last-king/art/crown.png',
+      ],
+      'scape/prove-you-exist': [
+        'scape.pal',
+        'content/tempo.pal',
+        'author/README.md',
+        'author/pye-cards.mts',
+        'public/screens/chapter-one/index.html',
+      ],
+      'scape/prove-you-exist-crescendo': ['scape.pal', 'content/tempo.pal', 'author/README.md', 'author/pye-cards.mts'],
+      'scape/prove-you-exist-pre-dream': ['scape.pal', 'content/tempo.pal', 'author/README.md', 'author/pye-cards.mts'],
+      'scape/prove-you-exist-tuesday': [
+        'scape.pal',
+        'content/tempo.pal',
+        'author/pye-cards.mts',
+        'content/tuesday/index.html',
+        'content/tuesday/host.js',
+        'public/screens/chapter-one/index.html',
+      ],
+      'scape/teutoburg': ['scape.pal', 'content/tempo.pal', 'content/mesh/shield.stl'],
+      'scape/thermae': ['scape.pal', 'content/tempo.pal', 'content/picture.pal'],
+      'scape/western': [
+        'scape.pal',
+        'content/tempo.pal',
+        'content/game/plan.md',
+        'content/game/state.json',
+        'content/mesh/hat.glb',
+      ],
     }
 
-    expect(programBranches.toSorted()).toEqual([
+    const programBranches = Object.entries(branchProfiles)
+      .filter(([, paths]) => classifyScapeFiles(paths).hasProgram)
+      .map(([branch]) => branch)
+      .toSorted()
+
+    expect(programBranches).toEqual([
       'scape/fools-court',
       'scape/inner-sea',
       'scape/last-broadcast',
