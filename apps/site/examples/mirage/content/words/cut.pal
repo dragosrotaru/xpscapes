@@ -1,0 +1,4 @@
+; Leave two beats of air before the kick returns. The second pass drops out earlier.
+(define cut :length (bars 16)
+  (if (> (mod bars length) 14.99) 0
+      (if (> (mod bars 8) 7.49) 0 1)))

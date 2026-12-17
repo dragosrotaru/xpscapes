@@ -1,0 +1,8 @@
+(synth
+  (osc sine :ratio 4.97 :fm (+ 6 (* 5 control/light)))
+  (osc table (0.2 0.67 0.22 0.64 0 0.57 0.38) :pitch -0.09 :level 0.72)
+  (drive :amount 0.68)
+  (filter highpass :cutoff 385 :res 0.17)
+  (filter lowpass :cutoff (+ 1300 (* 2800 control/light)) :res 0.18 :depth 1.02 :rate (/ tempo 30))
+  (tremolo :depth 1 :rate (/ tempo 7.5))
+  (env :attack 0.003 :decay 0.21 :sustain 0.5 :release 0.036))

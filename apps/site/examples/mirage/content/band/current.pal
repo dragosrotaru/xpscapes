@@ -1,0 +1,7 @@
+; F1 sub runs behind the drum and stops just before the next downbeat.
+(sub :notes (. 0 0 .   . 0 0 .  . 0 0 .  . . 1 .
+             . 0 0 .   . 0 0 .  . . 0 .  . 0 4 .
+             . 0 0 .   . 0 1 .  . 0 0 .  . . 7 .
+             . 0 0 .   . 0 0 .  . 0 1 .  . . . .)
+  :gate (if (= (mod step 4) 1) 0.68 1.56)
+  :level (* (+ 0.053 (* 0.165 control/pulse)) (cut)) :pump 0.94)

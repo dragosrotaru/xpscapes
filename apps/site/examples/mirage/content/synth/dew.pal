@@ -1,0 +1,6 @@
+(synth
+  (osc sine :fm (+ 0.52 (* control/light 1.64)) :ratio 2 :level 0.93)
+  (osc triangle :octave -1 :level 0.24)
+  (filter lowpass :cutoff (+ 1800 (* control/light 2600)) :res 0.09)
+  (pan :depth 0.35 :rate 0.76)
+  (env :attack 0.005 :decay 0.083 :sustain 0.13 :release 0.227))

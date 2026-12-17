@@ -3,14 +3,16 @@
   "version": "0.1.0",
   "private": true,
   "description": "The public website of XP Scapes.",
+  "type": "module",
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
+    "dev": "node tools/assets.mjs && node tools/downloads.mjs && next dev",
+    "build": "node tools/assets.mjs && node tools/downloads.mjs && next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "lint": "oxlint src/",
+    "lint": "oxlint src/ tools/",
     "format": "oxfmt",
-    "format:check": "oxfmt --check"
+    "format:check": "oxfmt --check",
+    "test": "node --test src/modules/*/*/*.test.mjs tools/*.test.mjs"
   },
   "dependencies": {
     "@vercel/analytics": "^1.5.0",

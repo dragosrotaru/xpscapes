@@ -1,0 +1,7 @@
+; Swap the backbeat for a half-time crack every fourth bar.
+(snare :when (if (= (mod (floor bars) 4) 3)
+               (+ (= step 8) (= step 11) (= step 13) (= step 15))
+               (= (mod step 8) 4))
+  :accent (. . . . x . . .  x . . . x . . .)
+  :level (* control/pulse (if (= (mod step 4) 0) 0.474 0.23))
+  :decay (if (= step 8) 0.65 0.34) :tone 0.31 :hall (* 0.32 control/space))

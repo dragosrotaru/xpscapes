@@ -5,5 +5,5 @@
   "semi": false,
   "tabWidth": 2,
   "printWidth": 120,
-  "ignorePatterns": [".next", "node_modules", "next-env.d.ts"]
+  "ignorePatterns": [".next", "node_modules", "next-env.d.ts", "public"]
 }
