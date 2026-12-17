@@ -3,6 +3,7 @@ import { evalNumber, type Scope } from '../lisp/eval'
 import type { LiveEnv } from '../live/env'
 import { modelFormat } from '../live/media'
 import type { Mesh } from './mesh-files'
+import MeshWorker from './mesh-worker.ts?worker&inline'
 import type { MeshReply, MeshRequest } from './mesh-worker'
 import type { Renderer } from './renderer'
 
@@ -98,7 +99,7 @@ function matrices(turn: number, tilt: number): { toScreen: Float32Array; rotatio
 /** Reads a model file in a worker, so the picture keeps its frame rate while a large file loads. */
 function readInWorker(request: MeshRequest): Promise<Mesh> {
   return new Promise((resolve, reject) => {
-    const worker = new Worker(new URL('./mesh-worker.ts', import.meta.url), { type: 'module' })
+    const worker = new MeshWorker()
     worker.addEventListener('message', (event: MessageEvent<MeshReply>) => {
       worker.terminate()
       if ('fault' in event.data) reject(new Error(event.data.fault))

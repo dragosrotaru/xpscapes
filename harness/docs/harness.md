@@ -6,6 +6,8 @@ One branch holds the Scape. The server reads the name, language and capabilities
 
 ## Run
 
+To play a portable file, use the [offline viewer](viewer.md).
+
 ```bash
 pnpm install
 pnpm harness

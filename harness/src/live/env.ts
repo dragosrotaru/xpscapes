@@ -4,7 +4,7 @@ import { readDefinition } from '../core/forms'
 import { evalNumber, type Scope } from '../lisp/eval'
 import { isList, isText, LispError, parse, type Ast } from '../lisp/parse'
 
-import { liveSource, type ContentSource, type Snapshot } from './source'
+import type { ContentSource, Snapshot } from './source'
 import { mediaKind, type Media, type MediaKind } from './media'
 
 const WRITE_AFTER_MS = 60
@@ -62,7 +62,7 @@ export class LiveEnv {
     if (this.texts.get(name) === before) this.apply(name, after)
   }
 
-  static async connect(source: ContentSource = liveSource(), provided = playerProfile('full')): Promise<LiveEnv> {
+  static async connect(source: ContentSource, provided = playerProfile('full')): Promise<LiveEnv> {
     const snapshot = await source.all()
     const version = contract(snapshot)
     const { missing, optional } = compatibility(version, provided)

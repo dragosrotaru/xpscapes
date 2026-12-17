@@ -1,0 +1,129 @@
+#open-file {
+  width: min(32rem, calc(100% - 3rem));
+  margin: 15vh auto;
+  font-size: 1.15rem;
+  line-height: 1.55;
+}
+#open-file h1 {
+  font-size: clamp(1.7rem, 6vw, 2.5rem);
+  letter-spacing: 0.12em;
+}
+#open-file .brand {
+  font-size: 0.8rem;
+  letter-spacing: 0.32em;
+  color: var(--gold);
+  border-bottom: 1px solid var(--gold);
+  padding-bottom: 1rem;
+}
+#open-file label {
+  display: block;
+  font-size: 1rem;
+}
+#open-file label span {
+  color: var(--dim);
+}
+#pin {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line);
+  width: 100%;
+  padding: 0.8rem;
+  margin: 0.4rem 0 1.4rem;
+}
+.verification {
+  font-size: 0.98rem;
+  margin: 0 0 1.5rem;
+}
+.verification summary {
+  cursor: pointer;
+  color: var(--gold);
+}
+.verification input {
+  margin: 0.4rem 0 0.85rem;
+  width: 100%;
+}
+#open-file .choose {
+  display: inline-block;
+  position: relative;
+  cursor: pointer;
+  padding: 0.7rem 1.5rem;
+  background: var(--gold-bright);
+  color: var(--bg);
+  border-radius: 0.2rem;
+}
+#open-file .choose:focus-within {
+  outline: 2px solid var(--gold);
+  outline-offset: 5px;
+}
+#file {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  width: 100%;
+}
+#record:not([hidden]) {
+  margin: 0 auto;
+  max-width: 1500px;
+  padding: 1rem;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+.trail {
+  flex-basis: 100%;
+  min-width: 0;
+}
+.trail ol {
+  max-height: 48vh;
+  overflow: auto;
+  padding-left: 2.25rem;
+  line-height: 1.55;
+  user-select: text;
+}
+.trail li {
+  margin-bottom: 1.25rem;
+  max-width: 68ch;
+}
+.trail p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0.25rem 0;
+}
+.record {
+  margin-right: auto;
+}
+.record summary {
+  cursor: pointer;
+}
+.record code,
+.record a {
+  display: block;
+  margin-top: 0.65rem;
+  color: var(--gold-bright);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.screen {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  width: 95vw;
+  height: 95vh;
+  padding: 0.75rem;
+}
+.screen iframe {
+  display: block;
+  margin-top: 0.5rem;
+  border: 0;
+  width: 100%;
+  height: calc(100% - 3rem);
+}
+.book {
+  font-size: 1.2rem;
+  line-height: 1.65;
+  max-width: 65ch;
+  white-space: pre-wrap;
+  margin: 4rem auto;
+  user-select: text;
+}

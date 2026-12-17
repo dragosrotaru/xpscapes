@@ -10,7 +10,7 @@ import { SampleBank } from '../audio/samples'
 import { REST } from '../lisp/eval'
 import { isList, showNumber } from '../lisp/parse'
 import { LiveEnv } from '../live/env'
-import { pageSource } from '../live/source'
+import type { ContentSource } from '../live/source'
 import { BAND, hitAt, inPart, noteOf, numberOf, readInstrument, TRACK_OF } from '../live/band'
 import { PLAYERS, playerNumber, playerStarts, playerSteps, readPlayer, voiceOf, withSteps } from '../live/players'
 import { followJourney, readSong, songNumbers } from '../live/song'
@@ -66,8 +66,8 @@ function leaf(name: string): string {
   return name.slice(name.lastIndexOf('/') + 1)
 }
 
-async function start(): Promise<void> {
-  const env = await LiveEnv.connect(pageSource())
+export async function start(source: ContentSource): Promise<void> {
+  const env = await LiveEnv.connect(source)
   const driver = new VisualDriver(env)
   const signals = driver.signals
 
@@ -96,14 +96,16 @@ async function start(): Promise<void> {
     faultBox.classList.toggle('hidden', text === '')
   }
 
-  const bus = openBus((message) => {
-    if (message.type !== 'hello') return
-    tvSeenAt = performance.now()
-    tvFrames = message.frames
-    if (faultBox.textContent === TV_NOT_LINKED) showFault('')
-    bus.send({ type: 'fx', ...fx })
-    bus.send({ type: 'transport', playing, bpm: sound.bpm })
-  })
+  const bus = env.viewer
+    ? { send: (_message: Message) => {} }
+    : openBus((message) => {
+        if (message.type !== 'hello') return
+        tvSeenAt = performance.now()
+        tvFrames = message.frames
+        if (faultBox.textContent === TV_NOT_LINKED) showFault('')
+        bus.send({ type: 'fx', ...fx })
+        bus.send({ type: 'transport', playing, bpm: sound.bpm })
+      })
 
   /** Sends a message to the TV window and to the preview in this window. */
   function emit(message: Message): void {
@@ -1050,6 +1052,10 @@ async function start(): Promise<void> {
   const side = el('div', 'side monitor', picture, controls.rails)
   const main = el('main', '', el('div', 'side', sequencer, controls.node, code), side)
   app.append(header, faultBox, main, help, remoteBox)
+  if (env.viewer) {
+    code.remove()
+    tv.remove()
+  }
   let previewStarted = false
   function refreshAll(): void {
     surface = surfaceOf(env, slot())
@@ -1062,7 +1068,7 @@ async function start(): Promise<void> {
     samples.classList.toggle('hidden', !hasSamples)
     sequencer.classList.toggle('hidden', !tracks.length && !band.length && !hasSamples)
     const screenKey = JSON.stringify(surface.screens)
-    if (lastScreens !== screenKey) {
+    if (!env.viewer && lastScreens !== screenKey) {
       lastScreens = screenKey
       screenButtons.replaceChildren(
         ...surface.screens.map(({ title, url }) =>
@@ -1073,7 +1079,7 @@ async function start(): Promise<void> {
     screenButtons.classList.toggle('hidden', !surface.screens.length)
     outputButton.classList.toggle('hidden', !visual)
     tvStatus.classList.toggle('hidden', !visual)
-    tv.classList.toggle('hidden', !visual && !surface.screens.length)
+    tv.classList.toggle('hidden', env.viewer || (!visual && !surface.screens.length))
     picture.classList.toggle('hidden', !visual)
     const sidebar = visual || surface.looks.length || surface.sound.length || surface.shared.length
     side.classList.toggle('hidden', !sidebar)
@@ -1168,7 +1174,3 @@ async function start(): Promise<void> {
   // The music stops when the control window closes, so the TV must know.
   window.addEventListener('pagehide', () => bus.send({ type: 'transport', playing: false, bpm: sound.bpm }))
 }
-
-start().catch((error: unknown) => {
-  app.append(el('div', 'fault', error instanceof Error ? error.message : String(error)))
-})
