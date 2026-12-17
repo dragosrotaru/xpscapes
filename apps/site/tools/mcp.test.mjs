@@ -215,7 +215,7 @@ test('package mode reads one snapshot and produces a proposal that Explorer can 
   ok(hello.result.instructions.includes('scape_controls'))
   deepEqual(
     list.result.tools.map((tool) => tool.name),
-    ['scape_controls', 'scape_propose'],
+    ['scape_controls', 'scape_propose', 'scape_suggest_expression'],
   )
   const controls = JSON.parse(content(fields))
   equal(controls.packageId, packageId)
@@ -251,4 +251,49 @@ test('no package tool can choose paths, follow a link or enable a writer', async
   for (const args of [['--package', link], ['--package', bad], ['--package', path, '--output', out], ['--package']])
     deepEqual(run([init, ready, call(1, 'scape_controls')], args, 1), [])
   equal(existsSync(out), false)
+})
+
+test('a blank package can receive a first expression from MCP without giving the model the title or a writer', async (t) => {
+  const { createDraft, change } = await import('../src/modules/explore/_services/inspect.ts')
+  const { parseExpression } = await import('../src/modules/explore/_domain/proposal.ts')
+  const dir = mkdtempSync(join(tmpdir(), 'xp-blank-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const path = join(dir, 'first.scape')
+  const blank = await createDraft({ type: 'pal', title: 'Private title' })
+  const bytes = Buffer.from(await blank.file.arrayBuffer())
+  writeFileSync(path, bytes)
+  const propose = (id, fields = {}) => call(id, 'scape_suggest_expression', { ...args, ...fields })
+  const args = { packageId: blank.id, entry: 'band/echo', expression: '(pluck :notes (0 . 4 . 7 . 2 .) :level 0.35)' }
+  const [hello, listing, response, ...invalid] = run(
+    [
+      init,
+      ready,
+      call(1, 'scape_controls'),
+      propose(2),
+      propose(3, { entry: '../other' }),
+      propose(4, { expression: '(a) (b)' }),
+      propose(5, { packageId: 'old' }),
+      propose(6, { output: path }),
+      propose(7, { expression: '(' }),
+    ],
+    ['--package', path],
+  )
+  equal(hello.result.instructions.includes('Private title'), false)
+  deepEqual(JSON.parse(content(listing)), { packageId: blank.id, language: 2, controls: [], next: null })
+  deepEqual(JSON.parse(content(response)), args)
+  equal(invalid.length, 5)
+  ok(invalid.every((r) => r.result.isError))
+  const result = await change({ file: blank.file, pin: blank.id }, parseExpression(content(response), blank.id))
+  equal(result.detail.path, 'content/band/echo.pal')
+  ok(result.next.content.entries[0].controls.some((c) => c.key === 'level'))
+  deepEqual(readFileSync(path), bytes)
+  const page = await createDraft({ type: 'page', text: 'A page' })
+  const other = join(dir, 'page.scape')
+  writeFileSync(other, Buffer.from(await page.file.arrayBuffer()))
+  const [, list, unavailable] = run([init, ready, rpc(1, 'tools/list'), propose(2)], ['--package', other])
+  equal(
+    list.result.tools.some((tool) => tool.name === 'scape_suggest_expression'),
+    false,
+  )
+  equal(unavailable.error.code, -32602)
 })

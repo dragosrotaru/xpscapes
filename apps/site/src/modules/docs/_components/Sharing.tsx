@@ -162,6 +162,22 @@ JS`}
           A signature on a release covers the set of ideas the owners included. It cannot tell you who wrote each line.
         </p>
       </details>
+      <h3>Start a Scape with your AI</h3>
+      <p>
+        In <a href="/explore">Explorer</a>, select <strong>New Scape</strong>. Choose <strong>Pal expressions</strong>,
+        give the Scape a title and select <strong>Create in this tab</strong>. Open{' '}
+        <strong>Ask your AI for a new expression</strong>. Try “Add a picture of glowing rings.” The prompt includes
+        your request, the package ID and the Pal version.
+      </p>
+      <p>
+        Read the prompt. Copy it to your AI, or choose a model on your computer. With a chat app, paste the JSON reply
+        and select <strong>Review suggestion</strong>. The editor checks the expression and its references. It refuses
+        to replace an existing entry. Choose <strong>Preview copy</strong> to see how the picture looks.
+      </p>
+      <p>
+        If you like the result, select <strong>Keep change</strong>. The controls come from the expression you kept. You
+        can add another part or change a control. Choose <strong>Download draft</strong> before closing the tab.
+      </p>
       <h3>Use your own AI to propose an edit</h3>
       <p>
         Open <a href="/explore">Explorer</a> and select <strong>Try Iris</strong>. Select <code>synth/prism</code> and
@@ -176,9 +192,10 @@ JS`}
       </p>
       <p>
         The <a href="/tools#package-mcp">package tools</a> let a desktop AI client work with a file you choose.{' '}
-        <code>scape_controls</code> lists the numeric controls. <code>scape_propose</code> returns a suggested change
-        for you to paste into Explorer. The package ID works like a version number on a database row. If the version
-        changed, the editor stops you from using an old reply.
+        <code>scape_controls</code> lists the numeric controls. <code>scape_propose</code> returns a suggested change to
+        a control. <code>scape_suggest_expression</code> proposes a new Pal entry. Paste the result into Explorer. The
+        package ID works like a version number on a database row. If the version changed, the editor stops you from
+        using an old reply.
       </p>
       <p>
         On the <a href="/">homepage</a>, select <strong>Create with AI</strong>. Copy the prompt into a chat and paste

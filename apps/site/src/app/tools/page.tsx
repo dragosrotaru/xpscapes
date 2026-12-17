@@ -167,7 +167,27 @@ export default function Tools() {
       <section className="row" id="package-mcp">
         <p className="eyebrow">04 / Edit</p>
         <div>
-          <h2>Ask your AI to change a Scape</h2>
+          <h2>Build a Scape with your AI</h2>
+          <p>
+            In{' '}
+            <a className="text-link" href="/explore">
+              Explorer
+            </a>
+            , select <strong>New Scape</strong> and
+            <strong> Pal expressions</strong>. Give it a title. Choose <strong>Create in this tab</strong> and then
+            <strong> Ask your AI for a new expression</strong>.
+          </p>
+          <p>
+            Try “Write a quiet plucked melody with a pause after every third note.” Copy the prompt into your chat.
+            Paste the JSON reply into Explorer. Choose <strong>Review suggestion</strong> to see the file your AI
+            proposed. Select <strong>Preview copy</strong> to listen. Choose <strong>Keep change</strong> to add the
+            melody.
+          </p>
+          <p>
+            Try another request to add a picture. Each request uses the current package ID. The prompt leaves out your
+            title, other entries and files. Select <strong>Download draft</strong> to keep your work.
+          </p>
+          <h3>Ask for a change to one control</h3>
           <p>
             In{' '}
             <a className="text-link" href="/explore">
@@ -227,9 +247,14 @@ export default function Tools() {
               )}
             </pre>
             <p>
-              This server reads the file once. Your AI can see the package ID, control names, values and limits across
-              that package. It cannot use these two tools to open other files, write to disk or publish your work. For a
-              single control, use the copy and paste method above.
+              This server reads the file once. Your AI can see the package ID, Pal version, control names, values and
+              limits across that package. It cannot use these tools to open other files, write to disk or publish your
+              work. For a single control, use the copy and paste method above.
+            </p>
+            <p>
+              To start from an empty package, use <strong>Download draft</strong> and give the server the path to it.
+              Ask “Get the package ID with scape_controls. Call scape_suggest_expression to propose a plucked melody.
+              Give me the JSON result.” Paste it under <strong>Ask your AI for a new expression</strong>.
             </p>
             <p>
               Try “Use scape_controls to find cutoff. Use scape_propose to suggest 1740 Hz in shared mode. Show me the

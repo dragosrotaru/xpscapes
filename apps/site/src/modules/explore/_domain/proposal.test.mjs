@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import { deepEqual, equal, throws, ok, rejects } from 'node:assert/strict'
-import { checkProposal, describe, requestFor, parseProposal } from './proposal.ts'
+import { parseExpression, expressionRequest, checkProposal, describe, requestFor, parseProposal } from './proposal.ts'
 import { localReply, browserReply } from '../../author/_services/model.ts'
 
 const field = {
@@ -100,4 +100,33 @@ test('dispose of the browser session on failure and keep oversized replies out o
   equal(destroy.mock.callCount(), 1)
   t.mock.method(globalThis, 'fetch', async () => new Response('a'.repeat(65537)))
   await rejects(localReply('1234', 'model', '', prompt, [tool], signal), /64 KB/)
+})
+
+test('a model can suggest only one new entry for this exact package', () => {
+  const { tool, prompt } = expressionRequest(packageId, 2, 'Play a lullaby.')
+  equal(tool.name, 'scape_suggest_expression')
+  ok(prompt.includes('Pal 2') && prompt.includes('Play a lullaby.'))
+  deepEqual(tool.inputSchema.properties.packageId.enum, [packageId])
+  const picture = { packageId, entry: 'picture', expression: '(stack (rings :glow 0.7))' }
+  const expected = { kind: 'expression', name: 'picture', text: picture.expression, create: true }
+  const functionCall = { type: 'function', function: { name: tool.name, arguments: JSON.stringify(picture) } }
+  const readPicture = (data) => parseExpression(JSON.stringify(data), packageId)
+  deepEqual(readPicture(picture), expected)
+  deepEqual(readPicture([functionCall]), expected)
+  deepEqual(readPicture({ method: 'tools/call', params: { name: tool.name, arguments: picture } }), expected)
+  for (const invalid of [
+    null,
+    [functionCall, functionCall],
+    { ...picture, entry: '../secret' },
+    { ...picture, packageId: 'old' },
+    { ...picture, create: false },
+    { ...picture, expression: '\u202e0.3' },
+    { ...picture, expression: '1'.repeat(4097) },
+    { ...picture, expression: [] },
+    { ...picture, expression: ' ' },
+    { ...picture, entry: 'CAPS' },
+    { name: 'scape_propose', arguments: picture },
+  ])
+    throws(() => readPicture(invalid))
+  throws(() => parseProposal(JSON.stringify(functionCall), packageId, field))
 })

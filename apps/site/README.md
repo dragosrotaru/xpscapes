@@ -31,14 +31,17 @@ A reference names the exact package by default. After checking owner approval, y
 
 A custom screen entry names a page. Its program files need a separate selection in the package. Explorer reports a missing page. The viewer decides which screen programs can run. A part reference for a screen entry covers the entry and its Pal dependencies only.
 
-### Propose one numeric edit with your own AI
+### Build with your own AI
+
+To add a part, start a Scape with **Pal expressions** or open a Pal package. Select **Ask your AI for a new expression**. The prompt includes your request, the package ID and the language version. It omits the title, source and other files. After the reply, Explorer checks the new entry with the same reader as a manual edit. Check the result with **Preview copy** before you keep it.
 
 Select a control, then **Ask your AI about this control**. Copy the prompt to a chat, use a browser model or send it to a local chat server that supports tool calls. Inspect the settings before you share them. **Review suggestion** uses the same preview as a manual edit. A request does not become a public idea.
 
-To use a desktop MCP client, run `node apps/site/tools/mcp.mjs --package /absolute/path/to/iris.scape` from the repository root. For an AI app, use the full path to the script. The server reads one package at startup. The tools expose the manifest digest and numeric control descriptions in that package. Names can include text from the author. Treat them as data.
+To use a desktop MCP client, run `node apps/site/tools/mcp.mjs --package /absolute/path/to/iris.scape` from the repository root. For an AI app, use the full path to the script. The server reads one package at startup. The tools expose the manifest digest, Pal version and numeric control descriptions in that package. Names can include text from the author. Treat them as data.
 
 - `scape_controls` accepts an optional `query` such as `cutoff` and an optional `offset`. Pass the returned `next` as the next offset until it is null.
 - `scape_propose` checks `packageId`, control `id`, `value` and `mode` (`local` or `shared`). Paste the JSON result under the same control in Explorer. The editor checks the package and recalculates the effect. Only **Keep change** applies it to the copy in that tab.
+- `scape_suggest_expression` takes `packageId`, `entry` and `expression`. It checks one Pal form without opening any other file. Explorer checks the proposed addition against the current package. It rejects missing dependencies and names already in use. Page packages omit this tool.
 
 This mode cannot save a file or publish a release. Start the process again to select a new version. Without `--package` the server uses Mirage’s draft tools.
 
