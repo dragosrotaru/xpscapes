@@ -1,3 +1,4 @@
+import { mediaEntry } from '../_domain/media.ts'
 import { NAME } from '../../../../../../packages/scape-core/src/modules/scape/_domain/media.ts'
 import type { ListedPart } from './catalog.ts'
 import { inspect, related } from '../../../../../../packages/scape-core/src/modules/scape/_domain/inspect.ts'
@@ -32,6 +33,7 @@ type Item = Awaited<ReturnType<typeof unpack>>
 type Bytes = Uint8Array<ArrayBuffer>
 export type Edit =
   | { kind: 'control'; id: string; value: number; mode: 'local' | 'shared' }
+  | { kind: 'media'; name: string; file: File }
   | { kind: 'expression'; name: string; text: string; create: boolean }
   | { kind: 'page'; text: string }
   | { kind: 'idea'; text: string; parent?: string }
@@ -235,6 +237,27 @@ export async function change(source: Source, edit: Edit) {
         )
       }),
     }
+  } else if (edit.kind === 'media') {
+    if (item.book !== undefined) throw Error('Start with Pal expressions to add media.')
+    const { file, name } = edit
+    const { path, kind } = mediaEntry(file.name, name)
+    if (!file.size) throw Error('Choose a file that is not empty.')
+    let size = file.size
+    for (const [entry, body] of files) {
+      size += body.byteLength
+      if (entry.startsWith('content/') && entry.slice('content/'.length, entry.lastIndexOf('.')) === name)
+        throw Error('This name is already in use. Choose a new media name.')
+    }
+    if (size > MAX_BYTES) throw Error('The package would exceed 256 MiB. Choose a smaller file.')
+    const data = await bytes(file)
+    files.set(path, data)
+    detail = {
+      path,
+      before: '',
+      after: kind + ' · ' + file.size.toLocaleString('en-US') + ' bytes\n' + (await digest(data)),
+      affected: [],
+      differences: [],
+    }
   } else if (edit.kind === 'expression') {
     detail = editExpression(item, edit)
     files.set(detail.path, encode(detail.after))
@@ -251,7 +274,8 @@ export async function change(source: Source, edit: Edit) {
   }
   const { id, data } = await pack(files)
   const next = await examine({ file: packageFile(data), pin: id })
-  return { detail, next, focus: edit.kind === 'expression' ? edit.name : undefined }
+  if (edit.kind === 'media') detail.affected = next.content?.assets.find((a) => a.name === edit.name)?.usedBy ?? []
+  return { detail, next, focus: edit.kind === 'expression' || edit.kind === 'media' ? edit.name : undefined }
 }
 
 async function creditsIn(files: Item['files']) {

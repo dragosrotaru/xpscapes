@@ -4,6 +4,7 @@ import { Icon } from '@/app/Icons'
 import { download, Snippet } from '@/modules/docs/_components/Tools'
 import type { Selection } from '@/modules/player/_components/Player'
 import type { Edit, Entry, Field, Inspection, combine, selection } from '../_services/inspect'
+import { mediaExample } from '../_domain/media'
 import { ExpressionForm } from './Create'
 import { Assistant } from './Assistant'
 import { useInspection } from './useInspection'
@@ -135,6 +136,8 @@ export function Parts({
   const selected = content.entries.find((item) => item.name === name)
   const media = content.assets.find((item) => item.name === name)
   const names = [...content.entries, ...content.assets].map((entry) => entry.name).toSorted()
+  const example = media && mediaExample(media.kind, media.name)
+  const taken = example && names.includes(example.name)
   const matching = names.filter((n) => n.includes(query.toLowerCase().trim()))
   function go(next: string) {
     filter('')
@@ -175,7 +178,36 @@ export function Parts({
       </aside>
       <div className={s.detail} key={name}>
         <h3>{name}</h3>
-        {media && <p>Media · {media.kind}</p>}
+        {media && example && (
+          <>
+            <p>Media · {media.kind}</p>
+            <Snippet
+              title={example.layer && taken ? 'Layer for your picture' : 'Example for ' + example.name}
+              code={example.layer && taken ? example.layer : example.text}
+            />
+            {taken ? (
+              <p>
+                {example.layer
+                  ? 'Edit picture to add this layer inside its stack.'
+                  : 'Choose a new play/ name under Add an expression and paste this example.'}
+              </p>
+            ) : (
+              <button
+                className={s.action}
+                onClick={() => review({ kind: 'expression', name: example.name, text: example.text, create: true })}
+              >
+                Review {example.name}
+              </button>
+            )}
+            <p className={s.hint}>
+              {media.kind === 'sound'
+                ? 'This plays the sound at the start of each bar.'
+                : media.kind === 'video'
+                  ? 'The video loops without sound.'
+                  : 'This adds the file to the picture.'}
+            </p>
+          </>
+        )}
         {selected?.fault && <p role="alert">{selected.fault}</p>}
         {!!selected?.missing.length && <p role="alert">Missing files · {selected.missing.join(', ')}</p>}
         {links('Reads', selected?.reads)}

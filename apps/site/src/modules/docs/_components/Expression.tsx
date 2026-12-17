@@ -36,6 +36,40 @@ export function Language() {
         <code>content/</code> and the file extension. That gives you the name <code>control/glow</code>. The same rule
         gives a model at <code>content/assets/apollo.glb</code> the name <code>assets/apollo</code>.
       </p>
+      <details>
+        <summary>Play your own recording in a Scape</summary>
+        <ol>
+          <li>
+            Open{' '}
+            <a href="/explore" target="_blank" rel="noreferrer">
+              Explorer ↗
+            </a>
+            . Select <strong>New Scape</strong>, then <strong>Pal expressions</strong>. Give the Scape a title and
+            select <strong>Create in this tab</strong>.
+          </li>
+          <li>
+            Open <strong>Add a media file</strong>. Choose a short sound you can share. Set the media name to{' '}
+            <code>assets/bell</code>. The package keeps the original bytes, including metadata.
+          </li>
+          <li>
+            Select <strong>Review media</strong>. Check the path, size and hash. Choose <strong>Keep change</strong>.
+            You have added the recording. Now tell the player when to play it.
+          </li>
+          <li>
+            Select <strong>Review play/bell</strong>. This expression plays the recording at the start of each bar.
+            Select <strong>Preview copy</strong> to hear it, then <strong>Keep change</strong>.
+          </li>
+          <li>
+            Change the <code>level</code> control to adjust the volume. Choose <strong>Download draft</strong> to save
+            both the recording and its instructions.
+          </li>
+        </ol>
+        <Snippet title="play/bell" code="(sample assets/bell :level 0.3)" />
+        <p>
+          Use the same steps with an image, 3D model or video. The editor suggests a layer for the picture. If the Scape
+          already has a picture, add the layer inside its stack.
+        </p>
+      </details>
       <p>
         Select <strong>control/glow</strong> to see the number. Select <strong>synth/prism</strong> to see how the synth
         uses it.

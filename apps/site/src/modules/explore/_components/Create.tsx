@@ -1,5 +1,6 @@
 'use client'
 import { useState } from 'react'
+import { mediaName, mediaTypes } from '../_domain/media'
 import type { Draft, Edit, Entry } from '../_services/inspect'
 import s from './Inspect.module.css'
 
@@ -145,6 +146,61 @@ export function ExpressionForm({
         The editor checks syntax and links. Use the preview to test playback. Your package keeps its existing language
         and feature declarations.
       </p>
+    </details>
+  )
+}
+
+export function MediaForm({ review }: { review: (edit: Edit) => void }) {
+  const [file, pick] = useState<File>()
+  const [name, rename] = useState('')
+  return (
+    <details className={s.disclosure}>
+      <summary>Add a media file</summary>
+      <p>
+        Choose an image, sound, video or 3D model. Anyone with the package can read the whole file, including any
+        metadata it contains. Use files you can share.
+      </p>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (file) review({ kind: 'media', file, name: name.trim() })
+        }}
+      >
+        <label>
+          Media file
+          <input
+            type="file"
+            accept={mediaTypes}
+            required
+            onChange={(e) => {
+              const next = e.target.files?.[0]
+              pick(next)
+              rename(next ? mediaName(next.name) : '')
+            }}
+          />
+        </label>
+        {file && (
+          <label>
+            Media name
+            <input
+              spellCheck={false}
+              autoCapitalize="none"
+              required
+              maxLength={500}
+              value={name}
+              onChange={(e) => rename(e.target.value)}
+            />
+          </label>
+        )}
+        <p className={s.hint}>
+          Use this name in Pal. Omit the extension. The file stays on this device. The entire package must fit in 256
+          MiB.
+        </p>
+        <button className={s.action} disabled={!file || !name.trim()}>
+          Review media
+        </button>
+      </form>
+      <small>Supported files · {mediaTypes.split(',').join(' ')}</small>
     </details>
   )
 }

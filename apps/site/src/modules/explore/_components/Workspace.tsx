@@ -1,7 +1,7 @@
 'use client'
 import { useEffect, useState, useRef } from 'react'
 import { Assistant } from './Assistant'
-import { ExpressionForm } from './Create'
+import { ExpressionForm, MediaForm } from './Create'
 import { Records } from './Records'
 import { Icon } from '@/app/Icons'
 import type { Selection } from '@/modules/player/_components/Player'
@@ -459,6 +459,7 @@ export function Workspace({ source, original, play, changed }: Props) {
             }}
           />
           {content && <Assistant key={view.id} language={content.language ?? 1} packageId={view.id} review={review} />}
+          {content && <MediaForm review={review} />}
           {content && <ExpressionForm review={review} first={!name} />}
           <div className={s.content} data-editor>
             {content && name ? (

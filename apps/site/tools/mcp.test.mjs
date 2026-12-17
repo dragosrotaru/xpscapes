@@ -32,6 +32,7 @@ const content = (r) => r.result.content[0].text
 function run(messages, args = [], status = 0) {
   const input = Buffer.concat(messages.map((m) => (Buffer.isBuffer(m) ? m : Buffer.from(JSON.stringify(m) + '\n'))))
   const child = spawnSync(process.execPath, [server, ...args], { input, encoding: 'utf8', timeout: 10000 })
+  if (child.error) throw child.error
   equal(child.status, status, child.stderr)
   if (!status) equal(child.stderr, '')
   if (!child.stdout) return []

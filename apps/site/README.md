@@ -21,6 +21,8 @@ The guide offers three downloads for a signature check. The package contains the
 
 Open [Explorer](src/app/explore/page.tsx) at `/explore`. Choose a local package, the Iris example or a release from a node. The browser reads a selected file in a worker. Only the player runs a Scape. Choose **New Scape** to write a page or start a Pal 2 package with a title. The editor can add and change Pal entries, change numeric controls or page text, and add a public idea. It checks syntax and links in the affected entries. Use the player to check the result. Raw edits keep the existing header and feature declarations. A browser draft has no Git history until you bring it into a project. Each review uses one copy of the package. Closing the tab discards changes you did not download.
 
+**Add a media file** accepts the image, sound, model and video extensions that the player supports. It preserves the exact file bytes. The reader checks the path, extension, size and entry name. Playback support depends on the file contents and the browser. After adding the file, select its name to review a sample player or picture layer. A borrowed expression includes the media it reads.
+
 **Check owner approval** checks the proof against a trust file from the reader. For a node release, the signed project, branch, release ID and sequence must also match the listing. An edit creates a new package without the owner's signature.
 
 **Reuse** calculates the part ID with the shared reader. A remix keeps the receiving package's content and statements. It omits custom screens and adds a source record that the client can read. A saved reference identifies the part. Keep the source package too.

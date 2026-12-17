@@ -74,13 +74,15 @@ export function Identity() {
         <p>
           With client 0.2 or later, Jane runs <code>xpscapes rotate --help</code>. She uses <code>--with</code> for the
           current recovery key. She lists <strong>every device she wants to keep</strong> and gives the public key for
-          the next recovery with <code>--recovery</code>. Her person ID stays the same.
+          the next recovery with <code>--recovery</code>. She must choose a key she has never used as a device key. Her
+          person ID stays the same.
         </p>
         <p>
           A device she leaves out loses its authority. Jane can keep approvals from a release folder with{' '}
-          <code>--keep-proofs</code>, or keep one approval by ID with <code>--keep</code>. She adds{' '}
-          <code>--dry-run</code> to preview the change before she signs. Once she signs, she shares the new public log
-          with Ben and the nodes that host her work.
+          <code>--keep-proofs</code>, or keep one approval by ID with <code>--keep</code>. If she wants to reject all
+          approvals by the removed device, she uses <code>--keep-nothing</code>. She adds <code>--dry-run</code> to
+          preview the change before she signs. Once she signs, she shares the new public log with Ben and the nodes that
+          host her work.
         </p>
       </details>
       <details>
@@ -163,6 +165,11 @@ export function Releases() {
       <p>
         Expect <code>verified</code>. This means the signatures and files match the test records. On the first check,{' '}
         <code>Freshness: unknown</code> means the client has no earlier release to compare.
+      </p>
+      <p>
+        If the client says it cannot verify a signature, Ben may have an old copy of Jane’s key log. He asks Jane for
+        her latest public log, confirms her person ID and checks again. Until the check succeeds, he has no confirmation
+        that Jane approved this release.
       </p>
       <details>
         <summary>Sign a release of your own project</summary>
@@ -392,16 +399,18 @@ export function Security() {
         <ol>
           <li>
             Ben opens <strong>Identity</strong> in the companion. He selects{' '}
-            <strong>Copy Public Identity &amp; Vault Card</strong>. The card contains his public key log and a separate
-            public key for encryption.
+            <strong>Copy Public Identity &amp; Vault Card</strong>. He uses his security key to sign a record that links
+            his person ID to his public encryption key. The card includes this record and his public key log.
           </li>
           <li>
-            Jane gets the whole card directly from Ben. She checks it with him before importing it, even if she already
-            knows his person ID. Someone could attach a different encryption key to a copy of Ben’s public log.
+            Jane checks the full person ID directly with Ben. A stranger could give her a valid card under Ben’s name.
+            The name on its own cannot tell her who signed it.
           </li>
           <li>
             Under <strong>People &amp; Discovery</strong>, Jane pastes the card and selects{' '}
-            <strong>Import Identity &amp; PQ Vault Card</strong>. She can choose a local name for Ben.
+            <strong>Import Identity &amp; PQ Vault Card</strong>. The companion checks the signature and the link to the
+            encryption key. If the key differs from the one she saved earlier, Jane checks the change with Ben before
+            sharing a note.
           </li>
           <li>
             In <strong>Private Vault</strong>, Jane writes a note, selects Ben and chooses{' '}
