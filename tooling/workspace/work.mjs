@@ -336,12 +336,7 @@ async function serve(work, args) {
   const flags = ['--port', String(work.port), '--strictPort']
   flags.push('--host', args.lan ? '0.0.0.0' : 'localhost')
   if (!args['no-browser']) flags.push('--open')
-  // On this computer only, the page needs the key of this run. The player prints that address when it starts.
-  console.log(
-    args.lan
-      ? `${work.name}  http://localhost:${work.port}/`
-      : `${work.name}  port ${work.port}. Open the address with the key that the player prints.`,
-  )
+  console.log(`${work.name}  http://localhost:${work.port}/`)
   run(playerDir(work.path), 'pnpm', ['exec', 'vite', ...flags])
 }
 

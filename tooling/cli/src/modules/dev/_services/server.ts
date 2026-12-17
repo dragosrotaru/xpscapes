@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto'
 import { createReadStream, realpathSync, statSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { extname, join, sep } from 'node:path'
@@ -135,20 +134,9 @@ async function listenOnFreePort(server: Server, host: Host, port: number | undef
   return address.port
 }
 
-/**
- * Starts the server. `port` 0 lets the system choose a port. On this computer only, /live needs a key for this run:
- * the server makes it, or takes `key` (for a test). The address holds the key after "#", so the browser never sends
- * it in a request line. With the host for the network there is no key.
- */
-export async function startDev(options: {
-  root: string
-  player: string
-  host: Host
-  port?: number
-  key?: string
-}): Promise<Dev> {
+/** Starts the server. `port` 0 lets the system choose a port. */
+export async function startDev(options: { root: string; player: string; host: Host; port?: number }): Promise<Dev> {
   const { root, host } = options
-  const key = host === '0.0.0.0' ? undefined : (options.key ?? randomBytes(24).toString('base64url'))
   const playerReal = realpathSync(options.player)
   let live: Handler | undefined
   let stop: () => void
@@ -161,7 +149,6 @@ export async function startDev(options: {
       },
       host,
       root,
-      { key },
     )
   } catch (error) {
     throw new Failure(`Check scape.pal and content/: ${reason(error)}`)
@@ -202,7 +189,7 @@ export async function startDev(options: {
   }
   let closing: Promise<void> | undefined
   return {
-    url: `http://127.0.0.1:${port}/` + (key ? '#k=' + key : ''),
+    url: `http://127.0.0.1:${port}/`,
     port,
     close: () =>
       (closing ??= new Promise((resolve) => {

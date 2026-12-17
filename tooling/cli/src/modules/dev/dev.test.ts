@@ -35,10 +35,7 @@ describe('xpscapes dev', () => {
     expect(playing).toBeDefined()
     const result = JSON.parse(t.io.stdout.join('\n'))
     expect(result).toEqual({ title: 'Night Walk', url: playing!.url, port: playing!.port, root: scape, player })
-    expect(result.url).toMatch(new RegExp(`^http://127\\.0\\.0\\.1:${result.port}/#k=[A-Za-z0-9_-]{32}$`))
-    // The tool prints the key one time only, inside the address.
-    const key = result.url.slice(result.url.indexOf('#k=') + 3)
-    expect([...t.io.stdout, ...t.io.stderr].join('\n').split(key).length - 1).toBe(1)
+    expect(result.url).toBe(`http://127.0.0.1:${result.port}/`)
     const page = await fetch(result.url)
     expect(page.status).toBe(200)
     expect(page.headers.get('cache-control')).toBe('no-store')
@@ -47,7 +44,6 @@ describe('xpscapes dev', () => {
   it('takes the folder as a name and prints a line for a person', async () => {
     playing = await startPlaying([scape, '--no-open', '--port', '0'], { ...env, cwd: t.dir })
     expect(t.io.stdout).toEqual([`Playing Night Walk at ${playing!.url}`])
-    expect(playing!.url).toContain('/#k=')
   })
 
   it('warns that the operations in plugins/ do not play', async () => {
@@ -60,21 +56,17 @@ describe('xpscapes dev', () => {
     expect(await start(['dev', '--help'], env)).toBe(0)
     const usage = t.io.stdout.join('\n').replace(/\s+/g, ' ')
     expect(usage).toContain('xpscapes dev [folder]')
-    expect(usage).toContain('The address that the command prints holds a key for this run.')
-    expect(usage).toContain('A page that opens without the key cannot read or change the Scape.')
-    // Without the key the usage must not promise more than the header check gives.
-    expect(usage).toContain(
-      'With --lan, the server has no key, and each program on this computer can connect and change the files of the Scape.',
-    )
+    // The server is open to each program on this computer, by design. The usage says so plainly.
+    expect(usage).toContain('each program on this computer can read and change the Scape')
+    expect(usage).toContain('no key and no password')
     expect(usage).toContain('With --lan, each device on this network can do this too.')
   })
 
-  it('says first that only a page with the key can change the Scape', async () => {
+  it('says first that each program on this computer can read and change the Scape', async () => {
     playing = await startPlaying(['--no-open', '--port', '0'], env)
     expect(t.io.stderr[0]).toBe(
-      'The address holds a key for this run. Only a page or a program with the key can read or change this Scape.',
+      'Each program on this computer can read and change this Scape while it plays: an AI or a tool can work on it with you.',
     )
-    expect(t.io.stderr.join('\n')).not.toContain('each program on this computer')
   })
 
   it('prints the title of the Scape as plain text', async () => {

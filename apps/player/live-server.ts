@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import {
   createReadStream,
   mkdirSync,
@@ -22,7 +22,7 @@ import {
   contentPath,
   readScape,
 } from '@xpscapes/scape-core/scape/content'
-import type { Plugin, PreviewServer, UserConfig, ViteDevServer } from 'vite'
+import type { Plugin } from 'vite'
 import type { Media } from '@xpscapes/scape-core/scape/media'
 import type { Change, Snapshot } from '@xpscapes/scape-core/scape/source'
 import { remoteAddresses } from './src/modules/studio/live/address.ts'
@@ -32,44 +32,8 @@ const HERE = import.meta.dirname
 const MAX_BYTES = 64 * 1024
 const RESCAN_AFTER_MS = 25
 const PING_EVERY_MS = 20_000
-// The page sends the key in this header. A header never shows in an address, a history entry or a log line.
-const KEY_HEADER = 'x-scape-key'
-const NO_KEY = 'key needed'
-// The label keeps the read token for this use only: a token for another purpose never equals it.
-const READ_LABEL = 'xpscapes-live-read'
-// Vite loads the config file again when it restarts. The key stays the same, so that open pages keep working.
-const KEY_SLOT = Symbol.for('xpscapes.live.key')
-// A key that a caller gives must be as hard to guess as 96 random bits.
-const STRONG_KEY = /^[A-Za-z0-9_-]{16,}$/
 
-/** One new key for a run. It stays in memory: no file, no log. */
-function newKey(): string {
-  return randomBytes(24).toString('base64url')
-}
-
-/**
- * The read token of a key. An event stream and a media element cannot send a header, so their address holds this
- * token. The token opens only reads of the event stream and of the media files.
- */
-export function readToken(key: string): string {
-  return createHash('sha256')
-    .update(Buffer.from(READ_LABEL + '\0' + key, 'utf8'))
-    .digest('base64url')
-}
-
-/** A server that listens for the network is open by the choice of the person. It has no key. */
-function forNetwork(host: string | boolean | undefined): boolean {
-  return host === true || host === '0.0.0.0' || host === '::'
-}
-
-/** Compares in constant time. A value of another length is refused before a comparison of content. */
-function sameSecret(given: string | string[] | null | undefined, expected: Buffer): boolean {
-  if (typeof given !== 'string') return false
-  const bytes = Buffer.from(given, 'utf8')
-  return bytes.length === expected.length && timingSafeEqual(bytes, expected)
-}
-
-function readAll(contentDir?: string, token?: string) {
+function readAll(contentDir?: string) {
   const root = contentDir ?? CONTENT
   const content = contentDir ? readContent(contentDir) : readContent()
   const texts = new Map(Object.entries(content.texts).map(([name, text]) => [name, text.trim()]))
@@ -77,8 +41,7 @@ function readAll(contentDir?: string, token?: string) {
   for (const name of content.assets) {
     const path = content.files.get(name)!
     const file = relative(root, path).split(sep).join('/')
-    // A media element cannot send the key. The read token in its address lets it read this file.
-    const url = `/live/file/${file}?v=${Math.round(statSync(path).mtimeMs)}` + (token ? '&t=' + token : '')
+    const url = `/live/file/${file}?v=${Math.round(statSync(path).mtimeMs)}`
     media.set(name, { ...content.media.get(name)!, url })
   }
   return { texts, media }
@@ -97,7 +60,17 @@ function body(request: IncomingMessage, limit = MAX_BYTES): Promise<string> {
   })
 }
 
-// Check the listening address and port independently of Vite's middleware order.
+/**
+ * Says if the server takes a request. Each program on this computer can read and change the Scape, so that an AI
+ * or another tool can work on it with a person in real time. A page of another site in a browser cannot.
+ *
+ * - The Host must be this computer and the port of the server. This stops a site that points its name here.
+ * - A request with no Origin comes from a program, not from a page of another site: a browser names the origin
+ *   of each write, and of each request that a script sends to another site. So such a request can read and write.
+ * - A request with an Origin must have the origin of the server: it comes from the pages of the player.
+ *
+ * The check does not depend on the order of Vite's own handlers.
+ */
 export function localRequest(request: IncomingMessage, host: string | boolean | undefined): boolean {
   const { headers, socket } = request
   const secure = 'encrypted' in socket && socket.encrypted
@@ -111,8 +84,8 @@ export function localRequest(request: IncomingMessage, host: string | boolean | 
   if (!names.some((name) => name.toLowerCase() + suffix === authority)) return false
   const site = headers['sec-fetch-site']
   if (site && site !== 'same-origin' && site !== 'none') return false
-  // Browsers can omit Origin on a same-origin GET. Local workspace checks do too.
-  if (headers.origin === undefined) return request.method === 'GET'
+  // A program that is no browser sends no Origin. A browser can also omit it on a GET of the same origin.
+  if (headers.origin === undefined) return true
   return headers.origin === (secure ? 'https://' : 'http://') + authority
 }
 
@@ -121,30 +94,12 @@ export type Middlewares = {
   use(route: string, handler: (request: IncomingMessage, response: ServerResponse, next: () => void) => void): unknown
 }
 
-/**
- * Mounts /live. In the local mode each route needs the key, except the workspace probe. A program on this computer
- * that is not a browser can set the Host and Origin headers freely; the key stops it.
- */
-export function attach(
-  middlewares: Middlewares,
-  host: string | boolean | undefined,
-  folder?: string,
-  options?: { key?: string },
-): () => void {
+export function attach(middlewares: Middlewares, host: string | boolean | undefined, folder?: string): () => void {
   const contentDir = folder ? join(folder, 'content') : undefined
   const root = contentDir ?? CONTENT
   const workspaceRoot = folder ?? HERE
   const manifest = folder ? readScape(folder) : readScape()
-  const network = forNetwork(host)
-  const liveKey = network ? undefined : (options?.key ?? newKey())
-  // An empty key lets an empty header in, and each program can compute its read token. The page sends only base64url.
-  if (liveKey !== undefined && !STRONG_KEY.test(liveKey))
-    throw new Error('The key of the live server must have 16 or more base64url characters.')
-  const keyBytes = liveKey === undefined ? undefined : Buffer.from(liveKey, 'utf8')
-  const token = liveKey === undefined ? undefined : readToken(liveKey)
-  const tokenBytes = token === undefined ? undefined : Buffer.from(token, 'utf8')
-  const readAllNow = () => readAll(contentDir, token)
-  let known = readAllNow()
+  let known = readAll(contentDir)
   const listeners = new Set<ServerResponse>()
   const session = new Map<string, string>()
 
@@ -157,7 +112,7 @@ export function attach(
   const rescan = (from: string | null = null): void => {
     let now
     try {
-      now = readAllNow()
+      now = readAll(contentDir)
     } catch (error) {
       // Keep the last snapshot while a file is moving or two files share a name.
       process.stderr.write(String(error) + '\n')
@@ -193,15 +148,10 @@ export function attach(
       response.setHeader('Content-Security-Policy', 'sandbox')
     }
     if (!localRequest(request, host)) return send(403, 'forbidden')
-    if (keyBytes && tokenBytes && !(request.method === 'GET' && url.pathname === '/workspace')) {
-      // The key comes only from the header. The read token opens only the event stream and the media files.
-      const reading = request.method === 'GET' && (url.pathname === '/events' || url.pathname.startsWith('/file/'))
-      const allowed =
-        sameSecret(request.headers[KEY_HEADER], keyBytes) ||
-        (reading && sameSecret(url.searchParams.get('t'), tokenBytes))
-      if (!allowed) return send(401, NO_KEY)
-    }
-    const addresses = () => (network ? remoteAddresses(networkInterfaces(), request.socket.localPort ?? 0) : [])
+    const addresses = () =>
+      host === true || host === '0.0.0.0' || host === '::'
+        ? remoteAddresses(networkInterfaces(), request.socket.localPort ?? 0)
+        : []
     const snapshot = (): Snapshot => ({
       ...manifest,
       texts: Object.fromEntries(known.texts),
@@ -301,7 +251,7 @@ export function attach(
                 after.length > MAX_BYTES
               )
                 return send(400, 'bad edit')
-              const current = readAllNow()
+              const current = readAll(contentDir)
               if (
                 current.texts.get(name) !== before ||
                 Object.entries(expected).some(([key, text]) => current.texts.get(key) !== text)
@@ -361,42 +311,15 @@ export function attach(
   }
 }
 
-/** Adds one line after the addresses of Vite: the local address with the key. Vite keeps its own lines. */
-function announce(server: ViteDevServer | PreviewServer, key: string): void {
-  const print = server.printUrls.bind(server)
-  server.printUrls = () => {
-    print()
-    const local = server.resolvedUrls?.local[0]
-    if (local) server.config.logger.info('  Open the player: ' + new URL('#k=' + key, local).href)
-  }
-}
-
-/** The Vite plugin. `api.key` is the key of this plugin object, so that a test can read it. */
-export function liveServer(): Plugin & { api: { key: string } } {
-  const slot = globalThis as { [KEY_SLOT]?: string }
-  const key = (slot[KEY_SLOT] ??= newKey())
-  const open = '/#k=' + key
+export function liveServer(): Plugin {
   return {
     name: 'scape-live',
-    api: { key },
-    config(config) {
-      // The browser that Vite opens gets the key in the fragment. The fragment never goes to the server.
-      const change: UserConfig = {}
-      if (config.server?.open === true && !forNetwork(config.server.host)) change.server = { open }
-      const previewHost = config.preview?.host ?? config.server?.host
-      if (config.preview?.open === true && !forNetwork(previewHost)) change.preview = { open }
-      return change.server || change.preview ? change : undefined
-    },
     configureServer(server) {
-      const host = server.config.server.host
-      const close = attach(server.middlewares, host, undefined, { key })
-      if (!forNetwork(host)) announce(server, key)
+      const close = attach(server.middlewares, server.config.server.host)
       server.httpServer?.once('close', close)
     },
     configurePreviewServer(server) {
-      const host = server.config.preview.host
-      const close = attach(server.middlewares, host, undefined, { key })
-      if (!forNetwork(host)) announce(server, key)
+      const close = attach(server.middlewares, server.config.preview.host)
       server.httpServer.once('close', close)
     },
   }

@@ -13,27 +13,28 @@ pnpm install
 pnpm player
 ```
 
-1. Open the address that the harness prints in Google Chrome. Use the complete address. Each worktree can use a different port. The visuals use WebGPU, so a browser with no WebGPU does not show the picture.
+1. Open the address that the harness prints in Google Chrome. The default is `http://localhost:5181`. Each worktree can use a different port. The visuals use WebGPU, so a browser with no WebGPU does not show the picture.
 2. Set AirPlay to "Use As Separate Display", not to mirror. The TV must be a second screen.
 3. Click "Open TV window", then click in that window for full screen. Chrome asks one time for the permission to manage windows on all displays. With it, the window opens on the TV.
 4. Press Space.
 
 The sound comes out of the control window, through the sound output of the Mac.
 
-The address that the player prints holds a key for this run, after `#k=`, for example `http://localhost:5181/#k=...`. `pnpm work:open` opens that address in the browser. Each start makes a new key. A page that opens without the key cannot read or change the Scape. The control window then asks for the printed address. The page keeps the key for its tab and removes it from the address bar. The TV window gets the key from the control window. Do not share the address: a program with the key can change the files of the Scape.
+### Programs and AI
 
-The key stops other programs on this computer. Without it, a program that is not a browser can send the same headers as the player and change the files.
+Each program on this computer can read and change the Scape while it plays. So an AI or another tool can work on the Scape with you in real time. This is by design: the player asks for no key and no password.
 
-The key has limits.
+- A program can change a file in `content/`. The player sees the change and plays it at once, with no reload.
+- A program can also use the live server of the player, at `/live` on the address that the player prints. `GET /live/all` gives the Scape as it plays. `GET /live/events` sends each change as it happens. `PUT /live/entry/<name>` writes an entry: the body is its text. `PATCH /live/entry/<name>` makes an edit that the server refuses when the entry changed in the meantime. `DELETE /live/entry/<name>` removes an entry.
+- A program needs no key, no password and no browser header. For example, `curl -X PUT --data '100' http://localhost:5181/live/entry/tempo` sets the tempo while the Scape plays.
+- The server answers only requests for this computer, and it refuses a page of another site in your browser. With `--lan`, each device on the network can connect too.
+- The development server itself serves only the player, the shared packages and the installed modules. It serves no other file of the checkout.
 
-- It guards the live server (`/live`), which is the only way to the files of the Scape. The development server itself serves only the player, the shared packages and the installed modules. It serves no other file of the checkout.
-- `pnpm work:open` starts the browser with the address as an argument. For that moment another account on this computer can see the address in the list of running programs. Start `pnpm player` and put the printed address into the browser by hand to avoid this. You can put it into a page that is open: the page loads again with the key.
-- A program that runs as you can change the files directly, with or without the key.
-- After a new start of the player, an open page has an old key. Open the new address. The TV window takes the new key from the control window.
+A program can change the Scape that you work on. It cannot approve a release: only the keys of the owners can.
 
 ### The remote
 
-Use `pnpm work:open --lan` on a trusted network. On a trusted network the server has no key, so the remote needs no key. A second person can play from a phone or a laptop on the same network. The control window shows the address of the remote page at the bottom, for example `192.168.2.21:5181/remote.html`. Open it in the browser of the phone.
+Use `pnpm work:open --lan` on a trusted network. A second person can play from a phone or a laptop on the same network. The control window shows the address of the remote page at the bottom, for example `192.168.2.21:5181/remote.html`. Open it in the browser of the phone.
 
 The remote reads the same files as the control window. It has the same instrument, synth, layer and palette controls. It can change the mixer and select a pattern. The main computer plays the sound and draws the picture. The remote has no playback button or code box.
 

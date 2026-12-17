@@ -28,8 +28,8 @@ const pages = existsSync(screens)
   : []
 
 // The development server reads only the player, the shared packages and the installed modules. It does not serve
-// the files of a Scape (content/) or any other file of the checkout: a page reads a Scape through the live
-// server, which asks for the key.
+// any other file of the checkout. A page or a program reads and changes the Scape through the live server (/live),
+// which is open to each program on this computer.
 const checkout = join(import.meta.dirname, '..', '..')
 const readable = [import.meta.dirname, join(checkout, 'packages'), join(checkout, 'node_modules')]
 
