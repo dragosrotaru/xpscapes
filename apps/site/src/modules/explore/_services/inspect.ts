@@ -14,6 +14,9 @@ import {
   audition,
   borrow,
   encodeReference,
+  decodeReference,
+  MAX_REFERENCE,
+  type Reference,
 } from '../../../../../../packages/scape-core/src/modules/package/_domain/reuse.ts'
 import { publicIdea, readIdeas } from '../../../../../../packages/scape-core/src/modules/package/_domain/ideas.ts'
 
@@ -134,6 +137,7 @@ export async function examine(source: Source, evidence?: Evidence, part?: Listed
     ideas,
     approval,
     content,
+    sources: await creditsIn(item.files),
     programs: item.programs.size,
     screens: screenList(content?.entries ?? [], item.programs),
   }
@@ -192,15 +196,62 @@ export async function change(source: Source, edit: Edit) {
   return { detail, next }
 }
 
+async function creditsIn(files: Item['files']) {
+  const credits: { name: string; reference: Reference }[] = []
+  const invalid: string[] = []
+  for (const [path, body] of files) {
+    if (!/^statements\/borrow-.*\.json$/.test(path)) continue
+    const name = path.slice('statements/'.length)
+    try {
+      credits.push({ name, reference: await decodeReference(name, body) })
+    } catch {
+      invalid.push(name)
+    }
+  }
+  return { credits, invalid }
+}
+
+export type Origin = Source & { signed?: { proof: File; trust: File; release: string } }
+
+async function sourcePart(source: Origin, entry: string, saved?: File) {
+  if (!source.pin) throw Error('Check the source package first.')
+  if (!source.signed) {
+    if (saved) throw Error('Check owner approval before you compare releases.')
+    return borrow(await bytes(source.file), entry, { pin: source.pin })
+  }
+  const { proof, trust, release } = source.signed
+  if (proof.size > MAX_PROOF || trust.size > MAX_PROOF) throw Error('Each verification file must be 2 MiB or smaller.')
+  if (saved && saved.size > MAX_REFERENCE) throw Error('Choose a source record up to 16 KiB.')
+  const previous = saved ? await decodeReference(saved.name, new Uint8Array(await saved.arrayBuffer())) : undefined
+  if (previous && previous.mode !== '@dynamic') throw Error('Choose a reference saved after checking owner approval.')
+  const part = await borrow(await bytes(source.file), entry, {
+    proof: await proof.text(),
+    trust: await trust.text(),
+    saved: previous,
+  })
+  const reference = part.reference
+  if (reference.mode !== '@dynamic' || reference.release !== release || reference.manifest !== source.pin)
+    throw Error('The release changed. Open the package and check its approval again.')
+  if (
+    previous &&
+    previous.release === reference.release &&
+    (previous.closure !== reference.closure ||
+      previous.manifest !== reference.manifest ||
+      previous.sequence !== reference.sequence)
+  )
+    throw Error('The earlier record disagrees with this release.')
+  return part
+}
+
 async function credit(part: Awaited<ReturnType<typeof borrow>>) {
   const body = encodeReference(part.reference)
   return { body, name: 'borrow-' + (await digest(body)).slice(7) + '.json' }
 }
 
-export async function selection(source: Source, entry: string) {
-  if (!source.pin) throw Error('Check the source package first.')
-  const part = await borrow(await bytes(source.file), entry, { pin: source.pin })
+export async function selection(source: Origin, entry: string, saved?: File) {
+  const part = await sourcePart(source, entry, saved)
   return {
+    update: part.update,
     reference: part.reference,
     record: await credit(part),
     context: part.context,
@@ -210,9 +261,8 @@ export async function selection(source: Source, entry: string) {
   }
 }
 
-export async function combine(source: Source, entry: string, host: File) {
-  if (!source.pin) throw Error('Check the source package first.')
-  const part = await borrow(await bytes(source.file), entry, { pin: source.pin })
+export async function combine(source: Origin, entry: string, host: File) {
+  const part = await sourcePart(source, entry)
   const hostData = await bytes(host)
   const { preview, added, changed, affected, contextChanged } = await audition(hostData, part)
   const base = await unpack(hostData)
@@ -224,6 +274,8 @@ export async function combine(source: Source, entry: string, host: File) {
   for (const [p, body] of base.files) if (p.startsWith('statements/')) files.set(p, body)
   if (files.has(path) && (await digest(files.get(path)!)) !== (await digest(record.body)))
     throw Error('The receiving package has a conflicting record for this part.')
+  if ((await creditsIn(files)).invalid.length)
+    throw Error('The receiving package has an unreadable source record. Check it before you make a remix.')
   files.set(path, record.body)
   await readIdeas(files)
   const result = await pack(files)
@@ -242,8 +294,8 @@ export async function combine(source: Source, entry: string, host: File) {
 export type Request =
   | { op: 'open'; source: Source; evidence?: Evidence; part?: ListedPart }
   | { op: 'edit'; source: Source; edit: Edit }
-  | { op: 'part'; source: Source; entry: string }
-  | { op: 'combine'; source: Source; entry: string; host: File }
+  | { op: 'part'; source: Origin; entry: string; saved?: File }
+  | { op: 'combine'; source: Origin; entry: string; host: File }
 export function run(request: Request) {
   switch (request.op) {
     case 'open':
@@ -251,7 +303,7 @@ export function run(request: Request) {
     case 'edit':
       return change(request.source, request.edit)
     case 'part':
-      return selection(request.source, request.entry)
+      return selection(request.source, request.entry, request.saved)
     case 'combine':
       return combine(request.source, request.entry, request.host)
   }

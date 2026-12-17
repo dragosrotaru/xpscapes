@@ -201,11 +201,26 @@ function List({ name, values }: { name: string; values: string[] }) {
   ) : null
 }
 
-export function Reuse({ name, view, play }: { name: string; view: Inspection; play: (s: Selection) => void }) {
+export function Reuse({
+  name,
+  view,
+  play,
+  evidence,
+}: {
+  name: string
+  view: Inspection
+  evidence: Selection
+  play: (s: Selection) => void
+}) {
   const { start, clear, pending, error } = useInspection()
+  const [include, requestRelease] = useState(false)
   const [part, setPart] = useState<Awaited<ReturnType<typeof selection>>>()
   const [preview, show] = useState<Awaited<ReturnType<typeof combine>>>()
-  const source = { file: view.file, pin: view.id }
+  const signed =
+    view.approval && evidence.proof && evidence.trust
+      ? { release: view.approval.id, proof: evidence.proof, trust: evidence.trust }
+      : undefined
+  const source = { file: view.file, pin: view.id, signed: part?.reference.mode === '@dynamic' ? signed : undefined }
   // The filename is fixed. The entry name and digest come from the core's strict package reader.
   return (
     <details
@@ -231,6 +246,71 @@ export function Reuse({ name, view, play }: { name: string; view: Inspection; pl
           <p>
             Part ID <code>{part.reference.closure}</code>
           </p>
+          {signed && view.approval && (
+            <div>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={pending === 'part' ? include : part.reference.mode === '@dynamic'}
+                  disabled={!!pending}
+                  onChange={(e) => {
+                    clear()
+                    show(undefined)
+                    requestRelease(e.target.checked)
+                    start(
+                      {
+                        op: 'part',
+                        source: { file: view.file, pin: view.id, signed: e.target.checked ? signed : undefined },
+                        entry: name,
+                      },
+                      setPart,
+                    )
+                  }}
+                />{' '}
+                Include the project, branch and release in the source record
+              </label>
+              {part.reference.mode === '@dynamic' && (
+                <>
+                  <p>
+                    The reference and any remix you save will name <bdi>{part.reference.project}</bdi> ·{' '}
+                    <bdi>{part.reference.branch}</bdi> · release {part.reference.sequence}. They leave out your trust
+                    file.
+                  </p>
+                  <p>
+                    To check for a change, choose a reference you saved for this part in this release or the one before
+                    it. Keep its original file name. The comparison never updates your work.
+                  </p>
+                  <label>
+                    Earlier source record
+                    <input
+                      type="file"
+                      accept=".json"
+                      disabled={!!pending}
+                      onChange={(e) => {
+                        const saved = e.target.files?.[0]
+                        e.target.value = ''
+                        if (saved) {
+                          clear()
+                          setPart({ ...part, update: 'selected' })
+                          start({ op: 'part', source, entry: name, saved }, setPart)
+                        }
+                      }}
+                    />
+                  </label>
+                  {part.update === 'available' && (
+                    <p role="status" className={s.notice}>
+                      The part or one of its dependencies changed. Try it in a copy before deciding.
+                    </p>
+                  )}
+                  {part.update === 'unchanged' && (
+                    <p role="status" className={s.notice}>
+                      The part and its dependencies have the same ID as before.
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
+          )}
           <p>A reference identifies this exact part. Keep a copy of the source package with it.</p>
           <div className={s.actions}>
             <button
@@ -241,6 +321,7 @@ export function Reuse({ name, view, play }: { name: string; view: Inspection; pl
             </button>
             <button
               className={s.action}
+              disabled={!!pending}
               onClick={() => download(new File([part.record.body], part.record.name, { type: 'application/json' }))}
             >
               Save reference <Icon name="download" size={16} />
@@ -254,6 +335,8 @@ export function Reuse({ name, view, play }: { name: string; view: Inspection; pl
           <label>
             Receiving Scape
             <input
+              key={part.reference.mode}
+              disabled={!!pending && pending !== 'combine'}
               type="file"
               accept=".scape"
               onChange={(e) => {

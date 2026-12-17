@@ -23,7 +23,9 @@ Open [Explorer](src/app/explore/page.tsx) at `/explore`. Choose a local package,
 
 **Check owner approval** checks the proof against a trust file from the reader. For a node release, the signed project, branch, release ID and sequence must also match the listing. An edit creates a new package without the owner's signature.
 
-**Reuse** calculates the part ID with the shared reader. A remix keeps the receiving package's content and statements. It omits custom screens and adds a static borrow record that the command line client can read. A saved reference identifies the part. Keep the source package too.
+**Reuse** calculates the part ID with the shared reader. A remix keeps the receiving package's content and statements. It omits custom screens and adds a source record that the client can read. A saved reference identifies the part. Keep the source package too.
+
+A reference names the exact package by default. After checking owner approval, you can include the project, branch and release. The worker verifies the evidence again before adding those details. A saved release record lets you compare the same release or its immediate successor. Keep the original file name. **Source credits** checks the file name, fields and bytes of each record. A valid record alone cannot prove the source author approved the remix.
 
 **Browse expressions** reads the list on request. Search by entry, repository, title or complete part ID. The browser matches each listing to the selected node’s catalog. It ignores file bodies and addresses from the expression list. **Inspect part** gets the package from the catalog, checks its manifest and computes the part ID from its dependencies. A matching ID identifies the part. Use independent trust records to verify owner approval. The list limit is 2 MiB or 8,192 entries. You can still open a release directly if a node includes too much data.
 

@@ -1,4 +1,4 @@
-import { closure, inspect, related } from '../../scape/_domain/inspect.ts'
+import { closure as dependenciesOf, inspect, related } from '../../scape/_domain/inspect.ts'
 import { closureText } from '../../scape/_domain/resolve.ts'
 import { NAME } from '../../scape/_domain/media.ts'
 import { digest, pack, playback, unpack } from './package.ts'
@@ -8,7 +8,7 @@ type Package = Awaited<ReturnType<typeof unpack>>
 type Bytes = Uint8Array<ArrayBuffer>
 type Selection = { entry: string; manifest: string; closure: string }
 type Follow = Selection & { mode: '@dynamic'; project: string; branch: string; release: string; sequence: number }
-type Reference = Follow | (Selection & { mode: '@static' })
+export type Reference = Follow | (Selection & { mode: '@static' })
 type Source = { pin: string } | { proof: string; trust: string; saved?: Follow }
 const text = new TextEncoder()
 
@@ -34,6 +34,57 @@ export function encodeReference(reference: Reference): Uint8Array<ArrayBuffer> {
   return text.encode(JSON.stringify(value))
 }
 
+export const MAX_REFERENCE = 16 * 1024
+const label = (value: unknown): value is string =>
+  typeof value === 'string' && value.length > 0 && value.length <= 512 && !/[\p{Cc}\p{Bidi_Control}]/u.test(value)
+
+/** Check the credit file's identity and spelling. A valid record still needs independent evidence of its source. */
+export async function decodeReference(name: string, body: Bytes): Promise<Reference> {
+  if (!/^borrow-[0-9a-f]{64}\.json$/.test(name) || body.length > MAX_REFERENCE)
+    throw Error('Invalid source record name or size.')
+  if (name !== 'borrow-' + (await digest(body)).slice(7) + '.json')
+    throw Error('The source record does not match its file name.')
+  let raw: unknown
+  try {
+    raw = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(body))
+  } catch {
+    throw Error('The source record needs UTF-8 JSON.')
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw Error('Expected a source record.')
+  const { borrowed, mode, entry, manifest, closure, project, branch, release, sequence } = raw as Record<
+    string,
+    unknown
+  >
+  if (
+    borrowed !== true ||
+    !label(entry) ||
+    !NAME.test(entry) ||
+    !label(manifest) ||
+    !/^sha256:[0-9a-f]{64}$/.test(manifest) ||
+    !label(closure) ||
+    !/^closure1:[0-9a-f]{64}$/.test(closure)
+  )
+    throw Error('Invalid source entry or ID.')
+  let reference: Reference
+  if (mode === '@static') reference = { mode, entry, manifest, closure }
+  else if (
+    mode === '@dynamic' &&
+    label(project) &&
+    label(branch) &&
+    label(release) &&
+    /^stmt1:[0-9a-f]{64}$/.test(release) &&
+    typeof sequence === 'number' &&
+    Number.isSafeInteger(sequence) &&
+    sequence >= 0
+  )
+    reference = { mode, entry, manifest, closure, project, branch, release, sequence }
+  else throw Error('Invalid source release.')
+  const canonical = encodeReference(reference)
+  if (body.length !== canonical.length || canonical.some((b, i) => body[i] !== b))
+    throw Error('The source record does not use the exact file format.')
+  return reference
+}
+
 function paths(item: Package) {
   const files = new Map<string, string>()
   for (const path of item.files.keys()) {
@@ -49,7 +100,7 @@ async function select(item: Package, entry: string) {
   view.close()
   const names = Object.keys(media)
   const inventory = inspect(texts, {}, names, language)
-  const needs = closure(inventory, entry, names)
+  const needs = dependenciesOf(inventory, entry, names)
   if (needs.missing.length) throw Error('Missing dependencies for ' + entry + ': ' + needs.missing.join(', '))
   for (const name of [...needs.entries, ...needs.context]) {
     const fault = inventory.entries[name]?.fault

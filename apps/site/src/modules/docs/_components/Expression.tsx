@@ -235,6 +235,36 @@ export function Reuse() {
         The remix keeps the receiving Scape’s ideas and adds a record of the part you borrowed. It leaves out custom
         screens. A source record helps you trace a part. You still need permission to reuse it.
       </p>
+      <details>
+        <summary>Did the borrowed part change?</summary>
+        <p>
+          Jane publishes a second release of Iris. She changes the tempo and leaves the synth and glow alone. The
+          package ID changes. The part ID for <code>synth/prism</code> stays the same. If Jane changes{' '}
+          <code>control/glow</code> in the next release, the part ID changes too.
+        </p>
+        <ol>
+          <li>
+            Open a signed release in <a href="/explore">Explorer</a> and check owner approval with your own trust file.
+          </li>
+          <li>
+            Select the part and open <strong>Reuse</strong>. Choose{' '}
+            <strong>Include the project, branch and release in the source record</strong>. Select{' '}
+            <strong>Save reference</strong>. Keep its original file name.
+          </li>
+          <li>
+            Open the next release. Check its approval and select the same part. Turn on the same option. Choose your
+            saved file under <strong>Earlier source record</strong>.
+          </li>
+        </ol>
+        <p>
+          Explorer accepts the same release or its immediate successor. If you skipped one, check the missing release
+          first and save its reference. The comparison leaves both copies alone.
+        </p>
+        <p>
+          To see which parts a remix credits, open the remix and expand <strong>Source credits</strong>. The record
+          identifies the original files. The person who made the remix may have changed them.
+        </p>
+      </details>
       <h3>Why one expression has several IDs</h3>
       <p>
         Suppose Jane adds a space between two numbers in a formula. The file changes, but the calculation stays the

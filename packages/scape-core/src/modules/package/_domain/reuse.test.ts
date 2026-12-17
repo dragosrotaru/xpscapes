@@ -2,9 +2,9 @@ import { expect, it } from 'vitest'
 import { testKey, inception } from '@xpscapes/protocol/testing'
 import { recordId } from '@xpscapes/protocol/record'
 import { encodeRelease, RELEASE_NAMESPACE } from '@xpscapes/protocol/release'
-import { pack, unpack } from './package.ts'
+import { digest, pack, unpack } from './package.ts'
 import { computePolicyId } from './proof.ts'
-import { audition, borrow } from './reuse.ts'
+import { audition, borrow, decodeReference, encodeReference, MAX_REFERENCE } from './reuse.ts'
 
 const b64 = (b: Uint8Array) => Buffer.from(b).toString('base64')
 const bytes = (s: string) => new TextEncoder().encode(s)
@@ -105,4 +105,47 @@ it('checks one signed successor at a time and never updates the saved copy', asy
     borrow(update.data, 'band/pad', { proof: proof(update.id, 'stmt1:' + '0'.repeat(64)), trust, saved }),
   ).rejects.toThrow(/successor|conflict/)
   await expect(borrow(source.data, 'synth/veil', { proof: proof(source.id), trust, saved })).rejects.toThrow(/entry/)
+})
+
+const filename = async (body: Uint8Array<ArrayBuffer>) => 'borrow-' + (await digest(body)).slice(7) + '.json'
+
+it('recognizes only exact source records with the matching file name', async () => {
+  const reference = {
+    mode: '@dynamic' as const,
+    project: 'project1:river',
+    branch: 'branch1:main',
+    entry: 'synth/prism',
+    manifest: 'sha256:' + 'a'.repeat(64),
+    closure: 'closure1:' + 'b'.repeat(64),
+    release: 'stmt1:' + 'c'.repeat(64),
+    sequence: 1,
+  }
+  const raw = encodeReference(reference)
+  const name = await filename(raw)
+  expect(await decodeReference(name, raw)).toEqual(reference)
+  await expect(decodeReference('other.json', raw)).rejects.toThrow(/name/)
+  const changed = encodeReference({ ...reference, sequence: 2 })
+  await expect(decodeReference(name, changed)).rejects.toThrow(/name/)
+  const text = new TextDecoder().decode(raw)
+  const bad = [
+    text + '\n',
+    '\uFEFF' + text,
+    text.replace('"mode":', '"borrowed":true,"mode":'),
+    text.replace('"mode":', '"extra":0,"mode":'),
+    text.replace('synth/prism', '../outside'),
+    text.replace('project1:river', '\u202e'),
+    text.replace('closure1:', 'sha256:'),
+    text.replace('stmt1:', 'release:'),
+    text.replace('@dynamic', '@static'),
+    text.replace('"sequence":1', '"sequence":-1'),
+    text.replace('"sequence":1', '"sequence":1.5'),
+    'null',
+    '[]',
+    '{',
+  ]
+  for (const input of bad) {
+    const corrupt = new TextEncoder().encode(input)
+    await expect(decodeReference(await filename(corrupt), corrupt)).rejects.toThrow()
+  }
+  await expect(decodeReference(name, new Uint8Array(MAX_REFERENCE + 1))).rejects.toThrow(/size/)
 })
