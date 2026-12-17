@@ -54,6 +54,22 @@
                 <button type="button" id="register-node-btn" class="btn accent">Register Key Log on Node</button>
               </div>
             </form>
+
+            <form id="import-identity-form" class="stack">
+              <label>
+                Import Key Log JSON (from <code>xpscapes init</code> or <code>keylog.json</code>)
+                <input id="import-keylog-file" type="file" accept=".json,application/json" />
+              </label>
+              <label>
+                Or paste keylog.json directly
+                <textarea
+                  name="logJson"
+                  rows="3"
+                  placeholder='[{"bytes":"...","signatures":["-----BEGIN SSH SIGNATURE-----..."]}]'
+                ></textarea>
+              </label>
+              <button type="submit" class="btn accent">Import &amp; Verify Key Log</button>
+            </form>
           </article>
 
           <article class="card">

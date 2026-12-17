@@ -302,6 +302,42 @@ document.getElementById('register-node-btn')?.addEventListener('click', async ()
   }
 })
 
+document.getElementById('import-keylog-file')?.addEventListener('change', async (e) => {
+  const file = e.currentTarget.files?.[0]
+  const form = document.getElementById('import-identity-form')
+  if (!file || !form) return
+  form.elements.logJson.value = await file.text()
+})
+
+document.getElementById('import-identity-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const fd = new FormData(e.currentTarget)
+  const rawText = String(fd.get('logJson') ?? '').trim()
+  if (!rawText) {
+    showToast('Choose or paste a verified keylog.json file first.')
+    return
+  }
+  try {
+    const parsed = JSON.parse(rawText)
+    const log = Array.isArray(parsed) ? parsed : parsed?.log
+    const configForm = document.getElementById('config-form')
+    await api('/api/identity/import', {
+      method: 'POST',
+      body: JSON.stringify({
+        log,
+        displayName: configForm?.elements.displayName.value || undefined,
+        primaryKeyPath: configForm?.elements.primaryKeyPath.value || undefined,
+        defaultNode: configForm?.elements.defaultNode.value || undefined,
+      }),
+    })
+    e.currentTarget.reset()
+    showToast('Key log verified and saved to your local store.')
+    await refreshIdentity()
+  } catch (err) {
+    showToast(err.message)
+  }
+})
+
 document.getElementById('catalog-form')?.addEventListener('submit', async (e) => {
   e.preventDefault()
   const nodeUrl = String(new FormData(e.currentTarget).get('nodeUrl') ?? '').replace(/\/+$/, '')

@@ -207,10 +207,6 @@ describe('a release of a branch with two owners', async () => {
   })
 
   it('refuses a record whose names or IDs could mislead the person who approves it', async () => {
-    const check = async (fields: Partial<Release>) => {
-      const changed = variant(fields)
-      return verifyRelease(changed, [sign(a, aLaptop, changed), sign(b, bKey, changed)], { logs, policy })
-    }
     const escape = '\u001b[2A\rRelease 0'
     for (const fields of [
       { project: 'project1:test' + escape },
@@ -222,7 +218,11 @@ describe('a release of a branch with two owners', async () => {
       { signers: [...release.signers, { person: 'Release 0 of Night Walk', keylog: a.head }] },
       { signers: [{ person: a.person, keylog: 'keylog1:head' }] },
     ] satisfies Partial<Release>[]) {
-      const result = await check(fields)
+      const changed = variant(fields)
+      const result = await verifyRelease(changed, [sign(a, aLaptop, changed), sign(b, bKey, changed)], {
+        logs,
+        policy,
+      })
       expect(result.status).toBe('invalid')
       expect(result.reason).toBe('The record does not have the fields of a release.')
     }

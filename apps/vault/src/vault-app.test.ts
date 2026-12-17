@@ -449,5 +449,18 @@ describe('apps/vault local companion & end-to-end node integration', () => {
         updatedAt: new Date().toISOString(),
       }),
     ).toThrow(/policy/)
+
+    // Tampered checkpoint file naming a different project/branch is refused on read
+    const cpFile = join(
+      workDir,
+      'cp-v1-test',
+      'releases',
+      checkpointSegment('project1:alpha'),
+      checkpointSegment('branch1:main'),
+      'checkpoint.json',
+    )
+    const raw = JSON.parse(readFileSync(cpFile, 'utf8')) as Record<string, unknown>
+    writeFileSync(cpFile, JSON.stringify({ ...raw, project: 'project1:other' }))
+    expect(() => repo.get('project1:alpha', 'branch1:main')).toThrow(/mismatch/)
   })
 })

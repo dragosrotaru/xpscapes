@@ -45,6 +45,12 @@ export class CheckpointsRepo {
     if (!raw || typeof raw.id !== 'string' || typeof raw.sequence !== 'number' || typeof raw.manifest !== 'string') {
       return null
     }
+    if ((raw.project && raw.project !== project) || (raw.branch && raw.branch !== branch)) {
+      throw new VaultHttpError(
+        409,
+        `Checkpoint file mismatch: stored (${raw.project ?? '?'}, ${raw.branch ?? '?'}) differs from requested (${project}, ${branch}).`,
+      )
+    }
     return {
       project: raw.project ?? project,
       branch: raw.branch ?? branch,
