@@ -78,6 +78,8 @@ export async function runPicture(
     const root = env.form(PICTURE)
     let picture: Picture
     let clash = false
+    // True when the picture shows with nothing in the place of a file or an entry that is not here.
+    let partial = false
     try {
       // A Scape can have sound alone. The reader already reports a malformed picture.
       if (root === undefined) return
@@ -90,11 +92,22 @@ export async function runPicture(
       clash = next.clash
     } catch (error) {
       env.fault(PICTURE, error)
-      // A window that opens while the picture has a fault has no old picture to keep. It shows a plain scene.
+      // A window that opens while the picture has a fault has no old picture to keep. When the fault is a file
+      // or an entry that is not here, it shows the other layers. For each other fault it shows a plain scene.
       if (wanted !== '') return
-      wanted = compilePicture(FALLBACK, scape, slots, []).wgsl
-      void renderer.load(wanted, 0)
-      return
+      try {
+        if (root === undefined) throw error
+        const needed = compilePicture(root, scape, slots, [], { missing: 'empty' }).images
+        const next = arrange(places, needed, shown)
+        picture = compilePicture(root, scape, slots, next.places, { missing: 'empty' })
+        places = next.places
+        clash = next.clash
+        partial = true
+      } catch {
+        wanted = compilePicture(FALLBACK, scape, slots, []).wgsl
+        void renderer.load(wanted, 0)
+        return
+      }
     }
     const code = picture.wgsl
     driver.slots = slots
@@ -102,7 +115,8 @@ export async function runPicture(
     store.sync(places)
     models.sync(picture.models)
     videos.sync(picture.videos)
-    if (code === wanted) return env.clear(PICTURE)
+    // The fault of a picture that is not whole stays, so the person sees which name is not here.
+    if (code === wanted) return partial ? undefined : env.clear(PICTURE)
     wanted = code
     const needed = picture.images.filter((name) => name !== '')
     // With a clash, the old picture would show the images of the new one in the fade: change with no fade.
@@ -115,7 +129,7 @@ export async function runPicture(
       () => {
         if (code !== wanted) return
         shown = needed
-        env.clear(PICTURE)
+        if (!partial) env.clear(PICTURE)
       },
       (error: unknown) => code === wanted && env.fault(PICTURE, error),
     )

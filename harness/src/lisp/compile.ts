@@ -21,6 +21,17 @@ export type Picture = {
   models: readonly ModelUse[]
   /** The videos that the picture plays. */
   videos: readonly VideoUse[]
+  /** The names that the picture uses and that the Scape does not have. Only a compile with `missing: 'empty'` fills it. */
+  missing: readonly string[]
+}
+
+export type CompileOptions = {
+  /**
+   * What to do with a layer that names a file or an entry that is not in the Scape. `'fault'` stops the compile:
+   * a person who edits must see the wrong name. `'empty'` draws nothing in the place of that layer and shows the
+   * other layers: a window that opens with no old picture, or a reader with one file that is not here yet.
+   */
+  missing?: 'fault' | 'empty'
 }
 
 /** One `(video name ...)` in the picture. The browser copies each frame of the video into the texture `index`. */
@@ -66,6 +77,21 @@ export const MAX_SLOTS = 32
 export const MAX_IMAGES = 8
 const MAX_LAYERS = 300
 const MAX_DEPTH = 24
+/**
+ * The most steps for one picture. A step is one form that the compiler looks at. A picture of a Scape needs
+ * a few thousand: more is a fault, or a file that someone made to stop the player.
+ */
+export const MAX_COMPILE_STEPS = 200_000
+
+/** A layer names a media file or an entry that the Scape does not have. */
+class Missing extends LispError {
+  constructor(
+    message: string,
+    readonly what: string,
+  ) {
+    super(message)
+  }
+}
 
 function float(value: number): string {
   if (!Number.isFinite(value)) throw new LispError('A number is not finite.')
@@ -85,20 +111,35 @@ class Compiler {
   private readonly scape: Scape
   private readonly slots: string[]
   private readonly images: string[]
-  constructor(scape: Scape, slots: string[], images: string[]) {
+  private readonly tolerant: boolean
+  readonly missing: string[] = []
+  private steps = 0
+  /** What `usesPlace` found for an entry, by its name: the least depth with the answer yes, the most with no. */
+  private readonly places = new Map<string, { yes?: number; no?: number }>()
+  constructor(scape: Scape, slots: string[], images: string[], options: CompileOptions = {}) {
     this.scape = scape
     this.slots = slots
     this.images = images
     this.lookup = scape.lookup
+    this.tolerant = options.missing === 'empty'
+  }
+
+  private step(): void {
+    if (++this.steps > MAX_COMPILE_STEPS) throw new LispError('The picture is too large. Make it smaller.')
+  }
+
+  /** A layer that draws nothing, in the place of a thing that is not here. */
+  private empty(what: string): string {
+    if (!this.missing.includes(what)) this.missing.push(what)
+    return this.emit('return vec4f(0.0);')
   }
 
   /** The texture of an image entry. An image keeps its texture from one picture to the next. */
   texture(name: Ast | undefined, form: string): number {
     if (typeof name !== 'string' || !this.scape.isImage(name)) {
       const shown = typeof name === 'string' ? `"${name}"` : 'The first argument'
-      throw new LispError(
-        `${shown} is not an image. "${form}" needs the name of an image file of the Scape, as assets/warrior.`,
-      )
+      const message = `${shown} is not an image. "${form}" needs the name of an image file of the Scape, as assets/warrior.`
+      throw typeof name === 'string' ? new Missing(message, name) : new LispError(message)
     }
     return this.place(name)
   }
@@ -119,7 +160,8 @@ class Compiler {
   video(name: Ast | undefined, form: string, speed: Ast): number {
     if (typeof name !== 'string' || !this.scape.isVideo(name)) {
       const shown = typeof name === 'string' ? `"${name}"` : 'The first argument'
-      throw new LispError(`${shown} is not a video. "${form}" needs the name of a .mp4 or .webm file of the Scape.`)
+      const message = `${shown} is not a video. "${form}" needs the name of a .mp4 or .webm file of the Scape.`
+      throw typeof name === 'string' ? new Missing(message, name) : new LispError(message)
     }
     if (!this.isNumber(speed) || this.usesPlace(speed)) {
       throw new LispError(`":speed" of "${form}" must be a number that does not use the position.`)
@@ -134,9 +176,8 @@ class Compiler {
   model(name: Ast | undefined, form: string, forms: { turn: Ast; tilt: Ast; light: Ast }): number {
     if (typeof name !== 'string' || !this.scape.isModel(name)) {
       const shown = typeof name === 'string' ? `"${name}"` : 'The first argument'
-      throw new LispError(
-        `${shown} is not a 3D model. "${form}" needs the name of a .glb, .obj or .stl file of the Scape.`,
-      )
+      const message = `${shown} is not a 3D model. "${form}" needs the name of a .glb, .obj or .stl file of the Scape.`
+      throw typeof name === 'string' ? new Missing(message, name) : new LispError(message)
     }
     for (const [word, value] of Object.entries(forms)) {
       if (!this.isNumber(value) || this.usesPlace(value)) {
@@ -158,6 +199,7 @@ class Compiler {
 
   /** Is this form a number, and not a layer? An entry is a number when its form is one. */
   private isNumber(ast: Ast, depth = 0): boolean {
+    this.step()
     if (typeof ast === 'number') return true
     if (isText(ast) || depth > MAX_DEPTH) return false
     if (typeof ast === 'string') {
@@ -174,6 +216,7 @@ class Compiler {
 
   /** WGSL for a number, in a function that has the position `p`. */
   number(ast: Ast): string {
+    this.step()
     if (typeof ast === 'number') return float(ast)
     if (isText(ast)) throw new LispError(`The text "${ast.text}" is not a number.`)
     if (typeof ast === 'string') {
@@ -211,6 +254,7 @@ class Compiler {
   }
 
   private usesPlace(ast: Ast, depth = 0): boolean {
+    this.step()
     if (depth > MAX_DEPTH) return false
     // The `x` in the row of a sample player is a step, not the position.
     if (isList(ast) && ast[0] === 'sample') return false
@@ -218,20 +262,36 @@ class Compiler {
     if (typeof ast === 'string') {
       if (ast in PLACES) return true
       const other = ast in SIGNALS || ast in CONSTANTS ? undefined : this.lookup(ast)
-      return other !== undefined && this.usesPlace(other, depth + 1)
+      if (other === undefined) return false
+      // The answer for an entry depends only on the depth that is left, and more depth can only find more.
+      // To keep it gives the old answers with no repeated work. Without it, twelve entries that each name
+      // the next one eight times need 8^12 steps, and the browser stops.
+      const known = this.places.get(ast)
+      if (known?.yes !== undefined && depth <= known.yes) return true
+      if (known?.no !== undefined && depth >= known.no) return false
+      const result = this.usesPlace(other, depth + 1)
+      const kept = known ?? {}
+      if (result) kept.yes = Math.min(kept.yes ?? depth, depth)
+      else kept.no = Math.max(kept.no ?? depth, depth)
+      this.places.set(ast, kept)
+      return result
     }
     return isList(ast) && ast.some((item) => this.usesPlace(item, depth + 1))
   }
 
   /** The name of the function for a layer. */
   layer(ast: Ast): string {
+    this.step()
     if (typeof ast === 'string' && !(ast in SIGNALS) && !(ast in PLACES) && !(ast in CONSTANTS)) {
       const other = this.lookup(ast)
       // The bare name of an image or of a model is that image or that model.
       if (other === undefined && this.scape.isImage(ast)) return this.layer(['image', ast])
       if (other === undefined && this.scape.isModel(ast)) return this.layer(['model', ast])
       if (other === undefined && this.scape.isVideo(ast)) return this.layer(['video', ast])
-      if (other === undefined) throw new LispError(`"${ast}" is not a known word.`)
+      if (other === undefined) {
+        if (this.tolerant) return this.empty(ast)
+        throw new LispError(`"${ast}" is not a known word.`)
+      }
       if (!this.isNumber(other)) {
         if (this.open.includes(ast) || this.open.length > MAX_DEPTH) {
           throw new LispError(`"${ast}" names itself.`)
@@ -248,7 +308,14 @@ class Compiler {
       throw new LispError('A layer must be a list that starts with a name.')
     const form = LAYERS[ast[0]]
     if (!form) throw new LispError(`"${ast[0]}" is not a layer. The layers are: ${Object.keys(LAYERS).join(', ')}.`)
-    return this.emit(form.compile(this, splitArguments(ast.slice(1)), ast[0]))
+    let body: string
+    try {
+      body = form.compile(this, splitArguments(ast.slice(1)), ast[0])
+    } catch (error) {
+      if (this.tolerant && error instanceof Missing) return this.empty(error.what)
+      throw error
+    }
+    return this.emit(body)
   }
 }
 
@@ -261,9 +328,15 @@ export const LAYER_NAMES: readonly string[] = Object.keys(LAYERS)
  * image keeps its texture, so the old picture and the new one can show at the same time in a fade.
  * This function adds to the two lists.
  */
-export function compilePicture(root: Ast, scape: Scape, slots: string[], images: string[]): Picture {
-  const compiler = new Compiler(scape, slots, images)
+export function compilePicture(
+  root: Ast,
+  scape: Scape,
+  slots: string[],
+  images: string[],
+  options: CompileOptions = {},
+): Picture {
+  const compiler = new Compiler(scape, slots, images, options)
   const top = compiler.layer(root)
   const wgsl = [...compiler.functions, `fn root(p: vec2f) -> vec3f {\n  return ${top}(p).rgb;\n}`].join('\n\n')
-  return { wgsl, slots, images, models: compiler.models, videos: compiler.videos }
+  return { wgsl, slots, images, models: compiler.models, videos: compiler.videos, missing: compiler.missing }
 }
