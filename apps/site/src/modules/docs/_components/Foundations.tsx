@@ -234,9 +234,9 @@ xpscapes doctor`
         </li>
       </ol>
       <p>
-        Use the complete address that the studio prints. If it ends in <code>#k=</code> followed by a key, that key
-        gives access to the studio for this run. Keep the address private. Each restart gives you a new one. The browser
-        removes the key from the address bar after it opens the studio.
+        While the studio runs, any program on this computer can read and change the Scape without a key or password. For
+        example, your AI can edit the melody while you adjust the volume. The studio blocks edits from pages on other
+        websites.
       </p>
       <p>
         Choose <strong>Open TV window</strong> in the studio for another display. Keep the default local setting unless
