@@ -62,7 +62,12 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     maxClockSkewMs: config.maxClockSkewMs,
   })
   const gitService = new GitHttpService({ reposRepo, maxGitPushBytes: config.maxGitPushBytes })
-  const catalogService = new CatalogService({ repos: reposService, releases: releasesService })
+  const catalogService = new CatalogService({
+    repos: reposService,
+    releases: releasesService,
+    identities: identitiesService,
+    expressions: expressionsService,
+  })
 
   let resolvedOrigin = config.origin ?? ''
 
@@ -164,15 +169,23 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
       return
     }
 
-    // Streaming package upload (up to 256 MiB, authorized via ?upload=<ticket> or X-XP-Proof before disk write)
+    // Package upload (PUT up to 256 MiB) and published package download (GET by manifestHex for Node Explorer)
     const pkgMatch = /^\/api\/v1\/repos\/([^/]+)\/packages\/([0-9a-f]{64})\.scape$/.exec(pathname)
-    if (req.method === 'PUT' && pkgMatch) {
+    if (pkgMatch) {
       const repoName = decodeURIComponent(pkgMatch[1]!)
       const manifestHex = pkgMatch[2]!
-      const uploadTicketId = url.searchParams.get('upload') ?? undefined
-      const result = await releasesService.stagePackageStream(repoName, manifestHex, req, uploadTicketId)
-      sendJson(res, 201, result)
-      return
+      if (req.method === 'GET') {
+        const bytes = releasesService.readPublishedPackage(repoName, manifestHex)
+        if (!bytes) throw new HttpError(404, 'Published package not found.')
+        sendBytes(res, 200, bytes, 'application/octet-stream')
+        return
+      }
+      if (req.method === 'PUT') {
+        const uploadTicketId = url.searchParams.get('upload') ?? undefined
+        const result = await releasesService.stagePackageStream(repoName, manifestHex, req, uploadTicketId)
+        sendJson(res, 201, result)
+        return
+      }
     }
 
     // Releases

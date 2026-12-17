@@ -64,6 +64,17 @@ export class ReleasesService {
     return this.repo.readArtifact(this.repo.releaseScapePath(repoName, releaseHex))
   }
 
+  /** Serves a published `.scape` package by manifest digest (used by site Node Explorer `packageUrl`). */
+  readPublishedPackage(repoName: string, manifestHex: string): Uint8Array | null {
+    const meta = this.repos.get(repoName)
+    if (!meta) return null
+    const cleanHex = validateHex64(manifestHex, 'manifestHex')
+    const index = this.repo.getIndex(meta.name)
+    const match = index.releases.find((r) => r.manifestHex === cleanHex)
+    if (!match) return null
+    return this.repo.readArtifact(this.repo.releaseScapePath(meta.name, match.releaseHex))
+  }
+
   readProof(repoName: string, releaseHex: string): Uint8Array | null {
     return this.repo.readArtifact(this.repo.releaseProofPath(repoName, releaseHex))
   }

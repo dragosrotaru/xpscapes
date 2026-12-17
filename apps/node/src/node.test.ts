@@ -453,12 +453,22 @@ describe('xpscapes-node@1 hardened node service', () => {
     expect(exprJson.entry).toBe('words/swell')
     expect(exprJson.manifest).toBe(pkg0.id)
 
-    // Catalog lists aurora with latest release and trustUrl.
+    // Catalog lists aurora.git with site Explorer-compatible repos[], releases[], counts, and GET packageUrl!
     const catalogRes = await fetch(`${node.url}/api/v1/catalog`)
     expect(catalogRes.status).toBe(200)
-    const catalog = (await catalogRes.json()) as { repos: { name: string; latest: { trustUrl: string } }[] }
-    expect(catalog.repos[0]?.name).toBe('aurora')
-    expect(catalog.repos[0]?.latest.trustUrl).toBe(pub0.trustUrl)
+    const catalog = (await catalogRes.json()) as {
+      identities: number
+      expressions: number
+      repos: { name: string; latest: { trustUrl: string; packageUrl: string } }[]
+      releases: { repo: string; packageUrl: string; proofUrl: string; trustUrl: string }[]
+    }
+    expect(catalog.identities).toBeGreaterThanOrEqual(2)
+    expect(catalog.expressions).toBeGreaterThanOrEqual(1)
+    expect(catalog.repos[0]?.name).toBe('aurora.git')
+    expect(catalog.releases[0]?.repo).toBe('aurora.git')
+    const pkgGet = await fetch(`${node.url}${catalog.releases[0]!.packageUrl}`)
+    expect(pkgGet.status).toBe(200)
+    expect((await pkgGet.arrayBuffer()).byteLength).toBe(pkg0.data.byteLength)
 
     // 6. Strict freshness: gap (seq 2) -> 409; valid next (seq 1) -> 201; rollback (seq 0) -> 409.
     const pkg1 = await makeScapePackage('Aurora v2', '0.45')

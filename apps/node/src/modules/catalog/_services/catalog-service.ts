@@ -1,21 +1,52 @@
+import type { ExpressionsService } from '../../expressions/_services/expressions-service.ts'
+import type { IdentitiesService } from '../../identities/_services/identities-service.ts'
 import type { ReleasesService } from '../../releases/_services/releases-service.ts'
 import type { ReposService } from '../../repos/_services/repos-service.ts'
 
 export class CatalogService {
   private readonly repos: ReposService
   private readonly releases: ReleasesService
+  private readonly identities: IdentitiesService
+  private readonly expressions: ExpressionsService
 
-  constructor(options: { repos: ReposService; releases: ReleasesService }) {
+  constructor(options: {
+    repos: ReposService
+    releases: ReleasesService
+    identities: IdentitiesService
+    expressions: ExpressionsService
+  }) {
     this.repos = options.repos
     this.releases = options.releases
+    this.identities = options.identities
+    this.expressions = options.expressions
   }
 
   build(origin: string) {
+    const flatReleases: Record<string, unknown>[] = []
     const items = this.repos.list().map((meta) => {
       const relIndex = this.releases.getIndex(meta.name)
       const latest = relIndex.latest
+      for (const rel of relIndex.releases) {
+        flatReleases.push({
+          repo: meta.repoFile,
+          project: meta.project,
+          branch: meta.releaseBranch,
+          sequence: rel.sequence,
+          id: rel.id,
+          manifest: rel.manifest,
+          commit: rel.commit,
+          title: rel.title,
+          publishedAt: rel.publishedAt,
+          policy: meta.policy.id,
+          packageUrl: `/api/v1/repos/${meta.repoFile}/packages/${rel.manifestHex}.scape`,
+          proofUrl: `/api/v1/repos/${meta.repoFile}/proofs/${rel.releaseHex}.proof.json`,
+          trustUrl: `/api/v1/repos/${meta.repoFile}/trust/${rel.releaseHex}.trust.json`,
+        })
+      }
       return {
-        name: meta.name,
+        name: meta.repoFile,
+        slug: meta.name,
+        title: latest?.title ?? meta.name,
         owner: meta.owner,
         branch: meta.branch,
         project: meta.project,
@@ -24,6 +55,9 @@ export class CatalogService {
         gitUrl: `/git/${meta.repoFile}`,
         mirrorUrl: `/mirrors/${meta.repoFile}`,
         createdAt: meta.createdAt,
+        updatedAt: latest?.publishedAt ?? meta.createdAt,
+        latestReleaseId: latest?.id,
+        latestManifest: latest?.manifest,
         latest: latest
           ? {
               id: latest.id,
@@ -33,8 +67,9 @@ export class CatalogService {
               title: latest.title,
               scapeBytes: latest.scapeBytes,
               scapeUrl: latest.scapeUrl,
-              proofUrl: latest.proofUrl,
-              trustUrl: latest.trustUrl,
+              packageUrl: `/api/v1/repos/${meta.repoFile}/packages/${latest.manifestHex}.scape`,
+              proofUrl: `/api/v1/repos/${meta.repoFile}/proofs/${latest.releaseHex}.proof.json`,
+              trustUrl: `/api/v1/repos/${meta.repoFile}/trust/${latest.releaseHex}.trust.json`,
               expressionCount: latest.expressions.length,
               publishedAt: latest.publishedAt,
             }
@@ -45,7 +80,10 @@ export class CatalogService {
       protocol: 'xpscapes-node@1',
       origin,
       generatedAt: new Date().toISOString(),
+      identities: this.identities.list().length,
+      expressions: this.expressions.list().length,
       repos: items,
+      releases: flatReleases,
     }
   }
 }
