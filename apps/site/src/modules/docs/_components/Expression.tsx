@@ -265,6 +265,23 @@ export function Reuse() {
           identifies the original files. The person who made the remix may have changed them.
         </p>
       </details>
+      <details>
+        <summary>Which files changed in a remix?</summary>
+        <p>
+          In Explorer, open the remix. Under <strong>Source credits</strong>, choose <strong>Compare files</strong>.
+          Select the original <code>.scape</code> file. Explorer checks its package ID against the saved record before
+          it compares the part.
+        </p>
+        <p>
+          The part ID treats extra spaces and comments as equivalent. It includes media bytes and the name a Scape uses
+          to find a file. It leaves out the extension. For example, <code>bell.wav</code> and <code>bell.mp3</code> with
+          the same bytes can give the same part ID. The extension can change how a player opens the file.
+        </p>
+        <p>
+          Compare files checks the paths and bytes for the part and the files it reads. For the exact release, check the
+          manifest ID and owner approval.
+        </p>
+      </details>
       <h3>Why one expression has several IDs</h3>
       <p>
         Suppose Jane adds a space between two numbers in a formula. The file changes, but the calculation stays the

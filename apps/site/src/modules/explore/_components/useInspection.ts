@@ -1,8 +1,14 @@
 'use client'
 import { useState, useEffect, useRef } from 'react'
-import type { examine, change, combine, selection, Request } from '../_services/inspect'
+import type { compareSource, examine, change, combine, selection, Request } from '../_services/inspect'
 
-type Operations = { open: typeof examine; edit: typeof change; part: typeof selection; combine: typeof combine }
+type Operations = {
+  compare: typeof compareSource
+  open: typeof examine
+  edit: typeof change
+  part: typeof selection
+  combine: typeof combine
+}
 type Result<K extends keyof Operations> = Awaited<ReturnType<Operations[K]>>
 
 export function useInspection() {

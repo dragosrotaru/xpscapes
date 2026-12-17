@@ -15,6 +15,7 @@ import {
   borrow,
   encodeReference,
   decodeReference,
+  compareReference,
   MAX_REFERENCE,
   type Reference,
 } from '../../../../../../packages/scape-core/src/modules/package/_domain/reuse.ts'
@@ -157,7 +158,9 @@ export async function change(source: Source, edit: Edit) {
     const update = propose(texts, edit.id, edit.value, edit.mode, {}, language)
     if (update.before === update.after) throw Error('Choose a different value.')
     const name = update.name
-    const path = 'content/' + name + '.pal'
+    // A package can spell the extension .PAL or .Pal. Preserve the original path and file count.
+    const path = [...files.keys()].find((p) => p.toLowerCase() === 'content/' + name + '.pal')
+    if (!path) throw Error('The control source file is missing.')
     const original = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(files.get(path)!)
     // playback trims the source for the reader. Keep the original leading and trailing space on disk.
     files.set(path, encode(original.replace(update.before, () => update.after)))
@@ -291,13 +294,21 @@ export async function combine(source: Origin, entry: string, host: File) {
   }
 }
 
+export async function compareSource(source: Source, name: string, original: File) {
+  if (!source.pin) throw Error('Check this package first.')
+  return compareReference(await bytes(source.file), source.pin, name, await bytes(original))
+}
+
 export type Request =
+  | { op: 'compare'; source: Source; name: string; original: File }
   | { op: 'open'; source: Source; evidence?: Evidence; part?: ListedPart }
   | { op: 'edit'; source: Source; edit: Edit }
   | { op: 'part'; source: Origin; entry: string; saved?: File }
   | { op: 'combine'; source: Origin; entry: string; host: File }
 export function run(request: Request) {
   switch (request.op) {
+    case 'compare':
+      return compareSource(request.source, request.name, request.original)
     case 'open':
       return examine(request.source, request.evidence, request.part)
     case 'edit':

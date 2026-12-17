@@ -159,6 +159,28 @@ export async function borrow(data: Bytes, entry: string, from: Source) {
   return { ...part, reference, update }
 }
 
+/** A part ID normalizes forms and omits file extensions. A credit also pins the original package.
+ * Compare the actual paths and bytes of the borrowed files in the two selections. */
+export async function compareReference(host: Bytes, pin: string, name: string, original: Bytes) {
+  if (!pin) throw Error('Check the receiving package first.')
+  const item = await unpack(host, pin)
+  const body = item.files.get('statements/' + name)
+  if (!body) throw Error('The source record is missing from this copy.')
+  const record = await decodeReference(name, body)
+  const before = await select(await unpack(original, record.manifest), record.entry)
+  if (before.id !== record.closure) throw Error('The source package does not contain the part in this record.')
+  const after = await select(item, record.entry)
+  const removed: string[] = [],
+    changed: string[] = []
+  for (const [path, prior] of before.files) {
+    const current = after.files.get(path)
+    if (!current) removed.push(path)
+    else if (current.length !== prior.length || current.some((byte, i) => byte !== prior[i])) changed.push(path)
+  }
+  const added = Array.from(after.files.keys()).filter((path) => !before.files.has(path))
+  return { sameId: before.id === after.id, changed, added, removed }
+}
+
 /** Build an independent preview. Keep the receiving Scape's ambient settings and omit its programs and statements. */
 export async function audition(host: Bytes, part: Awaited<ReturnType<typeof borrow>>) {
   const original = await unpack(host)

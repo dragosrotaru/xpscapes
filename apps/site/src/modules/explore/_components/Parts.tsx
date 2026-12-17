@@ -311,7 +311,10 @@ export function Reuse({
               )}
             </div>
           )}
-          <p>A reference identifies this exact part. Keep a copy of the source package with it.</p>
+          <p>
+            The part ID can stay the same when comments or file extensions change. Keep the reference and the source
+            package to check the exact files.
+          </p>
           <div className={s.actions}>
             <button
               className={s.action}

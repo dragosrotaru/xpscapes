@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { archive, iris } from '../../docs/_domain/iris.ts'
 import { writtenReply } from '../../docs/_domain/writing.ts'
 import sample from '../../docs/_domain/sample.json' with { type: 'json' }
-import { examine, change, combine, selection, packageFile } from './inspect.ts'
+import { compareSource, examine, change, combine, selection, packageFile } from './inspect.ts'
 import { pack, unpack } from '../../../../../../packages/scape-core/src/modules/package/_domain/package.ts'
 const { data, id } = await archive(iris())
 const source = { file: packageFile(data, 'iris.scape'), pin: id }
@@ -239,4 +239,69 @@ test('malformed credits are visible without blocking reading, and cannot silentl
   const view = await examine({ file: corrupt })
   deepEqual(view.sources, { credits: [], invalid: ['borrow-tampered.json'] })
   await rejects(combine(source, 'synth/prism', corrupt), /unreadable source record/)
+})
+
+test('a part ID can be unchanged while file paths, formatting or media types differ', async () => {
+  const donor = (await unpack(data)).files
+  donor.set('content/bell.wav', bytes('the same sound'))
+  const original = await pack(donor)
+  const input = { pin: original.id, file: packageFile(original.data) }
+  const result = await combine(input, 'bell', source.file)
+  const name = result.record.slice('statements/'.length)
+  const compare = async (files) => {
+    const snapshot = await pack(files)
+    return compareSource({ file: packageFile(snapshot.data), pin: snapshot.id }, name, input.file)
+  }
+  const files = (await unpack(new Uint8Array(await result.file.arrayBuffer()))).files
+  deepEqual(await compare(files), { sameId: true, changed: [], removed: [], added: [] })
+  files.set('content/bell.mp3', files.get('content/bell.wav'))
+  files.delete('content/bell.wav')
+  deepEqual(await compare(files), {
+    sameId: true,
+    changed: [],
+    removed: ['content/bell.wav'],
+    added: ['content/bell.mp3'],
+  })
+  files.set('content/bell.mp3', bytes('different'))
+  equal((await compare(files)).sameId, false)
+  await rejects(compareSource(result, name, source.file), /digest mismatch/)
+  await rejects(compareSource(result, 'missing.json', input.file), /missing/)
+  await rejects(compareSource({ ...result, pin: id }, name, input.file), /digest mismatch/)
+  const { recordName, encodeReference } =
+    await import('../../../../../../tooling/cli/src/modules/borrow/_domain/reference.ts')
+  const altered = encodeReference({
+    ...(await selection(input, 'bell')).reference,
+    closure: 'closure1:' + '0'.repeat(64),
+  })
+  files.set('statements/' + recordName(altered), altered)
+  const forged = await pack(files)
+  await rejects(
+    compareSource({ file: packageFile(forged.data), pin: forged.id }, recordName(altered), input.file),
+    /does not contain/,
+  )
+})
+test('an edited part preserves the original extension and compares each linked file independently', async () => {
+  const result = await combine(source, 'synth/prism', source.file)
+  const name = result.record.slice('statements/'.length)
+  const files = (await unpack(new Uint8Array(await result.file.arrayBuffer()))).files
+  files.set('content/control/glow.PAL', files.get('content/control/glow.pal'))
+  files.delete('content/control/glow.pal')
+  const prism = 'content/synth/prism.pal'
+  files.set(prism, bytes('  ' + new TextDecoder().decode(files.get(prism)) + '\n'))
+  const renamed = await pack(files)
+  const copy = { pin: renamed.id, file: packageFile(renamed.data) }
+  deepEqual(await compareSource(copy, name, source.file), {
+    sameId: true,
+    changed: [prism],
+    removed: ['content/control/glow.pal'],
+    added: ['content/control/glow.PAL'],
+  })
+  const view = await examine(copy)
+  const glow = view.content.entries.find((e) => e.name === 'control/glow').controls[0]
+  const { next, detail } = await change(copy, { kind: 'control', id: glow.id, value: 0.65, mode: 'local' })
+  equal(detail.path, 'content/control/glow.PAL')
+  const stored = (await unpack(new Uint8Array(await next.file.arrayBuffer()))).files
+  equal(stored.has('content/control/glow.pal'), false)
+  equal(new TextDecoder().decode(stored.get('content/control/glow.PAL')).trim(), '0.65')
+  equal((await compareSource({ file: next.file, pin: next.id }, name, source.file)).sameId, false)
 })

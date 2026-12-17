@@ -1,6 +1,6 @@
 'use client'
 import { useState, useRef } from 'react'
-import { encodeReference } from '../../../../../../packages/scape-core/src/modules/package/_domain/reuse'
+import { Records } from './Records'
 import { Icon } from '@/app/Icons'
 import type { Selection } from '@/modules/player/_components/Player'
 import { download } from '@/modules/docs/_components/Tools'
@@ -251,84 +251,6 @@ function Review({
   )
 }
 
-function Records({ view, choose }: { view: Inspection; choose: (name: string) => void }) {
-  const { credits, invalid } = view.sources
-  const [query, filter] = useState('')
-  const [limit, more] = useState(12)
-  if (!credits.length && !invalid.length) return null
-  const matches = credits.filter(({ reference: r }) =>
-    [r.entry, r.closure, r.manifest, r.mode === '@dynamic' ? r.project : ''].some((v) =>
-      v.toLowerCase().includes(query.trim().toLowerCase()),
-    ),
-  )
-  return (
-    <details className={s.disclosure}>
-      <summary>
-        Source credits · {credits.length}
-        {invalid.length ? ' · Check records' : ''}
-      </summary>
-      <p>
-        The author included these references. A reference records an earlier part. The copy here may have changed. Check
-        the original package and its approval separately.
-      </p>
-      {invalid.length > 0 && (
-        <p role="alert">
-          Could not check {invalid.length} source {invalid.length === 1 ? 'record' : 'records'}. The first is{' '}
-          <code>{invalid[0]}</code>. Check the file name and contents before you reuse the package.
-        </p>
-      )}
-      {credits.length > 12 && (
-        <label>
-          Search credits
-          <input
-            type="search"
-            value={query}
-            onChange={(e) => {
-              filter(e.target.value)
-              more(12)
-            }}
-          />
-        </label>
-      )}
-      {matches.slice(0, limit).map(({ name, reference: r }) => {
-        const present =
-          view.content?.entries.some((e) => e.name === r.entry) || view.content?.assets.some((a) => a.name === r.entry)
-        return (
-          <article key={name}>
-            <h3>{r.entry}</h3>
-            <p>
-              Part ID <code>{r.closure}</code>
-              <br />
-              Source package <code>{r.manifest}</code>
-            </p>
-            {r.mode === '@dynamic' && (
-              <p>
-                Recorded release · <bdi>{r.project}</bdi> · <bdi>{r.branch}</bdi> · #{r.sequence}
-                <br />
-                <code>{r.release}</code>
-              </p>
-            )}
-            <div className={s.actions}>
-              {present && (
-                <button className={s.action} onClick={() => choose(r.entry)}>
-                  Inspect current part
-                </button>
-              )}
-              <button
-                className={s.action}
-                onClick={() => download(new File([encodeReference(r)], name, { type: 'application/json' }))}
-              >
-                Save source record
-              </button>
-            </div>
-          </article>
-        )
-      })}
-      {limit < matches.length && <button onClick={() => more(limit + 12)}>More credits</button>}
-      {!matches.length && !!query && <p>No matching credits.</p>}
-    </details>
-  )
-}
 function Screens({ view }: { view: Inspection }) {
   if (!view.screens.length) return null
   return (
