@@ -1,0 +1,18 @@
+services:
+  xpscapes-node:
+    build:
+      context: ../..
+      dockerfile: apps/node/Dockerfile
+    ports:
+      - '4180:4180'
+    environment:
+      XPS_NODE_HOST: '0.0.0.0'
+      XPS_NODE_PORT: '4180'
+      XPS_NODE_ORIGIN: '${XPS_NODE_ORIGIN:-http://127.0.0.1:4180}'
+      XPS_NODE_DATA: '/data'
+    volumes:
+      - xpscapes-node-data:/data
+    restart: unless-stopped
+
+volumes:
+  xpscapes-node-data:

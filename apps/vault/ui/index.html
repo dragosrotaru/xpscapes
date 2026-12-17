@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="xp-csrf" content="__XP_CSRF_TOKEN__" />
+    <title>XP SCAPES — Local Vault &amp; Companion</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark">XP SCAPES</span>
+        <span class="badge">Local Companion · On Your Device</span>
+      </div>
+      <div class="status-strip" id="status-strip">Checking local identity...</div>
+    </header>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="identity" type="button">Identity</button>
+      <button class="tab" data-tab="scapes" type="button">Scapes</button>
+      <button class="tab" data-tab="people" type="button">People &amp; Discovery</button>
+      <button class="tab" data-tab="inbox" type="button">Inbox</button>
+      <button class="tab" data-tab="vault" type="button">Private Vault</button>
+    </nav>
+
+    <main class="container">
+      <div id="toast" class="toast hidden" role="status"></div>
+
+      <!-- TAB 1: IDENTITY -->
+      <section class="panel active" id="tab-identity">
+        <div class="grid-two">
+          <article class="card">
+            <h2>Your Hardware Identity</h2>
+            <p class="muted">
+              Your identity lives on your machine and hardware key. No account server controls your name or keys.
+            </p>
+            <dl class="kv" id="identity-summary"></dl>
+            <form id="config-form" class="stack">
+              <label>
+                Display Name
+                <input name="displayName" type="text" placeholder="e.g. Dragos" />
+              </label>
+              <label>
+                Primary Security Key Handle (.pub sits beside it)
+                <input name="primaryKeyPath" type="text" placeholder="/Users/you/.ssh/xpscapes_sk" />
+              </label>
+              <label>
+                Default Node Address
+                <input name="defaultNode" type="url" placeholder="http://127.0.0.1:4180" />
+              </label>
+              <div class="row">
+                <button type="submit" class="btn primary">Save Local Settings</button>
+                <button type="button" id="register-node-btn" class="btn accent">Register Key Log on Node</button>
+              </div>
+            </form>
+          </article>
+
+          <article class="card">
+            <h2>Device Readiness</h2>
+            <p class="muted">Checks Node, Git, OpenSSH hardware signing, and post-quantum readiness.</p>
+            <ul class="check-list" id="doctor-list"></ul>
+          </article>
+        </div>
+      </section>
+
+      <!-- TAB 2: SCAPES -->
+      <section class="panel" id="tab-scapes">
+        <div class="grid-two">
+          <article class="card">
+            <h2>Accepted Scape Checkpoints</h2>
+            <p class="muted">Once you accept a release, your device pins its sequence so no server can roll it back.</p>
+            <div id="checkpoints-list" class="list"></div>
+          </article>
+
+          <article class="card">
+            <h2>Browse a Node</h2>
+            <form id="catalog-form" class="row">
+              <input name="nodeUrl" type="url" placeholder="http://127.0.0.1:4180" required />
+              <button type="submit" class="btn primary">Load Catalog</button>
+            </form>
+            <div id="catalog-list" class="list"></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- TAB 3: PEOPLE & DISCOVERY -->
+      <section class="panel" id="tab-people">
+        <div class="grid-two">
+          <article class="card">
+            <h2>People You Trust</h2>
+            <p class="muted">
+              Private by default. Friend-of-friend discovery only activates when you meet in person and both people
+              agree.
+            </p>
+            <form id="fetch-contact-form" class="stack">
+              <label>
+                Node Address
+                <input name="nodeUrl" type="url" placeholder="http://127.0.0.1:4180" required />
+              </label>
+              <label>
+                Person ID (keylog1:...)
+                <input name="person" type="text" placeholder="keylog1:..." required />
+              </label>
+              <label>
+                Name You Know Them By
+                <input name="displayName" type="text" placeholder="e.g. Peyton" required />
+              </label>
+              <button type="submit" class="btn primary">Fetch &amp; Verify Contact</button>
+            </form>
+            <div id="contacts-list" class="list"></div>
+          </article>
+
+          <article class="card">
+            <h2>Friend-of-Friend Discovery Preview</h2>
+            <p class="muted">See exactly who could find you through a shared contact before you touch your key.</p>
+            <form id="discovery-preview-form" class="stack">
+              <label>
+                Shared Contact ID (keylog1:...)
+                <input name="peer" type="text" placeholder="keylog1:..." required />
+              </label>
+              <div class="row">
+                <button type="submit" class="btn accent">Preview Audience</button>
+                <button type="button" id="issue-discovery-btn" class="btn primary">Enable Mutual Discovery</button>
+              </div>
+            </form>
+            <div id="discovery-preview-box" class="preview-box muted">
+              Select a contact and preview who could reach you.
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- TAB 4: LOCAL INBOX -->
+      <section class="panel" id="tab-inbox">
+        <article class="card">
+          <div class="row between">
+            <div>
+              <h2>Your Local Inbox</h2>
+              <p class="muted">
+                Ranked strictly on your device. No feed algorithm, no engagement score, and mutes never leave your
+                computer.
+              </p>
+            </div>
+            <form id="pull-inbox-form" class="row">
+              <input name="nodeUrl" type="url" placeholder="http://127.0.0.1:4180" required />
+              <button type="submit" class="btn primary">Pull Updates</button>
+            </form>
+          </div>
+          <div class="grid-three" id="inbox-columns">
+            <div>
+              <h3 class="branch-worlds">Following</h3>
+              <div id="inbox-follow" class="list"></div>
+            </div>
+            <div>
+              <h3 class="branch-live">Introduced by Friends</h3>
+              <div id="inbox-introduced" class="list"></div>
+            </div>
+            <div>
+              <h3 class="branch-signal">Open Showcase</h3>
+              <div id="inbox-showcase" class="list"></div>
+            </div>
+          </div>
+        </article>
+      </section>
+
+      <!-- TAB 5: PRIVATE VAULT -->
+      <section class="panel" id="tab-vault">
+        <div class="grid-two">
+          <article class="card">
+            <h2>Seal a Private Note or Archive</h2>
+            <p class="muted">
+              Encrypted locally with hybrid post-quantum keys (ML-KEM-1024 + X25519). Nodes store opaque encrypted blobs
+              only.
+            </p>
+            <div class="mono-box" id="vault-pubkey-box">Loading vault key...</div>
+            <form id="seal-form" class="stack">
+              <label>
+                Label
+                <input name="label" type="text" placeholder="e.g. Unreleased Draft Notes" required />
+              </label>
+              <label>
+                Private Text
+                <textarea
+                  name="plaintextText"
+                  rows="5"
+                  placeholder="Stays encrypted before leaving this device..."
+                  required
+                ></textarea>
+              </label>
+              <button type="submit" class="btn primary">Encrypt &amp; Save Locally</button>
+            </form>
+          </article>
+
+          <article class="card">
+            <h2>Sealed Items</h2>
+            <p class="muted">Open locally or sync opaque encrypted blobs to a node with one hardware touch.</p>
+            <div id="vault-items" class="list"></div>
+            <pre id="vault-opened" class="mono-box hidden"></pre>
+          </article>
+        </div>
+      </section>
+    </main>
+
+    <script src="/app.js"></script>
+  </body>
+</html>

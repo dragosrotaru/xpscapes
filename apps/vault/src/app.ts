@@ -1,0 +1,362 @@
+import { randomBytes } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { join } from 'node:path'
+import {
+  applyCompanionHeaders,
+  readVaultJsonBody,
+  sendVaultJson,
+  VaultHttpError,
+  verifyCompanionRequest,
+} from './lib/security.ts'
+import { opensshSigner, type SignerAdapter } from './lib/signer.ts'
+import { ensurePrivateDir, resolveXpsHome } from './lib/store.ts'
+import { ContactsRepo } from './modules/contacts/_repo/contacts-repo.ts'
+import { ContactsService } from './modules/contacts/_services/contacts-service.ts'
+import type { WireLogEntry } from './modules/identity/_domain/identity.ts'
+import { IdentityRepo } from './modules/identity/_repo/identity-repo.ts'
+import { IdentityService } from './modules/identity/_services/identity-service.ts'
+import { InboxRepo, type StoredOffer } from './modules/inbox/_repo/inbox-repo.ts'
+import { InboxService } from './modules/inbox/_services/inbox-service.ts'
+import { CheckpointsRepo } from './modules/scapes/_repo/checkpoints-repo.ts'
+import { ScapesService } from './modules/scapes/_services/scapes-service.ts'
+import { LocalVaultRepo, type SerializedVaultPublicKey } from './modules/vault/_repo/vault-repo.ts'
+import { LocalVaultService } from './modules/vault/_services/vault-service.ts'
+import type { Signature } from '@xpscapes/protocol/people/records'
+
+export type VaultAppOptions = {
+  readonly homeDir?: string
+  readonly host?: string
+  readonly port?: number
+  readonly signer?: SignerAdapter
+}
+
+export type RunningVaultApp = {
+  readonly url: string
+  readonly port: number
+  readonly homeDir: string
+  readonly csrfToken: string
+  stop(): Promise<void>
+}
+
+const UI_DIR = join(import.meta.dirname, '..', 'ui')
+
+export async function startVaultApp(options: VaultAppOptions = {}): Promise<RunningVaultApp> {
+  const homeDir = resolveXpsHome(options.homeDir)
+  const host = options.host ?? process.env.XPS_VAULT_HOST ?? '127.0.0.1'
+  const port = options.port ?? Number(process.env.XPS_VAULT_PORT ?? 4190)
+  const signer = options.signer ?? opensshSigner
+  const csrfToken = randomBytes(32).toString('hex')
+
+  ensurePrivateDir(homeDir)
+
+  const identityRepo = new IdentityRepo(homeDir)
+  const identityService = new IdentityService({ repo: identityRepo, signer })
+  const contactsRepo = new ContactsRepo(homeDir)
+  const contactsService = new ContactsService({ repo: contactsRepo, identity: identityService })
+  const inboxRepo = new InboxRepo(homeDir)
+  const inboxService = new InboxService({ repo: inboxRepo, contacts: contactsRepo })
+  const checkpointsRepo = new CheckpointsRepo(homeDir)
+  const scapesService = new ScapesService(checkpointsRepo)
+  const vaultRepo = new LocalVaultRepo(homeDir)
+  const vaultService = new LocalVaultService({ repo: vaultRepo, identity: identityService })
+
+  const indexTemplate = readFileSync(join(UI_DIR, 'index.html'), 'utf8')
+  const stylesCss = readFileSync(join(UI_DIR, 'styles.css'))
+  const appJs = readFileSync(join(UI_DIR, 'app.js'))
+
+  const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    applyCompanionHeaders(res)
+
+    if (!verifyCompanionRequest(req, csrfToken)) {
+      sendVaultJson(res, 403, { error: 'Forbidden: invalid local Host, Origin, Sec-Fetch-Site, or X-XP-Token.' })
+      return
+    }
+
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+    const pathname = url.pathname
+
+    // Static companion UI assets (strict CSP, zero inline script/style)
+    if (req.method === 'GET' && (pathname === '/' || pathname === '/index.html')) {
+      const html = Buffer.from(indexTemplate.replace('__XP_CSRF_TOKEN__', csrfToken), 'utf8')
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Length': html.byteLength,
+        'Cache-Control': 'no-store',
+      })
+      res.end(html)
+      return
+    }
+    if (req.method === 'GET' && pathname === '/styles.css') {
+      res.writeHead(200, {
+        'Content-Type': 'text/css; charset=utf-8',
+        'Content-Length': stylesCss.byteLength,
+        'Cache-Control': 'no-store',
+      })
+      res.end(stylesCss)
+      return
+    }
+    if (req.method === 'GET' && pathname === '/app.js') {
+      res.writeHead(200, {
+        'Content-Type': 'application/javascript; charset=utf-8',
+        'Content-Length': appJs.byteLength,
+        'Cache-Control': 'no-store',
+      })
+      res.end(appJs)
+      return
+    }
+
+    if (req.method === 'GET' && pathname === '/api/health') {
+      sendVaultJson(res, 200, { ok: true, app: 'xpscapes-vault@1', homeDir })
+      return
+    }
+
+    // Identity endpoints
+    if (req.method === 'GET' && pathname === '/api/identity') {
+      sendVaultJson(res, 200, await identityService.status())
+      return
+    }
+    if (req.method === 'GET' && pathname === '/api/doctor') {
+      sendVaultJson(res, 200, identityService.doctor())
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/identity/import') {
+      const body = await readVaultJsonBody(req)
+      const status = await identityService.saveIdentity({
+        log: body.log as WireLogEntry[],
+        displayName: typeof body.displayName === 'string' ? body.displayName : undefined,
+        defaultNode: typeof body.defaultNode === 'string' ? body.defaultNode : undefined,
+        primaryKeyPath: typeof body.primaryKeyPath === 'string' ? body.primaryKeyPath : undefined,
+        backupKeyPath: typeof body.backupKeyPath === 'string' ? body.backupKeyPath : undefined,
+        pqKeyPath: typeof body.pqKeyPath === 'string' ? body.pqKeyPath : undefined,
+      })
+      sendVaultJson(res, 200, status)
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/identity/config') {
+      const body = await readVaultJsonBody(req)
+      const status = await identityService.updateConfig({
+        displayName: typeof body.displayName === 'string' ? body.displayName : undefined,
+        defaultNode: typeof body.defaultNode === 'string' ? body.defaultNode : undefined,
+        primaryKeyPath: typeof body.primaryKeyPath === 'string' ? body.primaryKeyPath : undefined,
+        backupKeyPath: typeof body.backupKeyPath === 'string' ? body.backupKeyPath : undefined,
+        pqKeyPath: typeof body.pqKeyPath === 'string' ? body.pqKeyPath : undefined,
+      })
+      sendVaultJson(res, 200, status)
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/identity/register-node') {
+      const body = await readVaultJsonBody(req)
+      if (typeof body.nodeUrl !== 'string' || !body.nodeUrl.trim()) {
+        throw new VaultHttpError(400, 'Provide nodeUrl.')
+      }
+      sendVaultJson(res, 200, await identityService.registerOnNode(body.nodeUrl.trim()))
+      return
+    }
+
+    // Contacts, in-person meetings, and mutual 2-hop discovery
+    if (req.method === 'GET' && pathname === '/api/contacts') {
+      sendVaultJson(res, 200, await contactsService.listAll())
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/contacts') {
+      const body = await readVaultJsonBody(req)
+      const contact = await contactsService.importContact({
+        displayName: String(body.displayName ?? ''),
+        log: body.log as WireLogEntry[],
+        trustNote: typeof body.trustNote === 'string' ? body.trustNote : undefined,
+      })
+      sendVaultJson(res, 201, contact)
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/contacts/fetch-node') {
+      const body = await readVaultJsonBody(req)
+      const contact = await contactsService.fetchContactFromNode(
+        String(body.nodeUrl ?? ''),
+        String(body.person ?? ''),
+        String(body.displayName ?? ''),
+      )
+      sendVaultJson(res, 201, contact)
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/contacts/met') {
+      const body = await readVaultJsonBody(req)
+      const record = await contactsService.issueMet({
+        subject: String(body.subject ?? ''),
+        channel: body.channel === 'online' ? 'online' : 'in-person',
+        days: typeof body.days === 'number' ? body.days : undefined,
+      })
+      sendVaultJson(res, 201, record)
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/contacts/met/import') {
+      const body = await readVaultJsonBody(req)
+      const record = await contactsService.importMet({
+        bytesBase64: String(body.bytesBase64 ?? ''),
+        signer: body.signer as Signature,
+      })
+      sendVaultJson(res, 201, record)
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/contacts/discovery/preview') {
+      const body = await readVaultJsonBody(req)
+      const exclude = Array.isArray(body.exclude) ? body.exclude.map(String) : []
+      sendVaultJson(res, 200, await contactsService.previewDiscovery(String(body.peer ?? ''), exclude))
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/contacts/discovery') {
+      const body = await readVaultJsonBody(req)
+      const exclude = Array.isArray(body.exclude) ? body.exclude.map(String) : []
+      const record = await contactsService.issueDiscovery({
+        peer: String(body.peer ?? ''),
+        exclude,
+        days: typeof body.days === 'number' ? body.days : undefined,
+      })
+      sendVaultJson(res, 201, record)
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/contacts/discovery/import') {
+      const body = await readVaultJsonBody(req)
+      const record = await contactsService.importDiscovery({
+        bytesBase64: String(body.bytesBase64 ?? ''),
+        signer: body.signer as Signature,
+      })
+      sendVaultJson(res, 201, record)
+      return
+    }
+
+    // Local attention inbox (zero telemetry)
+    if (req.method === 'GET' && pathname === '/api/inbox') {
+      sendVaultJson(res, 200, inboxService.view())
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/inbox/offers') {
+      const body = await readVaultJsonBody(req)
+      sendVaultJson(res, 201, inboxService.addOffer(body as unknown as StoredOffer))
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/inbox/pull-node') {
+      const body = await readVaultJsonBody(req)
+      sendVaultJson(res, 200, await inboxService.pullFromNode(String(body.nodeUrl ?? '')))
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/inbox/mute') {
+      const body = await readVaultJsonBody(req)
+      sendVaultJson(
+        res,
+        200,
+        inboxService.mute({
+          author: typeof body.author === 'string' ? body.author : undefined,
+          route: typeof body.route === 'string' ? body.route : undefined,
+          topic: typeof body.topic === 'string' ? body.topic : undefined,
+        }),
+      )
+      return
+    }
+
+    // Scapes checkpoints & verified remote release inspection
+    if (req.method === 'GET' && pathname === '/api/scapes/checkpoints') {
+      sendVaultJson(res, 200, { checkpoints: scapesService.listCheckpoints() })
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/scapes/catalog') {
+      const body = await readVaultJsonBody(req)
+      sendVaultJson(res, 200, await scapesService.browseNodeCatalog(String(body.nodeUrl ?? '')))
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/scapes/verify-remote') {
+      const body = await readVaultJsonBody(req)
+      const result = await scapesService.verifyRemoteRelease({
+        scapeUrl: String(body.scapeUrl ?? ''),
+        proofUrl: String(body.proofUrl ?? ''),
+        trustUrl: String(body.trustUrl ?? ''),
+        accept: Boolean(body.accept),
+      })
+      sendVaultJson(res, 200, result)
+      return
+    }
+
+    // Hybrid ML-KEM-1024 + X25519 private vault
+    if (req.method === 'GET' && pathname === '/api/vault') {
+      sendVaultJson(res, 200, vaultService.status())
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/vault/seal') {
+      const body = await readVaultJsonBody(req)
+      const item = vaultService.seal({
+        label: String(body.label ?? ''),
+        scope: typeof body.scope === 'string' ? body.scope : undefined,
+        plaintextText: typeof body.plaintextText === 'string' ? body.plaintextText : undefined,
+        plaintextBase64: typeof body.plaintextBase64 === 'string' ? body.plaintextBase64 : undefined,
+        extraRecipients: Array.isArray(body.extraRecipients)
+          ? (body.extraRecipients as SerializedVaultPublicKey[])
+          : undefined,
+      })
+      sendVaultJson(res, 201, item)
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/vault/open') {
+      const body = await readVaultJsonBody(req)
+      const opened = await vaultService.open({
+        itemId: typeof body.itemId === 'string' ? body.itemId : undefined,
+        ciphertextId: typeof body.ciphertextId === 'string' ? body.ciphertextId : undefined,
+        envelopeId: typeof body.envelopeId === 'string' ? body.envelopeId : undefined,
+        nodeUrl: typeof body.nodeUrl === 'string' ? body.nodeUrl : undefined,
+      })
+      sendVaultJson(res, 200, opened)
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/vault/rewrap') {
+      const body = await readVaultJsonBody(req)
+      const updated = vaultService.rewrap({
+        itemId: String(body.itemId ?? ''),
+        recipients: Array.isArray(body.recipients) ? (body.recipients as SerializedVaultPublicKey[]) : [],
+      })
+      sendVaultJson(res, 200, updated)
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/vault/sync-node') {
+      const body = await readVaultJsonBody(req)
+      const synced = await vaultService.syncToNode({
+        itemId: String(body.itemId ?? ''),
+        nodeUrl: String(body.nodeUrl ?? ''),
+      })
+      sendVaultJson(res, 200, synced)
+      return
+    }
+
+    throw new VaultHttpError(404, 'Not found.')
+  }
+
+  const server = createServer((req, res) => {
+    void handleRequest(req, res).catch((error: unknown) => {
+      if (res.writableEnded) return
+      if (error instanceof VaultHttpError) {
+        sendVaultJson(res, error.status, { error: error.message })
+        return
+      }
+      sendVaultJson(res, 500, { error: error instanceof Error ? error.message : 'Internal companion error.' })
+    })
+  })
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(port, host, () => {
+      server.off('error', reject)
+      resolve()
+    })
+  })
+
+  const bound = server.address() as AddressInfo
+  return {
+    url: `http://${host}:${bound.port}`,
+    port: bound.port,
+    homeDir,
+    csrfToken,
+    stop: () =>
+      new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()))
+      }),
+  }
+}

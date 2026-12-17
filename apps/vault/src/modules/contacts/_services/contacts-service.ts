@@ -1,0 +1,236 @@
+import { randomBytes } from 'node:crypto'
+import { compareLogs, verifyLog, type LogState } from '@xpscapes/protocol/keylog'
+import {
+  encode,
+  MAX_DAYS,
+  NAMESPACES,
+  saltedId,
+  verifyDiscovery,
+  verifyMet,
+  type Discovery,
+  type Met,
+  type Signature,
+} from '@xpscapes/protocol/people/records'
+import { VaultHttpError } from '../../../lib/security.ts'
+import { decodeB64, encodeB64 } from '../../../lib/store.ts'
+import { decodeWireLog, type WireLogEntry } from '../../identity/_domain/identity.ts'
+import type { IdentityService } from '../../identity/_services/identity-service.ts'
+import {
+  buildDiscoveryPreview,
+  evaluateSocialPaths,
+  type StoredContact,
+  type StoredDiscoveryRecord,
+  type StoredMetRecord,
+} from '../_domain/social.ts'
+import type { ContactsRepo } from '../_repo/contacts-repo.ts'
+
+export class ContactsService {
+  private readonly repo: ContactsRepo
+  private readonly identity: IdentityService
+
+  constructor(options: { repo: ContactsRepo; identity: IdentityService }) {
+    this.repo = options.repo
+    this.identity = options.identity
+  }
+
+  private async logStateFor(person: string): Promise<LogState | undefined> {
+    const self = await this.identity.loadVerified()
+    if (self && self.state.person === person) return self.state
+    if (!/^keylog1:[0-9a-f]{64}$/.test(person)) return undefined
+    const contact = this.repo.getContact(person.slice('keylog1:'.length))
+    if (!contact) return undefined
+    const checked = await verifyLog(decodeWireLog(contact.log))
+    return checked.status === 'valid' ? checked.state : undefined
+  }
+
+  async listAll() {
+    const self = await this.identity.loadVerified()
+    const contacts = this.repo.listContacts()
+    const mets = this.repo.listMets()
+    const discoveries = this.repo.listDiscoveries()
+    const graph = self
+      ? await evaluateSocialPaths({ selfPerson: self.state.person, contacts, mets, discoveries })
+      : { paths: [], sharedByPerson: {} }
+    return { contacts, mets, discoveries, ...graph }
+  }
+
+  async importContact(input: {
+    displayName: string
+    log: readonly WireLogEntry[]
+    trustNote?: string
+  }): Promise<StoredContact> {
+    if (!input.displayName?.trim()) throw new VaultHttpError(400, 'Give this contact a display name.')
+    if (!Array.isArray(input.log) || !input.log.length) throw new VaultHttpError(400, 'Missing contact key log.')
+    const checked = await verifyLog(decodeWireLog(input.log))
+    if (checked.status !== 'valid') {
+      throw new VaultHttpError(400, `Contact key log invalid: ${checked.reason}`)
+    }
+    const person = checked.state.person
+    const personHex = person.slice('keylog1:'.length)
+    const existing = this.repo.getContact(personHex)
+    if (existing) {
+      const oldVerified = await verifyLog(decodeWireLog(existing.log))
+      if (oldVerified.status === 'valid') {
+        const rel = compareLogs(checked.state, oldVerified.state)
+        if (rel === 'behind' || rel === 'conflict') {
+          throw new VaultHttpError(409, `Contact key log ${rel}: refusing rollback or fork.`)
+        }
+      }
+    }
+    const head = checked.state.entries.at(-1)!
+    const contact: StoredContact = {
+      person,
+      personHex,
+      displayName: input.displayName.trim(),
+      ...(input.trustNote ? { trustNote: input.trustNote.trim() } : {}),
+      head: checked.state.head,
+      seq: head.entry.seq,
+      devices: [...head.entry.devices],
+      suites: [...head.entry.suites],
+      log: input.log,
+      addedAt: existing?.addedAt ?? new Date().toISOString(),
+    }
+    this.repo.saveContact(contact)
+    return contact
+  }
+
+  async fetchContactFromNode(nodeUrl: string, person: string, displayName: string): Promise<StoredContact> {
+    const clean = nodeUrl.replace(/\/+$/, '')
+    const res = await fetch(`${clean}/api/v1/identities/${encodeURIComponent(person)}`)
+    if (!res.ok) throw new VaultHttpError(res.status, 'Could not fetch contact key log from node.')
+    const data = (await res.json()) as { log?: WireLogEntry[] }
+    if (!Array.isArray(data.log)) throw new VaultHttpError(502, 'Node returned malformed identity response.')
+    return this.importContact({ displayName, log: data.log })
+  }
+
+  async issueMet(input: { subject: string; channel: 'in-person' | 'online'; days?: number }): Promise<StoredMetRecord> {
+    const self = await this.identity.loadVerified()
+    if (!self) throw new VaultHttpError(400, 'Initialize your identity before vouching for a meeting.')
+    if (input.channel !== 'in-person' && input.channel !== 'online') {
+      throw new VaultHttpError(400, 'Channel must be in-person or online.')
+    }
+    const maxDays = MAX_DAYS[input.channel]
+    const days = Math.min(maxDays, Math.max(1, Math.floor(input.days ?? maxDays)))
+    const now = new Date()
+    const expires = new Date(now.getTime() + days * 86_400_000)
+    const met: Met = {
+      v: 1,
+      kind: 'met',
+      issuer: self.state.person,
+      subject: input.subject,
+      channel: input.channel,
+      issued: now.toISOString(),
+      expires: expires.toISOString(),
+      salt: randomBytes(16).toString('hex'),
+    }
+    const bytes = encode(met)
+    const signed = await this.identity.signAsSelf(bytes, NAMESPACES.met)
+    const signer: Signature = { key: signed.key, keylog: signed.keylog, signature: signed.signature }
+    return this.importMet({ bytesBase64: encodeB64(bytes), signer })
+  }
+
+  async importMet(input: { bytesBase64: string; signer: Signature }): Promise<StoredMetRecord> {
+    const bytes = decodeB64(input.bytesBase64)
+    const now = new Date()
+    // Peek issuer only via verified contacts/self log states after verifyMet validates fields & signatures.
+    let issuerLog: LogState | undefined
+    const self = await this.identity.loadVerified()
+    const candidates: LogState[] = []
+    if (self) candidates.push(self.state)
+    for (const c of this.repo.listContacts()) {
+      const checked = await verifyLog(decodeWireLog(c.log))
+      if (checked.status === 'valid') candidates.push(checked.state)
+    }
+    for (const state of candidates) {
+      const attempt = await verifyMet(bytes, input.signer, { issuer: state, now })
+      if (attempt.status === 'valid' && attempt.met && attempt.id) {
+        issuerLog = state
+        const stored: StoredMetRecord = {
+          id: attempt.id,
+          met: attempt.met,
+          signer: input.signer,
+          bytesBase64: input.bytesBase64,
+          savedAt: now.toISOString(),
+        }
+        this.repo.saveMet(stored)
+        return stored
+      }
+    }
+    if (!issuerLog) {
+      throw new VaultHttpError(400, 'Meeting record signature could not be verified against any known contact or self.')
+    }
+    throw new VaultHttpError(400, 'Meeting record verification failed.')
+  }
+
+  async previewDiscovery(peer: string, exclude: readonly string[] = []) {
+    const self = await this.identity.loadVerified()
+    if (!self) throw new VaultHttpError(400, 'Initialize your identity first.')
+    return buildDiscoveryPreview({
+      selfPerson: self.state.person,
+      peerPerson: peer,
+      contacts: this.repo.listContacts(),
+      mets: this.repo.listMets(),
+      discoveries: this.repo.listDiscoveries(),
+      pendingExcluded: exclude,
+    })
+  }
+
+  async issueDiscovery(input: {
+    peer: string
+    exclude?: readonly string[]
+    days?: number
+  }): Promise<StoredDiscoveryRecord> {
+    const self = await this.identity.loadVerified()
+    if (!self) throw new VaultHttpError(400, 'Initialize your identity first.')
+    const salt = randomBytes(16).toString('hex')
+    const excludeHashes: string[] = []
+    for (const person of input.exclude ?? []) {
+      excludeHashes.push(await saltedId(salt, person))
+    }
+    const days = Math.min(90, Math.max(1, Math.floor(input.days ?? 90)))
+    const now = new Date()
+    const record: Discovery = {
+      v: 1,
+      kind: 'discovery',
+      person: self.state.person,
+      peer: input.peer,
+      exclude: excludeHashes,
+      salt,
+      expires: new Date(now.getTime() + days * 86_400_000).toISOString(),
+    }
+    const bytes = encode(record)
+    const signed = await this.identity.signAsSelf(bytes, NAMESPACES.discovery)
+    const signer: Signature = { key: signed.key, keylog: signed.keylog, signature: signed.signature }
+    return this.importDiscovery({ bytesBase64: encodeB64(bytes), signer })
+  }
+
+  async importDiscovery(input: { bytesBase64: string; signer: Signature }): Promise<StoredDiscoveryRecord> {
+    const bytes = decodeB64(input.bytesBase64)
+    const now = new Date()
+    const self = await this.identity.loadVerified()
+    const candidates: LogState[] = []
+    if (self) candidates.push(self.state)
+    for (const c of this.repo.listContacts()) {
+      const state = await this.logStateFor(c.person)
+      if (state) candidates.push(state)
+    }
+    for (const state of candidates) {
+      const checked = await verifyDiscovery(bytes, input.signer, { person: state, now })
+      if (checked.status === 'valid' && checked.discovery && checked.id) {
+        const stored: StoredDiscoveryRecord = {
+          id: checked.id,
+          discovery: checked.discovery,
+          signer: input.signer,
+          bytesBase64: input.bytesBase64,
+          savedAt: now.toISOString(),
+        }
+        this.repo.saveDiscovery(stored)
+        return stored
+      }
+    }
+    throw new VaultHttpError(
+      400,
+      'Discovery consent signature could not be verified against any known contact or self.',
+    )
+  }
+}

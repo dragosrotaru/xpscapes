@@ -1,0 +1,316 @@
+import { readFileSync } from 'node:fs'
+import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { createServer as createHttpsServer } from 'node:https'
+import type { AddressInfo } from 'node:net'
+import { ensureDir } from './lib/atomic-fs.ts'
+import { resolveNodeConfig, type NodeConfig } from './lib/config.ts'
+import { applySecurityHeaders, HttpError, readJsonBody, sendBytes, sendJson } from './lib/http.ts'
+import { CatalogService } from './modules/catalog/_services/catalog-service.ts'
+import { ExpressionsRepo } from './modules/expressions/_repo/expressions-repo.ts'
+import { ExpressionsService } from './modules/expressions/_services/expressions-service.ts'
+import { GitHttpService } from './modules/git/_services/git-http.ts'
+import { IdentitiesRepo } from './modules/identities/_repo/identities-repo.ts'
+import { IdentitiesService } from './modules/identities/_services/identities-service.ts'
+import { ReleasesRepo } from './modules/releases/_repo/releases-repo.ts'
+import { ReleasesService } from './modules/releases/_services/releases-service.ts'
+import { ReposRepo } from './modules/repos/_repo/repos-repo.ts'
+import { ReposService } from './modules/repos/_services/repos-service.ts'
+import { VaultRepo } from './modules/vault/_repo/vault-repo.ts'
+import { VaultService } from './modules/vault/_services/vault-service.ts'
+
+export type RunningNode = {
+  readonly url: string
+  readonly origin: string
+  readonly port: number
+  readonly dataDir: string
+  stop(): Promise<void>
+}
+
+export async function startNode(options: Partial<NodeConfig> = {}): Promise<RunningNode> {
+  const config = resolveNodeConfig(options)
+  ensureDir(config.dataDir)
+
+  const identitiesRepo = new IdentitiesRepo(config.dataDir)
+  const reposRepo = new ReposRepo(config.dataDir)
+  const releasesRepo = new ReleasesRepo(config.dataDir)
+  const expressionsRepo = new ExpressionsRepo(config.dataDir)
+  const vaultRepo = new VaultRepo(config.dataDir)
+
+  let reposService!: ReposService
+  const identitiesService = new IdentitiesService({
+    repo: identitiesRepo,
+    requireHardware: config.requireHardware,
+    onUpdated: (person) => reposService?.syncOwnerSigners(person),
+  })
+  reposService = new ReposService({
+    repo: reposRepo,
+    identities: identitiesService,
+    maxClockSkewMs: config.maxClockSkewMs,
+  })
+  const expressionsService = new ExpressionsService(expressionsRepo)
+  const releasesService = new ReleasesService({
+    repo: releasesRepo,
+    repos: reposService,
+    identities: identitiesService,
+    expressions: expressionsService,
+    maxPackageBytes: config.maxPackageBytes,
+  })
+  const vaultService = new VaultService({
+    repo: vaultRepo,
+    identities: identitiesService,
+    maxVaultBytes: config.maxVaultBytes,
+    maxClockSkewMs: config.maxClockSkewMs,
+  })
+  const gitService = new GitHttpService({ reposRepo, maxGitPushBytes: config.maxGitPushBytes })
+  const catalogService = new CatalogService({
+    repos: reposService,
+    releases: releasesService,
+    identities: identitiesService,
+    expressions: expressionsService,
+  })
+
+  let resolvedOrigin = config.origin ?? ''
+
+  const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    applySecurityHeaders(res, config.corsOrigin)
+    if (req.method === 'OPTIONS') {
+      res.statusCode = 204
+      res.end()
+      return
+    }
+
+    const url = new URL(req.url ?? '/', resolvedOrigin || 'http://127.0.0.1')
+    const pathname = url.pathname
+
+    if (pathname.startsWith('/git/')) {
+      gitService.handleSmartHttp(req, res, pathname.slice('/git'.length), url.search.slice(1))
+      return
+    }
+    if (pathname.startsWith('/mirrors/')) {
+      gitService.handleStaticMirror(req, res, pathname.slice('/mirrors'.length))
+      return
+    }
+
+    if (req.method === 'GET' && (pathname === '/api/v1/health' || pathname === '/health')) {
+      sendJson(res, 200, {
+        ok: true,
+        protocol: 'xpscapes-node@1',
+        origin: resolvedOrigin,
+        maxPackageBytes: config.maxPackageBytes,
+        maxGitPushBytes: config.maxGitPushBytes,
+        maxVaultBytes: config.maxVaultBytes,
+        requireHardware: config.requireHardware,
+        maxClockSkewMs: config.maxClockSkewMs,
+      })
+      return
+    }
+
+    if (req.method === 'GET' && pathname === '/api/v1/catalog') {
+      sendJson(res, 200, catalogService.build(resolvedOrigin), 'public, max-age=15')
+      return
+    }
+
+    // Identities
+    if (req.method === 'GET' && pathname === '/api/v1/identities') {
+      sendJson(res, 200, { identities: identitiesService.list() })
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/v1/identities') {
+      const body = await readJsonBody(req, config.maxJsonBytes)
+      const result = await identitiesService.register(body)
+      sendJson(res, result.status, result.identity)
+      return
+    }
+    const idMatch = /^\/api\/v1\/identities\/([^/]+)$/.exec(pathname)
+    if (req.method === 'GET' && idMatch) {
+      const person = decodeURIComponent(idMatch[1]!)
+      const identity = identitiesService.get(person)
+      if (!identity) throw new HttpError(404, 'Identity not found.')
+      sendJson(res, 200, identity)
+      return
+    }
+
+    // Repositories
+    if (req.method === 'GET' && pathname === '/api/v1/repos') {
+      sendJson(res, 200, { repos: reposService.list() })
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/v1/repos') {
+      const body = await readJsonBody(req, config.maxJsonBytes)
+      const meta = await reposService.create(body, resolvedOrigin)
+      sendJson(res, 201, {
+        ...meta,
+        gitUrl: `${resolvedOrigin}/git/${meta.repoFile}`,
+        mirrorUrl: `${resolvedOrigin}/mirrors/${meta.repoFile}`,
+      })
+      return
+    }
+    const repoMatch = /^\/api\/v1\/repos\/([^/]+)$/.exec(pathname)
+    if (req.method === 'GET' && repoMatch) {
+      const name = decodeURIComponent(repoMatch[1]!)
+      const meta = reposService.get(name)
+      if (!meta) throw new HttpError(404, 'Repository not found.')
+      sendJson(res, 200, {
+        ...meta,
+        gitUrl: `${resolvedOrigin}/git/${meta.repoFile}`,
+        mirrorUrl: `${resolvedOrigin}/mirrors/${meta.repoFile}`,
+        releases: releasesService.getIndex(meta.name),
+      })
+      return
+    }
+
+    // Body-authorized package upload tickets (supports arbitrarily large multi-owner PQ proofs)
+    const uploadMatch = /^\/api\/v1\/repos\/([^/]+)\/uploads$/.exec(pathname)
+    if (req.method === 'POST' && uploadMatch) {
+      const repoName = decodeURIComponent(uploadMatch[1]!)
+      const body = await readJsonBody(req, config.maxJsonBytes)
+      const ticket = await releasesService.createUploadTicket(repoName, body)
+      sendJson(res, 201, ticket)
+      return
+    }
+
+    // Package upload (PUT up to 256 MiB) and published package download (GET by manifestHex for Node Explorer)
+    const pkgMatch = /^\/api\/v1\/repos\/([^/]+)\/packages\/([0-9a-f]{64})\.scape$/.exec(pathname)
+    if (pkgMatch) {
+      const repoName = decodeURIComponent(pkgMatch[1]!)
+      const manifestHex = pkgMatch[2]!
+      if (req.method === 'GET') {
+        const bytes = releasesService.readPublishedPackage(repoName, manifestHex)
+        if (!bytes) throw new HttpError(404, 'Published package not found.')
+        sendBytes(res, 200, bytes, 'application/octet-stream')
+        return
+      }
+      if (req.method === 'PUT') {
+        const uploadTicketId = url.searchParams.get('upload') ?? undefined
+        const result = await releasesService.stagePackageStream(repoName, manifestHex, req, uploadTicketId)
+        sendJson(res, 201, result)
+        return
+      }
+    }
+
+    // Releases
+    const relListMatch = /^\/api\/v1\/repos\/([^/]+)\/releases$/.exec(pathname)
+    if (relListMatch) {
+      const repoName = decodeURIComponent(relListMatch[1]!)
+      if (req.method === 'GET') {
+        sendJson(res, 200, releasesService.getIndex(repoName))
+        return
+      }
+      if (req.method === 'POST') {
+        const body = await readJsonBody(req, config.maxJsonBytes)
+        const result = await releasesService.publish(repoName, body)
+        sendJson(res, result.status, result.release)
+        return
+      }
+    }
+
+    const scapeMatch = /^\/api\/v1\/repos\/([^/]+)\/scapes\/([0-9a-f]{64})\.scape$/.exec(pathname)
+    if (req.method === 'GET' && scapeMatch) {
+      const bytes = releasesService.readScape(decodeURIComponent(scapeMatch[1]!), scapeMatch[2]!)
+      if (!bytes) throw new HttpError(404, 'Release package not found.')
+      sendBytes(res, 200, bytes, 'application/octet-stream')
+      return
+    }
+
+    const proofMatch = /^\/api\/v1\/repos\/([^/]+)\/proofs\/([0-9a-f]{64})\.proof\.json$/.exec(pathname)
+    if (req.method === 'GET' && proofMatch) {
+      const bytes = releasesService.readProof(decodeURIComponent(proofMatch[1]!), proofMatch[2]!)
+      if (!bytes) throw new HttpError(404, 'Release proof not found.')
+      sendBytes(res, 200, bytes, 'application/json; charset=utf-8')
+      return
+    }
+
+    const trustMatch = /^\/api\/v1\/repos\/([^/]+)\/trust\/([0-9a-f]{64})\.trust\.json$/.exec(pathname)
+    if (req.method === 'GET' && trustMatch) {
+      const bytes = releasesService.readTrust(decodeURIComponent(trustMatch[1]!), trustMatch[2]!)
+      if (!bytes) throw new HttpError(404, 'Release preview trust not found.')
+      sendBytes(res, 200, bytes, 'application/json; charset=utf-8', 'public, max-age=60')
+      return
+    }
+
+    // Shared expressions (closure1: via borrow() only)
+    if (req.method === 'GET' && pathname === '/api/v1/expressions') {
+      const repo = url.searchParams.get('repo') ?? undefined
+      const entry = url.searchParams.get('entry') ?? undefined
+      sendJson(res, 200, { expressions: expressionsService.list({ repo, entry }) })
+      return
+    }
+    const exprMatch = /^\/api\/v1\/expressions\/([^/]+)$/.exec(pathname)
+    if (req.method === 'GET' && exprMatch) {
+      const id = decodeURIComponent(exprMatch[1]!)
+      const found = expressionsService.get(id)
+      if (!found) throw new HttpError(404, 'Shared expression not found.')
+      sendJson(res, 200, found, 'public, max-age=31536000, immutable')
+      return
+    }
+
+    // Private ciphertext-only vault CAS (cipher1: and env1:)
+    const vaultMatch = /^\/api\/v1\/vault\/([^/]+)$/.exec(pathname)
+    if (vaultMatch) {
+      const id = decodeURIComponent(vaultMatch[1]!)
+      if (req.method === 'GET') {
+        const bytes = vaultService.get(id)
+        if (!bytes) throw new HttpError(404, 'Vault object not found.')
+        sendBytes(res, 200, bytes, 'application/octet-stream')
+        return
+      }
+      if (req.method === 'PUT') {
+        const result = await vaultService.put(id, req, resolvedOrigin)
+        sendJson(res, result.status, result)
+        return
+      }
+    }
+
+    throw new HttpError(404, 'Not found.')
+  }
+
+  const listener = (req: IncomingMessage, res: ServerResponse) => {
+    void handleRequest(req, res).catch((error: unknown) => {
+      if (res.writableEnded) return
+      if (error instanceof HttpError) {
+        sendJson(res, error.status, { error: error.message })
+        return
+      }
+      const message = error instanceof Error ? error.message : 'Internal server error.'
+      sendJson(res, 500, { error: message })
+    })
+  }
+
+  const useTls = Boolean(config.tlsCertPath && config.tlsKeyPath)
+  const server = useTls
+    ? createHttpsServer(
+        {
+          cert: readFileSync(config.tlsCertPath!),
+          key: readFileSync(config.tlsKeyPath!),
+        },
+        listener,
+      )
+    : createHttpServer(listener)
+
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(config.port, config.host, () => {
+      server.off('error', reject)
+      resolve()
+    })
+  })
+
+  const addr = server.address() as AddressInfo
+  const scheme = useTls ? 'https' : 'http'
+  const hostForUrl = config.host === '0.0.0.0' || config.host === '::' ? '127.0.0.1' : config.host
+  const url = `${scheme}://${hostForUrl}:${addr.port}`
+  if (!resolvedOrigin) {
+    resolvedOrigin = url
+  }
+
+  return {
+    url,
+    origin: resolvedOrigin,
+    port: addr.port,
+    dataDir: config.dataDir,
+    stop: () =>
+      new Promise<void>((resolve, reject) => {
+        server.close((err) => (err ? reject(err) : resolve()))
+      }),
+  }
+}

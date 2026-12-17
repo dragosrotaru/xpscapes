@@ -1,0 +1,13 @@
+[package]
+name = "xpscapes-vault-desktop"
+version = "0.1.0"
+description = "XP SCAPES local-first identity, social discovery, and hybrid post-quantum vault desktop app"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
