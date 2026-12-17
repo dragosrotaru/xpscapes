@@ -11,6 +11,8 @@ import {
   writePrivateJsonAtomic,
 } from '../../../lib/store.ts'
 
+import type { VaultKeyBinding } from '../_domain/key-binding.ts'
+
 export type SerializedVaultPublicKey = {
   readonly suite: VaultKemSuite
   readonly id: string
@@ -98,6 +100,14 @@ export class LocalVaultRepo {
     const file = this.blobPath(id)
     if (!existsSync(file)) return null
     return new Uint8Array(readFileSync(file))
+  }
+
+  readKeyBinding(): VaultKeyBinding | null {
+    return readJsonIfExists<VaultKeyBinding>(join(this.dir, 'key-binding.json'))
+  }
+
+  saveKeyBinding(binding: VaultKeyBinding): void {
+    writePrivateJsonAtomic(join(this.dir, 'key-binding.json'), binding)
   }
 
   listItems(): StoredVaultItem[] {

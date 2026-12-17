@@ -308,5 +308,22 @@ describe('node expressions ?summary=1 and SHA-256 verified backup/restore', () =
     const cloneDir = join(workDir, 'clone-from-restored')
     expect((await runGit(workDir, ['clone', `${nodeRestored.url}/mirrors/aurora.git`, cloneDir])).status).toBe(0)
     expect(readFileSync(join(cloneDir, 'scape.pal'), 'utf8')).toContain('Aurora')
+
+    // Multi-repo peer sync (`syncAllFromPeer`) mirrors every repo from nodeRestored via /meta + paginated /releases
+    const peerMirror = await startNode({
+      dataDir: join(workDir, 'node-peer-all'),
+      host: '127.0.0.1',
+      port: 0,
+      requireHardware: true,
+    })
+    try {
+      const syncedAll = await peerMirror.syncAllFromPeer(nodeRestored.url)
+      expect(syncedAll.errors).toEqual([])
+      expect(syncedAll.results.length).toBe(1)
+      expect(syncedAll.results[0]?.repo).toBe('aurora')
+      expect(syncedAll.results[0]?.syncedReleases).toBe(1)
+    } finally {
+      await peerMirror.stop()
+    }
   })
 })

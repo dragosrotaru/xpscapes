@@ -5,13 +5,16 @@ const { values } = parseArgs({
   options: {
     peer: { type: 'string' },
     repo: { type: 'string' },
+    all: { type: 'boolean', default: false },
     data: { type: 'string' },
     'allow-software-keys': { type: 'boolean', default: false },
   },
 })
 
-if (!values.peer || !values.repo) {
-  process.stderr.write('Usage: node apps/node/src/tools/mirror-peer.ts --peer <url> --repo <name> [--data <dir>]\n')
+if (!values.peer || (!values.repo && !values.all)) {
+  process.stderr.write(
+    'Usage: node apps/node/src/tools/mirror-peer.ts --peer <url> (--repo <name> | --all) [--data <dir>]\n',
+  )
   process.exit(1)
 }
 
@@ -22,7 +25,9 @@ const node = await startNode({
   requireHardware: !values['allow-software-keys'],
 })
 try {
-  const result = await node.syncFromPeer(values.peer, values.repo)
+  const result = values.all
+    ? await node.syncAllFromPeer(values.peer)
+    : await node.syncFromPeer(values.peer, values.repo!)
   process.stdout.write(JSON.stringify(result, null, 2) + '\n')
 } finally {
   await node.stop()

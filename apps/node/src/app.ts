@@ -9,7 +9,11 @@ import { WriteRateLimiter } from './lib/rate-limit.ts'
 import { CatalogService } from './modules/catalog/_services/catalog-service.ts'
 import { ExpressionsRepo } from './modules/expressions/_repo/expressions-repo.ts'
 import { ExpressionsService } from './modules/expressions/_services/expressions-service.ts'
-import { FederationService, type FederationSyncResult } from './modules/federation/_services/federation-service.ts'
+import {
+  FederationService,
+  type FederationSyncAllResult,
+  type FederationSyncResult,
+} from './modules/federation/_services/federation-service.ts'
 import { GitHttpService } from './modules/git/_services/git-http.ts'
 import { IdentitiesRepo } from './modules/identities/_repo/identities-repo.ts'
 import { IdentitiesService } from './modules/identities/_services/identities-service.ts'
@@ -26,6 +30,7 @@ export type RunningNode = {
   readonly port: number
   readonly dataDir: string
   syncFromPeer(peerUrl: string, repoName: string): Promise<FederationSyncResult>
+  syncAllFromPeer(peerUrl: string): Promise<FederationSyncAllResult>
   stop(): Promise<void>
 }
 
@@ -434,6 +439,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     port: addr.port,
     dataDir: config.dataDir,
     syncFromPeer: (peerUrl, repoName) => federationService.syncRepoFromPeer(peerUrl, repoName),
+    syncAllFromPeer: (peerUrl) => federationService.syncAllFromPeer(peerUrl),
     stop: () =>
       new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()))

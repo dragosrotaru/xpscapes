@@ -21,6 +21,7 @@ import { InboxRepo, type StoredOffer } from './modules/inbox/_repo/inbox-repo.ts
 import { InboxService } from './modules/inbox/_services/inbox-service.ts'
 import { CheckpointsRepo } from './modules/scapes/_repo/checkpoints-repo.ts'
 import { ScapesService } from './modules/scapes/_services/scapes-service.ts'
+import type { VaultKeyBinding } from './modules/vault/_domain/key-binding.ts'
 import { LocalVaultRepo, type SerializedVaultPublicKey } from './modules/vault/_repo/vault-repo.ts'
 import { LocalVaultService } from './modules/vault/_services/vault-service.ts'
 import type { Signature } from '@xpscapes/protocol/people/records'
@@ -121,6 +122,7 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
       const loaded = await identityService.loadVerified()
       const status = await identityService.status()
       const vaultStatus = vaultService.status()
+      const vaultKeyBinding = await vaultService.readValidKeyBinding()
       sendVaultJson(res, 200, {
         version: 1,
         displayName: status.config.displayName ?? null,
@@ -128,6 +130,23 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
         head: status.head,
         log: loaded?.wire ?? [],
         vaultPublicKey: vaultStatus.publicKey,
+        vaultKeyBinding,
+      })
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/identity/card/sign') {
+      const loaded = await identityService.loadVerified()
+      const status = await identityService.status()
+      const vaultStatus = vaultService.status()
+      const vaultKeyBinding = await vaultService.ensureSignedKeyBinding()
+      sendVaultJson(res, 200, {
+        version: 1,
+        displayName: status.config.displayName ?? null,
+        person: status.person,
+        head: status.head,
+        log: loaded?.wire ?? [],
+        vaultPublicKey: vaultStatus.publicKey,
+        vaultKeyBinding,
       })
       return
     }
@@ -181,6 +200,8 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
         log: body.log as WireLogEntry[],
         trustNote: typeof body.trustNote === 'string' ? body.trustNote : undefined,
         vaultPublicKey: body.vaultPublicKey as SerializedVaultPublicKey | undefined,
+        vaultKeyBinding: body.vaultKeyBinding as VaultKeyBinding | undefined,
+        confirmKeyChange: Boolean(body.confirmKeyChange),
       })
       sendVaultJson(res, 201, contact)
       return
@@ -193,11 +214,13 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
         log?: WireLogEntry[]
         keylog?: WireLogEntry[]
         vaultPublicKey?: SerializedVaultPublicKey
+        vaultKeyBinding?: VaultKeyBinding
       }
       const contact = await contactsService.importContactCard({
         card,
         displayName: typeof body.displayName === 'string' && body.displayName.trim() ? body.displayName : undefined,
         trustNote: typeof body.trustNote === 'string' ? body.trustNote : undefined,
+        confirmKeyChange: Boolean(body.confirmKeyChange),
       })
       sendVaultJson(res, 201, contact)
       return
@@ -210,6 +233,15 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
         String(body.displayName ?? ''),
       )
       sendVaultJson(res, 201, contact)
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/contacts/refresh-node') {
+      const body = await readVaultJsonBody(req)
+      const refreshed = await contactsService.refreshContactFromNode(
+        String(body.nodeUrl ?? ''),
+        String(body.person ?? ''),
+      )
+      sendVaultJson(res, 200, refreshed)
       return
     }
     if (req.method === 'POST' && pathname === '/api/contacts/met') {

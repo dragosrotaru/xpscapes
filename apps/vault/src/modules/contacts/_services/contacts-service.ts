@@ -18,6 +18,7 @@ import { VaultHttpError } from '../../../lib/security.ts'
 import { decodeB64, encodeB64 } from '../../../lib/store.ts'
 import { decodeWireLog, type WireLogEntry } from '../../identity/_domain/identity.ts'
 import type { IdentityService } from '../../identity/_services/identity-service.ts'
+import { verifyVaultKeyBinding, type VaultKeyBinding } from '../../vault/_domain/key-binding.ts'
 import { deserializePublicKey, type SerializedVaultPublicKey } from '../../vault/_repo/vault-repo.ts'
 import {
   buildDiscoveryPreview,
@@ -65,6 +66,8 @@ export class ContactsService {
     log: readonly WireLogEntry[]
     trustNote?: string
     vaultPublicKey?: SerializedVaultPublicKey
+    vaultKeyBinding?: VaultKeyBinding
+    confirmKeyChange?: boolean
     expectedPerson?: string
   }): Promise<StoredContact> {
     if (!input.displayName?.trim()) throw new VaultHttpError(400, 'Give this contact a display name.')
@@ -87,6 +90,14 @@ export class ContactsService {
     if (input.expectedPerson && input.expectedPerson !== person) {
       throw new VaultHttpError(400, 'Card person ID does not match the verified key log.')
     }
+    if (input.vaultPublicKey !== undefined) {
+      await verifyVaultKeyBinding({
+        binding: input.vaultKeyBinding,
+        expectedPerson: person,
+        expectedPublicKey: input.vaultPublicKey,
+        state: checked.state,
+      })
+    }
     const personHex = person.slice('keylog1:'.length)
     const existing = this.repo.getContact(personHex)
     if (existing) {
@@ -96,6 +107,17 @@ export class ContactsService {
         if (rel === 'behind' || rel === 'conflict') {
           throw new VaultHttpError(409, `Contact key log ${rel}: refusing rollback or fork.`)
         }
+      }
+      if (
+        input.vaultPublicKey &&
+        existing.vaultPublicKey &&
+        existing.vaultPublicKey.id !== input.vaultPublicKey.id &&
+        !input.confirmKeyChange
+      ) {
+        throw new VaultHttpError(
+          409,
+          `Contact ${existing.displayName} already pins PQ vault key ${existing.vaultPublicKey.id}. Pass confirmKeyChange: true to replace it with ${input.vaultPublicKey.id}.`,
+        )
       }
     }
     const head = checked.state.entries.at(-1)!
@@ -118,7 +140,7 @@ export class ContactsService {
     return contact
   }
 
-  /** Imports a peer's public Identity & PQ Vault Card JSON exported from `GET /api/identity/card`. */
+  /** Imports a peer's cryptographically bound Identity & PQ Vault Card JSON exported from `/api/identity/card/sign`. */
   async importContactCard(input: {
     card: {
       readonly displayName?: string | null
@@ -126,9 +148,11 @@ export class ContactsService {
       readonly log?: readonly WireLogEntry[]
       readonly keylog?: readonly WireLogEntry[]
       readonly vaultPublicKey?: SerializedVaultPublicKey
+      readonly vaultKeyBinding?: VaultKeyBinding
     }
     displayName?: string
     trustNote?: string
+    confirmKeyChange?: boolean
   }): Promise<StoredContact> {
     if (!input.card || typeof input.card !== 'object') {
       throw new VaultHttpError(400, 'Provide a JSON identity & vault card object.')
@@ -147,6 +171,8 @@ export class ContactsService {
       log,
       trustNote: input.trustNote,
       vaultPublicKey: input.card.vaultPublicKey,
+      vaultKeyBinding: input.card.vaultKeyBinding,
+      confirmKeyChange: input.confirmKeyChange,
       expectedPerson: input.card.person ?? undefined,
     })
   }
@@ -157,7 +183,19 @@ export class ContactsService {
     if (!res.ok) throw new VaultHttpError(res.status, 'Could not fetch contact key log from node.')
     const data = (await res.json()) as { log?: WireLogEntry[] }
     if (!Array.isArray(data.log)) throw new VaultHttpError(502, 'Node returned malformed identity response.')
-    return this.importContact({ displayName, log: data.log })
+    return this.importContact({ displayName, log: data.log, expectedPerson: person })
+  }
+
+  /** Refreshes an existing contact's key log from a node while preserving displayName, trustNote, and PQ vault key. */
+  async refreshContactFromNode(nodeUrl: string, person: string): Promise<{ contact: StoredContact; updated: boolean }> {
+    if (!/^keylog1:[0-9a-f]{64}$/.test(person)) {
+      throw new VaultHttpError(400, 'Invalid contact person ID.')
+    }
+    const existing = this.repo.getContact(person.slice('keylog1:'.length))
+    if (!existing) throw new VaultHttpError(404, `Contact ${person} is not saved yet.`)
+    const prevSeq = existing.seq
+    const contact = await this.fetchContactFromNode(nodeUrl, person, existing.displayName)
+    return { contact, updated: contact.seq > prevSeq }
   }
 
   async issueMet(input: { subject: string; channel: 'in-person' | 'online'; days?: number }): Promise<StoredMetRecord> {

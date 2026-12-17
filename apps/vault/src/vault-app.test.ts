@@ -482,17 +482,50 @@ describe('apps/vault local companion & end-to-end node integration', () => {
     const bobId = (await (await fetch(`${bobVault.url}/api/identity`)).json()) as { person: string }
     const bobPerson = bobId.person
 
-    // 1. Bob exports his Public Identity & PQ Vault Card -> Alice imports via /api/contacts/import-card
-    const bobCardRes = await fetch(`${bobVault.url}/api/identity/card`)
+    // 1. Unsigned card (no vaultKeyBinding) MUST be rejected before touching disk
+    const unsignedCardRes = await fetch(`${bobVault.url}/api/identity/card`)
+    expect(unsignedCardRes.status).toBe(200)
+    const unsignedCard = (await unsignedCardRes.json()) as {
+      person: string
+      displayName: string
+      log: unknown[]
+      vaultPublicKey: { id: string }
+      vaultKeyBinding: unknown
+    }
+    expect(unsignedCard.vaultKeyBinding).toBeNull()
+    expect(
+      (
+        await authedPost(aliceVault, '/api/contacts/import-card', {
+          card: unsignedCard,
+          displayName: 'Unsigned Bob',
+        })
+      ).status,
+    ).toBe(400)
+
+    // Bob signs his Public Identity & PQ Vault Card via hardware key -> GET /api/identity/card now serves the cached binding
+    const bobCardRes = await authedPost(bobVault, '/api/identity/card/sign', {})
     expect(bobCardRes.status).toBe(200)
     const bobCard = (await bobCardRes.json()) as {
       person: string
       displayName: string
       log: unknown[]
       vaultPublicKey: { id: string }
+      vaultKeyBinding: unknown
     }
     expect(bobCard.person).toBe(bobPerson)
     expect(bobCard.vaultPublicKey.id).toMatch(/^vaultkey1:/)
+    expect(bobCard.vaultKeyBinding).toBeTruthy()
+
+    // MITM key-substitution attack: swapping vaultPublicKey with Alice's key while keeping Bob's log & binding MUST fail!
+    const aliceVaultStatus = (await (await fetch(`${aliceVault.url}/api/vault`)).json()) as { publicKey: unknown }
+    expect(
+      (
+        await authedPost(aliceVault, '/api/contacts/import-card', {
+          card: { ...bobCard, vaultPublicKey: aliceVaultStatus.publicKey },
+          displayName: 'MITM Bob',
+        })
+      ).status,
+    ).toBe(400)
 
     // Mismatched person ID on card must be refused BEFORE saving to disk
     const badCardRes = await authedPost(aliceVault, '/api/contacts/import-card', {
@@ -573,5 +606,19 @@ describe('apps/vault local companion & end-to-end node integration', () => {
     expect(
       listed.contacts.some((c) => c.person === `keylog1:${syntheticHex}` && c.displayName === 'CLI-Only Friend'),
     ).toBe(true)
+
+    // 4. Refreshing Bob's key log from node preserves his displayName ('Bob PQ') and PQ vaultPublicKey
+    const refreshRes = await authedPost(aliceVault, '/api/contacts/refresh-node', {
+      nodeUrl: node.url,
+      person: bobPerson,
+    })
+    expect(refreshRes.status).toBe(200)
+    const refreshed = (await refreshRes.json()) as {
+      updated: boolean
+      contact: { displayName: string; vaultPublicKey?: { id: string } }
+    }
+    expect(refreshed.updated).toBe(false)
+    expect(refreshed.contact.displayName).toBe('Bob PQ')
+    expect(refreshed.contact.vaultPublicKey?.id).toBe(bobCard.vaultPublicKey.id)
   })
 })

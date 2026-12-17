@@ -145,6 +145,8 @@ async function refreshContacts() {
     const sub = document.createElement('div')
     sub.className = 'muted'
     sub.textContent = `${c.person} · seq ${c.seq}`
+    const btnRow = document.createElement('div')
+    btnRow.className = 'row'
     const btn = document.createElement('button')
     btn.className = 'btn'
     btn.type = 'button'
@@ -161,7 +163,28 @@ async function refreshContacts() {
         showToast(err.message)
       }
     })
-    div.append(title, sub, btn)
+    const refreshBtn = document.createElement('button')
+    refreshBtn.className = 'btn accent'
+    refreshBtn.type = 'button'
+    refreshBtn.textContent = 'Refresh Key Log'
+    refreshBtn.addEventListener('click', async () => {
+      try {
+        const res = await api('/api/contacts/refresh-node', {
+          method: 'POST',
+          body: JSON.stringify({ nodeUrl: defaultNodeUrl, person: c.person }),
+        })
+        showToast(
+          res.updated
+            ? `Updated ${c.displayName}'s key log to seq ${res.contact.seq}.`
+            : `${c.displayName}'s key log is already up to date (seq ${res.contact.seq}).`,
+        )
+        await refreshContacts()
+      } catch (err) {
+        showToast(err.message)
+      }
+    })
+    btnRow.append(btn, refreshBtn)
+    div.append(title, sub, btnRow)
     el.append(div)
   }
 
@@ -365,13 +388,13 @@ document.getElementById('import-keylog-file')?.addEventListener('change', async 
 
 document.getElementById('export-card-btn')?.addEventListener('click', async () => {
   try {
-    const card = await api('/api/identity/card')
+    const card = await api('/api/identity/card/sign', { method: 'POST', body: JSON.stringify({}) })
     const json = JSON.stringify(card, null, 2)
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(json)
-      showToast('Copied public identity & PQ vault card JSON to clipboard.')
+      showToast('Copied hardware-signed public identity & PQ vault card JSON to clipboard.')
     } else {
-      showToast(`Identity card ready for ${card.person ?? 'uninitialized'}.`)
+      showToast(`Signed identity card ready for ${card.person ?? 'uninitialized'}.`)
     }
   } catch (err) {
     showToast(err.message)

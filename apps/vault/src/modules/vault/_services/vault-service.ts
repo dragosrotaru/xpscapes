@@ -12,6 +12,12 @@ import { decodeB64, encodeB64 } from '../../../lib/store.ts'
 import type { ContactsRepo } from '../../contacts/_repo/contacts-repo.ts'
 import type { IdentityService } from '../../identity/_services/identity-service.ts'
 import {
+  encodeVaultKeyBindingRecord,
+  VAULT_KEY_BIND_NAMESPACE,
+  verifyVaultKeyBinding,
+  type VaultKeyBinding,
+} from '../_domain/key-binding.ts'
+import {
   deserializePublicKey,
   serializePublicKey,
   type LocalVaultRepo,
@@ -67,6 +73,45 @@ export class LocalVaultService {
       publicKey: serializePublicKey(pair.publicKey),
       items: this.repo.listItems(),
     }
+  }
+
+  /** Returns the locally cached hardware-signed vault-key binding if it still matches current person, head, and key. */
+  async readValidKeyBinding(): Promise<VaultKeyBinding | null> {
+    const loaded = await this.identity.loadVerified()
+    if (!loaded) return null
+    const existing = this.repo.readKeyBinding()
+    if (!existing) return null
+    const pk = serializePublicKey(this.ensureKeyPair().publicKey)
+    try {
+      await verifyVaultKeyBinding({
+        binding: existing,
+        expectedPerson: loaded.state.person,
+        expectedPublicKey: pk,
+        state: loaded.state,
+      })
+      return existing
+    } catch {
+      return null
+    }
+  }
+
+  /** Signs a canonical `xpscapes-vault-key@1` binding committing this person's identity to their PQ vault public key. */
+  async ensureSignedKeyBinding(): Promise<VaultKeyBinding> {
+    const existing = await this.readValidKeyBinding()
+    if (existing) return existing
+    const loaded = await this.identity.loadVerified()
+    if (!loaded) {
+      throw new VaultHttpError(400, 'Initialize or import your identity before signing your vault key card.')
+    }
+    const pk = serializePublicKey(this.ensureKeyPair().publicKey)
+    const recordBytes = encodeVaultKeyBindingRecord(loaded.state.person, pk)
+    const signed = await this.identity.signAsSelf(recordBytes, VAULT_KEY_BIND_NAMESPACE)
+    const binding: VaultKeyBinding = {
+      recordBytesBase64: encodeB64(recordBytes),
+      signer: { key: signed.key, keylog: signed.keylog, signature: signed.signature },
+    }
+    this.repo.saveKeyBinding(binding)
+    return binding
   }
 
   /** Seals plaintext locally with ML-KEM-1024 + X25519 + ChaCha20-Poly1305 STREAM + key commitment. */

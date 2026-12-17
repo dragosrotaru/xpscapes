@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::net::TcpStream;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::sync::Mutex;
@@ -21,10 +22,29 @@ fn companion_entrypoint() -> PathBuf {
         .join("server.ts")
 }
 
-fn wait_for_loopback(port: u16, timeout: Duration) -> bool {
+fn is_xpscapes_vault_listening(port: u16) -> bool {
+    let addr: SocketAddr = ([127, 0, 0, 1], port).into();
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(250)) else {
+        return false;
+    };
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(400)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(400)));
+    let req = format!(
+        "GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+    );
+    if stream.write_all(req.as_bytes()).is_err() {
+        return false;
+    }
+    let mut buf = [0u8; 512];
+    let n = stream.read(&mut buf).unwrap_or(0);
+    let reply = String::from_utf8_lossy(&buf[..n]);
+    reply.contains("\"xpscapes-vault@1\"")
+}
+
+fn wait_for_vault(port: u16, timeout: Duration) -> bool {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
-        if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+        if is_xpscapes_vault_listening(port) {
             return true;
         }
         thread::sleep(Duration::from_millis(80));
@@ -38,7 +58,7 @@ fn main() {
         .and_then(|v| v.parse().ok())
         .unwrap_or(4190);
 
-    let child = if TcpStream::connect(("127.0.0.1", port)).is_ok() {
+    let child = if is_xpscapes_vault_listening(port) {
         None
     } else {
         let script = companion_entrypoint();
@@ -48,7 +68,7 @@ fn main() {
             .env("XPS_VAULT_PORT", port.to_string())
             .spawn()
             .ok();
-        let _ = wait_for_loopback(port, Duration::from_secs(5));
+        let _ = wait_for_vault(port, Duration::from_secs(5));
         spawned
     };
 
@@ -72,6 +92,7 @@ fn main() {
                 if let Ok(mut guard) = state.0.lock() {
                     if let Some(mut proc) = guard.take() {
                         let _ = proc.kill();
+                        let _ = proc.wait();
                     }
                 }
             }

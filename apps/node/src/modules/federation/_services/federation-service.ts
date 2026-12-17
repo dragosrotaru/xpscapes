@@ -5,7 +5,7 @@ import { createRepository, mirror } from '../../../../service.mjs'
 import { encodeBase64, HttpError } from '../../../lib/http.ts'
 import { formatAllowedSigners, type StoredIdentity, type WireSignedEntry } from '../../identities/_domain/identity.ts'
 import type { IdentitiesService } from '../../identities/_services/identities-service.ts'
-import type { WireProof } from '../../releases/_domain/release-record.ts'
+import { validateHex64, type WireProof } from '../../releases/_domain/release-record.ts'
 import type { ReleasesService } from '../../releases/_services/releases-service.ts'
 import { parseAndVerifyPolicy, validateRepoName, type StoredRepoMeta } from '../../repos/_domain/policy.ts'
 import type { ReposRepo } from '../../repos/_repo/repos-repo.ts'
@@ -41,11 +41,25 @@ export type FederationSyncResult = {
   readonly latestReleaseId: string | null
 }
 
+export type FederationSyncAllResult = {
+  readonly peer: string
+  readonly results: readonly FederationSyncResult[]
+  readonly errors: readonly { readonly repo: string; readonly error: string }[]
+}
+
+type RemoteReleaseRow = {
+  readonly id: string
+  readonly releaseHex: string
+  readonly sequence: number
+  readonly manifest: string
+  readonly manifestHex: string
+}
+
 /**
  * Cryptographic peer-node mirror federation:
  * Pulls owner key logs, pinned repo metadata, bare Git objects (from the peer's dumb-HTTP mirror),
- * and signed releases from `peerUrl`, re-verifying EVERY signature, policy hash, Git commit ancestry,
- * and manifest digest locally from scratch before accepting anything.
+ * and paginated signed releases from `peerUrl`, re-verifying EVERY signature, policy hash, Git commit
+ * ancestry, and manifest digest locally from scratch before accepting anything.
  */
 export class FederationService {
   private readonly identities: IdentitiesService
@@ -65,35 +79,76 @@ export class FederationService {
     this.releases = options.releases
   }
 
-  async syncRepoFromPeer(peerUrl: string, repoName: string): Promise<FederationSyncResult> {
-    const cleanPeer = peerUrl.replace(/\/+$/, '')
-    const cleanRepo = validateRepoName(repoName)
-
-    const repoRes = await fetch(`${cleanPeer}/api/v1/repos/${encodeURIComponent(cleanRepo)}`)
-    if (!repoRes.ok) {
-      throw new HttpError(502, `Peer ${cleanPeer} returned ${repoRes.status} for repo ${cleanRepo}.`)
+  private async fetchRemoteMeta(
+    cleanPeer: string,
+    cleanRepo: string,
+  ): Promise<{
+    owner?: string
+    branch?: string
+    project?: string
+    releaseBranch?: string
+    policy?: unknown
+    createdAt?: string
+  }> {
+    const metaRes = await fetch(`${cleanPeer}/api/v1/repos/${encodeURIComponent(cleanRepo)}/meta`)
+    if (metaRes.ok) {
+      return (await metaRes.json()) as {
+        owner?: string
+        branch?: string
+        project?: string
+        releaseBranch?: string
+        policy?: unknown
+        createdAt?: string
+      }
     }
-    const remote = (await repoRes.json()) as {
-      name?: string
-      repoFile?: string
+    const fallbackRes = await fetch(`${cleanPeer}/api/v1/repos/${encodeURIComponent(cleanRepo)}`)
+    if (!fallbackRes.ok) {
+      throw new HttpError(502, `Peer ${cleanPeer} returned ${fallbackRes.status} for repo ${cleanRepo}.`)
+    }
+    return (await fallbackRes.json()) as {
       owner?: string
       branch?: string
       project?: string
       releaseBranch?: string
       policy?: unknown
       createdAt?: string
-      releases?: {
-        releases?: {
-          id: string
-          releaseHex: string
-          sequence: number
-          manifest: string
-          manifestHex: string
-          scapeUrl: string
-          proofUrl: string
-        }[]
-      }
     }
+  }
+
+  private async fetchRemoteReleasesAfter(
+    cleanPeer: string,
+    cleanRepo: string,
+    afterSequence: number | null,
+  ): Promise<RemoteReleaseRow[]> {
+    const collected: RemoteReleaseRow[] = []
+    let cursor: number | null = afterSequence
+    for (let page = 0; page < 1000; page += 1) {
+      const qs = cursor !== null ? `?limit=100&cursor=${encodeURIComponent(String(cursor))}` : '?limit=100'
+      const res = await fetch(`${cleanPeer}/api/v1/repos/${encodeURIComponent(cleanRepo)}/releases${qs}`)
+      if (!res.ok) {
+        throw new HttpError(502, `Peer ${cleanPeer} returned ${res.status} for releases of ${cleanRepo}.`)
+      }
+      const body = (await res.json()) as {
+        releases?: RemoteReleaseRow[]
+        nextCursor?: number | null
+      }
+      const items = Array.isArray(body.releases) ? body.releases : []
+      collected.push(...items)
+      if (typeof body.nextCursor !== 'number' || items.length === 0) {
+        break
+      }
+      if (cursor !== null && body.nextCursor <= cursor) {
+        throw new HttpError(502, `Peer ${cleanPeer} returned non-advancing release cursor.`)
+      }
+      cursor = body.nextCursor
+    }
+    return collected.toSorted((a, b) => a.sequence - b.sequence)
+  }
+
+  async syncRepoFromPeer(peerUrl: string, repoName: string): Promise<FederationSyncResult> {
+    const cleanPeer = peerUrl.replace(/\/+$/, '')
+    const cleanRepo = validateRepoName(repoName)
+    const remote = await this.fetchRemoteMeta(cleanPeer, cleanRepo)
 
     const policy = await parseAndVerifyPolicy(remote.policy)
     if (
@@ -171,8 +226,10 @@ export class FederationService {
       mirror(bareDir, mirrorTarget)
     }
 
-    // 4. Fetch & cryptographically re-verify EVERY release in monotonic sequence order via publish().
-    const remoteReleases = [...(remote.releases?.releases ?? [])].toSorted((a, b) => a.sequence - b.sequence)
+    // 4. Paginate & cryptographically re-verify EVERY release strictly via canonical artifact URLs.
+    const initialLocal = this.releases.getIndex(cleanRepo)
+    const startAfter = initialLocal.latest ? initialLocal.latest.sequence - 1 : null
+    const remoteReleases = await this.fetchRemoteReleasesAfter(cleanPeer, cleanRepo, startAfter)
     let syncedReleases = 0
     for (const rel of remoteReleases) {
       const localIndex = this.releases.getIndex(cleanRepo)
@@ -182,10 +239,10 @@ export class FederationService {
         }
         continue
       }
-      const [scapeRes, proofRes] = await Promise.all([
-        fetch(`${cleanPeer}${rel.scapeUrl}`),
-        fetch(`${cleanPeer}${rel.proofUrl}`),
-      ])
+      const hex = validateHex64(rel.releaseHex, 'releaseHex')
+      const scapeUrl = `${cleanPeer}/api/v1/repos/${encodeURIComponent(cleanRepo)}/scapes/${hex}.scape`
+      const proofUrl = `${cleanPeer}/api/v1/repos/${encodeURIComponent(cleanRepo)}/proofs/${hex}.proof.json`
+      const [scapeRes, proofRes] = await Promise.all([fetch(scapeUrl), fetch(proofUrl)])
       if (!scapeRes.ok || !proofRes.ok) {
         throw new HttpError(502, `Peer failed to serve release ${rel.id} artifacts.`)
       }
@@ -206,5 +263,27 @@ export class FederationService {
       syncedReleases,
       latestReleaseId: finalIndex.latest?.id ?? null,
     }
+  }
+
+  /** Discovers all repositories advertised by `peerUrl` and cryptographically mirrors each one independently. */
+  async syncAllFromPeer(peerUrl: string): Promise<FederationSyncAllResult> {
+    const cleanPeer = peerUrl.replace(/\/+$/, '')
+    const listRes = await fetch(`${cleanPeer}/api/v1/repos`)
+    if (!listRes.ok) {
+      throw new HttpError(502, `Peer ${cleanPeer} returned ${listRes.status} for /api/v1/repos.`)
+    }
+    const body = (await listRes.json()) as { repos?: Array<{ name?: string }> }
+    const names = (body.repos ?? []).map((r) => (typeof r?.name === 'string' ? r.name : '')).filter(Boolean)
+
+    const results: FederationSyncResult[] = []
+    const errors: { repo: string; error: string }[] = []
+    for (const name of names) {
+      try {
+        results.push(await this.syncRepoFromPeer(cleanPeer, name))
+      } catch (err) {
+        errors.push({ repo: name, error: err instanceof Error ? err.message : String(err) })
+      }
+    }
+    return { peer: cleanPeer, results, errors }
   }
 }
