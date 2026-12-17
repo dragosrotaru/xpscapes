@@ -65,8 +65,12 @@ function body(request: IncomingMessage, limit = MAX_BYTES): Promise<string> {
  * or another tool can work on it with a person in real time. A page of another site in a browser cannot.
  *
  * - The Host must be this computer and the port of the server. This stops a site that points its name here.
- * - A request with no Origin comes from a program, not from a page of another site: a browser names the origin
- *   of each write, and of each request that a script sends to another site. So such a request can read and write.
+ * - A request with no Origin comes from a program or from a page of the player, so it can read and write. A
+ *   browser names the origin of each write and of each CORS request. A GET that a page of another site sends
+ *   with no Origin (an image, a script, a no-cors fetch) carries Sec-Fetch-Site: cross-site and is refused. An
+ *   older browser sends no such header, and a current one sends none to a plain http address on the network:
+ *   there the page cannot read the answer, and a GET changes nothing.
+ * - So the Sec-Fetch-Site check is needed. Do not remove it. No write route takes GET or POST.
  * - A request with an Origin must have the origin of the server: it comes from the pages of the player.
  *
  * The check does not depend on the order of Vite's own handlers.

@@ -25,9 +25,9 @@ The sound comes out of the control window, through the sound output of the Mac.
 Each program on this computer can read and change the Scape while it plays. So an AI or another tool can work on the Scape with you in real time. This is by design: the player asks for no key and no password.
 
 - A program can change a file in `content/`. The player sees the change and plays it at once, with no reload.
-- A program can also use the live server of the player, at `/live` on the address that the player prints. `GET /live/all` gives the Scape as it plays. `GET /live/events` sends each change as it happens. `PUT /live/entry/<name>` writes an entry: the body is its text. `PATCH /live/entry/<name>` makes an edit that the server refuses when the entry changed in the meantime. `DELETE /live/entry/<name>` removes an entry.
+- A program can also use the live server of the player, at `/live` on the address that the player prints. `GET /live/all` gives the Scape as it plays. `GET /live/events` sends each change as it happens. `PUT /live/entry/<name>` writes an entry: the body is its text. `PATCH /live/entry/<name>` makes a checked edit. Its body is JSON: `{"before": <the text now>, "after": <the new text>, "expected": {<another entry>: <its text now>}}`. The server answers 409 when the entry or an expected entry changed in the meantime, so a person and a program do not write over each other. `DELETE /live/entry/<name>` removes an entry.
 - A program needs no key, no password and no browser header. For example, `curl -X PUT --data '100' http://localhost:5181/live/entry/tempo` sets the tempo while the Scape plays.
-- The server answers only requests for this computer, and it refuses a page of another site in your browser. With `--lan`, each device on the network can connect too.
+- The server answers only requests for this computer, and it refuses a page of another site in your browser. With `pnpm work:open --lan`, each device on the network can connect too.
 - The development server itself serves only the player, the shared packages and the installed modules. It serves no other file of the checkout.
 
 A program can change the Scape that you work on. It cannot approve a release: only the keys of the owners can.

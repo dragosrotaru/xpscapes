@@ -108,7 +108,7 @@ xpscapes dev
 
 A package holds `scape.pal`, the playable files in `content/` and the records in `statements/`. Nothing else travels: no notes, no project file, no hidden file, no file behind a symbolic link.
 
-`xpscapes dev` serves the player on this computer. While the command runs, each program on this computer can read and change the Scape: in the files of the folder, or through the server. So an AI or another tool can work on the Scape with you in real time. The server asks for no key, no password and no browser header: `curl -X PUT --data '100' <address>/live/entry/tempo` sets the tempo while the Scape plays. With `--lan`, each device on the network can do this too. Use `--lan` on a network that you trust.
+`xpscapes dev` serves the player on this computer. While the command runs, each program on this computer can read and change the Scape: in the files of the folder, or through the server. So an AI or another tool can work on the Scape with you in real time. The server asks for no key, no password and no browser header: `curl -X PUT --data '100' http://127.0.0.1:<port>/live/entry/tempo` sets the tempo while the Scape plays. Use the port that the command prints. With `--lan`, each device on the network can do this too. Use `--lan` on a network that you trust.
 
 ## Borrow an expression
 

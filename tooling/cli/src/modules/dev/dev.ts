@@ -26,7 +26,8 @@ no key and no password. With --lan, each device on this network can do this too.
   --json       Print one JSON object when the server is ready.`
 
 // The server is open to each program on this computer, by design: a person and their programs work on a Scape
-// together. It checks the Host and Origin headers, so a page of another site in a browser cannot write.
+// together. It checks the Host, Origin and Sec-Fetch-Site headers, so a page of another site in a browser cannot
+// read or write.
 const LOCAL_NOTE =
   'Each program on this computer can read and change this Scape while it plays: an AI or a tool can work on it with you.'
 const LAN_WARNING = 'Each device on this network can also connect and change the files of this Scape.'
