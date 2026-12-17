@@ -17,7 +17,34 @@ export type Scope = {
 /** An entry can name an entry that names an entry. More than this many steps is a loop. */
 const MAX_DEPTH = 24
 
-export function evalNumber(ast: Ast, scope: Scope, depth = 0): number {
+/**
+ * The most steps for one value. A step is one number, one word or one list of the form. The entries of a
+ * Scape are small: a value that needs more steps is a fault, or a file that someone made to stop the player.
+ */
+export const MAX_STEPS = 100_000
+
+/**
+ * A count of steps. One evaluation makes its own budget. A caller can give one budget to many evaluations,
+ * as all the values of one frame, so that the work of the group has a limit too.
+ */
+export type Budget = { steps: number; readonly limit: number }
+
+export function budget(limit = MAX_STEPS): Budget {
+  return { steps: 0, limit }
+}
+
+/** The value of an entry, and the least depth at which it was found. */
+type Kept = { value: number; depth: number }
+
+/** The value of a number form. `depth` and `work` are for a caller that is in the middle of an evaluation. */
+export function evalNumber(ast: Ast, scope: Scope, depth = 0, work: Budget = budget()): number {
+  // An entry has one value in one evaluation. To keep it makes a form that names an entry many times cheap:
+  // without this, twelve entries that each name the next one eight times need 8^12 steps.
+  return value(ast, scope, depth, work, new Map())
+}
+
+function value(ast: Ast, scope: Scope, depth: number, work: Budget, known: Map<string, Kept>): number {
+  if (++work.steps > work.limit) throw new LispError('The value needs too many steps. Make the form smaller.')
   if (typeof ast === 'number') return ast
   if (depth > MAX_DEPTH) throw new LispError('The entries name each other in a loop.')
   if (typeof ast === 'string') {
@@ -26,11 +53,17 @@ export function evalNumber(ast: Ast, scope: Scope, depth = 0): number {
     const constant = CONSTANTS[ast]
     if (constant !== undefined) return constant
     if (ast in SIGNALS) return 0
+    // A value found at this depth or deeper is also found here. A deeper use computes again, so a chain
+    // that is too deep gives the same fault as before.
+    const kept = known.get(ast)
+    if (kept !== undefined && depth <= kept.depth) return kept.value
     const other = scope.lookup(ast)
     if (other === undefined) throw new LispError(`"${ast}" is not a known word.`)
     // A sample player is a number: the caller gives its value by its name. With no value, it is silent.
     if (isList(other) && other[0] === 'sample') return 0
-    return evalNumber(other, scope, depth + 1)
+    const result = value(other, scope, depth + 1, work, known)
+    known.set(ast, { value: result, depth })
+    return result
   }
   if (isText(ast)) throw new LispError(`The text "${ast.text}" is not a number.`)
   const [head, ...rest] = ast
@@ -38,11 +71,11 @@ export function evalNumber(ast: Ast, scope: Scope, depth = 0): number {
   const op = OPS[head]
   if (!op) {
     const expanded = expandWord(ast, scope.lookup)
-    if (expanded !== undefined) return evalNumber(expanded, scope, depth + 1)
+    if (expanded !== undefined) return value(expanded, scope, depth + 1, work, known)
     throw new LispError(`"${head}" is not a number function.`)
   }
   if (rest.length < op.min || rest.length > op.max) throw new LispError(`"${head}" has the wrong number of arguments.`)
-  return op.js(...rest.map((item) => evalNumber(item, scope, depth + 1)))
+  return op.js(...rest.map((item) => value(item, scope, depth + 1, work, known)))
 }
 
 /** `-1` is a step with no sound. */
@@ -59,12 +92,12 @@ function isRow(ast: readonly Ast[]): boolean {
  * A pattern is a row of steps, `(x . . . x . . .)` or `(0 . 3 . 5)`: `index` picks the step, and a row that
  * is shorter starts again. Or it is a rule: a number form, evaluated with the numbers of `scope`.
  */
-export function patternValue(ast: Ast, index: number, scope: Scope, depth = 0): number {
+export function patternValue(ast: Ast, index: number, scope: Scope, depth = 0, work: Budget = budget()): number {
   if (depth > MAX_DEPTH) throw new LispError('The entries name each other in a loop.')
   if (typeof ast === 'string' && typeof scope.signals[ast] !== 'number' && !(ast in SIGNALS) && !(ast in CONSTANTS)) {
     const other = scope.lookup(ast)
     if (other === undefined) throw new LispError(`"${ast}" is not a known word.`)
-    return patternValue(other, index, scope, depth + 1)
+    return patternValue(other, index, scope, depth + 1, work)
   }
   if (isList(ast) && (ast.length === 0 || isRow(ast))) {
     if (ast.length === 0) return REST
@@ -74,7 +107,7 @@ export function patternValue(ast: Ast, index: number, scope: Scope, depth = 0): 
     if (typeof cell === 'number') return cell
     throw new LispError('A row of steps holds only "x", "." and numbers.')
   }
-  return evalNumber(ast, scope, depth)
+  return evalNumber(ast, scope, depth, work)
 }
 
 /**

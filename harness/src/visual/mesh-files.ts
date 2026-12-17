@@ -13,6 +13,15 @@ type Part = { positions: Float32Array; normals: Float32Array | null; colors: Flo
 const MAX_VERTICES = 4_000_000
 /** A model with more triangles is made lighter when it loads. A museum scan can have a million. */
 const MAX_TRIANGLES = 120_000
+/** The most corner numbers (3 for each triangle) that a file can give. It stops a file that repeats one part. */
+const MAX_INDICES = 30_000_000
+/** The most levels of GLB nodes. Real models use less than 30. */
+const MAX_DEPTH = 128
+/** The most GLB nodes to walk. A node that many parents share is walked once for each path to it. */
+const MAX_NODE_VISITS = 100_000
+
+const tooManyPoints = (): Error => new Error(`The model has more than ${MAX_VERTICES} points.`)
+const tooManyCorners = (): Error => new Error(`The model has more than ${MAX_INDICES / 3} triangles.`)
 
 type Matrix = Float32Array
 
@@ -68,14 +77,58 @@ type Gltf = {
   extensionsRequired?: string[]
 }
 
-const COMPONENTS: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }
+const COMPONENTS = new Map([
+  ['SCALAR', 1],
+  ['VEC2', 2],
+  ['VEC3', 3],
+  ['VEC4', 4],
+])
+
+/** For each GLB number type: its size in bytes, how to read one, and the largest value (for `normalized`). */
+const KINDS = new Map<unknown, [number, (view: DataView, at: number) => number, number]>([
+  [5120, [1, (view, at) => view.getInt8(at), 127]],
+  [5121, [1, (view, at) => view.getUint8(at), 255]],
+  [5122, [2, (view, at) => view.getInt16(at, true), 32767]],
+  [5123, [2, (view, at) => view.getUint16(at, true), 65535]],
+  [5125, [4, (view, at) => view.getUint32(at, true), 1]],
+  [5126, [4, (view, at) => view.getFloat32(at, true), 1]],
+])
+
+const mismatch = (): Error => new Error('The GLB file has a mesh whose parts do not have the same number of points.')
+
+const MISSING = 'The GLB file names data that it does not have.'
+const OUTSIDE = 'The GLB file points to data outside its data part.'
+
+/** A whole number from the GLB description, from `low` to `high`. The file can hold any value, so each is checked. */
+function whole(value: unknown, name: string, low: number, high: number): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < low || value > high) {
+    throw new Error(`The GLB file has a bad value for ${name}.`)
+  }
+  return value
+}
+
+/** An item of a list in the GLB description, or nothing. A name such as `constructor` is not an item. */
+function item<T>(list: T[] | undefined, index: unknown): T | undefined {
+  if (!Array.isArray(list) || typeof index !== 'number' || !Number.isInteger(index) || index < 0) return undefined
+  return index < list.length ? list[index] : undefined
+}
+
+/** A list of `length` numbers for a transform, or nothing when the node does not give it. */
+function numbers(value: unknown, length: number): number[] | undefined {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value) || value.length !== length || !value.every((n) => typeof n === 'number' && isFinite(n))) {
+    throw new Error('The GLB file has a node with a bad move, turn or size.')
+  }
+  return value as number[]
+}
 
 /** The transform of a node: its matrix, or its move, turn (a quaternion) and size. */
 function nodeMatrix(node: NonNullable<Gltf['nodes']>[number]): Matrix {
-  if (node.matrix) return new Float32Array(node.matrix)
-  const [tx = 0, ty = 0, tz = 0] = node.translation ?? []
-  const [x = 0, y = 0, z = 0, w = 1] = node.rotation ?? []
-  const [sx = 1, sy = 1, sz = 1] = node.scale ?? []
+  const matrix = numbers(node.matrix, 16)
+  if (matrix) return new Float32Array(matrix)
+  const [tx = 0, ty = 0, tz = 0] = numbers(node.translation, 3) ?? []
+  const [x = 0, y = 0, z = 0, w = 1] = numbers(node.rotation, 4) ?? []
+  const [sx = 1, sy = 1, sz = 1] = numbers(node.scale, 3) ?? []
   return new Float32Array([
     (1 - 2 * (y * y + z * z)) * sx,
     2 * (x * y + z * w) * sx,
@@ -98,55 +151,92 @@ function nodeMatrix(node: NonNullable<Gltf['nodes']>[number]): Matrix {
 
 function parseGlb(buffer: ArrayBuffer): Part[] {
   const view = new DataView(buffer)
-  if (view.getUint32(0, true) !== 0x46546c67) throw new Error('The file is not a GLB file.')
+  if (buffer.byteLength < 20 || view.getUint32(0, true) !== 0x46546c67) throw new Error('The file is not a GLB file.')
   const jsonLength = view.getUint32(12, true)
-  const gltf = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 20, jsonLength))) as Gltf
+  if (jsonLength > buffer.byteLength - 20) throw new Error('The GLB file is cut short.')
+  let gltf: Gltf
+  try {
+    gltf = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 20, jsonLength))) as Gltf
+  } catch {
+    throw new Error('The GLB file has a description that cannot be read.')
+  }
+  if (typeof gltf !== 'object' || gltf === null) throw new Error('The GLB file has a description that cannot be read.')
   const binaryAt = 20 + jsonLength + 8
   if (binaryAt > buffer.byteLength) throw new Error('The GLB file has no data part.')
-  const squeezed = gltf.extensionsRequired?.find((name) => /draco|meshopt/i.test(name))
+  // A data part that says it is longer than the file is read only as far as the file goes.
+  const binaryLength = Math.min(view.getUint32(binaryAt - 8, true), buffer.byteLength - binaryAt)
+  const required = Array.isArray(gltf.extensionsRequired) ? gltf.extensionsRequired : []
+  const squeezed = required.find((name) => typeof name === 'string' && /draco|meshopt/i.test(name))
   if (squeezed) throw new Error(`The model is compressed (${squeezed}). Save it with no compression.`)
 
-  /** The numbers of an accessor, as floats. A whole-number type with `normalized` becomes 0 to 1. */
-  const read = (index: number): { data: Float32Array; size: number } => {
-    const accessor = gltf.accessors?.[index]
-    const bufferView = gltf.bufferViews?.[accessor?.bufferView ?? -1]
-    if (!accessor || !bufferView) throw new Error('The GLB file names data that it does not have.')
-    const size = COMPONENTS[accessor.type]
-    if (!size) throw new Error(`The GLB file has data of the type ${accessor.type}, which is not read.`)
-    const kinds: Record<number, [number, (at: number) => number, number]> = {
-      5120: [1, (at) => view.getInt8(at), 127],
-      5121: [1, (at) => view.getUint8(at), 255],
-      5122: [2, (at) => view.getInt16(at, true), 32767],
-      5123: [2, (at) => view.getUint16(at, true), 65535],
-      5125: [4, (at) => view.getUint32(at, true), 1],
-      5126: [4, (at) => view.getFloat32(at, true), 1],
+  /**
+   * The numbers of an accessor, as floats. A whole-number type with `normalized` becomes 0 to 1.
+   * Each size and place is checked against the data part before the numbers are read, and the count against
+   * `limit`, so a small file cannot ask for a large block of memory.
+   */
+  const read = (index: unknown, limit: number, tooMany: () => Error): { data: Float32Array; size: number } => {
+    const accessor = item(gltf.accessors, index)
+    const bufferView =
+      typeof accessor === 'object' && accessor ? item(gltf.bufferViews, accessor.bufferView) : undefined
+    if (typeof accessor !== 'object' || !accessor || typeof bufferView !== 'object' || !bufferView) {
+      throw new Error(MISSING)
     }
-    const kind = kinds[accessor.componentType]
+    const size = COMPONENTS.get(accessor.type)
+    if (!size) throw new Error(`The GLB file has data of the type ${String(accessor.type)}, which is not read.`)
+    const kind = KINDS.get(accessor.componentType)
     if (!kind) throw new Error('The GLB file has a number type that is not read.')
-    const [bytes, get, full] = kind
-    const start = binaryAt + (bufferView.byteOffset ?? 0) + (accessor.byteOffset ?? 0)
-    const stride = bufferView.byteStride ?? bytes * size
-    const scale = accessor.normalized ? 1 / full : 1
-    const data = new Float32Array(accessor.count * size)
-    for (let i = 0; i < accessor.count; i++) {
-      for (let c = 0; c < size; c++) data[i * size + c] = get(start + i * stride + c * bytes) * scale
+    const [bytes, getter, full] = kind
+    const count = whole(accessor.count, 'count', 0, Number.MAX_SAFE_INTEGER)
+    if (count > limit) throw tooMany()
+    const viewOffset = whole(bufferView.byteOffset ?? 0, 'byteOffset', 0, Number.MAX_SAFE_INTEGER)
+    const viewLength = whole(bufferView.byteLength, 'byteLength', 0, Number.MAX_SAFE_INTEGER)
+    if (viewOffset + viewLength > binaryLength) throw new Error(OUTSIDE)
+    const offset = whole(accessor.byteOffset ?? 0, 'byteOffset', 0, Number.MAX_SAFE_INTEGER)
+    const stride = whole(bufferView.byteStride ?? bytes * size, 'byteStride', bytes * size, 255)
+    if (count > 0 && offset + (count - 1) * stride + bytes * size > viewLength) throw new Error(OUTSIDE)
+    const start = binaryAt + viewOffset + offset
+    const scale = accessor.normalized === true ? 1 / full : 1
+    const data = new Float32Array(count * size)
+    for (let i = 0; i < count; i++) {
+      for (let c = 0; c < size; c++) data[i * size + c] = getter(view, start + i * stride + c * bytes) * scale
     }
     return { data, size }
   }
 
   const parts: Part[] = []
-  const visit = (index: number, parent: Matrix): void => {
-    const node = gltf.nodes?.[index]
-    if (!node) return
+  let vertexTotal = 0
+  let indexTotal = 0
+  let visits = 0
+  /** The nodes on the path from the root to this node. A node that is among them makes a loop. */
+  const ancestors = new Set<number>()
+  const visit = (index: unknown, parent: Matrix): void => {
+    const node = item(gltf.nodes, index)
+    if (typeof node !== 'object' || !node) return
+    const at = index as number
+    if (ancestors.has(at)) throw new Error('The GLB file has a node that is inside itself.')
+    if (ancestors.size >= MAX_DEPTH) throw new Error(`The GLB file has nodes more than ${MAX_DEPTH} levels deep.`)
+    if (++visits > MAX_NODE_VISITS) {
+      throw new Error(`The GLB file has too many nodes to walk. The most is ${MAX_NODE_VISITS}.`)
+    }
+    ancestors.add(at)
     const world = multiply(parent, nodeMatrix(node))
-    for (const primitive of gltf.meshes?.[node.mesh ?? -1]?.primitives ?? []) {
+    const primitives = item(gltf.meshes, node.mesh)?.primitives
+    for (const primitive of Array.isArray(primitives) ? primitives : []) {
       // Only triangles (4, and the default). Lines and points are not drawn.
+      if (typeof primitive?.attributes !== 'object' || !primitive.attributes) continue
       if ((primitive.mode ?? 4) !== 4 || primitive.attributes.POSITION === undefined) continue
-      if (primitive.extensions && 'KHR_draco_mesh_compression' in primitive.extensions) {
+      if (
+        typeof primitive.extensions === 'object' &&
+        primitive.extensions &&
+        'KHR_draco_mesh_compression' in primitive.extensions
+      ) {
         throw new Error('The model is compressed with Draco. Save it with no compression.')
       }
-      const local = read(primitive.attributes.POSITION).data
+      const place = read(primitive.attributes.POSITION, MAX_VERTICES - vertexTotal, tooManyPoints)
+      if (place.size !== 3) throw new Error('The GLB file has points that do not have 3 numbers.')
+      const local = place.data
       const count = local.length / 3
+      vertexTotal += count
       const positions = new Float32Array(count * 3)
       for (let i = 0; i < count; i++) {
         const [x, y, z] = [local[i * 3]!, local[i * 3 + 1]!, local[i * 3 + 2]!]
@@ -154,9 +244,15 @@ function parseGlb(buffer: ArrayBuffer): Part[] {
         positions[i * 3 + 1] = world[1]! * x + world[5]! * y + world[9]! * z + world[13]!
         positions[i * 3 + 2] = world[2]! * x + world[6]! * y + world[10]! * z + world[14]!
       }
+      /** An attribute with one item for each point, or an error. */
+      const perPoint = (name: string, sizes: number[]): { data: Float32Array; size: number } => {
+        const given = read(primitive.attributes[name], count, mismatch)
+        if (given.data.length !== count * given.size || !sizes.includes(given.size)) throw mismatch()
+        return given
+      }
       let normals: Float32Array | null = null
       if (primitive.attributes.NORMAL !== undefined) {
-        const given = read(primitive.attributes.NORMAL).data
+        const given = perPoint('NORMAL', [3]).data
         normals = new Float32Array(count * 3)
         for (let i = 0; i < count; i++) {
           const [x, y, z] = [given[i * 3]!, given[i * 3 + 1]!, given[i * 3 + 2]!]
@@ -165,24 +261,38 @@ function parseGlb(buffer: ArrayBuffer): Part[] {
           normals[i * 3 + 2] = world[2]! * x + world[6]! * y + world[10]! * z
         }
       }
-      const [r = 1, g = 1, b = 1] =
-        gltf.materials?.[primitive.material ?? -1]?.pbrMetallicRoughness?.baseColorFactor ?? []
+      const factor = item(gltf.materials, primitive.material)?.pbrMetallicRoughness?.baseColorFactor
+      const [r = 1, g = 1, b = 1] = Array.isArray(factor) ? factor : []
       const colors = new Float32Array(count * 3)
-      const painted = primitive.attributes.COLOR_0 === undefined ? null : read(primitive.attributes.COLOR_0)
+      const painted = primitive.attributes.COLOR_0 === undefined ? null : perPoint('COLOR_0', [3, 4])
       for (let i = 0; i < count; i++) {
         colors[i * 3] = r * (painted ? painted.data[i * painted.size]! : 1)
         colors[i * 3 + 1] = g * (painted ? painted.data[i * painted.size + 1]! : 1)
         colors[i * 3 + 2] = b * (painted ? painted.data[i * painted.size + 2]! : 1)
       }
-      const indices =
-        primitive.indices === undefined
-          ? Uint32Array.from({ length: count }, (_, i) => i)
-          : Uint32Array.from(read(primitive.indices).data)
+      let indices: Uint32Array
+      if (primitive.indices === undefined) {
+        if (count > MAX_INDICES - indexTotal) throw tooManyCorners()
+        indices = Uint32Array.from({ length: count }, (_, i) => i)
+      } else {
+        const corners = read(primitive.indices, MAX_INDICES - indexTotal, tooManyCorners).data
+        if (corners.length > MAX_INDICES - indexTotal) throw tooManyCorners()
+        for (const corner of corners) {
+          if (!Number.isInteger(corner) || corner >= count) {
+            throw new Error('The GLB file has a triangle that names a point that it does not have.')
+          }
+        }
+        indices = Uint32Array.from(corners)
+      }
+      indexTotal += indices.length
       parts.push({ positions, normals, colors, indices })
     }
-    for (const child of node.children ?? []) visit(child, world)
+    for (const child of Array.isArray(node.children) ? node.children : []) visit(child, world)
+    ancestors.delete(at)
   }
-  const roots = gltf.scenes?.[gltf.scene ?? 0]?.nodes ?? (gltf.nodes ?? []).map((_, i) => i)
+  const scene = item(gltf.scenes, gltf.scene ?? 0)
+  const nodes = Array.isArray(gltf.nodes) ? gltf.nodes : []
+  const roots = Array.isArray(scene?.nodes) ? scene.nodes : nodes.map((_, i) => i)
   for (const root of roots) visit(root, identity())
   return parts
 }
@@ -208,8 +318,13 @@ function parseObj(text: string): Part[] {
     const known = seen.get(token)
     if (known !== undefined) return known
     const [v, , n] = token.split('/')
-    const p = objIndex(v, points.length / 3) * 3
-    positions.push(points[p] ?? 0, points[p + 1] ?? 0, points[p + 2] ?? 0)
+    const at = objIndex(v, points.length / 3)
+    if (!Number.isInteger(at) || at < 0 || at >= points.length / 3) {
+      throw new Error(`The OBJ file has a face that names a point that it does not have: ${token}.`)
+    }
+    if (positions.length / 3 >= MAX_VERTICES) throw tooManyPoints()
+    const p = at * 3
+    positions.push(points[p]!, points[p + 1]!, points[p + 2]!)
     if (n) {
       const d = objIndex(n, directions.length / 3) * 3
       normals.push(directions[d] ?? 0, directions[d + 1] ?? 0, directions[d + 2] ?? 1)
@@ -223,11 +338,17 @@ function parseObj(text: string): Part[] {
   }
   for (const line of text.split('\n')) {
     const words = line.trim().split(/\s+/)
-    if (words[0] === 'v') points.push(Number(words[1]), Number(words[2]), Number(words[3]))
-    else if (words[0] === 'vn') directions.push(Number(words[1]), Number(words[2]), Number(words[3]))
-    else if (words[0] === 'f') {
+    // Each list is checked as it grows, so a very long file stops at the limit.
+    if (words[0] === 'v') {
+      if (points.length / 3 >= MAX_VERTICES) throw tooManyPoints()
+      points.push(Number(words[1]), Number(words[2]), Number(words[3]))
+    } else if (words[0] === 'vn') {
+      if (directions.length / 3 >= MAX_VERTICES) throw new Error(`The OBJ file has more than ${MAX_VERTICES} normals.`)
+      directions.push(Number(words[1]), Number(words[2]), Number(words[3]))
+    } else if (words[0] === 'f') {
       // A face with more than 3 corners becomes a fan of triangles.
       const corners = words.slice(1).map(corner)
+      if (indices.length + 3 * Math.max(0, corners.length - 2) > MAX_INDICES) throw tooManyCorners()
       for (let i = 1; i + 1 < corners.length; i++) indices.push(corners[0]!, corners[i]!, corners[i + 1]!)
     }
   }
@@ -243,19 +364,38 @@ function parseObj(text: string): Part[] {
 
 // ------------------------------------------------------------------ STL
 
+/**
+ * Whether an STL file is in the binary form. A binary file has exactly the size that its header gives.
+ * A text file starts with `solid`. Some binary files also start with `solid`, and some have spare bytes at
+ * the end, so the size test comes first and a file that is not text is binary.
+ */
+function isBinaryStl(buffer: ArrayBuffer): boolean {
+  if (buffer.byteLength < 84) return false
+  if (buffer.byteLength === 84 + new DataView(buffer).getUint32(80, true) * 50) return true
+  const start = new TextDecoder().decode(new Uint8Array(buffer, 0, 80))
+  return !/^\s*solid\b/.test(start)
+}
+
 function parseStl(buffer: ArrayBuffer): Part[] {
   const view = new DataView(buffer)
-  const count = buffer.byteLength >= 84 ? view.getUint32(80, true) : 0
   let positions: Float32Array
-  if (buffer.byteLength === 84 + count * 50) {
+  if (isBinaryStl(buffer)) {
     // The binary form: for each triangle a normal, three corners and two spare bytes.
+    const count = view.getUint32(80, true)
+    const holds = Math.floor((buffer.byteLength - 84) / 50)
+    if (count > holds) throw new Error(`The STL file says it has ${count} triangles, but it holds only ${holds}.`)
+    if (count * 3 > MAX_VERTICES) throw tooManyPoints()
     positions = new Float32Array(count * 9)
     for (let t = 0; t < count; t++) {
       for (let i = 0; i < 9; i++) positions[t * 9 + i] = view.getFloat32(84 + t * 50 + 12 + i * 4, true)
     }
   } else {
-    const numbers = [...new TextDecoder().decode(buffer).matchAll(/vertex\s+(\S+)\s+(\S+)\s+(\S+)/g)]
-    positions = new Float32Array(numbers.flatMap((match) => [Number(match[1]), Number(match[2]), Number(match[3])]))
+    const corners: number[] = []
+    for (const match of new TextDecoder().decode(buffer).matchAll(/vertex\s+(\S+)\s+(\S+)\s+(\S+)/g)) {
+      if (corners.length / 3 >= MAX_VERTICES) throw tooManyPoints()
+      corners.push(Number(match[1]), Number(match[2]), Number(match[3]))
+    }
+    positions = new Float32Array(corners)
   }
   // An STL file has no shared corners, so each triangle is flat.
   return [
