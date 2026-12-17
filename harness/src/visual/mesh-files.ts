@@ -18,7 +18,7 @@ const MAX_INDICES = 30_000_000
 /** The most levels of GLB nodes. Real models use less than 30. */
 const MAX_DEPTH = 128
 /** The most GLB nodes to walk. A node that many parents share is walked once for each path to it. */
-const MAX_NODE_VISITS = 100_000
+const MAX_NODE_VISITS = 20_000
 
 const tooManyPoints = (): Error => new Error(`The model has more than ${MAX_VERTICES} points.`)
 const tooManyCorners = (): Error => new Error(`The model has more than ${MAX_INDICES / 3} triangles.`)
@@ -219,7 +219,8 @@ function parseGlb(buffer: ArrayBuffer): Part[] {
       throw new Error(`The GLB file has too many nodes to walk. The most is ${MAX_NODE_VISITS}.`)
     }
     ancestors.add(at)
-    const world = multiply(parent, nodeMatrix(node))
+    const hasTransform = Boolean(node.matrix || node.translation || node.rotation || node.scale)
+    const world = hasTransform ? multiply(parent, nodeMatrix(node)) : parent
     const primitives = item(gltf.meshes, node.mesh)?.primitives
     for (const primitive of Array.isArray(primitives) ? primitives : []) {
       // Only triangles (4, and the default). Lines and points are not drawn.
