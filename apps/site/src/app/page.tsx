@@ -26,6 +26,9 @@ export default function Home() {
           <a className="text-link" href="/manifesto">
             Read the manifesto <Icon name="next" />
           </a>
+          <a className="text-link" href="/docs">
+            Learn how Scapes work <Icon name="next" />
+          </a>
           <a className="text-link" href="/tools">
             Take the tools <Icon name="download" />
           </a>

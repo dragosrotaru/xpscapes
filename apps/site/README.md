@@ -11,19 +11,25 @@ pnpm site
 
 Open `http://localhost:3000`. For local links from an MCP client, run `pnpm --dir apps/site dev -H 127.0.0.1 -p 3492` instead. Use Node.js 24 with pnpm 10.29.3.
 
+## Interactive guide
+
+[Docs](src/app/docs/page.tsx) runs at `/docs`. Iris uses the language reader, control inspector, synth, packer and dependency resolver. The eye illustrates the aperture. Open the generated file in the full player to see the compiled picture. The MCP example checks an in-memory draft without contacting a model.
+
 ## What the visitor can keep
 
-The page plays [Mirage](examples/mirage/scape.pal). Its [selection](examples/mirage/selection.json) is the complete list of public files. The build never copies a working Scape from a creator branch.
+The page plays [Mirage](examples/mirage/scape.pal). Its [selection](examples/mirage/selection.json) is the complete list of bundled files. The build never copies a working Scape from a creator branch.
+
+**Take the red pill** starts the complete opening recording. The audio clock cues captions and the first downbeat of the flood. **Play sound** previews the opening on its own. The Ark is a fifth world in the editor. The guided story uses it for scene three. Its six passengers board in order from [passengers.pal](examples/mirage/content/ark/passengers.pal). The flood takes its twelve call signs from [patrol.pal](examples/mirage/content/ark/patrol.pal). The guided copy contains the recording. Independent story exports omit the recording and its accompaniment.
 
 - **Save Scape** keeps the scenes, model, sound and mix. The homepage opens the saved scene. The general player plays the active scene with its own materials. It does not run the story interface.
 - **Save offline page** puts a copy of the editor, score and renderer in an HTML file. It starts at the first scene. The file works without this site. Give executable HTML only to people who expect it. For an unknown author, use a trusted viewer and a data file.
 - **Copy story link** puts the words, melodies and scene settings in a URL fragment. A browser history, clipboard or message can contain the whole story. The link uses the default mix. A loopback URL only works with a local copy of the site.
-- A story is a versioned Pal expression in [story.pal](examples/mirage/content/story.pal). The optional `"memory"` string enables the four-scene invitation. The same words always give the same melody. Editing a scene directly creates an independent story.
+- A story is a versioned Pal expression in [story.pal](examples/mirage/content/story.pal). The optional `"guided"` string selects the four-scene introduction. The reader also accepts the earlier `"memory"` marker. Editing a scene directly creates an independent story.
 - The page reads the bounded score and mix of an imported story. It uses its own trusted renderer, model and instrument definitions. A general Scape opens in an isolated viewer. A signature check needs a detached proof and a separate trust file.
 
 ## Authoring with AI
 
-Use **Create with AI**. A model can draft one to eight scenes with words, tempo, light, pulse, space and sixteen notes. It can choose from four visual worlds. The [tools](src/modules/author/_domain/tools.ts) validate data. They cannot install a plugin, run model code, sign or publish.
+Use **Create with AI**. A model can draft one to eight scenes with words, tempo, light, pulse, space and sixteen notes. It can choose from five visual worlds. The [tools](src/modules/author/_domain/tools.ts) validate data. They cannot install a plugin, run model code, sign or publish.
 
 - **Any chat app** copies a prompt. Paste a JSON story or a tool call to review it.
 - An installed [browser model](https://developer.chrome.com/docs/ai/prompt-api) appears when ready. **Local model** sends a request to a user-selected loopback port at `/v1/chat/completions`. Use a model that supports tools. Configure the server for the exact website origin. Check where the server sends prompts.
@@ -37,6 +43,8 @@ Use **Create with AI**. A model can draft one to eight scenes with words, tempo,
 | ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
 | [Apollo head](examples/mirage/content/assets/apollo.glb)      | [Apollo Belvedere, KAS353](https://commons.wikimedia.org/wiki/File:Apollo_Belvedere_-_KAS353.stl), Statens Museum for Kunst, Copenhagen. Reduced mesh with baked occlusion. | CC0         |
 | [Desktop](public/mirage.webp) and [phone](public/apollo.webp) | Stills from the WebGL renderer using that scan.                                                                                                                             | Same source |
+
+The [opening recording](examples/mirage/content/assets/intro.mp3) is dialogue from _The Matrix_ supplied by the project owner for this local version. Public distribution rights are unverified.
 
 ## How a change goes live
 

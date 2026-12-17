@@ -7,6 +7,7 @@ const links = [
   ['/', 'Discover'],
   ['/explore', 'Explorer'],
   ['/manifesto', 'Manifesto'],
+  ['/docs', 'Docs'],
   ['/tools', 'Tools'],
 ] as const
 
