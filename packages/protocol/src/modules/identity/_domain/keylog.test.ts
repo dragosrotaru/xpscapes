@@ -31,6 +31,21 @@ describe('the key log of a person', () => {
     expect(stolen).toMatchObject({ status: 'invalid', reason: expect.stringContaining('not committed') })
   })
 
+  it('refuses a change by a key that an older entry had as a device, also when an entry names it by mistake', async () => {
+    const oldPhone = testKey('sk-ed25519')
+    const first = await inception([laptop, oldPhone], [paper])
+    // The person removes the old phone, and names its key as the next rotation key by mistake.
+    const second = await rotation(first, 1, paper, [laptop], [oldPhone])
+    expect((await verifyLog([first, second])).status).toBe('valid')
+    // The thief of the old phone now tries to add a key of their own.
+    const third = await rotation(second, 2, oldPhone, [laptop, testKey()], [spare])
+    expect(await verifyLog([first, second, third])).toMatchObject({
+      status: 'invalid',
+      at: 2,
+      reason: expect.stringContaining('was a device key'),
+    })
+  })
+
   it('refuses a rotation key that nobody touched, and a device key that is also a rotation key', async () => {
     const first = await inception([laptop], [paper])
     expect((await verifyLog([first, await rotation(first, 1, paper, [laptop], [spare], { flags: 0 })])).status).toBe(

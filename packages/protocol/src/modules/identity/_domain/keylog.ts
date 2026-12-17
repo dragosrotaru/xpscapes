@@ -9,6 +9,7 @@ import { KEY_TYPES, readPublicKey, verifySignature, XPSCAPES_APPLICATIONS, type 
  * - Device keys sign content only. They can never change the log.
  * - Each entry commits to the next rotation keys by their SHA-384 hash. To change the log, the person reveals
  *   one of them and signs with it. A thief of a device cannot rotate: the rotation key was never on the device.
+ *   A key that any entry had as a device can never rotate the log.
  * - Each statement of the person names the head of the log that it was signed under. A device that a later
  *   entry removes keeps only the statements that the removing entry lists as kept. So a stolen key cannot
  *   sign with an old head and an old date after its removal.
@@ -131,7 +132,11 @@ export async function verifyLog(log: readonly Signed[]): Promise<LogResult> {
         return invalid('A later entry must be a rotation that names the entry before it.')
       if (!before.entry.next.includes(await commitment(entry.reveal)))
         return invalid('The rotation key was not committed in the entry before. A device key cannot change the log.')
-      if (before.entry.devices.includes(keyLine(entry.reveal))) return invalid('A device key cannot rotate the log.')
+      // Also a key that an older entry had as a device, and that a later entry removed. A thief of that device
+      // must never change the log, even when an entry names the key as a next rotation key by mistake.
+      const reveal = keyLine(entry.reveal)
+      if (entries.some((earlier) => earlier.entry.devices.includes(reveal)))
+        return invalid('A key that is or was a device key cannot rotate the log.')
       signers = [entry.reveal]
     }
     if (signatures.length !== signers.length) return invalid('The entry has the wrong number of signatures.')
