@@ -122,7 +122,9 @@ async function firstPolicy(args: Args, env: Env, identity: Identity): Promise<Ow
   const threshold = wholeNumber(args.text('threshold'), 'threshold', 1, owners.length) ?? owners.length
   const { states, missing } = await ownerLogs(env.home, identity, { id: 'new', owners, threshold })
   if (missing.length)
-    throw new Failure(`You do not have the key log of ${missing.join(', ')}. Add each owner to your contacts first.`)
+    throw new Failure(
+      `You do not have the key log of ${missing.join(', ')}. Add each owner with xpscapes contact add first.`,
+    )
   const typesOf = (person: string) =>
     states
       .get(person)!
@@ -196,7 +198,8 @@ async function signNew(args: Args, env: Env): Promise<number> {
     if (person === me) continue
     if (!policy.owners.includes(person)) throw new Failure(`${person} is not an owner of this project.`)
     const state = states.get(person)
-    if (!state) throw new Failure(`You do not have the key log of ${person}. Add this person to your contacts first.`)
+    if (!state)
+      throw new Failure(`You do not have the key log of ${person}. Add this person with xpscapes contact add first.`)
     signers.push({ person, keylog: state.head })
   }
 

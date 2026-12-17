@@ -139,8 +139,17 @@ async function verify(args: Args, env: Env, json: boolean): Promise<number> {
     opened = await openRelease(data, proofText, trustText, pin)
   } catch (error) {
     const why = reason(error)
-    if (why.startsWith('cannot-verify'))
-      throw new Failure('cannot verify: ' + plain(why.replace(/^cannot-verify — /, '')), EXIT.unknown)
+    if (why.startsWith('cannot-verify')) {
+      const text = plain(why.replace(/^cannot-verify — /, ''))
+      // The usual cause: an owner changed their keys, and the reader holds the key log from before the change.
+      // The reader cannot tell this from a signature of a stranger, so the hint does not say that it is so.
+      const hint = !/head of the key log|copy of the key log/.test(text)
+        ? ''
+        : trustPath === undefined
+          ? ' If an owner changed their keys, ask this owner for their key log and add it with xpscapes contact add.'
+          : ' If an owner changed their keys, ask this owner for their key log and put it into your trust file.'
+      throw new Failure('cannot verify: ' + text + hint, EXIT.unknown)
+    }
     if (checkpoint && why === 'Missing chain from the last accepted release.')
       throw new Failure(
         `cannot verify: You accepted release ${checkpoint.sequence} of this branch, and this release is not the next one. ` +

@@ -6,6 +6,7 @@ import { makeIdentity, testEnv, type TestEnv } from '../../testing.ts'
 import { readKeyLine } from './_domain/keys.ts'
 import { identityFiles, loadIdentity } from './_repo/home.ts'
 import { logFromJson } from './_schemas/keylog.ts'
+import { hasControl } from '../shared/_domain/plain.ts'
 
 /** A test that needs ML-DSA says "skipped" on a Node without it. */
 const mlDsa = await hasMlDsa()
@@ -110,6 +111,16 @@ describe('xpscapes init', () => {
     expect(said).not.toContain('the private part\n')
   })
 
+  it('says that the file beside a hardware recovery key is only a handle', async () => {
+    const a = t.hardware('a')
+    const safe = t.hardware('safe')
+    writeFileSync(safe.path, 'the handle')
+    expect(await start(['init', '--key', a.path, '--recovery', pub(safe.path)], t.env)).toBe(0)
+    const said = t.takeErr()
+    expect(said).toContain(safe.path + ' is the handle of your hardware recovery key')
+    expect(said).not.toContain('private part of a recovery key')
+  })
+
   it('takes only a hybrid key as the post-quantum key, and only a plain address as a node', async () => {
     const a = t.hardware('a')
     const paper = pub(t.software('paper').path)
@@ -179,6 +190,14 @@ describe('xpscapes init', () => {
     expect(existsSync(t.env.home)).toBe(false)
   })
 
+  it('needs --recovery: a wrong use, before a key file is read', async () => {
+    for (const key of [t.software('soft').path, t.dir + '/keys/none']) {
+      expect(await start(['init', '--key', key], t.env)).toBe(2)
+      expect(t.takeErr()).toContain('Give the public part of a recovery key with --recovery')
+    }
+    expect(existsSync(t.env.home)).toBe(false)
+  })
+
   it.runIf(mlDsa)('says what a hybrid key can prove and what it cannot', async () => {
     const pq = await t.hybrid('pq')
     const argv = ['init', '--key', t.hardware('a').path, '--recovery', pub(t.software('paper').path)]
@@ -197,6 +216,19 @@ describe('xpscapes init', () => {
     expect(shown.devices[0]).toMatchObject({ type: 'sk-ssh-ed25519@openssh.com', file: identity.config.primaryKeyPath })
     expect(shown.devices[0].fingerprint).toMatch(/^SHA256:/)
     expect(shown.recoveryKeys).toBe(1)
+  })
+
+  it('never prints a control character from the identity file', async () => {
+    await makeIdentity(t)
+    const file = identityFiles(t.env.home).config
+    const config = JSON.parse(readFileSync(file, 'utf8'))
+    // The companion app, or a hand, wrote the file.
+    config.label = 'Dana\u001b]0;owned\u0007\u001b[2J'
+    writeFileSync(file, JSON.stringify(config))
+    expect(await start(['init', '--show'], t.env)).toBe(0)
+    const shown = t.takeOut()
+    expect(shown).toContain('Dana')
+    expect(hasControl(shown.replace(/\n/g, ' '))).toBe(false)
   })
 
   it('refuses a key log that was changed on disk', async () => {

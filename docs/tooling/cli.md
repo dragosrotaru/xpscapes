@@ -57,6 +57,39 @@ With two hardware tokens you have two choices.
 
 `xpscapes init --show` prints the identity that the computer holds.
 
+## Change your keys
+
+Use `rotate` when a device is lost or stolen, or to add a device. Your ID stays the same: the command adds one entry to your key log. Only a recovery key can make this entry. A device key can never change the log.
+
+```sh
+xpscapes rotate --with ~/.ssh/recovery --key ~/.ssh/new_sk --pq ~/.ssh/xpscapes_pq \
+  --recovery /path/to/next-recovery.pub --keep-proofs my-scape/releases --dry-run
+```
+
+1. `--with` is the recovery key that signs the change: one that the last entry of your key log named.
+2. `--key`, `--backup` and `--pq` name each device key that you want after the change. A device that you do not name is removed.
+3. `--recovery` is the public key of the recovery key for the next change. Use a new key. The key that signs now is known from now on. The command refuses a key that is or was one of your device keys.
+4. When the change removes a device, say what you keep. `--keep-proofs <folder>` keeps each release with a proof file (`*.proof.json`) in that folder that the removed device signed. For a Scape this is its `releases` folder. Give the option one time for each Scape. The command shows each release that it keeps before the key signs. `--keep <id>` keeps one other statement, such as a grant to an agent. `--keep-nothing` keeps none.
+5. `--dry-run` shows the change. It signs nothing and writes nothing. Run the command without it when the list is right.
+
+From then on a reader with your new key log refuses each statement of a removed device unless the entry keeps it. This is also true for an old release. So a thief of the device cannot sign in your name with an old date. A reader with your old key log does not know of the change.
+
+The command sends the new key log to each node of your identity, and to each node that you name with `--node`. A node then stops to accept the removed device at once. `--offline` sends nothing. `xpscapes rotate --send --node <address>` sends the key log that you have, and changes nothing. Give the file `identity/keylog.json` of your private folder to each person who checks your releases.
+
+## Add a contact
+
+A contact is a person whose key log you accept. The tool checks the releases of a project with the key logs of its owners: yours and those of your contacts.
+
+```sh
+xpscapes contact add their-keylog.json --person keylog1:<their ID> --name Peyton
+xpscapes contact add keylog1:<their ID> --node https://node.example.org --name Peyton
+xpscapes contact list
+```
+
+1. Get the ID of the person on a channel that you trust, for example in person. The ID is the hash of the first entry of the key log. So a file or a node cannot give you the key log of another person under that ID.
+2. A key log file is the file `identity/keylog.json` of the private folder of the person.
+3. When a contact changes their keys, run `xpscapes contact add` again with their new key log. The command needs no ID then. It takes only a key log that continues the one that you hold. It refuses an older key log, and it refuses a key log that does not agree with yours.
+
 ## Start a Scape
 
 ```sh
@@ -111,7 +144,7 @@ The Scape folder must be the top folder of its own Git repository. A release nam
 3. `--accept` stores this release as the last one that you accepted. The next `sign` then makes the release after it. The stored release only moves forward: an older release, a second release with the same number and a release under other owners are refused.
 4. `publish` checks the release again before it sends anything. Then it asks the node for its address, its protocol and its limits. The node must give the address that you gave with `--node`. Then the command sends your key log, the request for the repository, a signed push of the source, the package and the proof. When the node holds the release already, it sends nothing. The push goes to the Git branch that the node holds for the repository. At the end the command reads the release and the proof back from the node, checks the approvals of that proof, and stores the same checkpoint as `--accept`. `--dry-run` asks the node only for its address and its limits. It shows what the command would send, and sends nothing of yours.
 
-For a project with two owners, the author gives `--owner <person>` before the first release and `--with <person>` on each release. The second owner runs `xpscapes sign --proof <file> --package <file>` in a copy of the project and adds an approval to the same bytes. Each owner must hold the key log of the other one in `contacts/` of the private folder. Each owner runs `xpscapes verify` with `--accept` on each complete release. An owner who skips one cannot approve the release after it.
+For a project with two owners, the author gives `--owner <person>` before the first release and `--with <person>` on each release. The second owner runs `xpscapes sign --proof <file> --package <file>` in a copy of the project and adds an approval to the same bytes. Each owner adds the other one with `xpscapes contact add`. Each owner runs `xpscapes verify` with `--accept` on each complete release. An owner who skips one cannot approve the release after it.
 
 Exit codes of each command: 0 for success, 1 for a refusal, 2 for a wrong command line, 3 when a check has no answer yet.
 
@@ -123,7 +156,7 @@ xpscapes delegate draft releases/<name>.scape --delegation delegation-<id>.json 
 xpscapes delegate check releases/<name>.draft-1.json --package releases/<name>.scape
 ```
 
-You sign the grant with your hardware key. The agent signs each draft with its key file and needs no terminal. A draft names a package. It is never a release.
+You sign the grant with your hardware key. The agent signs each draft with its key file and needs no terminal. A draft names a package. It is never a release. A grant allows at most 100 statements and lasts at most 30 days. Each reader refuses a larger grant, also one that another program made.
 
 ## Facts that the code does not show
 
@@ -142,16 +175,25 @@ You sign the grant with your hardware key. The agent signs each draft with its k
 - **A signed push must be quick.** The server gives a push 30 seconds between its two steps. Touch the token at once when it blinks.
 - **A standalone Scape uses the stock operations.** A package cannot hold `plugins/`. A Scape with its own operations plays only in a checkout of this repository.
 - **A request for a repository is good on one node for a short time.** The signed record names the address of the node and the time of the request. The node refuses a request from more than 15 minutes ago or for another node. Set the clock of your computer correctly.
-- **A new repository needs the key log of each owner.** `publish` sends the logs of the other owners from your contacts. The node refuses a new repository when an owner has no key log on the node.
-- **What the tests prove.** The tests sign with software stand-ins that make the same bytes as a hardware token, and with real key files through the real `ssh-keygen`, including a hybrid key of OpenSSH 10.6. No test touches a hardware token. `publish` is tested against a stand-in for the node that checks each request as the node does. `publish.real.test.ts` runs the whole way against the real node when `XPSCAPES_NODE_APP` gives the path of its `app.ts`.
+- **A node needs the key log of each owner.** `publish` sends your key log and the key logs of the other owners from your contacts. The node refuses a new repository when an owner has no key log on the node. When a co-owner changed their keys, the first `publish` after you took their new key log sends it to the node.
+- **A change of keys keeps only what it names.** The entry of the change lists the statements of each removed device that stay valid. One entry holds at most 64 KiB, which is about 800 statements. A key log holds at most 128 entries. The private folder does not list your releases, so you name each folder of proofs yourself.
+- **A key that was a device can never change a key log.** Each reader refuses such an entry, also when an older entry names the key as a recovery key by mistake. A stolen device stays outside for all time.
+- **A reader with an old key log of an owner gets no answer, not a refusal.** When an owner changed all their keys, the reader cannot tell their new key from the key of a stranger. `verify` answers "cannot verify" and names `xpscapes contact add`.
+- **A recovery key is used one time, unless you name it again.** The key log holds only the hash of the next recovery key. That hides the key until its first use. `rotate` says so when the key that signs stays your recovery key.
+- **`rotate` cannot change the paths of your key files alone.** The identity file holds the paths. They change only with an entry of the key log.
+- **The companion app and the tool share the contacts.** The file is `contacts/<64 hex digits of the ID>.json` in the private folder. It holds the key log in `log` and the name in `displayName`. The tool also reads an older form with `keylog` and `label`. It writes the form of the app, and it keeps each field that it does not know.
+- **A trust decision for a new contact is yours.** The tool never adds a person from a proof, a package or a release. For a person that you have, it takes a newer key log with no question: only the holder of the recovery key can continue a key log.
+- **What the tests prove.** The tests sign with software stand-ins that make the same bytes as a hardware token, and with real key files through the real `ssh-keygen`, including a hybrid key of OpenSSH 10.6. No test touches a hardware token. `publish` is tested against a stand-in for the node that checks each request as the node does. `publish.real.test.ts` and `rotate.real.test.ts` run the whole way against the real node (`apps/node`, or the `app.ts` that `XPSCAPES_NODE_APP` names). The second one changes the keys of a person, and shows that the node then refuses a release of the removed key and takes a signed push of the new key.
+- **A closure ID proves the meaning, not each byte.** Comments and the layout of an entry are not part of the ID. The extension of a media file is not part of it: the ID holds the name and the digest of the file. So a node can send a package with other comments, or with a media file under another extension, and the ID stays the same. The tool then writes those files. With `--trust` the owners approve the exact package, and this cannot happen.
+- **The tool never uses the files in the expression record of a node.** It reads seven small fields of the record and stops. It reads the package itself.
 - **Limits.** A package holds at most 256 MiB. A node can take less: `publish` reads the limit of the node and refuses a larger package before it sends anything. The tool reads at most 1 MiB of one answer of a node, which is about 1000 releases of one repository. The tool was run on macOS only.
 
 ## Larger ideas FUTURE_TASK
 
-- A command that changes the key log with the recovery key: remove a lost device, add a new one.
 - A new policy version that the old owners approve, to change the owners of a project.
-- A closure ID that also covers the extension of each media file. A node can send a package with another extension of a media file under the same ID.
+- A closure ID that also covers the extension of each media file. See the fact about `closure1` above.
 - Screens (`public/screens/`) in a package that the tool writes.
 - A lock that the tool and the companion app share for `inbox/state.json`.
-- The newer key log of a co-owner sent to a node for a repository that exists already.
+- A command that moves an identity to another computer, and one that changes only the paths of the key files.
+- A list of your own releases in the private folder, so that `rotate` keeps them with no folder names.
 - Runs on Windows and Linux.

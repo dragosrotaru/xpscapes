@@ -1,15 +1,13 @@
-import { existsSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { KEYLOG_NAMESPACE, encodeEntry, fingerprint, readPublicKey, verifyLog, type Signed } from '../../deps.ts'
 import { readArgs } from '../shared/args.ts'
 import type { Command, Env } from '../shared/_domain/env.ts'
 import { Failure, reason, wrongUse } from '../shared/_domain/failure.ts'
-import { hasControl } from '../shared/_domain/plain.ts'
+import { hasControl, plain } from '../shared/_domain/plain.ts'
 import { report } from '../shared/_services/io.ts'
 import { inceptionEntry } from './_domain/entry.ts'
-import { readKeyFile, readPublicFile, type KeyFile } from './_domain/keys.ts'
 import { deviceKeys, hasIdentity, identityFiles, loadIdentity, saveIdentity } from './_repo/home.ts'
 import { nodeAddress, readConfig, type IdentityConfig } from './_schemas/config.ts'
+import { keyNotes, readDeviceArgs, readRecoveryArgs } from './_services/key-args.ts'
 import { signChecked } from './_services/signer.ts'
 
 const USAGE = `xpscapes init --key <file> --recovery <public key file> [options]
@@ -31,8 +29,6 @@ Makes your identity. Its ID is the hash of the first entry of your key log, so i
 
 Each device key signs the first entry once. A hardware key asks for its PIN and a touch. The tool never sees a
 key or a PIN, and the private folder ($XPSCAPES_HOME, or .xpscapes in your home folder) holds neither.`
-
-const isHybrid = (key: { type: string }) => key.type.startsWith('ssh-mldsa44-ed25519')
 
 const MAX_LABEL = 100
 
@@ -81,9 +77,13 @@ async function show(env: Env, json: boolean): Promise<number> {
       nodes: identity.config.nodes,
     },
     [
-      `${identity.config.label}  ${identity.config.person}`,
+      // The companion app writes the identity file too: its label and paths are printed plain.
+      `${plain(identity.config.label)}  ${identity.config.person}`,
       `Key log: ${identity.state.entries.length} entries, head ${identity.state.head}`,
-      ...devices.map((d) => `  Device  ${d.type}  ${d.fingerprint}  ${d.file ?? '(its file is not on this computer)'}`),
+      ...devices.map(
+        (d) =>
+          `  Device  ${d.type}  ${d.fingerprint}  ${d.file === null ? '(its file is not on this computer)' : plain(d.file)}`,
+      ),
       `  Recovery keys committed: ${head.next.length}`,
       ...identity.config.nodes.map((node) => `  Node  ${node}`),
     ],
@@ -112,37 +112,9 @@ export const run: Command = async (argv, env) => {
         'Run xpscapes init --show to see it.',
     )
   }
-  const at = (path: string) => resolve(env.cwd, path)
-  const primaryPath = args.text('key')
-  if (!primaryPath) throw new Failure('Give your key with --key <file>.\n\n' + USAGE, 2)
-  if (!args.texts('recovery').length)
-    throw new Failure('Give the public part of a recovery key with --recovery <file>.\n\n' + USAGE, 2)
-  const software = args.flag('software')
-
-  const primary = readKeyFile(at(primaryPath))
-  const backupPath = args.text('backup')
-  const backup = backupPath ? readKeyFile(at(backupPath)) : undefined
-  for (const key of [primary, backup])
-    if (key && !key.hardware && !software)
-      throw new Failure(
-        `${key.path} is a key file, not a hardware key. A key file can sign with no person present. ` +
-          'Use a hardware key, or add --software to accept this.',
-      )
-  const pqPath = args.text('pq')
-  const pq = pqPath ? readKeyFile(at(pqPath)) : undefined
-  if (pq && !isHybrid(pq))
-    throw new Failure(`${pq.path} has the type ${pq.type}. Give --pq a hybrid key: ssh-keygen -t mldsa44-ed25519.`)
-
-  const exposed: string[] = []
-  const recovery = args.texts('recovery').map((path) => {
-    const file = at(path)
-    const publicFile = file.endsWith('.pub') || !existsSync(file + '.pub') ? file : file + '.pub'
-    const key = readPublicFile(publicFile)
-    // `ssh-keygen` writes the private part beside the public part, with no `.pub`.
-    if (publicFile.endsWith('.pub') && existsSync(publicFile.slice(0, -'.pub'.length)))
-      exposed.push(publicFile.slice(0, -'.pub'.length))
-    return key
-  })
+  const { primary, backup, pq, devices } = readDeviceArgs(args, env.cwd, USAGE)
+  const recovered = readRecoveryArgs(args, env.cwd, USAGE)
+  const recovery = recovered.keys
   const nodes = args.texts('node').map((node) => {
     try {
       return nodeAddress(node)
@@ -167,7 +139,6 @@ export const run: Command = async (argv, env) => {
     throw wrongUse(`The identity cannot be saved with these arguments: ${reason(error)}`)
   }
 
-  const devices: KeyFile[] = [primary, ...(backup ? [backup] : []), ...(pq ? [pq] : [])]
   const entry = await inceptionEntry(
     devices.map((key) => key.line),
     recovery.map((key) => key.line),
@@ -177,15 +148,8 @@ export const run: Command = async (argv, env) => {
   env.io.err('You make a new identity with these keys.')
   for (const key of devices) env.io.err(`  Device    ${key.type}  ${await print(key.line)}  ${key.path}`)
   for (const key of recovery) env.io.err(`  Recovery  ${key.type}  ${await print(key.line)}`)
-  for (const path of exposed)
-    env.io.err(`The private part of a recovery key is on this computer: ${path}. Move it to a safe place soon.`)
+  for (const note of keyNotes(recovered, pq)) env.io.err(note)
   env.io.err('Keep each recovery key away from this computer. Each device now signs the first entry once.')
-  if (!pq) env.io.err('You gave no hybrid key (--pq): your releases will have no post-quantum signature.')
-  else
-    env.io.err(
-      'The hybrid key (--pq) is a key file. It adds a post-quantum signature. It cannot prove that a person ' +
-        'signed. Protect it with a passphrase.',
-    )
 
   const signatures: string[] = []
   for (const key of devices) signatures.push(await signChecked(env.signer, key, KEYLOG_NAMESPACE, bytes))

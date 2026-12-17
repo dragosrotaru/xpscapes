@@ -1,5 +1,6 @@
 import { verifyRelease, type LogState, type OwnerPolicy, type ReleaseSignature, type Signed } from '../../../deps.ts'
-import { contactRecord, type Identity } from '../../identity/_repo/home.ts'
+import { contactRecord } from '../../identity/_repo/contacts.ts'
+import type { Identity } from '../../identity/_repo/home.ts'
 
 /**
  * The key logs that this person holds for the owners of a policy: their own, and those of their contacts.

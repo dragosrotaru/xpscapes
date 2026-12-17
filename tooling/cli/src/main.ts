@@ -55,6 +55,14 @@ export const COMMANDS: Readonly<Record<string, Entry>> = {
     summary: 'Let an agent key sign a limited number of drafts.',
     load: () => import('./modules/delegate/delegate.ts'),
   },
+  rotate: {
+    summary: 'Change the keys of your identity with a recovery key.',
+    load: () => import('./modules/identity/rotate.ts'),
+  },
+  contact: {
+    summary: 'Add a person whose key log you accept, or show your contacts.',
+    load: () => import('./modules/contacts/contact.ts'),
+  },
 }
 
 export function usage(): string {

@@ -33,3 +33,46 @@ export async function inceptionEntry(devices: readonly string[], recovery: reado
     suites,
   }
 }
+
+/**
+ * The next entry of a key log: a change of the device keys, made with a recovery key.
+ *
+ * - `reveal`: the recovery key that makes the change. The entry before holds its hash. It signs this entry.
+ * - `devices`: the device keys after the change.
+ * - `recovery`: the recovery keys for the change after this one. The entry holds only their hashes.
+ * - `retain`: the statements of removed devices that the person keeps. A reader no longer accepts any other
+ *   statement of a removed device, so a thief of that device cannot sign in its name with an old date.
+ */
+export async function rotationEntry(
+  before: { id: string; entry: Entry },
+  reveal: string,
+  devices: readonly string[],
+  recovery: readonly string[],
+  retain: readonly string[],
+): Promise<Entry> {
+  if (!devices.length) throw new Failure('An identity needs at least one device key.')
+  if (!recovery.length)
+    throw new Failure(
+      'An identity needs a recovery key for the next change. Give the public key of a key that you keep away from this computer.',
+    )
+  if (new Set(devices).size !== devices.length) throw new Failure('You gave one device key more than once.')
+  if (!before.entry.next.includes(await commitment(reveal)))
+    throw new Failure(
+      'This key is not a recovery key of your identity. Only a key that the last entry of your key log named can change the log.',
+    )
+  if (before.entry.devices.includes(reveal) || devices.includes(reveal))
+    throw new Failure('A recovery key cannot be a device key. Use a separate key for each purpose.')
+  if (recovery.some((key) => devices.includes(key)))
+    throw new Failure('A recovery key cannot be a device key. Use a separate key and keep it in a safe place.')
+  return {
+    v: 1,
+    kind: 'rotation',
+    seq: before.entry.seq + 1,
+    previous: before.id,
+    devices: [...devices],
+    next: [...new Set(await Promise.all(recovery.map((key) => commitment(key))))],
+    reveal,
+    retain: [...new Set(retain)].toSorted(),
+    suites: [...new Set(devices.map((line) => line.slice(0, line.indexOf(' '))))],
+  }
+}

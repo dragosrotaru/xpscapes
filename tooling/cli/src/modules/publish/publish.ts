@@ -1,15 +1,8 @@
 import { resolve } from 'node:path'
 import { MAX_BYTES, MAX_PROOF, decodeRecord, unpack, verifyRelease, type LogState, type Signed } from '../../deps.ts'
 import type { KeyFile } from '../identity/_domain/keys.ts'
-import {
-  contactLog,
-  contactRecord,
-  loadIdentity,
-  readCheckpoint,
-  samePolicy,
-  writeCheckpoint,
-  type Identity,
-} from '../identity/_repo/home.ts'
+import { contactLog, contactRecord } from '../identity/_repo/contacts.ts'
+import { loadIdentity, readCheckpoint, samePolicy, writeCheckpoint, type Identity } from '../identity/_repo/home.ts'
 import { nodeAddress } from '../identity/_schemas/config.ts'
 import { logToJson } from '../identity/_schemas/keylog.ts'
 import { humanKey } from '../identity/_services/human-key.ts'
@@ -129,7 +122,7 @@ async function checkLocal(env: Env, packageFile: string, proofFile: string): Pro
     // The next step depends on what is missing: a key log, an approval, or a new release.
     const next =
       check.status === 'cannot-verify'
-        ? 'Add the key log of each owner to your contacts, then run the command again.'
+        ? 'Add each owner with xpscapes contact add, then run the command again.'
         : /^\d+ of \d+ owners approved it\.$/.test(check.reason ?? '')
           ? 'Send the package and the proof to the other owners. Each one runs: xpscapes sign --proof <file> --package <file>'
           : 'Sign the release again with xpscapes sign.'
@@ -258,25 +251,32 @@ function findRelease(entries: readonly Entry[], local: Local): Entry | undefined
 }
 
 /**
- * Step 5: the node holds the key log of the person at the same head. When the repository is new, the node also
- * needs the key log of each other owner: the tool sends the log from the contacts of the person.
+ * Step 5: the node holds the key log of the person at the same head. The node also needs the key log of each
+ * other owner: the tool sends the log from the contacts of the person. So a node learns of a change of keys of
+ * a co-owner with the first release after it.
  */
 async function sendIdentities(node: NodeClient, local: Local, creating: boolean, env: Env): Promise<void> {
   const { identity, project } = local
   const person = identity.config.person
   // Read each contact before the first write: a missing one stops the command with nothing sent.
-  const others: { person: string; log: Signed[]; head: string }[] = []
-  if (creating)
-    for (const owner of project.policy.owners) {
-      if (owner === person) continue
-      const contact = await contactRecord(env.home, owner)
-      if (!contact)
-        throw new Failure(
-          `The node needs the key log of the owner ${owner}, and it is not in your contacts. Add this person ` +
-            'to your contacts first.',
-        )
-      others.push({ person: owner, log: contact.log, head: contact.state.head })
-    }
+  const others: { person: string; log: Signed[]; head: string; heads: string[] }[] = []
+  for (const owner of project.policy.owners) {
+    if (owner === person) continue
+    const contact = await contactRecord(env.home, owner)
+    if (contact)
+      others.push({
+        person: owner,
+        log: contact.log,
+        head: contact.state.head,
+        heads: contact.state.entries.map((item) => item.id),
+      })
+    // A repository that exists has a key log of each owner on the node already.
+    else if (creating)
+      throw new Failure(
+        `The node needs the key log of the owner ${owner}, and it is not in your contacts. Add this person ` +
+          'with xpscapes contact add first.',
+      )
+  }
 
   const held = await node.identity(person)
   if (held !== identity.state.head) {
@@ -288,7 +288,18 @@ async function sendIdentities(node: NodeClient, local: Local, creating: boolean,
     env.io.err(held === undefined ? 'The node now holds your key log.' : 'The node now holds the head of your key log.')
   }
   for (const other of others) {
-    if ((await node.identity(other.person)) === other.head) continue
+    const head = await node.identity(other.person)
+    if (head === other.head) continue
+    // A head that your log does not have: the node holds a newer log, or one that does not agree with yours.
+    // An old log never goes over it.
+    if (head !== undefined && !other.heads.includes(head)) {
+      env.io.err(
+        `The node holds a key log of ${other.person} that you do not have: a newer one, or one that does not ` +
+          'agree with yours. The tool sent no key log of this person. Ask the person for their key log, and ' +
+          'add it with xpscapes contact add.',
+      )
+      continue
+    }
     // A refusal here is no fault: the node holds a newer log of this person.
     if ((await node.register(logToJson(other.log))) === 'stored')
       env.io.err(`The node now holds the key log of ${other.person}.`)

@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { verifyLog, type LogState, type Signed } from '../../../deps.ts'
 import { Failure, EXIT, reason } from '../../shared/_domain/failure.ts'
-import { MANIFEST, PERSON, STATEMENT, matching, record, string, whole } from '../../shared/_domain/shape.ts'
+import { MANIFEST, STATEMENT, matching, record, string, whole } from '../../shared/_domain/shape.ts'
 import { jsonText, privateDir, readJson, writeWhole } from '../../shared/_services/files.ts'
 import { readKeyFile, type KeyFile } from '../_domain/keys.ts'
 import { readConfig, type IdentityConfig } from '../_schemas/config.ts'
@@ -75,34 +75,6 @@ export function deviceKeys(identity: Identity): KeyFile[] {
     if (devices.includes(key.line)) keys.push(key)
   }
   return keys
-}
-
-/** The key log of another person, from `contacts/<hex>.json`: its entries and its checked state. */
-export async function contactRecord(
-  home: string,
-  person: string,
-): Promise<{ log: Signed[]; state: LogState } | undefined> {
-  if (!PERSON.test(person)) return undefined
-  const path = join(home, 'contacts', person.slice('keylog1:'.length) + '.json')
-  if (!existsSync(path)) return undefined
-  let log: Signed[]
-  try {
-    const contact = readJson(path, MAX_FILE, 'contact file')
-    if (!contact || typeof contact !== 'object' || !('keylog' in contact)) throw Error('It has no key log.')
-    log = logFromJson(contact.keylog)
-  } catch (error) {
-    if (error instanceof Failure) throw error
-    throw new Failure(`The contact file ${path} cannot be read: ${reason(error)}`)
-  }
-  const result = await verifyLog(log)
-  if (result.status !== 'valid' || result.state.person !== person)
-    throw new Failure(`The key log in ${path} is not a valid log of ${person}.`)
-  return { log, state: result.state }
-}
-
-/** The checked key log of another person. Nothing when the person is not a contact. */
-export async function contactLog(home: string, person: string): Promise<LogState | undefined> {
-  return (await contactRecord(home, person))?.state
 }
 
 /**
