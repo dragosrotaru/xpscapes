@@ -165,6 +165,8 @@ export async function verifyRelease(
   // Verify before parse: check each signature over the raw bytes, with a key that is a device of the person.
   const good: { person: string; key: string }[] = []
   let unknown: string | undefined
+  // A signature that names an owner, from a key that the reader's copy of the key log of that owner does not hold.
+  let newKey = false
   for (const s of signatures) {
     const log = options.logs.get(s.person)
     if (!log) {
@@ -178,7 +180,10 @@ export async function verifyRelease(
     } catch {
       continue
     }
-    if (!log.entries.some((e) => e.entry.devices.includes(key))) continue
+    if (!log.entries.some((e) => e.entry.devices.includes(key))) {
+      if (options.policy.owners.includes(s.person)) newKey = true
+      continue
+    }
     const policy = {
       namespace: RELEASE_NAMESPACE,
       key: readPublicKey(key).blob,
@@ -190,10 +195,16 @@ export async function verifyRelease(
     if (result.status === 'valid') good.push({ person: s.person, key })
     if (result.status === 'unsupported') unknown = result.reason
   }
-  if (!good.length)
-    return unknown
-      ? { status: 'cannot-verify', reason: unknown, id, freshness: 'unknown' }
+  if (!good.length) {
+    // The record is not read, so the head that it names is not known here. An owner who changed their keys signs
+    // with a key that an older copy of their key log does not hold: such a reader has no answer yet.
+    const reason =
+      unknown ??
+      (newKey ? "A signature is of a key that the reader's copy of the key log of an owner does not have." : undefined)
+    return reason
+      ? { status: 'cannot-verify', reason, id, freshness: 'unknown' }
       : { status: 'invalid', reason: 'No signature of a device of a known person is good.', id, freshness: 'unknown' }
+  }
   let release: Release
   try {
     release = decodeRelease(bytes)

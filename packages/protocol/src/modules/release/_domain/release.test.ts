@@ -186,6 +186,56 @@ describe('a release of a branch with two owners', async () => {
     })
     expect(goodRes).toMatchObject({ status: 'verified', freshness: 'next' })
   })
+  it('has no answer yet for a reader with an older key log of an owner who changed all their keys', async () => {
+    const old = testKey('sk-ed25519')
+    const paper = testKey('sk-ed25519')
+    const fresh = testKey('sk-ed25519')
+    const first = await inception([old], [paper], ['sk-ssh-ed25519@openssh.com'])
+    const second = await rotation(first, 1, paper, [fresh], [testKey('sk-ed25519')], {
+      suites: ['sk-ssh-ed25519@openssh.com'],
+    })
+    const before = await verifyLog([first])
+    const after = await verifyLog([first, second])
+    if (before.status !== 'valid' || after.status !== 'valid') throw new Error('setup')
+    const solo = { id: 'policy1:solo', owners: [after.state.person], threshold: 1 }
+    const record = encodeRelease({
+      ...release,
+      policy: solo.id,
+      signers: [{ person: after.state.person, keylog: after.state.head }],
+    })
+    const signatures = [sign(after.state, fresh, record)]
+    // The reader with the new key log accepts the release.
+    const current = await verifyRelease(record, signatures, {
+      logs: new Map([[after.state.person, after.state]]),
+      policy: solo,
+    })
+    expect(current.status).toBe('verified')
+    // The reader with the old key log cannot tell a new key of the owner from the key of a stranger.
+    const stale = await verifyRelease(record, signatures, {
+      logs: new Map([[before.state.person, before.state]]),
+      policy: solo,
+    })
+    expect(stale).toMatchObject({ status: 'cannot-verify', reason: expect.stringContaining('copy of the key log') })
+    // With a good signature of another owner the record is read, and the named head gives the same answer.
+    const pair = { id: 'policy1:pair', owners: [a.person, after.state.person], threshold: 2 }
+    const both = encodeRelease({
+      ...release,
+      policy: pair.id,
+      signers: [
+        { person: a.person, keylog: a.head },
+        { person: after.state.person, keylog: after.state.head },
+      ],
+    })
+    const mixed = await verifyRelease(both, [sign(a, aLaptop, both), sign(after.state, fresh, both)], {
+      logs: new Map([
+        [a.person, a],
+        [before.state.person, before.state],
+      ]),
+      policy: pair,
+    })
+    expect(mixed).toMatchObject({ status: 'cannot-verify', reason: expect.stringContaining('head of the key log') })
+  })
+
   it('says invalid, not cannot verify, when the only signature is of a person who is no owner', async () => {
     const strangerKey = testKey('sk-ed25519')
     const stranger = await person([strangerKey], ['sk-ssh-ed25519@openssh.com'])
