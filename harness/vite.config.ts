@@ -33,6 +33,6 @@ export default defineConfig({
   publicDir: '../public',
   build: { rolldownOptions: { input: ['index.html', 'output.html', 'remote.html', ...pages] } },
   // A change in content/ must not load the page again: the app reads it through the live server.
-  server: { ...address, watch: { ignored: ['**/content/**'] } },
-  preview: address,
+  server: { ...address, cors: false, watch: { ignored: ['**/content/**'] } },
+  preview: { ...address, cors: false },
 })

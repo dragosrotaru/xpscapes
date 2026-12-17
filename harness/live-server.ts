@@ -50,7 +50,26 @@ function body(request: IncomingMessage, limit = MAX_BYTES): Promise<string> {
   })
 }
 
-function attach(middlewares: Connect.Server, host: string | boolean | undefined): void {
+// The live routes run before Vite checks Host. Use the listening socket, including its actual port.
+function localRequest(request: IncomingMessage, host: string | boolean | undefined): boolean {
+  const { headers, socket } = request
+  const secure = 'encrypted' in socket && socket.encrypted
+  const port = socket.localPort
+  const local = socket.localAddress?.replace(/^::ffff:/, '')
+  if (!port || !local || !headers.host) return false
+  const suffix = port === (secure ? 443 : 80) ? '' : ':' + port
+  const names = ['localhost', local.includes(':') ? '[' + local + ']' : local]
+  if (typeof host === 'string' && !['::', '0.0.0.0'].includes(host)) names.push(host)
+  const authority = headers.host.toLowerCase()
+  if (!names.some((name) => name.toLowerCase() + suffix === authority)) return false
+  const site = headers['sec-fetch-site']
+  if (site && site !== 'same-origin' && site !== 'none') return false
+  // Browsers can omit Origin on a same-origin GET. Local workspace checks do too.
+  if (headers.origin === undefined) return request.method === 'GET'
+  return headers.origin === (secure ? 'https://' : 'http://') + authority
+}
+
+function attach(middlewares: Connect.Server, host: string | boolean | undefined): () => void {
   const title = readTitle()
   let known = readAll()
   const listeners = new Set<ServerResponse>()
@@ -78,11 +97,11 @@ function attach(middlewares: Connect.Server, host: string | boolean | undefined)
 
   let timer: NodeJS.Timeout | undefined
   // `unref`: the watcher must not keep a build or a test run alive.
-  watch(CONTENT, { recursive: true }, () => {
+  const watcher = watch(CONTENT, { recursive: true }, () => {
     clearTimeout(timer)
     timer = setTimeout(rescan, RESCAN_AFTER_MS)
   }).unref()
-  setInterval(() => {
+  const ping = setInterval(() => {
     for (const listener of listeners) listener.write(': ping\n\n')
   }, PING_EVERY_MS).unref()
 
@@ -93,6 +112,11 @@ function attach(middlewares: Connect.Server, host: string | boolean | undefined)
       response.end(text)
     }
 
+    if (url.pathname.startsWith('/file/')) {
+      response.setHeader('X-Content-Type-Options', 'nosniff')
+      response.setHeader('Content-Security-Policy', 'sandbox')
+    }
+    if (!localRequest(request, host)) return send(403, 'forbidden')
     if (request.method === 'GET' && url.pathname === '/all') {
       response.setHeader('Content-Type', 'application/json')
       return send(
@@ -220,12 +244,24 @@ function attach(middlewares: Connect.Server, host: string | boolean | undefined)
     }
     next()
   })
+  return () => {
+    clearTimeout(timer)
+    clearInterval(ping)
+    watcher.close()
+    for (const listener of listeners) listener.end()
+  }
 }
 
 export function liveServer(): Plugin {
   return {
     name: 'scape-live',
-    configureServer: (server) => attach(server.middlewares, server.config.server.host),
-    configurePreviewServer: (server) => attach(server.middlewares, server.config.preview.host),
+    configureServer(server) {
+      const close = attach(server.middlewares, server.config.server.host)
+      server.httpServer?.once('close', close)
+    },
+    configurePreviewServer(server) {
+      const close = attach(server.middlewares, server.config.preview.host)
+      server.httpServer.once('close', close)
+    },
   }
 }
