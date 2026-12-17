@@ -1,6 +1,7 @@
 import { CONSTANTS, OPS, PLACES, SIGNALS } from '../lisp/ops.ts'
 import { isList, parse, print, type Ast, type Language } from '../lisp/parse.ts'
 import { TRACKS } from '../shared/state.ts'
+import { usage } from './capabilities.ts'
 
 /**
  * What an entry of a Scape depends on, by one set of rules for the board, the export and the closure.
@@ -46,6 +47,31 @@ const DEFAULT_PALETTE = 'wine'
 const SONG_WORDS = ['part', 'partbar', 'song', 'songbar']
 
 export type Texts = Readonly<Record<string, string>>
+
+export type WordKind = 'signal' | 'constant' | 'place' | 'entry' | 'unknown'
+
+/**
+ * What a bare word in a number form means, in the order of [[../lisp/eval.ts]]: a number of the music or a part
+ * of the song, a constant, an entry. `place` is a word of the pixel, which only the picture has.
+ */
+export function wordKind(word: string, isEntry: (name: string) => boolean, song: ReadonlySet<string>): WordKind {
+  if (word in SIGNALS || song.has(word)) return 'signal'
+  if (word in CONSTANTS) return 'constant'
+  if (word in PLACES) return 'place'
+  return isEntry(word) ? 'entry' : 'unknown'
+}
+
+/**
+ * The entries that no bare word can read, because a number of the music, a part of the song or a constant has
+ * the same name. The evaluator and the compiler differ for a part of the song: the compiler reads the entry.
+ * A test checks that no Scape of the corpus has such a name.
+ */
+export function shadowed(names: Iterable<string>, song: ReadonlySet<string>): string[] {
+  // The entry `song` defines the parts. The player reads it by its name, never as a bare word.
+  return [...names]
+    .filter((name) => name !== 'song' && (name in SIGNALS || name in CONSTANTS || song.has(name)))
+    .toSorted()
+}
 
 /** The words of the song of a Scape: each part, as `peak`, and the four words of its place. */
 export function songWords(lookup: (name: string) => Ast | undefined): Set<string> {
@@ -257,10 +283,14 @@ export function closureText(
 ): string {
   const language = options.language ?? 1
   const form = (name: string) => [name, formText(texts[name], language)]
+  // The versions of the operations that the closure uses: a new meaning of an operation is a new closure.
+  const own = [...closure.entries, ...closure.context].filter((name) => texts[name] !== undefined)
+  const capabilities = usage(Object.fromEntries(own.map((name) => [name, texts[name]!])), language)
   return JSON.stringify({
     closure: 1,
     rules: RULES,
     language,
+    capabilities,
     entries: closure.entries.map(form),
     context: closure.context.map(form),
     files: closure.files.map((name) => [name, options.fileIds?.[name] ?? null]),

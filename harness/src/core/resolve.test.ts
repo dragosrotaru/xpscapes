@@ -28,6 +28,12 @@ describe('the closure of an entry', () => {
     expect(id(aurora, 'band/pad')).toMatch(/^closure1:[0-9a-f]{64}$/)
   })
 
+  it('binds the language and the versions of the operations that it uses', () => {
+    const c = closure(inspect(aurora), 'band/pad')
+    expect(JSON.parse(closureText(c, aurora)).capabilities).toEqual(['voice/synth@1'])
+    expect(closureText(c, aurora, { language: 2 })).not.toBe(closureText(c, aurora))
+  })
+
   it('names the settings that the player reads by convention, and keeps them apart from the copy', () => {
     const inv = inspect(aurora)
     expect(inv.entries['band/pad']?.reads).toEqual(['synth/veil'])
