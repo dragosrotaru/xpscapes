@@ -1,4 +1,5 @@
 import { readTitle } from '../harness/content.ts'
+import { classifyScapeFile, classifyScapeFiles } from '../harness/inventory.ts'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, writeFileSync } from 'node:fs'
@@ -386,15 +387,15 @@ function delta(json) {
       const files = changes(base, head)
       const own = new Set(changes(ancestor, head))
       const upstream = new Set(changes(ancestor, base))
-      const piece = files.filter((path) =>
-        /^(scape\.pal$|content\/|author\/|public\/screens\/|harness\/screens\/)/.test(path),
-      )
-      const local = new Set(piece)
-      const shared = files.filter((path) => !local.has(path))
+      const { entry, media, author, program, unplayable, hasProgram } = classifyScapeFiles(files)
+      const classes = { entry, media, author, program }
+      // Preserve docs/workspaces.md meaning of `piece` (all Scape-specific files) while exposing `program` explicitly.
+      const piece = [...entry, ...media, ...author, ...program].toSorted()
+      const shared = files.filter((path) => classifyScapeFile(path) === null)
       const introduced = shared.filter((path) => own.has(path))
       const behind = shared.filter((path) => !own.has(path))
       const both = introduced.filter((path) => upstream.has(path))
-      return { branch, head, ancestor, piece, introduced, behind, both }
+      return { branch, head, ancestor, piece, program, unplayable, hasProgram, classes, introduced, behind, both }
     })
   if (json) return console.log(JSON.stringify({ base, scapes: report }, null, 2))
   console.log('Fetched origin/main ' + base.slice(0, 8))
@@ -405,6 +406,7 @@ function delta(json) {
         row.head.slice(0, 8) +
         '  piece ' +
         row.piece.length +
+        (row.hasProgram ? '  programs ' + row.program.length : '') +
         '  shared changes ' +
         row.introduced.length +
         '  updates from main ' +

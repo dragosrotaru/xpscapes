@@ -3,7 +3,8 @@ import { parseArgs } from 'node:util'
 import { existsSync, readFileSync, copyFileSync, mkdirSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
-import { CONTENT, readContent, readTitle } from '../content.ts'
+import { CONTENT, ROOT, readContent, readTitle } from '../content.ts'
+import { inventoryDirectory } from '../inventory.ts'
 import { inspect, related } from '../src/core/inspect.ts'
 import { propose } from '../src/core/edit.ts'
 
@@ -16,8 +17,18 @@ const { values, positionals } = parseArgs({
     shared: { type: 'boolean' },
     bars: { type: 'string' },
     export: { type: 'string' },
+    inventory: { type: 'boolean' },
   },
 })
+if (values.inventory) {
+  if (values.entry || values.control || values.value !== undefined || values.export)
+    throw Error('Use --inventory by itself.')
+  const [folder = ROOT] = positionals
+  if (positionals.length > 1) throw Error('Give at most one checkout folder.')
+  const checkout = resolve(folder)
+  process.stdout.write(JSON.stringify({ root: checkout, ...inventoryDirectory(checkout) }, null, 2) + '\n')
+  process.exit(0)
+}
 if (values.export && (values.control || values.value !== undefined))
   throw Error('Use export separately from an edit preview.')
 const [folder = CONTENT] = positionals

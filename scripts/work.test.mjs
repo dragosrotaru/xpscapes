@@ -75,6 +75,48 @@ test('delta separates the piece from shared edits and updates on main', (t) => {
   assert.deepEqual(row.both, ['shared.ts'])
 })
 
+test('delta classifies entry, media, author and program files and flags executable programs', (t) => {
+  const { repo, git, run } = fixture(t)
+  git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+  git('switch', '-qc', 'scape/screen-demo')
+  mkdirSync(join(repo, 'content', 'audio'), { recursive: true })
+  mkdirSync(join(repo, 'content', 'embed'), { recursive: true })
+  mkdirSync(join(repo, 'author'), { recursive: true })
+  mkdirSync(join(repo, 'public', 'screens', 'demo'), { recursive: true })
+  writeFileSync(join(repo, 'content/tempo.pal'), '112')
+  writeFileSync(join(repo, 'content/audio/kick.wav'), 'RIFF')
+  writeFileSync(join(repo, 'author/notes.md'), '# Author notes')
+  writeFileSync(join(repo, 'public/screens/demo/index.html'), '<h1>demo</h1>')
+  writeFileSync(join(repo, 'content/embed/app.js'), 'console.log(1)')
+  git('add', '.')
+  git('commit', '-qm', 'Screen demo')
+  git('update-ref', 'refs/remotes/origin/scape/screen-demo', 'HEAD')
+  git('switch', '-q', 'main')
+
+  const {
+    scapes: [row],
+  } = JSON.parse(run('delta', '--json'))
+  assert.equal(row.branch, 'scape/screen-demo')
+  assert.equal(row.hasProgram, true)
+  assert.deepEqual(row.classes, {
+    entry: ['content/tempo.pal'],
+    media: ['content/audio/kick.wav'],
+    author: ['author/notes.md'],
+    program: ['content/embed/app.js', 'public/screens/demo/index.html'],
+  })
+  assert.deepEqual(row.piece, [
+    'author/notes.md',
+    'content/audio/kick.wav',
+    'content/embed/app.js',
+    'content/tempo.pal',
+    'public/screens/demo/index.html',
+  ])
+  assert.deepEqual(row.program, ['content/embed/app.js', 'public/screens/demo/index.html'])
+  assert.deepEqual(row.unplayable, [])
+  assert.deepEqual(row.introduced, [])
+  assert.match(run('delta'), /programs 2/)
+})
+
 test('two sessions can start tasks at the same time', async (t) => {
   const { repo, env, rows } = fixture(t)
   const start = (name) =>
