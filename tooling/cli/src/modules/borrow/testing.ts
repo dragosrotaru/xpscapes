@@ -1,0 +1,81 @@
+/**
+ * A small stand-in node for the tests of `xpscapes borrow <closure1:...>`. It runs on 127.0.0.1 on a port that
+ * the system chooses, serves the answers that a test sets for each path, and records each request. Only tests
+ * import this file.
+ */
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { borrow } from '../../deps.ts'
+import { toBase64 } from '../shared/_domain/bytes.ts'
+import type { packFolder } from '../package/pack.ts'
+
+/**
+ * An answer. `body` is JSON, `raw` is bytes as they are. `hold` sends the status and the headers, then no body:
+ * the connection stays open until the client closes it.
+ */
+export type Reply = { status: number; body?: unknown; raw?: Uint8Array; headers?: Record<string, string>; hold?: true }
+
+export type StandIn = {
+  url: string
+  /** Each request as `<method> <path>`, with the path decoded. */
+  requests: string[]
+  /** Sets the answer for a decoded path. A path with no answer gives 404 with an error text. */
+  set(path: string, reply: Reply): void
+  stop(): Promise<void>
+}
+
+export async function standIn(): Promise<StandIn> {
+  const replies = new Map<string, Reply>()
+  const requests: string[] = []
+  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    const path = decodeURIComponent(new URL(req.url ?? '/', 'http://127.0.0.1').pathname)
+    requests.push(`${req.method} ${path}`)
+    const reply = replies.get(path) ?? { status: 404, body: { error: 'Not found.' } }
+    if (reply.hold) {
+      res.writeHead(reply.status, reply.headers)
+      res.flushHeaders()
+      return
+    }
+    const bytes = reply.raw ?? Buffer.from(JSON.stringify(reply.body ?? null))
+    res.writeHead(reply.status, {
+      'content-type': reply.raw ? 'application/octet-stream' : 'application/json',
+      'content-length': String(bytes.byteLength),
+      ...reply.headers,
+    })
+    res.end(bytes)
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as AddressInfo
+  return {
+    url: `http://127.0.0.1:${port}`,
+    requests,
+    set: (path, reply) => void replies.set(path, reply),
+    stop: () =>
+      new Promise<void>((resolve) => {
+        server.closeAllConnections()
+        server.close(() => resolve())
+      }),
+  }
+}
+
+type Packed = Awaited<ReturnType<typeof packFolder>>
+
+/** The record of an expression in the form of the node, made with the shared reader as the node makes it. */
+export async function expressionRecord(
+  packed: Packed,
+  entry: string,
+  fields: { repo: string; release: string; sequence: number; project: string; branch: string },
+): Promise<Record<string, unknown>> {
+  const part = await borrow(packed.data, entry, { pin: packed.id })
+  return {
+    id: part.id,
+    entry,
+    language: part.language,
+    manifest: packed.id,
+    ...fields,
+    context: [...part.context],
+    signals: [...part.signals],
+    files: Object.fromEntries([...part.files].map(([path, body]) => [path, toBase64(body)])),
+    indexedAt: '2026-12-17T00:00:00.000Z',
+  }
+}

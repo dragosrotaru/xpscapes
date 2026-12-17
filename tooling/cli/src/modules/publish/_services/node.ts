@@ -1,7 +1,9 @@
+import { MAX_BYTES, NAME } from '../../../deps.ts'
 import type { SignedJson } from '../../identity/_schemas/keylog.ts'
 import { proofFromJson, type Proof, type ProofJson } from '../../release/_schemas/proof.ts'
 import type { Bytes } from '../../shared/_domain/bytes.ts'
 import { Failure, reason } from '../../shared/_domain/failure.ts'
+import { hasControl } from '../../shared/_domain/plain.ts'
 import { MANIFEST, PERSON, STATEMENT } from '../../shared/_domain/shape.ts'
 import { GIT_BRANCH, PROTOCOL } from '../_domain/request.ts'
 
@@ -18,7 +20,33 @@ const MAX_TEXT = 300
 const HEX64 = /^[0-9a-f]{64}$/
 const TICKET = /^[A-Za-z0-9_-]{1,256}$/
 
+/** The time limit of a transfer of a package. A JSON answer has 30 s. */
+export const TRANSFER_TIMEOUT = UPLOAD_TIMEOUT
+
+/**
+ * The largest record of an expression. The node puts each file that the entry reads into the record as base64,
+ * so a record can be as large as a package and a third more. The tool keeps only a few small fields of it.
+ */
+const MAX_EXPRESSION = Math.ceil(MAX_BYTES / 3) * 4 + MAX_ANSWER
+
+/** The form of a repository name on a node, without `.git`. */
+export const REPO_NAME = /^[a-z0-9][a-z0-9._-]{0,62}$/
+
 type Answer = { status: number; body: unknown }
+
+/**
+ * The fields of a shared expression (`GET /api/v1/expressions/<closure1:...>`) that the tool uses. The node
+ * says them, and nothing proves them: the tool checks the bytes itself.
+ */
+export type Expression = {
+  entry: string
+  manifest: string
+  repo: string
+  release: string
+  sequence: number
+  project: string
+  branch: string
+}
 
 /** What `/api/v1/health` says about the node. */
 export type Health = { origin: string; maxPackageBytes: number; requireHardware: boolean }
@@ -59,6 +87,13 @@ export type NodeClient = {
   publishRelease(name: string, proof: ProofJson): Promise<{ state: 'created' | 'same'; entry: Entry }>
   /** The proof that the node serves at an address on its origin. */
   storedProof(url: string): Promise<Proof>
+  /** The record of a shared expression, or nothing when the node has no expression with this ID. */
+  expression(id: string): Promise<Expression | undefined>
+  /**
+   * The bytes at a path on the node, at most `limit` bytes. `what` names them in a message. A larger answer is
+   * refused before it is all read.
+   */
+  download(path: string, what: string, limit: number, timeout?: number): Promise<Bytes>
 }
 
 /**
@@ -87,13 +122,18 @@ function errorText(answer: Answer): string {
   return typeof error === 'string' && error ? plain(error) : `the node answers with status ${answer.status}`
 }
 
-/** Reads the body of an answer up to a limit. A larger body is refused before it is all read. */
-async function readBody(response: Response, limit: number): Promise<Uint8Array> {
+/** Refuses an answer whose Content-Length is over the limit, before any byte of the body is read. */
+async function refuseLength(response: Response, limit: number): Promise<void> {
   const length = Number(response.headers.get('content-length') ?? '0')
   if (length > limit) {
     await response.body?.cancel()
     throw Error('The answer is too large.')
   }
+}
+
+/** Reads the body of an answer up to a limit. A larger body is refused before it is all read. */
+async function readBody(response: Response, limit: number): Promise<Bytes> {
+  await refuseLength(response, limit)
   if (!response.body) return new Uint8Array()
   const reader = response.body.getReader()
   const chunks: Uint8Array[] = []
@@ -108,7 +148,143 @@ async function readBody(response: Response, limit: number): Promise<Uint8Array> 
     }
     chunks.push(value)
   }
-  return Buffer.concat(chunks)
+  // One buffer of its own: the package functions ask for it.
+  const out = new Uint8Array(total)
+  let at = 0
+  for (const chunk of chunks) {
+    out.set(chunk, at)
+    at += chunk.byteLength
+  }
+  return out
+}
+
+/** The longest value of a field that `readFields` keeps: a text of 512 characters, each one escaped. */
+const MAX_FIELD = 8 * 1024
+/** The longest name of a field that `readFields` reads. */
+const MAX_NAME = 1024
+const SPACE = new Set([0x20, 0x09, 0x0a, 0x0d])
+const [QUOTE, SLASH, COLON, COMMA, OPEN, CLOSE, OPEN_LIST, CLOSE_LIST] = Array.from('"\\:,{}[]', (char) =>
+  char.charCodeAt(0),
+)
+
+/**
+ * Reads the top fields of a JSON object from a stream, up to `limit` bytes, and stops when it has each name of
+ * `wanted`. It keeps the value of a wanted field, at most 8 KiB: a longer value becomes null. It skips the value
+ * of each other field and keeps nothing of it, so a large field costs no memory. The answer is undefined when
+ * the bytes are not a JSON object or when a wanted field is there twice. A field that the object does not have
+ * is missing from the answer.
+ */
+async function readFields(
+  body: ReadableStream<Uint8Array> | null,
+  wanted: readonly string[],
+  limit: number,
+): Promise<Record<string, unknown> | undefined> {
+  if (!body) return undefined
+  const found = Object.create(null) as Record<string, unknown>
+  // Where the reader is: before the object, before the first name, before a name, in a name, before the colon,
+  // before a value, in a value, or after a value.
+  let state: 'start' | 'first' | 'name?' | 'name' | 'colon' | 'value?' | 'value' | 'next' = 'start'
+  let name: number[] = []
+  let key = ''
+  let kept: number[] | undefined
+  let depth = 0
+  let quoted = false
+  let escaped = false
+  let total = 0
+  /** True when each wanted field is there. */
+  let finished = false
+  /** Ends a value and keeps it when the field is wanted. False means that the value is not JSON. */
+  const store = (): boolean => {
+    state = 'next'
+    if (!kept) return true
+    const value = kept.length > MAX_FIELD ? null : parseBytes(new Uint8Array(kept))
+    kept = undefined
+    if (value === undefined) return false
+    found[key] = value
+    finished = wanted.every((item) => Object.hasOwn(found, item))
+    return true
+  }
+  const reader = body.getReader()
+  try {
+    for (;;) {
+      const { done, value: chunk } = await reader.read()
+      // The object ends before its closing bracket.
+      if (done) return undefined
+      total += chunk.byteLength
+      if (total > limit) throw Error('The answer is too large.')
+      for (let at = 0; at < chunk.byteLength; at++) {
+        const byte = chunk[at]!
+        if (state === 'value') {
+          if (kept && kept.length <= MAX_FIELD) kept.push(byte)
+          if (escaped) escaped = false
+          else if (quoted) {
+            if (byte === SLASH) escaped = true
+            else if (byte === QUOTE) {
+              quoted = false
+              if (depth === 0 && !store()) return undefined
+            }
+          } else if (byte === QUOTE) quoted = true
+          else if (byte === OPEN || byte === OPEN_LIST) depth++
+          else if ((byte === CLOSE || byte === CLOSE_LIST) && depth > 0) {
+            if (--depth === 0 && !store()) return undefined
+          } else if (depth === 0 && (byte === COMMA || byte === CLOSE || SPACE.has(byte))) {
+            // The end of a number, true, false or null. The byte after it belongs to the object.
+            kept?.pop()
+            if (!store()) return undefined
+            at--
+          }
+        } else if (state === 'name') {
+          name.push(byte)
+          if (name.length > MAX_NAME) return undefined
+          if (escaped) escaped = false
+          else if (byte === SLASH) escaped = true
+          else if (byte === QUOTE) {
+            const parsed = parseBytes(new Uint8Array(name))
+            if (typeof parsed !== 'string') return undefined
+            key = parsed
+            state = 'colon'
+          }
+        } else if (SPACE.has(byte)) continue
+        else if (state === 'start') {
+          if (byte !== OPEN) return undefined
+          state = 'first'
+        } else if (state === 'first' || state === 'name?') {
+          if (state === 'first' && byte === CLOSE) return found
+          if (byte !== QUOTE) return undefined
+          name = [byte]
+          state = 'name'
+        } else if (state === 'colon') {
+          if (byte !== COLON) return undefined
+          state = 'value?'
+        } else if (state === 'value?') {
+          if (byte === CLOSE || byte === CLOSE_LIST || byte === COLON || byte === COMMA) return undefined
+          if (wanted.includes(key)) {
+            if (Object.hasOwn(found, key)) return undefined
+            kept = [byte]
+          }
+          state = 'value'
+          quoted = byte === QUOTE
+          depth = byte === OPEN || byte === OPEN_LIST ? 1 : 0
+        } else if (byte === CLOSE) return found
+        else if (byte !== COMMA) return undefined
+        else state = 'name?'
+        // Stop when each wanted field is there: the rest of the answer is not read.
+        if (finished) return found
+      }
+    }
+  } finally {
+    // The rest of the answer is not needed. A stream that has ended ignores this.
+    await reader.cancel().catch(() => undefined)
+  }
+}
+
+/** The JSON value of a few bytes, or undefined when they are not JSON text. */
+function parseBytes(bytes: Uint8Array): unknown {
+  try {
+    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+  } catch {
+    return undefined
+  }
 }
 
 function parse(bytes: Uint8Array): unknown {
@@ -188,6 +364,31 @@ function repoOf(input: unknown, address: string): Repo {
   }
 }
 
+/** A name of a project or a branch. The tool can print it, so a control character is refused. */
+function label(input: Record<string, unknown>, name: string): string {
+  const value = text(input, name, undefined, 512)
+  if (hasControl(value)) throw Error(`The field ${name} holds a control character.`)
+  return value
+}
+
+/** The fields of an expression record that the tool reads. */
+const EXPRESSION_FIELDS = ['entry', 'manifest', 'repo', 'release', 'sequence', 'project', 'branch']
+
+function expressionOf(input: unknown): Expression {
+  if (!isObject(input)) throw Error('It is not an object.')
+  const repo = text(input, 'repo', REPO_NAME)
+  if (repo.includes('..')) throw Error('The field repo is missing or has the wrong form.')
+  return {
+    entry: text(input, 'entry', NAME, 512),
+    manifest: text(input, 'manifest', MANIFEST),
+    repo,
+    release: text(input, 'release', STATEMENT),
+    sequence: count(input, 'sequence'),
+    project: label(input, 'project'),
+    branch: label(input, 'branch'),
+  }
+}
+
 const repoPath = (name: string) => '/repos/' + encodeURIComponent(name)
 
 /** Reads the body of a good answer. A body of the wrong form is a Failure that says what was asked. */
@@ -200,14 +401,25 @@ function read<T>(what: string, answer: Answer, reader: (body: unknown) => T): T 
 }
 
 export function nodeClient(fetch: typeof globalThis.fetch, address: string): NodeClient {
-  async function call(
+  /**
+   * One request. A good answer (200) is read up to `limit` bytes. With `fields`, only those top fields of a good
+   * JSON answer are read (see readFields), and `bytes` is empty. Any other answer is read up to 1 MiB: it only
+   * carries an error text.
+   */
+  async function exchange(
     method: 'GET' | 'POST' | 'PUT',
     url: string,
-    body?: { json: unknown } | { bytes: Bytes },
-    timeout = TIMEOUT,
-  ): Promise<Answer> {
+    options: {
+      body?: { json: unknown } | { bytes: Bytes }
+      timeout?: number
+      limit?: number
+      accept?: string
+      fields?: readonly string[]
+    } = {},
+  ): Promise<{ status: number; bytes: Bytes; fields?: Record<string, unknown> | undefined }> {
+    const { body, timeout = TIMEOUT, limit = MAX_ANSWER, accept = 'application/json', fields } = options
     const shown = url.startsWith(address) ? url.slice(address.length) : url
-    const headers: Record<string, string> = { accept: 'application/json' }
+    const headers: Record<string, string> = { accept }
     let payload: string | Bytes | undefined
     if (body && 'json' in body) {
       headers['content-type'] = 'application/json'
@@ -225,12 +437,37 @@ export function nodeClient(fetch: typeof globalThis.fetch, address: string): Nod
         redirect: 'error',
         signal: AbortSignal.timeout(timeout),
       })
-      return { status: response.status, body: parse(await readBody(response, MAX_ANSWER)) }
+      if (response.status !== 200 || !fields)
+        return {
+          status: response.status,
+          bytes: await readBody(response, response.status === 200 ? limit : MAX_ANSWER),
+        }
+      await refuseLength(response, limit)
+      return { status: 200, bytes: new Uint8Array(), fields: await readFields(response.body, fields, limit) }
     } catch (error) {
       throw new Failure(
-        `The node at ${address} gives no usable answer to ${method} ${shown}: ${plain(reason(error))}. ` +
+        `The node at ${address} gives no usable answer to ${method} ${plain(shown)}: ${plain(reason(error))}. ` +
           'Check the address and the network, then try again.',
       )
+    }
+  }
+
+  async function call(
+    method: 'GET' | 'POST' | 'PUT',
+    url: string,
+    body?: { json: unknown } | { bytes: Bytes },
+    timeout = TIMEOUT,
+  ): Promise<Answer> {
+    const answer = await exchange(method, url, { ...(body ? { body } : {}), timeout })
+    return { status: answer.status, body: parse(answer.bytes) }
+  }
+
+  /** The full address of a path that the tool builds. It must stay on the node. */
+  const here = (path: string) => {
+    try {
+      return onNode(path, address)
+    } catch (error) {
+      throw new Failure(reason(error))
     }
   }
 
@@ -335,6 +572,32 @@ export function nodeClient(fetch: typeof globalThis.fetch, address: string): Nod
       const answer = await call('GET', url)
       if (answer.status !== 200) throw new Failure(`The node does not serve the proof: ${errorText(answer)}.`)
       return read('the stored proof', answer, proofFromJson)
+    },
+
+    async expression(id) {
+      // The record holds each file that the entry reads, so it can be as large as a package. The tool reads
+      // only the fields that it uses: the node writes the files after them. The files are never read or used.
+      const answer = await exchange('GET', here('/api/v1/expressions/' + encodeURIComponent(id)), {
+        limit: MAX_EXPRESSION,
+        fields: EXPRESSION_FIELDS,
+      })
+      if (answer.status === 404) return undefined
+      if (answer.status !== 200)
+        throw new Failure(
+          `The node does not show the expression ${id}: ${errorText({ status: answer.status, body: parse(answer.bytes) })}.`,
+        )
+      // Only the checked fields leave this function.
+      return read(`the expression ${id}`, { status: 200, body: answer.fields }, expressionOf)
+    },
+
+    async download(path, what, limit, timeout = TIMEOUT) {
+      const url = here(path)
+      const answer = await exchange('GET', url, { timeout, limit, accept: 'application/octet-stream' })
+      if (answer.status !== 200)
+        throw new Failure(
+          `The node does not serve ${what}: ${errorText({ status: answer.status, body: parse(answer.bytes) })}.`,
+        )
+      return answer.bytes
     },
   }
 }

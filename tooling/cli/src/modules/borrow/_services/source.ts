@@ -1,7 +1,9 @@
 import { lstatSync } from 'node:fs'
 import { MAX_BYTES, MAX_PROOF, borrow } from '../../../deps.ts'
+import { TRANSFER_TIMEOUT, type Expression, type NodeClient } from '../../publish/_services/node.ts'
 import { text } from '../../shared/_domain/bytes.ts'
 import { Failure, reason } from '../../shared/_domain/failure.ts'
+import { plain } from '../../shared/_domain/plain.ts'
 import { readLimited } from '../../shared/_services/files.ts'
 import { packFolder } from '../../package/pack.ts'
 import { isScape } from '../../scape/_repo/folder.ts'
@@ -14,10 +16,19 @@ export type Part = Awaited<ReturnType<typeof borrow>>
 /** How the person vouches for a package file: a pin, or a proof of the author with their own trust file. */
 export type Evidence = { pin: string } | { proof: string; trust: string }
 
-/** The source as bytes. A folder is packed in memory: its own manifest digest is the pin. */
+/**
+ * The source as bytes. A folder is packed in memory: its own manifest digest is the pin. A node gives the
+ * package of an expression that the person named by its closure ID. `address` is the node, for messages.
+ */
 export type Source =
   | { kind: 'folder'; path: string; data: Uint8Array<ArrayBuffer>; pin: string }
   | { kind: 'file'; path: string; data: Uint8Array<ArrayBuffer> }
+  | { kind: 'node'; address: string; data: Uint8Array<ArrayBuffer>; expression: Expression }
+
+/** The name of a source in a message. */
+export function sourceName(source: Source): string {
+  return source.kind === 'node' ? `the node at ${source.address}` : source.path
+}
 
 export async function readSource(path: string): Promise<Source> {
   const stat = lstatSync(path, { throwIfNoEntry: false })
@@ -28,6 +39,38 @@ export async function readSource(path: string): Promise<Source> {
     return { kind: 'folder', path, data: packed.data, pin: packed.id }
   }
   return { kind: 'file', path, data: readLimited(path, MAX_BYTES, 'package') }
+}
+
+/** The hex digits of an ID such as `sha256:<hex>` or `stmt1:<hex>`. */
+const hexOf = (id: string) => id.slice(id.indexOf(':') + 1)
+
+/**
+ * Gets the record of an expression and the package that holds it from a node. With `proof`, it also gets the
+ * release proof. Nothing here is trusted: the shared reader checks the bytes, and the caller compares the
+ * closure ID.
+ */
+export async function readNode(
+  node: NodeClient,
+  id: string,
+  proof: boolean,
+): Promise<{ source: Extract<Source, { kind: 'node' }>; proof?: string }> {
+  const expression = await node.expression(id)
+  if (!expression) throw new Failure('The node has no expression with this ID.')
+  const repo = '/api/v1/repos/' + encodeURIComponent(expression.repo)
+  const data = await node.download(
+    `${repo}/packages/${hexOf(expression.manifest)}.scape`,
+    'the package',
+    MAX_BYTES,
+    TRANSFER_TIMEOUT,
+  )
+  const source = { kind: 'node' as const, address: node.address, data, expression }
+  if (!proof) return { source }
+  const bytes = await node.download(`${repo}/proofs/${hexOf(expression.release)}.proof.json`, 'the proof', MAX_PROOF)
+  try {
+    return { source, proof: text(bytes) }
+  } catch {
+    throw new Failure(`The node at ${node.address} sends a proof that is not UTF-8 text.`)
+  }
 }
 
 /** Reads a proof or a trust file as text, with the cap of the proof reader. */
@@ -51,6 +94,7 @@ export async function selectPart(
   try {
     return await borrow(source.data, entry, from)
   } catch (error) {
-    throw new Failure(`${entry} cannot be borrowed from ${source.path}: ${reason(error)}`)
+    // A reason can quote the source.
+    throw new Failure(`${entry} cannot be borrowed from ${sourceName(source)}: ${plain(reason(error))}`)
   }
 }

@@ -86,6 +86,14 @@ xpscapes borrow ../other-scape synth/veil
 
 The command copies the entry and each entry and media file that it reads. It shows the changes before it writes. It refuses to change a file of your Scape unless you add `--replace`. It writes a record of the source into `statements/`. The record travels in each later package, so the credit stays with the work. See [Try an expression in another Scape](../apps/player/reuse.md) for static and dynamic references.
 
+You can also borrow one expression from a node by its ID:
+
+```sh
+xpscapes borrow closure1:<64 hex digits> --node https://node.example.org --dry-run
+```
+
+The ID is the SHA-256 of the meaning of the entry, of what it reads and of its context. The tool gets the package from the node and calculates the ID again on this computer. When the node sends another expression, the tool refuses it and writes nothing. So you need no trust in the node for the meaning. With `--trust <your trust file>` the tool also checks the release proof of the owners, and the reference is dynamic.
+
 ## Make a release
 
 ```sh
@@ -142,7 +150,7 @@ You sign the grant with your hardware key. The agent signs each draft with its k
 
 - A command that changes the key log with the recovery key: remove a lost device, add a new one.
 - A new policy version that the old owners approve, to change the owners of a project.
-- `borrow` from a node by the closure ID, with the check done on this computer.
+- A closure ID that also covers the extension of each media file. A node can send a package with another extension of a media file under the same ID.
 - Screens (`public/screens/`) in a package that the tool writes.
 - A lock that the tool and the companion app share for `inbox/state.json`.
 - The newer key log of a co-owner sent to a node for a repository that exists already.

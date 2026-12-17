@@ -14,9 +14,11 @@ import { dirname, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   KEYLOG_NAMESPACE,
+  MAX_BYTES,
   RELEASE_NAMESPACE,
   encodeEntry,
   encodeRelease,
+  pack,
   readIdeas,
   recordId,
   unpack,
@@ -24,6 +26,7 @@ import {
 } from '../../deps.ts'
 import { start } from '../../main.ts'
 import { testEnv, type TestEnv } from '../../testing.ts'
+import { expressionRecord, standIn, type StandIn } from './testing.ts'
 import { inceptionEntry } from '../identity/_domain/entry.ts'
 import { writeCheckpoint } from '../identity/_repo/home.ts'
 import { signChecked } from '../identity/_services/signer.ts'
@@ -76,6 +79,15 @@ const run = (...argv: string[]) => start(['borrow', ...argv], { ...t.env, cwd: h
 const output = () => JSON.parse(t.io.stdout.splice(0).join('\n'))
 const errors = () => t.io.stderr.splice(0).join('\n')
 const records = () => readdirSync(join(host, 'statements')).filter((name) => name.startsWith('borrow-'))
+/** The UTF-8 bytes of a text. */
+const encode = (value: string) => new TextEncoder().encode(value)
+/** The hex digits of an ID such as `sha256:<hex>`. */
+const hex = (value: string) => value.slice(value.indexOf(':') + 1)
+/** The command with the network of this computer, for a stand-in node on 127.0.0.1. */
+const fromNode = (...argv: string[]) =>
+  start(['borrow', ...argv], { ...t.env, cwd: host, fetch: (input, init) => globalThis.fetch(input, init) })
+/** A message for a person shows no stack trace. */
+const noStack = (text: string) => expect(text).not.toMatch(/\n\s+at /)
 
 beforeEach(() => {
   t = testEnv()
@@ -467,6 +479,108 @@ describe('xpscapes borrow of a signed release', () => {
     expect(snapshot(host)).toEqual(before)
   })
 
+  describe('by closure ID from a node, with --trust', () => {
+    let node: StandIn
+    beforeEach(async () => {
+      node = await standIn()
+    })
+    afterEach(() => node.stop())
+
+    type Signed = Awaited<ReturnType<Awaited<ReturnType<typeof owner>>['release']>>
+    /**
+     * Serves a signed release under a record of control/glow. The record says what the node wants: here a
+     * release, a sequence, a project and a branch that the proof does not carry.
+     */
+    const serveRelease = async (signed: Signed) => {
+      const claimed = 'stmt1:' + '9'.repeat(64)
+      const record: Record<string, unknown> = {
+        ...(await expressionRecord(await packFolder(source), 'control/glow', {
+          repo: 'dawn',
+          release: claimed,
+          sequence: 9,
+          project: 'project1:evil',
+          branch: 'branch1:evil',
+        })),
+        manifest: signed.manifest,
+      }
+      const id = String(record.id)
+      node.set(`/api/v1/expressions/${id}`, { status: 200, body: record })
+      node.set(`/api/v1/repos/dawn/packages/${hex(signed.manifest)}.scape`, {
+        status: 200,
+        raw: readFileSync(signed.file),
+      })
+      node.set(`/api/v1/repos/dawn/proofs/${hex(claimed)}.proof.json`, { status: 200, raw: readFileSync(signed.proof) })
+      return { id, record }
+    }
+
+    it('takes project, branch, release and sequence from the proof, never from the record of the node', async () => {
+      const { trust, release } = await owner()
+      const r0 = await release('r0', null, 0)
+      const { id } = await serveRelease(r0)
+      expect(await fromNode(id, '--node', node.url, '--trust', trust, '--json'), errors()).toBe(0)
+      const result = output()
+      expect(result.reference).toEqual({
+        mode: '@dynamic',
+        entry: 'control/glow',
+        manifest: r0.manifest,
+        closure: id,
+        project,
+        branch,
+        release: r0.id,
+        sequence: 0,
+      })
+      expect(readFileSync(join(host, result.record), 'utf8')).not.toMatch(/evil|9999/)
+    })
+
+    it('refuses an older release than the one that this person accepted or holds a record of', async () => {
+      const { trust, release } = await owner()
+      const r0 = await release('r0', null, 0)
+      writeFile(join(source, 'content/other.pal'), '2\n')
+      const r1 = await release('r1', r0.id, 1)
+      const { id } = await serveRelease(r0)
+
+      // verify --accept took release 1.
+      writeCheckpoint(t.env.home, project, branch, {
+        id: r1.id,
+        sequence: 1,
+        manifest: r1.manifest,
+        updatedAt: '2026-12-17T00:00:00.000Z',
+      })
+      const before = snapshot(t.dir)
+      expect(await fromNode(id, '--node', node.url, '--trust', trust)).toBe(1)
+      expect(errors()).toMatch(/rollback/)
+      expect(snapshot(t.dir)).toEqual(before)
+
+      // This Scape holds a record of release 1 of another entry, and the home folder has no checkpoint.
+      rmSync(join(t.env.home, 'releases'), { recursive: true, force: true })
+      expect(await run(r1.file, 'other', '--proof', r1.proof, '--trust', trust), errors()).toBe(0)
+      t.io.stdout.splice(0)
+      const held = snapshot(host)
+      expect(await fromNode(id, '--node', node.url, '--trust', trust)).toBe(1)
+      expect(errors()).toMatch(/rollback/)
+      expect(snapshot(host)).toEqual(held)
+    })
+
+    it('refuses a release of the ID whose closure differs, and writes nothing with --dry-run', async () => {
+      const { trust, release } = await owner()
+      const r0 = await release('r0', null, 0)
+      const { id, record } = await serveRelease(r0)
+      const before = [snapshot(host), existsSync(t.env.home) && snapshot(t.env.home)]
+      expect(await fromNode(id, '--node', node.url, '--trust', trust, '--dry-run'), errors()).toBe(0)
+      expect(node.requests).toHaveLength(3)
+      expect([snapshot(host), existsSync(t.env.home) && snapshot(t.env.home)]).toEqual(before)
+
+      // Another signed release whose control/glow reads another word, served under the same ID.
+      writeFile(join(source, 'content/words/swell.pal'), SWELL.replace('0.35', '0.4'))
+      const r1 = await release('r1', r0.id, 1)
+      expect((await serveRelease(r1)).id).not.toBe(id)
+      node.set(`/api/v1/expressions/${id}`, { status: 200, body: { ...record, manifest: r1.manifest } })
+      expect(await fromNode(id, '--node', node.url, '--trust', trust)).toBe(1)
+      expect(errors()).toContain('The node sent another expression than the one that you asked for.')
+      expect([snapshot(host), existsSync(t.env.home) && snapshot(t.env.home)]).toEqual(before)
+    })
+  })
+
   it('updates an entry whose record is older than the last release of the branch', async () => {
     const { trust, release } = await owner()
     const r0 = await release('r0', null, 0)
@@ -488,6 +602,234 @@ describe('xpscapes borrow of a signed release', () => {
     expect(await run(r2.file, 'control/glow', '--proof', r2.proof, '--trust', trust, '--replace', '--json')).toBe(0)
     expect(output()).toMatchObject({ update: 'available', changed: ['words/swell'], reference: { sequence: 2 } })
     expect(readFileSync(join(host, 'content/words/swell.pal'), 'utf8')).toContain('0.4')
+  })
+})
+
+describe('xpscapes borrow <closure1:...> from a node', () => {
+  let node: StandIn
+  let id: string
+  let manifest: string
+  let good: Record<string, unknown>
+  const fields = {
+    repo: 'dawn',
+    release: 'stmt1:' + 'c'.repeat(64),
+    sequence: 0,
+    project: 'project1:dawn',
+    branch: 'branch1:main',
+  }
+  /** Serves a record and a package at the paths of the node. */
+  const serve = (record: Record<string, unknown>, data: Uint8Array, at = String(record.manifest)) => {
+    node.set(`/api/v1/expressions/${id}`, { status: 200, body: record })
+    node.set(`/api/v1/repos/${String(record.repo)}/packages/${hex(at)}.scape`, { status: 200, raw: data })
+  }
+
+  beforeEach(async () => {
+    node = await standIn()
+    const packed = await packFolder(source)
+    manifest = packed.id
+    good = await expressionRecord(packed, 'control/glow', fields)
+    id = String(good.id)
+    serve(good, packed.data)
+  })
+  afterEach(() => node.stop())
+
+  /** Serves the package of the source with some files changed, with a record that is consistent with it. */
+  const altered = async (change: (files: Map<string, Uint8Array<ArrayBuffer>>) => void) => {
+    const packed = await packFolder(source)
+    const files = new Map((await unpack(packed.data, packed.id)).files)
+    change(files)
+    const evil = await pack(files)
+    serve({ ...good, manifest: evil.id }, evil.data)
+  }
+
+  it('refuses each package whose closure is not the ID, and writes nothing', async () => {
+    const changes: Record<string, (files: Map<string, Uint8Array<ArrayBuffer>>) => void> = {
+      'one changed entry': (files) => files.set('content/words/swell.pal', encode(SWELL.replace('0.35', '0.36'))),
+      'a media file with the name of the word': (files) => {
+        files.delete('content/words/swell.pal')
+        files.set('content/words/swell.wav', new Uint8Array([1, 2, 3]))
+      },
+      'another language': (files) => files.set('scape.pal', encode('(scape "Dawn" :language 2)\n')),
+    }
+    const before = snapshot(t.dir)
+    for (const [name, change] of Object.entries(changes)) {
+      await altered(change)
+      expect(await fromNode(id, '--node', node.url), name).toBe(1)
+      const said = errors()
+      expect(said, name).toMatch(/another expression than the one that you asked for|cannot be borrowed from the node/)
+      noStack(said)
+    }
+    expect(t.io.stdout).toEqual([])
+    expect(snapshot(t.dir)).toEqual(before)
+  })
+
+  it('writes nothing at all with --dry-run, in this Scape and in the home folder', async () => {
+    const before = snapshot(t.dir)
+    expect(await fromNode(id, '--node', node.url, '--dry-run'), errors()).toBe(0)
+    expect(t.io.stdout.splice(0).join('\n')).toContain('Dry run: nothing is written.')
+    expect(snapshot(t.dir)).toEqual(before)
+  })
+
+  it('copies the files and writes a static record whose closure is the ID', async () => {
+    expect(await fromNode(id, '--node', node.url, '--json'), errors()).toBe(0)
+    const result = output()
+    expect(result.reference).toEqual({ mode: '@static', entry: 'control/glow', manifest, closure: id })
+    expect(result).toMatchObject({ node: node.url, repo: 'dawn', added: ['control/glow', 'words/swell'] })
+    expect(readFileSync(join(host, 'content/control/glow.pal'), 'utf8')).toBe('(swell)\n')
+    expect(readFileSync(join(host, 'content/words/swell.pal'), 'utf8')).toBe(SWELL)
+    expect(existsSync(join(host, 'content/other.pal'))).toBe(false)
+    const [name] = records()
+    expect(readFileSync(join(host, 'statements', name!), 'utf8')).toBe(
+      `{"borrowed":true,"mode":"@static","entry":"control/glow","manifest":"${manifest}","closure":"${id}"}`,
+    )
+    // The tool asks for the record and the package, and for nothing else.
+    expect(node.requests).toEqual([
+      `GET /api/v1/expressions/${id}`,
+      `GET /api/v1/repos/dawn/packages/${hex(manifest)}.scape`,
+    ])
+    // The plan names the node and the repository.
+    expect(await fromNode(id, '--node', node.url, '--dry-run')).toBe(0)
+    const shown = t.io.stdout.splice(0).join('\n')
+    expect(shown).toContain(`Borrow from ${node.url}`)
+    expect(shown).toContain('Repo      dawn')
+  })
+
+  it('shows the plan with --dry-run, makes the requests and writes nothing', async () => {
+    const before = snapshot(host)
+    expect(await fromNode(id, '--node', node.url, '--dry-run', '--json'), errors()).toBe(0)
+    expect(output()).toMatchObject({ added: ['control/glow', 'words/swell'], manifest: null, node: node.url })
+    expect(node.requests).toHaveLength(2)
+    expect(snapshot(host)).toEqual(before)
+  })
+
+  it('refuses a package of another Scape with the same entry name and writes nothing', async () => {
+    const other = join(t.dir, 'other')
+    scape(other, '(scape "Other")\n', {
+      'content/control/glow.pal': '(swell)\n',
+      'content/words/swell.pal': SWELL.replace('0.35', '0.4'),
+    })
+    const packed = await packFolder(other)
+    // The record of the node is consistent with the other package. Only the ID that the person gave differs.
+    serve({ ...good, manifest: packed.id }, packed.data)
+    const before = snapshot(host)
+    expect(await fromNode(id, '--node', node.url)).toBe(1)
+    const said = errors()
+    expect(said).toContain('The node sent another expression than the one that you asked for. Nothing was written.')
+    noStack(said)
+    expect(snapshot(host)).toEqual(before)
+  })
+
+  it('refuses a record whose manifest does not match the package', async () => {
+    const wrong = 'sha256:' + '1'.repeat(64)
+    serve({ ...good, manifest: wrong }, (await packFolder(source)).data, wrong)
+    const before = snapshot(host)
+    expect(await fromNode(id, '--node', node.url)).toBe(1)
+    const said = errors()
+    expect(said).toContain(`control/glow cannot be borrowed from the node at ${node.url}`)
+    noStack(said)
+    expect(snapshot(host)).toEqual(before)
+  })
+
+  it('refuses a record with a field of the wrong form, with a plain message', async () => {
+    const { release: _release, ...missing } = good
+    const cases: [Record<string, unknown>, string][] = [
+      [{ ...good, entry: '../Control' }, 'entry'],
+      [{ ...good, entry: 7 }, 'entry'],
+      [{ ...good, manifest: 'abc' }, 'manifest'],
+      [{ ...good, repo: 'dawn/other' }, 'repo'],
+      [{ ...good, repo: 'a..b' }, 'repo'],
+      [{ ...good, repo: '..' }, 'repo'],
+      [{ ...good, release: 'stmt1:short' }, 'release'],
+      [{ ...good, sequence: -1 }, 'sequence'],
+      [{ ...good, sequence: '0' }, 'sequence'],
+      [{ ...good, project: 'x\u001b[2J' }, 'project'],
+      [{ ...good, branch: 'b'.repeat(513) }, 'branch'],
+      [missing, 'release'],
+    ]
+    const before = snapshot(host)
+    for (const [record, field] of cases) {
+      node.set(`/api/v1/expressions/${id}`, { status: 200, body: record })
+      node.requests.length = 0
+      expect(await fromNode(id, '--node', node.url), field).toBe(1)
+      const said = errors()
+      expect(said).toContain(`The node gives the expression ${id} in a form that this tool cannot read`)
+      expect(said).toContain(`The field ${field}`)
+      expect(said).not.toContain('\u001b')
+      noStack(said)
+      // The tool asks for no package from a record that it cannot read.
+      expect(node.requests).toHaveLength(1)
+    }
+    expect(snapshot(host)).toEqual(before)
+  })
+
+  it('refuses an ID that the node does not have, and an answer that is not JSON', async () => {
+    const absent = 'closure1:' + 'd'.repeat(64)
+    expect(await fromNode(absent, '--node', node.url)).toBe(1)
+    expect(errors()).toContain('The node has no expression with this ID.')
+    node.set(`/api/v1/expressions/${id}`, { status: 200, raw: Buffer.from('<html>hello</html>') })
+    expect(await fromNode(id, '--node', node.url)).toBe(1)
+    const said = errors()
+    expect(said).toContain('in a form that this tool cannot read')
+    noStack(said)
+    expect(records()).toEqual([])
+  })
+
+  it('refuses a package with a Content-Length over the limit before it reads the body', async () => {
+    node.set(`/api/v1/repos/dawn/packages/${hex(manifest)}.scape`, {
+      status: 200,
+      headers: { 'content-length': String(MAX_BYTES + 1) },
+      hold: true,
+    })
+    const before = snapshot(host)
+    expect(await fromNode(id, '--node', node.url)).toBe(1)
+    expect(errors()).toContain('The answer is too large')
+    expect(snapshot(host)).toEqual(before)
+  })
+
+  it('never follows a redirect to another host', async () => {
+    node.set(`/api/v1/expressions/${id}`, {
+      status: 302,
+      headers: { location: `http://example.invalid/api/v1/expressions/${id}` },
+    })
+    const sent: string[] = []
+    const code = await start(['borrow', id, '--node', node.url], {
+      ...t.env,
+      cwd: host,
+      fetch: (input, init) => {
+        sent.push(String(input))
+        return globalThis.fetch(input, init)
+      },
+    })
+    expect(code).toBe(1)
+    expect(errors()).toContain('gives no usable answer')
+    expect(sent).toEqual([`${node.url}/api/v1/expressions/${encodeURIComponent(id)}`])
+    expect(records()).toEqual([])
+  })
+
+  it('is a wrong use with plain http to another computer, with --pin or --proof, or with a second name', async () => {
+    expect(await fromNode(id, '--node', 'http://example.com')).toBe(2)
+    expect(errors()).toContain('must use https')
+    expect(await fromNode(id, '--node', node.url, '--pin', manifest)).toBe(2)
+    expect(await fromNode(id, '--node', node.url, '--proof', 'p.json', '--trust', 't.json')).toBe(2)
+    expect(errors()).toContain('--pin and --proof do not go with a closure ID')
+    expect(await fromNode(id, 'control/glow', '--node', node.url)).toBe(2)
+    expect(await fromNode(source, 'control/glow', '--node', node.url)).toBe(2)
+    expect(errors()).toContain('--node goes with a closure ID')
+    expect(await fromNode('--list', '--node', node.url)).toBe(2)
+    expect(node.requests).toEqual([])
+    expect(readdirSync(join(host, 'statements'))).toEqual(['note.json'])
+  })
+
+  it('needs --node when this computer holds no identity, else takes the first node of the identity', async () => {
+    expect(await fromNode(id)).toBe(2)
+    expect(errors()).toContain('--node <address>')
+    expect(node.requests).toEqual([])
+
+    const init = ['init', '--key', t.hardware('a').path, '--recovery', t.software('paper').path + '.pub']
+    expect(await start([...init, '--node', node.url], t.env), errors()).toBe(0)
+    t.io.stdout.splice(0)
+    expect(await fromNode(id, '--json'), errors()).toBe(0)
+    expect(output()).toMatchObject({ node: node.url, reference: { closure: id } })
   })
 })
 

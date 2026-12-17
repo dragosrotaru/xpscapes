@@ -1,21 +1,32 @@
 import { resolve } from 'node:path'
 import { audition } from '../../deps.ts'
-import { readArgs } from '../shared/args.ts'
+import { readArgs, type Args } from '../shared/args.ts'
 import type { Command, Env } from '../shared/_domain/env.ts'
 import { EXIT, Failure, reason, wrongUse } from '../shared/_domain/failure.ts'
-import { MANIFEST } from '../shared/_domain/shape.ts'
+import { CLOSURE, MANIFEST } from '../shared/_domain/shape.ts'
 import { report } from '../shared/_services/io.ts'
 import { packFolder } from '../package/pack.ts'
 import { findScape } from '../scape/_repo/folder.ts'
-import { readCheckpoint, samePolicy } from '../identity/_repo/home.ts'
+import { hasIdentity, loadIdentity, readCheckpoint, samePolicy } from '../identity/_repo/home.ts'
+import { nodeAddress } from '../identity/_schemas/config.ts'
+import { nodeClient } from '../publish/_services/node.ts'
 import { trustFromJson } from '../release/_schemas/proof.ts'
 import { plain } from '../shared/_domain/plain.ts'
 import { describeReference, latestDynamic, readReference, recordName, type Reference } from './_domain/reference.ts'
 import { applyWrites, contentName, planWrites } from './_repo/content.ts'
 import { checkRecordTarget, listRecords, writeRecord, type Listed } from './_repo/records.ts'
-import { readEvidence, readSource, selectPart, type Evidence } from './_services/source.ts'
+import {
+  readEvidence,
+  readNode,
+  readSource,
+  selectPart,
+  type Evidence,
+  type Part,
+  type Source,
+} from './_services/source.ts'
 
 const USAGE = `xpscapes borrow <source> <entry> [--pin <sha256:...>] [--proof <file> --trust <file>] [--replace] [--dry-run] [--json]
+xpscapes borrow <closure1:...> --node <address> [--trust <file>] [--replace] [--dry-run] [--json]
 xpscapes borrow --list [--json]
 
 Copies one entry from another Scape into the Scape in this folder, with each entry and media file that it reads.
@@ -26,6 +37,14 @@ A .scape file needs one of two kinds of evidence:
   --pin <sha256:...>              The manifest digest from a source that you trust. The reference is static.
   --proof <file> --trust <file>   The release proof of the author and your OWN trust file. The reference is
                                   dynamic: a later release of the same branch can update it.
+
+<closure1:...> is the ID of one expression: the SHA-256 of the meaning of the entry, of what it reads and of
+its context. Comments and layout are not part of the meaning. The tool gets the package from the node and
+calculates the ID again on this computer. When the node sends another expression, the tool refuses it and
+writes nothing. The reference is static.
+  --node <address>   A node that has the expression. Without it, the tool uses the first node of your identity.
+  --trust <file>     Your OWN trust file. The tool also checks the release proof from the node. The reference
+                     is then dynamic.
 
 The command shows the reference, the files to add and the files that change before it writes.
   --dry-run   Show the changes and write nothing.
@@ -122,6 +141,100 @@ function withCheckpoint(
   return { text: JSON.stringify(marked), project, branch, checkpoint }
 }
 
+/** The trust of the person for a dynamic borrow, with the records of this Scape. It reads no proof. */
+type Prepared = { trust: ReturnType<typeof withCheckpoint>; references: Reference[] }
+
+function prepareDynamic(env: Env, root: string, trustPath: string): Prepared {
+  const { records, faults } = listRecords(root)
+  const fault = faults[0]
+  if (fault)
+    throw new Failure(`${plain(fault.file)} is not a valid borrow record: ${fault.reason} Run xpscapes borrow --list.`)
+  const trust = withCheckpoint(env, readEvidence(resolve(env.cwd, trustPath), 'trust file'), records)
+  return { trust, references: records.map((item) => item.reference) }
+}
+
+/** The part that the shared reader selects, and how it relates to the last record of the same entry. */
+type Selected = { part: Part; update: Part['update'] }
+
+async function selectDynamic(source: Source, entry: string, proof: string, prepared: Prepared): Promise<Selected> {
+  const { trust, references } = prepared
+  // The shared reader accepts only the release of the last record of this entry or its direct successor.
+  const last = latestDynamic(references, trust.project, trust.branch, entry)
+  // Another entry or verify --accept can be at a newer release of the branch. Then the record of this entry
+  // has no direct successor that the reader accepts, and the checkpoint keeps the chain. The record of this
+  // entry is the base of the chain only at the checkpoint.
+  const follows = !last || !trust.checkpoint || last.sequence >= trust.checkpoint.sequence
+  const part = await selectPart(source, entry, { proof, trust: trust.text }, follows ? last : undefined)
+  const update = follows || !last ? part.update : last.closure === part.reference.closure ? 'unchanged' : 'available'
+  return { part, update }
+}
+
+/** A borrow from a Scape folder or a .scape file. */
+async function fromFiles(env: Env, args: Args, root: string, sourceArg: string, entry: string): Promise<Selected> {
+  const given = evidenceOf(args.text('pin'), args.text('proof'), args.text('trust'))
+  const source = await readSource(resolve(env.cwd, sourceArg))
+  let evidence: Evidence
+  if (source.kind === 'folder') {
+    if (given !== undefined && !('pin' in given))
+      throw wrongUse('A Scape folder needs no proof: its own manifest is the pin. Give --proof with a .scape file.')
+    evidence = given ?? { pin: source.pin }
+  } else {
+    if (given === undefined)
+      throw wrongUse(
+        `Tell how you trust ${sourceArg}. Give --pin with the manifest digest from a source that you trust, ` +
+          'or give --proof with the proof of the author and --trust with your own trust file.',
+      )
+    if (!('pin' in given)) {
+      const prepared = prepareDynamic(env, root, given.trust)
+      return selectDynamic(source, entry, readEvidence(resolve(env.cwd, given.proof), 'proof file'), prepared)
+    }
+    evidence = given
+  }
+  const part = await selectPart(source, entry, evidence)
+  return { part, update: part.update }
+}
+
+/** The node of a borrow by closure ID. A wrong --node is a wrong use of the command. */
+async function chooseNode(env: Env, chosen: string | undefined): Promise<string> {
+  if (chosen !== undefined) {
+    try {
+      return nodeAddress(chosen)
+    } catch (error) {
+      throw wrongUse(plain(reason(error)))
+    }
+  }
+  const first = hasIdentity(env.home) ? (await loadIdentity(env.home)).config.nodes[0] : undefined
+  if (first === undefined) throw wrongUse('Name a node that has the expression: --node <address>.')
+  return first
+}
+
+/**
+ * A borrow by closure ID from a node. The node gives the package, and the shared reader calculates the closure
+ * ID of the entry on this computer. Only the ID that the person gave passes: so the node needs no trust.
+ */
+async function fromNode(
+  env: Env,
+  root: string,
+  id: string,
+  address: string,
+  trustPath?: string,
+): Promise<Selected & { repo: string }> {
+  // Read the local files first: a fault there needs no request.
+  const prepared = trustPath === undefined ? undefined : prepareDynamic(env, root, trustPath)
+  const { source, proof } = await readNode(nodeClient(env.fetch, address), id, prepared !== undefined)
+  const { entry, manifest } = source.expression
+  let selected: Selected
+  if (prepared && proof !== undefined) selected = await selectDynamic(source, entry, proof, prepared)
+  else {
+    const part = await selectPart(source, entry, { pin: manifest })
+    selected = { part, update: part.update }
+  }
+  // The check that makes the node harmless: another package, entry or context gives another ID.
+  if (selected.part.id !== id || selected.part.reference.closure !== id)
+    throw new Failure('The node sent another expression than the one that you asked for. Nothing was written.')
+  return { ...selected, repo: source.expression.repo }
+}
+
 export const run: Command = async (argv: readonly string[], env: Env) => {
   const args = readArgs(
     argv,
@@ -131,6 +244,7 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
       pin: { type: 'string' },
       proof: { type: 'string' },
       trust: { type: 'string' },
+      node: { type: 'string' },
       replace: { type: 'boolean' },
       'dry-run': { type: 'boolean' },
       list: { type: 'boolean' },
@@ -142,59 +256,48 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
   if (args.flag('list')) {
     if (
       args.positionals.length ||
-      ['pin', 'proof', 'trust'].some((name) => args.text(name) !== undefined) ||
+      ['pin', 'proof', 'trust', 'node'].some((name) => args.text(name) !== undefined) ||
       args.flag('replace') ||
       args.flag('dry-run')
     )
       throw wrongUse('Give --list alone, or with --json.\n' + USAGE)
     return list(env, json)
   }
-  const [sourceArg, entry] = args.positionals
-  if (sourceArg === undefined || entry === undefined) throw wrongUse(USAGE)
+  const [first, second] = args.positionals
+  if (first === undefined) throw wrongUse(USAGE)
 
-  const root = findScape(env.cwd)
-  const given = evidenceOf(args.text('pin'), args.text('proof'), args.text('trust'))
-  const source = await readSource(resolve(env.cwd, sourceArg))
-  let evidence: Evidence
-  let last: Parameters<typeof selectPart>[3]
-  // The record of this entry is the base of the chain only at the checkpoint. Else the checkpoint is the base.
-  let follows = true
-  if (source.kind === 'folder') {
-    if (given !== undefined && !('pin' in given))
-      throw wrongUse('A Scape folder needs no proof: its own manifest is the pin. Give --proof with a .scape file.')
-    evidence = given ?? { pin: source.pin }
-  } else {
-    if (given === undefined)
+  if (CLOSURE.test(first)) {
+    if (second !== undefined) throw wrongUse('Give the closure ID alone: the node tells which entry it is.\n' + USAGE)
+    if (args.text('pin') !== undefined || args.text('proof') !== undefined)
       throw wrongUse(
-        `Tell how you trust ${sourceArg}. Give --pin with the manifest digest from a source that you trust, ` +
-          'or give --proof with the proof of the author and --trust with your own trust file.',
+        '--pin and --proof do not go with a closure ID: the ID itself is the check. ' +
+          'Give --trust with your own trust file for a dynamic reference.',
       )
-    if ('pin' in given) evidence = given
-    else {
-      const { records, faults } = listRecords(root)
-      const fault = faults[0]
-      if (fault)
-        throw new Failure(
-          `${plain(fault.file)} is not a valid borrow record: ${fault.reason} Run xpscapes borrow --list.`,
-        )
-      const proof = readEvidence(resolve(env.cwd, given.proof), 'proof file')
-      const trust = withCheckpoint(env, readEvidence(resolve(env.cwd, given.trust), 'trust file'), records)
-      evidence = { proof, trust: trust.text }
-      // The shared reader accepts only the release of the last record of this entry or its direct successor.
-      last = latestDynamic(
-        records.map((item) => item.reference),
-        trust.project,
-        trust.branch,
-        entry,
-      )
-      // Another entry or verify --accept can be at a newer release of the branch. Then the record of this entry
-      // has no direct successor that the reader accepts, and the checkpoint keeps the chain.
-      follows = !last || !trust.checkpoint || last.sequence >= trust.checkpoint.sequence
-    }
+    const address = await chooseNode(env, args.text('node'))
+    const root = findScape(env.cwd)
+    const selected = await fromNode(env, root, first, address, args.text('trust'))
+    return finish(env, args, root, selected, { name: address, node: { node: address, repo: selected.repo } })
   }
+  if (args.text('node') !== undefined)
+    throw wrongUse('--node goes with a closure ID: xpscapes borrow <closure1:...> --node <address>.')
+  if (second === undefined) throw wrongUse(USAGE)
+  const root = findScape(env.cwd)
+  return finish(env, args, root, await fromFiles(env, args, root, first, second), { name: first })
+}
 
-  const part = await selectPart(source, entry, evidence, follows ? last : undefined)
-  const update = follows || !last ? part.update : last.closure === part.reference.closure ? 'unchanged' : 'available'
+/**
+ * The steps after the selection, the same for each source: the audition against this Scape, the plan before
+ * any write, the refusal of a changed file without --replace, the record and the pack of the folder.
+ */
+async function finish(
+  env: Env,
+  args: Args,
+  root: string,
+  { part, update }: Selected,
+  from: { name: string; node?: { node: string; repo: string } },
+): Promise<number> {
+  const json = args.flag('json')
+  const entry = part.reference.entry
   const reference: Reference = part.reference
   // The record must pass its own reader: a later --list shows it.
   const recordTarget = checkRecordTarget(root, reference)
@@ -209,7 +312,8 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
   try {
     trial = await audition(host.data, part)
   } catch (error) {
-    throw new Failure(`${entry} does not fit this Scape: ${reason(error)}`)
+    // A reason can quote the source.
+    throw new Failure(`${entry} does not fit this Scape: ${plain(reason(error))}`)
   }
   const plan = planWrites(root, part.files, host.paths)
   const record = recordTarget.file
@@ -224,12 +328,14 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
     contextChanged: trial.contextChanged,
     record,
     manifest: null as string | null,
+    ...from.node,
   }
 
   // Show what the borrow does before the first write.
   if (!json) {
     const added = pathsOf(trial.added)
-    const lines = [`Borrow from ${sourceArg}`, ...describeReference(reference).map((line) => '  ' + line)]
+    const lines = [`Borrow from ${from.name}`, ...describeReference(reference).map((line) => '  ' + line)]
+    if (from.node) lines.push(`  Repo      ${from.node.repo}`)
     if (update !== 'selected') lines.push(`  Update    ${update}`)
     lines.push(added.length ? 'Files to add:' : 'No files to add.', ...added.map((path) => '  ' + path))
     if (trial.changed.length) {
@@ -260,9 +366,12 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
   try {
     after = await packFolder(root)
   } catch (error) {
-    throw new Failure(`The files are written, but this Scape does not pack now: ${reason(error)} Check the files.`)
+    // A reason can quote a borrowed file.
+    throw new Failure(
+      `The files are written, but this Scape does not pack now: ${plain(reason(error))} Check the files.`,
+    )
   }
-  for (const fault of after.faults) env.io.err('Check ' + fault)
+  for (const fault of after.faults) env.io.err('Check ' + plain(fault))
   result.manifest = after.id
   report(env.io, json, result, [
     done.written.length || done.removed.length
