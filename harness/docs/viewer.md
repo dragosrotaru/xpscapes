@@ -21,7 +21,7 @@ node harness/tools/package.ts verify night.scape night.proof.json my-trust.json
 ```
 
 - The proof is a JSON object with `bytes` (the release bytes in base64) and `signatures` (a list of `{person, key, signature}`). Each signature covers the release that names the manifest. The proof travels outside that manifest.
-- Your JSON trust file has `project`, `branch`, `policy` (an object with `id`, `owners`, `threshold` and the matching `version` for a versioned policy) and `logs`. Each log is a list of signed entries in order. Each entry has base64 `bytes` and a list of signature strings in `signatures`. Use the latest logs you trust. You can include `checkpoint` with the `id` and `sequence` of the last release you accepted on this branch.
+- Your JSON trust file has `project`, `branch`, `policy` (an object with `id`, `owners`, `threshold`, the matching `version` for a versioned policy, and optional `requiredSuites`: the key types that each approving owner must also sign with, such as a post-quantum key type) and `logs`. Each log is a list of signed entries in order. Each entry has base64 `bytes` and a list of signature strings in `signatures`. Use the latest logs you trust. You can include `checkpoint` with the `id` and `sequence` of the last release you accepted on this branch.
 - With a checkpoint the reader accepts the same release or its direct successor. It stops on missing links, rollback or conflict. It never advances the checkpoint for you. Even a valid offline release can have a newer version elsewhere.
 - The reader checks [public ideas](ideas.md) and shows parents before replies. Owner approval covers the selection. It does not identify each writer.
 

@@ -1,6 +1,7 @@
 import { verifyLog, type LogState, type Signed } from '../trust/keylog.ts'
 import { decodeRecord } from '../trust/record.ts'
 import { verifyRelease, type Release, type ReleaseSignature, type OwnerPolicy } from '../trust/release.ts'
+import { KEY_TYPES } from '../trust/sshsig.ts'
 import { readIdeas } from './ideas.ts'
 import { unpack } from './package.ts'
 
@@ -44,7 +45,7 @@ function signed(input: unknown): Signed {
   return { bytes: bytes(s.bytes), signatures: list(s.signatures, 16).map((x) => value(x)) }
 }
 function readPolicy(input: unknown): OwnerPolicy {
-  const p = fields(input, ['id', 'owners', 'threshold'], ['version'])
+  const p = fields(input, ['id', 'owners', 'threshold'], ['version', 'requiredSuites'])
   const version = p.version
   if (version !== undefined && (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1))
     throw Error('Invalid policy version.')
@@ -58,7 +59,10 @@ function readPolicy(input: unknown): OwnerPolicy {
     threshold > owners.length
   )
     throw Error('Invalid approval threshold or duplicate owner.')
-  return { id: value(p.id, 512), owners, threshold, version }
+  const requiredSuites = p.requiredSuites === undefined ? undefined : list(p.requiredSuites, 4).map((x) => value(x, 64))
+  if (requiredSuites?.some((suite) => !(KEY_TYPES as readonly string[]).includes(suite)))
+    throw Error('Invalid required suite.')
+  return { id: value(p.id, 512), owners, threshold, version, ...(requiredSuites ? { requiredSuites } : {}) }
 }
 function checkpointOf(input: unknown) {
   if (input === undefined) return undefined

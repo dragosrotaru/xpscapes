@@ -44,6 +44,7 @@ describe('a release of a branch with two owners', async () => {
   }
   const bytes = encodeRelease(release)
   const id = await recordId('stmt1', bytes)
+  const variant = (fields: Partial<Release>) => encodeRelease({ ...release, ...fields })
 
   it('needs both owners', async () => {
     const both = await verifyRelease(bytes, [sign(a, aLaptop, bytes), sign(b, bKey, bytes)], { logs, policy })
@@ -184,5 +185,56 @@ describe('a release of a branch with two owners', async () => {
       checkpoint: { id, sequence: 0 },
     })
     expect(goodRes).toMatchObject({ status: 'verified', freshness: 'next' })
+  })
+  it('checks the signatures before it reads the record', async () => {
+    const garbage = new TextEncoder().encode('not a record')
+    const signed = [sign(a, aLaptop, garbage), sign(b, bKey, garbage)]
+    // Good signatures over bytes that are no record: the reader reads them only after the signatures pass.
+    const read = await verifyRelease(garbage, signed, { logs, policy })
+    expect(read.status).toBe('invalid')
+    expect(read.reason).not.toMatch(/No signature/)
+    // No good signature: the reader never reads the bytes.
+    expect(await verifyRelease(garbage, [], { logs, policy })).toMatchObject({
+      status: 'invalid',
+      reason: expect.stringMatching(/No signature/),
+    })
+    expect((await verifyRelease(new Uint8Array(70_000), signed, { logs, policy })).reason).toMatch(/too large/)
+  })
+
+  it('needs the suites that the policy requires, and the package and source that the reader holds', async () => {
+    const both = [sign(a, aLaptop, bytes), sign(b, bKey, bytes)]
+    const pq = { ...policy, requiredSuites: ['ssh-mldsa44-ed25519@openssh.com'] }
+    expect((await verifyRelease(bytes, both, { logs, policy: pq })).status).toBe('invalid')
+    expect(
+      (await verifyRelease(bytes, both, { logs, policy: { ...policy, requiredSuites: ['not-a-key-type'] } })).status,
+    ).toBe('invalid')
+    expect((await verifyRelease(bytes, both, { logs, policy, expected: { manifest: release.manifest } })).status).toBe(
+      'verified',
+    )
+    expect(
+      (await verifyRelease(bytes, both, { logs, policy, expected: { manifest: 'sha256:' + 'f'.repeat(64) } })).status,
+    ).toBe('invalid')
+    const other = { algorithm: 'sha1' as const, id: 'b'.repeat(40) }
+    expect((await verifyRelease(bytes, both, { logs, policy, expected: { commit: other } })).status).toBe('invalid')
+  })
+
+  it('shows a fork and a jump, and accepts a resolution that both owners sign and that names both tips', async () => {
+    const tipA = variant({ sequence: 1, previous: id, manifest: 'sha256:' + 'a'.repeat(64) })
+    const tipB = variant({ sequence: 1, previous: id, manifest: 'sha256:' + 'b'.repeat(64) })
+    const idA = await recordId('stmt1', tipA)
+    const idB = await recordId('stmt1', tipB)
+    const signBoth = (b2: Uint8Array) => [sign(a, aLaptop, b2), sign(b, bKey, b2)]
+    const checkpoint = { id: idA, sequence: 1 }
+    expect((await verifyRelease(tipB, signBoth(tipB), { logs, policy, checkpoint })).freshness).toBe('conflict')
+    const jump = variant({ sequence: 9, previous: id })
+    expect((await verifyRelease(jump, signBoth(jump), { logs, policy, checkpoint })).freshness).toBe('newer')
+    const resolution = variant({ sequence: 2, previous: idA, resolves: [idA, idB] })
+    expect((await verifyRelease(resolution, [sign(a, aLaptop, resolution)], { logs, policy, checkpoint })).status).toBe(
+      'invalid',
+    )
+    expect(await verifyRelease(resolution, signBoth(resolution), { logs, policy, checkpoint })).toMatchObject({
+      status: 'verified',
+      freshness: 'next',
+    })
   })
 })

@@ -1,6 +1,6 @@
-import { signerAt, type LogState } from './keylog.ts'
+import { keyLine, signerAt, type LogState } from './keylog.ts'
 import { decodeRecord, encodeRecord, recordId, type Value } from './record.ts'
-import { readPublicKey, verifySignature } from './sshsig.ts'
+import { KEY_TYPES, readPublicKey, verifySignature } from './sshsig.ts'
 
 /**
  * A release: the version of a Scape that its owners approved. It names an exact manifest of files by its digest.
@@ -9,9 +9,18 @@ import { readPublicKey, verifySignature } from './sshsig.ts'
  * A release is valid when enough distinct owners signed it under the ownership policy that the reader already
  * accepted. Two devices of one person are one owner. An agent key is no device, so it can never approve.
  * A file cannot prove that no newer release exists, so freshness is a separate answer.
+ *
+ * This is the one release format of XP Scapes: one record (these fields, in the canonical bytes of
+ * [[record.ts]]), one signing rule (an SSHSIG of those exact bytes, namespace `xpscapes-release@1`, made by a
+ * device key of an owner) and one reader (`verifyRelease`). Each approving owner signs once for each suite that
+ * the head of their key log requires and for each suite that the accepted policy requires, so taking away a
+ * post-quantum signature leaves the release incomplete. The reader checks the signatures over the raw bytes
+ * before it reads the record.
  */
 
 export const RELEASE_NAMESPACE = 'xpscapes-release@1'
+/** A release record is small. A larger one is refused before any signature check. */
+export const MAX_RELEASE_BYTES = 64 * 1024
 
 export type Release = {
   v: 1
@@ -34,7 +43,14 @@ export type Release = {
   signers: { person: string; keylog: string }[]
 }
 
-export type OwnerPolicy = { id: string; version?: number; owners: readonly string[]; threshold: number }
+export type OwnerPolicy = {
+  id: string
+  version?: number
+  owners: readonly string[]
+  threshold: number
+  /** Key types that each approving owner must also sign with, as a post-quantum suite. */
+  requiredSuites?: readonly string[]
+}
 
 /** One signature of one owner: an SSHSIG of the release bytes made by a device key of the owner. */
 export type ReleaseSignature = { person: string; key: string; signature: string }
@@ -115,15 +131,58 @@ export async function verifyRelease(
     policy: OwnerPolicy
     /** The last release that this reader accepted for the branch. */
     checkpoint?: { id: string; sequence: number }
+    /** What the reader holds: the release must name this package and this source. */
+    expected?: { manifest?: string; commit?: { algorithm: 'sha1' | 'sha256'; id: string } }
   },
 ): Promise<ReleaseCheck> {
+  if (bytes.byteLength > MAX_RELEASE_BYTES)
+    return { status: 'invalid', reason: 'The release record is too large.', freshness: 'unknown' }
+  const id = await recordId('stmt1', bytes)
+  const required = options.policy.requiredSuites ?? []
+  if (
+    !Number.isSafeInteger(options.policy.threshold) ||
+    options.policy.threshold < 1 ||
+    options.policy.threshold > options.policy.owners.length ||
+    new Set(options.policy.owners).size !== options.policy.owners.length ||
+    required.some((suite) => !(KEY_TYPES as readonly string[]).includes(suite))
+  )
+    return { status: 'invalid', reason: 'The ownership policy is not valid.', id, freshness: 'unknown' }
+  // Verify before parse: check each signature over the raw bytes, with a key that is a device of the person.
+  const good: { person: string; key: string }[] = []
+  let unknown: string | undefined
+  for (const s of signatures) {
+    const log = options.logs.get(s.person)
+    if (!log) {
+      unknown = 'The reader does not have the key log of a signer.'
+      continue
+    }
+    let key: string
+    try {
+      key = keyLine(s.key)
+    } catch {
+      continue
+    }
+    if (!log.entries.some((e) => e.entry.devices.includes(key))) continue
+    const policy = { namespace: RELEASE_NAMESPACE, key: readPublicKey(key).blob, present: true, verified: true }
+    const result = await verifySignature(s.signature, bytes, policy)
+    if (result.status === 'valid') good.push({ person: s.person, key })
+    if (result.status === 'unsupported') unknown = result.reason
+  }
+  if (!good.length)
+    return unknown
+      ? { status: 'cannot-verify', reason: unknown, id, freshness: 'unknown' }
+      : { status: 'invalid', reason: 'No signature of a device of a known person is good.', id, freshness: 'unknown' }
   let release: Release
   try {
     release = decodeRelease(bytes)
   } catch (error) {
-    return { status: 'invalid', reason: error instanceof Error ? error.message : String(error), freshness: 'unknown' }
+    return {
+      status: 'invalid',
+      reason: error instanceof Error ? error.message : String(error),
+      id,
+      freshness: 'unknown',
+    }
   }
-  const id = await recordId('stmt1', bytes)
   const freshness = ((): ReleaseCheck['freshness'] => {
     const cp = options.checkpoint
     if (!cp) return 'unknown'
@@ -132,12 +191,11 @@ export async function verifyRelease(
     return release.sequence === cp.sequence + 1 && release.previous === cp.id ? 'next' : 'newer'
   })()
   const base = { id, manifest: release.manifest, freshness }
-  if (
-    !Number.isSafeInteger(options.policy.threshold) ||
-    options.policy.threshold < 1 ||
-    options.policy.threshold > options.policy.owners.length
-  )
-    return { status: 'invalid', reason: 'The ownership policy threshold must be at least 1.', ...base }
+  if (options.expected?.manifest !== undefined && release.manifest !== options.expected.manifest)
+    return { status: 'invalid', reason: 'The release names another package.', ...base }
+  const commit = options.expected?.commit
+  if (commit && (release.commit.algorithm !== commit.algorithm || release.commit.id !== commit.id))
+    return { status: 'invalid', reason: 'The release names another source commit.', ...base }
   if (release.policy !== options.policy.id)
     return { status: 'invalid', reason: 'The release claims another ownership policy.', ...base }
   if (options.policy.version !== undefined && (release.policyVersion ?? 0) < options.policy.version)
@@ -155,7 +213,6 @@ export async function verifyRelease(
       freshness: 'conflict',
     }
   const approved = new Set<string>()
-  let unknown: string | undefined
   for (const { person, keylog } of release.signers) {
     if (!options.policy.owners.includes(person) || approved.has(person)) continue
     const log = options.logs.get(person)
@@ -168,20 +225,15 @@ export async function verifyRelease(
       unknown = 'The reader does not have the head of the key log that the release names.'
       continue
     }
-    // One good signature for each suite that the head requires, each from a device of that type.
-    let complete = true
-    for (const suite of head.entry.suites) {
-      let good = false
-      for (const s of signatures) {
-        if (s.person !== person || !s.key.startsWith(suite + ' ')) continue
-        if (signerAt(log, keylog, s.key, id).status !== 'valid') continue
-        const policy = { namespace: RELEASE_NAMESPACE, key: readPublicKey(s.key).blob, present: true, verified: true }
-        const result = await verifySignature(s.signature, bytes, policy)
-        if (result.status === 'valid') good = true
-        if (result.status === 'unsupported') unknown = result.reason
-      }
-      if (!good) complete = false
-    }
+    // One good signature for each suite that the head or the policy requires, each from a device of that type
+    // that is a device at the head that the release names.
+    const suites = new Set([...head.entry.suites, ...required])
+    const complete = [...suites].every((suite) =>
+      good.some(
+        (g) =>
+          g.person === person && g.key.startsWith(suite + ' ') && signerAt(log, keylog, g.key, id).status === 'valid',
+      ),
+    )
     if (complete) approved.add(person)
   }
   if (approved.size >= options.policy.threshold) return { status: 'verified', ...base }
