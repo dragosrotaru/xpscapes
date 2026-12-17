@@ -90,6 +90,9 @@ export type ParseOptions = {
   spans?: Map<string, Span>
 }
 
+/** Maximum S-expression nesting depth; matches Layer 0 canonical depth (256) to block call-stack overflow DoS. */
+export const MAX_PARSE_DEPTH = 256
+
 /** Reads the one form of a file. The second argument is the options, or only the map for the spans. */
 export function parse(source: string, options?: ParseOptions | Map<string, Span>): Ast {
   const { language = 1, spans }: ParseOptions = options instanceof Map ? { spans: options } : (options ?? {})
@@ -97,13 +100,13 @@ export function parse(source: string, options?: ParseOptions | Map<string, Span>
   if (!number) throw new LispError(`Language ${String(language)} is not known. This reader knows 1 and 2.`)
   const list = tokens(source, language)
   let at = 0
-  const form = (path: string): Ast => {
+  const form = (path: string, depth: number): Ast => {
     const first = at
-    const value = read(path)
+    const value = read(path, depth)
     if (spans) spans.set(path, { start: list[first]!.start, end: list[at - 1]!.end })
     return value
   }
-  const read = (path: string): Ast => {
+  const read = (path: string, depth: number): Ast => {
     const token = list[at]?.value
     at += 1
     if (token === undefined) throw new LispError('A parenthesis is not closed.')
@@ -115,16 +118,17 @@ export function parse(source: string, options?: ParseOptions | Map<string, Span>
       if (!Number.isFinite(value)) throw new LispError(`The number ${token} is too large.`)
       return value
     }
+    if (depth >= MAX_PARSE_DEPTH) throw new LispError('The form is nested too deeply.')
     const items: Ast[] = []
     while (list[at]?.value !== ')') {
       if (at >= list.length) throw new LispError('A parenthesis is not closed.')
-      items.push(form(spans ? path + '/' + items.length : ''))
+      items.push(form(spans ? path + '/' + items.length : '', depth + 1))
     }
     at += 1
     return items
   }
   if (list.length === 0) throw new LispError('The file is empty.')
-  const result = form('')
+  const result = form('', 0)
   if (at < list.length) throw new LispError('The file has more than one form. Put them in one list.')
   return result
 }
