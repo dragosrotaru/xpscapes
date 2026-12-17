@@ -77,11 +77,22 @@ export type NodeClient = {
   identity(person: string): Promise<string | undefined>
   /** Sends a key log. `newer` means that the node holds a newer log or a log that conflicts with it. */
   register(log: SignedJson[]): Promise<'stored' | 'newer'>
-  /** The repository with its releases, or nothing when the node has no repository of that name. */
-  repo(name: string): Promise<(Repo & { releases: Entry[] }) | undefined>
+  /**
+   * The repository without its releases, or nothing when the node has no repository of that name. The client
+   * asks `/meta` first. An older node has no `/meta`: then the client asks for the repository with its index and
+   * ignores the index.
+   */
+  repo(name: string): Promise<Repo | undefined>
   /** Makes a repository. `taken` means that the name exists on the node. */
   createRepo(request: CreateRepo): Promise<Repo | 'taken'>
+  /** The whole index of the releases of a repository. Only an older node needs it. */
   releases(name: string): Promise<Entry[]>
+  /**
+   * One release in the index of a repository, or nothing when the node does not list it. An older node has no
+   * route for one release: then the client looks in the whole index, unless `repo` found the new routes on the
+   * node.
+   */
+  release(name: string, id: string): Promise<Entry | undefined>
   uploadTicket(name: string, proof: ProofJson): Promise<Ticket>
   uploadPackage(name: string, ticket: Ticket, data: Bytes): Promise<{ manifest: string; bytes: number }>
   publishRelease(name: string, proof: ProofJson): Promise<{ state: 'created' | 'same'; entry: Entry }>
@@ -332,14 +343,21 @@ function count(input: Record<string, unknown>, name: string): number {
   return value
 }
 
+/** An address in a field. The tool can print it, so a control character is refused. */
+function link(input: Record<string, unknown>, name: string): string {
+  const value = text(input, name)
+  if (hasControl(value)) throw Error(`The field ${name} holds a control character.`)
+  return value
+}
+
 function entry(input: unknown): Entry {
   if (!isObject(input)) throw Error('A release in the index is not an object.')
   return {
     id: text(input, 'id', STATEMENT),
     manifest: text(input, 'manifest', MANIFEST),
-    scapeUrl: text(input, 'scapeUrl'),
-    proofUrl: text(input, 'proofUrl'),
-    trustUrl: text(input, 'trustUrl'),
+    scapeUrl: link(input, 'scapeUrl'),
+    proofUrl: link(input, 'proofUrl'),
+    trustUrl: link(input, 'trustUrl'),
   }
 }
 
@@ -473,6 +491,19 @@ export function nodeClient(fetch: typeof globalThis.fetch, address: string): Nod
 
   const api = (path: string) => address + '/api/v1' + path
 
+  /**
+   * True when `repo` found `/meta` on this node. Such a node also has the route for one release, so a 404 there
+   * means that the node does not list the release.
+   */
+  let modern = false
+
+  async function releases(name: string): Promise<Entry[]> {
+    const answer = await call('GET', api(repoPath(name) + '/releases'))
+    if (answer.status !== 200)
+      throw new Failure(`The node does not list the releases of ${name}: ${errorText(answer)}.`)
+    return read(`the releases of ${name}`, answer, index)
+  }
+
   return {
     address,
 
@@ -511,14 +542,20 @@ export function nodeClient(fetch: typeof globalThis.fetch, address: string): Nod
     },
 
     async repo(name) {
+      const meta = await call('GET', api(repoPath(name) + '/meta'))
+      if (meta.status === 200) {
+        const repo = read(`the repository ${name}`, meta, (body) => repoOf(body, address))
+        modern = true
+        return repo
+      }
+      if (meta.status !== 404) throw new Failure(`The node does not show the repository ${name}: ${errorText(meta)}.`)
+      // A node with /meta has no such repository. An older node has no /meta: its answer here holds the whole
+      // index, and the tool does not use the index.
       const answer = await call('GET', api(repoPath(name)))
       if (answer.status === 404) return undefined
       if (answer.status !== 200)
         throw new Failure(`The node does not show the repository ${name}: ${errorText(answer)}.`)
-      return read(`the repository ${name}`, answer, (body) => {
-        const repo = repoOf(body, address)
-        return { ...repo, releases: index(isObject(body) ? body.releases : undefined) }
-      })
+      return read(`the repository ${name}`, answer, (body) => repoOf(body, address))
     },
 
     async createRepo(request) {
@@ -528,11 +565,22 @@ export function nodeClient(fetch: typeof globalThis.fetch, address: string): Nod
       return read('the new repository', answer, (body) => repoOf(body, address))
     },
 
-    async releases(name) {
-      const answer = await call('GET', api(repoPath(name) + '/releases'))
-      if (answer.status !== 200)
-        throw new Failure(`The node does not list the releases of ${name}: ${errorText(answer)}.`)
-      return read(`the releases of ${name}`, answer, index)
+    releases,
+
+    async release(name, id) {
+      if (!STATEMENT.test(id)) throw new Failure(`${plain(id)} is not the ID of a release.`)
+      const answer = await call('GET', api(`${repoPath(name)}/releases/${id.slice('stmt1:'.length)}`))
+      if (answer.status === 200) {
+        const found = read(`the release ${id}`, answer, entry)
+        if (found.id !== id)
+          throw new Failure(`The node sends another release than ${id}: ${found.id}. Do not trust this node.`)
+        return found
+      }
+      if (answer.status !== 404)
+        throw new Failure(`The node does not show the release ${id} of ${name}: ${errorText(answer)}.`)
+      if (modern) return undefined
+      // An older node has no route for one release. Look in the whole index.
+      return (await releases(name)).find((item) => item.id === id)
     },
 
     async uploadTicket(name, proof) {

@@ -222,9 +222,10 @@ async function checkNode(node: NodeClient, local: Local): Promise<string> {
 
 /**
  * Step 4: the repository of this name on the node is this project, or the node has no such repository. The Git
- * branch is not compared: the push goes to the branch that the node pinned.
+ * branch is not compared: the push goes to the branch that the node pinned. `entry` is the release when the node
+ * lists it already. The caller compares its manifest outside the step, as before.
  */
-async function readRepo(node: NodeClient, local: Local): Promise<(Repo & { releases: Entry[] }) | undefined> {
+async function readRepo(node: NodeClient, local: Local): Promise<{ repo: Repo; entry: Entry | undefined } | undefined> {
   const repo = await node.repo(local.name)
   if (!repo) return undefined
   const { project } = local
@@ -237,12 +238,11 @@ async function readRepo(node: NodeClient, local: Local): Promise<(Repo & { relea
     throw new Failure(
       `The node has a repository named ${local.name} for another project. Change repo in xpscapes.json.`,
     )
-  return repo
+  return { repo, entry: await node.release(local.name, local.id) }
 }
 
-/** The release in a list of the node. The same ID with another manifest is a node that lies. */
-function findRelease(entries: readonly Entry[], local: Local): Entry | undefined {
-  const found = entries.find((item) => item.id === local.id)
+/** The release as the node lists it. The same ID with another manifest is a node that lies. */
+function findRelease(found: Entry | undefined, local: Local): Entry | undefined {
   if (found && found.manifest !== local.manifest)
     throw new Failure(
       `The node lists another manifest for the release ${local.id}: ${found.manifest}. Do not trust this node.`,
@@ -396,7 +396,7 @@ type Addresses = { scapeUrl: string; proofUrl: string; trustUrl: string }
  * computer. The client trusts the node for nothing.
  */
 async function confirm(node: NodeClient, local: Local): Promise<Addresses> {
-  const found = findRelease(await node.releases(local.name), local)
+  const found = findRelease(await node.release(local.name, local.id), local)
   if (!found) throw new Failure(`The node does not list the release ${local.id}. Run the command again later.`)
   let addresses: Addresses
   try {
@@ -492,12 +492,12 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
   const found = await step('repository', () => readRepo(node, local))
   let repo: Repo
   let state: 'created' | 'present' = 'present'
-  if (found && findRelease(found.releases, local)) repo = found
+  if (found && findRelease(found.entry, local)) repo = found.repo
   else {
     // 5. The key logs.
     await step('identities', () => sendIdentities(node, local, found === undefined, env))
     // 6. The repository, when it is absent.
-    repo = found ?? (await step('repository', () => makeRepo(node, local, origin, key, source.branch, env)))
+    repo = found?.repo ?? (await step('repository', () => makeRepo(node, local, origin, key, source.branch, env)))
     // 7. The source.
     if (!noGit) await step('source', () => pushSource(env, local, key, pushUrl, repo.branch, source))
     // 8. The package and the release.

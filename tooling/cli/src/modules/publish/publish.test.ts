@@ -217,6 +217,7 @@ describe('xpscapes publish', () => {
 
     expect(calls(served)).toEqual([
       'GET /api/v1/health',
+      `GET ${API}/meta`,
       `GET ${API}`,
       `GET /api/v1/identities/${encodeURIComponent(f.person)}`,
       'POST /api/v1/identities',
@@ -224,7 +225,7 @@ describe('xpscapes publish', () => {
       `POST ${API}/uploads`,
       `PUT ${API}/packages/${hex(f.manifest)}.scape`,
       `POST ${API}/releases`,
-      `GET ${API}/releases`,
+      `GET ${API}/releases/${hex(f.id)}`,
       `GET ${API}/proofs/${hex(f.id)}.proof.json`,
     ])
     // The client sends only the fields that the protocol names.
@@ -288,8 +289,9 @@ describe('xpscapes publish', () => {
     expect(output().state).toBe('present')
     expect(calls(served)).toEqual([
       'GET /api/v1/health',
-      `GET ${API}`,
-      `GET ${API}/releases`,
+      `GET ${API}/meta`,
+      `GET ${API}/releases/${hex(f.id)}`,
+      `GET ${API}/releases/${hex(f.id)}`,
       `GET ${API}/proofs/${hex(f.id)}.proof.json`,
     ])
     expect(writes(served)).toEqual([])
@@ -391,43 +393,55 @@ describe('xpscapes publish', () => {
     expect(calls(served)).toEqual(['GET /api/v1/health'])
   })
 
-  it('refuses a repository of that name for another project', async () => {
-    const served = await fake({
-      answer: (r, n) =>
-        is('GET', API)(r)
-          ? {
-              status: 200,
-              body: {
-                name: NAME,
-                repoFile: REPO,
-                owner: 'keylog1:' + 'f'.repeat(64),
-                branch: 'main',
-                project: 'project1:' + '2'.repeat(32),
-                releaseBranch: 'main',
-                policy: { id: 'policy1:' + 'f'.repeat(64), owners: ['keylog1:' + 'f'.repeat(64)], threshold: 1 },
-                createdAt: '2027-01-01T00:00:00.000Z',
-                gitUrl: `${n.origin}/git/${REPO}`,
-                mirrorUrl: `${n.origin}/mirrors/${REPO}`,
-                releases: { repo: NAME, latest: null, releases: [] },
-              },
-            }
-          : undefined,
-    })
+  it('refuses a repository of that name for another project, on a node with /meta and on an older node', async () => {
     const f = await fixture()
-    expect(await publish(f, '--no-git')).toBe(1)
-    expect(errors()).toContain(
-      `The node has a repository named ${NAME} for another project. Change repo in xpscapes.json.`,
-    )
-    expect(calls(served)).toEqual(['GET /api/v1/health', `GET ${API}`])
-    expect(f.signatures()).toBe(0)
+    for (const older of [false, true]) {
+      const served = await fake({
+        older,
+        // A node with /meta gives the record without the index. An older node gives the record with it.
+        answer: (r, n) =>
+          is('GET', older ? API : `${API}/meta`)(r)
+            ? {
+                status: 200,
+                body: {
+                  name: NAME,
+                  repoFile: REPO,
+                  owner: 'keylog1:' + 'f'.repeat(64),
+                  branch: 'main',
+                  project: 'project1:' + '2'.repeat(32),
+                  releaseBranch: 'main',
+                  policy: { id: 'policy1:' + 'f'.repeat(64), owners: ['keylog1:' + 'f'.repeat(64)], threshold: 1 },
+                  createdAt: '2027-01-01T00:00:00.000Z',
+                  gitUrl: `${n.origin}/git/${REPO}`,
+                  mirrorUrl: `${n.origin}/mirrors/${REPO}`,
+                  ...(older
+                    ? { releases: { repo: NAME, latest: null, releases: [] } }
+                    : { latest: null, releaseCount: 0 }),
+                },
+              }
+            : undefined,
+      })
+      t.io.stderr.length = 0
+      expect(await publish(f, '--no-git')).toBe(1)
+      expect(errors()).toContain(
+        `The node has a repository named ${NAME} for another project. Change repo in xpscapes.json.`,
+      )
+      expect(calls(served)).toEqual(
+        older ? ['GET /api/v1/health', `GET ${API}/meta`, `GET ${API}`] : ['GET /api/v1/health', `GET ${API}/meta`],
+      )
+      expect(f.signatures()).toBe(0)
+      await served.stop()
+      node = undefined
+    }
   })
 
   it('registers the key log of a second owner from the contacts before it makes the repository', async () => {
     const served = await fake()
     const f = await fixture({ other: 'contact' })
     expect(await publish(f, '--no-git'), errors()).toBe(0)
-    expect(calls(served).slice(0, 8)).toEqual([
+    expect(calls(served).slice(0, 9)).toEqual([
       'GET /api/v1/health',
+      `GET ${API}/meta`,
       `GET ${API}`,
       `GET /api/v1/identities/${encodeURIComponent(f.person)}`,
       'POST /api/v1/identities',
@@ -534,7 +548,24 @@ describe('xpscapes publish', () => {
   }, 60_000)
 
   it('refuses a node that lists another manifest for the release at the end', async () => {
-    await fake({
+    const served = await fake({
+      answer: (r, n) => {
+        const stored = n.repos.get(NAME)?.releases
+        if (!is('GET', `${API}/releases/${hex(stored?.[0]?.id ?? '')}`)(r) || !stored?.length) return undefined
+        return { status: 200, body: { ...stored[0], manifest: 'sha256:' + 'f'.repeat(64) } }
+      },
+    })
+    const f = await fixture()
+    expect(await publish(f, '--no-git')).toBe(1)
+    expect(errors()).toContain('another manifest')
+    expect(errors()).toContain('The step "confirmation" failed')
+    expect(calls(served).at(-1)).toBe(`GET ${API}/releases/${hex(f.id)}`)
+    expect(existsSync(checkpoint(f))).toBe(false)
+  })
+
+  it('refuses an older node that lists another manifest for the release at the end', async () => {
+    const served = await fake({
+      older: true,
       answer: (r, n) => {
         const stored = n.repos.get(NAME)?.releases
         if (!is('GET', `${API}/releases`)(r) || !stored?.length) return undefined
@@ -546,6 +577,7 @@ describe('xpscapes publish', () => {
     expect(await publish(f, '--no-git')).toBe(1)
     expect(errors()).toContain('another manifest')
     expect(errors()).toContain('The step "confirmation" failed')
+    expect(calls(served).slice(-2)).toEqual([`GET ${API}/releases/${hex(f.id)}`, `GET ${API}/releases`])
     expect(existsSync(checkpoint(f))).toBe(false)
   })
 
@@ -573,7 +605,7 @@ describe('xpscapes publish', () => {
     const f = await fixture()
     expect(await publish(f, '--no-git')).toBe(1)
     expect(errors()).toContain(`Another person took the name ${NAME} on this node a moment ago.`)
-    expect(served.requests.some((r) => r.path.startsWith(`${API}/`))).toBe(false)
+    expect(served.requests.filter((r) => r.path.startsWith(`${API}/`)).map((r) => r.path)).toEqual([`${API}/meta`])
   })
 
   it('refuses a node that holds a key log of you that is newer or that conflicts', async () => {

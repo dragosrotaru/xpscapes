@@ -10,7 +10,9 @@
  *   Git, a commit that is on the branch.
  *
  * It keeps its state in memory and records each request, so that a test can check what the client sent. With a
- * Git folder, it serves real Git at `/git/` through the shared Git service. Only tests import it.
+ * Git folder, it serves real Git at `/git/` through the shared Git service. It serves `/meta` and the route for
+ * one release as the real node does. With `older`, it is an older node that has neither route. Only tests
+ * import it.
  */
 import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -51,8 +53,11 @@ type GitService = {
   serve(root: string): Promise<{ url: string; stop(): Promise<void> }>
 }
 
-/** One request. `body` is the parsed JSON, or `{ bytes }` with the length of a package upload. */
-export type Recorded = { method: string; path: string; query: string; body: unknown }
+/**
+ * One request. `body` is the parsed JSON, or `{ bytes }` with the length of a package upload. `status` is the
+ * status of the answer, after the node sends it.
+ */
+export type Recorded = { method: string; path: string; query: string; body: unknown; status?: number }
 /** An answer: JSON, or raw bytes. `headers` go with it. `hang` sends no answer at all. */
 export type Reply = { status: number; body: unknown; raw?: Uint8Array; headers?: Record<string, string>; hang?: true }
 
@@ -125,6 +130,8 @@ export type FakeNodeOptions = {
   answer?: (request: Recorded, node: FakeNode) => Reply | undefined
   /** A reply to a Git request at `/git/` in place of the shared Git service. Nothing forwards the request. */
   git?: (request: Recorded, node: FakeNode) => Reply | undefined
+  /** An older node: it has no `/meta` and no route for one release, and answers 404 to both. */
+  older?: boolean
 }
 
 const MAX_JSON = 16 * 1024 * 1024
@@ -516,10 +523,24 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
     if (method === 'POST' && path === '/api/v1/repos') return createRepo(body)
     const parts = /^\/api\/v1\/repos\/([^/]+)(\/.*)?$/.exec(path)
     if (!parts) return refuse(404, 'Not found.')
-    const repo = repoOf(decodeURIComponent(parts[1]!))
     const rest = parts[2] ?? ''
+    const single = /^\/releases\/([^/]+)$/.exec(rest)
+    if (options.older && method === 'GET' && (rest === '/meta' || single)) return refuse(404, 'Not found.')
+    const repo = repoOf(decodeURIComponent(parts[1]!))
     if (method === 'GET' && rest === '')
       return { status: 200, body: { ...described(repo.meta), releases: index(repo) } }
+    // The repository without its releases.
+    if (method === 'GET' && rest === '/meta')
+      return {
+        status: 200,
+        body: { ...described(repo.meta), latest: repo.releases.at(-1) ?? null, releaseCount: repo.releases.length },
+      }
+    // One release, by its ID or by the 64 hex digits of its ID.
+    if (method === 'GET' && single) {
+      const id = decodeURIComponent(single[1]!)
+      const found = repo.releases.find((item) => item.id === id || item.releaseHex === id)
+      return { status: 200, body: found ?? refuse(404, 'Release not found.') }
+    }
     if (method === 'POST' && rest === '/uploads') return uploadTicket(repo, body)
     if (method === 'GET' && rest === '/releases') return { status: 200, body: index(repo) }
     if (method === 'POST' && rest === '/releases') return publish(repo, body)
@@ -554,6 +575,7 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
       return
     }
     let reply: Reply
+    let recorded: Recorded | undefined
     try {
       const raw = await readBody(request, method === 'PUT' ? maxPackageBytes : MAX_JSON)
       let body: unknown
@@ -565,7 +587,7 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
           body = undefined
         }
       }
-      const recorded: Recorded = { method, path: url.pathname, query: url.search.slice(1), body }
+      recorded = { method, path: url.pathname, query: url.search.slice(1), body }
       node.requests.push(recorded)
       if (raw.length && body === undefined) refuse(400, 'Malformed JSON request body.')
       reply = options.answer?.(recorded, node) ?? (await route(recorded, own(raw)))
@@ -576,6 +598,7 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
           : { status: 500, body: { error: error instanceof Error ? error.message : String(error) } }
     }
     if (reply.hang) return
+    if (recorded) recorded.status = reply.status
     if (reply.raw) {
       response.writeHead(reply.status, { 'content-type': 'application/octet-stream', ...reply.headers })
       response.end(reply.raw)

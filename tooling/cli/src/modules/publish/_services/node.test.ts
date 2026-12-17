@@ -205,3 +205,90 @@ describe('the expression record of the node client', () => {
     expect(String(long)).toContain('The field project')
   })
 })
+
+const RELEASE = 'stmt1:' + 'c'.repeat(64)
+const record = () => ({
+  name: 'dawn',
+  repoFile: 'dawn.git',
+  owner: 'keylog1:' + 'd'.repeat(64),
+  branch: 'main',
+  project: 'project1:dawn',
+  releaseBranch: 'branch1:main',
+  policy: { id: 'policy1:' + 'e'.repeat(64), owners: ['keylog1:' + 'd'.repeat(64)], threshold: 1 },
+  gitUrl: `${address}/git/dawn.git`,
+  mirrorUrl: `${address}/mirrors/dawn.git`,
+})
+const entry = (id: string) => ({
+  id,
+  manifest: 'sha256:' + 'b'.repeat(64),
+  scapeUrl: '/api/v1/repos/dawn/scapes/x.scape',
+  proofUrl: '/api/v1/repos/dawn/proofs/x.proof.json',
+  trustUrl: '/api/v1/repos/dawn/trust/x.trust.json',
+})
+
+/** A node with /meta and the route for one release. `single` answers for one release. */
+const modern = (single: (res: ServerResponse) => void) => {
+  custom = (req, res) => {
+    if (req.url === '/api/v1/repos/dawn/meta') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      return void res.end(JSON.stringify({ ...record(), latest: null, releaseCount: 0 }))
+    }
+    if (req.url?.startsWith('/api/v1/repos/dawn/releases/')) return single(res)
+    res.writeHead(404, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ error: 'Not found.' }))
+  }
+}
+
+describe('the repository and one release, with the node client', () => {
+  it('refuses an ID that is not the ID of a release, before any request', async () => {
+    const error = await client()
+      .release('dawn', 'stmt1:../../health')
+      .catch((caught: unknown) => caught)
+    expect(String(error)).toContain('is not the ID of a release')
+    expect(asked).toEqual([])
+  })
+
+  it('asks an older node the old routes after a 404', async () => {
+    const node = client()
+    expect(await node.repo('dawn')).toBeUndefined()
+    expect(asked).toEqual(['/api/v1/repos/dawn/meta', '/api/v1/repos/dawn'])
+    asked.length = 0
+    const error = await node.release('dawn', RELEASE).catch((caught: unknown) => caught)
+    expect(String(error)).toContain('The node does not list the releases of dawn: Not [2J found.')
+    expect(asked).toEqual([`/api/v1/repos/dawn/releases/${'c'.repeat(64)}`, '/api/v1/repos/dawn/releases'])
+  })
+
+  it('gives the record of /meta with no list, and a 404 for one release as no release', async () => {
+    modern((res) => {
+      res.writeHead(404, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ error: 'Release not found.' }))
+    })
+    const node = client()
+    const repo = await node.repo('dawn')
+    expect(repo).toEqual({
+      owner: 'keylog1:' + 'd'.repeat(64),
+      branch: 'main',
+      project: 'project1:dawn',
+      releaseBranch: 'branch1:main',
+      policyId: 'policy1:' + 'e'.repeat(64),
+      gitUrl: `${address}/git/dawn.git`,
+      mirrorUrl: `${address}/mirrors/dawn.git`,
+    })
+    expect(await node.release('dawn', RELEASE)).toBeUndefined()
+    expect(asked).toEqual(['/api/v1/repos/dawn/meta', `/api/v1/repos/dawn/releases/${'c'.repeat(64)}`])
+  })
+
+  it('gives one release, and refuses a release with another ID', async () => {
+    let id = RELEASE
+    modern((res) => {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ ...entry(id), sequence: 4, title: 'Dawn' }))
+    })
+    const node = client()
+    expect(await node.release('dawn', RELEASE)).toEqual(entry(RELEASE))
+    id = 'stmt1:' + 'f'.repeat(64)
+    const error = await node.release('dawn', RELEASE).catch((caught: unknown) => caught)
+    expect(String(error)).toContain(`The node sends another release than ${RELEASE}: ${id}.`)
+    expect(asked.every((path) => path === `/api/v1/repos/dawn/releases/${'c'.repeat(64)}`)).toBe(true)
+  })
+})
