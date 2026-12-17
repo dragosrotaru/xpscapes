@@ -2,3 +2,9 @@
 next-env.d.ts
 *.tsbuildinfo
 .vercel
+/public/viewer.html
+/public/player.html
+/public/mirage.scape
+/public/cli/
+
+/public/story.template

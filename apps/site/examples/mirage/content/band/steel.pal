@@ -1,0 +1,4 @@
+(ride :when (. . x .  . . . .  . . x .  . . . .
+             . . . .  . . x .  . . . .  . . x .)
+  :tone (+ 0.06 (* 0.4 (tide))) :pan 0.56 :decay 0.17
+  :level (* control/pulse (if (> (mod bars 8) 4) 0.235 0.095)) :hall 0.22)

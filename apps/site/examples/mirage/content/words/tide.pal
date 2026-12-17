@@ -1,0 +1,2 @@
+(define tide :length (bars 8)
+  (+ 0.5 (* 0.5 (sin (* 2 pi (/ bars length))))))

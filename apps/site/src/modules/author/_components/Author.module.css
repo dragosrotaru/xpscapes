@@ -1,0 +1,86 @@
+.form {
+  display: grid;
+  gap: 14px;
+  color: #dbd8e2;
+  font-size: 0.885rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.form h3 {
+  font-size: 1.65rem;
+  letter-spacing: -0.03em;
+  margin: 0;
+  color: white;
+}
+.form label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.form input:not([type='checkbox'], [type='range']),
+.form textarea,
+.form select {
+  font: inherit;
+  font-size: 16px;
+  background: #151322e8;
+  color: white;
+  padding: 9px 11px;
+  border: 1px solid #ffffff42;
+  border-radius: 7px;
+  resize: vertical;
+  width: 100%;
+  min-width: 0;
+}
+.form .check,
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.form .check {
+  flex-wrap: nowrap;
+  cursor: pointer;
+  gap: 9px;
+}
+.form input {
+  accent-color: var(--acid-green);
+  margin: 0;
+}
+.form a:hover {
+  text-decoration: underline;
+}
+.pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  min-width: 0;
+}
+.notes {
+  display: grid;
+  grid-template-columns: repeat(16, 1fr);
+  background: linear-gradient(90deg, #ffffff12, transparent) 0 0 / 25% 100%;
+  padding-block: 6px;
+}
+.notes input {
+  writing-mode: vertical-lr;
+  direction: rtl;
+  width: 100%;
+  height: 62px;
+  min-width: 0;
+  cursor: pointer;
+}
+.review {
+  display: grid;
+  gap: 14px;
+  max-height: 280px;
+  overflow: auto;
+  padding: 0 6px 0 1.5rem;
+  margin: 0;
+}
+.review strong {
+  color: var(--acid-green);
+}
+.review p {
+  margin-top: 3px;
+}

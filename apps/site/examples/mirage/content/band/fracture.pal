@@ -1,0 +1,10 @@
+; The metal phrase cuts across the kick in groups of three.
+(synth/shard
+  :notes (. . . .  . 0 . .  . . . .  . 1 . 0
+          . . 7 .  . . . .  . 0 . .  . . . 4
+          . . . 0  . . 4 .  . 0 . .  . . . .
+          . . . .  . 1 . .  . 0 7 .  1 7 . 0)
+  :accent (. . . .  . x . .  . . . .  . . . x)
+  :octave -1 :gate (if (= (mod step 3) 0) 0.83 0.39)
+  :level (* control/pulse (+ 0.216 (* 0.108 (tide)))) :pump 0.55
+  :pan (* -0.55 (sin (* bars 13))) :echo 0.31 :hall (* 0.22 control/space))

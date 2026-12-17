@@ -1,0 +1,6 @@
+; Open hats on the offbeat. Leave holes for the fills.
+(hat :when (. . x .  . . x .  . . x .  . . x .
+            . . x .  . . x .  . . x .  . . . .)
+  :accent (. . x . . . . .)
+  :decay (+ 0.38 (* 0.27 (tide))) :tone 0.09 :pan -0.52 :hall 0.13
+  :level (* 0.382 control/pulse (cut)))

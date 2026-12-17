@@ -1,0 +1,8 @@
+; Off-grid minor stabs spread into a chord during the break.
+(synth/haze
+  :notes (. . . 0  . . . .  . . . .  . . . .
+          . . . .  . . . .  . 1 . .  . . . .
+          . . . 0  . . . .  . . . .  . . . .
+          . . . .  . . 4 .  . . . .  . . . .)
+  :chord (0 4 7 9) :gate (if (> (mod bars 8) 6) 6.3 1.7)
+  :level (+ 0.46 (* 0.16 (tide))) :hall (* 0.68 control/space) :echo 0.37 :pan (* 0.45 (sin (* pi bars))) :pump 0.68)

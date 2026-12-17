@@ -1,0 +1,5 @@
+(hat :when (. x . x  . x . .  . x . x  . . . x
+            x . . x  . x . x  x . . .  . x x x)
+  :accent (. . . x . . . .)
+  :decay 0.16 :tone 0.33 :pan (+ 0.32 (* 0.45 (sin (* bars 9)))) :hall 0.14
+  :level (* 0.248 control/pulse))

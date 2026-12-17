@@ -1,0 +1,9 @@
+; Fold a short run into a longer, pitched ratchet at the end of each phrase.
+(synth/arc
+  :notes (. . . .   . . . .   . 7 . .   . . . .
+          . . . 0   . . . .   . . . .   . . . .
+          . . . .   . . . 1   . . . .   . . 0 .
+          . . . .   . . . .   . . 4 .   1 . . .)
+  :gate (if (= step 12) 3.8 0.82) :octave -1
+  :level (* control/pulse (if (= step 12) 0.3 0.2))
+  :echo 0.14 :hall 0.24 :pan (if (> (mod bars 2) 1) -0.69 0.55) :pump 0.58)

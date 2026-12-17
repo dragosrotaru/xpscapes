@@ -1,0 +1,7 @@
+(synth
+  (osc table (1 0.46 0.31 0.17 0.21 0 0.17) :voices 3 :detune 0.13 :level 0.93)
+  (osc saw :octave 1 :level 0.26)
+  (filter highpass :cutoff 240)
+  (filter lowpass :cutoff (+ 680 (* 2400 control/light) (* 520 (tide))) :res 0.08 :depth 0.57 :rate 3.4)
+  (chorus :depth 0.4 :rate 0.4)
+  (env :attack 0.011 :decay 0.18 :sustain 0.27 :release 0.29))

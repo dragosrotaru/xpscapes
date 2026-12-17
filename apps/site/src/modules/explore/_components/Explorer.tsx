@@ -1,0 +1,243 @@
+'use client'
+
+import { useEffect, useId, useRef, useState } from 'react'
+import { readCatalog, readRelease, type Catalog, type Release } from '../_services/catalog'
+import styles from './Explorer.module.css'
+
+type Props = { open: (file: File, proof?: File, pin?: string) => void }
+type Target = 'catalog' | Release
+
+function Field({ label, value }: { label: string; value?: string }) {
+  if (!value) return null
+  return (
+    <>
+      <dt>{label}</dt>
+      <dd>
+        <code>
+          <bdi>{value}</bdi>
+        </code>
+      </dd>
+    </>
+  )
+}
+
+function Source({ label, url }: { label: string; url: string }) {
+  return (
+    <>
+      <dt>{label}</dt>
+      <dd>
+        <code>{url}</code>
+        <a href={url + '/info/refs'} rel="noopener noreferrer" target="_blank">
+          {label} refs <span aria-hidden="true">↗</span>
+        </a>
+      </dd>
+    </>
+  )
+}
+
+export default function Explorer({ open }: Props) {
+  const inputId = useId()
+  const addressInput = useRef<HTMLInputElement>(null)
+  const active = useRef<AbortController | null>(null)
+  const [catalog, setCatalog] = useState<Catalog>()
+  const [pending, setPending] = useState<Target>()
+  const [error, setError] = useState<{ target: Target; message: string }>()
+
+  useEffect(
+    () => () => {
+      active.current?.abort()
+      active.current = null
+    },
+    [],
+  )
+
+  function cancel() {
+    active.current?.abort()
+    active.current = null
+    setPending(undefined)
+    setError(undefined)
+  }
+
+  async function load(target: Target) {
+    cancel()
+    const controller = new AbortController()
+    active.current = controller
+    setPending(target)
+    const timeout = setTimeout(() => controller.abort(), target === 'catalog' ? 15000 : 120000)
+    try {
+      if (target === 'catalog') {
+        setCatalog(undefined)
+        const result = await readCatalog(addressInput.current?.value ?? '', controller.signal)
+        controller.signal.throwIfAborted()
+        setCatalog(result)
+      } else {
+        const { file, proof } = await readRelease(target, controller.signal)
+        controller.signal.throwIfAborted()
+        open(file, proof, target.manifest)
+      }
+    } catch (cause) {
+      if (active.current !== controller) return
+      const message = controller.signal.aborted
+        ? 'The node took too long to respond. Try again.'
+        : cause instanceof TypeError
+          ? 'Cannot reach the node. Check its address and whether it allows this site to read it.'
+          : cause instanceof Error
+            ? cause.message
+            : 'Cannot read this response.'
+      setError({ target, message })
+    } finally {
+      clearTimeout(timeout)
+      if (active.current === controller) {
+        active.current = null
+        setPending(undefined)
+      }
+    }
+  }
+
+  return (
+    <div className={styles.explorer}>
+      <form
+        className={styles.connect}
+        onSubmit={(event) => {
+          event.preventDefault()
+          void load('catalog')
+        }}
+      >
+        <div>
+          <label htmlFor={inputId}>Node address</label>
+          <div className={styles.controls}>
+            <input
+              id={inputId}
+              ref={addressInput}
+              type="text"
+              inputMode="url"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              required
+              maxLength={2048}
+              placeholder="https://node.example.org"
+              aria-describedby={inputId + '-privacy'}
+              aria-invalid={error?.target === 'catalog'}
+              onChange={() => {
+                cancel()
+                setCatalog(undefined)
+              }}
+            />
+            {pending === 'catalog' ? (
+              <button type="button" onClick={cancel}>
+                Cancel
+              </button>
+            ) : (
+              <button disabled={!!pending} type="submit">
+                {catalog ? 'Refresh' : 'Connect'} <span aria-hidden="true">→</span>
+              </button>
+            )}
+          </div>
+          <div role="status">
+            {pending === 'catalog' && <p>Reading the catalog…</p>}
+            {error?.target === 'catalog' && <p className={styles.error}>{error.message}</p>}
+          </div>
+        </div>
+        <p id={inputId + '-privacy'}>
+          Use HTTPS or a local node such as <code>http://127.0.0.1:4180</code>. Your browser contacts the node directly.
+          It can see your IP address and which releases you request.
+        </p>
+      </form>
+
+      {catalog && (
+        <>
+          <div className={styles.summary} role="status">
+            <strong>{catalog.origin}</strong>
+            <span>Identities {catalog.identities}</span>
+            <span>Expressions {catalog.expressions}</span>
+            <span>Repositories {catalog.repos.length}</span>
+            <span>Releases {catalog.repos.reduce((total, repo) => total + repo.releases.length, 0)}</span>
+          </div>
+          {catalog.repos.length === 0 ? (
+            <p>This node lists no repositories.</p>
+          ) : (
+            <p>
+              These listings come from the node. Open a release to load its Scape and detached proof. Supply your own
+              trusted records in the player to check the signatures.
+            </p>
+          )}
+          {catalog.repos.map((repo, index) => (
+            <details className={styles.repo} key={repo.name} open={index === 0}>
+              <summary>
+                <strong>
+                  <bdi>{repo.title ?? repo.name}</bdi>
+                </strong>
+                <span>
+                  {repo.releases.length} {repo.releases.length === 1 ? 'release' : 'releases'}
+                </span>
+              </summary>
+              <dl>
+                <Source label="Git" url={repo.gitUrl} />
+                <Source label="Mirror" url={repo.mirrorUrl} />
+                <Field label="Listed owner" value={repo.owner} />
+                <Field label="Branch" value={repo.branch} />
+                <Field label="Head" value={repo.head} />
+                <Field label="Updated" value={repo.updatedAt} />
+              </dl>
+              {repo.releases.map((release) => (
+                <details key={release.id} className={styles.release}>
+                  <summary>
+                    <strong>
+                      <bdi>{release.title ?? release.project}</bdi>
+                    </strong>
+                    <code>
+                      <bdi>{release.branch}</bdi>
+                    </code>
+                    <span>#{release.sequence}</span>
+                  </summary>
+                  <dl>
+                    <Field label="Project" value={release.project} />
+                    <Field label="Published" value={release.publishedAt} />
+                    <Field label="Release" value={release.id} />
+                    <Field label="Manifest" value={release.manifest} />
+                    <Field label="Commit" value={release.commit} />
+                    <Field label="Policy" value={release.policy} />
+                    {release.id === repo.latestReleaseId && release.manifest === repo.latestManifest && (
+                      <Field label="Node status" value="Listed as latest" />
+                    )}
+                    {release.previewUrl && (
+                      <>
+                        <dt>Key records</dt>
+                        <dd>
+                          <a href={release.previewUrl} target="_blank" rel="noopener noreferrer">
+                            Node preview <span aria-hidden="true">↗</span>
+                          </a>
+                          <p>The node supplies this preview. Use your own trusted records for verification.</p>
+                        </dd>
+                      </>
+                    )}
+                  </dl>
+                  <div className={styles.controls}>
+                    {pending === release ? (
+                      <>
+                        <button type="button" onClick={cancel}>
+                          Cancel
+                        </button>{' '}
+                        <p role="status">Loading proof and Scape…</p>
+                      </>
+                    ) : (
+                      <button disabled={!!pending} type="button" onClick={() => void load(release)}>
+                        Open in player <span aria-hidden="true">→</span>
+                      </button>
+                    )}
+                    {error?.target === release && (
+                      <p className={styles.error} role="alert">
+                        {error.message}
+                      </p>
+                    )}
+                  </div>
+                </details>
+              ))}
+            </details>
+          ))}
+        </>
+      )}
+    </div>
+  )
+}

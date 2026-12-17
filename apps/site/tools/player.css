@@ -1,0 +1,81 @@
+/* Only the embedded player uses the site palette. */
+:root {
+  --bg: #14131b;
+  --panel: #1c1b26;
+  --line: #393648;
+  --wine: #5f4884;
+  --gold: #c7abfa;
+  --gold-bright: #c1ff00;
+  --signal: #e3d5ff;
+  --text: #f3edff;
+  --dim: #b7adca;
+}
+html,
+body {
+  background: var(--bg);
+  font-family: system-ui, sans-serif;
+}
+#record:not([hidden]) {
+  font-size: 12px;
+  padding: 0.85rem 1rem;
+  color: var(--dim);
+}
+#record .record {
+  min-width: 0;
+}
+.top {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 14px;
+}
+h1 {
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: none;
+  color: var(--text);
+}
+.panel,
+.module,
+.patch {
+  background: var(--panel);
+  border-radius: 8px;
+}
+button,
+.preview-box {
+  border-radius: 5px;
+}
+.play {
+  color: var(--bg);
+  background: var(--gold-bright);
+  border-color: var(--gold-bright);
+  font-weight: 650;
+}
+.play.on {
+  background: var(--gold);
+}
+.cell.show {
+  background: var(--line);
+  border-color: var(--panel);
+}
+.cell.show.on {
+  background: var(--gold);
+}
+.cell.show.now {
+  outline: 1px solid var(--gold-bright);
+}
+.slider input[type='range']::-webkit-slider-runnable-track {
+  background: linear-gradient(90deg, var(--gold) var(--fill), var(--line) var(--fill));
+}
+@media (min-width: 901px) {
+  main:not(.solo) {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  }
+}
+@media (max-width: 900px) {
+  .monitor {
+    display: flex;
+    flex-direction: column;
+  }
+  .monitor > * {
+    width: 100%;
+  }
+}

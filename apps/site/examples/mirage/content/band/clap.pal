@@ -1,0 +1,7 @@
+; Put a bright edge on alternating snares, then answer the cut.
+(clap :when (. . . .  . . . .  . . . .  x . . .
+             . . . .  x . . .  . . . .  x . . .
+             . . . .  . . . .  . . . .  x . . .
+             . . . .  . . . .  x . . .  . . x .)
+  :level (* 0.34 control/pulse) :tone 0.77 :decay 0.21
+  :pan (if (> (mod bars 2) 1) -0.24 0.26) :hall (* 0.43 control/space))

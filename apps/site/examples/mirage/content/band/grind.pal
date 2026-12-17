@@ -1,0 +1,10 @@
+; Short detuned saw replies. The head opens the resonant filter.
+(growl :notes (. . 0 .  . . . 0  . . 1 .  . . . .
+               . . . .  . . 0 .  . . . 7  . . 1 .
+               . . 0 .  . 7 . .  . . . .  . . 0 .
+               . . . 1  . . 0 .  . . . 0  . . . .)
+  :accent (. . x . . . . .  . . . x . . . .)
+  :gate (if (= (mod step 4) 2) 1.43 0.51)
+  :wobble (if (< (mod (floor bars) 4) 2) 1.25 (+ 2 (* 3 control/light)))
+  :tone (+ 0.08 (* 0.44 control/light) (* 0.12 (tide))) :res 0.31 :drive 0.56 :decay 0.1
+  :level (* control/pulse 0.17 (cut)) :pump 0.88 :hall 0.07)

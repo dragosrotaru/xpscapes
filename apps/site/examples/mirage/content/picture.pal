@@ -1,0 +1,16 @@
+; A moving light plays across the stone. The same tide opens the chord.
+(stack
+  (shade (+ 0.018 (* 0.017 (noise x (+ y (* time 0.024))))))
+  (move 0 (* 0.035 (tide))
+    (stack
+      (shade 0.41 (* 0.64 (exp (* -2.3 r))))
+      (shade 0.64 (* 0.6 (exp (* -180 (abs (- r 0.74 (* 0.018 kick)))))))
+      (shade 0.87 (* 0.75 (exp (* -210 (abs (- r 0.79 (* 0.02 (tide))))))))
+      (zoom 1.66
+        (model assets/apollo
+          :turn (+ -0.69 (* 4.4 (- control/light 0.64)) (* 0.35 (tide)) (* 0.12 (sin (* time 0.31))))
+          :tilt (+ -0.16 (* 0.09 (cos (* time 0.34))))
+          :light (+ -1.45 (* 1.17 control/light) (* 0.18 (tide)))
+          :tint (+ 0.38 (* 0.48 control/pulse) (* 0.11 kick))))
+      (light (* (+ 0.3 (* 0.4 control/light)) (exp (* -180 (abs (+ y (* 0.15 x) (* 0.52 (sin (* 0.49 time)))))))))))
+  (mist (* 0.18 control/space)))

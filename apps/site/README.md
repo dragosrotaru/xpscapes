@@ -9,7 +9,34 @@ pnpm install
 pnpm site
 ```
 
-Open `http://localhost:3000`.
+Open `http://localhost:3000`. For local links from an MCP client, run `pnpm --dir apps/site dev -H 127.0.0.1 -p 3492` instead. Use Node.js 24 with pnpm 10.29.3.
+
+## What the visitor can keep
+
+The page plays [Mirage](examples/mirage/scape.pal). Its [selection](examples/mirage/selection.json) is the complete list of public files. The build never copies a working Scape from a creator branch.
+
+- **Save Scape** keeps the scenes, model, sound and mix. The homepage opens the saved scene. The general player plays the active scene with its own materials. It does not run the story interface.
+- **Save offline page** puts a copy of the editor, score and renderer in an HTML file. It starts at the first scene. The file works without this site. Give executable HTML only to people who expect it. For an unknown author, use a trusted viewer and a data file.
+- **Copy story link** puts the words, melodies and scene settings in a URL fragment. A browser history, clipboard or message can contain the whole story. The link uses the default mix. A loopback URL only works with a local copy of the site.
+- A story is a versioned Pal expression in [story.pal](examples/mirage/content/story.pal). The optional `"memory"` string enables the four-scene invitation. The same words always give the same melody. Editing a scene directly creates an independent story.
+- The page reads the bounded score and mix of an imported story. It uses its own trusted renderer, model and instrument definitions. A general Scape opens in an isolated viewer. A signature check needs a detached proof and a separate trust file.
+
+## Authoring with AI
+
+Use **Create with AI**. A model can draft one to eight scenes with words, tempo, light, pulse, space and sixteen notes. It can choose from four visual worlds. The [tools](src/modules/author/_domain/tools.ts) validate data. They cannot install a plugin, run model code, sign or publish.
+
+- **Any chat app** copies a prompt. Paste a JSON story or a tool call to review it.
+- An installed [browser model](https://developer.chrome.com/docs/ai/prompt-api) appears when ready. **Local model** sends a request to a user-selected loopback port at `/v1/chat/completions`. Use a model that supports tools. Configure the server for the exact website origin. Check where the server sends prompts.
+- **Browser agent** appears when [WebMCP](https://developer.chrome.com/docs/ai/webmcp/updates) is available. Enable the tools for one session. A separate choice shares a copy of the current story. Stop and review the draft before applying it.
+- For a desktop MCP client, use `node` with the absolute path to [tools/mcp.mjs](tools/mcp.mjs). The server speaks JSON-RPC over standard input and output. One process holds one draft. The optional startup arguments `--output new-story.json` select a new private file. The caller cannot select paths through tools. Open the JSON from the home page.
+- Start with `scape_create`. Use `scape_read`, `scape_edit`, `scape_append`, `scape_move` and `scape_remove`. Scene numbers start at zero. The desktop server also offers `scape_link` for a local preview.
+
+## Art
+
+| File                                                          | Source                                                                                                                                                                      | Rights      |
+| ------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| [Apollo head](examples/mirage/content/assets/apollo.glb)      | [Apollo Belvedere, KAS353](https://commons.wikimedia.org/wiki/File:Apollo_Belvedere_-_KAS353.stl), Statens Museum for Kunst, Copenhagen. Reduced mesh with baked occlusion. | CC0         |
+| [Desktop](public/mirage.webp) and [phone](public/apollo.webp) | Stills from the WebGL renderer using that scan.                                                                                                                             | Same source |
 
 ## How a change goes live
 
@@ -17,7 +44,7 @@ Vercel builds the public site from `main`. A push to that branch can change the 
 
 ## Brand
 
-Read [BRAND.md](../../branding/BRAND.md), the [manifesto](../../branding/MANIFESTO.md) and the [record of approved words](../../branding/CHANGELOG.md) before changing public text. Use XP SCAPES in public. Keep approved words unless the owner changes them. The logo and typeface are concepts.
+Read [BRAND.md](../../branding/BRAND.md), the [manifesto](../../branding/MANIFESTO.md) and the [record of approved words](../../branding/CHANGELOG.md) before changing public text. Use XP SCAPES in public. The brand kit records the early language. The home page uses the words of its active Scape. The logo and typeface are concepts.
 
 [The palette](../../branding/brand/tokens.json) supplies the colours for [the site](src/app/globals.css) and [the welcome artwork](../../docs/assets/). Keep those copies in sync. The Markdown brand source and [its HTML version](../../branding/index.html) carry the same words.
 
@@ -25,19 +52,23 @@ Read [BRAND.md](../../branding/BRAND.md), the [manifesto](../../branding/MANIFES
 
 | Part          | Where                                                                                                                                           | What                                                                                                     |
 | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| Site          | Vercel, project `xpscapes`                                                                                                                      | Builds the folder `apps/site/` of the branch `main`. Each other branch gets a preview.                   |
+| Site          | Vercel, project `xpscapes`                                                                                                                      | The build needs the folder `apps/site/` on the selected branch.                                          |
 | Main domain   | `xpscapes.com`                                                                                                                                  | The public address of the site                                                                           |
 | Other domains | `www.xpscapes.com`, and `xpscapes.net`, `.ca`, `.ai`, `.io`, `.org`, `.art`, `.live`, `.online`, `.space`, `.tech`, `.xyz`, each with its `www` | Vercel sends each one to `xpscapes.com` with a permanent redirect (308)                                  |
 | DNS           | Cloudflare, one zone for each of the 12 domains (free plan)                                                                                     | `A` record of the domain: `216.150.1.1`. `CNAME` record of `www`: `f12f8f6266859d85.vercel-dns-016.com`. |
 | Registrar     | Namecheap                                                                                                                                       | Each domain uses the Cloudflare nameservers `may.ns.cloudflare.com` and `stan.ns.cloudflare.com`         |
-| Analytics     | Vercel                                                                                                                                          | Web Analytics and Speed Insights are on for the project                                                  |
+| Analytics     | Vercel                                                                                                                                          | The site does not load analytics scripts.                                                                |
 
 - **The Cloudflare proxy must stay off for the two Vercel records** ("DNS only", the grey cloud). With the proxy on, Vercel cannot make or renew the certificate of the domain.
 - **A new domain needs three steps:** add it to the Vercel project, add its zone with the two records in Cloudflare, and set the Cloudflare nameservers at the registrar.
 - **Each Cloudflare zone also holds the mail records that Namecheap made** (5 `MX` records and 1 `TXT` record for mail forwarding). No mail forwarding is set up.
 
-## Facts that the code does not show
+## Build and hosting
 
-- **Vercel builds only this folder.** Set the Vercel project Root Directory to `apps/site`. [vercel.json](vercel.json) installs only the packages of the site, and skips a build when a push changes nothing in `apps/site/` or in the root lockfile/workspace files.
-- **Analytics need no key.** `@vercel/analytics` and `@vercel/speed-insights` in [src/app/layout.tsx](src/app/layout.tsx) send the page views and the load times to the Vercel project. They send nothing from `localhost`.
-- **Run the checks before a push:** `pnpm format:check`, `pnpm typecheck`, `pnpm lint` and `pnpm build`, from this folder.
+The Vercel project needs Root Directory `apps/site` and access to source files outside it. The build imports the player, synthesis plugins and shared code. [vercel.json](vercel.json) checks those paths. It includes the command line download only when its build tool exists and the archive matches the manifest and checksum.
+
+The desktop link needs both `XPSCAPES_DESKTOP_URL` and `XPSCAPES_DESKTOP_SHA256`. Set them only for an available HTTPS release. The identity page opens the user's local companion. It never asks for a PIN or a private key.
+
+The editor sends no page analytics. It loads no model by default. The build writes the viewer, preview frame, demo package, offline template and any CLI files under `public/`. Git ignores those generated files.
+
+Run `pnpm format:check`, `pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm build` from this folder.

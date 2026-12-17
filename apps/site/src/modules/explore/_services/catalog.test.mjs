@@ -1,0 +1,194 @@
+import { strict as assert } from 'node:assert'
+import test from 'node:test'
+import { nodeOrigin, parseCatalog, readCatalog, readRelease } from './catalog.ts'
+
+const origin = 'https://example.org'
+const repo = 'sun.git'
+const manifest = 'a'.repeat(64)
+const statement = 'b'.repeat(64)
+const base = '/api/v1/repos/' + repo
+const release = {
+  repo,
+  project: 'Sun',
+  title: 'Summer solstice',
+  policy: { id: 'owners', owners: ['keylog1:' + statement], threshold: 1 },
+  publishedAt: '2026-06-21T15:00:00Z',
+  branch: 'scape/noon',
+  sequence: 0,
+  manifest: 'sha256:' + manifest,
+  id: 'stmt1:' + statement,
+  commit: { algorithm: 'sha1', id: 'c'.repeat(40) },
+  packageUrl: base + '/packages/' + manifest + '.scape',
+  trustUrl: base + '/trust/' + statement + '.trust.json',
+  proofUrl: origin + base + '/proofs/' + statement + '.proof.json',
+}
+const repository = {
+  name: repo,
+  owner: 'keylog1:' + statement,
+  branch: release.branch,
+  head: release.commit.id,
+  gitUrl: '/git/' + repo,
+  mirrorUrl: origin + '/mirrors/' + repo,
+  latestReleaseId: release.id,
+  latestManifest: release.manifest,
+  title: 'Sun at noon',
+  updatedAt: release.publishedAt,
+}
+const catalog = {
+  protocol: 'xpscapes-node@1',
+  identities: 1,
+  expressions: 12,
+  repos: [repository],
+  releases: [release],
+}
+
+test('accepts only HTTPS origins or local HTTP origins', () => {
+  assert.equal(nodeOrigin('  https://EXAMPLE.org/  '), origin)
+  for (const host of ['localhost', '127.0.0.1', '[::1]']) {
+    const local = 'http://' + host + ':4180'
+    assert.equal(nodeOrigin(local), local)
+  }
+  for (const bad of [
+    '',
+    '//example.org',
+    'javascript:alert(1)',
+    'file:///tmp/file',
+    'https://',
+    'https:///a',
+    'http://localhost.example.org',
+    'http://[::2]',
+    'http://user:pass@localhost',
+    'https://a@b.org',
+    origin + '/foo',
+    origin + '/..',
+    origin + '/?token',
+    origin + '#secret',
+    origin + '\\other',
+  ])
+    assert.throws(() => nodeOrigin(bad), bad)
+})
+
+test('derives clone URLs from the selected node and handles empty nodes', () => {
+  const { repos, expressions } = parseCatalog(origin, catalog)
+  assert.equal(expressions, 12)
+  assert.equal(repos[0].title, repository.title)
+  assert.equal(repos[0].branch, release.branch)
+  assert.equal(repos[0].head, repository.head)
+  assert.equal(repos[0].releases[0].title, release.title)
+  assert.equal(repos[0].releases[0].policy, release.policy.id)
+  assert.equal(repos[0].releases[0].publishedAt, release.publishedAt)
+  assert.equal(repos[0].gitUrl, origin + '/git/sun.git')
+  assert.equal(repos[0].mirrorUrl, origin + '/mirrors/sun.git')
+  assert.equal(repos[0].releases[0].proofUrl, release.proofUrl)
+  assert.equal(repos[0].releases[0].packageUrl, origin + release.packageUrl)
+  assert.deepEqual(parseCatalog(origin, { ...catalog, identities: 0, repos: [], releases: [] }).repos, [])
+})
+
+test('exposes only the optional preview for the selected node, repository and release', () => {
+  const preview = (trustUrl) =>
+    parseCatalog(origin, { ...catalog, releases: [{ ...release, trustUrl }] }).repos[0].releases[0].previewUrl
+  const path = release.trustUrl
+  assert.equal(preview(path), origin + path)
+  assert.equal(preview(origin + path), origin + path)
+  for (const bad of [
+    null,
+    undefined,
+    {},
+    'javascript:alert(1)',
+    'https://other.org' + path,
+    '//other.org' + path,
+    path + '?q',
+    path + '#fragment',
+    path.replace(statement, manifest),
+    path.replace(repo, 'other.git'),
+    release.proofUrl,
+  ])
+    assert.equal(preview(bad), undefined)
+})
+
+test('supports a new repository without commits or releases', () => {
+  const repos = [{ ...repository, head: null, latestReleaseId: null, latestManifest: null }]
+  const result = parseCatalog(origin, { ...catalog, repos, releases: [] })
+  assert.equal(result.repos[0].head, undefined)
+  assert.equal(result.repos[0].releases.length, 0)
+})
+
+test('refuses ambiguous repositories, malformed fields and substituted files', () => {
+  for (const bad of [
+    null,
+    {},
+    { ...catalog, identities: -1 },
+    { ...catalog, protocol: 'xpscapes-node@2' },
+    { ...catalog, expressions: 1.1 },
+    { ...catalog, repos: [{ ...repository, gitUrl: 'https://other.org/git/' + repo }] },
+    { ...catalog, repos: [{ ...repository, mirrorUrl: '/mirrors/other.git' }] },
+    { ...catalog, repos: [{ name: '../escape.git' }] },
+    { ...catalog, repos: [...catalog.repos, ...catalog.repos] },
+    { ...catalog, releases: [release, release] },
+    ...[
+      { project: {} },
+      { repo: undefined },
+      { title: { name: 'bad' } },
+      { branch: 'a\u202eb' },
+      { sequence: -1 },
+      { repo: 'other.git' },
+      { id: 'bad' },
+      { manifest: 'sha256:' + statement },
+      { packageUrl: 'https://other.org' + release.packageUrl },
+      { proofUrl: '//other.org' },
+      { proofUrl: release.proofUrl + '?x' },
+      { proofUrl: 'javascript:alert(1)' },
+      { packageUrl: '/api/v1/vault/secret' },
+    ].map((patch) => ({ ...catalog, releases: [{ ...release, ...patch }] })),
+  ])
+    assert.throws(() => parseCatalog(origin, bad))
+})
+
+test('fetches only on request and passes through exact file bytes without choosing trust records', async (t) => {
+  const seen = []
+  const signal = new AbortController().signal
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(options.credentials, 'omit')
+    assert.equal(options.referrerPolicy, 'no-referrer')
+    assert.equal(options.redirect, 'error')
+    assert.equal(options.cache, 'no-store')
+    assert.equal(options.signal, signal)
+    seen.push(url)
+    return new Response(seen.length === 1 ? JSON.stringify(catalog) : Uint8Array.of(255, 0, 5))
+  })
+  const parsed = await readCatalog(origin, signal)
+  assert.deepEqual(seen, [origin + '/api/v1/catalog'])
+  const { file, proof } = await readRelease(parsed.repos[0].releases[0], signal)
+  assert.deepEqual(seen.slice(1), [release.proofUrl, origin + release.packageUrl])
+  assert.deepEqual(await file.bytes(), Uint8Array.of(255, 0, 5))
+  assert.deepEqual(await proof.bytes(), Uint8Array.of(255, 0, 5))
+})
+
+test('rejects missing, invalid and oversized responses, including streamed bytes', async (t) => {
+  const signal = new AbortController().signal
+  const inputs = [
+    new Response(null, { status: 404 }),
+    new Response('bad JSON'),
+    new Response('{}', { headers: { 'Content-Length': '999999999' } }),
+    new Response(new Uint8Array(2 * 1024 * 1024 + 1)),
+  ]
+  t.mock.method(globalThis, 'fetch', async () => inputs.shift())
+  await assert.rejects(readCatalog(origin, signal), /404/)
+  await assert.rejects(readCatalog(origin, signal), /catalog/i)
+  await assert.rejects(readCatalog(origin, signal), /too large/i)
+  await assert.rejects(readCatalog(origin, signal), /too large/i)
+})
+
+test('stops before a package when the proof exceeds 2 MiB and caps packages at 256 MiB', async (t) => {
+  const signal = new AbortController().signal
+  const selected = parseCatalog(origin, catalog).repos[0].releases[0]
+  const inputs = [
+    new Response(new Uint8Array(2 * 1024 * 1024 + 1)),
+    new Response('{}'),
+    new Response('test', { headers: { 'Content-Length': String(256 * 1024 * 1024 + 1) } }),
+  ]
+  const mock = t.mock.method(globalThis, 'fetch', async () => inputs.shift())
+  await assert.rejects(readRelease(selected, signal), /2 MiB/)
+  assert.equal(mock.mock.callCount(), 1)
+  await assert.rejects(readRelease(selected, signal), /256 MiB/)
+})
