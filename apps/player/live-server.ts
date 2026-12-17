@@ -22,7 +22,7 @@ import {
   contentPath,
   readScape,
 } from '@xpscapes/scape-core/scape/content'
-import type { Connect, Plugin } from 'vite'
+import type { Plugin } from 'vite'
 import type { Media } from '@xpscapes/scape-core/scape/media'
 import type { Change, Snapshot } from '@xpscapes/scape-core/scape/source'
 import { remoteAddresses } from './src/modules/studio/live/address.ts'
@@ -61,7 +61,7 @@ function body(request: IncomingMessage, limit = MAX_BYTES): Promise<string> {
 }
 
 // Check the listening address and port independently of Vite's middleware order.
-function localRequest(request: IncomingMessage, host: string | boolean | undefined): boolean {
+export function localRequest(request: IncomingMessage, host: string | boolean | undefined): boolean {
   const { headers, socket } = request
   const secure = 'encrypted' in socket && socket.encrypted
   const port = socket.localPort
@@ -79,7 +79,12 @@ function localRequest(request: IncomingMessage, host: string | boolean | undefin
   return headers.origin === (secure ? 'https://' : 'http://') + authority
 }
 
-export function attach(middlewares: Connect.Server, host: string | boolean | undefined, folder?: string): () => void {
+/** What `attach` needs of a server: a way to mount one handler. Vite gives it, and so does a plain HTTP server. */
+export type Middlewares = {
+  use(route: string, handler: (request: IncomingMessage, response: ServerResponse, next: () => void) => void): unknown
+}
+
+export function attach(middlewares: Middlewares, host: string | boolean | undefined, folder?: string): () => void {
   const contentDir = folder ? join(folder, 'content') : undefined
   const root = contentDir ?? CONTENT
   const workspaceRoot = folder ?? HERE
