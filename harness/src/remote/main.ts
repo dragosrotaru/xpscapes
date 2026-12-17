@@ -4,6 +4,7 @@ import { button, el } from '../control/ui'
 import { board } from '../control/board'
 import { surfaceOf } from '../control/surface'
 import { LiveEnv } from '../live/env'
+import { pageSource } from '../live/source'
 import { slotOf, fileOf } from '../live/sound'
 import { showNumber } from '../lisp/parse'
 import { TRACK_LABELS, SLOT_NAMES } from '../shared/state'
@@ -199,7 +200,7 @@ async function start(): Promise<void> {
   const app = document.querySelector<HTMLElement>('#app')
   if (!app) return
   try {
-    run(await LiveEnv.connect(), app)
+    run(await LiveEnv.connect(pageSource()), app)
   } catch {
     app.replaceChildren(
       el('header', '', el('h1', '', 'XP Scapes')),

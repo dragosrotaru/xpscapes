@@ -10,6 +10,7 @@ import { SampleBank } from '../audio/samples'
 import { REST } from '../lisp/eval'
 import { isList, showNumber } from '../lisp/parse'
 import { LiveEnv } from '../live/env'
+import { pageSource } from '../live/source'
 import { BAND, hitAt, inPart, noteOf, numberOf, readInstrument, TRACK_OF } from '../live/band'
 import { PLAYERS, playerNumber, playerStarts, playerSteps, readPlayer, voiceOf, withSteps } from '../live/players'
 import { readSong, sceneOfPart, songNumbers } from '../live/song'
@@ -66,7 +67,7 @@ function leaf(name: string): string {
 }
 
 async function start(): Promise<void> {
-  const env = await LiveEnv.connect()
+  const env = await LiveEnv.connect(pageSource())
   const driver = new VisualDriver(env)
   const signals = driver.signals
 
@@ -423,14 +424,10 @@ async function start(): Promise<void> {
   // The server knows the addresses on the local network.
   const remoteBox = el('div', 'remote-link hidden')
   remoteBox.title = 'Open this address on a phone or a second laptop on the same network.'
-  void fetch('/live/address')
-    .then((response) => response.json() as Promise<string[]>)
-    .then((addresses) => {
-      if (addresses.length === 0) return
-      remoteBox.textContent = `Remote: ${addresses.join(' · ').replaceAll('http://', '')}`
-      remoteBox.classList.remove('hidden')
-    })
-    .catch(() => undefined)
+  if (env.addresses.length > 0) {
+    remoteBox.textContent = `Remote: ${env.addresses.join(' · ').replaceAll('http://', '')}`
+    remoteBox.classList.remove('hidden')
+  }
 
   const outputButton = button('Open TV window', 'tv-open', 'Open the picture on a second screen', () => void openTv())
   const screenButtons = el('div', 'tv')

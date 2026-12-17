@@ -2,39 +2,35 @@ import { readDefinition } from '../core/forms'
 import { evalNumber, type Scope } from '../lisp/eval'
 import { isList, isText, LispError, parse, type Ast } from '../lisp/parse'
 
-/**
- * The Scape, as this window sees it: each entry of the folder `content/`, by its name.
- * It stays the same as the folder in the two directions, through [[../../live-server.ts]]:
- * `set` writes the file, and a file that changes on disk changes the entry here.
- */
+import { liveSource, type ContentSource, type Snapshot } from './source'
+import { mediaKind, type Media, type MediaKind } from './media'
 
 const WRITE_AFTER_MS = 60
-/** The address of a 3D model file, and of a sound file. Each other file entry is an image. */
-const MODEL_FILE = /\.(glb|obj|stl)\?/
-const SOUND_FILE = /\.(wav|mp3|ogg|flac|m4a)\?/
-const VIDEO_FILE = /\.(mp4|webm)\?/
-
-type Snapshot = { title: string; texts: Record<string, string>; images: Record<string, string> }
-type Change = { name: string; text?: string | null; image?: string | null; from: string | null }
 
 export class LiveEnv {
   private readonly texts = new Map<string, string>()
   private readonly forms = new Map<string, Ast>()
   /** The file entries: the address of each image, 3D model and sound file of the Scape, by name. */
-  private readonly images = new Map<string, string>()
+  private readonly files = new Map<string, Media>()
   /** The faults of the entries, by name: a form that does not read, or a value that does not compute. */
   readonly faults = new Map<string, string>()
   /** The entries whose text does not read. */
   private readonly broken = new Set<string>()
   private readonly listeners = new Set<(name: string) => void>()
-  private readonly writes = new Map<string, number>()
+  private readonly writes = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly linkListeners = new Set<(up: boolean) => void>()
-  /** Marks the writes of this window, so their echo from the server is not applied a second time. */
-  private readonly id = Math.random().toString(36).slice(2)
+  private unsubscribe?: () => void
 
   revision = 0
   private trial?: { name: string; form: Ast }
-  private constructor(readonly title: string) {}
+  private constructor(
+    readonly title: string,
+    private readonly source: ContentSource,
+    readonly addresses: string[],
+  ) {}
+  get viewer(): boolean {
+    return this.source.mode === 'viewer'
+  }
 
   /** Only playback sees an audition. Editors keep their source while the player compares the two versions. */
   audition(edit?: { name: string; after: string }): void {
@@ -54,47 +50,41 @@ export class LiveEnv {
     const { name, before, after } = change
     if (this.texts.get(name) !== before || this.writes.has(name))
       throw new Error('The source changed or is still saving. Try again.')
-    const response = await fetch('/live/entry/' + name + '?from=' + this.id, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ before, after, expected }),
-    })
-    if (!response.ok)
-      throw new Error(
-        response.status === 409 ? 'The source changed. Preview the new version first.' : 'Could not save this edit.',
-      )
+    await this.source.keep(change, expected)
     if (this.texts.get(name) === before) this.apply(name, after)
   }
 
-  /** Reads the Scape from the server and follows its changes. */
-  static async connect(): Promise<LiveEnv> {
-    const response = await fetch('/live/all')
-    if (!response.ok)
-      throw new Error(`The Scape folder did not load (${response.status}). Start the app with "pnpm dev".`)
-    const snapshot = (await response.json()) as Snapshot
-    const env = new LiveEnv(snapshot.title)
-    document.title = snapshot.title + ' · ' + document.title
+  static async connect(source: ContentSource = liveSource()): Promise<LiveEnv> {
+    const snapshot = await source.all()
+    const env = new LiveEnv(snapshot.title, source, snapshot.addresses ?? [])
+    if (typeof document !== 'undefined') document.title = snapshot.title + ' · ' + document.title
     env.sync(snapshot)
-    const events = new EventSource('/live/events')
-    events.addEventListener('snapshot', (event: MessageEvent<string>) => env.sync(JSON.parse(event.data) as Snapshot))
-    events.addEventListener('message', (event: MessageEvent<string>) => {
-      const change = JSON.parse(event.data) as Change
-      if (change.image !== undefined) env.applyImage(change.name, change.image)
-      else if (change.from !== env.id) env.apply(change.name, change.text ?? null)
+    env.unsubscribe = source.events({
+      snapshot: (all) => env.sync(all),
+      change: (change) => {
+        if (change.media !== undefined) env.applyMedia(change.name, change.media)
+        else if (!env.writes.has(change.name)) env.apply(change.name, change.text ?? null)
+      },
+      link: (up) => env.tellLink(up),
     })
-    events.addEventListener('open', () => env.tellLink(true))
-    events.addEventListener('error', () => env.tellLink(false))
     return env
+  }
+
+  close(): void {
+    this.unsubscribe?.()
+    this.unsubscribe = undefined
+    for (const [name, timer] of this.writes) {
+      clearTimeout(timer)
+      this.save(name)
+    }
   }
 
   private sync(all: Snapshot): void {
     for (const name of new Set([...this.texts.keys(), ...Object.keys(all.texts)])) {
       if (!this.writes.has(name)) this.apply(name, Object.hasOwn(all.texts, name) ? all.texts[name]! : null)
     }
-    for (const name of new Set([...this.images.keys(), ...Object.keys(all.images)])) {
-      const address = Object.hasOwn(all.images, name) ? all.images[name] : undefined
-      if (this.images.get(name) !== address) this.applyImage(name, address ?? null)
-    }
+    for (const name of new Set([...this.files.keys(), ...Object.keys(all.media)]))
+      this.applyMedia(name, Object.hasOwn(all.media, name) ? all.media[name]! : null)
   }
 
   private tellLink(up: boolean): void {
@@ -131,37 +121,28 @@ export class LiveEnv {
     for (const listener of this.listeners) listener(name)
   }
 
-  private applyImage(name: string, address: string | null): void {
-    if (address === null) this.images.delete(name)
-    else this.images.set(name, address)
+  private applyMedia(name: string, file: Media | null): void {
+    const old = this.files.get(name)
+    if (!file) {
+      if (!this.files.delete(name)) return
+    } else {
+      if (file.kind !== mediaKind(file.mime)) throw new Error('Wrong media type for ' + name)
+      if (old?.url === file.url && old.mime === file.mime) return
+      this.files.set(name, file)
+    }
+    this.revision++
     for (const listener of this.listeners) listener(name)
   }
 
-  /** The address of an image entry. It changes when the file changes. */
-  readonly image = (name: string): string | undefined => {
-    const address = this.images.get(name)
-    const other =
-      address === undefined || MODEL_FILE.test(address) || SOUND_FILE.test(address) || VIDEO_FILE.test(address)
-    return other ? undefined : address
+  media(name: string, kind: MediaKind): Media | undefined {
+    const file = this.files.get(name)
+    return file?.kind === kind ? file : undefined
   }
 
-  /** The address of a 3D model entry. It changes when the file changes. */
-  readonly model = (name: string): string | undefined => {
-    const address = this.images.get(name)
-    return address !== undefined && MODEL_FILE.test(address) ? address : undefined
-  }
-
-  /** The address of a video entry. It changes when the file changes. */
-  readonly video = (name: string): string | undefined => {
-    const address = this.images.get(name)
-    return address !== undefined && VIDEO_FILE.test(address) ? address : undefined
-  }
-
-  /** The address of a sound entry. It changes when the file changes. */
-  readonly sound = (name: string): string | undefined => {
-    const address = this.images.get(name)
-    return address !== undefined && SOUND_FILE.test(address) ? address : undefined
-  }
+  readonly image = (name: string) => this.media(name, 'image')?.url
+  readonly model = (name: string) => this.media(name, 'model')?.url
+  readonly video = (name: string) => this.media(name, 'video')?.url
+  readonly sound = (name: string) => this.media(name, 'sound')?.url
 
   soundNames(): string[] {
     return this.fileNames().filter((name) => this.sound(name) !== undefined)
@@ -169,7 +150,7 @@ export class LiveEnv {
 
   /** The names of the image, model and sound entries. */
   fileNames(): string[] {
-    return [...this.images.keys()].toSorted()
+    return [...this.files.keys()].toSorted()
   }
 
   /** `listener` gets the name of each entry that changes, from this window or from the disk. */
@@ -193,34 +174,33 @@ export class LiveEnv {
   /** A definition imported from another Scape must never replace an existing file. */
   async create(name: string, text: string) {
     if (this.texts.has(name) || this.writes.has(name)) throw new Error(name + ' already exists. Choose another name.')
-    const response = await fetch('/live/entry/' + name + '?from=' + this.id, {
-      method: 'PUT',
-      headers: { 'If-None-Match': '*' },
-      body: text,
-    })
-    if (response.status === 412) throw new Error(name + ' already exists. Choose another name.')
-    if (!response.ok) throw new Error('Could not save ' + name + '.')
+    await this.source.create(name, text)
     if (!this.texts.has(name)) this.apply(name, text.trim())
   }
 
-  /** Changes an entry here at once, and writes its file a moment later (a slider sends many values). */
+  private save(name: string): void {
+    this.writes.delete(name)
+    void this.source.set(name, this.texts.get(name) ?? '').catch((error) => this.fault(name, error))
+  }
+
+  /** The editor groups slider changes. A viewer only changes its memory session. */
   set(name: string, text: string): void {
+    if (this.files.has(name)) return this.fault(name, 'A media file uses this name.')
     this.apply(name, text.trim())
     clearTimeout(this.writes.get(name))
-    this.writes.set(
-      name,
-      window.setTimeout(() => {
-        this.writes.delete(name)
-        void fetch(`/live/entry/${name}?from=${this.id}`, { method: 'PUT', body: this.texts.get(name) ?? '' })
-      }, WRITE_AFTER_MS),
-    )
+    if (this.viewer) this.save(name)
+    else
+      this.writes.set(
+        name,
+        setTimeout(() => this.save(name), WRITE_AFTER_MS),
+      )
   }
 
   remove(name: string): void {
     clearTimeout(this.writes.get(name))
     this.writes.delete(name)
     this.apply(name, null)
-    void fetch(`/live/entry/${name}?from=${this.id}`, { method: 'DELETE' })
+    void this.source.remove(name).catch((error) => this.fault(name, error))
   }
 
   /** True when the entry is one number, and not a form that computes one. A slider can then own it. */

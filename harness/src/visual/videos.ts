@@ -78,7 +78,7 @@ export class VideoStore {
         player = { key: use.key, use, address: undefined, element: null, texture: null, speed: 1 }
         this.players.set(use.index, player)
       }
-      const address = this.env.video(use.name)
+      const address = this.env.media(use.name, 'video')?.url
       if (player.address === address) continue
       this.close(player)
       player.address = address

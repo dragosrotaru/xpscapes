@@ -15,7 +15,7 @@ export class SampleBank {
 
   /** The sound of a sound entry, or nothing while it loads or when the entry is not a sound. */
   get(name: string): AudioBuffer | undefined {
-    const address = this.env.sound(name)
+    const address = this.env.media(name, 'sound')?.url
     if (address === undefined) return undefined
     const known = this.buffers.get(address)
     if (known !== undefined) return known ?? undefined
@@ -29,10 +29,12 @@ export class SampleBank {
       .then(
         (buffer) => {
           this.buffers.set(address, buffer)
-          this.env.clear(name)
+          if (this.env.sound(name) === address) this.env.clear(name)
         },
-        (error: unknown) =>
-          this.env.fault(name, error instanceof Error ? error.message : 'The browser cannot read this sound file.'),
+        (error: unknown) => {
+          if (this.env.sound(name) === address)
+            this.env.fault(name, error instanceof Error ? error.message : 'The browser cannot read this sound file.')
+        },
       )
     return undefined
   }

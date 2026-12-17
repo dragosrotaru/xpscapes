@@ -1,4 +1,5 @@
 import { LiveEnv } from '../live/env'
+import { pageSource } from '../live/source'
 import { openBus } from '../shared/bus'
 import { VisualDriver } from '../visual/driver'
 import { runPicture } from '../visual/picture'
@@ -29,7 +30,7 @@ setInterval(showNote, 500)
 showNote()
 
 async function start(): Promise<void> {
-  const env = await LiveEnv.connect()
+  const env = await LiveEnv.connect(pageSource())
   const driver = new VisualDriver(env)
   const bus = openBus((message) => {
     if (message.type !== 'hello') heardControl = true

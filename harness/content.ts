@@ -1,5 +1,6 @@
 import { lstatSync, readFileSync, readdirSync } from 'node:fs'
 import { extname, join, relative, sep } from 'node:path'
+import { mediaKind, type Media } from './src/live/media.ts'
 import { isList, isText, parse } from './src/lisp/parse.ts'
 
 export const ROOT = join(import.meta.dirname, '..')
@@ -56,6 +57,7 @@ export function readContent(root = CONTENT) {
   const texts: Record<string, string> = Object.create(null)
   const files = new Map<string, string>()
   const assets: string[] = []
+  const media = new Map<string, Omit<Media, 'url'>>()
   if (lstatSync(root).isSymbolicLink()) throw Error('Choose a content folder without a symbolic link.')
   function visit(dir: string) {
     for (const item of readdirSync(dir, { withFileTypes: true })) {
@@ -72,9 +74,13 @@ export function readContent(root = CONTENT) {
       if (files.has(name)) throw Error('Two files use the name ' + name)
       files.set(name, path)
       if (extension === EXTENSION) texts[name] = readFileSync(path, 'utf8')
-      else assets.push(name)
+      else {
+        const mime = FILE_TYPES[extension]!
+        media.set(name, { kind: mediaKind(mime), mime })
+        assets.push(name)
+      }
     }
   }
   visit(root)
-  return { texts, files, assets }
+  return { texts, files, assets, media }
 }

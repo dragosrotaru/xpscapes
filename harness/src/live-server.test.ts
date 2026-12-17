@@ -59,6 +59,15 @@ describe('live requests', () => {
     expect(readFileSync(join(fixture.root, 'level.pal'), 'utf8').trim()).toBe('2')
   })
 
+  it('includes the media kind and MIME type in the snapshot', async () => {
+    const snapshot = await (await fetch(origin + '/live/all')).json()
+    expect(snapshot.media.art).toMatchObject({
+      kind: 'image',
+      mime: 'image/svg+xml',
+      url: expect.stringMatching(/^\/live\/file\/art\.svg/),
+    })
+  })
+
   it('sets document protections on full files and byte ranges', async () => {
     for (const partial of [false, true]) {
       const response = await fetch(origin + '/live/file/art.svg', { headers: partial ? { Range: 'bytes=0-2' } : {} })

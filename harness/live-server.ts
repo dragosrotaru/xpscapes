@@ -15,6 +15,8 @@ import { networkInterfaces } from 'node:os'
 import { dirname, extname, relative, sep } from 'node:path'
 import { CONTENT, EXTENSION, FILE_TYPES, NAME, readContent, contentPath, readTitle } from './content.ts'
 import type { Connect, Plugin } from 'vite'
+import type { Media } from './src/live/media.ts'
+import type { Change, Snapshot } from './src/live/source.ts'
 import { remoteAddresses } from './src/live/address.ts'
 
 // Each browser follows the tracked files in this checkout. The URL stays stable for remote players.
@@ -23,18 +25,17 @@ const MAX_BYTES = 64 * 1024
 const RESCAN_AFTER_MS = 25
 const PING_EVERY_MS = 20_000
 
-/** `text` is set for a `.pal` entry. `image` is set for an image or a model: its address, or null when it is gone. */
-type Change = { name: string; text?: string | null; image?: string | null; from: string | null }
 function readAll() {
   const content = readContent()
   const texts = new Map(Object.entries(content.texts).map(([name, text]) => [name, text.trim()]))
-  const images = new Map<string, string>()
+  const media = new Map<string, Media>()
   for (const name of content.assets) {
     const path = content.files.get(name)!
     const file = relative(CONTENT, path).split(sep).join('/')
-    images.set(name, `/live/file/${file}?v=${Math.round(statSync(path).mtimeMs)}`)
+    const url = `/live/file/${file}?v=${Math.round(statSync(path).mtimeMs)}`
+    media.set(name, { ...content.media.get(name)!, url })
   }
-  return { texts, images }
+  return { texts, media }
 }
 
 function body(request: IncomingMessage, limit = MAX_BYTES): Promise<string> {
@@ -90,8 +91,8 @@ function attach(middlewares: Connect.Server, host: string | boolean | undefined)
     }
     for (const [name, text] of now.texts) if (known.texts.get(name) !== text) tell({ name, text, from })
     for (const name of known.texts.keys()) if (!now.texts.has(name)) tell({ name, text: null, from })
-    for (const [name, image] of now.images) if (known.images.get(name) !== image) tell({ name, image, from })
-    for (const name of known.images.keys()) if (!now.images.has(name)) tell({ name, image: null, from })
+    for (const [name, media] of now.media) if (known.media.get(name)?.url !== media.url) tell({ name, media, from })
+    for (const name of known.media.keys()) if (!now.media.has(name)) tell({ name, media: null, from })
     known = now
   }
 
@@ -117,12 +118,19 @@ function attach(middlewares: Connect.Server, host: string | boolean | undefined)
       response.setHeader('Content-Security-Policy', 'sandbox')
     }
     if (!localRequest(request, host)) return send(403, 'forbidden')
+    const addresses = () =>
+      host === true || host === '0.0.0.0' || host === '::'
+        ? remoteAddresses(networkInterfaces(), request.socket.localPort ?? 0)
+        : []
+    const snapshot = (): Snapshot => ({
+      title,
+      texts: Object.fromEntries(known.texts),
+      media: Object.fromEntries(known.media),
+      addresses: addresses(),
+    })
     if (request.method === 'GET' && url.pathname === '/all') {
       response.setHeader('Content-Type', 'application/json')
-      return send(
-        200,
-        JSON.stringify({ title, texts: Object.fromEntries(known.texts), images: Object.fromEntries(known.images) }),
-      )
+      return send(200, JSON.stringify(snapshot()))
     }
     if (request.method === 'GET' && url.pathname === '/workspace') {
       return send(200, createHash('sha256').update(realpathSync(HERE)).digest('hex'))
@@ -130,14 +138,12 @@ function attach(middlewares: Connect.Server, host: string | boolean | undefined)
     if (request.method === 'GET' && url.pathname === '/address') {
       // The control window shows these, so a person can open the remote page on a phone.
       response.setHeader('Content-Type', 'application/json')
-      if (host !== true && host !== '0.0.0.0' && host !== '::') return send(200, '[]')
-      return send(200, JSON.stringify(remoteAddresses(networkInterfaces(), request.socket.localPort ?? 0)))
+      return send(200, JSON.stringify(addresses()))
     }
     if (request.method === 'GET' && url.pathname === '/events') {
       response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' })
       // This is also the catch-up point for clients reconnecting after missed file events.
-      const snapshot = { title, texts: Object.fromEntries(known.texts), images: Object.fromEntries(known.images) }
-      response.write('event: snapshot\ndata: ' + JSON.stringify(snapshot) + '\n\n')
+      response.write('event: snapshot\ndata: ' + JSON.stringify(snapshot()) + '\n\n')
       listeners.add(response)
       request.on('close', () => listeners.delete(response))
       return
@@ -218,7 +224,7 @@ function attach(middlewares: Connect.Server, host: string | boolean | undefined)
         return
       }
       if (request.method === 'PUT') {
-        if (known.images.has(name)) return send(409, 'a media file uses this name')
+        if (known.media.has(name)) return send(409, 'a media file uses this name')
         body(request).then(
           (text) => {
             try {

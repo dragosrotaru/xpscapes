@@ -1,6 +1,7 @@
 import type { ModelUse } from '../lisp/compile'
 import { evalNumber, type Scope } from '../lisp/eval'
 import type { LiveEnv } from '../live/env'
+import { modelFormat } from '../live/media'
 import type { Mesh } from './mesh-files'
 import type { MeshReply, MeshRequest } from './mesh-worker'
 import type { Renderer } from './renderer'
@@ -148,10 +149,10 @@ export class ModelStore {
     })
   }
 
-  private async load(address: string): Promise<Buffers> {
+  private async load(address: string, mime: string): Promise<Buffers> {
     const response = await fetch(address)
     if (!response.ok) throw new Error(`The file did not load (${response.status}).`)
-    const kind = /\.(\w+)\?/.exec(address)?.[1] ?? ''
+    const kind = modelFormat(mime)
     const mesh = await readInWorker({ buffer: await response.arrayBuffer(), kind })
     const make = (data: Float32Array | Uint32Array, usage: number): GPUBuffer => {
       const buffer = this.device.createBuffer({ size: data.byteLength, usage: usage | GPUBufferUsage.COPY_DST })
@@ -217,14 +218,15 @@ export class ModelStore {
         instance = this.make(use.index, use)
         this.instances.set(use.index, instance)
       }
-      const address = this.env.model(use.name)
+      const file = this.env.media(use.name, 'model')
+      const address = file && file.mime + ' ' + file.url
       if (instance.address === address) continue
       instance.address = address
       instance.buffers = null
-      if (address === undefined) continue
+      if (!file || !address) continue
       let mesh = this.meshes.get(address)
       if (!mesh) {
-        mesh = this.load(address)
+        mesh = this.load(file.url, file.mime)
         this.meshes.set(address, mesh)
       }
       const target = instance

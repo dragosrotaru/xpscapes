@@ -80,10 +80,11 @@ async function loadFrames(device: GPUDevice, blob: Blob): Promise<Loaded> {
   return { texture, aspect: canvas.width / canvas.height, frames }
 }
 
-async function load(device: GPUDevice, address: string): Promise<Loaded> {
+async function load(device: GPUDevice, address: string, mime: string): Promise<Loaded> {
   const response = await fetch(address)
   if (!response.ok) throw new Error(`The file did not load (${response.status}).`)
-  const blob = await response.blob()
+  const raw = await response.blob()
+  const blob = raw.type === mime ? raw : raw.slice(0, raw.size, mime)
   const moves = blob.type === 'image/gif' && 'ImageDecoder' in window
   return moves ? loadFrames(device, blob) : loadStill(device, blob)
 }
@@ -111,11 +112,12 @@ export class ImageStore {
         this.addresses[index] = undefined
         return
       }
-      const address = this.env.image(name)
+      const file = this.env.media(name, 'image')
+      const address = file && file.mime + ' ' + file.url
       if (this.addresses[index] === address) return
       this.addresses[index] = address
-      if (address === undefined) return this.renderer.setImage(index, null)
-      load(this.renderer.device, address).then(
+      if (!file) return this.renderer.setImage(index, null)
+      load(this.renderer.device, file.url, file.mime).then(
         (loaded) => {
           // The file changed again while this one loaded: this one is old.
           if (this.addresses[index] !== address) return loaded.texture.destroy()
