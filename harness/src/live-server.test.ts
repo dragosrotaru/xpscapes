@@ -1,3 +1,5 @@
+import { liveSource, memorySource } from './live/source'
+import { LiveEnv } from './live/env'
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -94,6 +96,39 @@ describe('live requests', () => {
       expect(response.headers.get('x-content-type-options')).toBe('nosniff')
       expect(response.headers.get('content-security-policy')).toBe('sandbox')
       expect(await response.text()).toBe(partial ? '<sv' : '<svg/>')
+    }
+  })
+  it('moves the same entry and session from a live editor to a disconnected viewer', async () => {
+    const request = globalThis.fetch
+    vi.stubGlobal('fetch', (path: string, options?: RequestInit) =>
+      request(origin + path, { ...options, headers: { ...options?.headers, Origin: origin } }),
+    )
+    try {
+      const live = liveSource()
+      await live.create('tiny', '1e-7')
+      await live.set('scene', 'scene/sky', 'session')
+      const snapshot = await live.all()
+      const memory = memorySource(snapshot)
+      const edit = { name: 'tiny', before: '1e-7', after: '2e-7' }
+      await live.keep(edit, { tiny: '1e-7' })
+      await expect(live.keep(edit, {})).rejects.toThrow()
+      await live.set('scene', '', 'session')
+      await live.remove('tiny')
+      const offline = vi.fn(() => {
+        throw Error('Offline')
+      })
+      vi.stubGlobal('fetch', offline)
+      const env = await LiveEnv.connect(memory)
+      expect(env.language).toBe(2)
+      expect(env.form('scene')).toBe('scene/sky')
+      expect(env.form('tiny')).toBe(1e-7)
+      await env.keep(edit, { tiny: '1e-7' })
+      expect(env.form('tiny')).toBe(2e-7)
+      await expect(memory.keep(edit, {})).rejects.toThrow()
+      expect(snapshot.texts.tiny).toBe('1e-7')
+      expect(offline).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
     }
   })
 })

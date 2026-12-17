@@ -85,7 +85,7 @@ export function liveSource(): ContentSource {
 /** A viewer edits its own copy. A second viewer can start again from the same snapshot. */
 export function memorySource(seed: Snapshot): ContentSource {
   const texts = new Map(Object.entries(seed.texts))
-  const session = new Map<string, string>()
+  const session = new Map(Object.entries(seed.session ?? {}))
   const listeners = new Set<Listener>()
   const change = (name: string, text: string | null) => {
     if (Object.hasOwn(seed.media, name)) throw new Error('A media file uses this name.')
