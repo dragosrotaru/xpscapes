@@ -2,7 +2,7 @@ import { Synth, stopLines, type Patch } from '../../../plugins/synthesis/index.t
 import { VOICES } from '../../../plugins/index.ts'
 import { wallNow } from '../shared/bus'
 import { SCALES, type Sound, type Track } from '../shared/state'
-import clockUrl from './clock.worklet.js?url&no-inline'
+import clockCode from './clock.worklet.js?raw'
 import type { Kit, Note } from '../plugins.ts'
 
 export type Tick = { step: number; time: number; stepSeconds: number }
@@ -235,7 +235,14 @@ export class Engine {
   /** Must run from a click or a key press: the browser refuses sound before one. */
   static async create(sound: Sound, onTick: (tick: Tick) => void): Promise<Engine> {
     const ctx = new AudioContext({ latencyHint: 'interactive' })
-    await ctx.audioWorklet.addModule(clockUrl)
+    // A document opened from disk can have an opaque origin. Embed the trusted clock in its module URL.
+    const clockUrl = 'data:text/javascript;charset=utf-8,' + encodeURIComponent(clockCode)
+    try {
+      await ctx.audioWorklet.addModule(clockUrl)
+    } catch (error) {
+      await ctx.close()
+      throw error
+    }
     await ctx.resume()
     return new Engine(ctx, sound, onTick)
   }
