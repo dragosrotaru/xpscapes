@@ -2,7 +2,12 @@ import { generateKeyPairSync, sign, verify } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { cList, cRecord, cStr, encodeCanonical, rawBlobId } from '../layer0/canonical.ts'
+import { rawBlobId } from '../layer0/canonical.ts'
+import { pack } from '../viewer/package.ts'
+import { openRelease } from '../viewer/proof.ts'
+import { recordId } from './record.ts'
+import { encodeRelease, RELEASE_NAMESPACE } from './release.ts'
+import { inception, testKey } from './testing.ts'
 import { NAMESPACES, envelopeSigningInput, packEnvelope, unwrapVerifiedEnvelope } from '../layer0/envelope.ts'
 import { encodeReleaseRecord, evaluateRelease, type OwnershipPolicy } from '../layer0/release.ts'
 
@@ -15,7 +20,7 @@ interface CorpusFixture {
 }
 
 describe('Slice 3 Old-Branch Publish Invariant (Test #11 — Aurora at pinned M1 tip)', () => {
-  it('publishes untouched Aurora M1 snapshot with modern dual classical+PQ signatures and zero commits to Aurora', async () => {
+  it('checks the same untouched Aurora package with the outer envelope and the offline reader', async () => {
     const corpus = JSON.parse(readFileSync(CORPUS_PATH, 'utf8')) as CorpusFixture
     const auroraCommit = corpus.branches['scape/aurora']!
     expect(auroraCommit).toMatch(/^[0-9a-f]{40}$/)
@@ -25,37 +30,45 @@ describe('Slice 3 Old-Branch Publish Invariant (Test #11 — Aurora at pinned M1
       .filter((e) => e.branch === 'scape/aurora')
       .toSorted((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
     expect(auroraEntries.length).toBe(20)
-    const manifestBytes = encodeCanonical(
-      cRecord('manifest@1', {
-        files: cList(
-          auroraEntries.map((e) => cRecord('file@1', { path: cStr(e.path), sha256: cStr('sha256:' + e.sha256) })),
-        ),
-      }),
-    )
-    const manifestDigest = await rawBlobId(manifestBytes)
+    const files = new Map<string, Uint8Array<ArrayBuffer>>()
+    for (const entry of auroraEntries) {
+      const body = new TextEncoder().encode(corpus.blobs[entry.sha256]!)
+      expect(body.length).toBe(entry.bytes)
+      expect(await rawBlobId(body)).toBe('sha256:' + entry.sha256)
+      files.set(entry.path, body)
+    }
+    const { data, id: manifestDigest } = await pack(files)
+    const device = testKey()
+    const first = await inception([device], [testKey('sk-ed25519')])
+    const person = await recordId('keylog1', first.bytes)
+    const project = 'proj:xpscapes',
+      branch = 'branch:aurora-genesis'
+    const commit = { algorithm: 'sha1' as const, id: auroraCommit }
+    // The CLI packs this exact selection from the pinned branch.
+    expect(manifestDigest).toBe('sha256:dea22136b8c97506e87ca8a1cae3c39c6017789562b97ff81bb08911642167f5')
 
-    // Current host tool signs an outer Layer 0 release with BOTH classical Ed25519 AND PQ ML-DSA-87!
+    // The envelope and the viewer use separate test keys.
     const edKey = generateKeyPairSync('ed25519')
     const pqKey = generateKeyPairSync('ml-dsa-87')
     const suites = ['ed25519@1', 'ml-dsa-87@1']
     const policy: OwnershipPolicy = {
       policyId: 'pol:aurora-owner-v1',
       policyVersion: 1n,
-      owners: ['person:owner'],
+      owners: [person],
       threshold: 1,
       requiredSuites: suites,
     }
 
     const { bytes: releaseBytes, releaseId } = await encodeReleaseRecord({
-      project: 'proj:xpscapes',
-      branchId: 'branch:aurora-genesis',
-      commit: { algorithm: 'sha1', id: auroraCommit },
+      project,
+      branchId: branch,
+      commit,
       manifest: manifestDigest,
       previous: null,
       sequence: 1n,
       policyId: policy.policyId,
       policyVersion: policy.policyVersion,
-      signers: [{ person: 'person:owner', keylogHead: 'keylog1:head-pq-v1' }],
+      signers: [{ person, keylogHead: person }],
       suites,
     })
 
@@ -68,16 +81,17 @@ describe('Slice 3 Old-Branch Publish Invariant (Test #11 — Aurora at pinned M1
       suites,
       payload: releaseBytes,
       signatures: [
-        { signer: 'person:owner', suite: 'ed25519@1', signature: edSig },
-        { signer: 'person:owner', suite: 'ml-dsa-87@1', signature: pqSig },
+        { signer: person, suite: 'ed25519@1', signature: edSig },
+        { signer: person, suite: 'ml-dsa-87@1', signature: pqSig },
       ],
     })
 
-    // Modern outer verifier authenticates BOTH halves BEFORE evaluating release authority!
+    // Both suites must verify before evaluation.
     const unwrapped = await unwrapVerifiedEnvelope(outerEnvelope, {
       expectedNamespace: NAMESPACES.release,
       requiredSuites: suites,
-      verify: ({ suite, signedBytes, signature }) => {
+      verify: ({ signer, suite, signedBytes, signature }) => {
+        if (signer !== person) return 'invalid'
         if (suite === 'ed25519@1') {
           return verify(null, Buffer.from(signedBytes), edKey.publicKey, Buffer.from(signature))
             ? 'verified'
@@ -92,7 +106,7 @@ describe('Slice 3 Old-Branch Publish Invariant (Test #11 — Aurora at pinned M1
       },
     })
     expect(unwrapped.status).toBe('verified')
-    expect(unwrapped.verifiedSigners).toEqual(['person:owner'])
+    expect(unwrapped.verifiedSigners).toEqual([person])
 
     const evaluation = await evaluateRelease(unwrapped.payload!, {
       verifiedHumanApprovers: unwrapped.verifiedSigners,
@@ -105,7 +119,35 @@ describe('Slice 3 Old-Branch Publish Invariant (Test #11 — Aurora at pinned M1
     expect(evaluation.status).toBe('verified')
     expect(evaluation.releaseId).toBe(releaseId)
     expect(evaluation.manifest).toBe(manifestDigest)
-    // Aurora's M1 commit SHA remained completely untouched!
+    // The offline reader uses a detached SSHSIG proof. Check the same package and source with its own keys.
+    const bytes = encodeRelease({
+      v: 1,
+      kind: 'release',
+      project,
+      branch,
+      commit,
+      manifest: evaluation.manifest,
+      sequence: 0,
+      previous: null,
+      policy: policy.policyId,
+      signers: [{ person, keylog: person }],
+    })
+    const proof = JSON.stringify({
+      bytes: Buffer.from(bytes).toString('base64'),
+      signatures: [{ person, key: device.publicKey, signature: device.sign(bytes, RELEASE_NAMESPACE) }],
+    })
+    const trust = JSON.stringify({
+      project,
+      branch,
+      policy: { id: policy.policyId, owners: [person], threshold: 1 },
+      logs: [[{ bytes: Buffer.from(first.bytes).toString('base64'), signatures: first.signatures }]],
+    })
+    const opened = await openRelease(data, proof, trust, evaluation.manifest)
+    expect(opened.item.id).toBe(manifestDigest)
+    expect(opened.item.files.size).toBe(auroraEntries.length)
+    files.delete('content/synth/veil.pal')
+    await expect(openRelease((await pack(files)).data, proof, trust)).rejects.toThrow(/digest/)
+
     expect(evaluation.release?.commit).toEqual({ algorithm: 'sha1', id: auroraCommit })
   })
 })
