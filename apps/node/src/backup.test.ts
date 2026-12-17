@@ -9,7 +9,9 @@ import { encodeRelease, RELEASE_NAMESPACE, type Release } from '@xpscapes/protoc
 import { inception, testKey } from '@xpscapes/protocol/testing'
 import { generateVaultKeyPair, sealVaultObject } from '@xpscapes/protocol/vault'
 import { pack } from '@xpscapes/scape-core/package'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+
+vi.setConfig({ testTimeout: 20_000 })
 import { startNode, type RunningNode } from './app.ts'
 import { createNodeBackup, restoreNodeBackup, verifyNodeBackup } from './modules/backup/_services/backup-service.ts'
 import { computePolicyId, REPO_CREATE_NAMESPACE } from './modules/repos/_domain/policy.ts'

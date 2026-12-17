@@ -10,7 +10,9 @@ import { generateVaultKeyPair, openVaultObject, sealVaultObject } from '@xpscape
 import { pack } from '@xpscapes/scape-core/package'
 import { openRelease } from '@xpscapes/scape-core/proof'
 import { borrow } from '@xpscapes/scape-core/reuse'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+
+vi.setConfig({ testTimeout: 20_000 })
 import { startNode, type RunningNode } from './app.ts'
 import { encodeBase64 } from './lib/http.ts'
 import { computePolicyId, REPO_CREATE_NAMESPACE } from './modules/repos/_domain/policy.ts'

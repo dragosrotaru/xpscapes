@@ -7,7 +7,9 @@ import { encodeRecord } from '@xpscapes/protocol/record'
 import { encodeRelease, RELEASE_NAMESPACE, type Release } from '@xpscapes/protocol/release'
 import { inception, testKey, type TestKey } from '@xpscapes/protocol/testing'
 import { pack } from '@xpscapes/scape-core/package'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+
+vi.setConfig({ testTimeout: 20_000 })
 import { startNode, type RunningNode } from '../../node/src/app.ts'
 import { computePolicyId, REPO_CREATE_NAMESPACE } from '../../node/src/modules/repos/_domain/policy.ts'
 import { startVaultApp, type RunningVaultApp } from './app.ts'

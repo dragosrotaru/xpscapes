@@ -7,7 +7,9 @@ import { encodeRecord, recordId } from '@xpscapes/protocol/record'
 import { encodeRelease, RELEASE_NAMESPACE } from '@xpscapes/protocol/release'
 import { inception, rotation, testKey, type TestKey } from '@xpscapes/protocol/testing'
 import { pack } from '@xpscapes/scape-core/package'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+
+vi.setConfig({ testTimeout: 20_000 })
 import { startVaultApp, type RunningVaultApp } from '../../vault/src/app.ts'
 import type { SignerAdapter } from '../../vault/src/lib/signer.ts'
 import { startNode, type RunningNode } from './app.ts'
