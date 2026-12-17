@@ -1,10 +1,11 @@
 'use client'
 
 import { useEffect, useId, useRef, useState } from 'react'
-import { readCatalog, readRelease, type Catalog, type Release } from '../_services/catalog'
+import { readCatalog, readRelease, type Catalog, type Release, type ListedPart } from '../_services/catalog'
 import styles from './Explorer.module.css'
+import { Expressions } from './Expressions'
 
-type Action = (file: File, proof: File, pin: string, listing: Release) => void
+type Action = (file: File, proof: File, pin: string, listing: Release, part?: ListedPart) => void
 type Props = { open: Action; inspect: Action }
 type Target = 'catalog' | Release
 
@@ -41,6 +42,7 @@ export default function Explorer({ open, inspect }: Props) {
   const addressInput = useRef<HTMLInputElement>(null)
   const active = useRef<AbortController | null>(null)
   const [catalog, setCatalog] = useState<Catalog>()
+  const [partTarget, targetPart] = useState<Release>()
   const [pending, setPending] = useState<Target>()
   const [error, setError] = useState<{ target: Target; message: string }>()
 
@@ -57,13 +59,15 @@ export default function Explorer({ open, inspect }: Props) {
     active.current = null
     setPending(undefined)
     setError(undefined)
+    targetPart(undefined)
   }
 
-  async function load(target: Target, action: Action = open) {
+  async function load(target: Target, action: Action = open, part?: ListedPart) {
     cancel()
     const controller = new AbortController()
     active.current = controller
     setPending(target)
+    if (part && target !== 'catalog') targetPart(target)
     const timeout = setTimeout(() => controller.abort(), target === 'catalog' ? 15000 : 120000)
     try {
       if (target === 'catalog') {
@@ -74,7 +78,7 @@ export default function Explorer({ open, inspect }: Props) {
       } else {
         const { file, proof } = await readRelease(target, controller.signal)
         controller.signal.throwIfAborted()
-        action(file, proof, target.manifest, target)
+        action(file, proof, target.manifest, target, part)
       }
     } catch (cause) {
       if (active.current !== controller) return
@@ -155,12 +159,23 @@ export default function Explorer({ open, inspect }: Props) {
             <span>Repositories {catalog.repos.length}</span>
             <span>Releases {catalog.repos.reduce((total, repo) => total + repo.releases.length, 0)}</span>
           </div>
+          {catalog.expressions > 0 && (
+            <Expressions
+              key={catalog.origin}
+              catalog={catalog}
+              busy={!!pending}
+              active={partTarget && (pending === partTarget || error?.target === partTarget) ? partTarget : undefined}
+              error={error?.target === partTarget ? error?.message : undefined}
+              cancel={cancel}
+              inspect={({ id, entry, language, release }) => void load(release, inspect, { id, entry, language })}
+            />
+          )}
           {catalog.repos.length === 0 ? (
             <p>This node lists no repositories.</p>
           ) : (
             <p>
-              The node supplies this list. Both buttons download the package and proof. Use your own trust file to check
-              who approved the release.
+              The node supplies this list. Each button below downloads a package and its proof. Use your own trust file
+              to check who approved the release.
             </p>
           )}
           {catalog.repos.map((repo, index) => (
@@ -215,7 +230,7 @@ export default function Explorer({ open, inspect }: Props) {
                     )}
                   </dl>
                   <div className={styles.controls}>
-                    {pending === release ? (
+                    {!partTarget && pending === release ? (
                       <>
                         <button type="button" onClick={cancel}>
                           Cancel
@@ -232,7 +247,7 @@ export default function Explorer({ open, inspect }: Props) {
                         </button>
                       </>
                     )}
-                    {error?.target === release && (
+                    {!partTarget && error?.target === release && (
                       <p className={styles.error} role="alert">
                         {error.message}
                       </p>

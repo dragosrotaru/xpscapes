@@ -25,6 +25,10 @@ Open [Explorer](src/app/explore/page.tsx) at `/explore`. Choose a local package,
 
 **Reuse** calculates the part ID with the shared reader. A remix keeps the receiving package's content and statements. It omits custom screens and adds a static borrow record that the command line client can read. A saved reference identifies the part. Keep the source package too.
 
+**Browse expressions** reads the list on request. Search by entry, repository, title or complete part ID. The browser matches each listing to the selected node’s catalog. It ignores file bodies and addresses from the expression list. **Inspect part** gets the package from the catalog, checks its manifest and computes the part ID from its dependencies. A matching ID identifies the part. Use independent trust records to verify owner approval. The list limit is 2 MiB or 8,192 entries. You can still open a release directly if a node includes too much data.
+
+A custom screen entry names a page. Its program files need a separate selection in the package. Explorer reports a missing page. The viewer decides which screen programs can run. A part reference for a screen entry covers the entry and its Pal dependencies only.
+
 ### Propose one numeric edit with your own AI
 
 Select a control, then **Ask your AI about this control**. Copy the prompt to a chat, use a browser model or send it to a local chat server that supports tool calls. Inspect the settings before you share them. **Review suggestion** uses the same preview as a manual edit. A request does not become a public idea.

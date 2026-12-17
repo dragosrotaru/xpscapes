@@ -1,3 +1,5 @@
+import { NAME } from '../../../../../../packages/scape-core/src/modules/scape/_domain/media.ts'
+
 // Keep the node as a single origin. Never follow a catalog to another host.
 export function nodeOrigin(address: string) {
   const raw = address.trim()
@@ -179,4 +181,55 @@ export async function readRelease(release: Release, signal: AbortSignal) {
   const proof = await download(release.proofUrl, 2, signal)
   const file = await download(release.packageUrl, 256, signal)
   return { file, proof }
+}
+
+export type ListedPart = { id: string; entry: string; language: number }
+export type Match = ListedPart & { repo: string; release: Release }
+
+function invalidList(): never {
+  throw Error('The node returned an invalid expression list.')
+}
+export function parseExpressions(catalog: Catalog, input: unknown) {
+  const rows = fields(input).expressions
+  if (!Array.isArray(rows) || rows.length > 8192) return invalidList()
+  const releases = new Map<string, Release>()
+  for (const repo of catalog.repos)
+    for (const release of repo.releases) releases.set(repo.name + '/' + release.id, release)
+  const seen = new Set<string>()
+  const matches: Match[] = []
+  for (const item of rows) {
+    const row = fields(item)
+    const id = label(row.id),
+      entry = label(row.entry),
+      repo = label(row.repo),
+      language = count(row.language)
+    if (!/^closure1:[a-f0-9]{64}$/.test(id) || !NAME.test(entry) || seen.has(id) || !(language === 1 || language === 2))
+      return invalidList()
+    seen.add(id)
+    // Only a previously checked catalog may supply the download addresses.
+    // Node expressions name the repository without the Git transport suffix.
+    const idOfRelease = label(row.release)
+    const release = releases.get(repo + '.git/' + idOfRelease) ?? releases.get(repo + '/' + idOfRelease)
+    if (
+      !release ||
+      row.manifest !== release.manifest ||
+      row.sequence !== release.sequence ||
+      row.project !== release.project ||
+      row.branch !== release.branch
+    )
+      continue
+    matches.push({ id, entry, repo, language, release })
+  }
+  return { matches: matches.toSorted((a, b) => a.entry.localeCompare(b.entry)), omitted: rows.length - matches.length }
+}
+
+export async function readExpressions(catalog: Catalog, signal: AbortSignal) {
+  const file = await download(nodeOrigin(catalog.origin) + '/api/v1/expressions?summary=1', 2, signal)
+  let data
+  try {
+    data = JSON.parse(await file.text())
+  } catch {
+    throw Error('The node returned an invalid expression list.')
+  }
+  return parseExpressions(catalog, data)
 }

@@ -199,13 +199,14 @@ xpscapes doctor`}
         </li>
       </ol>
       <p>
-        While the studio runs, other programs on your computer can use it to edit your files. Keep the default local
-        address. If you allow network access, other devices can also edit the project. Press <kbd>Ctrl+C</kbd> in the
-        terminal to stop the studio.
+        Use the complete address that the studio prints. If it ends in <code>#k=</code> followed by a key, that key
+        gives access to the studio for this run. Keep the address private. Each restart gives you a new one. The browser
+        removes the key from the address bar after it opens the studio.
       </p>
       <p>
-        For a separate display, add <code>/output.html</code> to the studio address. For a controller, use{' '}
-        <code>/remote.html</code>.
+        Choose <strong>Open TV window</strong> in the studio for another display. Keep the default local setting unless
+        you trust the other devices on your network. With <code>--lan</code>, anyone who can reach the studio can change
+        its files. On that network you can open the remote address from the studio on your phone.
       </p>
       <h3>4. Make a copy for playback</h3>
       <p>

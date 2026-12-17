@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import test from 'node:test'
-import { nodeOrigin, parseCatalog, readCatalog, readRelease } from './catalog.ts'
+import { parseExpressions, readExpressions, nodeOrigin, parseCatalog, readCatalog, readRelease } from './catalog.ts'
 
 const origin = 'https://example.org'
 const repo = 'sun.git'
@@ -191,4 +191,53 @@ test('stops before a package when the proof exceeds 2 MiB and caps packages at 2
   await assert.rejects(readRelease(selected, signal), /2 MiB/)
   assert.equal(mock.mock.callCount(), 1)
   await assert.rejects(readRelease(selected, signal), /256 MiB/)
+})
+
+const part = {
+  id: 'closure1:' + '4'.repeat(64),
+  language: 2,
+  entry: 'synth/prism',
+  repo: 'sun',
+  release: release.id,
+  project: release.project,
+  branch: release.branch,
+  sequence: release.sequence,
+  manifest: release.manifest,
+  files: { 'content/a.pal': 'untrusted' },
+  packageUrl: 'https://not-the-node.example/tampered',
+}
+test('resolve the repository name used by the node and never follow addresses from an expression list', async (t) => {
+  const listing = parseCatalog(origin, catalog)
+  const abort = new AbortController()
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, origin + '/api/v1/expressions?summary=1')
+    assert.equal(options.redirect, 'error')
+    assert.equal(options.credentials, 'omit')
+    assert.equal(options.signal, abort.signal)
+    return Response.json({ expressions: [part] })
+  })
+  const { matches, omitted } = await readExpressions(listing, abort.signal)
+  assert.equal(omitted, 0)
+  assert.deepEqual(matches, [
+    { id: part.id, language: 2, entry: part.entry, repo: 'sun', release: listing.repos[0].releases[0] },
+  ])
+  assert.equal(matches[0].release.packageUrl, origin + release.packageUrl)
+  assert.equal(parseExpressions(listing, { expressions: [{ ...part, repo: 'sun.git' }] }).matches.length, 1)
+})
+test('stale or unrelated releases do not become downloads and malformed part IDs are rejected', () => {
+  const listing = parseCatalog(origin, catalog)
+  const parse = (...rows) => parseExpressions(listing, { expressions: rows })
+  for (const patch of [
+    { manifest: 'mismatch' },
+    { branch: 'x' },
+    { project: 'other' },
+    { sequence: 2 },
+    { release: 'other' },
+    { repo: 'unknown' },
+  ])
+    assert.deepEqual(parse({ ...part, ...patch }), { matches: [], omitted: 1 })
+  for (const patch of [{ id: 'bad' }, { entry: '../file' }, { language: 17 }, { entry: '%2f' }])
+    assert.throws(() => parse({ ...part, ...patch }))
+  assert.throws(() => parse(part, part))
+  assert.throws(() => parseExpressions(listing, { expressions: Array(8193) }))
 })

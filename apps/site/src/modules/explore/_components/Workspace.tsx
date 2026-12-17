@@ -3,7 +3,7 @@ import { useState, useRef } from 'react'
 import { Icon } from '@/app/Icons'
 import type { Selection } from '@/modules/player/_components/Player'
 import { download } from '@/modules/docs/_components/Tools'
-import type { Release } from '../_services/catalog'
+import type { Release, ListedPart } from '../_services/catalog'
 import type { Inspection, Edit, change } from '../_services/inspect'
 import { useInspection } from './useInspection'
 import { Parts, Reuse } from './Parts'
@@ -11,7 +11,7 @@ import s from './Inspect.module.css'
 
 type Props = {
   original: Inspection
-  source: Selection & { listing?: Release }
+  source: Selection & { listing?: Release; part?: ListedPart }
   play: (value: Selection) => void
   changed: (value: boolean) => void
 }
@@ -250,12 +250,41 @@ function Review({
   )
 }
 
+function Screens({ view }: { view: Inspection }) {
+  if (!view.screens.length) return null
+  return (
+    <div className={s.notice}>
+      <strong>{view.screens.length === 1 ? 'Custom screen' : 'Custom screens'}</strong>
+      <p>A screen can contain its own code and controls. Explorer reads its file list without running that code.</p>
+      <ul className={s.paths}>
+        {view.screens.map(({ name, count, hasPage }) => (
+          <li key={name}>
+            <code>{name}</code> · {count === 1 ? '1 file' : count + ' files'}
+            {hasPage ? (
+              <p>
+                To check compatibility in the player, choose <strong>Open {name.replaceAll('-', ' ')}</strong>. The
+                player can reject unsupported pages or scripts it has not reviewed.
+              </p>
+            ) : (
+              <p>
+                The package has no <code>public/screens/{name}/index.html</code>. Ask the author for the screen files or
+                the source branch to see this part.
+              </p>
+            )}
+          </li>
+        ))}
+      </ul>
+      <p>Keeping an edit preserves these files. Reusing an expression leaves out the screen program.</p>
+    </div>
+  )
+}
+
 export function Workspace({ source, original, play, changed }: Props) {
   const [base, verify] = useState(original)
   const [evidence, saveEvidence] = useState(source)
   const [revisions, update] = useState<Inspection[]>([])
   const [proposal, show] = useState<Revision>()
-  const [entry, choose] = useState('')
+  const [entry, choose] = useState(source.part?.entry ?? '')
   const { start, pending, error, clear } = useInspection()
   const focus = useRef<HTMLDivElement>(null)
   const view = revisions.at(-1) ?? base
@@ -348,12 +377,16 @@ export function Workspace({ source, original, play, changed }: Props) {
           </div>
         )}
       </div>
-      {view.programs > 0 && (
-        <p className={s.notice}>
-          This package includes {view.programs} custom screen files. Inspection reads them as data. Downloaded copies
-          keep them.
-        </p>
+      {!edited && source.part && (
+        <div className={s.notice}>
+          <p>
+            Checked the ID of <strong>{source.part.entry}</strong> and its dependencies. Choose{' '}
+            <strong>Reuse {source.part.entry}</strong> below the editor to try this part in another Scape.
+          </p>
+          <code>{source.part.id}</code>
+        </div>
       )}
+      <Screens view={view} />
       {proposal ? (
         <Review
           revision={proposal}

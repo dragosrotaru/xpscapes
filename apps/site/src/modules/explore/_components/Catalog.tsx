@@ -2,14 +2,14 @@
 import { useRef, useState } from 'react'
 import { Icon } from '@/app/Icons'
 import { Player, type Selection } from '@/modules/player/_components/Player'
-import type { Release } from '../_services/catalog'
+import type { Release, ListedPart } from '../_services/catalog'
 import type { Inspection } from '../_services/inspect'
 import Explorer from './Explorer'
 import { useInspection } from './useInspection'
 import { Workspace } from './Workspace'
 import s from './Inspect.module.css'
 
-type LocalOrNode = Selection & { listing?: Release }
+type LocalOrNode = Selection & { listing?: Release; part?: ListedPart }
 type Start = LocalOrNode | 'iris'
 type Session = { key: number; start: LocalOrNode; original: Inspection }
 
@@ -53,8 +53,8 @@ export function Catalog() {
       }
     } else source = request
     if (current !== selection.current) return
-    // Only send bytes and an optional manifest ID. Never send local files back to a node.
-    start({ op: 'open', source: { file: source.file, pin: source.pin } }, (original) => {
+    // Check downloaded files and any selected part locally. Never send local files back to a node.
+    start({ op: 'open', source: { file: source.file, pin: source.pin }, part: source.part }, (original) => {
       setSession({ key: current, start: source, original })
       changed(false)
       requestAnimationFrame(() =>
@@ -135,7 +135,7 @@ export function Catalog() {
       </p>
       <Explorer
         open={(file, proof, pin) => play({ file, proof, pin })}
-        inspect={(file, proof, pin, listing) => requestFile({ file, proof, pin, listing })}
+        inspect={(file, proof, pin, listing, part) => requestFile({ file, proof, pin, listing, part })}
       />
       {player && <Player source={player} close={() => play(undefined)} />}
     </>

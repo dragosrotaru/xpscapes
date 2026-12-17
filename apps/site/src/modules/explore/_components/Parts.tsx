@@ -79,6 +79,13 @@ function Adjust({ field, review }: { field: Field; review: Review }) {
 function Controls({ entry, review, packageId }: { entry: Entry; review: Review; packageId: string }) {
   const [picked, set] = useState('')
   const fields = entry.controls
+  if (!fields.length && entry.name.startsWith('screen/'))
+    return (
+      <p>
+        This entry names a custom screen. Its controls come from the page that opens in the player. Reusing this entry
+        copies the name only.
+      </p>
+    )
   if (!fields.length) return <p>This entry has no numeric controls.</p>
   const control =
     fields.find((c) => c.id === picked) ??
@@ -176,7 +183,9 @@ export function Parts({
           <>
             <pre>{selected.source}</pre>
             <Controls packageId={packageId} entry={selected} review={review} />
-            <p className={s.hint}>Values show the starting settings. Live inputs can change them during playback.</p>
+            {selected.controls.length > 0 && (
+              <p className={s.hint}>Values show the starting settings. Live inputs can change them during playback.</p>
+            )}
           </>
         )}
       </div>

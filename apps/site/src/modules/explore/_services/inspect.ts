@@ -1,3 +1,4 @@
+import type { ListedPart } from './catalog.ts'
 import { inspect, related } from '../../../../../../packages/scape-core/src/modules/scape/_domain/inspect.ts'
 import { propose, sharedInput } from '../../../../../../packages/scape-core/src/modules/scape/_domain/edit.ts'
 import {
@@ -94,11 +95,34 @@ function contentOf(item: Item) {
   return { title, language, requires: requires ?? [], entries, assets }
 }
 
-export async function examine(source: Source, evidence?: Evidence) {
+// A screen entry names a page. The page files travel separately and may be absent.
+function screenList(entries: readonly { name: string }[], programs: Item['programs']) {
+  const names = new Set<string>()
+  for (const { name } of entries) if (/^screen\/[a-z0-9_-]+$/.test(name)) names.add(name.slice(7))
+  const counts = new Map<string, number>()
+  for (const path of programs.keys()) {
+    const name = path.split('/')[2]!
+    names.add(name)
+    counts.set(name, (counts.get(name) ?? 0) + 1)
+  }
+  return [...names].toSorted().map((name) => ({
+    name,
+    count: counts.get(name) ?? 0,
+    hasPage: programs.has('public/screens/' + name + '/index.html'),
+  }))
+}
+
+export async function examine(source: Source, evidence?: Evidence, part?: ListedPart) {
   const data = await bytes(source.file)
   const { item, approval } = evidence
     ? await check(data, source.pin, evidence)
     : { item: await unpack(data, source.pin), approval: undefined }
+  if (part) {
+    if (!source.pin) throw Error('Check the source package first.')
+    const checked = await borrow(data, part.entry, { pin: source.pin })
+    if (checked.id !== part.id || checked.language !== part.language)
+      throw Error('The files do not match the part ID or language in the node listing.')
+  }
   const ideas = await readIdeas(item.files)
   const files = Array.from(item.files, ([path, body]) => ({ path, role: fileRole(path), size: body.length }))
   const content = item.book === undefined ? contentOf(item) : undefined
@@ -111,6 +135,7 @@ export async function examine(source: Source, evidence?: Evidence) {
     approval,
     content,
     programs: item.programs.size,
+    screens: screenList(content?.entries ?? [], item.programs),
   }
 }
 
@@ -215,14 +240,14 @@ export async function combine(source: Source, entry: string, host: File) {
 }
 
 export type Request =
-  | { op: 'open'; source: Source; evidence?: Evidence }
+  | { op: 'open'; source: Source; evidence?: Evidence; part?: ListedPart }
   | { op: 'edit'; source: Source; edit: Edit }
   | { op: 'part'; source: Source; entry: string }
   | { op: 'combine'; source: Source; entry: string; host: File }
 export function run(request: Request) {
   switch (request.op) {
     case 'open':
-      return examine(request.source, request.evidence)
+      return examine(request.source, request.evidence, request.part)
     case 'edit':
       return change(request.source, request.edit)
     case 'part':

@@ -320,6 +320,16 @@ curl -fsS http://127.0.0.1:4180/api/v1/catalog`}
             with <code>/mirrors/river.git</code>. The node also lists reusable expressions by closure ID under{' '}
             <code>/api/v1/expressions</code>.
           </li>
+          <li>
+            In <a href="/explore#node">Explorer</a>, connect to the node. Select <strong>Browse expressions</strong> and
+            search by name or paste the complete part ID. Choose <strong>Inspect part</strong>. Explorer downloads the
+            source package and checks that the files produce that ID.
+          </li>
+          <li>
+            Compare the ID with one you received directly from the author. To check the release, open{' '}
+            <strong>Check owner approval</strong> and supply your own trust file. Open <strong>Reuse</strong> under the
+            editor to see the files the part needs.
+          </li>
         </ol>
       </details>
     </>

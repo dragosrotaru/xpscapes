@@ -1,0 +1,173 @@
+'use client'
+import { useEffect, useId, useRef, useState } from 'react'
+import { readExpressions, type Match, type Catalog, type Release } from '../_services/catalog'
+import styles from './Explorer.module.css'
+
+const size = 12
+type Props = {
+  catalog: Catalog
+  busy: boolean
+  active?: Release
+  error?: string
+  inspect: (item: Match) => void
+  cancel: () => void
+}
+
+export function Expressions({ catalog, busy, active, error, inspect, cancel }: Props) {
+  const input = useId()
+  const [index, setIndex] = useState<Awaited<ReturnType<typeof readExpressions>>>()
+  const [loading, setLoading] = useState(false)
+  const [problem, setProblem] = useState('')
+  const [query, setQuery] = useState('')
+  const [page, setPage] = useState(0)
+  const [selected, select] = useState<Match>()
+  const current = useRef<AbortController | null>(null)
+  useEffect(
+    () => () => {
+      current.current?.abort()
+      current.current = null
+    },
+    [],
+  )
+  function stop() {
+    current.current?.abort()
+    current.current = null
+    setLoading(false)
+  }
+  async function read() {
+    stop()
+    setProblem('')
+    setLoading(true)
+    const request = new AbortController()
+    current.current = request
+    const timeout = setTimeout(() => request.abort(), 15000)
+    try {
+      const data = await readExpressions(catalog, request.signal)
+      request.signal.throwIfAborted()
+      setIndex(data)
+    } catch (reason) {
+      if (current.current === request)
+        setProblem(
+          request.signal.aborted
+            ? 'The node took too long to respond.'
+            : reason instanceof Error
+              ? reason.message
+              : 'Cannot read the list of parts.',
+        )
+    } finally {
+      clearTimeout(timeout)
+      if (current.current === request) stop()
+    }
+  }
+  const search = query.toLowerCase().trim()
+  const matches =
+    index?.matches.filter((item) =>
+      [item.id, item.entry, item.repo, item.release.title ?? ''].some((label) => label.toLowerCase().includes(search)),
+    ) ?? []
+  return (
+    <section className={styles.parts} aria-label="Shared parts">
+      <h3>Find a part to reuse</h3>
+      {!index ? (
+        <>
+          <p>
+            Look for a synth, a picture or another expression. You can also search for a part ID that starts with{' '}
+            <code>closure1:</code>.
+          </p>
+          <div className={styles.controls}>
+            {loading ? (
+              <>
+                <button onClick={stop}>Cancel</button>
+                <span role="status">Reading the list…</span>
+              </>
+            ) : (
+              <button disabled={busy} onClick={read}>
+                Browse expressions
+              </button>
+            )}
+          </div>
+          {problem && (
+            <p className={styles.error} role="alert">
+              {problem} You can still inspect a release below.
+            </p>
+          )}
+        </>
+      ) : (
+        <>
+          <p>
+            Search this list in your browser. When you select a part, Explorer downloads its source package and proof.
+            It checks the part ID against the files. You can check who approved the release separately.
+          </p>
+          <label htmlFor={input}>Part name, ID or Scape</label>
+          <div className={styles.controls}>
+            <input
+              id={input}
+              type="search"
+              value={query}
+              maxLength={512}
+              onChange={(e) => {
+                setQuery(e.target.value)
+                setPage(0)
+              }}
+              placeholder="synth, control/glow, closure1:…"
+            />
+          </div>
+          <p role="status">
+            {matches.length
+              ? 'Showing ' +
+                (page * size + 1) +
+                '–' +
+                Math.min((page + 1) * size, matches.length) +
+                ' of ' +
+                matches.length
+              : 'No matching parts.'}
+          </p>
+          {!!index.omitted && (
+            <p>Skipped {index.omitted} listings with no matching release in this catalog. Reconnect to refresh it.</p>
+          )}
+          <ul>
+            {matches.slice(page * size, (page + 1) * size).map((item) => (
+              <li key={item.id}>
+                <div>
+                  <strong>{item.entry}</strong>
+                  <span>
+                    <bdi>{item.release.title ?? item.repo}</bdi> · #{item.release.sequence} · Pal {item.language}
+                  </span>
+                  <code>{item.id}</code>
+                </div>
+                <button
+                  disabled={busy}
+                  onClick={() => {
+                    select(item)
+                    inspect(item)
+                  }}
+                >
+                  Inspect part
+                </button>
+              </li>
+            ))}
+          </ul>
+          {selected && active === selected.release && (
+            <div className={styles.controls}>
+              {error ? (
+                <p role="alert" className={styles.error}>
+                  {error}
+                </p>
+              ) : (
+                <>
+                  <button onClick={cancel}>Cancel</button>
+                  <p role="status">Loading {selected.entry}…</p>
+                </>
+              )}
+            </div>
+          )}
+          {matches.length > size && (
+            <div className={styles.controls}>
+              {page > 0 && <button onClick={() => setPage(page - 1)}>Previous parts</button>}
+              {(page + 1) * size < matches.length && <button onClick={() => setPage(page + 1)}>More parts</button>}
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  )
+}

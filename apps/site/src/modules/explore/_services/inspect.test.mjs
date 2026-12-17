@@ -168,3 +168,35 @@ test('a node cannot substitute a different signed release with the same package'
     await rejects(examine(source, { ...evidence, listing: { ...listing, ...changed } }), /catalog/)
   }
 })
+
+test('the worker recalculates the selected part ID from the package, independent of the listing', async () => {
+  const entry = 'synth/prism'
+  const part = await selection(source, entry)
+  const listed = { id: part.reference.closure, entry, language: part.language }
+  equal((await examine(source, undefined, listed)).id, id)
+  await rejects(examine(source, undefined, { ...listed, id: 'closure1:' + '1'.repeat(64) }), /part ID/)
+  await rejects(examine(source, undefined, { ...listed, entry: 'picture' }), /part ID/)
+  await rejects(examine(source, undefined, { ...listed, language: 1 }), /language/)
+  await rejects(examine({ file: source.file }, undefined, listed), /Check the source package/)
+})
+
+test('a screen declaration can travel without the program, and a program without a control panel', async () => {
+  const files = new Map([
+    ['scape.pal', bytes('(scape "The Court")')],
+    ['content/screen/court.pal', bytes('(page "The Court")')],
+  ])
+  const open = async () => examine({ file: packageFile((await pack(files)).data) })
+  const declaration = await open()
+  deepEqual(declaration.screens, [{ name: 'court', count: 0, hasPage: false }])
+  files.set('public/screens/court/index.html', bytes('<script src="app.js"></script>'))
+  files.set('public/screens/court/app.js', bytes('throw Error("Do not run.")'))
+  files.set('public/screens/uncalled/index.html', bytes('<div>Example</div>'))
+  const full = await open()
+  deepEqual(full.screens, [
+    { name: 'court', count: 2, hasPage: true },
+    { name: 'uncalled', count: 1, hasPage: true },
+  ])
+  equal(full.content.entries[0].controls.length, 0)
+  const part = await selection({ file: full.file, pin: full.id }, 'screen/court')
+  deepEqual(part.paths, ['content/screen/court.pal'])
+})
