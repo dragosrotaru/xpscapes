@@ -26,6 +26,14 @@ export type RunningNode = {
   stop(): Promise<void>
 }
 
+function decodeSegment(raw: string): string {
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    throw new HttpError(400, 'Malformed percent-encoding in URL path.')
+  }
+}
+
 export async function startNode(options: Partial<NodeConfig> = {}): Promise<RunningNode> {
   const config = resolveNodeConfig(options)
   ensureDir(config.dataDir)
@@ -123,7 +131,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     }
     const idMatch = /^\/api\/v1\/identities\/([^/]+)$/.exec(pathname)
     if (req.method === 'GET' && idMatch) {
-      const person = decodeURIComponent(idMatch[1]!)
+      const person = decodeSegment(idMatch[1]!)
       const identity = identitiesService.get(person)
       if (!identity) throw new HttpError(404, 'Identity not found.')
       sendJson(res, 200, identity)
@@ -147,7 +155,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     }
     const repoMatch = /^\/api\/v1\/repos\/([^/]+)$/.exec(pathname)
     if (req.method === 'GET' && repoMatch) {
-      const name = decodeURIComponent(repoMatch[1]!)
+      const name = decodeSegment(repoMatch[1]!)
       const meta = reposService.get(name)
       if (!meta) throw new HttpError(404, 'Repository not found.')
       sendJson(res, 200, {
@@ -162,7 +170,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     // Body-authorized package upload tickets (supports arbitrarily large multi-owner PQ proofs)
     const uploadMatch = /^\/api\/v1\/repos\/([^/]+)\/uploads$/.exec(pathname)
     if (req.method === 'POST' && uploadMatch) {
-      const repoName = decodeURIComponent(uploadMatch[1]!)
+      const repoName = decodeSegment(uploadMatch[1]!)
       const body = await readJsonBody(req, config.maxJsonBytes)
       const ticket = await releasesService.createUploadTicket(repoName, body)
       sendJson(res, 201, ticket)
@@ -172,7 +180,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     // Package upload (PUT up to 256 MiB) and published package download (GET by manifestHex for Node Explorer)
     const pkgMatch = /^\/api\/v1\/repos\/([^/]+)\/packages\/([0-9a-f]{64})\.scape$/.exec(pathname)
     if (pkgMatch) {
-      const repoName = decodeURIComponent(pkgMatch[1]!)
+      const repoName = decodeSegment(pkgMatch[1]!)
       const manifestHex = pkgMatch[2]!
       if (req.method === 'GET') {
         const bytes = releasesService.readPublishedPackage(repoName, manifestHex)
@@ -191,7 +199,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     // Releases
     const relListMatch = /^\/api\/v1\/repos\/([^/]+)\/releases$/.exec(pathname)
     if (relListMatch) {
-      const repoName = decodeURIComponent(relListMatch[1]!)
+      const repoName = decodeSegment(relListMatch[1]!)
       if (req.method === 'GET') {
         sendJson(res, 200, releasesService.getIndex(repoName))
         return
@@ -206,7 +214,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
 
     const scapeMatch = /^\/api\/v1\/repos\/([^/]+)\/scapes\/([0-9a-f]{64})\.scape$/.exec(pathname)
     if (req.method === 'GET' && scapeMatch) {
-      const bytes = releasesService.readScape(decodeURIComponent(scapeMatch[1]!), scapeMatch[2]!)
+      const bytes = releasesService.readScape(decodeSegment(scapeMatch[1]!), scapeMatch[2]!)
       if (!bytes) throw new HttpError(404, 'Release package not found.')
       sendBytes(res, 200, bytes, 'application/octet-stream')
       return
@@ -214,7 +222,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
 
     const proofMatch = /^\/api\/v1\/repos\/([^/]+)\/proofs\/([0-9a-f]{64})\.proof\.json$/.exec(pathname)
     if (req.method === 'GET' && proofMatch) {
-      const bytes = releasesService.readProof(decodeURIComponent(proofMatch[1]!), proofMatch[2]!)
+      const bytes = releasesService.readProof(decodeSegment(proofMatch[1]!), proofMatch[2]!)
       if (!bytes) throw new HttpError(404, 'Release proof not found.')
       sendBytes(res, 200, bytes, 'application/json; charset=utf-8')
       return
@@ -222,7 +230,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
 
     const trustMatch = /^\/api\/v1\/repos\/([^/]+)\/trust\/([0-9a-f]{64})\.trust\.json$/.exec(pathname)
     if (req.method === 'GET' && trustMatch) {
-      const bytes = releasesService.readTrust(decodeURIComponent(trustMatch[1]!), trustMatch[2]!)
+      const bytes = releasesService.readTrust(decodeSegment(trustMatch[1]!), trustMatch[2]!)
       if (!bytes) throw new HttpError(404, 'Release preview trust not found.')
       sendBytes(res, 200, bytes, 'application/json; charset=utf-8', 'public, max-age=60')
       return
@@ -237,7 +245,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     }
     const exprMatch = /^\/api\/v1\/expressions\/([^/]+)$/.exec(pathname)
     if (req.method === 'GET' && exprMatch) {
-      const id = decodeURIComponent(exprMatch[1]!)
+      const id = decodeSegment(exprMatch[1]!)
       const found = expressionsService.get(id)
       if (!found) throw new HttpError(404, 'Shared expression not found.')
       sendJson(res, 200, found, 'public, max-age=31536000, immutable')
@@ -247,7 +255,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     // Private ciphertext-only vault CAS (cipher1: and env1:)
     const vaultMatch = /^\/api\/v1\/vault\/([^/]+)$/.exec(pathname)
     if (vaultMatch) {
-      const id = decodeURIComponent(vaultMatch[1]!)
+      const id = decodeSegment(vaultMatch[1]!)
       if (req.method === 'GET') {
         const bytes = vaultService.get(id)
         if (!bytes) throw new HttpError(404, 'Vault object not found.')
@@ -271,8 +279,11 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
         sendJson(res, error.status, { error: error.message })
         return
       }
-      const message = error instanceof Error ? error.message : 'Internal server error.'
-      sendJson(res, 500, { error: message })
+      // N5: Log unexpected errors server-side only; never leak internal paths to HTTP clients.
+      process.stderr.write(
+        `xpscapes-node internal error: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`,
+      )
+      sendJson(res, 500, { error: 'Internal server error.' })
     })
   }
 
@@ -297,7 +308,9 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
 
   const addr = server.address() as AddressInfo
   const scheme = useTls ? 'https' : 'http'
-  const hostForUrl = config.host === '0.0.0.0' || config.host === '::' ? '127.0.0.1' : config.host
+  const rawHost = config.host === '0.0.0.0' || config.host === '::' ? '127.0.0.1' : config.host
+  // N3: Bracket IPv6 literals such as ::1 so URL formatting and origin matching stay valid.
+  const hostForUrl = rawHost.includes(':') && !rawHost.startsWith('[') ? `[${rawHost}]` : rawHost
   const url = `${scheme}://${hostForUrl}:${addr.port}`
   if (!resolvedOrigin) {
     resolvedOrigin = url

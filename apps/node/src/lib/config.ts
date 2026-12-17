@@ -25,12 +25,33 @@ export const DEFAULT_MAX_VAULT_BYTES = 64 * 1024 * 1024
 export const DEFAULT_MAX_GIT_PUSH_BYTES = 256 * 1024 * 1024
 export const DEFAULT_MAX_CLOCK_SKEW_MS = 15 * 60 * 1000
 
+export function normalizeNodeOrigin(raw: string): string {
+  let parsed: URL
+  try {
+    parsed = new URL(raw.trim())
+  } catch {
+    throw new Error(`Invalid XPS_NODE_ORIGIN: ${raw}`)
+  }
+  if (
+    (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+    parsed.username ||
+    parsed.password ||
+    parsed.search ||
+    parsed.hash ||
+    parsed.pathname !== '/'
+  ) {
+    throw new Error(`XPS_NODE_ORIGIN must be an HTTP/HTTPS origin without path, query, hash, or credentials: ${raw}`)
+  }
+  return parsed.origin
+}
+
 export function resolveNodeConfig(partial: Partial<NodeConfig> = {}): NodeConfig {
+  const rawOrigin = partial.origin ?? process.env.XPS_NODE_ORIGIN
   return {
     dataDir: resolve(partial.dataDir ?? process.env.XPS_NODE_DATA ?? './node-data'),
     host: partial.host ?? process.env.XPS_NODE_HOST ?? '127.0.0.1',
     port: partial.port ?? Number(process.env.XPS_NODE_PORT ?? 4180),
-    origin: partial.origin ?? process.env.XPS_NODE_ORIGIN,
+    origin: rawOrigin ? normalizeNodeOrigin(rawOrigin) : undefined,
     corsOrigin: partial.corsOrigin ?? process.env.XPS_NODE_CORS ?? '*',
     maxJsonBytes: partial.maxJsonBytes ?? DEFAULT_MAX_JSON_BYTES,
     maxPackageBytes: partial.maxPackageBytes ?? DEFAULT_MAX_PACKAGE_BYTES,

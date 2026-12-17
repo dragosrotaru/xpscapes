@@ -4,7 +4,7 @@ import { recordId } from '@xpscapes/protocol/record'
 import { encodeRelease, RELEASE_NAMESPACE, type Release } from '@xpscapes/protocol/release'
 import { inception, testKey } from '@xpscapes/protocol/testing'
 import { pack } from './package.ts'
-import { openRelease } from './proof.ts'
+import { computePolicyId, openRelease } from './proof.ts'
 
 const text = (s: string) => new TextEncoder().encode(s)
 const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64')
@@ -14,10 +14,12 @@ async function example() {
   const person = await recordId('keylog1', first.bytes)
   const project = 'project1:library'
   const branch = 'branch1:book'
+  const policyBody = { threshold: 1, owners: [person] }
+  const policyId = await computePolicyId(policyBody)
   const trust = {
     project,
     branch,
-    policy: { id: 'policy1:one', threshold: 1, owners: [person] },
+    policy: { id: policyId, ...policyBody },
     logs: [[{ bytes: b64(first.bytes), signatures: first.signatures }]],
   }
   const book = await pack(new Map([['book.txt', text('A letter to the room.')]]))
@@ -108,13 +110,21 @@ it('rebuilds a signed public trail for a book without a player and refuses an om
   await expect(open(missing.data, sign({ manifest: missing.id }))).rejects.toThrow(/parent/)
 })
 
-it('keeps the accepted policy version through the file reader', async () => {
+it('keeps the accepted policy version through the file reader and refuses tampered policy owners under an old policy ID', async () => {
   const { book, trust, sign } = await example()
-  const t = JSON.stringify({ ...trust, policy: { ...trust.policy, version: 2 } })
+  const v2Body = { owners: trust.policy.owners, threshold: trust.policy.threshold, version: 2 }
+  const v2Id = await computePolicyId(v2Body)
+  const t = JSON.stringify({ ...trust, policy: { id: v2Id, ...v2Body } })
   async function at(policyVersion: number) {
-    return openRelease(book.data, JSON.stringify(sign({ policyVersion })), t)
+    return openRelease(book.data, JSON.stringify(sign({ policy: v2Id, policyVersion })), t)
   }
   expect((await at(2)).release.status).toBe('verified')
   await expect(at(1)).rejects.toThrow(/policy/)
   await expect(at(3)).rejects.toThrow(/policy/)
+  // V2: swapping policy owners while reusing the old policy.id is refused before verifying the release.
+  const tamperedTrust = JSON.stringify({
+    ...trust,
+    policy: { ...trust.policy, owners: [...trust.policy.owners, 'keylog1:' + '0'.repeat(64)] },
+  })
+  await expect(openRelease(book.data, JSON.stringify(sign()), tamperedTrust)).rejects.toThrow(/Policy ID/)
 })

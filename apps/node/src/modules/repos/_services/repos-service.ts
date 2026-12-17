@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { closeSync, existsSync, openSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { keyLine, signerAt } from '@xpscapes/protocol/keylog'
 import { recordId } from '@xpscapes/protocol/record'
@@ -6,7 +6,11 @@ import { readPublicKey, verifySignature, XPSCAPES_APPLICATIONS } from '@xpscapes
 import { createRepository } from '../../../../service.mjs'
 import { safeJoin, writeBytesAtomic } from '../../../lib/atomic-fs.ts'
 import { decodeBase64Strict, HttpError } from '../../../lib/http.ts'
-import { formatAllowedSigners, type StoredIdentity } from '../../identities/_domain/identity.ts'
+import {
+  assertHumanHardwareDevice,
+  formatAllowedSigners,
+  type StoredIdentity,
+} from '../../identities/_domain/identity.ts'
 import type { IdentitiesService } from '../../identities/_services/identities-service.ts'
 import {
   decodeRepoCreateRecord,
@@ -85,58 +89,75 @@ export class ReposService {
     }
 
     const record = await decodeRepoCreateRecord(recordBytes, expectedOrigin, now, this.maxClockSkewMs)
-    const existing = this.repo.get(record.name)
-    if (existing) {
-      throw new HttpError(409, `Repository ${record.name} already exists on this node.`)
-    }
 
-    const ownerVerified = await this.identities.verifyStored(record.owner)
-    if (!ownerVerified) {
-      throw new HttpError(403, 'Repository owner identity is not registered on this node.')
-    }
-
-    let normalizedKey: string
+    // N1: Atomically claim the repository name on disk BEFORE any async verification or Git initialization.
+    const lockPath = safeJoin(this.repo.metaDir, `${record.name}.lock`)
+    let lockFd: number
     try {
-      normalizedKey = keyLine(signer.key)
-    } catch {
-      throw new HttpError(400, 'Invalid signer public key format.')
+      lockFd = openSync(lockPath, 'wx', 0o600)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+        throw new HttpError(409, `Repository ${record.name} is already being created.`)
+      }
+      throw error
     }
-    const stmtId = await recordId('stmt1', recordBytes)
-    const deviceCheck = signerAt(ownerVerified.state, signer.keylog, normalizedKey, stmtId)
-    if (deviceCheck.status !== 'valid') {
-      throw new HttpError(403, `Signer device rejected: ${deviceCheck.reason}`)
-    }
-    const sigCheck = await verifySignature(signer.signature, recordBytes, {
-      namespace: REPO_CREATE_NAMESPACE,
-      key: readPublicKey(normalizedKey).blob,
-      application: XPSCAPES_APPLICATIONS,
-      present: true,
-      verified: true,
-    })
-    if (sigCheck.status !== 'valid') {
-      throw new HttpError(403, `repo-create signature invalid: ${sigCheck.reason ?? sigCheck.status}`)
-    }
+    try {
+      closeSync(lockFd)
+      if (this.repo.get(record.name)) {
+        throw new HttpError(409, `Repository ${record.name} already exists on this node.`)
+      }
 
-    const ownerIdentities = this.collectOwnerIdentities(record.policy.owners)
-    const repoFile = `${record.name}.git`
-    const signers = formatAllowedSigners(ownerIdentities)
-    createRepository(this.repo.gitDir, repoFile, {
-      owners: { [`refs/heads/${record.branch}`]: [...record.policy.owners] },
-      signers,
-      mirrors: [this.repo.mirrorsDir],
-    })
+      const ownerVerified = await this.identities.verifyStored(record.owner)
+      if (!ownerVerified) {
+        throw new HttpError(403, 'Repository owner identity is not registered on this node.')
+      }
 
-    const meta: StoredRepoMeta = {
-      name: record.name,
-      repoFile,
-      owner: record.owner,
-      branch: record.branch,
-      project: record.project,
-      releaseBranch: record.releaseBranch,
-      policy: record.policy,
-      createdAt: now.toISOString(),
+      let normalizedKey: string
+      try {
+        normalizedKey = keyLine(signer.key)
+      } catch {
+        throw new HttpError(400, 'Invalid signer public key format.')
+      }
+      const stmtId = await recordId('stmt1', recordBytes)
+      const deviceCheck = signerAt(ownerVerified.state, signer.keylog, normalizedKey, stmtId)
+      if (deviceCheck.status !== 'valid') {
+        throw new HttpError(403, `Signer device rejected: ${deviceCheck.reason}`)
+      }
+      assertHumanHardwareDevice(ownerVerified.state, signer.keylog, normalizedKey)
+      const sigCheck = await verifySignature(signer.signature, recordBytes, {
+        namespace: REPO_CREATE_NAMESPACE,
+        key: readPublicKey(normalizedKey).blob,
+        application: XPSCAPES_APPLICATIONS,
+        present: true,
+        verified: true,
+      })
+      if (sigCheck.status !== 'valid') {
+        throw new HttpError(403, `repo-create signature invalid: ${sigCheck.reason ?? sigCheck.status}`)
+      }
+
+      const ownerIdentities = this.collectOwnerIdentities(record.policy.owners)
+      const repoFile = `${record.name}.git`
+      const signers = formatAllowedSigners(ownerIdentities)
+      createRepository(this.repo.gitDir, repoFile, {
+        owners: { [`refs/heads/${record.branch}`]: [...record.policy.owners] },
+        signers,
+        mirrors: [this.repo.mirrorsDir],
+      })
+
+      const meta: StoredRepoMeta = {
+        name: record.name,
+        repoFile,
+        owner: record.owner,
+        branch: record.branch,
+        project: record.project,
+        releaseBranch: record.releaseBranch,
+        policy: record.policy,
+        createdAt: now.toISOString(),
+      }
+      this.repo.save(meta)
+      return meta
+    } finally {
+      rmSync(lockPath, { force: true })
     }
-    this.repo.save(meta)
-    return meta
   }
 }

@@ -1,5 +1,5 @@
 import { verifyLog, type LogState, type Signed } from '@xpscapes/protocol/keylog'
-import { decodeRecord } from '@xpscapes/protocol/record'
+import { decodeRecord, encodeRecord, hex, type Value } from '@xpscapes/protocol/record'
 import { verifyRelease, type Release, type ReleaseSignature, type OwnerPolicy } from '@xpscapes/protocol/release'
 import { KEY_TYPES } from '@xpscapes/protocol/sshsig'
 import { readIdeas } from './ideas.ts'
@@ -44,7 +44,20 @@ function signed(input: unknown): Signed {
   const s = fields(input, ['bytes', 'signatures'])
   return { bytes: bytes(s.bytes), signatures: list(s.signatures, 16).map((x) => value(x)) }
 }
-function readPolicy(input: unknown): OwnerPolicy {
+/** V2: Canonical policy ID — `policy1:` + SHA-256 hex of `{v:1, kind:'policy', owners, threshold, version?, requiredSuites?}`. */
+export async function computePolicyId(policy: Omit<OwnerPolicy, 'id'>): Promise<string> {
+  const recordFields: Record<string, Value> = {
+    v: 1,
+    kind: 'policy',
+    owners: [...policy.owners],
+    threshold: policy.threshold,
+  }
+  if (policy.version !== undefined) recordFields.version = policy.version
+  if (policy.requiredSuites !== undefined) recordFields.requiredSuites = [...policy.requiredSuites]
+  return 'policy1:' + (await hex('SHA-256', encodeRecord(recordFields)))
+}
+
+async function readPolicy(input: unknown): Promise<OwnerPolicy> {
   const p = fields(input, ['id', 'owners', 'threshold'], ['version', 'requiredSuites'])
   const version = p.version
   if (version !== undefined && (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1))
@@ -62,7 +75,18 @@ function readPolicy(input: unknown): OwnerPolicy {
   const requiredSuites = p.requiredSuites === undefined ? undefined : list(p.requiredSuites, 4).map((x) => value(x, 64))
   if (requiredSuites?.some((suite) => !(KEY_TYPES as readonly string[]).includes(suite)))
     throw Error('Invalid required suite.')
-  return { id: value(p.id, 512), owners, threshold, version, ...(requiredSuites ? { requiredSuites } : {}) }
+  const id = value(p.id, 512)
+  const body: Omit<OwnerPolicy, 'id'> = {
+    owners,
+    threshold,
+    ...(version !== undefined ? { version } : {}),
+    ...(requiredSuites ? { requiredSuites } : {}),
+  }
+  const expectedId = await computePolicyId(body)
+  if (id !== expectedId) {
+    throw Error('Policy ID does not match the hash of its owners, threshold, and requirements.')
+  }
+  return { id, ...body }
 }
 function checkpointOf(input: unknown) {
   if (input === undefined) return undefined
@@ -84,7 +108,7 @@ export async function openRelease(data: Uint8Array<ArrayBuffer>, proofJSON: stri
   const trust = fields(read(trustJSON), ['project', 'branch', 'policy', 'logs'], ['checkpoint'])
   const project = value(trust.project, 512),
     branch = value(trust.branch, 512)
-  const policy = readPolicy(trust.policy)
+  const policy = await readPolicy(trust.policy)
   const checkpoint = checkpointOf(trust.checkpoint)
   const record = bytes(proof.bytes)
   const signatures = list(proof.signatures, 64).map(readSignature)

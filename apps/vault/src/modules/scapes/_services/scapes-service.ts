@@ -23,8 +23,8 @@ export class ScapesService {
 
   /**
    * Downloads a `.scape`, its detached `.proof.json`, and its `.trust.json`, verifies them locally
-   * against any previously accepted branch checkpoint using `openRelease()`, and only advances
-   * the local checkpoint when `accept: true` is explicitly passed.
+   * against the pinned ownership policy and newer-of-(stored, trust) checkpoint using `openRelease()`,
+   * and only advances the local checkpoint forward when `accept: true` is explicitly passed.
    */
   async verifyRemoteRelease(input: { scapeUrl: string; proofUrl: string; trustUrl: string; accept?: boolean }) {
     const [scapeRes, proofRes, trustRes] = await Promise.all([
@@ -41,9 +41,33 @@ export class ScapesService {
 
     const project = String(trustRaw.project ?? '')
     const branch = String(trustRaw.branch ?? '')
+    const trustPolicy = trustRaw.policy as { id?: unknown } | undefined
+    const policyId = typeof trustPolicy?.id === 'string' ? trustPolicy.id : ''
     const savedCheckpoint = project && branch ? this.checkpoints.get(project, branch) : null
+
+    // V1: Refuse policy substitution under an already-accepted (project, branch) checkpoint.
+    if (savedCheckpoint?.policy && policyId && savedCheckpoint.policy !== policyId) {
+      throw new VaultHttpError(
+        409,
+        `Policy mismatch for ${project} (${branch}): stored checkpoint pins ${savedCheckpoint.policy}, refusing ${policyId}.`,
+      )
+    }
+
+    // V1: Never let an older checkpoint inside a trust file move a newer local checkpoint backwards.
+    const rawCp = trustRaw.checkpoint as { id?: unknown; sequence?: unknown } | undefined
+    const trustCp =
+      rawCp && typeof rawCp.id === 'string' && typeof rawCp.sequence === 'number'
+        ? { id: rawCp.id, sequence: rawCp.sequence }
+        : null
     if (savedCheckpoint) {
-      trustRaw.checkpoint = { id: savedCheckpoint.id, sequence: savedCheckpoint.sequence }
+      if (trustCp && trustCp.sequence === savedCheckpoint.sequence && trustCp.id !== savedCheckpoint.id) {
+        throw new VaultHttpError(409, 'Trust file checkpoint conflicts with stored checkpoint at the same sequence.')
+      }
+      const chosen =
+        trustCp && trustCp.sequence > savedCheckpoint.sequence
+          ? trustCp
+          : { id: savedCheckpoint.id, sequence: savedCheckpoint.sequence }
+      trustRaw.checkpoint = chosen
     }
 
     let opened
@@ -58,6 +82,9 @@ export class ScapesService {
 
     if (input.accept) {
       this.checkpoints.save(opened.project, opened.branch, {
+        project: opened.project,
+        branch: opened.branch,
+        policy: policyId,
         id: opened.release.id,
         sequence: opened.release.sequence,
         manifest: opened.item.id,
@@ -71,6 +98,7 @@ export class ScapesService {
       title,
       project: opened.project,
       branch: opened.branch,
+      policy: policyId,
       releaseId: opened.release.id,
       sequence: opened.release.sequence,
       manifest: opened.item.id,

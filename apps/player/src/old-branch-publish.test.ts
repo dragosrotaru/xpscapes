@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { rawBlobId } from '@xpscapes/protocol/canonical'
 import { pack } from '@xpscapes/scape-core/package'
-import { openRelease } from '@xpscapes/scape-core/proof'
+import { computePolicyId, openRelease } from '@xpscapes/scape-core/proof'
 import { verifyLog } from '@xpscapes/protocol/keylog'
 import { encodeRelease, RELEASE_NAMESPACE, verifyRelease, type Release } from '@xpscapes/protocol/release'
 import { hasMlDsa } from '@xpscapes/protocol/sshsig'
@@ -72,12 +72,15 @@ describe('Slice 3 Old-Branch Publish Invariant (Test #11 — Aurora at pinned M1
       const person = log.state.person
       const project = 'project1:xpscapes'
       const branch = 'branch1:aurora'
-      const policy = {
-        id: 'policy1:aurora-owner',
+      const policyBody = {
         version: 1,
         owners: [person],
         threshold: 1,
         requiredSuites: [HYBRID],
+      }
+      const policy = {
+        id: await computePolicyId(policyBody),
+        ...policyBody,
       }
       const release: Release = {
         v: 1,

@@ -39,6 +39,7 @@ export class ReleasesService {
   private readonly expressions: ExpressionsService
   private readonly maxPackageBytes: number
   private readonly uploadTickets = new Map<string, UploadTicket>()
+  private readonly repoLocks = new Map<string, Promise<unknown>>()
 
   constructor(options: {
     repo: ReleasesRepo
@@ -277,9 +278,33 @@ export class ReleasesService {
     }
   }
 
+  /** N2: Serialize release writes per repository so concurrent publishes cannot lose updates or create hidden forks. */
+  private withRepoLock<T>(repoName: string, task: () => Promise<T>): Promise<T> {
+    const prev = this.repoLocks.get(repoName) ?? Promise.resolve()
+    const next = prev.then(task, task)
+    const settled = next.then(
+      () => undefined,
+      () => undefined,
+    )
+    const cleanup = settled.then(() => {
+      if (this.repoLocks.get(repoName) === cleanup) {
+        this.repoLocks.delete(repoName)
+      }
+    })
+    this.repoLocks.set(repoName, cleanup)
+    return next
+  }
+
   async publish(repoName: string, body: unknown): Promise<{ status: 200 | 201; release: StoredReleaseEntry }> {
     const meta = this.repos.get(repoName)
     if (!meta) throw new HttpError(404, `Repository ${repoName} not found.`)
+    return this.withRepoLock(meta.name, () => this.publishLocked(meta, body))
+  }
+
+  private async publishLocked(
+    meta: StoredRepoMeta,
+    body: unknown,
+  ): Promise<{ status: 200 | 201; release: StoredReleaseEntry }> {
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       throw new HttpError(400, 'Expected JSON body with proof (and optional packageBase64 for packages under 16 MiB).')
     }

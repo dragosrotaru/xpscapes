@@ -61,6 +61,19 @@ export function hasHardwareSuite(state: LogState): boolean {
   return head.entry.suites.some((suite) => suite.startsWith('sk-'))
 }
 
+/** P1: When the named key-log head contains an `sk-*` hardware device, only an `sk-*` device may sign a human act. */
+export function assertHumanHardwareDevice(state: LogState, keylogHeadId: string, normalizedKey: string): void {
+  const entry = state.entries.find((e) => e.id === keylogHeadId)?.entry
+  if (!entry) return
+  const headHasSk = entry.devices.some((device) => device.startsWith('sk-'))
+  if (headHasSk && !normalizedKey.startsWith('sk-')) {
+    throw new HttpError(
+      403,
+      'This key-log head includes a FIDO2 hardware key (sk-*); a plain or file key cannot authorize a human act.',
+    )
+  }
+}
+
 export function formatAllowedSigners(identities: readonly StoredIdentity[]): string {
   const lines: string[] = []
   for (const identity of identities) {

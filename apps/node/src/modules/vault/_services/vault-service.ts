@@ -4,6 +4,7 @@ import { keyLine, signerAt } from '@xpscapes/protocol/keylog'
 import { recordId } from '@xpscapes/protocol/record'
 import { readPublicKey, verifySignature, XPSCAPES_APPLICATIONS } from '@xpscapes/protocol/sshsig'
 import { decodeBase64Strict, HttpError, readBodyBytes } from '../../../lib/http.ts'
+import { assertHumanHardwareDevice } from '../../identities/_domain/identity.ts'
 import type { IdentitiesService } from '../../identities/_services/identities-service.ts'
 import { decodeVaultPutRecord, parseVaultId, VAULT_PUT_NAMESPACE } from '../_domain/vault-auth.ts'
 import type { VaultRepo } from '../_repo/vault-repo.ts'
@@ -92,6 +93,7 @@ export class VaultService {
     if (deviceCheck.status !== 'valid') {
       throw new HttpError(403, `Vault signer device rejected: ${deviceCheck.reason}`)
     }
+    assertHumanHardwareDevice(owner.state, signer.keylog, normalizedKey)
     const sigCheck = await verifySignature(signer.signature, recordBytes, {
       namespace: VAULT_PUT_NAMESPACE,
       key: readPublicKey(normalizedKey).blob,

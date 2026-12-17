@@ -48,8 +48,8 @@ export function policyId(policy: Omit<OwnerPolicy, 'id'>): string {
     kind: 'policy',
     owners: [...policy.owners],
     threshold: policy.threshold,
-    version: policy.version ?? null,
-    requiredSuites: [...(policy.requiredSuites ?? [])],
+    ...(policy.version !== undefined ? { version: policy.version } : {}),
+    ...(policy.requiredSuites !== undefined ? { requiredSuites: [...policy.requiredSuites] } : {}),
   })
   return 'policy1:' + sha256Hex(bytes)
 }

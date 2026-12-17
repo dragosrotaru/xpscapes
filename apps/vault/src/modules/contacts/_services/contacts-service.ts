@@ -142,6 +142,11 @@ export class ContactsService {
       if (checked.status === 'valid') candidates.push(checked.state)
     }
     for (const state of candidates) {
+      // P1: If the signer's key-log head has an sk-* hardware device, only an sk-* key may sign met records.
+      const headEntry = state.entries.find((e) => e.id === input.signer.keylog)?.entry
+      if (headEntry?.devices.some((d) => d.startsWith('sk-')) && !input.signer.key.startsWith('sk-')) {
+        continue
+      }
       const attempt = await verifyMet(bytes, input.signer, { issuer: state, now })
       if (attempt.status === 'valid' && attempt.met && attempt.id) {
         issuerLog = state
@@ -215,6 +220,11 @@ export class ContactsService {
       if (state) candidates.push(state)
     }
     for (const state of candidates) {
+      // P1: If the signer's key-log head has an sk-* hardware device, only an sk-* key may sign discovery consent.
+      const headEntry = state.entries.find((e) => e.id === input.signer.keylog)?.entry
+      if (headEntry?.devices.some((d) => d.startsWith('sk-')) && !input.signer.key.startsWith('sk-')) {
+        continue
+      }
       const checked = await verifyDiscovery(bytes, input.signer, { person: state, now })
       if (checked.status === 'valid' && checked.discovery && checked.id) {
         const stored: StoredDiscoveryRecord = {

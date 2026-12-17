@@ -645,4 +645,190 @@ describe('xpscapes-node@1 hardened node service', () => {
     const plaintext = openVaultObject(new Uint8Array(gotCipher), new Uint8Array(gotEnv), aliceVaultKeys)
     expect(new TextDecoder().decode(plaintext)).toBe('private family scape archive — zero plaintext on node')
   })
+
+  it('closes N1-N5 & P1: concurrent repo-create race, concurrent publish lost-update, P1 plain-key human act, IPv6/origin normalization, bad percent-escape', async () => {
+    // N5: malformed percent-escape returns 400 (never 500 or internal paths).
+    const badEsc = await fetch(`${node.url}/api/v1/repos/%E0%A4%A`)
+    expect(badEsc.status).toBe(400)
+
+    // N4: trailing slash on configured origin normalizes cleanly.
+    const slashNode = await startNode({
+      dataDir: join(workDir, 'slash-origin-data'),
+      host: '127.0.0.1',
+      port: 0,
+      origin: 'https://node.example.org/',
+      requireHardware: true,
+    })
+    try {
+      expect(slashNode.origin).toBe('https://node.example.org')
+      const h = (await (await fetch(`${slashNode.url}/api/v1/health`)).json()) as { origin: string }
+      expect(h.origin).toBe('https://node.example.org')
+    } finally {
+      await slashNode.stop()
+    }
+
+    // P1: Alice has an sk-* hardware key on her head, so signing repo-create with her plain ed25519 git key is REFUSED (403).
+    const policyBody = { owners: [alicePerson], threshold: 1, version: 1 }
+    const policy = { id: await computePolicyId(policyBody), ...policyBody }
+    const p1Bytes = encodeRecord({
+      v: 1,
+      kind: 'repo-create',
+      node: node.origin,
+      issued: new Date().toISOString(),
+      name: 'plain-key-blocked',
+      owner: alicePerson,
+      branch: 'main',
+      project: 'project1:99999999999999999999999999999999',
+      releaseBranch: 'branch1:main',
+      policy,
+    })
+    const p1Res = await fetch(`${node.url}/api/v1/repos`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        recordBytesBase64: encodeBase64(p1Bytes),
+        signer: {
+          key: aliceGitKey.pubLine,
+          keylog: aliceHead,
+          signature: aliceGitKey.sign(p1Bytes, REPO_CREATE_NAMESPACE),
+        },
+      }),
+    })
+    expect(p1Res.status).toBe(403)
+
+    // N1: Concurrent POST /api/v1/repos for the exact same name -> strictly ONE 201 and ONE 409!
+    const aliceRaceBytes = encodeRecord({
+      v: 1,
+      kind: 'repo-create',
+      node: node.origin,
+      issued: new Date().toISOString(),
+      name: 'race-repo',
+      owner: alicePerson,
+      branch: 'main',
+      project: 'project1:22222222222222222222222222222222',
+      releaseBranch: 'branch1:main',
+      policy,
+    })
+    const attackerPolicyBody = { owners: [attackerPerson], threshold: 1, version: 1 }
+    const attackerPolicy = { id: await computePolicyId(attackerPolicyBody), ...attackerPolicyBody }
+    const attackerRaceBytes = encodeRecord({
+      v: 1,
+      kind: 'repo-create',
+      node: node.origin,
+      issued: new Date().toISOString(),
+      name: 'race-repo',
+      owner: attackerPerson,
+      branch: 'main',
+      project: 'project1:33333333333333333333333333333333',
+      releaseBranch: 'branch1:main',
+      policy: attackerPolicy,
+    })
+    const [raceA, raceB] = await Promise.all([
+      fetch(`${node.url}/api/v1/repos`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          recordBytesBase64: encodeBase64(aliceRaceBytes),
+          signer: {
+            key: aliceSk.publicKey,
+            keylog: aliceHead,
+            signature: aliceSk.sign(aliceRaceBytes, REPO_CREATE_NAMESPACE),
+          },
+        }),
+      }),
+      fetch(`${node.url}/api/v1/repos`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          recordBytesBase64: encodeBase64(attackerRaceBytes),
+          signer: {
+            key: attackerSk.publicKey,
+            keylog: attackerHead,
+            signature: attackerSk.sign(attackerRaceBytes, REPO_CREATE_NAMESPACE),
+          },
+        }),
+      }),
+    ])
+    expect([raceA.status, raceB.status].toSorted()).toEqual([201, 409])
+
+    // N2: Concurrent competing seq 0 releases on a fresh repo -> strictly ONE 201 and ONE 409 (no lost update / fork).
+    const srcDir = join(workDir, 'n2-race-src')
+    expect((await runGit(workDir, ['init', '--initial-branch=main', srcDir])).status).toBe(0)
+    expect((await runGit(srcDir, ['config', 'user.name', 'Alice'])).status).toBe(0)
+    expect((await runGit(srcDir, ['config', 'user.email', 'alice@example.invalid'])).status).toBe(0)
+    expect((await runGit(srcDir, ['config', 'gpg.format', 'ssh'])).status).toBe(0)
+    expect((await runGit(srcDir, ['config', 'user.signingkey', aliceGitKey.path])).status).toBe(0)
+    writeFileSync(join(srcDir, 'scape.pal'), '(scape "N2 Race" :language 2)\n')
+    expect((await runGit(srcDir, ['add', 'scape.pal'])).status).toBe(0)
+    expect((await runGit(srcDir, ['commit', '-m', 'Race'])).status).toBe(0)
+    const commitId = (await runGit(srcDir, ['rev-parse', 'HEAD'])).stdout.trim()
+
+    const n2CreateBytes = encodeRecord({
+      v: 1,
+      kind: 'repo-create',
+      node: node.origin,
+      issued: new Date().toISOString(),
+      name: 'n2-serial',
+      owner: alicePerson,
+      branch: 'main',
+      project: 'project1:44444444444444444444444444444444',
+      releaseBranch: 'branch1:main',
+      policy,
+    })
+    expect(
+      (
+        await fetch(`${node.url}/api/v1/repos`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            recordBytesBase64: encodeBase64(n2CreateBytes),
+            signer: {
+              key: aliceSk.publicKey,
+              keylog: aliceHead,
+              signature: aliceSk.sign(n2CreateBytes, REPO_CREATE_NAMESPACE),
+            },
+          }),
+        })
+      ).status,
+    ).toBe(201)
+    expect((await runGit(srcDir, ['push', '--signed', `${node.url}/git/n2-serial.git`, 'main'])).status).toBe(0)
+
+    const [pkgA, pkgB] = await Promise.all([makeScapePackage('Fork A', '0.25'), makeScapePackage('Fork B', '0.45')])
+    const makeRel = (manifest: string) => {
+      const bytes = encodeRelease({
+        v: 1,
+        kind: 'release',
+        project: 'project1:44444444444444444444444444444444',
+        branch: 'branch1:main',
+        commit: { algorithm: 'sha1', id: commitId },
+        manifest,
+        previous: null,
+        sequence: 0,
+        policy: policy.id,
+        policyVersion: 1,
+        signers: [{ person: alicePerson, keylog: aliceHead }],
+      })
+      return {
+        bytes: encodeBase64(bytes),
+        signatures: [
+          { person: alicePerson, key: aliceSk.publicKey, signature: aliceSk.sign(bytes, RELEASE_NAMESPACE) },
+        ],
+      }
+    }
+    const [pubA, pubB] = await Promise.all([
+      fetch(`${node.url}/api/v1/repos/n2-serial/releases`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ proof: makeRel(pkgA.id), packageBase64: encodeBase64(pkgA.data) }),
+      }),
+      fetch(`${node.url}/api/v1/repos/n2-serial/releases`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ proof: makeRel(pkgB.id), packageBase64: encodeBase64(pkgB.data) }),
+      }),
+    ])
+    expect([pubA.status, pubB.status].toSorted()).toEqual([201, 409])
+    const idx = (await (await fetch(`${node.url}/api/v1/repos/n2-serial/releases`)).json()) as { releases: unknown[] }
+    expect(idx.releases.length).toBe(1)
+  })
 })

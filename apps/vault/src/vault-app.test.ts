@@ -13,6 +13,7 @@ import { computePolicyId, REPO_CREATE_NAMESPACE } from '../../node/src/modules/r
 import { startVaultApp, type RunningVaultApp } from './app.ts'
 import type { SignerAdapter } from './lib/signer.ts'
 import { encodeB64 } from './lib/store.ts'
+import { CheckpointsRepo, checkpointSegment } from './modules/scapes/_repo/checkpoints-repo.ts'
 
 const toWire = (log: readonly Signed[]) => log.map((e) => ({ bytes: encodeB64(e.bytes), signatures: e.signatures }))
 
@@ -378,5 +379,75 @@ describe('apps/vault local companion & end-to-end node integration', () => {
     expect(bobOpenRes.status).toBe(200)
     const bobOpened = (await bobOpenRes.json()) as { plaintextText: string }
     expect(bobOpened.plaintextText).toBe('Hybrid ML-KEM-1024 + X25519 private scape notes!')
+  })
+
+  it('closes V1: checkpoints pin policy, refuse rollback/conflict, and separate uppercase/long IDs on case-insensitive disks', () => {
+    expect(checkpointSegment('project1:abc')).toBe('project1%3Aabc')
+    expect(checkpointSegment('PROJECT1:ABC')).toMatch(/^sha256-[0-9a-f]{64}$/)
+    expect(checkpointSegment('PROJECT1:ABC')).not.toBe(checkpointSegment('project1:abc'))
+    expect(checkpointSegment('a'.repeat(101))).toMatch(/^sha256-[0-9a-f]{64}$/)
+
+    const repo = new CheckpointsRepo(join(workDir, 'cp-v1-test'))
+    const p1 = 'policy1:' + '1'.repeat(64)
+    const p2 = 'policy1:' + '2'.repeat(64)
+    const id0 = 'stmt1:' + 'a'.repeat(64)
+    const id1 = 'stmt1:' + 'b'.repeat(64)
+    const idConflict = 'stmt1:' + 'c'.repeat(64)
+    const m = 'sha256:' + '9'.repeat(64)
+
+    repo.save('project1:alpha', 'branch1:main', {
+      project: 'project1:alpha',
+      branch: 'branch1:main',
+      policy: p1,
+      id: id0,
+      sequence: 0,
+      manifest: m,
+      updatedAt: new Date().toISOString(),
+    })
+    repo.save('project1:alpha', 'branch1:main', {
+      project: 'project1:alpha',
+      branch: 'branch1:main',
+      policy: p1,
+      id: id1,
+      sequence: 1,
+      manifest: m,
+      updatedAt: new Date().toISOString(),
+    })
+    // Rollback refused
+    expect(() =>
+      repo.save('project1:alpha', 'branch1:main', {
+        project: 'project1:alpha',
+        branch: 'branch1:main',
+        policy: p1,
+        id: id0,
+        sequence: 0,
+        manifest: m,
+        updatedAt: new Date().toISOString(),
+      }),
+    ).toThrow(/rollback/)
+    // Same-sequence conflict refused
+    expect(() =>
+      repo.save('project1:alpha', 'branch1:main', {
+        project: 'project1:alpha',
+        branch: 'branch1:main',
+        policy: p1,
+        id: idConflict,
+        sequence: 1,
+        manifest: m,
+        updatedAt: new Date().toISOString(),
+      }),
+    ).toThrow(/conflict/)
+    // Policy swap refused
+    expect(() =>
+      repo.save('project1:alpha', 'branch1:main', {
+        project: 'project1:alpha',
+        branch: 'branch1:main',
+        policy: p2,
+        id: idConflict,
+        sequence: 2,
+        manifest: m,
+        updatedAt: new Date().toISOString(),
+      }),
+    ).toThrow(/policy/)
   })
 })

@@ -3,6 +3,7 @@ import { testKey, inception } from '@xpscapes/protocol/testing'
 import { recordId } from '@xpscapes/protocol/record'
 import { encodeRelease, RELEASE_NAMESPACE } from '@xpscapes/protocol/release'
 import { pack, unpack } from './package.ts'
+import { computePolicyId } from './proof.ts'
 import { audition, borrow } from './reuse.ts'
 
 const b64 = (b: Uint8Array) => Buffer.from(b).toString('base64')
@@ -65,7 +66,8 @@ it('checks one signed successor at a time and never updates the saved copy', asy
   const person = await recordId('keylog1', first.bytes)
   const project = 'project1:local',
     branch = 'branch1:local'
-  const policy = { id: 'policy1:local', owners: [person], threshold: 1 }
+  const policyBody = { owners: [person], threshold: 1 }
+  const policy = { id: await computePolicyId(policyBody), ...policyBody }
   const trust = JSON.stringify({
     project,
     branch,

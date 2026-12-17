@@ -122,6 +122,14 @@ export class IdentityService {
       throw new VaultHttpError(400, 'Configure primaryKeyPath in Identity settings before signing.')
     }
     const signed = await this.signer.sign({ keyPath: config.primaryKeyPath, bytes, namespace })
+    // P1: When the active key-log head contains an sk-* hardware key, refuse non-sk-* keys for human acts.
+    const headEntry = loaded.state.entries.at(-1)?.entry
+    if (headEntry?.devices.some((d) => d.startsWith('sk-')) && !signed.key.startsWith('sk-')) {
+      throw new VaultHttpError(
+        403,
+        'Your key log includes a FIDO2 hardware key (sk-*); configure primaryKeyPath to your hardware key for human acts.',
+      )
+    }
     return {
       person: loaded.state.person,
       keylog: loaded.state.head,
