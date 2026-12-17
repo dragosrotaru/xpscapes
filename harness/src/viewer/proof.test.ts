@@ -107,3 +107,14 @@ it('rebuilds a signed public trail for a book without a player and refuses an om
   const missing = await pack(files)
   await expect(open(missing.data, sign({ manifest: missing.id }))).rejects.toThrow(/parent/)
 })
+
+it('keeps the accepted policy version through the file reader', async () => {
+  const { book, trust, sign } = await example()
+  const t = JSON.stringify({ ...trust, policy: { ...trust.policy, version: 2 } })
+  async function at(policyVersion: number) {
+    return openRelease(book.data, JSON.stringify(sign({ policyVersion })), t)
+  }
+  expect((await at(2)).release.status).toBe('verified')
+  await expect(at(1)).rejects.toThrow(/policy/)
+  await expect(at(3)).rejects.toThrow(/policy/)
+})

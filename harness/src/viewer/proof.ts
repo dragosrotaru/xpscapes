@@ -44,7 +44,10 @@ function signed(input: unknown): Signed {
   return { bytes: bytes(s.bytes), signatures: list(s.signatures, 16).map((x) => value(x)) }
 }
 function readPolicy(input: unknown): OwnerPolicy {
-  const p = fields(input, ['id', 'owners', 'threshold'])
+  const p = fields(input, ['id', 'owners', 'threshold'], ['version'])
+  const version = p.version
+  if (version !== undefined && (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1))
+    throw Error('Invalid policy version.')
   const owners = list(p.owners, 16).map((x) => value(x, 160))
   const threshold = p.threshold
   if (
@@ -55,7 +58,7 @@ function readPolicy(input: unknown): OwnerPolicy {
     threshold > owners.length
   )
     throw Error('Invalid approval threshold or duplicate owner.')
-  return { id: value(p.id, 512), owners, threshold }
+  return { id: value(p.id, 512), owners, threshold, version }
 }
 function checkpointOf(input: unknown) {
   if (input === undefined) return undefined
@@ -93,6 +96,8 @@ export async function openRelease(data: Uint8Array<ArrayBuffer>, proofJSON: stri
   if (release.status !== 'verified' || !release.manifest || !release.id)
     throw Error(release.status + ' — ' + (release.reason ?? 'Incomplete proof.'))
   const claim = decodeRecord(record) as unknown as Release
+  if (claim.policyVersion !== policy.version)
+    throw Error('Check the ownership policy version before opening this release.')
   if (claim.project !== project || claim.branch !== branch)
     throw Error('This release belongs to another project or branch.')
   if (release.freshness === 'rollback' || release.freshness === 'conflict')
@@ -101,5 +106,11 @@ export async function openRelease(data: Uint8Array<ArrayBuffer>, proofJSON: stri
     throw Error('Missing chain from the last accepted release.')
   if (pin !== undefined && pin !== release.manifest) throw Error('Expected digest differs from the signed selection.')
   const item = await unpack(data, release.manifest)
-  return { item, ideas: await readIdeas(item.files), release: { ...release, id: release.id }, project, branch }
+  return {
+    item,
+    ideas: await readIdeas(item.files),
+    release: { ...release, id: release.id, previous: claim.previous, sequence: claim.sequence },
+    project,
+    branch,
+  }
 }
