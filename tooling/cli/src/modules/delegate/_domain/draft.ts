@@ -43,7 +43,18 @@ export function ended(expires: string, now: Date): boolean {
   return now.getTime() >= Date.parse(expires)
 }
 
-/** Reads the bytes of a grant and checks each of its fields. Throws a plain `Error` with a short reason. */
+/**
+ * True when a grant ends later than the longest life of a grant, counted from `now`. A grant holds no date of
+ * its start, so a reader can only count from its own clock. One hour is allowed for clocks that differ.
+ */
+export function tooLong(expires: string, now: Date): boolean {
+  return Date.parse(expires) - now.getTime() > LIMITS.days.max * DAY + 3_600_000
+}
+
+/**
+ * Reads the bytes of a grant and checks each of its fields. Throws a plain `Error` with a short reason. The
+ * limits of `xpscapes delegate grant` hold for each reader too: another program cannot make a larger grant.
+ */
 export function readGrant(bytes: Uint8Array): Delegate {
   const value = decodeRecord(bytes)
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('The grant is not a record.')
@@ -60,13 +71,15 @@ export function readGrant(bytes: Uint8Array): Delegate {
   const kinds = list(g.kinds, 'kinds', MAX_KINDS).map((kind) => matching(kind, 'A kind', KIND, 64))
   if (!kinds.length) throw Error('The grant names no kind.')
   if (!grantTime(g.expires)) throw Error('The date of the grant is not a date.')
+  const count = whole(g.count, 'count', LIMITS.count.min)
+  if (count > LIMITS.count.max) throw Error(`A grant allows at most ${LIMITS.count.max} statements.`)
   return {
     v: 1,
     kind: 'delegate',
     person: matching(g.person, 'person', PERSON),
     agent,
     kinds,
-    count: whole(g.count, 'count', 1),
+    count,
     expires: g.expires,
   }
 }

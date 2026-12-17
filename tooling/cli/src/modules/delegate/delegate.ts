@@ -39,6 +39,7 @@ import {
   neverForAgents,
   readDraft,
   readGrant,
+  tooLong,
   type Draft,
 } from './_domain/draft.ts'
 import { readSlots, withLock, writeSlots } from './_repo/slots.ts'
@@ -116,12 +117,19 @@ function readDelegationFile(path: string): Delegation {
   }
 }
 
-function grantOf(delegation: Delegation, path: string): Delegate {
+function grantOf(delegation: Delegation, path: string, now: Date): Delegate {
+  let given: Delegate
   try {
-    return readGrant(delegation.bytes)
+    given = readGrant(delegation.bytes)
   } catch (error) {
     throw new Failure(`The grant in ${path} cannot be read: ${plain(reason(error))}`)
   }
+  if (tooLong(given.expires, now))
+    throw new Failure(
+      `The grant in ${path} ends more than ${LIMITS.days.max} days from now. A grant lasts at most ` +
+        `${LIMITS.days.max} days. Ask the person for a new grant.`,
+    )
+  return given
 }
 
 /** The manifest digest of a package. */
@@ -239,7 +247,7 @@ const draft: Command = async (argv, env) => {
   const manifest = await readPackage(packagePath)
   const file = at(env, delegationPath)
   const delegation = readDelegationFile(file)
-  const given = grantOf(delegation, file)
+  const given = grantOf(delegation, file, env.now())
   if (!given.kinds.includes(DRAFT)) throw new Failure('This grant does not allow drafts. Ask the person for one.')
   if (number > given.count)
     throw new Failure(`The grant allows ${given.count} drafts. Give --number from 1 to ${given.count}.`)
@@ -306,7 +314,7 @@ const check: Command = async (argv, env) => {
     if (error instanceof Failure) throw error
     throw new Failure(`The draft file ${path} cannot be read: ${plain(reason(error))}`)
   }
-  const given = grantOf(signed.delegation, path)
+  const given = grantOf(signed.delegation, path, env.now())
   const person = await personLog(env.home, given.person)
   if (!person)
     throw new Failure(

@@ -396,6 +396,43 @@ describe('xpscapes delegate', () => {
     }
   })
 
+  it('refuses a grant of another program that is larger than a grant of the tool', async () => {
+    await makeIdentity()
+    const pkg = await makePackage('night.scape', 'Night')
+    const delegation = await grant()
+    expect(await draft(pkg.file, delegation, 1)).toBe(0)
+    const path = join(t.dir, 'night.draft-1.json')
+    const file = JSON.parse(readFileSync(path, 'utf8'))
+    const given = JSON.parse(readFileSync(delegation, 'utf8'))
+    const record = readGrantRecord(given.bytes)
+    // The clock of the test is 2027-01-02T03:04:05Z. A grant of the tool ends at most 30 days later.
+    for (const [change, message] of [
+      [{ count: 101 }, 'A grant allows at most 100 statements.'],
+      [{ count: 1_000_000 }, 'A grant allows at most 100 statements.'],
+      [{ expires: '2027-02-01T04:04:06Z' }, 'ends more than 30 days from now'],
+      [{ expires: '2099-01-01T00:00:00Z' }, 'ends more than 30 days from now'],
+    ] as const) {
+      const bytes = toBase64(encodePeopleRecord({ ...record, ...change }))
+      writeFileSync(path, JSON.stringify({ ...file, delegation: { ...file.delegation, bytes } }))
+      t.io.stderr.splice(0)
+      expect(await run(['delegate', 'check', path])).toBe(1)
+      expect(stderr()).toContain(message)
+      // The agent side reads the grant with the same rule.
+      const forged = join(t.dir, 'forged.json')
+      writeFileSync(forged, JSON.stringify({ ...given, bytes }))
+      t.io.stderr.splice(0)
+      expect(await draft(pkg.file, forged, 2)).toBe(1)
+      expect(stderr()).toContain(message)
+    }
+    // The longest grant of the tool passes the rule of the reader: only its signature is wrong here.
+    const bytes = toBase64(encodePeopleRecord({ ...record, count: 100, expires: '2027-02-01T03:04:05Z' }))
+    writeFileSync(path, JSON.stringify({ ...file, delegation: { ...file.delegation, bytes } }))
+    t.io.stderr.splice(0)
+    expect(await run(['delegate', 'check', path])).toBe(1)
+    expect(stderr()).not.toContain('30 days')
+    expect(stderr()).not.toContain('at most 100')
+  })
+
   it('keeps a place and a field that another program writes while a check with --accept runs', async () => {
     await makeIdentity()
     const pkg = await makePackage('night.scape', 'Night')
