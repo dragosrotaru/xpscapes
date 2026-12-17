@@ -2,11 +2,15 @@
 
 [Welcome to XP SCAPES](docs/welcome.md) · [Repository map](INDEX.md) · [How to contribute](CONTRIBUTING.md)
 
+A Scape can be a story, an instrument, a game or a living piece of software. You decide the form. [Try an edit in your browser](https://xpscapes.com/explore) or start with the [interactive guide](https://xpscapes.com/docs).
+
 ## Architecture
 
 `main` holds the shared protocol, Scape core, plugins, player, node, local vault app, site, and tools. The starter exercises the player and language together. Experiment on a Scape branch. Bring reusable capabilities back as small, tested changes.
 
-**One Scape lives on one published Git branch** (or travels offline as a signed `.scape` file). A branch such as `scape/aurora` includes the version of the player, plugins, Lisp and media that play together. Anyone with repository access can fetch the same commit. A worktree is a local place to play or edit it.
+**One Scape lives on one published Git branch.** A branch such as `scape/aurora` includes the version of the player, plugins, Lisp and media that play together. Anyone with repository access can fetch the same commit. A worktree is a local place to play or edit it.
+
+A [portable package](docs/apps/player/viewer.md) lets you share the files you select in one `.scape` file. A separate proof records who approved a release. The recipient needs their own copy of the public keys and approval rules to check it.
 
 `main` is the home of the shared starter. The starter plays **First Light**. Its `swell` word changes the upper oscillator, the rings and the mist together.
 

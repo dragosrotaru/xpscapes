@@ -1,12 +1,14 @@
 # Open a Scape without a server
 
-Build the viewer from a trusted copy of the harness. Run these commands from the project root.
+To open a local package in your browser, go to [Explorer](https://xpscapes.com/explore). You can inspect parts and download your edits there.
+
+For an offline copy, build the viewer from a trusted copy of the harness. Run these commands from the project root.
 
 ```sh
-pnpm --dir harness viewer
+pnpm --dir apps/player viewer
 ```
 
-Open `harness/dist/viewer.html` in Chrome. Choose a `.scape` file. To check a particular release, paste its expected manifest digest before you select the file. Get that digest from a trusted source. A digest inside the package checks for damage. It cannot identify the author or tell you if a release is current.
+Open `apps/player/dist/viewer.html` in Chrome. Choose a `.scape` file. To check a particular release, paste its expected manifest digest before you select the file. Get that digest from a trusted source. A digest inside the package checks for damage. It cannot identify the author or tell you if a release is current.
 
 The viewer keeps controls in memory. **Open another file** ends the session. The viewer includes its own clock and model worker. It needs no local server. Build it again after `pnpm build`, which replaces `dist/`.
 
@@ -17,7 +19,7 @@ Open **Verify owner approval** before you choose a package. Choose your own trus
 You can also run this command from the project root.
 
 ```sh
-node harness/tools/package.ts verify night.scape night.proof.json my-trust.json
+node apps/player/tools/package.ts verify night.scape night.proof.json my-trust.json
 ```
 
 - The proof is a JSON object with `bytes` (the release bytes in base64) and `signatures` (a list of `{person, key, signature}`). Each signature covers the release that names the manifest. The proof travels outside that manifest.
@@ -34,8 +36,8 @@ Create a JSON file outside the work. List each path that you want to share. Use 
 ```
 
 ```sh
-node harness/tools/package.ts pack night.scape /path/to/night selection.json
-node harness/tools/package.ts check night.scape
+node apps/player/tools/package.ts pack night.scape /path/to/night selection.json
+node apps/player/tools/package.ts check night.scape
 ```
 
 The first command prints the manifest digest. To compare the file with that value later, add it after the file name in the second command. The check lists the selected paths and the programs. The writer refuses to overwrite a file.

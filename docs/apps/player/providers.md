@@ -5,8 +5,8 @@ A Space takes a package, an expected manifest digest, an entry name and optional
 Run these commands from the repository root. Replace `DIGEST` with the `sha256:…` value from the [selected package](viewer.md). Use an entry that holds a number, `picture`, or a scene.
 
 ```sh
-node harness/tools/space.ts local night.scape DIGEST picture
-node harness/tools/space.ts worker night.scape DIGEST picture
+node apps/player/tools/space.ts local night.scape DIGEST picture
+node apps/player/tools/space.ts worker night.scape DIGEST picture
 ```
 
 Each result includes the manifest digest and language. A number job returns a value. A picture job returns the digest of the shader source. The same shader can produce different pixels on different graphics cards.

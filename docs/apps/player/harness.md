@@ -1,8 +1,8 @@
 # The harness
 
-A live techno and visuals instrument in the browser. The control window on the laptop makes the music and controls the picture. The output window shows the picture on the TV. Code: [`harness/`](../). The idea and the terms: [docs/concept.md](../../docs/concept.md).
+The [player app](../../../apps/player/) lets you edit a Scape while it runs. The control window plays the sound. A second window can show the picture on a TV. A phone can act as a remote. Read [What is a Scape?](../../concept.md) for the terms.
 
-One branch holds the Scape. The server reads the name, language and capabilities from `scape.pal` on startup. A change to a file in `content/` changes the Scape that plays, with no reload. So a person, an editor or an agent can play it. The model comes from Pal ([`roots/pal-ts/`](../../roots/pal-ts/)): the environment is a folder, and each file is a value.
+One branch holds the Scape. The server reads the name, language and capabilities from `scape.pal` on startup. A change to a file in `content/` changes the Scape that plays, with no reload. So a person, an editor or an agent can play it. The model comes from Pal ([`roots/pal-ts/`](../../../roots/pal-ts/)): the environment is a folder, and each file is a value.
 
 ## Run
 
@@ -10,10 +10,10 @@ To play a portable file, use the [offline viewer](viewer.md).
 
 ```bash
 pnpm install
-pnpm harness
+pnpm player
 ```
 
-1. Open the address that the harness prints in Google Chrome. The default is `http://localhost:5181`. Each worktree can use a different port. The visuals use WebGPU, so a browser with no WebGPU does not show the picture.
+1. Open the address that the harness prints in Google Chrome. Use the complete address. Each worktree can use a different port. The visuals use WebGPU, so a browser with no WebGPU does not show the picture.
 2. Set AirPlay to "Use As Separate Display", not to mirror. The TV must be a second screen.
 3. Click "Open TV window", then click in that window for full screen. Chrome asks one time for the permission to manage windows on all displays. With it, the window opens on the TV.
 4. Press Space.
@@ -61,15 +61,15 @@ The remote reads the same files as the control window. It has the same instrumen
 Run these commands from the project root. Choose new output folders. Each parent folder must exist.
 
 ```bash
-node harness/tools/assets.ts pack content ../packed --store ../media
-node harness/tools/assets.ts restore ../packed ../restored --store ../media
+node apps/player/tools/assets.ts pack content ../packed --store ../media
+node apps/player/tools/assets.ts restore ../packed ../restored --store ../media
 ```
 
 Keep both the packed folder and the media store. Use the restored folder for playback.
 This copies only `content/`. Keep the Git commit for the harness, plugins and title.
 The copy includes private files such as game notes. Do not publish the folder as a player view.
 
-The entry name stays local to the Scape. The [HyperFS file ID](../../roots/hyper-fs/src/hash-id.ts)
+The entry name stays local to the Scape. The [HyperFS file ID](../../../roots/hyper-fs/src/hash-id.ts)
 uses the SHA-256 hash of the original bytes and their count. Two names can share one recording.
 The packed copy uses the three required fields of a [Git LFS pointer](https://github.com/git-lfs/git-lfs/blob/main/docs/spec.md).
 The tool does not change Git settings or contact a server. Restore checks each file against its ID.
@@ -92,7 +92,7 @@ The starter **First Light** uses a word named `swell`. In **Words**, change Leng
 | `scape/western`     | A ride into the sunset: a horse at a gallop, a town at high noon, a campfire, harmonica and guitar                                                                                                                                                                                                                          |
 | `scape/horse-dream` | A dream with a herd of horses: a flight over a green field, real horses and real surf, the sea, a kaleidoscope. Hard dance at 150, as one song of 128 bars with a band. It also has one example scene for each generated layer, not in the song: `scene/land`, `scene/mandel`, `scene/julia`, `scene/bulb`, `scene/sponge`. |
 
-From the repository root, run `pnpm work:scape aurora` and `pnpm work:open aurora`. See [Workspaces](../../docs/workspaces.md) for task branches and ports.
+From the repository root, run `pnpm work:scape aurora` and `pnpm work:open aurora`. See [Workspaces](../../workspaces.md) for task branches and ports.
 
 ## The language
 
@@ -159,7 +159,7 @@ The first Scapes use up to seven tracks and four pattern slots. Each slot shows 
 
 **The journey.** Each part can select a scene, a transition and a palette. In `((dawn scene/dawn melt) (peak scene/peak zoom dusk))`, the second part also selects `palette/dusk`. The board offers a palette control for that fourth word. It updates `look/palette` even when two parts use the same scene.
 
-**Extra screens.** The file `content/screen/prologue.pal` with `(page "Prologue")` adds an **Open Prologue** button. The player opens `/screens/prologue/index.html` on the second screen when available. Use `public/screens/prologue/` for a self-contained page. Use `harness/screens/prologue/` for source modules that Vite builds. The file name selects a local page. The label is plain text. Only publish trusted code in those folders. The public folder is visible to visitors.
+**Extra screens.** The file `content/screen/prologue.pal` with `(page "Prologue")` adds an **Open Prologue** button. The player opens `/screens/prologue/index.html` on the second screen when available. Use `public/screens/prologue/` for a self-contained page. Use `apps/player/screens/prologue/` for source modules that Vite builds. The file name selects a local page. The label is plain text. Only publish trusted code in those folders. The public folder is visible to visitors.
 
 **An instrument** is an entry under `band/`: `(donk :notes (. . 0 .) :level 0.6 :in (peak))`. The first word is its kind.
 
@@ -231,11 +231,12 @@ The curve shows eight bars. It samples the expression every sixteenth note. Sign
 
 To use a new word named `swell` in Inhale, open `control/light` in Code and change `(breath)` to `(swell)`. Open the word with the arrow on its panel. In Ebb, look in **Synths** and **Layers** for calls with different lengths.
 
-**Download .pal** saves one definition. In another Scape, click **Import word** in Code and choose the file. The harness reads the name from the definition. An import stops if the name already exists. For a word with linked files, use the terminal export to copy the full set. Run this example from `harness/` on `scape/inhale`.
+**Download .pal** saves one definition. In another Scape, click **Import word** in Code and choose the file. The harness reads the name from the definition. An import stops if the name already exists. For a word with linked files, use the terminal export to copy the full set. Run this example from the project root on `main`. If you have no Inhale checkout yet, run `pnpm work:scape inhale` first.
 
 ```bash
-pnpm --silent scape --entry words/breath --export /tmp/inhale-breath
-pnpm --silent scape --control 'control/light#@breath:length' --value 8 --bars 2
+inhale=$(pnpm --silent work:path inhale)
+node apps/player/tools/scape.ts "$inhale/content" --entry words/breath --export /tmp/inhale-breath
+node apps/player/tools/scape.ts "$inhale/content" --control 'control/light#@breath:length' --value 8 --bars 2
 ```
 
 ### Audition and recording
@@ -253,12 +254,13 @@ Click **Explore links** under a numeric control such as Light. Click **Record mo
 
 ### Read or copy an instrument from the terminal
 
-Run these commands in `harness/` on `scape/aurora` with Node 24. The command reads `../content/` by default. A folder argument selects an exported set of entries. They use the same control descriptions as the board. Each command prints JSON.
+Use Node 24 at the project root on `main`. If you have no Aurora checkout yet, run `pnpm work:scape aurora` first. These commands read the same control descriptions as the board. Each command prints JSON.
 
 ```bash
-pnpm --silent scape --entry control/light
-pnpm --silent scape --control 'synth/veil#/3:cutoff' --value 1740 --shared
-pnpm --silent scape --entry band/pad --export /tmp/aurora-pad
+aurora=$(pnpm --silent work:path aurora)
+node apps/player/tools/scape.ts "$aurora/content" --entry control/light
+node apps/player/tools/scape.ts "$aurora/content" --control 'synth/veil#/3:cutoff' --value 1740 --shared
+node apps/player/tools/scape.ts "$aurora/content" --entry band/pad --export /tmp/aurora-pad
 ```
 
 Omit `--entry` to list the whole Scape. The control ID includes the position of a form. Read the ID again after a change to the structure. Use `--bars 2.5` to set a time for the calculation. A value request shows the proposed edit and leaves the files unchanged. Omit `--shared` for a local edit.
@@ -338,8 +340,8 @@ Limits: a loop changes its pitch with the tempo. The first hit of a new sample c
 
 A text game can play over the picture. A game master (a person or an agent in its own session) runs it, and the players answer the game master in words.
 
-- The state of the game is one JSON file: `content/game/state.json`. Its fields are in [`game-card.mts`](../tools/game-card.mts).
-- After each turn the game master draws the card: `node harness/tools/game-card.mts content/game/state.json content/game/card.svg`. The card is the image entry `game/card`, so the TV shows the new card with no reload.
+- The state of the game is one JSON file: `content/game/state.json`. Its fields are in [`game-card.mts`](../../../apps/player/tools/game-card.mts).
+- After each turn the game master draws the card: `node apps/player/tools/game-card.mts content/game/state.json content/game/card.svg`. The card is the image entry `game/card`, so the TV shows the new card with no reload.
 - The entry `game/overlay` puts the card over the picture. The entry `game/on` shows it (1) or hides it (0).
 - The game master can also move the Scape with the story: the scene (`scene`), the pattern (`slot`), the palette (`look/palette`) and any other entry.
 - The tool breaks the story into lines. About 420 characters of story and three choices of 95 characters fit on one card.
@@ -439,7 +441,7 @@ The videos are from [Pexels](https://www.pexels.com/license/), under the Pexels 
 - **A fault never stops the Scape.** A picture with a fault does not show: the old picture stays, and the code box of the control window shows the fault under `picture`. A control or a pattern with a fault keeps its last good form.
 - **A change of a number is free. A change of the shape of the picture compiles.** The picture becomes code for the graphics card. The value of an entry that the picture names goes to the card on each frame. A new layer or a new literal number in a layer compiles again and fades in.
 - **The picture has no loop and no recursion.** The graphics card does not allow them. An entry that names itself is a fault.
-- **The backend runs locally.** The [live server](../live-server.ts) runs with the dev server and the preview server. A static copy of the HTML cannot edit the Scape.
+- **The backend runs locally.** The [live server](../../../apps/player/live-server.ts) runs with the dev server and the preview server. A static copy of the HTML cannot edit the Scape.
 - **The server has no sign-in.** It listens on localhost by default. With `--lan`, each device that can reach it can edit the files in `content/`.
 - **Two people can change the same control.** The last change wins. If two controls write to the same file, the last write applies to the whole file.
 - **The remote has no local music clock.** It shows `linked` for a formula. You can change a number inside it. The formula stays in the file.
@@ -447,11 +449,11 @@ The videos are from [Pexels](https://www.pexels.com/license/), under the Pexels 
 - **Sync delay.** AirPlay and Bluetooth play the sound later than the Mac sends it, and the browser cannot measure that. The entry `look/delay` makes the picture wait. Set it by eye: the flash of the kick must come with the sound of the kick.
 - **The two windows must be in the same Chrome profile.** The beats go from the control window to the TV window through a `BroadcastChannel`, which does not cross profiles or browsers.
 - **The fan of the windmill is a second model.** A model turns only around its up axis and tips toward us. The fan must turn around the line of sight, so the entry `windmill` draws the fan as its own model and turns that picture with `rotate`.
-- **A large model file loads in a worker.** [`mesh-worker.ts`](../src/visual/mesh-worker.ts) reads the file and makes it lighter off the main thread. On the main thread, a museum scan stops the picture for some seconds.
+- **A large model file loads in a worker.** [`mesh-worker.ts`](../../../apps/player/src/modules/visual/mesh-worker.ts) reads the file and makes it lighter off the main thread. On the main thread, a museum scan stops the picture for some seconds.
 - **A video plays only while a scene shows it.** The TV window decodes each video that the picture names and copies its frame to the graphics card on each frame of the picture. The clips of `horse-dream` are 9 to 12 seconds long, at 1280 by 720.
 - **Images, 3D models and videos share 8 places.** One picture can name 8 of them in total. A scene change needs the places of the old and of the new scene at the same time. When they do not fit, the new scene shows with no effect.
 - **The journey lasts for one session.** The control window shares the active scene, transition and palette with the TV and phone. Automatic changes leave the files intact. Stop playback to see the saved values. In the editor, a click on a scene button saves that scene. In a viewer, controls change only the copy in memory.
 - **The loudness of a Scape with a band was set with a meter, not by ear.** The loud parts of `horse-dream` are at -7 dB RMS with peaks at -2 dB, and the calm parts are 8 to 9 dB under them. An instrument that is louder than the others pushes the whole mix into the limiter.
 - **The Mandelbrot set turns to blocks past zoom 15.** The graphics card counts with 7 digits. The picture is clean at `:zoom 14` and is blocks at `:zoom 20`. For a long dive, let the zoom start again: `(mod (* 0.25 time) 15)`.
 - **The seed of a land moves it.** A change of `:seed` by a small number makes the land slide, so use whole numbers, and change the seed at a scene change.
-- **A plugin adds a picture layer.** See the [plugin guide](../../plugins/README.md). The struct `U` in [the shader library](../../plugins/visuals/lib.wgsl) and the numbers in [driver.ts](../src/visual/driver.ts) must have the same order.
+- **A plugin adds a picture layer.** See the [plugin guide](../../../packages/plugins/README.md). The struct `U` in [the shader library](../../../packages/plugins/visuals/lib.wgsl) and the numbers in [driver.ts](../../../apps/player/src/modules/visual/driver.ts) must have the same order.

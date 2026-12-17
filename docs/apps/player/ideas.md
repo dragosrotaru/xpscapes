@@ -6,7 +6,7 @@ Use only text and links that the person chose to publish. **Keep the private jou
 
 ## Share a reply
 
-This example uses the [idea functions](../src/viewer/ideas.ts) with the [package functions](../src/viewer/package.ts) in Node or a browser.
+This example uses the [idea functions](../../../packages/scape-core/src/modules/package/_domain/ideas.ts) with the [package functions](../../../packages/scape-core/src/modules/package/_domain/package.ts) in Node or a browser.
 
 ```ts
 const first = await publicIdea({ text: 'Let the light follow the tide.' })

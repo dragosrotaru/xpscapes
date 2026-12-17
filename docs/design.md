@@ -2,7 +2,7 @@
 
 A player asks, “Can I open the filter on this pad?” Before drawing a slider, the harness needs to know what else will change. In Aurora, one possible answer includes the bells and the mist.
 
-This page explains the design choices behind [the language](../harness/docs/harness.md). The examples use the named Scape branches. Each example runs in the checkout of that Scape.
+This page explains the design choices behind [the language](apps/player/harness.md). The examples use the named Scape branches. You can try a similar edit in [Explorer](https://xpscapes.com/explore). Select **Try Iris** and follow the [steps for the filter](concept.md#try-one-change).
 
 ## A number can have two meanings
 
@@ -17,23 +17,24 @@ Light starts at 0.55. The filter opens to 1290 Hz. The player asks for 1740 Hz. 
 | What the player means | What changes on disk | What else happens |
 | --- | --- | --- |
 | Open only this patch | In `synth/veil`, change 300 to 750. | Light stays at 0.55. Mist and bells stay as they were. Every instrument that uses Veil hears the new patch. |
-| Bring up the whole scene | In `control/light`, change 0.55 to 0.8. | The mist rises to 0.8. The bell oscillator's FM amount rises from 1.65 to 2.4. |
+| Increase the shared light level | In `control/light`, change 0.55 to 0.8. | The mist rises to 0.8. The bell oscillator's FM amount rises from 1.65 to 2.4. |
 
 Now move Light back to zero. The first patch goes to 750 Hz. The second goes to 300 Hz. The choice changes how the instrument will respond tomorrow.
 
-Run these previews from the root of Aurora. Both commands leave the files intact.
+Run these commands from the repository root on `main`. If you have no Aurora checkout yet, run `pnpm work:scape aurora` first. The inspector reads the files in Aurora and leaves them unchanged.
 
 ```bash
-pnpm --dir harness --silent scape --entry control/light
-pnpm --dir harness --silent scape --control 'synth/veil#/3:cutoff' --value 1740
-pnpm --dir harness --silent scape --control 'synth/veil#/3:cutoff' --value 1740 --shared
+aurora=$(pnpm --silent work:path aurora)
+node apps/player/tools/scape.ts "$aurora/content" --entry control/light
+node apps/player/tools/scape.ts "$aurora/content" --control 'synth/veil#/3:cutoff' --value 1740
+node apps/player/tools/scape.ts "$aurora/content" --control 'synth/veil#/3:cutoff' --value 1740 --shared
 ```
 
-The [edit code](../harness/src/core/edit.ts) offers the shared choice when it can solve a linear expression for one numeric control within its limits. A moving source or several inputs can leave the player's intent unclear. A local adjustment can keep the original expression and add an offset. Replacing the whole expression with 1740 would disconnect the music from the picture.
+The [edit code](../packages/scape-core/src/modules/scape/_domain/edit.ts) offers the shared choice when it can solve a linear expression for one numeric control within its limits. A moving source or several inputs can leave the player's intent unclear. A local adjustment can keep the original expression and add an offset. Replacing the whole expression with 1740 would disconnect the music from the picture.
 
 ## Inspect the same link in both directions
 
-The [file inspector](../harness/src/core/inspect.ts) answers two different questions about the same files.
+The [file inspector](../packages/scape-core/src/modules/scape/_domain/inspect.ts) answers two different questions about the same files.
 
 - **What must travel with the pad?** Follow what the pad reads. The export contains `band/pad`, `synth/veil` and `control/light`. The receiving Scape supplies the tempo, key and plugins.
 - **What will change if I move Light?** Follow the entries that use Light. This reaches the picture, two synth patches and the instruments that play them.
@@ -61,15 +62,15 @@ The two branches each hold a copy of the word. A later edit in Inhale leaves Ebb
 
 A number such as 0.4 could mean seconds, gain or a position in a recording. The operation that consumes it can supply a range, a default and a unit. The expression tells the board where the value came from. The harness knows when to apply the edit.
 
-- In [the synth reader](../plugins/synthesis/patch.ts), the same parameter declarations drive validation and the controls. A note takes its patch when it starts.
-- In [the rings plugin](../plugins/rings.ts), a layer supplies its options and the code for the picture. The picture can follow a shared value on every frame.
-- A [Lisp word](../harness/src/lisp/words.ts) can declare its own inputs. A new word with a length in bars gets a control without a new panel in TypeScript.
+- In [the synth reader](../packages/plugins/synthesis/patch.ts), the same parameter declarations drive validation and the controls. A note takes its patch when it starts.
+- In [the rings plugin](../packages/plugins/rings.ts), a layer supplies its options and the code for the picture. The picture can follow a shared value on every frame.
+- A [Lisp word](../packages/scape-core/src/modules/lisp/_domain/words.ts) can declare its own inputs. A new word with a length in bars gets a control without a new panel in TypeScript.
 
 The board can display different controls for each piece. The harness still supplies the window, transport actions, editors and rules for known forms. A position on the screen can have a different value at every pixel. One slider cannot report a single current number for that expression. The code view keeps the source accessible.
 
 ## A performance can become editable content
 
-A slider movement has a shape and a duration. [Record move](../harness/src/core/gesture.ts) writes the shape as arithmetic over `bars`. A slower tempo stretches that movement with the music. A player can read the result, change it or reuse it as input to a different expression.
+A slider movement has a shape and a duration. [Record move](../packages/scape-core/src/modules/scape/_domain/gesture.ts) writes the shape as arithmetic over `bars`. A slower tempo stretches that movement with the music. A player can read the result, change it or reuse it as input to a different expression.
 
 An audition stays in one window. **Keep edit** checks the source and the expected linked entries before it writes. Ordinary board edits write directly to the working files. Git records a version when the author commits. The [published branch](workspaces.md#share-a-branch) lets a second person fetch that version. It does not capture the current beat, a pending audition or the state of the speakers.
 

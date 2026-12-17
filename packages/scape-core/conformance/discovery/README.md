@@ -1,14 +1,14 @@
 # Offline discovery simulation
 
-Run `node harness/conformance/discovery/check.ts` from the project root with Node 24.
+Run `node packages/scape-core/conformance/discovery/check.ts` from the project root with Node 24.
 It prints JSON and checks the results twice. It reads no accounts, contacts or activity logs.
 
-This is a simulation of the ten measures in [the master plan](../../../docs/master-plan.md#4-human-network-delegated-agents-and-2-hop-discovery).
+This is a simulation of the ten measures in [the master plan](../../../../docs/master-plan.md#4-human-network-delegated-agents-and-2-hop-discovery).
 The inputs are synthetic. The results cannot establish what people prefer or how often they encounter abuse.
 
 ## Model
 
-A fixed seed generates 28 days for 24 readers before either run. Both runs call [choose](../../src/people/attention.ts) with the same offers, arrival times and potential flag decisions. Each reader starts each run with no mutes. Both use the same round-robin rule and five daily introduction slots. Neither gives people scores.
+A fixed seed generates 28 days for 24 readers before either run. Both runs call [choose](../../../protocol/src/modules/people/_domain/attention.ts) with the same offers, arrival times and potential flag decisions. Each reader starts each run with no mutes. Both use the same round-robin rule and five daily introduction slots. Neither gives people scores.
 
 - `noScore` permits one route to fill all five slots if available.
 - `localBudget` limits each route to two slots. Some slots can stay empty. A decrease in unwanted work can coincide with a loss of other work.

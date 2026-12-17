@@ -1,6 +1,6 @@
 # Native numeric comparison
 
-Run `node harness/conformance/numeric/check.ts` from the project root with Node 24 and `rustc` on your path.
+Run `node packages/scape-core/conformance/numeric/check.ts` from the project root with Node 24 and `rustc` on your path.
 This check runs separately from Vitest. It builds a temporary binary. It needs no packages, Git history or network.
 
 Both readers parse the same source in [the corpus](../../test-vectors/pal-corpus-v1.json).
@@ -24,6 +24,6 @@ The test omits the browser audio clock, rendered samples, graphics, text literal
 
 ## Check one idea on a Mac
 
-Run `node harness/conformance/numeric/check.ts --on-device` with the [optional local model](../../src/grammar/README.md#optional-on-device-trial-for-a-mac). This adds a public prompt and six expected values for a sine wave to the comparison. The model gets the prompt and two field constraints. It does not get the expected values.
+Run `node packages/scape-core/conformance/numeric/check.ts --on-device` with the [optional local model](../../../../docs/packages/scape-core/grammar.md#optional-on-device-trial-for-a-mac). This adds a public prompt and six expected values for a sine wave to the comparison. The model gets the prompt and two field constraints. It does not get the expected values.
 
 The command puts the prompt, test and generated expression into an in-memory package. It checks the file IDs and passes the expression from the package to both readers. They check the six values within `1e-14` and compare all 129 steps. The output includes separate IDs for the prompt, test and complete package. It does not save or publish the proposal.

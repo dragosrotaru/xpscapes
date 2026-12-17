@@ -7,7 +7,7 @@ Run the commands from the root with a trusted copy of the harness. Use local [pa
 Choose an entry or media name. Give the expected manifest digest from a trusted source. Replace `DIGEST` with the full value including `sha256:`.
 
 ```sh
-node harness/tools/reuse.ts inhale.scape synth/veil --pin DIGEST --into aurora.scape
+node apps/player/tools/reuse.ts inhale.scape synth/veil --pin DIGEST --into aurora.scape
 ```
 
 This is a static reference (`@static`). The report names the files that the expression reads. It shows what changes in the receiving Scape and the entries that read those names. For example, the same synth can use a constant light in one Scape and a breathing light in another. The second copy needs the word for the breath.
@@ -21,8 +21,8 @@ The closure ID covers the selected entry, the entries and media that it needs, i
 For a dynamic reference (`@dynamic`), supply the [release proof and your own trust file](viewer.md#check-owner-approval). Save the reference separately. Keep a local copy of the package or the preview for playback. The saved reference contains IDs. Keep the media separately.
 
 ```sh
-node harness/tools/reuse.ts one.scape synth/veil --proof one.proof.json --trust my-trust.json --save first.json
-node harness/tools/reuse.ts two.scape synth/veil --proof two.proof.json --trust my-trust.json --saved first.json --into local.scape
+node apps/player/tools/reuse.ts one.scape synth/veil --proof one.proof.json --trust my-trust.json --save first.json
+node apps/player/tools/reuse.ts two.scape synth/veil --proof two.proof.json --trust my-trust.json --saved first.json --into local.scape
 ```
 
 The second command accepts the same release or one direct successor from the same project and branch. A change to an unrelated entry does not change the closure. If the closure changes, the command reports an available update. Add `--preview` and a new file name to audition it. Use `--save` with a new name to keep a new reference. No update happens during playback.
