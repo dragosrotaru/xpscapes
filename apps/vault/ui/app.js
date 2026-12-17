@@ -141,7 +141,7 @@ async function refreshContacts() {
     div.className = 'item'
     const title = document.createElement('div')
     title.className = 'item-title'
-    title.textContent = c.displayName
+    title.textContent = c.vaultPublicKey ? `${c.displayName} · PQ Vault Ready` : c.displayName
     const sub = document.createElement('div')
     sub.className = 'muted'
     sub.textContent = `${c.person} · seq ${c.seq}`
@@ -193,6 +193,29 @@ async function refreshContacts() {
         div.append(wBtn)
       }
       metsEl.append(div)
+    }
+  }
+
+  const recipEl = document.getElementById('vault-recipients-list')
+  if (recipEl) {
+    recipEl.replaceChildren()
+    const pqContacts = (data.contacts ?? []).filter((c) => Boolean(c.vaultPublicKey))
+    if (!pqContacts.length) {
+      const empty = document.createElement('div')
+      empty.className = 'muted'
+      empty.textContent = 'Import a contact Identity & PQ Vault Card in People to share encrypted items.'
+      recipEl.append(empty)
+    } else {
+      for (const c of pqContacts) {
+        const label = document.createElement('label')
+        label.className = 'row'
+        const cb = document.createElement('input')
+        cb.type = 'checkbox'
+        cb.name = 'recipientPerson'
+        cb.value = c.person
+        label.append(cb, document.createTextNode(` ${c.displayName} (${c.vaultPublicKey.id.slice(0, 18)}...)`))
+        recipEl.append(label)
+      }
     }
   }
 }
@@ -438,7 +461,8 @@ document.getElementById('catalog-form')?.addEventListener('submit', async (e) =>
 
 document.getElementById('fetch-contact-form')?.addEventListener('submit', async (e) => {
   e.preventDefault()
-  const fd = new FormData(e.currentTarget)
+  const form = e.currentTarget
+  const fd = new FormData(form)
   try {
     await api('/api/contacts/fetch-node', {
       method: 'POST',
@@ -448,7 +472,32 @@ document.getElementById('fetch-contact-form')?.addEventListener('submit', async 
         displayName: String(fd.get('displayName') ?? ''),
       }),
     })
+    form.reset()
     showToast('Contact key log verified and saved.')
+    await refreshContacts()
+  } catch (err) {
+    showToast(err.message)
+  }
+})
+
+document.getElementById('import-card-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const form = e.currentTarget
+  const fd = new FormData(form)
+  const raw = String(fd.get('cardJson') ?? '').trim()
+  if (!raw) {
+    showToast('Paste a Public Identity & PQ Vault Card JSON first.')
+    return
+  }
+  try {
+    const card = JSON.parse(raw)
+    const displayName = String(fd.get('displayName') ?? '').trim() || undefined
+    await api('/api/contacts/import-card', {
+      method: 'POST',
+      body: JSON.stringify({ card, displayName }),
+    })
+    form.reset()
+    showToast('Verified contact identity & PQ vault key imported.')
     await refreshContacts()
   } catch (err) {
     showToast(err.message)
@@ -527,16 +576,22 @@ document.getElementById('seal-form')?.addEventListener('submit', async (e) => {
   e.preventDefault()
   const form = e.currentTarget
   const fd = new FormData(form)
+  const recipientPersons = fd.getAll('recipientPerson').map(String).filter(Boolean)
   try {
     await api('/api/vault/seal', {
       method: 'POST',
       body: JSON.stringify({
         label: String(fd.get('label') ?? ''),
         plaintextText: String(fd.get('plaintextText') ?? ''),
+        ...(recipientPersons.length ? { recipientPersons } : {}),
       }),
     })
     form.reset()
-    showToast('Encrypted locally with ML-KEM-1024 + X25519.')
+    showToast(
+      recipientPersons.length
+        ? `Encrypted locally for you + ${recipientPersons.length} PQ contact(s).`
+        : 'Encrypted locally with ML-KEM-1024 + X25519.',
+    )
     await refreshVault()
   } catch (err) {
     showToast(err.message)

@@ -127,6 +127,21 @@
               </label>
               <button type="submit" class="btn primary">Fetch &amp; Verify Contact</button>
             </form>
+            <form id="import-card-form" class="stack">
+              <label>
+                Or Paste a Friend's Identity &amp; PQ Vault Card JSON
+                <textarea
+                  name="cardJson"
+                  rows="3"
+                  placeholder='{"version":1,"displayName":"Peyton","person":"keylog1:...","log":[...],"vaultPublicKey":{...}}'
+                ></textarea>
+              </label>
+              <label>
+                Optional Name Override
+                <input name="displayName" type="text" placeholder="Leave blank to use card name" />
+              </label>
+              <button type="submit" class="btn accent">Import Identity &amp; PQ Vault Card</button>
+            </form>
             <div id="contacts-list" class="list"></div>
             <h3 class="branch-live">Recorded Meetings</h3>
             <div id="mets-list" class="list"></div>
@@ -209,6 +224,10 @@
                   required
                 ></textarea>
               </label>
+              <div id="vault-recipients-wrap" class="stack">
+                <div class="muted">Share encrypted copy with PQ contacts (optional):</div>
+                <div id="vault-recipients-list" class="list"></div>
+              </div>
               <button type="submit" class="btn primary">Encrypt &amp; Save Locally</button>
             </form>
           </article>

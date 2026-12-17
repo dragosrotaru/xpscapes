@@ -18,11 +18,31 @@ export class ExpressionsService {
     return this.repo.list(filter)
   }
 
+  listPage(options?: { repo?: string; entry?: string; limit?: number; cursor?: string }): {
+    readonly expressions: StoredExpression[]
+    readonly total: number
+    readonly nextCursor: string | null
+  } {
+    const all = this.repo.list({ repo: options?.repo, entry: options?.entry })
+    const total = all.length
+    if (options?.limit === undefined && options?.cursor === undefined) {
+      return { expressions: all, total, nextCursor: null }
+    }
+    const limit = Math.min(200, Math.max(1, Math.floor(options.limit ?? 50)))
+    const cursor = options.cursor
+    const filtered = cursor ? all.filter((item) => item.id > cursor) : all
+    const page = filtered.slice(0, limit)
+    const hasMore = filtered.length > page.length
+    const nextCursor = hasMore && page.length > 0 ? page.at(-1)!.id : null
+    return { expressions: page, total, nextCursor }
+  }
+
   /**
-   * Indexes every valid `.pal` entry in a verified `.scape` package using the canonical
-   * `borrow(packageBytes, entry, { pin })` closure ID (`closure1:<sha256>`).
+   * Computes canonical `borrow(packageBytes, entry, { pin })` expression records in memory
+   * WITHOUT persisting them yet, so callers commit the release index first and never leave
+   * dangling expression records pointing to an unpublished release.
    */
-  async indexRelease(options: {
+  async extractRelease(options: {
     packageBytes: Uint8Array<ArrayBuffer>
     manifest: string
     releaseId: string
@@ -30,7 +50,7 @@ export class ExpressionsService {
     repoName: string
     project: string
     branch: string
-  }): Promise<string[]> {
+  }): Promise<StoredExpression[]> {
     const item = await unpack(options.packageBytes, options.manifest)
     const entryNames: string[] = []
     for (const path of item.files.keys()) {
@@ -39,36 +59,47 @@ export class ExpressionsService {
       }
     }
 
-    const indexed: string[] = []
+    const records: StoredExpression[] = []
     const now = new Date().toISOString()
     for (const entry of entryNames.toSorted()) {
+      let part: Awaited<ReturnType<typeof borrow>>
       try {
-        const part = await borrow(options.packageBytes, entry, { pin: item.id })
-        const files: Record<string, string> = {}
-        for (const [path, body] of part.files) {
-          files[path] = encodeBase64(body)
-        }
-        const stored: StoredExpression = {
-          id: part.id,
-          entry,
-          language: part.language ?? 2,
-          manifest: item.id,
-          release: options.releaseId,
-          sequence: options.sequence,
-          repo: options.repoName,
-          project: options.project,
-          branch: options.branch,
-          context: [...part.context],
-          signals: [...part.signals],
-          files,
-          indexedAt: now,
-        }
-        this.repo.save(stored)
-        indexed.push(part.id)
-      } catch {
-        // Entries with missing deps or faults are intentionally skipped; borrow() is the sole source of closure1 IDs.
+        part = await borrow(options.packageBytes, entry, { pin: item.id })
+      } catch (err) {
+        process.stderr.write(
+          `xpscapes-node: skipped non-borrowable entry ${options.repoName}/${entry}: ${err instanceof Error ? err.message : String(err)}\n`,
+        )
+        continue
       }
+      if (typeof part.language !== 'number' || !Number.isInteger(part.language)) {
+        continue
+      }
+      const files: Record<string, string> = {}
+      for (const [path, body] of part.files) {
+        files[path] = encodeBase64(body)
+      }
+      records.push({
+        id: part.id,
+        entry,
+        language: part.language,
+        manifest: item.id,
+        release: options.releaseId,
+        sequence: options.sequence,
+        repo: options.repoName,
+        project: options.project,
+        branch: options.branch,
+        context: [...part.context],
+        signals: [...part.signals],
+        files,
+        indexedAt: now,
+      })
     }
-    return indexed
+    return records
+  }
+
+  saveAll(records: readonly StoredExpression[]): void {
+    for (const record of records) {
+      this.repo.save(record)
+    }
   }
 }

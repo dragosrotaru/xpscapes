@@ -18,6 +18,7 @@ import { VaultHttpError } from '../../../lib/security.ts'
 import { decodeB64, encodeB64 } from '../../../lib/store.ts'
 import { decodeWireLog, type WireLogEntry } from '../../identity/_domain/identity.ts'
 import type { IdentityService } from '../../identity/_services/identity-service.ts'
+import { deserializePublicKey, type SerializedVaultPublicKey } from '../../vault/_repo/vault-repo.ts'
 import {
   buildDiscoveryPreview,
   evaluateSocialPaths,
@@ -63,14 +64,29 @@ export class ContactsService {
     displayName: string
     log: readonly WireLogEntry[]
     trustNote?: string
+    vaultPublicKey?: SerializedVaultPublicKey
+    expectedPerson?: string
   }): Promise<StoredContact> {
     if (!input.displayName?.trim()) throw new VaultHttpError(400, 'Give this contact a display name.')
     if (!Array.isArray(input.log) || !input.log.length) throw new VaultHttpError(400, 'Missing contact key log.')
+    if (input.vaultPublicKey !== undefined) {
+      try {
+        deserializePublicKey(input.vaultPublicKey)
+      } catch (err) {
+        throw new VaultHttpError(
+          400,
+          `Invalid PQ vaultPublicKey in contact card: ${err instanceof Error ? err.message : String(err)}`,
+        )
+      }
+    }
     const checked = await verifyLog(decodeWireLog(input.log))
     if (checked.status !== 'valid') {
       throw new VaultHttpError(400, `Contact key log invalid: ${checked.reason}`)
     }
     const person = checked.state.person
+    if (input.expectedPerson && input.expectedPerson !== person) {
+      throw new VaultHttpError(400, 'Card person ID does not match the verified key log.')
+    }
     const personHex = person.slice('keylog1:'.length)
     const existing = this.repo.getContact(personHex)
     if (existing) {
@@ -83,6 +99,7 @@ export class ContactsService {
       }
     }
     const head = checked.state.entries.at(-1)!
+    const vaultPublicKey = input.vaultPublicKey ?? existing?.vaultPublicKey
     const contact: StoredContact = {
       person,
       personHex,
@@ -93,10 +110,45 @@ export class ContactsService {
       devices: [...head.entry.devices],
       suites: [...head.entry.suites],
       log: input.log,
+      keylog: input.log,
+      ...(vaultPublicKey ? { vaultPublicKey } : {}),
       addedAt: existing?.addedAt ?? new Date().toISOString(),
     }
     this.repo.saveContact(contact)
     return contact
+  }
+
+  /** Imports a peer's public Identity & PQ Vault Card JSON exported from `GET /api/identity/card`. */
+  async importContactCard(input: {
+    card: {
+      readonly displayName?: string | null
+      readonly person?: string | null
+      readonly log?: readonly WireLogEntry[]
+      readonly keylog?: readonly WireLogEntry[]
+      readonly vaultPublicKey?: SerializedVaultPublicKey
+    }
+    displayName?: string
+    trustNote?: string
+  }): Promise<StoredContact> {
+    if (!input.card || typeof input.card !== 'object') {
+      throw new VaultHttpError(400, 'Provide a JSON identity & vault card object.')
+    }
+    const log = Array.isArray(input.card.log)
+      ? input.card.log
+      : Array.isArray(input.card.keylog)
+        ? input.card.keylog
+        : []
+    const displayName = (input.displayName ?? input.card.displayName ?? '').trim()
+    if (!displayName) {
+      throw new VaultHttpError(400, 'Provide a display name for this contact card.')
+    }
+    return this.importContact({
+      displayName,
+      log,
+      trustNote: input.trustNote,
+      vaultPublicKey: input.card.vaultPublicKey,
+      expectedPerson: input.card.person ?? undefined,
+    })
   }
 
   async fetchContactFromNode(nodeUrl: string, person: string, displayName: string): Promise<StoredContact> {

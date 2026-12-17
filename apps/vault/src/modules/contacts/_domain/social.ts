@@ -8,6 +8,7 @@ import {
   type Withdraw,
 } from '@xpscapes/protocol/people/records'
 import type { WireLogEntry } from '../../identity/_domain/identity.ts'
+import type { SerializedVaultPublicKey } from '../../vault/_repo/vault-repo.ts'
 
 export type StoredContact = {
   readonly person: string
@@ -19,6 +20,9 @@ export type StoredContact = {
   readonly devices: readonly string[]
   readonly suites: readonly string[]
   readonly log: readonly WireLogEntry[]
+  /** Mirror of `log` under Contract 1's `contacts/<hex>.json` field name expected by `tooling/cli`. */
+  readonly keylog?: readonly WireLogEntry[]
+  readonly vaultPublicKey?: SerializedVaultPublicKey
   readonly addedAt: string
 }
 

@@ -87,6 +87,13 @@ export class ReleasesService {
     }
   }
 
+  getReleaseById(repoName: string, idOrHex: string): StoredReleaseEntry | null {
+    const meta = this.repos.get(repoName)
+    if (!meta) throw new HttpError(404, `Repository ${repoName} not found.`)
+    const full = this.repo.getIndex(meta.name)
+    return full.releases.find((r) => r.id === idOrHex || r.releaseHex === idOrHex) ?? null
+  }
+
   readScape(repoName: string, releaseHex: string): Uint8Array | null {
     return this.repo.readArtifact(this.repo.releaseScapePath(repoName, releaseHex))
   }
@@ -409,7 +416,7 @@ export class ReleasesService {
       trust,
     })
 
-    const indexedExpressions = await this.expressions.indexRelease({
+    const extractedExpressions = await this.expressions.extractRelease({
       packageBytes,
       manifest: check.manifest!,
       releaseId: check.id!,
@@ -432,7 +439,7 @@ export class ReleasesService {
       scapeUrl: `/api/v1/repos/${meta.name}/scapes/${releaseHex}.scape`,
       proofUrl: `/api/v1/repos/${meta.name}/proofs/${releaseHex}.proof.json`,
       trustUrl: `/api/v1/repos/${meta.name}/trust/${releaseHex}.trust.json`,
-      expressions: indexedExpressions,
+      expressions: extractedExpressions.map((e) => e.id),
       publishedAt: new Date().toISOString(),
     }
 
@@ -441,6 +448,9 @@ export class ReleasesService {
       latest: entry,
       releases: [...index.releases, entry],
     })
+
+    // Persist expression records only AFTER the release index is committed so a crash never leaves 404 pointers.
+    this.expressions.saveAll(extractedExpressions)
 
     return { status: 201, release: entry }
   }

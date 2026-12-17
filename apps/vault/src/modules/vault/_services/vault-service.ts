@@ -9,6 +9,7 @@ import {
 } from '@xpscapes/protocol/vault'
 import { VaultHttpError } from '../../../lib/security.ts'
 import { decodeB64, encodeB64 } from '../../../lib/store.ts'
+import type { ContactsRepo } from '../../contacts/_repo/contacts-repo.ts'
 import type { IdentityService } from '../../identity/_services/identity-service.ts'
 import {
   deserializePublicKey,
@@ -23,10 +24,33 @@ const VAULT_PUT_NAMESPACE = 'xpscapes-vault-put@1'
 export class LocalVaultService {
   private readonly repo: LocalVaultRepo
   private readonly identity: IdentityService
+  private readonly contacts?: ContactsRepo
 
-  constructor(options: { repo: LocalVaultRepo; identity: IdentityService }) {
+  constructor(options: { repo: LocalVaultRepo; identity: IdentityService; contacts?: ContactsRepo }) {
     this.repo = options.repo
     this.identity = options.identity
+    this.contacts = options.contacts
+  }
+
+  private resolvePersonPublicKeys(recipientPersons?: readonly string[]): SerializedVaultPublicKey[] {
+    if (!recipientPersons?.length) return []
+    if (!this.contacts) throw new VaultHttpError(500, 'Contacts store unavailable for recipient lookup.')
+    const out: SerializedVaultPublicKey[] = []
+    for (const person of recipientPersons) {
+      if (!/^keylog1:[0-9a-f]{64}$/.test(person)) {
+        throw new VaultHttpError(400, `Invalid recipient person ID: ${person}`)
+      }
+      const contact = this.contacts.getContact(person.slice('keylog1:'.length))
+      if (!contact) throw new VaultHttpError(404, `Contact ${person} is not in your trusted contacts.`)
+      if (!contact.vaultPublicKey) {
+        throw new VaultHttpError(
+          400,
+          `Contact ${contact.displayName} has no PQ vault public key saved yet. Import their Identity & Vault Card first.`,
+        )
+      }
+      out.push(contact.vaultPublicKey)
+    }
+    return out
   }
 
   ensureKeyPair(): VaultKeyPair {
@@ -52,6 +76,7 @@ export class LocalVaultService {
     plaintextText?: string
     plaintextBase64?: string
     extraRecipients?: readonly SerializedVaultPublicKey[]
+    recipientPersons?: readonly string[]
   }): StoredVaultItem {
     if (!input.label?.trim()) throw new VaultHttpError(400, 'Provide a label for the private item.')
     const pair = this.ensureKeyPair()
@@ -59,7 +84,8 @@ export class LocalVaultService {
       input.plaintextBase64 !== undefined
         ? decodeB64(input.plaintextBase64)
         : new TextEncoder().encode(input.plaintextText ?? '')
-    const recipients = [pair.publicKey, ...(input.extraRecipients ?? []).map(deserializePublicKey)]
+    const contactKeys = this.resolvePersonPublicKeys(input.recipientPersons)
+    const recipients = [pair.publicKey, ...[...(input.extraRecipients ?? []), ...contactKeys].map(deserializePublicKey)]
     const sealed = sealVaultObject(bytes, recipients)
     this.repo.saveBlob(sealed.ciphertextId, sealed.ciphertextBlob)
     this.repo.saveBlob(sealed.envelopeId, sealed.keyEnvelope)
@@ -129,7 +155,11 @@ export class LocalVaultService {
   }
 
   /** Re-wraps an existing item's key envelope to new recipients without altering `cipher1:`. */
-  rewrap(input: { itemId: string; recipients: readonly SerializedVaultPublicKey[] }): StoredVaultItem {
+  rewrap(input: {
+    itemId: string
+    recipients?: readonly SerializedVaultPublicKey[]
+    recipientPersons?: readonly string[]
+  }): StoredVaultItem {
     const pair = this.ensureKeyPair()
     const items = this.repo.listItems()
     const idx = items.findIndex((i) => i.id === input.itemId)
@@ -137,7 +167,11 @@ export class LocalVaultService {
     const item = items[idx]!
     const oldEnv = this.repo.readBlob(item.envelopeId)
     if (!oldEnv) throw new VaultHttpError(404, 'Key envelope not found locally.')
-    const targetRecipients = [pair.publicKey, ...input.recipients.map(deserializePublicKey)]
+    const contactKeys = this.resolvePersonPublicKeys(input.recipientPersons)
+    const targetRecipients = [
+      pair.publicKey,
+      ...[...(input.recipients ?? []), ...contactKeys].map(deserializePublicKey),
+    ]
     const rewrapped = rewrapVaultEnvelope(oldEnv, pair, targetRecipients)
     this.repo.saveBlob(rewrapped.envelopeId, rewrapped.keyEnvelope)
     const updated: StoredVaultItem = {

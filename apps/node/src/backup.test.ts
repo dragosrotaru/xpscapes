@@ -1,0 +1,312 @@
+import { execFile, execFileSync } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { promisify } from 'node:util'
+import { keyLine } from '@xpscapes/protocol/keylog'
+import { encodeRecord } from '@xpscapes/protocol/record'
+import { encodeRelease, RELEASE_NAMESPACE, type Release } from '@xpscapes/protocol/release'
+import { inception, testKey } from '@xpscapes/protocol/testing'
+import { generateVaultKeyPair, sealVaultObject } from '@xpscapes/protocol/vault'
+import { pack } from '@xpscapes/scape-core/package'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { startNode, type RunningNode } from './app.ts'
+import { createNodeBackup, restoreNodeBackup, verifyNodeBackup } from './modules/backup/_services/backup-service.ts'
+import { computePolicyId, REPO_CREATE_NAMESPACE } from './modules/repos/_domain/policy.ts'
+
+const execFileAsync = promisify(execFile)
+const encodeB64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64')
+
+async function runGit(cwd: string, args: string[]) {
+  try {
+    const res = await execFileAsync('git', args, {
+      cwd,
+      env: {
+        PATH: process.env.PATH,
+        HOME: cwd,
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_TERMINAL_PROMPT: '0',
+      },
+    })
+    return { status: 0, stdout: res.stdout, stderr: res.stderr }
+  } catch (err) {
+    const e = err as { code?: number; stdout?: string; stderr?: string }
+    return { status: e.code ?? 1, stdout: e.stdout ?? '', stderr: e.stderr ?? '' }
+  }
+}
+
+function makeOpenSshKey(dir: string, name: string) {
+  const keyPath = join(dir, name)
+  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', keyPath])
+  const pubLine = keyLine(readFileSync(`${keyPath}.pub`, 'utf8'))
+  const sign = (msg: Uint8Array, ns: string): string => {
+    const f = join(dir, `msg-${Date.now()}-${Math.random().toString(16).slice(2)}`)
+    writeFileSync(f, msg)
+    execFileSync('ssh-keygen', ['-Y', 'sign', '-f', keyPath, '-n', ns, f])
+    const sig = readFileSync(`${f}.sig`, 'utf8')
+    rmSync(f, { force: true })
+    rmSync(`${f}.sig`, { force: true })
+    return sig
+  }
+  return { keyPath, pubLine, sign }
+}
+
+describe('node expressions ?summary=1 and SHA-256 verified backup/restore', () => {
+  let workDir: string
+  let nodeA: RunningNode
+  let nodeRestored: RunningNode | undefined
+
+  beforeAll(async () => {
+    workDir = mkdtempSync(join(tmpdir(), 'xps-node-backup-'))
+    nodeA = await startNode({
+      dataDir: join(workDir, 'node-a'),
+      host: '127.0.0.1',
+      port: 0,
+      requireHardware: true,
+    })
+  })
+
+  afterAll(async () => {
+    await nodeRestored?.stop()
+    await nodeA.stop()
+    rmSync(workDir, { recursive: true, force: true })
+  })
+
+  it('serves ?summary=1 with short cache headers, backs up all persistent data, catches tampering, and restores cleanly', async () => {
+    const aliceSk = testKey('sk-ed25519')
+    const aliceGit = makeOpenSshKey(workDir, 'alice_git')
+    const aliceRec = testKey('ed25519')
+
+    const entry0 = await inception(
+      [aliceSk, { publicKey: aliceGit.pubLine, sign: aliceGit.sign }],
+      [aliceRec],
+      ['sk-ssh-ed25519@openssh.com'],
+    )
+    const regRes = await fetch(`${nodeA.url}/api/v1/identities`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        log: [{ bytes: encodeB64(entry0.bytes), signatures: entry0.signatures }],
+      }),
+    })
+    expect(regRes.status).toBe(201)
+    const { person, head } = (await regRes.json()) as { person: string; head: string }
+
+    const project = 'project1:' + 'a'.repeat(64)
+    const releaseBranch = 'branch1:' + 'b'.repeat(64)
+    const policy = {
+      version: 1,
+      id: await computePolicyId({ version: 1, owners: [person], threshold: 1 }),
+      owners: [person],
+      threshold: 1,
+    }
+    const createBytes = encodeRecord({
+      v: 1,
+      kind: 'repo-create',
+      node: nodeA.origin,
+      issued: new Date().toISOString(),
+      name: 'aurora',
+      owner: person,
+      branch: 'main',
+      project,
+      releaseBranch,
+      policy,
+    })
+    expect(
+      (
+        await fetch(`${nodeA.url}/api/v1/repos`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            recordBytesBase64: encodeB64(createBytes),
+            signer: {
+              key: aliceSk.publicKey,
+              keylog: head,
+              signature: aliceSk.sign(createBytes, REPO_CREATE_NAMESPACE),
+            },
+          }),
+        })
+      ).status,
+    ).toBe(201)
+
+    const src = join(workDir, 'src')
+    expect((await runGit(workDir, ['init', '--initial-branch=main', src])).status).toBe(0)
+    expect((await runGit(src, ['config', 'user.name', 'Alice'])).status).toBe(0)
+    expect((await runGit(src, ['config', 'user.email', 'alice@example.invalid'])).status).toBe(0)
+    expect((await runGit(src, ['config', 'gpg.format', 'ssh'])).status).toBe(0)
+    expect((await runGit(src, ['config', 'user.signingkey', aliceGit.keyPath])).status).toBe(0)
+    writeFileSync(join(src, 'scape.pal'), '(scape "Aurora" :language 2)\n')
+    expect((await runGit(src, ['add', 'scape.pal'])).status).toBe(0)
+    expect((await runGit(src, ['commit', '-m', 'Aurora'])).status).toBe(0)
+    const commitId = (await runGit(src, ['rev-parse', 'HEAD'])).stdout.trim()
+    expect((await runGit(src, ['push', '--signed', `${nodeA.url}/git/aurora.git`, 'main'])).status).toBe(0)
+
+    const enc = new TextEncoder()
+    const pkg = await pack(
+      new Map([
+        ['scape.pal', enc.encode('(scape "Aurora" :language 2)\n')],
+        ['content/words/glow.pal', enc.encode('(define glow :amount (range 0 1 0.5 0.01) amount)\n')],
+      ]),
+    )
+    const rel0: Release = {
+      v: 1,
+      kind: 'release',
+      project,
+      branch: releaseBranch,
+      commit: { algorithm: 'sha1', id: commitId },
+      manifest: pkg.id,
+      previous: null,
+      sequence: 0,
+      policy: policy.id,
+      policyVersion: 1,
+      signers: [{ person, keylog: head }],
+    }
+    const relBytes = encodeRelease(rel0)
+    const proof = {
+      bytes: encodeB64(relBytes),
+      signatures: [{ person, key: aliceSk.publicKey, signature: aliceSk.sign(relBytes, RELEASE_NAMESPACE) }],
+    }
+    const ticketRes = await fetch(`${nodeA.url}/api/v1/repos/aurora/uploads`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ proof }),
+    })
+    const { upload, manifestHex } = (await ticketRes.json()) as { upload: string; manifestHex: string }
+    expect(
+      (
+        await fetch(`${nodeA.url}/api/v1/repos/aurora/packages/${manifestHex}.scape?upload=${upload}`, {
+          method: 'PUT',
+          body: Buffer.from(pkg.data),
+        })
+      ).status,
+    ).toBe(201)
+    expect(
+      (
+        await fetch(`${nodeA.url}/api/v1/repos/aurora/releases`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ proof }),
+        })
+      ).status,
+    ).toBe(201)
+
+    // Verify ?summary=1 omits `files` and uses short Cache-Control instead of immutable 1-year cache.
+    const summaryRes = await fetch(`${nodeA.url}/api/v1/expressions?summary=1`)
+    expect(summaryRes.status).toBe(200)
+    expect(summaryRes.headers.get('cache-control')).toBe('public, max-age=30')
+    const summaryBody = (await summaryRes.json()) as { expressions: Array<Record<string, unknown>> }
+    expect(summaryBody.expressions.length).toBe(1)
+    expect(summaryBody.expressions[0]?.entry).toBe('words/glow')
+    expect('files' in summaryBody.expressions[0]!).toBe(false)
+
+    const exprId = String(summaryBody.expressions[0]!.id)
+    const singleRes = await fetch(`${nodeA.url}/api/v1/expressions/${encodeURIComponent(exprId)}`)
+    expect(singleRes.status).toBe(200)
+    expect(singleRes.headers.get('cache-control')).toBe('public, max-age=30')
+    const singleBody = (await singleRes.json()) as { files?: Record<string, string> }
+    expect(Object.keys(singleBody.files ?? {}).length).toBeGreaterThan(0)
+
+    // Store an opaque PQ vault blob on nodeA so backup covers vault CAS too.
+    const kp = generateVaultKeyPair('hybrid-mlkem1024-x25519@1')
+    const sealed = sealVaultObject(enc.encode('backup-secret'), [kp.publicKey])
+    const putRecord = encodeRecord({
+      v: 1,
+      kind: 'vault-put',
+      node: nodeA.origin,
+      owner: person,
+      ids: [sealed.ciphertextId],
+      issued: new Date().toISOString(),
+      expires: new Date(Date.now() + 60_000).toISOString(),
+    })
+    const authHeader = encodeB64(
+      enc.encode(
+        JSON.stringify({
+          recordBytesBase64: encodeB64(putRecord),
+          signer: { key: aliceSk.publicKey, keylog: head, signature: aliceSk.sign(putRecord, 'xpscapes-vault-put@1') },
+        }),
+      ),
+    )
+    expect(
+      (
+        await fetch(`${nodeA.url}/api/v1/vault/${encodeURIComponent(sealed.ciphertextId)}`, {
+          method: 'PUT',
+          headers: { 'X-XP-Auth': authHeader },
+          body: Buffer.from(sealed.ciphertextBlob),
+        })
+      ).status,
+    ).toBe(201)
+
+    // Create backup + verify
+    const backupDir = join(workDir, 'backup-snap')
+    const manifest = createNodeBackup(nodeA.dataDir, backupDir)
+    expect(manifest.fileCount).toBeGreaterThan(5)
+    expect(verifyNodeBackup(backupDir).ok).toBe(true)
+
+    // Tamper 1 byte in a backed-up file -> verify & restore MUST fail!
+    const tamperedPath = join(backupDir, 'data', manifest.files[0]!.path)
+    const origBytes = readFileSync(tamperedPath)
+    const badBytes = Buffer.from(origBytes)
+    badBytes[0] = (badBytes[0]! ^ 0xff) & 0xff
+    writeFileSync(tamperedPath, badBytes)
+    const failedVerify = verifyNodeBackup(backupDir)
+    expect(failedVerify.ok).toBe(false)
+    expect(failedVerify.errors.some((e) => e.includes('SHA-256 mismatch'))).toBe(true)
+    expect(() => restoreNodeBackup(backupDir, join(workDir, 'bad-restore'))).toThrow(/Backup verification failed/)
+
+    // Restore clean bytes -> verify passes -> restore to new node dataDir -> boot fresh node & verify all endpoints + git clone!
+    writeFileSync(tamperedPath, origBytes)
+    const restoredDir = join(workDir, 'node-restored')
+    const restoreRes = restoreNodeBackup(backupDir, restoredDir)
+    expect(restoreRes.ok).toBe(true)
+
+    nodeRestored = await startNode({
+      dataDir: restoredDir,
+      host: '127.0.0.1',
+      port: 0,
+      requireHardware: true,
+    })
+    const cat = (await (await fetch(`${nodeRestored.url}/api/v1/catalog`)).json()) as {
+      repos: Array<{ name: string; latest?: { title: string; id: string } }>
+    }
+    expect(cat.repos.map((r) => r.name)).toEqual(['aurora.git'])
+    expect(cat.repos[0]?.latest?.title).toBe('Aurora')
+
+    // Verify lightweight repo meta route + single release lookup + expressions pagination + ?summary=1 on single expression
+    const metaRes = await fetch(`${nodeRestored.url}/api/v1/repos/aurora/meta`)
+    expect(metaRes.status).toBe(200)
+    const metaBody = (await metaRes.json()) as { name: string; latest?: { id: string }; releaseCount: number }
+    expect(metaBody.name).toBe('aurora')
+    expect(metaBody.releaseCount).toBe(1)
+    expect('releases' in metaBody).toBe(false)
+
+    const singleRelRes = await fetch(
+      `${nodeRestored.url}/api/v1/repos/aurora/releases/${encodeURIComponent(metaBody.latest!.id)}`,
+    )
+    expect(singleRelRes.status).toBe(200)
+    expect(((await singleRelRes.json()) as { id: string }).id).toBe(metaBody.latest!.id)
+
+    const exprSummarySingle = await fetch(
+      `${nodeRestored.url}/api/v1/expressions/${encodeURIComponent(exprId)}?summary=1`,
+    )
+    expect(exprSummarySingle.status).toBe(200)
+    expect('files' in ((await exprSummarySingle.json()) as Record<string, unknown>)).toBe(false)
+
+    const exprPaged = (await (await fetch(`${nodeRestored.url}/api/v1/expressions?summary=1&limit=1`)).json()) as {
+      expressions: unknown[]
+      total: number
+      nextCursor: string | null
+    }
+    expect(exprPaged.total).toBe(1)
+    expect(exprPaged.expressions.length).toBe(1)
+    expect(exprPaged.nextCursor).toBeNull()
+
+    const vaultFetch = await fetch(`${nodeRestored.url}/api/v1/vault/${encodeURIComponent(sealed.ciphertextId)}`)
+    expect(vaultFetch.status).toBe(200)
+    expect(Buffer.from(await vaultFetch.arrayBuffer()).equals(Buffer.from(sealed.ciphertextBlob))).toBe(true)
+
+    const cloneDir = join(workDir, 'clone-from-restored')
+    expect((await runGit(workDir, ['clone', `${nodeRestored.url}/mirrors/aurora.git`, cloneDir])).status).toBe(0)
+    expect(readFileSync(join(cloneDir, 'scape.pal'), 'utf8')).toContain('Aurora')
+  })
+})

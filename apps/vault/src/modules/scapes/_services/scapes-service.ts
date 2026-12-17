@@ -23,7 +23,7 @@ export class ScapesService {
 
   async browseNodeExpressions(nodeUrl: string, repo?: string): Promise<unknown> {
     const clean = nodeUrl.replace(/\/+$/, '')
-    const qs = repo ? `?repo=${encodeURIComponent(repo)}` : ''
+    const qs = repo ? `?summary=1&repo=${encodeURIComponent(repo)}` : '?summary=1'
     const res = await fetch(`${clean}/api/v1/expressions${qs}`)
     if (!res.ok) throw new VaultHttpError(res.status, 'Failed to fetch shared expressions from node.')
     return res.json()

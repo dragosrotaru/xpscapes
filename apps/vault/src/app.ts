@@ -60,7 +60,7 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
   const checkpointsRepo = new CheckpointsRepo(homeDir)
   const scapesService = new ScapesService(checkpointsRepo)
   const vaultRepo = new LocalVaultRepo(homeDir)
-  const vaultService = new LocalVaultService({ repo: vaultRepo, identity: identityService })
+  const vaultService = new LocalVaultService({ repo: vaultRepo, identity: identityService, contacts: contactsRepo })
 
   const indexTemplate = readFileSync(join(UI_DIR, 'index.html'), 'utf8')
   const stylesCss = readFileSync(join(UI_DIR, 'styles.css'))
@@ -179,6 +179,24 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
       const contact = await contactsService.importContact({
         displayName: String(body.displayName ?? ''),
         log: body.log as WireLogEntry[],
+        trustNote: typeof body.trustNote === 'string' ? body.trustNote : undefined,
+        vaultPublicKey: body.vaultPublicKey as SerializedVaultPublicKey | undefined,
+      })
+      sendVaultJson(res, 201, contact)
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/contacts/import-card') {
+      const body = await readVaultJsonBody(req)
+      const card = (body.card && typeof body.card === 'object' ? body.card : body) as {
+        displayName?: string | null
+        person?: string | null
+        log?: WireLogEntry[]
+        keylog?: WireLogEntry[]
+        vaultPublicKey?: SerializedVaultPublicKey
+      }
+      const contact = await contactsService.importContactCard({
+        card,
+        displayName: typeof body.displayName === 'string' && body.displayName.trim() ? body.displayName : undefined,
         trustNote: typeof body.trustNote === 'string' ? body.trustNote : undefined,
       })
       sendVaultJson(res, 201, contact)
@@ -347,6 +365,7 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
         extraRecipients: Array.isArray(body.extraRecipients)
           ? (body.extraRecipients as SerializedVaultPublicKey[])
           : undefined,
+        recipientPersons: Array.isArray(body.recipientPersons) ? body.recipientPersons.map(String) : undefined,
       })
       sendVaultJson(res, 201, item)
       return
@@ -366,7 +385,8 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
       const body = await readVaultJsonBody(req)
       const updated = vaultService.rewrap({
         itemId: String(body.itemId ?? ''),
-        recipients: Array.isArray(body.recipients) ? (body.recipients as SerializedVaultPublicKey[]) : [],
+        recipients: Array.isArray(body.recipients) ? (body.recipients as SerializedVaultPublicKey[]) : undefined,
+        recipientPersons: Array.isArray(body.recipientPersons) ? body.recipientPersons.map(String) : undefined,
       })
       sendVaultJson(res, 200, updated)
       return

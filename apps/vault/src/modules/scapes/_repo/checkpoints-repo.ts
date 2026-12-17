@@ -22,7 +22,7 @@ export type CheckpointListing = StoredCheckpoint
  * case-insensitive filesystems cannot alias two different projects or branches to one folder.
  */
 export function checkpointSegment(id: string): string {
-  if (id.length <= 100 && !/[A-Z]/.test(id)) {
+  if (id !== '' && id !== '.' && id !== '..' && id.length <= 100 && !/[A-Z]/.test(id)) {
     return encodeURIComponent(id)
   }
   return 'sha256-' + createHash('sha256').update(id, 'utf8').digest('hex')

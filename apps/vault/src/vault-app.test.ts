@@ -187,8 +187,8 @@ describe('apps/vault local companion & end-to-end node integration', () => {
       primaryKeyPath: '/virtual/alice_sk',
     })
     expect(imp.status).toBe(200)
-    expect(statSync(join(aliceVault.homeDir, 'config.json')).mode & 0o777).toBe(0o600)
-    expect(statSync(join(aliceVault.homeDir, 'keylog.json')).mode & 0o777).toBe(0o600)
+    expect(statSync(join(aliceVault.homeDir, 'identity', 'config.json')).mode & 0o777).toBe(0o600)
+    expect(statSync(join(aliceVault.homeDir, 'identity', 'keylog.json')).mode & 0o777).toBe(0o600)
   })
 
   it('runs the full multi-user flow: identity -> node publish -> contacts & mutual discovery -> local inbox -> hybrid PQ vault sync', async () => {
@@ -471,5 +471,107 @@ describe('apps/vault local companion & end-to-end node integration', () => {
     const raw = JSON.parse(readFileSync(cpFile, 'utf8')) as Record<string, unknown>
     writeFileSync(cpFile, JSON.stringify({ ...raw, project: 'project1:other' }))
     expect(() => repo.get('project1:alpha', 'branch1:main')).toThrow(/mismatch/)
+
+    // Contract 1 folderName edge cases match tooling/cli (`''`, `'.'`, `'..'`)
+    expect(checkpointSegment('')).toMatch(/^sha256-[0-9a-f]{64}$/)
+    expect(checkpointSegment('.')).toMatch(/^sha256-[0-9a-f]{64}$/)
+    expect(checkpointSegment('..')).toMatch(/^sha256-[0-9a-f]{64}$/)
+  })
+
+  it('maintains Contract 1 CLI interop (identity/{config,keylog}, contact keylog+label) and PQ contact card seal-to-person', async () => {
+    const bobId = (await (await fetch(`${bobVault.url}/api/identity`)).json()) as { person: string }
+    const bobPerson = bobId.person
+
+    // 1. Bob exports his Public Identity & PQ Vault Card -> Alice imports via /api/contacts/import-card
+    const bobCardRes = await fetch(`${bobVault.url}/api/identity/card`)
+    expect(bobCardRes.status).toBe(200)
+    const bobCard = (await bobCardRes.json()) as {
+      person: string
+      displayName: string
+      log: unknown[]
+      vaultPublicKey: { id: string }
+    }
+    expect(bobCard.person).toBe(bobPerson)
+    expect(bobCard.vaultPublicKey.id).toMatch(/^vaultkey1:/)
+
+    // Mismatched person ID on card must be refused BEFORE saving to disk
+    const badCardRes = await authedPost(aliceVault, '/api/contacts/import-card', {
+      card: { ...bobCard, person: 'keylog1:' + '0'.repeat(64) },
+      displayName: 'Imposter Bob',
+    })
+    expect(badCardRes.status).toBe(400)
+    const aliceContactsBefore = (await (await fetch(`${aliceVault.url}/api/contacts`)).json()) as {
+      contacts: Array<{ person: string }>
+    }
+    expect(aliceContactsBefore.contacts.some((c) => c.person === bobPerson)).toBe(false)
+
+    // Valid card import stores BOTH log & keylog (Contract 1 CLI compatibility) plus Bob's PQ vaultPublicKey
+    const importRes = await authedPost(aliceVault, '/api/contacts/import-card', {
+      card: bobCard,
+      displayName: 'Bob PQ',
+    })
+    expect(importRes.status).toBe(201)
+    const contactFile = JSON.parse(
+      readFileSync(join(aliceVault.homeDir, 'contacts', `${bobPerson.slice('keylog1:'.length)}.json`), 'utf8'),
+    ) as { log?: unknown[]; keylog?: unknown[]; vaultPublicKey?: { id: string } }
+    expect(Array.isArray(contactFile.log) && contactFile.log.length > 0).toBe(true)
+    expect(Array.isArray(contactFile.keylog) && contactFile.keylog.length > 0).toBe(true)
+    expect(contactFile.vaultPublicKey?.id).toBe(bobCard.vaultPublicKey.id)
+
+    // 2. Alice seals a private item using ONLY recipientPersons: [bobPerson] -> syncs to node -> Bob opens it!
+    const sealByPerson = await authedPost(aliceVault, '/api/vault/seal', {
+      label: 'Card-Shared Secret',
+      plaintextText: 'Sealed directly to Bob via imported PQ Identity Card!',
+      recipientPersons: [bobPerson],
+    })
+    expect(sealByPerson.status).toBe(201)
+    const sealed = (await sealByPerson.json()) as { id: string; ciphertextId: string; envelopeId: string }
+    expect(
+      (await authedPost(aliceVault, '/api/vault/sync-node', { itemId: sealed.id, nodeUrl: node.url })).status,
+    ).toBe(200)
+    const bobOpen = await authedPost(bobVault, '/api/vault/open', {
+      ciphertextId: sealed.ciphertextId,
+      envelopeId: sealed.envelopeId,
+      nodeUrl: node.url,
+    })
+    expect(bobOpen.status).toBe(200)
+    expect(((await bobOpen.json()) as { plaintextText: string }).plaintextText).toBe(
+      'Sealed directly to Bob via imported PQ Identity Card!',
+    )
+
+    // 3. Contract 1 CLI identity/config.json strict schema round-trip + label-only contact guard
+    const cliConfig = JSON.parse(readFileSync(join(aliceVault.homeDir, 'identity', 'config.json'), 'utf8')) as Record<
+      string,
+      unknown
+    >
+    const allowedCliKeys = new Set(['person', 'label', 'primaryKeyPath', 'backupKeyPath', 'pqKeyPath', 'nodes'])
+    for (const k of Object.keys(cliConfig)) {
+      expect(allowedCliKeys.has(k)).toBe(true)
+    }
+    expect(cliConfig.person).toBe(alicePerson)
+    expect(Array.isArray(cliConfig.nodes)).toBe(true)
+
+    // A CLI-written contact with `label` (no `displayName`) and only `keylog` must list cleanly without throwing!
+    const syntheticHex = 'f'.repeat(64)
+    writeFileSync(
+      join(aliceVault.homeDir, 'contacts', `${syntheticHex}.json`),
+      JSON.stringify({
+        person: `keylog1:${syntheticHex}`,
+        personHex: syntheticHex,
+        label: 'CLI-Only Friend',
+        head: 'entry1:' + '0'.repeat(64),
+        seq: 0,
+        devices: [],
+        suites: [],
+        keylog: bobCard.log,
+        addedAt: new Date().toISOString(),
+      }),
+    )
+    const listed = (await (await fetch(`${aliceVault.url}/api/contacts`)).json()) as {
+      contacts: Array<{ displayName: string; person: string }>
+    }
+    expect(
+      listed.contacts.some((c) => c.person === `keylog1:${syntheticHex}` && c.displayName === 'CLI-Only Friend'),
+    ).toBe(true)
   })
 })

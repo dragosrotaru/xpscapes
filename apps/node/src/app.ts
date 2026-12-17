@@ -200,16 +200,44 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
       })
       return
     }
+    const repoMetaMatch = /^\/api\/v1\/repos\/([^/]+)\/meta$/.exec(pathname)
+    if (req.method === 'GET' && repoMetaMatch) {
+      const name = decodeSegment(repoMetaMatch[1]!)
+      const meta = reposService.get(name)
+      if (!meta) throw new HttpError(404, 'Repository not found.')
+      const index = releasesService.getIndex(meta.name)
+      sendJson(res, 200, {
+        ...meta,
+        gitUrl: `${resolvedOrigin}/git/${meta.repoFile}`,
+        mirrorUrl: `${resolvedOrigin}/mirrors/${meta.repoFile}`,
+        latest: index.latest,
+        releaseCount: index.total,
+      })
+      return
+    }
+
     const repoMatch = /^\/api\/v1\/repos\/([^/]+)$/.exec(pathname)
     if (req.method === 'GET' && repoMatch) {
       const name = decodeSegment(repoMatch[1]!)
       const meta = reposService.get(name)
       if (!meta) throw new HttpError(404, 'Repository not found.')
+      const index = releasesService.getIndex(meta.name)
+      const summaryParam = url.searchParams.get('summary')
+      if (summaryParam === '1' || summaryParam === 'true') {
+        sendJson(res, 200, {
+          ...meta,
+          gitUrl: `${resolvedOrigin}/git/${meta.repoFile}`,
+          mirrorUrl: `${resolvedOrigin}/mirrors/${meta.repoFile}`,
+          latest: index.latest,
+          releaseCount: index.total,
+        })
+        return
+      }
       sendJson(res, 200, {
         ...meta,
         gitUrl: `${resolvedOrigin}/git/${meta.repoFile}`,
         mirrorUrl: `${resolvedOrigin}/mirrors/${meta.repoFile}`,
-        releases: releasesService.getIndex(meta.name),
+        releases: index,
       })
       return
     }
@@ -269,6 +297,16 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
       }
     }
 
+    const relSingleMatch = /^\/api\/v1\/repos\/([^/]+)\/releases\/([^/]+)$/.exec(pathname)
+    if (req.method === 'GET' && relSingleMatch) {
+      const repoName = decodeSegment(relSingleMatch[1]!)
+      const releaseId = decodeSegment(relSingleMatch[2]!)
+      const found = releasesService.getReleaseById(repoName, releaseId)
+      if (!found) throw new HttpError(404, 'Release not found.')
+      sendJson(res, 200, found)
+      return
+    }
+
     const scapeMatch = /^\/api\/v1\/repos\/([^/]+)\/scapes\/([0-9a-f]{64})\.scape$/.exec(pathname)
     if (req.method === 'GET' && scapeMatch) {
       const bytes = releasesService.readScape(decodeSegment(scapeMatch[1]!), scapeMatch[2]!)
@@ -293,11 +331,21 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
       return
     }
 
-    // Shared expressions (closure1: via borrow() only)
+    // Shared expressions (closure1: via borrow() only; ?summary=1 omits base64 file bodies; supports ?limit=&cursor=)
     if (req.method === 'GET' && pathname === '/api/v1/expressions') {
       const repo = url.searchParams.get('repo') ?? undefined
       const entry = url.searchParams.get('entry') ?? undefined
-      sendJson(res, 200, { expressions: expressionsService.list({ repo, entry }) })
+      const summaryParam = url.searchParams.get('summary')
+      const summary = summaryParam === '1' || summaryParam === 'true'
+      const rawLimit = url.searchParams.get('limit')
+      const cursor = url.searchParams.get('cursor') ?? undefined
+      const limit = rawLimit !== null ? Number(rawLimit) : undefined
+      if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) {
+        throw new HttpError(400, 'Query parameter limit must be a positive integer.')
+      }
+      const page = expressionsService.listPage({ repo, entry, limit, cursor })
+      const expressions = summary ? page.expressions.map(({ files: _files, ...rest }) => rest) : page.expressions
+      sendJson(res, 200, { expressions, total: page.total, nextCursor: page.nextCursor }, 'public, max-age=30')
       return
     }
     const exprMatch = /^\/api\/v1\/expressions\/([^/]+)$/.exec(pathname)
@@ -305,7 +353,13 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
       const id = decodeSegment(exprMatch[1]!)
       const found = expressionsService.get(id)
       if (!found) throw new HttpError(404, 'Shared expression not found.')
-      sendJson(res, 200, found, 'public, max-age=31536000, immutable')
+      const summaryParam = url.searchParams.get('summary')
+      if (summaryParam === '1' || summaryParam === 'true') {
+        const { files: _files, ...rest } = found
+        sendJson(res, 200, rest, 'public, max-age=30')
+        return
+      }
+      sendJson(res, 200, found, 'public, max-age=30')
       return
     }
 

@@ -12,6 +12,7 @@ export type LocalIdentityConfig = {
   readonly personHex?: string
   readonly displayName?: string
   readonly defaultNode?: string
+  readonly nodes?: readonly string[]
   readonly primaryKeyPath?: string
   readonly backupKeyPath?: string
   readonly pqKeyPath?: string
