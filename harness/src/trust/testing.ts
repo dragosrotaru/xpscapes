@@ -122,3 +122,62 @@ export async function rotation(
   const bytes = encodeEntry(entry)
   return { bytes, signatures: [(options.signer ?? reveal).sign(bytes, KEYLOG_NAMESPACE, options.flags)] }
 }
+
+const HYBRID = 'ssh-mldsa44-ed25519@openssh.com'
+const LABEL = 'COMPSIG-MLDSA44-Ed25519-SHA512'
+
+/**
+ * A hybrid ML-DSA-44 and Ed25519 key in the form of OpenSSH 10.5, made with WebCrypto. Nothing where this
+ * WebCrypto has no ML-DSA.
+ */
+export async function hybridKey(): Promise<
+  { publicKey: string; sign: (message: Uint8Array, namespace: string) => Promise<string> } | undefined
+> {
+  let ml: CryptoKeyPair
+  try {
+    ml = (await crypto.subtle.generateKey({ name: 'ML-DSA-44' } as unknown as AlgorithmIdentifier, true, [
+      'sign',
+      'verify',
+    ])) as CryptoKeyPair
+  } catch {
+    return undefined
+  }
+  const mlPublic = Buffer.from(await crypto.subtle.exportKey('raw-public' as 'raw', ml.publicKey))
+  const ed = generateKeyPairSync('ed25519')
+  const edPublic = Buffer.from(ed.publicKey.export({ format: 'jwk' }).x!, 'base64url')
+  const blob = Buffer.concat([str(HYBRID), str(Buffer.concat([mlPublic, edPublic]))])
+  return {
+    publicKey: HYBRID + ' ' + blob.toString('base64'),
+    sign: async (message, namespace) => {
+      const data = Buffer.concat([
+        Buffer.from('SSHSIG'),
+        str(namespace),
+        str(''),
+        str('sha512'),
+        str(sha('sha512', Buffer.from(message))),
+      ])
+      const signed = Buffer.concat([
+        Buffer.from('CompositeAlgorithmSignatures2025'),
+        Buffer.from(LABEL),
+        Buffer.from([0]),
+        sha('sha512', data),
+      ])
+      const params = { name: 'ML-DSA-44', context: Buffer.from(LABEL) } as unknown as AlgorithmIdentifier
+      const mlSignature = Buffer.from(await crypto.subtle.sign(params, ml.privateKey, signed))
+      const signature = Buffer.concat([
+        str(HYBRID),
+        str(Buffer.concat([mlSignature, sign(null, signed, ed.privateKey)])),
+      ])
+      const all = Buffer.concat([
+        Buffer.from('SSHSIG'),
+        u32(1),
+        str(blob),
+        str(namespace),
+        str(''),
+        str('sha512'),
+        str(signature),
+      ])
+      return `-----BEGIN SSH SIGNATURE-----\n${all.toString('base64')}\n-----END SSH SIGNATURE-----\n`
+    },
+  }
+}
