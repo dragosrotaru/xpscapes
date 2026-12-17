@@ -1,7 +1,16 @@
 import { expandWord } from '../lisp/words.ts'
 import { evalNumber, type Scope } from '../lisp/eval.ts'
-import { CONSTANTS, OPS, PLACES, SIGNALS } from '../lisp/ops.ts'
+import { OPS } from '../lisp/ops.ts'
 import { isList, type Language, type Ast, type Span } from '../lisp/parse.ts'
+import {
+  closureOf,
+  contextOf,
+  namedByConvention,
+  namesIn as references,
+  signalsIn,
+  songWords as wordsOfSong,
+  type Closure,
+} from './resolve.ts'
 import { describeField, groupsOf, layersOf, limits, sourceOf, wordGroups, readDefinition, type Field } from './forms.ts'
 
 export type Texts = Readonly<Record<string, string>>
@@ -20,43 +29,14 @@ export type Control = Field & {
 export type Description = {
   name: string
   reads: string[]
+  /** The entries that the player reads by convention when it plays this entry ([[resolve.ts]]). */
+  context: string[]
+  /** The numbers of the music and the parts of the song that it reads. */
+  signals: string[]
   usedBy: string[]
   missing: string[]
   controls: Control[]
   fault?: string
-}
-
-/** Names in the expression, including a missing asset or named entry. Never treat a quoted string as a link. */
-function references(ast: Ast, names: Set<string>, numeric = false, locals = new Set<string>()) {
-  const found = new Set<string>()
-  function visit(value: Ast) {
-    if (typeof value === 'string') {
-      if (
-        locals.has(value) ||
-        value.startsWith(':') ||
-        value in SIGNALS ||
-        value in CONSTANTS ||
-        value === 'step' ||
-        value === '/'
-      )
-        return
-      if (names.has(value) || (value.includes('/') && value !== '/') || (numeric && !(value in PLACES)))
-        found.add(value)
-    } else if (isList(value)) {
-      const op = value[0]
-      if (typeof op === 'string' && op.startsWith('synth/')) found.add(op)
-      const call = typeof op === 'string' && !(op in OPS) && numeric && /^[a-z][a-z0-9_-]*$/.test(op)
-      if (call) found.add('words/' + op)
-      const start = typeof op === 'string' && (!numeric || op in OPS || call) ? 1 : 0
-      for (let i = start; i < value.length; i++) {
-        // Shape names, part names and waveforms have their own namespaces.
-        if ((i === 1 && (op === 'osc' || op === 'filter')) || value[i - 1] === ':in') continue
-        visit(value[i]!)
-      }
-    }
-  }
-  visit(ast)
-  return [...found].toSorted()
 }
 
 const error = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -80,15 +60,12 @@ export function inspect(
       faults.set(name, error(e))
     }
   }
-  const song = forms.get('song')
-  const songWords = new Set<string>(['part', 'partbar', 'songbar', 'song'])
-  if (song !== undefined && isList(song))
-    for (const part of song) if (isList(part) && typeof part[0] === 'string') songWords.add(part[0])
+  const songWords = wordsOfSong((n) => forms.get(n))
   const scope: Scope = { signals, lookup: (n) => forms.get(n) }
   const entries: Record<string, Description> = Object.create(null)
   for (const name of names) {
     const source = sources.get(name)
-    const item: Description = { name, reads: [], usedBy: [], missing: [], controls: [] }
+    const item: Description = { name, reads: [], context: [], signals: [], usedBy: [], missing: [], controls: [] }
     entries[name] = item
     if (!source) {
       item.fault = faults.get(name)
@@ -102,6 +79,7 @@ export function inspect(
         for (const ref of references(def.body, available, true, new Set(def.inputs.map((p) => p.key))))
           if (!songWords.has(ref)) dependencies.add(ref)
       } else for (const ref of references(form, available)) dependencies.add(ref)
+      for (const ref of namedByConvention(name, form)) dependencies.add(ref)
     } catch (e) {
       item.fault = error(e)
       continue
@@ -169,6 +147,8 @@ export function inspect(
     }
     item.reads = [...dependencies].toSorted()
     item.missing = item.reads.filter((n) => !available.has(n))
+    item.context = contextOf(name, scope.lookup)
+    item.signals = signalsIn(form, songWords)
   }
   for (const item of Object.values(entries)) {
     for (const name of item.reads) entries[name]?.usedBy.push(item.name)
@@ -183,6 +163,16 @@ export function related(inventory: Inventory, name: string, direction: 'reads' |
   for (const key of seen) for (const other of inventory.entries[key]?.[direction] ?? []) seen.add(other)
   seen.delete(name)
   return [...seen]
+}
+
+/** What the entry needs to do the same thing in another Scape: see [[resolve.ts]]. */
+export function closure(inventory: Inventory, name: string, files: readonly string[] = []): Closure {
+  const known = new Set(files)
+  return closureOf(
+    name,
+    (n) => inventory.entries[n],
+    (n) => known.has(n),
+  )
 }
 
 export function controlsOf(inventory: Inventory) {

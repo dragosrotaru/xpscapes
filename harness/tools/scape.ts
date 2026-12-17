@@ -5,7 +5,8 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
 import { CONTENT, ROOT, readContent, readScape } from '../content.ts'
 import { inventoryDirectory } from '../inventory.ts'
-import { inspect, related } from '../src/core/inspect.ts'
+import { closure, inspect, related } from '../src/core/inspect.ts'
+import { closureText } from '../src/core/resolve.ts'
 import { usage } from '../src/core/capabilities.ts'
 import { propose } from '../src/core/edit.ts'
 
@@ -50,12 +51,30 @@ if (values.export && !name) throw Error('Select an --entry to export.')
 let result: unknown = { ...manifest, language, detected, ...inventory }
 if (name) {
   const reads = related(inventory, name, 'reads')
+  const needs = closure(inventory, name, assets)
+  const fileIds = Object.fromEntries(
+    needs.files.map((file) => [
+      file,
+      'sha256:' +
+        createHash('sha256')
+          .update(readFileSync(files.get(file)!))
+          .digest('hex'),
+    ]),
+  )
+  const closureId =
+    'closure1:' +
+    createHash('sha256')
+      .update(closureText(needs, texts, { fileIds, language }))
+      .digest('hex')
+  // `context` and `signals` are what the receiving Scape must give: the export does not copy them.
+  const receiver = { closure: closureId, context: needs.context, signals: needs.signals }
   result = {
     language,
     version: inventory.version,
     ...inventory.entries[name],
     dependencies: reads,
     consumers: related(inventory, name, 'usedBy'),
+    ...receiver,
   }
   if (values.export) {
     const dir = resolve(values.export)
@@ -78,6 +97,7 @@ if (name) {
       version: inventory.version,
       entry: name,
       files: parts.map(({ file, sha256 }) => ({ file, sha256 })),
+      ...receiver,
     }
   }
 }
