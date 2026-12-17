@@ -18,7 +18,6 @@
  *
  * Erasable TypeScript only (Node strip-only compatible).
  */
-import { createHash } from 'node:crypto'
 import { isList, isText, type Ast } from '../lisp/parse.ts'
 
 export type CanonicalValue =
@@ -280,19 +279,87 @@ export function readCanonicalRecord(
   return { tag, fields }
 }
 
-/** Domain-separated content IDs per docs/master-plan.md. */
-export function domainSha256(prefix: string, bytes: Uint8Array): string {
-  return createHash('sha256').update(prefix, 'utf8').update('\0', 'utf8').update(bytes).digest('hex')
+/** Domain-separated content IDs using WebCrypto (100% browser + Node compatible, zero node:crypto import). */
+function toHex(bytes: Uint8Array): string {
+  let hex = ''
+  for (let i = 0; i < bytes.length; i++) hex += bytes[i]!.toString(16).padStart(2, '0')
+  return hex
 }
 
-export function formId(ast: Ast): string {
-  return 'form1:' + domainSha256('xpscapes:form:v1', encodeCanonical(astToCanonical(ast)))
+export async function domainSha256(prefix: string, bytes: Uint8Array): Promise<string> {
+  const pre = utf8Enc.encode(prefix + '\0')
+  const combined = new Uint8Array(pre.length + bytes.length)
+  combined.set(pre, 0)
+  combined.set(bytes, pre.length)
+  const digest = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', combined))
+  return toHex(digest)
 }
 
-export function statementId(encodedBytes: Uint8Array): string {
-  return 'stmt1:' + domainSha256('xpscapes:stmt:v1', encodedBytes)
+export async function formId(ast: Ast): Promise<string> {
+  return 'form1:' + (await domainSha256('xpscapes:form:v1', encodeCanonical(astToCanonical(ast))))
 }
 
-export function rawBlobId(bytes: Uint8Array): string {
-  return 'sha256:' + createHash('sha256').update(bytes).digest('hex')
+export async function statementId(encodedBytes: Uint8Array): Promise<string> {
+  return 'stmt1:' + (await domainSha256('xpscapes:stmt:v1', encodedBytes))
+}
+
+export async function rawBlobId(bytes: Uint8Array): Promise<string> {
+  const copy = new Uint8Array(bytes.byteLength)
+  copy.set(bytes)
+  const digest = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', copy))
+  return 'sha256:' + toHex(digest)
+}
+
+/** Bridge helper so structured JSON-like records (such as keylog/release entries) encode canonically as csexp1. */
+export function jsonToCanonical(value: unknown): CanonicalValue {
+  if (value === null) return cNull()
+  if (typeof value === 'boolean') return cBool(value)
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new Error('Canonical encoding rejects NaN/Infinity.')
+    return Number.isSafeInteger(value) ? cInt(BigInt(value)) : cNum(value)
+  }
+  if (typeof value === 'bigint') return cInt(value)
+  if (typeof value === 'string') return cStr(value)
+  if (value instanceof Uint8Array) return cBytes(value)
+  if (Array.isArray(value)) return cList(value.map(jsonToCanonical))
+  if (typeof value === 'object') {
+    const obj = value as Record<string, unknown>
+    const fields: Record<string, CanonicalValue> = {}
+    for (const [k, v] of Object.entries(obj)) {
+      if (v !== undefined) fields[k] = jsonToCanonical(v)
+    }
+    return cRecord('map@1', fields)
+  }
+  throw new Error(`Unsupported value type for canonical encoding: ${typeof value}`)
+}
+
+export function canonicalToJson(value: CanonicalValue): unknown {
+  switch (value.kind) {
+    case 'null':
+      return null
+    case 'bool':
+      return value.value
+    case 'num':
+      return value.value
+    case 'int': {
+      const n = Number(value.value)
+      if (!Number.isSafeInteger(n)) return value.value.toString()
+      return n
+    }
+    case 'str':
+    case 'sym':
+    case 'kw':
+      return value.value
+    case 'bytes':
+      return value.value
+    case 'list': {
+      if (value.items.length >= 1 && value.items[0]!.kind === 'sym' && value.items[0]!.value === 'map@1') {
+        const { fields } = readCanonicalRecord(value, 'map@1')
+        const out: Record<string, unknown> = {}
+        for (const [k, v] of fields.entries()) out[k] = canonicalToJson(v)
+        return out
+      }
+      return value.items.map(canonicalToJson)
+    }
+  }
 }

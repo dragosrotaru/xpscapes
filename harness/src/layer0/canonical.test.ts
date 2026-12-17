@@ -64,14 +64,16 @@ describe('Layer 0 canonical csexp1 encoding', () => {
     expect(new Set(distinct).size).toBe(distinct.length)
   })
 
-  it('canonicalizes -0.0 to +0.0, preserves NFC vs NFD bytes, and strips comments in form1:', () => {
+  it('canonicalizes -0.0 to +0.0, preserves NFC vs NFD bytes, and strips comments in form1:', async () => {
     expect(encodeCanonical(cNum(-0))).toEqual(encodeCanonical(cNum(0)))
     const nfc = encodeCanonical(cStr('caf\u00e9'))
     const nfd = encodeCanonical(cStr('cafe\u0301'))
     expect(nfc).not.toEqual(nfd)
-    expect(formId(parse('; comment\n(osc  sine\n :level 0.5)'))).toBe(formId(parse('(osc sine :level 0.5)')))
-    expect(rawBlobId(new Uint8Array([1, 2, 3]))).toMatch(/^sha256:[0-9a-f]{64}$/)
-    expect(statementId(encodeCanonical(cSym('hello')))).toMatch(/^stmt1:[0-9a-f]{64}$/)
+    expect(await formId(parse('; comment\n(osc  sine\n :level 0.5)'))).toBe(
+      await formId(parse('(osc sine :level 0.5)')),
+    )
+    expect(await rawBlobId(new Uint8Array([1, 2, 3]))).toMatch(/^sha256:[0-9a-f]{64}$/)
+    expect(await statementId(encodeCanonical(cSym('hello')))).toMatch(/^stmt1:[0-9a-f]{64}$/)
   })
 
   it('rejects non-canonical lengths, -0.0 bytes, NaN/Inf, trailing bytes, unknown tags and unsorted records', () => {
