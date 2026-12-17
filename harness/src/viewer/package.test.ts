@@ -42,6 +42,23 @@ describe('portable files', () => {
     await expect(unpack(data.slice(0, -1), id)).rejects.toThrow()
     await expect(unpack(new Uint8Array([...data, 1]), id)).rejects.toThrow()
   })
+  it('keeps vector images in an image data URL and preserves their exact bytes', async () => {
+    const source =
+      '<svg xmlns="http://www.w3.org/2000/svg"><title>Étoile</title><script type="application/json">{}</script><!--' +
+      'x'.repeat(25001) +
+      '--></svg>'
+    const files = new Map(art).set('content/sky.svg', bytes(source))
+    const { data } = await pack(files)
+    const view = playback(await unpack(data))
+    try {
+      const image = view.snapshot.media.sky!
+      expect(image.mime).toBe('image/svg+xml')
+      expect(image.url.startsWith('data:image/svg+xml;base64,')).toBe(true)
+      expect(Buffer.from(image.url.split(',')[1]!, 'base64').toString()).toBe(source)
+    } finally {
+      view.close()
+    }
+  })
   it('refuses unsafe names and ambiguous forms', async () => {
     for (const name of [
       '.git/config',

@@ -1,3 +1,4 @@
+import { svgImage, SVG_PREFIX } from '../live/media'
 import type { LiveEnv } from '../live/env'
 import type { Renderer } from './renderer'
 
@@ -36,23 +37,18 @@ function copyFrame(device: GPUDevice, texture: GPUTexture, frame: number, source
   ])
 }
 
-async function loadStill(device: GPUDevice, blob: Blob): Promise<Loaded> {
-  const address = URL.createObjectURL(blob)
-  try {
-    // An <img> reads each type, also SVG, which `createImageBitmap` refuses.
-    const element = new Image()
-    element.src = address
-    await element.decode()
-    // An SVG with no size of its own gives 0: draw it as a square.
-    const [width, height] = fitted(element.naturalWidth || MAX_STILL, element.naturalHeight || MAX_STILL, MAX_STILL)
-    const canvas = new OffscreenCanvas(width, height)
-    canvas.getContext('2d')!.drawImage(element, 0, 0, width, height)
-    const texture = makeTexture(device, width, height, 1)
-    copyFrame(device, texture, 0, canvas)
-    return { texture, aspect: width / height, frames: 1 }
-  } finally {
-    URL.revokeObjectURL(address)
-  }
+async function loadStill(device: GPUDevice, address: string): Promise<Loaded> {
+  // An <img> reads each type, also SVG, which `createImageBitmap` refuses.
+  const element = new Image()
+  element.src = address
+  await element.decode()
+  // An SVG with no size of its own gives 0: draw it as a square.
+  const [width, height] = fitted(element.naturalWidth || MAX_STILL, element.naturalHeight || MAX_STILL, MAX_STILL)
+  const canvas = new OffscreenCanvas(width, height)
+  canvas.getContext('2d')!.drawImage(element, 0, 0, width, height)
+  const texture = makeTexture(device, width, height, 1)
+  copyFrame(device, texture, 0, canvas)
+  return { texture, aspect: width / height, frames: 1 }
 }
 
 async function loadFrames(device: GPUDevice, blob: Blob): Promise<Loaded> {
@@ -81,12 +77,20 @@ async function loadFrames(device: GPUDevice, blob: Blob): Promise<Loaded> {
 }
 
 async function load(device: GPUDevice, address: string, mime: string): Promise<Loaded> {
+  if (mime === 'image/svg+xml' && address.startsWith(SVG_PREFIX)) return loadStill(device, address)
   const response = await fetch(address)
   if (!response.ok) throw new Error(`The file did not load (${response.status}).`)
   const raw = await response.blob()
   const blob = raw.type === mime ? raw : raw.slice(0, raw.size, mime)
   const moves = blob.type === 'image/gif' && 'ImageDecoder' in window
-  return moves ? loadFrames(device, blob) : loadStill(device, blob)
+  if (moves) return loadFrames(device, blob)
+  if (mime === 'image/svg+xml') return loadStill(device, svgImage(new Uint8Array(await blob.arrayBuffer())))
+  const url = URL.createObjectURL(blob)
+  try {
+    return await loadStill(device, url)
+  } finally {
+    URL.revokeObjectURL(url)
+  }
 }
 
 /** Keeps the textures of one renderer the same as the image entries that its picture draws. */
