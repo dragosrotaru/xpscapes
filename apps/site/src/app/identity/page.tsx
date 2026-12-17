@@ -74,9 +74,9 @@ xpscapes init --show`}</pre>
           <details>
             <summary>Where to find the file</summary>
             <p>
-              By default, the client saves your public key log in <code>~/.xpscapes/identity/keylog.json</code>. The{' '}
-              <code>~</code> means your home folder. The companion keeps a separate copy at{' '}
-              <code>~/.xpscapes/keylog.json</code> after you import it.
+              By default, the client and companion read your public log from{' '}
+              <code>~/.xpscapes/identity/keylog.json</code>. The <code>~</code> means your home folder. If you set{' '}
+              <code>XPSCAPES_HOME</code>, look in the <code>identity</code> folder there.
             </p>
           </details>
           <CheckLog />

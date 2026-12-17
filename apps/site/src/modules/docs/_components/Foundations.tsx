@@ -1,3 +1,4 @@
+import { cliDownload } from '@/modules/downloads/_domain/manifest'
 import { Writing } from './Writing'
 import { Journey } from './Labs'
 import { Snippet } from './Tools'
@@ -172,6 +173,7 @@ export function Architecture() {
 }
 
 export function Start() {
+  const cli = cliDownload()
   return (
     <>
       <p>
@@ -182,31 +184,35 @@ export function Start() {
       <p>
         Install Node.js 24.7 or later. Node.js runs the client on your computer. These commands use a Mac or Linux
         shell. On <a href="/tools#cli">Tools</a>, download the client and its checksum file. Save both in the same
-        folder. This example uses version 0.1.0.
+        folder.
       </p>
-      <p>
-        If Tools has no download, you can still <a href="#language">edit Iris in this browser</a>. If you have the full
-        source code, see <a href="#source">how to build the client</a>.
-      </p>
-      <Snippet
-        title="Terminal / open the download folder first"
-        code="shasum -a 256 -c xpscapes-cli-0.1.0.tgz.sha256"
-      />
-      <p>
-        Continue only if the result says <code>OK</code> and you trust the download site. The checksum detects damage.
-        Anyone who replaces both files can also replace the checksum.
-      </p>
+      {cli ? (
+        <Snippet title="Terminal / open the download folder first" code={'shasum -a 256 -c ' + cli.file + '.sha256'} />
+      ) : (
+        <p>
+          This build has no client download. You can <a href="#language">edit Iris in this browser</a>. If you have the
+          full source code, see <a href="#source">how to build the client</a>.
+        </p>
+      )}
+      {cli && (
+        <p>
+          Continue only if the result says <code>OK</code> and you trust the download site. The checksum detects damage.
+          Anyone who replaces both files can also replace the checksum.
+        </p>
+      )}
       <h3>2. Install the client and create River</h3>
       <p>
         Choose a folder where you can create a new folder called <code>river</code>. The example uses the download
         folder.
       </p>
       <Snippet
-        title="Terminal / install and create the project"
-        code={`npm install -g ./xpscapes-cli-0.1.0.tgz
-xpscapes new river --language 2
+        title={cli ? 'Terminal / install and create the project' : 'Terminal / with the client installed'}
+        code={
+          (cli ? 'npm install -g ./' + cli.file + '\n' : '') +
+          `xpscapes new river --language 2
 cd river
-xpscapes doctor`}
+xpscapes doctor`
+        }
       />
       <p>
         <code>doctor</code> checks the tools on your computer and the files in your project. A warning about a missing

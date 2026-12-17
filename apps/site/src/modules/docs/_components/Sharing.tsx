@@ -32,6 +32,22 @@ export function People() {
         </li>
       </ol>
       <p>The node can see which ID you request. The name you give Ben stays on your computer.</p>
+      <details>
+        <summary>Save a contact from a public key log</summary>
+        <p>
+          With client 0.2 or later, save Ben’s public log as <code>ben-keylog.json</code>. In the command below, replace{' '}
+          <code>PERSON_ID</code> with the full ID you checked with Ben. It starts with <code>keylog1:</code>.
+        </p>
+        <Snippet
+          title="Terminal / in the folder with Ben’s public log"
+          code={'xpscapes contact add ben-keylog.json --person PERSON_ID --name Ben\nxpscapes contact list'}
+        />
+        <p>
+          The client and companion can read contacts in the same data folder. After Ben changes his keys, add his
+          updated log again. The client checks that it continues the log you already have. You still need Ben’s{' '}
+          <a href="#security">vault card</a> to encrypt a note for him.
+        </p>
+      </details>
       <h3>Check who agreed to an introduction</h3>
       <p>
         Ben and Jane must agree to let other people find them through this connection. They also need a record that they
@@ -64,8 +80,9 @@ export function People() {
           confirm a connection.
         </p>
         <p>
-          The companion checks dates when it imports records. The preview uses saved contacts. It does not check every
-          record again for expiration or withdrawal. A name in the preview does not guarantee a current agreement.
+          The preview ignores meetings that have expired or that the issuer has withdrawn in your copy of the records.
+          It can still list saved contacts. It does not check every permission again for expiration. A name in the
+          preview does not guarantee a current agreement.
         </p>
       </details>
       <h3>Read the inbox</h3>

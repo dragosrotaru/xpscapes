@@ -68,21 +68,32 @@ export function Identity() {
           previous record. This change is called <strong>key rotation</strong>.
         </p>
         <p>
-          Ben needs the updated log to learn that Jane removed a device. A new record can list the older approvals that
-          still count. Ben should compare the latest record with Jane if he suspects a lost key. The protocol checks
-          rotations. The client version described here has no command to perform one.
+          Ben needs the updated log to learn that Jane removed a device. With the new log, he can still check older
+          approvals that Jane chose to keep. If she leaves one out, a check with the new log will reject that approval.
+        </p>
+        <p>
+          With client 0.2 or later, Jane runs <code>xpscapes rotate --help</code>. She uses <code>--with</code> for the
+          current recovery key. She lists <strong>every device she wants to keep</strong> and gives the public key for
+          the next recovery with <code>--recovery</code>. Her person ID stays the same.
+        </p>
+        <p>
+          A device she leaves out loses its authority. Jane can keep approvals from a release folder with{' '}
+          <code>--keep-proofs</code>, or keep one approval by ID with <code>--keep</code>. She adds{' '}
+          <code>--dry-run</code> to preview the change before she signs. Once she signs, she shares the new public log
+          with Ben and the nodes that host her work.
         </p>
       </details>
       <details>
         <summary>Where the client and companion keep their records</summary>
         <p>
-          The client stores the public log in <code>~/.xpscapes/identity/keylog.json</code>. The companion app uses{' '}
-          <code>~/.xpscapes/keylog.json</code>. You can change the base folder with <code>XPSCAPES_HOME</code>.
+          By default both programs use <code>~/.xpscapes</code>. The <code>identity</code> folder holds the public log
+          in <code>keylog.json</code> and the local settings in <code>config.json</code>. The settings tell the programs
+          where to find your signing key. Share only the public log when someone needs to check a signature.
         </p>
         <p>
-          The two programs use different settings and contact formats. Running <code>xpscapes init</code> does not set
-          up the companion. See <a href="/tools#companion">how to import your public key log</a> before you sign with
-          the companion.
+          The companion can also read the older <code>~/.xpscapes/keylog.json</code> if the shared log is missing. If
+          you change the data folder with <code>XPSCAPES_HOME</code>, use the same value for both programs.
+          <a href="/tools#companion"> Check that both show your ID</a> before you sign.
         </p>
       </details>
     </>
@@ -332,6 +343,22 @@ curl -fsS http://127.0.0.1:4180/api/v1/catalog`}
           </li>
         </ol>
       </details>
+      <details>
+        <summary>Borrow a part from a node in the terminal</summary>
+        <p>
+          With client 0.2 or later, open your project folder. Replace <code>PART_ID</code> with the whole ID starting
+          with <code>closure1:</code>. Replace the example address with the node that lists the part.
+        </p>
+        <Snippet
+          title="Terminal / check the part without adding files"
+          code="xpscapes borrow PART_ID --node https://node.example.org --dry-run"
+        />
+        <p>
+          The client gets the package and calculates the part ID again. This checks the expressions and the files they
+          use. To check who approved the release, add <code>--trust</code> and the path to your own trust file. Review
+          the list of files before you run the command without <code>--dry-run</code>.
+        </p>
+      </details>
     </>
   )
 }
@@ -360,6 +387,29 @@ export function Security() {
         private message. The same distinction applies to a Scape. Signing a release does not encrypt the package or the
         Git history.
       </p>
+      <details>
+        <summary>How does Jane encrypt a note for Ben?</summary>
+        <ol>
+          <li>
+            Ben opens <strong>Identity</strong> in the companion. He selects{' '}
+            <strong>Copy Public Identity &amp; Vault Card</strong>. The card contains his public key log and a separate
+            public key for encryption.
+          </li>
+          <li>
+            Jane gets the whole card directly from Ben. She checks it with him before importing it, even if she already
+            knows his person ID. Someone could attach a different encryption key to a copy of Ben’s public log.
+          </li>
+          <li>
+            Under <strong>People &amp; Discovery</strong>, Jane pastes the card and selects{' '}
+            <strong>Import Identity &amp; PQ Vault Card</strong>. She can choose a local name for Ben.
+          </li>
+          <li>
+            In <strong>Private Vault</strong>, Jane writes a note, selects Ben and chooses{' '}
+            <strong>Encrypt &amp; Save Locally</strong>. She still needs to give him the encrypted data and its
+            envelope.
+          </li>
+        </ol>
+      </details>
       <h3>What does post-quantum mean?</h3>
       <p>
         A sufficiently powerful quantum computer could break some methods we use today to sign data or share secret

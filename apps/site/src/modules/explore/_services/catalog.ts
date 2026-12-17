@@ -224,12 +224,38 @@ export function parseExpressions(catalog: Catalog, input: unknown) {
 }
 
 export async function readExpressions(catalog: Catalog, signal: AbortSignal) {
-  const file = await download(nodeOrigin(catalog.origin) + '/api/v1/expressions?summary=1', 2, signal)
-  let data
-  try {
-    data = JSON.parse(await file.text())
-  } catch {
-    throw Error('The node returned an invalid expression list.')
+  const base = nodeOrigin(catalog.origin) + '/api/v1/expressions?summary=1&limit=200'
+  let cursor = '',
+    bytes = 0
+  const entries: unknown[] = []
+  // Older nodes respond with the whole list and no cursor. Bound both the number and size of requests.
+  for (let page = 0; page < 41; page++) {
+    const file = await download(base + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), 2, signal)
+    bytes += file.size
+    if (bytes > 8 * 1024 * 1024) throw Error('The expression list is larger than 8 MiB. Inspect a release instead.')
+    let body
+    try {
+      body = fields(JSON.parse(await file.text()))
+    } catch {
+      return invalidList()
+    }
+    const { expressions, nextCursor: next } = body
+    if (!Array.isArray(expressions)) return invalidList()
+    if (entries.length + expressions.length > 8192)
+      throw Error('This node lists over 8,192 expressions. Inspect a release instead.')
+    entries.push(...expressions)
+    if (next === null || next === undefined) return parseExpressions(catalog, { expressions: entries })
+    // The cursor is an ID and cannot choose an address or add query parameters.
+    if (
+      typeof next !== 'string' ||
+      !/^closure1:[a-f0-9]{64}$/.test(next) ||
+      next <= cursor ||
+      !expressions.length ||
+      expressions.length > 200 ||
+      fields(expressions.at(-1)).id !== next
+    )
+      return invalidList()
+    cursor = next
   }
-  return parseExpressions(catalog, data)
+  throw Error('The node sent too many pages. Inspect a release instead.')
 }

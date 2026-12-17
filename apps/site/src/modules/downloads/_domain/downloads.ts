@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 type Manifest = { name: string; version: string; file: string; bytes: number; sha256: string }
 const digest = /^[0-9a-f]{64}$/
 
-export function cliFilename(m: Manifest) {
+export function cliFilename(m: Pick<Manifest, 'name' | 'file' | 'version'>) {
   if (
     m.name !== 'xpscapes-cli' ||
     typeof m.version !== 'string' ||

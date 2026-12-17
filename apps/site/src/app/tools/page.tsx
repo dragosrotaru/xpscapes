@@ -1,11 +1,10 @@
 import { MirageLab } from '@/modules/docs/_components/MirageLab'
-import { readFileSync, existsSync } from 'node:fs'
+import { cliDownload } from '@/modules/downloads/_domain/manifest'
 import { desktopRelease } from '@/modules/downloads/_domain/downloads'
 import { Icon, Star } from '../Icons'
 export const metadata = { title: 'Tools' }
 export default function Tools() {
-  const manifest = 'public/cli/xpscapes-cli.json'
-  const cli = existsSync(manifest) ? JSON.parse(readFileSync(manifest, 'utf8')) : null
+  const cli = cliDownload()
   const desktop = desktopRelease(process.env)
   return (
     <main id="main" className="container inner">
@@ -148,17 +147,19 @@ export default function Tools() {
           <details>
             <summary>Can I sign with the same identity as the client?</summary>
             <p>
-              Yes. The companion keeps a separate copy of your public key log. Open <strong>Identity</strong>. If you
-              see <strong>Import Key Log JSON</strong>, select the public <code>keylog.json</code> file from the client.
-              Choose <strong>Import &amp; Verify Key Log</strong>.
+              Yes. Start both programs with the same data folder. By default they use <code>~/.xpscapes</code>. If you
+              set <code>XPSCAPES_HOME</code>, set it to the same folder for both. Run <code>xpscapes init --show</code>.
+              Compare the full person ID with the one under <strong>Identity</strong> in the companion.
             </p>
             <p>
-              If your version has no import button, use the local programming interface. Send a JSON object with the
-              public log in the <code>log</code> field to <code>POST /api/identity/import</code> on the local companion.
+              If the companion has no identity, check the folder first. To bring a log from another folder, select only
+              the public <code>identity/keylog.json</code> file under <strong>Import Key Log JSON</strong>. Choose{' '}
+              <strong>Import &amp; Verify Key Log</strong>. Check the ID again. Stop if the IDs differ.
             </p>
             <p>
-              Confirm that the companion shows your ID. In <strong>Identity</strong>, set the path to the key handle for
-              that ID. Keep the matching public <code>.pub</code> file beside the handle.
+              To sign, connect your security key. Check the full path under <strong>Primary Security Key Handle</strong>
+              . The matching public <code>.pub</code> file must sit beside the handle. If you change this path and
+              select <strong>Save Local Settings</strong>, the client uses the new setting too.
             </p>
           </details>
         </div>

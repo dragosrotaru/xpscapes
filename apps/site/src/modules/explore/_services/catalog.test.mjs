@@ -210,7 +210,7 @@ test('resolve the repository name used by the node and never follow addresses fr
   const listing = parseCatalog(origin, catalog)
   const abort = new AbortController()
   t.mock.method(globalThis, 'fetch', async (url, options) => {
-    assert.equal(url, origin + '/api/v1/expressions?summary=1')
+    assert.equal(url, origin + '/api/v1/expressions?summary=1&limit=200')
     assert.equal(options.redirect, 'error')
     assert.equal(options.credentials, 'omit')
     assert.equal(options.signal, abort.signal)
@@ -240,4 +240,40 @@ test('stale or unrelated releases do not become downloads and malformed part IDs
     assert.throws(() => parse({ ...part, ...patch }))
   assert.throws(() => parse(part, part))
   assert.throws(() => parseExpressions(listing, { expressions: Array(8193) }))
+})
+
+test('read summary pages from one origin and search all returned entries together', async (t) => {
+  const listing = parseCatalog(origin, catalog)
+  const later = { ...part, id: 'closure1:' + '7'.repeat(64), entry: 'band/keys' }
+  const first = origin + '/api/v1/expressions?summary=1&limit=200'
+  const urls = []
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    urls.push(url)
+    return urls.length === 1
+      ? Response.json({ expressions: [part], total: 2, nextCursor: part.id })
+      : Response.json({ expressions: [later], total: 2, nextCursor: null })
+  })
+  const result = await readExpressions(listing, new AbortController().signal)
+  assert.deepEqual(
+    result.matches.map((m) => m.entry),
+    ['band/keys', 'synth/prism'],
+  )
+  assert.deepEqual(urls, [first, first + '&cursor=' + encodeURIComponent(part.id)])
+})
+
+test('never follow a link, inconsistent cursor, or endlessly repeated page', async (t) => {
+  const listing = parseCatalog(origin, catalog)
+  let count = 0
+  let nextCursor
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    assert.equal(new URL(url).origin, origin)
+    count++
+    return Response.json({ expressions: [part], nextCursor })
+  })
+  for (const invalid of ['https://another.example/x', part.id + '&extra=1', 'closure1:' + '7'.repeat(64), part.id]) {
+    count = 0
+    nextCursor = invalid
+    await assert.rejects(readExpressions(listing, new AbortController().signal), /invalid expression list/)
+    assert.equal(count, invalid === part.id ? 2 : 1)
+  }
 })
