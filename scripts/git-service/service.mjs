@@ -12,9 +12,9 @@
 // the owner.
 
 import { execFileSync, spawn } from 'node:child_process'
-import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
+import { createReadStream, existsSync, mkdirSync, realpathSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { join, normalize, sep } from 'node:path'
+import { join, sep, resolve } from 'node:path'
 
 const backend = join(execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim(), 'git-http-backend')
 const NAME = /^[a-z0-9][a-z0-9._-]*\.git$/
@@ -26,7 +26,7 @@ case "$GIT_PUSH_CERT_STATUS" in
   *) echo "The push needs a good signature: git push --signed." >&2; exit 1 ;;
 esac
 case "$GIT_PUSH_CERT_NONCE_STATUS" in
-  OK|SLOP) ;;
+  OK) ;;
   *) echo "The signature of the push is old or for another server." >&2; exit 1 ;;
 esac
 if [ -z "$GIT_PUSH_CERT_SIGNER" ]; then
@@ -43,14 +43,14 @@ done
  * Makes a bare repository that accepts signed pushes. `owners` maps a ref to the principals that may change it.
  * `signers` is the text of an allowed-signers file: `principal key-type key` on each line.
  */
-export function createRepository(root, name, { owners, signers }) {
+export function createRepository(root, name, { owners, signers, mirrors = [] }) {
   if (!NAME.test(name)) throw new Error('A repository name is lower case and ends in .git.')
   const dir = join(root, name)
-  execFileSync('git', ['init', '--bare', '--quiet', dir])
+  execFileSync('git', ['init', '--bare', '--quiet', '--initial-branch=main', dir])
   const config = (key, value) => execFileSync('git', ['-C', dir, 'config', key, value])
   config('http.receivepack', 'true')
   config('receive.certNonceSeed', crypto.randomUUID())
-  // An HTTP push is two requests. The nonce can change between them by a few seconds.
+  // Git already reports OK inside this window. SLOP is outside it.
   config('receive.certNonceSlop', '30')
   config('gpg.format', 'ssh')
   config('gpg.ssh.allowedSignersFile', join(dir, 'xpscapes-signers'))
@@ -62,6 +62,24 @@ export function createRepository(root, name, { owners, signers }) {
       .join(''),
   )
   writeFileSync(join(dir, 'hooks', 'pre-receive'), HOOK, { mode: 0o755 })
+  if (mirrors.length) {
+    const copies = mirrors.map((folder) => resolve(folder, name))
+    if (new Set([resolve(dir), ...copies]).size !== copies.length + 1)
+      throw Error('Each mirror needs its own directory.')
+    // Hooks run in the bare repository. Use paths supplied by the operator at setup time.
+    const hook = `#!/usr/bin/env node
+import(${JSON.stringify(import.meta.url)}).then(({mirror})=>{
+  for(const target of ${JSON.stringify(copies)}){
+    try{ mirror(process.cwd(),target) }
+    catch{
+      process.stderr.write('Push accepted. A mirror needs a retry.\\n')
+      process.exitCode=1
+    }
+  }
+})
+`
+    writeFileSync(join(dir, 'hooks', 'post-receive'), hook, { mode: 0o755 })
+  }
   return dir
 }
 
@@ -123,21 +141,47 @@ export function serve(root) {
 
 /** Makes a mirror that a static host can serve: a bare copy with the index files of the dumb protocol. */
 export function mirror(source, target) {
-  if (existsSync(target)) execFileSync('git', ['-C', target, 'fetch', '--quiet', '--prune', source, '+refs/*:refs/*'])
-  else execFileSync('git', ['clone', '--quiet', '--mirror', source, target])
-  execFileSync('git', ['-C', target, 'update-server-info'])
+  // The receive hook sets GIT_DIR to the primary. Each copy must use its own index and objects.
+  const git = (args) =>
+    execFileSync('git', args, {
+      env: {
+        PATH: process.env.PATH,
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_TERMINAL_PROMPT: '0',
+      },
+      stdio: 'pipe',
+    })
+  const origin = realpathSync(source)
+  if (existsSync(target)) git(['-C', target, 'fetch', '--quiet', '--prune', origin, '+refs/*:refs/*'])
+  else git(['clone', '--quiet', '--mirror', '--no-local', origin, target])
+  git(['-C', target, 'update-server-info'])
 }
 
 /** Serves the files of `root` read-only, as a static host does. */
 export function serveStatic(root) {
   const server = createServer((request, response) => {
-    const path = normalize(join(root, decodeURIComponent(new URL(request.url ?? '/', 'http://127.0.0.1').pathname)))
-    if (!path.startsWith(root + sep) || !existsSync(path) || !statSync(path).isFile()) {
+    // Serve the Git index and objects only. Keep repository configuration and hooks private.
+    const name = new URL(request.url ?? '/', 'http://127.0.0.1').pathname
+    const allowed =
+      /^\/[a-z0-9][a-z0-9._-]*\.git\/(?:HEAD|info\/refs|objects\/(?:info\/packs|[0-9a-f]{2}\/[0-9a-f]{38}(?:[0-9a-f]{24})?|pack\/pack-[0-9a-f]{40}(?:[0-9a-f]{24})?\.(?:pack|idx)))$/
+    if (!allowed.test(name) || (request.method !== 'GET' && request.method !== 'HEAD')) {
       response.writeHead(404).end('not found')
       return
     }
-    response.writeHead(200, { 'Content-Type': 'application/octet-stream' })
-    createReadStream(path).pipe(response)
+    try {
+      const path = realpathSync(join(root, name))
+      if (!path.startsWith(realpathSync(root) + sep) || !statSync(path).isFile()) {
+        response.writeHead(404).end('not found')
+        return
+      }
+      response.writeHead(200, { 'Content-Type': 'application/octet-stream' })
+      createReadStream(path)
+        .on('error', () => response.destroy())
+        .pipe(response)
+    } catch {
+      response.writeHead(404).end('not found')
+    }
   })
   mkdirSync(root, { recursive: true })
   return new Promise((resolve) => {

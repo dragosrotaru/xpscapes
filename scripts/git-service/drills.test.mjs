@@ -4,7 +4,7 @@
 // Set XPS_DRILL_REPO to a clone with origin/scape/horse-dream to push and clone a real Scape too.
 
 import assert from 'node:assert/strict'
-import { execFile, execFileSync } from 'node:child_process'
+import { execFile, execFileSync, spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -27,10 +27,10 @@ const clone = async (...args) => {
   assert.equal(run.status, 0, run.stderr)
 }
 
-function key(name) {
+function key(name, type = 'ed25519') {
   mkdirSync(join(scratch, 'keys'), { recursive: true })
   const path = join(scratch, 'keys', name)
-  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', name, '-f', path])
+  execFileSync('ssh-keygen', ['-q', '-t', type, '-N', '', '-C', name, '-f', path])
   return {
     path,
     line: readFileSync(path + '.pub', 'utf8')
@@ -137,10 +137,139 @@ describe('a Git service with signed pushes and no accounts', () => {
     await files.stop()
   })
 
+  it('requires the nonce status OK after Git checks the configured time window', () => {
+    const hook = join(primary, 'hooks', 'pre-receive')
+    for (const status of ['MISSING', 'BAD', 'UNSOLICITED', 'SLOP']) {
+      const run = spawnSync(hook, [], {
+        env: {
+          PATH: env.PATH,
+          GIT_DIR: primary,
+          GIT_PUSH_CERT_STATUS: 'G',
+          GIT_PUSH_CERT_NONCE_STATUS: status,
+          GIT_PUSH_CERT_SIGNER: 'owner@test',
+        },
+        input: 'a b refs/heads/main\n',
+        encoding: 'utf8',
+      })
+      assert.equal(run.status, 1, status)
+      assert.match(run.stderr, /old or for another server/)
+    }
+  })
+
+  it('accepts an authorised hybrid key when the installed SSH supports it', async (t) => {
+    const types = spawnSync('ssh', ['-Q', 'key'], { encoding: 'utf8' })
+    if (!types.stdout?.split('\n').includes('ssh-mldsa44-ed25519@openssh.com'))
+      return t.skip('Need the OpenSSH hybrid key type')
+
+    const backup = key('hybrid', 'mldsa44-ed25519')
+    const repo = createRepository(root, 'dual.git', {
+      owners: { 'refs/heads/main': ['dual@test'] },
+      signers: `dual@test ${backup.line}\n`,
+    })
+    const dir = workRepo('dual', backup)
+    const id = commit(dir, '(scape "Two keys")')
+    const push = await tries(dir, 'push', '--signed', url.url + '/dual.git', 'main')
+    assert.equal(push.status, 0, push.stderr)
+    assert.equal(git(repo, 'rev-parse', 'refs/heads/main'), id)
+  })
+
+  it('moves to a new server from a second static mirror with only the replacement device approved', async () => {
+    const head = git(primary, 'rev-parse', 'refs/heads/main')
+    const first = join(scratch, 'first-copy'),
+      second = join(scratch, 'second-copy')
+    mirror(primary, join(first, 'aurora.git'))
+    mirror(primary, join(second, 'aurora.git'))
+    const retired = await serveStatic(first)
+    await retired.stop()
+    await url.stop()
+    url = undefined
+    const fresh = join(scratch, 'new-computer')
+    const files = await serveStatic(second)
+    try {
+      await clone('--branch', 'main', files.url + '/aurora.git', fresh)
+      assert.equal(git(fresh, 'rev-parse', 'HEAD'), head)
+      assert.equal((await fetch(files.url + '/aurora.git/config')).status, 404)
+    } finally {
+      await files.stop()
+      url = await serve(root)
+    }
+    const spare = key('spare')
+    const replacement = join(scratch, 'replacement')
+    mkdirSync(replacement)
+    const repo = createRepository(replacement, 'restored.git', {
+      owners: { 'refs/heads/main': ['spare@test'] },
+      signers: `spare@test ${spare.line}\n`,
+    })
+    const next = await serve(replacement)
+    try {
+      const address = next.url + '/restored.git'
+      const lost = await tries(join(scratch, 'owner'), 'push', '--signed', address, 'main')
+      assert.notEqual(lost.status, 0)
+      assert.match(lost.stderr, /does not know/)
+      git(fresh, 'config', 'gpg.format', 'ssh')
+      git(fresh, 'config', 'user.signingkey', spare.path)
+      const restore = await tries(fresh, 'push', '--signed', address, 'main')
+      assert.equal(restore.status, 0, restore.stderr)
+      assert.equal(git(repo, 'rev-parse', 'refs/heads/main'), head)
+      const reader = join(scratch, 'after-move')
+      await clone('--branch', 'main', address, reader)
+      assert.equal(git(reader, 'rev-parse', 'HEAD'), head)
+    } finally {
+      await next.stop()
+    }
+  })
+
+  it('refreshes both mirrors on an accepted push and keeps both heads after a refusal', async () => {
+    const mirrors = [join(scratch, 'east'), join(scratch, 'west')]
+    const repo = 'local.git'
+    createRepository(root, repo, {
+      owners: { 'refs/heads/main': ['owner@test'] },
+      signers: `owner@test ${owner.line}\n`,
+      mirrors,
+    })
+    const dir = workRepo('replication', owner)
+    const push = (...args) => tries(dir, 'push', ...args, url.url + '/' + repo, 'main')
+    function same(id) {
+      for (const copy of mirrors) {
+        const folder = join(copy, repo)
+        assert.equal(git(folder, 'rev-parse', 'refs/heads/main'), id)
+        assert.ok(readFileSync(join(folder, 'info', 'refs'), 'utf8').includes(id + '\trefs/heads/main'))
+      }
+    }
+    for (const title of ['First', 'Second']) {
+      const id = commit(dir, '(scape "' + title + '")')
+      const r = await push('--signed')
+      assert.equal(r.status, 0, r.stderr)
+      same(id)
+    }
+    const kept = git(dir, 'rev-parse', 'HEAD')
+    commit(dir, '(scape "Unapproved")')
+    assert.notEqual((await push()).status, 0)
+    same(kept)
+  })
+  it('reports an unavailable mirror after accepting a push and still updates the other one', async () => {
+    const blocked = join(scratch, 'offline-disk')
+    writeFileSync(blocked, 'unavailable')
+    const healthy = join(scratch, 'healthy')
+    const dir = workRepo('retry', owner)
+    const repo = 'retry.git'
+    createRepository(root, repo, {
+      owners: { 'refs/heads/main': ['owner@test'] },
+      signers: `owner@test ${owner.line}\n`,
+      mirrors: [blocked, healthy],
+    })
+    const id = commit(dir, '(scape "Two copies")')
+    const r = await tries(dir, 'push', '--signed', url.url + '/' + repo, 'main')
+    assert.equal(r.status, 0, r.stderr)
+    assert.match(r.stderr, /mirror needs a retry/)
+    assert.equal(git(join(healthy, repo), 'rev-parse', 'refs/heads/main'), id)
+  })
   it('pushes and clones a real Scape when XPS_DRILL_REPO is set', { skip: !process.env.XPS_DRILL_REPO }, async () => {
     const source = process.env.XPS_DRILL_REPO
     const ref = 'refs/heads/scape/horse-dream'
+    const copies = [join(scratch, 'horse-a'), join(scratch, 'horse-b')]
     createRepository(root, 'horse-dream.git', {
+      mirrors: copies,
       owners: { [ref]: ['owner@test'] },
       signers: `owner@test ${owner.line}\n`,
     })
@@ -153,6 +282,7 @@ describe('a Git service with signed pushes and no accounts', () => {
     const copy = join(scratch, 'horse-dream-clone')
     await clone('--branch', 'scape/horse-dream', `${url.url}/horse-dream.git`, copy)
     assert.equal(git(copy, 'rev-parse', 'HEAD^{tree}'), tree)
+    for (const folder of copies) assert.equal(git(join(folder, 'horse-dream.git'), 'rev-parse', ref + '^{tree}'), tree)
     process.stdout.write(`# Horse Dream pushed and cloned in ${Date.now() - started} ms\n`)
   })
 })
