@@ -51,7 +51,7 @@ function body(request: IncomingMessage, limit = MAX_BYTES): Promise<string> {
   })
 }
 
-// The live routes run before Vite checks Host. Use the listening socket, including its actual port.
+// Check the listening address and port independently of Vite's middleware order.
 function localRequest(request: IncomingMessage, host: string | boolean | undefined): boolean {
   const { headers, socket } = request
   const secure = 'encrypted' in socket && socket.encrypted
@@ -103,7 +103,8 @@ function attach(middlewares: Connect.Server, host: string | boolean | undefined)
   const watcher = watch(CONTENT, { recursive: true }, () => {
     clearTimeout(timer)
     timer = setTimeout(rescan, RESCAN_AFTER_MS)
-  }).unref()
+  })
+  watcher.unref()
   const ping = setInterval(() => {
     for (const listener of listeners) listener.write(': ping\n\n')
   }, PING_EVERY_MS).unref()
