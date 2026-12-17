@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { parse } from './lisp/parse.ts'
+import { parse, print } from './lisp/parse.ts'
 
 const CORPUS_PATH = join(import.meta.dirname, '..', 'test-vectors', 'pal-corpus-v1.json')
 
@@ -50,7 +50,11 @@ describe('15-branch .pal corpus test vectors (E1, archive-safe without .git)', (
     for (const [digest, text] of Object.entries(corpus.blobs)) {
       const actual = createHash('sha256').update(text, 'utf8').digest('hex')
       expect(actual).toBe(digest)
-      expect(() => parse(text)).not.toThrow()
+      const ast1 = parse(text, { language: 1 })
+      const ast2 = parse(text, { language: 2 })
+      expect(ast2).toEqual(ast1)
+      expect(parse(print(ast1, 1), { language: 1 })).toEqual(ast1)
+      expect(parse(print(ast2, 2), { language: 2 })).toEqual(ast2)
     }
 
     const seenBranches = new Set<string>()
@@ -81,9 +85,15 @@ describe('15-branch .pal corpus test vectors (E1, archive-safe without .git)', (
     expect(corpus.adversarial.length).toBeGreaterThanOrEqual(24)
     for (const vec of corpus.adversarial) {
       if (!vec.validLang1) {
-        expect(() => parse(vec.source)).toThrow()
+        expect(() => parse(vec.source, { language: 1 })).toThrow()
       } else {
-        expect(() => parse(vec.source)).not.toThrow()
+        expect(() => parse(vec.source, { language: 1 })).not.toThrow()
+      }
+      if (!vec.validLang2) {
+        expect(() => parse(vec.source, { language: 2 })).toThrow()
+      } else {
+        const ast2 = parse(vec.source, { language: 2 })
+        expect(parse(print(ast2, 2), { language: 2 })).toEqual(ast2)
       }
     }
   })
