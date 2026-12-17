@@ -17,7 +17,11 @@
     "work:check": "node scripts/work.mjs check",
     "work:handoff": "node scripts/work.mjs handoff",
     "work:remove": "node scripts/work.mjs remove",
-    "work:test": "node --test scripts/work.test.mjs"
+    "work:test": "node --test scripts/work.test.mjs",
+    "git-service:test": "node --test scripts/git-service/drills.test.mjs"
+  },
+  "dependencies": {
+    "@vercel/board": "0.86.0"
   },
   "engines": {
     "node": ">=24",
@@ -29,8 +33,5 @@
       "esbuild",
       "fsevents"
     ]
-  },
-  "dependencies": {
-    "@vercel/board": "0.86.0"
   }
 }
