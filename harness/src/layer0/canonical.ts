@@ -38,7 +38,12 @@ const MIN_I64 = -(1n << 63n)
 const MAX_I64 = (1n << 63n) - 1n
 
 const utf8Enc = new TextEncoder()
-const utf8Dec = new TextDecoder('utf-8', { fatal: true })
+const utf8Dec = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+
+function assertWellFormed(text: string): string {
+  if (!text.isWellFormed()) throw new Error('Canonical encoding rejects ill-formed UTF-16 surrogate strings.')
+  return text
+}
 
 export const cList = (items: readonly CanonicalValue[]): CanonicalValue => ({ kind: 'list', items })
 export const cSym = (value: string): CanonicalValue => ({ kind: 'sym', value })
@@ -133,13 +138,13 @@ export function encodeCanonical(value: CanonicalValue, maxDepth = MAX_CANONICAL_
         out.byte(0x29) // ')'
         return
       case 'sym':
-        writeAtom(0x73, utf8Enc.encode(node.value))
+        writeAtom(0x73, utf8Enc.encode(assertWellFormed(node.value)))
         return
       case 'kw':
-        writeAtom(0x6b, utf8Enc.encode(node.value))
+        writeAtom(0x6b, utf8Enc.encode(assertWellFormed(node.value)))
         return
       case 'str':
-        writeAtom(0x74, utf8Enc.encode(node.value))
+        writeAtom(0x74, utf8Enc.encode(assertWellFormed(node.value)))
         return
       case 'bytes':
         writeAtom(0x62, node.value)
@@ -296,11 +301,15 @@ export async function domainSha256(prefix: string, bytes: Uint8Array): Promise<s
 }
 
 export async function formId(ast: Ast): Promise<string> {
-  return 'form1:' + (await domainSha256('xpscapes:form:v1', encodeCanonical(astToCanonical(ast))))
+  return 'form1:' + (await domainSha256('xpscapes:form1', encodeCanonical(astToCanonical(ast))))
 }
 
 export async function statementId(encodedBytes: Uint8Array): Promise<string> {
-  return 'stmt1:' + (await domainSha256('xpscapes:stmt:v1', encodedBytes))
+  return 'stmt1:' + (await domainSha256('xpscapes:stmt1', encodedBytes))
+}
+
+export async function keylogId(encodedBytes: Uint8Array): Promise<string> {
+  return 'keylog1:' + (await domainSha256('xpscapes:keylog1', encodedBytes))
 }
 
 export async function rawBlobId(bytes: Uint8Array): Promise<string> {
@@ -319,14 +328,15 @@ export function jsonToCanonical(value: unknown): CanonicalValue {
     return Number.isSafeInteger(value) ? cInt(BigInt(value)) : cNum(value)
   }
   if (typeof value === 'bigint') return cInt(value)
-  if (typeof value === 'string') return cStr(value)
+  if (typeof value === 'string') return cStr(assertWellFormed(value))
   if (value instanceof Uint8Array) return cBytes(value)
   if (Array.isArray(value)) return cList(value.map(jsonToCanonical))
   if (typeof value === 'object') {
     const obj = value as Record<string, unknown>
-    const fields: Record<string, CanonicalValue> = {}
-    for (const [k, v] of Object.entries(obj)) {
-      if (v !== undefined) fields[k] = jsonToCanonical(v)
+    const fields: Record<string, CanonicalValue> = Object.create(null) as Record<string, CanonicalValue>
+    for (const k of Object.keys(obj)) {
+      const v = obj[k]
+      if (v !== undefined) fields[assertWellFormed(k)] = jsonToCanonical(v)
     }
     return cRecord('map@1', fields)
   }
@@ -355,7 +365,7 @@ export function canonicalToJson(value: CanonicalValue): unknown {
     case 'list': {
       if (value.items.length >= 1 && value.items[0]!.kind === 'sym' && value.items[0]!.value === 'map@1') {
         const { fields } = readCanonicalRecord(value, 'map@1')
-        const out: Record<string, unknown> = {}
+        const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>
         for (const [k, v] of fields.entries()) out[k] = canonicalToJson(v)
         return out
       }

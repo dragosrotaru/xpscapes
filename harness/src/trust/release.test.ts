@@ -32,7 +32,7 @@ describe('a release of a branch with two owners', async () => {
     kind: 'release',
     project: 'project1:test',
     branch: 'branch1:aurora',
-    commit: { algorithm: 'sha1', id: '5532b94' },
+    commit: { algorithm: 'sha1', id: '5532b94000000000000000000000000000000000' },
     manifest: 'sha256:' + '0'.repeat(64),
     previous: null,
     sequence: 0,
@@ -137,5 +137,52 @@ describe('a release of a branch with two owners', async () => {
       })
       expect(result.status).toBe(expected)
     }
+  })
+
+  it('rejects threshold 0, policyVersion rollback, malformed fields, and invalid conflict resolution', async () => {
+    const zeroPolicy = { ...policy, threshold: 0 }
+    expect((await verifyRelease(bytes, [], { logs, policy: zeroPolicy })).status).toBe('invalid')
+    const tooHighPolicy = { ...policy, threshold: 3 }
+    expect(
+      (await verifyRelease(bytes, [sign(a, aLaptop, bytes), sign(b, bKey, bytes)], { logs, policy: tooHighPolicy }))
+        .status,
+    ).toBe('invalid')
+
+    const v2Policy = { ...policy, version: 2 }
+    const v1Release = encodeRelease({ ...release, policyVersion: 1 })
+    const v1Res = await verifyRelease(v1Release, [sign(a, aLaptop, v1Release), sign(b, bKey, v1Release)], {
+      logs,
+      policy: v2Policy,
+    })
+    expect(v1Res).toMatchObject({ status: 'invalid', freshness: 'rollback' })
+
+    const badShortCommit = encodeRelease({ ...release, commit: { algorithm: 'sha1', id: '5532b94' } })
+    expect((await verifyRelease(badShortCommit, [], { logs, policy })).status).toBe('invalid')
+
+    const badResolve = encodeRelease({
+      ...release,
+      sequence: 1,
+      previous: id,
+      resolves: ['stmt1:' + 'a'.repeat(64), 'stmt1:' + 'b'.repeat(64)],
+    })
+    const badRes = await verifyRelease(badResolve, [sign(a, aLaptop, badResolve), sign(b, bKey, badResolve)], {
+      logs,
+      policy,
+      checkpoint: { id, sequence: 0 },
+    })
+    expect(badRes).toMatchObject({ status: 'invalid', freshness: 'conflict' })
+
+    const goodResolve = encodeRelease({
+      ...release,
+      sequence: 1,
+      previous: id,
+      resolves: [id, 'stmt1:' + 'b'.repeat(64)],
+    })
+    const goodRes = await verifyRelease(goodResolve, [sign(a, aLaptop, goodResolve), sign(b, bKey, goodResolve)], {
+      logs,
+      policy,
+      checkpoint: { id, sequence: 0 },
+    })
+    expect(goodRes).toMatchObject({ status: 'verified', freshness: 'next' })
   })
 })

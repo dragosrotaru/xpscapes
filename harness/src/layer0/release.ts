@@ -283,6 +283,21 @@ export async function evaluateRelease(
     }
   }
 
+  // Policy threshold sanity check (threshold must be >= 1)
+  if (
+    !Number.isInteger(context.acceptedPolicy.threshold) ||
+    context.acceptedPolicy.threshold < 1 ||
+    context.acceptedPolicy.threshold > context.acceptedPolicy.owners.length
+  ) {
+    return {
+      status: 'invalid',
+      freshness: 'unknown',
+      releaseId,
+      manifest: record.manifest,
+      reason: 'Ownership policy threshold must be between 1 and owners.length.',
+    }
+  }
+
   // Distinct authorized human approvers check against LAST ACCEPTED policy threshold
   const ownerSet = new Set(context.acceptedPolicy.owners)
   const declaredSigners = new Set(record.signers.map((s) => s.person))

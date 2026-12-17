@@ -182,5 +182,13 @@ describe('Layer 0 Q3 release authority, policy rollback and conflict resolution'
     })
     expect(validReset.status).toBe('verified')
     expect(validReset.freshness).toBe('newer-than-checkpoint')
+
+    const zeroThreshold = await evaluateRelease(r1.bytes, {
+      verifiedHumanApprovers: [],
+      verifiedSuites: ['ed25519-sk@1'],
+      acceptedPolicy: { ...pairPolicy, threshold: 0 },
+      checkpoint: null,
+    })
+    expect(zeroThreshold.status).toBe('invalid')
   })
 })

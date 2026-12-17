@@ -56,15 +56,43 @@ function decodeRelease(bytes: Uint8Array): Release {
   const r = decodeRecord(bytes) as unknown as Release
   const keys = Object.keys(r)
   const expectedKeys = 10 + (r.policyVersion !== undefined ? 1 : 0) + (r.resolves !== undefined ? 1 : 0)
+  const validSigners =
+    Array.isArray(r.signers) &&
+    r.signers.length > 0 &&
+    r.signers.every(
+      (s) =>
+        typeof s === 'object' &&
+        s !== null &&
+        typeof s.person === 'string' &&
+        s.person.length > 0 &&
+        typeof s.keylog === 'string' &&
+        s.keylog.length > 0 &&
+        Object.keys(s).length === 2,
+    )
+  const validCommit =
+    typeof r.commit === 'object' &&
+    r.commit !== null &&
+    ((r.commit.algorithm === 'sha1' && /^[0-9a-f]{40}$/.test(r.commit.id)) ||
+      (r.commit.algorithm === 'sha256' && /^[0-9a-f]{64}$/.test(r.commit.id))) &&
+    Object.keys(r.commit).length === 2
   if (
     typeof r !== 'object' ||
     r === null ||
     r.v !== 1 ||
     r.kind !== 'release' ||
+    typeof r.project !== 'string' ||
+    !r.project ||
+    typeof r.branch !== 'string' ||
+    !r.branch ||
+    !validCommit ||
+    typeof r.manifest !== 'string' ||
     !/^sha256:[0-9a-f]{64}$/.test(r.manifest) ||
     !Number.isSafeInteger(r.sequence) ||
     r.sequence < 0 ||
     (r.sequence === 0) !== (r.previous === null) ||
+    (r.previous !== null && typeof r.previous !== 'string') ||
+    typeof r.policy !== 'string' ||
+    !r.policy ||
     (r.policyVersion !== undefined && (!Number.isSafeInteger(r.policyVersion) || r.policyVersion < 1)) ||
     (r.resolves !== undefined &&
       (!Array.isArray(r.resolves) ||
@@ -72,7 +100,7 @@ function decodeRelease(bytes: Uint8Array): Release {
         typeof r.resolves[0] !== 'string' ||
         typeof r.resolves[1] !== 'string' ||
         r.resolves[0] === r.resolves[1])) ||
-    !Array.isArray(r.signers) ||
+    !validSigners ||
     keys.length !== expectedKeys
   )
     throw new Error('The record does not have the fields of a release.')
@@ -104,6 +132,12 @@ export async function verifyRelease(
     return release.sequence === cp.sequence + 1 && release.previous === cp.id ? 'next' : 'newer'
   })()
   const base = { id, manifest: release.manifest, freshness }
+  if (
+    !Number.isSafeInteger(options.policy.threshold) ||
+    options.policy.threshold < 1 ||
+    options.policy.threshold > options.policy.owners.length
+  )
+    return { status: 'invalid', reason: 'The ownership policy threshold must be at least 1.', ...base }
   if (release.policy !== options.policy.id)
     return { status: 'invalid', reason: 'The release claims another ownership policy.', ...base }
   if (options.policy.version !== undefined && (release.policyVersion ?? 0) < options.policy.version)

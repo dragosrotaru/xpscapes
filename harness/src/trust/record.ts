@@ -3,7 +3,13 @@
  * A record is signed and hashed as these exact bytes, never as a reading of them.
  * Whole numbers only, text in Unicode form NFC, keys sorted lexicographically with strict canonicality.
  */
-import { canonicalToJson, decodeCanonical, encodeCanonical, jsonToCanonical } from '../layer0/canonical.ts'
+import {
+  canonicalToJson,
+  decodeCanonical,
+  domainSha256,
+  encodeCanonical,
+  jsonToCanonical,
+} from '../layer0/canonical.ts'
 
 export type Value = string | number | boolean | null | readonly Value[] | { readonly [key: string]: Value }
 
@@ -50,9 +56,9 @@ export async function hex(algorithm: 'SHA-256' | 'SHA-384', bytes: Uint8Array): 
 }
 
 /**
- * The ID of a record: a tag for its kind and the SHA-256 of its bytes. The tag keeps a statement ID apart from
- * the ID of a file with the same bytes.
+ * The ID of a record: domain-separated SHA-256 matching `layer0/canonical.ts` (`xpscapes:<tag>\0 || bytes`).
+ * Keeps statement and keylog IDs cryptographically separate from raw file `sha256:` hashes.
  */
 export async function recordId(tag: 'keylog1' | 'stmt1', bytes: Uint8Array): Promise<string> {
-  return tag + ':' + (await hex('SHA-256', bytes))
+  return tag + ':' + (await domainSha256('xpscapes:' + tag, bytes))
 }

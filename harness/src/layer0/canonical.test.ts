@@ -16,13 +16,17 @@ import {
   cStr,
   cSym,
   canonicalToAst,
+  canonicalToJson,
   decodeCanonical,
   encodeCanonical,
   formId,
+  jsonToCanonical,
+  keylogId,
   rawBlobId,
   readCanonicalRecord,
   statementId,
 } from './canonical.ts'
+import { recordId } from '../trust/record.ts'
 
 const CORPUS_PATH = join(import.meta.dirname, '..', '..', 'test-vectors', 'pal-corpus-v1.json')
 
@@ -93,5 +97,31 @@ describe('Layer 0 canonical csexp1 encoding', () => {
     // Unsorted keys must fail record check
     const unsorted = cList([cSym('demo@1'), cList([cKw('z'), cInt(1n)]), cList([cKw('a'), cInt(2n)])])
     expect(() => readCanonicalRecord(unsorted, 'demo@1')).toThrow(/Non-canonical/)
+  })
+
+  it('preserves leading U+FEFF BOM, handles __proto__ safely, rejects lone surrogates, and matches trust recordId', async () => {
+    // Leading U+FEFF must not be stripped during UTF-8 decode
+    const bomStr = '\uFEFFhello'
+    const decodedBom = decodeCanonical(encodeCanonical(cStr(bomStr)))
+    expect(decodedBom).toEqual(cStr(bomStr))
+
+    // __proto__ map key must round-trip cleanly without prototype pollution
+    const protoMap = Object.create(null) as Record<string, unknown>
+    protoMap['__proto__'] = 'safe'
+    protoMap['a'] = 1
+    const encodedMap = encodeCanonical(jsonToCanonical(protoMap))
+    const decodedMap = canonicalToJson(decodeCanonical(encodedMap)) as Record<string, unknown>
+    expect(Object.getPrototypeOf(decodedMap)).toBeNull()
+    expect(decodedMap['__proto__']).toBe('safe')
+    expect(decodedMap['a']).toBe(1)
+
+    // Lone UTF-16 surrogates must be rejected
+    expect(() => encodeCanonical(cStr('\uD800'))).toThrow(/surrogate/i)
+    expect(() => jsonToCanonical({ bad: '\uDFFF' })).toThrow(/surrogate/i)
+
+    // Domain-separated IDs must agree bit-for-bit between layer0/canonical and trust/record
+    const payload = encodeCanonical(cRecord('test@1', { x: cInt(7n) }))
+    expect(await statementId(payload)).toBe(await recordId('stmt1', payload))
+    expect(await keylogId(payload)).toBe(await recordId('keylog1', payload))
   })
 })
