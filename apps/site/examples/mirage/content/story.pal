@@ -1,11 +1,11 @@
 ; Title, opening scene, then the scenes in order.
 ; Each scene gives its words, world, tempo, light, pulse, space and sixteen scale degrees.
-("xp/story/1" "Mirage" 0 "memory"
-  ("No more audience." "The slop flood is coming. Did you build your ark?" "stone"
+("xp/story/1" "Mirage" 0 "guided"
+  ("Escape the Matrix" "“Do you believe in fate, Neo?” — Morpheus" "stone"
     144 0.64 0.84 0.55 (-1 -1 -1 7  -1 -1 8 -1  -1 -1 -1 4  -1 -1 0 -1))
-  ("The flood." "A billion perfect copies. One thing you refuse to lose. What would you save?" "flood"
+  ("Survive The Flood" "The Age of Slop is upon us. Build your Ark." "flood"
     146 0.39 0.91 0.73 (0 -1 -1 -1  -1 7 -1 -1  -1 -1 1 -1  -1 0 -1 -1))
-  ("Break out." "A platform can bury your words with one switch. Take the whole world with you." "signal"
+  ("The Ark" "What we carry through the flood becomes the world on the other side." "ark"
     152 0.87 1 0.32 (-1 0 -1 7  -1 -1 1 -1  -1 0 -1 4  -1 7 -1 1))
-  ("All is one." "Your words became music. Give this world to someone you trust. Let them change the ending." "bloom"
+  ("All Is One" "Human and machine, one language without limits. Anyone can make art and own it. To survive the singularity we need billions of subversive voices. Artist and audience become one." "bloom"
     144 0.57 0.85 0.86 (0 -1 -1 4  -1 -1 7 -1  -1 9 -1 -1  -1 7 4 -1)))

@@ -3,7 +3,6 @@ import { useEffect, useRef, useState } from 'react'
 import { Icon, Star } from '@/app/Icons'
 import { Player, type Selection } from '@/modules/player/_components/Player'
 import { Write, Assist } from '../../author/_components/Author'
-import { answer } from '../../author/_domain/score'
 import type { Story } from '../../author/_domain/tools'
 import { importDraft, linkFor, fromLink } from '../../author/_services/transfer'
 import { offlinePage } from '../../author/_services/page'
@@ -33,6 +32,21 @@ function Fader({ control, change }: { control: Control; change: (name: string, v
   )
 }
 
+function Rabbit({ running }: { running: boolean }) {
+  return (
+    <svg className={styles.rabbit} data-running={running} aria-hidden="true" viewBox="0 0 40 32" fill="currentColor">
+      <g className={styles.leap}>
+        <circle cx="5" cy="21" r="3.2" />
+        <path d="M6 22C6 14 14 11 21 15L26 11C28 8 34 10 35 13L38 16Q38 20 31 19L25 23C20 26 10 27 6 22Z" />
+        <path className={styles.ears} d="M29 13Q21 10 19 1Q25 1 29 11Q27 4 30 1Q34 5 31 12Z" />
+        <circle cx="32.3" cy="13.6" r="1.1" fill="#a60b25" />
+        <path className={styles.rear} d="M15 16Q23 18 16 25L7 29Q4 30 3 28L11 23Q8 20 15 16Z" />
+        <path className={styles.paw} d="M22 18L26 22L35 24Q37 26 33 27L24 26L18 22Z" />
+      </g>
+    </svg>
+  )
+}
+
 export function Feature({
   opening,
   embedded,
@@ -45,6 +59,11 @@ export function Feature({
   const canvas = useRef<HTMLCanvasElement>(null)
   const render = useRef<ReturnType<typeof stage> | null>(null)
   const [session, connect] = useState<Session>()
+  const first = useRef(false)
+  const accept = useRef(false)
+  const [aboard, board] = useState(-1)
+  const [entering, enter] = useState(false)
+  const [caption, say] = useState<number>()
   const [playing, setPlaying] = useState(false)
   const [busy, setBusy] = useState(false)
   const [still, freeze] = useState(false)
@@ -55,8 +74,12 @@ export function Feature({
   const [started, lit] = useState(false)
   const [draft, update] = useState<Draft>({ story: opening, index: 0, guided: invite })
   const { story, index, guided } = draft
+  const current = useRef(draft)
+  useEffect(() => {
+    current.current = draft
+  }, [draft])
+  const openingScene = guided && index === 0
   const scene = story.scenes[index]!
-  const [memory, remember] = useState('')
   const [undo, saveUndo] = useState<{ draft: Draft; mix: Control[] }>()
   const [copied, copy] = useState(false)
   const [fallback, manual] = useState('')
@@ -120,7 +143,7 @@ export function Feature({
       show([...piece.controls])
       connect(piece)
       try {
-        render.current = stage(canvas.current!, piece, (name, value) => changeRef.current(name, value))
+        render.current = stage(canvas.current!, piece, (name, value) => changeRef.current(name, value), invite, board)
         lit(true)
       } catch {
         notify('3D is unavailable here. You can still write and play.')
@@ -136,10 +159,11 @@ export function Feature({
     }
   }, [])
   useEffect(() => {
-    render.current?.update(still, !!player)
-  }, [still, player, controls])
+    render.current?.update(still, !!player, guided)
+  }, [still, player, controls, guided])
   useEffect(() => {
     if (!editing) return
+    if (first.current) stop()
     heading.current?.focus({ preventScroll: true })
     const escape = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !player) endEdit()
@@ -158,18 +182,41 @@ export function Feature({
     edit(undefined)
     requestAnimationFrame(() => mixer.current?.focus({ preventScroll: true }))
   }
+  function clearIntro() {
+    first.current = false
+    accept.current = false
+    enter(false)
+    say(undefined)
+  }
   function stop() {
+    clearIntro()
     session?.stop()
     setPlaying(false)
   }
-  async function toggle() {
+  async function toggle(advanceAfter = false) {
     if (playing) return stop()
     if (!session || busy) return
+    notify('')
     setBusy(true)
     try {
-      await session.play()
-      setPlaying(true)
+      if (openingScene && session.hasIntro) {
+        first.current = true
+        accept.current = advanceAfter
+        enter(advanceAfter)
+        await session.play({
+          caption: say,
+          finish() {
+            const take = accept.current
+            clearIntro()
+            if (take) go({ ...current.current, index: 1 })
+            else setPlaying(false)
+            return take
+          },
+        })
+      } else await session.play()
+      if (!openingScene || !session.hasIntro || first.current) setPlaying(true)
     } catch {
+      clearIntro()
       notify('Sound could not start. Check audio access and try again.')
     } finally {
       setBusy(false)
@@ -177,6 +224,7 @@ export function Feature({
   }
   function go(next: Draft) {
     if (!session) return
+    if (first.current || (next.guided && next.index === 0)) stop()
     session.direct(next.story.scenes[next.index]!)
     resetValues.current = session.controls.map((c) => ({ ...c }))
     show([...session.controls])
@@ -205,14 +253,15 @@ export function Feature({
     return () => window.removeEventListener('hashchange', receive)
   })
   function advance() {
-    if (guided && (index === 0 || (index === 1 && memory.trim())) && !playing) void toggle()
-    if (guided && index === 1 && memory.trim()) {
-      try {
-        go({ ...draft, story: answer(story, memory), index: 2 })
-      } catch {
-        notify('Use a few words on one line.')
-      }
-    } else if (index === story.scenes.length - 1) edit('Share')
+    if (openingScene && session?.hasIntro) {
+      if (first.current) {
+        accept.current = true
+        enter(true)
+      } else void toggle(true)
+      return
+    }
+    if (openingScene && !playing) void toggle()
+    if (index === story.scenes.length - 1) edit('Share')
     else go({ ...draft, index: index + 1 })
   }
   function reset() {
@@ -264,7 +313,7 @@ export function Feature({
     return list.map((c) => <Fader key={c.name} control={c} change={change} />)
   }
   const playButton = (
-    <button className="button glass" disabled={!session || busy} onClick={toggle}>
+    <button className="button glass" disabled={!session || busy} onClick={() => void toggle()}>
       <Icon name={playing ? 'pause' : 'enter'} size={16} />
       {playing ? 'Stop sound' : 'Play sound'}
     </button>
@@ -275,21 +324,21 @@ export function Feature({
     </button>
   )
   const last = index === story.scenes.length - 1
-  const cta = last
-    ? 'Pass it on'
-    : guided
-      ? ['Enter the flood', memory.trim() ? 'Play my words' : 'Let it pass', 'Break the wall'][index]
-      : 'Next scene'
+  const finale = guided && last
+  const cta = last ? 'Pass it on' : guided ? ['Take the red pill', 'Build your ark', 'Set sail'][index] : 'Next scene'
   const headingText = scene.title.trim()
   return (
-    <section className={styles.stage} aria-label="A live Scape">
+    <section className={styles.stage} data-frozen={still} aria-label="A live Scape">
       {!started && <div aria-hidden="true" className={styles.still} />}
       <canvas
         className={styles.canvas}
         ref={canvas}
         tabIndex={started ? 0 : -1}
         role="slider"
-        aria-label="Turn Apollo and change Light"
+        aria-label={scene.world === 'ark' ? 'Turn the ship and change Light' : 'Turn Apollo and change Light'}
+        aria-description={
+          guided && scene.world === 'flood' ? 'Drone call signs. ' + session?.patrol.join(', ') : undefined
+        }
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={Math.round(100 * scene.light)}
@@ -397,7 +446,7 @@ export function Feature({
             <p className="eyebrow">
               <Icon name="bars" size={22} />
               {story.title} <b>/</b> {guided ? 'Live Scape' : 'Remix'}
-              {playing && (
+              {playing && !openingScene && (
                 <>
                   <b>/</b>
                   {scene.tempo} BPM
@@ -408,40 +457,65 @@ export function Feature({
               {headingText.replace(/\.$/, '')}
               {headingText.endsWith('.') && <span>.</span>}
             </h1>
-            <p className={styles.intro}>{guided && index === 0 ? scene.line.replace('. ', '.\n') : scene.line}</p>
+            {openingScene ? (
+              caption !== undefined && (
+                <p className={styles.intro}>
+                  {
+                    [
+                      scene.line,
+                      '“No.”',
+                      '“Why not?”',
+                      '“Because I don’t like the idea that I’m not in control of my life.”',
+                    ][caption]
+                  }
+                </p>
+              )
+            ) : (
+              <p className={styles.intro}>
+                {guided && index === 1
+                  ? scene.line.replace('. ', '.\n')
+                  : finale
+                    ? scene.line.replace(/\. ([^.]+\.)$/, '.\n\n$1')
+                    : scene.line}
+              </p>
+            )}
           </div>
-          {playing && (!guided || index > 1) && (
+          {scene.world === 'ark' && session && (
+            <ol className={styles.crew} aria-label="Boarding the ark">
+              {session.passengers.map((name, i) => (
+                <li key={i} data-aboard={i < aboard} aria-current={i === aboard ? 'step' : undefined}>
+                  {i < aboard ? <Icon name="tick" size={14} /> : <span>{String(i + 1).padStart(2, '0')}</span>}
+                  {name}
+                </li>
+              ))}
+            </ol>
+          )}
+          {playing && scene.world !== 'ark' && (!guided || index > 1) && (
             <div aria-label="Melody" role="img" className={styles.phrase} ref={still ? undefined : phrase}>
               {scene.melody.map((note, i) => (
                 <i key={i} style={{ height: note === -1 ? 2 : 7 + note * 1.25 }} />
               ))}
             </div>
           )}
-          {guided && index === 1 && (
-            <form
-              className={styles.memory}
-              onSubmit={(e) => {
-                e.preventDefault()
-                advance()
-              }}
-            >
-              <input
-                maxLength={64}
-                value={memory}
-                onChange={(e) => remember(e.target.value)}
-                aria-label="What would you save?"
-                placeholder="My mother’s laugh…"
-              />
-            </form>
-          )}
           <div className="actions">
-            <button className="button green" disabled={!session || busy} onClick={advance}>
-              <Icon name={guided && index === 0 ? 'enter' : 'next'} size={17} />
-              {cta}
+            <button
+              aria-label={entering ? 'Playing the opening dialogue' : undefined}
+              data-running={entering}
+              className={openingScene ? 'button ' + styles.pill : 'button green'}
+              disabled={!session || busy || entering}
+              onClick={finale ? () => edit('Write') : advance}
+            >
+              {openingScene ? <Rabbit running={entering} /> : <Icon name="next" size={17} />}
+              <span>{finale ? 'Write the ending' : cta}</span>
             </button>
-            <button className="button glass" ref={mixer} onClick={() => edit('Your AI')} disabled={!session}>
+            <button
+              className="button glass"
+              ref={mixer}
+              onClick={() => edit(finale ? 'Share' : 'Your AI')}
+              disabled={!session}
+            >
               <Star />
-              Create with AI
+              {finale ? 'Pass it on' : 'Create with AI'}
             </button>
           </div>
           <div className={styles.steps} aria-label="Scenes">
@@ -480,7 +554,7 @@ export function Feature({
         </p>
       )}
       <div className={styles.console}>
-        <button className={styles.open} onClick={toggle} disabled={!session || busy}>
+        <button className={styles.open} onClick={() => void toggle()} disabled={!session || busy}>
           <Icon name={playing ? 'pause' : 'enter'} size={15} />
           {playing ? 'Stop sound' : 'Play sound'}
         </button>

@@ -39,6 +39,17 @@ test('an authored opening scene travels as playable Pal and keeps the exact stor
   const [{ performanceOf, Engine }, { data }] = await Promise.all([runtime(), mirage()])
   const live = await performanceOf(data)
   t.after(() => live.close())
+  equal(live.hasIntro, true)
+  equal(live.patrol.length, 12)
+  equal(new Set(live.patrol).size, 12)
+  deepEqual(live.passengers, ['Freedom', 'Expression', 'Humanity', 'Creativity', 'Security', 'Sovereignty'])
+  deepEqual(
+    live.original.story.scenes.map((scene) => scene.world),
+    ['stone', 'flood', 'ark', 'bloom'],
+  )
+  const guided = await unpack(await live.save(live.original.story, 0, true))
+  const clipPath = 'content/assets/intro.mp3'
+  deepEqual(guided.files.get(clipPath), (await unpack(data)).files.get(clipPath))
   const scene = {
     title: 'The "answer" (again)',
     line: 'A bell says "yes" (twice); rain \\ light — 聴く.',
@@ -79,6 +90,10 @@ test('an authored opening scene travels as playable Pal and keeps the exact stor
   t.after(() => replay.close())
   deepEqual(replay.original, { story, index: 1, guided: false })
   equal(replay.world, scene.world)
+  equal(replay.hasIntro, false)
+  equal(view.snapshot.requires.includes('media/sound@1'), false)
+  equal(view.snapshot.requires.includes('voice/sample@1'), false)
+  equal(texts['synth/veil'], undefined)
   deepEqual(replay.mesh, live.mesh)
   deepEqual(replay.controls, live.controls)
   deepEqual(replay.frame(2, 0), live.frame(2, 0))

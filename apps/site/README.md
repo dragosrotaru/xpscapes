@@ -9,13 +9,13 @@ pnpm install
 pnpm site
 ```
 
-Open `http://localhost:3000`. For local links from an MCP client, run `pnpm --dir apps/site dev -H 127.0.0.1 -p 3492` instead. Use Node.js 24 with pnpm 10.29.3.
+Open `http://localhost:3000`. For local links from an MCP client, run `pnpm --dir apps/site dev -H 127.0.0.1 -p 3492` instead. Use Node.js 24.7 or later with pnpm 10.29.3.
 
 ## Interactive guide
 
-[Docs](src/app/docs/page.tsx) runs at `/docs`. A Scape can take any form. The guide separates a work, its programs, the XP Scapes client and host, and the evidence a reader accepts. Iris uses the language reader, control inspector, synth, packer and dependency resolver. The eye illustrates the aperture. Open the generated file in the full player to see the compiled picture.
+[Docs](src/app/docs/page.tsx) runs at `/docs`. A Scape can take any form. Jane makes a Scape called Iris. Ben can play it, check the files Jane approved and reuse the synth in his own project. Move the glow slider to hear the filter change and see the eye open. Use the full player to see the complete picture.
 
-The guide checks an Ed25519 signature against the original Iris manifest. [The sample](src/modules/docs/_domain/sample.json) contains public test data only. The assumption in the discovery example is that a caller has already checked dates and signatures. The [tests](src/modules/docs/_domain/evidence.test.mjs) cover edits, branch mismatch, rollback, mutual permission and exclusions. The MCP example at `/tools#mcp` uses the Mirage editor only.
+The guide offers three downloads for a signature check. The package contains the original Iris files. The proof contains a test signature. The trust file contains the expected owners, keys and approval rules. Use [the sample](src/modules/docs/_domain/sample.json) only for this exercise. The introduction example assumes the signatures and dates are valid. The [tests](src/modules/docs/_domain/evidence.test.mjs) cover edits, branch mismatch, rollback, mutual permission and exclusions. The MCP example at `/tools#mcp` uses the Mirage editor only.
 
 ## What a visitor can keep from Mirage
 
@@ -46,7 +46,7 @@ In Mirage, use **Create with AI**. The Mirage editor accepts drafts with words, 
 | [Apollo head](examples/mirage/content/assets/apollo.glb)      | [Apollo Belvedere, KAS353](https://commons.wikimedia.org/wiki/File:Apollo_Belvedere_-_KAS353.stl), Statens Museum for Kunst, Copenhagen. Reduced mesh with baked occlusion. | CC0         |
 | [Desktop](public/mirage.webp) and [phone](public/apollo.webp) | Stills from the WebGL renderer using that scan.                                                                                                                             | Same source |
 
-The [opening recording](examples/mirage/content/assets/intro.mp3) is dialogue from _The Matrix_ supplied by the project owner for this local version. Public distribution rights are unverified.
+The [opening recording](examples/mirage/content/assets/intro.mp3) contains dialogue from _The Matrix_. The project owner supplied the file and confirmed permission to publish it with the XP Scapes homepage.
 
 ## How a change goes live
 

@@ -1,7 +1,9 @@
+import { prologue } from './prologue.ts'
 import { Engine, type Tick } from '../../../../../player/src/modules/audio/engine.ts'
 import { evalNumber } from '../../../../../../packages/scape-core/src/modules/lisp/_domain/eval.ts'
 import {
   isList,
+  isText,
   parse,
   print,
   splitArguments,
@@ -40,6 +42,10 @@ function model(form?: Ast): Map<string, Ast> | undefined {
     if (found) return found
   }
   return undefined
+}
+
+function namesOf(form?: Ast) {
+  return form !== undefined && isList(form) ? form.filter(isText).map((word) => word.text) : []
 }
 
 export async function performanceOf(data: Bytes) {
@@ -139,7 +145,9 @@ function performanceHost(env: LiveEnv, originals: ReadonlyMap<string, Bytes>, me
     }
   }
 
-  async function start(id: number) {
+  const clip = originals.get('content/assets/intro.mp3')
+  type Opening = { caption: (line: number) => void; finish: () => boolean }
+  async function start(id: number, opening?: Opening) {
     try {
       const audio = await Engine.create(sound, (event) => {
         if (generation === id) tick(event)
@@ -151,8 +159,31 @@ function performanceHost(env: LiveEnv, originals: ReadonlyMap<string, Bytes>, me
       engine = audio
       audio.setSound(sound)
       for (const { name } of band) audio.setTrim(name, env.number('level/' + name, signals, 1))
-      audio.start()
-      driver.handle({ type: 'transport', playing: true, bpm: sound.bpm })
+      function drop() {
+        audio.start()
+        driver.handle({ type: 'transport', playing: true, bpm: sound.bpm })
+      }
+      if (opening && clip) {
+        const recording = await audio.ctx.decodeAudioData(clip.slice().buffer)
+        if (id !== generation) return
+        prologue(
+          audio,
+          env,
+          sound,
+          recording,
+          (line) => {
+            if (generation === id) opening.caption(line)
+          },
+          () => {
+            if (generation !== id) return
+            if (opening.finish()) drop()
+            else stop()
+          },
+        )
+      } else drop()
+    } catch (error) {
+      if (generation === id) stop()
+      throw error
     } finally {
       if (generation === id) starting = undefined
     }
@@ -170,6 +201,8 @@ function performanceHost(env: LiveEnv, originals: ReadonlyMap<string, Bytes>, me
 
   return {
     title: env.title,
+    patrol: namesOf(env.form('ark/patrol')),
+    passengers: namesOf(env.form('ark/passengers')),
     original,
     get world() {
       return world
@@ -190,9 +223,10 @@ function performanceHost(env: LiveEnv, originals: ReadonlyMap<string, Bytes>, me
       driver.onStep = callback
     },
     mesh,
-    async play() {
+    hasIntro: !!clip,
+    async play(opening?: Opening) {
       if (closed) throw Error('This performance has ended.')
-      if (!engine) await (starting ??= start(generation))
+      if (!engine) await (starting ??= start(generation, opening))
     },
     stop,
     set(name: string, value: number) {
@@ -245,7 +279,13 @@ function performanceHost(env: LiveEnv, originals: ReadonlyMap<string, Bytes>, me
             2,
           ),
         )
-        const header = parse(decoder.decode(originals.get('scape.pal')))
+        let title = decoder.decode(originals.get('scape.pal'))
+        if (!guided) {
+          for (const name of ['assets/intro.mp3', 'prelude/voice.pal', 'prelude/veil.pal', 'synth/veil.pal'])
+            files.delete('content/' + name)
+          title = title.replace('media/sound@1 ', '').replace('voice/sample@1 ', '')
+        }
+        const header = parse(title)
         // The header always uses reader 1. Keep the exact reader 2 title in story.pal.
         if (isList(header))
           files.set(

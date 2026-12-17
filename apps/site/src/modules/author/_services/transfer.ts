@@ -4,7 +4,7 @@ import { validate, type Story } from '../_domain/tools.ts'
 
 export function linkFor(story: Story, guided = false) {
   return (
-    location.origin + '/#story=' + encodeURIComponent(JSON.stringify(validate(story))) + (guided ? '&memory=1' : '')
+    location.origin + '/#story=' + encodeURIComponent(JSON.stringify(validate(story))) + (guided ? '&guided=1' : '')
   )
 }
 
@@ -13,7 +13,7 @@ export function fromLink(hash: string) {
   if (hash.length > 65536) throw Error('Story link too long.')
   const [raw, mode] = hash.slice(7).split('&')
   const story = validate(JSON.parse(decodeURIComponent(raw!)))
-  return { story, guided: mode === 'memory=1' && story.scenes.length === 4 }
+  return { story, guided: (mode === 'guided=1' || mode === 'memory=1') && story.scenes.length === 4 }
 }
 
 // Only import a score and bounded mix values. The trusted template supplies all code and media.

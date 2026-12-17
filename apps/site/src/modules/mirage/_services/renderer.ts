@@ -1,8 +1,9 @@
+import { arkShader, renderArk } from './ark'
 import { readModel } from '../../../../../player/src/modules/visual/mesh-files.ts'
 import { background, marble, ocean, orbit, particles, petals } from './shaders'
 
 type Pose = { turn: number; tilt: number; light: number; tint: number; kick: number; rms: number; tide: number }
-const chapters = { stone: 0, flood: 1, signal: 2, bloom: 3 }
+const chapters = { stone: 0, flood: 1, ark: 1, signal: 2, bloom: 3 }
 export type World = keyof typeof chapters
 type Shader = readonly [string, string]
 
@@ -32,9 +33,11 @@ export function renderMirage(canvas: HTMLCanvasElement, bytes: Uint8Array<ArrayB
       pose: at('pose'),
       clock: at('clock'),
       field: at('field'),
+      dawn: at('dawn'),
       chapter: at('chapter'),
     }
   }
+  let ark: { pass: ReturnType<typeof link>; art: ReturnType<typeof renderArk> } | undefined
   const sky = link(background),
     stone = link(marble),
     paths = link(orbit),
@@ -116,8 +119,10 @@ export function renderMirage(canvas: HTMLCanvasElement, bytes: Uint8Array<ArrayB
       portrait: boolean,
       world: World = 'stone',
       still = false,
+      age = -1,
     ) {
       transition(time, world, still)
+      const sunrise = Math.min(1, Math.max(0, age / 1.6))
       const { width: w, height: h } = canvas
       const size = portrait ? Math.min(0.97 * h, 0.95 * w) : Math.min(h * 0.838, w * 0.537)
       const activate = (pass: typeof sky) => {
@@ -127,6 +132,7 @@ export function renderMirage(canvas: HTMLCanvasElement, bytes: Uint8Array<ArrayB
         gl.uniform4f(pass.pose, data.turn + yaw, data.tilt + pitch, data.light, data.tint)
         gl.uniform2f(pass.field, data.tide, space)
         gl.uniform4fv(pass.chapter, mix)
+        if (pass.dawn) gl.uniform1f(pass.dawn, sunrise * (0.55 + 0.45 * data.light))
       }
       gl.clear(gl.DEPTH_BUFFER_BIT)
       gl.disable(gl.DEPTH_TEST)
@@ -140,16 +146,26 @@ export function renderMirage(canvas: HTMLCanvasElement, bytes: Uint8Array<ArrayB
         gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 122, 32)
         gl.disable(gl.BLEND)
       }
-      activate(stone)
-      if (mix[2]! > 0) {
-        shards ??= fracture()
-        gl.bindVertexArray(shards.object)
-        gl.drawArrays(gl.TRIANGLES, 0, mesh.indices.length)
+      if (age >= 0) {
+        if (!ark) {
+          const pass = link(arkShader)
+          ark = { pass, art: renderArk(gl, pass.program) }
+        }
+        activate(ark.pass)
+        gl.uniform4f(ark.pass.clock, time, size * 0.94, data.kick, sunrise)
+        ark.art.draw(age, yaw, pitch)
       } else {
-        gl.bindVertexArray(object)
-        gl.drawElements(gl.TRIANGLES, mesh.indices.length, gl.UNSIGNED_INT, 0)
+        activate(stone)
+        if (mix[2]! > 0) {
+          shards ??= fracture()
+          gl.bindVertexArray(shards.object)
+          gl.drawArrays(gl.TRIANGLES, 0, mesh.indices.length)
+        } else {
+          gl.bindVertexArray(object)
+          gl.drawElements(gl.TRIANGLES, mesh.indices.length, gl.UNSIGNED_INT, 0)
+        }
+        gl.bindVertexArray(null)
       }
-      gl.bindVertexArray(null)
       gl.depthMask(false)
       gl.enable(gl.BLEND)
       if (mix[1]! > 0) {
@@ -168,6 +184,7 @@ export function renderMirage(canvas: HTMLCanvasElement, bytes: Uint8Array<ArrayB
       gl.depthMask(true)
     },
     close() {
+      ark?.art.close()
       observer.disconnect()
       gl.deleteVertexArray(object)
       gl.deleteBuffer(vertices)

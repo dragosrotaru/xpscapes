@@ -1,0 +1,1 @@
+(sample assets/intro :when (1) :level 1 :hall 0.08 :echo 0.56)

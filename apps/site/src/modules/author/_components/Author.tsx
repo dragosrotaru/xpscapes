@@ -55,6 +55,7 @@ export function Write({ story, index, apply }: Props) {
           <select name="world" defaultValue={scene.world}>
             <option value="stone">Marble</option>
             <option value="flood">Flood</option>
+            <option value="ark">Ark</option>
             <option value="signal">Signal</option>
             <option value="bloom">Bloom</option>
           </select>

@@ -1,4 +1,4 @@
-const worlds = ['stone', 'flood', 'signal', 'bloom'] as const
+const worlds = ['stone', 'flood', 'ark', 'signal', 'bloom'] as const
 
 export type Scene = {
   title: string

@@ -16,7 +16,8 @@ export function readScore(text: string) {
   const form = parse(text, { language: 2 })
   if (!isList(form) || read(form[0]) !== version) throw Error('Choose an XP story.')
   const index = form[2]
-  const guided = read(form[3]) === 'memory'
+  const mode = read(form[3])
+  const guided = mode === 'guided' || mode === 'memory'
   const scenes = form.slice(guided ? 4 : 3).map((row) => {
     if (!isList(row) || row.length !== 8) throw Error('Invalid scene.')
     const [title, line, world, tempo, light, pulse, space, melody] = row
@@ -24,7 +25,7 @@ export function readScore(text: string) {
   })
   const story = validate({ title: read(form[1]), scenes })
   if (typeof index !== 'number' || !Number.isInteger(index) || !scenes[index]) throw Error('Invalid opening scene.')
-  if (guided && scenes.length !== 4) throw Error('The memory interaction needs four scenes.')
+  if (guided && scenes.length !== 4) throw Error('The guided story needs four scenes.')
   return { story, index, guided }
 }
 
@@ -36,7 +37,7 @@ export function writeScore(story: Story, index: number, guided = false) {
       words(version),
       words(title),
       index,
-      ...(guided ? [words('memory')] : []),
+      ...(guided ? [words('guided')] : []),
       ...scenes.map((s) => [
         words(s.title),
         words(s.line),
@@ -65,36 +66,7 @@ export function lead(source: Ast, scene: Scene) {
 export const palette = {
   stone: ['#0c0916', '#392897', '#ff168f', '#c1ff00'],
   flood: ['#020917', '#074474', '#12badd', '#ceffff'],
+  ark: ['#0a1524', '#674233', '#ff9e46', '#d5ff38'],
   signal: ['#100007', '#6f0a15', '#fe3d10', '#ffd272'],
   bloom: ['#02110c', '#026954', '#6fffb3', '#ffe489'],
-}
-
-/** Each letter alters the phrase. The same words make the same tune. */
-export function answer(original: Story, text: string): Story {
-  const memory = text.trim().replace(/\s+/g, ' ').slice(0, 64)
-  if (!memory) throw Error('Write a few words first.')
-  const degrees = [0, 2, 3, 4, 6, 7, 8, 9, 11, 14]
-  let hash = 2166136261
-  for (const c of memory) hash = Math.imul(hash ^ c.codePointAt(0)!, 16777619)
-  const melody = Array.from({ length: 16 }, (_, i) => {
-    hash = Math.imul(hash ^ (hash >>> 15), 2246822519)
-    if (i % 4 !== 0 && (hash >>> 0) % 5 < 3) return -1
-    return degrees[(hash >>> 8) % degrees.length]!
-  })
-  const scenes = original.scenes.map((s, i) => {
-    if (i === 2)
-      return {
-        ...s,
-        melody,
-        line: '“' + memory + '” is a melody now. A platform could silence it tomorrow. What if you held the keys?',
-      }
-    if (i === 3)
-      return {
-        ...s,
-        melody: melody.map((n, step) => (step % 4 === 0 ? (n + 7) % 15 : n)),
-        line: '“' + memory + '” lives here. Give this world to someone you trust. Let them change the ending.',
-      }
-    return s
-  })
-  return validate({ ...original, scenes })
 }

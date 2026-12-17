@@ -398,10 +398,6 @@
   margin-left: 1rem;
   color: white;
 }
-.memory {
-  margin-top: 1.3rem;
-}
-.memory input,
 .share input {
   outline-offset: 2px;
   width: min(355px, 100%);
@@ -608,4 +604,146 @@
     background: var(--acid-green);
     box-shadow: 0 0 10px #c1ff0055;
   }
+}
+
+.hero .pill {
+  position: relative;
+  color: white;
+  background: #d71135;
+  box-shadow: inset 0 1px 0 #ffffff34;
+  padding-inline: 22px 26px;
+  gap: 10px;
+  overflow: hidden;
+}
+.hero .pill:hover {
+  background: #ee1640;
+  color: white;
+}
+.hero .pill:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.hero .pill .rabbit {
+  display: block;
+  max-width: none;
+  width: 24px;
+  height: 22px;
+  flex: none;
+}
+.pill[data-running='true'] span {
+  visibility: hidden;
+}
+.hero .pill .rabbit[data-running='true'] {
+  position: relative;
+  left: calc(50% - 12px);
+  overflow: visible;
+}
+.rear {
+  transform-origin: 15px 21px;
+}
+.paw {
+  transform-origin: 22px 21px;
+}
+.ears {
+  transform-origin: 29px 12px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .rabbit[data-running='true'] .leap {
+    animation: leap 0.48s ease-in-out infinite;
+  }
+  .rabbit[data-running='true'] .rear {
+    animation: stride 0.48s ease-in-out infinite;
+  }
+  .rabbit[data-running='true'] .paw {
+    animation: reach 0.48s ease-in-out infinite;
+  }
+  .rabbit[data-running='true'] .ears {
+    animation: flatten 0.48s ease-in-out infinite;
+  }
+}
+@keyframes leap {
+  0%,
+  100% {
+    transform: translate(-2px, 2px);
+  }
+  50% {
+    transform: translate(2px, -5px);
+  }
+}
+@keyframes stride {
+  0%,
+  100% {
+    transform: rotate(-70deg);
+  }
+  50% {
+    transform: rotate(23deg);
+  }
+}
+@keyframes reach {
+  0%,
+  100% {
+    transform: rotate(66deg);
+  }
+  50% {
+    transform: rotate(-32deg);
+  }
+}
+@keyframes flatten {
+  0%,
+  100% {
+    transform: rotate(-6deg);
+  }
+  50% {
+    transform: rotate(-36deg);
+  }
+}
+@media (max-width: 560px) {
+  .hero .pill {
+    padding-inline: 13px;
+    gap: 6px;
+  }
+  .hero .pill .rabbit {
+    width: 20px;
+  }
+}
+
+.crew {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 11px 14px;
+  max-width: 380px;
+  list-style: none;
+  padding: 0;
+  margin: 24px 0;
+  font-size: clamp(14px, 1.2vw, 20px);
+}
+.crew li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #b8b6c6;
+  transition: color 0.3s;
+}
+.crew li[aria-current] {
+  color: var(--acid-green);
+}
+.crew span {
+  font: 11px var(--mono);
+  min-width: 14px;
+}
+.crew [data-aboard='true'] {
+  color: #fff;
+}
+.crew svg {
+  color: var(--acid-green);
+}
+@media (max-width: 560px) {
+  .crew {
+    margin: 14px 0;
+    gap: 6px;
+  }
+}
+
+.stage[data-frozen='true'] .rabbit * {
+  animation-play-state: paused;
 }

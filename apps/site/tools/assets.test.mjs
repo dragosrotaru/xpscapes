@@ -34,7 +34,11 @@ test('Mirage travels alone and its picture, synths and rhythms share working con
   const { data, id } = await mirage()
   ok(data.length < 2500000)
   const item = await unpack(data, id)
-  ok([...item.files.keys()].every((name) => name.endsWith('.pal') || name === 'content/assets/apollo.glb'))
+  ok(
+    [...item.files.keys()].every(
+      (name) => name.endsWith('.pal') || name === 'content/assets/apollo.glb' || name === 'content/assets/intro.mp3',
+    ),
+  )
   const view = playback(item)
   try {
     const { texts, title, requires, language } = view.snapshot
@@ -55,6 +59,10 @@ test('Mirage travels alone and its picture, synths and rhythms share working con
     )
     equal(picture.models[0]?.name, 'assets/apollo')
     deepEqual(picture.slots.toSorted(), ['control/light', 'control/pulse', 'control/space'])
+    equal(view.snapshot.media['assets/intro'].kind, 'sound')
+    equal(lookup('prelude/voice')[1], 'assets/intro')
+    equal(lookup('prelude/veil')[0], 'synth/veil')
+    ok(patchOf(lookup('synth/veil'), { lookup, signals: {} }).sources.length)
     const bands = [...forms].filter(([name]) => name.startsWith('band/'))
     equal(bands.length, 12)
     for (const [name, [voice, ...options]] of bands) {

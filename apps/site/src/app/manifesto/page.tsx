@@ -31,7 +31,7 @@ export default function Manifesto() {
           Art will be free when we can make it, keep it and pass it on, on our own terms. That includes the freedom to
           keep a work private. A copy of someone’s voice gives you no right to speak for them.
         </p>
-        <h2>No more audience.</h2>
+        <h2>All is one.</h2>
         <p>
           The first Scape was a Roman bathhouse on a television. Peyton and Dragos made the music as they imagined the
           room. The sound changed the room. The room changed what they played.
@@ -40,7 +40,20 @@ export default function Manifesto() {
           Now imagine someone walking in. They remember a song. They hum it. By the time they leave, everyone in the
           room has made something together. Try drawing a line between the artist and the audience.
         </p>
-        <p className="lead">The value is the experience itself.</p>
+        <p>
+          We are merging our voices with machines. What language could we share that would let anyone make art? You
+          remember the rhythm of a train. You tap it on a table. The machine turns it into a skyline. Someone opens a
+          window in that skyline and plays your rhythm back to you.
+        </p>
+        <p>
+          That is the kind of language we want. No one has to learn to code to speak it. No one gets to decide what
+          everyone else can say in it. You keep your work and choose who can change it.
+        </p>
+        <p>
+          Art is subversive because anyone can imagine a different world and invite people into it. To survive the
+          singularity, we need billions of people doing just that.
+        </p>
+        <p className="lead">Artist and audience become one. The value is the experience itself.</p>
         <h2>An endless sea of conversations.</h2>
         <p>
           Give people an AI they choose, tools they can take apart and a way to recognize one another. A child can build
@@ -51,7 +64,6 @@ export default function Manifesto() {
           We want a more human internet. One where you can ask who made something, hear the idea that started it, decide
           who to trust and take your work with you when you leave.
         </p>
-        <p className="lead">What would you save?</p>
         <a className="button green" href="/">
           Enter the flood <Icon name="next" />
         </a>

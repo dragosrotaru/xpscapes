@@ -37,7 +37,7 @@ test('each MCP tool has a JSON object schema and describes its inputs', () => {
 })
 
 test('validates complete stories, including Unicode code point limits and musical boundaries', () => {
-  for (const world of ['stone', 'flood', 'signal', 'bloom']) {
+  for (const world of ['stone', 'flood', 'ark', 'signal', 'bloom']) {
     const input = draft({ world, title: '🎶'.repeat(48), line: '雨'.repeat(180), tempo: 50 })
     assert.deepEqual(validate(input), input)
   }

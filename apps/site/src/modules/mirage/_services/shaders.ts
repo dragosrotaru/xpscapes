@@ -5,6 +5,7 @@ uniform vec4 view; // Resolution, optical centre in pixels
 uniform vec4 clock; // Seconds, scale, kick, music level
 uniform vec4 pose; // Turn, tilt, light, tint from picture.pal
 uniform vec4 chapter; // Stone, flood, signal and bloom
+uniform float dawn;
 uniform vec2 field; // Tide, space
 #define TIME clock.x
 #define SIZE clock.y
@@ -125,7 +126,19 @@ void main(){
    col*=chapter.x;
  }
  float mask=1.-.91*smoothstep(.34,.84,abs(p.x));
- if(chapter.y>0.)col+=chapter.y*mask*storm(p);
+ if(chapter.y>0.){
+   vec3 rain=storm(p);
+   if(dawn>0.){
+     vec2 d=p-vec2(.199,.163);
+     float sun=length(d);
+     float haze=noise(p*vec2(5.,23.)-vec2(.13*TIME,0.));
+     float blaze=exp(-sun*4.8)*(.77+haze*.6);
+     vec3 horizon=vec3(1.,.31,.089)*blaze+vec3(.57,.093,.23)*exp(-abs(d.y)*5.);
+     vec3 disc=vec3(1.,.82,.46)*(1.-smoothstep(.17,.172,sun))*(.8+.2*smoothstep(.0,.3,fract(d.y*72.)));
+     rain+=dawn*(horizon+disc+vec3(.8,.34,.11)*pow(max(0.,1.-sun),14.));
+   }
+   col+=chapter.y*mask*rain;
+ }
  if(chapter.z>0.)col+=chapter.z*mask*surveillance(p);
  if(chapter.w>0.)col+=chapter.w*mask*aurora(p);
  col+=(hash(at)-.5)*.038;
@@ -426,6 +439,10 @@ void main(){
  ink+=vec3(.11,.73,1.)*horizon*(.18+.27*chop);
  ink+=vec3(.6,.95,1.)*(shine+.86*froth)*(.45+.65*foam);
  vec2 at=(gl_FragCoord.xy-view.zw)/SIZE;
+ if(dawn>0.){
+    float trail=exp(-abs(at.x-.21+.096*(chop-.5))*6.);
+    ink=mix(ink,vec3(.032,.06,.13)+trail*vec3(1.,.37,.13)*(.16+.77*chop)+vec3(1.,.78,.49)*(.9*froth+shine),.86*dawn);
+ }
  ink*=exp(-max(0.,-at.y-.18)*8.)*(1.-.9*smoothstep(.39,.83,abs(at.x)));
  float coverage=smoothstep(-1.4,-.87,water.z)*(1.-smoothstep(.76,1.25,abs(at.x)));
  outColor=vec4(ink,chapter.y*coverage*(.95+.05*froth));
