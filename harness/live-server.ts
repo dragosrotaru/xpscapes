@@ -74,8 +74,10 @@ function attach(middlewares: Connect.Server, host: string | boolean | undefined)
   const title = readTitle()
   let known = readAll()
   const listeners = new Set<ServerResponse>()
+  const session = new Map<string, string>()
 
   const tell = (change: Change): void => {
+    if (change.text !== undefined) session.delete(change.name)
     for (const listener of listeners) listener.write(`data: ${JSON.stringify(change)}\n\n`)
   }
 
@@ -127,6 +129,7 @@ function attach(middlewares: Connect.Server, host: string | boolean | undefined)
       texts: Object.fromEntries(known.texts),
       media: Object.fromEntries(known.media),
       addresses: addresses(),
+      session: Object.fromEntries(session),
     })
     if (request.method === 'GET' && url.pathname === '/all') {
       response.setHeader('Content-Type', 'application/json')
@@ -145,7 +148,10 @@ function attach(middlewares: Connect.Server, host: string | boolean | undefined)
       // This is also the catch-up point for clients reconnecting after missed file events.
       response.write('event: snapshot\ndata: ' + JSON.stringify(snapshot()) + '\n\n')
       listeners.add(response)
-      request.on('close', () => listeners.delete(response))
+      request.on('close', () => {
+        listeners.delete(response)
+        if (!listeners.size) session.clear()
+      })
       return
     }
     if (request.method === 'GET' && url.pathname.startsWith('/file/')) {
@@ -175,6 +181,22 @@ function attach(middlewares: Connect.Server, host: string | boolean | undefined)
       }
       response.writeHead(200, { ...headers, 'Content-Length': size })
       createReadStream(path).pipe(response)
+      return
+    }
+    // The TV and phone follow the current look. These three words never have a file path.
+    if (request.method === 'PUT' && url.pathname.startsWith('/session/')) {
+      const name = url.pathname.slice('/session/'.length)
+      if (!['scene', 'look/palette', 'look/change'].includes(name)) return send(400, 'bad session name')
+      body(request, 1024).then(
+        (value) => {
+          if (value && !NAME.test(value)) return send(400, 'bad session value')
+          if (value) session.set(name, value)
+          else session.delete(name)
+          tell({ name, session: value || null, from: url.searchParams.get('from') })
+          send(204)
+        },
+        () => send(413, 'too large'),
+      )
       return
     }
     if (url.pathname.startsWith('/entry/')) {
@@ -244,7 +266,7 @@ function attach(middlewares: Connect.Server, host: string | boolean | undefined)
       }
       if (request.method === 'DELETE') {
         rmSync(path, { force: true })
-        if (known.texts.delete(name)) tell({ name, text: null, from })
+        if (known.texts.delete(name) || session.has(name)) tell({ name, text: null, from })
         return send(204)
       }
     }

@@ -68,6 +68,18 @@ describe('live requests', () => {
     })
   })
 
+  it('shares playback with another screen without creating an entry', async () => {
+    const send = (key: string, body: string) =>
+      fetch(origin + '/live/session/' + key, { method: 'PUT', headers: { Origin: origin }, body })
+    expect((await send('scene', 'scene/sun')).status).toBe(204)
+    expect((await send('level', 'bad')).status).toBe(400)
+    const state = await (await fetch(origin + '/live/all')).json()
+    expect(state.session.scene).toBe('scene/sun')
+    expect(state.texts.scene).toBeUndefined()
+    expect(() => readFileSync(join(fixture.root, 'scene.pal'))).toThrow()
+    expect((await send('scene', '')).status).toBe(204)
+  })
+
   it('sets document protections on full files and byte ranges', async () => {
     for (const partial of [false, true]) {
       const response = await fetch(origin + '/live/file/art.svg', { headers: partial ? { Range: 'bytes=0-2' } : {} })

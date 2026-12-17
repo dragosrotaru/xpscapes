@@ -5,8 +5,15 @@ export type Snapshot = {
   texts: Record<string, string>
   media: Record<string, Media>
   addresses?: string[]
+  session?: Record<string, string>
 }
-export type Change = { name: string; text?: string | null; media?: Media | null; from?: string | null }
+export type Change = {
+  name: string
+  text?: string | null
+  session?: string | null
+  media?: Media | null
+  from?: string | null
+}
 type Edit = { name: string; before: string; after: string }
 type Listener = {
   snapshot: (all: Snapshot) => void
@@ -20,7 +27,7 @@ export interface ContentSource {
   events(listener: Listener): () => void
   keep(edit: Edit, expected: Record<string, string>): Promise<void>
   create(name: string, text: string): Promise<void>
-  set(name: string, text: string): Promise<void>
+  set(name: string, text: string, scope?: 'session'): Promise<void>
   remove(name: string): Promise<void>
 }
 
@@ -30,8 +37,15 @@ const exists = (name: string) => name + ' already exists. Choose another name.'
 /** Each live connection ignores its own echoes. A new snapshot fills gaps after a reconnect. */
 export function liveSource(): ContentSource {
   const id = Math.random().toString(36).slice(2)
-  async function write(name: string, options: RequestInit): Promise<void> {
-    const response = await fetch('/live/entry/' + name + '?from=' + id, options)
+  // Keep the order of a manual change, a transition and Stop across separate HTTP requests.
+  let pending = Promise.resolve()
+  function write(name: string, options: RequestInit, route = 'entry'): Promise<void> {
+    const result = pending.then(() => send(name, options, route))
+    pending = result.catch(() => {})
+    return result
+  }
+  async function send(name: string, options: RequestInit, route: string): Promise<void> {
+    const response = await fetch('/live/' + route + '/' + name + '?from=' + id, options)
     if (response.status === 412) throw new Error(exists(name))
     if (response.status === 409 && options.method === 'PATCH') throw new Error(conflict)
     if (!response.ok) throw new Error('Could not save ' + name + '.')
@@ -62,7 +76,7 @@ export function liveSource(): ContentSource {
         body: JSON.stringify({ before, after, expected }),
       }),
     create: (name, text) => write(name, { method: 'PUT', headers: { 'If-None-Match': '*' }, body: text }),
-    set: (name, text) => write(name, { method: 'PUT', body: text }),
+    set: (name, text, scope) => write(name, { method: 'PUT', body: text }, scope),
     remove: (name) => write(name, { method: 'DELETE' }),
   }
 }
@@ -70,9 +84,11 @@ export function liveSource(): ContentSource {
 /** A viewer edits its own copy. A second viewer can start again from the same snapshot. */
 export function memorySource(seed: Snapshot): ContentSource {
   const texts = new Map(Object.entries(seed.texts))
+  const session = new Map<string, string>()
   const listeners = new Set<Listener>()
   const change = (name: string, text: string | null) => {
     if (Object.hasOwn(seed.media, name)) throw new Error('A media file uses this name.')
+    session.delete(name)
     if (text === null) texts.delete(name)
     else texts.set(name, text)
     for (const listener of listeners) listener.change({ name, text })
@@ -80,7 +96,12 @@ export function memorySource(seed: Snapshot): ContentSource {
   return {
     mode: 'viewer',
     async all() {
-      return { title: seed.title, texts: Object.fromEntries(texts), media: structuredClone(seed.media) }
+      return {
+        title: seed.title,
+        texts: Object.fromEntries(texts),
+        media: structuredClone(seed.media),
+        session: Object.fromEntries(session),
+      }
     },
     events(listener) {
       listeners.add(listener)
@@ -95,8 +116,11 @@ export function memorySource(seed: Snapshot): ContentSource {
       if (texts.has(name)) throw new Error(exists(name))
       change(name, text.trim())
     },
-    async set(name, text) {
-      change(name, text.trim())
+    async set(name, text, scope) {
+      if (scope !== 'session') return change(name, text.trim())
+      if (text) session.set(name, text)
+      else session.delete(name)
+      for (const listener of listeners) listener.change({ name, session: text || null })
     },
     async remove(name) {
       change(name, null)

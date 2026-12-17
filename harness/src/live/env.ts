@@ -9,6 +9,7 @@ const WRITE_AFTER_MS = 60
 
 export class LiveEnv {
   private readonly texts = new Map<string, string>()
+  private readonly playback = new Map<string, string>()
   private readonly forms = new Map<string, Ast>()
   /** The file entries: the address of each image, 3D model and sound file of the Scape, by name. */
   private readonly files = new Map<string, Media>()
@@ -62,7 +63,8 @@ export class LiveEnv {
     env.unsubscribe = source.events({
       snapshot: (all) => env.sync(all),
       change: (change) => {
-        if (change.media !== undefined) env.applyMedia(change.name, change.media)
+        if (change.session !== undefined) env.applySession(change.name, change.session)
+        else if (change.media !== undefined) env.applyMedia(change.name, change.media)
         else if (!env.writes.has(change.name)) env.apply(change.name, change.text ?? null)
       },
       link: (up) => env.tellLink(up),
@@ -83,6 +85,8 @@ export class LiveEnv {
     for (const name of new Set([...this.texts.keys(), ...Object.keys(all.texts)])) {
       if (!this.writes.has(name)) this.apply(name, Object.hasOwn(all.texts, name) ? all.texts[name]! : null)
     }
+    for (const name of new Set([...this.playback.keys(), ...Object.keys(all.session ?? {})]))
+      this.applySession(name, all.session?.[name] ?? null)
     for (const name of new Set([...this.files.keys(), ...Object.keys(all.media)]))
       this.applyMedia(name, Object.hasOwn(all.media, name) ? all.media[name]! : null)
   }
@@ -96,7 +100,34 @@ export class LiveEnv {
     this.linkListeners.add(listener)
   }
 
+  private applySession(name: string, value: string | null): void {
+    if ((this.playback.get(name) ?? null) === value) return
+    if (value === null) this.playback.delete(name)
+    else this.playback.set(name, value)
+    this.revision++
+    for (const listener of this.listeners) listener(name)
+  }
+
+  /** Playback can change three words. The editor always reads and saves the authored text. */
+  playWord(name: 'scene' | 'look/change' | 'look/palette', value: string): void {
+    // Flush an earlier slider edit before sharing the next playback value.
+    if (this.writes.has(name)) {
+      clearTimeout(this.writes.get(name))
+      this.save(name)
+    }
+    this.applySession(name, value)
+    void this.source.set(name, value, 'session').catch((error) => this.fault(name, error))
+  }
+
+  endJourney(): void {
+    for (const name of this.playback.keys()) {
+      this.applySession(name, null)
+      void this.source.set(name, '', 'session').catch((error) => this.fault(name, error))
+    }
+  }
+
   private apply(name: string, text: string | null): void {
+    this.applySession(name, null)
     if (text === null) {
       if (!this.texts.delete(name)) return
       this.forms.delete(name)
@@ -169,7 +200,7 @@ export class LiveEnv {
   }
 
   readonly form = (name: string): Ast | undefined =>
-    this.trial?.name === name ? this.trial.form : this.forms.get(name)
+    this.trial?.name === name ? this.trial.form : (this.playback.get(name) ?? this.forms.get(name))
 
   /** A definition imported from another Scape must never replace an existing file. */
   async create(name: string, text: string) {
@@ -227,7 +258,7 @@ export class LiveEnv {
 
   /** An entry that holds one word, as `key` holds `a`. */
   word(name: string, fallback: string): string {
-    const form = this.forms.get(name)
+    const form = this.form(name)
     return typeof form === 'string' ? form : fallback
   }
 

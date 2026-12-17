@@ -13,7 +13,7 @@ import { LiveEnv } from '../live/env'
 import { pageSource } from '../live/source'
 import { BAND, hitAt, inPart, noteOf, numberOf, readInstrument, TRACK_OF } from '../live/band'
 import { PLAYERS, playerNumber, playerStarts, playerSteps, readPlayer, voiceOf, withSteps } from '../live/players'
-import { readSong, sceneOfPart, songNumbers } from '../live/song'
+import { followJourney, readSong, songNumbers } from '../live/song'
 import { barOf, fileOf, isDrum, patternName, readSound, rowText, slotOf, stepOf } from '../live/sound'
 import { openBus, type Message } from '../shared/bus'
 import {
@@ -217,12 +217,7 @@ async function start(): Promise<void> {
     const part = song.find((item) => (scope[item.name] ?? 0) > 0.5)?.name
     if (part !== undefined && part !== journeyPart) {
       journeyPart = part
-      const next = sceneOfPart(env, part)
-      if (next && env.word('scene', '') !== next.scene) {
-        if (next.change) env.set('look/change', next.change)
-        env.set('scene', next.scene)
-      }
-      if (next?.palette && env.word('look/palette', '') !== next.palette) env.set('look/palette', next.palette)
+      followJourney(env, part)
     }
     // The band. A row counts from the start of the part of the song, so it can be many bars long.
     const place = song.length > 0 ? Math.round((scope.partbar ?? 0) * STEPS) : tick.step
@@ -305,6 +300,7 @@ async function start(): Promise<void> {
     engine?.stop()
     playing = false
     journeyPart = undefined
+    env.endJourney()
     queuedSlot = null
     riseSince = null
     dropNext = false
@@ -835,7 +831,7 @@ async function start(): Promise<void> {
   function nextScene(): void {
     const scenes = surface.scenes
     if (scenes.length === 0) return
-    env.set('scene', scenes[(scenes.indexOf(env.word('scene', '')) + 1) % scenes.length]!)
+    env.playWord('scene', scenes[(scenes.indexOf(env.word('scene', '')) + 1) % scenes.length]!)
   }
 
   // One button for each entry under `scene/` and one for each under `palette/`. A new file gives a new button.

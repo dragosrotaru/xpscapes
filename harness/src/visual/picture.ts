@@ -72,7 +72,7 @@ export async function runPicture(
   /** The images and the models of the picture that is on the screen now. */
   let shown: readonly string[] = []
   let wanted = ''
-  let scene = env.text(SCENE)
+  let scene = env.word(SCENE, '')
 
   const build = (): void => {
     const root = env.form(PICTURE)
@@ -106,9 +106,9 @@ export async function runPicture(
     wanted = code
     const needed = picture.images.filter((name) => name !== '')
     // With a clash, the old picture would show the images of the new one in the fade: change with no fade.
-    const newScene = env.text(SCENE) !== scene
+    const newScene = env.word(SCENE, '') !== scene
     const fade = clash ? 0 : newScene ? SCENE_FADE_SECONDS : EDIT_FADE_SECONDS
-    scene = env.text(SCENE)
+    scene = env.word(SCENE, '')
     // A new scene comes with the effect that the entry `look/change` names: a melt, a zoom or a swirl.
     if (newScene) driver.startChange()
     renderer.load(code, fade).then(

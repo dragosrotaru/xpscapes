@@ -70,3 +70,14 @@ export function sceneOfPart(
   }
   return undefined
 }
+
+/** A part can select a new palette without repeating a transition into the same scene. */
+export function followJourney(env: LiveEnv, part: string): void {
+  const next = sceneOfPart(env, part)
+  if (!next) return
+  if (env.word('scene', '') !== next.scene) {
+    if (next.change) env.playWord('look/change', next.change)
+    env.playWord('scene', next.scene)
+  }
+  if (next.palette && env.word('look/palette', '') !== next.palette) env.playWord('look/palette', next.palette)
+}
