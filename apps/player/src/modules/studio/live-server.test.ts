@@ -70,6 +70,18 @@ describe('live requests', () => {
     await server?.close()
   })
 
+  it('serves no file of the checkout outside the player, the shared packages and the modules', async () => {
+    const checkout = join(import.meta.dirname, '..', '..', '..', '..', '..')
+    for (const path of ['content/tempo.pal', 'scape.pal', 'package.json', 'docs/concept.md'])
+      for (const query of ['', '?raw', '?import', '?url']) {
+        const response = await fetch(origin + '/@fs' + join(checkout, path) + query)
+        expect(response.status, path + query).toBe(403)
+      }
+    // The player imports this file of a shared package, so it still loads.
+    const shared = await fetch(origin + '/@fs' + join(checkout, 'packages', 'plugins', 'visuals', 'lib.wgsl') + '?raw')
+    expect(shared.status).toBe(200)
+  })
+
   it('turns off automatic CORS in the editor and preview', () => {
     expect(config.server?.cors).toBe(false)
     expect(config.preview?.cors).toBe(false)

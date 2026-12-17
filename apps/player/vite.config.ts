@@ -27,12 +27,18 @@ const pages = existsSync(screens)
       .map((id) => 'screens/' + id + '/index.html')
   : []
 
+// The development server reads only the player, the shared packages and the installed modules. It does not serve
+// the files of a Scape (content/) or any other file of the checkout: a page reads a Scape through the live
+// server, which asks for the key.
+const checkout = join(import.meta.dirname, '..', '..')
+const readable = [import.meta.dirname, join(checkout, 'packages'), join(checkout, 'node_modules')]
+
 export default defineConfig({
   plugins: [liveServer()],
   // Keep executable pages separate from private author files in content/.
   publicDir: '../../public',
   build: { rolldownOptions: { input: ['index.html', 'output.html', 'remote.html', ...pages] } },
   // A change in content/ must not load the page again: the app reads it through the live server.
-  server: { ...address, cors: false, watch: { ignored: ['**/content/**'] } },
+  server: { ...address, cors: false, fs: { strict: true, allow: readable }, watch: { ignored: ['**/content/**'] } },
   preview: { ...address, cors: false },
 })

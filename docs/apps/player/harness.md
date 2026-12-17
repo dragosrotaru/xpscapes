@@ -26,7 +26,7 @@ The key stops other programs on this computer. Without it, a program that is not
 
 The key has limits.
 
-- It guards the live server (`/live`). In a checkout, the development server also serves the files of the checkout for reading at `/@fs/`, with no key. A program on this computer that knows the path of the checkout can read them. It cannot change them.
+- It guards the live server (`/live`), which is the only way to the files of the Scape. The development server itself serves only the player, the shared packages and the installed modules. It serves no other file of the checkout.
 - `pnpm work:open` starts the browser with the address as an argument. For that moment another account on this computer can see the address in the list of running programs. Start `pnpm player` and put the printed address into the browser by hand to avoid this. You can put it into a page that is open: the page loads again with the key.
 - A program that runs as you can change the files directly, with or without the key.
 - After a new start of the player, an open page has an old key. Open the new address. The TV window takes the new key from the control window.
