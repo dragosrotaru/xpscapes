@@ -1,21 +1,35 @@
-# Local Git recovery drills
+# XP Scapes Node (`@xpscapes/node`)
 
-Run `pnpm git-service:test` with Git, Node and OpenSSH. From the project root on macOS or Linux, use the following command to include the locally stored Horse Dream branch.
+A self-hostable, accountless node implementing `xpscapes-node@1`:
 
-```sh
-XPS_DRILL_REPO="$PWD" pnpm git-service:test
+- **Identities** (`GET/POST /api/v1/identities`): verifies KERI-inspired hardware key logs (`verifyLog` + `compareLogs`), refuses rollbacks and conflicts, enforces hardware `sk-*` suites by default, and refreshes bare Git `xpscapes-signers` automatically on key rotation.
+- **Accountless Git + Static Mirrors** (`POST /api/v1/repos`, `/git/<name>.git/*`, `/mirrors/<name>.git/*`): pins the ownership `policy`, `project`, and `releaseBranch` inside the signed `xpscapes-repo-create@1` record, requires signed pushes (`git push --signed`) checked by `pre-receive`, caps push streams at 256 MiB, and updates a read-only dumb-HTTP mirror automatically.
+- **Signed `.scape` Releases** (`PUT /api/v1/repos/:name/packages/:manifestHex.scape`, `GET/POST /api/v1/repos/:name/releases`): streams packages up to 256 MiB only after verifying the detached `X-XP-Proof` header against the stored policy, enforces strict monotonic freshness (`first` / `next` / `same`, returning `409` on gap, rollback, or conflict), checks `git merge-base --is-ancestor` on `refs/heads/<branch>`, and serves immutable `.scape`, `.proof.json`, and preview `.trust.json` artifacts.
+- **Shared Expressions** (`GET /api/v1/expressions`, `GET /api/v1/expressions/:id`): indexes every valid `.pal` entry on publish strictly via `borrow(packageBytes, entry, { pin })` from `@xpscapes/scape-core/reuse` (`closure1:<sha256>` IDs only).
+- **Private Ciphertext-Only Vault CAS** (`PUT/GET /api/v1/vault/:id`): stores opaque `cipher1:` and `env1:` blobs after verifying the signed `xpscapes-vault-put@1` `X-XP-Auth` header and exact SHA-256 content hash. Never inspects plaintext.
+- **Public Catalog** (`GET /api/v1/catalog`): lists published repos, latest releases, mirror URLs, and preview `trustUrl`.
+
+## Run locally
+
+```bash
+XPS_NODE_DATA=/tmp/xps-node XPS_NODE_PORT=4180 node apps/node/src/server.ts
 ```
 
-The drills generate temporary keys. They use local files and servers on 127.0.0.1. Git reads the source branch and sends a copy to a temporary local server. The hybrid signing check runs only when OpenSSH lists `ssh-mldsa44-ed25519@openssh.com`.
+For TLS behind a custom domain or directly in Node, set `XPS_NODE_ORIGIN=https://node.example.com`, `XPS_NODE_TLS_CERT`, and `XPS_NODE_TLS_KEY`.
 
-## What the operator supplies
+## Run with Docker
 
-- `createRepository(root, name, {owners, signers, mirrors})` creates a bare repository. Use a new directory. The operator names one or more SSH principals for each full branch reference in `owners` and their public keys in `signers`. Each update needs a signed push. The hook requires a good signature, a known signer, the Git nonce status `OK` and permission for each updated reference. [Git checks the configured time window](https://git-scm.com/docs/git-config#Documentation/git-config.txt-receivecertNonceSlop) before it reports that status.
-- `mirrors` is an optional list of local directories. After a successful push the server copies the Git history to each directory and rebuilds its index. The hook uses Node and the installed location of `service.mjs`. A failed copy reports a warning. It does not undo an accepted push. Check the heads before recovery. Run `mirror(primary, target)` to retry a copy, with the full bare repository paths.
-- `serve(root)` runs the local Git endpoint. `serveStatic(folder)` reads the index and Git objects of the mirror. Each function returns a URL and a stop function.
+```bash
+docker compose -f apps/node/docker-compose.yml up --build
+```
 
-## Limits
+## Module layout
 
-Keep the directories private. A Git mirror carries repository history, including earlier versions of deleted files. Use a reviewed [package selection](../../harness/docs/viewer.md) to share a work. A push updates a branch. The [release check](../../harness/docs/viewer.md#check-owner-approval) verifies what the owners approved.
-
-The recovery drill uses independent directories on one computer. It starts a new server with a replacement public key that the operator supplies. It does not recover a lost secret key, prove physical custody or test a remote host.
+- `src/lib/` — configuration, HTTP body/response helpers, atomic temp-file + rename filesystem helpers
+- `src/modules/identities/` — key log validation, hardware check, storage, signer sync
+- `src/modules/repos/` — canonical `policy1:` computation, signed repo creation, bare Git + mirror setup
+- `src/modules/releases/` — streaming package staging, strict freshness & commit verification, static release artifacts
+- `src/modules/expressions/` — canonical `borrow()` `closure1:` indexing and lookup
+- `src/modules/vault/` — signed batch `vault-put` authorization and dumb ciphertext-hash CAS
+- `src/modules/git/` — smart HTTP (`git-http-backend` with 256 MiB cap) and read-only dumb-HTTP mirror
+- `src/modules/catalog/` — public catalog summary

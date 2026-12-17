@@ -1,0 +1,638 @@
+import { execFileSync, spawn } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { keyLine, verifyLog, type Signed } from '@xpscapes/protocol/keylog'
+import { encodeRecord, recordId } from '@xpscapes/protocol/record'
+import { encodeRelease, RELEASE_NAMESPACE, type Release } from '@xpscapes/protocol/release'
+import { inception, rotation, testKey, type TestKey } from '@xpscapes/protocol/testing'
+import { generateVaultKeyPair, openVaultObject, sealVaultObject } from '@xpscapes/protocol/vault'
+import { pack } from '@xpscapes/scape-core/package'
+import { openRelease } from '@xpscapes/scape-core/proof'
+import { borrow } from '@xpscapes/scape-core/reuse'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { startNode, type RunningNode } from './app.ts'
+import { encodeBase64 } from './lib/http.ts'
+import { computePolicyId, REPO_CREATE_NAMESPACE } from './modules/repos/_domain/policy.ts'
+import { VAULT_PUT_NAMESPACE } from './modules/vault/_domain/vault-auth.ts'
+
+const toWireLog = (log: readonly Signed[]) =>
+  log.map((entry) => ({
+    bytes: encodeBase64(entry.bytes),
+    signatures: entry.signatures,
+  }))
+
+function makeGitKey(
+  dir: string,
+  name: string,
+): { path: string; pubLine: string; sign: (msg: Uint8Array, ns: string) => string } {
+  const keyPath = join(dir, name)
+  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', keyPath])
+  const pubLine = keyLine(readFileSync(keyPath + '.pub', 'utf8'))
+  const sign = (msg: Uint8Array, ns: string): string => {
+    const file = join(dir, `msg-${Date.now()}-${Math.random().toString(16).slice(2)}`)
+    writeFileSync(file, msg)
+    execFileSync('ssh-keygen', ['-Y', 'sign', '-f', keyPath, '-n', ns, file])
+    const sig = readFileSync(file + '.sig', 'utf8')
+    rmSync(file, { force: true })
+    rmSync(file + '.sig', { force: true })
+    return sig
+  }
+  return { path: keyPath, pubLine, sign }
+}
+
+async function makeScapePackage(title: string, depth: string) {
+  const enc = new TextEncoder()
+  const files = new Map<string, Uint8Array<ArrayBuffer>>([
+    ['scape.pal', enc.encode(`(scape "${title}" :language 2)\n`)],
+    [
+      'content/words/swell.pal',
+      enc.encode(
+        `(define swell :length (bars 4) :depth (range 0 0.5 ${depth} 0.01) (- 0.5 (* depth (cos (* 2 pi (/ bars length))))))\n`,
+      ),
+    ],
+    ['content/scene.pal', enc.encode('(scene (rings (radius (swell))))\n')],
+  ])
+  return pack(files)
+}
+
+function runGit(
+  cwd: string,
+  args: string[],
+  env: Record<string, string> = {},
+): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('git', args, {
+      cwd,
+      env: {
+        PATH: process.env.PATH,
+        HOME: cwd,
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_TERMINAL_PROMPT: '0',
+        ...env,
+      },
+    })
+    let stdout = ''
+    let stderr = ''
+    child.stdout.on('data', (d: Buffer) => {
+      stdout += d.toString('utf8')
+    })
+    child.stderr.on('data', (d: Buffer) => {
+      stderr += d.toString('utf8')
+    })
+    child.on('error', reject)
+    child.on('close', (status) => resolve({ status, stdout, stderr }))
+  })
+}
+
+describe('xpscapes-node@1 hardened node service', () => {
+  const workDir = mkdtempSync(join(tmpdir(), 'xps-node-test-'))
+  let node: RunningNode
+  let strictNode: RunningNode
+  let tinyPushNode: RunningNode
+
+  let aliceSk: TestKey
+  let aliceRot: TestKey
+  let aliceGitKey: ReturnType<typeof makeGitKey>
+  let alicePerson: string
+  let aliceHead: string
+  let aliceLog: Signed[]
+
+  let attackerSk: TestKey
+  let attackerPerson: string
+  let attackerHead: string
+
+  beforeAll(async () => {
+    node = await startNode({
+      dataDir: join(workDir, 'node-data'),
+      host: '127.0.0.1',
+      port: 0,
+      requireHardware: true,
+    })
+    strictNode = await startNode({
+      dataDir: join(workDir, 'strict-data'),
+      host: '127.0.0.1',
+      port: 0,
+      requireHardware: true,
+    })
+    tinyPushNode = await startNode({
+      dataDir: join(workDir, 'tiny-push-data'),
+      host: '127.0.0.1',
+      port: 0,
+      requireHardware: false,
+      maxGitPushBytes: 64,
+    })
+
+    // Alice holds a hardware sk-ed25519 key (required suite) plus a real OpenSSH ed25519 key for git push --signed.
+    aliceSk = testKey('sk-ed25519')
+    aliceRot = testKey('sk-ed25519')
+    aliceGitKey = makeGitKey(workDir, 'alice_git_ed25519')
+    const gitTestKey: TestKey = {
+      publicKey: aliceGitKey.pubLine,
+      sign: (msg, ns) => aliceGitKey.sign(msg, ns),
+    }
+    const aliceEntry0 = await inception([aliceSk, gitTestKey], [aliceRot], ['sk-ssh-ed25519@openssh.com'])
+    aliceLog = [aliceEntry0]
+    const checkedAlice = await verifyLog(aliceLog)
+    if (checkedAlice.status !== 'valid') throw new Error(checkedAlice.reason)
+    alicePerson = checkedAlice.state.person
+    aliceHead = checkedAlice.state.head
+
+    // Attacker M also has a valid hardware identity registered on the node.
+    attackerSk = testKey('sk-ed25519')
+    const attackerRot = testKey('sk-ed25519')
+    const attackerEntry0 = await inception([attackerSk], [attackerRot], ['sk-ssh-ed25519@openssh.com'])
+    const checkedAttacker = await verifyLog([attackerEntry0])
+    if (checkedAttacker.status !== 'valid') throw new Error(checkedAttacker.reason)
+    attackerPerson = checkedAttacker.state.person
+    attackerHead = checkedAttacker.state.head
+
+    // Register Alice and Attacker M on the main node.
+    const r1 = await fetch(`${node.url}/api/v1/identities`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ log: toWireLog(aliceLog) }),
+    })
+    expect(r1.status).toBe(201)
+    const r2 = await fetch(`${node.url}/api/v1/identities`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ log: toWireLog([attackerEntry0]) }),
+    })
+    expect(r2.status).toBe(201)
+  })
+
+  afterAll(async () => {
+    await Promise.all([node?.stop(), strictNode?.stop(), tinyPushNode?.stop()])
+    rmSync(workDir, { recursive: true, force: true })
+  })
+
+  it('exposes /api/v1/health and /health with origin and configured limits', async () => {
+    for (const path of ['/api/v1/health', '/health']) {
+      const res = await fetch(`${node.url}${path}`)
+      expect(res.status).toBe(200)
+      const data = (await res.json()) as Record<string, unknown>
+      expect(data.ok).toBe(true)
+      expect(data.protocol).toBe('xpscapes-node@1')
+      expect(data.origin).toBe(node.origin)
+      expect(data.requireHardware).toBe(true)
+    }
+  })
+
+  it('refuses software-only key logs when requireHardware is true and blocks rollbacks & conflicts', async () => {
+    const swDev = testKey('ed25519')
+    const swNext = testKey('ed25519')
+    const swLog = [await inception([swDev], [swNext], ['ssh-ed25519'])]
+    const refused = await fetch(`${strictNode.url}/api/v1/identities`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ log: toWireLog(swLog) }),
+    })
+    expect(refused.status).toBe(400)
+
+    // Register a hardware identity, rotate it, then attempt rollback & conflicting fork.
+    const dev1 = testKey('sk-ed25519')
+    const rot1 = testKey('sk-ed25519')
+    const dev2 = testKey('sk-ed25519')
+    const rot2 = testKey('sk-ed25519')
+    const e0 = await inception([dev1], [rot1], ['sk-ssh-ed25519@openssh.com'])
+    const e1 = await rotation(e0, 1, rot1, [dev2], [rot2], { suites: ['sk-ssh-ed25519@openssh.com'] })
+    const e1Fork = await rotation(e0, 1, rot1, [dev1], [rot2], { suites: ['sk-ssh-ed25519@openssh.com'] })
+
+    const reg0 = await fetch(`${strictNode.url}/api/v1/identities`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ log: toWireLog([e0]) }),
+    })
+    expect(reg0.status).toBe(201)
+
+    const regSame = await fetch(`${strictNode.url}/api/v1/identities`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ log: toWireLog([e0]) }),
+    })
+    expect(regSame.status).toBe(200)
+
+    const reg1 = await fetch(`${strictNode.url}/api/v1/identities`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ log: toWireLog([e0, e1]) }),
+    })
+    expect(reg1.status).toBe(200)
+
+    const rollback = await fetch(`${strictNode.url}/api/v1/identities`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ log: toWireLog([e0]) }),
+    })
+    expect(rollback.status).toBe(409)
+
+    const conflict = await fetch(`${strictNode.url}/api/v1/identities`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ log: toWireLog([e0, e1Fork]) }),
+    })
+    expect(conflict.status).toBe(409)
+  })
+
+  it('pins policy + node origin on repo-create, blocks attacker policy hijack, enforces git commit + strict freshness + borrow()', async () => {
+    const policyBody = { owners: [alicePerson], threshold: 1, version: 1 }
+    const policyId = await computePolicyId(policyBody)
+    const policy = { id: policyId, ...policyBody }
+    const project = 'project1:0123456789abcdef0123456789abcdef'
+    const releaseBranch = 'branch1:main'
+
+    // 1. Wrong node origin is refused (prevents cross-node replay).
+    const wrongOriginBytes = encodeRecord({
+      v: 1,
+      kind: 'repo-create',
+      node: 'https://other-node.example',
+      issued: new Date().toISOString(),
+      name: 'aurora',
+      owner: alicePerson,
+      branch: 'main',
+      project,
+      releaseBranch,
+      policy,
+    })
+    const wrongOriginRes = await fetch(`${node.url}/api/v1/repos`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        recordBytesBase64: encodeBase64(wrongOriginBytes),
+        signer: {
+          key: aliceSk.publicKey,
+          keylog: aliceHead,
+          signature: aliceSk.sign(wrongOriginBytes, REPO_CREATE_NAMESPACE),
+        },
+      }),
+    })
+    expect(wrongOriginRes.status).toBe(403)
+
+    // 2. Valid repo-create pins policy, project, releaseBranch and creates bare repo + mirror.
+    const createBytes = encodeRecord({
+      v: 1,
+      kind: 'repo-create',
+      node: node.origin,
+      issued: new Date().toISOString(),
+      name: 'aurora',
+      owner: alicePerson,
+      branch: 'main',
+      project,
+      releaseBranch,
+      policy,
+    })
+    const createRes = await fetch(`${node.url}/api/v1/repos`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        recordBytesBase64: encodeBase64(createBytes),
+        signer: {
+          key: aliceSk.publicKey,
+          keylog: aliceHead,
+          signature: aliceSk.sign(createBytes, REPO_CREATE_NAMESPACE),
+        },
+      }),
+    })
+    expect(createRes.status).toBe(201)
+
+    // 3. Real git push --signed to smart HTTP + dumb-HTTP static mirror verification.
+    const localRepo = join(workDir, 'alice-aurora-src')
+    expect((await runGit(workDir, ['init', '--initial-branch=main', localRepo])).status).toBe(0)
+    expect((await runGit(localRepo, ['config', 'user.name', 'Alice'])).status).toBe(0)
+    expect((await runGit(localRepo, ['config', 'user.email', 'alice@example.invalid'])).status).toBe(0)
+    expect((await runGit(localRepo, ['config', 'gpg.format', 'ssh'])).status).toBe(0)
+    expect((await runGit(localRepo, ['config', 'user.signingkey', aliceGitKey.path])).status).toBe(0)
+    writeFileSync(join(localRepo, 'scape.pal'), '(scape "Aurora" :language 2)\n')
+    expect((await runGit(localRepo, ['add', 'scape.pal'])).status).toBe(0)
+    expect((await runGit(localRepo, ['commit', '-m', 'Initial Scape'])).status).toBe(0)
+    const commit0 = (await runGit(localRepo, ['rev-parse', 'HEAD'])).stdout.trim()
+
+    // Release naming commit0 BEFORE push must fail 409 (commit not on refs/heads/main).
+    const pkg0 = await makeScapePackage('Aurora', '0.35')
+    const rel0Record: Release = {
+      v: 1,
+      kind: 'release',
+      project,
+      branch: releaseBranch,
+      commit: { algorithm: 'sha1', id: commit0 },
+      manifest: pkg0.id,
+      previous: null,
+      sequence: 0,
+      policy: policyId,
+      policyVersion: 1,
+      signers: [{ person: alicePerson, keylog: aliceHead }],
+    }
+    const rel0Bytes = encodeRelease(rel0Record)
+    const rel0Proof = {
+      bytes: encodeBase64(rel0Bytes),
+      signatures: [
+        { person: alicePerson, key: aliceSk.publicKey, signature: aliceSk.sign(rel0Bytes, RELEASE_NAMESPACE) },
+      ],
+    }
+
+    const beforePushRes = await fetch(`${node.url}/api/v1/repos/aurora/releases`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ proof: rel0Proof, packageBase64: encodeBase64(pkg0.data) }),
+    })
+    expect(beforePushRes.status).toBe(409)
+
+    // Push commit0 with --signed -> succeeds and updates static mirror.
+    const push0 = await runGit(localRepo, ['push', '--signed', `${node.url}/git/aurora.git`, 'main'])
+    expect(push0.status).toBe(0)
+
+    // Clone from dumb-HTTP static mirror and confirm private files are blocked.
+    const mirrorClone = join(workDir, 'mirror-clone')
+    expect((await runGit(workDir, ['clone', `${node.url}/mirrors/aurora.git`, mirrorClone])).status).toBe(0)
+    expect(readFileSync(join(mirrorClone, 'scape.pal'), 'utf8')).toBe('(scape "Aurora" :language 2)\n')
+    expect((await fetch(`${node.url}/mirrors/aurora.git/config`)).status).toBe(404)
+    expect((await fetch(`${node.url}/mirrors/aurora.git/xpscapes-signers`)).status).toBe(404)
+
+    // 4. CLAUDE #1 REGRESSION: Attacker M tries to hijack Alice's repo with a spoofed policy {owners:[Alice,M],threshold:1}.
+    const spoofPolicyBody = { owners: [alicePerson, attackerPerson], threshold: 1, version: 1 }
+    const spoofPolicyId = await computePolicyId(spoofPolicyBody)
+    const hijackRecord: Release = {
+      v: 1,
+      kind: 'release',
+      project,
+      branch: releaseBranch,
+      commit: { algorithm: 'sha1', id: commit0 },
+      manifest: pkg0.id,
+      previous: null,
+      sequence: 0,
+      policy: spoofPolicyId,
+      policyVersion: 1,
+      signers: [{ person: attackerPerson, keylog: attackerHead }],
+    }
+    const hijackBytes = encodeRelease(hijackRecord)
+    const hijackProof = {
+      bytes: encodeBase64(hijackBytes),
+      signatures: [
+        {
+          person: attackerPerson,
+          key: attackerSk.publicKey,
+          signature: attackerSk.sign(hijackBytes, RELEASE_NAMESPACE),
+        },
+      ],
+    }
+    const hijackRes = await fetch(`${node.url}/api/v1/repos/aurora/releases`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ proof: hijackProof, packageBase64: encodeBase64(pkg0.data) }),
+    })
+    expect(hijackRes.status).toBe(403)
+
+    // 5. Streaming package upload PUT /packages/:manifestHex.scape requires valid X-XP-Proof before touching disk.
+    const manifestHex0 = pkg0.id.slice('sha256:'.length)
+    const unauthPut = await fetch(`${node.url}/api/v1/repos/aurora/packages/${manifestHex0}.scape`, {
+      method: 'PUT',
+      body: pkg0.data,
+    })
+    expect(unauthPut.status).toBe(401)
+
+    const attackerPut = await fetch(`${node.url}/api/v1/repos/aurora/packages/${manifestHex0}.scape`, {
+      method: 'PUT',
+      headers: { 'X-XP-Proof': encodeBase64(new TextEncoder().encode(JSON.stringify(hijackProof))) },
+      body: pkg0.data,
+    })
+    expect(attackerPut.status).toBe(403)
+
+    const goodPut = await fetch(`${node.url}/api/v1/repos/aurora/packages/${manifestHex0}.scape`, {
+      method: 'PUT',
+      headers: { 'X-XP-Proof': encodeBase64(new TextEncoder().encode(JSON.stringify(rel0Proof))) },
+      body: pkg0.data,
+    })
+    expect(goodPut.status).toBe(201)
+
+    // Publish seq 0 using ONLY { proof } (reads staged package!).
+    const pub0Res = await fetch(`${node.url}/api/v1/repos/aurora/releases`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ proof: rel0Proof }),
+    })
+    expect(pub0Res.status).toBe(201)
+    const pub0 = (await pub0Res.json()) as {
+      id: string
+      scapeUrl: string
+      proofUrl: string
+      trustUrl: string
+      expressions: string[]
+    }
+
+    // Idempotent duplicate returns 200.
+    const dup0 = await fetch(`${node.url}/api/v1/repos/aurora/releases`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ proof: rel0Proof }),
+    })
+    expect(dup0.status).toBe(200)
+
+    // Artifacts verify end-to-end with openRelease()!
+    const [scapeRes, proofRes, trustRes] = await Promise.all([
+      fetch(`${node.url}${pub0.scapeUrl}`),
+      fetch(`${node.url}${pub0.proofUrl}`),
+      fetch(`${node.url}${pub0.trustUrl}`),
+    ])
+    expect(scapeRes.status).toBe(200)
+    expect(proofRes.status).toBe(200)
+    expect(trustRes.status).toBe(200)
+    const scapeBuf = new Uint8Array(await scapeRes.arrayBuffer())
+    const opened = await openRelease(scapeBuf, await proofRes.text(), await trustRes.text())
+    expect(opened.release.id).toBe(pub0.id)
+    expect(opened.project).toBe(project)
+
+    // Shared expression closure1: IDs match borrow() bit-for-bit!
+    const expectedSwell = await borrow(pkg0.data, 'words/swell', { pin: pkg0.id })
+    expect(pub0.expressions).toContain(expectedSwell.id)
+    const exprRes = await fetch(`${node.url}/api/v1/expressions/${encodeURIComponent(expectedSwell.id)}`)
+    expect(exprRes.status).toBe(200)
+    const exprJson = (await exprRes.json()) as { id: string; entry: string; manifest: string }
+    expect(exprJson.id).toBe(expectedSwell.id)
+    expect(exprJson.entry).toBe('words/swell')
+    expect(exprJson.manifest).toBe(pkg0.id)
+
+    // Catalog lists aurora with latest release and trustUrl.
+    const catalogRes = await fetch(`${node.url}/api/v1/catalog`)
+    expect(catalogRes.status).toBe(200)
+    const catalog = (await catalogRes.json()) as { repos: { name: string; latest: { trustUrl: string } }[] }
+    expect(catalog.repos[0]?.name).toBe('aurora')
+    expect(catalog.repos[0]?.latest.trustUrl).toBe(pub0.trustUrl)
+
+    // 6. Strict freshness: gap (seq 2) -> 409; valid next (seq 1) -> 201; rollback (seq 0) -> 409.
+    const pkg1 = await makeScapePackage('Aurora v2', '0.45')
+    const rel0Id = await recordId('stmt1', rel0Bytes)
+
+    const gapRecord: Release = {
+      ...rel0Record,
+      manifest: pkg1.id,
+      previous: rel0Id,
+      sequence: 2,
+    }
+    const gapBytes = encodeRelease(gapRecord)
+    const gapRes = await fetch(`${node.url}/api/v1/repos/aurora/releases`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        proof: {
+          bytes: encodeBase64(gapBytes),
+          signatures: [
+            { person: alicePerson, key: aliceSk.publicKey, signature: aliceSk.sign(gapBytes, RELEASE_NAMESPACE) },
+          ],
+        },
+        packageBase64: encodeBase64(pkg1.data),
+      }),
+    })
+    expect(gapRes.status).toBe(409)
+
+    const nextRecord: Release = {
+      ...rel0Record,
+      manifest: pkg1.id,
+      previous: rel0Id,
+      sequence: 1,
+    }
+    const nextBytes = encodeRelease(nextRecord)
+    const nextRes = await fetch(`${node.url}/api/v1/repos/aurora/releases`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        proof: {
+          bytes: encodeBase64(nextBytes),
+          signatures: [
+            { person: alicePerson, key: aliceSk.publicKey, signature: aliceSk.sign(nextBytes, RELEASE_NAMESPACE) },
+          ],
+        },
+        packageBase64: encodeBase64(pkg1.data),
+      }),
+    })
+    expect(nextRes.status).toBe(201)
+
+    // Rollback to seq 0 must fail 409!
+    const rollbackRes = await fetch(`${node.url}/api/v1/repos/aurora/releases`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ proof: rel0Proof }),
+    })
+    expect(rollbackRes.status).toBe(409)
+  })
+
+  it('caps oversized git push bodies with 413', async () => {
+    const dev = testKey('ed25519')
+    const rot = testKey('ed25519')
+    const log = [await inception([dev], [rot], ['ssh-ed25519'])]
+    const checked = await verifyLog(log)
+    if (checked.status !== 'valid') throw new Error(checked.reason)
+    await fetch(`${tinyPushNode.url}/api/v1/identities`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ log: toWireLog(log) }),
+    })
+    const policyBody = { owners: [checked.state.person], threshold: 1 }
+    const policy = { id: await computePolicyId(policyBody), ...policyBody }
+    const createBytes = encodeRecord({
+      v: 1,
+      kind: 'repo-create',
+      node: tinyPushNode.origin,
+      issued: new Date().toISOString(),
+      name: 'capped',
+      owner: checked.state.person,
+      branch: 'main',
+      project: 'project1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      releaseBranch: 'branch1:main',
+      policy,
+    })
+    const createRes = await fetch(`${tinyPushNode.url}/api/v1/repos`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        recordBytesBase64: encodeBase64(createBytes),
+        signer: {
+          key: dev.publicKey,
+          keylog: checked.state.head,
+          signature: dev.sign(createBytes, REPO_CREATE_NAMESPACE),
+        },
+      }),
+    })
+    expect(createRes.status).toBe(201)
+
+    const hugeRes = await fetch(`${tinyPushNode.url}/git/capped.git/git-receive-pack`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-git-receive-pack-request' },
+      body: new Uint8Array(256),
+    })
+    expect(hugeRes.status).toBe(413)
+  })
+
+  it('stores and retrieves batch-authorized PQ vault ciphertext and envelopes with exact digest checks', async () => {
+    const aliceVaultKeys = generateVaultKeyPair('hybrid-mlkem1024-x25519@1')
+    const secret = new TextEncoder().encode('private family scape archive — zero plaintext on node')
+    const sealed = sealVaultObject(secret, [aliceVaultKeys.publicKey])
+
+    const issued = new Date().toISOString()
+    const expires = new Date(Date.now() + 10 * 60 * 1000).toISOString()
+    const authRecordBytes = encodeRecord({
+      v: 1,
+      kind: 'vault-put',
+      node: node.origin,
+      owner: alicePerson,
+      ids: [sealed.ciphertextId, sealed.envelopeId],
+      issued,
+      expires,
+    })
+    const authHeader = encodeBase64(
+      new TextEncoder().encode(
+        JSON.stringify({
+          recordBytesBase64: encodeBase64(authRecordBytes),
+          signer: {
+            key: aliceSk.publicKey,
+            keylog: aliceHead,
+            signature: aliceSk.sign(authRecordBytes, VAULT_PUT_NAMESPACE),
+          },
+        }),
+      ),
+    )
+
+    // Upload BOTH ciphertext + envelope under ONE single hardware-signed batch record!
+    const putCipher = await fetch(`${node.url}/api/v1/vault/${encodeURIComponent(sealed.ciphertextId)}`, {
+      method: 'PUT',
+      headers: { 'X-XP-Auth': authHeader },
+      body: Buffer.from(sealed.ciphertextBlob),
+    })
+    expect(putCipher.status).toBe(201)
+
+    const putEnv = await fetch(`${node.url}/api/v1/vault/${encodeURIComponent(sealed.envelopeId)}`, {
+      method: 'PUT',
+      headers: { 'X-XP-Auth': authHeader },
+      body: Buffer.from(sealed.keyEnvelope),
+    })
+    expect(putEnv.status).toBe(201)
+
+    // Tampered digest is refused (400).
+    const badBytes = new Uint8Array(sealed.ciphertextBlob)
+    badBytes[0] = (badBytes[0]! ^ 0xff) & 0xff
+    const tamperedPut = await fetch(`${node.url}/api/v1/vault/${encodeURIComponent(sealed.ciphertextId)}`, {
+      method: 'PUT',
+      headers: { 'X-XP-Auth': authHeader },
+      body: badBytes,
+    })
+    expect(tamperedPut.status).toBe(400)
+
+    // Unauthorized object ID not listed in authRecord.ids is refused (403).
+    const unauthId = 'cipher1:' + '0'.repeat(64)
+    const unauthPut = await fetch(`${node.url}/api/v1/vault/${encodeURIComponent(unauthId)}`, {
+      method: 'PUT',
+      headers: { 'X-XP-Auth': authHeader },
+      body: new Uint8Array([1, 2, 3]),
+    })
+    expect(unauthPut.status).toBe(403)
+
+    // Download opaque blobs and decrypt locally with ML-KEM-1024 + X25519 key pair!
+    const [gotCipher, gotEnv] = await Promise.all([
+      fetch(`${node.url}/api/v1/vault/${encodeURIComponent(sealed.ciphertextId)}`).then((r) => r.arrayBuffer()),
+      fetch(`${node.url}/api/v1/vault/${encodeURIComponent(sealed.envelopeId)}`).then((r) => r.arrayBuffer()),
+    ])
+    const plaintext = openVaultObject(new Uint8Array(gotCipher), new Uint8Array(gotEnv), aliceVaultKeys)
+    expect(new TextDecoder().decode(plaintext)).toBe('private family scape archive — zero plaintext on node')
+  })
+})

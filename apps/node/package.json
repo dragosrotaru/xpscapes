@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "start": "node src/server.ts",
-    "test": "node --test drills.test.mjs"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test drills.test.mjs && vitest run"
   },
   "dependencies": {
     "@xpscapes/protocol": "workspace:*",
