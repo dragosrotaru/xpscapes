@@ -1,0 +1,436 @@
+const csrf = document.querySelector('meta[name="xp-csrf"]')?.getAttribute('content') ?? ''
+let defaultNodeUrl = 'http://127.0.0.1:4180'
+
+function showToast(message) {
+  const el = document.getElementById('toast')
+  if (!el) return
+  el.textContent = message
+  el.classList.remove('hidden')
+  setTimeout(() => el.classList.add('hidden'), 4500)
+}
+
+async function api(path, options = {}) {
+  const method = options.method ?? 'GET'
+  const headers = { ...(options.headers ?? {}) }
+  if (method !== 'GET' && method !== 'HEAD') {
+    headers['X-XP-Token'] = csrf
+    headers['Content-Type'] = 'application/json'
+  }
+  const res = await fetch(path, { ...options, method, headers })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new Error(data.error ?? `Request failed (${res.status})`)
+  }
+  return data
+}
+
+function activateTab(name) {
+  for (const btn of document.querySelectorAll('.tab')) {
+    btn.classList.toggle('active', btn.dataset.tab === name)
+  }
+  for (const panel of document.querySelectorAll('.panel')) {
+    panel.classList.toggle('active', panel.id === `tab-${name}`)
+  }
+}
+
+for (const btn of document.querySelectorAll('.tab')) {
+  btn.addEventListener('click', () => {
+    const name = btn.dataset.tab
+    window.location.hash = name
+    activateTab(name)
+  })
+}
+
+function syncHashTab() {
+  const h = window.location.hash.replace(/^#/, '')
+  if (['identity', 'scapes', 'people', 'inbox', 'vault'].includes(h)) activateTab(h)
+}
+window.addEventListener('hashchange', syncHashTab)
+syncHashTab()
+
+async function refreshIdentity() {
+  const [id, doc] = await Promise.all([api('/api/identity'), api('/api/doctor')])
+  const strip = document.getElementById('status-strip')
+  if (strip) {
+    strip.textContent = id.initialized
+      ? `Signed in locally as ${id.config.displayName ?? id.person.slice(0, 18)} (${id.hasHardwareKey ? 'Hardware Key' : 'Software Key'})`
+      : 'No local key log yet — run xpscapes init or import your key log.'
+  }
+  if (id.config.defaultNode) defaultNodeUrl = id.config.defaultNode
+
+  const summary = document.getElementById('identity-summary')
+  if (summary) {
+    summary.replaceChildren()
+    const rows = [
+      ['Person ID', id.person ?? 'Not initialized'],
+      ['Key Log Head', id.head ?? '—'],
+      ['Suites', id.suites.join(', ') || '—'],
+      ['Home Folder', id.homeDir],
+    ]
+    for (const [k, v] of rows) {
+      const dt = document.createElement('dt')
+      dt.textContent = k
+      const dd = document.createElement('dd')
+      dd.textContent = v
+      summary.append(dt, dd)
+    }
+  }
+
+  const form = document.getElementById('config-form')
+  if (form) {
+    form.elements.displayName.value = id.config.displayName ?? ''
+    form.elements.primaryKeyPath.value = id.config.primaryKeyPath ?? ''
+    form.elements.defaultNode.value = id.config.defaultNode ?? defaultNodeUrl
+  }
+
+  const docList = document.getElementById('doctor-list')
+  if (docList) {
+    docList.replaceChildren()
+    for (const check of doc.checks) {
+      const li = document.createElement('li')
+      li.className = 'item'
+      const title = document.createElement('div')
+      title.className = 'item-title'
+      const badge = document.createElement('span')
+      badge.className = check.status === 'ok' ? 'pill-ok' : 'pill-warn'
+      badge.textContent = `[${check.status.toUpperCase()}] `
+      title.append(badge, `${check.tool} (${check.found ?? 'missing'})`)
+      const detail = document.createElement('div')
+      detail.className = 'muted'
+      detail.textContent = check.detail
+      li.append(title, detail)
+      docList.append(li)
+    }
+  }
+}
+
+async function refreshCheckpoints() {
+  const { checkpoints } = await api('/api/scapes/checkpoints')
+  const el = document.getElementById('checkpoints-list')
+  if (!el) return
+  el.replaceChildren()
+  if (!checkpoints.length) {
+    const empty = document.createElement('div')
+    empty.className = 'muted'
+    empty.textContent = 'No accepted Scape checkpoints yet.'
+    el.append(empty)
+    return
+  }
+  for (const cp of checkpoints) {
+    const div = document.createElement('div')
+    div.className = 'item'
+    div.textContent = `${cp.project} (${cp.branch}) — seq ${cp.sequence} — ${cp.manifest.slice(0, 24)}...`
+    el.append(div)
+  }
+}
+
+async function refreshContacts() {
+  const data = await api('/api/contacts')
+  const el = document.getElementById('contacts-list')
+  if (!el) return
+  el.replaceChildren()
+  if (!data.contacts.length) {
+    const empty = document.createElement('div')
+    empty.className = 'muted'
+    empty.textContent = 'No contacts saved yet.'
+    el.append(empty)
+    return
+  }
+  for (const c of data.contacts) {
+    const div = document.createElement('div')
+    div.className = 'item'
+    const title = document.createElement('div')
+    title.className = 'item-title'
+    title.textContent = c.displayName
+    const sub = document.createElement('div')
+    sub.className = 'muted'
+    sub.textContent = `${c.person} · seq ${c.seq}`
+    const btn = document.createElement('button')
+    btn.className = 'btn'
+    btn.type = 'button'
+    btn.textContent = 'Record In-Person Meeting'
+    btn.addEventListener('click', async () => {
+      try {
+        await api('/api/contacts/met', {
+          method: 'POST',
+          body: JSON.stringify({ subject: c.person, channel: 'in-person' }),
+        })
+        showToast(`Recorded in-person meeting with ${c.displayName}.`)
+        await refreshContacts()
+      } catch (err) {
+        showToast(err.message)
+      }
+    })
+    div.append(title, sub, btn)
+    el.append(div)
+  }
+}
+
+function renderOfferList(targetId, items) {
+  const el = document.getElementById(targetId)
+  if (!el) return
+  el.replaceChildren()
+  if (!items.length) {
+    const empty = document.createElement('div')
+    empty.className = 'muted'
+    empty.textContent = 'Nothing waiting here.'
+    el.append(empty)
+    return
+  }
+  for (const item of items) {
+    const div = document.createElement('div')
+    div.className = 'item'
+    const title = document.createElement('div')
+    title.className = 'item-title'
+    title.textContent = item.title ?? item.id.slice(0, 22)
+    const meta = document.createElement('div')
+    meta.className = 'muted'
+    meta.textContent = `By ${item.authorName} · via ${item.route}`
+    const muteBtn = document.createElement('button')
+    muteBtn.className = 'btn warn'
+    muteBtn.type = 'button'
+    muteBtn.textContent = 'Mute Locally'
+    muteBtn.addEventListener('click', async () => {
+      await api('/api/inbox/mute', { method: 'POST', body: JSON.stringify({ author: item.author }) })
+      showToast('Muted on this device only.')
+      await refreshInbox()
+    })
+    div.append(title, meta, muteBtn)
+    el.append(div)
+  }
+}
+
+async function refreshInbox() {
+  const data = await api('/api/inbox')
+  renderOfferList('inbox-follow', data.follow)
+  renderOfferList('inbox-introduced', data.introduced)
+  renderOfferList('inbox-showcase', data.showcase)
+}
+
+async function refreshVault() {
+  const data = await api('/api/vault')
+  const pkBox = document.getElementById('vault-pubkey-box')
+  if (pkBox) {
+    pkBox.textContent = `Vault Key: ${data.publicKey.id} (${data.publicKey.suite})`
+  }
+  const el = document.getElementById('vault-items')
+  if (!el) return
+  el.replaceChildren()
+  if (!data.items.length) {
+    const empty = document.createElement('div')
+    empty.className = 'muted'
+    empty.textContent = 'No encrypted items stored yet.'
+    el.append(empty)
+    return
+  }
+  for (const item of data.items) {
+    const div = document.createElement('div')
+    div.className = 'item'
+    const title = document.createElement('div')
+    title.className = 'item-title'
+    title.textContent = item.label
+    const meta = document.createElement('div')
+    meta.className = 'muted'
+    meta.textContent = `${item.ciphertextId.slice(0, 24)}... · ${item.cipherBytes} bytes`
+    const row = document.createElement('div')
+    row.className = 'row'
+    const openBtn = document.createElement('button')
+    openBtn.className = 'btn primary'
+    openBtn.type = 'button'
+    openBtn.textContent = 'Decrypt Locally'
+    openBtn.addEventListener('click', async () => {
+      try {
+        const res = await api('/api/vault/open', { method: 'POST', body: JSON.stringify({ itemId: item.id }) })
+        const pre = document.getElementById('vault-opened')
+        if (pre) {
+          pre.textContent = res.plaintextText
+          pre.classList.remove('hidden')
+        }
+      } catch (err) {
+        showToast(err.message)
+      }
+    })
+    const syncBtn = document.createElement('button')
+    syncBtn.className = 'btn accent'
+    syncBtn.type = 'button'
+    syncBtn.textContent = 'Sync Ciphertext to Node'
+    syncBtn.addEventListener('click', async () => {
+      try {
+        await api('/api/vault/sync-node', {
+          method: 'POST',
+          body: JSON.stringify({ itemId: item.id, nodeUrl: defaultNodeUrl }),
+        })
+        showToast(`Synced opaque ciphertext & PQ envelope to ${defaultNodeUrl}.`)
+        await refreshVault()
+      } catch (err) {
+        showToast(err.message)
+      }
+    })
+    row.append(openBtn, syncBtn)
+    div.append(title, meta, row)
+    el.append(div)
+  }
+}
+
+document.getElementById('config-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const fd = new FormData(e.currentTarget)
+  try {
+    await api('/api/identity/config', {
+      method: 'POST',
+      body: JSON.stringify({
+        displayName: String(fd.get('displayName') ?? ''),
+        primaryKeyPath: String(fd.get('primaryKeyPath') ?? ''),
+        defaultNode: String(fd.get('defaultNode') ?? ''),
+      }),
+    })
+    showToast('Saved local identity settings.')
+    await refreshIdentity()
+  } catch (err) {
+    showToast(err.message)
+  }
+})
+
+document.getElementById('register-node-btn')?.addEventListener('click', async () => {
+  const form = document.getElementById('config-form')
+  const nodeUrl = form?.elements.defaultNode.value || defaultNodeUrl
+  try {
+    await api('/api/identity/register-node', { method: 'POST', body: JSON.stringify({ nodeUrl }) })
+    showToast(`Registered verified key log on ${nodeUrl}.`)
+  } catch (err) {
+    showToast(err.message)
+  }
+})
+
+document.getElementById('catalog-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const nodeUrl = String(new FormData(e.currentTarget).get('nodeUrl') ?? '').replace(/\/+$/, '')
+  try {
+    const data = await api('/api/scapes/catalog', { method: 'POST', body: JSON.stringify({ nodeUrl }) })
+    const el = document.getElementById('catalog-list')
+    if (!el) return
+    el.replaceChildren()
+    for (const repo of data.repos ?? []) {
+      const div = document.createElement('div')
+      div.className = 'item'
+      const title = document.createElement('div')
+      title.className = 'item-title'
+      title.textContent = repo.latest ? `${repo.latest.title} (${repo.name})` : repo.name
+      const meta = document.createElement('div')
+      meta.className = 'muted'
+      meta.textContent = repo.latest
+        ? `Release #${repo.latest.sequence} · ${repo.latest.expressionCount} shared words`
+        : 'No signed release yet'
+      div.append(title, meta)
+      if (repo.latest) {
+        const btn = document.createElement('button')
+        btn.className = 'btn primary'
+        btn.type = 'button'
+        btn.textContent = 'Verify & Pin Checkpoint'
+        btn.addEventListener('click', async () => {
+          try {
+            const res = await api('/api/scapes/verify-remote', {
+              method: 'POST',
+              body: JSON.stringify({
+                scapeUrl: `${nodeUrl}${repo.latest.scapeUrl}`,
+                proofUrl: `${nodeUrl}${repo.latest.proofUrl}`,
+                trustUrl: `${nodeUrl}${repo.latest.trustUrl}`,
+                accept: true,
+              }),
+            })
+            showToast(`Verified and pinned ${res.title} (seq ${res.sequence}).`)
+            await refreshCheckpoints()
+          } catch (err) {
+            showToast(err.message)
+          }
+        })
+        div.append(btn)
+      }
+      el.append(div)
+    }
+  } catch (err) {
+    showToast(err.message)
+  }
+})
+
+document.getElementById('fetch-contact-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const fd = new FormData(e.currentTarget)
+  try {
+    await api('/api/contacts/fetch-node', {
+      method: 'POST',
+      body: JSON.stringify({
+        nodeUrl: String(fd.get('nodeUrl') ?? ''),
+        person: String(fd.get('person') ?? ''),
+        displayName: String(fd.get('displayName') ?? ''),
+      }),
+    })
+    showToast('Contact key log verified and saved.')
+    await refreshContacts()
+  } catch (err) {
+    showToast(err.message)
+  }
+})
+
+document.getElementById('discovery-preview-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const peer = String(new FormData(e.currentTarget).get('peer') ?? '')
+  try {
+    const preview = await api('/api/contacts/discovery/preview', {
+      method: 'POST',
+      body: JSON.stringify({ peer }),
+    })
+    const box = document.getElementById('discovery-preview-box')
+    if (box) {
+      const names = preview.reachablePeople.map((p) => p.displayName).join(', ') || 'None yet'
+      box.textContent = `${preview.explanation}\n\nKnown second-hop people: ${names}`
+    }
+  } catch (err) {
+    showToast(err.message)
+  }
+})
+
+document.getElementById('issue-discovery-btn')?.addEventListener('click', async () => {
+  const form = document.getElementById('discovery-preview-form')
+  const peer = form?.elements.peer.value ?? ''
+  try {
+    await api('/api/contacts/discovery', { method: 'POST', body: JSON.stringify({ peer }) })
+    showToast('Signed mutual discovery consent locally.')
+    await refreshContacts()
+  } catch (err) {
+    showToast(err.message)
+  }
+})
+
+document.getElementById('pull-inbox-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const nodeUrl = String(new FormData(e.currentTarget).get('nodeUrl') ?? '')
+  try {
+    const res = await api('/api/inbox/pull-node', { method: 'POST', body: JSON.stringify({ nodeUrl }) })
+    showToast(`Pulled ${res.added} new update(s) into your local inbox.`)
+    await refreshInbox()
+  } catch (err) {
+    showToast(err.message)
+  }
+})
+
+document.getElementById('seal-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const fd = new FormData(e.currentTarget)
+  try {
+    await api('/api/vault/seal', {
+      method: 'POST',
+      body: JSON.stringify({
+        label: String(fd.get('label') ?? ''),
+        plaintextText: String(fd.get('plaintextText') ?? ''),
+      }),
+    })
+    e.currentTarget.reset()
+    showToast('Encrypted locally with ML-KEM-1024 + X25519.')
+    await refreshVault()
+  } catch (err) {
+    showToast(err.message)
+  }
+})
+
+void Promise.all([refreshIdentity(), refreshCheckpoints(), refreshContacts(), refreshInbox(), refreshVault()])

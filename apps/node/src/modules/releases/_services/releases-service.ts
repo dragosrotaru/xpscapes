@@ -14,6 +14,7 @@ import type { StoredRepoMeta } from '../../repos/_domain/policy.ts'
 import type { ReposService } from '../../repos/_services/repos-service.ts'
 import {
   buildPreviewTrustObject,
+  decodeVerifiedRelease,
   parseWireProof,
   validateHex64,
   type ParsedProof,
@@ -23,6 +24,13 @@ import {
 import type { ReleasesRepo } from '../_repo/releases-repo.ts'
 
 const MAX_INLINE_PACKAGE_BYTES = 16 * 1024 * 1024
+const UPLOAD_TICKET_TTL_MS = 5 * 60 * 1000
+
+type UploadTicket = {
+  readonly repo: string
+  readonly manifestHex: string
+  readonly expiresAt: number
+}
 
 export class ReleasesService {
   private readonly repo: ReleasesRepo
@@ -30,6 +38,7 @@ export class ReleasesService {
   private readonly identities: IdentitiesService
   private readonly expressions: ExpressionsService
   private readonly maxPackageBytes: number
+  private readonly uploadTickets = new Map<string, UploadTicket>()
 
   constructor(options: {
     repo: ReleasesRepo
@@ -86,15 +95,7 @@ export class ReleasesService {
     expectedManifest?: string,
     checkpoint?: { id: string; sequence: number },
   ) {
-    if (parsed.claim.project !== meta.project || parsed.claim.branch !== meta.releaseBranch) {
-      throw new HttpError(
-        403,
-        `Release project/branch mismatch: repository pins ${meta.project} / ${meta.releaseBranch}.`,
-      )
-    }
-    if (parsed.claim.policyVersion !== meta.policy.version) {
-      throw new HttpError(403, 'Release policyVersion does not match the pinned repository policy.')
-    }
+    // Strict verify-before-parse: verify signatures over raw bytes against stored policy FIRST.
     const { logs, wireLogs } = await this.loadOwnerLogs(meta)
     const check = await verifyRelease(parsed.recordBytes, parsed.signatures, {
       logs,
@@ -105,7 +106,47 @@ export class ReleasesService {
     if (check.status !== 'verified' || !check.id || !check.manifest) {
       throw new HttpError(403, `Release verification failed (${check.status}): ${check.reason ?? 'incomplete proof'}`)
     }
-    return { check, wireLogs }
+    const claim = decodeVerifiedRelease(parsed.recordBytes)
+    if (claim.project !== meta.project || claim.branch !== meta.releaseBranch) {
+      throw new HttpError(
+        403,
+        `Release project/branch mismatch: repository pins ${meta.project} / ${meta.releaseBranch}.`,
+      )
+    }
+    if (claim.policyVersion !== meta.policy.version) {
+      throw new HttpError(403, 'Release policyVersion does not match the pinned repository policy.')
+    }
+    return { check, claim, wireLogs }
+  }
+
+  /**
+   * Authorizes a large `.scape` upload (up to 256 MiB) by verifying `{ proof }` in a JSON request body
+   * (avoiding 8 KiB / 16 KiB HTTP header limits for multi-owner PQ proofs) and issuing a short-lived upload ticket.
+   */
+  async createUploadTicket(
+    repoName: string,
+    body: unknown,
+  ): Promise<{ upload: string; manifest: string; manifestHex: string; expiresAt: string }> {
+    const meta = this.repos.get(repoName)
+    if (!meta) throw new HttpError(404, `Repository ${repoName} not found.`)
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw new HttpError(400, 'Expected JSON body { proof }.')
+    }
+    const parsedProof = parseWireProof((body as Record<string, unknown>).proof)
+    const { check } = await this.verifyProofAgainstStoredPolicy(meta, parsedProof)
+    const manifest = check.manifest!
+    const manifestHex = manifest.slice('sha256:'.length)
+
+    // Prune expired tickets
+    const now = Date.now()
+    for (const [k, ticket] of this.uploadTickets) {
+      if (ticket.expiresAt <= now) this.uploadTickets.delete(k)
+    }
+
+    const upload = randomBytes(16).toString('hex')
+    const expiresAt = now + UPLOAD_TICKET_TTL_MS
+    this.uploadTickets.set(upload, { repo: meta.name, manifestHex, expiresAt })
+    return { upload, manifest, manifestHex, expiresAt: new Date(expiresAt).toISOString() }
   }
 
   private verifyCommitReachable(meta: StoredRepoMeta, commit: { algorithm: 'sha1' | 'sha256'; id: string }): void {
@@ -133,33 +174,47 @@ export class ReleasesService {
   }
 
   /**
-   * Streams a raw `.scape` package (up to 256 MiB) to disk only AFTER verifying the detached
-   * `X-XP-Proof` header against the repository's stored ownership policy.
+   * Streams a raw `.scape` package (up to 256 MiB) to disk ONLY AFTER verifying either:
+   * - a short-lived `?upload=<id>` ticket from `POST /api/v1/repos/:name/uploads` (supports arbitrary-size PQ proofs), or
+   * - a compact `X-XP-Proof` header (for small single-key proofs under 8 KiB).
    */
   async stagePackageStream(
     repoName: string,
     manifestHex: string,
     req: IncomingMessage,
+    uploadTicketId?: string,
   ): Promise<{ manifest: string; bytes: number }> {
     const meta = this.repos.get(repoName)
     if (!meta) throw new HttpError(404, `Repository ${repoName} not found.`)
     const cleanHex = validateHex64(manifestHex, 'manifestHex')
     const expectedManifest = `sha256:${cleanHex}`
 
-    const rawProofHeader = req.headers['x-xp-proof']
-    if (typeof rawProofHeader !== 'string' || !rawProofHeader.length) {
-      throw new HttpError(401, 'Missing X-XP-Proof header (base64-encoded release proof JSON).')
+    if (uploadTicketId) {
+      const ticket = this.uploadTickets.get(uploadTicketId)
+      if (!ticket || ticket.expiresAt <= Date.now()) {
+        this.uploadTickets.delete(uploadTicketId)
+        throw new HttpError(403, 'Upload ticket is missing or expired. Request a new ticket from POST /uploads.')
+      }
+      if (ticket.repo !== meta.name || ticket.manifestHex !== cleanHex) {
+        throw new HttpError(403, 'Upload ticket is bound to a different repository or manifest digest.')
+      }
+      this.uploadTickets.delete(uploadTicketId)
+    } else {
+      const rawProofHeader = req.headers['x-xp-proof']
+      if (typeof rawProofHeader !== 'string' || !rawProofHeader.length) {
+        throw new HttpError(401, 'Provide ?upload=<ticket> from POST /uploads or an X-XP-Proof header.')
+      }
+      let parsedProofJson: unknown
+      try {
+        const decoded = decodeBase64Strict(rawProofHeader, 256 * 1024)
+        parsedProofJson = JSON.parse(new TextDecoder().decode(decoded)) as unknown
+      } catch (error) {
+        if (error instanceof HttpError) throw error
+        throw new HttpError(400, 'Malformed X-XP-Proof JSON header.')
+      }
+      const parsedProof = parseWireProof(parsedProofJson)
+      await this.verifyProofAgainstStoredPolicy(meta, parsedProof, expectedManifest)
     }
-    let parsedProofJson: unknown
-    try {
-      const decoded = decodeBase64Strict(rawProofHeader, 256 * 1024)
-      parsedProofJson = JSON.parse(new TextDecoder().decode(decoded)) as unknown
-    } catch (error) {
-      if (error instanceof HttpError) throw error
-      throw new HttpError(400, 'Malformed X-XP-Proof JSON header.')
-    }
-    const parsedProof = parseWireProof(parsedProofJson)
-    await this.verifyProofAgainstStoredPolicy(meta, parsedProof, expectedManifest)
 
     const targetPath = this.repo.stagedPackagePath(meta.name, cleanHex)
     const tempPath = `${targetPath}.tmp.${process.pid}.${randomBytes(8).toString('hex')}`
@@ -222,11 +277,16 @@ export class ReleasesService {
     const index = this.repo.getIndex(meta.name)
     const checkpoint = index.latest ? { id: index.latest.id, sequence: index.latest.sequence } : undefined
 
-    const { check, wireLogs } = await this.verifyProofAgainstStoredPolicy(meta, parsedProof, undefined, checkpoint)
+    const { check, claim, wireLogs } = await this.verifyProofAgainstStoredPolicy(
+      meta,
+      parsedProof,
+      undefined,
+      checkpoint,
+    )
 
     // Strict freshness: accept ONLY first (no checkpoint, seq 0, prev null), next, or same (idempotent 200).
     if (!checkpoint) {
-      if (parsedProof.claim.sequence !== 0 || parsedProof.claim.previous !== null) {
+      if (claim.sequence !== 0 || claim.previous !== null) {
         throw new HttpError(409, 'First release for a repository must have sequence 0 and previous null.')
       }
     } else if (check.freshness === 'same') {
@@ -238,7 +298,7 @@ export class ReleasesService {
       )
     }
 
-    this.verifyCommitReachable(meta, parsedProof.claim.commit)
+    this.verifyCommitReachable(meta, claim.commit)
 
     const manifestHex = check.manifest!.slice('sha256:'.length)
     let packageBytes: Uint8Array<ArrayBuffer>
@@ -291,7 +351,7 @@ export class ReleasesService {
       packageBytes,
       manifest: check.manifest!,
       releaseId: check.id!,
-      sequence: parsedProof.claim.sequence,
+      sequence: claim.sequence,
       repoName: meta.name,
       project: meta.project,
       branch: meta.releaseBranch,
@@ -300,11 +360,11 @@ export class ReleasesService {
     const entry: StoredReleaseEntry = {
       id: check.id!,
       releaseHex,
-      sequence: parsedProof.claim.sequence,
-      previous: parsedProof.claim.previous,
+      sequence: claim.sequence,
+      previous: claim.previous,
       manifest: check.manifest!,
       manifestHex,
-      commit: parsedProof.claim.commit,
+      commit: claim.commit,
       title,
       scapeBytes: packageBytes.byteLength,
       scapeUrl: `/api/v1/repos/${meta.name}/scapes/${releaseHex}.scape`,

@@ -1,0 +1,70 @@
+import { existsSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { ensurePrivateDir, readJsonIfExists, safeVaultJoin, writePrivateJsonAtomic } from '../../../lib/store.ts'
+import type { StoredContact, StoredDiscoveryRecord, StoredMetRecord } from '../_domain/social.ts'
+
+export class ContactsRepo {
+  readonly contactsDir: string
+  readonly metDir: string
+  readonly discoveryDir: string
+
+  constructor(homeDir: string) {
+    this.contactsDir = join(homeDir, 'contacts')
+    this.metDir = join(homeDir, 'records', 'met')
+    this.discoveryDir = join(homeDir, 'records', 'discovery')
+    ensurePrivateDir(this.contactsDir)
+    ensurePrivateDir(this.metDir)
+    ensurePrivateDir(this.discoveryDir)
+  }
+
+  getContact(personHex: string): StoredContact | null {
+    return readJsonIfExists<StoredContact>(safeVaultJoin(this.contactsDir, `${personHex}.json`))
+  }
+
+  saveContact(contact: StoredContact): void {
+    writePrivateJsonAtomic(safeVaultJoin(this.contactsDir, `${contact.personHex}.json`), contact)
+  }
+
+  listContacts(): StoredContact[] {
+    if (!existsSync(this.contactsDir)) return []
+    const out: StoredContact[] = []
+    for (const file of readdirSync(this.contactsDir)) {
+      if (!/^[0-9a-f]{64}\.json$/.test(file)) continue
+      const item = readJsonIfExists<StoredContact>(safeVaultJoin(this.contactsDir, file))
+      if (item) out.push(item)
+    }
+    return out.toSorted((a, b) => a.displayName.localeCompare(b.displayName))
+  }
+
+  saveMet(record: StoredMetRecord): void {
+    const hex = record.id.slice('stmt1:'.length)
+    writePrivateJsonAtomic(safeVaultJoin(this.metDir, `${hex}.json`), record)
+  }
+
+  listMets(): StoredMetRecord[] {
+    if (!existsSync(this.metDir)) return []
+    const out: StoredMetRecord[] = []
+    for (const file of readdirSync(this.metDir)) {
+      if (!/^[0-9a-f]{64}\.json$/.test(file)) continue
+      const item = readJsonIfExists<StoredMetRecord>(safeVaultJoin(this.metDir, file))
+      if (item) out.push(item)
+    }
+    return out
+  }
+
+  saveDiscovery(record: StoredDiscoveryRecord): void {
+    const hex = record.id.slice('stmt1:'.length)
+    writePrivateJsonAtomic(safeVaultJoin(this.discoveryDir, `${hex}.json`), record)
+  }
+
+  listDiscoveries(): StoredDiscoveryRecord[] {
+    if (!existsSync(this.discoveryDir)) return []
+    const out: StoredDiscoveryRecord[] = []
+    for (const file of readdirSync(this.discoveryDir)) {
+      if (!/^[0-9a-f]{64}\.json$/.test(file)) continue
+      const item = readJsonIfExists<StoredDiscoveryRecord>(safeVaultJoin(this.discoveryDir, file))
+      if (item) out.push(item)
+    }
+    return out
+  }
+}

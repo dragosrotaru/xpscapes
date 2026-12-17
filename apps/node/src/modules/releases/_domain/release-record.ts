@@ -13,7 +13,6 @@ export type WireProof = {
 export type ParsedProof = {
   readonly wire: WireProof
   readonly recordBytes: Uint8Array<ArrayBuffer>
-  readonly claim: Release
   readonly signatures: readonly ReleaseSignature[]
 }
 
@@ -82,6 +81,15 @@ export function parseWireProof(input: unknown): ParsedProof {
     }
     signatures.push({ person: s.person, key: s.key, signature: s.signature })
   }
+  // Verify-before-parse: do NOT decode recordBytes until verifyRelease() verifies the signatures.
+  return {
+    wire: { bytes: obj.bytes, signatures },
+    recordBytes,
+    signatures,
+  }
+}
+
+export function decodeVerifiedRelease(recordBytes: Uint8Array): Release {
   let claim: Release
   try {
     claim = decodeRecord(recordBytes) as unknown as Release
@@ -91,12 +99,7 @@ export function parseWireProof(input: unknown): ParsedProof {
   if (!claim || typeof claim !== 'object' || claim.v !== 1 || claim.kind !== 'release') {
     throw new HttpError(400, 'Proof bytes do not contain a v1 release record.')
   }
-  return {
-    wire: { bytes: obj.bytes, signatures },
-    recordBytes,
-    claim,
-    signatures,
-  }
+  return claim
 }
 
 export function buildPreviewTrustObject(options: {

@@ -154,12 +154,23 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
       return
     }
 
-    // Streaming package upload (up to 256 MiB, authorized via X-XP-Proof before disk write)
+    // Body-authorized package upload tickets (supports arbitrarily large multi-owner PQ proofs)
+    const uploadMatch = /^\/api\/v1\/repos\/([^/]+)\/uploads$/.exec(pathname)
+    if (req.method === 'POST' && uploadMatch) {
+      const repoName = decodeURIComponent(uploadMatch[1]!)
+      const body = await readJsonBody(req, config.maxJsonBytes)
+      const ticket = await releasesService.createUploadTicket(repoName, body)
+      sendJson(res, 201, ticket)
+      return
+    }
+
+    // Streaming package upload (up to 256 MiB, authorized via ?upload=<ticket> or X-XP-Proof before disk write)
     const pkgMatch = /^\/api\/v1\/repos\/([^/]+)\/packages\/([0-9a-f]{64})\.scape$/.exec(pathname)
     if (req.method === 'PUT' && pkgMatch) {
       const repoName = decodeURIComponent(pkgMatch[1]!)
       const manifestHex = pkgMatch[2]!
-      const result = await releasesService.stagePackageStream(repoName, manifestHex, req)
+      const uploadTicketId = url.searchParams.get('upload') ?? undefined
+      const result = await releasesService.stagePackageStream(repoName, manifestHex, req, uploadTicketId)
       sendJson(res, 201, result)
       return
     }
