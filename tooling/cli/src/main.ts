@@ -1,0 +1,98 @@
+/**
+ * `xpscapes`: one tool for a person who makes a Scape. It makes an identity from hardware keys, starts a new
+ * Scape folder, plays it during edits, borrows an expression, packs, signs, verifies and publishes a release.
+ *
+ * The tool never holds a key or a PIN. It asks `ssh-keygen` to sign, and it checks each signature with the same
+ * reader that the viewer uses before it writes or sends anything.
+ */
+import type { Command, Env } from './modules/shared/_domain/env.ts'
+import { EXIT, Failure, reason, wrongUse } from './modules/shared/_domain/failure.ts'
+import { VERSION } from './version.ts'
+
+type Entry = { summary: string; load: () => Promise<{ run: Command }> }
+
+/** The commands, in the order of a first use. Each one loads only when the person runs it. */
+export const COMMANDS: Readonly<Record<string, Entry>> = {
+  doctor: {
+    summary: 'Check this computer, your identity and the Scape in this folder.',
+    load: () => import('./modules/doctor/doctor.ts'),
+  },
+  init: {
+    summary: 'Make your identity from your keys.',
+    load: () => import('./modules/identity/init.ts'),
+  },
+  new: {
+    summary: 'Make a new Scape folder.',
+    load: () => import('./modules/scape/new.ts'),
+  },
+  dev: {
+    summary: 'Play the Scape in this folder while you edit it.',
+    load: () => import('./modules/dev/dev.ts'),
+  },
+  borrow: {
+    summary: 'Copy an expression from another Scape and keep a record of its source.',
+    load: () => import('./modules/borrow/borrow.ts'),
+  },
+  pack: {
+    summary: 'Write the package of this Scape.',
+    load: () => import('./modules/package/pack.ts'),
+  },
+  sign: {
+    summary: 'Approve a release of this Scape with your keys.',
+    load: () => import('./modules/release/sign.ts'),
+  },
+  verify: {
+    summary: 'Check a package and the approval of its owners.',
+    load: () => import('./modules/release/verify.ts'),
+  },
+  publish: {
+    summary: 'Send a signed release to a node.',
+    load: () => import('./modules/publish/publish.ts'),
+  },
+  delegate: {
+    summary: 'Let an agent key sign a limited number of drafts.',
+    load: () => import('./modules/delegate/delegate.ts'),
+  },
+}
+
+export function usage(): string {
+  const width = Math.max(...Object.keys(COMMANDS).map((name) => name.length))
+  return [
+    'xpscapes <command> [options]',
+    '',
+    ...Object.entries(COMMANDS).map(([name, { summary }]) => `  ${name.padEnd(width)}  ${summary}`),
+    '',
+    'Run xpscapes <command> --help for the options of a command.',
+  ].join('\n')
+}
+
+/** Runs one command line and gives its exit code. */
+export async function main(argv: readonly string[], env: Env): Promise<number> {
+  const [name, ...rest] = argv
+  if (name === undefined || name === 'help' || name === '--help' || name === '-h') {
+    env.io.out(usage())
+    return name === undefined ? EXIT.usage : EXIT.ok
+  }
+  if (name === '--version' || name === 'version') {
+    env.io.out(VERSION)
+    return EXIT.ok
+  }
+  const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined
+  if (!command) throw wrongUse(`xpscapes has no command ${name}.\n${usage()}`)
+  return (await command.load()).run(rest, env)
+}
+
+/** Runs a command line and turns a refusal into a message and an exit code. */
+export async function start(argv: readonly string[], env: Env): Promise<number> {
+  try {
+    return await main(argv, env)
+  } catch (error) {
+    if (error instanceof Failure) {
+      env.io.err(error.message)
+      return error.exit
+    }
+    const detail = env.vars.XPSCAPES_DEBUG && error instanceof Error && error.stack ? error.stack : reason(error)
+    env.io.err('xpscapes stopped on a fault: ' + detail)
+    return EXIT.failed
+  }
+}

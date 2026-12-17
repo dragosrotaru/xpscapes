@@ -1,0 +1,174 @@
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { verifyLog } from '../../deps.ts'
+import { start } from '../../main.ts'
+import { makeIdentity, testEnv, type TestEnv } from '../../testing.ts'
+import { readKeyLine } from './_domain/keys.ts'
+import { identityFiles, loadIdentity } from './_repo/home.ts'
+import { logFromJson } from './_schemas/keylog.ts'
+
+let t: TestEnv
+beforeEach(() => {
+  t = testEnv()
+})
+afterEach(() => t.cleanup())
+
+const pub = (path: string) => path + '.pub'
+
+describe('xpscapes init', () => {
+  it('makes an identity that each device signed, and keeps it private', async () => {
+    const a = t.hardware('a')
+    const b = t.hardware('b')
+    const pq = await t.hybrid('pq')
+    const paper = t.software('paper')
+    const argv = [
+      'init',
+      '--key',
+      a.path,
+      '--backup',
+      b.path,
+      '--recovery',
+      pub(paper.path),
+      '--label',
+      'Dana',
+      '--json',
+    ]
+    if (pq) argv.push('--pq', pq.path)
+    expect(await start(argv, t.env)).toBe(0)
+    const printed = JSON.parse(t.takeOut())
+    const files = identityFiles(t.env.home)
+    const log = logFromJson(JSON.parse(readFileSync(files.keylog, 'utf8')))
+    const checked = await verifyLog(log)
+    expect(checked.status).toBe('valid')
+    if (checked.status !== 'valid') return
+    expect(printed.person).toBe(checked.state.person)
+    expect(log[0]!.signatures).toHaveLength(pq ? 3 : 2)
+    expect(checked.state.entries[0]!.entry.devices).toEqual([a.line, b.line, ...(pq ? [pq.line] : [])])
+    expect(checked.state.entries[0]!.entry.suites).toEqual([a.type, ...(pq ? [pq.type] : [])])
+    // The recovery key is only a hash in the log, and it is no device.
+    expect(JSON.stringify(checked.state.entries[0]!.entry)).not.toContain(paper.line.split(' ')[1])
+    expect(JSON.parse(readFileSync(files.config, 'utf8'))).toMatchObject({
+      person: printed.person,
+      label: 'Dana',
+      primaryKeyPath: a.path,
+      backupKeyPath: b.path,
+      nodes: [],
+    })
+    expect(statSync(files.config).mode & 0o777).toBe(0o600)
+    expect(statSync(files.keylog).mode & 0o777).toBe(0o600)
+    expect(statSync(t.env.home).mode & 0o777).toBe(0o700)
+    expect((await loadIdentity(t.env.home)).state.person).toBe(printed.person)
+  })
+
+  it('never replaces an identity', async () => {
+    const first = await makeIdentity(t)
+    const before = readFileSync(identityFiles(t.env.home).keylog)
+    expect(await start(['init', '--key', t.hardware('c').path, '--recovery', pub(t.software('q').path)], t.env)).toBe(1)
+    expect(t.takeErr()).toContain(first.config.person)
+    expect(readFileSync(identityFiles(t.env.home).keylog).equals(before)).toBe(true)
+  })
+
+  it('needs a hardware key, unless the person accepts a key file', async () => {
+    const soft = t.software('soft')
+    const paper = t.software('paper')
+    expect(await start(['init', '--key', soft.path, '--recovery', pub(paper.path)], t.env)).toBe(1)
+    expect(t.takeErr()).toContain('not a hardware key')
+    expect(existsSync(t.env.home)).toBe(false)
+    expect(await start(['init', '--key', soft.path, '--recovery', pub(paper.path), '--software'], t.env)).toBe(0)
+  })
+
+  it('refuses a hardware key that gave a touch and no PIN, and writes nothing', async () => {
+    const touch = t.hardware('touch', 0x01)
+    expect(await start(['init', '--key', touch.path, '--recovery', pub(t.software('paper').path)], t.env)).toBe(1)
+    expect(t.takeErr()).toContain('PIN')
+    expect(existsSync(identityFiles(t.env.home).config)).toBe(false)
+  })
+
+  it('needs a recovery key that is no device', async () => {
+    const a = t.hardware('a')
+    expect(await start(['init', '--key', a.path], t.env)).toBe(1)
+    expect(t.takeErr()).toContain('recovery key')
+    expect(await start(['init', '--key', a.path, '--recovery', pub(a.path)], t.env)).toBe(1)
+    expect(t.takeErr()).toContain('cannot be a device key')
+    expect(
+      await start(['init', '--key', a.path, '--backup', a.path, '--recovery', pub(t.software('p').path)], t.env),
+    ).toBe(1)
+    expect(t.takeErr()).toContain('more than once')
+    expect(existsSync(identityFiles(t.env.home).config)).toBe(false)
+  })
+
+  it('warns when the private part of the recovery key is on this computer', async () => {
+    const a = t.hardware('a')
+    const paper = t.software('paper')
+    writeFileSync(paper.path, 'the private part')
+    expect(await start(['init', '--key', a.path, '--recovery', paper.path], t.env)).toBe(0)
+    const said = t.takeErr()
+    expect(said).toContain('private part of a recovery key is on this computer: ' + paper.path)
+    expect(said).not.toContain('the private part\n')
+  })
+
+  it('takes only a hybrid key as the post-quantum key, and only a plain address as a node', async () => {
+    const a = t.hardware('a')
+    const paper = pub(t.software('paper').path)
+    expect(await start(['init', '--key', a.path, '--recovery', paper, '--pq', t.software('s').path], t.env)).toBe(1)
+    expect(t.takeErr()).toContain('hybrid key')
+    expect(await start(['init', '--key', a.path, '--recovery', paper, '--node', 'http://example.org'], t.env)).toBe(2)
+    expect(t.takeErr()).toContain('https')
+    expect(
+      await start(['init', '--key', a.path, '--recovery', paper, '--node', 'https://node.example.org/'], t.env),
+    ).toBe(0)
+    expect((await loadIdentity(t.env.home)).config.nodes).toEqual(['https://node.example.org'])
+  })
+
+  it('shows the identity', async () => {
+    const identity = await makeIdentity(t)
+    expect(await start(['init', '--show', '--json'], t.env)).toBe(0)
+    const shown = JSON.parse(t.takeOut())
+    expect(shown.person).toBe(identity.config.person)
+    expect(shown.devices[0]).toMatchObject({ type: 'sk-ssh-ed25519@openssh.com', file: identity.config.primaryKeyPath })
+    expect(shown.devices[0].fingerprint).toMatch(/^SHA256:/)
+    expect(shown.recoveryKeys).toBe(1)
+  })
+
+  it('refuses a key log that was changed on disk', async () => {
+    await makeIdentity(t)
+    const file = identityFiles(t.env.home).keylog
+    const log = JSON.parse(readFileSync(file, 'utf8'))
+    log[0].signatures.reverse()
+    log[0].signatures[0] = log[0].signatures[0].replace(/[A-Za-z]/, (c: string) => (c === 'A' ? 'B' : 'A'))
+    writeFileSync(file, JSON.stringify(log))
+    expect(await start(['init', '--show'], t.env)).toBe(1)
+    expect(t.takeErr()).toContain('not valid')
+  })
+})
+
+const u32 = (n: number) => {
+  const b = Buffer.alloc(4)
+  b.writeUInt32BE(n)
+  return b
+}
+const str = (value: Buffer | string) => Buffer.concat([u32(Buffer.from(value).length), Buffer.from(value)])
+const hardwareLine = (application: string) => {
+  const type = 'sk-ssh-ed25519@openssh.com'
+  return type + ' ' + Buffer.concat([str(type), str(Buffer.alloc(32, 7)), str(application)]).toString('base64')
+}
+
+describe('a key file', () => {
+  it('reads the application of a hardware key and refuses a key of another application', () => {
+    expect(readKeyLine(hardwareLine('ssh:xpscapes') + ' my key', 'the key')).toMatchObject({
+      hardware: true,
+      application: 'ssh:xpscapes',
+      line: hardwareLine('ssh:xpscapes'),
+    })
+    expect(() => readKeyLine(hardwareLine('ssh:elsewhere'), 'the key')).toThrow('application=ssh:xpscapes')
+  })
+
+  it('refuses a line whose type is not the type inside the key, and an unknown key type', () => {
+    const good = hardwareLine('ssh:')
+    expect(() => readKeyLine('ssh-ed25519 ' + good.split(' ')[1], 'the key')).toThrow('not a public key')
+    const rsa =
+      'ssh-rsa ' +
+      Buffer.concat([str('ssh-rsa'), str(Buffer.alloc(3, 1)), str(Buffer.alloc(256, 1))]).toString('base64')
+    expect(() => readKeyLine(rsa, 'the key')).toThrow('key type ssh-rsa')
+  })
+})

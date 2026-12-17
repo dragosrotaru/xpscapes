@@ -136,6 +136,18 @@ importers:
         specifier: workspace:*
         version: link:../protocol
 
+  tooling/cli:
+    dependencies:
+      '@xpscapes/player':
+        specifier: workspace:*
+        version: link:../../apps/player
+      '@xpscapes/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      '@xpscapes/scape-core':
+        specifier: workspace:*
+        version: link:../../packages/scape-core
+
   tooling/workspace:
     dependencies:
       '@xpscapes/scape-core':

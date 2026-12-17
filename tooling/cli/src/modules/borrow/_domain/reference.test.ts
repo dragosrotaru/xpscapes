@@ -1,0 +1,103 @@
+import { createHash } from 'node:crypto'
+import { describe, expect, it } from 'vitest'
+import {
+  encodeReference,
+  latestDynamic,
+  readReference,
+  recordName,
+  type DynamicReference,
+  type StaticReference,
+} from './reference.ts'
+
+const still: StaticReference = {
+  mode: '@static',
+  entry: 'control/glow',
+  manifest: 'sha256:' + 'a'.repeat(64),
+  closure: 'closure1:' + 'b'.repeat(64),
+}
+const moving: DynamicReference = {
+  ...still,
+  mode: '@dynamic',
+  project: 'project1:dawn',
+  branch: 'branch1:main',
+  release: 'stmt1:' + 'c'.repeat(64),
+  sequence: 4,
+}
+
+const utf8 = (value: string) => new TextEncoder().encode(value)
+/** A file with any bytes, under the name that its hash gives. */
+const named = (value: string) => {
+  const bytes = utf8(value)
+  return { name: `borrow-${createHash('sha256').update(bytes).digest('hex')}.json`, bytes }
+}
+
+describe('the borrow record', () => {
+  it('has compact JSON with the fields in a fixed order and no final newline', () => {
+    expect(new TextDecoder().decode(encodeReference(still))).toBe(
+      `{"borrowed":true,"mode":"@static","entry":"control/glow","manifest":"${still.manifest}","closure":"${still.closure}"}`,
+    )
+    expect(new TextDecoder().decode(encodeReference(moving))).toBe(
+      `{"borrowed":true,"mode":"@dynamic","entry":"control/glow","manifest":"${still.manifest}",` +
+        `"closure":"${still.closure}","project":"project1:dawn","branch":"branch1:main","release":"${moving.release}","sequence":4}`,
+    )
+  })
+
+  it('reads back what it writes, under the name of its hash', () => {
+    for (const reference of [still, moving]) {
+      const bytes = encodeReference(reference)
+      expect(readReference(recordName(bytes), bytes)).toEqual(reference)
+    }
+  })
+
+  it('refuses a name that is not the hash of the bytes', () => {
+    const bytes = encodeReference(still)
+    expect(() => readReference('borrow-' + '0'.repeat(64) + '.json', bytes)).toThrow(/SHA-256/)
+    expect(() => readReference('borrow-1.json', bytes)).toThrow(/name/)
+  })
+
+  it('refuses another order, another spelling, a final newline, an extra or a missing field', () => {
+    const base = new TextDecoder().decode(encodeReference(still))
+    const cases = [
+      `{"mode":"@static","borrowed":true,"entry":"control/glow","manifest":"${still.manifest}","closure":"${still.closure}"}`,
+      base.replace('"control/glow"', '"control\\/glow"'),
+      base + '\n',
+      JSON.stringify(JSON.parse(base), null, 2),
+    ]
+    for (const value of cases) {
+      const file = named(value)
+      expect(() => readReference(file.name, file.bytes)).toThrow(/exact form/)
+    }
+    const extra = named(base.slice(0, -1) + ',"note":"x"}')
+    expect(() => readReference(extra.name, extra.bytes)).toThrow(/note is not known/)
+    const missing = named(JSON.stringify({ ...JSON.parse(base), closure: undefined }))
+    expect(() => readReference(missing.name, missing.bytes)).toThrow(/closure is missing/)
+    const half = named(base.slice(0, -1) + ',"project":"project1:dawn"}')
+    expect(() => readReference(half.name, half.bytes)).toThrow(/not known/)
+  })
+
+  it('refuses wrong values, bytes that are not JSON and a file that is too large', () => {
+    const bad = [
+      { ...still, borrowed: false },
+      { ...still, mode: '@later' },
+      { ...still, entry: '../escape' },
+      { ...still, manifest: 'sha256:short' },
+      { ...moving, sequence: -1 },
+      { ...moving, release: 'stmt1:nothing' },
+    ]
+    for (const value of bad) {
+      const file = named(JSON.stringify(value))
+      expect(() => readReference(file.name, file.bytes)).toThrow()
+    }
+    const broken = named('{"borrowed":')
+    expect(() => readReference(broken.name, broken.bytes)).toThrow(/not UTF-8 JSON/)
+    const large = named(' '.repeat(16 * 1024 + 1))
+    expect(() => readReference(large.name, large.bytes)).toThrow(/16 KiB/)
+  })
+
+  it('finds the record with the highest sequence of the same project, branch and entry', () => {
+    const later = { ...moving, sequence: 7 }
+    const other = { ...moving, branch: 'branch1:other', sequence: 9 }
+    expect(latestDynamic([still, later, moving, other], moving.project, moving.branch, moving.entry)).toBe(later)
+    expect(latestDynamic([still], moving.project, moving.branch, moving.entry)).toBeUndefined()
+  })
+})

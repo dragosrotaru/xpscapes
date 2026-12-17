@@ -1,0 +1,122 @@
+import { spawn } from 'node:child_process'
+import { accessSync, constants, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { delimiter, isAbsolute, join } from 'node:path'
+import { XPSCAPES_APPLICATIONS, readPublicKey, verifySignature } from '../../../deps.ts'
+import { Failure } from '../../shared/_domain/failure.ts'
+import type { Io } from '../../shared/_services/io.ts'
+import type { KeyFile } from '../_domain/keys.ts'
+
+/**
+ * Makes a signature in the OpenSSH format (SSHSIG) with the key of a file.
+ *
+ * The tool never holds a key, a PIN or a passphrase. The real signer starts `ssh-keygen`, and the key or the
+ * hardware token asks the person directly. A test gives a signer that uses test keys.
+ */
+export interface Signer {
+  sign(key: KeyFile, namespace: string, bytes: Uint8Array): Promise<string>
+}
+
+type Vars = Readonly<Record<string, string | undefined>>
+
+/** The `ssh-keygen` to use: `$XPSCAPES_SSH_KEYGEN`, or the first one in `PATH`. */
+export function findSshKeygen(vars: Vars): string {
+  const chosen = vars.XPSCAPES_SSH_KEYGEN
+  const names = process.platform === 'win32' ? ['ssh-keygen.exe', 'ssh-keygen'] : ['ssh-keygen']
+  const candidates = chosen
+    ? [chosen]
+    : (vars.PATH ?? '')
+        .split(delimiter)
+        .filter((dir) => isAbsolute(dir))
+        .flatMap((dir) => names.map((name) => join(dir, name)))
+  for (const candidate of candidates) {
+    try {
+      if (!isAbsolute(candidate)) continue
+      accessSync(candidate, constants.X_OK)
+      return candidate
+    } catch {
+      // Try the next folder.
+    }
+  }
+  throw new Failure(
+    chosen
+      ? `XPSCAPES_SSH_KEYGEN names ${chosen}, and no program is there.`
+      : 'ssh-keygen is not installed. Install OpenSSH 10.5 or later and run xpscapes doctor.',
+  )
+}
+
+/**
+ * The environment of `ssh-keygen`. It never reaches an agent that holds keys, and it never asks another
+ * program for the PIN: the person types it at the terminal.
+ */
+export function signingVars(vars: Vars): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {}
+  for (const [name, value] of Object.entries(vars)) {
+    if (value === undefined || ['SSH_AUTH_SOCK', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE'].includes(name)) continue
+    out[name] = value
+  }
+  out.SSH_ASKPASS_REQUIRE = 'never'
+  return out
+}
+
+/** The signer for real keys. */
+export function sshKeygenSigner(options: { vars: Vars; terminal: boolean; io: Io }): Signer {
+  let program: string | undefined
+  return {
+    async sign(key, namespace, bytes) {
+      if (key.hardware && !options.terminal)
+        throw new Failure(
+          'A hardware key signs only for a person at a terminal. Run this command yourself in a terminal.',
+        )
+      program ??= findSshKeygen(options.vars)
+      const dir = mkdtempSync(join(tmpdir(), 'xpscapes-sign-'))
+      try {
+        const message = join(dir, 'message')
+        writeFileSync(message, bytes, { flag: 'wx', mode: 0o600 })
+        if (key.hardware) options.io.err(`Sign with ${key.path}: give the PIN, then touch the key.`)
+        const failure = await new Promise<string | undefined>((resolve) => {
+          const child = spawn(program!, ['-Y', 'sign', '-f', key.path, '-n', namespace, message], {
+            env: signingVars(options.vars),
+            // A hardware key talks to the person. A key file can ask for its passphrase on the terminal itself.
+            stdio: key.hardware ? 'inherit' : ['ignore', 'ignore', 'pipe'],
+          })
+          let stderr = ''
+          child.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
+            if (stderr.length < 4096) stderr += chunk
+          })
+          child.once('error', (error) => resolve(error.message))
+          child.once('close', (code) => {
+            const last = stderr.trim().split('\n').at(-1) ?? ''
+            resolve(code === 0 ? undefined : last || `ssh-keygen stopped with code ${code}.`)
+          })
+        })
+        if (failure !== undefined) throw new Failure(`The key ${key.path} did not sign: ${failure}`)
+        return readFileSync(message + '.sig', 'utf8')
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    },
+  }
+}
+
+/**
+ * Signs, then checks the signature exactly as a reader will: the right key, the right purpose and, for a
+ * hardware key, a touch and a PIN. Nothing that fails this check leaves the tool.
+ */
+export async function signChecked(signer: Signer, key: KeyFile, namespace: string, bytes: Uint8Array): Promise<string> {
+  const signature = await signer.sign(key, namespace, bytes)
+  const result = await verifySignature(signature, bytes, {
+    namespace,
+    key: readPublicKey(key.line).blob,
+    application: XPSCAPES_APPLICATIONS,
+    present: true,
+    verified: true,
+  })
+  if (result.status === 'valid') return signature
+  if (result.status === 'unsupported')
+    throw new Failure(`This Node cannot check the signature of ${key.path}: ${result.reason} Use Node 24.7 or later.`)
+  const hint = /PIN/.test(result.reason)
+    ? ' Make the hardware key again with -O verify-required, so that it asks for the PIN.'
+    : ''
+  throw new Failure(`The signature of ${key.path} is not good: ${result.reason}${hint}`)
+}
