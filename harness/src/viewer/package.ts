@@ -1,5 +1,5 @@
 import { header } from '../core/header.ts'
-import { FILE_TYPES, NAME, mediaKind, type Media } from '../live/media.ts'
+import { FILE_TYPES, NAME, mediaKind, svgImage, type Media } from '../live/media.ts'
 import type { Snapshot } from '../live/source.ts'
 
 const codec = new TextEncoder()
@@ -150,7 +150,9 @@ export function playback(item: Awaited<ReturnType<typeof unpack>>) {
   const fields = header(utf8.decode(file))
   const media: Record<string, Media> = Object.create(null)
   const texts: Record<string, string> = Object.create(null)
-  const close = () => Object.values(media).forEach(({ url }) => URL.revokeObjectURL(url))
+  const close = () => {
+    for (const { url } of Object.values(media)) if (url.startsWith('blob:')) URL.revokeObjectURL(url)
+  }
   try {
     for (const [path, body] of item.files) {
       if (!path.startsWith('content/')) continue
@@ -158,7 +160,7 @@ export function playback(item: Awaited<ReturnType<typeof unpack>>) {
       if (ext === '.pal') texts[name] = utf8.decode(body).trim()
       else {
         const mime = FILE_TYPES[ext]!
-        const url = URL.createObjectURL(new Blob([body], { type: mime }))
+        const url = mime === FILE_TYPES['.svg'] ? svgImage(body) : URL.createObjectURL(new Blob([body], { type: mime }))
         media[name] = { url, mime, kind: mediaKind(mime) }
       }
     }

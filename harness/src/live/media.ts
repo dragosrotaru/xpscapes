@@ -53,3 +53,16 @@ export function mediaKind(mime: string): MediaKind {
       throw new Error('Unknown media type: ' + mime)
   }
 }
+
+export const SVG_PREFIX = 'data:image/svg+xml;base64,'
+
+/** Keep SVG as an image. Do not give it a document URL on the origin of the viewer. */
+export function svgImage(bytes: Uint8Array) {
+  // Complete triples keep base64 padding in the final block only.
+  const block = 3 * 8192
+  const chunks = [SVG_PREFIX]
+  for (let i = 0; i < bytes.length; i += block) {
+    chunks.push(btoa(String.fromCharCode(...bytes.subarray(i, i + block))))
+  }
+  return chunks.join('')
+}
