@@ -343,7 +343,30 @@ async function refreshVault() {
         showToast(err.message)
       }
     })
-    row.append(openBtn, syncBtn)
+    const rewrapBtn = document.createElement('button')
+    rewrapBtn.className = 'btn'
+    rewrapBtn.type = 'button'
+    rewrapBtn.textContent = 'Re-wrap to Checked Contacts'
+    rewrapBtn.addEventListener('click', async () => {
+      try {
+        const checked = [...document.querySelectorAll('#vault-recipients-list input[name="recipientPerson"]:checked')]
+          .map((input) => input.value)
+          .filter(Boolean)
+        await api('/api/vault/rewrap', {
+          method: 'POST',
+          body: JSON.stringify({ itemId: item.id, recipientPersons: checked }),
+        })
+        showToast(
+          checked.length
+            ? `Re-wrapped key envelope for you + ${checked.length} PQ contact(s) without changing cipher1:.`
+            : 'Re-wrapped key envelope for your device only (removed other recipients).',
+        )
+        await refreshVault()
+      } catch (err) {
+        showToast(err.message)
+      }
+    })
+    row.append(openBtn, syncBtn, rewrapBtn)
     div.append(title, meta, row)
     el.append(div)
   }

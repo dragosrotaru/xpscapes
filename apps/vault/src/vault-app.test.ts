@@ -572,6 +572,30 @@ describe('apps/vault local companion & end-to-end node integration', () => {
       'Sealed directly to Bob via imported PQ Identity Card!',
     )
 
+    // Re-wrap the existing item for Alice ONLY -> cipher1: stays identical, env1: changes, Alice opens, Bob cannot!
+    const rewrapRes = await authedPost(aliceVault, '/api/vault/rewrap', {
+      itemId: sealed.id,
+      recipientPersons: [],
+    })
+    expect(rewrapRes.status).toBe(200)
+    const rewrapped = (await rewrapRes.json()) as { id: string; ciphertextId: string; envelopeId: string }
+    expect(rewrapped.ciphertextId).toBe(sealed.ciphertextId)
+    expect(rewrapped.envelopeId).not.toBe(sealed.envelopeId)
+    expect(
+      (await authedPost(aliceVault, '/api/vault/sync-node', { itemId: sealed.id, nodeUrl: node.url })).status,
+    ).toBe(200)
+    const aliceReopened = await authedPost(aliceVault, '/api/vault/open', { itemId: sealed.id })
+    expect(aliceReopened.status).toBe(200)
+    expect(((await aliceReopened.json()) as { plaintextText: string }).plaintextText).toBe(
+      'Sealed directly to Bob via imported PQ Identity Card!',
+    )
+    const bobRevokedOpen = await authedPost(bobVault, '/api/vault/open', {
+      ciphertextId: rewrapped.ciphertextId,
+      envelopeId: rewrapped.envelopeId,
+      nodeUrl: node.url,
+    })
+    expect(bobRevokedOpen.status).toBeGreaterThanOrEqual(400)
+
     // 3. Contract 1 CLI identity/config.json strict schema round-trip + label-only contact guard
     const cliConfig = JSON.parse(readFileSync(join(aliceVault.homeDir, 'identity', 'config.json'), 'utf8')) as Record<
       string,
