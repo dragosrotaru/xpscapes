@@ -8,7 +8,7 @@ export const metadata: Metadata = {
   metadataBase: new URL('https://xpscapes.com'),
   title: { default: 'XP SCAPES', template: '%s · XP SCAPES' },
   description:
-    'Step into a story, turn your words into music and pass your world on. Make a Scape by hand or with your own AI.',
+    'XP Scapes is a medium for sharing living software. Make a Scape out of words, images, music, code or an idea of your own.',
   openGraph: {
     images: [{ url: '/mirage.webp', width: 1800, height: 1080, alt: 'The head of Apollo in a field of neon light' }],
   },

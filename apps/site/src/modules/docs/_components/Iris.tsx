@@ -5,7 +5,7 @@ import { Icon } from '@/app/Icons'
 import { Player, type Selection } from '@/modules/player/_components/Player'
 import { Synth } from '../../../../../../packages/plugins/synthesis/synth.ts'
 import { archive, cutoff, defaults, iris, notes, type Iris } from '../_domain/iris'
-import { Snippet } from './Tools'
+import { Snippet, download } from './Tools'
 import s from './Guide.module.css'
 
 type Lesson = { piece: Iris; set: (settings: typeof defaults) => void }
@@ -190,14 +190,6 @@ export function Files() {
       )}
     </div>
   )
-}
-
-function download(file: File) {
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(file)
-  a.download = file.name
-  a.click()
-  setTimeout(() => URL.revokeObjectURL(a.href), 30000)
 }
 
 export function PackageLab() {

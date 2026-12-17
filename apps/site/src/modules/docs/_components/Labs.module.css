@@ -1,0 +1,133 @@
+.lab {
+  margin: 26px 0;
+  border: 1px solid #413c51;
+  border-radius: 14px;
+  background: radial-gradient(ellipse at 20% -30%, #422b5b66, transparent 72%), #19191f;
+  overflow: hidden;
+}
+.caption {
+  padding: 22px 24px 0;
+  color: #edbcdf;
+  font: 500 12px/1.6 var(--mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.journey,
+.facts,
+.choices {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 14px;
+  padding: 18px 24px 24px;
+}
+.lab button {
+  border: 1px solid #494556;
+  border-radius: 9px;
+  padding: 10px 13px;
+  background: #131219;
+  color: #d7d4e4;
+}
+.lab button[aria-pressed='true'] {
+  border-color: var(--acid-green);
+  color: var(--acid-green);
+  background: #c1ff000e;
+}
+.lab button:hover {
+  border-color: #e4dcea;
+}
+.journey button {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+  position: relative;
+  padding: 16px 2px 10px;
+  line-height: 1.4;
+}
+.journey svg {
+  margin-bottom: 8px;
+}
+.journey button span {
+  font-size: 14px;
+  color: #bcb8cc;
+}
+.journey button:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  right: -15px;
+  top: 50%;
+  width: 14px;
+  height: 1px;
+  background: #787186;
+}
+.result {
+  padding: 20px 24px;
+  border-top: 1px solid #383643;
+  background: #121218;
+}
+.result strong {
+  font-weight: 600;
+  font-size: 1.08em;
+}
+.result p {
+  margin: 5px 0 0;
+  max-width: 70ch;
+}
+.result a {
+  display: inline-block;
+  margin-top: 12px;
+  color: var(--acid-green);
+}
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 15px;
+}
+.facts {
+  grid-template-columns: 1fr 1fr;
+}
+.facts label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+}
+.facts input {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: var(--acid-green);
+  margin: 0;
+}
+@media (max-width: 680px) {
+  .caption {
+    padding: 16px 16px 0;
+  }
+  .choices,
+  .facts,
+  .journey,
+  .result {
+    padding: 16px;
+  }
+  .facts {
+    grid-template-columns: 1fr;
+  }
+  .journey {
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .journey button {
+    padding: 10px 4px;
+  }
+  .journey svg {
+    height: 28px;
+    margin-bottom: 3px;
+  }
+  .journey button:not(:last-child)::after {
+    display: none;
+  }
+  .choices button {
+    font-size: 14px;
+    padding: 7px 9px;
+  }
+}

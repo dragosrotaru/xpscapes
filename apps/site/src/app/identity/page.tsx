@@ -11,31 +11,25 @@ export default function Identity() {
       </p>
       <h1>Sign your work.</h1>
       <p className="lead">
-        Your identity travels with your Scapes. People who know your public ID can check your signature wherever they
-        find a copy.
+        People who have your public ID can check your signed key history. They can use those keys to check your
+        approvals across different hosts.
       </p>
       <section className="row">
         <p className="eyebrow">01 / Create your identity</p>
         <div>
           <h2>Start on your device.</h2>
           <p>
-            Open the XP SCAPES companion on this computer. Set up your FIDO2 security key and a separate recovery key.
-            Confirm with your PIN and a touch when the companion asks.
+            Start with the XP Scapes command line client. Run <code>xpscapes doctor</code> and{' '}
+            <code>xpscapes init --help</code>. For a hardware identity you need a FIDO2 signing key and the public part
+            of a separate recovery key.
           </p>
           <p>Keep your PIN and private keys off this website. You can play a Scape without an identity.</p>
-          <a className="button green" target="_blank" rel="noopener noreferrer" href="http://127.0.0.1:4190/#identity">
-            Open companion <Icon name="launch" size={17} />
+          <a className="button green" href="/tools#cli">
+            Get the client <Icon name="next" size={17} />
           </a>
-          <a className="text-link" href="/tools#companion">
-            Get the companion <Icon name="next" size={18} />
+          <a className="text-link" href="/docs#people">
+            How keys work <Icon name="next" size={18} />
           </a>
-          <details>
-            <summary>If the companion doesn’t open</summary>
-            <p>
-              Start the app first. This link opens the local service at <code>127.0.0.1:4190</code>. If you run the
-              service on a different port, use its own window.
-            </p>
-          </details>
         </div>
       </section>
       <section className="row">
@@ -44,13 +38,15 @@ export default function Identity() {
           <h2>Know what you share.</h2>
           <p>
             Your public ID comes from the first signed entry in your key log. You can check it here before giving it to
-            a friend. Your browser reads the file on this device.
+            a friend. Your browser reads the file on this device. This check requires a FIDO2 signature in the first
+            entry.
           </p>
           <details>
             <summary>Where to find the file</summary>
             <p>
               Look for <code>identity/keylog.json</code> in your XP SCAPES folder. By default, it is in{' '}
-              <code>~/.xpscapes</code> on your computer.
+              <code>~/.xpscapes</code> on your computer. The companion stores its own public log at{' '}
+              <code>~/.xpscapes/keylog.json</code>.
             </p>
           </details>
           <CheckLog />

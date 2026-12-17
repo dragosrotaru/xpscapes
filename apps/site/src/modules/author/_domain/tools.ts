@@ -69,35 +69,36 @@ export const tools = [
   {
     name: 'scape_read',
     description:
-      'Read the current story, including every scene and melody. Use this first to find scene positions before editing.',
+      'Read the current Mirage draft, including every scene and melody. Use this first to find scene positions before editing.',
     inputSchema: object({}),
   },
   {
     name: 'scape_create',
     description:
-      'Replace the entire story with a title and one to eight complete scenes. Use scape_edit to keep existing scenes.',
+      'Replace the Mirage draft. Supply a title and complete scenes using the Mirage schema. Use scape_edit to keep existing scenes.',
     inputSchema: object(storyFields),
   },
   {
     name: 'scape_edit',
     description:
-      'Update one scene by zero-based index. Pass changed fields alongside index. Omitted fields stay unchanged. Supply all 16 steps to replace a melody.',
+      'Update one Mirage scene by zero-based index. Pass changed fields alongside index. Omitted fields stay unchanged. Supply all 16 steps to replace a melody.',
     inputSchema: { ...object(editFields, ['index']), minProperties: 2 },
   },
   {
     name: 'scape_append',
-    description: 'Add one complete scene to the end. Pass its fields directly. A story holds at most eight scenes.',
+    description:
+      'Append a complete scene to this Mirage draft. Pass its fields directly. The Mirage editor accepts up to eight scenes.',
     inputSchema: object(sceneFields),
   },
   {
     name: 'scape_remove',
-    description: 'Delete a scene by zero-based index. At least one scene must remain.',
+    description: 'Delete a Mirage scene by zero-based index. At least one scene must remain.',
     inputSchema: object({ index }),
   },
   {
     name: 'scape_move',
     description:
-      'Move the scene at "index" into position "to". Both positions start at zero. Other scenes keep their relative order.',
+      'Move the Mirage scene at "index" into position "to". Both positions start at zero. Other scenes keep their relative order.',
     inputSchema: object(moveFields),
   },
 ]

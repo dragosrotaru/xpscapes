@@ -2,7 +2,7 @@ import { verifyLog, type Signed } from '../../../../../../packages/protocol/src/
 import { SK_ED25519, SK_P256 } from '../../../../../../packages/protocol/src/modules/identity/_domain/sshsig.ts'
 
 export const fileLimit = 2 * 1024 * 1024
-const invalid = () => new Error('Choose the signed public keylog.json file from your companion.')
+const invalid = () => new Error('Choose the signed public keylog.json file.')
 
 function entry(row: unknown): Signed {
   if (!row || typeof row !== 'object' || Object.keys(row).length !== 2 || !('bytes' in row) || !('signatures' in row))

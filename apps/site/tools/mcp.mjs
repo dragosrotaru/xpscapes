@@ -4,7 +4,8 @@ import { callTool, tools, validate } from '../src/modules/author/_domain/tools.t
 
 const serverInfo = { name: 'xp-scapes', version: '1.0.0' }
 const capabilities = { tools: {} }
-const instructions = 'This process holds one draft. Start with scape_create. Share scape_link only with permission.'
+const instructions =
+  'These tools edit Mirage, the XP Scapes homepage example. This process holds one Mirage draft. Start with scape_create. Share scape_link only with permission.'
 const modern = '2026-07-28'
 const legacy = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']
 const protocol = 'io.modelcontextprotocol/protocolVersion'
@@ -14,7 +15,7 @@ const catalog = [
   {
     name: 'scape_link',
     description:
-      'Return a local preview link. The link contains the full story. Open it on the machine running the site on port 3492.',
+      'Return a local preview link for Mirage. The link contains the full story. Open it on the machine running the site on port 3492.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
 ]

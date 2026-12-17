@@ -63,7 +63,7 @@ export function CheckLog() {
               {copied ? 'Copied' : 'Copy public ID'}
             </button>
             <p>
-              Compare this ID with the one in your companion. The check covers this file. It cannot tell whether a newer
+              Compare this ID with the one you already trust. The check covers this file. It cannot tell whether a newer
               version exists.
             </p>
           </div>

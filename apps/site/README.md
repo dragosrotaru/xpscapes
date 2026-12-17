@@ -13,9 +13,11 @@ Open `http://localhost:3000`. For local links from an MCP client, run `pnpm --di
 
 ## Interactive guide
 
-[Docs](src/app/docs/page.tsx) runs at `/docs`. Iris uses the language reader, control inspector, synth, packer and dependency resolver. The eye illustrates the aperture. Open the generated file in the full player to see the compiled picture. The MCP example checks an in-memory draft without contacting a model.
+[Docs](src/app/docs/page.tsx) runs at `/docs`. A Scape can take any form. The guide separates a work, its programs, the XP Scapes client and host, and the evidence a reader accepts. Iris uses the language reader, control inspector, synth, packer and dependency resolver. The eye illustrates the aperture. Open the generated file in the full player to see the compiled picture.
 
-## What the visitor can keep
+The guide checks an Ed25519 signature against the original Iris manifest. [The sample](src/modules/docs/_domain/sample.json) contains public test data only. The assumption in the discovery example is that a caller has already checked dates and signatures. The [tests](src/modules/docs/_domain/evidence.test.mjs) cover edits, branch mismatch, rollback, mutual permission and exclusions. The MCP example at `/tools#mcp` uses the Mirage editor only.
+
+## What a visitor can keep from Mirage
 
 The page plays [Mirage](examples/mirage/scape.pal). Its [selection](examples/mirage/selection.json) is the complete list of bundled files. The build never copies a working Scape from a creator branch.
 
@@ -24,12 +26,12 @@ The page plays [Mirage](examples/mirage/scape.pal). Its [selection](examples/mir
 - **Save Scape** keeps the scenes, model, sound and mix. The homepage opens the saved scene. The general player plays the active scene with its own materials. It does not run the story interface.
 - **Save offline page** puts a copy of the editor, score and renderer in an HTML file. It starts at the first scene. The file works without this site. Give executable HTML only to people who expect it. For an unknown author, use a trusted viewer and a data file.
 - **Copy story link** puts the words, melodies and scene settings in a URL fragment. A browser history, clipboard or message can contain the whole story. The link uses the default mix. A loopback URL only works with a local copy of the site.
-- A story is a versioned Pal expression in [story.pal](examples/mirage/content/story.pal). The optional `"guided"` string selects the four-scene introduction. The reader also accepts the earlier `"memory"` marker. Editing a scene directly creates an independent story.
+- Mirage stores its own draft as a versioned Pal expression in [story.pal](examples/mirage/content/story.pal). The optional `"guided"` string selects the four-scene introduction. The reader also accepts the earlier `"memory"` marker. Editing a scene directly creates an independent story.
 - The page reads the bounded score and mix of an imported story. It uses its own trusted renderer, model and instrument definitions. A general Scape opens in an isolated viewer. A signature check needs a detached proof and a separate trust file.
 
 ## Authoring with AI
 
-Use **Create with AI**. A model can draft one to eight scenes with words, tempo, light, pulse, space and sixteen notes. It can choose from five visual worlds. The [tools](src/modules/author/_domain/tools.ts) validate data. They cannot install a plugin, run model code, sign or publish.
+In Mirage, use **Create with AI**. The Mirage editor accepts drafts with words, tempo, light, pulse, space and sixteen notes. It can choose from five visual worlds. The [tools](src/modules/author/_domain/tools.ts) validate data. They cannot install a plugin, run model code, sign or publish.
 
 - **Any chat app** copies a prompt. Paste a JSON story or a tool call to review it.
 - An installed [browser model](https://developer.chrome.com/docs/ai/prompt-api) appears when ready. **Local model** sends a request to a user-selected loopback port at `/v1/chat/completions`. Use a model that supports tools. Configure the server for the exact website origin. Check where the server sends prompts.
@@ -75,7 +77,7 @@ Read [BRAND.md](../../branding/BRAND.md), the [manifesto](../../branding/MANIFES
 
 The Vercel project needs Root Directory `apps/site` and access to source files outside it. The build imports the player, synthesis plugins and shared code. [vercel.json](vercel.json) checks those paths. It includes the command line download only when its build tool exists and the archive matches the manifest and checksum.
 
-The desktop link needs both `XPSCAPES_DESKTOP_URL` and `XPSCAPES_DESKTOP_SHA256`. Set them only for an available HTTPS release. The identity page opens the user's local companion. It never asks for a PIN or a private key.
+The desktop link needs both `XPSCAPES_DESKTOP_URL` and `XPSCAPES_DESKTOP_SHA256`. Set them only for an available HTTPS release. The identity page links to the client and checks a public key log locally. It never asks for a PIN or a private key.
 
 The editor sends no page analytics. It loads no model by default. The build writes the viewer, preview frame, demo package, offline template and any CLI files under `public/`. Git ignores those generated files.
 

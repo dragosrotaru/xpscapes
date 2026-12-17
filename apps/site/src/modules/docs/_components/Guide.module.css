@@ -31,7 +31,7 @@
 }
 .contents a {
   gap: 15px;
-  padding: 11px 14px;
+  padding: clamp(6px, 1dvh, 11px) 14px;
   line-height: 1.35;
   border-left: 1px solid var(--line);
 }
@@ -60,7 +60,7 @@
   text-transform: uppercase;
 }
 .contents p {
-  margin: 34px 0 14px;
+  margin: 23px 0 12px;
   color: #a29fb0;
 }
 .find {
@@ -406,6 +406,14 @@
 }
 .hashes code + span {
   margin-top: 16px;
+}
+.quote {
+  color: white;
+  font-size: 1.2em;
+  padding: 16px 20px;
+}
+.reader h3[id] {
+  scroll-margin-top: 76px;
 }
 .tool textarea {
   display: block;

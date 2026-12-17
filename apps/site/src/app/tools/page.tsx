@@ -1,3 +1,4 @@
+import { MirageLab } from '@/modules/docs/_components/MirageLab'
 import { readFileSync, existsSync } from 'node:fs'
 import { desktopRelease } from '@/modules/downloads/_domain/downloads'
 import { Icon, Star } from '../Icons'
@@ -71,10 +72,13 @@ export default function Tools() {
         </div>
       </section>
       <section className="row" id="companion">
-        <p className="eyebrow">03 / Sign</p>
+        <p className="eyebrow">03 / Contacts</p>
         <div>
           <h2>Desktop companion</h2>
-          <p>Set up your identity, keep track of people you know and sign work from your computer.</p>
+          <p>
+            Import a public key log, keep a private address book, read a node catalog and manage encrypted files. Create
+            a signing identity separately with the command line client.
+          </p>
           {desktop ? (
             <>
               <a className="button glass" href={desktop.url} rel="noreferrer">
@@ -97,7 +101,7 @@ export default function Tools() {
               With Node.js 24 or later and the project dependencies installed, run this from a checkout that includes
               the companion.
             </p>
-            <pre>node apps/vault/server.ts</pre>
+            <pre>node apps/vault/src/server.ts</pre>
             <p>
               Open{' '}
               <a href="http://127.0.0.1:4190/" target="_blank" rel="noreferrer">
@@ -111,14 +115,18 @@ export default function Tools() {
       <section className="row" id="mcp">
         <p className="eyebrow">04 / Create</p>
         <div>
-          <h2>Bring your own AI</h2>
+          <h2>Try AI with Mirage</h2>
+          <p>
+            The homepage Scape has its own editor. Its tools work on a Mirage draft. Other Scapes can define their own
+            data and tools.
+          </p>
           <p>
             Choose{' '}
             <a className="text-link" href="/">
               Create with AI
             </a>{' '}
             on the home page. Copy a prompt into any chat, then paste the reply for review. You decide whether to
-            include the current story.
+            include the current draft.
           </p>
           <p>
             You can also choose an installed browser model when available. For a local model, run an OpenAI-compatible
@@ -148,9 +156,18 @@ export default function Tools() {
               different rhythms. Return a scape_link so I can play it.”
             </p>
             <p>
-              The server keeps one draft in memory. A preview link contains the complete story. Open it on the same
-              computer and save the Scape before closing your session.
+              The server keeps one draft in memory. A preview link contains the complete Mirage draft. Open it on the
+              same computer and save the Scape before closing your session.
             </p>
+          </details>
+          <details id="example">
+            <summary>Try a Mirage tool call here</summary>
+            <p>
+              Change the text or tempo and choose <strong>Run locally</strong>. This example starts from the same draft
+              each time. It uses the homepage validator without contacting an AI. Try a tempo of 171 to see Mirage
+              reject a value outside its range.
+            </p>
+            <MirageLab />
           </details>
         </div>
       </section>
