@@ -4,6 +4,7 @@ import { Icon } from '@/app/Icons'
 import { download, Snippet } from '@/modules/docs/_components/Tools'
 import type { Selection } from '@/modules/player/_components/Player'
 import type { Edit, Entry, Field, Inspection, combine, selection } from '../_services/inspect'
+import { ExpressionForm } from './Create'
 import { Assistant } from './Assistant'
 import { useInspection } from './useInspection'
 import s from './Inspect.module.css'
@@ -182,6 +183,7 @@ export function Parts({
         {selected && (
           <>
             <pre>{selected.source}</pre>
+            <ExpressionForm entry={selected} review={review} />
             <Controls packageId={packageId} entry={selected} review={review} />
             {selected.controls.length > 0 && (
               <p className={s.hint}>Values show the starting settings. Live inputs can change them during playback.</p>

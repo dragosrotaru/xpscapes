@@ -11,7 +11,7 @@ export default function Explore() {
       </p>
       <h1>Inside a Scape.</h1>
       <p className="lead">
-        Pick a sound, a picture or a line of text. See what it uses. Change a copy and keep the original.
+        Start with your own words or code. Open a Scape to see how it works, change a copy or borrow a part.
       </p>
       <Catalog />
     </main>

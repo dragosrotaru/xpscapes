@@ -3,19 +3,21 @@ import { useRef, useState } from 'react'
 import { Icon } from '@/app/Icons'
 import { Player, type Selection } from '@/modules/player/_components/Player'
 import type { Release, ListedPart } from '../_services/catalog'
-import type { Inspection } from '../_services/inspect'
+import { Create } from './Create'
+import type { Draft, Inspection } from '../_services/inspect'
 import Explorer from './Explorer'
 import { useInspection } from './useInspection'
 import { Workspace } from './Workspace'
 import s from './Inspect.module.css'
 
-type LocalOrNode = Selection & { listing?: Release; part?: ListedPart }
-type Start = LocalOrNode | 'iris'
+type LocalOrNode = Selection & { created?: boolean; listing?: Release; part?: ListedPart }
+type Start = LocalOrNode | 'iris' | { draft: Draft }
 type Session = { key: number; start: LocalOrNode; original: Inspection }
 
 export function Catalog() {
   const [player, play] = useState<Selection>()
   const [session, setSession] = useState<Session>()
+  const [creating, form] = useState(false)
   const [dirty, changed] = useState(false)
   const [replace, ask] = useState<Start>()
   const [loading, sample] = useState(false)
@@ -37,6 +39,21 @@ export function Catalog() {
   async function read(request: Start) {
     cancel()
     const current = selection.current
+    function opened(source: LocalOrNode, original: Inspection) {
+      if (current !== selection.current) return
+      form(false)
+      setSession({ key: current, start: source, original })
+      changed(!!source.created)
+      requestAnimationFrame(() =>
+        panel.current?.querySelector<HTMLElement>('[data-workspace]')?.scrollIntoView({ block: 'start' }),
+      )
+    }
+    if (typeof request !== 'string' && 'draft' in request) {
+      start({ op: 'create', draft: request.draft }, (original) =>
+        opened({ file: original.file, pin: original.id, created: true }, original),
+      )
+      return
+    }
     let source: LocalOrNode
     if (request === 'iris') {
       sample(true)
@@ -54,13 +71,9 @@ export function Catalog() {
     } else source = request
     if (current !== selection.current) return
     // Check downloaded files and any selected part locally. Never send local files back to a node.
-    start({ op: 'open', source: { file: source.file, pin: source.pin }, part: source.part }, (original) => {
-      setSession({ key: current, start: source, original })
-      changed(false)
-      requestAnimationFrame(() =>
-        panel.current?.querySelector<HTMLElement>('[data-workspace]')?.scrollIntoView({ block: 'start' }),
-      )
-    })
+    start({ op: 'open', source: { file: source.file, pin: source.pin }, part: source.part }, (original) =>
+      opened(source, original),
+    )
   }
   function requestFile(source: Start) {
     cancel()
@@ -92,14 +105,34 @@ export function Catalog() {
           <button type="button" className="button glass" onClick={() => requestFile('iris')}>
             Try Iris <Icon name="mix" />
           </button>
+          <button
+            type="button"
+            className="button glass"
+            aria-expanded={creating}
+            onClick={() => {
+              cancel()
+              form(!creating)
+            }}
+          >
+            New Scape
+          </button>
           <a href="#node" className={s.nodeLink}>
             Connect to a node <Icon name="down" size={16} />
           </a>
         </div>
         <p className={s.hint}>
-          Open a .scape file or try Jane’s example, Iris. Your files stay in this tab. Download your copy before you
-          close it.
+          Start a Scape or open an existing one. Your edits stay in this tab. Download your copy before you close it.
         </p>
+        {creating && (
+          <Create
+            submit={(draft) => requestFile({ draft })}
+            close={() => {
+              cancel()
+              form(false)
+            }}
+            busy={!!busy || !!replace}
+          />
+        )}
         {busy && (
           <div className={s.actions}>
             <span role="status">Reading files…</span>

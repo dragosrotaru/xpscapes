@@ -1,5 +1,6 @@
 'use client'
-import { useState, useRef } from 'react'
+import { useEffect, useState, useRef } from 'react'
+import { ExpressionForm } from './Create'
 import { Records } from './Records'
 import { Icon } from '@/app/Icons'
 import type { Selection } from '@/modules/player/_components/Player'
@@ -12,7 +13,7 @@ import s from './Inspect.module.css'
 
 type Props = {
   original: Inspection
-  source: Selection & { listing?: Release; part?: ListedPart }
+  source: Selection & { created?: boolean; listing?: Release; part?: ListedPart }
   play: (value: Selection) => void
   changed: (value: boolean) => void
 }
@@ -288,11 +289,17 @@ export function Workspace({ source, original, play, changed }: Props) {
   const [entry, choose] = useState(source.part?.entry ?? '')
   const { start, pending, error, clear } = useInspection()
   const focus = useRef<HTMLDivElement>(null)
+  const notice = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    if (error) notice.current?.scrollIntoView({ block: 'nearest' })
+  }, [error])
   const view = revisions.at(-1) ?? base
   const edited = view !== base
   const content = view.content
   const name =
-    entry ||
+    (content?.entries.some((n) => n.name === entry) || content?.assets.some((n) => n.name === entry)
+      ? entry
+      : undefined) ||
     content?.entries.find((e) => e.name.startsWith('control/') && e.controls.length)?.name ||
     content?.entries[0]?.name ||
     content?.assets[0]?.name
@@ -306,7 +313,7 @@ export function Workspace({ source, original, play, changed }: Props) {
     clear()
     show(undefined)
     update(history)
-    changed(history.length > 0)
+    changed(!!source.created || history.length > 0)
     move()
   }
   const current = { file: view.file, pin: view.id }
@@ -328,19 +335,23 @@ export function Workspace({ source, original, play, changed }: Props) {
         break
       }
     }
+    if (proposal?.focus) choose(proposal.focus)
     apply(history)
   }
+  const local = !!source.created
   const approved = !!view.approval
   return (
     <div className={s.workspace} data-workspace ref={focus} tabIndex={-1}>
       <div className={s.top}>
         <div>
           <div className={s.kicker}>
-            {edited
-              ? 'Edited copy · Unsigned'
-              : approved
-                ? 'Original · Approval checked'
-                : 'Original · Owner not verified'}
+            {local
+              ? 'Local draft · Unsigned'
+              : edited
+                ? 'Edited copy · Unsigned'
+                : approved
+                  ? 'Original · Approval checked'
+                  : 'Original · Owner not verified'}
           </div>
           <h2>
             <bdi>{content?.title ?? view.file.name}</bdi>
@@ -365,9 +376,12 @@ export function Workspace({ source, original, play, changed }: Props) {
             </button>
             <button
               className={s.action}
-              onClick={() => download(asFile(view.file, edited ? 'copy.scape' : 'source.scape'))}
+              onClick={() =>
+                download(asFile(view.file, local ? 'draft.scape' : edited ? 'copy.scape' : 'source.scape'))
+              }
             >
-              {edited ? 'Download copy' : 'Download original'} <Icon name="download" size={16} />
+              {local ? 'Download draft' : edited ? 'Download copy' : 'Download original'}{' '}
+              <Icon name="download" size={16} />
             </button>
             {edited && (
               <button onClick={() => apply(revisions.slice(0, -1))}>
@@ -395,13 +409,13 @@ export function Workspace({ source, original, play, changed }: Props) {
           play={play}
           cancel={() => {
             show(undefined)
-            changed(edited)
+            changed(local || edited)
             move()
           }}
         />
       ) : (
         <div key={view.id}>
-          {!edited && (
+          {!local && !edited && (
             <Proof
               view={view}
               source={source}
@@ -443,6 +457,7 @@ export function Workspace({ source, original, play, changed }: Props) {
               )
             }}
           />
+          {content && <ExpressionForm review={review} first={!name} />}
           <div className={s.content} data-editor>
             {content && name ? (
               <Parts
@@ -458,7 +473,7 @@ export function Workspace({ source, original, play, changed }: Props) {
             ) : view.book !== undefined ? (
               <Page text={view.book} review={review} />
             ) : (
-              <p>No Pal entries to edit. You can still check the files or add an idea.</p>
+              <p>Add an expression above. The controls will come from what you write.</p>
             )}
           </div>
           {pending && (
@@ -466,7 +481,11 @@ export function Workspace({ source, original, play, changed }: Props) {
               Preparing your change… <button onClick={clear}>Cancel</button>
             </p>
           )}
-          {error && <p role="alert">{error}</p>}
+          {error && (
+            <p ref={notice} role="alert">
+              {error}
+            </p>
+          )}
           {name && (
             <Reuse key={name + (view.approval?.id ?? '')} view={view} evidence={evidence} name={name} play={play} />
           )}

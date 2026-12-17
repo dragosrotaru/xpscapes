@@ -1,3 +1,4 @@
+import { NAME } from '../../../../../../packages/scape-core/src/modules/scape/_domain/media.ts'
 import type { ListedPart } from './catalog.ts'
 import { inspect, related } from '../../../../../../packages/scape-core/src/modules/scape/_domain/inspect.ts'
 import { propose, sharedInput } from '../../../../../../packages/scape-core/src/modules/scape/_domain/edit.ts'
@@ -31,6 +32,7 @@ type Item = Awaited<ReturnType<typeof unpack>>
 type Bytes = Uint8Array<ArrayBuffer>
 export type Edit =
   | { kind: 'control'; id: string; value: number; mode: 'local' | 'shared' }
+  | { kind: 'expression'; name: string; text: string; create: boolean }
   | { kind: 'page'; text: string }
   | { kind: 'idea'; text: string; parent?: string }
 
@@ -148,6 +150,56 @@ export type Inspection = Awaited<ReturnType<typeof examine>>
 export type Entry = NonNullable<Inspection['content']>['entries'][number]
 export type Field = Entry['controls'][number]
 
+export type Draft = { type: 'page'; text: string } | { type: 'pal'; title: string }
+
+export async function createDraft(draft: Draft) {
+  const files = new Map<string, Bytes>()
+  if (draft.type === 'page') {
+    if (!draft.text.trim()) throw Error('Write something on the page.')
+    files.set('book.txt', encode(draft.text))
+  } else {
+    const title = draft.title.trim()
+    // scape.pal is always read as Pal 1, which ends the title at the next double quote.
+    if (!title || title.length > 120 || /["\p{Cc}\p{Bidi_Control}]/u.test(title))
+      throw Error('Use a title on one line up to 120 characters, without double quotes.')
+    files.set('scape.pal', encode('(scape "' + title + '" :language 2)\n'))
+  }
+  const { data, id } = await pack(files)
+  return examine({ file: packageFile(data, draft.type === 'page' ? 'page.scape' : 'draft.scape'), pin: id })
+}
+
+function pathFor(files: Item['files'], name: string) {
+  return [...files.keys()].find((p) => p.toLowerCase() === 'content/' + name + '.pal')
+}
+
+// Check the new or changed form and the entries that now depend on it. The package header stays intact.
+function editExpression(item: Item, edit: Extract<Edit, { kind: 'expression' }>) {
+  const { name, text, create } = edit
+  if (item.book !== undefined) throw Error('Use the page editor for this package.')
+  if (!NAME.test(name) || name.length > 500)
+    throw Error('Use a name like synth/prism with lower-case letters, numbers, dashes or underscores.')
+  if (!text.trim() || encode(text).length > 65536) throw Error('Enter one expression up to 64 KiB.')
+  const { texts, media, language } = inventoryOf(item)
+  const oldPath = pathFor(item.files, name)
+  if (create && (oldPath || Object.hasOwn(media, name)))
+    throw Error('This name is already in use. Change the name or edit the existing part.')
+  if (!create && !oldPath) throw Error('The expression is no longer in this package.')
+  if (texts[name] === text.trim()) throw Error('The expression has not changed.')
+  const path = oldPath ?? 'content/' + name + '.pal'
+  const inventory = inspect({ ...texts, [name]: text }, {}, Object.keys(media), language)
+  const affected = related(inventory, name, 'usedBy')
+  const dependencies = new Set(related(inventory, name, 'reads'))
+  for (const key of new Set([name, ...affected, ...dependencies])) {
+    const entry = inventory.entries[key]
+    if (!entry) continue
+    if (entry.fault) throw Error(key + ' · ' + entry.fault)
+    if (entry.missing.length) throw Error(key + ' needs ' + entry.missing.join(', ') + '. Add the missing parts first.')
+    if (entry.reads.includes(name) && (key === name || dependencies.has(key)))
+      throw Error('This change makes ' + name + ' depend on itself.')
+  }
+  return { path, before: texts[name] ?? '', after: text, affected, differences: [] }
+}
+
 // Each proposal starts from the exact file the person reviewed. A new package has no owner's proof.
 export async function change(source: Source, edit: Edit) {
   const item = await unpack(await bytes(source.file), source.pin)
@@ -159,7 +211,7 @@ export async function change(source: Source, edit: Edit) {
     if (update.before === update.after) throw Error('Choose a different value.')
     const name = update.name
     // A package can spell the extension .PAL or .Pal. Preserve the original path and file count.
-    const path = [...files.keys()].find((p) => p.toLowerCase() === 'content/' + name + '.pal')
+    const path = pathFor(files, name)
     if (!path) throw Error('The control source file is missing.')
     const original = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(files.get(path)!)
     // playback trims the source for the reader. Keep the original leading and trailing space on disk.
@@ -183,6 +235,9 @@ export async function change(source: Source, edit: Edit) {
         )
       }),
     }
+  } else if (edit.kind === 'expression') {
+    detail = editExpression(item, edit)
+    files.set(detail.path, encode(detail.after))
   } else if (edit.kind === 'page') {
     if (item.book === undefined || !edit.text.trim()) throw Error('Write something on the page.')
     if (item.book === edit.text) throw Error('The page has not changed.')
@@ -196,7 +251,7 @@ export async function change(source: Source, edit: Edit) {
   }
   const { id, data } = await pack(files)
   const next = await examine({ file: packageFile(data), pin: id })
-  return { detail, next }
+  return { detail, next, focus: edit.kind === 'expression' ? edit.name : undefined }
 }
 
 async function creditsIn(files: Item['files']) {
@@ -300,6 +355,7 @@ export async function compareSource(source: Source, name: string, original: File
 }
 
 export type Request =
+  | { op: 'create'; draft: Draft }
   | { op: 'compare'; source: Source; name: string; original: File }
   | { op: 'open'; source: Source; evidence?: Evidence; part?: ListedPart }
   | { op: 'edit'; source: Source; edit: Edit }
@@ -307,6 +363,8 @@ export type Request =
   | { op: 'combine'; source: Origin; entry: string; host: File }
 export function run(request: Request) {
   switch (request.op) {
+    case 'create':
+      return createDraft(request.draft)
     case 'compare':
       return compareSource(request.source, request.name, request.original)
     case 'open':

@@ -19,7 +19,7 @@ The guide offers three downloads for a signature check. The package contains the
 
 ## Explorer
 
-Open [Explorer](src/app/explore/page.tsx) at `/explore`. Choose a local package, the Iris example or a release from a node. The browser reads a selected file in a worker. Only the player runs a Scape. The editor can change numeric controls or page text and add a public idea. Each review uses one copy of the package. Closing the tab discards changes you did not download.
+Open [Explorer](src/app/explore/page.tsx) at `/explore`. Choose a local package, the Iris example or a release from a node. The browser reads a selected file in a worker. Only the player runs a Scape. Choose **New Scape** to write a page or start a Pal 2 package with a title. The editor can add and change Pal entries, change numeric controls or page text, and add a public idea. It checks syntax and links in the affected entries. Use the player to check the result. Raw edits keep the existing header and feature declarations. A browser draft has no Git history until you bring it into a project. Each review uses one copy of the package. Closing the tab discards changes you did not download.
 
 **Check owner approval** checks the proof against a trust file from the reader. For a node release, the signed project, branch, release ID and sequence must also match the listing. An edit creates a new package without the owner's signature.
 

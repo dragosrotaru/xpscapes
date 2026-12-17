@@ -23,6 +23,35 @@ export function Overview() {
         You can <a href="#language">try Iris</a> or <a href="#writing">write a page</a> in this browser. You need no
         account. To work with files on your computer, <a href="#local">install the creator tools</a>.
       </p>
+      <details>
+        <summary>Build a Scape from a blank package</summary>
+        <p>
+          Open{' '}
+          <a href="/explore" target="_blank" rel="noreferrer">
+            Explorer ↗
+          </a>
+          . Choose <strong>New Scape</strong>. You can start with a page of text. To try the language, choose{' '}
+          <strong>Pal expressions</strong>, give your work a title and select <strong>Create in this tab</strong>.
+        </p>
+        <p>
+          Add these three entries in order. Enter each name without a file extension. Paste its expression in the box
+          below it. Select <strong>Review expression</strong>, then <strong>Keep change</strong>. Open{' '}
+          <strong>Add an expression</strong> for the next one.
+        </p>
+        <Snippet title="control/glow" code="0.35" />
+        <Snippet title="picture" code="(stack (rings :glow control/glow))" />
+        <Snippet title="band/melody" code="(pluck :notes (0 . 4 . 7 . 2 .) :level control/glow)" />
+        <p>
+          Select <code>control/glow</code>. The list under <strong>Used by</strong> now includes the melody and the
+          picture. Change the value to <code>0.55</code>. Select <strong>Review change</strong>, then{' '}
+          <strong>Preview copy</strong>. Start playback at a low volume. The number controls both the brightness of the
+          rings and the level of the instrument.
+        </p>
+        <p>
+          Close the preview. Choose <strong>Keep change</strong>, then <strong>Download draft</strong>. This saves a
+          portable file. Creating a Git branch and publishing a release are separate steps.
+        </p>
+      </details>
     </>
   )
 }

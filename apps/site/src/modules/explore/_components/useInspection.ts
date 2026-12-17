@@ -1,8 +1,9 @@
 'use client'
 import { useState, useEffect, useRef } from 'react'
-import type { compareSource, examine, change, combine, selection, Request } from '../_services/inspect'
+import type { createDraft, compareSource, examine, change, combine, selection, Request } from '../_services/inspect'
 
 type Operations = {
+  create: typeof createDraft
   compare: typeof compareSource
   open: typeof examine
   edit: typeof change

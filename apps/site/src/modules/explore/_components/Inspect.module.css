@@ -500,3 +500,17 @@
   border: 1px solid var(--rule);
   border-radius: 8px;
 }
+.panel textarea.source {
+  font: 0.95rem/1.6 var(--mono);
+  tab-size: 2;
+}
+.notice form,
+.panel form label {
+  display: block;
+  margin-top: 0.9rem;
+}
+.panel form h3 {
+  font-size: 1.5rem;
+  letter-spacing: -0.03em;
+  margin: 0;
+}
