@@ -17,6 +17,14 @@ Open `http://localhost:3000`. For local links from an MCP client, run `pnpm --di
 
 The guide offers three downloads for a signature check. The package contains the original Iris files. The proof contains a test signature. The trust file contains the expected owners, keys and approval rules. Use [the sample](src/modules/docs/_domain/sample.json) only for this exercise. The introduction example assumes the signatures and dates are valid. The [tests](src/modules/docs/_domain/evidence.test.mjs) cover edits, branch mismatch, rollback, mutual permission and exclusions. The MCP example at `/tools#mcp` uses the Mirage editor only.
 
+## Explorer
+
+Open [Explorer](src/app/explore/page.tsx) at `/explore`. Choose a local package, the Iris example or a release from a node. The browser reads a selected file in a worker. Only the player runs a Scape. The editor can change numeric controls or page text and add a public idea. Each review uses one copy of the package. Closing the tab discards changes you did not download.
+
+**Check owner approval** checks the proof against a trust file from the reader. For a node release, the signed project, branch, release ID and sequence must also match the listing. An edit creates a new package without the owner's signature.
+
+**Reuse** calculates the part ID with the shared reader. A remix keeps the receiving package's content and statements. It omits custom screens and adds a static borrow record that the command line client can read. A saved reference identifies the part. Keep the source package too.
+
 ## What a visitor can keep from Mirage
 
 The page plays [Mirage](examples/mirage/scape.pal). Its [selection](examples/mirage/selection.json) is the complete list of bundled files. The build never copies a working Scape from a creator branch.

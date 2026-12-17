@@ -213,7 +213,7 @@ export function Hosting() {
       <h3>Find a release on a node</h3>
       <ol>
         <li>
-          Ask Jane for the server address. In <a href="/explore">Explorer</a>, enter an address such as{' '}
+          Ask Jane for the server address. In <a href="/explore#node">Explorer</a>, enter an address such as{' '}
           <code>https://node.example.org</code>. Replace the example with the address Jane gave you. Leave out any path
           after the host name.
         </li>
@@ -226,6 +226,11 @@ export function Hosting() {
           <a href="#releases">your trust file</a> to check the owners’ signatures.
         </li>
       </ol>
+      <p>
+        To keep a copy, select <strong>Inspect files</strong>. Open <strong>Check owner approval</strong> and choose
+        your trust file. Select <strong>Check signature</strong>. You can download the original package and find its
+        proof under <strong>Package ID and file list</strong>.
+      </p>
       <h3>What if the server disappears?</h3>
       <p>
         After a push, the node tries to update a read-only copy of the Git history. We call this copy a{' '}

@@ -41,8 +41,9 @@ export function Architecture() {
       </p>
       <h3>To change Iris</h3>
       <p>
-        Ben can move a slider in the viewer. When he closes the viewer, the change disappears. To keep an edit, Ben can
-        ask Jane for the original files and edit his own copy in the studio.
+        Ben can move a slider in the viewer. When he closes the viewer, the change disappears. To keep an edit, Ben
+        opens the package in <a href="/explore">Explorer</a>. He can try a change, see which files it affects and
+        download his own copy. His copy has no signature from Jane.
       </p>
       <p>
         The <strong>harness</strong> is the software that runs a Scape. It reads the files and connects them to

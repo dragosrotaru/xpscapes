@@ -209,6 +209,32 @@ export function Reuse() {
         The download includes all six files. It has no signature. Your changes here also update the{' '}
         <a href="#language">glow slider</a>.
       </p>
+      <h3>Try the synth in another Scape</h3>
+      <ol>
+        <li>
+          Open{' '}
+          <a href="/explore" target="_blank" rel="noreferrer">
+            Explorer
+          </a>
+          . Select <strong>Try Iris</strong> to open Jane’s original version.
+        </li>
+        <li>
+          Select <strong>synth/prism</strong>. Expand <strong>Reuse synth/prism</strong>. You can see which files the
+          synth needs.
+        </li>
+        <li>
+          Under <strong>Receiving Scape</strong>, choose the edited <code>iris.scape</code> file you downloaded above.
+          If you changed glow, you will see which files would change when you copy Jane’s synth.
+        </li>
+        <li>
+          Select <strong>Open preview</strong> to try the result. Choose <strong>Save remix</strong> to keep a separate
+          package.
+        </li>
+      </ol>
+      <p>
+        The remix keeps the receiving Scape’s ideas and adds a record of the part you borrowed. It leaves out custom
+        screens. A source record helps you trace a part. You still need permission to reuse it.
+      </p>
       <h3>Why one expression has several IDs</h3>
       <p>
         Suppose Jane adds a space between two numbers in a formula. The file changes, but the calculation stays the

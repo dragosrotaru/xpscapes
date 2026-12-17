@@ -4,7 +4,8 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { readCatalog, readRelease, type Catalog, type Release } from '../_services/catalog'
 import styles from './Explorer.module.css'
 
-type Props = { open: (file: File, proof?: File, pin?: string) => void }
+type Action = (file: File, proof: File, pin: string, listing: Release) => void
+type Props = { open: Action; inspect: Action }
 type Target = 'catalog' | Release
 
 function Field({ label, value }: { label: string; value?: string }) {
@@ -35,7 +36,7 @@ function Source({ label, url }: { label: string; url: string }) {
   )
 }
 
-export default function Explorer({ open }: Props) {
+export default function Explorer({ open, inspect }: Props) {
   const inputId = useId()
   const addressInput = useRef<HTMLInputElement>(null)
   const active = useRef<AbortController | null>(null)
@@ -58,7 +59,7 @@ export default function Explorer({ open }: Props) {
     setError(undefined)
   }
 
-  async function load(target: Target) {
+  async function load(target: Target, action: Action = open) {
     cancel()
     const controller = new AbortController()
     active.current = controller
@@ -73,7 +74,7 @@ export default function Explorer({ open }: Props) {
       } else {
         const { file, proof } = await readRelease(target, controller.signal)
         controller.signal.throwIfAborted()
-        open(file, proof, target.manifest)
+        action(file, proof, target.manifest, target)
       }
     } catch (cause) {
       if (active.current !== controller) return
@@ -158,8 +159,8 @@ export default function Explorer({ open }: Props) {
             <p>This node lists no repositories.</p>
           ) : (
             <p>
-              These listings come from the node. Open a release to load its Scape and detached proof. Supply your own
-              trusted records in the player to check the signatures.
+              The node supplies this list. Both buttons download the package and proof. Use your own trust file to check
+              who approved the release.
             </p>
           )}
           {catalog.repos.map((repo, index) => (
@@ -222,9 +223,14 @@ export default function Explorer({ open }: Props) {
                         <p role="status">Loading proof and Scape…</p>
                       </>
                     ) : (
-                      <button disabled={!!pending} type="button" onClick={() => void load(release)}>
-                        Open in player <span aria-hidden="true">→</span>
-                      </button>
+                      <>
+                        <button disabled={!!pending} type="button" onClick={() => void load(release, inspect)}>
+                          Inspect files
+                        </button>
+                        <button disabled={!!pending} type="button" onClick={() => void load(release)}>
+                          Open in player <span aria-hidden="true">→</span>
+                        </button>
+                      </>
                     )}
                     {error?.target === release && (
                       <p className={styles.error} role="alert">

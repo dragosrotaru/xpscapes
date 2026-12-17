@@ -9,10 +9,9 @@ export default function Explore() {
         <Star />
         Explorer
       </p>
-      <h1>Explore a node.</h1>
+      <h1>Inside a Scape.</h1>
       <p className="lead">
-        A node is a place where people share Scapes. Find a branch, see where its copies live and check who signed a
-        release.
+        Pick a sound, a picture or a line of text. See what it uses. Change a copy and keep the original.
       </p>
       <Catalog />
     </main>

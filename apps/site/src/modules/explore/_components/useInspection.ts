@@ -1,0 +1,61 @@
+'use client'
+import { useState, useEffect, useRef } from 'react'
+import type { examine, change, combine, selection, Request } from '../_services/inspect'
+
+type Operations = { open: typeof examine; edit: typeof change; part: typeof selection; combine: typeof combine }
+type Result<K extends keyof Operations> = Awaited<ReturnType<Operations[K]>>
+
+export function useInspection() {
+  const [pending, wait] = useState<keyof Operations>()
+  const [error, report] = useState('')
+  const active = useRef<AbortController | undefined>(undefined)
+  useEffect(() => () => active.current?.abort(), [])
+  function clear() {
+    active.current?.abort()
+    active.current = undefined
+    wait(undefined)
+    report('')
+  }
+  function start<K extends keyof Operations>(request: Request & { op: K }, done: (result: Result<K>) => void) {
+    clear()
+    const controller = new AbortController()
+    active.current = controller
+    wait(request.op)
+    let worker: Worker
+    try {
+      worker = new Worker(new URL('../_services/inspect.worker.ts', import.meta.url), { type: 'module' })
+    } catch {
+      wait(undefined)
+      report('The browser could not start the file reader. Try reloading the page.')
+      return
+    }
+    function fail(message: string) {
+      if (controller.signal.aborted) return
+      clear()
+      report(message)
+    }
+    const timer = setTimeout(() => fail('Inspection took too long. Try a smaller selection of files.'), 30000)
+    controller.signal.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer)
+        worker.terminate()
+      },
+      { once: true },
+    )
+    worker.addEventListener('error', () => fail('Cannot start the file reader. Reload the page and try again.'))
+    worker.addEventListener('messageerror', () => fail('The browser could not read this result.'))
+    worker.addEventListener('message', ({ data }) => {
+      if (controller.signal.aborted) return
+      if (!data.ok) return fail(data.message)
+      clear()
+      done(data.result)
+    })
+    try {
+      worker.postMessage(request, [])
+    } catch {
+      fail('Choose the file again.')
+    }
+  }
+  return { pending, error, start, clear }
+}

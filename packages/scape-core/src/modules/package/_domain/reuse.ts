@@ -12,6 +12,28 @@ type Reference = Follow | (Selection & { mode: '@static' })
 type Source = { pin: string } | { proof: string; trust: string; saved?: Follow }
 const text = new TextEncoder()
 
+/** The exact bytes of a record. The field order is fixed: the reader compares bytes, not values. */
+export function encodeReference(reference: Reference): Uint8Array<ArrayBuffer> {
+  const base = {
+    borrowed: true,
+    mode: reference.mode,
+    entry: reference.entry,
+    manifest: reference.manifest,
+    closure: reference.closure,
+  }
+  const value =
+    reference.mode === '@dynamic'
+      ? {
+          ...base,
+          project: reference.project,
+          branch: reference.branch,
+          release: reference.release,
+          sequence: reference.sequence,
+        }
+      : base
+  return text.encode(JSON.stringify(value))
+}
+
 function paths(item: Package) {
   const files = new Map<string, string>()
   for (const path of item.files.keys()) {

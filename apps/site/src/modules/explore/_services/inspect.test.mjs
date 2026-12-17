@@ -1,0 +1,170 @@
+import { test } from 'node:test'
+import { deepEqual, equal, ok, rejects, match } from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { archive, iris } from '../../docs/_domain/iris.ts'
+import { writtenReply } from '../../docs/_domain/writing.ts'
+import sample from '../../docs/_domain/sample.json' with { type: 'json' }
+import { examine, change, combine, selection, packageFile } from './inspect.ts'
+import { pack, unpack } from '../../../../../../packages/scape-core/src/modules/package/_domain/package.ts'
+const { data, id } = await archive(iris())
+const source = { file: packageFile(data, 'iris.scape'), pin: id }
+const json = (value) => new File([JSON.stringify(value)], 'test.json')
+const evidence = { proof: json(sample.proof), trust: json(sample.trust) }
+const bytes = (text) => new TextEncoder().encode(text)
+
+test('the source pin, package contents and signer are independent checks', async () => {
+  const view = await examine(source)
+  equal(view.approval, undefined)
+  equal(view.content.title, 'Iris')
+  equal(view.content.language, 2)
+  equal(view.files.length, 6)
+  const original = await examine(source, evidence)
+  equal(original.approval.id, sample.id)
+  equal(original.approval.sequence, 0)
+  await rejects(examine({ ...source, pin: 'sha256:' + '1'.repeat(64) }), /mismatch/)
+  await rejects(
+    examine(source, { ...evidence, trust: json({ ...sample.trust, branch: 'branch1:river' }) }),
+    /another project or branch/,
+  )
+  const broken = data.slice()
+  broken[broken.length - 1] ^= 1
+  await rejects(examine({ ...source, file: packageFile(broken) }), /digest mismatch/)
+  await rejects(
+    examine(source, { ...evidence, proof: new File([new Uint8Array(2 * 1024 * 1024 + 1)], 'too large.json') }),
+    /2 MiB/,
+  )
+  await rejects(examine({ file: { size: 256 * 1024 * 1024 + 1 } }), /256 MiB/)
+})
+test('the same cutoff can change only the patch or its shared input and the picture', async () => {
+  const original = await examine(source, evidence)
+  const items = original.content.entries
+  const filter = items.find((e) => e.name === 'synth/prism').controls.find((c) => c.key === 'cutoff')
+  equal(filter.current, 1290)
+  equal(filter.shared.name, 'control/glow')
+  const control = { kind: 'control', id: filter.id, value: 1740 }
+  const local = await change(source, { ...control, mode: 'local' })
+  const shared = await change(source, { ...control, mode: 'shared' })
+  equal(local.detail.path, 'content/synth/prism.pal')
+  match(local.detail.after, /\+ 750 /)
+  ok(!local.detail.affected.includes('picture'))
+  equal(shared.detail.path, 'content/control/glow.pal')
+  equal(shared.detail.after, '0.8')
+  ok(shared.detail.affected.includes('picture'))
+  for (const { next } of [local, shared]) {
+    equal(next.approval, undefined)
+    equal(
+      next.content.entries.find((e) => e.name === 'synth/prism').controls.find((c) => c.id === filter.id).current,
+      1740,
+    )
+    await rejects(examine({ file: next.file }, evidence), /mismatch/)
+  }
+  await rejects(change(source, { ...control, mode: 'shared', value: 2500 }), /shared range/)
+  equal((await examine(source, evidence)).id, original.id)
+})
+test('only the selected bytes change, including when a source has comments and CRLF', async () => {
+  const files = (await unpack(data)).files
+  files.set('content/control/glow.pal', bytes('  0.55\r\n'))
+  files.set('public/screens/hello/index.html', bytes('<b>hello</b>'))
+  files.set('statements/borrow-test.json', bytes('{"note":"previous borrow"}'))
+  const file = packageFile((await pack(files)).data)
+  const view = await examine({ file })
+  equal(view.programs, 1)
+  const glow = view.content.entries.find((e) => e.name === 'control/glow').controls[0]
+  const { next } = await change({ file, pin: view.id }, { kind: 'control', id: glow.id, value: 0.4, mode: 'local' })
+  const result = await unpack(new Uint8Array(await next.file.arrayBuffer()), next.id)
+  for (const [name, body] of files)
+    deepEqual(result.files.get(name), name === 'content/control/glow.pal' ? bytes('  0.4\r\n') : body)
+})
+test('a borrow preview includes the source dependencies and reports effects in the other Scape', async () => {
+  const part = await selection(source, 'synth/prism')
+  deepEqual(part.paths.toSorted(), ['content/control/glow.pal', 'content/synth/prism.pal'])
+  equal(part.reference.manifest, id)
+  equal(part.reference.mode, '@static')
+  match(part.reference.closure, /^closure1:/)
+  const host = await archive(iris({ glow: 0.1, tempo: 92 }))
+  const preview = await combine(source, 'synth/prism', packageFile(host.data))
+  deepEqual(preview.changed, ['control/glow'])
+  ok(preview.affected.includes('picture'))
+  const view = await examine(preview)
+  equal(view.content.entries.find((e) => e.name === 'tempo').source, '92')
+  equal(view.content.entries.find((e) => e.name === 'control/glow').source, '0.55')
+  await rejects(selection(source, 'missing'), /Missing entry/)
+  await rejects(selection({ ...source, pin: host.id }, 'tempo'), /mismatch/)
+})
+test('a text Scape can receive an idea and a new page without changing the earlier ideas', async () => {
+  const book = await writtenReply('A reply', 'Original words')
+  const page = { file: packageFile(book.data), pin: book.id }
+  const first = await examine(page)
+  equal(first.content, undefined)
+  equal(first.ideas.length, 2)
+  const { next } = await change(page, { kind: 'idea', text: 'My public response', parent: book.idea })
+  equal(next.ideas.length, 3)
+  deepEqual(next.ideas.at(-1).parents, [book.idea])
+  equal(next.ideas.at(-1).work, book.id)
+  const edited = await change({ file: next.file, pin: next.id }, { kind: 'page', text: 'Different words' })
+  equal(edited.next.book, 'Different words')
+  deepEqual(edited.next.ideas, next.ideas)
+  await rejects(change(page, { kind: 'idea', text: 'Orphan', parent: id }), /Missing parent/)
+  equal((await examine(page)).book, 'Original words')
+})
+test('the homepage package exposes its controls, sound and model as data', async () => {
+  const list = JSON.parse(readFileSync('examples/mirage/selection.json', 'utf8'))
+  const { data: mirage } = await pack(
+    new Map(list.map((path) => [path, new Uint8Array(readFileSync('examples/mirage/' + path))])),
+  )
+  const input = { file: packageFile(mirage) }
+  const { content, id: pin } = await examine(input)
+  ok(content.entries.find((e) => e.name === 'band/heart').controls.some((c) => c.key === 'level'))
+  ok(content.assets.some((a) => a.name === 'assets/intro' && a.kind === 'sound'))
+  ok(content.assets.some((a) => a.name === 'assets/apollo' && a.kind === 'model'))
+  const part = await selection({ ...input, pin }, 'assets/intro')
+  deepEqual(part.paths, ['content/assets/intro.mp3'])
+})
+
+test('a remix keeps the receiver’s ideas and the exact record that the CLI accepts', async () => {
+  const { publicIdea } = await import('../../../../../../packages/scape-core/src/modules/package/_domain/ideas.ts')
+  const { readReference, recordName, encodeReference } =
+    await import('../../../../../../tooling/cli/src/modules/borrow/_domain/reference.ts')
+  const { files } = await unpack(data)
+  const idea = await publicIdea({ text: 'A quiet twist' })
+  files.set(idea.path, idea.bytes)
+  files.set('public/screens/local/index.html', bytes('<p>Custom interface</p>'))
+  files.set('content/control/glow.pal', bytes('0.125'))
+  const { data: receiver } = await pack(files)
+  const result = await combine(source, 'synth/prism', packageFile(receiver))
+  const packageData = await unpack(new Uint8Array(await result.file.arrayBuffer()), result.pin)
+  const view = await examine(result)
+  equal(view.ideas[0].id, idea.id)
+  equal(view.programs, 0)
+  equal(result.omitted, 1)
+  const body = packageData.files.get(result.record)
+  const part = await selection(source, 'synth/prism')
+  equal(result.record, 'statements/' + recordName(body))
+  deepEqual(body, encodeReference(part.reference))
+  deepEqual(readReference(part.record.name, part.record.body), part.reference)
+  equal(body.at(-1), 125)
+  files.set(result.record, bytes('different record'))
+  await rejects(combine(source, 'synth/prism', packageFile((await pack(files)).data)), /conflicting record/)
+})
+
+test('a saved part cannot silently switch language or omit a dependency', async () => {
+  const { files } = await unpack(data)
+  files.set('scape.pal', bytes('(scape "Old")'))
+  await rejects(combine(source, 'synth/prism', packageFile((await pack(files)).data)), /same language/)
+  files.delete('content/control/glow.pal')
+  const { id: pin, data: missing } = await pack(files)
+  await rejects(selection({ file: packageFile(missing), pin }, 'synth/prism'), /Missing dependencies/)
+})
+
+test('a node cannot substitute a different signed release with the same package', async () => {
+  const listing = { project: sample.trust.project, branch: sample.trust.branch, id: sample.id, sequence: 0 }
+  equal((await examine(source, { ...evidence, listing })).approval.id, sample.id)
+  for (const changed of [
+    { id: 'stmt1:' + 'f'.repeat(64) },
+    { sequence: 1 },
+    { branch: 'branch1:fake' },
+    { project: 'another' },
+  ]) {
+    await rejects(examine(source, { ...evidence, listing: { ...listing, ...changed } }), /catalog/)
+  }
+})
