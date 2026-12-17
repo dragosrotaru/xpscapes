@@ -1,0 +1,47 @@
+{
+  "name": "@xpscapes/scape-core",
+  "version": "0.1.0",
+  "private": true,
+  "description": "XP Scapes language, capabilities, resolver, .scape packaging/proofs/reuse, constrained grammar, space hosts, doctor, and conformance suites.",
+  "type": "module",
+  "exports": {
+    "./lisp/parse": "./src/modules/lisp/_domain/parse.ts",
+    "./lisp/eval": "./src/modules/lisp/_domain/eval.ts",
+    "./lisp/compile": "./src/modules/lisp/_domain/compile.ts",
+    "./lisp/ops": "./src/modules/lisp/_domain/ops.ts",
+    "./lisp/words": "./src/modules/lisp/_domain/words.ts",
+    "./lisp/canonical": "./src/modules/lisp/_domain/ast-canonical.ts",
+    "./scape/header": "./src/modules/scape/_domain/header.ts",
+    "./scape/capabilities": "./src/modules/scape/_domain/capabilities.ts",
+    "./scape/resolve": "./src/modules/scape/_domain/resolve.ts",
+    "./scape/inspect": "./src/modules/scape/_domain/inspect.ts",
+    "./scape/edit": "./src/modules/scape/_domain/edit.ts",
+    "./scape/forms": "./src/modules/scape/_domain/forms.ts",
+    "./scape/gesture": "./src/modules/scape/_domain/gesture.ts",
+    "./scape/plugins": "./src/modules/scape/_domain/plugins.ts",
+    "./scape/media": "./src/modules/scape/_domain/media.ts",
+    "./scape/source": "./src/modules/scape/_domain/source.ts",
+    "./scape/state": "./src/modules/scape/_domain/state.ts",
+    "./scape/content": "./src/modules/scape/_services/content.ts",
+    "./scape/inventory": "./src/modules/scape/_services/inventory.ts",
+    "./scape/assets": "./src/modules/scape/_services/assets.ts",
+    "./package": "./src/modules/package/_domain/package.ts",
+    "./proof": "./src/modules/package/_domain/proof.ts",
+    "./ideas": "./src/modules/package/_domain/ideas.ts",
+    "./reuse": "./src/modules/package/_domain/reuse.ts",
+    "./selection": "./src/modules/package/_services/selection.ts",
+    "./grammar": "./src/modules/grammar/_domain/grammar.ts",
+    "./grammar/model": "./src/modules/grammar/_domain/model.ts",
+    "./grammar/apple": "./src/modules/grammar/_domain/apple.ts",
+    "./space": "./src/modules/space/_services/space.ts",
+    "./doctor": "./src/modules/doctor/_domain/doctor.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@xpscapes/plugins": "workspace:*",
+    "@xpscapes/protocol": "workspace:*"
+  }
+}

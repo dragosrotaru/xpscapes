@@ -1,0 +1,15 @@
+{
+  "name": "@xpscapes/vault",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local-first XP Scapes identity, people inbox, hybrid PQ vault, and desktop companion app.",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.ts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@xpscapes/protocol": "workspace:*",
+    "@xpscapes/scape-core": "workspace:*"
+  }
+}

@@ -1,0 +1,42 @@
+If you are reading this, read [AGENTS.md](AGENTS.md) first.
+
+## `apps/`
+
+User-facing apps and deployable services.
+
+- [apps/site](apps/site/README.md) — public website on Vercel (`xpscapes.com`): manifesto, playable demo Scape, embedded viewer, CLI downloads, node explorer
+- [apps/player](apps/player/README.md) — live music and visuals studio, TV output, phone remote, and standalone single-file `.scape` viewer
+- [apps/vault](apps/vault/README.md) — local-first identity, social discovery, inbox, and hybrid post-quantum vault daemon (`127.0.0.1:4190`) with Web UI and Tauri desktop shell
+- [apps/node](apps/node/README.md) — self-hostable multi-user accountless Git host, dumb-HTTP static mirror, `.scape` publisher, shared-expression store, and ciphertext-only vault store (`xpscapes-node@1`)
+
+## `packages/`
+
+Shared pnpm workspace packages. Each package organizes code into `src/modules/<feature>/` with `_domain/`, `_schemas/`, `_services/`, `_repo/`, `_actions/`, `_components/`, and `_constants/` buckets plus `src/lib/`.
+
+- [packages/protocol](packages/protocol/package.json) (`@xpscapes/protocol`) — pure zero-dependency protocol core: `csexp1` canonical encoding, SSHSIG hardware-key verification, key logs, release proofs, checkpoints, people/discovery records, and hybrid ML-KEM-1024 + X25519 vault envelopes
+- [packages/scape-core](packages/scape-core/package.json) (`@xpscapes/scape-core`) — Pal Lisp parser/evaluator/runtime, Scape header/content/inventory model, `.scape` archive packaging, `borrow()` shared-expression reuse, grammar, conformance suites, and environment `doctor`
+- [packages/plugins](packages/plugins/README.md) (`@xpscapes/plugins`) — built-in WGSL visual layers (`rings`, `visuals`) and audio synthesis voices (`synthesis`)
+
+## `tooling/`
+
+Creator and repository CLIs.
+
+- [tooling/cli](tooling/cli/README.md) (`xpscapes`) — standalone creator CLI (`init`, `new`, `dev`, `borrow`, `pack`, `sign`, `verify`, `publish`, `doctor`) and deterministic release tarball builder
+- [tooling/workspace](tooling/workspace/package.json) — local worktree manager (`pnpm work:*`), local team board & Docker review sandbox (`pnpm xp` / `git xp`), and `AGENTS.md` symlink hook
+
+## Starter Scape (on `main`)
+
+- [scape.pal](scape.pal) — header for the starter Scape (**First Light**)
+- [content/](content/) — editable `.pal` entries and media for the starter Scape
+
+## Docs, Brand & Archive
+
+- [docs/welcome.md](docs/welcome.md) — first-visit introduction to XP Scapes
+- [docs/concept.md](docs/concept.md) — terms, layers, and mental model
+- [docs/design.md](docs/design.md) — how a Lisp expression becomes a control
+- [docs/master-plan.md](docs/master-plan.md) — architecture and security roadmap
+- [docs/workspaces.md](docs/workspaces.md) — branches, worktrees, checks, handoffs, and Docker sandbox
+- [docs/apps/player/harness.md](docs/apps/player/harness.md) — player language reference, layers, and art table
+- [docs/packages/scape-core/grammar.md](docs/packages/scape-core/grammar.md) — Pal language grammar
+- [branding/](branding/) — brand tokens, approved manifesto (`MANIFESTO.md`), and visual identity (`BRAND.md`)
+- [roots/](roots/AGENTS.md) — historical Pal research archive (read-only; leave unchanged)

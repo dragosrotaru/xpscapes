@@ -10,5 +10,7 @@ dist
 # files of one machine
 .DS_Store
 .private
+harness/live/
+harness/shows/
 .claude/MEMORY.md
 .claude/settings.local.json

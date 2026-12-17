@@ -1,3 +1,4 @@
 packages:
-  - "harness"
-  - "site"
+  - "apps/*"
+  - "packages/*"
+  - "tooling/*"

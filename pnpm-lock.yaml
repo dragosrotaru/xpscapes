@@ -11,8 +11,6 @@ importers:
       '@vercel/board':
         specifier: 0.86.0
         version: 0.86.0
-
-  harness:
     devDependencies:
       '@types/node':
         specifier: ^25.3.5
@@ -36,7 +34,50 @@ importers:
         specifier: ^5.0.5
         version: 5.1.2(@types/node@25.9.13)(vite@8.4.3(@types/node@25.9.13))
 
-  site:
+  apps/node:
+    dependencies:
+      '@xpscapes/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      '@xpscapes/scape-core':
+        specifier: workspace:*
+        version: link:../../packages/scape-core
+
+  apps/player:
+    dependencies:
+      '@xpscapes/plugins':
+        specifier: workspace:*
+        version: link:../../packages/plugins
+      '@xpscapes/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      '@xpscapes/scape-core':
+        specifier: workspace:*
+        version: link:../../packages/scape-core
+    devDependencies:
+      '@types/node':
+        specifier: ^25.3.5
+        version: 25.9.13
+      '@webgpu/types':
+        specifier: ^0.1.74
+        version: 0.1.74
+      oxfmt:
+        specifier: ^0.74.0
+        version: 0.74.0
+      oxlint:
+        specifier: ^1.89.0
+        version: 1.98.0
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vite:
+        specifier: ^8.3.8
+        version: 8.4.3(@types/node@25.9.13)
+      vitest:
+        specifier: ^5.0.5
+        version: 5.1.2(@types/node@25.9.13)(vite@8.4.3(@types/node@25.9.13))
+
+  apps/site:
     dependencies:
       '@vercel/analytics':
         specifier: ^1.5.0
@@ -72,6 +113,34 @@ importers:
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
+
+  apps/vault:
+    dependencies:
+      '@xpscapes/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      '@xpscapes/scape-core':
+        specifier: workspace:*
+        version: link:../../packages/scape-core
+
+  packages/plugins: {}
+
+  packages/protocol: {}
+
+  packages/scape-core:
+    dependencies:
+      '@xpscapes/plugins':
+        specifier: workspace:*
+        version: link:../plugins
+      '@xpscapes/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+
+  tooling/workspace:
+    dependencies:
+      '@xpscapes/scape-core':
+        specifier: workspace:*
+        version: link:../../packages/scape-core
 
 packages:
 

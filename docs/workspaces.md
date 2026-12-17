@@ -62,7 +62,7 @@ Each worktree has a folder under `~/.codex/worktrees/<task>/<repo>`. Setup insta
 
 The owner reviews changes to the starter on `main`. A Scape can take a shared change by merging `main` into its own branch. Review conflicts in `scape.pal` and `content/` against the creative intent of that Scape. Keep shared fixes in separate commits so a different branch can take one fix with `git cherry-pick`.
 
-For a Lisp word, copy its definition and dependencies. In a checkout of `scape/inhale`, run `pnpm --dir harness --silent scape --entry words/breath --export /tmp/inhale-breath`. Review the files before adding them under `content/` in the receiving checkout. A TypeScript plugin also needs an entry in [plugins/index.ts](../plugins/index.ts). The [plugin guide](../plugins/README.md) gives the interface.
+For a Lisp word, copy its definition and dependencies. In a checkout of `scape/inhale`, run `pnpm --dir apps/player --silent scape --entry words/breath --export /tmp/inhale-breath`. Review the files before adding them under `content/` in the receiving checkout. A TypeScript plugin also needs an entry in [packages/plugins/index.ts](../packages/plugins/index.ts). The [plugin guide](../packages/plugins/README.md) gives the interface.
 
 ## Compare capabilities
 
@@ -74,12 +74,12 @@ The piece includes `scape.pal`, `content/`, author tools and custom screens. The
 
 The main checkout uses port 5181. Git lists the linked checkouts. Each registered task keeps its port in its own Git directory, even when the preview stops. Each preview listens on localhost by default. Use `--lan` only on a trusted network for a phone remote. The harness has no sign-in.
 
-`work:open` runs the preview and opens the browser. Use `--no-browser` to run only the server. Stop it with Ctrl+C. Run each preview in its own terminal. Inside a task, `pnpm harness` uses its assigned port. For a website preview use `pnpm --dir site dev --port 3001` with a free port for that task.
+`work:open` runs the preview and opens the browser. Use `--no-browser` to run only the server. Stop it with Ctrl+C. Run each preview in its own terminal. Inside a task, `pnpm player` (or `pnpm harness`) uses its assigned port. For a website preview use `pnpm --dir apps/site dev --port 3001` with a free port for that task.
 
 - `pnpm work:list` shows the paths, branches, commits, ports, locks, Git changes and Scape names. A busy port has a listener that the command cannot identify as this checkout. An unassigned checkout needs setup. Older checkouts can have a legacy folder outside Git.
 - `pnpm work:list --prs` reads open pull requests with the signed-in GitHub CLI. Use `--json` for tools.
 - `pnpm --silent work:path spatial-audio` prints just the path.
-- `pnpm work:check spatial-audio` runs the workspace tests and the five harness checks. Add `--site` for only the site checks or `--all` for both.
+- `pnpm work:check spatial-audio` runs the workspace tests and the five root checks (`format:check`, `typecheck`, `lint`, `test`, `build`). Add `--site` for only the site checks (`apps/site/`) or `--all` for both.
 - `pnpm work:handoff spatial-audio` prints the checkout, base, commits, Scape name, Git status and result of the check against `origin`. Check for new files under `content/` before a commit.
 
 The commands for opening, checking and handing off default to the current checkout. The task name stays the same if you change editors or models.
@@ -154,7 +154,7 @@ Use `-` for text to read a report from standard input. A request records the aut
 
 ### Run code in Docker Engine
 
-Agents and editors run on the host. A worktree keeps edits separate. Docker runs the code under review. Use `git xp check HEAD` for the five harness checks or `git xp run HEAD pnpm --dir harness test` for a specific command. Both use committed files. The website and the workspace tests have separate checks.
+Agents and editors run on the host. A worktree keeps edits separate. Docker runs the code under review. Use `git xp check HEAD` for the five root checks or `git xp run HEAD pnpm test` for a specific command. Both use committed files. The website and the workspace tests have separate checks.
 
 `prepare` uses the trusted checkout's Dockerfile and lockfile. It needs the network. Repeat it after you accept dependency changes. Each run gets a new container. Git sends an archive of the harness, scripts, available Scape content, plugins and package files. Docker installs dependencies offline with install scripts off. A missing package stops the run.
 

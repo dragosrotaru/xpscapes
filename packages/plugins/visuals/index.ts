@@ -1,0 +1,282 @@
+import type { LayerCompiler } from '../../scape-core/src/modules/lisp/_domain/compile.ts'
+import { LispError, type Arguments, type Ast } from '../../scape-core/src/modules/lisp/_domain/parse.ts'
+import type { LayerForm, LayerSpec } from '../../scape-core/src/modules/scape/_domain/plugins.ts'
+import { layerDefaults, layerAmount } from './defaults.ts'
+
+function count(args: Arguments, name: string, min: number, max = min): void {
+  if (args.plain.length < min || args.plain.length > max) {
+    const want = min === max ? `${min}` : `${min} to ${max}`
+    throw new LispError(`"${name}" takes ${want} plain arguments, and it has ${args.plain.length}.`)
+  }
+}
+
+function options(
+  c: LayerCompiler,
+  args: Arguments,
+  form: string,
+  defaults: Record<string, Ast>,
+): Record<string, string> {
+  for (const key of args.named.keys()) {
+    if (!(key in defaults)) {
+      throw new LispError(
+        `"${form}" has no ":${key}". It has: ${Object.keys(defaults)
+          .map((k) => `:${k}`)
+          .join(' ')}.`,
+      )
+    }
+  }
+  return Object.fromEntries(
+    Object.entries(defaults).map(([key, value]) => [key, c.number(args.named.get(key) ?? value)]),
+  )
+}
+
+/** A scene: it covers the whole screen. */
+function scene(call: string, defaults: Record<string, Ast>): LayerForm {
+  return (c, args, name) => {
+    count(args, name, 0)
+    const n = options(c, args, name, defaults)
+    return `return vec4f(${call}(p, ${Object.keys(defaults)
+      .map((key) => n[key])
+      .join(', ')}), 1.0);`
+  }
+}
+
+/** A change of position: `(name amount layer)` reads the layer at another place. */
+function place(position: (amount: string) => string): LayerForm {
+  return (c, args, name) => {
+    count(args, name, 2)
+    return `return ${c.layer(args.plain[1]!)}(${position(c.number(args.plain[0]!))});`
+  }
+}
+
+const forms: Record<string, LayerForm> = {
+  /** `(stack bottom ... top)` */
+  stack: (c, args, name) => {
+    count(args, name, 1, 99)
+    const [first, ...rest] = args.plain.map((item) => c.layer(item))
+    const lines = rest.map((layer) => `sum = over(sum, ${layer}(p));`)
+    return [`var sum = ${first}(p);`, ...lines, 'return sum;'].join('\n  ')
+  },
+  mosaic: scene('mosaic', layerDefaults.mosaic),
+  caldarium: scene('caldarium', layerDefaults.caldarium),
+  garden: scene('garden', layerDefaults.garden),
+  oculus: scene('oculus', layerDefaults.oculus),
+  /** `(columns amount :width 0.1 :glow 1)` */
+  columns: (c, args, name) => {
+    count(args, name, 0, 1)
+    const n = options(c, args, name, layerDefaults.columns)
+    return `return columnsLayer(p, ${c.number(args.plain[0] ?? layerAmount[name]!)}, ${n.width}, ${n.glow});`
+  },
+  mist: (c, args, name) => {
+    count(args, name, 0, 1)
+    return `return mistLayer(p, ${c.number(args.plain[0] ?? layerAmount[name]!)});`
+  },
+  steam: (c, args, name) => {
+    count(args, name, 0, 1)
+    return `return steamLayer(p, ${c.number(args.plain[0] ?? layerAmount[name]!)});`
+  },
+  /** `(shade value)` or `(shade value cover)`: a colour of the palette, 0 is the shadow and 1 is the highlight. */
+  shade: (c, args, name) => {
+    count(args, name, 1, 2)
+    const cover = `clamp(${c.number(args.plain[1] ?? 1)}, 0.0, 1.0)`
+    return `let cover = ${cover};\n  return vec4f(pal(${c.number(args.plain[0]!)}) * cover, cover);`
+  },
+  /** `(rgb red green blue)` or with a cover as the 4th number. */
+  rgb: (c, args, name) => {
+    count(args, name, 3, 4)
+    const [red, green, blue] = args.plain.slice(0, 3).map((item) => c.number(item))
+    const cover = `clamp(${c.number(args.plain[3] ?? 1)}, 0.0, 1.0)`
+    return `let cover = ${cover};\n  return vec4f(vec3f(${red}, ${green}, ${blue}) * cover, cover);`
+  },
+  /** `(light value)`: adds the highlight colour, and covers nothing. */
+  light: (c, args, name) => {
+    count(args, name, 1)
+    return `return vec4f(u.col3.rgb * max(${c.number(args.plain[0]!)}, 0.0), 0.0);`
+  },
+  /** `(add layer)`: the layer adds its light to the layers below it, and covers nothing. */
+  add: (c, args, name) => {
+    count(args, name, 1)
+    return `return vec4f(${c.layer(args.plain[0]!)}(p).rgb, 0.0);`
+  },
+  /** `(fade amount layer)`: 0 is gone, 1 is whole. The amount can use the position, so it is also a mask. */
+  fade: (c, args, name) => {
+    count(args, name, 2)
+    return `return ${c.layer(args.plain[1]!)}(p) * clamp(${c.number(args.plain[0]!)}, 0.0, 1.0);`
+  },
+  /** `(bright amount layer)` */
+  bright: (c, args, name) => {
+    count(args, name, 2)
+    return `let below = ${c.layer(args.plain[1]!)}(p);\n  return vec4f(below.rgb * max(${c.number(args.plain[0]!)}, 0.0), below.a);`
+  },
+  /** `(blend amount a b)`: 0 is layer a, 1 is layer b. */
+  blend: (c, args, name) => {
+    count(args, name, 3)
+    const [a, b] = [c.layer(args.plain[1]!), c.layer(args.plain[2]!)]
+    return `return mix(${a}(p), ${b}(p), clamp(${c.number(args.plain[0]!)}, 0.0, 1.0));`
+  },
+  /**
+   * `(image name :frame 0 :repeat 0 :tint 0 :ink 0)`: an image file of the Scape, 1 high, with its centre at (0, 0).
+   * `:frame` picks the frame of a GIF. `:repeat 1` fills the screen with copies. `:tint 1` gives it the colours of
+   * the palette. `:ink 1` is for a drawing in dark ink on light paper: the paper becomes clear.
+   */
+  image: (c, args, name) => {
+    count(args, name, 1)
+    const index = c.texture(args.plain[0], name)
+    const n = options(c, args, name, layerDefaults.image)
+    return `return imageLayer(p, tex${index}, u.img[${index}], ${n.frame}, ${n.repeat}, ${n.tint}, ${n.ink});`
+  },
+  /**
+   * `(model name :turn 0 :tilt 0 :light 0.6 :tint 0)`: a 3D model file of the Scape, 1 high, with its centre at
+   * (0, 0). `:turn` turns it around its up axis and `:tilt` tips it toward us, in radians. `:light` is the side
+   * that the light comes from. These three cannot use the position. `:tint 1` gives it the colours of the palette.
+   */
+  model: (c, args, name) => {
+    count(args, name, 1)
+    for (const key of args.named.keys()) {
+      if (!['turn', 'tilt', 'light', 'tint'].includes(key)) {
+        throw new LispError(`"${name}" has no ":${key}". It has: :turn :tilt :light :tint.`)
+      }
+    }
+    const index = c.model(args.plain[0], name, {
+      turn: args.named.get('turn') ?? 0,
+      tilt: args.named.get('tilt') ?? 0,
+      light: args.named.get('light') ?? 0.6,
+    })
+    const tint = c.number(args.named.get('tint') ?? 0)
+    return `return imageLayer(p, tex${index}, u.img[${index}], 0.0, 0.0, ${tint}, 0.0);`
+  },
+  /**
+   * `(video name :speed 1 :tint 0 :repeat 0)`: a video file of the Scape, 1 high, with its centre at (0, 0).
+   * It plays in a loop with no sound. `:speed` cannot use the position.
+   */
+  video: (c, args, name) => {
+    count(args, name, 1)
+    const speed = args.named.get('speed') ?? 1
+    args.named.delete('speed')
+    const index = c.video(args.plain[0], name, speed)
+    const n = options(c, args, name, layerDefaults.video)
+    return `return imageLayer(p, tex${index}, u.img[${index}], 0.0, ${n.repeat}, ${n.tint}, 0.0);`
+  },
+  /**
+   * `(field ...)`: a 3D world of grass hills under a sky, seen from a camera that you move.
+   * `:along` and `:forward` are the place of the camera on the ground. `:eye` is its height over the grass.
+   * `:turn`, `:tilt` and `:roll` point it, in radians. `:dusk` goes from day (0) to sunset (1).
+   * `:herd name` puts horses from an image file in the world, `:count` of them (10 at most). They run with the
+   * camera, and `:gallop` picks the frame: 1 is one full gallop.
+   */
+  field: (c, args, name) => {
+    count(args, name, 0)
+    const herd = args.named.get('herd')
+    args.named.delete('herd')
+    const n = options(c, args, name, layerDefaults.field)
+    const index = herd === undefined ? -1 : c.texture(herd, name)
+    const horses = index < 0 ? 'tex0, vec4f(1.0), 0.0' : `tex${index}, u.img[${index}], ${n.count}`
+    const look = `vec3f(${n.turn}, ${n.tilt}, ${n.roll})`
+    return `return fieldLayer(p, vec2f(${n.along}, ${n.forward}), ${n.eye}, ${look}, ${n.dusk}, ${horses}, ${n.gallop});`
+  },
+  /**
+   * `(ocean ...)`: a 3D beach. The sea is on the far side of the line of the shore, the sand on the near side.
+   * `:along` is the place of the camera along the shore, `:out` how far it is out to sea (below 0 is on the
+   * sand), `:eye` its height. `:turn`, `:tilt`, `:roll` and `:dusk` are as for `field`. `:swell` is the height
+   * of the waves: 1 is a calm day.
+   */
+  ocean: (c, args, name) => {
+    count(args, name, 0)
+    const n = options(c, args, name, layerDefaults.ocean)
+    const look = `vec3f(${n.turn}, ${n.tilt}, ${n.roll})`
+    return `return oceanLayer(p, vec3f(${n.along}, ${n.eye}, ${n.out}), ${look}, ${n.dusk}, ${n.swell});`
+  },
+  /**
+   * `(land ...)`: a 3D land that the numbers make, with no file. `:seed` picks the land: each whole number is
+   * a new one. `:peaks` is the height of the mountains (0 is a plain), `:rough` goes from soft hills (0) to
+   * sharp ridges (1), `:water` is the level of the lakes and the sea (0 is none), `:snow` the height of the
+   * snow line (1 is none), `:green` goes from desert (0) to grass and woods (1). The camera is as for `field`:
+   * `:eye` is its height over the land.
+   */
+  land: (c, args, name) => {
+    count(args, name, 0)
+    const n = options(c, args, name, layerDefaults.land)
+    const look = `vec3f(${n.turn}, ${n.tilt}, ${n.roll})`
+    const shape = `vec4f(${n.seed}, ${n.peaks}, ${n.rough}, ${n.water})`
+    return `return landLayer(p, vec2f(${n.along}, ${n.forward}), ${n.eye}, ${look}, ${n.dusk}, ${shape}, vec2f(${n.snow}, ${n.green}));`
+  },
+  /**
+   * `(mandel ...)`: the Mandelbrot set, in the colours of the palette. `:x` and `:y` are the place that the
+   * centre of the screen shows. Each +1 of `:zoom` makes the picture two times as large. `:shift` moves the
+   * colours along the palette.
+   */
+  mandel: (c, args, name) => {
+    count(args, name, 0)
+    const n = options(c, args, name, layerDefaults.mandel)
+    return `return fractalLayer(p, vec2f(${n.x}, ${n.y}), ${n.zoom}, ${n.turn}, vec2f(0.0), 0.0, ${n.shift});`
+  },
+  /**
+   * `(julia ...)`: a Julia set. `:cx` and `:cy` are the number that gives the set its form: a slow change
+   * makes the form flow. The other options are as for `mandel`.
+   */
+  julia: (c, args, name) => {
+    count(args, name, 0)
+    const n = options(c, args, name, layerDefaults.julia)
+    return `return fractalLayer(p, vec2f(${n.x}, ${n.y}), ${n.zoom}, ${n.turn}, vec2f(${n.cx}, ${n.cy}), 1.0, ${n.shift});`
+  },
+  /**
+   * `(bulb ...)`: a Mandelbulb, the 3D form of the Mandelbrot set. `:power` gives its form (8 is the usual
+   * one, and a slow change makes it grow arms). The camera is `:far` away and goes around it with `:turn` and
+   * `:tilt`. The space around it is clear, so it can stand over another layer.
+   */
+  bulb: (c, args, name) => {
+    count(args, name, 0)
+    const n = options(c, args, name, layerDefaults.bulb)
+    return `return bulbLayer(p, ${n.power}, vec2f(${n.turn}, ${n.tilt}), ${n.far}, ${n.shift});`
+  },
+  /**
+   * `(sponge ...)`: a flight through a Menger sponge with no end. `:forward` is the place of the camera along
+   * the hole that it flies in. `:turn`, `:tilt` and `:roll` point it. `:twist` turns the hole around the line of
+   * flight, more with each unit of distance.
+   */
+  sponge: (c, args, name) => {
+    count(args, name, 0)
+    const n = options(c, args, name, layerDefaults.sponge)
+    return `return spongeLayer(p, ${n.forward}, vec3f(${n.turn}, ${n.tilt}, ${n.roll}), ${n.twist}, ${n.shift});`
+  },
+  /** `(tint amount layer)`: gives the layer the colours of the palette. 0 keeps its own colours. */
+  tint: (c, args, name) => {
+    count(args, name, 2)
+    const amount = `clamp(${c.number(args.plain[0]!)}, 0.0, 1.0)`
+    return [
+      `let below = ${c.layer(args.plain[1]!)}(p);`,
+      'let light = dot(below.rgb, vec3f(0.2126, 0.7152, 0.0722)) / max(below.a, 0.001);',
+      `return vec4f(mix(below.rgb, pal(light) * below.a, ${amount}), below.a);`,
+    ].join('\n  ')
+  },
+  /** `(hue amount layer)`: turns each colour around the colour wheel. 1 is one full turn. */
+  hue: (c, args, name) => {
+    count(args, name, 2)
+    return `let below = ${c.layer(args.plain[1]!)}(p);\n  return vec4f(hueTurn(below.rgb, ${c.number(args.plain[0]!)}), below.a);`
+  },
+  zoom: place((amount) => `p / max(${amount}, 0.001)`),
+  rotate: place((amount) => `rot(${amount}) * p`),
+  kaleid: place((amount) => `kaleid(p, ${amount})`),
+  swirl: place((amount) => `swirl(p, ${amount})`),
+  warp: place((amount) => `warpBy(p, ${amount})`),
+  tile: place((amount) => `tileBy(p, ${amount})`),
+  pixel: place((amount) => `pixelBy(p, max(${amount}, 1.0))`),
+  /** `(move dx dy layer)` */
+  move: (c, args, name) => {
+    count(args, name, 3)
+    return `return ${c.layer(args.plain[2]!)}(p - vec2f(${c.number(args.plain[0]!)}, ${c.number(args.plain[1]!)}));`
+  },
+  /** `(mirror layer)`: the right half is the left half in a mirror. */
+  mirror: (c, args, name) => {
+    count(args, name, 1)
+    return `return ${c.layer(args.plain[0]!)}(vec2f(abs(p.x), p.y));`
+  },
+}
+
+const defaults: Record<string, Record<string, Ast>> = layerDefaults
+export const layers: Record<string, LayerSpec> = Object.fromEntries(
+  Object.entries(forms).map(([name, compile]) => [
+    name,
+    { compile, defaults: defaults[name], amount: layerAmount[name] },
+  ]),
+)

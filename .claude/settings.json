@@ -6,7 +6,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash scripts/agents-hook.sh"
+            "command": "bash tooling/workspace/agents-hook.sh"
           }
         ]
       }

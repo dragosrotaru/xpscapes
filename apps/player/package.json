@@ -1,0 +1,35 @@
+{
+  "name": "@xpscapes/player",
+  "version": "0.1.0",
+  "private": true,
+  "description": "XP Scapes live studio, TV output, phone remote, and standalone offline .scape viewer.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "assets": "node tools/assets.ts",
+    "scape": "node tools/scape.ts",
+    "build": "vite build",
+    "preview": "vite preview",
+    "viewer": "node tools/viewer.ts",
+    "package": "node tools/package.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "cd ../.. && pnpm lint",
+    "format": "cd ../.. && pnpm format",
+    "format:check": "cd ../.. && pnpm format:check",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@xpscapes/plugins": "workspace:*",
+    "@xpscapes/protocol": "workspace:*",
+    "@xpscapes/scape-core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^25.3.5",
+    "@webgpu/types": "^0.1.74",
+    "oxfmt": "^0.74.0",
+    "oxlint": "^1.89.0",
+    "typescript": "^5.9.3",
+    "vite": "^8.3.8",
+    "vitest": "^5.0.5"
+  }
+}

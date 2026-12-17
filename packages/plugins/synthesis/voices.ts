@@ -1,0 +1,577 @@
+/**
+ * The sounds of the band: each function makes one note of one kind of instrument at an audio time.
+ * A Scape plays them through entries under `band/` ([[../../harness/src/live/band.ts]]).
+ */
+
+import type { Voice, VoiceSpec, Kit } from '../../scape-core/src/modules/scape/_domain/plugins.ts'
+
+const hz = (midi: number): number => 440 * 2 ** ((midi - 69) / 12)
+
+const curves = new Map<number, Float32Array<ArrayBuffer>>()
+/** A curve that makes a sound rougher: more `amount` gives more new overtones. */
+function rough(amount: number): Float32Array<ArrayBuffer> {
+  const key = Math.round(amount * 20)
+  let curve = curves.get(key)
+  if (!curve) {
+    const k = 1 + (key / 20) * 9
+    curve = new Float32Array(1024)
+    for (let i = 0; i < curve.length; i++) {
+      const x = (i / (curve.length - 1)) * 2 - 1
+      curve[i] = Math.tanh(k * x) / Math.tanh(k)
+    }
+    curves.set(key, curve)
+  }
+  return curve
+}
+
+function shaper(ctx: BaseAudioContext, amount: number): WaveShaperNode {
+  const node = ctx.createWaveShaper()
+  node.curve = rough(amount)
+  node.oversample = '2x'
+  return node
+}
+
+function noise(ctx: BaseAudioContext, kit: Kit, time: number, seconds: number): AudioBufferSourceNode {
+  const source = ctx.createBufferSource()
+  source.buffer = kit.noise
+  source.loop = seconds > 1.5
+  source.start(time, Math.random(), source.loop ? undefined : seconds)
+  if (source.loop) source.stop(time + seconds)
+  return source
+}
+
+function filter(ctx: BaseAudioContext, type: BiquadFilterType, frequency: number, q = 0.7): BiquadFilterNode {
+  const node = ctx.createBiquadFilter()
+  node.type = type
+  node.frequency.value = frequency
+  node.Q.value = q
+  return node
+}
+
+/** A hard kick: a sine that falls fast in pitch, pushed into a curve so it has an edge. */
+const kick: Voice = (ctx, out, time, note, kit) => {
+  const low = 42 + note.tone * 22
+  const length = 0.16 + note.decay * 0.42
+  const body = ctx.createOscillator()
+  body.frequency.setValueAtTime(low * 6.5, time)
+  body.frequency.exponentialRampToValueAtTime(low * 1.7, time + 0.022)
+  body.frequency.exponentialRampToValueAtTime(low, time + 0.14)
+  const push = ctx.createGain()
+  push.gain.value = 1 + note.drive * 3
+  const amp = ctx.createGain()
+  amp.gain.setValueAtTime(1, time)
+  amp.gain.setValueAtTime(1, time + 0.05)
+  amp.gain.exponentialRampToValueAtTime(0.001, time + length)
+  body.connect(push).connect(shaper(ctx, note.drive)).connect(amp).connect(out)
+  body.start(time)
+  body.stop(time + length + 0.02)
+  const click = noise(ctx, kit, time, 0.02)
+  const clickAmp = ctx.createGain()
+  clickAmp.gain.setValueAtTime(0.5, time)
+  clickAmp.gain.exponentialRampToValueAtTime(0.001, time + 0.012)
+  click
+    .connect(filter(ctx, 'highpass', 3000))
+    .connect(clickAmp)
+    .connect(out)
+}
+
+/** The donk: one sine that bends another for a moment, which gives a short hollow knock with a pitch. */
+const donk: Voice = (ctx, out, time, note) => {
+  const f = hz(note.midi)
+  const length = 0.1 + note.decay * 0.3
+  const carrier = ctx.createOscillator()
+  carrier.frequency.setValueAtTime(f * 1.5, time)
+  carrier.frequency.exponentialRampToValueAtTime(f, time + 0.018)
+  const bender = ctx.createOscillator()
+  bender.frequency.value = f * (note.accent ? 2 : 1)
+  const depth = ctx.createGain()
+  depth.gain.setValueAtTime(f * (2.5 + note.tone * 7), time)
+  depth.gain.exponentialRampToValueAtTime(f * 0.15, time + 0.07 + note.decay * 0.08)
+  bender.connect(depth).connect(carrier.frequency)
+  const amp = ctx.createGain()
+  amp.gain.setValueAtTime(0, time)
+  amp.gain.linearRampToValueAtTime(note.accent ? 1 : 0.85, time + 0.002)
+  amp.gain.exponentialRampToValueAtTime(0.001, time + length)
+  carrier
+    .connect(shaper(ctx, note.drive * 0.6))
+    .connect(amp)
+    .connect(out)
+  for (const osc of [carrier, bender]) {
+    osc.start(time)
+    osc.stop(time + length + 0.02)
+  }
+}
+
+/** A sub bass: a clean low sine for the length of its gate. */
+const sub: Voice = (ctx, out, time, note) => {
+  const length = note.stepSeconds * note.gate
+  const osc = ctx.createOscillator()
+  osc.frequency.value = hz(note.midi)
+  const amp = ctx.createGain()
+  amp.gain.setValueAtTime(0, time)
+  amp.gain.linearRampToValueAtTime(0.9, time + 0.006)
+  amp.gain.setValueAtTime(0.9, time + length)
+  amp.gain.linearRampToValueAtTime(0, time + length + 0.04)
+  osc
+    .connect(shaper(ctx, note.drive * 0.5))
+    .connect(amp)
+    .connect(out)
+  osc.start(time)
+  osc.stop(time + length + 0.06)
+}
+
+/** The saw stab: each note of the chord is five saws a little out of tune, half to the left and half to the right. */
+const saw: Voice = (ctx, out, time, note) => {
+  const length = note.stepSeconds * note.gate
+  const release = 0.06 + note.decay * 0.5
+  const cutoff = 500 + note.tone ** 2 * 9000
+  const lowpass = filter(ctx, 'lowpass', cutoff, 0.8 + note.res * 6)
+  lowpass.frequency.setValueAtTime(Math.min(18000, cutoff * (note.accent ? 5 : 3)), time)
+  lowpass.frequency.exponentialRampToValueAtTime(cutoff, time + 0.16)
+  const amp = ctx.createGain()
+  amp.gain.setValueAtTime(0, time)
+  amp.gain.linearRampToValueAtTime(1, time + 0.004)
+  amp.gain.setValueAtTime(1, time + length)
+  amp.gain.exponentialRampToValueAtTime(0.001, time + length + release)
+  lowpass.connect(amp).connect(out)
+  const sides = [-0.7, 0.7].map((pan) => {
+    const node = ctx.createStereoPanner()
+    node.pan.value = pan
+    node.connect(lowpass)
+    return node
+  })
+  const notes = note.chord.length > 0 ? note.chord : [0]
+  const each = 0.5 / Math.sqrt(notes.length)
+  for (const offset of notes) {
+    ;[-23, -11, 0, 12, 24].forEach((cents, i) => {
+      const osc = ctx.createOscillator()
+      osc.type = 'sawtooth'
+      osc.frequency.value = hz(note.midi + offset)
+      osc.detune.value = cents
+      const part = ctx.createGain()
+      part.gain.value = each
+      osc.connect(part).connect(sides[i % 2]!)
+      osc.start(time)
+      osc.stop(time + length + release + 0.02)
+    })
+  }
+}
+
+/** The acid line: one saw into a sharp filter. A slide bends the pitch from the note before. */
+const acid: Voice = (ctx, out, time, note, kit) => {
+  let line = kit.lines.get(kit.name)
+  if (!line) {
+    const osc = ctx.createOscillator()
+    osc.type = 'sawtooth'
+    const lowpass = filter(ctx, 'lowpass', 300, 12)
+    const amp = ctx.createGain()
+    amp.gain.value = 0
+    osc.connect(lowpass).connect(shaper(ctx, 0.5)).connect(amp).connect(out)
+    osc.start()
+    line = { osc, filter: lowpass, amp }
+    kit.lines.set(kit.name, line)
+  }
+  const f = hz(note.midi)
+  const { osc, amp } = line
+  if (note.slide) osc.frequency.setTargetAtTime(f, time, 0.03)
+  else osc.frequency.setValueAtTime(f, time)
+  const base = 160 + note.tone ** 2 * 2600
+  const peak = Math.min(14000, base * (note.accent ? 9 : 4.5))
+  line.filter.Q.setValueAtTime(4 + note.res * 20, time)
+  line.filter.frequency.cancelScheduledValues(time)
+  line.filter.frequency.setValueAtTime(peak, time)
+  line.filter.frequency.exponentialRampToValueAtTime(base, time + 0.08 + note.decay * 0.35)
+  const length = note.stepSeconds * note.gate
+  // A note that comes before this one ends takes the end away, so the two notes are one line.
+  amp.gain.cancelScheduledValues(time)
+  amp.gain.setTargetAtTime(note.accent ? 0.95 : 0.7, time, 0.003)
+  amp.gain.setTargetAtTime(0, time + length, 0.012)
+}
+
+/** A pluck: bright at its start, then dark and gone. */
+const pluck: Voice = (ctx, out, time, note) => {
+  const f = hz(note.midi)
+  const length = 0.12 + note.decay * 0.6
+  const lowpass = filter(ctx, 'lowpass', 600, 1 + note.res * 5)
+  lowpass.frequency.setValueAtTime(1500 + note.tone * 9000, time)
+  lowpass.frequency.exponentialRampToValueAtTime(350 + note.tone * 500, time + 0.05 + note.decay * 0.2)
+  const amp = ctx.createGain()
+  amp.gain.setValueAtTime(0, time)
+  amp.gain.linearRampToValueAtTime(note.accent ? 0.9 : 0.7, time + 0.003)
+  amp.gain.exponentialRampToValueAtTime(0.001, time + length)
+  lowpass.connect(amp).connect(out)
+  for (const [type, ratio, level] of [
+    ['sawtooth', 1, 0.5],
+    ['square', 1.005, 0.3],
+    ['sawtooth', 2.003, 0.2],
+  ] as const) {
+    const osc = ctx.createOscillator()
+    osc.type = type
+    osc.frequency.value = f * ratio
+    const part = ctx.createGain()
+    part.gain.value = level
+    osc.connect(part).connect(lowpass)
+    osc.start(time)
+    osc.stop(time + length + 0.02)
+  }
+}
+
+/** A hat: a short hiss. `decay` makes it an open hat. */
+const hat: Voice = (ctx, out, time, note, kit) => {
+  const length = 0.025 + note.decay ** 2 * 0.5
+  const source = noise(ctx, kit, time, length + 0.03)
+  const amp = ctx.createGain()
+  amp.gain.setValueAtTime(note.accent ? 0.9 : 0.6, time)
+  amp.gain.exponentialRampToValueAtTime(0.001, time + length)
+  source
+    .connect(filter(ctx, 'highpass', 6500 + note.tone * 4000))
+    .connect(filter(ctx, 'peaking', 10000, 1.5))
+    .connect(amp)
+    .connect(out)
+}
+
+/** A ride: six square waves that are not in tune with each other, which rings like metal. */
+const ride: Voice = (ctx, out, time, note) => {
+  const length = 0.3 + note.decay * 1.2
+  const amp = ctx.createGain()
+  amp.gain.setValueAtTime(0.35, time)
+  amp.gain.exponentialRampToValueAtTime(0.001, time + length)
+  const band = filter(ctx, 'bandpass', 7000 + note.tone * 3000, 0.9)
+  band
+    .connect(filter(ctx, 'highpass', 5000))
+    .connect(amp)
+    .connect(out)
+  for (const ratio of [2, 3, 4.16, 5.43, 6.79, 8.21]) {
+    const osc = ctx.createOscillator()
+    osc.type = 'square'
+    osc.frequency.value = 62 * ratio * (1 + note.tone * 0.3)
+    osc.connect(band)
+    osc.start(time)
+    osc.stop(time + length + 0.02)
+  }
+}
+
+/** A clap: three fast bursts of noise, then a tail. */
+const clap: Voice = (ctx, out, time, note, kit) => {
+  const tail = 0.12 + note.decay * 0.4
+  const source = noise(ctx, kit, time, tail + 0.1)
+  const amp = ctx.createGain()
+  amp.gain.setValueAtTime(0, time)
+  for (const offset of [0, 0.01, 0.021]) {
+    amp.gain.setValueAtTime(1, time + offset)
+    amp.gain.exponentialRampToValueAtTime(0.15, time + offset + 0.008)
+  }
+  amp.gain.setValueAtTime(0.8, time + 0.031)
+  amp.gain.exponentialRampToValueAtTime(0.001, time + 0.031 + tail)
+  source
+    .connect(filter(ctx, 'bandpass', 1100 + note.tone * 1400, 1.1))
+    .connect(amp)
+    .connect(out)
+}
+
+/** A snare: noise for the wires and a short tone for the skin. */
+const snare: Voice = (ctx, out, time, note, kit) => {
+  const length = 0.08 + note.decay * 0.25
+  const wires = noise(ctx, kit, time, length + 0.05)
+  const wiresAmp = ctx.createGain()
+  wiresAmp.gain.setValueAtTime(note.accent ? 0.9 : 0.65, time)
+  wiresAmp.gain.exponentialRampToValueAtTime(0.001, time + length)
+  wires
+    .connect(filter(ctx, 'highpass', 1800))
+    .connect(wiresAmp)
+    .connect(out)
+  const skin = ctx.createOscillator()
+  skin.type = 'triangle'
+  skin.frequency.setValueAtTime(330 + note.tone * 150, time)
+  skin.frequency.exponentialRampToValueAtTime(170 + note.tone * 80, time + 0.05)
+  const skinAmp = ctx.createGain()
+  skinAmp.gain.setValueAtTime(0.6, time)
+  skinAmp.gain.exponentialRampToValueAtTime(0.001, time + 0.09)
+  skin.connect(skinAmp).connect(out)
+  skin.start(time)
+  skin.stop(time + 0.12)
+}
+
+/** A sweep: noise through a filter that climbs (or falls) for some bars. It leads into a new part. */
+const sweep: Voice = (ctx, out, time, note, kit) => {
+  const seconds = Math.max(0.2, note.seconds)
+  const source = noise(ctx, kit, time, seconds + 0.1)
+  const band = filter(ctx, 'bandpass', 300, 1.5 + note.res * 6)
+  const [from, to] = note.down ? [9000, 250] : [250, 9000 + note.tone * 4000]
+  band.frequency.setValueAtTime(from, time)
+  band.frequency.exponentialRampToValueAtTime(to, time + seconds)
+  const amp = ctx.createGain()
+  const [quiet, loud] = [0.02, 0.6]
+  amp.gain.setValueAtTime(note.down ? loud : quiet, time)
+  amp.gain.exponentialRampToValueAtTime(note.down ? quiet : loud, time + seconds)
+  amp.gain.linearRampToValueAtTime(0, time + seconds + 0.05)
+  source.connect(band).connect(amp).connect(out)
+}
+
+/** An impact: a low boom and a long crash, for the first beat of a new part. */
+const impact: Voice = (ctx, out, time, note, kit) => {
+  const boom = ctx.createOscillator()
+  boom.frequency.setValueAtTime(95, time)
+  boom.frequency.exponentialRampToValueAtTime(30, time + 0.5)
+  const boomAmp = ctx.createGain()
+  boomAmp.gain.setValueAtTime(1, time)
+  boomAmp.gain.exponentialRampToValueAtTime(0.001, time + 1.2 + note.decay)
+  boom.connect(boomAmp).connect(out)
+  boom.start(time)
+  boom.stop(time + 2.4)
+  const crash = noise(ctx, kit, time, 2.4)
+  const crashAmp = ctx.createGain()
+  crashAmp.gain.setValueAtTime(0.45, time)
+  crashAmp.gain.exponentialRampToValueAtTime(0.001, time + 1.4 + note.decay)
+  crash
+    .connect(filter(ctx, 'highpass', 3200))
+    .connect(crashAmp)
+    .connect(out)
+}
+
+/**
+ * The growl: the bass of bass music. Two saws out of tune and a square under them go through a sharp filter.
+ * The filter opens and closes `wobble` times in each beat, from the start of the note, so it keeps time.
+ */
+const growl: Voice = (ctx, out, time, note) => {
+  const f = hz(note.midi)
+  const length = note.stepSeconds * note.gate
+  const release = 0.03 + note.decay * 0.3
+  const end = time + length + release
+  const base = 90 + note.tone ** 2 * 900
+  const top = Math.min(12000, base * (note.accent ? 14 : 8))
+  const lowpass = filter(ctx, 'lowpass', base, 1 + note.res * 14)
+  if (note.parameters.wobble! > 0) {
+    // The wobble: a sine on the frequency of the filter, from the bottom of its swing at the start of the note.
+    const lfo = ctx.createOscillator()
+    lfo.frequency.value = note.parameters.wobble! / (4 * note.stepSeconds)
+    lfo.setPeriodicWave(ctx.createPeriodicWave(new Float32Array([0, -1]), new Float32Array([0, 0])))
+    const depth = ctx.createGain()
+    depth.gain.value = (top - base) / 2
+    lowpass.frequency.value = (top + base) / 2
+    lfo.connect(depth).connect(lowpass.frequency)
+    lfo.start(time)
+    lfo.stop(end + 0.02)
+  } else {
+    lowpass.frequency.setValueAtTime(top, time)
+    lowpass.frequency.exponentialRampToValueAtTime(base * 1.5, time + 0.06 + note.decay * 0.4)
+  }
+  const amp = ctx.createGain()
+  amp.gain.setValueAtTime(0, time)
+  amp.gain.linearRampToValueAtTime(note.accent ? 0.9 : 0.75, time + 0.004)
+  amp.gain.setValueAtTime(note.accent ? 0.9 : 0.75, time + length)
+  amp.gain.exponentialRampToValueAtTime(0.001, end)
+  const push = ctx.createGain()
+  push.gain.value = 1 + note.drive * 4
+  lowpass
+    .connect(push)
+    .connect(shaper(ctx, 0.3 + note.drive * 0.7))
+    .connect(amp)
+    .connect(out)
+  for (const [type, ratio, cents, level] of [
+    ['sawtooth', 1, -14, 0.4],
+    ['sawtooth', 1, 14, 0.4],
+    ['square', 0.5, 0, 0.45],
+  ] as const) {
+    const osc = ctx.createOscillator()
+    osc.type = type
+    osc.frequency.value = f * ratio
+    osc.detune.value = cents
+    const part = ctx.createGain()
+    part.gain.value = level
+    osc.connect(part).connect(lowpass)
+    osc.start(time)
+    osc.stop(end + 0.02)
+  }
+}
+
+/**
+ * The pad: a soft wide chord. Each note of the chord is three saws out of tune and a triangle, under a
+ * dark filter that opens a little as the note comes in. `attack` makes it come in slowly.
+ */
+const pad: Voice = (ctx, out, time, note) => {
+  const length = note.stepSeconds * note.gate
+  const rise = 0.02 + note.parameters.attack! ** 2 * 4
+  const release = 0.2 + note.decay * 3
+  const cutoff = 300 + note.tone ** 2 * 5000
+  const lowpass = filter(ctx, 'lowpass', cutoff * 0.5, 0.7 + note.res * 4)
+  lowpass.frequency.setValueAtTime(cutoff * 0.5, time)
+  lowpass.frequency.linearRampToValueAtTime(cutoff, time + rise + 0.3)
+  const amp = ctx.createGain()
+  amp.gain.setValueAtTime(0, time)
+  amp.gain.linearRampToValueAtTime(0.8, time + rise)
+  amp.gain.setValueAtTime(0.8, time + Math.max(length, rise))
+  amp.gain.exponentialRampToValueAtTime(0.001, time + Math.max(length, rise) + release)
+  lowpass.connect(amp).connect(out)
+  const sides = [-0.8, 0.8].map((pan) => {
+    const node = ctx.createStereoPanner()
+    node.pan.value = pan
+    node.connect(lowpass)
+    return node
+  })
+  const notes = note.chord.length > 0 ? note.chord : [0]
+  const each = 0.4 / Math.sqrt(notes.length)
+  const stop = time + Math.max(length, rise) + release + 0.05
+  notes.forEach((offset, n) => {
+    ;[
+      ['sawtooth', -9],
+      ['sawtooth', 8],
+      ['sawtooth', 0],
+      ['triangle', -1200],
+    ].forEach(([type, cents], i) => {
+      const osc = ctx.createOscillator()
+      osc.type = type as OscillatorType
+      osc.frequency.value = hz(note.midi + offset)
+      osc.detune.value = (cents as number) + (n % 2 === 0 ? 3 : -3)
+      const part = ctx.createGain()
+      part.gain.value = type === 'triangle' ? each * 0.8 : each * 0.45
+      osc.connect(part).connect(sides[(i + n) % 2]!)
+      osc.start(time)
+      osc.stop(stop)
+    })
+  })
+}
+
+/**
+ * The bell: two sines, where one bends the other at a ratio that is not whole, which rings like glass or
+ * metal. `tone` gives more ring at the start. The game show's chime and a soft lead.
+ */
+const bell: Voice = (ctx, out, time, note) => {
+  const f = hz(note.midi)
+  const length = 0.4 + note.decay * 3.5
+  const carrier = ctx.createOscillator()
+  carrier.frequency.value = f
+  const bender = ctx.createOscillator()
+  bender.frequency.value = f * 3.5
+  const depth = ctx.createGain()
+  depth.gain.setValueAtTime(f * (0.5 + note.tone * 4) * (note.accent ? 1.5 : 1), time)
+  depth.gain.exponentialRampToValueAtTime(f * 0.05, time + length * 0.6)
+  bender.connect(depth).connect(carrier.frequency)
+  const amp = ctx.createGain()
+  amp.gain.setValueAtTime(0, time)
+  amp.gain.linearRampToValueAtTime(note.accent ? 0.75 : 0.55, time + 0.003)
+  amp.gain.exponentialRampToValueAtTime(0.001, time + length)
+  carrier.connect(amp).connect(out)
+  // A quiet octave over it, for the shine.
+  const shine = ctx.createOscillator()
+  shine.frequency.value = f * 2.0
+  const shineAmp = ctx.createGain()
+  shineAmp.gain.setValueAtTime(0.12, time)
+  shineAmp.gain.exponentialRampToValueAtTime(0.001, time + length * 0.4)
+  shine.connect(shineAmp).connect(out)
+  for (const osc of [carrier, bender, shine]) {
+    osc.start(time)
+    osc.stop(time + length + 0.02)
+  }
+}
+
+/**
+ * The blip: a short square tone. With `tone` 0 it holds its pitch, like the beep of a truck that backs up.
+ * More `tone` makes the pitch fall fast, which gives a zap or a click for glitches.
+ */
+const blip: Voice = (ctx, out, time, note) => {
+  const f = hz(note.midi)
+  const length = Math.max(0.008, note.stepSeconds * note.gate * (0.15 + note.decay * 0.85))
+  const osc = ctx.createOscillator()
+  osc.type = 'square'
+  osc.frequency.setValueAtTime(f * (1 + note.tone * 7), time)
+  osc.frequency.exponentialRampToValueAtTime(f * (1 - note.tone * 0.8), time + Math.max(0.01, length))
+  const band = filter(ctx, 'bandpass', f * (1 + note.tone), 0.6 + note.res * 8)
+  const amp = ctx.createGain()
+  amp.gain.setValueAtTime(0, time)
+  amp.gain.linearRampToValueAtTime(note.accent ? 0.8 : 0.55, time + 0.002)
+  amp.gain.setValueAtTime(note.accent ? 0.8 : 0.55, time + length * 0.8)
+  amp.gain.linearRampToValueAtTime(0, time + length)
+  osc.connect(band).connect(shaper(ctx, note.drive)).connect(amp).connect(out)
+  osc.start(time)
+  osc.stop(time + length + 0.02)
+}
+
+/** Three vowels as the centres of their first three formants, in Hz: "oo", "ah", "ee". */
+const VOWELS = [
+  [300, 870, 2240],
+  [730, 1090, 2440],
+  [270, 2290, 3010],
+] as const
+
+/**
+ * The vox: a voice with no words. A saw and a little noise go through the three formants of a vowel.
+ * `tone` moves the vowel from "oo" (0) to "ah" (0.5) to "ee" (1). The pitch shakes a little, as a singer's does.
+ */
+const vox: Voice = (ctx, out, time, note, kit) => {
+  const f = hz(note.midi)
+  const length = note.stepSeconds * note.gate
+  const rise = 0.01 + note.parameters.attack! ** 2 * 1.5
+  const release = 0.08 + note.decay * 1.2
+  const end = time + Math.max(length, rise) + release
+  const place = Math.min(1, Math.max(0, note.tone)) * 2
+  const low = Math.min(1, Math.floor(place))
+  const mixAt = place - low
+  const formants = VOWELS[low]!.map((centre, i) => centre + (VOWELS[low + 1]![i]! - centre) * mixAt)
+  const amp = ctx.createGain()
+  amp.gain.setValueAtTime(0, time)
+  amp.gain.linearRampToValueAtTime(note.accent ? 0.9 : 0.7, time + rise)
+  amp.gain.setValueAtTime(note.accent ? 0.9 : 0.7, time + Math.max(length, rise))
+  amp.gain.exponentialRampToValueAtTime(0.001, end)
+  amp.connect(out)
+  const source = ctx.createGain()
+  const osc = ctx.createOscillator()
+  osc.type = 'sawtooth'
+  osc.frequency.value = f
+  const shake = ctx.createOscillator()
+  shake.frequency.value = 5.2
+  const shakeDepth = ctx.createGain()
+  shakeDepth.gain.setValueAtTime(0, time)
+  shakeDepth.gain.linearRampToValueAtTime(f * 0.012, time + 0.35)
+  shake.connect(shakeDepth).connect(osc.frequency)
+  osc.connect(source)
+  const breath = noise(ctx, kit, time, end - time + 0.05)
+  const breathAmp = ctx.createGain()
+  breathAmp.gain.value = 0.08 + note.res * 0.3
+  breath.connect(breathAmp).connect(source)
+  formants.forEach((centre, i) => {
+    const band = filter(ctx, 'bandpass', centre, 9 + i * 3)
+    const gain = ctx.createGain()
+    gain.gain.value = [1.6, 1.1, 0.6][i]!
+    source.connect(band).connect(gain).connect(amp)
+  })
+  for (const node of [osc, shake]) {
+    node.start(time)
+    node.stop(end + 0.02)
+  }
+}
+
+const attack = { key: 'attack', min: 0, max: 1, fallback: 0.3 }
+export const voices: Record<string, VoiceSpec> = {
+  growl: {
+    play: growl,
+    base: 36,
+    track: 'bass',
+    controls: ['gate', 'tone', 'decay', 'drive', 'res'],
+    parameters: [{ key: 'wobble', min: 0, max: 16, fallback: 0 }],
+  },
+  pad: { play: pad, base: 48, track: 'lyre', controls: ['gate', 'tone', 'decay', 'res'], parameters: [attack] },
+  bell: { play: bell, base: 72, track: 'lyre', controls: ['tone', 'decay'] },
+  blip: { play: blip, base: 84, track: 'hat', controls: ['gate', 'tone', 'decay', 'drive', 'res'] },
+  vox: { play: vox, base: 60, track: 'lyre', controls: ['gate', 'tone', 'decay', 'res'], parameters: [attack] },
+  kick: { play: kick, controls: ['tone', 'decay', 'drive'] },
+  donk: { play: donk, base: 36, controls: ['tone', 'decay', 'drive'] },
+  sub: { play: sub, base: 24, controls: ['gate', 'drive'] },
+  saw: { play: saw, base: 60, controls: ['gate', 'tone', 'decay', 'res'] },
+  acid: { play: acid, base: 36, controls: ['gate', 'tone', 'decay', 'res'] },
+  pluck: { play: pluck, base: 72, controls: ['tone', 'decay', 'res'] },
+  hat: { play: hat, controls: ['tone', 'decay'] },
+  ride: { play: ride, controls: ['tone', 'decay'] },
+  clap: { play: clap, controls: ['tone', 'decay'] },
+  snare: { play: snare, controls: ['tone', 'decay'] },
+  sweep: { play: sweep, controls: ['tone', 'res', 'bars', 'down'] },
+  impact: { play: impact, controls: ['decay'] },
+}
+
+/** Stops each acid line. The engine calls it when the music stops. */
+export function stopLines(kit: Kit, time: number): void {
+  for (const line of kit.lines.values()) {
+    line.amp.gain.cancelScheduledValues(time)
+    line.amp.gain.setTargetAtTime(0, time, 0.02)
+  }
+}

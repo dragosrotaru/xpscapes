@@ -1,0 +1,13 @@
+{
+  "name": "@xpscapes/workspace",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Repository worktree, review, Docker sandbox, and board tooling.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test work.test.mjs team.test.mjs"
+  },
+  "dependencies": {
+    "@xpscapes/scape-core": "workspace:*"
+  }
+}

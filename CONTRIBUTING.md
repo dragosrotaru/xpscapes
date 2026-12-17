@@ -20,4 +20,4 @@ Run `pnpm work:check` before a commit. At handoff, `pnpm work:handoff` compares 
 
 Read [the design notes](docs/design.md) for the reasons behind the controls. The [agent instructions](AGENTS.md) apply to work in this repository.
 
-For the website and identity, see the [brand guide](site/README.md#brand). Keep approved words and art rights intact. Use the [agent guides](.claude/skills/) to help people who do not write code.
+For the website and identity, see the [brand guide](apps/site/README.md#brand). Keep approved words and art rights intact. Use the [agent guides](.claude/skills/) to help people who do not write code.

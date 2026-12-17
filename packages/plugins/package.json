@@ -1,0 +1,15 @@
+{
+  "name": "@xpscapes/plugins",
+  "version": "0.1.0",
+  "private": true,
+  "description": "XP Scapes sound synthesis and WebGPU visual plugins.",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts",
+    "./rings": "./rings.ts",
+    "./synthesis": "./synthesis/index.ts",
+    "./synthesis/patch": "./synthesis/patch.ts",
+    "./visuals": "./visuals/index.ts",
+    "./visuals/lib.wgsl": "./visuals/lib.wgsl"
+  }
+}

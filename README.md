@@ -1,22 +1,23 @@
 # XP Scapes
 
-[Welcome to XP SCAPES](docs/welcome.md) · [How to contribute](CONTRIBUTING.md)
+[Welcome to XP SCAPES](docs/welcome.md) · [Repository map](INDEX.md) · [How to contribute](CONTRIBUTING.md)
 
 ## Architecture
 
-`main` holds the shared player, plugins, language and tools. The starter exercises those parts together. Experiment on a Scape branch. Bring reusable capabilities back as small, tested changes.
+`main` holds the shared protocol, Scape core, plugins, player, node, local vault app, site, and tools. The starter exercises the player and language together. Experiment on a Scape branch. Bring reusable capabilities back as small, tested changes.
 
-**One Scape lives on one published Git branch.** A branch such as `scape/aurora` includes the version of the harness, plugins, Lisp and media that play together. Anyone with repository access can fetch the same commit. A worktree is a local place to play or edit it.
+**One Scape lives on one published Git branch** (or travels offline as a signed `.scape` file). A branch such as `scape/aurora` includes the version of the player, plugins, Lisp and media that play together. Anyone with repository access can fetch the same commit. A worktree is a local place to play or edit it.
 
 `main` is the home of the shared starter. The starter plays **First Light**. Its `swell` word changes the upper oscillator, the rings and the mist together.
 
+- [INDEX.md](INDEX.md) maps every app, package, tool, and guide.
 - [scape.pal](scape.pal) names this Scape.
 - [content/](content/) holds its Lisp entries and media. Edit an entry while it plays.
-- [plugins/](plugins/) adds voices and picture layers in TypeScript.
-- [harness/](harness/) runs the language and builds the controls. See the [manual](harness/docs/harness.md).
-- [site/](site/) holds the public website.
+- [apps/](apps/) holds `site` (Vercel website), `player` (live studio and viewer), `vault` (local identity, social, inbox, and vault), and `node` (self-hostable Git and release node).
+- [packages/](packages/) holds `protocol` (`@xpscapes/protocol`), `scape-core` (`@xpscapes/scape-core`), and `plugins` (`@xpscapes/plugins`).
+- [tooling/](tooling/) holds `cli` (`xpscapes`) and `workspace` (`pnpm work:*` and `git xp`).
 
-See [the concept](docs/concept.md) for the terms, [the design notes](docs/design.md) for the reasons and [Contributing](CONTRIBUTING.md) for how to share work.
+See [the concept](docs/concept.md) for the terms, [the design notes](docs/design.md) for the reasons, [the manual](docs/apps/player/harness.md) for the language, and [Contributing](CONTRIBUTING.md) for how to share work.
 
 ## Run
 
@@ -24,7 +25,7 @@ Requires Node 24, pnpm and Google Chrome.
 
 ```bash
 pnpm install
-pnpm harness
+pnpm player
 ```
 
 Open the address printed by the server in Google Chrome and press Space. The main checkout uses `http://localhost:5181`.

@@ -1,0 +1,15 @@
+{
+  "name": "@xpscapes/node",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Self-hostable accountless XP Scapes Git, static mirror, release, shared-expression, and ciphertext-CAS node.",
+  "type": "module",
+  "scripts": {
+    "start": "node src/server.ts",
+    "test": "node --test drills.test.mjs"
+  },
+  "dependencies": {
+    "@xpscapes/protocol": "workspace:*",
+    "@xpscapes/scape-core": "workspace:*"
+  }
+}
