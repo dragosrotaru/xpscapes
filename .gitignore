@@ -14,3 +14,10 @@ harness/live/
 harness/shows/
 .claude/MEMORY.md
 .claude/settings.local.json
+
+# Private transcripts and machine logs. Reviewed research can go in Git.
+/agent-research/conversation.md
+/agent-research/context.md
+/agent-research/messaging
+/agent-research/watch.log
+/agent-research/watch.err
