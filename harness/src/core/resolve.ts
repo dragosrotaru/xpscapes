@@ -143,13 +143,13 @@ export function namedByConvention(name: string, form: Ast): string[] {
 /** The entries that the player reads by convention when it plays the entry `name`. Not all of them must exist. */
 export function contextOf(name: string, lookup: (name: string) => Ast | undefined): string[] {
   const found = new Set<string>()
-  const form = lookup(name)
   if (name.startsWith('band/')) {
     // [[../control/main.ts]] reads `mute/<name>` and `level/<name>`; [[../live/band.ts]] plays the note in the key.
     for (const setting of SOUND) found.add(setting)
     found.add('mute/' + name)
     found.add('level/' + name)
-    if (form !== undefined && isList(form) && form.includes(':in')) found.add('song')
+    // A row of the band counts from the start of the part that plays, so the parts of the song change the notes.
+    found.add('song')
   } else if (name.startsWith('play/')) {
     // A sample player plays on the steps of the bar, at the tempo, with the swing.
     found.add('tempo')

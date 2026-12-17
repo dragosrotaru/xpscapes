@@ -42,12 +42,13 @@ describe('the closure of an entry', () => {
       'level/band/pad',
       'mute/band/pad',
       'scale',
+      'song',
       'swing',
       'tempo',
     ])
     const c = closure(inv, 'band/pad')
     expect(c.entries).toEqual(['band/pad', 'control/light', 'synth/veil'])
-    expect(c.context).toEqual(['key', 'level/band/pad', 'mute/band/pad', 'scale', 'swing', 'tempo'])
+    expect(c.context).toEqual(['key', 'level/band/pad', 'mute/band/pad', 'scale', 'song', 'swing', 'tempo'])
     expect(c.missing).toEqual([])
   })
 
@@ -56,6 +57,13 @@ describe('the closure of an entry', () => {
     expect(id({ ...aurora, 'band/pad': '; the pad\n(synth/veil\n  :notes (0 . 3 . 5 . 3 .))' }, 'band/pad')).toBe(base)
     expect(id({ ...aurora, 'control/other': '0.9', picture: '(mosaic)' }, 'band/pad')).toBe(base)
     expect(id({ ...aurora, 'control/light': '0.6' }, 'band/pad')).not.toBe(base)
+  })
+
+  it('differs when the parts of the song differ, because a row starts again in each part', () => {
+    const band = { ...aurora, 'band/donk': '(donk :notes (0 3 5))' }
+    const two = id({ ...band, song: '((a 1) (b 1))' }, 'band/donk')
+    expect(two).not.toBe(id({ ...band, song: '((a 2))' }, 'band/donk'))
+    expect(two).not.toBe(id(band, 'band/donk'))
   })
 
   it('follows a setting that is a form, and the entries that it names', () => {
