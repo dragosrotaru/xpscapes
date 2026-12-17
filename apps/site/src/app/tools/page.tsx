@@ -163,8 +163,83 @@ export default function Tools() {
           </details>
         </div>
       </section>
+      <section className="row" id="package-mcp">
+        <p className="eyebrow">04 / Edit</p>
+        <div>
+          <h2>Ask your AI to change a Scape</h2>
+          <p>
+            In{' '}
+            <a className="text-link" href="/explore">
+              Explorer
+            </a>
+            , open a package or select <strong>Try Iris</strong>. Select a part, then a numeric control. In Iris, try{' '}
+            <code>synth/prism</code> and <code>cutoff</code>.
+          </p>
+          <p>
+            Open <strong>Ask your AI about this control</strong>. Try “Set the cutoff to 1740 Hz. Use the shared input
+            so the eye opens too.” Copy the prompt into your chat and paste its JSON reply. Select{' '}
+            <strong>Review suggestion</strong>.
+          </p>
+          <p>
+            Check which files the edit affects. Select <strong>Preview copy</strong> to try it, then{' '}
+            <strong>Keep change</strong> and <strong>Download copy</strong>. You can discard the suggestion at any time
+            before you keep it.
+          </p>
+          <details>
+            <summary>Use a model on this computer</summary>
+            <p>
+              Choose an installed browser model if your browser offers one. Or start a local model that supports OpenAI
+              chat completions and tool calls. Choose <strong>Model on this computer</strong>. Enter the port and model
+              name.
+            </p>
+            <p>
+              The browser sends the prompt and the tool description to <code>127.0.0.1</code> on that port when you
+              press <strong>Send to local model</strong>. The server must accept requests from this site. Check whether
+              the model forwards requests to another service.
+            </p>
+          </details>
+          <details>
+            <summary>Give a desktop MCP client access to one package</summary>
+            <p>
+              Install the{' '}
+              <a href="/docs#source" className="text-link">
+                source files
+              </a>
+              . In your AI app, add a local MCP server. Replace both paths with full paths on your computer.
+            </p>
+            <pre>
+              {JSON.stringify(
+                {
+                  mcpServers: {
+                    'xp-controls': {
+                      command: 'node',
+                      args: [
+                        '/absolute/path/to/xpscapes/apps/site/tools/mcp.mjs',
+                        '--package',
+                        '/absolute/path/to/iris.scape',
+                      ],
+                    },
+                  },
+                },
+                null,
+                2,
+              )}
+            </pre>
+            <p>
+              This server reads the file once. Your AI can see the package ID, control names, values and limits across
+              that package. It cannot use these two tools to open other files, write to disk or publish your work. For a
+              single control, use the copy and paste method above.
+            </p>
+            <p>
+              Try “Use scape_controls to find cutoff. Use scape_propose to suggest 1740 Hz in shared mode. Show me the
+              JSON result.” Paste that result under the same control in Explorer. A different package ID means the file
+              changed. Restart the server with the new file before asking again.
+            </p>
+          </details>
+        </div>
+      </section>
       <section className="row" id="mcp">
-        <p className="eyebrow">04 / Create</p>
+        <p className="eyebrow">05 / Create</p>
         <div>
           <h2>Try AI with Mirage</h2>
           <p>

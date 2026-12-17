@@ -402,6 +402,7 @@ export function Workspace({ source, original, play, changed }: Props) {
           <div className={s.content}>
             {content && name ? (
               <Parts
+                packageId={view.id}
                 content={content}
                 name={name}
                 choose={(newName) => {

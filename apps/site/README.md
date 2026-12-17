@@ -15,7 +15,7 @@ Open `http://localhost:3000`. For local links from an MCP client, run `pnpm --di
 
 [Docs](src/app/docs/page.tsx) runs at `/docs`. A Scape can take any form. Jane makes a Scape called Iris. Ben can play it, check the files Jane approved and reuse the synth in his own project. Move the glow slider to hear the filter change and see the eye open. Use the full player to see the complete picture.
 
-The guide offers three downloads for a signature check. The package contains the original Iris files. The proof contains a test signature. The trust file contains the expected owners, keys and approval rules. Use [the sample](src/modules/docs/_domain/sample.json) only for this exercise. The introduction example assumes the signatures and dates are valid. The [tests](src/modules/docs/_domain/evidence.test.mjs) cover edits, branch mismatch, rollback, mutual permission and exclusions. The MCP example at `/tools#mcp` uses the Mirage editor only.
+The guide offers three downloads for a signature check. The package contains the original Iris files. The proof contains a test signature. The trust file contains the expected owners, keys and approval rules. Use [the sample](src/modules/docs/_domain/sample.json) only for this exercise. The introduction example assumes the signatures and dates are valid. The [tests](src/modules/docs/_domain/evidence.test.mjs) cover edits, branch mismatch, rollback, mutual permission and exclusions. The MCP examples on `/tools` cover both packages and Mirage drafts.
 
 ## Explorer
 
@@ -24,6 +24,17 @@ Open [Explorer](src/app/explore/page.tsx) at `/explore`. Choose a local package,
 **Check owner approval** checks the proof against a trust file from the reader. For a node release, the signed project, branch, release ID and sequence must also match the listing. An edit creates a new package without the owner's signature.
 
 **Reuse** calculates the part ID with the shared reader. A remix keeps the receiving package's content and statements. It omits custom screens and adds a static borrow record that the command line client can read. A saved reference identifies the part. Keep the source package too.
+
+### Propose one numeric edit with your own AI
+
+Select a control, then **Ask your AI about this control**. Copy the prompt to a chat, use a browser model or send it to a local chat server that supports tool calls. Inspect the settings before you share them. **Review suggestion** uses the same preview as a manual edit. A request does not become a public idea.
+
+To use a desktop MCP client, run `node apps/site/tools/mcp.mjs --package /absolute/path/to/iris.scape` from the repository root. For an AI app, use the full path to the script. The server reads one package at startup. The tools expose the manifest digest and numeric control descriptions in that package. Names can include text from the author. Treat them as data.
+
+- `scape_controls` accepts an optional `query` such as `cutoff` and an optional `offset`. Pass the returned `next` as the next offset until it is null.
+- `scape_propose` checks `packageId`, control `id`, `value` and `mode` (`local` or `shared`). Paste the JSON result under the same control in Explorer. The editor checks the package and recalculates the effect. Only **Keep change** applies it to the copy in that tab.
+
+This mode cannot save a file or publish a release. Start the process again to select a new version. Without `--package` the server uses Mirage’s draft tools.
 
 ## What a visitor can keep from Mirage
 

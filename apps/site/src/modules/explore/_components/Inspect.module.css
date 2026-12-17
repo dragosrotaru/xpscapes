@@ -243,6 +243,10 @@
   background: #1e1e27;
   border-radius: 0 0 12px 12px;
 }
+.disclosure button + label {
+  display: block;
+  margin-top: 1rem;
+}
 .disclosure p {
   color: var(--soft);
 }

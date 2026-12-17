@@ -1,6 +1,6 @@
 import { deepEqual, equal, ok } from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { symlinkSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -180,4 +180,75 @@ test('the server replies before EOF and refuses an output path claimed after lau
   equal((await next()).result.isError, true)
   equal(readFileSync(output, 'utf8'), 'claimed')
   child.stdin.end()
+})
+
+test('package mode reads one snapshot and produces a proposal that Explorer can review', async (t) => {
+  const { archive, iris } = await import('../src/modules/docs/_domain/iris.ts')
+  const { examine, change, packageFile } = await import('../src/modules/explore/_services/inspect.ts')
+  const { parseProposal } = await import('../src/modules/explore/_domain/proposal.ts')
+  const dir = mkdtempSync(join(tmpdir(), 'xp-pkg-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const path = join(dir, 'iris.scape')
+  const { data, id: packageId } = await archive(iris())
+  const source = { file: packageFile(data), pin: packageId }
+  writeFileSync(path, data)
+  const { content: view } = await examine(source)
+  const cutoff = view.entries.find((e) => e.name === 'synth/prism').controls.find((c) => c.key === 'cutoff')
+  const args = { packageId, id: cutoff.id, value: 1740, mode: 'shared' }
+  const [hello, list, fields, response, wrong, write, pathRead, extra, first, last, invalid] = run(
+    [
+      init,
+      ready,
+      rpc(1, 'tools/list'),
+      call(2, 'scape_controls', { query: 'Prism' }),
+      call(3, 'scape_propose', args),
+      call(4, 'scape_propose', { ...args, packageId: 'stale' }),
+      call(5, 'scape_edit', {}),
+      call(6, 'scape_controls', { path: 'other.scape' }),
+      call(7, 'scape_propose', { ...args, output: 'other.scape' }),
+      call(8, 'scape_controls'),
+      call(9, 'scape_controls', { offset: 24 }),
+      call(10, 'scape_controls', { offset: -1 }),
+    ],
+    ['--package', path],
+  )
+  ok(hello.result.instructions.includes('scape_controls'))
+  deepEqual(
+    list.result.tools.map((tool) => tool.name),
+    ['scape_controls', 'scape_propose'],
+  )
+  const controls = JSON.parse(content(fields))
+  equal(controls.packageId, packageId)
+  equal(JSON.parse(content(first)).next, 24)
+  equal(JSON.parse(content(last)).next, null)
+  equal(invalid.result.isError, true)
+  ok(controls.controls.every((c) => c.entry === 'synth/prism'))
+  ok(controls.controls.some((c) => c.id === cutoff.id && c.shared.name === 'control/glow'))
+  equal(content(fields).includes('(osc triangle'), false)
+  ok(controls.controls.every((c) => !('source' in c)))
+  deepEqual(JSON.parse(content(response)), args)
+  const result = await change(source, parseProposal(content(response), packageId, cutoff))
+  equal(result.detail.path, 'content/control/glow.pal')
+  equal(result.detail.after, '0.8')
+  equal(wrong.result.isError, true)
+  equal(write.error.code, -32602)
+  equal(pathRead.result.isError, true)
+  equal(extra.result.isError, true)
+  deepEqual(readFileSync(path), Buffer.from(data))
+})
+
+test('no package tool can choose paths, follow a link or enable a writer', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'xp-pkg-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const { archive, iris } = await import('../src/modules/docs/_domain/iris.ts')
+  const path = join(dir, 'ok.scape'),
+    link = join(dir, 'link.scape'),
+    bad = join(dir, 'bad.scape'),
+    out = join(dir, 'new.json')
+  writeFileSync(path, (await archive(iris())).data)
+  writeFileSync(bad, 'damaged')
+  symlinkSync(path, link)
+  for (const args of [['--package', link], ['--package', bad], ['--package', path, '--output', out], ['--package']])
+    deepEqual(run([init, ready, call(1, 'scape_controls')], args, 1), [])
+  equal(existsSync(out), false)
 })

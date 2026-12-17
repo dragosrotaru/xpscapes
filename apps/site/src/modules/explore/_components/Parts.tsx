@@ -4,6 +4,7 @@ import { Icon } from '@/app/Icons'
 import { download, Snippet } from '@/modules/docs/_components/Tools'
 import type { Selection } from '@/modules/player/_components/Player'
 import type { Edit, Entry, Field, Inspection, combine, selection } from '../_services/inspect'
+import { Assistant } from './Assistant'
 import { useInspection } from './useInspection'
 import s from './Inspect.module.css'
 
@@ -75,7 +76,7 @@ function Adjust({ field, review }: { field: Field; review: Review }) {
   )
 }
 
-function Controls({ entry, review }: { entry: Entry; review: Review }) {
+function Controls({ entry, review, packageId }: { entry: Entry; review: Review; packageId: string }) {
   const [picked, set] = useState('')
   const fields = entry.controls
   if (!fields.length) return <p>This entry has no numeric controls.</p>
@@ -100,18 +101,23 @@ function Controls({ entry, review }: { entry: Entry; review: Review }) {
       {control.current === undefined ? (
         <p>The player needs live inputs for this value. Open the Scape in the player to try it.</p>
       ) : (
-        <Adjust key={control.id} field={control} review={review} />
+        <>
+          <Adjust key={control.id} field={control} review={review} />
+          <Assistant key={'ask-' + control.id} field={control} packageId={packageId} review={review} />
+        </>
       )}
     </>
   )
 }
 
 export function Parts({
+  packageId,
   content,
   name,
   choose,
   review,
 }: {
+  packageId: string
   content: Content
   name: string
   choose: (name: string) => void
@@ -169,7 +175,7 @@ export function Parts({
         {selected && (
           <>
             <pre>{selected.source}</pre>
-            <Controls entry={selected} review={review} />
+            <Controls packageId={packageId} entry={selected} review={review} />
             <p className={s.hint}>Values show the starting settings. Live inputs can change them during playback.</p>
           </>
         )}

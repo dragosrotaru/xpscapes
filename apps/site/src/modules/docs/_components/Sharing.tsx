@@ -147,6 +147,23 @@ JS`}
       </details>
       <h3>Use your own AI to propose an edit</h3>
       <p>
+        Open <a href="/explore">Explorer</a> and select <strong>Try Iris</strong>. Select <code>synth/prism</code> and
+        its cutoff. Choose <strong>Ask your AI about this control</strong>. Ask “Set the cutoff to 1740 Hz and leave the
+        picture alone.”
+      </p>
+      <p>
+        Copy the prompt to a chat and paste the JSON reply into Explorer. Select <strong>Review suggestion</strong>. A
+        local edit should change <code>content/synth/prism.pal</code>. If the suggestion changes{' '}
+        <code>control/glow</code>, the eye will change too. You decide whether to keep it. Your request stays out of the
+        package.
+      </p>
+      <p>
+        The <a href="/tools#package-mcp">package tools</a> let a desktop AI client work with a file you choose.{' '}
+        <code>scape_controls</code> lists the numeric controls. <code>scape_propose</code> returns a suggested change
+        for you to paste into Explorer. The package ID works like a version number on a database row. If the version
+        changed, the editor stops you from using an old reply.
+      </p>
+      <p>
         On the <a href="/">homepage</a>, select <strong>Create with AI</strong>. Copy the prompt into a chat and paste
         the reply back for review. You can also use a supported browser model or connect a local model. Check which text
         your AI service receives before you send it.

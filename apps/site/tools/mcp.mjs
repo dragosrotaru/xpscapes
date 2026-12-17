@@ -4,13 +4,13 @@ import { callTool, tools, validate } from '../src/modules/author/_domain/tools.t
 
 const serverInfo = { name: 'xp-scapes', version: '1.0.0' }
 const capabilities = { tools: {} }
-const instructions =
+const mirageInstructions =
   'These tools edit Mirage, the XP Scapes homepage example. This process holds one Mirage draft. Start with scape_create. Share scape_link only with permission.'
 const modern = '2026-07-28'
 const legacy = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05']
 const protocol = 'io.modelcontextprotocol/protocolVersion'
 const clientCapabilities = 'io.modelcontextprotocol/clientCapabilities'
-const catalog = [
+const mirageTools = [
   ...tools,
   {
     name: 'scape_link',
@@ -20,18 +20,34 @@ const catalog = [
   },
 ]
 
-const [option, output] = process.argv.slice(2)
+const [option, path] = process.argv.slice(2)
+const output = option === '--output' ? path : undefined
+let selected
 if (option !== undefined) {
-  if (process.argv.length !== 4 || option !== '--output' || !output.endsWith('.json')) {
-    process.stderr.write('Usage: node apps/site/tools/mcp.mjs [--output new-story.json]\n')
+  if (
+    process.argv.length !== 4 ||
+    !((option === '--output' && path.endsWith('.json')) || (option === '--package' && path.endsWith('.scape')))
+  ) {
+    process.stderr.write('Usage: node apps/site/tools/mcp.mjs [--output new-story.json | --package local.scape]\n')
     process.exit(1)
   }
-  if (lstatSync(output, { throwIfNoEntry: false })) {
+  if (output && lstatSync(output, { throwIfNoEntry: false })) {
     process.stderr.write('Choose a new output file. The selected path already exists.\n')
     process.exit(1)
   }
+  if (option === '--package') {
+    try {
+      const { packageTools } = await import('./package-tools.mjs')
+      selected = await packageTools(path)
+    } catch {
+      process.stderr.write('Could not open that package. Choose a regular, valid .scape file up to 256 MiB.\n')
+      process.exit(1)
+    }
+  }
 }
 
+const instructions = selected?.instructions ?? mirageInstructions
+const catalog = selected?.catalog ?? mirageTools
 let draft = null
 let descriptor
 let phase = 'new'
@@ -57,6 +73,13 @@ const failure = (id, code, message, data) => ({ jsonrpc: '2.0', id, error: { cod
 const text = (value, isError = false) => ({ content: [{ type: 'text', text: value }], isError })
 
 function invoke(name, args) {
+  if (selected) {
+    try {
+      return text(JSON.stringify(selected.invoke(name, args)))
+    } catch (error) {
+      return text(error.message, true)
+    }
+  }
   if (!draft && name !== 'scape_create') return text('Start a story with scape_create.', true)
   if (name === 'scape_link') {
     if (Object.keys(args).length) return text('scape_link takes no arguments.', true)
