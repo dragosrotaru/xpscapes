@@ -21,6 +21,8 @@ Read [INDEX.md](INDEX.md) for the repository map and [the concept](docs/concept.
 ## Who publishes
 
 - During architecture work the owner and the designated architecture session work directly on `main`. One writer uses that checkout. Fetch first. Run `pnpm work:check --all` before a commit. Push with a normal fast-forward update. No pull request is needed for this owner workflow.
+- Publish each checked change promptly. Include the requested original files, even when the player uses another name for the same bytes. Confirm that the remote branch contains the change.
+- Check the files before publication. Keep private keys, credentials, local account names, personal paths and details of the owner's security setup off the remote. For shared research, publish the reviewed report and its test. Keep private conversation logs and machine output local.
 - This exception belongs to the owner's architecture session. Other people and agents work in their own branches. They need owner approval for shared changes. Keep the GitHub rules and [code owners](.github/CODEOWNERS) intact.
 - A local result stays local until publication. With authorization, push the intended branch and run `pnpm work:handoff`. Confirm that its remote tip equals `HEAD`. Report the branch, commit, scope, checks, preview, limits and any work outside Git. Never force-push or overwrite another session.
 
