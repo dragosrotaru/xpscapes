@@ -4,6 +4,7 @@ import { recordId } from '../trust/record'
 import { inception, testKey, type TestKey } from '../trust/testing'
 import {
   encode,
+  delegatedInput,
   isPath,
   NAMESPACES,
   saltedId,
@@ -58,6 +59,7 @@ describe('the records of the network of people', async () => {
       met({ expires: '2027-04-30T00:00:00Z' }),
       met({ channel: 'online', expires: '2027-01-20T00:00:00Z' }),
       met({ subject: alice.person }),
+      met({ issued: '2026-12-19T00:00:00Z' }),
     ]) {
       const bytes = encode(bad)
       expect(
@@ -96,6 +98,17 @@ describe('the records of the network of people', async () => {
     })
     const log = await verifyWithdraw(withdraw, sign(alice, aliceKey, withdraw, NAMESPACES.withdraw), alice)
     expect(log.status).toBe('valid')
+    const wrong = encode({
+      v: 1,
+      kind: 'withdraw',
+      issuer: alice.person,
+      sequence: 1,
+      previous: null,
+      withdrawn: [hidden],
+    })
+    expect((await verifyWithdraw(wrong, sign(alice, aliceKey, wrong, NAMESPACES.withdraw), alice)).status).toBe(
+      'invalid',
+    )
     expect((await verifyMet(bytes, signer, { issuer: alice, now, withdrawn: log.withdrawn })).status).toBe('withdrawn')
   })
 
@@ -113,27 +126,58 @@ describe('the records of the network of people', async () => {
     const bytes = encode(delegate)
     const delegation = { bytes, signer: sign(alice, aliceKey, bytes, NAMESPACES.delegate) }
     const draft = new TextEncoder().encode('(draft 1)')
-    const statement = (kind: string, number: number, key = agent) => ({
-      bytes: draft,
-      kind,
-      number,
-      namespace: 'xpscapes-draft@1',
-      agentSignature: key.sign(draft, 'xpscapes-draft@1'),
-    })
-    const options = { person: alice, now }
-    expect((await verifyDelegated(statement('draft', 1), delegation, options)).status).toBe('valid')
-    expect((await verifyDelegated(statement('draft', 4), delegation, options)).status).toBe('invalid')
-    expect((await verifyDelegated(statement('idea', 1), delegation, options)).status).toBe('invalid')
-    expect((await verifyDelegated(statement('draft', 1, testKey()), delegation, options)).status).toBe('invalid')
+    async function statement(kind: string, number: number, key = agent, body = draft) {
+      const namespace = 'xpscapes-' + kind + '@1'
+      const fields = { bytes: body, kind, number }
+      return { ...fields, namespace, agentSignature: key.sign(await delegatedInput(bytes, fields), namespace) }
+    }
+    const accepted = new Map<string, string>()
+    const options = { person: alice, now, accepted }
+    const original = await statement('draft', 1)
+    const valid = await verifyDelegated(original, delegation, options)
+    expect(valid.status).toBe('valid')
+    expect(await verifyDelegated(original, delegation, options)).toEqual(valid)
+    expect(accepted.size).toBe(1)
+    for (const wrong of [
+      { ...original, number: 2 },
+      { ...original, number: 0.25 },
+      { ...original, namespace: NAMESPACES.met },
+      { ...original, bytes: new Uint8Array([0]) },
+      await statement('draft', 4),
+      await statement('idea', 1),
+      await statement('draft', 2, testKey()),
+      await statement('draft', 1, agent, new TextEncoder().encode('(draft 2)')),
+    ]) {
+      expect((await verifyDelegated(wrong, delegation, options)).status).toBe('invalid')
+    }
+    expect(accepted.size).toBe(1)
+    const sameKey = encode({ ...delegate, agent: aliceKey.publicKey })
+    const accidental = { bytes: sameKey, signer: sign(alice, aliceKey, sameKey, NAMESPACES.delegate) }
+    const signature = aliceKey.sign(await delegatedInput(sameKey, original), original.namespace)
+    expect((await verifyDelegated({ ...original, agentSignature: signature }, accidental, options)).status).toBe(
+      'invalid',
+    )
+    const otherBody = new TextEncoder().encode('(draft 3)')
+    const concurrent = await Promise.all([statement('draft', 3), statement('draft', 3, agent, otherBody)])
+    const result = await Promise.all(concurrent.map((s) => verifyDelegated(s, delegation, options)))
+    expect(result.map((r) => r.status).toSorted()).toEqual(['invalid', 'valid'])
+    const second = await statement('draft', 2)
+    expect((await verifyDelegated(second, delegation, options)).status).toBe('valid')
+    for (const change of [{ expires: 'invalid' }, { count: 4 }, { kinds: ['draft', 'idea'] }]) {
+      const b = encode({ ...delegate, ...change })
+      const other = { bytes: b, signer: sign(alice, aliceKey, b, NAMESPACES.delegate) }
+      expect((await verifyDelegated(original, other, options)).status).toBe('invalid')
+    }
     for (const kind of ['met', 'release', 'pass-on', 'discovery'])
-      expect((await verifyDelegated(statement(kind, 1), delegation, options)).status).toBe('invalid')
+      expect((await verifyDelegated(await statement(kind, 1), delegation, options)).status).toBe('invalid')
     const greedy = encode({ ...delegate, kinds: ['draft', 'met'] })
     const signedGreedy = { bytes: greedy, signer: sign(alice, aliceKey, greedy, NAMESPACES.delegate) }
-    expect((await verifyDelegated(statement('draft', 1), signedGreedy, options)).status).toBe('invalid')
+    expect((await verifyDelegated(original, signedGreedy, options)).status).toBe('invalid')
     expect(
       (
-        await verifyDelegated(statement('draft', 1), delegation, {
+        await verifyDelegated(original, delegation, {
           person: alice,
+          accepted,
           now: new Date('2027-02-01T00:00:00Z'),
         })
       ).status,
@@ -151,6 +195,13 @@ describe('the records of the network of people', async () => {
       expires: '2027-01-01T00:00:00Z',
     })
     const ab = consent(alice, bob)
+    for (const change of [{ expires: 'invalid' }, { salt: 'x' }, { exclude: ['someone'] }, { peer: alice.person }]) {
+      const entry = encode({ ...ab, ...change })
+      expect(
+        (await verifyDiscovery(entry, sign(alice, aliceKey, entry, NAMESPACES.discovery), { person: alice, now }))
+          .status,
+      ).toBe('invalid')
+    }
     const ba = consent(bob, alice)
     const bytes = encode(ab)
     expect(
