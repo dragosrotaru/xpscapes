@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { classifyScapeFile, classifyScapeFiles, inventoryDirectory } from '../inventory.ts'
+import { classifyScapeFile, classifyScapeFiles, inventoryDirectory, isPlayableContentPath } from '../inventory.ts'
 
 const REPO_ROOT = join(import.meta.dirname, '..', '..')
 
@@ -45,26 +45,32 @@ describe('4-class Scape file inventory (D1)', () => {
     expect(classifyScapeFile('../escape.pal')).toBeNull()
   })
 
-  it('groups mixed path lists into deterministic sorted classes and flags programs', () => {
+  it('groups mixed path lists into deterministic sorted classes and flags programs and unplayable paths', () => {
     const inv = classifyScapeFiles([
       'content/tempo.pal',
       'scape.pal',
       'content/kick.wav',
+      'content/audio/DRUM.WAV',
+      'content/audio/drum.WAV',
       'author/notes.md',
       'public/screens/demo/app.js',
       'harness/src/core/inspect.ts',
     ])
     expect(inv).toEqual({
       entry: ['content/tempo.pal', 'scape.pal'],
-      media: ['content/kick.wav'],
+      media: ['content/audio/DRUM.WAV', 'content/audio/drum.WAV', 'content/kick.wav'],
       author: ['author/notes.md'],
       program: ['public/screens/demo/app.js'],
+      unplayable: ['content/audio/DRUM.WAV'],
       hasProgram: true,
     })
+    expect(isPlayableContentPath('content/audio/drum.WAV')).toBe(true)
+    expect(isPlayableContentPath('content/audio/DRUM.WAV')).toBe(false)
 
     const clean = classifyScapeFiles(['scape.pal', 'content/tempo.pal', 'content/kick.wav', 'author/README.md'])
     expect(clean.hasProgram).toBe(false)
     expect(clean.program).toEqual([])
+    expect(clean.unplayable).toEqual([])
   })
 
   it('walks a directory fixture cleanly and ignores symlinks', () => {

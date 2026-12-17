@@ -387,14 +387,15 @@ function delta(json) {
       const files = changes(base, head)
       const own = new Set(changes(ancestor, head))
       const upstream = new Set(changes(ancestor, base))
-      const { entry, media, author, program, hasProgram } = classifyScapeFiles(files)
+      const { entry, media, author, program, unplayable, hasProgram } = classifyScapeFiles(files)
       const classes = { entry, media, author, program }
-      const piece = [...entry, ...media, ...author].toSorted()
+      // Preserve docs/workspaces.md meaning of `piece` (all Scape-specific files) while exposing `program` explicitly.
+      const piece = [...entry, ...media, ...author, ...program].toSorted()
       const shared = files.filter((path) => classifyScapeFile(path) === null)
       const introduced = shared.filter((path) => own.has(path))
       const behind = shared.filter((path) => !own.has(path))
       const both = introduced.filter((path) => upstream.has(path))
-      return { branch, head, ancestor, piece, program, hasProgram, classes, introduced, behind, both }
+      return { branch, head, ancestor, piece, program, unplayable, hasProgram, classes, introduced, behind, both }
     })
   if (json) return console.log(JSON.stringify({ base, scapes: report }, null, 2))
   console.log('Fetched origin/main ' + base.slice(0, 8))

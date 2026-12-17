@@ -1,6 +1,7 @@
 /** Four-class Scape file inventory separating declarative entries, media, author notes and executable programs. */
 import { lstatSync, readdirSync } from 'node:fs'
 import { basename, extname, join, relative, sep } from 'node:path'
+import { EXTENSION, FILE_TYPES, NAME } from './content.ts'
 
 export type FileClass = 'entry' | 'media' | 'author' | 'program'
 
@@ -9,27 +10,9 @@ export interface ScapeInventory {
   media: string[]
   author: string[]
   program: string[]
+  unplayable: string[]
   hasProgram: boolean
 }
-
-const MEDIA_EXTENSIONS = new Set([
-  '.png',
-  '.jpg',
-  '.jpeg',
-  '.webp',
-  '.svg',
-  '.gif',
-  '.glb',
-  '.obj',
-  '.stl',
-  '.wav',
-  '.mp3',
-  '.ogg',
-  '.flac',
-  '.m4a',
-  '.mp4',
-  '.webm',
-])
 
 const SAFE_CONTENT_AUTHOR_EXTENSIONS = new Set(['.md', '.txt', '.json', '.csv', '.yml', '.yaml'])
 const SAFE_CONTENT_AUTHOR_NAMES = new Set(['license', 'readme'])
@@ -42,11 +25,22 @@ function normalizePath(filePath: string): string | null {
   return normalized
 }
 
+/** Whether a `content/` entry or media file matches `content.ts`'s playable `NAME` rule. */
+export function isPlayableContentPath(filePath: string): boolean {
+  const path = normalizePath(filePath)
+  if (!path || !path.startsWith('content/')) return false
+  const rel = path.slice('content/'.length)
+  const ext = extname(rel).toLowerCase()
+  if (ext !== EXTENSION && !Object.hasOwn(FILE_TYPES, ext)) return false
+  const stem = rel.slice(0, rel.length - ext.length)
+  return NAME.test(stem)
+}
+
 /**
  * Classify one repository-relative path into a Scape file class, or `null` if it belongs to shared repository code.
  *
- * Security rule: any file under `public/screens/` or `harness/screens/`, and any non-entry, non-media,
- * non-allowlisted-doc file under `content/` fails closed into `'program'`.
+ * Reuses `EXTENSION` and `FILE_TYPES` from `content.ts`. Any file under `public/screens/` or `harness/screens/`,
+ * and any non-entry, non-media, non-allowlisted-doc file under `content/` fails closed into `'program'`.
  */
 export function classifyScapeFile(filePath: string): FileClass | null {
   const path = normalizePath(filePath)
@@ -58,8 +52,8 @@ export function classifyScapeFile(filePath: string): FileClass | null {
   if (!path.startsWith('content/')) return null
 
   const ext = extname(path).toLowerCase()
-  if (ext === '.pal') return 'entry'
-  if (MEDIA_EXTENSIONS.has(ext)) return 'media'
+  if (ext === EXTENSION) return 'entry'
+  if (Object.hasOwn(FILE_TYPES, ext)) return 'media'
   const base = basename(path).toLowerCase()
   if (SAFE_CONTENT_AUTHOR_EXTENSIONS.has(ext) || SAFE_CONTENT_AUTHOR_NAMES.has(base)) return 'author'
   return 'program'
@@ -70,22 +64,30 @@ export function classifyScapeFiles(paths: Iterable<string>): ScapeInventory {
   const media: string[] = []
   const author: string[] = []
   const program: string[] = []
+  const unplayable: string[] = []
 
   for (const raw of paths) {
     const normalized = normalizePath(raw)
     if (!normalized) continue
     const kind = classifyScapeFile(normalized)
-    if (kind === 'entry') entry.push(normalized)
-    else if (kind === 'media') media.push(normalized)
-    else if (kind === 'author') author.push(normalized)
+    if (kind === 'entry') {
+      entry.push(normalized)
+      if (normalized !== 'scape.pal' && !isPlayableContentPath(normalized)) unplayable.push(normalized)
+    } else if (kind === 'media') {
+      media.push(normalized)
+      if (!isPlayableContentPath(normalized)) unplayable.push(normalized)
+    } else if (kind === 'author') author.push(normalized)
     else if (kind === 'program') program.push(normalized)
   }
 
-  entry.sort()
-  media.sort()
-  author.sort()
-  program.sort()
-  return { entry, media, author, program, hasProgram: program.length > 0 }
+  return {
+    entry: entry.toSorted(),
+    media: media.toSorted(),
+    author: author.toSorted(),
+    program: program.toSorted(),
+    unplayable: unplayable.toSorted(),
+    hasProgram: program.length > 0,
+  }
 }
 
 const SCAPE_ROOTS = ['content', 'author', 'public/screens', 'harness/screens']

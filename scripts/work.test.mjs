@@ -104,8 +104,15 @@ test('delta classifies entry, media, author and program files and flags executab
     author: ['author/notes.md'],
     program: ['content/embed/app.js', 'public/screens/demo/index.html'],
   })
-  assert.deepEqual(row.piece, ['author/notes.md', 'content/audio/kick.wav', 'content/tempo.pal'])
+  assert.deepEqual(row.piece, [
+    'author/notes.md',
+    'content/audio/kick.wav',
+    'content/embed/app.js',
+    'content/tempo.pal',
+    'public/screens/demo/index.html',
+  ])
   assert.deepEqual(row.program, ['content/embed/app.js', 'public/screens/demo/index.html'])
+  assert.deepEqual(row.unplayable, [])
   assert.deepEqual(row.introduced, [])
   assert.match(run('delta'), /programs 2/)
 })
