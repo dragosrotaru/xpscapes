@@ -24,6 +24,8 @@ export interface HostProbe {
   readonly rustc: string | null
   readonly nodePqcAlgorithms: readonly string[]
   readonly sshKeyTypes: readonly string[]
+  /** Optional probe proving the active `ssh-keygen` links `libfido2` (catches Apple `/usr/bin/ssh-keygen` on macOS). */
+  readonly sshFidoProvider?: boolean
 }
 
 export const FLOORS = {
@@ -35,7 +37,8 @@ export const FLOORS = {
 } as const
 
 export const REQUIRED_NODE_PQC = ['ml-kem-768', 'ml-kem-1024', 'ml-dsa-65', 'ml-dsa-87', 'slh-dsa-shake-192f'] as const
-export const REQUIRED_SSH_KEYS = ['sk-ssh-ed25519@openssh.com', 'ssh-mldsa44-ed25519@openssh.com'] as const
+export const REQUIRED_SSH_KEYS = ['sk-ssh-ed25519@openssh.com', 'ssh-mldsa44-ed25519'] as const
+export const HYBRID_SSH_KEY_TYPES = ['ssh-mldsa44-ed25519', 'ssh-mldsa44-ed25519@openssh.com'] as const
 
 export function formatVer(v: SemVer): string {
   return `${v[0]}.${v[1]}.${v[2]}`
@@ -142,9 +145,14 @@ export function evaluateHost(probe: HostProbe): {
     })
   }
 
-  // 4. OpenSSH (>= 10.5 for FIDO2 sk-ssh-ed25519 + hybrid PQ ssh-mldsa44-ed25519)
+  // 4. OpenSSH (>= 10.5 for FIDO2 sk-ssh-ed25519 + hybrid PQ ssh-mldsa44-ed25519, with libfido2 provider)
   const sshVer = parseVersion(probe.openssh)
-  const missingSshKeys = REQUIRED_SSH_KEYS.filter((k) => !probe.sshKeyTypes.includes(k))
+  const hasSk = probe.sshKeyTypes.includes('sk-ssh-ed25519@openssh.com')
+  const hasHybrid = HYBRID_SSH_KEY_TYPES.some((k) => probe.sshKeyTypes.includes(k))
+  const missingSshKeys = [
+    ...(hasSk ? [] : ['sk-ssh-ed25519@openssh.com']),
+    ...(hasHybrid ? [] : ['ssh-mldsa44-ed25519']),
+  ]
   if (!sshVer) {
     checks.push({
       id: 'openssh',
@@ -166,6 +174,16 @@ export function evaluateHost(probe: HostProbe): {
           ? `OpenSSH ${formatVer(sshVer)} missing key types: ${missingSshKeys.join(', ')}.`
           : `Upgrade OpenSSH to >= ${formatVer(FLOORS.openssh)} for FIDO2 hardware and hybrid PQ signing.`,
     })
+  } else if (probe.sshFidoProvider === false) {
+    checks.push({
+      id: 'openssh',
+      tool: 'OpenSSH',
+      status: 'warn',
+      found: formatVer(sshVer),
+      minimum: formatVer(FLOORS.openssh),
+      detail:
+        'Active ssh-keygen lacks built-in libfido2 (common with macOS /usr/bin/ssh-keygen). Install Homebrew openssh and put /opt/homebrew/bin before /usr/bin in PATH.',
+    })
   } else {
     checks.push({
       id: 'openssh',
@@ -173,7 +191,7 @@ export function evaluateHost(probe: HostProbe): {
       status: 'ok',
       found: formatVer(sshVer),
       minimum: formatVer(FLOORS.openssh),
-      detail: 'Hardware FIDO2 (sk-ssh-ed25519) and hybrid PQ (ssh-mldsa44-ed25519) supported.',
+      detail: 'Hardware FIDO2 (sk-ssh-ed25519 with libfido2) and hybrid PQ (ssh-mldsa44-ed25519) supported.',
     })
   }
 

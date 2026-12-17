@@ -1,6 +1,6 @@
 import { keyLine, signerAt, type LogState } from '../trust/keylog.ts'
 import { decodeRecord, encodeRecord, hex, recordId, type Value } from '../trust/record.ts'
-import { readPublicKey, verifySignature } from '../trust/sshsig.ts'
+import { readPublicKey, verifySignature, XPSCAPES_APPLICATIONS } from '../trust/sshsig.ts'
 
 /**
  * The records of the network of people. Each record is signed by a device key of a person, with a touch and a
@@ -114,6 +114,7 @@ async function human(
   const result = await verifySignature(signer.signature, bytes, {
     namespace,
     key: readPublicKey(signer.key).blob,
+    application: XPSCAPES_APPLICATIONS,
     present: true,
     verified: true,
   })

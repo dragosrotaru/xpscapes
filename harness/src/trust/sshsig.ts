@@ -15,10 +15,14 @@
 export const SK_ED25519 = 'sk-ssh-ed25519@openssh.com'
 export const SK_P256 = 'sk-ecdsa-sha2-nistp256@openssh.com'
 export const ED25519 = 'ssh-ed25519'
-/** The hybrid post-quantum key of OpenSSH 10.5. A later OpenSSH changed the name: that one is not read yet. */
+/** The hybrid post-quantum key of OpenSSH 10.5 (`@openssh.com`) and 10.6+ (standardized name). */
 export const MLDSA44_ED25519 = 'ssh-mldsa44-ed25519@openssh.com'
-export const KEY_TYPES = [ED25519, SK_ED25519, SK_P256, MLDSA44_ED25519] as const
+export const MLDSA44_ED25519_STD = 'ssh-mldsa44-ed25519'
+export const KEY_TYPES = [ED25519, SK_ED25519, SK_P256, MLDSA44_ED25519, MLDSA44_ED25519_STD] as const
 export type KeyType = (typeof KEY_TYPES)[number]
+
+/** Hardware key applications accepted for XP Scapes human statements (dedicated app preferred, default `ssh:` allowed). */
+export const XPSCAPES_APPLICATIONS = ['ssh:xpscapes', 'ssh:'] as const
 
 /** The person touched the key. */
 export const PRESENT = 0x01
@@ -30,8 +34,8 @@ export type Policy = {
   namespace: string
   /** The public key blob that the reader holds for this person: the base64 field of a `.pub` line, decoded. */
   key: Uint8Array
-  /** The application of a hardware key. OpenSSH makes `ssh:` unless the person chose another. */
-  application?: string
+  /** The application(s) of a hardware key. OpenSSH makes `ssh:` unless the person chose another (e.g. `ssh:xpscapes`). */
+  application?: string | readonly string[]
   /** Require the touch of a hardware key. True unless set to false. */
   present?: boolean
   /** Require a PIN or a finger on a hardware key. */
@@ -244,7 +248,9 @@ export async function verifySignature(armored: string, message: Uint8Array, poli
         sig = concat(fixed(rs.string(), 32), fixed(rs.string(), 32))
         rs.end()
       }
-      if (application !== (policy.application ?? 'ssh:')) return invalid('The key belongs to another application.')
+      const allowedApps = policy.application ?? 'ssh:'
+      const appOk = typeof allowedApps === 'string' ? application === allowedApps : allowedApps.includes(application)
+      if (!appOk) return invalid(`The key belongs to another application (${application}).`)
       // A hardware key never sees the message: it signs the hash of the application, the flags, the counter
       // and the hash of the data.
       const signed = concat(
@@ -267,7 +273,7 @@ export async function verifySignature(armored: string, message: Uint8Array, poli
       return { status: 'valid', type, flags, counter }
     }
 
-    if (type === MLDSA44_ED25519) {
+    if (type === MLDSA44_ED25519 || type === MLDSA44_ED25519_STD) {
       const keys = k.string()
       k.end()
       const sigs = s.string()

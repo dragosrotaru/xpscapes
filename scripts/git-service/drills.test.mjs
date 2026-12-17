@@ -158,7 +158,8 @@ describe('a Git service with signed pushes and no accounts', () => {
 
   it('accepts an authorised hybrid key when the installed SSH supports it', async (t) => {
     const types = spawnSync('ssh', ['-Q', 'key'], { encoding: 'utf8' })
-    if (!types.stdout?.split('\n').includes('ssh-mldsa44-ed25519@openssh.com'))
+    const available = new Set(types.stdout?.split('\n') ?? [])
+    if (!available.has('ssh-mldsa44-ed25519@openssh.com') && !available.has('ssh-mldsa44-ed25519'))
       return t.skip('Need the OpenSSH hybrid key type')
 
     const backup = key('hybrid', 'mldsa44-ed25519')

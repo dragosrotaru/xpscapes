@@ -1,5 +1,5 @@
 import { decodeRecord, encodeRecord, hex, recordId, type Value } from './record.ts'
-import { KEY_TYPES, readPublicKey, verifySignature, type Policy } from './sshsig.ts'
+import { KEY_TYPES, readPublicKey, verifySignature, XPSCAPES_APPLICATIONS, type Policy } from './sshsig.ts'
 
 /**
  * The key log of a person: a chain of signed entries that says which device keys speak for the person.
@@ -84,7 +84,13 @@ function decodeEntry(bytes: Uint8Array): Entry {
 
 /** A signature of a human act: a hardware key must show a touch and a PIN. */
 function human(key: string): Policy {
-  return { namespace: KEYLOG_NAMESPACE, key: readPublicKey(key).blob, present: true, verified: true }
+  return {
+    namespace: KEYLOG_NAMESPACE,
+    key: readPublicKey(key).blob,
+    application: XPSCAPES_APPLICATIONS,
+    present: true,
+    verified: true,
+  }
 }
 
 /** Checks a key log from its first entry to its head. */

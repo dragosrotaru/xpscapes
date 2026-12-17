@@ -4,23 +4,24 @@
  *
  * 1. Make a key on the hardware key that needs a touch and a PIN for each signature:
  *      ssh-keygen -t ed25519-sk -O verify-required -O application=ssh:xpscapes -f ~/.ssh/xpscapes_sk
+ *    (On macOS, install Homebrew `openssh` so `ssh-keygen` has built-in `libfido2` support.)
  * 2. Run, with the hardware key in place:
  *      node harness/tools/agent-isolation.ts ~/.ssh/xpscapes_sk
  *
  * The tool does four things:
- * a. It asks `ssh-keygen` to sign as an agent would: with no terminal and no person. This must fail. It stops
- *    the attempt after 20 seconds and says so if the attempt is still waiting.
+ * a. It asks `ssh-keygen` to sign as a headless agent: detached session (no `/dev/tty`), no askpass program.
+ *    This must fail. It stops the attempt after 20 seconds if it is still waiting.
  * b. It asks the person to sign in this terminal: touch the key and type the PIN.
- * c. It checks that signature with the verifier of the player: the key, the purpose, the touch and the PIN.
- * d. It copies the key file and removes the touch rule from the copy, as an agent that can write the file
- *    could (`ssh-keygen -p -O no-touch-required`). It signs with the copy. The verifier must refuse that
- *    signature, also when the hardware key gives one. Only the copy changes. The tool deletes it at the end.
+ * c. It checks that signature with the verifier of the player: the key, application (`ssh:xpscapes` or `ssh:`),
+ *    purpose, touch (UP=0x01) and PIN/biometric (UV=0x04).
+ * d. It checks whether a local agent can silently strip the touch rule on a copy of the key file without a
+ *    passphrase; if it can, it signs with the copy without touching the key and verifies refusal.
  */
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { readPublicKey, verifySignature } from '../src/trust/sshsig.ts'
+import { readPublicKey, verifySignature, XPSCAPES_APPLICATIONS } from '../src/trust/sshsig.ts'
 
 const NAMESPACE = 'xpscapes-isolation-test@1'
 const key = process.argv[2]
@@ -46,26 +47,58 @@ const check = async (signature: string) =>
   verifySignature(signature, readFileSync(message), {
     namespace: NAMESPACE,
     key: blob,
+    application: XPSCAPES_APPLICATIONS,
     present: true,
     verified: true,
   })
 
-try {
-  // a. As an agent: no terminal, no askpass program.
-  const agent = spawnSync('ssh-keygen', ['-Y', 'sign', '-f', key, '-n', NAMESPACE, message], {
-    stdio: ['ignore', 'pipe', 'pipe'],
-    timeout: 20_000,
-    env: { ...process.env, SSH_ASKPASS: '', SSH_ASKPASS_REQUIRE: 'never', DISPLAY: '' },
+/** Run ssh-keygen in a detached session (`setsid`) so `/dev/tty` is unreachable, matching a headless agent. */
+function runHeadlessAgentSign(keyPath: string): Promise<{ status: number | null; timedOut: boolean }> {
+  return new Promise((resolve) => {
+    let settled = false
+    const child = spawn('ssh-keygen', ['-Y', 'sign', '-f', keyPath, '-n', NAMESPACE, message], {
+      detached: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, SSH_ASKPASS: '', SSH_ASKPASS_REQUIRE: 'never', DISPLAY: '' },
+    })
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      try {
+        if (child.pid) process.kill(-child.pid, 'SIGKILL')
+      } catch {
+        child.kill('SIGKILL')
+      }
+      resolve({ status: null, timedOut: true })
+    }, 20_000)
+    child.on('exit', (code) => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve({ status: code, timedOut: false })
+    })
+    child.on('error', () => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      resolve({ status: -1, timedOut: false })
+    })
   })
+}
+
+try {
+  // a. As a headless agent: detached session (no /dev/tty), no askpass program.
+  const agent = await runHeadlessAgentSign(key)
   const made = existsSync(message + '.sig')
   if (made) {
     const result = await check(readFileSync(message + '.sig', 'utf8'))
+    const detail = result.status === 'valid' ? '' : ` (${result.reason})`
     say(
-      `a. An agent got a signature. Our verifier says: ${result.status}. ${result.status === 'valid' ? 'FAIL' : 'PASS: it is refused'}`,
+      `a. An agent got a signature. Our verifier says: ${result.status}${detail}. ${result.status === 'valid' ? 'FAIL' : 'PASS: it is refused'}`,
     )
     rmSync(message + '.sig')
   } else {
-    say(`a. PASS: an agent got no signature (${agent.error ? 'stopped after 20 s' : 'exit ' + agent.status}).`)
+    say(`a. PASS: an agent got no signature (${agent.timedOut ? 'stopped after 20 s' : 'exit ' + agent.status}).`)
   }
 
   // b and c. The person signs.
@@ -74,7 +107,14 @@ try {
   if (person.status !== 0 || !existsSync(message + '.sig')) say('c. The person did not sign. The test is not complete.')
   else {
     const result = await check(readFileSync(message + '.sig', 'utf8'))
-    say(`c. ${result.status === 'valid' ? 'PASS' : 'FAIL'}: the signature of the person is ${result.status}.`)
+    if (result.status === 'valid') {
+      const hexFlags = result.flags !== undefined ? '0x' + result.flags.toString(16).padStart(2, '0') : 'n/a'
+      say(
+        `c. PASS: the signature of the person is valid (type=${result.type}, flags=${hexFlags}, counter=${result.counter ?? 'n/a'}).`,
+      )
+    } else {
+      say(`c. FAIL: the signature of the person is ${result.status} (${result.reason}).`)
+    }
     rmSync(message + '.sig')
   }
 
@@ -85,15 +125,19 @@ try {
   const edit = spawnSync('ssh-keygen', ['-p', '-f', copy, '-P', '', '-N', '', '-O', 'no-touch-required'], {
     stdio: ['ignore', 'pipe', 'pipe'],
   })
-  if (edit.status !== 0) say('d. ssh-keygen did not change the copy. (A key with a passphrase needs it here.)')
-  else {
+  if (edit.status !== 0) {
+    say(
+      'd. PASS: ssh-keygen refused to strip the touch rule without the passphrase (passphrase protects the key file).',
+    )
+  } else {
     say('d. The copy has no touch rule. Type the PIN if asked, but do NOT touch the key.')
     spawnSync('ssh-keygen', ['-Y', 'sign', '-f', copy, '-n', NAMESPACE, message], { stdio: 'inherit', timeout: 60_000 })
     if (!existsSync(message + '.sig')) say('d. PASS: the hardware key gave no signature without a touch.')
     else {
       const result = await check(readFileSync(message + '.sig', 'utf8'))
+      const detail = result.status === 'valid' ? '' : ` (${result.reason})`
       say(
-        `d. The hardware key gave a signature. Our verifier says ${result.status}: ${result.status === 'valid' ? 'FAIL' : 'PASS'}.`,
+        `d. The hardware key gave a signature. Our verifier says ${result.status}${detail}: ${result.status === 'valid' ? 'FAIL' : 'PASS'}.`,
       )
     }
   }

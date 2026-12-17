@@ -5,6 +5,8 @@
  */
 import { execFileSync } from 'node:child_process'
 import { generateKeyPairSync } from 'node:crypto'
+import { existsSync, realpathSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
 import { evaluateHost, REQUIRED_NODE_PQC, type HostProbe } from '../src/core/doctor.ts'
 
 function runVersion(cmd: string, args: string[]): string | null {
@@ -51,6 +53,27 @@ function probeNodePqc(): string[] {
   return supported
 }
 
+function probeSshFidoProvider(): boolean | undefined {
+  if (process.platform !== 'darwin') return undefined
+  const whichOut = runVersion('which', ['ssh-keygen'])
+  if (!whichOut) return undefined
+  try {
+    const binPath = realpathSync(whichOut)
+    if (binPath === '/usr/bin/ssh-keygen') {
+      const otool = runVersion('otool', ['-L', '/usr/libexec/ssh-sk-helper']) ?? ''
+      return /libfido2/i.test(otool)
+    }
+    const helper = resolve(dirname(binPath), '..', 'libexec', 'ssh-sk-helper')
+    if (existsSync(helper)) {
+      const otool = runVersion('otool', ['-L', helper]) ?? ''
+      return /libfido2/i.test(otool)
+    }
+  } catch {
+    return undefined
+  }
+  return undefined
+}
+
 function collectHostProbe(): HostProbe {
   return {
     node: process.version,
@@ -68,6 +91,7 @@ function collectHostProbe(): HostProbe {
     rustc: runVersion('rustc', ['--version']),
     nodePqcAlgorithms: probeNodePqc(),
     sshKeyTypes: probeSshKeyTypes(),
+    sshFidoProvider: probeSshFidoProvider(),
   }
 }
 

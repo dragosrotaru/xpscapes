@@ -55,5 +55,19 @@ describe('host preflight doctor', () => {
     expect(res.checks.find((c) => c.id === 'git-lfs')?.status).toBe('warn')
     expect(res.checks.find((c) => c.id === 'openssh')?.status).toBe('warn')
     expect(res.checks.find((c) => c.id === 'node-pqc')?.status).toBe('fail')
+
+    // Missing libfido2 provider on macOS /usr/bin/ssh-keygen triggers warning even when key types are listed
+    const noFido = evaluateHost({
+      node: 'v24.13.0',
+      git: 'git version 2.56.1',
+      openssh: 'OpenSSH_10.5p1',
+      gitLfs: null,
+      rustc: 'rustc 1.93.1',
+      nodePqcAlgorithms: [...REQUIRED_NODE_PQC],
+      sshKeyTypes: ['sk-ssh-ed25519@openssh.com', 'ssh-mldsa44-ed25519@openssh.com'],
+      sshFidoProvider: false,
+    })
+    expect(noFido.checks.find((c) => c.id === 'openssh')?.status).toBe('warn')
+    expect(noFido.checks.find((c) => c.id === 'openssh')?.detail).toMatch(/libfido2/)
   })
 })

@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { fingerprint, hasMlDsa, readPublicKey, verifySignature, type Policy } from './sshsig'
+import { fingerprint, hasMlDsa, readPublicKey, verifySignature, XPSCAPES_APPLICATIONS, type Policy } from './sshsig'
 
 type Vector = {
   name: string
@@ -65,6 +65,12 @@ describe('SSHSIG with WebCrypto only', () => {
       expect((await check(vector(`${kind}: touch and PIN`), { counterAbove: 6 })).status).toBe('valid')
       expect((await check(vector(`${kind}: another application`))).status).toBe('invalid')
       expect((await check(vector(`${kind}: another application`), { application: 'ssh:elsewhere' })).status).toBe(
+        'valid',
+      )
+      expect((await check(vector(`${kind}: another application`), { application: XPSCAPES_APPLICATIONS })).status).toBe(
+        'invalid',
+      )
+      expect((await check(vector(`${kind}: touch and PIN`), { application: XPSCAPES_APPLICATIONS })).status).toBe(
         'valid',
       )
     }

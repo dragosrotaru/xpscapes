@@ -1,6 +1,6 @@
 import { signerAt, type LogState } from './keylog.ts'
 import { decodeRecord, encodeRecord, hex, recordId, type Value } from './record.ts'
-import { readPublicKey, verifySignature } from './sshsig.ts'
+import { readPublicKey, verifySignature, XPSCAPES_APPLICATIONS } from './sshsig.ts'
 
 /**
  * A checkpoint says "I have seen these records". The author signs it, and friends can cosign it as witnesses.
@@ -182,6 +182,7 @@ export async function verifyCheckpoint(
     const result = await verifySignature(s.signature, bytes, {
       namespace: CHECKPOINT_NAMESPACE,
       key: readPublicKey(s.key).blob,
+      application: XPSCAPES_APPLICATIONS,
       present: true,
       verified: true,
     })

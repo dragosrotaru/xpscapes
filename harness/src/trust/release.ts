@@ -1,6 +1,6 @@
 import { keyLine, signerAt, type LogState } from './keylog.ts'
 import { decodeRecord, encodeRecord, recordId, type Value } from './record.ts'
-import { KEY_TYPES, readPublicKey, verifySignature } from './sshsig.ts'
+import { KEY_TYPES, readPublicKey, verifySignature, XPSCAPES_APPLICATIONS } from './sshsig.ts'
 
 /**
  * A release: the version of a Scape that its owners approved. It names an exact manifest of files by its digest.
@@ -163,7 +163,13 @@ export async function verifyRelease(
       continue
     }
     if (!log.entries.some((e) => e.entry.devices.includes(key))) continue
-    const policy = { namespace: RELEASE_NAMESPACE, key: readPublicKey(key).blob, present: true, verified: true }
+    const policy = {
+      namespace: RELEASE_NAMESPACE,
+      key: readPublicKey(key).blob,
+      application: XPSCAPES_APPLICATIONS,
+      present: true,
+      verified: true,
+    }
     const result = await verifySignature(s.signature, bytes, policy)
     if (result.status === 'valid') good.push({ person: s.person, key })
     if (result.status === 'unsupported') unknown = result.reason
