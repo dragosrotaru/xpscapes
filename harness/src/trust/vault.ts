@@ -1,17 +1,22 @@
 /**
  * Slice 3 · Hybrid Post-Quantum Private Vault & Ciphertext-Hash CAS (`harness/src/trust/vault.ts`).
  *
+ * NODE-ONLY MODULE: Imports `node:crypto` (Node 24+ native OpenSSL 3.5+ PQC).
+ * DO NOT import from browser-bundled viewer/player entrypoints; browsers will use audited WASM once bundled.
+ *
  * Security invariants (docs/master-plan.md Section 2 & Test #9):
- *   - Hybrid PQ KEM from day one against HNDL:
- *       `xwing-mlkem768-x25519@1` (ML-KEM-768 + X25519, SHA3-256 combiner)
- *       `mlkem1024-x25519@1`      (ML-KEM-1024 + X25519, SHA3-256 combiner, recommended for long-lived archives)
+ *   - Hybrid PQ KEM from day one against HNDL (custom DER-SPKI SHA3-256 combiner; `xwing@1` is reserved for
+ *     exact draft-connolly-cfrg-xwing-kem raw-32-byte test vectors):
+ *       `hybrid-mlkem768-x25519@1`  (ML-KEM-768 + X25519, SHA3-256 combiner)
+ *       `hybrid-mlkem1024-x25519@1` (ML-KEM-1024 + X25519, SHA3-256 combiner, recommended for long-lived archives)
  *   - Wraps a 256-bit (32-byte) random CEK (full 128-bit PQ symmetric margin).
  *   - Encrypts payloads in 64 KiB STREAM chunks with ChaCha20-Poly1305 + per-chunk derived nonces + final flag in AAD.
  *   - Explicit 32-byte key-commitment tag binds CEK + ciphertext header (blocks multi-recipient invisible-salamander attacks).
  *   - Strict separation of ciphertext blob (`cipher1:<sha256>`) and key-envelope object (`env1:<sha256>`):
+ *     `cipher1:` and `env1:` hash raw opaque blob bytes (like `sha256:` raw content IDs), whereas signed `stmt1:` /
+ *     `keylog1:` / `form1:` IDs use domain-separated `xpscapes:<tag>\0`.
  *     `rewrapVaultEnvelope` upgrades KEM suites or rotates recipients WITHOUT changing `cipher1:` by a single byte!
  *   - Never mixes classical-only and PQ recipients on one file.
- *   - Erasable TypeScript (Node 24 native `node:crypto` OpenSSL 3.5+ PQC).
  */
 import {
   createCipheriv,
@@ -40,7 +45,7 @@ import {
   type CanonicalValue,
 } from '../layer0/canonical.ts'
 
-export type VaultKemSuite = 'xwing-mlkem768-x25519@1' | 'mlkem1024-x25519@1'
+export type VaultKemSuite = 'hybrid-mlkem768-x25519@1' | 'hybrid-mlkem1024-x25519@1'
 
 export interface VaultPublicKey {
   readonly suite: VaultKemSuite
@@ -77,10 +82,10 @@ function sha256Hex(bytes: Uint8Array): string {
 }
 
 function kemAlgorithm(suite: VaultKemSuite): 'ml-kem-768' | 'ml-kem-1024' {
-  return suite === 'xwing-mlkem768-x25519@1' ? 'ml-kem-768' : 'ml-kem-1024'
+  return suite === 'hybrid-mlkem768-x25519@1' ? 'ml-kem-768' : 'ml-kem-1024'
 }
 
-export function generateVaultKeyPair(suite: VaultKemSuite = 'mlkem1024-x25519@1'): VaultKeyPair {
+export function generateVaultKeyPair(suite: VaultKemSuite = 'hybrid-mlkem1024-x25519@1'): VaultKeyPair {
   const x = generateKeyPairSync('x25519')
   const pq = generateKeyPairSync(kemAlgorithm(suite))
   const x25519Spki = new Uint8Array(x.publicKey.export({ format: 'der', type: 'spki' }))
@@ -202,6 +207,7 @@ function decryptPayloadChunks(
   while (pos < ciphertextBlob.length) {
     if (pos + 4 > ciphertextBlob.length) throw new Error('Truncated chunk header.')
     const ctLen = view.getUint32(pos, false)
+    if (ctLen > CHUNK_SIZE) throw new Error('Vault chunk exceeds maximum STREAM chunk size.')
     pos += 4
     if (pos + ctLen + 16 > ciphertextBlob.length) throw new Error('Truncated chunk ciphertext or tag.')
     const ct = ciphertextBlob.subarray(pos, pos + ctLen)
@@ -223,6 +229,7 @@ function decryptPayloadChunks(
     plainParts.push(p1, p2)
     chunkIndex += 1
   }
+  if (chunkIndex === 0) throw new Error('Vault ciphertext contains no authenticated chunks.')
 
   let total = 0
   for (const p of plainParts) total += p.length
@@ -275,7 +282,7 @@ function buildKeyEnvelopeWithCek(
 ): { envelopeId: string; keyEnvelope: Uint8Array } {
   if (recipients.length === 0) throw new Error('Vault requires at least one PQ recipient.')
   for (const r of recipients) {
-    if (r.suite !== 'xwing-mlkem768-x25519@1' && r.suite !== 'mlkem1024-x25519@1') {
+    if (r.suite !== 'hybrid-mlkem768-x25519@1' && r.suite !== 'hybrid-mlkem1024-x25519@1') {
       throw new Error(`Unsupported or non-PQ vault suite "${r.suite}".`)
     }
   }

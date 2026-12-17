@@ -117,7 +117,9 @@ export async function verifyInclusion(
   if (sides.length !== proof.length) return false
   let hash = await leaf(id)
   for (let i = sides.length - 1, p = 0; i >= 0; i--, p++) {
-    const other = fromHex(proof[p]!)
+    const sibling = proof[p]!
+    if (!/^[0-9a-f]{64}$/.test(sibling)) return false
+    const other = fromHex(sibling)
     hash = sides[i] ? await node(hash, other) : await node(other, hash)
   }
   return 'sha256:' + toHex(hash) === root
@@ -147,7 +149,22 @@ export async function verifyCheckpoint(
   let checkpoint: Checkpoint
   try {
     checkpoint = decodeRecord(bytes) as unknown as Checkpoint
-    if (checkpoint.v !== 1 || checkpoint.kind !== 'checkpoint' || Object.keys(checkpoint).length !== 8)
+    if (
+      checkpoint.v !== 1 ||
+      checkpoint.kind !== 'checkpoint' ||
+      Object.keys(checkpoint).length !== 8 ||
+      typeof checkpoint.subject !== 'string' ||
+      !checkpoint.subject ||
+      !Number.isSafeInteger(checkpoint.sequence) ||
+      checkpoint.sequence < 0 ||
+      (checkpoint.previous !== null && (typeof checkpoint.previous !== 'string' || !checkpoint.previous)) ||
+      !Number.isSafeInteger(checkpoint.size) ||
+      checkpoint.size < 0 ||
+      typeof checkpoint.root !== 'string' ||
+      !/^sha256:[0-9a-f]{64}$/.test(checkpoint.root) ||
+      typeof checkpoint.claimed !== 'string' ||
+      Number.isNaN(Date.parse(checkpoint.claimed))
+    )
       throw new Error('The record is not a checkpoint.')
   } catch (error) {
     return { status: 'invalid', reason: error instanceof Error ? error.message : String(error), signers: [] }

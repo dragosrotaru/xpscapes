@@ -8,10 +8,10 @@ import {
 } from './vault.ts'
 
 describe('Slice 3 hybrid PQ HNDL private vault & ciphertext-hash CAS (Test #9)', () => {
-  it('seals and opens multi-chunk payloads with ML-KEM-1024 + X25519 and X-Wing, rejecting tamper and wrong keys', () => {
-    const alice = generateVaultKeyPair('mlkem1024-x25519@1')
-    const bob = generateVaultKeyPair('xwing-mlkem768-x25519@1')
-    const eve = generateVaultKeyPair('mlkem1024-x25519@1')
+  it('seals and opens multi-chunk payloads with ML-KEM-1024 + X25519 and ML-KEM-768 + X25519, rejecting tamper and wrong keys', () => {
+    const alice = generateVaultKeyPair('hybrid-mlkem1024-x25519@1')
+    const bob = generateVaultKeyPair('hybrid-mlkem768-x25519@1')
+    const eve = generateVaultKeyPair('hybrid-mlkem1024-x25519@1')
 
     // Multi-chunk payload (> 64 KiB) to test STREAM chunk boundaries & final-chunk AAD
     const plaintext = new Uint8Array(150_000)
@@ -31,10 +31,10 @@ describe('Slice 3 hybrid PQ HNDL private vault & ciphertext-hash CAS (Test #9)',
     expect(() => openVaultObject(tampered, sealed.keyEnvelope, alice)).toThrow(/Ciphertext hash mismatch/)
   })
 
-  it('rewraps key envelopes from X-Wing to ML-KEM-1024 and new recipients WITHOUT changing ciphertext ID', () => {
-    const aliceOld = generateVaultKeyPair('xwing-mlkem768-x25519@1')
-    const aliceNew = generateVaultKeyPair('mlkem1024-x25519@1')
-    const peyton = generateVaultKeyPair('mlkem1024-x25519@1')
+  it('rewraps key envelopes from ML-KEM-768 to ML-KEM-1024 and new recipients WITHOUT changing ciphertext ID', () => {
+    const aliceOld = generateVaultKeyPair('hybrid-mlkem768-x25519@1')
+    const aliceNew = generateVaultKeyPair('hybrid-mlkem1024-x25519@1')
+    const peyton = generateVaultKeyPair('hybrid-mlkem1024-x25519@1')
     const secretNote = new TextEncoder().encode('private draft: aurora chord sketch')
 
     const sealed = sealVaultObject(secretNote, [aliceOld.publicKey])
@@ -49,7 +49,7 @@ describe('Slice 3 hybrid PQ HNDL private vault & ciphertext-hash CAS (Test #9)',
   })
 
   it('builds ciphertext-hash-only private manifests with zero plaintext leakage', () => {
-    const alice = generateVaultKeyPair('mlkem1024-x25519@1')
+    const alice = generateVaultKeyPair('hybrid-mlkem1024-x25519@1')
     const secretText = 'SUPER_PRIVATE_JOURNAL_ENTRY_DO_NOT_LEAK'
     const sealed = sealVaultObject(new TextEncoder().encode(secretText), [alice.publicKey])
     const manifestBytes = buildPrivateCasManifest([
