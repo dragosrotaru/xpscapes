@@ -7,55 +7,93 @@ export function People() {
   return (
     <>
       <p>
-        You know Ben from a workshop. In your address book you call him “Ben from the print shop”. Jane calls the same
-        person “Dad”. These private names, sometimes called <strong>petnames</strong>, can point to the same person ID.
-        Neither of you needs to win a global username.
+        You know Ben from a workshop. Ben knows Jane. You want to see Jane’s work because you trust Ben’s judgment.
+        Which connections can your computer check?
       </p>
       <p>
-        The social graph is the set of connections you can establish from the records you hold. A server can help you
-        find a file. People you recognize give you a reason to look for it. Your decision to trust somebody for an
-        introduction gives them no right to approve your work or read a private draft.
+        The <strong>social graph</strong> is a map of people and their connections. The companion app builds your view
+        of that map from records on your computer. You decide whom to save as a contact.
       </p>
-      <h3>How an introduction works</h3>
+      <p className={s.compare}>
+        <strong>Think of the contacts on your phone.</strong> You save Ben as “Ben from the print shop”. Jane saves him
+        as “Dad”. You can both use the same person ID and give it different local names. A name you choose for someone
+        is also called a <strong>petname</strong>.
+      </p>
+      <h3>Save Ben as a contact</h3>
       <ol>
+        <li>Ask Ben for his full person ID and the address of a node that has his public key log.</li>
         <li>
-          <strong>Save a contact.</strong> Compare Ben’s full ID and save his public key log in the{' '}
-          <a href="/tools#companion">companion</a>. Your note and local name stay on your device.
+          In the <a href="/tools#companion">companion</a>, open <strong>People &amp; Discovery</strong>. Enter the node
+          address, Ben’s ID and the name you want to use.
         </li>
         <li>
-          <strong>Check a meeting.</strong> A signed <code>met</code> record states who met whom and how. The protocol
-          allows at most 90 days for an in-person meeting record and 30 days for an online one. Only an in-person record
-          qualifies for the shared-friend rule. A signature establishes who made the claim. You decide how much weight
-          it deserves.
-        </li>
-        <li>
-          <strong>Check permission.</strong> To find Jane through Ben, their link needs signed discovery permission in
-          both directions, an in-person meeting and no exclusion of you by Jane. Each author can choose the links they
-          allow.
+          Select <strong>Fetch &amp; Verify Contact</strong>. Compare the full ID on the saved contact with the ID Ben
+          gave you. If they differ, do not rely on this contact. Ask Ben to check the ID with you.
         </li>
       </ol>
+      <p>The node can see which ID you request. The name you give Ben stays on your computer.</p>
+      <h3>Check who agreed to an introduction</h3>
       <p>
-        Try the two-hop rule below. The example passes fictional facts to the protocol’s <code>isPath</code> function.
-        It assumes the signatures and dates have already been checked. It reads no contacts.
+        Ben and Jane must agree to let other people find them through this connection. They also need a record that they
+        met in person. Jane can exclude you from this introduction.
+      </p>
+      <p>
+        Change one setting at a time below. The example uses fictional contacts. It assumes their signatures and dates
+        are valid. It checks the same permission rule as the software. It never reads your address book or sends a
+        message.
       </p>
       <SocialLab />
       <p>
-        The protocol can check expiry and signed withdrawals. A withdrawal lists salted hashes that a holder can compare
-        with the record. The current companion checks dates on import. It computes paths between contacts already stored
-        locally without rechecking all expiry and withdrawal data. Treat that result as a local preview.
+        An introduction gives you a reason to look at Jane’s work. You still need to{' '}
+        <a href="#releases">check her signature</a> if you want to know which version she approved.
       </p>
-      <h3>How work reaches an inbox</h3>
+      <details>
+        <summary>What the companion can check today</summary>
+        <p>
+          A signed meeting record says who met whom, and how. An in-person record can last up to 90 days. An online
+          record can last up to 30 days. A signature tells you who made the claim. You decide whether to believe it.
+        </p>
+        <p>
+          To sign a meeting or permission, you need a <a href="#people">signing identity in the companion</a>. Select{' '}
+          <strong>Enable Mutual Discovery</strong> to sign your side of the agreement. The other person must sign
+          separately.
+        </p>
+        <p>
+          The current window has no button to import the other person’s permission. That step requires the companion’s
+          programming interface. <strong>Preview Audience</strong> can list people you saved even when the app cannot
+          confirm a connection.
+        </p>
+        <p>
+          The companion checks dates when it imports records. The preview uses saved contacts. It does not check every
+          record again for expiration or withdrawal. A name in the preview does not guarantee a current agreement.
+        </p>
+      </details>
+      <h3>Read the inbox</h3>
       <p>
-        When the companion pulls a node catalog, a matching owner ID puts work from a saved contact in Following. Other
-        work can appear in Open Showcase. The pull does not automatically fetch friends of friends or check an owner’s
-        proof. An introduction needs a separate offer.
+        Open <strong>Inbox</strong> and select <strong>Pull Updates</strong>. The companion reads the node’s catalog.
+        When the owner ID matches a contact, the work appears in <strong>Following</strong>. Other work can appear in{' '}
+        <strong>Open Showcase</strong>.
       </p>
       <p>
-        The local selection function groups repeat offers by author, gives direct follows priority over duplicate
-        introductions and takes turns across introducers. Each has a limit. A thousand proposals attributed to one
-        person compete for one author place in that period. You can mute a person, a route or a topic on a route. These
-        rules limit who gets your attention. They cannot guarantee a network free of bots.
+        This action does not check signatures or collect introductions from your contacts. Select{' '}
+        <strong>Mute Locally</strong> to hide an author’s work on your device.
       </p>
+      <details>
+        <summary>How the software chooses which introductions to show</summary>
+        <p>
+          Another program can supply introductions through the companion’s programming interface. The software removes
+          duplicates. If you already follow the author, the work takes no space in the list of introductions.
+        </p>
+        <p>
+          The software takes turns among people who offer introductions. It limits how many suggestions each can make.
+          If an author sends 1,000 drafts through several assistants, that author can still take only one place in the
+          current list.
+        </p>
+        <p>
+          A program can also mute suggestions from one person or filter a topic for that person. These rules reduce
+          repetition. They cannot prove that every account belongs to a different human.
+        </p>
+      </details>
     </>
   )
 }
@@ -64,72 +102,98 @@ export function Ideas() {
   return (
     <>
       <p>
-        A diff might say that a number changed from 0.55 to 0.8. It cannot tell you that Jane wanted the eye to open
-        when the room went quiet. Ben may want to carry that idea into his own work without taking a single line of
+        The file history shows that Jane changed glow from <code>0.55</code> to <code>0.8</code>. Why did she do it?
+        Jane can write down her idea and share it with the work. Ben can then reply to the idea even if he uses none of
         Jane’s code.
       </p>
-      <h3>Give an idea its own history</h3>
-      <p>
-        Choose the wording you want to share. <code>publicIdea</code> makes a file named{' '}
-        <code>statements/idea-&lt;digest&gt;.json</code>. Each reply can link to earlier ideas by their hashes. An
-        optional <code>work</code> field names a public manifest. Two works can carry the same idea.
+      <p className={s.compare}>
+        <strong>Think of the parents of a Git commit.</strong> A commit can point back to earlier commits. An idea can
+        point back to one or more earlier ideas. The same idea can appear in two projects with unrelated code.
       </p>
-      <Snippet
-        title="Terminal / from the full repository"
-        code={`node --input-type=module <<'JS'
+      <h3>Choose what to share</h3>
+      <p>
+        In the <a href="#writing">writing example</a>, you choose the words in your reply. The example puts those words
+        and the ID of Jane’s idea in a separate file. The viewer can follow that ID to show Jane’s idea first.
+      </p>
+      <p>
+        Keep private chats and journals outside <code>statements/</code>. The client includes supported records from
+        that folder when it creates a package. A file name like <code>private.json</code> cannot make a file private.
+      </p>
+      <details>
+        <summary>Read two linked ideas in code</summary>
+        <p>
+          The function <code>publicIdea</code> returns the file contents and a path such as{' '}
+          <code>statements/idea-&lt;hash&gt;.json</code>. The file name uses the hash of the contents. An optional{' '}
+          <code>work</code> field can identify another public package.
+        </p>
+        <Snippet
+          title="Source folder / try this example in memory"
+          code={`node --input-type=module <<'JS'
 import { publicIdea, readIdeas } from './packages/scape-core/src/modules/package/_domain/ideas.ts'
 const a = await publicIdea({ text: 'Open the eye when the room goes quiet.' })
 const b = await publicIdea({ text: 'What if it opens a page of a book?', parents: [a.id] })
 const files = new Map([[b.path, b.bytes], [a.path, a.bytes]])
 console.log(await readIdeas(files))
 JS`}
-      />
+        />
+        <p>
+          The code gives the reader the reply first. The output still shows Jane’s idea first because the reply names it
+          as a parent. Remove the parent from the list of files and the check fails. This example writes nothing to
+          disk.
+        </p>
+        <p>
+          A signature on a release covers the set of ideas the owners included. It cannot tell you who wrote each line.
+        </p>
+      </details>
+      <h3>Use your own AI to propose an edit</h3>
       <p>
-        The reader reconstructs the trail in parent order. Omit the parent file and the check fails. An approved package
-        binds the selected trail. That approval alone cannot tell you who wrote each line. Leave private journals,
-        conversations and private file IDs out of the selection.
-      </p>
-      <h3>Let an AI propose a change</h3>
-      <p>
-        An assistant with access to your working files can inspect dependencies, suggest a Pal expression or help
-        implement a plugin. Keep it in a separate working folder with only the files and permissions you mean to share.
-        A separate branch protects history. It cannot prevent a process from reading other files on the same computer.
+        On the <a href="/">homepage</a>, select <strong>Create with AI</strong>. Copy the prompt into a chat and paste
+        the reply back for review. You can also use a supported browser model or connect a local model. Check which text
+        your AI service receives before you send it.
       </p>
       <p>
-        The Model Context Protocol (MCP) lets an AI client call tools an application offers. Each application defines
-        its own operations. The <a href="/tools#mcp">Mirage adapter and interactive example</a> edit a draft for the
-        homepage. The draft format belongs to Mirage. The adapter has no operation to sign a release or push a branch.
+        The <strong>Model Context Protocol (MCP)</strong> lets an AI program request actions from another program. The
+        receiving program lists the actions it supports and the input each one needs.
+      </p>
+      <p className={s.compare}>
+        <strong>Think of an API call.</strong> A client sends a method name and arguments. The server checks them before
+        it performs the action. In the <a href="/tools#mcp">Mirage example</a>, <code>scape_edit</code> can change a
+        draft. It has no permission to publish a release.
       </p>
       <p>
-        In the browser, <strong>Create with AI</strong> lets you bring a reply from another chat, choose an available
-        browser model or connect a local service. Check which text and files your provider receives. Review the proposed
-        change before applying it. Draft text can become readable in exported files and preview links.
+        Mirage defines the format of its drafts. Another Scape can use different tools. Review the result before you
+        apply it. Anyone who gets a Mirage preview link can read the draft text.
       </p>
-      <h3>Check a model’s output against the language</h3>
-      <p>
-        The player’s grammar tool exports a schema for a number, a picture or a synth. A model can use that schema to
-        constrain its answers. You can check a reply locally with no model connected.
-      </p>
-      <Snippet
-        title="Terminal / from the full repository"
-        code={`node apps/player/tools/grammar.ts --target picture --schema
+      <details>
+        <summary>Check an AI reply without running a model</summary>
+        <p>
+          The grammar tool describes the inputs the player accepts. It can check a number, a picture or a synth. The
+          first command prints the rules for a picture. The second supplies a sample reply.
+        </p>
+        <Snippet
+          title="Source folder / check the picture instructions"
+          code={`node apps/player/tools/grammar.ts --target picture --schema
 printf '%s\\n' '[{"layer":"mist","amount":"kick"}]' | node apps/player/tools/grammar.ts --target picture --check`}
-      />
+        />
+        <p>
+          Look for <code>(stack (mist kick))</code>. The tool converts the picture to graphics code without drawing a
+          frame. This tells you that the player understands the proposal. You still decide if you want the result.
+        </p>
+      </details>
+      <h3>Give an assistant limited permission</h3>
       <p>
-        The second command produces <code>(stack (mist kick))</code> and reports the required vocabulary. It compiles
-        the picture without rendering a frame. The check tells you whether this player understands the proposal. You
-        still choose whether it belongs in the work.
+        Suppose Jane wants an assistant to sign up to five draft proposals in three days. Jane can sign a{' '}
+        <strong>delegation</strong>, a record that gives the assistant’s key that permission.
       </p>
-      <h3>Delegate a specific task</h3>
       <p>
-        Separately, the client’s <code>delegate</code> commands can grant a software key a limited number of draft
-        statements for a limited time. A verifier checks the authorized kinds, number and expiry. Accepting a numbered
-        statement locally can detect a different draft presented later in the same slot.
+        Use <code>xpscapes delegate grant --help</code> to see the options. Each proposal has a number. The reader
+        checks the signature, the type of work, the number and the date. With <code>--accept</code>, the reader can
+        detect another proposal that reuses a number.
       </p>
       <p>
-        The grant gives the agent no authority to issue meeting records, change discovery consent, rotate keys or
-        approve a release. An editor tool call and a signed delegation are separate actions. The person decides what to
-        publish.
+        This permission cannot approve a release, record a meeting, change contact permissions or replace Jane’s keys. A
+        separate branch keeps edits apart. It cannot stop a program from reading files that its operating system account
+        can access.
       </p>
     </>
   )
@@ -139,40 +203,48 @@ export function Trouble() {
   return (
     <>
       <details>
-        <summary>I see the picture but hear nothing.</summary>
+        <summary>I see the picture but hear no sound.</summary>
         <p>
-          Start sound from a button or keyboard gesture. Check the master volume, the instrument level and the output
-          device. In Mirage, the opening recording plays before the beat starts.
+          Select <strong>Play</strong> in the studio or <strong>Play one bar</strong> in this guide. Check whether the
+          browser tab is muted. Check the output device, master volume and instrument level.
         </p>
       </details>
       <details>
-        <summary>The studio and the site look different.</summary>
+        <summary>The studio looks different from the homepage.</summary>
         <p>
-          <code>pnpm player</code> runs the Scape in the current branch. <code>pnpm site</code> runs the website with
-          the bundled Mirage example. For pictures in the full player, check WebGPU support and the required
-          capabilities.
+          <code>pnpm player</code> opens the Scape on your current branch. <code>pnpm site</code> starts the website.
+          Its homepage runs Mirage with a custom editor and WebGL 2 graphics. The full player uses WebGPU. If it cannot
+          draw the picture, check whether your browser supports WebGPU and the player supports the required effects.
         </p>
       </details>
       <details>
-        <summary>A borrowed expression sounds different.</summary>
+        <summary>The terminal cannot find a file under apps/.</summary>
         <p>
-          Inspect the entry with <code>--entry</code>. Check its signals, missing files, ambient key and scale, tempo
-          and the language of the receiving Scape. A preview requires matching language versions.
+          Open the <a href="#source">full source folder</a>. Check that it contains <code>apps/player</code>. A
+          standalone project like River uses the installed client. It has no copy of the player tools.
         </p>
       </details>
       <details>
-        <summary>Which file should I send?</summary>
+        <summary>A part sounds different after I copy it.</summary>
         <p>
-          Send a package for playback. Include a detached proof for an approved release. Agree on trust records
-          separately. Share a source branch if someone needs the custom harness or wants to study its history. A saved
-          HTML page contains executable code. Only open one from a source you trust.
+          Compare the tempo, musical key and scale in the two Scapes. Check the files the part reads. Both Scapes must
+          use the same language version for a preview. See <a href="#reuse">Storage and reuse</a>.
         </p>
       </details>
       <details>
-        <summary>A signature check fails.</summary>
+        <summary>Which files should I send?</summary>
         <p>
-          Confirm the package, proof and expected branch match. Check the owner policy, logs and last accepted
-          checkpoint independently. Keep your existing trust file until you can verify the discrepancy.
+          For playback, send the <code>.scape</code> package. For a signed release, include the proof. Help the other
+          person check your public ID separately. To share a custom player or the history of changes, share the source
+          branch. Review any executable code before running it.
+        </p>
+      </details>
+      <details>
+        <summary>The signature check failed.</summary>
+        <p>
+          Check that the package and proof came from the same release. Compare the branch, owner IDs and approval rules
+          with the ones you saved. Keep your last accepted copy. Contact the owners before replacing any trusted
+          records. <a href="#releases">Try the five example checks</a> to see why a check can fail.
         </p>
       </details>
       <div className={s.next}>

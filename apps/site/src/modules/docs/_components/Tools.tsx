@@ -56,7 +56,12 @@ export function Contents({ topics }: { topics: readonly (readonly [string, strin
     .filter(
       ({ id }) => !term || id.includes(term) || document.getElementById(id)?.textContent?.toLowerCase().includes(term),
     )
-  const close = () => {
+  const close = (id: string) => {
+    if (term) {
+      for (const item of document.getElementById(id)?.querySelectorAll('details') ?? []) {
+        if (item.textContent?.toLowerCase().includes(term)) item.open = true
+      }
+    }
     search('')
     toggle(false)
   }
@@ -101,7 +106,12 @@ export function Contents({ topics }: { topics: readonly (readonly [string, strin
         </label>
         <p>{term ? 'Matching sections' : 'On this page'}</p>
         {matches.map(({ id, label, index }) => (
-          <a key={id} href={'#' + id} onClick={close} aria-current={selected === index ? 'location' : undefined}>
+          <a
+            key={id}
+            href={'#' + id}
+            onClick={() => close(id)}
+            aria-current={selected === index ? 'location' : undefined}
+          >
             <span>{String(index + 1).padStart(2, '0')}</span>
             {label}
           </a>

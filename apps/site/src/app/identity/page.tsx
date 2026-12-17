@@ -11,19 +11,45 @@ export default function Identity() {
       </p>
       <h1>Sign your work.</h1>
       <p className="lead">
-        People who have your public ID can check your signed key history. They can use those keys to check your
-        approvals across different hosts.
+        A signature lets other people check which version of a Scape you approved. You can play and edit a Scape without
+        a signing key.
       </p>
       <section className="row">
         <p className="eyebrow">01 / Create your identity</p>
         <div>
           <h2>Start on your device.</h2>
+          <p>Install the XP Scapes command line client. Open a terminal and check which tools your computer has.</p>
+          <pre>{`xpscapes doctor
+xpscapes init --help`}</pre>
           <p>
-            Start with the XP Scapes command line client. Run <code>xpscapes doctor</code> and{' '}
-            <code>xpscapes init --help</code>. For a hardware identity you need a FIDO2 signing key and the public part
-            of a separate recovery key.
+            For this example, you need a physical security key that supports FIDO2. You also need a separate key for
+            recovery. The recovery key lets you replace a lost device.
           </p>
-          <p>Keep your PIN and private keys off this website. You can play a Scape without an identity.</p>
+          <details>
+            <summary>Use your keys to create an ID</summary>
+            <p>
+              When you set up your security key with OpenSSH, it creates a file called a key handle. The client uses
+              that file to ask the device to sign.
+            </p>
+            <p>
+              If you want to add a post-quantum signature,{' '}
+              <a className="text-link" href="/docs#security">
+                check which key you need
+              </a>{' '}
+              before you run <code>init</code>.
+            </p>
+            <p>
+              Replace the first path with the path to your key handle. For the second path, use the{' '}
+              <strong>public</strong> file for your recovery key. Keep the private recovery key offline.
+            </p>
+            <pre>{`xpscapes init --key ./device-handle --recovery ./recovery.pub
+xpscapes init --show`}</pre>
+            <p>
+              The first command creates your signed list of keys. We call this list a key log. The second command shows
+              your ID. You can keep that ID when you change devices.
+            </p>
+          </details>
+          <p>Never enter your PIN or share private keys on this site.</p>
           <a className="button green" href="/tools#cli">
             Get the client <Icon name="next" size={17} />
           </a>
@@ -35,18 +61,22 @@ export default function Identity() {
       <section className="row">
         <p className="eyebrow">02 / Check your ID</p>
         <div>
-          <h2>Know what you share.</h2>
+          <h2>Compare the full ID.</h2>
           <p>
-            Your public ID comes from the first signed entry in your key log. You can check it here before giving it to
-            a friend. Your browser reads the file on this device. This check requires a FIDO2 signature in the first
-            entry.
+            Choose the public key log below. Your browser checks the signatures on this computer. It calculates the ID
+            from the first signed entry. This page requires a FIDO2 key in that entry.
+          </p>
+          <p>
+            To check your own file, compare the result with <code>xpscapes init --show</code>. To check a friend’s file,
+            ask them to show you their ID in person. Compare every character. If the IDs differ, stop and ask your
+            friend to check their file.
           </p>
           <details>
             <summary>Where to find the file</summary>
             <p>
-              Look for <code>identity/keylog.json</code> in your XP SCAPES folder. By default, it is in{' '}
-              <code>~/.xpscapes</code> on your computer. The companion stores its own public log at{' '}
-              <code>~/.xpscapes/keylog.json</code>.
+              By default, the client saves your public key log in <code>~/.xpscapes/identity/keylog.json</code>. The{' '}
+              <code>~</code> means your home folder. The companion keeps a separate copy at{' '}
+              <code>~/.xpscapes/keylog.json</code> after you import it.
             </p>
           </details>
           <CheckLog />

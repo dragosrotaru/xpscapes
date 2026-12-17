@@ -10,26 +10,26 @@ import s from '@/modules/docs/_components/Guide.module.css'
 export const metadata = {
   title: 'Docs',
   description:
-    'Learn how XP Scapes connects living software, personal identity and shared history. Make a Scape, inspect its expressions and verify a release.',
+    'Make, change and share a Scape. Try the examples in your browser. Learn how XP Scapes stores files and checks signatures.',
 }
 
 const chapters = [
   ['overview', 'What is XP Scapes?', 'What is XP Scapes?', Overview],
-  ['architecture', 'How it fits together', 'What travels with a Scape?', Architecture],
-  ['local', 'Make a Scape', 'Run the creator client', Start],
-  ['git', 'Branches and Git', 'One Scape per branch', Branches],
-  ['language', 'The language', 'Read one file at a time', Language],
-  ['controls', 'Generated controls', 'Follow an edit through the graph', Controls],
-  ['performance', 'Sound and picture', 'From one note to one frame', Performance],
-  ['extensions', 'Extensibility', 'Change the work, the vocabulary or the program', Extension],
-  ['reuse', 'Storage and reuse', 'Keep a Scape or borrow a part', Reuse],
-  ['hosting', 'Hosting and mirrors', 'How the XP Scapes host works', Hosting],
-  ['people', 'Identity and keys', 'Recognize someone across hosts', Identity],
-  ['releases', 'Release verification', 'What did the owners approve?', Releases],
-  ['security', 'Post-quantum security', 'Signatures and private storage', Security],
-  ['network', 'The social graph', 'Find people through people', People],
-  ['agents', 'Ideas, AI and MCP', 'Keep the idea behind the code', Ideas],
-  ['reference', 'Troubleshooting', 'Check the boundary that failed', Trouble],
+  ['architecture', 'Files and programs', 'What does Ben need to open Iris?', Architecture],
+  ['language', 'The Pal language', 'How does one value change sound and light?', Language],
+  ['controls', 'Generated controls', 'Where does a slider come from?', Controls],
+  ['performance', 'Sound and picture', 'How does Iris play a note?', Performance],
+  ['local', 'Make a Scape', 'Make a Scape on your computer', Start],
+  ['git', 'Branches and Git', 'How do two people change the same work?', Branches],
+  ['reuse', 'Storage and reuse', 'How can Ben reuse one part of Iris?', Reuse],
+  ['extensions', 'Plugins and players', 'What if the player lacks a feature?', Extension],
+  ['people', 'Identity and keys', 'How does Ben know a key belongs to Jane?', Identity],
+  ['releases', 'Check a release', 'Did Jane approve this copy?', Releases],
+  ['hosting', 'Hosting and mirrors', 'Where can Ben get another copy?', Hosting],
+  ['security', 'Post-quantum security', 'Who can sign a file? Who can read it?', Security],
+  ['network', 'The social graph', 'How can Ben introduce you to Jane?', People],
+  ['agents', 'Ideas, AI and MCP', 'How do you share the idea behind a change?', Ideas],
+  ['reference', 'Troubleshooting', 'What went wrong?', Trouble],
 ] as const
 
 const topics = chapters.map(([id, label]) => [id, label] as const)

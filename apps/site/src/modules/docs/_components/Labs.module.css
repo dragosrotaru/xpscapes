@@ -131,3 +131,28 @@
     padding: 7px 9px;
   }
 }
+
+.result p + strong {
+  display: block;
+  margin-top: 10px;
+}
+.downloads {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 18px 0 22px;
+}
+.downloads button {
+  border: 1px solid #524c61;
+  background: #19191f;
+  color: var(--acid-green);
+  border-radius: 8px;
+  padding: 12px 14px;
+  font: 14px/1.45 var(--mono);
+}
+.downloads button:hover {
+  border-color: currentColor;
+}
+.downloads button::after {
+  content: ' ↓';
+}

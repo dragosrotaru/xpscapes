@@ -145,6 +145,14 @@
   max-width: 74ch;
   margin: 0 0 18px;
 }
+.reader .compare {
+  border-left: 2px solid #d38bcb;
+  padding: 4px 0 4px 18px;
+  color: #d9d5e4;
+}
+.reader .compare strong {
+  color: #f4c6eb;
+}
 .reader section > p.lead {
   font-size: clamp(19px, 1.65vw, 25px);
   color: #e4e3eb;
@@ -167,14 +175,14 @@
 .reader p a {
   color: var(--acid-green);
 }
-.reader p a,
+.reader :is(p, li, dd) a,
 .next a {
   text-decoration: underline;
   text-decoration-thickness: 1px;
   text-underline-offset: 0.22em;
   text-decoration-color: #c1ff006b;
 }
-.reader p a:hover,
+.reader :is(p, li, dd) a:hover,
 .next a:hover {
   color: white;
 }
@@ -443,6 +451,12 @@
 }
 .reader summary::marker {
   color: var(--acid-green);
+}
+.reader details > ol {
+  margin: 16px 0 0;
+}
+.reader details > p {
+  max-width: 74ch;
 }
 .reader details p {
   margin: 14px 0 0;

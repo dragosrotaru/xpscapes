@@ -129,7 +129,7 @@ function Hear() {
         <Icon name={playing ? 'pause' : 'enter'} size={15} />
         {playing ? 'Stop' : 'Play one bar'}
       </button>
-      {error && <span role="alert">Allow audio to play this example.</span>}
+      {error && <span role="alert">Allow sound in your browser and try again.</span>}
     </>
   )
 }
@@ -141,7 +141,7 @@ export function Demo() {
       <div className={s.preview}>
         <Aperture radius={piece.radius} />
         <div className={s.tag}>Iris / 01</div>
-        <div className={s.readout}>eye {piece.radius.toFixed(3)}</div>
+        <div className={s.readout}>Eye size {piece.radius.toFixed(3)}</div>
       </div>
       <div className={s.panel}>
         <div className={s.mono}>
@@ -177,13 +177,13 @@ export function Files() {
       </div>
       <Snippet title={piece.pathOf(file)} code={piece.entries[file]!} />
       {file === 'scape' ? (
-        <p>The header names this Scape and declares the operations it needs.</p>
+        <p>This file gives Iris its name and lists the features it needs.</p>
       ) : (
         <dl className={s.fields}>
           <dt>Reads</dt>
-          <dd>{piece.dependencies(file, 'reads').join(', ') || 'No other entries'}</dd>
+          <dd>{piece.dependencies(file, 'reads').join(', ') || 'No other files'}</dd>
           <dt>Used by</dt>
-          <dd>{piece.dependencies(file, 'usedBy').join(', ') || 'No other entries'}</dd>
+          <dd>{piece.dependencies(file, 'usedBy').join(', ') || 'No other files'}</dd>
           <dt>Control names</dt>
           <dd>{inputs.join(', ') || 'None'}</dd>
         </dl>
@@ -212,40 +212,66 @@ export function PackageLab() {
     }
   }, [piece])
   return (
-    <div className={s.package}>
-      <div className={s.bar}>
-        <span>Iris / six files</span>
-        <button onClick={() => set(defaults)}>Reset</button>
-      </div>
-      <div className={s.pair}>
-        <Slider name="tempo" />
-        <Slider name="glow" />
-      </div>
-      {failed ? (
-        <div role="alert">Open the guide over HTTPS or on localhost to build a package.</div>
-      ) : (
-        <div className={s.hashes}>
-          <span>Manifest</span>
-          <code>{pack?.id || 'Packing…'}</code>
-          <span>Closure / synth/prism</span>
-          <code>{pack?.part || 'Reading…'}</code>
-          <span>Selected files</span>
-          <code>{pack?.paths.join(' · ')}</code>
+    <>
+      <div className={s.package}>
+        <div className={s.bar}>
+          <span>Iris / six files</span>
+          <button onClick={() => set(defaults)}>Reset</button>
         </div>
-      )}
-      <div className={s.buttons}>
-        <button className="button green" disabled={pack?.piece !== piece} onClick={() => pack && download(pack.file)}>
-          Download Iris.scape <Icon name="download" size={16} />
-        </button>
-        <button
-          className="button glass"
-          disabled={pack?.piece !== piece}
-          onClick={() => pack && open({ file: pack.file })}
-        >
-          Open in player <Icon name="launch" size={16} />
-        </button>
+        <div className={s.pair}>
+          <Slider name="tempo" />
+          <Slider name="glow" />
+        </div>
+        {failed ? (
+          <div role="alert">Open the guide over HTTPS or on localhost to build a package.</div>
+        ) : (
+          <div className={s.hashes}>
+            <span>Package ID / all six files</span>
+            <code>{pack?.id || 'Packing…'}</code>
+            <span>Synth ID / synth/prism and its dependencies</span>
+            <code>{pack?.part || 'Reading…'}</code>
+            <span>Files the synth needs</span>
+            <code>{pack?.paths.join(' · ')}</code>
+          </div>
+        )}
+        <div className={s.buttons}>
+          <button className="button green" disabled={pack?.piece !== piece} onClick={() => pack && download(pack.file)}>
+            Download iris.scape <Icon name="download" size={16} />
+          </button>
+          <button
+            className="button glass"
+            disabled={pack?.piece !== piece}
+            onClick={() => pack && open({ file: pack.file })}
+          >
+            Open in player <Icon name="launch" size={16} />
+          </button>
+        </div>
+        {player && <Player source={player} close={() => open(undefined)} />}
       </div>
-      {player && <Player source={player} close={() => open(undefined)} />}
-    </div>
+      <details>
+        <summary>Try the Iris synth in River without changing any files</summary>
+        <p>
+          Start with the <a href="#local">River project</a>. Save <code>iris.scape</code> next to the <code>river</code>{' '}
+          folder. Open a terminal in that folder.
+        </p>
+        <p>
+          The command below uses the current package ID. If you move either slider after the download, save the file
+          again. The client checks that the ID matches the file.
+        </p>
+        {pack?.piece === piece && (
+          <Snippet
+            title="Terminal / in the river folder"
+            code={'xpscapes borrow ../iris.scape synth/prism --pin ' + pack.id + ' --dry-run'}
+          />
+        )}
+        <p>
+          Look for <strong>Files to add</strong> and <strong>Files that change</strong>. Prism needs a glow control.
+          River already has one. Replacing it could also change River’s picture and the sound of its other synth.
+        </p>
+        <p>
+          The <code>--dry-run</code> option lets you review those effects before you decide which files to keep.
+        </p>
+      </details>
+    </>
   )
 }

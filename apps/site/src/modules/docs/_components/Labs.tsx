@@ -2,54 +2,57 @@
 
 import { useEffect, useState } from 'react'
 import { checkExample, introduction, type LinkFacts } from '../_domain/evidence'
+import { archive, iris } from '../_domain/iris'
+import sample from '../_domain/sample.json'
+import { download } from './Tools'
 import s from './Labs.module.css'
 
 const journey = [
   {
     label: 'Make',
-    name: 'Jane’s branch',
+    name: 'Jane’s computer',
     icon: <path d="M8 8v24m0-10c0-9 21 0 21-14M5 5h6v6H5zM5 29h6v6H5zM26 5h6v6h-6z" />,
     title: 'One gesture changes two things',
-    body: 'Jane makes a Scape called Iris. When you move the glow slider up, the eye opens wider and the synth sounds brighter. Jane saves her changes on her branch and can keep working offline.',
+    body: 'Jane makes a Scape called Iris. When you move the glow slider up, the eye opens wider and the synth sounds brighter. Jane can save her changes on her computer and keep working offline.',
     link: '#language',
-    action: 'Inspect the files',
+    action: 'Try the slider',
   },
   {
     label: 'Approve',
-    name: 'XP client',
+    name: 'Jane’s signature',
     icon: (
       <>
         <path d="m20 3 14 6v10q0 10-14 18Q6 29 6 19V9Z" />
         <path d="m13 19 5 5 9-10" />
       </>
     ),
-    title: 'Jane chooses what leaves her machine',
-    body: 'She selects the files, makes a package and signs a record of that version. The proof can travel separately. Tomorrow’s edits leave this approval intact.',
+    title: 'Jane approves one version of Iris',
+    body: 'Jane chooses which files to share. The XP Scapes app puts them in one file called a package. Jane signs a list of the contents with a key she keeps secret. Ben can use a second key that Jane shares to check her signature.',
     link: '#releases',
-    action: 'Check a proof',
+    action: 'Check Jane’s signature',
   },
   {
     label: 'Host',
-    name: 'XP node',
+    name: 'Shared server',
     icon: (
       <>
         <ellipse cx="20" cy="9" rx="15" ry="6" />
         <path d="M5 9v21c0 8 30 8 30 0V9M5 19c0 8 30 8 30 0" />
       </>
     ),
-    title: 'A host makes a copy reachable',
-    body: 'The node can serve the source history, an approved package and its proof. Jane can also give Ben the files directly. A different address can deliver the same bytes.',
+    title: 'Jane gives Ben a way to get the files',
+    body: 'Jane can send the files to Ben directly. She can also put them on a server that runs XP Scapes. We call this server a node. Ben can download a copy from it.',
     link: '#hosting',
-    action: 'See what a node stores',
+    action: 'See how hosting works',
   },
   {
     label: 'Reply',
     name: 'Ben’s device',
     icon: <path d="m15 6-12 12 12 12v-8c12 0 16 3 21 12-1-17-8-21-21-21Z" />,
-    title: 'Ben can become the next author',
-    body: 'Ben checks the copy against records he trusts. He keeps the original, borrows the eye and connects it to his own words. His reply can have its own branch and owners.',
+    title: 'Ben makes his own version',
+    body: 'Ben likes the way the eye moves. He copies the parts that draw the eye and makes it respond to different music. Jane’s original stays the same.',
     link: '#reuse',
-    action: 'Borrow an expression',
+    action: 'See what Ben needs to copy',
   },
 ] as const
 
@@ -88,13 +91,59 @@ export function Journey() {
   )
 }
 
+export function ExampleFiles() {
+  const [error, report] = useState('')
+  async function save(kind: 'package' | 'proof' | 'trust') {
+    report('')
+    try {
+      if (kind === 'package') {
+        const { data } = await archive(iris())
+        download(new File([data], 'example.scape', { type: 'application/octet-stream' }))
+      } else {
+        download(
+          new File([JSON.stringify(sample[kind], null, 2)], 'example.' + kind + '.json', { type: 'application/json' }),
+        )
+      }
+    } catch {
+      report('The browser could not create the file. Open this guide over HTTPS or on localhost and try again.')
+    }
+  }
+  return (
+    <div className={s.downloads} role="group" aria-label="Download the original example files">
+      <button onClick={() => save('package')}>example.scape</button>
+      <button onClick={() => save('proof')}>example.proof.json</button>
+      <button onClick={() => save('trust')}>example.trust.json</button>
+      {error && <span role="alert">{error}</span>}
+    </div>
+  )
+}
+
 const cases = [
-  ['original', 'First look'],
-  ['same', 'Seen before'],
+  ['original', 'First download'],
+  ['same', 'Same release'],
   ['edit', 'Change tempo'],
   ['branch', 'Wrong branch'],
-  ['rollback', 'Replay old copy'],
+  ['rollback', 'Older release'],
 ] as const
+
+const trial = {
+  original: 'Ben has no previous copy. This is his first check.',
+  same: 'Ben has already accepted release 0. He gets the same file again.',
+  edit: 'The signed copy plays at 120 BPM. Someone changed the download to 121 BPM.',
+  branch: 'Ben expects the River branch. The signed release names the Iris branch.',
+  rollback: 'Ben has already accepted release 1. The server sends him release 0.',
+}
+
+function explain(error: unknown) {
+  const reason = error instanceof Error ? error.message : ''
+  if (reason === 'Manifest digest mismatch.')
+    return 'The files have changed. The signature covers the original files. Ask for the original package.'
+  if (reason === 'This release belongs to another project or branch.')
+    return 'This copy belongs to a different branch. Check the address and the branch you selected.'
+  if (reason === 'Release rollback. Keep the last accepted release.')
+    return 'This copy is older than the one Ben kept. Keep release 1.'
+  return 'The browser could not complete the check. Try a browser with Ed25519 support over HTTPS or on localhost.'
+}
 
 export function ProofLab() {
   const [test, run] = useState<Parameters<typeof checkExample>[0]>('original')
@@ -107,12 +156,12 @@ export function ProofLab() {
         if (active)
           report(
             result === 'same'
-              ? 'Verified. This matches the release you kept.'
-              : 'Verified. With no previous record, freshness is unknown.',
+              ? 'The signature matches. This is the same release Ben kept.'
+              : 'The signature matches. Ben cannot tell if a newer release exists.',
           )
       },
       (error) => {
-        if (active) report('Check stopped. ' + error.message)
+        if (active) report(explain(error))
       },
     )
     return () => {
@@ -121,8 +170,8 @@ export function ProofLab() {
   }, [test])
   return (
     <div className={s.lab}>
-      <div className={s.caption}>Iris / one signature, five checks</div>
-      <div role="group" aria-label="Choose evidence" className={s.choices}>
+      <div className={s.caption}>Iris / check a signed copy</div>
+      <div role="group" aria-label="Choose a situation" className={s.choices}>
         {cases.map(([key, title]) => (
           <button key={key} aria-pressed={test === key} onClick={() => run(key)}>
             {title}
@@ -130,16 +179,7 @@ export function ProofLab() {
         ))}
       </div>
       <div className={s.result}>
-        <code>
-          branch1:{test === 'branch' ? 'river' : 'iris'} · {test === 'edit' ? 121 : 120} BPM · release 0
-        </code>
-        <p>
-          {test === 'rollback'
-            ? 'You already accepted release 1.'
-            : test === 'same'
-              ? 'You kept the ID of release 0.'
-              : 'You have no saved release.'}
-        </p>
+        <p>{trial[test]}</p>
         <strong role="status">{message || 'Checking the signature…'}</strong>
       </div>
     </div>
@@ -148,9 +188,9 @@ export function ProofLab() {
 
 const facts = [
   ['met', 'Ben met Jane in person'],
-  ['forward', 'Ben permits discovery with Jane'],
-  ['back', 'Jane permits discovery with Ben'],
-  ['exclude', 'Jane excludes you from this route'],
+  ['forward', 'Ben agrees to the introduction'],
+  ['back', 'Jane agrees to the introduction'],
+  ['exclude', 'Jane blocks this introduction for you'],
 ] as const
 
 export function SocialLab() {
@@ -161,10 +201,10 @@ export function SocialLab() {
     report('')
     introduction(inputs).then(
       (ok) => {
-        if (active) report(ok ? 'This route qualifies for discovery.' : 'This route is closed.')
+        if (active) report(ok ? 'Ben can introduce you to Jane.' : 'Ben cannot introduce you to Jane.')
       },
       () => {
-        if (active) report('This browser could not check the route.')
+        if (active) report('Your browser could not check the permissions.')
       },
     )
     return () => {
@@ -183,15 +223,15 @@ export function SocialLab() {
         ))}
       </div>
       <div className={s.result}>
-        <strong role="status">{result || 'Checking the path…'}</strong>
+        <strong role="status">{result || 'Checking permissions…'}</strong>
         <p>
           {!inputs.met
-            ? 'An online meeting alone does not qualify.'
+            ? 'Ben and Jane need a record of meeting in person.'
             : !inputs.forward || !inputs.back
-              ? 'Both people must opt in.'
+              ? 'Both Ben and Jane must agree.'
               : inputs.exclude
-                ? 'Jane’s exclusion applies even with mutual consent.'
-                : 'You still decide whether to accept Jane’s work.'}
+                ? 'Jane can block this introduction even when both people usually agree.'
+                : 'An introduction gives you no access to Jane’s private files.'}
         </p>
       </div>
     </div>

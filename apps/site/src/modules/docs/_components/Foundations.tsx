@@ -7,18 +7,21 @@ export function Overview() {
   return (
     <>
       <p className={s.lead}>
-        A <strong>Scape</strong> is anything you want it to be. It’s a narrative, a living piece of software, an
-        experience and a medium for sharing ideas, stories, music, art, writing, code or anything else you make.
+        A <strong>Scape</strong> can be anything you want it to be. It can be a story, an experience or a living piece
+        of software that changes as you use it.
       </p>
       <p>
-        XP stands for experience. We’re building a new foundation for the internet where people can keep the work, study
-        how it works and share their own versions. Anyone in the audience can become an author.
+        XP stands for experience. XP Scapes is a medium for sharing ideas, stories, music, art, writing and code. You
+        decide what to make and how it works.
+      </p>
+      <p>
+        We’re building a new foundation for the internet. People can keep a copy of a work, see how it works and make
+        their own versions. Anyone in the audience can become an author.
       </p>
       <Journey />
       <p>
-        Start with <a href="#local">a folder on your computer</a>, <a href="#writing">write a page</a> or{' '}
-        <a href="#language">play Iris in this browser</a>. To understand the network first, follow the{' '}
-        <a href="#hosting">host</a>, <a href="#releases">release proof</a> and <a href="#network">social graph</a>.
+        You can <a href="#language">try Iris</a> or <a href="#writing">write a page</a> in this browser. You need no
+        account. To work with files on your computer, <a href="#local">install the creator tools</a>.
       </p>
     </>
   )
@@ -28,71 +31,112 @@ export function Architecture() {
   return (
     <>
       <p>
-        Suppose Jane’s website disappears. Ben can still play a copy if he has the files and a compatible player. To
-        examine its history he needs the source. To check Jane’s approval he needs evidence he can verify independently.
-        Each part has a separate job.
+        Jane sends Ben a file called <code>iris.scape</code>. We call this file a <strong>package</strong>. It contains
+        the six files Jane chose for Iris.
       </p>
-      <dl>
-        <dt>Work</dt>
-        <dd>
-          A branch holds the evolving Scape. A commit records a version. A portable <code>.scape</code> contains the
-          files someone selected. A live session can change without anybody saving a version.
-        </dd>
-        <dt>Meaning</dt>
-        <dd>
-          The language tells a reader what the expressions mean. A capability names a feature the work uses. The harness
-          is the program that interprets the work and connects inputs, controls and outputs on this device.
-        </dd>
-        <dt>People</dt>
-        <dd>
-          Each person has a history of keys. Owners sign approvals. A reader decides which people and records to trust,
-          what names to use and whose introductions to accept.
-        </dd>
-        <dt>Location</dt>
-        <dd>
-          A domain tells you where to ask for a copy. An identifier lets you check what came back. Several hosts can
-          serve the same work. You can also carry it on a drive.
-        </dd>
-      </dl>
-      <h3 id="writing">Make a work with just words</h3>
+      <h3>To play Iris</h3>
       <p>
-        Jane shares a thought. You reply with your own and turn it into a poem. Edit the page below. The package
-        fingerprint changes, while the reply keeps its ID. Edit the reply and both change.
+        Ben opens the package in the <a href="/tools">offline viewer</a>. The viewer reads the files, plays the notes
+        and draws the eye. Once Ben has both the viewer and the package, he can play Iris without Jane’s website.
+      </p>
+      <h3>To change Iris</h3>
+      <p>
+        Ben can move a slider in the viewer. When he closes the viewer, the change disappears. To keep an edit, Ben can
+        ask Jane for the original files and edit his own copy in the studio.
       </p>
       <p>
-        This creates three files locally. They contain the page and two linked public ideas. Nothing is published.
-        Anyone you give the file to can read all three. Choose <strong>Read your page</strong> and expand{' '}
-        <strong>Public ideas</strong> to see the trail.
+        The <strong>harness</strong> is the software that runs a Scape. It reads the files and connects them to
+        controls, sound and images. If Jane changes the harness itself, Ben also needs software that supports her
+        changes.
       </p>
-      <Writing />
+      <h3>To check who approved this copy</h3>
       <p>
-        This uses the package reader’s <code>book.txt</code> format. It needs no music, visual layer or running clock.{' '}
-        <a href="#agents">See how the idea files work</a> or <a href="#language">try a work made of live expressions</a>
-        .
+        Suppose Ben downloads <code>iris.scape</code> from someone else. Anyone can give a file that name. How can Ben
+        tell if this is the version Jane chose to share?
       </p>
-      <h3>Three layers in the code</h3>
+      <p>
+        Jane keeps one key secret. She uses this <strong>private key</strong> to sign a record that identifies the exact
+        files she approved. This creates a <strong>digital signature</strong>. Ben can check that signature with Jane’s
+        public key. His viewer also checks that each file matches Jane’s record.
+      </p>
+      <p>
+        Ben needs a way to know that the public key belongs to Jane. For example, they can{' '}
+        <a href="#people">compare their copies of Jane’s ID</a> in person. Otherwise, a dishonest site could give Ben
+        its own key and pass off a different file as Jane’s.
+      </p>
+      <p className={s.compare}>
+        <strong>Think of a signed software download.</strong> A ZIP file can contain the files you need. A separate
+        signature lets you check who approved them. A <code>.scape</code> package has its own file format. The viewer
+        can open it even when it cannot check the author.
+      </p>
+      <h3 id="writing">Try a package that contains only text</h3>
+      <p>
+        Jane shares an idea. You write a reply and a page. The example puts all three texts in one file on your device.
+        It sends nothing to a server.
+      </p>
       <ol>
         <li>
-          <strong>Records and objects.</strong> <code>packages/protocol</code> defines how to encode and check signed
-          statements, key histories, permissions and encrypted objects. It can do this without knowing how to play a
-          note. The same rules can secure a release of a book or a live instrument.
+          Edit <strong>Your page</strong>. The package ID changes. The reply ID stays the same.
         </li>
         <li>
-          <strong>Language and packages.</strong> <code>packages/scape-core</code> parses expressions, resolves names,
-          traces dependencies, checks capabilities and packs selected files. <code>packages/plugins</code> supplies
-          operations for this implementation.
+          Edit <strong>Your reply</strong>. Both IDs change because the package includes the reply.
         </li>
         <li>
-          <strong>Programs people use.</strong> <code>apps/player</code> runs the studio and viewer.{' '}
-          <code>tooling/cli</code> is the creator client. <code>apps/node</code> hosts work. <code>apps/vault</code>{' '}
-          keeps local contacts and private objects. <code>apps/site</code> is the website you are reading.
+          Select <strong>Read your page</strong>. Open <strong>Public ideas</strong> to see Jane’s idea and your reply.
         </li>
       </ol>
+      <Writing />
       <p>
-        The <a href="/">homepage</a> is one Scape called Mirage. Its custom editor and renderer belong to that work.
-        Iris below uses six files. Another branch can replace the whole program. To run a particular copy, you need a
-        program that understands what its author built.
+        Select <strong>Download page.scape</strong> to keep a copy. Anyone who gets this file can read all three texts.
+        The viewer shows the page from <code>book.txt</code>. It reads the ideas from two{' '}
+        <a href="#agents">separate files</a>.
       </p>
+      <details>
+        <summary>Where to find each part in the source code</summary>
+        <p>
+          Open the folder that contains the XP Scapes source code. The folders below belong to the project. You will not
+          find them inside a downloaded Scape.
+        </p>
+        <dl>
+          <dt>
+            <code>apps/player</code>
+          </dt>
+          <dd>The studio edits files. The viewer opens a package.</dd>
+          <dt>
+            <code>apps/site</code>
+          </dt>
+          <dd>This website includes the guide and the homepage Scape, Mirage. Mirage has its own editor.</dd>
+          <dt>
+            <code>tooling/cli</code>
+          </dt>
+          <dd>
+            The <code>xpscapes</code> command creates projects, packages files and checks signatures.
+          </dd>
+          <dt>
+            <code>apps/node</code>
+          </dt>
+          <dd>The server stores and shares files and their history.</dd>
+          <dt>
+            <code>apps/vault</code>
+          </dt>
+          <dd>The companion app manages contacts and private files on your device.</dd>
+          <dt>
+            <code>packages/scape-core</code>
+          </dt>
+          <dd>The core reads the language, finds the files each expression uses and creates packages.</dd>
+          <dt>
+            <code>packages/plugins</code>
+          </dt>
+          <dd>These modules add operations to the player. They include instruments and visual effects.</dd>
+          <dt>
+            <code>packages/protocol</code>
+          </dt>
+          <dd>
+            These rules tell programs how to write and check records. They cover keys, signatures, permissions and
+            encryption.
+          </dd>
+        </dl>
+      </details>
     </>
   )
 }
@@ -101,44 +145,81 @@ export function Start() {
   return (
     <>
       <p>
-        For a first experiment you need no account, signing key or server. Use Node.js 24 or later. Get the command line
-        archive and checksum from <a href="/tools#cli">Tools</a> in a build that includes the client. These commands use
-        a POSIX shell and the 0.1.0 archive.
+        Use the <strong>XP Scapes client</strong> to make a project on your computer. You run it by typing{' '}
+        <code>xpscapes</code> in a terminal. The client includes a player and a studio for editing files.
+      </p>
+      <h3>1. Check the download</h3>
+      <p>
+        Install Node.js 24.7 or later. Node.js runs the client on your computer. These commands use a Mac or Linux
+        shell. On <a href="/tools#cli">Tools</a>, download the client and its checksum file. Save both in the same
+        folder. This example uses version 0.1.0.
+      </p>
+      <p>
+        If Tools has no download, you can still <a href="#language">edit Iris in this browser</a>. If you have the full
+        source code, see <a href="#source">how to build the client</a>.
       </p>
       <Snippet
-        title="Terminal / in the download folder"
-        code={`shasum -a 256 -c xpscapes-cli-0.1.0.tgz.sha256
-npm install -g ./xpscapes-cli-0.1.0.tgz
-xpscapes new river --language 2
-cd river
-xpscapes doctor
-xpscapes dev`}
+        title="Terminal / open the download folder first"
+        code="shasum -a 256 -c xpscapes-cli-0.1.0.tgz.sha256"
       />
       <p>
-        Check that the checksum reports <code>OK</code>. A checksum from the same site catches a damaged download.
-        Decide whether you trust the software source before installing. In a full checkout you can also run{' '}
-        <code>pnpm xpscapes --help</code> after installing the workspace dependencies.
+        Continue only if the result says <code>OK</code> and you trust the download site. The checksum detects damage.
+        Anyone who replaces both files can also replace the checksum.
       </p>
-      <h3>Change the sound</h3>
+      <h3>2. Install the client and create River</h3>
       <p>
-        Open the address the client prints. In <code>content/band/keys.pal</code> change <code>:level 0.45</code> to{' '}
-        <code>:level 0.2</code> and save. The keys get quieter. The picture stays the same. Now open{' '}
-        <code>content/control/glow.pal</code> and replace <code>(swell)</code> with <code>0.8</code>. The picture and a
-        second oscillator now read a fixed value.
-      </p>
-      <p>
-        The server listens locally by default. The studio can write to the folder. Keep that access local unless you
-        mean to share editing. Use <code>/output.html</code> for a separate display or <code>/remote.html</code> for the
-        controller.
+        Choose a folder where you can create a new folder called <code>river</code>. The example uses the download
+        folder.
       </p>
       <Snippet
-        title="Terminal / stop the studio with Ctrl+C first"
+        title="Terminal / install and create the project"
+        code={`npm install -g ./xpscapes-cli-0.1.0.tgz
+xpscapes new river --language 2
+cd river
+xpscapes doctor`}
+      />
+      <p>
+        <code>doctor</code> checks the tools on your computer and the files in your project. A warning about a missing
+        identity is normal on first use. You can edit and play River without a signing key.
+      </p>
+      <h3>3. Change one instrument</h3>
+      <Snippet title="Terminal / in the river folder" code="xpscapes dev" />
+      <ol>
+        <li>
+          Open the address the client prints. Select <strong>Play</strong>.
+        </li>
+        <li>
+          Open <code>content/band/keys.pal</code> in a text editor. Change <code>:level 0.45</code> to{' '}
+          <code>:level 0.2</code>. Save the file. The keys get quieter. The picture stays the same.
+        </li>
+        <li>
+          Open <code>content/control/glow.pal</code>. Replace <code>(swell)</code> with <code>0.8</code> and save. This
+          fixes the glow at one value. The picture and one part of the sound stop changing with the beat.
+        </li>
+      </ol>
+      <p>
+        While the studio runs, other programs on your computer can use it to edit your files. Keep the default local
+        address. If you allow network access, other devices can also edit the project. Press <kbd>Ctrl+C</kbd> in the
+        terminal to stop the studio.
+      </p>
+      <p>
+        For a separate display, add <code>/output.html</code> to the studio address. For a controller, use{' '}
+        <code>/remote.html</code>.
+      </p>
+      <h3>4. Make a copy for playback</h3>
+      <p>
+        In the terminal, press <kbd>Ctrl+C</kbd> to stop the studio. Check your files before you share them. The client
+        includes <code>scape.pal</code>, content and media, and public records in <code>statements/</code>.
+      </p>
+      <Snippet
+        title="Terminal / in the river folder"
         code={`xpscapes pack --out ../river.scape
 xpscapes verify ../river.scape`}
       />
       <p>
-        This checks the package for damage. Open it in the <a href="/tools">offline viewer</a>. Changes there last for
-        the session. The original folder is still yours to edit. A package alone carries no owner approval.
+        Look for <code>river.scape</code> one folder above <code>river</code>. Open it in the{' '}
+        <a href="/tools">offline viewer</a>. The check above detects damaged files. To let others check your approval,
+        you can <a href="#releases">sign a release</a>.
       </p>
     </>
   )
@@ -148,45 +229,103 @@ export function Branches() {
   return (
     <>
       <p>
-        A Scape has a continuing line of work. A <strong>branch</strong> names its current tip. A{' '}
-        <strong>commit</strong> records a snapshot and its parents. Starting a branch from a commit gives two people the
-        same past and lets them choose different futures.
+        Jane wants to keep working on Iris. Ben wants to try a different sound. Each can make changes on a separate{' '}
+        <strong>branch</strong>. They can later compare their work and decide which changes to share.
       </p>
-      <h3>Inside the shared project</h3>
       <p>
-        In the XP Scapes source repository, <code>main</code> carries the common architecture and a small starter called
-        First Light. Each <code>scape/&lt;name&gt;</code> branch carries a whole experience. Its commit fixes the
-        harness, plugins, expressions and checked-in media together. It can even change how the language runs.
+        XP Scapes uses its own client and host. The client calls Git on your computer to store and transfer the history
+        of changes. The client also manages project IDs, packages and owner approvals. You can use an XP Scapes host
+        without a GitHub account.
       </p>
-      <Snippet
-        title="Terminal / from the shared repository, with pnpm 10.29.3"
-        code={`pnpm install --frozen-lockfile
-pnpm work:scape river --from HEAD
-cd "$(pnpm --silent work:path river)"
+      <h3>What Git keeps</h3>
+      <dl>
+        <dt>Repository</dt>
+        <dd>A repository holds the project and its history. A local copy lets you work offline.</dd>
+        <dt>Commit</dt>
+        <dd>A commit saves a version of the files you select. It links that version to its earlier history.</dd>
+        <dt>Branch</dt>
+        <dd>
+          A <a href="https://git-scm.com/book/en/v2/Git-Branching-Branches-in-a-Nutshell">Git branch</a> names a line of
+          work. When Jane commits another change on her branch, Ben’s branch stays where it was.
+        </dd>
+        <dt>Push</dt>
+        <dd>A push sends commits to a server and asks it to update a branch.</dd>
+        <dt>Release</dt>
+        <dd>
+          The owners choose a version to share and sign a record of their decision. Jane can push new drafts while Ben
+          keeps the last version she approved.
+        </dd>
+      </dl>
+      <p className={s.compare}>
+        <strong>
+          If you use{' '}
+          <a href="https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases">
+            GitHub Releases
+          </a>
+          ,
+        </strong>{' '}
+        think of a package as a file you attach to a release. The XP Scapes proof identifies the exact files the owners
+        approved. Ben can check it after he takes the files offline.
+      </p>
+      <h3>What the River example created</h3>
+      <p>
+        When Git is available, <code>xpscapes new river</code> starts a new repository on the branch <code>main</code>.
+        You make the first commit yourself. The installed client provides the player.
+      </p>
+      <p>
+        Open <code>xpscapes.json</code>. It contains a project ID, a release branch ID and a repository name. The client
+        uses the project and branch IDs together. Two projects can both use <code>branch1:main</code> without mixing up
+        their releases.
+      </p>
+      <h3>How the shared project works</h3>
+      <p>
+        The XP Scapes source repository keeps the common software on <code>main</code>. It includes a small example
+        called First Light. Each <code>scape/&lt;name&gt;</code> branch holds one Scape. A commit on that branch can
+        include the harness, plugins, content and media together.
+      </p>
+      <p>
+        Start from another Scape to reuse the whole work. Start from the common software to make your own. A branch can
+        change the program itself.
+      </p>
+      <h3 id="source">Set up the full source folder</h3>
+      <p>
+        For commands that say <strong>Source folder</strong>, use a copy of the XP Scapes repository. If you have
+        access, run <code>git clone</code> with the repository address from your host. Open the folder with{' '}
+        <code>apps/</code>, <code>packages/</code> and <code>tooling/</code>. The River folder does not contain those
+        tools.
+      </p>
+      <p>Use Node.js 24.7 or later and pnpm 10.29.3. Check that you trust the code before you install or run it.</p>
+      <Snippet title="Source folder / install the project dependencies" code="pnpm install --frozen-lockfile" />
+      <p>
+        Use <code>pnpm player</code> to open the studio for this branch. If the folder includes <code>tooling/cli</code>
+        , run <code>pnpm xpscapes --help</code> to see the client commands.
+      </p>
+      <p>
+        If the Tools page has no download, check for <code>tooling/cli/build.ts</code>. If you have it, run the
+        following command. It puts the client and checksum in a <code>downloads</code> folder next to the source folder.
+      </p>
+      <Snippet title="Source folder / build the client" code="node tooling/cli/build.ts --out ../downloads" />
+      <p>
+        Open that folder in your terminal. Continue with <a href="#local">the download check</a>.
+      </p>
+      <details>
+        <summary>Create a Scape branch in a separate folder</summary>
+        <p>
+          Choose an unused name. The example creates <code>scape/harbor</code> from the current commit (
+          <code>HEAD</code>). Git calls the extra folder a worktree. Your unsaved and uncommitted changes stay in the
+          original folder.
+        </p>
+        <Snippet
+          title="Source folder / create and open Harbor"
+          code={`pnpm work:scape harbor --from HEAD
+cd "$(pnpm --silent work:path harbor)"
 pnpm work:open`}
-      />
-      <p>
-        Choose a fresh branch name. This creates a separate working folder from the selected commit. Uncommitted changes
-        stay in the first folder. Start on an existing Scape to fork that version. <code>pnpm work:*</code> and{' '}
-        <code>git xp</code> are workspace tools for contributors.
-      </p>
-      <h3>In a standalone project</h3>
-      <p>
-        The <code>xpscapes</code> client adds project identity, packaging, owner approvals and publication to Git. It
-        calls the installed Git executable for history and transport. The server at the other end can be an{' '}
-        <a href="#hosting">XP Scapes node</a>. A GitHub account has no role in the node’s protocol.
-      </p>
-      <p>
-        The earlier <code>new</code> command creates a content folder, uses the installed player and initializes a
-        separate Git repository on <code>main</code> when Git is available. It makes no first commit. Its{' '}
-        <code>xpscapes.json</code> pairs a new project ID with <code>branch1:main</code> and a repository name. Two
-        projects can both call a branch “main” and have distinct release histories.
-      </p>
-      <p>
-        The <strong>working tip</strong> can move ahead of the <strong>approved release</strong>. A push changes a Git
-        reference. A release records which files the owners chose to share under their names. Ben can follow the
-        approved releases while Jane experiments on the branch.
-      </p>
+        />
+        <p>
+          The <code>pnpm work:*</code> and <code>git xp</code> commands help contributors manage work in the shared
+          repository. Use <code>xpscapes</code> for projects like River.
+        </p>
+      </details>
     </>
   )
 }

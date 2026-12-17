@@ -54,7 +54,7 @@ export function Writing() {
       </div>
       <div className={s.quote}>{origin}</div>
       <div className={s.bar}>
-        <label htmlFor="reply">Your public reply</label>
+        <label htmlFor="reply">Your reply</label>
       </div>
       <textarea id="reply" rows={2} value={idea} maxLength={1500} onChange={(e) => editIdea(e.target.value)} />
       <div className={s.bar}>
@@ -67,7 +67,7 @@ export function Writing() {
         <div className={s.hashes}>
           <span>Reply ID</span>
           <code>{current?.ideaId ?? 'Reading…'}</code>
-          <span>Manifest</span>
+          <span>Package ID</span>
           <code>{current?.id ?? 'Packing…'}</code>
         </div>
       )}

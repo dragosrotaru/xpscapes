@@ -83,7 +83,7 @@ export function MirageLab() {
       {error && <div role="alert">{error}</div>}
       <div role="status">
         <div className={s.mono}>
-          {story ? 'Result' : 'Starting scene'} / {(story ?? seed).title}
+          {story ? 'Result' : 'Starting draft'} / {(story ?? seed).title}
         </div>
         {(story ?? seed).scenes.map((scene, i) => (
           <p key={i}>

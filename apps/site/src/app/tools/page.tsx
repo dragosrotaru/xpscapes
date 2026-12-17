@@ -34,9 +34,20 @@ export default function Tools() {
           <details>
             <summary>How to check a release</summary>
             <p>
-              Before opening the Scape, select “Verify owner approval”. Choose the author’s release proof and a trust
-              file you obtained independently. An unsigned copy can still play. The viewer will show that the author is
-              unverified.
+              If you only want to play the file, you can skip this check. To check who approved a release, get the
+              owner’s proof file. You also need a trust file. It lists the owners and approval rules you expect.
+            </p>
+            <p>
+              Confirm those owners with someone you know. If a stranger supplies both files, they could name themselves
+              as the owner.
+            </p>
+            <p>
+              Open <strong>Verify owner approval</strong>. Select <strong>Your trust file</strong> and{' '}
+              <strong>Release proof</strong> first. Then select the <code>.scape</code> file.{' '}
+              <a className="text-link" href="/docs#releases">
+                Try the three sample files
+              </a>
+              .
             </p>
           </details>
         </div>
@@ -46,8 +57,8 @@ export default function Tools() {
         <div>
           <h2>Command line</h2>
           <p>
-            Build a Scape from a folder. Borrow an expression and its dependencies, then play your version before
-            sharing it.
+            The command line client runs in your terminal. Use it to make a project, test changes and put the files into
+            a package.
           </p>
           {cli ? (
             <>
@@ -58,7 +69,16 @@ export default function Tools() {
                 Checksum <Icon name="download" size={18} />
               </a>
               <details>
-                <summary>Install with Node.js 24 or later</summary>
+                <summary>Install with Node.js 24.7 or later</summary>
+                <p>
+                  Save both files in the same folder. On macOS or Linux, open that folder in a terminal. Check that the
+                  download matches the checksum.
+                </p>
+                <pre>shasum -a 256 -c {cli.file}.sha256</pre>
+                <p>
+                  Continue only if you see <code>OK</code> and trust the download site. A checksum can detect a damaged
+                  file. Anyone who can change both files can also change the checksum.
+                </p>
                 <pre>
                   npm install -g ./{cli.file}
                   {'\n'}xpscapes doctor
@@ -67,8 +87,17 @@ export default function Tools() {
               </details>
             </>
           ) : (
-            <p className="availability">No command line package is available in this build.</p>
+            <p className="availability">
+              This build has no client download. You can{' '}
+              <a className="text-link" href="/docs#source">
+                build the client from source
+              </a>{' '}
+              if you have the project files.
+            </p>
           )}
+          <a className="text-link" href="/docs#local">
+            Make your first Scape <Icon name="next" />
+          </a>
         </div>
       </section>
       <section className="row" id="companion">
@@ -76,8 +105,11 @@ export default function Tools() {
         <div>
           <h2>Desktop companion</h2>
           <p>
-            Import a public key log, keep a private address book, read a node catalog and manage encrypted files. Create
-            a signing identity separately with the command line client.
+            Save contacts, find their work on a server and keep encrypted files on your computer.{' '}
+            <a className="text-link" href="/docs#network">
+              See how to add a contact
+            </a>
+            .
           </p>
           {desktop ? (
             <>
@@ -96,10 +128,13 @@ export default function Tools() {
             Create your identity <Icon name="next" />
           </a>
           <details>
-            <summary>Run from a project checkout</summary>
+            <summary>Start the companion from source</summary>
             <p>
-              With Node.js 24 or later and the project dependencies installed, run this from a checkout that includes
-              the companion.
+              Follow the{' '}
+              <a className="text-link" href="/docs#source">
+                source setup instructions
+              </a>
+              . If your copy includes <code>apps/vault</code>, run this command from the project folder.
             </p>
             <pre>node apps/vault/src/server.ts</pre>
             <p>
@@ -110,6 +145,22 @@ export default function Tools() {
               on the same computer.
             </p>
           </details>
+          <details>
+            <summary>Can I sign with the same identity as the client?</summary>
+            <p>
+              Yes. The companion keeps a separate copy of your public key log. Open <strong>Identity</strong>. If you
+              see <strong>Import Key Log JSON</strong>, select the public <code>keylog.json</code> file from the client.
+              Choose <strong>Import &amp; Verify Key Log</strong>.
+            </p>
+            <p>
+              If your version has no import button, use the local programming interface. Send a JSON object with the
+              public log in the <code>log</code> field to <code>POST /api/identity/import</code> on the local companion.
+            </p>
+            <p>
+              Confirm that the companion shows your ID. In <strong>Identity</strong>, set the path to the key handle for
+              that ID. Keep the matching public <code>.pub</code> file beside the handle.
+            </p>
+          </details>
         </div>
       </section>
       <section className="row" id="mcp">
@@ -117,8 +168,8 @@ export default function Tools() {
         <div>
           <h2>Try AI with Mirage</h2>
           <p>
-            The homepage Scape has its own editor. Its tools work on a Mirage draft. Other Scapes can define their own
-            data and tools.
+            Mirage is the Scape on the homepage. Its editor can ask an AI to change a draft. The tools below belong to
+            Mirage. Each Scape can define its own tools.
           </p>
           <p>
             Choose{' '}
@@ -136,10 +187,21 @@ export default function Tools() {
           <details open>
             <summary>Connect an MCP client</summary>
             <p>
-              From a checkout with Node.js 24, run the preview on port 3492. Give your AI app the full path to the
-              server below. It uses standard input and output.
+              The{' '}
+              <a className="text-link" href="/docs#agents">
+                Model Context Protocol (MCP)
+              </a>{' '}
+              lets your AI app call Mirage’s editing tools. Follow the{' '}
+              <a className="text-link" href="/docs#source">
+                source setup instructions
+              </a>
+              . Start the website on port 3492.
             </p>
             <pre>pnpm --dir apps/site dev -H 127.0.0.1 -p 3492</pre>
+            <p>
+              Leave the site running. In your AI app, add a local MCP server. Replace the example path below with the
+              full path to <code>mcp.mjs</code> on your computer. This example uses standard input and output.
+            </p>
             <pre>
               {JSON.stringify(
                 {
@@ -152,12 +214,12 @@ export default function Tools() {
               )}
             </pre>
             <p>
-              Try “Use scape_create to build a pirate radio station in a drowned city. Give me three scenes with
-              different rhythms. Return a scape_link so I can play it.”
+              Try “Use scape_create to build a pirate radio station in a drowned city. Change the rhythm as the water
+              rises. Return a scape_link so I can play it.”
             </p>
             <p>
-              The server keeps one draft in memory. A preview link contains the complete Mirage draft. Open it on the
-              same computer and save the Scape before closing your session.
+              The server keeps one draft in memory. Anyone with the preview link can read the complete draft. Open the
+              link on the same computer. Save your work before you close the session.
             </p>
           </details>
           <details id="example">

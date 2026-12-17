@@ -1,137 +1,90 @@
 import { Snippet } from './Tools'
-import { ProofLab } from './Labs'
-
-export function Hosting() {
-  return (
-    <>
-      <p>
-        XP Scapes includes its own host. The server in <code>apps/node</code> speaks <code>xpscapes-node@1</code>. It
-        serves Git repositories, identity records, releases, expression indexes and encrypted objects. The public site
-        can connect to a node you choose. Running the site alone does not start the host.
-      </p>
-      <h3>Run a node on this machine</h3>
-      <p>
-        Use a full checkout that includes <code>apps/node</code>, with workspace dependencies installed, Git and OpenSSH
-        on the path. This example creates an empty temporary store. Keep a persistent data directory for work you want
-        to retain.
-      </p>
-      <Snippet
-        title="Terminal 1 / repository root"
-        code={`store=$(mktemp -d)
-XPS_NODE_DATA="$store" XPS_NODE_PORT=4180 node apps/node/src/server.ts`}
-      />
-      <Snippet
-        title="Terminal 2 / inspect the same host"
-        code={`curl -fsS http://127.0.0.1:4180/health
-curl -fsS http://127.0.0.1:4180/api/v1/catalog`}
-      />
-      <p>
-        Enter <code>http://127.0.0.1:4180</code> in <a href="/explore">Explorer</a> on the same machine. An empty
-        catalog is expected. A populated catalog lists repositories and release locations. Use an HTTPS origin for a
-        remote node. The node can observe requests. Stop the local process with Ctrl+C.
-      </p>
-      <h3>What the host checks</h3>
-      <ol>
-        <li>
-          <strong>Register an identity.</strong> The host checks a signed key log at <code>/api/v1/identities</code>. By
-          default it requires a hardware key suite. There is no site password to create.
-        </li>
-        <li>
-          <strong>Create a repository.</strong> A signed request names the target node, the project, a branch, the
-          ownership policy and when the request was issued. The service creates a bare Git repository and installs its
-          hooks.
-        </li>
-        <li>
-          <strong>Push source.</strong> The client uses an SSH-signed{' '}
-          <a href="https://git-scm.com/docs/git-push">Git push</a>. At <code>/git/river.git</code> the node uses{' '}
-          <a href="https://git-scm.com/docs/git-http-backend">Git’s HTTP backend</a>. Before updating a reference, the
-          hook checks the push certificate, the server’s one-time challenge and who may write that reference. This
-          signature covers the push request.
-        </li>
-        <li>
-          <strong>Accept a release.</strong> The node checks owner approvals, release continuity and package integrity.
-          It checks that the source commit can be reached from the configured branch. That last check alone cannot
-          establish that the selected files reproduce the commit. The signed manifest identifies the selection.
-        </li>
-        <li>
-          <strong>Serve a copy.</strong> A reader can fetch the package, the proof and preview trust records. The node
-          also indexes resolved Pal entries by closure ID under <code>/api/v1/expressions</code>. In Explorer, select a
-          release and choose <strong>Open in player</strong>. Supply the trust file you already accept to check owner
-          approval.
-        </li>
-      </ol>
-      <p>
-        <strong>Version note.</strong> In the build checked at <code>ecd14d4</code>, the client’s <code>publish</code>{' '}
-        command expects <code>gitBaseUrl</code> from <code>/health</code>. The node omits it. The registration and
-        repository requests also differ. Local packaging, signing and verification work independently. A successful
-        local check does not mean a release reached a host.
-      </p>
-      <h3>If the original host goes away</h3>
-      <p>
-        After a push, the node updates a read-only Git mirror under <code>/mirrors/river.git</code>. That copy can lag
-        if the update fails. It shares the host’s storage by default. A separate operator needs an independent copy to
-        survive loss of the host.
-      </p>
-      <p>
-        A clone preserves available source history. Keep release files and proofs separately, together with your trusted
-        key logs, policies and checkpoints. Private objects also need their envelopes and decryption keys. DNS helps
-        locate a new server. The identifiers and signatures let you check what it serves.
-      </p>
-    </>
-  )
-}
+import { ProofLab, ExampleFiles } from './Labs'
+import s from './Guide.module.css'
 
 export function Identity() {
   return (
     <>
       <p>
-        Jane changes laptops, websites and signing keys. Ben still wants to recognize her. XP Scapes uses a{' '}
-        <strong>person ID</strong> derived from the first signed entry in a key log. The ID stays stable as later
-        entries change the active keys.
+        Two people can use the name Jane. Ben wants to know which one sent him Iris. He and Jane compare a long string
+        of characters called a <strong>person ID</strong>.
+      </p>
+      <p>
+        Jane has a pair of keys. She keeps the private key secret and uses it to sign records. She shares the public key
+        so Ben can check those signatures. A <strong>key log</strong> lists her public keys and records each change to
+        them.
       </p>
       <ol>
+        <li>Jane shows Ben her full person ID in person or on a call where he recognizes her.</li>
         <li>
-          <strong>Start the log.</strong> Each initial device signs the first entry. The protocol encodes its fields in
-          a fixed way and hashes the entry with SHA-256 and a label for this record type. The result starts with{' '}
-          <code>keylog1:</code>. The log includes commitments to future keys.
+          Ben opens Jane’s public <code>keylog.json</code> on the <a href="/identity">Identity page</a>. His browser
+          checks the signatures and calculates an ID from the first record.
         </li>
         <li>
-          <strong>Make contact.</strong> Ben checks the public log and compares the complete ID with Jane through a
-          channel he already trusts. He saves his own name for her. A server can deliver her log, but a display name
-          alone cannot establish who she is.
-        </li>
-        <li>
-          <strong>Check a change of keys.</strong> A rotation links to the previous entry. It reveals a key that matches
-          an earlier SHA-384 commitment and supplies its signature. Ben checks the chain from the ID he kept. The newest
-          entry he has verified is his log head.
-        </li>
-        <li>
-          <strong>Handle a retired key.</strong> The protocol can retain specific older statements when a device
-          disappears from the log. A reader with an old log may miss a revocation. Recheck the latest head through a
-          trusted channel if a device is lost.
+          Ben compares the entire ID with the one Jane gave him. If they differ, he stops and contacts Jane. If they
+          match, he saves that ID with her name.
         </li>
       </ol>
-      <h3>Which tool holds what?</h3>
+      <p className={s.compare}>
+        <strong>
+          Think of checking an <a href="https://man.openbsd.org/ssh-keygen">SSH key fingerprint</a>.
+        </strong>{' '}
+        You compare a short representation of a key with a value you got another way. Here the ID identifies the first
+        record in Jane’s key log. Jane can replace a device and keep her ID.
+      </p>
+      <h3>Set up your own signing key</h3>
       <p>
-        Run <code>xpscapes doctor</code> and <code>xpscapes init --help</code>. For enrollment the client takes an
-        existing signing key handle and an offline recovery <em>public</em> key. Keep the recovery private key offline.
-        The default uses a security key. A software-only option exists for local experiments.
+        Skip this step if you only want to play or edit a Scape. For signing, install the <a href="#local">client</a>.
+        Run <code>xpscapes doctor</code> and <code>xpscapes init --help</code> to check what your computer supports.
+      </p>
+      <p>
+        By default, the client uses a physical security key that supports FIDO2. When you set up that device, OpenSSH
+        creates a local file called a <strong>key handle</strong>. The client uses this file to ask the device to sign.
+      </p>
+      <p>
+        Use a separate recovery key to authorize future changes to your keys. Keep its private part offline. For{' '}
+        <a href="#security">post-quantum signatures</a>, include the optional hybrid key when you create the ID. Replace
+        both paths below. Give the client only the <strong>public</strong> part of the recovery key.
       </p>
       <Snippet
-        title="Terminal / replace the paths with your own"
+        title="Terminal / create your identity once"
         code="xpscapes init --key ./device-handle --recovery ./recovery.pub"
       />
       <p>
-        Open <a href="/identity">Identity</a> to check a public log locally. This checker requires a FIDO2 key in the
-        first entry. A software-only log can pass protocol checks and still fail here. The protocol implements rotation
-        checks. The current client has no rotation wizard.
+        Run <code>xpscapes init --show</code> to see your ID. The automated tests simulate a security key. We have yet
+        to test the full setup with a physical key. Never enter a PIN or upload a private key on this website. The
+        Identity page checks public logs with a FIDO2 key in the first record. It cannot check a log that uses only
+        software keys.
       </p>
-      <p>
-        The client uses <code>~/.xpscapes/identity/keylog.json</code>. The local companion uses{' '}
-        <code>~/.xpscapes/keylog.json</code>. Both respect <code>XPSCAPES_HOME</code>. Their configuration and contact
-        formats differ. Enrollment in the client does not automatically enroll the companion. Exchange public records
-        explicitly and compare IDs.
-      </p>
+      <details>
+        <summary>What happens if Jane loses her device?</summary>
+        <p>
+          Each original device signs the first record. The program writes the record in a fixed format and hashes it
+          with a label for the record type. The resulting ID starts with <code>keylog1:</code>.
+        </p>
+        <p>
+          The first record includes a SHA-384 hash of a future public key. To replace a device, Jane can reveal that key
+          and sign a new record with its private key. The verifier checks the hash, the signature and the link to the
+          previous record. This change is called <strong>key rotation</strong>.
+        </p>
+        <p>
+          Ben needs the updated log to learn that Jane removed a device. A new record can list the older approvals that
+          still count. Ben should compare the latest record with Jane if he suspects a lost key. The protocol checks
+          rotations. The client version described here has no command to perform one.
+        </p>
+      </details>
+      <details>
+        <summary>Where the client and companion keep their records</summary>
+        <p>
+          The client stores the public log in <code>~/.xpscapes/identity/keylog.json</code>. The companion app uses{' '}
+          <code>~/.xpscapes/keylog.json</code>. You can change the base folder with <code>XPSCAPES_HOME</code>.
+        </p>
+        <p>
+          The two programs use different settings and contact formats. Running <code>xpscapes init</code> does not set
+          up the companion. See <a href="/tools#companion">how to import your public key log</a> before you sign with
+          the companion.
+        </p>
+      </details>
     </>
   )
 }
@@ -140,70 +93,230 @@ export function Releases() {
   return (
     <>
       <p>
-        Ben gets a file named Iris from a mirror. He has three questions. Is this the right file? Did the owners approve
-        it? Is it older than one he has already seen?
+        A <strong>release</strong> is a version that the owners chose to share. Suppose Jane sent Ben Iris last week.
+        Today he finds another copy online. He wants to check the files, the signatures and the version.
       </p>
+      <h3>Which files does Ben need?</h3>
       <dl>
-        <dt>Integrity</dt>
+        <dt>Package</dt>
         <dd>
-          A separately obtained manifest pin identifies the expected files. A sender who can replace both the file and
-          the pin can give you a consistent pair.
+          The <code>.scape</code> file contains the work. The viewer calculates a hash for each file. It compares each
+          result with the list inside the package.
         </dd>
-        <dt>Authority</dt>
+        <dt>Proof</dt>
         <dd>
-          A detached proof contains a release record and signatures. The reader supplies the expected project, branch,
-          owner policy and signed key logs. A host’s preview trust file is a starting point for inspection. Trusting its
-          choices would let it choose the owners for you.
+          Jane sends a separate <code>.proof.json</code> file. It contains a release record and the owners’ signatures.
+          The record identifies one project, one branch and the exact list of files the owners approved.
         </dd>
-        <dt>Continuity</dt>
+        <dt>Trust file</dt>
         <dd>
-          Each release names its predecessor and a sequence number. A saved checkpoint lets the reader detect an older
-          release, a competing release or a gap. With only one file, the reader cannot know whether anything newer
-          exists.
+          Ben supplies the project, branch, owners and public key logs he accepts. He also specifies how many owners
+          must sign. These are the rules his viewer uses to check the proof.
         </dd>
       </dl>
       <p>
-        Keep your trust file under your control. Check its owners, threshold and key logs directly. In the viewer
-        checked at <code>ecd14d4</code>, the reader takes the policy ID from that file without computing it again from
-        the owner list. A matching label alone gives no assurance that the list is correct.
+        Ben can start with a copy of the trust file from a host. Before he uses it, he checks the project, branch, owner
+        IDs and rules with Jane. Otherwise, the host could give Ben its own keys and name itself as the owner.
       </p>
-      <h3>Try changing the evidence</h3>
+      <p className={s.compare}>
+        <strong>Think of branch protection in a code review.</strong> A team can require two reviewers before a merge.
+        Jane and Ben can require two owners before a release. The reader checks this rule from the signed record and the
+        trust file, even offline. Two devices owned by Jane still count as one owner.
+      </p>
+      <h3>Try five checks on one signed copy</h3>
       <p>
-        This runs <code>openRelease</code> in your browser against a fixed copy of Iris at 120 BPM. A disposable Ed25519
-        key signed the sample. The project, source commit and reader history are examples. This exercise leaves your
-        edits above alone.
+        This example uses a test signing key and a fixed copy of Iris at 120 BPM. It leaves your edits alone. Select{' '}
+        <strong>Change tempo</strong> to see what happens when one file changes after signing.
       </p>
       <ProofLab />
       <p>
-        Changing one beat per minute makes a valid package with a different manifest. The old signature still describes
-        the original. In the replay example even the original bytes fail, because the reader remembers a later approval.
+        The viewer can recognize an old copy if Ben saved the ID and number of a release he accepted. This saved pair is
+        a <strong>checkpoint</strong>. It lets the viewer compare a download with Ben’s last copy. It cannot tell him
+        whether Jane has published a newer one elsewhere.
       </p>
-      <h3>Approve a version</h3>
+      <h3>Check the same copy on your computer</h3>
       <p>
-        First inspect the changes and commit the source you want in your project. <code>xpscapes sign</code> makes a
-        package and a detached proof in <code>releases/</code>. The record binds the project and branch IDs, the Git
-        commit and its hash algorithm, the selected manifest, the previous release, the sequence, the policy and the
-        signers’ key log heads.
+        Download these three example files into one folder. The buttons always give you the original test version. Use
+        its trust file only for this exercise. The editable Iris download in <a href="#reuse">Storage and reuse</a>{' '}
+        comes without a proof.
       </p>
+      <ExampleFiles />
       <p>
-        A policy can require two owners. Jane can push a draft on her own. If publication needs both Jane and Ben,
-        Jane’s second device still counts as Jane. The other owner inspects the package and adds an approval to the same
-        record with <code>xpscapes sign --proof … --package …</code>.
+        In the <a href="/tools">offline viewer</a>, expand <strong>Verify owner approval</strong>. Select the trust file
+        and the proof first. Then select the package. You can also use the client in that folder.
       </p>
       <Snippet
-        title="Terminal / as a reader, with your own trusted records"
-        code="xpscapes verify iris.scape --proof iris.proof.json --trust my-trust.json"
+        title="Terminal / in the folder with all three example files"
+        code="xpscapes verify example.scape --proof example.proof.json --trust example.trust.json"
       />
       <p>
-        Add <code>--accept</code> only when you choose to remember the release. With that checkpoint, a later check
-        expects the same release or a direct successor. If different records claim the same position, keep the evidence
-        and the last accepted release. Ask the owners for the missing history before advancing.
+        Expect <code>verified</code>. This means the signatures and files match the test records. On the first check,{' '}
+        <code>Freshness: unknown</code> means the client has no earlier release to compare.
+      </p>
+      <details>
+        <summary>Sign a release of your own project</summary>
+        <p>
+          Use the top folder of the project’s own Git repository. You need <code>xpscapes.json</code> and a{' '}
+          <a href="#people">signing identity</a>. Review the files and commit the version you want to share. Run{' '}
+          <code>xpscapes sign</code> in the project folder.
+        </p>
+        <p>
+          The command prints two paths under <code>releases/</code>. One points to the package, the other to the proof.
+          It does not create Ben’s trust file or upload the release.
+        </p>
+        <p>
+          In your own trusted project folder, use the two paths with <code>xpscapes verify</code> and{' '}
+          <code>--proof</code>. You can omit <code>--trust</code> when the client has the project’s owner rules and the
+          necessary key logs.
+        </p>
+        <p>
+          For joint approval, include the other owner’s ID with <code>--with</code> when signing. The other owner
+          reviews those files and uses <code>xpscapes sign --proof … --package …</code> to sign the same release.
+        </p>
+      </details>
+      <details>
+        <summary>What does the reader check in a release record?</summary>
+        <p>
+          The record includes the project ID, branch ID and source commit. It names the hash algorithm for the commit
+          and the hash of the package manifest. It also identifies the owner rules and the key log entry each signer
+          used.
+        </p>
+        <p>
+          Each release has a number and identifies the previous release, if one exists. Add <code>--accept</code> to a
+          successful verification command to save a checkpoint. A later check can accept the same release or the one
+          immediately after it. If you find a gap or two different releases with the same number, keep your previous
+          copy. Ask the owners for the missing history.
+        </p>
+        <p>
+          Check the owner list and the number of signatures required. Older viewers, including the one at commit{' '}
+          <code>ecd14d4</code>, accepted the rule ID supplied by the trust file. The reader at <code>e68f468</code> also
+          calculates that ID from the rules and checks it. Neither check can tell you whom to trust.
+        </p>
+        <p>
+          The protocol also supports a Merkle tree. Like a Git tree, it groups many hashes under one hash. Independent
+          witnesses can sign this value. Saving a checkpoint on your computer does not ask witnesses to compare their
+          copies.
+        </p>
+      </details>
+    </>
+  )
+}
+
+export function Hosting() {
+  return (
+    <>
+      <p>
+        Jane can send the files to Ben directly. She can also put them on an <strong>XP Scapes node</strong>. A node is
+        a server that stores projects, releases, public key logs and encrypted files. This website can connect to a
+        node. Running the website alone does not start one.
+      </p>
+      <h3>Find a release on a node</h3>
+      <ol>
+        <li>
+          Ask Jane for the server address. In <a href="/explore">Explorer</a>, enter an address such as{' '}
+          <code>https://node.example.org</code>. Replace the example with the address Jane gave you. Leave out any path
+          after the host name.
+        </li>
+        <li>
+          Select <strong>Connect</strong>. The server returns its catalog, a list of available projects and releases.
+          The server can see your requests.
+        </li>
+        <li>
+          Select a release and choose <strong>Open in player</strong>. The viewer asks for{' '}
+          <a href="#releases">your trust file</a> to check the owners’ signatures.
+        </li>
+      </ol>
+      <h3>What if the server disappears?</h3>
+      <p>
+        After a push, the node tries to update a read-only copy of the Git history. We call this copy a{' '}
+        <strong>mirror</strong>. A failed update can leave the mirror one or more commits behind.
       </p>
       <p>
-        The protocol also supports signed checkpoints for a Merkle tree. This tree groups the hashes of many records
-        under one digest. Independent witnesses can sign the checkpoint they saw. Saving a local release ID does not
-        contact witnesses or prove that every reader saw the same history.
+        The mirror normally uses the same disk as the original. If that disk fails, both can disappear. Keep a separate
+        copy of the history on another device. Save the packages, proofs, trusted key logs and checkpoints too. A Git
+        clone alone does not include the host’s separate release files.
       </p>
+      <p className={s.compare}>
+        <strong>Compare this with DNS.</strong> A domain name helps Ben find a server. The server’s address can change.
+        Ben can still use the same file hashes and public keys to check a copy from another server.
+      </p>
+      <details>
+        <summary>Run a test node on your computer</summary>
+        <p>
+          This test starts an empty server. It does not publish anything. To see a release in the catalog, an owner must
+          publish it to this node. Signing a release on your computer does not put it on the server.
+        </p>
+        <p>
+          Use the <a href="#source">full source folder</a> with <code>apps/node</code>, Git and OpenSSH. The first
+          command creates a temporary folder. Use permanent storage for a server you intend to keep.
+        </p>
+        <Snippet
+          title="Terminal 1 / source folder"
+          code={`store=$(mktemp -d)
+XPS_NODE_DATA="$store" XPS_NODE_PORT=4180 node apps/node/src/server.ts`}
+        />
+        <Snippet
+          title="Terminal 2 / check the server and read its catalog"
+          code={`curl -fsS http://127.0.0.1:4180/health
+curl -fsS http://127.0.0.1:4180/api/v1/catalog`}
+        />
+        <p>
+          Look for <code>xpscapes-node@1</code> in the first response. The second response should contain an empty
+          catalog. Try <code>http://127.0.0.1:4180</code> in Explorer on the same computer. Press <kbd>Ctrl+C</kbd> in
+          terminal 1 to stop the server.
+        </p>
+      </details>
+      <details>
+        <summary>What does the client send when I publish?</summary>
+        <p>
+          Use the client from commit <code>8505e19</code> or a later version that supports <code>xpscapes-node@1</code>.
+          The earlier client at <code>ecd14d4</code> expected a different server response. Use Git 2.56.1 or later and
+          OpenSSH 10.5 or later.
+        </p>
+        <p>
+          First check which files you committed. A push sends Git history as well as the files in the release. Files you
+          removed from the latest version can still appear in earlier commits.
+        </p>
+        <p>
+          Run <code>xpscapes publish --help</code> in your project. To preview the upload, supply your package, proof
+          and node address with <code>--dry-run</code>. The client asks the node about its address and limits. The
+          preview does not upload your work.
+        </p>
+        <p>
+          Without <code>--dry-run</code>, the client can register your public key log, create a repository and push the
+          source. It also uploads the approved package and proof. It reads the release and proof back from the node to
+          check them.
+        </p>
+      </details>
+      <details>
+        <summary>How a node checks a push and a release</summary>
+        <ol>
+          <li>
+            The node checks the signed key log at <code>/api/v1/identities</code>. By default it requires support for a
+            hardware security key in the current log entry.
+          </li>
+          <li>
+            The owner signs a request to create a repository. It names the node, project, branch, approval rules and
+            date. The node creates the Git repository and installs a program that checks incoming changes.
+          </li>
+          <li>
+            The client asks Git to <a href="https://git-scm.com/docs/git-push">sign the push request</a> with an SSH
+            key. The server uses <a href="https://git-scm.com/docs/git-http-backend">Git’s HTTP backend</a>. Before
+            accepting a push, it checks the signature, a one-time challenge and the sender’s permission to change the
+            branch.
+          </li>
+          <li>
+            For a release, the node checks the owners’ signatures, the order of releases and the package contents. It
+            checks that the source commit belongs to the branch history. This last check alone cannot prove that the
+            package matches the source. The owners signed the list of files they chose.
+          </li>
+          <li>
+            For a project called River, the Git address ends with <code>/git/river.git</code>. The mirror address ends
+            with <code>/mirrors/river.git</code>. The node also lists reusable expressions by closure ID under{' '}
+            <code>/api/v1/expressions</code>.
+          </li>
+        </ol>
+      </details>
     </>
   )
 }
@@ -212,59 +325,95 @@ export function Security() {
   return (
     <>
       <p>
-        Signing lets someone check an approval. Encryption limits who can read a payload. The two mechanisms use
-        different keys and have different post-quantum support. Git history, public packages and ordinary signatures do
-        not gain both protections by default.
+        Jane wants everyone to check that she approved Iris. She also wants only Ben to read a draft. She needs two
+        different protections.
       </p>
-      <h3>Signing a release</h3>
+      <dl>
+        <dt>Signing</dt>
+        <dd>
+          Jane uses her signing key. Anyone with her public key can check her signature. The signature leaves the
+          contents readable.
+        </dd>
+        <dt>Encryption</dt>
+        <dd>
+          Jane selects recipients in the companion app. It encrypts the data on her device. Ben needs his private
+          decryption key to read his copy.
+        </dd>
+      </dl>
+      <p className={s.compare}>
+        <strong>Think of signed and encrypted email.</strong> You can sign a public announcement. You can encrypt a
+        private message. The same distinction applies to a Scape. Signing a release does not encrypt the package or the
+        Git history.
+      </p>
+      <h3>What does post-quantum mean?</h3>
       <p>
-        The verifier handles SSH signatures from Ed25519 software keys and FIDO2 Ed25519 or P-256 devices. For hardware
-        signatures it checks flags for presence and user verification. Those checks concern the device action. They
-        cannot establish a unique human identity or tell you whether someone understood the work.
+        A sufficiently powerful quantum computer could break some methods we use today to sign data or share secret
+        keys. Post-quantum algorithms aim to resist that type of attack. XP Scapes can combine a conventional algorithm
+        with a post-quantum algorithm. We call this a <strong>hybrid</strong> method.
       </p>
       <p>
-        There is also a hybrid signature combining Ed25519 with ML-DSA-44, a digital signature algorithm specified in{' '}
-        <a href="https://csrc.nist.gov/pubs/fips/204/final">NIST FIPS 204</a>. Both halves must verify. Each approver
-        must satisfy the algorithms in their signed key history and the release policy. A reader without support for a
-        required algorithm can report <code>cannot-verify</code>. Keep the requirement and use a capable reader.
+        Check the settings for the specific release or private file. A hardware key can require a PIN and a touch. That
+        tells you how the device approved a signature. It does not tell you whether the signature uses a post-quantum
+        algorithm.
       </p>
-      <p>
-        The client accepts an optional hybrid key through <code>init --pq</code>. Its first-release defaults can require
-        a common hybrid suite when all owners have one. Check the actual policy and key heads before making any claim
-        about a particular release.
-      </p>
-      <h3>Sharing a private object</h3>
+      <h3>What to keep for a private file</h3>
       <ol>
         <li>
-          The companion encrypts a payload in 64 KiB chunks with ChaCha20-Poly1305 and a random 32-byte key. The
-          encrypted bytes have a <code>cipher1:</code> ID.
+          Keep the encrypted data. Its ID starts with <code>cipher1:</code>.
         </li>
         <li>
-          For each recipient, the protocol combines X25519 and ML-KEM-768 or ML-KEM-1024. ML-KEM establishes a shared
-          secret as described in{' '}
-          <a href="https://www.nist.gov/publications/module-lattice-based-key-encapsulation-mechanism-standard">
-            NIST FIPS 203
-          </a>
-          . The companion defaults to ML-KEM-1024. The project combines the secrets using SHA3-256. The standard covers
-          ML-KEM itself. The combination and file format are project designs.
+          Keep the <strong>envelope</strong>. This separate file contains a protected copy of the data key for each
+          recipient. Its ID starts with <code>env1:</code>.
         </li>
-        <li>
-          A separate <code>env1:</code> envelope holds the wrapped key material. Adding recipients can change the
-          envelope while keeping the same encrypted bytes. Anyone who kept an earlier envelope and the right key may
-          still read the old copy.
-        </li>
+        <li>Protect your private decryption key. You need it to recover the data key from your envelope.</li>
       </ol>
       <p>
-        The host checks a signed upload request and the object digests. Anyone with the IDs can request the encrypted
-        blobs. Encryption leaves storage size and requests visible. Preserve both objects and a recipient key. The
-        companion stores private decryption keys in <code>vault/keypair.json</code> under file permissions. Base64
-        encoding gives that key file no encryption.
+        Adding a recipient can change the envelope without changing the encrypted data. Removing a recipient cannot
+        erase copies that person already has. Anyone with the IDs can request the encrypted files from the host. The
+        host can see the file sizes and requests.
       </p>
       <p>
-        Even a verified release can contain unsafe software. Inspect a checkout before running its code. The static
-        viewer uses its own installed operations. Changing the trust policy cannot add a missing plugin or make another
-        program safe to run.
+        The companion stores private decryption keys in <code>vault/keypair.json</code> in its data folder. File
+        permissions restrict access. The file uses Base64 to represent the keys. That encoding does not encrypt them.
       </p>
+      <details>
+        <summary>Which signatures can the software check?</summary>
+        <p>
+          The verifier checks SSH signatures from Ed25519 software keys and FIDO2 Ed25519 or P-256 security keys. For a
+          hardware signature, it checks that the device reported user presence and verification. This cannot prove that
+          a person read the files or that each ID belongs to a different human.
+        </p>
+        <p>
+          The optional hybrid key combines Ed25519 with ML-DSA-44. Both signatures must pass.{' '}
+          <a href="https://csrc.nist.gov/pubs/fips/204/final">NIST FIPS 204</a> defines ML-DSA. Use{' '}
+          <code>xpscapes init --pq</code> with the hybrid key file and your other setup options.
+        </p>
+        <p>
+          Each owner must meet the requirements of both the release rules and their key log. If all owners use the same
+          hybrid key type, the first release can require it for everyone. If the software cannot check a required
+          method, it can report <code>cannot-verify</code>. Use a reader that supports that method. Keep the original
+          requirements.
+        </p>
+      </details>
+      <details>
+        <summary>How does the companion encrypt a private file?</summary>
+        <p>
+          The companion generates a random 32-byte data key. It uses ChaCha20-Poly1305 to encrypt the file in 64 KiB
+          blocks and detect changes to those blocks.
+        </p>
+        <p>
+          For each recipient, the protocol combines X25519 with ML-KEM-768 or ML-KEM-1024. The companion defaults to
+          ML-KEM-1024. The two methods produce secrets. The software combines them with SHA3-256 to protect the data key
+          for that recipient.
+        </p>
+        <p>
+          <a href="https://www.nist.gov/publications/module-lattice-based-key-encapsulation-mechanism-standard">
+            NIST FIPS 203
+          </a>{' '}
+          defines ML-KEM, a way to establish a shared secret. XP Scapes defines the combination of methods and the
+          envelope format.
+        </p>
+      </details>
     </>
   )
 }
