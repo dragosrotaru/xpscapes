@@ -1,0 +1,56 @@
+import { lstatSync } from 'node:fs'
+import { MAX_BYTES, MAX_PROOF, borrow } from '../../../deps.ts'
+import { text } from '../../shared/_domain/bytes.ts'
+import { Failure, reason } from '../../shared/_domain/failure.ts'
+import { readLimited } from '../../shared/_services/files.ts'
+import { packFolder } from '../../package/pack.ts'
+import { isScape } from '../../scape/_repo/folder.ts'
+import type { DynamicReference } from '../_domain/reference.ts'
+
+/** Opens the source of a borrow and selects one entry with the shared reader. */
+
+export type Part = Awaited<ReturnType<typeof borrow>>
+
+/** How the person vouches for a package file: a pin, or a proof of the author with their own trust file. */
+export type Evidence = { pin: string } | { proof: string; trust: string }
+
+/** The source as bytes. A folder is packed in memory: its own manifest digest is the pin. */
+export type Source =
+  | { kind: 'folder'; path: string; data: Uint8Array<ArrayBuffer>; pin: string }
+  | { kind: 'file'; path: string; data: Uint8Array<ArrayBuffer> }
+
+export async function readSource(path: string): Promise<Source> {
+  const stat = lstatSync(path, { throwIfNoEntry: false })
+  if (!stat) throw new Failure(`There is no source at ${path}. Give a .scape file or a Scape folder.`)
+  if (stat.isDirectory()) {
+    if (!isScape(path)) throw new Failure(`${path} is not a Scape folder. It needs scape.pal and content/.`)
+    const packed = await packFolder(path)
+    return { kind: 'folder', path, data: packed.data, pin: packed.id }
+  }
+  return { kind: 'file', path, data: readLimited(path, MAX_BYTES, 'package') }
+}
+
+/** Reads a proof or a trust file as text, with the cap of the proof reader. */
+export function readEvidence(path: string, what: string): string {
+  try {
+    return text(readLimited(path, MAX_PROOF, what))
+  } catch (error) {
+    if (error instanceof Failure) throw error
+    throw new Failure(`The ${what} at ${path} is not UTF-8 text.`)
+  }
+}
+
+/** Selects the entry. `saved` is the last record of the same project, branch and entry, for a dynamic source. */
+export async function selectPart(
+  source: Source,
+  entry: string,
+  evidence: Evidence,
+  saved?: DynamicReference,
+): Promise<Part> {
+  const from = 'pin' in evidence ? { pin: evidence.pin } : { ...evidence, ...(saved ? { saved } : {}) }
+  try {
+    return await borrow(source.data, entry, from)
+  } catch (error) {
+    throw new Failure(`${entry} cannot be borrowed from ${source.path}: ${reason(error)}`)
+  }
+}

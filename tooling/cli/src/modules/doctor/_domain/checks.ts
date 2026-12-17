@@ -1,0 +1,385 @@
+import { dirname } from 'node:path'
+import {
+  FLOORS,
+  compareVersions,
+  compatibility,
+  evaluateHost,
+  formatVer,
+  inspect,
+  parseVersion,
+  playerProfile,
+  type Header,
+  type HostProbe,
+} from '../../../deps.ts'
+import type { Project } from '../../scape/_schemas/project.ts'
+
+/**
+ * The rules of `xpscapes doctor`. Each function takes facts that a service read and gives rows. Nothing here
+ * reads a file or starts a program.
+ */
+
+export type Group = 'host' | 'identity' | 'scape'
+export type Status = 'ok' | 'warn' | 'fail'
+
+export type Check = {
+  group: Group
+  id: string
+  subject: string
+  status: Status
+  detail: string
+  found?: string
+  minimum?: string
+}
+
+export type Summary = { ok: boolean; warnings: number; failures: number; checks: Check[] }
+
+/** A fact that a service read, or the reason that it cannot read it. */
+export type Read<T> = { value: T } | { fault: string }
+
+/** What the probe of this computer finds. The shared host rules take the first part. */
+export type ComputerProbe = HostProbe & {
+  /** The `ssh-keygen` that the tool signs with, and the version of the `ssh` in the same folder. */
+  sshKeygen: Read<{ path: string; version: string | null }>
+  /** The `ssh` in `PATH`. */
+  ssh: string | null
+  /** True when this Node can check an ML-DSA signature. */
+  mlDsa: boolean
+}
+
+export type KeyFact = {
+  role: 'primary' | 'backup' | 'pq'
+  path: string
+  /** The public part of the key, or the reason that the tool cannot read it. */
+  key: Read<{ line: string; type: string; hardware: boolean; application?: string }>
+}
+
+export type IdentityFacts =
+  | { state: 'none' }
+  | { state: 'refused'; reason: string }
+  | {
+      state: 'loaded'
+      person: string
+      label: string
+      entries: number
+      /** The number of recovery keys that the head of the key log commits to. */
+      recovery: number
+      /** The device keys at the head of the key log, as `.pub` lines. */
+      devices: string[]
+      keys: KeyFact[]
+    }
+
+export type ScapeFacts = {
+  root: string
+  header: Read<Header>
+  content: Read<{ texts: Record<string, string>; assets: string[] }>
+  plugins: boolean
+  /** The files that a package leaves out, as paths from the root. */
+  leftOut: Read<string[]>
+  project: Read<Project | undefined>
+  git: boolean
+}
+
+const has = <T>(read: Read<T>): read is { value: T } => 'value' in read
+
+const HYBRID = 'ssh-mldsa44-ed25519'
+const keyType = (line: string) => line.slice(0, line.indexOf(' ') < 0 ? line.length : line.indexOf(' '))
+const isHardware = (type: string) => type.startsWith('sk-')
+const isHybrid = (type: string) => type.startsWith(HYBRID)
+
+/** The rows of this computer: the shared host rules, the `ssh-keygen` of the tool and ML-DSA. */
+export function hostChecks(probe: ComputerProbe): Check[] {
+  const rows: Check[] = evaluateHost(probe).checks.map((check) => ({
+    group: 'host',
+    id: check.id,
+    subject: check.tool,
+    status: check.status,
+    detail: check.detail,
+    ...(check.found === null ? {} : { found: check.found }),
+    minimum: check.minimum,
+  }))
+  rows.push(keygenCheck(probe))
+  rows.push({
+    group: 'host',
+    id: 'ml-dsa',
+    subject: 'Post-quantum signatures',
+    status: probe.mlDsa ? 'ok' : 'fail',
+    detail: probe.mlDsa
+      ? 'This Node can check an ML-DSA signature.'
+      : 'This Node cannot check a post-quantum signature. Use Node 24.7 or later.',
+    minimum: '24.7.0',
+  })
+  return rows
+}
+
+function keygenCheck(probe: ComputerProbe): Check {
+  const minimum = formatVer(FLOORS.openssh)
+  const row = (status: Status, detail: string, found?: string): Check => ({
+    group: 'host',
+    id: 'ssh-keygen',
+    subject: 'ssh-keygen',
+    status,
+    detail,
+    ...(found === undefined ? {} : { found }),
+    minimum,
+  })
+  if (!has(probe.sshKeygen)) return row('warn', `${probe.sshKeygen.fault} xpscapes cannot sign without it.`)
+  const { path, version } = probe.sshKeygen.value
+  const parsed = parseVersion(version)
+  const notes: string[] = [`xpscapes signs with ${path}.`]
+  let status: Status = 'ok'
+  if (!parsed) {
+    status = 'warn'
+    notes.push('No ssh is in the same folder, so its version is not known.')
+  } else if (compareVersions(parsed, FLOORS.openssh) < 0) {
+    status = 'warn'
+    notes.push(`Its version is ${formatVer(parsed)}. Install OpenSSH ${minimum} or later.`)
+  } else notes.push(`Its version is ${formatVer(parsed)}.`)
+  if (probe.ssh !== null && dirname(probe.ssh) !== dirname(path)) {
+    status = 'warn'
+    notes.push(
+      `ssh comes from ${dirname(probe.ssh)}, and ssh-keygen comes from ${dirname(path)}. Their versions can differ. Put one folder first in PATH.`,
+    )
+  }
+  return row(status, notes.join(' '), parsed ? formatVer(parsed) : undefined)
+}
+
+const ROLES = { primary: 'Primary key', backup: 'Backup key', pq: 'Post-quantum key' } as const
+
+function identityRow(id: string, subject: string, status: Status, detail: string): Check {
+  return { group: 'identity', id, subject, status, detail }
+}
+
+function scapeRow(id: string, subject: string, status: Status, detail: string): Check {
+  return { group: 'scape', id, subject, status, detail }
+}
+
+/** The rows of the identity of the person. */
+export function identityChecks(facts: IdentityFacts): Check[] {
+  if (facts.state === 'none')
+    return [identityRow('identity', 'Identity', 'warn', 'No identity yet. Run xpscapes init.')]
+  if (facts.state === 'refused') return [identityRow('identity', 'Identity', 'fail', facts.reason)]
+  const rows: Check[] = [
+    identityRow('person', 'Person', 'ok', `${facts.person} (${facts.label}).`),
+    identityRow(
+      'keylog',
+      'Key log',
+      'ok',
+      `${facts.entries} ${facts.entries === 1 ? 'entry' : 'entries'}. Each one is valid.`,
+    ),
+    identityRow(
+      'recovery',
+      'Recovery keys',
+      'ok',
+      `The key log commits to ${facts.recovery} recovery ${facts.recovery === 1 ? 'key' : 'keys'}.`,
+    ),
+  ]
+  let signing = 0
+  for (const fact of facts.keys) {
+    const subject = ROLES[fact.role]
+    if (!has(fact.key)) {
+      rows.push(identityRow('key-' + fact.role, subject, 'fail', fact.key.fault))
+      continue
+    }
+    const key = fact.key.value
+    const notes: string[] = []
+    let status: Status = 'ok'
+    const kind = key.hardware ? 'a hardware key' : isHybrid(key.type) ? 'a hybrid post-quantum key' : 'a software key'
+    notes.push(`${fact.path}.pub is ${kind} (${key.type}).`)
+    if (facts.devices.includes(key.line)) {
+      signing++
+      notes.push('It is a device at the head of the key log.')
+    } else {
+      status = 'warn'
+      notes.push('It is not a device at the head of the key log, so xpscapes does not sign with it.')
+    }
+    if (key.hardware) {
+      if (key.application === 'ssh:xpscapes') notes.push('Its application is ssh:xpscapes.')
+      else {
+        status = 'warn'
+        notes.push(`Its application is ${key.application}. Make the next key with -O application=ssh:xpscapes.`)
+      }
+    }
+    rows.push(identityRow('key-' + fact.role, subject, status, notes.join(' ')))
+  }
+  if (signing === 0)
+    rows.push(
+      identityRow(
+        'signing-key',
+        'Signing key',
+        'fail',
+        'No key file of the identity is a device at the head of the key log. Check the key paths in identity/config.json.',
+      ),
+    )
+  const types = facts.devices.map(keyType)
+  const software = types.filter((type) => !isHardware(type) && !isHybrid(type))
+  rows.push(
+    software.length
+      ? identityRow(
+          'software-device',
+          'Device keys',
+          'warn',
+          `${software.length} device ${software.length === 1 ? 'key is a software key' : 'keys are software keys'} (${software.join(', ')}). Such a key can sign with no person present. Use a hardware key.`,
+        )
+      : identityRow('software-device', 'Device keys', 'ok', 'Each device key is a hardware key or a hybrid key.'),
+  )
+  rows.push(
+    types.some(isHybrid)
+      ? identityRow('hybrid-device', 'Post-quantum device', 'ok', 'A device key is a hybrid key.')
+      : identityRow(
+          'hybrid-device',
+          'Post-quantum device',
+          'warn',
+          'No device key is a hybrid key. Your releases then have no post-quantum signature.',
+        ),
+  )
+  return rows
+}
+
+const MAX_LISTED = 8
+
+function listed(paths: readonly string[]): string {
+  const shown = paths.slice(0, MAX_LISTED).join(', ')
+  return paths.length > MAX_LISTED ? `${shown} and ${paths.length - MAX_LISTED} more` : shown
+}
+
+/** The rows of a Scape folder. A fault instead of facts means that the folder is no Scape. */
+export function scapeChecks(facts: Read<ScapeFacts>, person?: string): Check[] {
+  if (!has(facts)) return [scapeRow('scape', 'Scape', 'fail', facts.fault)]
+  const scape = facts.value
+  const rows: Check[] = []
+  if (has(scape.header))
+    rows.push(
+      scapeRow('header', 'scape.pal', 'ok', `${scape.header.value.title}, in language ${scape.header.value.language}.`),
+    )
+  else rows.push(scapeRow('header', 'scape.pal', 'fail', scape.header.fault))
+
+  if (has(scape.content)) {
+    const { texts, assets } = scape.content.value
+    const entries = Object.keys(texts).length
+    rows.push(scapeRow('content', 'content/', 'ok', `${entries} entries and ${assets.length} media files.`))
+    const language = has(scape.header) ? scape.header.value.language : 1
+    let clean = true
+    for (const entry of Object.values(inspect(texts, {}, assets, language).entries)) {
+      if (entry.fault !== undefined) {
+        clean = false
+        rows.push(scapeRow('entry', entry.name, 'fail', entry.fault))
+      } else if (entry.missing.length) {
+        clean = false
+        rows.push(scapeRow('entry', entry.name, 'warn', `It reads ${entry.missing.join(', ')}, which is not here.`))
+      }
+    }
+    if (clean) rows.push(scapeRow('entries', 'Entries', 'ok', 'Each entry reads with no fault.'))
+  } else rows.push(scapeRow('content', 'content/', 'fail', scape.content.fault))
+
+  if (has(scape.header)) {
+    const { missing } = compatibility(scape.header.value, playerProfile('full'))
+    for (const operation of missing)
+      rows.push(scapeRow('operation', operation, 'fail', 'The player does not have this operation.'))
+    if (!missing.length)
+      rows.push(scapeRow('operations', 'Operations', 'ok', 'The player has each operation that scape.pal requires.'))
+  }
+
+  if (scape.plugins)
+    rows.push(
+      scapeRow('plugins', 'plugins/', 'warn', 'Own operations cannot travel in a package. The stock operations play.'),
+    )
+
+  if (has(scape.leftOut)) {
+    const paths = scape.leftOut.value
+    rows.push(
+      scapeRow(
+        'left-out',
+        'Files left out',
+        'ok',
+        paths.length
+          ? `The package leaves out ${paths.length} ${paths.length === 1 ? 'file' : 'files'}: ${listed(paths)}.`
+          : 'The package leaves out no file.',
+      ),
+    )
+  } else rows.push(scapeRow('left-out', 'Files left out', 'fail', scape.leftOut.fault))
+
+  if (!has(scape.project)) rows.push(scapeRow('project', 'xpscapes.json', 'fail', scape.project.fault))
+  else if (scape.project.value === undefined)
+    rows.push(scapeRow('project', 'xpscapes.json', 'warn', 'There is no project file. Run xpscapes new --here.'))
+  else {
+    const { project, branch, policy } = scape.project.value
+    if (!policy)
+      rows.push(
+        scapeRow(
+          'project',
+          'xpscapes.json',
+          'ok',
+          `${project}, branch ${branch}. The first xpscapes sign writes the owners.`,
+        ),
+      )
+    else if (person !== undefined && !policy.owners.includes(person))
+      rows.push(
+        scapeRow(
+          'project',
+          'xpscapes.json',
+          'warn',
+          `${project}, branch ${branch}. The owners do not include you, so your signature does not approve a release.`,
+        ),
+      )
+    else
+      rows.push(
+        scapeRow(
+          'project',
+          'xpscapes.json',
+          'ok',
+          `${project}, branch ${branch}. ${policy.threshold} of ${policy.owners.length} owners approve a release.`,
+        ),
+      )
+  }
+
+  rows.push(
+    scape.git
+      ? scapeRow('repository', 'Git repository', 'ok', 'The Scape is in a Git repository.')
+      : scapeRow(
+          'repository',
+          'Git repository',
+          'warn',
+          'The Scape is in no Git repository. xpscapes sign needs a commit. Run git init.',
+        ),
+  )
+  return rows
+}
+
+export function summarize(checks: Check[]): Summary {
+  const warnings = checks.filter((check) => check.status === 'warn').length
+  const failures = checks.filter((check) => check.status === 'fail').length
+  return { ok: failures === 0, warnings, failures, checks }
+}
+
+/** 1 when a check fails. With `strict`, also 1 when a check warns. */
+export function exitCode(summary: Summary, strict: boolean): number {
+  return summary.failures > 0 || (strict && summary.warnings > 0) ? 1 : 0
+}
+
+const HEADINGS: Record<Group, string> = { host: 'This computer', identity: 'Your identity', scape: 'This Scape' }
+const LABELS: Record<Status, string> = { ok: 'PASS', warn: 'WARN', fail: 'FAIL' }
+
+/** The lines for a person: the rows under their group, then the summary. */
+export function lines(summary: Summary): string[] {
+  const out: string[] = []
+  for (const group of Object.keys(HEADINGS) as Group[]) {
+    const rows = summary.checks.filter((check) => check.group === group)
+    if (!rows.length) continue
+    if (out.length) out.push('')
+    out.push(HEADINGS[group])
+    for (const check of rows) {
+      const values = [
+        ...(check.found === undefined ? [] : ['found ' + check.found]),
+        ...(check.minimum === undefined ? [] : ['minimum ' + check.minimum]),
+      ]
+      const suffix = values.length ? ` (${values.join(', ')})` : ''
+      out.push(`[${LABELS[check.status]}] ${check.subject} - ${check.detail}${suffix}`)
+    }
+  }
+  const passed = summary.checks.length - summary.warnings - summary.failures
+  out.push('')
+  out.push(
+    `Summary: ${summary.ok ? 'READY' : 'BLOCKED'} (${passed} pass, ${summary.warnings} warn, ${summary.failures} fail)`,
+  )
+  return out
+}

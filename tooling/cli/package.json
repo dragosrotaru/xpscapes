@@ -1,0 +1,17 @@
+{
+  "name": "@xpscapes/cli",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The xpscapes command-line tool: make an identity, start, play, borrow, pack, sign, verify and publish a Scape.",
+  "type": "module",
+  "scripts": {
+    "xpscapes": "node src/bin.ts",
+    "build": "node build.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@xpscapes/player": "workspace:*",
+    "@xpscapes/protocol": "workspace:*",
+    "@xpscapes/scape-core": "workspace:*"
+  }
+}
