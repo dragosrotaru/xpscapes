@@ -26,11 +26,15 @@ export type Release = {
   sequence: number
   /** The ID of the ownership policy that the release claims. */
   policy: string
+  /** Optional monotonic policy version preventing rollback to older trusted policies. */
+  policyVersion?: number
+  /** Optional conflict/fast-forward resolution naming BOTH competing release IDs. */
+  resolves?: readonly [string, string]
   /** Each owner who signs, with the head of their key log at the time. */
   signers: { person: string; keylog: string }[]
 }
 
-export type OwnerPolicy = { id: string; owners: readonly string[]; threshold: number }
+export type OwnerPolicy = { id: string; version?: number; owners: readonly string[]; threshold: number }
 
 /** One signature of one owner: an SSHSIG of the release bytes made by a device key of the owner. */
 export type ReleaseSignature = { person: string; key: string; signature: string }
@@ -50,6 +54,8 @@ export function encodeRelease(release: Release): Uint8Array {
 
 function decodeRelease(bytes: Uint8Array): Release {
   const r = decodeRecord(bytes) as unknown as Release
+  const keys = Object.keys(r)
+  const expectedKeys = 10 + (r.policyVersion !== undefined ? 1 : 0) + (r.resolves !== undefined ? 1 : 0)
   if (
     typeof r !== 'object' ||
     r === null ||
@@ -59,8 +65,15 @@ function decodeRelease(bytes: Uint8Array): Release {
     !Number.isSafeInteger(r.sequence) ||
     r.sequence < 0 ||
     (r.sequence === 0) !== (r.previous === null) ||
+    (r.policyVersion !== undefined && (!Number.isSafeInteger(r.policyVersion) || r.policyVersion < 1)) ||
+    (r.resolves !== undefined &&
+      (!Array.isArray(r.resolves) ||
+        r.resolves.length !== 2 ||
+        typeof r.resolves[0] !== 'string' ||
+        typeof r.resolves[1] !== 'string' ||
+        r.resolves[0] === r.resolves[1])) ||
     !Array.isArray(r.signers) ||
-    Object.keys(r).length !== 10
+    keys.length !== expectedKeys
   )
     throw new Error('The record does not have the fields of a release.')
   return r
@@ -93,6 +106,20 @@ export async function verifyRelease(
   const base = { id, manifest: release.manifest, freshness }
   if (release.policy !== options.policy.id)
     return { status: 'invalid', reason: 'The release claims another ownership policy.', ...base }
+  if (options.policy.version !== undefined && (release.policyVersion ?? 0) < options.policy.version)
+    return {
+      status: 'invalid',
+      reason: 'The release rolls back the ownership policy version.',
+      ...base,
+      freshness: 'rollback',
+    }
+  if (release.resolves && options.checkpoint && !release.resolves.includes(options.checkpoint.id))
+    return {
+      status: 'invalid',
+      reason: 'A conflict resolution must name the last accepted checkpoint alongside the competing tip.',
+      ...base,
+      freshness: 'conflict',
+    }
   const approved = new Set<string>()
   let unknown: string | undefined
   for (const { person, keylog } of release.signers) {

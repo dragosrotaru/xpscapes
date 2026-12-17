@@ -139,9 +139,9 @@ export function releaseToCanonical(record: ReleaseRecord): CanonicalValue {
   return cRecord('release@1', fields)
 }
 
-export function encodeReleaseRecord(record: ReleaseRecord): { bytes: Uint8Array; releaseId: string } {
+export async function encodeReleaseRecord(record: ReleaseRecord): Promise<{ bytes: Uint8Array; releaseId: string }> {
   const bytes = encodeCanonical(releaseToCanonical(record))
-  return { bytes, releaseId: statementId(bytes) }
+  return { bytes, releaseId: await statementId(bytes) }
 }
 
 function expectStr(v: CanonicalValue | undefined, name: string): string {
@@ -154,7 +154,7 @@ function expectInt(v: CanonicalValue | undefined, name: string): bigint {
   return v.value
 }
 
-export function decodeReleaseRecord(bytes: Uint8Array): { record: ReleaseRecord; releaseId: string } {
+export async function decodeReleaseRecord(bytes: Uint8Array): Promise<{ record: ReleaseRecord; releaseId: string }> {
   const root = decodeCanonical(bytes)
   const { fields } = readCanonicalRecord(root, 'release@1')
   const commitVal = fields.get('commit')
@@ -202,14 +202,14 @@ export function decodeReleaseRecord(bytes: Uint8Array): { record: ReleaseRecord;
     ...(resolves ? { resolves } : {}),
   }
   validateReleaseRecord(record)
-  return { record, releaseId: statementId(bytes) }
+  return { record, releaseId: await statementId(bytes) }
 }
 
 /**
  * Evaluate a verified release candidate against the last accepted ownership policy and branch checkpoint.
  * Caller passes the verified human Person IDs resolved from detached signatures (excluding agents & duplicate devices).
  */
-export function evaluateRelease(
+export async function evaluateRelease(
   recordBytes: Uint8Array,
   context: {
     readonly verifiedHumanApprovers: readonly string[]
@@ -219,15 +219,15 @@ export function evaluateRelease(
     readonly expectedManifest?: string
     readonly expectedSourceCommit?: GitCommitLocator
   },
-): ReleaseEvaluation {
+): Promise<ReleaseEvaluation> {
   let decoded: { record: ReleaseRecord; releaseId: string }
   try {
-    decoded = decodeReleaseRecord(recordBytes)
+    decoded = await decodeReleaseRecord(recordBytes)
   } catch (err) {
     return {
       status: 'invalid',
       freshness: 'unknown',
-      releaseId: statementId(recordBytes),
+      releaseId: await statementId(recordBytes),
       manifest: '',
       reason: err instanceof Error ? err.message : String(err),
     }
