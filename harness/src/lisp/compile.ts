@@ -85,11 +85,11 @@ export const MAX_COMPILE_STEPS = 200_000
 
 /** A layer names a media file or an entry that the Scape does not have. */
 class Missing extends LispError {
-  constructor(
-    message: string,
-    readonly what: string,
-  ) {
+  // A plain field: Node runs the tools with type stripping, which cannot read a parameter property.
+  readonly what: string
+  constructor(message: string, what: string) {
     super(message)
+    this.what = what
   }
 }
 
