@@ -10,6 +10,8 @@
     "scape": "node tools/scape.ts",
     "build": "vite build",
     "preview": "vite preview",
+    "viewer": "node tools/viewer.ts",
+    "package": "node tools/package.ts",
     "typecheck": "tsc --noEmit",
     "lint": "cd .. && oxlint -c harness/.oxlintrc.json harness/src harness/tools harness/*.ts plugins",
     "format": "cd .. && oxfmt --config harness/.oxfmtrc.json harness plugins scripts",

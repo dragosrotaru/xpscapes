@@ -1,6 +1,6 @@
 import { lstatSync, readFileSync, readdirSync } from 'node:fs'
 import { extname, join, relative, sep } from 'node:path'
-import { mediaKind, type Media } from './src/live/media.ts'
+import { EXTENSION, FILE_TYPES, NAME, mediaKind, type Media } from './src/live/media.ts'
 import { header } from './src/core/header.ts'
 
 export const ROOT = join(import.meta.dirname, '..')
@@ -16,28 +16,7 @@ export function readTitle(folder = ROOT) {
   return readScape(folder).title
 }
 
-export const EXTENSION = '.pal'
-/** The image, 3D model, sound and video files that are entries, with the type that the browser needs. */
-export const FILE_TYPES: Record<string, string> = {
-  '.png': 'image/png',
-  '.jpg': 'image/jpeg',
-  '.jpeg': 'image/jpeg',
-  '.webp': 'image/webp',
-  '.svg': 'image/svg+xml',
-  '.gif': 'image/gif',
-  '.glb': 'model/gltf-binary',
-  '.obj': 'model/obj',
-  '.stl': 'model/stl',
-  '.wav': 'audio/wav',
-  '.mp3': 'audio/mpeg',
-  '.ogg': 'audio/ogg',
-  '.flac': 'audio/flac',
-  '.m4a': 'audio/mp4',
-  '.mp4': 'video/mp4',
-  '.webm': 'video/webm',
-}
-/** Lower-case words with `/` between them. This also keeps a name inside the folder. */
-export const NAME = /^[a-z0-9][a-z0-9_-]*(\/[a-z0-9][a-z0-9_-]*)*$/
+export { EXTENSION, FILE_TYPES, NAME } from './src/live/media.ts'
 
 /** Never follow a link from the editable folder into another part of the checkout. */
 export function contentPath(root: string, file: string) {
