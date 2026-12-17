@@ -10,6 +10,21 @@ Open `harness/dist/viewer.html` in Chrome. Choose a `.scape` file. To check a pa
 
 The viewer keeps controls in memory. **Open another file** ends the session. The viewer includes its own clock and model worker. It needs no local server. Build it again after `pnpm build`, which replaces `dist/`.
 
+## Check owner approval
+
+Open **Verify owner approval** before you choose a package. Choose your own trust file and the release proof. Keep the trust file separate from the package. If you accept owner records from an unknown source, that source can select the owners. Use only their public keys. Keep secret keys out of both files.
+
+You can also run this command from the project root.
+
+```sh
+node harness/tools/package.ts verify night.scape night.proof.json my-trust.json
+```
+
+- The proof is a JSON object with `bytes` (the release bytes in base64) and `signatures` (a list of `{person, key, signature}`). Each signature covers the release that names the manifest. The proof travels outside that manifest.
+- Your JSON trust file has `project`, `branch`, `policy` (an object with `id`, `owners` and `threshold`) and `logs`. Each log is a list of signed entries in order. Each entry has base64 `bytes` and a list of signature strings in `signatures`. Use the latest logs you trust. You can include `checkpoint` with the `id` and `sequence` of the last release you accepted on this branch.
+- With a checkpoint the reader accepts the same release or its direct successor. It stops on missing links, rollback or conflict. It never advances the checkpoint for you. Even a valid offline release can have a newer version elsewhere.
+- The reader checks [public ideas](ideas.md) and shows parents before replies. Owner approval covers the selection. It does not identify each writer.
+
 ## Choose the files
 
 Create a JSON file outside the work. List each path that you want to share. Use paths from the root of the selected checkout. For example, a small Scape can have this list.

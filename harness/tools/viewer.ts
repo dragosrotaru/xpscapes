@@ -37,6 +37,15 @@ export async function viewerHtml() {
 <p>Choose a .scape file on this device. The player keeps your changes in memory until you close the page.</p>
 <label for="pin">Expected manifest digest <span>(optional)</span></label>
 <input id="pin" type="text" placeholder="sha256:…" autocomplete="off" spellcheck="false">
+<details class="verification">
+<summary>Verify owner approval <span>(optional)</span></summary>
+<p>Use the release proof from the author and your own trusted owner records. A trust file from a stranger can name anyone as the owner.</p>
+<label for="trust">Your trust file</label>
+<input id="trust" type="file" accept=".json">
+<label for="proof">Release proof</label>
+<input id="proof" type="file" accept=".json">
+<p>Reload this page to clear both files.</p>
+</details>
 <label class="choose">Choose file<input id="file" type="file" accept=".scape"></label>
 <p id="notice" role="alert"></p>
 </section>

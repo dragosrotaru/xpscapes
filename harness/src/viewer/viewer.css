@@ -30,6 +30,18 @@
   padding: 0.8rem;
   margin: 0.4rem 0 1.4rem;
 }
+.verification {
+  font-size: 0.98rem;
+  margin: 0 0 1.5rem;
+}
+.verification summary {
+  cursor: pointer;
+  color: var(--gold);
+}
+.verification input {
+  margin: 0.4rem 0 0.85rem;
+  width: 100%;
+}
 #open-file .choose {
   display: inline-block;
   position: relative;
@@ -58,6 +70,26 @@
   align-items: center;
   flex-wrap: wrap;
   gap: 1rem;
+}
+.trail {
+  flex-basis: 100%;
+  min-width: 0;
+}
+.trail ol {
+  max-height: 48vh;
+  overflow: auto;
+  padding-left: 2.25rem;
+  line-height: 1.55;
+  user-select: text;
+}
+.trail li {
+  margin-bottom: 1.25rem;
+  max-width: 68ch;
+}
+.trail p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0.25rem 0;
 }
 .record {
   margin-right: auto;

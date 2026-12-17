@@ -3,6 +3,8 @@ import { start } from '../control/main'
 import { el, button } from '../control/ui'
 import { memorySource } from '../live/source'
 import { MAX_BYTES, playback, unpack } from './package'
+import { openRelease, MAX_PROOF } from './proof'
+import { readIdeas } from './ideas'
 import { screenFrame } from './screen'
 
 const file = document.querySelector<HTMLInputElement>('#file')!
@@ -12,13 +14,36 @@ const info = document.querySelector<HTMLElement>('#record')!
 const app = document.querySelector<HTMLElement>('#app')!
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
+async function auxiliary(field: string) {
+  const f = document.querySelector<HTMLInputElement>('#' + field)!.files?.[0]
+  if (!f) return undefined
+  if (f.size > MAX_PROOF) throw Error('Select verification files under 2 MiB each.')
+  return await f.text()
+}
+
 async function read(input: File) {
   if (input.size > MAX_BYTES) throw Error('Select a file under 256 MiB.')
   const expected = pin.value.trim() || undefined
-  const item = await unpack(new Uint8Array(await input.arrayBuffer()), expected)
-  const pinStatus = expected ? 'Digest matches.' : 'No external digest supplied.'
+  const [proof, trust] = await Promise.all([auxiliary('proof'), auxiliary('trust')])
+  if ((proof === undefined) !== (trust === undefined))
+    throw Error('Select both the release proof and your own trust file.')
+  const data = new Uint8Array(await input.arrayBuffer())
+  const checked = proof === undefined ? undefined : await openRelease(data, proof, trust!, expected)
+  const item = checked?.item ?? (await unpack(data, expected))
+  const ideas = checked?.ideas ?? (await readIdeas(item.files))
+  const summary = checked
+    ? 'Owner approval verified. ' +
+      (checked.release.freshness === 'same'
+        ? 'Matches your checkpoint.'
+        : checked.release.freshness === 'next'
+          ? 'Follows your checkpoint.'
+          : 'No checkpoint.') +
+      ' Latest version unknown offline.'
+    : (expected ? 'Digest matches.' : 'No external digest supplied.') + ' Author unverified.'
   const record = el('details', 'record')
-  record.append(el('summary', '', pinStatus + ' Author unverified.'), el('code', '', item.id))
+  record.append(el('summary', '', summary), el('code', '', item.id))
+  if (checked)
+    record.append(el('code', '', checked.project + ' / ' + checked.branch), el('code', '', checked.release.id))
   for (const [name, body] of item.files)
     if (name.startsWith('statements/')) {
       const url = URL.createObjectURL(new Blob([body], { type: 'application/octet-stream' }))
@@ -75,6 +100,21 @@ async function read(input: File) {
     record,
     button('Open another file', '', 'End this session', () => location.reload()),
   )
+  if (ideas.length) {
+    const trail = el('details', 'record trail')
+    const entries = el('ol')
+    const numbers = new Map(ideas.map((idea, i) => [idea.id, i + 1]))
+    trail.append(el('summary', '', 'Public ideas (' + ideas.length + ')'), entries)
+    for (const idea of ideas) {
+      const row = el('li')
+      if (idea.parents.length)
+        row.append(el('small', '', 'Reply to ' + idea.parents.map((id) => '#' + numbers.get(id)).join(', ')))
+      row.append(el('p', '', idea.text))
+      if (idea.work) row.append(el('code', '', 'Related work ' + idea.work))
+      entries.append(row)
+    }
+    info.append(trail)
+  }
   info.hidden = false
   document.getElementById('open-file')!.remove()
 }
