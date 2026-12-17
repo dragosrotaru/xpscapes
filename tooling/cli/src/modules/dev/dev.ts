@@ -15,16 +15,24 @@ Plays the Scape in this folder with the player: the control window, the TV windo
 of a file in content/ shows at once, and an edit in the player writes the file. The command runs until you
 press Ctrl-C.
 
-The server has no password. While the command runs, each program on this computer can connect and change the
-files of the Scape. With --lan, each device on this network can do this too.
+The address that the command prints holds a key for this run. A page that opens without the key cannot read or
+change the Scape. Keep the address to yourself: a program with the key can change the files of the Scape.
+
+With --lan, the server has no key, and each program on this computer can connect and change the files of the
+Scape. With --lan, each device on this network can do this too.
 
   --port <n>   Use this port. Without it the command takes the first free port from 5181 to 5230.
-  --lan        Let other devices on this network connect. Without it only programs on this computer can connect.
+  --lan        Let other devices on this network connect, with no key. Without it only programs on this computer
+               with the key can connect.
   --no-open    Do not open the browser.
   --rebuild    Build the player pages again. Only a checkout of the project can do this.
   --json       Print one JSON object when the server is ready.`
 
-// The server checks only the Host and Origin headers. A program that is not a browser sets them freely.
+// On this computer only, /live needs the key of this run. The key is in the address only, never in this line.
+const KEY_NOTE =
+  'The address holds a key for this run. Only a page or a program with the key can read or change this Scape.'
+// With --lan there is no key. The server checks only the Host and Origin headers, and a program that is not a
+// browser sets them freely.
 const LOCAL_WARNING =
   'While the command runs, each program on this computer can connect and change the files of this Scape.'
 const LAN_WARNING = 'Each device on this network can also connect and change the files of this Scape.'
@@ -78,8 +86,10 @@ export async function startPlaying(argv: readonly string[], env: Env): Promise<P
     env.io.err('This Scape has its own operations in plugins/. This player has the stock operations only.')
   const player = await ensurePlayer(env.vars, env.io, args.flag('rebuild'))
   const dev = await startDev({ root, player, host: lan ? '0.0.0.0' : '127.0.0.1', port })
-  env.io.err(LOCAL_WARNING)
-  if (lan) env.io.err(LAN_WARNING)
+  if (lan) {
+    env.io.err(LOCAL_WARNING)
+    env.io.err(LAN_WARNING)
+  } else env.io.err(KEY_NOTE)
   report(env.io, args.flag('json'), { title, url: dev.url, port: dev.port, root, player }, [
     `Playing ${plain(title)} at ${dev.url}`,
   ])

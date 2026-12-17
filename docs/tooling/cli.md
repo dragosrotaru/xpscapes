@@ -75,7 +75,7 @@ xpscapes dev
 
 A package holds `scape.pal`, the playable files in `content/` and the records in `statements/`. Nothing else travels: no notes, no project file, no hidden file, no file behind a symbolic link.
 
-`xpscapes dev` serves the player on this computer only. The server has no password: while the command runs, each program on this computer can connect and can change the files of the Scape. With `--lan`, each device on the network can do this too. Use `--lan` on a network that you trust.
+`xpscapes dev` serves the player on this computer only. The address that it prints and opens holds a key for this run, after `#k=`. A page that opens without the key cannot read or change the Scape. Do not share the address: a program with the key can change the files of the Scape. With `--lan`, the server has no key: each program on this computer and each device on the network can connect and change the files of the Scape. Use `--lan` on a network that you trust.
 
 ## Borrow an expression
 
@@ -128,7 +128,8 @@ You sign the grant with your hardware key. The agent signs each draft with its k
 - **`verify` never stores a release unless you add `--accept`.** A file cannot prove that no newer release exists.
 - **The accepted release is stored with its project, its branch and its policy.** The file is `releases/<project>/<branch>/checkpoint.json` in the private folder. The companion app reads and writes the same file. An ID with an upper-case letter or more than 100 characters gets a folder named by its SHA-256 digest, because some disks ignore the case of letters.
 - **An act of the person alone needs the hardware key.** A grant to an agent and a request to a node are such acts. When your identity has a hardware key, the tool signs them only with that key, and each reader refuses such an act from a key file.
-- **The dev server trusts this computer.** It checks the address and the origin of each request. It has no secret. A browser page of another site cannot write through it, but a program on this computer can.
+- **The dev server needs a key on this computer.** It checks the address and the origin of each request, and then the key. The key is new for each run and stays in memory. The tool prints it one time, in the address after `#`, so the browser never sends it in a request line. The page sends it in the `X-Scape-Key` header. The event stream and the media files cannot send a header. Their address holds a read token, a hash of the key, that opens only these reads. A browser page of another site cannot write through the server, and a program on this computer cannot write without the key. With `--lan` there is no key, and a program on this computer can write.
+- **The key has limits.** The tool starts the browser with the address as an argument. For that moment another account on this computer can see the address in the list of running programs. With `--no-open` the address is only printed: put it into the browser by hand. A program that runs as you can read the files of the Scape directly, with or without the key. After a new start of `dev`, the old page has an old key: open the new address.
 - **The push of `publish` is strict.** Git follows no redirect, stops when the node sends no data for 60 seconds, and never asks for a user name or a password.
 - **A signed push must be quick.** The server gives a push 30 seconds between its two steps. Touch the token at once when it blinks.
 - **A standalone Scape uses the stock operations.** A package cannot hold `plugins/`. A Scape with its own operations plays only in a checkout of this repository.
@@ -143,7 +144,6 @@ You sign the grant with your hardware key. The agent signs each draft with its k
 - A new policy version that the old owners approve, to change the owners of a project.
 - `borrow` from a node by the closure ID, with the check done on this computer.
 - Screens (`public/screens/`) in a package that the tool writes.
-- A secret between the dev server and the pages of the player, so that another program on the computer cannot write.
 - A lock that the tool and the companion app share for `inbox/state.json`.
 - The newer key log of a co-owner sent to a node for a repository that exists already.
 - Runs on Windows and Linux.
