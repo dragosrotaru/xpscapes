@@ -55,6 +55,20 @@ describe('the player pages', () => {
     expect(t.io.stderr.join('\n')).toContain('Building the player pages')
   })
 
+  it('takes the player folder beside bin/ of an install', () => {
+    // The bundle runs as bin/xpscapes.mjs. Its player folder is bin/../player.
+    expect(findPlayer({}, join(t.dir, 'bin', 'xpscapes.mjs'))).toBe(player)
+  })
+
+  it('never looks for a checkout above an install', async () => {
+    // A damaged install with no player folder. A checkout above it must not build or run its Vite.
+    const bundle = join(t.dir, 'lib', 'node_modules', 'xpscapes-cli', 'bin', 'xpscapes.mjs')
+    expect(findPlayer({}, bundle)).toBeUndefined()
+    await expect(ensurePlayer({}, t.io, false, bundle)).rejects.toThrow(/missing from this install/)
+    await expect(ensurePlayer({}, t.io, true, bundle)).rejects.toThrow(/missing from this install/)
+    expect(built.folders).toEqual([])
+  })
+
   it('never builds over a folder that XPSCAPES_PLAYER names', async () => {
     expect(await ensurePlayer({ XPSCAPES_PLAYER: player }, t.io, false)).toBe(player)
     await expect(ensurePlayer({ XPSCAPES_PLAYER: player }, t.io, true)).rejects.toThrow(/Only a checkout/)

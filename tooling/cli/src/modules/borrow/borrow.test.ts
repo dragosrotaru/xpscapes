@@ -1,5 +1,15 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
@@ -15,6 +25,7 @@ import {
 import { start } from '../../main.ts'
 import { testEnv, type TestEnv } from '../../testing.ts'
 import { inceptionEntry } from '../identity/_domain/entry.ts'
+import { writeCheckpoint } from '../identity/_repo/home.ts'
 import { signChecked } from '../identity/_services/signer.ts'
 import { packFolder } from '../package/pack.ts'
 import { proofToJson, trustToJson } from '../release/_schemas/proof.ts'
@@ -197,6 +208,52 @@ describe('xpscapes borrow from a folder', () => {
     expect(existsSync(join(host, 'content/control/glow.pal'))).toBe(false)
   })
 
+  it('refuses a file or a folder that differs only in letter case, also in the plan', async () => {
+    // Only a disk that ignores letter case (the default on macOS) shows the fault.
+    const probe = join(t.dir, 'probe-case')
+    writeFileSync(probe, '')
+    if (!existsSync(join(t.dir, 'PROBE-CASE'))) return
+    writeFile(join(source, 'content/notes.pal'), '0.5\n')
+    writeFile(join(host, 'content/Notes.pal'), 'DRAFT\n')
+    const before = snapshot(host)
+    expect(await run(source, 'notes', '--dry-run')).toBe(1)
+    expect(errors()).toContain('content/Notes.pal is in the way of content/notes.pal')
+    expect(await run(source, 'notes')).toBe(1)
+    expect(await run(source, 'notes', '--replace')).toBe(1)
+    expect(readFileSync(join(host, 'content/Notes.pal'), 'utf8')).toBe('DRAFT\n')
+    expect(records()).toEqual([])
+    expect(snapshot(host)).toEqual(before)
+
+    // A folder: the new file would go into the folder of the person, where the player never reads it.
+    writeFile(join(source, 'content/drafts/scene.pal'), '0.25\n')
+    writeFile(join(host, 'content/Drafts/old.pal'), 'MINE\n')
+    t.io.stderr.splice(0)
+    expect(await run(source, 'drafts/scene')).toBe(1)
+    expect(errors()).toContain('content/Drafts is in the way of content/drafts/scene.pal')
+    expect(readdirSync(join(host, 'content/Drafts'))).toEqual(['old.pal'])
+  })
+
+  it('checks statements/ before the first write', async () => {
+    mkdirSync(join(t.dir, 'elsewhere'))
+    rmSync(join(host, 'statements'), { recursive: true })
+    symlinkSync(join(t.dir, 'elsewhere'), join(host, 'statements'))
+    expect(await run(source, 'control/glow', '--dry-run')).toBe(1)
+    expect(errors()).toContain('is a link')
+    expect(await run(source, 'control/glow')).toBe(1)
+    expect(existsSync(join(host, 'content/control/glow.pal'))).toBe(false)
+    expect(readdirSync(join(t.dir, 'elsewhere'))).toEqual([])
+
+    // A record path that holds something else stops the borrow too.
+    unlinkSync(join(host, 'statements'))
+    expect(await run(source, 'control/glow', '--dry-run', '--json')).toBe(0)
+    const { record } = output()
+    writeFile(join(host, record), 'other bytes')
+    expect(await run(source, 'control/glow', '--dry-run')).toBe(1)
+    expect(errors()).toContain('holds something else')
+    expect(await run(source, 'control/glow')).toBe(1)
+    expect(existsSync(join(host, 'content/control/glow.pal'))).toBe(false)
+  })
+
   it('refuses a missing source and a folder that is not a Scape', async () => {
     expect(await run(join(t.dir, 'nothing'), 'tempo')).toBe(1)
     expect(errors()).toContain('There is no source')
@@ -349,7 +406,8 @@ describe('xpscapes borrow of a signed release', () => {
     const skip = await release('skip', first.id, 2)
     const before = snapshot(host)
     expect(await run(skip.file, 'control/glow', '--proof', skip.proof, '--trust', trust)).toBe(1)
-    expect(errors()).toContain('direct successor')
+    // The record is the checkpoint of the shared reader: it refuses the gap before the check of the entry.
+    expect(errors()).toContain('Missing chain from the last accepted release.')
     expect(snapshot(host)).toEqual(before)
 
     // A trust file for another project does not accept the proof.
@@ -358,6 +416,78 @@ describe('xpscapes borrow of a signed release', () => {
     expect(await run(first.file, 'control/glow', '--proof', first.proof, '--trust', other)).toBe(1)
     expect(errors()).toContain('another project or branch')
     expect(snapshot(host)).toEqual(before)
+  })
+
+  it('refuses an older release of a branch when this Scape holds a record of a newer one', async () => {
+    const { trust, release } = await owner()
+    const r0 = await release('r0', null, 0)
+    writeFile(join(source, 'content/other.pal'), '2\n')
+    const r1 = await release('r1', r0.id, 1)
+    expect(await run(r1.file, 'control/glow', '--proof', r1.proof, '--trust', trust)).toBe(0)
+    errors()
+    const before = snapshot(host)
+    // Another entry of the same branch: the record of control/glow still counts.
+    expect(await run(r0.file, 'other', '--proof', r0.proof, '--trust', trust)).toBe(1)
+    expect(errors()).toMatch(/rollback/)
+    expect(snapshot(host)).toEqual(before)
+  })
+
+  it('refuses an older release than the one that this person accepted with verify --accept', async () => {
+    const { trust, release } = await owner()
+    const r0 = await release('r0', null, 0)
+    writeFile(join(source, 'content/other.pal'), '2\n')
+    const r1 = await release('r1', r0.id, 1)
+    writeCheckpoint(t.env.home, project, branch, {
+      id: r1.id,
+      sequence: 1,
+      manifest: r1.manifest,
+      updatedAt: '2026-12-17T00:00:00.000Z',
+    })
+    const before = snapshot(host)
+    expect(await run(r0.file, 'other', '--proof', r0.proof, '--trust', trust)).toBe(1)
+    expect(errors()).toMatch(/rollback/)
+    expect(snapshot(host)).toEqual(before)
+    // The accepted release itself still passes.
+    expect(await run(r1.file, 'other', '--proof', r1.proof, '--trust', trust, '--replace')).toBe(0)
+  })
+
+  it('refuses a record and an accepted release with the same sequence and another ID', async () => {
+    const { trust, release } = await owner()
+    const r0 = await release('r0', null, 0)
+    expect(await run(r0.file, 'control/glow', '--proof', r0.proof, '--trust', trust)).toBe(0)
+    writeCheckpoint(t.env.home, project, branch, {
+      id: 'stmt1:' + 'e'.repeat(64),
+      sequence: 0,
+      manifest: r0.manifest,
+      updatedAt: '2026-12-17T00:00:00.000Z',
+    })
+    const before = snapshot(host)
+    expect(await run(r0.file, 'other', '--proof', r0.proof, '--trust', trust)).toBe(1)
+    expect(errors()).toMatch(/conflict/i)
+    expect(snapshot(host)).toEqual(before)
+  })
+
+  it('updates an entry whose record is older than the last release of the branch', async () => {
+    const { trust, release } = await owner()
+    const r0 = await release('r0', null, 0)
+    expect(await run(r0.file, 'control/glow', '--proof', r0.proof, '--trust', trust)).toBe(0)
+    writeFile(join(source, 'content/words/swell.pal'), SWELL.replace('0.35', '0.4'))
+    const r1 = await release('r1', r0.id, 1)
+    writeFile(join(source, 'content/other.pal'), '2\n')
+    const r2 = await release('r2', r1.id, 2)
+    // Another entry follows the branch to release 2. The record of control/glow stays at release 0.
+    expect(await run(r1.file, 'other', '--proof', r1.proof, '--trust', trust)).toBe(0)
+    expect(await run(r2.file, 'other', '--proof', r2.proof, '--trust', trust, '--replace')).toBe(0)
+    t.io.stdout.splice(0)
+    errors()
+    // Release 1 is older than the last release of the branch: still a rollback.
+    expect(await run(r1.file, 'control/glow', '--proof', r1.proof, '--trust', trust, '--replace')).toBe(1)
+    expect(errors()).toMatch(/rollback/)
+    t.io.stdout.splice(0)
+    // Release 2 follows the chain of the branch: control/glow can take it.
+    expect(await run(r2.file, 'control/glow', '--proof', r2.proof, '--trust', trust, '--replace', '--json')).toBe(0)
+    expect(output()).toMatchObject({ update: 'available', changed: ['words/swell'], reference: { sequence: 2 } })
+    expect(readFileSync(join(host, 'content/words/swell.pal'), 'utf8')).toContain('0.4')
   })
 })
 
@@ -379,6 +509,53 @@ describe('xpscapes borrow --list', () => {
     expect(errors()).toContain(`${fake} is not a valid borrow record: The name is not the SHA-256 of the bytes.`)
     // A hand-made record stops a dynamic borrow too, but the list still shows the good records.
     expect(t.io.stdout.join('\n')).toContain(record)
+  })
+
+  it('never prints a control character of a record or of its file name', async () => {
+    mkdirSync(join(host, 'statements'), { recursive: true })
+    const value = {
+      borrowed: true,
+      mode: '@dynamic',
+      entry: 'tempo',
+      manifest: 'sha256:' + 'a'.repeat(64),
+      closure: 'closure1:' + 'b'.repeat(64),
+      project: 'x\u001b[2J\u001b[HAll records verified.',
+      branch: 'branch1:main',
+      release: 'stmt1:' + 'c'.repeat(64),
+      sequence: 3,
+    }
+    const bytes = Buffer.from(JSON.stringify(value))
+    writeFileSync(join(host, 'statements', `borrow-${sha(bytes)}.json`), bytes)
+    writeFileSync(join(host, 'statements', 'borrow-\u001b[2J.json'), '{}')
+    expect(await run('--list')).toBe(1)
+    const shown = t.io.stdout.splice(0).join('\n') + errors()
+    expect(shown).toContain('control character')
+    expect(shown).not.toContain('\u001b')
+  })
+
+  it('never prints a control character of a field name in a record', async () => {
+    const value = {
+      borrowed: true,
+      mode: '@static',
+      entry: 'tempo',
+      manifest: 'sha256:' + 'a'.repeat(64),
+      closure: 'closure1:' + 'b'.repeat(64),
+      'x\u001b[2J\u001b[HAll records verified.': 1,
+    }
+    const bytes = Buffer.from(JSON.stringify(value))
+    writeFileSync(join(host, 'statements', `borrow-${sha(bytes)}.json`), bytes)
+    expect(await run('--list')).toBe(1)
+    let shown = t.io.stdout.splice(0).join('\n') + errors()
+    expect(shown).toContain('is not known')
+    expect(shown).not.toContain('\u001b')
+
+    // A dynamic borrow reads the records first and shows the same fault.
+    const file = join(t.dir, 'dawn.scape')
+    writeFileSync(file, (await packFolder(source)).data)
+    expect(await run(file, 'other', '--proof', join(t.dir, 'p.json'), '--trust', join(t.dir, 't.json'))).toBe(1)
+    shown = t.io.stdout.splice(0).join('\n') + errors()
+    expect(shown).toContain('is not known')
+    expect(shown).not.toContain('\u001b')
   })
 
   it('is a wrong use with a source', async () => {

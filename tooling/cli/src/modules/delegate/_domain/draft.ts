@@ -17,8 +17,8 @@ export const MAX_KINDS = 8
 export const MAX_NOTE = 500
 
 const DAY = 86_400_000
-/** A date as a reader of records accepts it: a time with a zone. */
-const TIME = /T.*(?:Z|[+-][0-9]{2}:[0-9]{2})$/
+/** The one form of the date of a grant: UTC, whole seconds, as YYYY-MM-DDTHH:MM:SSZ. */
+const TIME = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/
 
 /** True for a kind that an agent may never sign, whatever a grant says. */
 export function neverForAgents(kind: string): boolean {
@@ -28,6 +28,14 @@ export function neverForAgents(kind: string): boolean {
 /** The end of a grant: `now` plus whole days, as an ISO text in UTC with no fraction of a second. */
 export function expiry(now: Date, days: number): string {
   return new Date(now.getTime() + days * DAY).toISOString().replace(/\.[0-9]+Z$/, 'Z')
+}
+
+/** True for a date in the one form of a grant that names a real day and time. */
+function grantTime(value: unknown): value is string {
+  if (typeof value !== 'string' || !TIME.test(value)) return false
+  const time = Date.parse(value)
+  // Date.parse moves a day that does not exist, as February 30, to another day. The text must stay the same.
+  return Number.isFinite(time) && new Date(time).toISOString() === value.replace(/Z$/, '.000Z')
 }
 
 /** True when the date of a grant is not later than `now`. */
@@ -51,8 +59,7 @@ export function readGrant(bytes: Uint8Array): Delegate {
   if (agent !== g.agent) throw Error('The agent key of the grant is not a plain key line.')
   const kinds = list(g.kinds, 'kinds', MAX_KINDS).map((kind) => matching(kind, 'A kind', KIND, 64))
   if (!kinds.length) throw Error('The grant names no kind.')
-  if (typeof g.expires !== 'string' || !TIME.test(g.expires) || !Number.isFinite(Date.parse(g.expires)))
-    throw Error('The date of the grant is not a date.')
+  if (!grantTime(g.expires)) throw Error('The date of the grant is not a date.')
   return {
     v: 1,
     kind: 'delegate',

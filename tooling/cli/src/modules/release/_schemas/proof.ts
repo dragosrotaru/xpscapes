@@ -1,5 +1,6 @@
 import type { LogState, OwnerPolicy, ReleaseSignature, Signed } from '../../../deps.ts'
 import { fromBase64, toBase64 } from '../../shared/_domain/bytes.ts'
+import { hasControl } from '../../shared/_domain/plain.ts'
 import { PERSON, STATEMENT, list, matching, record, string, whole } from '../../shared/_domain/shape.ts'
 import { logFromJson, logToJson, type SignedJson } from '../../identity/_schemas/keylog.ts'
 import { readPolicy } from '../../scape/_schemas/project.ts'
@@ -60,9 +61,12 @@ export function trustFromJson(input: unknown): Trust {
     const c = record(t.checkpoint, ['id', 'sequence'])
     checkpoint = { id: matching(c.id, 'checkpoint id', STATEMENT), sequence: whole(c.sequence, 'sequence', 0) }
   }
+  const project = string(t.project, 'project', 512)
+  const branch = string(t.branch, 'branch', 512)
+  if (hasControl(project) || hasControl(branch)) throw Error('The project or the branch holds a control character.')
   return {
-    project: string(t.project, 'project', 512),
-    branch: string(t.branch, 'branch', 512),
+    project,
+    branch,
     policy,
     logs: list(t.logs, 'logs', policy.owners.length).map(logFromJson),
     ...(checkpoint ? { checkpoint } : {}),

@@ -20,8 +20,9 @@ Checks three things and changes nothing:
   This computer   the versions of Node, Git and OpenSSH, the ssh-keygen that xpscapes signs with,
                   and the post-quantum checks of Node.
   Your identity   the key log in your private folder and the key files that it names.
-  This Scape      scape.pal, the entries in content/, the project file and Git. The command checks
-                  the Scape in the folder, or the Scape around this folder.
+  This Scape      scape.pal, the entries in content/, the project file, Git and the files that a
+                  package leaves out. The command checks the Scape in the folder, or the Scape around
+                  this folder. A check fails when xpscapes sign refuses for that reason.
 
 Each check gives PASS, WARN or FAIL. The exit code is 1 when a check fails. With --strict, the exit
 code is also 1 when a check warns. The command never uses the network.`
@@ -35,11 +36,12 @@ export async function doctor(
   const args = readArgs(argv, env.io, USAGE, { strict: { type: 'boolean' } }, { max: 1 })
   if (!args) return 0
   const identity = await readIdentityFacts(env.home)
-  const checks = [...hostChecks(await probe(env.vars)), ...identityChecks(identity)]
   const root = locateScape(env.cwd, args.positionals[0])
+  const signing = root !== undefined && 'value' in root
+  const checks = [...hostChecks(await probe(env.vars), identity.state !== 'none'), ...identityChecks(identity, signing)]
   if (root !== undefined) {
     const person = identity.state === 'loaded' ? identity.person : undefined
-    checks.push(...scapeChecks('value' in root ? { value: readScapeFacts(root.value) } : root, person))
+    checks.push(...scapeChecks('value' in root ? { value: await readScapeFacts(root.value, env.vars) } : root, person))
   }
   const summary = summarize(checks)
   report(env.io, args.flag('json'), summary, lines(summary))

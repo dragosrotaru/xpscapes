@@ -7,9 +7,12 @@ import { MANIFEST } from '../shared/_domain/shape.ts'
 import { report } from '../shared/_services/io.ts'
 import { packFolder } from '../package/pack.ts'
 import { findScape } from '../scape/_repo/folder.ts'
-import { describeReference, latestDynamic, type Reference } from './_domain/reference.ts'
+import { readCheckpoint, samePolicy } from '../identity/_repo/home.ts'
+import { trustFromJson } from '../release/_schemas/proof.ts'
+import { plain } from '../shared/_domain/plain.ts'
+import { describeReference, latestDynamic, readReference, recordName, type Reference } from './_domain/reference.ts'
 import { applyWrites, contentName, planWrites } from './_repo/content.ts'
-import { listRecords, recordFile, writeRecord } from './_repo/records.ts'
+import { checkRecordTarget, listRecords, writeRecord, type Listed } from './_repo/records.ts'
 import { readEvidence, readSource, selectPart, type Evidence } from './_services/source.ts'
 
 const USAGE = `xpscapes borrow <source> <entry> [--pin <sha256:...>] [--proof <file> --trust <file>] [--replace] [--dry-run] [--json]
@@ -36,7 +39,7 @@ const CONTEXT_LINE =
 function list(env: Env, json: boolean): number {
   const root = findScape(env.cwd)
   const { records, faults } = listRecords(root)
-  for (const fault of faults) env.io.err(`${fault.file} is not a valid borrow record: ${fault.reason}`)
+  for (const fault of faults) env.io.err(`${plain(fault.file)} is not a valid borrow record: ${fault.reason}`)
   report(
     env.io,
     json,
@@ -68,6 +71,57 @@ function evidenceOf(
   return { proof, trust }
 }
 
+type Mark = { id: string; sequence: number }
+
+/** The later of two releases of one branch. The same sequence with another ID is a conflict. */
+function later(a: Mark | undefined, b: Mark | undefined): Mark | undefined {
+  if (!a || !b) return a ?? b
+  if (a.sequence === b.sequence && a.id !== b.id)
+    throw new Failure(
+      `Release conflict: two releases have the sequence ${a.sequence}. Keep the last accepted release and ask the owners.`,
+    )
+  return a.sequence >= b.sequence ? a : b
+}
+
+/**
+ * The trust text for the shared reader, with the last release that this person knows of the branch as the
+ * checkpoint: from the trust file, from xpscapes verify --accept, or from a record of this Scape for any entry.
+ * The reader then refuses an older release (rollback) and another release with the same sequence (conflict).
+ */
+function withCheckpoint(
+  env: Env,
+  trustText: string,
+  records: readonly Listed[],
+): { text: string; project: string; branch: string; checkpoint: Mark | undefined } {
+  let raw: Record<string, unknown>
+  let trust: ReturnType<typeof trustFromJson>
+  try {
+    raw = JSON.parse(trustText) as Record<string, unknown>
+    trust = trustFromJson(raw)
+  } catch (error) {
+    if (error instanceof Failure) throw error
+    // A parse fault can quote the file.
+    throw new Failure(`The trust file cannot be read: ${plain(reason(error))}`)
+  }
+  const { project, branch } = trust
+  const stored = readCheckpoint(env.home, project, branch)
+  samePolicy(stored, trust.policy.id)
+  const recorded = latestDynamic(
+    records.map((item) => item.reference),
+    project,
+    branch,
+  )
+  const known = later(
+    stored && { id: stored.id, sequence: stored.sequence },
+    recorded && { id: recorded.release, sequence: recorded.sequence },
+  )
+  const checkpoint = later(trust.checkpoint, known)
+  if (!checkpoint || checkpoint === trust.checkpoint) return { text: trustText, project, branch, checkpoint }
+  // Only the checkpoint changes. The reader gets the other fields as the person wrote them.
+  const marked = { ...raw, checkpoint: { id: checkpoint.id, sequence: checkpoint.sequence } }
+  return { text: JSON.stringify(marked), project, branch, checkpoint }
+}
+
 export const run: Command = async (argv: readonly string[], env: Env) => {
   const args = readArgs(
     argv,
@@ -86,7 +140,12 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
   if (!args) return EXIT.ok
   const json = args.flag('json')
   if (args.flag('list')) {
-    if (args.positionals.length || ['pin', 'proof', 'trust'].some((name) => args.text(name) !== undefined))
+    if (
+      args.positionals.length ||
+      ['pin', 'proof', 'trust'].some((name) => args.text(name) !== undefined) ||
+      args.flag('replace') ||
+      args.flag('dry-run')
+    )
       throw wrongUse('Give --list alone, or with --json.\n' + USAGE)
     return list(env, json)
   }
@@ -97,6 +156,9 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
   const given = evidenceOf(args.text('pin'), args.text('proof'), args.text('trust'))
   const source = await readSource(resolve(env.cwd, sourceArg))
   let evidence: Evidence
+  let last: Parameters<typeof selectPart>[3]
+  // The record of this entry is the base of the chain only at the checkpoint. Else the checkpoint is the base.
+  let follows = true
   if (source.kind === 'folder') {
     if (given !== undefined && !('pin' in given))
       throw wrongUse('A Scape folder needs no proof: its own manifest is the pin. Give --proof with a .scape file.')
@@ -107,28 +169,40 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
         `Tell how you trust ${sourceArg}. Give --pin with the manifest digest from a source that you trust, ` +
           'or give --proof with the proof of the author and --trust with your own trust file.',
       )
-    evidence =
-      'pin' in given
-        ? given
-        : {
-            proof: readEvidence(resolve(env.cwd, given.proof), 'proof file'),
-            trust: readEvidence(resolve(env.cwd, given.trust), 'trust file'),
-          }
+    if ('pin' in given) evidence = given
+    else {
+      const { records, faults } = listRecords(root)
+      const fault = faults[0]
+      if (fault)
+        throw new Failure(
+          `${plain(fault.file)} is not a valid borrow record: ${fault.reason} Run xpscapes borrow --list.`,
+        )
+      const proof = readEvidence(resolve(env.cwd, given.proof), 'proof file')
+      const trust = withCheckpoint(env, readEvidence(resolve(env.cwd, given.trust), 'trust file'), records)
+      evidence = { proof, trust: trust.text }
+      // The shared reader accepts only the release of the last record of this entry or its direct successor.
+      last = latestDynamic(
+        records.map((item) => item.reference),
+        trust.project,
+        trust.branch,
+        entry,
+      )
+      // Another entry or verify --accept can be at a newer release of the branch. Then the record of this entry
+      // has no direct successor that the reader accepts, and the checkpoint keeps the chain.
+      follows = !last || !trust.checkpoint || last.sequence >= trust.checkpoint.sequence
+    }
   }
 
-  let part = await selectPart(source, entry, evidence)
-  if (part.reference.mode === '@dynamic') {
-    // The shared reader accepts only the release of the last record or its direct successor.
-    const { records, faults } = listRecords(root)
-    const fault = faults[0]
-    if (fault)
-      throw new Failure(`${fault.file} is not a valid borrow record: ${fault.reason} Run xpscapes borrow --list.`)
-    const { project, branch } = part.reference
-    const references = records.map((item) => item.reference)
-    const saved = latestDynamic(references, project, branch, part.reference.entry)
-    if (saved) part = await selectPart(source, entry, evidence, saved)
-  }
+  const part = await selectPart(source, entry, evidence, follows ? last : undefined)
+  const update = follows || !last ? part.update : last.closure === part.reference.closure ? 'unchanged' : 'available'
   const reference: Reference = part.reference
+  // The record must pass its own reader: a later --list shows it.
+  const recordTarget = checkRecordTarget(root, reference)
+  try {
+    readReference(recordName(recordTarget.bytes), recordTarget.bytes)
+  } catch (error) {
+    throw new Failure(`${entry} cannot be borrowed: its record is not valid. ${reason(error)}`)
+  }
 
   const host = await packFolder(root)
   let trial: Awaited<ReturnType<typeof audition>>
@@ -138,12 +212,12 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
     throw new Failure(`${entry} does not fit this Scape: ${reason(error)}`)
   }
   const plan = planWrites(root, part.files, host.paths)
-  const record = recordFile(reference).file
+  const record = recordTarget.file
   const pathsOf = (names: readonly string[]) =>
     [...part.files.keys()].filter((path) => names.includes(contentName(path)))
   const result = {
     reference,
-    update: part.update,
+    update,
     added: trial.added,
     changed: trial.changed,
     affected: trial.affected,
@@ -156,7 +230,7 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
   if (!json) {
     const added = pathsOf(trial.added)
     const lines = [`Borrow from ${sourceArg}`, ...describeReference(reference).map((line) => '  ' + line)]
-    if (part.update !== 'selected') lines.push(`  Update    ${part.update}`)
+    if (update !== 'selected') lines.push(`  Update    ${update}`)
     lines.push(added.length ? 'Files to add:' : 'No files to add.', ...added.map((path) => '  ' + path))
     if (trial.changed.length) {
       lines.push('Files that change:', ...pathsOf(trial.changed).map((path) => '  ' + path))
@@ -167,7 +241,7 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
     lines.push(`Record ${record}`)
     for (const line of lines) env.io.out(line)
   }
-  if (part.update === 'available') env.io.err('An update is available. Play the result before you keep it.')
+  if (update === 'available') env.io.err('An update is available. Play the result before you keep it.')
 
   if (args.flag('dry-run')) {
     if (json) report(env.io, true, result, [])

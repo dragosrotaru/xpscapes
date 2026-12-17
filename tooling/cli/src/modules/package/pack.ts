@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync } from 'node:fs'
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { existsSync, lstatSync, mkdirSync } from 'node:fs'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { MAX_BYTES, inspect, pack, playback, readContent, readIdeas, unpack } from '../../deps.ts'
 import { readArgs } from '../shared/args.ts'
 import { own, sameBytes, type Bytes } from '../shared/_domain/bytes.ts'
@@ -49,18 +49,56 @@ export async function packFolder(root: string): Promise<Packed> {
   }
 }
 
-/** The default place of a package: `releases/<name>-<12 digits of the digest>.scape` in the Scape folder. */
-export function packagePath(root: string, title: string, id: string): string {
-  return join(root, 'releases', `${slug(title)}-${id.slice('sha256:'.length, 'sha256:'.length + 12)}.scape`)
+/** The first link on the way from the root of the Scape to a folder inside it, with the root itself. */
+function linkOnTheWay(root: string, folder: string): string | undefined {
+  let path = root
+  if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) return path
+  for (const part of relative(root, folder).split(sep).filter(Boolean)) {
+    path = join(path, part)
+    if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) return path
+  }
+  return undefined
 }
 
-/** Writes a package. The same bytes at the same place are no fault: the work was done already. */
-export function writePackage(path: string, data: Bytes): 'written' | 'unchanged' {
+function isInside(root: string, path: string): boolean {
+  const rest = relative(root, path)
+  return rest !== '..' && !rest.startsWith('..' + sep) && !isAbsolute(rest)
+}
+
+/** Refuses a link and a file in place of the folder of a package. The folder can be absent. */
+function checkFolder(folder: string, link: string | undefined): void {
+  if (link !== undefined)
+    throw new Failure(
+      `${link} is a link. The tool never writes through a link in the Scape. Replace the link with a plain folder.`,
+    )
+  const stat = lstatSync(folder, { throwIfNoEntry: false })
+  if (stat && !stat.isDirectory()) throw new Failure(`${folder} is not a folder. Move the file away.`)
+}
+
+/**
+ * The default place of a package: `releases/<name>-<12 digits of the digest>.scape` in the Scape folder. A link
+ * at `releases` is refused, so that the command stops before any signature.
+ */
+export function packagePath(root: string, title: string, id: string): string {
+  const folder = join(root, 'releases')
+  checkFolder(folder, linkOnTheWay(root, folder))
+  return join(folder, `${slug(title)}-${id.slice('sha256:'.length, 'sha256:'.length + 12)}.scape`)
+}
+
+/**
+ * Writes a package. The same bytes at the same place are no fault: the work was done already. A folder inside
+ * the Scape `root` must have no link on its way. With no `root`, the folder itself must not be a link.
+ */
+export function writePackage(path: string, data: Bytes, root?: string): 'written' | 'unchanged' {
+  const folder = dirname(path)
+  if (root !== undefined) {
+    if (isInside(root, folder)) checkFolder(folder, linkOnTheWay(root, folder))
+  } else checkFolder(folder, lstatSync(folder, { throwIfNoEntry: false })?.isSymbolicLink() ? folder : undefined)
   if (existsSync(path)) {
     if (sameBytes(readLimited(path, MAX_BYTES, 'package'), data)) return 'unchanged'
     throw new Failure(`${path} is there already with other content. Choose a new name with --out.`)
   }
-  mkdirSync(dirname(path), { recursive: true })
+  if (!existsSync(folder)) mkdirSync(folder, { recursive: true })
   writeNew(path, data)
   return 'written'
 }
@@ -76,7 +114,7 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
       ? chosen
       : resolve(env.cwd, chosen)
     : packagePath(root, packed.title, packed.id)
-  const state = writePackage(file, packed.data)
+  const state = writePackage(file, packed.data, root)
   for (const fault of packed.faults) env.io.err('Check ' + fault)
   report(
     env.io,

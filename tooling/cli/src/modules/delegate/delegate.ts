@@ -20,8 +20,10 @@ import { EXIT, Failure, reason, wrongUse } from '../shared/_domain/failure.ts'
 import { jsonText, readJson, readLimited, writeNew } from '../shared/_services/files.ts'
 import { report } from '../shared/_services/io.ts'
 import { readKeyFile, readPublicFile } from '../identity/_domain/keys.ts'
-import { contactLog, deviceKeys, hasIdentity, loadIdentity } from '../identity/_repo/home.ts'
+import { contactLog, hasIdentity, loadIdentity } from '../identity/_repo/home.ts'
+import { humanKey } from '../identity/_services/human-key.ts'
 import { signChecked } from '../identity/_services/signer.ts'
+import { hasControl, plain } from '../shared/_domain/plain.ts'
 import {
   AGENT_TYPE,
   DRAFT,
@@ -38,7 +40,7 @@ import {
   readGrant,
   type Draft,
 } from './_domain/draft.ts'
-import { readSlots, writeSlots } from './_repo/slots.ts'
+import { readSlots, withLock, writeSlots } from './_repo/slots.ts'
 import {
   MAX_FILE,
   delegationFromJson,
@@ -94,12 +96,22 @@ function agentPrint(line: string): Promise<string> {
   return fingerprint(readPublicKey(line).blob)
 }
 
+/** Reads a JSON file that anybody can write. The refusal of the parser can quote the file, so it passes through plain(). */
+function readFileJson(path: string, what: string): unknown {
+  try {
+    return readJson(path, MAX_FILE, what)
+  } catch (error) {
+    if (error instanceof Failure) throw new Failure(plain(error.message, Infinity), error.exit)
+    throw error
+  }
+}
+
 function readDelegationFile(path: string): Delegation {
   try {
-    return delegationFromJson(readJson(path, MAX_FILE, 'delegation file'))
+    return delegationFromJson(readFileJson(path, 'delegation file'))
   } catch (error) {
     if (error instanceof Failure) throw error
-    throw new Failure(`The delegation file ${path} cannot be read: ${reason(error)}`)
+    throw new Failure(`The delegation file ${path} cannot be read: ${plain(reason(error))}`)
   }
 }
 
@@ -107,7 +119,7 @@ function grantOf(delegation: Delegation, path: string): Delegate {
   try {
     return readGrant(delegation.bytes)
   } catch (error) {
-    throw new Failure(`The grant in ${path} cannot be read: ${reason(error)}`)
+    throw new Failure(`The grant in ${path} cannot be read: ${plain(reason(error))}`)
   }
 }
 
@@ -117,7 +129,7 @@ async function readPackage(path: string): Promise<string> {
   try {
     return (await unpack(data)).id
   } catch (error) {
-    throw new Failure(`The package ${path} cannot be read: ${reason(error)}`)
+    throw new Failure(`The package ${path} cannot be read: ${plain(reason(error))}`)
   }
 }
 
@@ -160,10 +172,8 @@ const grant: Command = async (argv, env) => {
   if (agent.type !== AGENT_TYPE)
     throw new Failure(`The agent key has the type ${agent.type}. Make a plain ${AGENT_TYPE} key for the agent.`)
 
-  const devices = deviceKeys(identity)
-  const key = devices.find((item) => item.hardware) ?? devices[0]
-  if (!key)
-    throw new Failure('No device key of your identity is on this computer. Connect your hardware key and try again.')
+  // A grant is an act of the person alone. A key file can sign with no person present.
+  const key = humanKey(identity)
 
   const record: Delegate = {
     v: 1,
@@ -221,6 +231,8 @@ const draft: Command = async (argv, env) => {
   } catch (error) {
     throw wrongUse(reason(error))
   }
+  // A terminal obeys control characters: in a note they can write over the lines of a check.
+  if (note !== null && hasControl(note)) throw wrongUse('A note must not contain control characters.')
 
   const packagePath = at(env, args.positionals[0]!)
   const manifest = await readPackage(packagePath)
@@ -231,7 +243,7 @@ const draft: Command = async (argv, env) => {
   if (number > given.count)
     throw new Failure(`The grant allows ${given.count} drafts. Give --number from 1 to ${given.count}.`)
   if (ended(given.expires, env.now()))
-    throw new Failure(`The grant ended at ${given.expires}. Ask the person for a new grant.`)
+    throw new Failure(`The grant ended at ${plain(given.expires)}. Ask the person for a new grant.`)
   const key = readKeyFile(at(env, keyPath))
   if (key.line !== given.agent)
     throw new Failure('This key is not the agent key of the grant. Use the key that the grant names.')
@@ -288,10 +300,10 @@ const check: Command = async (argv, env) => {
   const path = at(env, args.positionals[0]!)
   let signed: DraftFile
   try {
-    signed = draftFromJson(readJson(path, MAX_FILE, 'draft file'))
+    signed = draftFromJson(readFileJson(path, 'draft file'))
   } catch (error) {
     if (error instanceof Failure) throw error
-    throw new Failure(`The draft file ${path} cannot be read: ${reason(error)}`)
+    throw new Failure(`The draft file ${path} cannot be read: ${plain(reason(error))}`)
   }
   const given = grantOf(signed.delegation, path)
   const person = await personLog(env.home, given.person)
@@ -301,37 +313,51 @@ const check: Command = async (argv, env) => {
       EXIT.unknown,
     )
 
-  const slots = readSlots(env.home)
-  // The check writes to a copy. Only --accept stores the copy, and only after a valid check.
-  const accepted = new Map(slots.accepted)
-  let result = await verifyDelegated(
-    {
-      bytes: signed.work,
-      kind: signed.kind,
-      number: signed.number,
-      namespace: signed.namespace,
-      agentSignature: signed.agentSignature,
-    },
-    signed.delegation,
-    { person, now: env.now(), accepted },
-  )
-  let work: Draft | undefined
-  try {
-    work = readDraft(signed.work)
-  } catch (error) {
-    if (result.status === 'valid') result = { status: 'invalid', reason: `The work is not a draft: ${reason(error)}` }
-  }
+  const accept = args.flag('accept')
+  const judge = async () => {
+    // The check adds the place of this draft to the map. Only --accept stores it, and only after a valid check.
+    const accepted = readSlots(env.home).accepted
+    let result = await verifyDelegated(
+      {
+        bytes: signed.work,
+        kind: signed.kind,
+        number: signed.number,
+        namespace: signed.namespace,
+        agentSignature: signed.agentSignature,
+      },
+      signed.delegation,
+      { person, now: env.now(), accepted },
+    )
+    let work: Draft | undefined
+    try {
+      work = readDraft(signed.work)
+    } catch (error) {
+      if (result.status === 'valid') result = { status: 'invalid', reason: `The work is not a draft: ${reason(error)}` }
+    }
 
-  const packageFile = args.text('package')
-  if (packageFile !== undefined) {
-    const manifest = await readPackage(at(env, packageFile))
-    if (work?.manifest !== manifest)
-      throw new Failure(`The draft does not name the package ${packageFile}. Check that you have the right package.`)
-  }
+    const packageFile = args.text('package')
+    if (packageFile !== undefined) {
+      const manifest = await readPackage(at(env, packageFile))
+      if (work?.manifest !== manifest)
+        throw new Failure(`The draft does not name the package ${packageFile}. Check that you have the right package.`)
+    }
 
-  const stored = result.status === 'valid' && args.flag('accept')
-  if (stored) writeSlots(env.home, { ...slots, accepted })
-  else if (args.flag('accept')) env.io.err('Nothing is stored: the draft is not valid.')
+    let stored = false
+    if (result.status === 'valid' && result.id !== undefined && accept) {
+      // Another program can change the file while the check runs. Read it again and keep its changes.
+      const fresh = readSlots(env.home)
+      const slot = `${await recordId('stmt1', signed.delegation.bytes)}/${signed.number}`
+      const held = fresh.accepted.get(slot)
+      if (held === undefined || held === result.id) {
+        fresh.accepted.set(slot, result.id)
+        writeSlots(env.home, fresh)
+        stored = true
+      } else result = { status: 'invalid', reason: 'This number already has a different work.' }
+    }
+    if (accept && !stored) env.io.err('Nothing is stored: the draft is not valid.')
+    return { result, work, stored }
+  }
+  const { result, work, stored } = accept ? await withLock(env.home, judge) : await judge()
 
   const agent = await agentPrint(given.agent)
   const value = {
@@ -347,14 +373,15 @@ const check: Command = async (argv, env) => {
     note: work?.note ?? null,
     accepted: stored,
   }
+  // The texts come from a file that anybody can write. A terminal must not obey a control character in them.
   report(env.io, args.flag('json'), value, [
-    `Status: ${result.status}${result.reason ? ` (${result.reason})` : ''}`,
-    `Person: ${given.person}`,
+    `Status: ${result.status}${result.reason ? ` (${plain(result.reason)})` : ''}`,
+    `Person: ${plain(given.person)}`,
     `Agent: ${agent}`,
-    `Kind: ${signed.kind}, number ${signed.number} of ${given.count}`,
-    `Grant ends: ${given.expires}`,
-    `Manifest: ${work?.manifest ?? 'unknown'}`,
-    `Note: ${work?.note ?? 'none'}`,
+    `Kind: ${plain(signed.kind)}, number ${signed.number} of ${given.count}`,
+    `Grant ends: ${plain(given.expires)}`,
+    `Manifest: ${plain(work?.manifest ?? 'unknown')}`,
+    `Note: ${work?.note ? plain(work.note, Infinity) : 'none'}`,
     ...(stored ? ['You accepted this work for this number.'] : []),
     NOT_A_RELEASE,
   ])

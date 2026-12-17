@@ -1,27 +1,42 @@
-import { encodeRecord, type OwnerPolicy } from '../../../deps.ts'
+import { encodeRecord, type OwnerPolicy, type Value } from '../../../deps.ts'
 
-/** The protocol of a node. The client talks only to a node that names it on `/health`. */
+/** The protocol of a node. The client talks only to a node that names it on `/api/v1/health`. */
 export const PROTOCOL = 'xpscapes-node@1'
 
 /** The purpose of the signature that asks a node for a new repository. */
 export const REPO_CREATE_NAMESPACE = 'xpscapes-repo-create@1'
 
-/**
- * The largest package that travels inside one release request. The node reads at most 16 MiB of JSON, and
- * base64 makes the package one third larger.
- */
-export const MAX_UPLOAD = 11 * 1024 * 1024
-
 /** A Git branch name that a node accepts in a request for a repository. */
-export const GIT_BRANCH = /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$/
+export const GIT_BRANCH = /^(?!.*\.\.)[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$/
+
+/** A repository name on a node, without `.git`. */
+const NAME = /^(?!.*\.\.)[a-z0-9][a-z0-9._-]{0,62}$/
+
+/**
+ * The name of a repository on a node: the `repo` of `xpscapes.json` without `.git`. A name that the node
+ * refuses is refused here, before any request.
+ */
+export function repoName(repo: string): string {
+  const name = repo.endsWith('.git') ? repo.slice(0, -'.git'.length) : repo
+  if (!NAME.test(name))
+    throw Error(
+      `A node does not take the repository name ${repo}. Use at most 63 lower case letters, digits, dots, ` +
+        'hyphens and underscores, then .git.',
+    )
+  return name
+}
 
 /** What a person asks of a node to make a repository. The person signs the record of it. */
 export type RepoCreate = {
-  /** The name of the repository, as `name.git`. */
+  /** The origin of the node. The signature is good on this node only. */
+  node: string
+  /** The time of the request, in UTC. The node refuses a request that is older than its clock window. */
+  issued: string
+  /** The name of the repository, without `.git`. */
   name: string
-  /** The person ID of the owner. */
+  /** The person ID of the owner who asks. */
   owner: string
-  /** The Git branch that the owner pushes to. */
+  /** The Git branch that the owners push to. */
   branch: string
   /** The ID of the project. */
   project: string
@@ -32,25 +47,28 @@ export type RepoCreate = {
 }
 
 /**
- * The exact bytes of a request for a repository. A record holds no undefined value, so an absent version is
- * null and absent suites are an empty list.
+ * The exact bytes of a request for a repository: a record with exactly ten fields. A record holds no undefined
+ * value and the node refuses null, so an absent field of the policy is left out.
  */
 export function repoCreateBytes(request: RepoCreate): Uint8Array {
   const { policy } = request
+  const pinned: { [key: string]: Value } = {
+    id: policy.id,
+    owners: [...policy.owners],
+    threshold: policy.threshold,
+    ...(policy.version === undefined ? {} : { version: policy.version }),
+    ...(policy.requiredSuites === undefined ? {} : { requiredSuites: [...policy.requiredSuites] }),
+  }
   return encodeRecord({
     v: 1,
     kind: 'repo-create',
+    node: request.node,
+    issued: request.issued,
     name: request.name,
     owner: request.owner,
     branch: request.branch,
     project: request.project,
     releaseBranch: request.releaseBranch,
-    policy: {
-      id: policy.id,
-      owners: [...policy.owners],
-      threshold: policy.threshold,
-      version: policy.version ?? null,
-      requiredSuites: [...(policy.requiredSuites ?? [])],
-    },
+    policy: pinned,
   })
 }

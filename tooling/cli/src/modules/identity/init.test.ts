@@ -1,11 +1,14 @@
 import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { verifyLog } from '../../deps.ts'
+import { hasMlDsa, verifyLog } from '../../deps.ts'
 import { start } from '../../main.ts'
 import { makeIdentity, testEnv, type TestEnv } from '../../testing.ts'
 import { readKeyLine } from './_domain/keys.ts'
 import { identityFiles, loadIdentity } from './_repo/home.ts'
 import { logFromJson } from './_schemas/keylog.ts'
+
+/** A test that needs ML-DSA says "skipped" on a Node without it. */
+const mlDsa = await hasMlDsa()
 
 let t: TestEnv
 beforeEach(() => {
@@ -86,7 +89,7 @@ describe('xpscapes init', () => {
 
   it('needs a recovery key that is no device', async () => {
     const a = t.hardware('a')
-    expect(await start(['init', '--key', a.path], t.env)).toBe(1)
+    expect(await start(['init', '--key', a.path], t.env)).toBe(2)
     expect(t.takeErr()).toContain('recovery key')
     expect(await start(['init', '--key', a.path, '--recovery', pub(a.path)], t.env)).toBe(1)
     expect(t.takeErr()).toContain('cannot be a device key')
@@ -118,6 +121,72 @@ describe('xpscapes init', () => {
       await start(['init', '--key', a.path, '--recovery', paper, '--node', 'https://node.example.org/'], t.env),
     ).toBe(0)
     expect((await loadIdentity(t.env.home)).config.nodes).toEqual(['https://node.example.org'])
+  })
+
+  it('checks each argument before the first signature, and a refusal writes nothing', async () => {
+    const a = t.hardware('a')
+    const paper = pub(t.software('paper').path)
+    let signatures = 0
+    const counted = {
+      ...t.env,
+      signer: {
+        sign: (...input: Parameters<typeof t.env.signer.sign>) => {
+          signatures++
+          return t.env.signer.sign(...input)
+        },
+      },
+    }
+    const init = (...more: string[]) => start(['init', '--key', a.path, '--recovery', paper, ...more], counted)
+    const nodes = Array.from({ length: 17 }, (_, n) => ['--node', `https://n${n}.example.org`]).flat()
+    const wrong: [string[], string][] = [
+      [['--label', ''], 'label'],
+      [['--label', 'x'.repeat(101)], 'label'],
+      [['--label', 'bell\u0007'], 'label'],
+      [['--label', 'line\nbreak'], 'label'],
+      [nodes, '16'],
+      [['--node', 'https://a.example.org', '--node', 'ftp://b.example.org'], 'https'],
+      [['--backup', t.dir + '/keys/absent'], 'absent'],
+      [['--pq', t.dir + '/keys/absent'], 'absent'],
+      [['--recovery', t.dir + '/keys/absent.pub'], 'absent'],
+    ]
+    for (const [more, said] of wrong) {
+      const code = await init(...more)
+      expect([1, 2], JSON.stringify(more)).toContain(code)
+      const err = t.takeErr()
+      expect(err, JSON.stringify(more)).toContain(said)
+      expect(err, JSON.stringify(more)).not.toContain('stopped on a fault')
+    }
+    expect(await init('--label', '')).toBe(2)
+    t.takeErr()
+    expect(signatures).toBe(0)
+    expect(existsSync(t.env.home)).toBe(false)
+    // A label of 100 characters is good.
+    expect(await init('--label', 'x'.repeat(100))).toBe(0)
+    expect(signatures).toBe(1)
+    expect((await loadIdentity(t.env.home)).config.label).toBe('x'.repeat(100))
+  })
+
+  it('takes the name of the user as the label, and "me" when that name cannot be a label', async () => {
+    const paper = pub(t.software('paper').path)
+    t.env = { ...t.env, vars: { ...t.env.vars, USER: 'bell\u0007' } }
+    expect(await start(['init', '--key', t.hardware('a').path, '--recovery', paper], t.env)).toBe(0)
+    expect((await loadIdentity(t.env.home)).config.label).toBe('me')
+  })
+
+  it('needs --key', async () => {
+    expect(await start(['init', '--recovery', pub(t.software('paper').path)], t.env)).toBe(2)
+    expect(t.takeErr()).toContain('Give your key with --key')
+    expect(existsSync(t.env.home)).toBe(false)
+  })
+
+  it.runIf(mlDsa)('says what a hybrid key can prove and what it cannot', async () => {
+    const pq = await t.hybrid('pq')
+    const argv = ['init', '--key', t.hardware('a').path, '--recovery', pub(t.software('paper').path)]
+    expect(await start([...argv, '--pq', pq!.path], t.env)).toBe(0)
+    const said = t.takeErr()
+    expect(said).toContain('The hybrid key (--pq) is a key file.')
+    expect(said).toContain('cannot prove that a person signed')
+    expect(said).toContain('passphrase')
   })
 
   it('shows the identity', async () => {

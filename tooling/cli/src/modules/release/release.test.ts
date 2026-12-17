@@ -1,6 +1,7 @@
 import { cpSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { hasMlDsa } from '../../deps.ts'
 import { start } from '../../main.ts'
 import { addContact, git, makeIdentity, makeScape, testEnv, type TestEnv } from '../../testing.ts'
 import { checkpointFile, type Identity } from '../identity/_repo/home.ts'
@@ -8,6 +9,9 @@ import { readProjectFile } from '../scape/_repo/folder.ts'
 import { policyId } from '../scape/_schemas/project.ts'
 import { jsonText } from '../shared/_services/files.ts'
 import { trustToJson } from './_schemas/proof.ts'
+
+/** Without ML-DSA in this Node the identity of the tests has no hybrid key. */
+const mlDsa = await hasMlDsa()
 
 let t: TestEnv
 let me: Identity & { hybrid: unknown }
@@ -130,7 +134,6 @@ describe('xpscapes sign and verify', () => {
     edit('101\n')
     const third = await sign()
     edit('102\n')
-    // A release that skips one is no direct successor: the reader stops.
     expect(third.sequence).toBe(2)
     expect(await run(root, 'verify', third.package, '--proof', third.proof, '--accept')).toBe(0)
     t.takeOut()
@@ -143,7 +146,7 @@ describe('xpscapes sign and verify', () => {
     expect(t.takeErr()).toContain(first.proof)
   })
 
-  it('says invalid for a changed package, a changed proof and a missing post-quantum signature', async () => {
+  it('says invalid for a changed package and a changed proof', async () => {
     const signed = await sign()
     const bytes = readFileSync(signed.package)
     bytes[bytes.length - 1]! ^= 1
@@ -161,8 +164,12 @@ describe('xpscapes sign and verify', () => {
     writeFileSync(forged, JSON.stringify({ ...proof, bytes: record.toString('base64') }))
     expect(await run(root, 'verify', signed.package, '--proof', forged)).toBe(1)
     expect(t.takeErr()).toMatch(/^invalid: /)
+  })
 
-    if (!me.hybrid) return
+  it.runIf(mlDsa)('says invalid when the post-quantum signature that the policy asks for is missing', async () => {
+    const signed = await sign()
+    const proof = JSON.parse(readFileSync(signed.proof, 'utf8'))
+    expect(proof.signatures).toHaveLength(2)
     const stripped = join(t.dir, 'stripped.proof.json')
     writeFileSync(stripped, JSON.stringify({ ...proof, signatures: proof.signatures.slice(0, 1) }))
     expect(await run(root, 'verify', signed.package, '--proof', stripped)).toBe(1)
@@ -207,9 +214,10 @@ describe('xpscapes sign and verify', () => {
       jsonText(trustToJson({ project: '..', branch: '..', policy: project.policy!, logs: [me.log] })),
     )
     expect(await run(t.dir, 'verify', signed.package, '--proof', signed.proof, '--trust', trust, '--accept')).toBe(1)
-    expect(t.takeErr()).toContain('cannot name a folder')
+    expect(t.takeErr()).toContain('another project')
     expect(existsSync(join(t.dir, 'checkpoint.json'))).toBe(false)
     expect(existsSync(join(t.env.home, 'checkpoint.json'))).toBe(false)
+    expect(checkpointFile(t.env.home, '..', '..').startsWith(join(t.env.home, 'releases', 'sha256-'))).toBe(true)
   })
 
   it('refuses a policy that was changed by hand, and a key that is no device', async () => {

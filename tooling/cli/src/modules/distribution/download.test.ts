@@ -5,6 +5,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { testEnv, type TestEnv } from '../../testing.ts'
 import { VERSION } from '../../version.ts'
 import { sha256Hex, text } from '../shared/_domain/bytes.ts'
+import { foreignImports, scanImports } from './_domain/imports.ts'
+import { NODE, isPlayerFile } from './_domain/layout.ts'
 import { untarGzip, type TarEntry } from './_services/tar.ts'
 
 const CLI = join(import.meta.dirname, '..', '..', '..')
@@ -57,7 +59,7 @@ describe('node tooling/cli/build.ts', () => {
           file: FILE,
           sha256,
           bytes: archive.byteLength,
-          node: '>=24',
+          node: NODE,
           install: `npm install -g ./${FILE}`,
         },
         null,
@@ -87,7 +89,7 @@ describe('node tooling/cli/build.ts', () => {
       description: 'Make, sign and publish XP Scapes.',
       type: 'module',
       bin: { xpscapes: 'bin/xpscapes.mjs' },
-      engines: { node: '>=24' },
+      engines: { node: NODE },
     })
     const program = entry('package/bin/xpscapes.mjs')!
     expect(program.mode).toBe(0o755)
@@ -95,8 +97,26 @@ describe('node tooling/cli/build.ts', () => {
     expect(code.startsWith('#!/usr/bin/env node\n')).toBe(true)
     expect(code.split('#!/usr/bin/env node')).toHaveLength(2)
     expect(entry('package/player/index.html')).toBeDefined()
+    const player = entries.filter((item) => item.path.startsWith('package/player/'))
+    expect(player.every((item) => isPlayerFile(item.path.slice('package/player/'.length)))).toBe(true)
     expect(entry('package/README.md')!.data).toEqual(new Uint8Array(readFileSync(join(CLI, 'README.md'))))
     expect(entries.every((item) => item.path.startsWith('package/'))).toBe(true)
+  })
+
+  it('holds a program with no computed import, no require and no CommonJS loader', () => {
+    const code = text(entry('package/bin/xpscapes.mjs')!.data)
+    const scan = scanImports(code)
+    expect(foreignImports(scan)).toEqual([])
+    expect(scan.computed).toEqual([])
+    expect(scan.loaders).toEqual([])
+    expect(code).not.toMatch(/\brequire\s*\(/)
+  })
+
+  it('is a gzip file with stored blocks and a fixed header', () => {
+    const archive = readFileSync(join(out, FILE))
+    expect([...archive.subarray(0, 10)]).toEqual([0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255])
+    // The first block is stored (BTYPE 00) and holds 65535 bytes.
+    expect([...archive.subarray(10, 15)]).toEqual([0, 0xff, 0xff, 0, 0])
   })
 
   it(

@@ -1,18 +1,21 @@
 import { resolve } from 'node:path'
-import { MAX_BYTES, MAX_PROOF, decodeRecord, unpack, verifyRelease, type LogState } from '../../deps.ts'
+import { MAX_BYTES, MAX_PROOF, decodeRecord, unpack, verifyRelease, type LogState, type Signed } from '../../deps.ts'
 import type { KeyFile } from '../identity/_domain/keys.ts'
 import {
   contactLog,
-  deviceKeys,
+  contactRecord,
   loadIdentity,
   readCheckpoint,
+  samePolicy,
   writeCheckpoint,
   type Identity,
 } from '../identity/_repo/home.ts'
 import { nodeAddress } from '../identity/_schemas/config.ts'
 import { logToJson } from '../identity/_schemas/keylog.ts'
+import { humanKey } from '../identity/_services/human-key.ts'
 import { findSshKeygen, signChecked } from '../identity/_services/signer.ts'
-import { proofFromJson, proofToJson, type Proof } from '../release/_schemas/proof.ts'
+import { ownRepository } from '../release/_services/source.ts'
+import { proofFromJson, proofToJson, type Proof, type ProofJson } from '../release/_schemas/proof.ts'
 import { findScape, readProjectFile } from '../scape/_repo/folder.ts'
 import type { Project } from '../scape/_schemas/project.ts'
 import { readArgs } from '../shared/args.ts'
@@ -22,9 +25,9 @@ import { EXIT, Failure, reason, wrongUse } from '../shared/_domain/failure.ts'
 import { readJson, readLimited } from '../shared/_services/files.ts'
 import { report } from '../shared/_services/io.ts'
 import { freshnessProblem, readClaim, type Claim } from './_domain/claim.ts'
-import { GIT_BRANCH, MAX_UPLOAD, REPO_CREATE_NAMESPACE, repoCreateBytes } from './_domain/request.ts'
+import { GIT_BRANCH, REPO_CREATE_NAMESPACE, repoCreateBytes, repoName } from './_domain/request.ts'
 import { currentBranch, pushSigned, readSource } from './_services/git.ts'
-import { nodeClient, resolveAddress, type Listed, type NodeClient } from './_services/node.ts'
+import { nodeClient, onNode, plain, type Entry, type NodeClient, type Repo } from './_services/node.ts'
 
 const USAGE = `xpscapes publish <package.scape> --proof <file> [--node <address>] [--no-git] [--dry-run] [--json]
 
@@ -32,12 +35,13 @@ Sends one signed release to a node: your key log, the repository, a signed Git p
 package and the proof. Run it in the Scape folder. The folder needs xpscapes.json with a policy. This
 computer needs your identity.
 
-The tool checks the release before it sends anything. After the upload, it checks what the node stores.
-The node has no accounts and no passwords: each write carries a signature.
+The tool checks the release before it sends anything. The node says how large a package can be. After the
+upload, the tool checks what the node stores. The node has no accounts and no passwords: each write carries
+a signature.
 
   --proof <file>      The proof that xpscapes sign wrote.
   --node <address>    The node. The default is the first node of your identity.
-  --no-git            Do not push the source.
+  --no-git            Do not push the source. The node must hold the commit of the release already.
   --dry-run           Show what the command sends. Send nothing.
   --json              Print the result as JSON.
 
@@ -61,11 +65,15 @@ type Local = {
   identity: Identity
   root: string
   project: Project & { policy: NonNullable<Project['policy']> }
+  /** The name of the repository on a node, without `.git`. */
+  name: string
   data: Bytes
   manifest: string
   proof: Proof
   id: string
   claim: Claim
+  /** The key logs of the owners that this computer holds: yours and your contacts. */
+  logs: Map<string, LogState>
 }
 
 /** Step 1: the release passes the same check as a reader makes, before any request. */
@@ -78,14 +86,15 @@ async function checkLocal(env: Env, packageFile: string, proofFile: string): Pro
   const person = identity.config.person
   if (!policy.owners.includes(person))
     throw new Failure('You are not an owner in the policy of xpscapes.json. An owner of the Scape publishes it.')
+  let name: string
+  try {
+    name = repoName(project.repo)
+  } catch (error) {
+    throw new Failure(`${reason(error)} Change repo in xpscapes.json.`)
+  }
 
   const path = resolve(env.cwd, packageFile)
   const data = readLimited(path, MAX_BYTES, 'package')
-  if (data.byteLength > MAX_UPLOAD)
-    throw new Failure(
-      `The package has ${data.byteLength} bytes. One release request takes at most ${MAX_UPLOAD} bytes (11 MiB). ` +
-        'A separate upload for large packages comes later. For now, make the package smaller.',
-    )
   let manifest: string
   try {
     manifest = (await unpack(own(data))).id
@@ -108,6 +117,7 @@ async function checkLocal(env: Env, packageFile: string, proofFile: string): Pro
     if (log) logs.set(owner, log)
   }
   const saved = readCheckpoint(env.home, project.project, project.branch)
+  samePolicy(saved, policy.id)
   const checkpoint = saved && { id: saved.id, sequence: saved.sequence }
   const check = await verifyRelease(proof.bytes, proof.signatures, {
     logs,
@@ -115,12 +125,20 @@ async function checkLocal(env: Env, packageFile: string, proofFile: string): Pro
     ...(checkpoint ? { checkpoint } : {}),
     expected: { manifest },
   })
-  if (check.status !== 'verified' || !check.id)
+  if (check.status !== 'verified' || !check.id) {
+    // The next step depends on what is missing: a key log, an approval, or a new release.
+    const next =
+      check.status === 'cannot-verify'
+        ? 'Add the key log of each owner to your contacts, then run the command again.'
+        : /^\d+ of \d+ owners approved it\.$/.test(check.reason ?? '')
+          ? 'Send the package and the proof to the other owners. Each one runs: xpscapes sign --proof <file> --package <file>'
+          : 'Sign the release again with xpscapes sign.'
     throw new Failure(
       `The release does not pass the check of this computer: ${check.reason ?? check.status} ` +
-        `(freshness: ${check.freshness}). Sign the release again with xpscapes sign.`,
+        `(freshness: ${check.freshness}). ${next}`,
       check.status === 'cannot-verify' ? EXIT.unknown : EXIT.failed,
     )
+  }
   const stale = freshnessProblem(check.freshness, checkpoint !== undefined)
   if (stale) throw new Failure(`${stale} Sign a release that follows ${checkpoint?.id ?? 'no release'}.`)
 
@@ -134,27 +152,23 @@ async function checkLocal(env: Env, packageFile: string, proofFile: string): Pro
     throw new Failure('The release is for another project or branch than xpscapes.json. Use the proof of this Scape.')
   if (claim.policy !== policy.id)
     throw new Failure('The release names another policy than xpscapes.json. Sign the release again.')
-  return { identity, root, project: { ...project, policy }, data, manifest, proof, id: check.id, claim }
-}
-
-/** The key that signs for the person on the node: the first hardware key, else the first device key. */
-function signingKey(identity: Identity): KeyFile {
-  const keys = deviceKeys(identity)
-  const key = keys.find((item) => item.hardware) ?? keys[0]
-  if (!key) throw new Failure('No key file of your identity is a device in your key log. Run xpscapes doctor.')
-  return key
+  // A reader also compares the version of the policy. A release that fails there must never reach a node.
+  if ((decodeRecord(proof.bytes) as { policyVersion?: unknown }).policyVersion !== policy.version)
+    throw new Failure('The release names another version of the ownership policy. Sign the release again.')
+  return { identity, root, project: { ...project, policy }, name, data, manifest, proof, id: check.id, claim, logs }
 }
 
 type Source = { branch: string; sshKeygen?: string }
 
 /**
  * The Git branch, and with a push the program that signs it. Git is only read here, before any request. The
- * push comes in step 6. Its commit must be the commit of the release.
+ * push comes later. Its commit must be the commit of the release.
  */
 async function readGit(env: Env, local: Local, noGit: boolean): Promise<Source> {
   let source: Source
   if (noGit) source = { branch: (await currentBranch(local.root, env.vars)) ?? 'main' }
   else {
+    await ownRepository(local.root, env.vars)
     const found = await readSource(local.root, env.vars)
     if (found.commit !== local.claim.commit.id)
       throw new Failure(
@@ -168,7 +182,7 @@ async function readGit(env: Env, local: Local, noGit: boolean): Promise<Source> 
   return source
 }
 
-/** Step 2: the address of the node. A wrong --node is a wrong use of the command. */
+/** The address of the node. A wrong --node is a wrong use of the command. */
 function chooseNode(identity: Identity, chosen: string | undefined): string {
   if (chosen !== undefined) {
     try {
@@ -182,37 +196,151 @@ function chooseNode(identity: Identity, chosen: string | undefined): string {
   return first
 }
 
-/** Step 4: the node holds the key log of the person, at the same head. */
-async function sendIdentity(node: NodeClient, identity: Identity, env: Env): Promise<void> {
-  const head = await node.identity(identity.config.person)
-  if (head === identity.state.head) return
-  await node.register(logToJson(identity.log))
-  env.io.err(head === undefined ? 'The node now holds your key log.' : 'The node now holds the head of your key log.')
+/**
+ * Step 2: the node speaks the protocol, has the address that the person gave and takes this release. A
+ * signature names the address of the node, so a host that gives another address gets no signature.
+ */
+async function checkNode(node: NodeClient, local: Local): Promise<string> {
+  const health = await node.health()
+  let origin: string | undefined
+  try {
+    origin = nodeAddress(health.origin)
+  } catch {
+    origin = undefined
+  }
+  if (origin !== node.address)
+    throw new Failure(
+      `The node at ${node.address} says that its address is ${plain(health.origin)}. ` +
+        'Give that address with --node if it is the node that you mean.',
+    )
+  if (local.data.byteLength > health.maxPackageBytes)
+    throw new Failure(
+      `The package has ${local.data.byteLength} bytes. The node at ${node.address} takes at most ` +
+        `${health.maxPackageBytes} bytes. Make the package smaller, or use another node.`,
+    )
+  const head = local.identity.state.entries.at(-1)!.entry
+  if (health.requireHardware && !head.suites.some((suite) => suite.startsWith('sk-')))
+    throw new Failure(
+      `The node at ${node.address} takes only a person with a hardware key. The head of your key log has no ` +
+        'hardware key. Use a node that takes key files.',
+    )
+  return health.origin
 }
 
-/** Step 5: the repository is on the node. The person signs the request for a new one. */
-async function makeRepo(node: NodeClient, local: Local, key: KeyFile, gitBranch: string, env: Env): Promise<void> {
+/**
+ * Step 4: the repository of this name on the node is this project, or the node has no such repository. The Git
+ * branch is not compared: the push goes to the branch that the node pinned.
+ */
+async function readRepo(node: NodeClient, local: Local): Promise<(Repo & { releases: Entry[] }) | undefined> {
+  const repo = await node.repo(local.name)
+  if (!repo) return undefined
+  const { project } = local
+  if (
+    !project.policy.owners.includes(repo.owner) ||
+    repo.project !== project.project ||
+    repo.releaseBranch !== project.branch ||
+    repo.policyId !== project.policy.id
+  )
+    throw new Failure(
+      `The node has a repository named ${local.name} for another project. Change repo in xpscapes.json.`,
+    )
+  return repo
+}
+
+/** The release in a list of the node. The same ID with another manifest is a node that lies. */
+function findRelease(entries: readonly Entry[], local: Local): Entry | undefined {
+  const found = entries.find((item) => item.id === local.id)
+  if (found && found.manifest !== local.manifest)
+    throw new Failure(
+      `The node lists another manifest for the release ${local.id}: ${found.manifest}. Do not trust this node.`,
+    )
+  return found
+}
+
+/**
+ * Step 5: the node holds the key log of the person at the same head. When the repository is new, the node also
+ * needs the key log of each other owner: the tool sends the log from the contacts of the person.
+ */
+async function sendIdentities(node: NodeClient, local: Local, creating: boolean, env: Env): Promise<void> {
   const { identity, project } = local
-  if ((await node.repoReleases(project.repo)) !== undefined) return
   const person = identity.config.person
+  // Read each contact before the first write: a missing one stops the command with nothing sent.
+  const others: { person: string; log: Signed[]; head: string }[] = []
+  if (creating)
+    for (const owner of project.policy.owners) {
+      if (owner === person) continue
+      const contact = await contactRecord(env.home, owner)
+      if (!contact)
+        throw new Failure(
+          `The node needs the key log of the owner ${owner}, and it is not in your contacts. Add this person ` +
+            'to your contacts first.',
+        )
+      others.push({ person: owner, log: contact.log, head: contact.state.head })
+    }
+
+  const held = await node.identity(person)
+  if (held !== identity.state.head) {
+    if ((await node.register(logToJson(identity.log))) === 'newer')
+      throw new Failure(
+        'The node holds a key log of you that is newer than yours or that conflicts with it. ' +
+          'Check your key log with xpscapes doctor.',
+      )
+    env.io.err(held === undefined ? 'The node now holds your key log.' : 'The node now holds the head of your key log.')
+  }
+  for (const other of others) {
+    if ((await node.identity(other.person)) === other.head) continue
+    // A refusal here is no fault: the node holds a newer log of this person.
+    if ((await node.register(logToJson(other.log))) === 'stored')
+      env.io.err(`The node now holds the key log of ${other.person}.`)
+  }
+}
+
+/** Step 6: the person signs the request for a new repository. The signature is good on this node only. */
+async function makeRepo(
+  node: NodeClient,
+  local: Local,
+  origin: string,
+  key: KeyFile,
+  gitBranch: string,
+  env: Env,
+): Promise<Repo> {
+  const { identity, project } = local
   const bytes = repoCreateBytes({
-    name: project.repo,
-    owner: person,
+    // The origin exactly as the node gives it: the node compares the text.
+    node: origin,
+    issued: env.now().toISOString(),
+    name: local.name,
+    owner: identity.config.person,
     branch: gitBranch,
     project: project.project,
     releaseBranch: project.branch,
     policy: project.policy,
   })
   const signature = await signChecked(env.signer, key, REPO_CREATE_NAMESPACE, bytes)
-  await node.createRepo(
-    { owner: person, key: key.line, keylog: identity.state.head, requestBytes: toBase64(bytes), signature },
-    project.repo,
-  )
-  env.io.err(`The node made the repository ${project.repo}.`)
+  const made = await node.createRepo({
+    recordBytesBase64: toBase64(bytes),
+    signer: { key: key.line, keylog: identity.state.head, signature },
+  })
+  if (made === 'taken')
+    throw new Failure(
+      `Another person took the name ${local.name} on this node a moment ago. Change repo in xpscapes.json.`,
+    )
+  env.io.err(`The node made the repository ${local.name}.`)
+  return made
 }
 
-/** Step 6: a signed push of HEAD. A hardware key asks the person at the terminal. */
-async function pushSource(env: Env, local: Local, key: KeyFile, url: string, source: Source): Promise<void> {
+/**
+ * Step 7: a signed push of HEAD to the Git branch that the node pinned for the repository. A hardware key asks the
+ * person at the terminal.
+ */
+async function pushSource(
+  env: Env,
+  local: Local,
+  key: KeyFile,
+  url: string,
+  branch: string,
+  source: Source,
+): Promise<void> {
   if (key.hardware) {
     if (!env.terminal)
       throw new Failure(
@@ -227,29 +355,63 @@ async function pushSource(env: Env, local: Local, key: KeyFile, url: string, sou
     keyPath: key.path,
     sshKeygen: source.sshKeygen ?? findSshKeygen(env.vars),
     url,
-    branch: source.branch,
+    branch,
   })
   for (const warning of warnings) env.io.err('Warning: ' + warning)
 }
 
-/** Step 8: the node lists the release with the same manifest. The client trusts the node for nothing. */
-function confirm(listed: Listed[] | undefined, local: Local): Listed {
-  const found = listed?.find((item) => item.id === local.id)
-  if (!found) throw new Failure(`The node does not list the release ${local.id}. Run the command again later.`)
-  if (found.manifest !== local.manifest)
+/** Step 8: the package goes up with a ticket, then the node takes the proof. Each answer must match. */
+async function sendRelease(node: NodeClient, local: Local, proof: ProofJson): Promise<'created' | 'same'> {
+  const ticket = await node.uploadTicket(local.name, proof)
+  if (ticket.manifest !== local.manifest || ticket.manifestHex !== local.manifest.slice('sha256:'.length))
     throw new Failure(
-      `The node lists another manifest for the release ${local.id}: ${found.manifest}. Do not trust this node.`,
+      `The node gives an upload ticket for another manifest: ${ticket.manifest}. Do not trust this node.`,
     )
-  return found
+  const stored = await node.uploadPackage(local.name, ticket, local.data)
+  if (stored.manifest !== local.manifest || stored.bytes !== local.data.byteLength)
+    throw new Failure(
+      `The node stores another package: ${stored.manifest}, ${stored.bytes} bytes. Do not trust this node.`,
+    )
+  const { state, entry } = await node.publishRelease(local.name, proof)
+  if (entry.id !== local.id || entry.manifest !== local.manifest)
+    throw new Failure(`The node stores another release: ${entry.id}. Do not trust this node.`)
+  return state
 }
 
-function fullAddress(value: string | undefined, node: string, what: string): string {
-  if (value === undefined) throw new Failure(`The node gives no address of the ${what}. Do not trust this node.`)
+type Addresses = { scapeUrl: string; proofUrl: string; trustUrl: string }
+
+/**
+ * Step 9: the node lists the release and serves a proof of the same release that passes the check of this
+ * computer. The client trusts the node for nothing.
+ */
+async function confirm(node: NodeClient, local: Local): Promise<Addresses> {
+  const found = findRelease(await node.releases(local.name), local)
+  if (!found) throw new Failure(`The node does not list the release ${local.id}. Run the command again later.`)
+  let addresses: Addresses
   try {
-    return resolveAddress(value, node)
+    addresses = {
+      scapeUrl: onNode(found.scapeUrl, node.address),
+      proofUrl: onNode(found.proofUrl, node.address),
+      trustUrl: onNode(found.trustUrl, node.address),
+    }
   } catch (error) {
-    throw new Failure(`The node gives a bad address of the ${what}: ${reason(error)}`)
+    throw new Failure(`The node gives a bad address for the release: ${reason(error)} Do not trust this node.`)
   }
+  const stored = await node.storedProof(addresses.proofUrl)
+  if (toBase64(stored.bytes) !== toBase64(local.proof.bytes))
+    throw new Failure(`The node serves another proof for the release ${local.id}. Do not trust this node.`)
+  const check = await verifyRelease(stored.bytes, stored.signatures, {
+    logs: local.logs,
+    policy: local.project.policy,
+    expected: { manifest: local.manifest },
+  })
+  if (check.status !== 'verified')
+    throw new Failure(
+      `The node serves a proof for the release ${local.id} that does not pass the check of this computer: ` +
+        `${plain(check.reason ?? check.status)}. Do not trust this node.`,
+      check.status === 'cannot-verify' ? EXIT.unknown : EXIT.failed,
+    )
+  return addresses
 }
 
 export const run: Command = async (argv: readonly string[], env: Env) => {
@@ -273,21 +435,16 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
 
   // 1. The local check. Nothing goes out before the release passes it.
   const local = await step('local check', () => checkLocal(env, args.positionals[0]!, proofFile))
-  const { identity, project, claim } = local
+  const { identity, project, claim, name } = local
   const person = identity.config.person
-  const key = await step('local check', async () => signingKey(identity))
+  const key = await step('local check', async () => humanKey(identity))
   const source = await step('source', () => readGit(env, local, noGit))
 
   // 2. The node.
   const address = await step('node', async () => chooseNode(identity, args.text('node')))
   const node = nodeClient(env.fetch, address)
-  const gitUrl = await step('node', async () => {
-    const { gitBaseUrl } = await node.health()
-    if (noGit) return undefined
-    if (gitBaseUrl === undefined)
-      throw new Failure('The node gives no Git address. Publish with --no-git to send the release without the source.')
-    return `${gitBaseUrl}/${project.repo}`
-  })
+  const origin = await step('node', () => checkNode(node, local))
+  const pushUrl = `${address}/git/${name}.git`
   const gitRef = `refs/heads/${source.branch}`
 
   // 3. A dry run shows the plan and stops. It makes no write and no signature.
@@ -299,9 +456,9 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
         dryRun: true,
         node: address,
         person,
-        repo: project.repo,
+        repo: name,
         gitRef: noGit ? null : gitRef,
-        gitUrl: gitUrl ?? null,
+        gitUrl: noGit ? null : pushUrl,
         release: local.id,
         sequence: claim.sequence,
         manifest: local.manifest,
@@ -310,8 +467,8 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
       [
         `Dry run: nothing is sent to ${address}.`,
         `Person    ${person}`,
-        `Repo      ${project.repo}`,
-        `Git ref   ${noGit ? 'none (--no-git)' : `${gitRef} at ${gitUrl}`}`,
+        `Repo      ${name}`,
+        `Git ref   ${noGit ? 'none (--no-git)' : `${gitRef} at ${pushUrl}`}`,
         `Release   ${local.id} (sequence ${claim.sequence})`,
         `Manifest  ${local.manifest}`,
         `Package   ${local.data.byteLength} bytes`,
@@ -320,31 +477,25 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
     return EXIT.ok
   }
 
-  // 4. The identity on the node.
-  await step('identity on the node', () => sendIdentity(node, identity, env))
+  // 4. The repository on the node. A release that the node holds already skips the writes.
+  const found = await step('repository', () => readRepo(node, local))
+  let repo: Repo
+  let state: 'created' | 'present' = 'present'
+  if (found && findRelease(found.releases, local)) repo = found
+  else {
+    // 5. The key logs.
+    await step('identities', () => sendIdentities(node, local, found === undefined, env))
+    // 6. The repository, when it is absent.
+    repo = found ?? (await step('repository', () => makeRepo(node, local, origin, key, source.branch, env)))
+    // 7. The source.
+    if (!noGit) await step('source', () => pushSource(env, local, key, pushUrl, repo.branch, source))
+    // 8. The package and the release.
+    if ((await step('release', () => sendRelease(node, local, proofToJson(local.proof)))) === 'created')
+      state = 'created'
+  }
 
-  // 5. The repository.
-  await step('repository', () => makeRepo(node, local, key, source.branch, env))
-
-  // 6. The source.
-  if (gitUrl !== undefined) await step('source', () => pushSource(env, local, key, gitUrl, source))
-
-  // 7. The release.
-  const state = await step('release', () =>
-    node.publishRelease(
-      { packageBase64: toBase64(local.data), proof: proofToJson(local.proof), policy: project.policy },
-      project.repo,
-    ),
-  )
-
-  // 8. Confirm what the node stored, then remember the release.
-  const { packageUrl, proofUrl } = await step('confirmation', async () => {
-    const stored = confirm(await node.repoReleases(project.repo), local)
-    return {
-      packageUrl: fullAddress(stored.packageUrl, address, 'package'),
-      proofUrl: fullAddress(stored.proofUrl, address, 'proof'),
-    }
-  })
+  // 9. Confirm what the node stores, then remember the release.
+  const addresses = await step('confirmation', () => confirm(node, local))
   const saved = readCheckpoint(env.home, project.project, project.branch)
   if (saved?.id !== local.id || saved.manifest !== local.manifest)
     writeCheckpoint(env.home, project.project, project.branch, {
@@ -352,6 +503,7 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
       sequence: claim.sequence,
       manifest: local.manifest,
       updatedAt: env.now().toISOString(),
+      policy: project.policy.id,
     })
 
   report(
@@ -363,15 +515,19 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
       sequence: claim.sequence,
       manifest: local.manifest,
       node: address,
-      repo: project.repo,
-      commit: noGit ? null : claim.commit.id,
-      package: packageUrl,
-      proof: proofUrl,
+      repo: name,
+      commit: claim.commit.id,
+      ...addresses,
+      gitUrl: repo.gitUrl,
+      mirrorUrl: repo.mirrorUrl,
     },
     [
       state === 'created' ? `Published the release ${local.id}.` : `The node holds the release ${local.id} already.`,
-      `Package  ${packageUrl}`,
-      `Proof    ${proofUrl}`,
+      `Package  ${addresses.scapeUrl}`,
+      `Proof    ${addresses.proofUrl}`,
+      `Trust    ${addresses.trustUrl}`,
+      `Git      ${repo.gitUrl}`,
+      `Mirror   ${repo.mirrorUrl}`,
     ],
   )
   return EXIT.ok

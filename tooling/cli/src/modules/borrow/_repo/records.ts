@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { contentPath } from '../../../deps.ts'
 import { sameBytes } from '../../shared/_domain/bytes.ts'
 import { Failure, reason } from '../../shared/_domain/failure.ts'
+import { plain } from '../../shared/_domain/plain.ts'
 import { readLimited, writeNew } from '../../shared/_services/files.ts'
 import {
   MAX_RECORD,
@@ -44,7 +45,8 @@ export function listRecords(root: string): { records: Listed[]; faults: Fault[] 
       const bytes = readLimited(join(folder, name), MAX_RECORD, 'borrow record')
       records.push({ file, reference: readReference(name, bytes) })
     } catch (error) {
-      faults.push({ file, reason: reason(error) })
+      // A reason can quote a field name of the file.
+      faults.push({ file, reason: plain(reason(error)) })
     }
   }
   return { records, faults }
@@ -56,18 +58,29 @@ export function recordFile(reference: Reference): { file: string; bytes: Uint8Ar
   return { file: `${RECORD_FOLDER}/${recordName(bytes)}`, bytes }
 }
 
-/** Writes the record of a reference. The same record twice is no fault: the name is the hash of the bytes. */
-export function writeRecord(root: string, reference: Reference): { file: string; state: 'written' | 'unchanged' } {
+/**
+ * Checks the place of the record before the first write of a borrow: the folder, a link and an old file there.
+ * The answer tells if the same record is there already.
+ */
+export function checkRecordTarget(
+  root: string,
+  reference: Reference,
+): { file: string; bytes: Uint8Array; target: string; state: 'new' | 'unchanged' } {
   const { file, bytes } = recordFile(reference)
   recordFolder(root)
   const target = contentPath(root, file)
   if (target === undefined) throw new Failure(`${file} is a link. Remove the link and run the command again.`)
   const stat = lstatSync(target, { throwIfNoEntry: false })
-  if (stat) {
-    if (stat.isFile() && sameBytes(readLimited(target, MAX_RECORD, 'borrow record'), bytes))
-      return { file, state: 'unchanged' }
-    throw new Failure(`${target} holds something else. Move it away and run the command again.`)
-  }
+  if (!stat) return { file, bytes, target, state: 'new' }
+  if (stat.isFile() && sameBytes(readLimited(target, MAX_RECORD, 'borrow record'), bytes))
+    return { file, bytes, target, state: 'unchanged' }
+  throw new Failure(`${target} holds something else. Move it away and run the command again.`)
+}
+
+/** Writes the record of a reference. The same record twice is no fault: the name is the hash of the bytes. */
+export function writeRecord(root: string, reference: Reference): { file: string; state: 'written' | 'unchanged' } {
+  const { file, bytes, target, state } = checkRecordTarget(root, reference)
+  if (state === 'unchanged') return { file, state }
   mkdirSync(join(root, RECORD_FOLDER), { recursive: true })
   writeNew(target, bytes, 0o644)
   return { file, state: 'written' }

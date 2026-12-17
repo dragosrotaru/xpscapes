@@ -1,7 +1,7 @@
 import { KEY_TYPES, XPSCAPES_APPLICATIONS, keyLine, readPublicKey } from '../../../deps.ts'
 import { text } from '../../shared/_domain/bytes.ts'
 import { Failure, reason } from '../../shared/_domain/failure.ts'
-import { readLimited } from '../../shared/_services/files.ts'
+import { readText } from '../../shared/_services/files.ts'
 
 /** A key that `ssh-keygen` can sign with. The tool reads only its public part. */
 export type KeyFile = {
@@ -58,7 +58,7 @@ export function readKeyLine(line: string, from: string): Omit<KeyFile, 'path'> {
 
 /** Reads the first key line of a `.pub` file. */
 export function readPublicFile(path: string): Omit<KeyFile, 'path'> {
-  const content = text(readLimited(path, MAX_PUBLIC_KEY, 'public key'))
+  const content = readText(path, MAX_PUBLIC_KEY, 'public key')
   const line = content.split(/\r?\n/).find((item) => item.trim() && !item.startsWith('#'))
   if (!line) throw new Failure(`${path} holds no public key.`)
   return readKeyLine(line, path)

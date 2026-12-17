@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { request as httpRequest, type IncomingHttpHeaders } from 'node:http'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
@@ -187,5 +187,72 @@ describe('the dev server', () => {
   it('refuses a Scape with a bad header before it listens', async () => {
     writeFileSync(join(scape, 'scape.pal'), '(scape)\n')
     await expect(startDev({ root: scape, player, host: '127.0.0.1', port: 0 })).rejects.toBeInstanceOf(Failure)
+  })
+})
+
+/** The status of a complete answer, or 'closed' when the server closes the connection before the end. */
+function outcome(path: string): Promise<number | 'closed'> {
+  return new Promise((resolve) => {
+    const outgoing = httpRequest({ host: '127.0.0.1', port: dev!.port, path, agent: false }, (response) => {
+      response.resume()
+      response.on('error', () => {})
+      response.on('close', () => resolve(response.complete ? (response.statusCode ?? 0) : 'closed'))
+    })
+    outgoing.on('error', () => resolve('closed'))
+    outgoing.end()
+  })
+}
+
+/** Asks for a file and closes the connection after the first bytes, as a video element does on a seek. */
+function abort(path: string, range: boolean): Promise<void> {
+  return new Promise((resolve) => {
+    const headers = range ? { Range: 'bytes=0-' } : undefined
+    const outgoing = httpRequest({ host: '127.0.0.1', port: dev!.port, path, headers, agent: false }, (response) => {
+      response.once('data', () => {
+        outgoing.destroy()
+        resolve()
+      })
+    })
+    outgoing.on('error', () => resolve())
+    outgoing.end()
+  })
+}
+
+const openFiles = () => readdirSync('/dev/fd').length
+
+describe('a file that the dev server cannot send', () => {
+  it('refuses a folder with a media name and stays up', async () => {
+    mkdirSync(join(scape, 'content', 'poster.png'))
+    await start()
+    expect(await outcome('/live/file/poster.png')).toBe(404)
+    expect((await ask('/live/all')).status).toBe(200)
+  })
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
+    'closes the answer for a media file that it cannot read and stays up',
+    async () => {
+      const photo = join(scape, 'content', 'photo.png')
+      writeFileSync(photo, 'x')
+      chmodSync(photo, 0)
+      await start()
+      expect(JSON.parse((await ask('/live/all')).body).media.photo.url).toMatch(/^\/live\/file\/photo\.png\?v=/)
+      expect(await outcome('/live/file/photo.png')).not.toBe(200)
+      expect((await ask('/live/all')).status).toBe(200)
+    },
+  )
+
+  it.skipIf(process.platform === 'win32')('closes the file of each aborted request', async () => {
+    const big = Buffer.alloc(16 * 1024 * 1024)
+    writeFileSync(join(scape, 'content', 'clip.mp4'), big)
+    writeFileSync(join(player, 'assets', 'big.js'), big)
+    await start()
+    const before = openFiles()
+    for (let i = 0; i < 20; i++) {
+      await abort('/live/file/clip.mp4', i % 2 === 0)
+      await abort('/assets/big.js', false)
+    }
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect(openFiles()).toBeLessThanOrEqual(before + 5)
+    expect((await ask('/live/all')).status).toBe(200)
   })
 })

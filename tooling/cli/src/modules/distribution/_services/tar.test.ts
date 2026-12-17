@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { gunzipSync, gzipSync } from 'node:zlib'
+import { crc32, gunzipSync, gzipSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { testEnv, type TestEnv } from '../../../testing.ts'
 import { utf8 } from '../../shared/_domain/bytes.ts'
@@ -44,7 +44,39 @@ async function systemTar(...args: string[]): Promise<string | undefined> {
   }
 }
 
+/** The gzip form that the writer must give, made here by hand: stored deflate blocks of at most 65535 bytes. */
+function storedGzip(data: Uint8Array): Uint8Array {
+  const parts: number[] = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255]
+  for (let at = 0; ; at += 65535) {
+    const chunk = data.subarray(at, at + 65535)
+    const last = at + 65535 >= data.length
+    parts.push(last ? 1 : 0, chunk.length & 255, chunk.length >> 8, ~chunk.length & 255, (~chunk.length >> 8) & 255)
+    parts.push(...chunk)
+    if (last) break
+  }
+  const crc = crc32(data)
+  const size = data.length
+  parts.push(crc & 255, (crc >>> 8) & 255, (crc >>> 16) & 255, crc >>> 24)
+  parts.push(size & 255, (size >>> 8) & 255, (size >>> 16) & 255, size >>> 24)
+  return new Uint8Array(parts)
+}
+
 describe('tarGzip', () => {
+  it('writes stored deflate blocks, so the bytes do not depend on the zlib of this Node', () => {
+    // 1025 + 3 small files: one block. A large file needs more than one block.
+    expect(Buffer.from(tarGzip(entries)).equals(Buffer.from(storedGzip(raw())))).toBe(true)
+    const large: TarEntry[] = [{ path: 'package/big', data: new Uint8Array(150_000).fill(9), mode: 0o644 }]
+    const zipped = tarGzip(large)
+    const tarBytes = new Uint8Array(gunzipSync(zipped))
+    expect(tarBytes.length).toBeGreaterThan(2 * 65535)
+    expect(Buffer.from(zipped).equals(Buffer.from(storedGzip(tarBytes)))).toBe(true)
+  })
+
+  it('reads an archive in the older form that gzip of zlib compressed', () => {
+    const back = untarGzip(zip(raw()))
+    expect(back.map((entry) => entry.path)).toEqual(paths)
+  })
+
   it('gives the same bytes for the same entries in another order', () => {
     const first = tarGzip(entries)
     const second = tarGzip(entries.toReversed())

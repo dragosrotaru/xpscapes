@@ -1,11 +1,30 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { KEYLOG_NAMESPACE, encodeEntry, encodeRecord, pack, verifyLog, type Signed } from '../../deps.ts'
+import {
+  KEYLOG_NAMESPACE,
+  encodeEntry,
+  encodePeopleRecord,
+  decodeRecord,
+  encodeRecord,
+  pack,
+  verifyLog,
+  type Delegate,
+  type Signed,
+} from '../../deps.ts'
 import { testKey } from '../../deps.testing.ts'
 import { start } from '../../main.ts'
-import { testEnv, type TestEnv } from '../../testing.ts'
-import { toBase64, utf8 } from '../shared/_domain/bytes.ts'
+import { makeIdentity as initIdentity, testEnv, type TestEnv } from '../../testing.ts'
+import { fromBase64, toBase64, utf8 } from '../shared/_domain/bytes.ts'
 import type { Env } from '../shared/_domain/env.ts'
 import { inceptionEntry } from '../identity/_domain/entry.ts'
 import type { KeyFile } from '../identity/_domain/keys.ts'
@@ -282,6 +301,187 @@ describe('xpscapes delegate', () => {
     expect(stderr()).toContain('The field release is not known.')
   })
 
+  it('signs a grant only with the hardware key when the identity has one', async () => {
+    // init makes a hardware key "a" and, where this Node has ML-DSA, a hybrid key file "pq".
+    await initIdentity(t)
+    const hardware = join(t.dir, 'keys', 'a')
+    renameSync(hardware + '.pub', hardware + '.away')
+    expect(await run(['delegate', 'grant', '--agent', agentPub()])).toBe(1)
+    expect(stderr()).toContain('This act needs your hardware key')
+    expect(files('delegation-')).toEqual([])
+
+    renameSync(hardware + '.away', hardware + '.pub')
+    expect(await run(['delegate', 'grant', '--agent', agentPub(), '--json'])).toBe(0)
+    expect(stderr()).toContain(`You sign this grant with ${hardware}.`)
+    const signer = JSON.parse(readFileSync(json().file, 'utf8')).signer
+    expect(signer.key).toMatch(/^sk-ssh-ed25519@openssh\.com /)
+  })
+
+  it('refuses a note with a control character, and prints a note of a file with none', async () => {
+    await makeIdentity()
+    const pkg = await makePackage('night.scape', 'Night')
+    const delegation = await grant()
+    const trick = '\x1b[6A\r\x1b[2KStatus: valid'
+    expect(await draft(pkg.file, delegation, 1, '--note', trick)).toBe(2)
+    expect(stderr()).toContain('A note must not contain control characters.')
+    expect(files('night.draft-')).toEqual([])
+
+    // Anybody can write a draft file by hand. Its note reaches the screen with no control character.
+    expect(await draft(pkg.file, delegation, 1)).toBe(0)
+    const path = join(t.dir, 'night.draft-1.json')
+    const file = JSON.parse(readFileSync(path, 'utf8'))
+    file.work = toBase64(encodeRecord({ v: 1, kind: 'draft', manifest: pkg.manifest, note: trick }))
+    writeFileSync(path, JSON.stringify(file))
+    expect(await run(['delegate', 'check', path])).toBe(1)
+    const out = t.io.stdout.join('\n')
+    expect(out).toContain('Status: invalid')
+    expect(out).toContain('Note: ?[6A??[2KStatus: valid')
+    expect(out).not.toContain('\x1b')
+    expect(out).not.toContain('\r')
+  })
+
+  it('prints no control character of a file in a refusal', async () => {
+    await makeIdentity()
+    const pkg = await makePackage('night.scape', 'Night')
+    const delegation = await grant()
+    expect(await draft(pkg.file, delegation, 1)).toBe(0)
+    const path = join(t.dir, 'night.draft-1.json')
+    // The name of an unknown field comes back in the refusal.
+    const trick = '\x1b[1A\r\x1b[2KStatus: valid'
+    const file = JSON.parse(readFileSync(path, 'utf8'))
+    t.io.stderr.splice(0)
+    writeFileSync(path, JSON.stringify({ ...file, [trick]: 1 }))
+    expect(await run(['delegate', 'check', path])).toBe(1)
+    writeFileSync(path, JSON.stringify({ ...file, delegation: { ...file.delegation, [trick]: 1 } }))
+    expect(await run(['delegate', 'check', path])).toBe(1)
+    const given = JSON.parse(readFileSync(delegation, 'utf8'))
+    writeFileSync(delegation, JSON.stringify({ ...given, [trick]: 1 }))
+    expect(await draft(pkg.file, delegation, 2)).toBe(1)
+    expect(t.io.stderr).toHaveLength(3)
+    for (const line of t.io.stderr) expect(line).toContain('?[1A??[2KStatus: valid is not known.')
+    // A file that is not JSON: the parser quotes the start of the text.
+    writeFileSync(path, trick)
+    expect(await run(['delegate', 'check', path])).toBe(1)
+    expect(stderr()).toContain('is not JSON')
+    expect(stderr()).not.toContain('\x1b')
+    expect(stderr()).not.toContain('\r')
+  })
+
+  it('takes the date of a grant only in the form YYYY-MM-DDTHH:MM:SSZ', async () => {
+    await makeIdentity()
+    const pkg = await makePackage('night.scape', 'Night')
+    const delegation = await grant()
+    expect(await draft(pkg.file, delegation, 1)).toBe(0)
+    const path = join(t.dir, 'night.draft-1.json')
+    const file = JSON.parse(readFileSync(path, 'utf8'))
+    const given = JSON.parse(readFileSync(delegation, 'utf8'))
+    const record = readGrantRecord(given.bytes)
+    for (const expires of [
+      'Tue 2030 (\x1b[5A\x1b[2KStatus: valid\x1b[5B) Z',
+      '2027-02-30T00:00:00Z',
+      '2027-01-05T00:00:00.000Z',
+      '2027-01-05T01:00:00+01:00',
+    ]) {
+      const bytes = toBase64(encodePeopleRecord({ ...record, expires }))
+      writeFileSync(path, JSON.stringify({ ...file, delegation: { ...file.delegation, bytes } }))
+      t.io.stderr.splice(0)
+      expect(await run(['delegate', 'check', path])).toBe(1)
+      expect(stderr()).toContain('The date of the grant is not a date.')
+      expect(stderr() + t.io.stdout.join('\n')).not.toContain('\x1b')
+      // The agent side reads the grant with the same rule.
+      const forged = join(t.dir, 'forged.json')
+      writeFileSync(forged, JSON.stringify({ ...given, bytes }))
+      expect(await draft(pkg.file, forged, 2)).toBe(1)
+      expect(stderr()).toContain('cannot be read: The date of the grant is not a date.')
+    }
+  })
+
+  it('keeps a place and a field that another program writes while a check with --accept runs', async () => {
+    await makeIdentity()
+    const pkg = await makePackage('night.scape', 'Night')
+    expect(await run(['delegate', 'grant', '--agent', agentPub(), '--count', '3', '--json'])).toBe(0)
+    const { id, file: delegation } = json()
+    expect(await draft(pkg.file, delegation, 1)).toBe(0)
+    const path = join(t.dir, 'night.draft-1.json')
+    const state = join(t.env.home, 'inbox', 'state.json')
+    mkdirSync(join(t.env.home, 'inbox'))
+    // The clock runs after the first read of the file and before the write: another program writes then.
+    const meanwhile = (written: object) => ({
+      now: () => {
+        writeFileSync(state, JSON.stringify(written))
+        return t.env.now()
+      },
+    })
+
+    expect(await run(['delegate', 'check', path, '--accept', '--json'], meanwhile({ companion: 'x' }))).toBe(0)
+    expect(json()).toMatchObject({ status: 'valid', accepted: true })
+    const stored = JSON.parse(readFileSync(state, 'utf8'))
+    expect(stored.companion).toBe('x')
+    expect(Object.keys(stored.acceptedSlots)).toEqual([`${id}/1`])
+
+    const other = { companion: 'y', acceptedSlots: { [`${id}/1`]: 'stmt1:' + 'e'.repeat(64) } }
+    expect(await run(['delegate', 'check', path, '--accept', '--json'], meanwhile(other))).toBe(1)
+    expect(json()).toMatchObject({ status: 'invalid', reason: 'This number already has a different work.' })
+    expect(JSON.parse(readFileSync(state, 'utf8'))).toEqual(other)
+    expect(existsSync(join(t.env.home, 'inbox', 'state.lock'))).toBe(false)
+  })
+
+  it('accepts one work for one number when two checks with --accept run at the same time', async () => {
+    await makeIdentity()
+    const night = await makePackage('night.scape', 'Night')
+    const day = await makePackage('day.scape', 'Day')
+    const delegation = await grant()
+    expect(await draft(night.file, delegation, 1)).toBe(0)
+    expect(await draft(day.file, delegation, 1)).toBe(0)
+    const codes = await Promise.all(
+      ['night.draft-1.json', 'day.draft-1.json'].map((name) =>
+        run(['delegate', 'check', join(t.dir, name), '--accept', '--json']),
+      ),
+    )
+    expect(codes.toSorted()).toEqual([0, 1])
+    const results = t.io.stdout.splice(0).map((text) => JSON.parse(text).status)
+    expect(results.toSorted()).toEqual(['invalid', 'valid'])
+    const stored = JSON.parse(readFileSync(join(t.env.home, 'inbox', 'state.json'), 'utf8'))
+    expect(Object.keys(stored.acceptedSlots)).toHaveLength(1)
+  })
+
+  it('removes a lock left from a stopped process, and waits for a lock in use', async () => {
+    await makeIdentity()
+    const pkg = await makePackage('night.scape', 'Night')
+    expect(await draft(pkg.file, await grant(), 1)).toBe(0)
+    const path = join(t.dir, 'night.draft-1.json')
+    const lock = join(t.env.home, 'inbox', 'state.lock')
+    mkdirSync(join(t.env.home, 'inbox'))
+    writeFileSync(lock, '')
+    expect(await run(['delegate', 'check', path, '--accept'])).toBe(1)
+    expect(stderr()).toContain(`Another program holds the lock ${lock}.`)
+    expect(existsSync(lock)).toBe(true)
+    expect(existsSync(join(t.env.home, 'inbox', 'state.json'))).toBe(false)
+
+    const old = (Date.now() - 60_000) / 1000
+    utimesSync(lock, old, old)
+    expect(await run(['delegate', 'check', path, '--accept', '--json'])).toBe(0)
+    expect(json().accepted).toBe(true)
+    expect(existsSync(lock)).toBe(false)
+  })
+
+  it('checks without --accept through a linked private folder, and stores nothing there', async () => {
+    await makeIdentity()
+    const pkg = await makePackage('night.scape', 'Night')
+    expect(await draft(pkg.file, await grant(), 1)).toBe(0)
+    const path = join(t.dir, 'night.draft-1.json')
+    const synced = join(t.dir, 'synced')
+    renameSync(t.env.home, synced)
+    symlinkSync(synced, t.env.home)
+    expect(await run(['delegate', 'check', path, '--json'])).toBe(0)
+    expect(json()).toMatchObject({ status: 'valid', accepted: false })
+    expect(existsSync(join(synced, 'inbox'))).toBe(false)
+    // A write never goes through a link.
+    expect(await run(['delegate', 'check', path, '--accept'])).toBe(1)
+    expect(stderr()).toContain('is not a plain folder.')
+    expect(existsSync(join(synced, 'inbox'))).toBe(false)
+  })
+
   it('prints its usage and refuses an unknown action', async () => {
     expect(await run(['delegate', '--help'])).toBe(0)
     expect(t.io.stdout.join('\n')).toContain('xpscapes delegate <grant|draft|check>')
@@ -289,3 +489,8 @@ describe('xpscapes delegate', () => {
     expect(await run(['delegate'])).toBe(2)
   })
 })
+
+/** The fields of a grant from the base64 text of its bytes. */
+function readGrantRecord(bytes: string): Delegate {
+  return decodeRecord(fromBase64(bytes)) as unknown as Delegate
+}

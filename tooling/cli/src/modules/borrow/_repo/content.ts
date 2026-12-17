@@ -1,8 +1,9 @@
-import { lstatSync, mkdirSync, rmSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { lstatSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { contentPath, fileRole } from '../../../deps.ts'
 import { sameBytes } from '../../shared/_domain/bytes.ts'
 import { Failure, reason } from '../../shared/_domain/failure.ts'
+import { plain } from '../../shared/_domain/plain.ts'
 import { readLimited, writeWhole } from '../../shared/_services/files.ts'
 
 /** The writes of a borrow in `content/` of the receiving Scape. */
@@ -35,6 +36,29 @@ function target(root: string, path: string): string {
 }
 
 /**
+ * Refuses a write onto a file or into a folder that the package does not hold under this exact name. A disk that
+ * ignores letter case (the default on macOS) finds `content/Notes.pal` at `content/notes.pal`. The player never
+ * reads `Notes`, and a write there replaces the file of the person.
+ */
+function checkFree(root: string, path: string, hostPaths: readonly string[]): void {
+  const parts = path.split('/')
+  let folder = root
+  for (const [index, part] of parts.entries()) {
+    const here = join(folder, part)
+    if (!lstatSync(here, { throwIfNoEntry: false })) return
+    const names = readdirSync(folder)
+    if (!names.includes(part)) {
+      const other = names.find((name) => name.toLowerCase() === part.toLowerCase()) ?? part
+      const shown = plain([...parts.slice(0, index), other].join('/'))
+      throw new Failure(`${shown} is in the way of ${path}. Rename or move it.`)
+    }
+    folder = here
+  }
+  if (!hostPaths.includes(path))
+    throw new Failure(`${path} is there, but it is not a file of this Scape. Rename or move it.`)
+}
+
+/**
  * Checks each path before the first write. `hostPaths` are the package paths of the receiving folder, so an
  * old file with the same name and another extension is found.
  */
@@ -43,6 +67,7 @@ export function planWrites(root: string, files: ReadonlyMap<string, Uint8Array>,
   const removals: Plan['removals'] = []
   for (const [path, bytes] of files) {
     writes.push({ path, target: target(root, path), bytes })
+    checkFree(root, path, hostPaths)
     const name = contentName(path)
     for (const old of hostPaths)
       if (old.startsWith('content/') && old !== path && contentName(old) === name)

@@ -54,7 +54,24 @@ describe('xpscapes dev', () => {
 
   it('prints its usage', async () => {
     expect(await start(['dev', '--help'], env)).toBe(0)
-    expect(t.io.stdout.join('\n')).toContain('xpscapes dev [folder]')
+    const usage = t.io.stdout.join('\n').replace(/\s+/g, ' ')
+    expect(usage).toContain('xpscapes dev [folder]')
+    // The server has no secret. The usage must not promise more than the header check gives.
+    expect(usage).toContain('each program on this computer can connect and change the files of the Scape')
+    expect(usage).toContain('With --lan, each device on this network can do this too.')
+  })
+
+  it('says first that each program on this computer can change the Scape', async () => {
+    playing = await startPlaying(['--no-open', '--port', '0'], env)
+    expect(t.io.stderr[0]).toBe(
+      'While the command runs, each program on this computer can connect and change the files of this Scape.',
+    )
+  })
+
+  it('prints the title of the Scape as plain text', async () => {
+    writeFileSync(join(scape, 'scape.pal'), '(scape "Night\u001b[2JWalk")\n')
+    playing = await startPlaying(['--no-open', '--port', '0'], env)
+    expect(t.io.stdout).toEqual([`Playing Night?[2JWalk at ${playing!.url}`])
   })
 
   it('refuses a folder with no Scape, a bad header, a bad port and a bad player', async () => {

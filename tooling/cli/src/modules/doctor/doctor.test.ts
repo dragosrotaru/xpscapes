@@ -1,15 +1,17 @@
-import { mkdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { KEYLOG_NAMESPACE, REQUIRED_NODE_PQC, encodeEntry, recordId } from '../../deps.ts'
 import { start } from '../../main.ts'
-import { testEnv, type TestEnv } from '../../testing.ts'
+import { git, makeScape, testEnv, type TestEnv } from '../../testing.ts'
 import { inceptionEntry } from '../identity/_domain/entry.ts'
 import type { KeyFile } from '../identity/_domain/keys.ts'
 import { identityFiles, saveIdentity } from '../identity/_repo/home.ts'
 import type { IdentityConfig } from '../identity/_schemas/config.ts'
 import { signChecked } from '../identity/_services/signer.ts'
-import type { Check, ComputerProbe } from './_domain/checks.ts'
+import { writeProjectFile } from '../scape/_repo/folder.ts'
+import { makePolicy, type Project } from '../scape/_schemas/project.ts'
+import { exitCode, hostChecks, summarize, type Check, type ComputerProbe } from './_domain/checks.ts'
 import { doctor } from './doctor.ts'
 
 /** A computer that meets each floor. */
@@ -58,7 +60,7 @@ async function identity(devices: KeyFile[], config: Partial<IdentityConfig> = {}
   return person
 }
 
-/** Makes a small Scape folder that plays. */
+/** Makes a small Scape folder that plays, with no project file and no Git repository. */
 function scape(name = 'night'): string {
   const root = join(t.dir, name)
   mkdirSync(join(root, 'content'), { recursive: true })
@@ -96,7 +98,7 @@ describe('xpscapes doctor: this computer', () => {
   })
 
   it('warns when there is no ssh-keygen or when it is old', async () => {
-    await run(['--json'], { ...GOOD, sshKeygen: { fault: 'ssh-keygen is not installed.' } })
+    expect(await run(['--json'], { ...GOOD, sshKeygen: { fault: 'ssh-keygen is not installed.' } })).toBe(0)
     expect(find('ssh-keygen')[0]).toMatchObject({ status: 'warn' })
     t.io.stdout.length = 0
     await run(['--json'], {
@@ -104,6 +106,32 @@ describe('xpscapes doctor: this computer', () => {
       sshKeygen: { value: { path: '/opt/openssh/bin/ssh-keygen', version: 'OpenSSH_9.8p1' } },
     })
     expect(find('ssh-keygen')[0]!.detail).toContain('Install OpenSSH 10.5.0 or later')
+  })
+
+  it('fails when there is no ssh-keygen and the computer holds an identity', async () => {
+    await identity([t.hardware('primary')])
+    expect(await run(['--json'], { ...GOOD, sshKeygen: { fault: 'ssh-keygen is not installed.' } })).toBe(1)
+    expect(find('ssh-keygen')[0]).toMatchObject({ status: 'fail' })
+    expect(find('ssh-keygen')[0]!.detail).toContain('xpscapes cannot sign without it')
+  })
+
+  it('gives no row for Git LFS and Rust, which xpscapes never uses', async () => {
+    const probe: ComputerProbe = { ...GOOD, rustc: null, gitLfs: 'git-lfs/2.0.0' }
+    const rows = hostChecks(probe, true)
+    expect(rows.map((row) => row.id)).not.toContain('rustc')
+    expect(rows.map((row) => row.id)).not.toContain('git-lfs')
+    expect(rows.filter((row) => row.status !== 'ok')).toEqual([])
+    expect(exitCode(summarize(rows), true)).toBe(0)
+    await run(['--json'], probe)
+    expect(find('rustc')).toEqual([])
+    expect(find('git-lfs')).toEqual([])
+    // Only the row of the missing identity warns.
+    expect(result().warnings).toBe(1)
+  })
+
+  it('names Node 24.7 in the row of the post-quantum checks', async () => {
+    await run(['--json'])
+    expect(find('ml-dsa')[0]).toMatchObject({ status: 'ok', minimum: '24.7.0' })
   })
 
   it('turns a warning into exit 1 with --strict', async () => {
@@ -203,35 +231,64 @@ describe('xpscapes doctor: your identity', () => {
   })
 })
 
+/** A Scape with a project file and one commit, in its own Git repository. */
+function committed(files: Record<string, string> = {}): { root: string; project: Project } {
+  return makeScape(t, 'night-walk', { 'content/tempo.pal': '96\n', ...files })
+}
+
 describe('xpscapes doctor: this Scape', () => {
-  it('passes a good Scape and names the files that the package leaves out', async () => {
-    const root = scape()
-    mkdirSync(join(root, '.git'))
-    writeFileSync(join(root, 'content', 'notes.md'), 'private')
+  it('passes a good Scape: its own repository, a commit and a project file', async () => {
+    const { root } = committed()
     await identity([t.hardware('primary')])
-    writeFileSync(
-      join(root, 'xpscapes.json'),
-      JSON.stringify({ v: 1, project: 'project1:abc', branch: 'main', repo: 'night.git' }),
-    )
-    await run(['--json'], GOOD, root)
+    expect(await run(['--json'], GOOD, root)).toBe(0)
     const rows = result().checks.filter((check) => check.group === 'scape')
     expect(rows.filter((check) => check.status !== 'ok')).toEqual([])
     expect(find('header')[0]!.detail).toContain('Night Walk')
-    expect(find('left-out')[0]!.detail).toContain('content/notes.md')
+    expect(find('repository')[0]!.detail).toContain('Each packed file is in the last commit')
     t.io.stdout.length = 0
     await run([], GOOD, root)
     expect(output()).toContain('This Scape\n[PASS] scape.pal - ')
+    expect(output()).toMatch(/Summary: READY/)
   })
 
-  it('fails an entry with a fault and warns about a missing name', async () => {
-    const root = scape()
-    writeFileSync(join(root, 'content', 'broken.pal'), '(rings\n')
-    writeFileSync(join(root, 'content', 'picture.pal'), '(rings :count nothing-here)\n')
+  it('counts each file of the folder that the package leaves out', async () => {
+    const { root } = committed({
+      'diary.txt': 'secret\n',
+      'notes/plan.md': 'plan\n',
+      'statements/Private.txt': 'private\n',
+      'content/todo.md': 'todo\n',
+    })
+    for (const path of ['releases/night-walk-0.scape', 'node_modules/tool/index.js', '.git/extra']) {
+      mkdirSync(dirname(join(root, path)), { recursive: true })
+      writeFileSync(join(root, path), 'x')
+    }
+    await run(['--json'], GOOD, root)
+    const detail = find('left-out')[0]!.detail
+    expect(detail).toBe(
+      'The package leaves out 5 files: content/todo.md, diary.txt, notes/plan.md, statements/Private.txt, xpscapes.json.',
+    )
+  })
+
+  it('makes a control character in a file name safe for the terminal', async () => {
+    const { root } = committed()
+    writeFileSync(join(root, 'evil\u001b[2Jname.txt'), 'x')
+    await run([], GOOD, root)
+    expect(output()).not.toContain('\u001b')
+    expect(output()).toContain('evil?[2Jname.txt')
+  })
+
+  it('fails an entry with a fault and an entry that reads a missing name', async () => {
+    const { root } = committed({
+      'content/broken.pal': '(rings\n',
+      'content/picture.pal': '(rings :count nothing-here)\n',
+    })
+    await identity([t.hardware('primary')])
     expect(await run(['--json'], GOOD, root)).toBe(1)
     const rows = find('entry')
     expect(rows.find((row) => row.subject === 'broken')).toMatchObject({ status: 'fail' })
-    expect(rows.find((row) => row.subject === 'picture')).toMatchObject({ status: 'warn' })
+    expect(rows.find((row) => row.subject === 'picture')).toMatchObject({ status: 'fail' })
     expect(rows.find((row) => row.subject === 'picture')!.detail).toContain('nothing-here')
+    expect(rows.find((row) => row.subject === 'picture')!.detail).toContain('--allow-faults')
   })
 
   it('fails an operation that the player does not have, and a bad header', async () => {
@@ -245,42 +302,129 @@ describe('xpscapes doctor: this Scape', () => {
     expect(find('header')[0]!.detail).toContain('Check scape.pal')
   })
 
-  it('warns about plugins/, a missing project file and a missing Git repository', async () => {
-    const root = scape()
+  it('warns about plugins/', async () => {
+    const { root } = committed()
     mkdirSync(join(root, 'plugins'))
+    await identity([t.hardware('primary')])
     expect(await run(['--json'], GOOD, root)).toBe(0)
     expect(find('plugins')[0]).toMatchObject({ status: 'warn' })
     expect(find('plugins')[0]!.detail).toContain('cannot travel in a package')
-    expect(find('project')[0]!.detail).toContain('Run xpscapes new --here')
-    expect(find('repository')[0]!.detail).toContain('xpscapes sign needs a commit')
   })
 
-  it('fails a project file that does not read, and warns when the owners do not include you', async () => {
+  it('fails with no identity, no project file and no Git repository, which xpscapes sign needs', async () => {
+    const root = scape()
+    expect(await run(['--json'], GOOD, root)).toBe(1)
+    expect(find('identity')[0]).toMatchObject({ status: 'fail' })
+    expect(find('identity')[0]!.detail).toContain('xpscapes sign needs one')
+    expect(find('project')[0]).toMatchObject({ status: 'fail' })
+    expect(find('project')[0]!.detail).toContain('Run xpscapes new --here')
+    expect(find('repository')[0]).toMatchObject({ status: 'fail' })
+    expect(find('repository')[0]!.detail).toContain('Run git init')
+  })
+
+  it('fails a repository with no commit, and an empty .git folder', async () => {
+    const root = scape()
+    await identity([t.hardware('primary')])
+    mkdirSync(join(root, '.git'))
+    expect(await run(['--json'], GOOD, root)).toBe(1)
+    expect(find('repository')[0]).toMatchObject({ status: 'fail' })
+    expect(find('repository')[0]!.detail).toContain('in no Git repository')
+    rmSync(join(root, '.git'), { recursive: true })
+    git(t, root, 'init', '-q', '-b', 'main')
+    t.io.stdout.length = 0
+    expect(await run(['--json'], GOOD, root)).toBe(1)
+    expect(find('repository')[0]).toMatchObject({ status: 'fail' })
+    expect(find('repository')[0]!.detail).toContain('no commit yet')
+  })
+
+  it('fails a Scape inside a larger Git repository', async () => {
+    git(t, t.dir, 'init', '-q', '-b', 'main')
+    const root = scape()
+    git(t, t.dir, 'add', '-A')
+    git(t, t.dir, 'commit', '-q', '-m', 'Start')
+    expect(await run(['--json'], GOOD, root)).toBe(1)
+    expect(find('repository')[0]).toMatchObject({ status: 'fail' })
+    expect(find('repository')[0]!.detail).toContain('holds more than the Scape')
+  })
+
+  it('fails packed files that differ from the last commit', async () => {
+    const { root } = committed()
+    await identity([t.hardware('primary')])
+    writeFileSync(join(root, 'content', 'tempo.pal'), '120\n')
+    writeFileSync(join(root, 'content', 'new.pal'), '3\n')
+    expect(await run(['--json'], GOOD, root)).toBe(1)
+    const row = find('repository')[0]!
+    expect(row.status).toBe('fail')
+    expect(row.detail).toContain(
+      'The last commit does not hold 2 packed files as the folder holds them: ' +
+        'content/new.pal (not in the last commit), content/tempo.pal (differs from the last commit).',
+    )
+    expect(row.detail).toContain('--allow-dirty')
+  })
+
+  it('fails a packed file that Git ignores, and a packed file that Git assumes unchanged', async () => {
+    const { root } = committed({ '.gitignore': 'content/secret.pal\n' })
+    await identity([t.hardware('primary')])
+    writeFileSync(join(root, 'content', 'secret.pal'), '7\n')
+    expect(await run(['--json'], GOOD, root)).toBe(1)
+    expect(find('repository')[0]).toMatchObject({ status: 'fail' })
+    expect(find('repository')[0]!.detail).toContain('content/secret.pal (not in the last commit)')
+
+    rmSync(join(root, 'content', 'secret.pal'))
+    git(t, root, 'update-index', '--assume-unchanged', 'content/tempo.pal')
+    writeFileSync(join(root, 'content', 'tempo.pal'), '120\n')
+    t.io.stdout.length = 0
+    expect(await run(['--json'], GOOD, root)).toBe(1)
+    expect(find('repository')[0]).toMatchObject({ status: 'fail' })
+    expect(find('repository')[0]!.detail).toContain('content/tempo.pal (differs from the last commit)')
+  })
+
+  it('passes a file in content/ that the package leaves out and that the last commit does not hold', async () => {
+    const { root } = committed()
+    await identity([t.hardware('primary')])
+    writeFileSync(join(root, 'content', 'todo.md'), 'note\n')
+    expect(await run(['--json'], GOOD, root)).toBe(0)
+    expect(find('repository')[0]).toMatchObject({ status: 'ok' })
+  })
+
+  it('fails a project file that does not read', async () => {
     const root = scape()
     writeFileSync(join(root, 'xpscapes.json'), '{"v":2}')
     expect(await run(['--json'], GOOD, root)).toBe(1)
     expect(find('project')[0]).toMatchObject({ status: 'fail' })
-    await identity([t.hardware('primary')])
+  })
+
+  it('fails a policy that was changed by hand, and a policy whose owners do not include you', async () => {
+    const { root, project } = committed()
+    const person = await identity([t.hardware('primary')])
     const stranger = 'keylog1:' + 'a'.repeat(64)
+    const policy = makePolicy({ owners: [person], threshold: 1 })
+    writeProjectFile(root, { ...project, policy })
+    git(t, root, 'commit', '-qam', 'Owners')
+    expect(await run(['--json'], GOOD, root)).toBe(0)
+    expect(find('project')[0]).toMatchObject({ status: 'ok' })
+
+    // The ID stays, and the content changes.
     writeFileSync(
       join(root, 'xpscapes.json'),
-      JSON.stringify({
-        v: 1,
-        project: 'project1:abc',
-        branch: 'main',
-        repo: 'night.git',
-        policy: { id: 'policy1:x', owners: [stranger], threshold: 1 },
-      }),
+      JSON.stringify({ ...project, policy: { ...policy, owners: [person, stranger] } }),
     )
     t.io.stdout.length = 0
-    await run(['--json'], GOOD, root)
-    expect(find('project')[0]).toMatchObject({ status: 'warn' })
+    expect(await run(['--json'], GOOD, root)).toBe(1)
+    expect(find('project')[0]).toMatchObject({ status: 'fail' })
+    expect(find('project')[0]!.detail).toContain('changed by hand')
+
+    writeProjectFile(root, { ...project, policy: makePolicy({ owners: [stranger], threshold: 1 }) })
+    t.io.stdout.length = 0
+    expect(await run(['--json'], GOOD, root)).toBe(1)
+    expect(find('project')[0]).toMatchObject({ status: 'fail' })
     expect(find('project')[0]!.detail).toContain('do not include you')
   })
 
   it('checks the Scape of a folder argument from another folder', async () => {
-    scape()
-    expect(await run(['--json', 'night/content'], GOOD, t.dir)).toBe(0)
+    committed()
+    await identity([t.hardware('primary')])
+    expect(await run(['--json', 'night-walk/content'], GOOD, t.dir)).toBe(0)
     expect(find('header')[0]).toMatchObject({ group: 'scape', status: 'ok' })
   })
 

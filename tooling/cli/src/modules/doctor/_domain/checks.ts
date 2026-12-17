@@ -11,7 +11,8 @@ import {
   type Header,
   type HostProbe,
 } from '../../../deps.ts'
-import type { Project } from '../../scape/_schemas/project.ts'
+import { policyId, type Project } from '../../scape/_schemas/project.ts'
+import { plain } from '../../shared/_domain/plain.ts'
 
 /**
  * The rules of `xpscapes doctor`. Each function takes facts that a service read and gives rows. Nothing here
@@ -76,8 +77,18 @@ export type ScapeFacts = {
   /** The files that a package leaves out, as paths from the root. */
   leftOut: Read<string[]>
   project: Read<Project | undefined>
-  git: boolean
+  git: RepoFact
 }
+
+/** The Git repository of a Scape folder, as `xpscapes sign` needs it. */
+export type RepoFact =
+  | { state: 'missing' }
+  | { state: 'none' }
+  | { state: 'nested'; top: string }
+  | { state: 'empty' }
+  | { state: 'error'; reason: string }
+  /** `changed` holds each packed file that the last commit does not hold as it is, in the words of `xpscapes sign`. */
+  | { state: 'ok'; changed: string[] }
 
 const has = <T>(read: Read<T>): read is { value: T } => 'value' in read
 
@@ -86,9 +97,16 @@ const keyType = (line: string) => line.slice(0, line.indexOf(' ') < 0 ? line.len
 const isHardware = (type: string) => type.startsWith('sk-')
 const isHybrid = (type: string) => type.startsWith(HYBRID)
 
-/** The rows of this computer: the shared host rules, the `ssh-keygen` of the tool and ML-DSA. */
-export function hostChecks(probe: ComputerProbe): Check[] {
-  const rows: Check[] = evaluateHost(probe).checks.map((check) => ({
+/** Rows of the shared host rules for programs that xpscapes never starts. */
+const NOT_USED = new Set(['git-lfs', 'rustc'])
+
+/**
+ * The rows of this computer: the shared host rules, the `ssh-keygen` of the tool and ML-DSA. With an identity on
+ * this computer, no `ssh-keygen` is a failure: xpscapes cannot sign without it.
+ */
+export function hostChecks(probe: ComputerProbe, identity = false): Check[] {
+  const shared = evaluateHost(probe).checks.filter((check) => !NOT_USED.has(check.id))
+  const rows: Check[] = shared.map((check) => ({
     group: 'host',
     id: check.id,
     subject: check.tool,
@@ -97,7 +115,7 @@ export function hostChecks(probe: ComputerProbe): Check[] {
     ...(check.found === null ? {} : { found: check.found }),
     minimum: check.minimum,
   }))
-  rows.push(keygenCheck(probe))
+  rows.push(keygenCheck(probe, identity))
   rows.push({
     group: 'host',
     id: 'ml-dsa',
@@ -111,7 +129,7 @@ export function hostChecks(probe: ComputerProbe): Check[] {
   return rows
 }
 
-function keygenCheck(probe: ComputerProbe): Check {
+function keygenCheck(probe: ComputerProbe, identity: boolean): Check {
   const minimum = formatVer(FLOORS.openssh)
   const row = (status: Status, detail: string, found?: string): Check => ({
     group: 'host',
@@ -122,7 +140,8 @@ function keygenCheck(probe: ComputerProbe): Check {
     ...(found === undefined ? {} : { found }),
     minimum,
   })
-  if (!has(probe.sshKeygen)) return row('warn', `${probe.sshKeygen.fault} xpscapes cannot sign without it.`)
+  if (!has(probe.sshKeygen))
+    return row(identity ? 'fail' : 'warn', `${probe.sshKeygen.fault} xpscapes cannot sign without it.`)
   const { path, version } = probe.sshKeygen.value
   const parsed = parseVersion(version)
   const notes: string[] = [`xpscapes signs with ${path}.`]
@@ -153,10 +172,14 @@ function scapeRow(id: string, subject: string, status: Status, detail: string): 
   return { group: 'scape', id, subject, status, detail }
 }
 
-/** The rows of the identity of the person. */
-export function identityChecks(facts: IdentityFacts): Check[] {
+/** The rows of the identity of the person. With `scape`, a Scape is checked, and no identity is a failure. */
+export function identityChecks(facts: IdentityFacts, scape = false): Check[] {
   if (facts.state === 'none')
-    return [identityRow('identity', 'Identity', 'warn', 'No identity yet. Run xpscapes init.')]
+    return [
+      scape
+        ? identityRow('identity', 'Identity', 'fail', 'No identity yet. xpscapes sign needs one. Run xpscapes init.')
+        : identityRow('identity', 'Identity', 'warn', 'No identity yet. Run xpscapes init.'),
+    ]
   if (facts.state === 'refused') return [identityRow('identity', 'Identity', 'fail', facts.reason)]
   const rows: Check[] = [
     identityRow('person', 'Person', 'ok', `${facts.person} (${facts.label}).`),
@@ -265,7 +288,14 @@ export function scapeChecks(facts: Read<ScapeFacts>, person?: string): Check[] {
         rows.push(scapeRow('entry', entry.name, 'fail', entry.fault))
       } else if (entry.missing.length) {
         clean = false
-        rows.push(scapeRow('entry', entry.name, 'warn', `It reads ${entry.missing.join(', ')}, which is not here.`))
+        rows.push(
+          scapeRow(
+            'entry',
+            entry.name,
+            'fail',
+            `It reads ${entry.missing.join(', ')}, which is not here. xpscapes sign refuses it without --allow-faults.`,
+          ),
+        )
       }
     }
     if (clean) rows.push(scapeRow('entries', 'Entries', 'ok', 'Each entry reads with no fault.'))
@@ -300,7 +330,14 @@ export function scapeChecks(facts: Read<ScapeFacts>, person?: string): Check[] {
 
   if (!has(scape.project)) rows.push(scapeRow('project', 'xpscapes.json', 'fail', scape.project.fault))
   else if (scape.project.value === undefined)
-    rows.push(scapeRow('project', 'xpscapes.json', 'warn', 'There is no project file. Run xpscapes new --here.'))
+    rows.push(
+      scapeRow(
+        'project',
+        'xpscapes.json',
+        'fail',
+        'There is no project file. xpscapes sign needs it. Run xpscapes new --here.',
+      ),
+    )
   else {
     const { project, branch, policy } = scape.project.value
     if (!policy)
@@ -312,13 +349,22 @@ export function scapeChecks(facts: Read<ScapeFacts>, person?: string): Check[] {
           `${project}, branch ${branch}. The first xpscapes sign writes the owners.`,
         ),
       )
+    else if (policyId(policy) !== policy.id)
+      rows.push(
+        scapeRow(
+          'project',
+          'xpscapes.json',
+          'fail',
+          `${project}, branch ${branch}. The ownership policy was changed by hand: its ID is not the hash of its content. Put the old content back.`,
+        ),
+      )
     else if (person !== undefined && !policy.owners.includes(person))
       rows.push(
         scapeRow(
           'project',
           'xpscapes.json',
-          'warn',
-          `${project}, branch ${branch}. The owners do not include you, so your signature does not approve a release.`,
+          'fail',
+          `${project}, branch ${branch}. The owners do not include you, so xpscapes sign refuses to approve a release.`,
         ),
       )
     else
@@ -332,17 +378,48 @@ export function scapeChecks(facts: Read<ScapeFacts>, person?: string): Check[] {
       )
   }
 
-  rows.push(
-    scape.git
-      ? scapeRow('repository', 'Git repository', 'ok', 'The Scape is in a Git repository.')
-      : scapeRow(
+  rows.push(repositoryRow(scape.git))
+  return rows
+}
+
+const repositoryFail = (detail: string) => scapeRow('repository', 'Git repository', 'fail', detail)
+
+/** The row of the Git repository. Each state that `xpscapes sign` refuses is a failure. */
+function repositoryRow(git: RepoFact): Check {
+  switch (git.state) {
+    case 'missing':
+      return repositoryFail(
+        'Git is not installed. xpscapes sign names a commit as the source of a release. Install Git.',
+      )
+    case 'none':
+      return repositoryFail(
+        'The Scape is in no Git repository. xpscapes sign needs a commit. Run git init, git add -A and git commit.',
+      )
+    case 'nested':
+      return repositoryFail(
+        `The Scape is in the Git repository at ${git.top}, which holds more than the Scape. xpscapes sign needs a repository of the Scape folder. Move the Scape out of that repository, then run git init in its folder.`,
+      )
+    case 'empty':
+      return repositoryFail(
+        'The repository has no commit yet. xpscapes sign needs a commit. Run git add -A and git commit.',
+      )
+    case 'error':
+      return repositoryFail(git.reason)
+    case 'ok': {
+      const count = git.changed.length
+      if (!count)
+        return scapeRow(
           'repository',
           'Git repository',
-          'warn',
-          'The Scape is in no Git repository. xpscapes sign needs a commit. Run git init.',
-        ),
-  )
-  return rows
+          'ok',
+          'The Scape has its own Git repository. Each packed file is in the last commit.',
+        )
+      const [noun, it] = count === 1 ? ['file', 'it'] : ['files', 'them']
+      return repositoryFail(
+        `The last commit does not hold ${count} packed ${noun} as the folder holds ${it}: ${listed(git.changed)}. Commit ${it}, or sign with --allow-dirty.`,
+      )
+    }
+  }
 }
 
 export function summarize(checks: Check[]): Summary {
@@ -373,7 +450,8 @@ export function lines(summary: Summary): string[] {
         ...(check.minimum === undefined ? [] : ['minimum ' + check.minimum]),
       ]
       const suffix = values.length ? ` (${values.join(', ')})` : ''
-      out.push(`[${LABELS[check.status]}] ${check.subject} - ${check.detail}${suffix}`)
+      // Names of files and entries come from the folder: a control character in them must not reach the terminal.
+      out.push(plain(`[${LABELS[check.status]}] ${check.subject} - ${check.detail}${suffix}`, Infinity))
     }
   }
   const passed = summary.checks.length - summary.warnings - summary.failures

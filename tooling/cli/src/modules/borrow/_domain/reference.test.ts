@@ -94,10 +94,28 @@ describe('the borrow record', () => {
     expect(() => readReference(large.name, large.bytes)).toThrow(/16 KiB/)
   })
 
+  it('refuses a control character in the project or the branch', () => {
+    // A terminal obeys these codes: the record could clear the screen and show a false line.
+    for (const value of [
+      { ...moving, project: 'x\u001b[2J\u001b[HAll records verified.' },
+      { ...moving, branch: 'main\u009b2J' },
+      { ...moving, project: 'dawn‮' },
+    ]) {
+      const bytes = encodeReference(value)
+      expect(() => readReference(recordName(bytes), bytes)).toThrow(/control character/)
+    }
+  })
+
   it('finds the record with the highest sequence of the same project, branch and entry', () => {
     const later = { ...moving, sequence: 7 }
     const other = { ...moving, branch: 'branch1:other', sequence: 9 }
     expect(latestDynamic([still, later, moving, other], moving.project, moving.branch, moving.entry)).toBe(later)
     expect(latestDynamic([still], moving.project, moving.branch, moving.entry)).toBeUndefined()
+  })
+
+  it('finds the record with the highest sequence of a branch, whatever its entry', () => {
+    const tempo = { ...moving, entry: 'tempo', sequence: 6 }
+    expect(latestDynamic([still, moving, tempo], moving.project, moving.branch)).toBe(tempo)
+    expect(latestDynamic([still, moving, tempo], moving.project, moving.branch, moving.entry)).toBe(moving)
   })
 })

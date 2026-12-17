@@ -43,7 +43,11 @@ function environment(vars: Vars): NodeJS.ProcessEnv {
 
 type Output = { status: number | null; stdout: string; stderr: string }
 
-function start(program: string | null, args: readonly string[], vars: Vars): Output | null {
+/**
+ * Starts a program with a list of arguments and no shell. Nothing when it cannot start. The output is not
+ * trimmed: the first columns of a line can be spaces.
+ */
+export function start(program: string | null, args: readonly string[], vars: Vars): Output | null {
   if (program === null) return null
   const result = spawnSync(program, [...args], {
     encoding: 'utf8',
@@ -53,14 +57,14 @@ function start(program: string | null, args: readonly string[], vars: Vars): Out
     maxBuffer: MAX_OUTPUT,
   })
   if (result.error) return null
-  return { status: result.status, stdout: result.stdout.trim(), stderr: result.stderr.trim() }
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr }
 }
 
 /** The version line of a program. Some programs, such as `ssh -V`, write it to the error stream. */
 function version(program: string | null, args: readonly string[], vars: Vars): string | null {
   const output = start(program, args, vars)
   if (!output) return null
-  return output.stdout || output.stderr || null
+  return output.stdout.trim() || output.stderr.trim() || null
 }
 
 function sshKeyTypes(ssh: string | null, vars: Vars): string[] {
@@ -118,7 +122,10 @@ function keygen(vars: Vars): Read<{ path: string; version: string | null }> {
   return { value: { path, version: existsSync(beside) ? version(beside, ['-V'], vars) : null } }
 }
 
-/** Reads this computer: the versions of Node, Git, OpenSSH, Git LFS and Rust, and the cryptography of Node. */
+/**
+ * Reads this computer: the versions of Node, Git and OpenSSH, and the cryptography of Node. xpscapes never uses
+ * Git LFS or Rust, so the probe does not start them.
+ */
 export async function probeHost(vars: Vars): Promise<ComputerProbe> {
   const ssh = findProgram('ssh', vars)
   const sshKeygen = keygen(vars)
@@ -126,8 +133,8 @@ export async function probeHost(vars: Vars): Promise<ComputerProbe> {
     node: process.version,
     git: version(findProgram('git', vars), ['--version'], vars),
     openssh: version(ssh, ['-V'], vars),
-    gitLfs: version(findProgram('git-lfs', vars), ['--version'], vars),
-    rustc: version(findProgram('rustc', vars), ['--version'], vars),
+    gitLfs: null,
+    rustc: null,
     nodePqcAlgorithms: nodePqc(),
     sshKeyTypes: sshKeyTypes(ssh, vars),
     sshFidoProvider: fidoProvider('value' in sshKeygen ? sshKeygen.value.path : null, vars),

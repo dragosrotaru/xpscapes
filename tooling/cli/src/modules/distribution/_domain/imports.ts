@@ -5,24 +5,40 @@
 export type ImportScan = {
   /** Each module name that a static import, a dynamic import or a `require` gives as a text. */
   names: string[]
-  /** Each dynamic import with an expression in place of a text. Only the running program knows its value. */
+  /** Each dynamic import or `require` with an expression in place of a text. Only the running program knows it. */
   computed: string[]
+  /**
+   * Each CommonJS loader: each `__require`, the loader that the bundler makes for a `require` in a CommonJS
+   * module, and each `createRequire`, with or without a call. The bundler can give `createRequire` another name,
+   * such as `createRequire$1`, and a module can read it from `node:module` before the call. A loader can load
+   * any file, so its use cannot be checked here.
+   */
+  loaders: string[]
 }
 
 const STATIC = /^[ \t]*(?:import|export)\b[^;'"`]*?\bfrom\s*(["'])([^"'\n]*)\1/gm
 const BARE = /^[ \t]*import\s*(["'])([^"'\n]*)\1/gm
+// `__require` is the name that the bundler gives to `require` in the CommonJS modules that it bundles.
+const REQUIRE = /(?<![.\w$])(?:__)?require\s*\(\s*(?:(["'`])([^"'`\n]*)\1\s*\)|([^)]*)\))/g
 const DYNAMIC = /(?<![.\w$])import\s*\(\s*(?:(["'`])([^"'`\n]*)\1\s*[,)]|([^)]*)\))/g
-const REQUIRE = /(?<![.\w$])require\s*\(\s*(["'`])([^"'`\n]*)\1/g
+// The word alone: `createRequire$1(` and `m.createRequire` hold it too. A text that holds it is refused as well.
+const LOADER = /(?<![\w$])(?:__require|createRequire)\b/g
 
 export function scanImports(code: string): ImportScan {
   const names = new Set<string>()
   const computed: string[] = []
-  for (const pattern of [STATIC, BARE, REQUIRE]) for (const match of code.matchAll(pattern)) names.add(match[2]!)
-  for (const match of code.matchAll(DYNAMIC)) {
-    if (match[2] !== undefined) names.add(match[2])
-    else if (match[3]?.trim()) computed.push(match[3].trim())
+  for (const pattern of [STATIC, BARE]) for (const match of code.matchAll(pattern)) names.add(match[2]!)
+  for (const pattern of [REQUIRE, DYNAMIC]) {
+    for (const match of code.matchAll(pattern)) {
+      const [, quote, name, expression] = match
+      // A template text with a ${...} part is an expression too.
+      if (name !== undefined && !(quote === '`' && name.includes('${'))) names.add(name)
+      else if (name !== undefined) computed.push('`' + name + '`')
+      else if (expression?.trim()) computed.push(expression.trim())
+    }
   }
-  return { names: [...names].toSorted(), computed }
+  const loaders = [...code.matchAll(LOADER)].map((match) => match[0])
+  return { names: [...names].toSorted(), computed, loaders }
 }
 
 /** The names that are not a built-in module of Node. A program with one of them needs another file. */

@@ -69,8 +69,12 @@ function gitInit(folder: string, env: Env): Promise<boolean> {
   })
 }
 
-/** A path for a line that a person copies into a terminal. */
-function shellWord(path: string): string {
+/**
+ * A path for a line that a person copies into a terminal. A path that starts with "-" or "+" gets `./`: cd reads
+ * "-" as an option, and zsh reads "+" as an entry of the folder stack, also in quotes.
+ */
+function shellWord(given: string): string {
+  const path = /^[-+]/.test(given) ? './' + given : given
   return /^[\w./-]+$/.test(path) ? path : `'${path.replaceAll("'", `'\\''`)}'`
 }
 

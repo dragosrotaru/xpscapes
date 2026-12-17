@@ -3,6 +3,7 @@ import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writ
 import { dirname, join } from 'node:path'
 import { own, type Bytes } from '../_domain/bytes.ts'
 import { Failure, reason } from '../_domain/failure.ts'
+import { plain } from '../_domain/plain.ts'
 
 /** Makes a private folder: only the person can read it. */
 export function privateDir(path: string): void {
@@ -18,12 +19,23 @@ export function readLimited(path: string, limit: number, what: string): Bytes {
   return own(readFileSync(path))
 }
 
-export function readJson(path: string, limit: number, what: string): unknown {
+/** Reads a text file. A file that is not UTF-8 text is refused with a plain message. */
+export function readText(path: string, limit: number, what: string): string {
   const bytes = readLimited(path, limit, what)
   try {
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+  } catch {
+    throw new Failure(`The ${what} at ${path} is not a text file.`)
+  }
+}
+
+export function readJson(path: string, limit: number, what: string): unknown {
+  const content = readText(path, limit, what)
+  try {
+    return JSON.parse(content)
   } catch (error) {
-    throw new Failure(`The ${what} at ${path} is not JSON: ${reason(error)}`)
+    // The message of the parser quotes the file. A file of another person must not write on the terminal.
+    throw new Failure(`The ${what} at ${path} is not JSON: ${plain(reason(error), 120)}`)
   }
 }
 

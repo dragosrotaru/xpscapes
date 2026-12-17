@@ -13,7 +13,8 @@ const USAGE = `node tooling/cli/build.ts [--out <folder>]
 
 Writes three files into the folder (default tooling/cli/dist): xpscapes-cli-<version>.tgz, its SHA-256
 digest in xpscapes-cli-<version>.tgz.sha256, and xpscapes-cli.json for the website. A relative folder is
-relative to the working folder. An older set of the same version is replaced. A failure writes nothing.`
+relative to the working folder. An older set of the same version is replaced. After a failure the folder
+holds the older set as it was.`
 
 const oneLine = (message: string) => message.replace(/\s*\n\s*/g, ' ').trim()
 

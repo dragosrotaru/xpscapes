@@ -1,10 +1,12 @@
-import { gunzipSync, gzipSync } from 'node:zlib'
+import { crc32, gunzipSync } from 'node:zlib'
 import { sameBytes } from '../../shared/_domain/bytes.ts'
 import { Failure, reason } from '../../shared/_domain/failure.ts'
 
 /**
  * A gzip tar archive in the ustar form, as `npm pack` writes it. The same entries give the same bytes on each
- * computer of the same kind: the order is fixed, and the archive holds no time, no owner and no folder entry.
+ * computer: the order is fixed, the archive holds no time, no owner and no folder entry, and the gzip container
+ * holds the tar bytes without compression. The output of zlib changes with its version and with the processor,
+ * so the writer does not use it.
  */
 
 export type TarEntry = { path: string; data: Uint8Array; mode: 0o644 | 0o755 }
@@ -101,13 +103,35 @@ function tar(entries: readonly TarEntry[]): Uint8Array {
   return out
 }
 
+/** The most bytes in one stored deflate block. */
+const STORED_MAX = 65535
+/** The gzip header: deflate, no flags, time 0, no extra flags, system 255 ("unknown"). */
+const GZIP_HEADER = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 255] as const
+
+/** A gzip container that holds `data` in stored deflate blocks, with no compression. */
+function storedGzip(data: Uint8Array): Uint8Array {
+  const blocks = Math.max(1, Math.ceil(data.length / STORED_MAX))
+  const out = new Uint8Array(GZIP_HEADER.length + blocks * 5 + data.length + 8)
+  const view = new DataView(out.buffer)
+  out.set(GZIP_HEADER)
+  let at = GZIP_HEADER.length
+  for (let block = 0; block < blocks; block++) {
+    const chunk = data.subarray(block * STORED_MAX, (block + 1) * STORED_MAX)
+    // One header byte: BFINAL on the last block, BTYPE 00 (stored). Then LEN and NLEN, little-endian.
+    out[at] = block === blocks - 1 ? 1 : 0
+    view.setUint16(at + 1, chunk.length, true)
+    view.setUint16(at + 3, ~chunk.length & 0xffff, true)
+    out.set(chunk, at + 5)
+    at += 5 + chunk.length
+  }
+  view.setUint32(at, crc32(data), true)
+  view.setUint32(at + 4, data.length % 2 ** 32, true)
+  return out
+}
+
 /** A gzip tar archive of the entries. */
 export function tarGzip(entries: readonly TarEntry[]): Uint8Array {
-  const zipped = new Uint8Array(gzipSync(tar(entries), { level: 9 }))
-  // The gzip header holds a time (bytes 4 to 7) and the system that wrote it (byte 9). Both must not vary.
-  zipped.fill(0, 4, 8)
-  zipped[9] = 255
-  return zipped
+  return storedGzip(tar(entries))
 }
 
 /** The text of a header field, up to its first zero byte. */
@@ -125,7 +149,8 @@ function readOctal(header: Uint8Array, at: number, width: number): number {
 
 /**
  * Reads an archive that `tarGzip` wrote. Anything that `tarGzip` does not write is refused: another order,
- * another header, a link, a folder entry or bytes after the end.
+ * another header, a link, a folder entry or bytes after the end. The gzip data can be stored or compressed, so
+ * an archive of an older version of the writer, which compressed with zlib, is also read.
  */
 export function untarGzip(bytes: Uint8Array): TarEntry[] {
   const gzipHeader = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0]

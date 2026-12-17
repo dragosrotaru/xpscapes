@@ -1,10 +1,12 @@
+import { plain } from './plain.ts'
+
 /** Small checks for the fields of a JSON file. Each one throws a plain `Error` with a short reason. */
 
 export function record(input: unknown, required: readonly string[], optional: readonly string[] = []) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('An object is needed.')
   for (const key of required) if (!Object.hasOwn(input, key)) throw Error(`The field ${key} is missing.`)
   for (const key of Object.keys(input))
-    if (!required.includes(key) && !optional.includes(key)) throw Error(`The field ${key} is not known.`)
+    if (!required.includes(key) && !optional.includes(key)) throw Error(`The field ${plain(key, 40)} is not known.`)
   return input as Record<string, unknown>
 }
 

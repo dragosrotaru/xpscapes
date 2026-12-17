@@ -59,7 +59,21 @@ export function signingVars(vars: Vars): NodeJS.ProcessEnv {
   return out
 }
 
-/** The signer for real keys. */
+/** The place of the scratch folder of a signature: `$TMPDIR` when it is a full path, else the folder of the system. */
+function scratchBase(vars: Vars): string {
+  const chosen = vars.TMPDIR
+  return chosen && isAbsolute(chosen) ? chosen : tmpdir()
+}
+
+/** The signals that stop a signature, with the usual exit code: a closed terminal, Ctrl-C, a stop from the system. */
+const STOP_CODES = { SIGHUP: 129, SIGINT: 130, SIGTERM: 143 } as const
+const STOP_SIGNALS = Object.keys(STOP_CODES) as (keyof typeof STOP_CODES)[]
+
+/**
+ * The signer for real keys. The message waits in a private scratch folder. The folder goes away on each path:
+ * after the signature, after a failure, and after Ctrl-C, a closed terminal or a stop from the system while
+ * ssh-keygen runs.
+ */
 export function sshKeygenSigner(options: { vars: Vars; terminal: boolean; io: Io }): Signer {
   let program: string | undefined
   return {
@@ -69,7 +83,10 @@ export function sshKeygenSigner(options: { vars: Vars; terminal: boolean; io: Io
           'A hardware key signs only for a person at a terminal. Run this command yourself in a terminal.',
         )
       program ??= findSshKeygen(options.vars)
-      const dir = mkdtempSync(join(tmpdir(), 'xpscapes-sign-'))
+      const dir = mkdtempSync(join(scratchBase(options.vars), 'xpscapes-sign-'))
+      // The exit code after a signal: 128 and the number of the signal.
+      let stopped: number | undefined
+      let stop: ((signal: NodeJS.Signals) => void) | undefined
       try {
         const message = join(dir, 'message')
         writeFileSync(message, bytes, { flag: 'wx', mode: 0o600 })
@@ -80,11 +97,20 @@ export function sshKeygenSigner(options: { vars: Vars; terminal: boolean; io: Io
             // A hardware key talks to the person. A key file can ask for its passphrase on the terminal itself.
             stdio: key.hardware ? 'inherit' : ['ignore', 'ignore', 'pipe'],
           })
+          // A signal stops ssh-keygen first. The cleanup below then runs, and the program ends.
+          stop = (signal) => {
+            stopped = STOP_CODES[signal as keyof typeof STOP_CODES]
+            child.kill(signal)
+          }
+          for (const signal of STOP_SIGNALS) process.on(signal, stop)
           let stderr = ''
           child.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
             if (stderr.length < 4096) stderr += chunk
           })
           child.once('error', (error) => resolve(error.message))
+          child.once('exit', () => {
+            if (stopped !== undefined) resolve('it was stopped.')
+          })
           child.once('close', (code) => {
             const last = stderr.trim().split('\n').at(-1) ?? ''
             resolve(code === 0 ? undefined : last || `ssh-keygen stopped with code ${code}.`)
@@ -93,7 +119,10 @@ export function sshKeygenSigner(options: { vars: Vars; terminal: boolean; io: Io
         if (failure !== undefined) throw new Failure(`The key ${key.path} did not sign: ${failure}`)
         return readFileSync(message + '.sig', 'utf8')
       } finally {
+        if (stop) for (const signal of STOP_SIGNALS) process.off(signal, stop)
         rmSync(dir, { recursive: true, force: true })
+        // After a signal the program ends here, with the usual exit code of that signal.
+        if (stopped !== undefined) process.exit(stopped)
       }
     },
   }

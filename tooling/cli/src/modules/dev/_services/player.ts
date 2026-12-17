@@ -1,5 +1,5 @@
 import { lstatSync } from 'node:fs'
-import { isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join, sep } from 'node:path'
 import { ROOT } from '../../../deps.ts'
 import { buildPlayer } from '../../distribution/_services/player.ts'
 import { Failure } from '../../shared/_domain/failure.ts'
@@ -14,7 +14,14 @@ type Found = { folder: string; checkout: boolean }
 
 const hasPages = (folder: string) => lstatSync(join(folder, 'index.html'), { throwIfNoEntry: false })?.isFile() === true
 
-function locate(vars: Readonly<Record<string, string | undefined>>): Found | undefined {
+/** The end of the path of this source file. The bundle runs as bin/xpscapes.mjs and never ends so. */
+const SOURCE = sep + join('modules', 'dev', '_services', 'player.ts')
+
+/**
+ * `file` is the running file. Only this source file in a checkout looks for the checkout. An installed tool never
+ * looks above its install folder: another person may write there.
+ */
+function locate(vars: Readonly<Record<string, string | undefined>>, file: string): Found | undefined {
   const chosen = vars.XPSCAPES_PLAYER
   if (chosen !== undefined) {
     if (!isAbsolute(chosen) || !hasPages(chosen))
@@ -22,8 +29,9 @@ function locate(vars: Readonly<Record<string, string | undefined>>): Found | und
     return { folder: chosen, checkout: false }
   }
   // The installed tool: bin/xpscapes.mjs beside player/. In the bundle this folder is bin/.
-  const installed = join(import.meta.dirname, '..', 'player')
+  const installed = join(dirname(file), '..', 'player')
   if (hasPages(installed)) return { folder: installed, checkout: false }
+  if (!file.endsWith(SOURCE)) return undefined
   // A checkout of the project builds the pages on demand, into the dist folder of the tool.
   if (lstatSync(join(ROOT, 'apps', 'player', 'vite.config.ts'), { throwIfNoEntry: false })?.isFile())
     return { folder: join(ROOT, 'tooling', 'cli', 'dist', 'player'), checkout: true }
@@ -31,8 +39,11 @@ function locate(vars: Readonly<Record<string, string | undefined>>): Found | und
 }
 
 /** The folder of the player pages, or nothing when this install has no player. */
-export function findPlayer(vars: Readonly<Record<string, string | undefined>>): string | undefined {
-  return locate(vars)?.folder
+export function findPlayer(
+  vars: Readonly<Record<string, string | undefined>>,
+  file = import.meta.filename,
+): string | undefined {
+  return locate(vars, file)?.folder
 }
 
 /** The folder of the player pages. A checkout builds them when they are missing or when `rebuild` is true. */
@@ -40,8 +51,9 @@ export async function ensurePlayer(
   vars: Readonly<Record<string, string | undefined>>,
   io: Io,
   rebuild: boolean,
+  file = import.meta.filename,
 ): Promise<string> {
-  const found = locate(vars)
+  const found = locate(vars, file)
   if (!found) throw new Failure('The player files are missing from this install. Install the tool again.')
   if (!found.checkout) {
     if (rebuild)

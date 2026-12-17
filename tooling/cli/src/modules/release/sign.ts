@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import {
   MAX_BYTES,
@@ -15,7 +15,7 @@ import {
   type ReleaseSignature,
 } from '../../deps.ts'
 import { readKeyFile, type KeyFile } from '../identity/_domain/keys.ts'
-import { deviceKeys, loadIdentity, readCheckpoint, type Identity } from '../identity/_repo/home.ts'
+import { deviceKeys, loadIdentity, readCheckpoint, samePolicy, type Identity } from '../identity/_repo/home.ts'
 import { signChecked } from '../identity/_services/signer.ts'
 import { packFolder, packagePath, writePackage } from '../package/pack.ts'
 import { findScape, readProjectFile, writeProjectFile } from '../scape/_repo/folder.ts'
@@ -26,7 +26,7 @@ import { EXIT, Failure, reason, wrongUse } from '../shared/_domain/failure.ts'
 import { PERSON } from '../shared/_domain/shape.ts'
 import { jsonText, readJson, readLimited, writeNew, writeWhole } from '../shared/_services/files.ts'
 import { report } from '../shared/_services/io.ts'
-import { describe, nextRelease, suitesOf } from './_domain/release.ts'
+import { claimProblem, describe, nextRelease, suitesOf } from './_domain/release.ts'
 import { proofFromJson, proofToJson, type Proof } from './_schemas/proof.ts'
 import { sourceCommit } from './_services/source.ts'
 import { approvers, ownerLogs } from './_services/trust.ts'
@@ -35,21 +35,23 @@ const USAGE = `xpscapes sign [folder] [--with <person>]... [--key <file>]... [--
 xpscapes sign [folder] --proof <file> --package <file> [--key <file>]... [--json]
 
 The first form makes the next release of the Scape in this folder and approves it with your keys. It packs the
-files, names the last commit as the source and writes two files in releases/: the package and the proof.
+files, names the last commit as the source and writes two files in releases/: the package and the proof. The
+Scape folder must be the top folder of its own Git repository.
 
   --with <person>     Another owner who will also approve this release. The release names the head of their
                       key log, which you hold in your contacts. Send them the package and the proof.
-  --owner <person>    For the first release only: another owner of the project. You can give more than one.
-  --threshold <n>     For the first release only: how many owners must approve. The default is all of them.
+  --owner <person>    Before the first release only: another owner of the project. You can give more than one.
+  --threshold <n>     Before the first release only: how many owners must approve. The default is all of them.
   --key <file>        Sign with this device key, for example your second hardware key.
-  --allow-dirty       Sign although packed files differ from the last commit.
+  --allow-dirty       Sign although a packed file is not in the last commit as it is in the folder.
   --allow-faults      Sign although an entry has a fault.
 
 The second form adds your approval to a release that another owner made. Run it in your copy of the project.
 You approve exactly the package that you give: check it first.
 
 Before a key signs, the command shows what you approve. A hardware key then asks for its PIN and a touch. An
-agent key can never approve a release.`
+agent key can never approve a release. The command stores nothing about the release in your private folder:
+xpscapes verify with --accept, or xpscapes publish, remembers a release as the last one that you accepted.`
 
 const isHybrid = (type: string) => type.startsWith('ssh-mldsa44-ed25519')
 const short = (manifest: string) => manifest.slice('sha256:'.length, 'sha256:'.length + 12)
@@ -89,11 +91,8 @@ function chosenKeys(args: Args, env: Env, identity: Identity): KeyFile[] {
   })
 }
 
-/** The policy of the project. A policy that was changed by hand no longer has the ID that releases name. */
-function checkedPolicy(project: Project, me: string): OwnerPolicy {
-  const policy = project.policy
-  if (!policy)
-    throw new Failure('This project has no ownership policy yet. Its author makes it with the first xpscapes sign.')
+/** A policy that was changed by hand no longer has the ID that releases name. Only an owner approves. */
+function checkPolicy(policy: OwnerPolicy, me: string): OwnerPolicy {
   if (policyId(policy) !== policy.id)
     throw new Failure(
       'The ownership policy in xpscapes.json was changed by hand: its ID is not the hash of its content. ' +
@@ -104,6 +103,12 @@ function checkedPolicy(project: Project, me: string): OwnerPolicy {
   return policy
 }
 
+function projectPolicy(project: Project, me: string): OwnerPolicy {
+  if (!project.policy)
+    throw new Failure('This project has no ownership policy yet. Its author makes it with the first xpscapes sign.')
+  return checkPolicy(project.policy, me)
+}
+
 /**
  * The policy of a new project. It asks each owner for a post-quantum signature only when each owner has a
  * hybrid key of the same type: a suite that one owner cannot sign would make every release incomplete.
@@ -112,7 +117,7 @@ async function firstPolicy(args: Args, env: Env, identity: Identity): Promise<Ow
   const me = identity.config.person
   const others = args.texts('owner')
   for (const owner of others)
-    if (!PERSON.test(owner)) throw wrongUse(`${owner} is not the ID of a person (keylog1:...).`)
+    if (!PERSON.test(owner)) throw wrongUse('Give --owner the ID of a person: keylog1: and 64 hex digits.')
   const owners = [...new Set([me, ...others])]
   const threshold = wholeNumber(args.text('threshold'), 'threshold', 1, owners.length) ?? owners.length
   const { states, missing } = await ownerLogs(env.home, identity, { id: 'new', owners, threshold })
@@ -134,38 +139,54 @@ async function firstPolicy(args: Args, env: Env, identity: Identity): Promise<Ow
   return makePolicy({ owners, threshold, ...(shared ? { requiredSuites: [hybrid] } : {}) })
 }
 
+/** The folder of the packages and proofs. A link in its place would send the files somewhere else. */
+function releasesFolder(root: string): string {
+  const folder = join(root, 'releases')
+  if (lstatSync(folder, { throwIfNoEntry: false })?.isSymbolicLink())
+    throw new Failure(`${folder} is a symbolic link. Make it a plain folder.`)
+  return folder
+}
+
+function hasProof(root: string): boolean {
+  const folder = releasesFolder(root)
+  return existsSync(folder) && readdirSync(folder).some((name) => name.endsWith('.proof.json'))
+}
+
+const ACCEPT_HINT = (pack: string, proof: string) =>
+  `To remember it as the last release that you accepted: xpscapes verify ${pack} --proof ${proof} --accept`
+
 async function signNew(args: Args, env: Env): Promise<number> {
   const identity = await loadIdentity(env.home)
   const me = identity.config.person
   const root = findScape(resolve(env.cwd, args.positionals[0] ?? '.'))
-  let project = readProjectFile(root)
+  const project = readProjectFile(root)
   if (!project) throw new Failure('This Scape has no xpscapes.json. Run xpscapes new --here in its folder first.')
   const chosen = chosenKeys(args, env, identity)
+  const saved = readCheckpoint(env.home, project.project, project.branch)
 
-  if (!project.policy) {
-    project = { ...project, policy: await firstPolicy(args, env, identity) }
-    writeProjectFile(root, project)
-    const { owners, threshold } = project.policy!
-    env.io.err(
-      `Wrote the ownership policy to xpscapes.json: ${threshold} of ${owners.length} owners must approve a release.`,
-    )
-  } else if (args.texts('owner').length || args.text('threshold') !== undefined)
+  // The owners are chosen before the first release. After that, each release names the same policy.
+  const asksOwners = args.texts('owner').length > 0 || args.text('threshold') !== undefined
+  if (asksOwners && (saved !== undefined || hasProof(root)))
     throw wrongUse(
-      'This project has an ownership policy already. --owner and --threshold are for the first release only.',
+      'This project has a release already. --owner and --threshold are for the time before the first release: ' +
+        'this version of the tool cannot change the owners of a project.',
     )
-  const policy = checkedPolicy(project, me)
+  const made = asksOwners || !project.policy
+  const policy = made ? checkPolicy(await firstPolicy(args, env, identity), me) : projectPolicy(project, me)
+  samePolicy(saved, policy.id)
 
   const packed = await packFolder(root)
   if (packed.faults.length && !args.flag('allow-faults'))
     throw new Failure(
       ['Repair these entries, or add --allow-faults:', ...packed.faults.map((fault) => '  ' + fault)].join('\n'),
     )
-  const source = await sourceCommit(root, env.vars)
+  const source = await sourceCommit(root, env.vars, packed.paths)
   if (source.changed.length && !args.flag('allow-dirty'))
     throw new Failure(
       [
-        'These files differ from the last commit. Commit them, or add --allow-dirty:',
+        'The last commit does not hold these packed files as they are in the folder. Commit them, or add --allow-dirty:',
         ...source.changed.slice(0, 20).map((path) => '  ' + path),
+        ...(source.changed.length > 20 ? [`  and ${source.changed.length - 20} more`] : []),
       ].join('\n'),
     )
 
@@ -179,7 +200,6 @@ async function signNew(args: Args, env: Env): Promise<number> {
     signers.push({ person, keylog: state.head })
   }
 
-  const saved = readCheckpoint(env.home, project.project, project.branch)
   const checkpoint = saved && { id: saved.id, sequence: saved.sequence }
   const release = nextRelease({
     project: project.project,
@@ -194,12 +214,19 @@ async function signNew(args: Args, env: Env): Promise<number> {
   if (bytes.byteLength > MAX_RELEASE_BYTES) throw new Failure('The release record is too large.')
   const id = await recordId('stmt1', bytes)
   const packageFile = packagePath(root, packed.title, packed.id)
-  const proofFile = join(root, 'releases', `${slug(packed.title)}-r${release.sequence}-${short(packed.id)}.proof.json`)
+  const proofFile = join(
+    releasesFolder(root),
+    `${slug(packed.title)}-r${release.sequence}-${short(packed.id)}.proof.json`,
+  )
   if (existsSync(proofFile))
     throw new Failure(
       `A proof of release ${release.sequence} of this package is there already: ${proofFile}. Move it to sign again.`,
     )
 
+  if (made)
+    env.io.err(
+      `The ownership policy of this project: ${policy.threshold} of ${policy.owners.length} owners must approve a release.`,
+    )
   for (const line of describe(release, id, packed.title, policy)) env.io.err(line)
   env.io.err(`  Files     ${packed.paths.length} files, ${packed.data.byteLength} bytes`)
 
@@ -218,6 +245,8 @@ async function signNew(args: Args, env: Env): Promise<number> {
   const approved = await approvers(bytes, signatures, options)
   const complete = approved.length >= policy.threshold
 
+  // The policy goes into the project file only now: a refusal above leaves the folder as it was.
+  if (made) writeProjectFile(root, { ...project, policy })
   writePackage(packageFile, packed.data)
   writeNew(proofFile, jsonText(proofToJson({ bytes, signatures })))
   const shown = (file: string) => relative(env.cwd, file) || file
@@ -241,9 +270,11 @@ async function signNew(args: Args, env: Env): Promise<number> {
       `Signed release ${release.sequence}: ${id}`,
       `Package ${shown(packageFile)}`,
       `Proof   ${shown(proofFile)}`,
+      ...(made ? ['Wrote the ownership policy to xpscapes.json. Commit that file.'] : []),
       complete
-        ? 'The approval is complete. Check it with xpscapes verify, then send it with xpscapes publish.'
+        ? 'The approval is complete. xpscapes publish sends it to a node.'
         : `${approved.length} of ${policy.threshold} owners approved it. Send the package and the proof to the next owner, who runs: xpscapes sign --proof <file> --package <file>`,
+      ACCEPT_HINT(shown(packageFile), shown(proofFile)),
     ],
   )
   return 0
@@ -255,20 +286,26 @@ async function countersign(args: Args, env: Env): Promise<number> {
   if (!packagePathGiven) throw wrongUse('Give the package that you approve with --package <file>.')
   for (const name of ['with', 'owner'])
     if (args.texts(name).length) throw wrongUse(`--${name} is for a new release. Leave it out with --proof.`)
+  if (args.text('threshold') !== undefined)
+    throw wrongUse('--threshold is for a new release. Leave it out with --proof.')
+  for (const name of ['allow-dirty', 'allow-faults'])
+    if (args.flag(name)) throw wrongUse(`--${name} is for a new release. Leave it out with --proof.`)
+  const json = args.flag('json')
   const identity = await loadIdentity(env.home)
   const me = identity.config.person
   const root = findScape(resolve(env.cwd, args.positionals[0] ?? '.'))
   const project = readProjectFile(root)
   if (!project) throw new Failure('Run this command in your copy of the project: the folder with xpscapes.json.')
-  const policy = checkedPolicy(project, me)
+  const policy = projectPolicy(project, me)
   const chosen = chosenKeys(args, env, identity)
 
   const proofFile = resolve(env.cwd, proofPath)
+  const packageFile = resolve(env.cwd, packagePathGiven)
   let proof: Proof
   let manifest: string
   try {
     proof = proofFromJson(readJson(proofFile, MAX_PROOF, 'proof'))
-    manifest = (await unpack(readLimited(resolve(env.cwd, packagePathGiven), MAX_BYTES, 'package'))).id
+    manifest = (await unpack(readLimited(packageFile, MAX_BYTES, 'package'))).id
   } catch (error) {
     if (error instanceof Failure) throw error
     throw new Failure(`The proof or the package cannot be read: ${reason(error)}`)
@@ -277,6 +314,7 @@ async function countersign(args: Args, env: Env): Promise<number> {
   // Verify before parse: read the record only after a good signature of an owner that this person knows.
   const { states } = await ownerLogs(env.home, identity, policy)
   const saved = readCheckpoint(env.home, project.project, project.branch)
+  samePolicy(saved, policy.id)
   const checkpoint = saved && { id: saved.id, sequence: saved.sequence }
   const options = { logs: states, policy, ...(checkpoint ? { checkpoint } : {}), expected: { manifest } }
   const before = await verifyRelease(proof.bytes, proof.signatures, { ...options, policy: { ...policy, threshold: 1 } })
@@ -285,13 +323,18 @@ async function countersign(args: Args, env: Env): Promise<number> {
       `No owner that you know approved this release of this package: ${before.reason}`,
       before.status === 'cannot-verify' ? EXIT.unknown : EXIT.failed,
     )
+  const release = decodeRecord(proof.bytes) as unknown as Release
+  if (saved && before.freshness === 'newer')
+    throw new Failure(
+      `You accepted release ${saved.sequence} of this branch, and this is release ${release.sequence}. ` +
+        'Check each release between them first: xpscapes verify <package> --proof <file> --accept. Then approve this one.',
+    )
   if (checkpoint && before.freshness !== 'next' && before.freshness !== 'same')
     throw new Failure(
-      `This is not the release after the one that you accepted (${before.freshness}). Do not approve it.`,
+      `This release does not follow the release that you accepted (${before.freshness}). Do not approve it.`,
     )
-  const release = decodeRecord(proof.bytes) as unknown as Release
-  if (release.project !== project.project || release.branch !== project.branch)
-    throw new Failure('This release belongs to another project or branch.')
+  const problem = claimProblem(release, { project: project.project, branch: project.branch, policy })
+  if (problem) throw new Failure(`${problem} Do not approve it.`)
   const named = release.signers.find((signer) => signer.person === me)
   if (!named)
     throw new Failure(
@@ -302,9 +345,24 @@ async function countersign(args: Args, env: Env): Promise<number> {
       'The release names another head of your key log. Ask its author to sign again with your current key log.',
     )
 
-  const shownProof = relative(env.cwd, proofFile) || proofFile
-  if ((await approvers(proof.bytes, proof.signatures, options)).includes(me)) {
-    env.io.err('You approved this release already. Nothing changed.')
+  const shown = (file: string) => relative(env.cwd, file) || file
+  const done = await approvers(proof.bytes, proof.signatures, options)
+  if (done.includes(me)) {
+    report(
+      env.io,
+      json,
+      {
+        release: before.id,
+        sequence: release.sequence,
+        manifest,
+        proof: proofFile,
+        approved: done,
+        threshold: policy.threshold,
+        complete: done.length >= policy.threshold,
+        changed: false,
+      },
+      ['You approved this release already. Nothing changed.'],
+    )
     return 0
   }
   for (const line of describe(release, before.id!, undefined, policy)) env.io.err(line)
@@ -320,7 +378,7 @@ async function countersign(args: Args, env: Env): Promise<number> {
   writeWhole(proofFile, jsonText(proofToJson({ bytes: proof.bytes, signatures })), 0o644)
   report(
     env.io,
-    args.flag('json'),
+    json,
     {
       release: before.id,
       sequence: release.sequence,
@@ -329,12 +387,14 @@ async function countersign(args: Args, env: Env): Promise<number> {
       approved,
       threshold: policy.threshold,
       complete,
+      changed: true,
     },
     [
-      `Added your approval to ${shownProof}`,
+      `Added your approval to ${shown(proofFile)}`,
       complete
-        ? 'The approval is complete. Check it with xpscapes verify, then send it with xpscapes publish.'
+        ? 'The approval is complete. xpscapes publish sends it to a node.'
         : `${approved.length} of ${policy.threshold} owners approved it. Send the proof to the next owner.`,
+      ACCEPT_HINT(shown(packageFile), shown(proofFile)),
     ],
   )
   return 0

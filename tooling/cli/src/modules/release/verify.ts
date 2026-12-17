@@ -1,13 +1,20 @@
 import { resolve } from 'node:path'
 import { MAX_BYTES, MAX_PROOF, openRelease, playback, readIdeas, unpack } from '../../deps.ts'
-import { hasIdentity, loadIdentity, readCheckpoint, writeCheckpoint } from '../identity/_repo/home.ts'
+import {
+  POLICY_CHANGED,
+  hasIdentity,
+  loadIdentity,
+  readCheckpoint,
+  writeCheckpoint,
+  type Checkpoint,
+} from '../identity/_repo/home.ts'
 import { findScape, readProjectFile } from '../scape/_repo/folder.ts'
-import { readArgs } from '../shared/args.ts'
-import { text } from '../shared/_domain/bytes.ts'
+import { readArgs, type Args } from '../shared/args.ts'
 import type { Command, Env } from '../shared/_domain/env.ts'
 import { EXIT, Failure, reason, wrongUse } from '../shared/_domain/failure.ts'
+import { plain } from '../shared/_domain/plain.ts'
 import { MANIFEST } from '../shared/_domain/shape.ts'
-import { readLimited } from '../shared/_services/files.ts'
+import { readJson, readLimited, readText } from '../shared/_services/files.ts'
 import { report } from '../shared/_services/io.ts'
 import { trustFromJson, trustToJson, type Trust } from './_schemas/proof.ts'
 import { ownerLogs } from './_services/trust.ts'
@@ -20,14 +27,14 @@ source you trust named. It cannot tell you who made the package.
 
 The second form checks the approval of the owners. The proof comes from the author. The trust file is YOURS:
 it names the project, the branch, the owners and the key logs that you accept. A trust file from a stranger can
-name anyone as the owner. In your own project folder you can leave --trust out: the command then uses
-xpscapes.json, your key log and the key logs of your contacts.
+name anyone as the owner. In the folder of a project that you own, you can leave --trust out: the command then
+uses xpscapes.json, your key log and the key logs of your contacts. In any other folder you must give --trust.
 
 The answer is one of: verified, invalid, cannot verify. Freshness is a separate answer: a file cannot prove that
 no newer release exists.
 
   --accept    Remember this release as the last one that you accepted for this branch. A later check then
-              accepts only this release or the next one, and refuses an older one.
+              accepts only this release or the next one, under the same owners. It refuses an older release.
 
 Exit code: 0 verified or whole, 1 invalid, 3 cannot verify.`
 
@@ -37,7 +44,12 @@ const FRESHNESS: Record<string, string> = {
   next: 'This is the next release after the one that you accepted.',
 }
 
-/** The trust of a person for their own project: the project file, their key log and those of their contacts. */
+const invalid = (why: string) => new Failure('invalid: ' + why)
+
+/**
+ * The trust of a person for a project that they own: the project file, their key log and those of their
+ * contacts. A folder from a stranger names the owners that the stranger chose, so it is no trust of the reader.
+ */
 async function ownTrust(env: Env): Promise<Trust> {
   const refusal = 'Give your trust file with --trust <file>. It names the owners and the key logs that you accept.'
   let root: string
@@ -49,64 +61,77 @@ async function ownTrust(env: Env): Promise<Trust> {
   const project = readProjectFile(root)
   if (!project?.policy) throw wrongUse(refusal)
   const identity = hasIdentity(env.home) ? await loadIdentity(env.home) : undefined
+  if (!identity || !project.policy.owners.includes(identity.config.person))
+    throw wrongUse('The project in this folder is not yours: its policy does not name you as an owner. ' + refusal)
   const { logs } = await ownerLogs(env.home, identity, project.policy)
   return { project: project.project, branch: project.branch, policy: project.policy, logs }
 }
 
-export const run: Command = async (argv, env) => {
-  const args = readArgs(
-    argv,
-    env.io,
-    USAGE,
-    { proof: { type: 'string' }, trust: { type: 'string' }, pin: { type: 'string' }, accept: { type: 'boolean' } },
-    { min: 1, max: 1 },
-  )
-  if (!args) return 0
-  const json = args.flag('json')
+/**
+ * The checkpoint for a check: the newer one of the trust file and the private folder. An old trust file must
+ * never make the reader accept an older release than one that they accepted already.
+ */
+function newer(
+  stored: Checkpoint | undefined,
+  given: Trust['checkpoint'],
+): { id: string; sequence: number } | undefined {
+  const kept = stored && { id: stored.id, sequence: stored.sequence }
+  if (!kept || !given) return kept ?? given
+  if (kept.sequence === given.sequence && kept.id !== given.id)
+    throw invalid(
+      `Your trust file and your private folder name two different releases ${kept.sequence} of this branch: a conflict.`,
+    )
+  return given.sequence > kept.sequence ? given : kept
+}
+
+async function verify(args: Args, env: Env, json: boolean): Promise<number> {
   const pin = args.text('pin')
   if (pin !== undefined && !MANIFEST.test(pin)) throw wrongUse('Give --pin the full digest: sha256: and 64 hex digits.')
-  const data = readLimited(resolve(env.cwd, args.positionals[0]!), MAX_BYTES, 'package')
   const proofPath = args.text('proof')
+  if (proofPath === undefined && (args.text('trust') !== undefined || args.flag('accept')))
+    throw wrongUse('--trust and --accept go with --proof: without a proof there is no approval to check.')
+  const data = readLimited(resolve(env.cwd, args.positionals[0]!), MAX_BYTES, 'package')
 
   if (proofPath === undefined) {
-    if (args.text('trust') !== undefined || args.flag('accept'))
-      throw wrongUse('--trust and --accept go with --proof: without a proof there is no approval to check.')
+    let item: Awaited<ReturnType<typeof unpack>>
     try {
-      const item = await unpack(data, pin)
+      item = await unpack(data, pin)
       await readIdeas(item.files)
       if (item.book === undefined) playback(item).close()
-      report(
-        env.io,
-        json,
-        { status: 'whole', manifest: item.id, files: item.files.size, pinMatched: pin !== undefined },
-        [
-          `The package is whole: ${item.files.size} files.`,
-          `Manifest ${item.id}`,
-          pin === undefined
-            ? 'No approval was checked. Compare the manifest with a value from a source that you trust, or give --proof.'
-            : 'The manifest is the one that you gave with --pin. No approval of an owner was checked.',
-        ],
-      )
-      return EXIT.ok
     } catch (error) {
-      throw new Failure(`invalid: ${reason(error)}`)
+      throw invalid(reason(error))
     }
+    report(
+      env.io,
+      json,
+      { status: 'whole', manifest: item.id, files: item.files.size, pinMatched: pin !== undefined },
+      [
+        `The package is whole: ${item.files.size} files.`,
+        `Manifest ${item.id}`,
+        pin === undefined
+          ? 'No approval was checked. Compare the manifest with a value from a source that you trust, or give --proof.'
+          : 'The manifest is the one that you gave with --pin. No approval of an owner was checked.',
+      ],
+    )
+    return EXIT.ok
   }
 
-  const proofText = text(readLimited(resolve(env.cwd, proofPath), MAX_PROOF, 'proof'))
+  const proofText = readText(resolve(env.cwd, proofPath), MAX_PROOF, 'proof')
   const trustPath = args.text('trust')
   let trust: Trust
   if (trustPath === undefined) trust = await ownTrust(env)
   else
     try {
-      trust = trustFromJson(JSON.parse(text(readLimited(resolve(env.cwd, trustPath), MAX_PROOF, 'trust file'))))
+      trust = trustFromJson(readJson(resolve(env.cwd, trustPath), MAX_PROOF, 'trust file'))
     } catch (error) {
       if (error instanceof Failure) throw error
       throw new Failure(`The trust file cannot be read: ${reason(error)}`)
     }
-  // A checkpoint in the trust file wins. Else the one that this person stored with --accept.
+
+  // A release under other owners never follows a release that this person accepted.
   const stored = readCheckpoint(env.home, trust.project, trust.branch)
-  const checkpoint = trust.checkpoint ?? (stored && { id: stored.id, sequence: stored.sequence })
+  if (stored?.policy !== undefined && stored.policy !== trust.policy.id) throw invalid(POLICY_CHANGED)
+  const checkpoint = newer(stored, trust.checkpoint)
   const trustText = JSON.stringify(trustToJson({ ...trust, ...(checkpoint ? { checkpoint } : {}) }))
 
   let opened: Awaited<ReturnType<typeof openRelease>>
@@ -114,11 +139,15 @@ export const run: Command = async (argv, env) => {
     opened = await openRelease(data, proofText, trustText, pin)
   } catch (error) {
     const why = reason(error)
-    const unknown = why.startsWith('cannot-verify')
-    const status = unknown ? 'cannot verify' : 'invalid'
-    const detail = why.replace(/^(cannot-verify|invalid) — /, '')
-    if (json) env.io.out(JSON.stringify({ status, reason: detail, accepted: false }, null, 2))
-    throw new Failure(`${status}: ${detail}`, unknown ? EXIT.unknown : EXIT.failed)
+    if (why.startsWith('cannot-verify'))
+      throw new Failure('cannot verify: ' + plain(why.replace(/^cannot-verify — /, '')), EXIT.unknown)
+    if (checkpoint && why === 'Missing chain from the last accepted release.')
+      throw new Failure(
+        `cannot verify: You accepted release ${checkpoint.sequence} of this branch, and this release is not the next one. ` +
+          'Get each release between them and check it with --accept first.',
+        EXIT.unknown,
+      )
+    throw invalid(plain(why.replace(/^invalid — /, '')))
   }
   const { release, project, branch, item } = opened
   const freshness = checkpoint ? release.freshness : 'unknown'
@@ -129,6 +158,7 @@ export const run: Command = async (argv, env) => {
       sequence: release.sequence,
       manifest: item.id,
       updatedAt: env.now().toISOString(),
+      policy: trust.policy.id,
     })
     accepted = true
   }
@@ -147,11 +177,11 @@ export const run: Command = async (argv, env) => {
       accepted,
     },
     [
-      `verified: release ${release.sequence} of ${project} (${branch})`,
+      `verified: release ${release.sequence} of ${plain(project)} (${plain(branch)})`,
       `Release  ${release.id}`,
       `Manifest ${item.id}`,
       trustPath === undefined
-        ? 'The owners are those of xpscapes.json in this folder.'
+        ? 'The owners are those of xpscapes.json in this folder. You are one of them.'
         : 'The owners are those of your trust file.',
       `Freshness: ${freshness}. ${FRESHNESS[freshness] ?? ''}`,
       accepted
@@ -160,4 +190,29 @@ export const run: Command = async (argv, env) => {
     ],
   )
   return EXIT.ok
+}
+
+export const run: Command = async (argv, env) => {
+  const args = readArgs(
+    argv,
+    env.io,
+    USAGE,
+    { proof: { type: 'string' }, trust: { type: 'string' }, pin: { type: 'string' }, accept: { type: 'boolean' } },
+    { min: 1, max: 1 },
+  )
+  if (!args) return 0
+  const json = args.flag('json')
+  try {
+    return await verify(args, env, json)
+  } catch (error) {
+    // A program that reads the result gets one JSON value for each answer, also for a refusal.
+    if (json && error instanceof Failure && error.exit !== EXIT.usage) {
+      const unknown = error.exit === EXIT.unknown
+      const why = error.message.replace(/^(invalid|cannot verify): /, '')
+      env.io.out(
+        JSON.stringify({ status: unknown ? 'cannot verify' : 'invalid', reason: why, accepted: false }, null, 2),
+      )
+    }
+    throw error
+  }
 }

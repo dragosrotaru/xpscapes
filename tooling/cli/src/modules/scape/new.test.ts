@@ -18,6 +18,17 @@ beforeEach(() => {
 })
 afterEach(() => t.cleanup())
 
+/** Programs and features of this computer. A test that needs one that is absent says "skipped". */
+const hasGit = (() => {
+  try {
+    execFileSync('git', ['--version'], { stdio: 'ignore' })
+    return true
+  } catch {
+    return false
+  }
+})()
+const hasMlDsa = (await hybridKey()) !== undefined
+
 const run = (...argv: string[]) => start(['new', ...argv], t.env)
 const json = () => JSON.parse(t.io.stdout.join('\n'))
 const errors = () => t.io.stderr.join('\n')
@@ -119,6 +130,26 @@ describe('xpscapes new <folder>', () => {
     expect(out).toContain('xpscapes sign')
   })
 
+  it('prints a folder name that starts with a hyphen as a path, so that cd takes no option', async () => {
+    expect(await run('--no-git', '--', '-dash')).toBe(0)
+    expect(existsSync(join(t.dir, '-dash', 'scape.pal'))).toBe(true)
+    const out = t.io.stdout.join('\n')
+    expect(out).toContain('  cd ./-dash\n')
+    expect(out).not.toContain('cd -dash')
+    t.io.stdout.length = 0
+    expect(await run('--no-git', '--', '-two words')).toBe(0)
+    expect(t.io.stdout.join('\n')).toContain("  cd './-two words'\n")
+  })
+
+  it('prints a folder name that starts with a plus as a path, so that zsh does not read a folder stack entry', async () => {
+    // zsh reads `cd +1` and `cd '+1'` as the first entry of the folder stack. Quotes do not change that.
+    expect(await run('--no-git', '--', '+1')).toBe(0)
+    expect(existsSync(join(t.dir, '+1', 'scape.pal'))).toBe(true)
+    const out = t.io.stdout.join('\n')
+    expect(out).toContain("  cd './+1'\n")
+    expect(out).not.toMatch(/cd '?\+1/)
+  })
+
   it('makes the missing parent folders and takes an empty folder', async () => {
     expect(await run('a/b/deep', '--no-git')).toBe(0)
     expect(existsSync(join(t.dir, 'a', 'b', 'deep', 'scape.pal'))).toBe(true)
@@ -171,7 +202,7 @@ describe('xpscapes new <folder>', () => {
     expect(existsSync(join(t.dir, 'three'))).toBe(false)
   })
 
-  it('runs git init and makes no commit', async () => {
+  it.runIf(hasGit)('runs git init and makes no commit', async () => {
     expect(await run('with-git', '--json')).toBe(0)
     const folder = join(t.dir, 'with-git')
     expect(json().git).toBe(true)
@@ -213,8 +244,7 @@ describe('xpscapes new <folder>', () => {
     expect(json().policy).toEqual(policy)
   })
 
-  it('needs the hybrid suite when the head of the key log has a hybrid device', async () => {
-    if (!(await hybridKey())) return
+  it.runIf(hasMlDsa)('needs the hybrid suite when the head of the key log has a hybrid device', async () => {
     const { person, hybridType } = await saveTestIdentity(true)
     expect(await run('hybrid', '--no-git')).toBe(0)
     const policy = readProjectFile(join(t.dir, 'hybrid'))!.policy!

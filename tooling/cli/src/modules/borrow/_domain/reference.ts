@@ -1,5 +1,6 @@
 import { NAME } from '../../../deps.ts'
 import { sameBytes, sha256Hex, text, utf8 } from '../../shared/_domain/bytes.ts'
+import { hasControl } from '../../shared/_domain/plain.ts'
 import { CLOSURE, MANIFEST, STATEMENT, matching, record, string, whole } from '../../shared/_domain/shape.ts'
 
 /**
@@ -64,6 +65,13 @@ export function recordName(bytes: Uint8Array): string {
   return `borrow-${sha256Hex(bytes)}.json`
 }
 
+/** A name of a project or a branch. The list prints it, so a control character is refused. */
+function label(input: unknown, name: string): string {
+  const value = string(input, name, 512)
+  if (hasControl(value)) throw Error(`The field ${name} holds a control character.`)
+  return value
+}
+
 /** The fields of a record, with each value checked. */
 function fields(input: unknown): Reference {
   const head = record(
@@ -96,8 +104,8 @@ function fields(input: unknown): Reference {
   return {
     mode: '@dynamic',
     ...selection,
-    project: string(r.project, 'project', 512),
-    branch: string(r.branch, 'branch', 512),
+    project: label(r.project, 'project'),
+    branch: label(r.branch, 'branch'),
     release: matching(r.release, 'release', STATEMENT),
     sequence: whole(r.sequence, 'sequence', 0),
   }
@@ -144,18 +152,19 @@ export function describeReference(reference: Reference): string[] {
 }
 
 /**
- * The record with the highest sequence of the same project, branch and entry. The shared reader then accepts
- * only the same release or its direct successor.
+ * The record with the highest sequence of the same project and branch. With `entry`, only a record of that entry
+ * counts: the shared reader then accepts only the same release or its direct successor.
  */
 export function latestDynamic(
   references: readonly Reference[],
   project: string,
   branch: string,
-  entry: string,
+  entry?: string,
 ): DynamicReference | undefined {
   let latest: DynamicReference | undefined
   for (const item of references) {
-    if (item.mode !== '@dynamic' || item.project !== project || item.branch !== branch || item.entry !== entry) continue
+    if (item.mode !== '@dynamic' || item.project !== project || item.branch !== branch) continue
+    if (entry !== undefined && item.entry !== entry) continue
     if (!latest || item.sequence > latest.sequence) latest = item
   }
   return latest

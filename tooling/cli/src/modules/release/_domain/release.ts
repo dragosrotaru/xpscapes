@@ -1,4 +1,5 @@
 import type { OwnerPolicy, Release } from '../../../deps.ts'
+import { plain } from '../../shared/_domain/plain.ts'
 
 /** What a new release names. The owners approve exactly these facts. */
 export type ReleaseFacts = {
@@ -38,17 +39,42 @@ export function suitesOf(headSuites: readonly string[], policy: OwnerPolicy): st
   return [...new Set([...headSuites, ...(policy.requiredSuites ?? [])])]
 }
 
-/** The lines that tell a person what they are about to approve. */
+/**
+ * The lines that tell a person what they are about to approve. Each text of the record passes through `plain`,
+ * so a record from another owner cannot write over a line.
+ */
 export function describe(release: Release, id: string, title: string | undefined, policy: OwnerPolicy): string[] {
   return [
-    `Release ${release.sequence}${title ? ' of ' + title : ''}`,
-    `  ID        ${id}`,
-    `  Project   ${release.project}`,
-    `  Branch    ${release.branch}`,
-    `  Package   ${release.manifest}`,
-    `  Source    ${release.commit.algorithm}:${release.commit.id}`,
-    `  Previous  ${release.previous ?? 'none: this is the first release'}`,
-    `  Policy    ${policy.threshold} of ${policy.owners.length} owners (${policy.id})`,
-    ...release.signers.map((s) => `  Signer    ${s.person}`),
+    `Release ${release.sequence}${title ? ' of ' + plain(title) : ''}`,
+    `  ID        ${plain(id)}`,
+    `  Project   ${plain(release.project)}`,
+    `  Branch    ${plain(release.branch)}`,
+    `  Package   ${plain(release.manifest)}`,
+    `  Source    ${release.commit.algorithm}:${plain(release.commit.id)}`,
+    `  Previous  ${release.previous === null ? 'none: this is the first release' : plain(release.previous)}`,
+    `  Policy    ${policy.threshold} of ${policy.owners.length} owners (${plain(policy.id)})`,
+    ...(release.policyVersion === undefined ? [] : [`  Policy version  ${release.policyVersion}`]),
+    ...(release.resolves
+      ? [`  Resolves a conflict of  ${release.resolves.map((item) => plain(item)).join(' and ')}`]
+      : []),
+    ...release.signers.map(
+      (s) => `  Signer    ${plain(s.person)}${policy.owners.includes(s.person) ? '' : '  (NOT an owner)'}`,
+    ),
   ]
+}
+
+/**
+ * What a reader checks beyond the signatures. A release that passes the signatures and fails here would be
+ * refused by each reader later, so no owner must approve it and no node must get it.
+ */
+export function claimProblem(
+  release: Release,
+  expected: { project: string; branch: string; policy: OwnerPolicy },
+): string | undefined {
+  if (release.project !== expected.project || release.branch !== expected.branch)
+    return 'This release belongs to another project or branch.'
+  if (release.policy !== expected.policy.id) return 'The release claims another ownership policy.'
+  if (release.policyVersion !== expected.policy.version)
+    return 'The release names another version of the ownership policy.'
+  return undefined
 }

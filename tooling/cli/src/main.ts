@@ -7,6 +7,8 @@
  */
 import type { Command, Env } from './modules/shared/_domain/env.ts'
 import { EXIT, Failure, reason, wrongUse } from './modules/shared/_domain/failure.ts'
+import { plain } from './modules/shared/_domain/plain.ts'
+import { processIo, type Io } from './modules/shared/_services/io.ts'
 import { VERSION } from './version.ts'
 
 type Entry = { summary: string; load: () => Promise<{ run: Command }> }
@@ -63,6 +65,12 @@ export function usage(): string {
     ...Object.entries(COMMANDS).map(([name, { summary }]) => `  ${name.padEnd(width)}  ${summary}`),
     '',
     'Run xpscapes <command> --help for the options of a command.',
+    '',
+    'Settings of the environment:',
+    '  XPSCAPES_HOME        Your private folder. The default is .xpscapes in your home folder.',
+    '  XPSCAPES_SSH_KEYGEN  The ssh-keygen program that signs. The default is the first one in PATH.',
+    '  XPSCAPES_PLAYER      A folder with the built pages of the player, for xpscapes dev.',
+    '  XPSCAPES_DEBUG       Set it to see the details of a fault of the tool itself.',
   ].join('\n')
 }
 
@@ -82,17 +90,48 @@ export async function main(argv: readonly string[], env: Env): Promise<number> {
   return (await command.load()).run(rest, env)
 }
 
-/** Runs a command line and turns a refusal into a message and an exit code. */
-export async function start(argv: readonly string[], env: Env): Promise<number> {
+/** The errors of the file system that a wrong path or a wrong permission causes, with the reason for a person. */
+const FILE_ERRORS: Readonly<Record<string, string>> = {
+  ENOENT: 'it is not there',
+  EISDIR: 'it is a folder, not a file',
+  ENOTDIR: 'a part of the path is a file, not a folder',
+  EACCES: 'you have no permission for it',
+  EPERM: 'the system does not permit this change',
+  ELOOP: 'it has too many symbolic links',
+  ENAMETOOLONG: 'the path is too long',
+}
+
+/** One line for an error of the file system that a person causes. Nothing for another error. */
+export function fileProblem(error: unknown): string | undefined {
+  if (!(error instanceof Error)) return undefined
+  const { code, path } = error as NodeJS.ErrnoException
+  if (code === undefined || !Object.hasOwn(FILE_ERRORS, code) || typeof path !== 'string') return undefined
+  return `The tool cannot use ${plain(path)}: ${FILE_ERRORS[code]}.`
+}
+
+/**
+ * Runs a command line and turns a refusal into a message and an exit code. `env` can be a function that makes
+ * the surroundings: then its refusal is reported in the same way, on the stderr of this process.
+ */
+export async function start(argv: readonly string[], env: Env | (() => Env)): Promise<number> {
+  let io: Io = typeof env === 'function' ? processIo : env.io
   try {
-    return await main(argv, env)
+    const ready = typeof env === 'function' ? env() : env
+    io = ready.io
+    return await main(argv, ready)
   } catch (error) {
     if (error instanceof Failure) {
-      env.io.err(error.message)
+      io.err(error.message)
       return error.exit
     }
-    const detail = env.vars.XPSCAPES_DEBUG && error instanceof Error && error.stack ? error.stack : reason(error)
-    env.io.err('xpscapes stopped on a fault: ' + detail)
+    const problem = fileProblem(error)
+    if (problem !== undefined) {
+      io.err(problem)
+      return EXIT.failed
+    }
+    const vars = typeof env === 'function' ? process.env : env.vars
+    const detail = vars.XPSCAPES_DEBUG && error instanceof Error && error.stack ? error.stack : reason(error)
+    io.err('xpscapes stopped on a fault: ' + detail)
     return EXIT.failed
   }
 }

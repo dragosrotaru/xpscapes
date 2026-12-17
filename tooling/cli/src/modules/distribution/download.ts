@@ -12,7 +12,7 @@ import { readTree } from './_repo/tree.ts'
 import { bundle } from './_services/bundle.ts'
 import { buildPages } from './_services/player.ts'
 import { tarGzip, type TarEntry } from './_services/tar.ts'
-import { keepingLogger } from './_services/vite.ts'
+import { keepingLogger } from './_services/logger.ts'
 
 /**
  * The download of the tool: one archive that a person installs with `npm install -g`, and that runs with no
@@ -41,7 +41,7 @@ export async function makeDownload(outDir: string): Promise<Download> {
     const program = join(work, 'xpscapes.mjs')
     await bundle(program, logger)
     const player = join(work, 'player')
-    await buildPages(player, logger)
+    await buildPages(player, { logger, forDownload: true })
     const entries: TarEntry[] = [
       { path: 'package/package.json', data: utf8(jsonText(packageJson(VERSION))), mode: 0o644 },
       { path: 'package/README.md', data: readLimited(README, MAX_README, 'README'), mode: 0o644 },

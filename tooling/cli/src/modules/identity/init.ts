@@ -3,12 +3,13 @@ import { resolve } from 'node:path'
 import { KEYLOG_NAMESPACE, encodeEntry, fingerprint, readPublicKey, verifyLog, type Signed } from '../../deps.ts'
 import { readArgs } from '../shared/args.ts'
 import type { Command, Env } from '../shared/_domain/env.ts'
-import { Failure } from '../shared/_domain/failure.ts'
+import { Failure, reason, wrongUse } from '../shared/_domain/failure.ts'
+import { hasControl } from '../shared/_domain/plain.ts'
 import { report } from '../shared/_services/io.ts'
 import { inceptionEntry } from './_domain/entry.ts'
 import { readKeyFile, readPublicFile, type KeyFile } from './_domain/keys.ts'
 import { deviceKeys, hasIdentity, identityFiles, loadIdentity, saveIdentity } from './_repo/home.ts'
-import { nodeAddress, type IdentityConfig } from './_schemas/config.ts'
+import { nodeAddress, readConfig, type IdentityConfig } from './_schemas/config.ts'
 import { signChecked } from './_services/signer.ts'
 
 const USAGE = `xpscapes init --key <file> --recovery <public key file> [options]
@@ -22,7 +23,7 @@ Makes your identity. Its ID is the hash of the first entry of your key log, so i
   --pq <file>         A hybrid post-quantum key file (ssh-keygen -t mldsa44-ed25519 -f <file>).
   --recovery <file>   The PUBLIC key of a key that you keep away from this computer. Only this key can change
                       your key log later, for example after you lose a device. You can give more than one.
-  --label <text>      A name for you on this computer.
+  --label <text>      A name for you on this computer: 1 to 100 characters on one line.
   --node <address>    A node that you publish to. You can give more than one.
   --software          Accept a key file in place of a hardware key. Such an identity cannot prove that a
                       person signed.
@@ -32,6 +33,24 @@ Each device key signs the first entry once. A hardware key asks for its PIN and 
 key or a PIN, and the private folder ($XPSCAPES_HOME, or .xpscapes in your home folder) holds neither.`
 
 const isHybrid = (key: { type: string }) => key.type.startsWith('ssh-mldsa44-ed25519')
+
+const MAX_LABEL = 100
+
+/** The reason why a text cannot be the label, or nothing when it can. */
+function labelProblem(label: string): string | undefined {
+  if (!label.trim()) return 'The label is empty.'
+  if ([...label].length > MAX_LABEL) return `The label is longer than ${MAX_LABEL} characters.`
+  if (hasControl(label)) return 'The label holds a line break or a control character.'
+  return undefined
+}
+
+/** The label from --label. With no --label, the name of the user, or "me" when that name cannot be a label. */
+function readLabel(given: string | undefined, user: string | undefined): string {
+  if (given === undefined) return user !== undefined && !labelProblem(user) ? user : 'me'
+  const problem = labelProblem(given)
+  if (problem) throw wrongUse(`${problem} Give --label 1 to ${MAX_LABEL} characters on one line.`)
+  return given
+}
 
 async function print(line: string): Promise<string> {
   return fingerprint(readPublicKey(line).blob)
@@ -96,6 +115,8 @@ export const run: Command = async (argv, env) => {
   const at = (path: string) => resolve(env.cwd, path)
   const primaryPath = args.text('key')
   if (!primaryPath) throw new Failure('Give your key with --key <file>.\n\n' + USAGE, 2)
+  if (!args.texts('recovery').length)
+    throw new Failure('Give the public part of a recovery key with --recovery <file>.\n\n' + USAGE, 2)
   const software = args.flag('software')
 
   const primary = readKeyFile(at(primaryPath))
@@ -130,6 +151,22 @@ export const run: Command = async (argv, env) => {
     }
   })
 
+  const label = readLabel(args.text('label'), env.vars.USER)
+  const draft: IdentityConfig = {
+    person: 'keylog1:' + '0'.repeat(64),
+    label,
+    primaryKeyPath: primary.path,
+    ...(backup ? { backupKeyPath: backup.path } : {}),
+    ...(pq ? { pqKeyPath: pq.path } : {}),
+    nodes,
+  }
+  // The identity file is checked before the first signature, so that a refusal costs no touch and writes nothing.
+  try {
+    readConfig(draft)
+  } catch (error) {
+    throw wrongUse(`The identity cannot be saved with these arguments: ${reason(error)}`)
+  }
+
   const devices: KeyFile[] = [primary, ...(backup ? [backup] : []), ...(pq ? [pq] : [])]
   const entry = await inceptionEntry(
     devices.map((key) => key.line),
@@ -144,6 +181,11 @@ export const run: Command = async (argv, env) => {
     env.io.err(`The private part of a recovery key is on this computer: ${path}. Move it to a safe place soon.`)
   env.io.err('Keep each recovery key away from this computer. Each device now signs the first entry once.')
   if (!pq) env.io.err('You gave no hybrid key (--pq): your releases will have no post-quantum signature.')
+  else
+    env.io.err(
+      'The hybrid key (--pq) is a key file. It adds a post-quantum signature. It cannot prove that a person ' +
+        'signed. Protect it with a passphrase.',
+    )
 
   const signatures: string[] = []
   for (const key of devices) signatures.push(await signChecked(env.signer, key, KEYLOG_NAMESPACE, bytes))
@@ -151,14 +193,7 @@ export const run: Command = async (argv, env) => {
   const result = await verifyLog(log)
   if (result.status !== 'valid') throw new Failure(`The new key log does not pass its own check: ${result.reason}`)
 
-  const config: IdentityConfig = {
-    person: result.state.person,
-    label: args.text('label') ?? env.vars.USER ?? 'me',
-    primaryKeyPath: primary.path,
-    ...(backup ? { backupKeyPath: backup.path } : {}),
-    ...(pq ? { pqKeyPath: pq.path } : {}),
-    nodes,
-  }
+  const config: IdentityConfig = { ...draft, person: result.state.person }
   saveIdentity(env.home, config, log)
   report(
     env.io,

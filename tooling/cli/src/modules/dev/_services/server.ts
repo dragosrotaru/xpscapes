@@ -1,6 +1,7 @@
 import { createReadStream, realpathSync, statSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { extname, join, sep } from 'node:path'
+import { pipeline } from 'node:stream'
 import { attachLive, localRequest } from '../../../deps.ts'
 import { Failure, reason } from '../../shared/_domain/failure.ts'
 
@@ -92,9 +93,8 @@ function serveStatic(playerReal: string, request: IncomingMessage, response: Ser
         : 'no-cache',
   )
   if (request.method === 'HEAD') return void response.end()
-  const stream = createReadStream(path)
-  stream.on('error', () => response.destroy())
-  stream.pipe(response)
+  // pipeline closes the file on a read fault and when the client stops the request.
+  pipeline(createReadStream(path), response, () => {})
 }
 
 /** Listens on one port. An address in use gives `false`; another fault is thrown. */

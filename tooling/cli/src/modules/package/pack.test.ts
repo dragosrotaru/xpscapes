@@ -1,10 +1,11 @@
-import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { unpack } from '../../deps.ts'
 import { start } from '../../main.ts'
 import { testEnv, type TestEnv } from '../../testing.ts'
-import { own } from '../shared/_domain/bytes.ts'
+import { own, utf8 } from '../shared/_domain/bytes.ts'
+import { writePackage } from './pack.ts'
 
 let t: TestEnv
 let scape: string
@@ -72,6 +73,37 @@ describe('xpscapes pack', () => {
     // A link is no file of the Scape: the walk leaves it out.
     expect(JSON.parse(t.io.stdout.join('\n')).files).not.toContain('content/linked.pal')
     expect(existsSync(join(scape, 'releases'))).toBe(true)
+  })
+
+  it('never follows a link at releases out of the Scape', async () => {
+    const outside = join(t.dir, 'outside')
+    mkdirSync(outside)
+    symlinkSync(outside, join(scape, 'releases'))
+    expect(await run('pack')).toBe(1)
+    expect(t.takeErr()).toContain('is a link')
+    expect(readdirSync(outside)).toEqual([])
+    // The writer refuses the link too, so a command that names the file itself also writes nothing.
+    expect(() => writePackage(join(scape, 'releases', 'night.scape'), utf8('x'))).toThrow('is a link')
+    expect(readdirSync(outside)).toEqual([])
+  })
+
+  it('refuses a file at releases', async () => {
+    writeFileSync(join(scape, 'releases'), 'mine')
+    expect(await run('pack')).toBe(1)
+    expect(t.takeErr()).toContain('not a folder')
+    expect(readFileSync(join(scape, 'releases'), 'utf8')).toBe('mine')
+  })
+
+  it('refuses an --out path behind a link inside the Scape', async () => {
+    const outside = join(t.dir, 'outside')
+    mkdirSync(join(outside, 'deep'), { recursive: true })
+    symlinkSync(outside, join(scape, 'away'))
+    expect(await run('pack', '--out', 'away/deep/night.scape')).toBe(1)
+    expect(t.takeErr()).toContain('is a link')
+    expect(readdirSync(join(outside, 'deep'))).toEqual([])
+    // A file outside the Scape is the choice of the person.
+    expect(await run('pack', '--out', join(outside, 'night.scape'))).toBe(0)
+    expect(existsSync(join(outside, 'night.scape'))).toBe(true)
   })
 
   it('packs the public records in statements', async () => {

@@ -5,7 +5,7 @@ you edit it, and packs, signs, verifies and publishes a release.
 
 ## What it needs
 
-- Node 24 or later.
+- Node 24.7 or later. It checks post-quantum signatures.
 - Git 2.56.1 or later, to publish.
 - OpenSSH 10.5 or later, to sign. A hardware key also needs an OpenSSH with a FIDO2 library (`libfido2`).
 

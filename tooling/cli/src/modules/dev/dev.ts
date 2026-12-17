@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { readArgs, wholeNumber } from '../shared/args.ts'
 import type { Command, Env } from '../shared/_domain/env.ts'
+import { plain } from '../shared/_domain/plain.ts'
 import { report } from '../shared/_services/io.ts'
 import { findScape, readHeader } from '../scape/_repo/folder.ts'
 import { ensurePlayer } from './_services/player.ts'
@@ -14,13 +15,19 @@ Plays the Scape in this folder with the player: the control window, the TV windo
 of a file in content/ shows at once, and an edit in the player writes the file. The command runs until you
 press Ctrl-C.
 
+The server has no password. While the command runs, each program on this computer can connect and change the
+files of the Scape. With --lan, each device on this network can do this too.
+
   --port <n>   Use this port. Without it the command takes the first free port from 5181 to 5230.
-  --lan        Let other devices on this network connect. Without it only this computer can connect.
+  --lan        Let other devices on this network connect. Without it only programs on this computer can connect.
   --no-open    Do not open the browser.
   --rebuild    Build the player pages again. Only a checkout of the project can do this.
   --json       Print one JSON object when the server is ready.`
 
-const LAN_WARNING = 'Other devices on this network can open and EDIT this Scape while the command runs.'
+// The server checks only the Host and Origin headers. A program that is not a browser sets them freely.
+const LOCAL_WARNING =
+  'While the command runs, each program on this computer can connect and change the files of this Scape.'
+const LAN_WARNING = 'Each device on this network can also connect and change the files of this Scape.'
 
 export type Playing = {
   title: string
@@ -71,10 +78,11 @@ export async function startPlaying(argv: readonly string[], env: Env): Promise<P
     env.io.err('This Scape has its own operations in plugins/. This player has the stock operations only.')
   const player = await ensurePlayer(env.vars, env.io, args.flag('rebuild'))
   const dev = await startDev({ root, player, host: lan ? '0.0.0.0' : '127.0.0.1', port })
-  report(env.io, args.flag('json'), { title, url: dev.url, port: dev.port, root, player }, [
-    `Playing ${title} at ${dev.url}`,
-  ])
+  env.io.err(LOCAL_WARNING)
   if (lan) env.io.err(LAN_WARNING)
+  report(env.io, args.flag('json'), { title, url: dev.url, port: dev.port, root, player }, [
+    `Playing ${plain(title)} at ${dev.url}`,
+  ])
   if (!args.flag('no-open') && env.terminal) openBrowser(dev.url)
   return { title, root, player, ...dev }
 }

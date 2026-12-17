@@ -41,6 +41,9 @@ export function slug(title: string): string {
 /**
  * The ID of an ownership policy: `policy1:` and the SHA-256 of its record. A release names this ID inside its
  * signed bytes, so each approval of a release is also an approval of the owners and the threshold.
+ *
+ * The record is `{ v: 1, kind: 'policy', owners, threshold }`. It holds `version` and `requiredSuites` only when
+ * the policy has them. A node computes the ID with the same rule, so both sides get the same ID.
  */
 export function policyId(policy: Omit<OwnerPolicy, 'id'>): string {
   const bytes = encodeRecord({
@@ -48,8 +51,8 @@ export function policyId(policy: Omit<OwnerPolicy, 'id'>): string {
     kind: 'policy',
     owners: [...policy.owners],
     threshold: policy.threshold,
-    ...(policy.version !== undefined ? { version: policy.version } : {}),
-    ...(policy.requiredSuites !== undefined ? { requiredSuites: [...policy.requiredSuites] } : {}),
+    ...(policy.version === undefined ? {} : { version: policy.version }),
+    ...(policy.requiredSuites === undefined ? {} : { requiredSuites: [...policy.requiredSuites] }),
   })
   return 'policy1:' + sha256Hex(bytes)
 }
@@ -58,7 +61,10 @@ export function makePolicy(policy: Omit<OwnerPolicy, 'id'>): OwnerPolicy {
   return readPolicy({ ...policy, id: policyId(policy) })
 }
 
-/** Reads a policy with the limits of the proof reader. */
+/**
+ * Reads a policy with the limits of the proof reader. The ID must be the hash of the content: a policy whose
+ * owners or threshold were changed by hand keeps an ID that releases name, and would pass for the old policy.
+ */
 export function readPolicy(input: unknown): OwnerPolicy {
   const p = record(input, ['id', 'owners', 'threshold'], ['version', 'requiredSuites'])
   const owners = list(p.owners, 'owners', 16).map((owner) => matching(owner, 'An owner', PERSON))
@@ -73,13 +79,16 @@ export function readPolicy(input: unknown): OwnerPolicy {
             throw Error('A required suite is not a known key type.')
           return suite
         })
-  return {
-    id: matching(p.id, 'policy id', ID),
+  const content = {
     owners,
     threshold,
     ...(version === undefined ? {} : { version }),
     ...(requiredSuites === undefined ? {} : { requiredSuites }),
   }
+  const id = matching(p.id, 'policy id', ID)
+  if (id !== policyId(content))
+    throw Error('The ownership policy was changed by hand: its ID is not the hash of its content.')
+  return { id, ...content }
 }
 
 export function readProject(input: unknown): Project {

@@ -71,9 +71,19 @@ const MIRROR_RETRY = /A mirror needs a retry/
 /**
  * Sends HEAD to a branch of the node with a signed push certificate. Git starts `ssh-keygen` to sign it. The
  * push never forces and never deletes a ref. Gives the warnings of the server.
+ *
+ * Git follows no redirect, so the source goes only to the address of the node. Git stops when the node sends
+ * less than one byte per second for 60 seconds. The time for the PIN and the touch is not in it: Git signs
+ * between two requests.
  */
 export async function pushSigned(push: Push): Promise<string[]> {
   const args = [
+    '-c',
+    'http.followRedirects=false',
+    '-c',
+    'http.lowSpeedLimit=1',
+    '-c',
+    'http.lowSpeedTime=60',
     '-c',
     'gpg.format=ssh',
     '-c',
@@ -88,7 +98,8 @@ export async function pushSigned(push: Push): Promise<string[]> {
   const result = await new Promise<{ code: number | null; stderr: string; error?: string }>((resolve) => {
     const child = spawn('git', args, {
       cwd: push.folder,
-      env: signingVars(push.vars),
+      // Git must never ask for a user name or a password: a node has no accounts.
+      env: { ...signingVars(push.vars), GIT_TERMINAL_PROMPT: '0' },
       // At a terminal, the key asks the person directly. The messages of Git stay readable for the tool.
       stdio: push.terminal ? ['inherit', 'inherit', 'pipe'] : ['ignore', 'pipe', 'pipe'],
     })
