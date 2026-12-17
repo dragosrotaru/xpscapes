@@ -68,6 +68,22 @@ export function encodeRelease(release: Release): Uint8Array {
   return encodeRecord(release as unknown as Value)
 }
 
+const KEYLOG_ID = /^keylog1:[0-9a-f]{64}$/
+const STATEMENT_ID = /^stmt1:[0-9a-f]{64}$/
+
+/**
+ * A name inside a release that a person reads before they approve: at most 512 characters and no control
+ * character. A terminal obeys a control character, so one could hide a line of what the person approves.
+ */
+function name(value: unknown): value is string {
+  if (typeof value !== 'string' || !value.length || value.length > 512) return false
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i)
+    if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) return false
+  }
+  return true
+}
+
 function decodeRelease(bytes: Uint8Array): Release {
   const r = decodeRecord(bytes) as unknown as Release
   const keys = Object.keys(r)
@@ -80,9 +96,9 @@ function decodeRelease(bytes: Uint8Array): Release {
         typeof s === 'object' &&
         s !== null &&
         typeof s.person === 'string' &&
-        s.person.length > 0 &&
+        KEYLOG_ID.test(s.person) &&
         typeof s.keylog === 'string' &&
-        s.keylog.length > 0 &&
+        KEYLOG_ID.test(s.keylog) &&
         Object.keys(s).length === 2,
     )
   const validCommit =
@@ -96,25 +112,24 @@ function decodeRelease(bytes: Uint8Array): Release {
     r === null ||
     r.v !== 1 ||
     r.kind !== 'release' ||
-    typeof r.project !== 'string' ||
-    !r.project ||
-    typeof r.branch !== 'string' ||
-    !r.branch ||
+    !name(r.project) ||
+    !name(r.branch) ||
     !validCommit ||
     typeof r.manifest !== 'string' ||
     !/^sha256:[0-9a-f]{64}$/.test(r.manifest) ||
     !Number.isSafeInteger(r.sequence) ||
     r.sequence < 0 ||
     (r.sequence === 0) !== (r.previous === null) ||
-    (r.previous !== null && typeof r.previous !== 'string') ||
-    typeof r.policy !== 'string' ||
-    !r.policy ||
+    (r.previous !== null && (typeof r.previous !== 'string' || !STATEMENT_ID.test(r.previous))) ||
+    !name(r.policy) ||
     (r.policyVersion !== undefined && (!Number.isSafeInteger(r.policyVersion) || r.policyVersion < 1)) ||
     (r.resolves !== undefined &&
       (!Array.isArray(r.resolves) ||
         r.resolves.length !== 2 ||
         typeof r.resolves[0] !== 'string' ||
         typeof r.resolves[1] !== 'string' ||
+        !STATEMENT_ID.test(r.resolves[0]) ||
+        !STATEMENT_ID.test(r.resolves[1]) ||
         r.resolves[0] === r.resolves[1])) ||
     !validSigners ||
     keys.length !== expectedKeys
@@ -153,7 +168,8 @@ export async function verifyRelease(
   for (const s of signatures) {
     const log = options.logs.get(s.person)
     if (!log) {
-      unknown = 'The reader does not have the key log of a signer.'
+      // Only the key log of an owner can change the answer. A signature of anyone else counts for nothing.
+      if (options.policy.owners.includes(s.person)) unknown = 'The reader does not have the key log of an owner.'
       continue
     }
     let key: string

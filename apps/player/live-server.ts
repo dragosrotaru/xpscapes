@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto'
 import {
   createReadStream,
-  existsSync,
   mkdirSync,
   readFileSync,
   realpathSync,
@@ -13,6 +12,7 @@ import {
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { networkInterfaces } from 'node:os'
 import { dirname, extname, join, relative, sep } from 'node:path'
+import { pipeline } from 'node:stream'
 import {
   CONTENT,
   EXTENSION,
@@ -180,8 +180,10 @@ export function attach(middlewares: Middlewares, host: string | boolean | undefi
       if (!type || !NAME.test(file.slice(0, -extension.length))) return send(400, 'bad name')
       const path = contentPath(root, file)
       if (!path) return send(400, 'bad path')
-      if (!existsSync(path)) return send(404, 'not found')
-      const size = statSync(path).size
+      // Only a plain file. A folder with a media name is not one.
+      const info = statSync(path, { throwIfNoEntry: false })
+      if (!info?.isFile()) return send(404, 'not found')
+      const size = info.size
       const headers = { 'Content-Type': type, 'Cache-Control': 'max-age=31536000, immutable', 'Accept-Ranges': 'bytes' }
       // A video player asks for a part of the file, to start in the middle and to play in a loop.
       const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.range ?? '')
@@ -194,11 +196,12 @@ export function attach(middlewares: Middlewares, host: string | boolean | undefi
           'Content-Range': `bytes ${start}-${end}/${size}`,
           'Content-Length': end - start + 1,
         })
-        createReadStream(path, { start, end }).pipe(response)
+        // pipeline closes the file on a read fault and when the client stops the request.
+        pipeline(createReadStream(path, { start, end }), response, () => {})
         return
       }
       response.writeHead(200, { ...headers, 'Content-Length': size })
-      createReadStream(path).pipe(response)
+      pipeline(createReadStream(path), response, () => {})
       return
     }
     // The TV and phone follow the current look. These three words never have a file path.

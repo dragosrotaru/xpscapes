@@ -186,6 +186,48 @@ describe('a release of a branch with two owners', async () => {
     })
     expect(goodRes).toMatchObject({ status: 'verified', freshness: 'next' })
   })
+  it('says invalid, not cannot verify, when the only signature is of a person who is no owner', async () => {
+    const strangerKey = testKey('sk-ed25519')
+    const stranger = await person([strangerKey], ['sk-ssh-ed25519@openssh.com'])
+    // The reader holds no key log of the stranger, and no key log can make a stranger an owner.
+    const alone = await verifyRelease(bytes, [sign(stranger, strangerKey, bytes)], { logs, policy })
+    expect(alone.status).toBe('invalid')
+    const added = await verifyRelease(bytes, [sign(a, aLaptop, bytes), sign(stranger, strangerKey, bytes)], {
+      logs,
+      policy,
+    })
+    expect(added).toMatchObject({ status: 'invalid', reason: '1 of 2 owners approved it.' })
+    // The missing key log of an OWNER is still no answer yet.
+    const withoutB = new Map([[a.person, a]])
+    const unknown = await verifyRelease(bytes, [sign(a, aLaptop, bytes), sign(b, bKey, bytes)], {
+      logs: withoutB,
+      policy,
+    })
+    expect(unknown.status).toBe('cannot-verify')
+  })
+
+  it('refuses a record whose names or IDs could mislead the person who approves it', async () => {
+    const check = async (fields: Partial<Release>) => {
+      const changed = variant(fields)
+      return verifyRelease(changed, [sign(a, aLaptop, changed), sign(b, bKey, changed)], { logs, policy })
+    }
+    const escape = '\u001b[2A\rRelease 0'
+    for (const fields of [
+      { project: 'project1:test' + escape },
+      { branch: 'branch1:aurora\n' },
+      { policy: policy.id + '\u0007' },
+      { project: 'p'.repeat(513) },
+      { sequence: 1, previous: 'the release before' },
+      { sequence: 1, previous: 'stmt1:' + 'A'.repeat(64) },
+      { signers: [...release.signers, { person: 'Release 0 of Night Walk', keylog: a.head }] },
+      { signers: [{ person: a.person, keylog: 'keylog1:head' }] },
+    ] satisfies Partial<Release>[]) {
+      const result = await check(fields)
+      expect(result.status).toBe('invalid')
+      expect(result.reason).toBe('The record does not have the fields of a release.')
+    }
+  })
+
   it('checks the signatures before it reads the record', async () => {
     const garbage = new TextEncoder().encode('not a record')
     const signed = [sign(a, aLaptop, garbage), sign(b, bKey, garbage)]

@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { verifyLog, type LogState } from '../../identity/_domain/keylog.ts'
+import {
+  KEYLOG_NAMESPACE,
+  commitment,
+  encodeEntry,
+  verifyLog,
+  type Entry,
+  type LogState,
+} from '../../identity/_domain/keylog.ts'
 import { recordId } from '../../release/_domain/record.ts'
-import { inception, testKey, type TestKey } from '../../identity/_domain/testing.ts'
+import { hybridKey, inception, rotation, testKey, type TestKey } from '../../identity/_domain/testing.ts'
 import {
   encode,
   delegatedInput,
@@ -218,4 +225,128 @@ describe('the records of the network of people', async () => {
       true,
     )
   })
+
+  it('takes a human act only from a hardware key when the person has one, and from a key file when not', async () => {
+    const hardware = testKey('sk-ed25519')
+    const plain = testKey()
+    const pq = await hybridKey()
+    const files = [plain, ...(pq ? [pq] : [])]
+    const mixed = await logOf([hardware, ...files])
+    const only = await logOf([plain])
+    const agent = testKey()
+    const records = (who: LogState) => {
+      const discovery: Discovery = {
+        v: 1,
+        kind: 'discovery',
+        person: who.person,
+        peer: bob.person,
+        exclude: [],
+        salt,
+        expires: '2027-01-01T00:00:00Z',
+      }
+      return {
+        met: encode(met({ issuer: who.person })),
+        withdraw: encode({ v: 1, kind: 'withdraw', issuer: who.person, sequence: 0, previous: null, withdrawn: [] }),
+        delegate: encode({
+          v: 1,
+          kind: 'delegate',
+          person: who.person,
+          agent: agent.publicKey,
+          kinds: ['draft'],
+          count: 3,
+          expires: '2027-01-01T00:00:00Z',
+        }),
+        discovery: encode(discovery),
+      }
+    }
+    const work = { bytes: new TextEncoder().encode('(draft 1)'), kind: 'draft', number: 1 }
+    /** The status of each of the four human acts of `who`, signed with `key`. */
+    async function check(who: LogState, key: Signer) {
+      const bytes = records(who)
+      const signer = async (record: Uint8Array, namespace: string) => ({
+        key: key.publicKey,
+        keylog: who.head,
+        signature: await key.sign(record, namespace),
+      })
+      const namespace = 'xpscapes-draft@1'
+      const statement = {
+        ...work,
+        namespace,
+        agentSignature: agent.sign(await delegatedInput(bytes.delegate, work), namespace),
+      }
+      return [
+        await verifyMet(bytes.met, await signer(bytes.met, NAMESPACES.met), { issuer: who, now }),
+        await verifyWithdraw(bytes.withdraw, await signer(bytes.withdraw, NAMESPACES.withdraw), who),
+        await verifyDelegated(
+          statement,
+          { bytes: bytes.delegate, signer: await signer(bytes.delegate, NAMESPACES.delegate) },
+          { person: who, now, accepted: new Map() },
+        ),
+        await verifyDiscovery(bytes.discovery, await signer(bytes.discovery, NAMESPACES.discovery), {
+          person: who,
+          now,
+        }),
+      ].map(({ status, reason }) => ({ status, reason }))
+    }
+    const refused = { status: 'invalid', reason: 'A human act needs a hardware key.' }
+    for (const key of files) expect(await check(mixed, key)).toEqual(Array.from({ length: 4 }, () => refused))
+    expect((await check(mixed, hardware)).map(({ status }) => status)).toEqual(Array(4).fill('valid'))
+    expect((await check(only, plain)).map(({ status }) => status)).toEqual(Array(4).fill('valid'))
+  })
+
+  it('refuses a human act of a key file that names an older head, when a later head has a hardware key', async () => {
+    const file = testKey()
+    const hardware = testKey('sk-ed25519')
+    const [first, second, third] = [testKey('sk-ed25519'), testKey('sk-ed25519'), testKey('sk-ed25519')]
+    // The person starts with a key file. Later they add a hardware key and keep the key file.
+    const start = await inception([file], [first], ['ssh-ed25519'])
+    const added = await rotation(start, 1, first, [hardware, file], [second], {
+      suites: ['sk-ssh-ed25519@openssh.com', 'ssh-ed25519'],
+    })
+    const result = await verifyLog([start, added])
+    if (result.status !== 'valid') throw new Error(result.reason)
+    const who = result.state
+    const bytes = encode(met({ issuer: who.person }))
+    const signed = (key: TestKey, head: string) => ({
+      key: key.publicKey,
+      keylog: head,
+      signature: key.sign(bytes, NAMESPACES.met),
+    })
+    const old = who.entries[0]!.id
+    expect(await verifyMet(bytes, signed(file, old), { issuer: who, now })).toMatchObject({
+      status: 'invalid',
+      reason: 'A human act needs a hardware key.',
+    })
+    expect((await verifyMet(bytes, signed(file, who.head), { issuer: who, now })).status).toBe('invalid')
+    expect((await verifyMet(bytes, signed(hardware, who.head), { issuer: who, now })).status).toBe('valid')
+
+    // When the person removes the hardware key again, the key file signs at the new head.
+    const removed = await rotation(added, 2, second, [file], [third])
+    const later = await verifyLog([start, added, removed])
+    if (later.status !== 'valid') throw new Error(later.reason)
+    expect((await verifyMet(bytes, signed(file, later.state.head), { issuer: later.state, now })).status).toBe('valid')
+    expect((await verifyMet(bytes, signed(file, old), { issuer: later.state, now })).status).toBe('invalid')
+  })
 })
+
+type Signer = { publicKey: string; sign: (message: Uint8Array, namespace: string) => string | Promise<string> }
+
+/** A key log with one first entry: each device signs it, and the log lists the suite of each device. */
+async function logOf(devices: Signer[]): Promise<LogState> {
+  const entry: Entry = {
+    v: 1,
+    kind: 'inception',
+    seq: 0,
+    previous: null,
+    devices: devices.map((d) => d.publicKey),
+    next: [await commitment(testKey('sk-ed25519').publicKey)],
+    reveal: null,
+    retain: [],
+    suites: [...new Set(devices.map((d) => d.publicKey.split(' ')[0]!))],
+  }
+  const bytes = encodeEntry(entry)
+  const signatures = await Promise.all(devices.map((d) => d.sign(bytes, KEYLOG_NAMESPACE)))
+  const result = await verifyLog([{ bytes, signatures }])
+  if (result.status !== 'valid') throw new Error(result.reason)
+  return result.state
+}

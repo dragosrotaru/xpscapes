@@ -111,6 +111,13 @@ async function human(
   const id = await recordId('stmt1', bytes)
   const device = signerAt(log, signer.keylog, signer.key, id)
   if (device.status !== 'valid') return { status: device.status, reason: device.reason, id }
+  // A key file can sign with no person present. When the person has a hardware key, only a hardware key signs.
+  // The signer chooses the head, so each later head that still holds the key counts too.
+  const key = keyLine(signer.key)
+  const hardware = log.entries
+    .slice(device.at)
+    .some(({ entry }) => entry.devices.includes(key) && entry.devices.some((line) => line.startsWith('sk-')))
+  if (!key.startsWith('sk-') && hardware) return { status: 'invalid', reason: 'A human act needs a hardware key.', id }
   const result = await verifySignature(signer.signature, bytes, {
     namespace,
     key: readPublicKey(signer.key).blob,
