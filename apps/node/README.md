@@ -7,7 +7,9 @@ A self-hostable, accountless node implementing `xpscapes-node@1`:
 - **Signed `.scape` Releases** (`PUT /api/v1/repos/:name/packages/:manifestHex.scape`, `GET/POST /api/v1/repos/:name/releases`): streams packages up to 256 MiB only after verifying the detached `X-XP-Proof` header against the stored policy, enforces strict monotonic freshness (`first` / `next` / `same`, returning `409` on gap, rollback, or conflict), checks `git merge-base --is-ancestor` on `refs/heads/<branch>`, and serves immutable `.scape`, `.proof.json`, and preview `.trust.json` artifacts.
 - **Shared Expressions** (`GET /api/v1/expressions`, `GET /api/v1/expressions/:id`): indexes every valid `.pal` entry on publish strictly via `borrow(packageBytes, entry, { pin })` from `@xpscapes/scape-core/reuse` (`closure1:<sha256>` IDs only).
 - **Private Ciphertext-Only Vault CAS** (`PUT/GET /api/v1/vault/:id`): stores opaque `cipher1:` and `env1:` blobs after verifying the signed `xpscapes-vault-put@1` `X-XP-Auth` header and exact SHA-256 content hash. Never inspects plaintext.
-- **Public Catalog** (`GET /api/v1/catalog`): lists published repos, latest releases, mirror URLs, and preview `trustUrl`.
+- **Public Catalog & Ops** (`GET /api/v1/catalog`, `GET /api/v1/metrics`): lists published repos, latest releases, mirror URLs, preview `trustUrl`, and zero-PII operational counts/request metrics.
+- **Release Pagination & Rate Limiting**: `GET /api/v1/repos/:name/releases?limit=50&cursor=<seq>` supports forward cursor pagination; write endpoints (`POST`/`PUT`) enforce a per-IP token bucket (`XPS_NODE_RATE_LIMIT`, default 120/min, returning `429` + `Retry-After`).
+- **Cryptographic Peer Mirror Federation** (`node apps/node/src/tools/mirror-peer.ts --peer <url> --repo <name> --data <dir>`): pulls owner key logs, pinned repo metadata, bare Git objects (from the peer's dumb-HTTP mirror), and signed releases from another node, independently re-verifying every signature, policy hash, commit ancestry, and manifest digest from scratch before storing.
 
 ## Run locally
 

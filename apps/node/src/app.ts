@@ -5,9 +5,11 @@ import type { AddressInfo } from 'node:net'
 import { ensureDir } from './lib/atomic-fs.ts'
 import { resolveNodeConfig, type NodeConfig } from './lib/config.ts'
 import { applySecurityHeaders, HttpError, readJsonBody, sendBytes, sendJson } from './lib/http.ts'
+import { WriteRateLimiter } from './lib/rate-limit.ts'
 import { CatalogService } from './modules/catalog/_services/catalog-service.ts'
 import { ExpressionsRepo } from './modules/expressions/_repo/expressions-repo.ts'
 import { ExpressionsService } from './modules/expressions/_services/expressions-service.ts'
+import { FederationService, type FederationSyncResult } from './modules/federation/_services/federation-service.ts'
 import { GitHttpService } from './modules/git/_services/git-http.ts'
 import { IdentitiesRepo } from './modules/identities/_repo/identities-repo.ts'
 import { IdentitiesService } from './modules/identities/_services/identities-service.ts'
@@ -23,6 +25,7 @@ export type RunningNode = {
   readonly origin: string
   readonly port: number
   readonly dataDir: string
+  syncFromPeer(peerUrl: string, repoName: string): Promise<FederationSyncResult>
   stop(): Promise<void>
 }
 
@@ -76,15 +79,37 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     identities: identitiesService,
     expressions: expressionsService,
   })
+  const federationService = new FederationService({
+    identities: identitiesService,
+    reposRepo,
+    repos: reposService,
+    releases: releasesService,
+  })
+  const writeLimiter = new WriteRateLimiter(config.rateLimitPerMinute)
+  const startedAt = Date.now()
+  const stats = { total: 0, writes: 0, rateLimited: 0, errors: 0 }
 
   let resolvedOrigin = config.origin ?? ''
 
   const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    stats.total += 1
     applySecurityHeaders(res, config.corsOrigin)
     if (req.method === 'OPTIONS') {
       res.statusCode = 204
       res.end()
       return
+    }
+
+    if (req.method === 'POST' || req.method === 'PUT') {
+      stats.writes += 1
+      const clientIp = req.socket.remoteAddress ?? 'unknown'
+      const limitCheck = writeLimiter.check(clientIp)
+      if (!limitCheck.allowed) {
+        stats.rateLimited += 1
+        res.setHeader('Retry-After', String(limitCheck.retryAfterSeconds))
+        sendJson(res, 429, { error: 'Rate limit exceeded. Retry later.' })
+        return
+      }
     }
 
     const url = new URL(req.url ?? '/', resolvedOrigin || 'http://127.0.0.1')
@@ -109,6 +134,28 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
         maxVaultBytes: config.maxVaultBytes,
         requireHardware: config.requireHardware,
         maxClockSkewMs: config.maxClockSkewMs,
+      })
+      return
+    }
+
+    if (req.method === 'GET' && pathname === '/api/v1/metrics') {
+      const repos = reposService.list()
+      let releaseCount = 0
+      for (const r of repos) {
+        releaseCount += releasesService.getIndex(r.name).total
+      }
+      sendJson(res, 200, {
+        protocol: 'xpscapes-node@1',
+        origin: resolvedOrigin,
+        uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
+        counts: {
+          identities: identitiesService.list().length,
+          repos: repos.length,
+          releases: releaseCount,
+          expressions: expressionsService.list().length,
+          vaultObjects: vaultRepo.count(),
+        },
+        requests: { ...stats },
       })
       return
     }
@@ -196,12 +243,22 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
       }
     }
 
-    // Releases
+    // Releases (supports optional pagination via ?limit=50&cursor=<seq>)
     const relListMatch = /^\/api\/v1\/repos\/([^/]+)\/releases$/.exec(pathname)
     if (relListMatch) {
       const repoName = decodeSegment(relListMatch[1]!)
       if (req.method === 'GET') {
-        sendJson(res, 200, releasesService.getIndex(repoName))
+        const rawLimit = url.searchParams.get('limit')
+        const rawCursor = url.searchParams.get('cursor')
+        const limit = rawLimit !== null ? Number(rawLimit) : undefined
+        const cursor = rawCursor !== null ? Number(rawCursor) : undefined
+        if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) {
+          throw new HttpError(400, 'Query parameter limit must be a positive integer.')
+        }
+        if (cursor !== undefined && (!Number.isSafeInteger(cursor) || cursor < 0)) {
+          throw new HttpError(400, 'Query parameter cursor must be a non-negative integer.')
+        }
+        sendJson(res, 200, releasesService.getIndex(repoName, { limit, cursor }))
         return
       }
       if (req.method === 'POST') {
@@ -274,6 +331,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
 
   const listener = (req: IncomingMessage, res: ServerResponse) => {
     void handleRequest(req, res).catch((error: unknown) => {
+      stats.errors += 1
       if (res.writableEnded) return
       if (error instanceof HttpError) {
         sendJson(res, error.status, { error: error.message })
@@ -321,6 +379,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     origin: resolvedOrigin,
     port: addr.port,
     dataDir: config.dataDir,
+    syncFromPeer: (peerUrl, repoName) => federationService.syncRepoFromPeer(peerUrl, repoName),
     stop: () =>
       new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()))

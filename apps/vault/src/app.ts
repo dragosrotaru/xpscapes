@@ -117,6 +117,20 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
       sendVaultJson(res, 200, await identityService.status())
       return
     }
+    if (req.method === 'GET' && pathname === '/api/identity/card') {
+      const loaded = await identityService.loadVerified()
+      const status = await identityService.status()
+      const vaultStatus = vaultService.status()
+      sendVaultJson(res, 200, {
+        version: 1,
+        displayName: status.config.displayName ?? null,
+        person: status.person,
+        head: status.head,
+        log: loaded?.wire ?? [],
+        vaultPublicKey: vaultStatus.publicKey,
+      })
+      return
+    }
     if (req.method === 'GET' && pathname === '/api/doctor') {
       sendVaultJson(res, 200, identityService.doctor())
       return
@@ -199,6 +213,21 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
       sendVaultJson(res, 201, record)
       return
     }
+    if (req.method === 'POST' && pathname === '/api/contacts/withdraw') {
+      const body = await readVaultJsonBody(req)
+      const metIds = Array.isArray(body.metIds) ? body.metIds.map(String) : []
+      sendVaultJson(res, 201, await contactsService.issueWithdraw({ metIds }))
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/contacts/withdraw/import') {
+      const body = await readVaultJsonBody(req)
+      const record = await contactsService.importWithdraw({
+        bytesBase64: String(body.bytesBase64 ?? ''),
+        signer: body.signer as Signature,
+      })
+      sendVaultJson(res, 201, record)
+      return
+    }
     if (req.method === 'POST' && pathname === '/api/contacts/discovery/preview') {
       const body = await readVaultJsonBody(req)
       const exclude = Array.isArray(body.exclude) ? body.exclude.map(String) : []
@@ -263,6 +292,32 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
     if (req.method === 'POST' && pathname === '/api/scapes/catalog') {
       const body = await readVaultJsonBody(req)
       sendVaultJson(res, 200, await scapesService.browseNodeCatalog(String(body.nodeUrl ?? '')))
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/scapes/expressions') {
+      const body = await readVaultJsonBody(req)
+      sendVaultJson(
+        res,
+        200,
+        await scapesService.browseNodeExpressions(
+          String(body.nodeUrl ?? ''),
+          typeof body.repo === 'string' && body.repo.trim() ? body.repo.trim() : undefined,
+        ),
+      )
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/scapes/export-trust') {
+      const body = await readVaultJsonBody(req)
+      sendVaultJson(
+        res,
+        200,
+        scapesService.exportPortableTrust({
+          project: String(body.project ?? ''),
+          branch: String(body.branch ?? ''),
+          policy: (body.policy as Record<string, unknown>) ?? {},
+          logs: Array.isArray(body.logs) ? body.logs : [],
+        }),
+      )
       return
     }
     if (req.method === 'POST' && pathname === '/api/scapes/verify-remote') {

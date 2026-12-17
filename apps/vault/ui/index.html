@@ -52,6 +52,7 @@
               <div class="row">
                 <button type="submit" class="btn primary">Save Local Settings</button>
                 <button type="button" id="register-node-btn" class="btn accent">Register Key Log on Node</button>
+                <button type="button" id="export-card-btn" class="btn">Copy Public Identity &amp; Vault Card</button>
               </div>
             </form>
 
@@ -94,8 +95,10 @@
             <form id="catalog-form" class="row">
               <input name="nodeUrl" type="url" placeholder="http://127.0.0.1:4180" required />
               <button type="submit" class="btn primary">Load Catalog</button>
+              <button type="button" id="load-expressions-btn" class="btn accent">Browse Shared Words</button>
             </form>
             <div id="catalog-list" class="list"></div>
+            <div id="expressions-list" class="list"></div>
           </article>
         </div>
       </section>
@@ -125,6 +128,8 @@
               <button type="submit" class="btn primary">Fetch &amp; Verify Contact</button>
             </form>
             <div id="contacts-list" class="list"></div>
+            <h3 class="branch-live">Recorded Meetings</h3>
+            <div id="mets-list" class="list"></div>
           </article>
 
           <article class="card">

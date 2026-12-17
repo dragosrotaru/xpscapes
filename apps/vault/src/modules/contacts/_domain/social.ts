@@ -1,5 +1,12 @@
 import { sharedFriends, type MetFact } from '@xpscapes/protocol/people/attention'
-import { isPath, type Discovery, type Met, type Signature } from '@xpscapes/protocol/people/records'
+import {
+  isPath,
+  saltedId,
+  type Discovery,
+  type Met,
+  type Signature,
+  type Withdraw,
+} from '@xpscapes/protocol/people/records'
 import type { WireLogEntry } from '../../identity/_domain/identity.ts'
 
 export type StoredContact = {
@@ -23,6 +30,14 @@ export type StoredMetRecord = {
   readonly savedAt: string
 }
 
+export type StoredWithdrawRecord = {
+  readonly id: string
+  readonly withdraw: Withdraw
+  readonly signer: Signature
+  readonly bytesBase64: string
+  readonly savedAt: string
+}
+
 export type StoredDiscoveryRecord = {
   readonly id: string
   readonly discovery: Discovery
@@ -40,18 +55,56 @@ export type AudiencePreview = {
   readonly explanation: string
 }
 
+/** Collects the newest withdrawal salted-hash set per issuer and returns active (non-withdrawn, non-expired) mets. */
+export async function filterActiveMets(
+  mets: readonly StoredMetRecord[],
+  withdraws: readonly StoredWithdrawRecord[],
+  now = new Date(),
+): Promise<{ activeMets: StoredMetRecord[]; withdrawnIds: Set<string> }> {
+  const latestByIssuer = new Map<string, StoredWithdrawRecord>()
+  for (const w of withdraws) {
+    const prev = latestByIssuer.get(w.withdraw.issuer)
+    if (!prev || w.withdraw.sequence > prev.withdraw.sequence) {
+      latestByIssuer.set(w.withdraw.issuer, w)
+    }
+  }
+  const withdrawnByIssuer = new Map<string, Set<string>>()
+  for (const [issuer, rec] of latestByIssuer) {
+    withdrawnByIssuer.set(issuer, new Set(rec.withdraw.withdrawn))
+  }
+
+  const activeMets: StoredMetRecord[] = []
+  const withdrawnIds = new Set<string>()
+  const nowMs = now.getTime()
+  for (const m of mets) {
+    const set = withdrawnByIssuer.get(m.met.issuer)
+    if (set) {
+      const hash = await saltedId(m.met.salt, m.id)
+      if (set.has(hash)) {
+        withdrawnIds.add(m.id)
+        continue
+      }
+    }
+    if (nowMs >= Date.parse(m.met.expires)) continue
+    activeMets.push(m)
+  }
+  return { activeMets, withdrawnIds }
+}
+
 export async function buildDiscoveryPreview(options: {
   selfPerson: string
   peerPerson: string
   contacts: readonly StoredContact[]
   mets: readonly StoredMetRecord[]
+  withdraws?: readonly StoredWithdrawRecord[]
   discoveries: readonly StoredDiscoveryRecord[]
   pendingExcluded: readonly string[]
 }): Promise<AudiencePreview> {
+  const { activeMets } = await filterActiveMets(options.mets, options.withdraws ?? [])
   const byId = new Map(options.contacts.map((c) => [c.person, c]))
   const peerName = byId.get(options.peerPerson)?.displayName ?? options.peerPerson.slice(0, 18)
   const metInPerson = (x: string, y: string) =>
-    options.mets.some(
+    activeMets.some(
       (m) =>
         m.met.channel === 'in-person' &&
         ((m.met.issuer === x && m.met.subject === y) || (m.met.issuer === y && m.met.subject === x)),
@@ -67,7 +120,7 @@ export async function buildDiscoveryPreview(options: {
 
   const excludedSet = new Set(options.pendingExcluded)
   const peerContacts = new Set<string>()
-  for (const m of options.mets) {
+  for (const m of activeMets) {
     if (m.met.channel !== 'in-person') continue
     if (m.met.issuer === options.peerPerson && m.met.subject !== options.selfPerson) peerContacts.add(m.met.subject)
     if (m.met.subject === options.peerPerson && m.met.issuer !== options.selfPerson) peerContacts.add(m.met.issuer)
@@ -87,7 +140,7 @@ export async function buildDiscoveryPreview(options: {
   const allowedCount = reachablePeople.filter((r) => !r.excluded).length
   const explanation = metInPerson(options.selfPerson, options.peerPerson)
     ? `Turning on friend-of-friend discovery with ${peerName} lets ${peerName} introduce you to ${allowedCount} person(s) (excluding ${excludedSet.size}). Discovery only activates when ${peerName} also enables mutual discovery with you.`
-    : `You have not recorded an in-person meeting with ${peerName} yet. 2-hop discovery paths stay inactive until both people hold an in-person meeting record and mutual consent.`
+    : `You have not recorded an active in-person meeting with ${peerName} yet. 2-hop discovery paths stay inactive until both people hold an in-person meeting record and mutual consent.`
 
   return {
     peer: options.peerPerson,
@@ -103,9 +156,11 @@ export async function evaluateSocialPaths(options: {
   selfPerson: string
   contacts: readonly StoredContact[]
   mets: readonly StoredMetRecord[]
+  withdraws?: readonly StoredWithdrawRecord[]
   discoveries: readonly StoredDiscoveryRecord[]
 }) {
-  const metFacts: MetFact[] = options.mets.map((m) => ({
+  const { activeMets, withdrawnIds } = await filterActiveMets(options.mets, options.withdraws ?? [])
+  const metFacts: MetFact[] = activeMets.map((m) => ({
     issuer: m.met.issuer,
     subject: m.met.subject,
     channel: m.met.channel,
@@ -131,5 +186,5 @@ export async function evaluateSocialPaths(options: {
     sharedByPerson[c.person] = sharedFriends(c.person, contactSet, metFacts)
   }
 
-  return { paths, sharedByPerson }
+  return { paths, sharedByPerson, withdrawnMetIds: [...withdrawnIds] }
 }

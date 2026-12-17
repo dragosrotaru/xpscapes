@@ -17,6 +17,8 @@ RUN pnpm install --frozen-lockfile --filter @xpscapes/node...
 COPY packages ./packages
 COPY apps/node ./apps/node
 
+RUN mkdir -p /data && chown -R node:node /data /app
+
 ENV XPS_NODE_HOST=0.0.0.0
 ENV XPS_NODE_PORT=4180
 ENV XPS_NODE_DATA=/data

@@ -1,19 +1,22 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { ensurePrivateDir, readJsonIfExists, safeVaultJoin, writePrivateJsonAtomic } from '../../../lib/store.ts'
-import type { StoredContact, StoredDiscoveryRecord, StoredMetRecord } from '../_domain/social.ts'
+import type { StoredContact, StoredDiscoveryRecord, StoredMetRecord, StoredWithdrawRecord } from '../_domain/social.ts'
 
 export class ContactsRepo {
   readonly contactsDir: string
   readonly metDir: string
+  readonly withdrawDir: string
   readonly discoveryDir: string
 
   constructor(homeDir: string) {
     this.contactsDir = join(homeDir, 'contacts')
     this.metDir = join(homeDir, 'records', 'met')
+    this.withdrawDir = join(homeDir, 'records', 'withdraw')
     this.discoveryDir = join(homeDir, 'records', 'discovery')
     ensurePrivateDir(this.contactsDir)
     ensurePrivateDir(this.metDir)
+    ensurePrivateDir(this.withdrawDir)
     ensurePrivateDir(this.discoveryDir)
   }
 
@@ -50,6 +53,22 @@ export class ContactsRepo {
       if (item) out.push(item)
     }
     return out
+  }
+
+  saveWithdraw(record: StoredWithdrawRecord): void {
+    const hex = record.id.slice('stmt1:'.length)
+    writePrivateJsonAtomic(safeVaultJoin(this.withdrawDir, `${hex}.json`), record)
+  }
+
+  listWithdraws(): StoredWithdrawRecord[] {
+    if (!existsSync(this.withdrawDir)) return []
+    const out: StoredWithdrawRecord[] = []
+    for (const file of readdirSync(this.withdrawDir)) {
+      if (!/^[0-9a-f]{64}\.json$/.test(file)) continue
+      const item = readJsonIfExists<StoredWithdrawRecord>(safeVaultJoin(this.withdrawDir, file))
+      if (item) out.push(item)
+    }
+    return out.toSorted((a, b) => a.withdraw.sequence - b.withdraw.sequence)
   }
 
   saveDiscovery(record: StoredDiscoveryRecord): void {

@@ -164,6 +164,37 @@ async function refreshContacts() {
     div.append(title, sub, btn)
     el.append(div)
   }
+
+  const metsEl = document.getElementById('mets-list')
+  if (metsEl) {
+    metsEl.replaceChildren()
+    const withdrawnSet = new Set(data.withdrawnMetIds ?? [])
+    for (const m of data.mets ?? []) {
+      const div = document.createElement('div')
+      div.className = 'item'
+      const isWithdrawn = withdrawnSet.has(m.id)
+      const label = document.createElement('div')
+      label.textContent = `${m.met.channel} · ${m.met.subject.slice(0, 20)}... (${isWithdrawn ? 'withdrawn' : 'active'})`
+      div.append(label)
+      if (!isWithdrawn) {
+        const wBtn = document.createElement('button')
+        wBtn.className = 'btn warn'
+        wBtn.type = 'button'
+        wBtn.textContent = 'Withdraw Record'
+        wBtn.addEventListener('click', async () => {
+          try {
+            await api('/api/contacts/withdraw', { method: 'POST', body: JSON.stringify({ metIds: [m.id] }) })
+            showToast('Published salted withdrawal record locally.')
+            await refreshContacts()
+          } catch (err) {
+            showToast(err.message)
+          }
+        })
+        div.append(wBtn)
+      }
+      metsEl.append(div)
+    }
+  }
 }
 
 function renderOfferList(targetId, items) {
@@ -309,9 +340,25 @@ document.getElementById('import-keylog-file')?.addEventListener('change', async 
   form.elements.logJson.value = await file.text()
 })
 
+document.getElementById('export-card-btn')?.addEventListener('click', async () => {
+  try {
+    const card = await api('/api/identity/card')
+    const json = JSON.stringify(card, null, 2)
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(json)
+      showToast('Copied public identity & PQ vault card JSON to clipboard.')
+    } else {
+      showToast(`Identity card ready for ${card.person ?? 'uninitialized'}.`)
+    }
+  } catch (err) {
+    showToast(err.message)
+  }
+})
+
 document.getElementById('import-identity-form')?.addEventListener('submit', async (e) => {
   e.preventDefault()
-  const fd = new FormData(e.currentTarget)
+  const form = e.currentTarget
+  const fd = new FormData(form)
   const rawText = String(fd.get('logJson') ?? '').trim()
   if (!rawText) {
     showToast('Choose or paste a verified keylog.json file first.')
@@ -330,7 +377,7 @@ document.getElementById('import-identity-form')?.addEventListener('submit', asyn
         defaultNode: configForm?.elements.defaultNode.value || undefined,
       }),
     })
-    e.currentTarget.reset()
+    form.reset()
     showToast('Key log verified and saved to your local store.')
     await refreshIdentity()
   } catch (err) {
@@ -450,9 +497,36 @@ document.getElementById('pull-inbox-form')?.addEventListener('submit', async (e)
   }
 })
 
+document.getElementById('load-expressions-btn')?.addEventListener('click', async () => {
+  const form = document.getElementById('catalog-form')
+  const nodeUrl = String(form?.elements.nodeUrl.value || defaultNodeUrl).replace(/\/+$/, '')
+  try {
+    const data = await api('/api/scapes/expressions', { method: 'POST', body: JSON.stringify({ nodeUrl }) })
+    const el = document.getElementById('expressions-list')
+    if (!el) return
+    el.replaceChildren()
+    for (const expr of data.expressions ?? []) {
+      const div = document.createElement('div')
+      div.className = 'item'
+      const title = document.createElement('div')
+      title.className = 'item-title'
+      title.textContent = `${expr.entry} (${expr.repo} · lang ${expr.language})`
+      const meta = document.createElement('div')
+      meta.className = 'muted'
+      meta.textContent = expr.id
+      div.append(title, meta)
+      el.append(div)
+    }
+    showToast(`Loaded ${(data.expressions ?? []).length} shared word(s) from ${nodeUrl}.`)
+  } catch (err) {
+    showToast(err.message)
+  }
+})
+
 document.getElementById('seal-form')?.addEventListener('submit', async (e) => {
   e.preventDefault()
-  const fd = new FormData(e.currentTarget)
+  const form = e.currentTarget
+  const fd = new FormData(form)
   try {
     await api('/api/vault/seal', {
       method: 'POST',
@@ -461,7 +535,7 @@ document.getElementById('seal-form')?.addEventListener('submit', async (e) => {
         plaintextText: String(fd.get('plaintextText') ?? ''),
       }),
     })
-    e.currentTarget.reset()
+    form.reset()
     showToast('Encrypted locally with ML-KEM-1024 + X25519.')
     await refreshVault()
   } catch (err) {

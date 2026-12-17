@@ -15,6 +15,8 @@ export type NodeConfig = {
   readonly requireHardware: boolean
   /** Maximum clock skew allowed on signed `issued` timestamps in milliseconds (default 15 minutes). */
   readonly maxClockSkewMs: number
+  /** Per-IP write requests (POST/PUT) allowed per minute; 0 disables rate limiting (default 120). */
+  readonly rateLimitPerMinute: number
   readonly tlsCertPath?: string
   readonly tlsKeyPath?: string
 }
@@ -24,6 +26,7 @@ export const DEFAULT_MAX_PACKAGE_BYTES = 256 * 1024 * 1024
 export const DEFAULT_MAX_VAULT_BYTES = 64 * 1024 * 1024
 export const DEFAULT_MAX_GIT_PUSH_BYTES = 256 * 1024 * 1024
 export const DEFAULT_MAX_CLOCK_SKEW_MS = 15 * 60 * 1000
+export const DEFAULT_RATE_LIMIT_PER_MINUTE = 120
 
 export function normalizeNodeOrigin(raw: string): string {
   let parsed: URL
@@ -59,6 +62,8 @@ export function resolveNodeConfig(partial: Partial<NodeConfig> = {}): NodeConfig
     maxGitPushBytes: partial.maxGitPushBytes ?? DEFAULT_MAX_GIT_PUSH_BYTES,
     requireHardware: partial.requireHardware ?? process.env.XPS_NODE_ALLOW_SOFTWARE_KEYS !== '1',
     maxClockSkewMs: partial.maxClockSkewMs ?? DEFAULT_MAX_CLOCK_SKEW_MS,
+    rateLimitPerMinute:
+      partial.rateLimitPerMinute ?? Number(process.env.XPS_NODE_RATE_LIMIT ?? DEFAULT_RATE_LIMIT_PER_MINUTE),
     tlsCertPath: partial.tlsCertPath ?? process.env.XPS_NODE_TLS_CERT,
     tlsKeyPath: partial.tlsKeyPath ?? process.env.XPS_NODE_TLS_KEY,
   }

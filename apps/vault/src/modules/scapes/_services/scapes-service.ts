@@ -21,6 +21,31 @@ export class ScapesService {
     return res.json()
   }
 
+  async browseNodeExpressions(nodeUrl: string, repo?: string): Promise<unknown> {
+    const clean = nodeUrl.replace(/\/+$/, '')
+    const qs = repo ? `?repo=${encodeURIComponent(repo)}` : ''
+    const res = await fetch(`${clean}/api/v1/expressions${qs}`)
+    if (!res.ok) throw new VaultHttpError(res.status, 'Failed to fetch shared expressions from node.')
+    return res.json()
+  }
+
+  /** Builds a portable trust.json carrying the reader's pinned checkpoint + verified owner logs. */
+  exportPortableTrust(options: {
+    project: string
+    branch: string
+    policy: Record<string, unknown>
+    logs: unknown[]
+  }): Record<string, unknown> {
+    const cp = this.checkpoints.get(options.project, options.branch)
+    return {
+      project: options.project,
+      branch: options.branch,
+      policy: options.policy,
+      logs: options.logs,
+      ...(cp ? { checkpoint: { id: cp.id, sequence: cp.sequence } } : {}),
+    }
+  }
+
   /**
    * Downloads a `.scape`, its detached `.proof.json`, and its `.trust.json`, verifies them locally
    * against the pinned ownership policy and newer-of-(stored, trust) checkpoint using `openRelease()`,

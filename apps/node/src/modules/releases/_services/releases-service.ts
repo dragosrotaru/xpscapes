@@ -55,10 +55,36 @@ export class ReleasesService {
     this.maxPackageBytes = options.maxPackageBytes
   }
 
-  getIndex(repoName: string): StoredRepoReleases {
+  getIndex(
+    repoName: string,
+    pagination?: { limit?: number; cursor?: number },
+  ): StoredRepoReleases & {
+    readonly total: number
+    readonly nextCursor: number | null
+  } {
     const meta = this.repos.get(repoName)
     if (!meta) throw new HttpError(404, `Repository ${repoName} not found.`)
-    return this.repo.getIndex(meta.name)
+    const full = this.repo.getIndex(meta.name)
+    const total = full.releases.length
+    if (!pagination || (pagination.limit === undefined && pagination.cursor === undefined)) {
+      return { ...full, total, nextCursor: null }
+    }
+    const limit = Math.min(200, Math.max(1, Math.floor(pagination.limit ?? 50)))
+    const cursor = pagination.cursor
+    const filtered =
+      cursor !== undefined && Number.isSafeInteger(cursor)
+        ? full.releases.filter((r) => r.sequence > cursor)
+        : full.releases
+    const page = filtered.slice(0, limit)
+    const hasMore = filtered.length > page.length
+    const nextCursor = hasMore && page.length > 0 ? page.at(-1)!.sequence : null
+    return {
+      repo: full.repo,
+      latest: full.latest,
+      releases: page,
+      total,
+      nextCursor,
+    }
   }
 
   readScape(repoName: string, releaseHex: string): Uint8Array | null {

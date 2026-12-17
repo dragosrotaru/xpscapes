@@ -7,10 +7,13 @@ import {
   saltedId,
   verifyDiscovery,
   verifyMet,
+  verifyWithdraw,
   type Discovery,
   type Met,
   type Signature,
+  type Withdraw,
 } from '@xpscapes/protocol/people/records'
+import { decodeRecord } from '@xpscapes/protocol/record'
 import { VaultHttpError } from '../../../lib/security.ts'
 import { decodeB64, encodeB64 } from '../../../lib/store.ts'
 import { decodeWireLog, type WireLogEntry } from '../../identity/_domain/identity.ts'
@@ -21,6 +24,7 @@ import {
   type StoredContact,
   type StoredDiscoveryRecord,
   type StoredMetRecord,
+  type StoredWithdrawRecord,
 } from '../_domain/social.ts'
 import type { ContactsRepo } from '../_repo/contacts-repo.ts'
 
@@ -47,11 +51,12 @@ export class ContactsService {
     const self = await this.identity.loadVerified()
     const contacts = this.repo.listContacts()
     const mets = this.repo.listMets()
+    const withdraws = this.repo.listWithdraws()
     const discoveries = this.repo.listDiscoveries()
     const graph = self
-      ? await evaluateSocialPaths({ selfPerson: self.state.person, contacts, mets, discoveries })
-      : { paths: [], sharedByPerson: {} }
-    return { contacts, mets, discoveries, ...graph }
+      ? await evaluateSocialPaths({ selfPerson: self.state.person, contacts, mets, withdraws, discoveries })
+      : { paths: [], sharedByPerson: {}, withdrawnMetIds: [] }
+    return { contacts, mets, withdraws, discoveries, ...graph }
   }
 
   async importContact(input: {
@@ -167,6 +172,83 @@ export class ContactsService {
     throw new VaultHttpError(400, 'Meeting record verification failed.')
   }
 
+  async issueWithdraw(input: { metIds: readonly string[] }): Promise<StoredWithdrawRecord> {
+    const self = await this.identity.loadVerified()
+    if (!self) throw new VaultHttpError(400, 'Initialize your identity before withdrawing a meeting record.')
+    if (!Array.isArray(input.metIds) || !input.metIds.length) {
+      throw new VaultHttpError(400, 'Provide at least one metId to withdraw.')
+    }
+    const allMets = this.repo.listMets()
+    const existingWithdraws = this.repo.listWithdraws().filter((w) => w.withdraw.issuer === self.state.person)
+    const latest = existingWithdraws.at(-1)
+    const cumulative = new Set<string>(latest?.withdraw.withdrawn ?? [])
+
+    for (const metId of input.metIds) {
+      const found = allMets.find((m) => m.id === metId && m.met.issuer === self.state.person)
+      if (!found) {
+        throw new VaultHttpError(404, `Meeting record ${metId} issued by you was not found.`)
+      }
+      cumulative.add(await saltedId(found.met.salt, found.id))
+    }
+
+    const record: Withdraw = {
+      v: 1,
+      kind: 'withdraw',
+      issuer: self.state.person,
+      sequence: latest ? latest.withdraw.sequence + 1 : 0,
+      previous: latest ? latest.id : null,
+      withdrawn: [...cumulative].toSorted(),
+    }
+    const bytes = encode(record)
+    const signed = await this.identity.signAsSelf(bytes, NAMESPACES.withdraw)
+    const signer: Signature = { key: signed.key, keylog: signed.keylog, signature: signed.signature }
+    return this.importWithdraw({ bytesBase64: encodeB64(bytes), signer })
+  }
+
+  async importWithdraw(input: { bytesBase64: string; signer: Signature }): Promise<StoredWithdrawRecord> {
+    const bytes = decodeB64(input.bytesBase64)
+    const self = await this.identity.loadVerified()
+    const candidates: LogState[] = []
+    if (self) candidates.push(self.state)
+    for (const c of this.repo.listContacts()) {
+      const state = await this.logStateFor(c.person)
+      if (state) candidates.push(state)
+    }
+    for (const state of candidates) {
+      const headEntry = state.entries.find((e) => e.id === input.signer.keylog)?.entry
+      if (headEntry?.devices.some((d) => d.startsWith('sk-')) && !input.signer.key.startsWith('sk-')) {
+        continue
+      }
+      const checked = await verifyWithdraw(bytes, input.signer, state)
+      if (checked.status === 'valid' && checked.id && checked.withdrawn) {
+        const parsed = decodeRecord(bytes) as unknown as Withdraw
+        const existing = this.repo.listWithdraws().filter((w) => w.withdraw.issuer === parsed.issuer)
+        const latest = existing.at(-1)
+        if (latest) {
+          if (parsed.sequence < latest.withdraw.sequence) {
+            throw new VaultHttpError(409, 'Withdrawal log rollback refused.')
+          }
+          if (parsed.sequence === latest.withdraw.sequence && checked.id !== latest.id) {
+            throw new VaultHttpError(409, 'Withdrawal log conflict at the same sequence number.')
+          }
+        }
+        const stored: StoredWithdrawRecord = {
+          id: checked.id,
+          withdraw: parsed,
+          signer: input.signer,
+          bytesBase64: input.bytesBase64,
+          savedAt: new Date().toISOString(),
+        }
+        this.repo.saveWithdraw(stored)
+        return stored
+      }
+    }
+    throw new VaultHttpError(
+      400,
+      'Withdrawal record signature could not be verified against any known contact or self.',
+    )
+  }
+
   async previewDiscovery(peer: string, exclude: readonly string[] = []) {
     const self = await this.identity.loadVerified()
     if (!self) throw new VaultHttpError(400, 'Initialize your identity first.')
@@ -175,6 +257,7 @@ export class ContactsService {
       peerPerson: peer,
       contacts: this.repo.listContacts(),
       mets: this.repo.listMets(),
+      withdraws: this.repo.listWithdraws(),
       discoveries: this.repo.listDiscoveries(),
       pendingExcluded: exclude,
     })

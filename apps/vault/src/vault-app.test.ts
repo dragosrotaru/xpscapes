@@ -141,6 +141,15 @@ describe('apps/vault local companion & end-to-end node integration', () => {
     expect(homeRes.headers.get('content-security-policy')).toContain("script-src 'self'")
     const html = await homeRes.text()
     expect(html).toContain(aliceVault.csrfToken)
+    expect(html).toContain('import-identity-form')
+    expect(html).toContain('export-card-btn')
+    expect(html).toContain('load-expressions-btn')
+    expect(html).not.toMatch(/\sonclick=/i)
+
+    const appJsRes = await fetch(`${aliceVault.url}/app.js`)
+    expect(appJsRes.status).toBe(200)
+    const appJs = await appJsRes.text()
+    expect(appJs).not.toContain('e.currentTarget.reset()')
 
     // 2. Foreign Origin -> 403
     const badOrigin = await fetch(`${aliceVault.url}/api/identity`, {
