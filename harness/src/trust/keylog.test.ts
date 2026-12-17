@@ -44,8 +44,10 @@ describe('the key log of a person', () => {
 
   it('refuses an entry that is not in its canonical form, or with the wrong number', async () => {
     const first = await inception([laptop], [paper])
-    const spaced = new TextEncoder().encode(new TextDecoder().decode(first.bytes).replace(',', ', '))
-    expect((await verifyLog([{ ...first, bytes: spaced }])).status).toBe('invalid')
+    const padded = new Uint8Array(first.bytes.length + 1)
+    padded.set(first.bytes)
+    padded[first.bytes.length] = 0x20 // trailing space violates canonical csexp1 framing
+    expect((await verifyLog([{ ...first, bytes: padded }])).status).toBe('invalid')
     const second = await rotation(first, 2, paper, [laptop], [spare])
     expect((await verifyLog([first, second])).status).toBe('invalid')
   })
