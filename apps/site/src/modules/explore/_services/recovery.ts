@@ -3,12 +3,13 @@ import {
   type NodeRegistryEntry,
 } from '../../../../../../packages/protocol/src/modules/node/_domain/registry.ts'
 import { MAX_PROOF, openRelease } from '../../../../../../packages/scape-core/src/modules/package/_domain/proof.ts'
+import { readLaterProofs } from '../../../lib/later-proofs.ts'
 import { nonce, verifyChallenge } from '../_domain/liveness.ts'
 import { readCatalog, readRelease } from './catalog.ts'
 import { examine } from './inspect.ts'
 import { nodeApi } from './node-api.ts'
 
-type RegistryFiles = { file: File; proof: File; trust: File }
+type RegistryFiles = { file: File; proof: File; trust: File; later?: readonly File[] }
 export type Search = {
   files: RegistryFiles
   registryId: string
@@ -24,7 +25,7 @@ function checkSize(file: File) {
   if (!file.size || file.size > MAX_PROOF) throw Error('Choose a nonempty proof or trust file of at most 2 MiB.')
 }
 
-export async function verifyRegistry({ file, proof, trust }: RegistryFiles) {
+export async function verifyRegistry({ file, proof, trust, later }: RegistryFiles) {
   if (!file.size || file.size > 4 * 1024 * 1024) throw Error('Choose a registry package of at most 4 MiB.')
   checkSize(proof)
   checkSize(trust)
@@ -32,6 +33,8 @@ export async function verifyRegistry({ file, proof, trust }: RegistryFiles) {
     new Uint8Array(await file.arrayBuffer()),
     await proof.text(),
     await trust.text(),
+    undefined,
+    { later: await readLaterProofs(later) },
   )
   if (!/^registry:[a-z0-9][a-z0-9._-]*$/.test(project)) throw Error('Choose a release from a registry project.')
   const result = readRegistryFile(item.files.get('statements/nodes.json'), release.sequence, new Date())

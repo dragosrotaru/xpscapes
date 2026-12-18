@@ -362,7 +362,9 @@ export function Hosting() {
           key IDs with them. A stranger could send all three files with their own keys.
         </li>
         <li>
-          Open <a href="/explore#recover">Recover a Scape from another server</a>. Select those three files and choose{' '}
+          Open <a href="/explore#recover">Recover a Scape from another server</a>. Select those three files. If a
+          maintainer removed a signing device and kept a later version, open <strong>Later registry proofs</strong>. Add
+          the proofs from the next version through the one they kept. Use proofs for the server list itself. Choose{' '}
           <strong>Check registry</strong>. The browser checks the signatures and dates on your device. If the list
           expired, get a newer signed list.
         </li>

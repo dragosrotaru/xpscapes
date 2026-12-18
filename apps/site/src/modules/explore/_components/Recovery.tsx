@@ -1,6 +1,7 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
 import { MAX_REPLICAS, type Attempt, type Directory, type Recovered } from '../_services/recovery'
+import { LaterProofs } from './LaterProofs'
 import { useInspection } from './useInspection'
 import s from './Recovery.module.css'
 
@@ -11,6 +12,7 @@ export function Recovery({ inspect, reset }: Props) {
   const panel = useRef<HTMLDetailsElement>(null)
   const { pending, error, start, clear } = useInspection()
   const [files, setFiles] = useState<Fields>({})
+  const [later, setLater] = useState<File[]>([])
   const [directory, setDirectory] = useState<Directory>()
   const [keys, setKeys] = useState<string[]>([])
   const [releaseId, setId] = useState('')
@@ -40,7 +42,7 @@ export function Recovery({ inspect, reset }: Props) {
     setOwners(undefined)
   }
   const { file, proof, trust } = files
-  const checked = file && proof && trust ? { file, proof, trust } : undefined
+  const checked = file && proof && trust ? { file, proof, trust, later } : undefined
   function input(label: string, field: keyof Fields) {
     return (
       <label>
@@ -83,13 +85,21 @@ export function Recovery({ inspect, reset }: Props) {
         <h3>01 / Check the server list</h3>
         <p>
           A registry is a signed list of servers. Get its package and proof from the people who maintain the list. Use a
-          trust file whose owners you checked separately. All three files stay on this device.
+          trust file whose owners you checked separately. These files stay on this device.
         </p>
         <div className={s.fields}>
           {input('Registry package (.scape)', 'file')}
           {input('Registry proof (.json)', 'proof')}
           {input('Registry trust file (.json)', 'trust')}
         </div>
+        <LaterProofs
+          subject="registry"
+          files={later}
+          choose={(selected) => {
+            resetDirectory()
+            setLater(selected)
+          }}
+        />
         {pending === 'registry' ? (
           <button type="button" onClick={resetSearch}>
             Cancel check

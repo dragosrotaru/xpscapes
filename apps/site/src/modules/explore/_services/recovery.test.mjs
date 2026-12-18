@@ -72,6 +72,24 @@ function network(t, change = () => undefined) {
   return calls
 }
 
+test('a retired registry device needs its own linked proof even when checking a saved server list again', async (t) => {
+  const calls = network(t)
+  const input = await directoryFiles(entries, {}, 'registry:nodes', true)
+  const { later, ...missing } = input
+  await assert.rejects(verifyRegistry(missing))
+  await assert.rejects(verifyRegistry({ ...missing, later: [jsonFile(sample.proof)] }))
+  const directory = await verifyRegistry(input)
+  assert.equal(directory.nodes.length, entries.length)
+  const query = { ...(await search()), files: missing, registryId: directory.id }
+  await assert.rejects(recover(query, () => {}))
+  await assert.rejects(
+    recover({ ...query, files: { ...missing, later: [new File([], 'missing.json')] } }, () => {}),
+    /nonempty/,
+  )
+  assert.equal(later.length, 1)
+  assert.equal(calls.length, 0)
+})
+
 test('directory selection is offline, limited to active release servers and bound to a signed registry', async (t) => {
   const calls = network(t)
   const files = await directoryFiles([first, { ...second, roles: ['vault'] }, { ...third, since: iso(30000) }])

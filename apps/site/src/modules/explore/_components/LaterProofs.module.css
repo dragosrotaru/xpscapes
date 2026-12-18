@@ -1,0 +1,14 @@
+.extra {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.extra p {
+  margin: 0.75rem 0;
+}
+.names {
+  max-height: 10rem;
+  padding-left: 2rem;
+  overflow: auto;
+  font: 0.82rem/1.6 var(--mono);
+}
