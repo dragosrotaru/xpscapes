@@ -1,7 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::fs::File;
-use std::io::{BufRead, BufReader, Read, Write};
+mod security;
+
+use std::io::{BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
@@ -19,20 +20,9 @@ struct ReadinessLine {
     launch_proof: String,
 }
 
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct HealthResponse {
-    ok: bool,
-    app: String,
-    launch_proof: Option<String>,
-}
-
-fn generate_launch_secret() -> String {
-    let mut bytes = [0u8; 32];
-    let mut f = File::open("/dev/urandom").expect("failed to open /dev/urandom for launch secret");
-    f.read_exact(&mut bytes)
-        .expect("failed to read 32 random bytes for launch secret");
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+fn terminate_child(child: &mut Child) {
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 fn finder_safe_path() -> String {
@@ -92,34 +82,36 @@ fn verify_vault_health(port: u16, expected_proof: &str) -> bool {
     };
     let _ = stream.set_read_timeout(Some(Duration::from_millis(600)));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(600)));
-    let req = format!(
-        "GET /api/health HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
-    );
+    let req =
+        format!("GET /api/health HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
     if stream.write_all(req.as_bytes()).is_err() {
         return false;
     }
     let mut buf = Vec::new();
-    let _ = stream.read_to_end(&mut buf);
-    let reply = String::from_utf8_lossy(&buf);
-    let Some((head, body)) = reply.split_once("\r\n\r\n") else {
-        return false;
-    };
-    if !head.starts_with("HTTP/1.1 200") && !head.starts_with("HTTP/1.0 200") {
+    let cap = (security::MAX_HEALTH_RESPONSE_BYTES + 1) as u64;
+    if stream.take(cap).read_to_end(&mut buf).is_err() {
         return false;
     }
-    let Ok(parsed) = serde_json::from_str::<HealthResponse>(body.trim()) else {
+    if buf.len() > security::MAX_HEALTH_RESPONSE_BYTES {
+        return false;
+    }
+    let Some(parsed) = security::parse_health_http_response(&buf) else {
         return false;
     };
     parsed.ok
         && parsed.app == "xpscapes-vault@1"
-        && parsed.launch_proof.as_deref() == Some(expected_proof)
+        && parsed
+            .launch_proof
+            .as_deref()
+            .is_some_and(|proof| security::ct_eq(proof.as_bytes(), expected_proof.as_bytes()))
 }
 
 /// UX-11: Always spawn a private sidecar on an OS-assigned ephemeral loopback port with a fresh
-/// 256-bit launch secret, read its bound port and HMAC proof from its private stdout pipe, and
-/// confirm `/api/health` presents the exact matching proof. Never attach to an existing listener.
+/// 256-bit launch secret, independently compute the expected HMAC-SHA256 proof in Rust from the
+/// launch secret and bound port, verify the sidecar's stdout proof in constant time, and confirm
+/// `/api/health` presents the exact matching proof. Never attach to an existing listener.
 fn spawn_private_sidecar(resource_dir: Option<&PathBuf>) -> Result<(Child, u16), String> {
-    let secret = generate_launch_secret();
+    let secret = security::generate_launch_secret()?;
     let node_bin = resolve_node_binary();
     let (script, ui_dir) = resolve_entrypoint(resource_dir);
 
@@ -134,45 +126,48 @@ fn spawn_private_sidecar(resource_dir: Option<&PathBuf>) -> Result<(Child, u16),
         cmd.env("XPS_VAULT_UI_DIR", ui);
     }
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("Failed to spawn vault sidecar ({}): {e}", node_bin.display()))?;
+    let mut child = cmd.spawn().map_err(|e| {
+        format!(
+            "Failed to spawn vault sidecar ({}): {e}",
+            node_bin.display()
+        )
+    })?;
 
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "Vault sidecar stdout pipe unavailable.".to_string())?;
+    let Some(stdout) = child.stdout.take() else {
+        terminate_child(&mut child);
+        return Err("Vault sidecar stdout pipe unavailable.".to_string());
+    };
     let mut reader = BufReader::new(stdout);
-    let mut line = String::new();
-    let read_bytes = reader
-        .read_line(&mut line)
-        .map_err(|e| format!("Failed reading sidecar readiness line: {e}"))?;
-    if read_bytes == 0 {
-        let _ = child.kill();
-        return Err("Vault sidecar exited before reporting readiness.".to_string());
-    }
+    let line = match security::read_bounded_line(&mut reader, security::MAX_READINESS_LINE_BYTES) {
+        Ok(line) => line,
+        Err(err) => {
+            terminate_child(&mut child);
+            return Err(err);
+        }
+    };
 
     let ready: ReadinessLine = serde_json::from_str(line.trim()).map_err(|e| {
-        let _ = child.kill();
+        terminate_child(&mut child);
         format!("Invalid sidecar readiness JSON: {e}")
     })?;
-    if !ready.xpscapes_vault_ready
-        || ready.port == 0
-        || ready.launch_proof.len() != 64
-        || !ready
-            .launch_proof
-            .bytes()
-            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-    {
-        let _ = child.kill();
+    if !ready.xpscapes_vault_ready || ready.port == 0 {
+        terminate_child(&mut child);
         return Err("Sidecar readiness payload failed validation.".to_string());
     }
+
+    let expected_proof =
+        security::hmac_sha256_hex(&secret, &format!("xpscapes-vault-ready@{}", ready.port));
+    if !security::ct_eq(ready.launch_proof.as_bytes(), expected_proof.as_bytes()) {
+        terminate_child(&mut child);
+        return Err("Sidecar readiness HMAC proof did not match launch secret.".to_string());
+    }
+
     // Keep draining sidecar stdout on a background thread so subsequent log lines never trigger EPIPE/SIGPIPE.
     std::thread::spawn(move || {
         let _ = std::io::copy(&mut reader, &mut std::io::sink());
     });
-    if !verify_vault_health(ready.port, &ready.launch_proof) {
-        let _ = child.kill();
+    if !verify_vault_health(ready.port, &expected_proof) {
+        terminate_child(&mut child);
         return Err("Sidecar /api/health did not match per-launch HMAC proof.".to_string());
     }
 
@@ -208,8 +203,7 @@ fn main() {
             if let Some(state) = app_handle.try_state::<DaemonState>() {
                 if let Ok(mut guard) = state.0.lock() {
                     if let Some(mut proc) = guard.take() {
-                        let _ = proc.kill();
-                        let _ = proc.wait();
+                        terminate_child(&mut proc);
                     }
                 }
             }
