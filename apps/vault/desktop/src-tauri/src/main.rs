@@ -156,10 +156,21 @@ fn spawn_private_sidecar(resource_dir: Option<&PathBuf>) -> Result<(Child, u16),
         let _ = child.kill();
         format!("Invalid sidecar readiness JSON: {e}")
     })?;
-    if !ready.xpscapes_vault_ready || ready.port == 0 || ready.launch_proof.len() != 64 {
+    if !ready.xpscapes_vault_ready
+        || ready.port == 0
+        || ready.launch_proof.len() != 64
+        || !ready
+            .launch_proof
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    {
         let _ = child.kill();
         return Err("Sidecar readiness payload failed validation.".to_string());
     }
+    // Keep draining sidecar stdout on a background thread so subsequent log lines never trigger EPIPE/SIGPIPE.
+    std::thread::spawn(move || {
+        let _ = std::io::copy(&mut reader, &mut std::io::sink());
+    });
     if !verify_vault_health(ready.port, &ready.launch_proof) {
         let _ = child.kill();
         return Err("Sidecar /api/health did not match per-launch HMAC proof.".to_string());
