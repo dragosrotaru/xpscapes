@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { KEYLOG_NAMESPACE, REQUIRED_NODE_PQC, encodeEntry, policyOrder, recordId } from '../../deps.ts'
@@ -95,6 +95,23 @@ describe('xpscapes doctor: this computer', () => {
     expect(find('node')[0]).toMatchObject({ status: 'fail', found: '22.12.0', minimum: '24.0.0' })
     expect(find('ml-dsa')[0]).toMatchObject({ status: 'fail' })
     expect(find('ml-dsa')[0]!.detail).toContain('Use Node 24.7 or later')
+  })
+
+  it('fails a Git older than 2.44, which xpscapes sign refuses, when the computer holds an identity', async () => {
+    const old = { ...GOOD, git: 'git version 2.39.5' }
+    expect(await run(['--json'], old)).toBe(0)
+    expect(find('git')[0]).toMatchObject({ status: 'warn', found: '2.39.5' })
+    expect(find('git')[0]!.detail).toBe(
+      'This tool needs Git 2.44 or later. This computer has Git 2.39.5. xpscapes sign and xpscapes verify --source ' +
+        'read the source tree with Git.',
+    )
+    await identity([t.hardware('primary')])
+    t.io.stdout.length = 0
+    expect(await run(['--json'], old)).toBe(1)
+    expect(find('git')[0]).toMatchObject({ status: 'fail' })
+    t.io.stdout.length = 0
+    expect(await run(['--json'], { ...GOOD, git: 'git version 2.44.0' })).toBe(0)
+    expect(find('git')[0]!.detail).not.toContain('2.44 or later')
   })
 
   it('warns when ssh and ssh-keygen come from different folders', async () => {
@@ -266,7 +283,8 @@ describe('xpscapes doctor: this Scape', () => {
     const rows = result().checks.filter((check) => check.group === 'scape')
     expect(rows.filter((check) => check.status !== 'ok')).toEqual([])
     expect(find('header')[0]!.detail).toContain('Night Walk')
-    expect(find('repository')[0]!.detail).toContain('Each packed file is in the last commit')
+    expect(find('repository')[0]!.detail).toContain('The folder holds the last commit as it is.')
+    expect(find('repository')[0]!.detail).toMatch(/Its source tree is tree1:[0-9a-f]{64}\.$/)
     t.io.stdout.length = 0
     await run([], GOOD, root)
     expect(output()).toContain('This Scape\n[PASS] scape.pal - ')
@@ -378,8 +396,8 @@ describe('xpscapes doctor: this Scape', () => {
     const row = find('repository')[0]!
     expect(row.status).toBe('fail')
     expect(row.detail).toContain(
-      'The last commit does not hold 2 packed files as the folder holds them: ' +
-        'content/new.pal (not in the last commit), content/tempo.pal (differs from the last commit).',
+      'The folder does not hold the last commit as it is (2 paths): ' +
+        'new content/new.pal, changed content/tempo.pal. Commit these files, or sign with --allow-dirty.',
     )
     expect(row.detail).toContain('--allow-dirty')
   })
@@ -390,7 +408,7 @@ describe('xpscapes doctor: this Scape', () => {
     writeFileSync(join(root, 'content', 'secret.pal'), '7\n')
     expect(await run(['--json'], GOOD, root)).toBe(1)
     expect(find('repository')[0]).toMatchObject({ status: 'fail' })
-    expect(find('repository')[0]!.detail).toContain('content/secret.pal (not in the last commit)')
+    expect(find('repository')[0]!.detail).toContain('new content/secret.pal')
 
     rmSync(join(root, 'content', 'secret.pal'))
     git(t, root, 'update-index', '--assume-unchanged', 'content/tempo.pal')
@@ -398,7 +416,49 @@ describe('xpscapes doctor: this Scape', () => {
     t.io.stdout.length = 0
     expect(await run(['--json'], GOOD, root)).toBe(1)
     expect(find('repository')[0]).toMatchObject({ status: 'fail' })
-    expect(find('repository')[0]!.detail).toContain('content/tempo.pal (differs from the last commit)')
+    expect(find('repository')[0]!.detail).toContain('changed content/tempo.pal')
+  })
+
+  it('fails a tree that a release cannot hold, with the text of xpscapes sign', async () => {
+    const { root } = committed()
+    await identity([t.hardware('primary')])
+    const blob = git(t, root, 'hash-object', '-w', join(root, 'scape.pal'))
+    git(t, root, 'update-index', '--add', '--cacheinfo', `100644,${blob},notes/con.txt`)
+    git(t, root, 'commit', '-q', '-m', 'A device name')
+    expect(await run(['--json'], GOOD, root)).toBe(1)
+    expect(find('repository')[0]).toMatchObject({ status: 'fail' })
+    expect(find('repository')[0]!.detail).toBe(
+      `Commit ${git(t, root, 'rev-parse', 'HEAD')} has a path that a release cannot hold. The path notes/con.txt ` +
+        'has a part that Windows cannot hold: one of < > : " | ? *, a dot or space at its end, or a device name such ' +
+        'as CON or COM1. Change it in Git, commit, and sign again.',
+    )
+  })
+
+  it('warns about a partial clone that holds the commit, and fails one that misses an object', async () => {
+    const { root } = committed()
+    await identity([t.hardware('primary')])
+    git(t, root, 'config', 'uploadpack.allowFilter', 'true')
+    const clone = join(t.dir, 'clone')
+    git(t, t.dir, 'clone', '-q', '--filter=blob:none', 'file://' + root, clone)
+    expect(await run(['--json'], GOOD, clone)).toBe(0)
+    expect(find('repository')[0]).toMatchObject({ status: 'ok' })
+    expect(find('partial-clone')[0]).toMatchObject({ status: 'warn' })
+    expect(find('partial-clone')[0]!.detail).toContain('xpscapes sign never fetches an object')
+
+    const bare = join(t.dir, 'bare')
+    git(t, t.dir, 'clone', '-q', '--filter=blob:none', '--no-checkout', 'file://' + root, bare)
+    // Only the files of the folder come from the commit; Git fetches no blob here.
+    mkdirSync(join(bare, 'content'))
+    for (const path of ['scape.pal', 'xpscapes.json', 'content/tempo.pal'])
+      writeFileSync(join(bare, path), readFileSync(join(root, path)))
+    t.io.stdout.length = 0
+    expect(await run(['--json'], GOOD, bare)).toBe(1)
+    expect(find('repository')[0]).toMatchObject({ status: 'fail' })
+    expect(find('repository')[0]!.detail).toContain(
+      `The clone does not hold all objects of commit ${git(t, root, 'rev-parse', 'HEAD')}, or one is damaged. ` +
+        'The tool does not fetch them.',
+    )
+    expect(find('partial-clone')).toEqual([])
   })
 
   it('passes a file in content/ that the package leaves out and that the last commit does not hold', async () => {

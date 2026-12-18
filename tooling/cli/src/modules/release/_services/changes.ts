@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { lstatSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -10,6 +9,7 @@ import {
   fileRole,
   openLive,
   recordId,
+  runGit,
   unpack,
   type EditRecord,
   type Release,
@@ -29,14 +29,14 @@ import {
 import { proofFromJson } from '../_schemas/proof.ts'
 import { PACKED } from './source.ts'
 
-type Vars = Readonly<Record<string, string | undefined>>
-
 /** The release that the person accepted last: the fields of the checkpoint that this module reads. */
 export type Accepted = { id: string; sequence: number; manifest: string }
 
 /** The store keeps no text of a file over 1 MiB or of a trimmed text over 64 KiB. */
 const MAX_ENTRY_FILE = 1024 * 1024
 const MAX_ENTRY_TEXT = 64 * 1024
+/** The listing of the packed files of a commit, and the headers of `cat-file` beside the bytes of a package. */
+const LISTING_BYTES = 16 * 1024 * 1024
 const utf8 = new TextDecoder('utf-8', { fatal: true })
 
 /** `sha256:` and the hex SHA-256 of bytes, or of a text as UTF-8. The store hashes a text the same way. */
@@ -118,35 +118,21 @@ async function acceptedCommit(root: string, accepted: Accepted): Promise<Release
   return undefined
 }
 
-function environment(vars: Vars): NodeJS.ProcessEnv {
-  const out: NodeJS.ProcessEnv = {}
-  for (const [name, value] of Object.entries(vars)) if (value !== undefined) out[name] = value
-  return out
-}
-
-/** Runs Git and gives its output as bytes. Nothing here starts a shell. Output over the limit is a failure. */
-function gitBytes(root: string, vars: Vars, args: readonly string[], input = ''): Promise<Buffer | undefined> {
-  return new Promise((resolve) => {
-    // A replace ref would show another object in the place of the old commit.
-    const child = spawn('git', ['--no-replace-objects', '-C', root, ...args], {
-      env: environment(vars),
-      stdio: ['pipe', 'pipe', 'ignore'],
-    })
-    const chunks: Buffer[] = []
-    let size = 0
-    let over = false
-    child.stdout.on('data', (chunk: Buffer) => {
-      size += chunk.byteLength
-      if (size > MAX_BYTES + 16 * 1024 * 1024) {
-        over = true
-        child.kill()
-      } else chunks.push(chunk)
-    })
-    child.once('error', () => resolve(undefined))
-    child.once('close', (code) => resolve(code === 0 && !over ? Buffer.concat(chunks) : undefined))
-    child.stdin.on('error', () => undefined)
-    child.stdin.end(input)
-  })
+/**
+ * Runs Git through the reader of tree-git: its allow-list environment, no program from a setting, no
+ * fetch, its time limits. Undefined when Git fails or gives more than `maxBytes`.
+ */
+async function gitBytes(
+  root: string,
+  args: readonly string[],
+  maxBytes: number,
+  input?: string,
+): Promise<Buffer | undefined> {
+  try {
+    return await runGit(root, args, { maxBytes, ...(input === undefined ? {} : { input }) })
+  } catch {
+    return undefined
+  }
 }
 
 /** A path of a Scape folder that a package can hold. */
@@ -163,15 +149,10 @@ function packable(path: string): boolean {
  * Each file of the repository can be changed by another program, and a release made with --allow-dirty holds
  * files that its commit does not hold. So the files count only when their manifest is the accepted manifest.
  */
-async function fromGit(
-  root: string,
-  vars: Vars,
-  commit: Release['commit'],
-  manifest: string,
-): Promise<Found | undefined> {
-  const kind = await gitBytes(root, vars, ['cat-file', '-t', commit.id])
+async function fromGit(root: string, commit: Release['commit'], manifest: string): Promise<Found | undefined> {
+  const kind = await gitBytes(root, ['cat-file', '-t', commit.id], 64)
   if (kind?.toString('utf8').trim() !== 'commit') return undefined
-  const tree = await gitBytes(root, vars, ['ls-tree', '-r', '-z', commit.id, '--', ...PACKED])
+  const tree = await gitBytes(root, ['ls-tree', '-r', '-z', commit.id, '--', ...PACKED], LISTING_BYTES)
   if (!tree) return undefined
   const blobs: Array<{ path: string; id: string }> = []
   for (const row of tree.toString('utf8').split('\0')) {
@@ -181,7 +162,12 @@ async function fromGit(
   const files = new Map<string, string>()
   const records: Array<[string, string, number]> = []
   if (blobs.length) {
-    const out = await gitBytes(root, vars, ['cat-file', '--batch'], blobs.map((blob) => blob.id + '\n').join(''))
+    const out = await gitBytes(
+      root,
+      ['cat-file', '--batch'],
+      MAX_BYTES + LISTING_BYTES,
+      blobs.map((blob) => blob.id + '\n').join(''),
+    )
     if (!out) return undefined
     let at = 0
     for (const blob of blobs) {
@@ -210,11 +196,11 @@ type Found = { files: Map<string, string>; from: 'package' | 'git'; where: strin
  * (2) the Git commit that its proof in `releases/` names, when the files of that commit have the accepted
  * manifest. Undefined when neither is on this computer.
  */
-export async function acceptedFiles(root: string, vars: Vars, accepted: Accepted): Promise<Found | undefined> {
+export async function acceptedFiles(root: string, accepted: Accepted): Promise<Found | undefined> {
   const found = await fromPackage(root, accepted.manifest)
   if (found) return found
   const commit = await acceptedCommit(root, accepted)
-  return commit && fromGit(root, vars, commit, accepted.manifest)
+  return commit && fromGit(root, commit, accepted.manifest)
 }
 
 /** Each record of the history of the live folder. A missing or damaged history gives fewer records, never a fault. */
@@ -249,7 +235,6 @@ export type ChangeList = {
 /** The changes of a package since the release that the person accepted, with the marks of the history. */
 export async function listChanges(input: {
   root: string
-  vars: Vars
   accepted: Accepted | undefined
   data: Bytes
   manifest: string
@@ -259,7 +244,7 @@ export async function listChanges(input: {
   let base: Base = { kind: 'first' }
   let old: Map<string, string> | undefined
   if (accepted) {
-    const found = await acceptedFiles(root, input.vars, accepted)
+    const found = await acceptedFiles(root, accepted)
     if (!found) return { changes: null, lines: unlistedLines(accepted.sequence, [...now.hashes.keys()]) }
     old = found.files
     base = {

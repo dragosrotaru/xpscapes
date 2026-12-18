@@ -1,13 +1,11 @@
-import { lstatSync, readdirSync, realpathSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { lstatSync, readdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { readContent } from '../../../deps.ts'
-import { sourceCommit } from '../../release/_services/source.ts'
+import { readContent, runGit } from '../../../deps.ts'
+import { SourceFailure, dirtyLines, readSource, type PackedRow } from '../../release/_services/source.ts'
 import { reason } from '../../shared/_domain/failure.ts'
-import { findScape, readHeader, readProjectFile, selectionPaths } from '../../scape/_repo/folder.ts'
+import { findScape, readFiles, readHeader, readProjectFile, selectionPaths } from '../../scape/_repo/folder.ts'
 import type { Read, RepoFact, ScapeFacts } from '../_domain/checks.ts'
-import { findProgram, start } from './probe.ts'
-
-type Vars = Readonly<Record<string, string | undefined>>
 
 const isDir = (path: string) => lstatSync(path, { throwIfNoEntry: false })?.isDirectory() === true
 
@@ -32,36 +30,82 @@ export function locateScape(cwd: string, folder?: string): Read<string> | undefi
   }
 }
 
-const firstLine = (text: string) => text.split(/\r?\n/, 1)[0] ?? ''
+/**
+ * True when a line `remote.<name>.promisor <value>` of `git config --get-regexp` holds a true value as Git reads it:
+ * no value, `true`, `yes` or `on` in any case, or a number that is not 0.
+ */
+function promisorTrue(line: string): boolean {
+  const match = /^remote\..*\.promisor(?: (.*))?$/.exec(line)
+  if (!match) return false
+  const value = match[1]
+  if (value === undefined) return true
+  if (/^(true|yes|on)$/i.test(value)) return true
+  return /^-?\d+$/.test(value) && Number(value) !== 0
+}
 
-const real = (path: string) => {
+/**
+ * True when the clone is partial (`git clone --filter`): its config names a promisor remote, or the extension of an
+ * older Git. It reads the config of the repository through the reader of the tool; it fetches nothing.
+ */
+async function isPartial(root: string): Promise<boolean> {
   try {
-    return realpathSync(path)
+    const out = await runGit(root, [
+      'config',
+      '--local',
+      '--get-regexp',
+      '^(remote\\..*\\.promisor|extensions\\.partialclone)$',
+    ])
+    return out
+      .toString('utf8')
+      .split('\n')
+      .some((line) => /^extensions\.partialclone \S/.test(line) || promisorTrue(line))
   } catch {
-    return resolve(path)
+    // Git ends with exit code 1 when no such setting is there.
+    return false
   }
 }
 
 /**
- * The Git repository of the Scape, with the same questions that `xpscapes sign` asks: is there a repository, is
- * the Scape folder its top, is there a commit, and which packed files differ from that commit. The last question
- * goes to the function of `xpscapes sign` itself: `git status` does not show a file that Git ignores or a file
- * that Git assumes unchanged, and it shows files that a package leaves out.
+ * The rows that a package of the folder holds now: path, SHA-256 and size of each selected file. `doctor` makes no
+ * package, so it reads the files that `sign` would pack (with the same limits) and gives the same rows to the check.
  */
-async function readRepository(root: string, vars: Vars): Promise<RepoFact> {
-  const program = findProgram('git', vars)
-  const git = (...args: string[]) => start(program, ['-C', root, ...args], vars)
-  const top = git('rev-parse', '--show-toplevel')
-  if (!top) return { state: 'missing' }
-  const folder = top.stdout.trim()
-  if (top.status !== 0 || !folder) return { state: 'none' }
-  if (real(folder) !== real(root)) return { state: 'nested', top: folder }
-  if (git('rev-parse', '--verify', '--quiet', 'HEAD^{commit}')?.status !== 0) return { state: 'empty' }
+function folderRows(root: string): PackedRow[] {
+  return [...readFiles(root, selectionPaths(root))].map(([path, bytes]) => [
+    path,
+    'sha256:' + createHash('sha256').update(bytes).digest('hex'),
+    bytes.byteLength,
+  ])
+}
+
+/**
+ * The Git repository of the Scape, with the same reader and the same texts as `xpscapes sign`: is there a
+ * repository, is the Scape folder its top, is there a commit, can a release hold its tree, and does the folder hold
+ * the last commit as it is (S6 in the guide docs/tooling/cli.md, 'What `sign` refuses': the tool compares the bytes
+ * itself, as `git status` does not).
+ */
+async function readRepository(root: string): Promise<RepoFact> {
   try {
-    const { changed } = await sourceCommit(root, vars, selectionPaths(root))
-    return { state: 'ok', changed }
+    const source = await readSource(root, folderRows(root))
+    return {
+      state: 'ok',
+      sourceTree: source.sourceTree,
+      dirty: dirtyLines(source.dirty, Infinity).map((line) => line.trimStart()),
+      partial: await isPartial(root),
+    }
   } catch (error) {
-    return { state: 'error', reason: firstLine(reason(error)) }
+    if (!(error instanceof SourceFailure)) return { state: 'error', reason: reason(error) }
+    const { problem } = error
+    switch (problem.state) {
+      case 'missing-git':
+        return { state: 'missing' }
+      case 'none':
+      case 'empty':
+        return { state: problem.state }
+      case 'nested':
+        return { state: 'nested', top: problem.top }
+      default:
+        return { state: 'error', reason: error.message }
+    }
   }
 }
 
@@ -96,7 +140,7 @@ function attempt<T>(read: () => T): Read<T> {
 }
 
 /** Reads the facts of a Scape folder. It changes nothing. */
-export async function readScapeFacts(root: string, vars: Vars): Promise<ScapeFacts> {
+export async function readScapeFacts(root: string): Promise<ScapeFacts> {
   return {
     root,
     header: attempt(() => readHeader(root)),
@@ -107,6 +151,6 @@ export async function readScapeFacts(root: string, vars: Vars): Promise<ScapeFac
     plugins: isDir(join(root, 'plugins')),
     leftOut: attempt(() => leftOut(root)),
     project: attempt(() => readProjectFile(root)),
-    git: await readRepository(root, vars),
+    git: await readRepository(root),
   }
 }

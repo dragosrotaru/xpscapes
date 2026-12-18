@@ -5,10 +5,13 @@ import {
   MAX_PROOF,
   MAX_RELEASE_BYTES,
   RELEASE_NAMESPACE,
+  GitReadFault,
+  TreeFault,
   decodeRecord,
   encodeRelease,
   firstSteps,
   keptChains,
+  readWorkTree,
   recordId,
   releaseFields,
   staleCheckpoint,
@@ -40,28 +43,34 @@ import { FRESHNESS, acceptedFreshness, claimProblem, describe, nextRelease, suit
 import { proofFromJson, proofToJson, type Proof } from './_schemas/proof.ts'
 import { listChanges, markRelease } from './_services/changes.ts'
 import { laterProofs } from './_services/later.ts'
-import { sourceCommit } from './_services/source.ts'
+import { SourceFailure, dirtyText, readSource, readerText, topProblem } from './_services/source.ts'
 import { alone, appliedStep, approvers, ownerLogs } from './_services/trust.ts'
 
 const USAGE = `xpscapes sign [folder] [--with <person>]... [--key <file>]... [--allow-dirty] [--allow-faults] [--allow-unlisted] [--json]
 xpscapes sign [folder] --proof <file> --package <file> [--key <file>]... [--json]
 
 The first form makes the next release of the Scape in this folder and approves it with your keys. It packs the
-files, names the last commit as the source and writes two files in releases/: the package and the proof. The
-Scape folder must be the top folder of its own Git repository.
+files, names the last commit as the source with the digest of its tree (tree1), and writes two files in releases/:
+the package and the proof. The Scape folder must be the top folder of its own Git repository. The command reads the
+tree from the Git objects of the commit, and it refuses when the folder or the Git index does not hold that commit
+as it is. It needs Git 2.44 or later, and it never fetches an object.
 
   --with <person>     Another owner who will also approve this release. The release names the head of their
                       key log, which you hold in your contacts. Send them the package and the proof.
   --owner <person>    Before the first release only: another owner of the project. You can give more than one.
   --threshold <n>     Before the first release only: how many owners must approve. The default is all of them.
   --key <file>        Sign with this device key, for example your second hardware key.
-  --allow-dirty       Sign although a packed file is not in the last commit as it is in the folder.
+  --allow-dirty       Sign although the folder or the Git index does not hold the last commit as it is (a tracked
+                      file or a packed file). The release still names the commit and its source tree, not the
+                      folder.
   --allow-faults      Sign although an entry has a fault.
   --allow-unlisted    Sign although the files of the last release that you accepted are not on this computer, so
                       the command cannot list the changes.
 
 The second form adds your approval to a release that another owner made. Run it in your copy of the project.
-You approve exactly the package that you give: check it first.
+You approve exactly the package that you give: check it first. The command reads the commit of the release from
+your Git repository and computes its source tree again: a release that names another digest, or no digest, is
+refused.
 
 Before a key signs, the command shows what you approve, with one line for each file that was added, changed or
 removed since the last release that you accepted. It finds the old files in the package of that release in
@@ -121,11 +130,6 @@ function checkPolicy(policy: OwnerPolicy, me: string): OwnerPolicy {
   if (policy.requireAttested === true)
     throw new Failure(
       'The ownership policy needs attested keys, and the tool cannot check an attestation. ' +
-        'It cannot approve a release under this policy.',
-    )
-  if (policy.requireSourceTree === true)
-    throw new Failure(
-      'The ownership policy needs a digest of the source tree, and the tool cannot make one. ' +
         'It cannot approve a release under this policy.',
     )
   return policy
@@ -239,6 +243,46 @@ async function keptOf(bytes: Uint8Array, texts: readonly string[], kept: readonl
   }
 }
 
+/**
+ * The guide docs/tooling/cli.md, 'What `sign --proof` refuses': the co-signer computes the source tree of the commit of
+ * the release from their own repository (G0-G5, no dirty check) and approves only the digest that it gives. Each
+ * refusal comes before a key signs.
+ */
+async function checkSourceTree(root: string, release: Release): Promise<void> {
+  const want = release.sourceTree
+  if (want === undefined)
+    throw new Failure(
+      'The release names no digest of its source tree. This tool writes one in each release. Ask its author to ' +
+        'sign it again. Do not approve it.',
+    )
+  const { id } = release.commit
+  const absent = () =>
+    new Failure(
+      `This computer does not have commit ${plain(id)}. Fetch the branch of the release, then approve it.`,
+      EXIT.unknown,
+    )
+  let got: string
+  try {
+    // Choice: no `algorithm` option. A repository of the other object format cannot name an ID of this length, so the
+    // reader answers `no-commit`, and the person gets the text of a missing commit.
+    const read = await readWorkTree(root, id)
+    if (read.algorithm !== release.commit.algorithm) throw absent()
+    got = read.tree
+  } catch (error) {
+    if (error instanceof GitReadFault && error.code === 'no-commit') throw absent()
+    // S1 (G1 fails) gets the text of S1, as a new release gets it, with the same addition ' Do not approve it.'.
+    if (error instanceof GitReadFault && error.code === 'not-top')
+      throw new Failure(`${new SourceFailure(topProblem(root, error.detail)).message} Do not approve it.`)
+    if (error instanceof GitReadFault || error instanceof TreeFault)
+      throw new Failure(`${await readerText(error, async () => id)} Do not approve it.`)
+    throw error
+  }
+  if (got !== want)
+    throw new Failure(
+      `The release names the source tree ${plain(want)}, and commit ${plain(id)} gives ${got}. Do not approve it.`,
+    )
+}
+
 const ACCEPT_HINT = (pack: string, proof: string) =>
   `To remember it as the last release that you accepted: xpscapes verify ${pack} --proof ${proof} --accept`
 
@@ -283,15 +327,10 @@ async function signNew(args: Args, env: Env): Promise<number> {
     throw new Failure(
       ['Repair these entries, or add --allow-faults:', ...packed.faults.map((fault) => '  ' + fault)].join('\n'),
     )
-  const source = await sourceCommit(root, env.vars, packed.paths)
-  if (source.changed.length && !args.flag('allow-dirty'))
-    throw new Failure(
-      [
-        'The last commit does not hold these packed files as they are in the folder. Commit them, or add --allow-dirty:',
-        ...source.changed.slice(0, 20).map((path) => '  ' + path),
-        ...(source.changed.length > 20 ? [`  and ${source.changed.length - 20} more`] : []),
-      ].join('\n'),
-    )
+  // G0-G6, the checks of the paths, the blobs and tree1 of exactly the commit at HEAD (S1-S5, S7-S10), then the
+  // dirty check (S6), also of the bytes of the package. Each refusal comes before a key signs, and nothing is written.
+  const source = await readSource(root, packed.rows)
+  if (source.dirty.length && !args.flag('allow-dirty')) throw new Failure(dirtyText(source.dirty))
 
   const signers: Release['signers'] = [{ person: me, keylog: identity.state.head }]
   for (const person of new Set(args.texts('with'))) {
@@ -309,6 +348,7 @@ async function signNew(args: Args, env: Env): Promise<number> {
     project: project.project,
     branch: project.branch,
     commit: source.commit,
+    sourceTree: source.sourceTree,
     manifest: packed.id,
     ...(checkpoint ? { checkpoint } : {}),
     fields,
@@ -333,6 +373,11 @@ async function signNew(args: Args, env: Env): Promise<number> {
     )
   for (const line of describe(release, id, packed.title, policy)) env.io.err(line)
   env.io.err(`  Files     ${packed.paths.length} files, ${packed.data.byteLength} bytes`)
+  if (source.dirty.length)
+    env.io.err(
+      `Warning: the folder does not hold commit ${source.commit.id} as it is (${source.dirty.length} ` +
+        `${source.dirty.length === 1 ? 'path' : 'paths'}). The release names the commit and its source tree, not the folder.`,
+    )
   // An open change does not refuse: the release makes it stale, and its owners drop it.
   if (folder)
     for (const open of await openChanges(folder, steps.at(-1)!))
@@ -340,7 +385,7 @@ async function signNew(args: Args, env: Env): Promise<number> {
         `Warning: A change of owners is open: ${open.file ? 'releases/' + open.file : open.id}. This release makes it stale.`,
       )
   // The list comes from the bytes of the old and the new files. The history gives only marks.
-  const listed = await listChanges({ root, vars: env.vars, accepted: saved, data: packed.data, manifest: packed.id })
+  const listed = await listChanges({ root, accepted: saved, data: packed.data, manifest: packed.id })
   if (listed.changes === null && !args.flag('allow-unlisted'))
     throw new Failure(
       `The files of release ${saved!.sequence}, the last release that you accepted, are not on this computer: no ` +
@@ -355,7 +400,7 @@ async function signNew(args: Args, env: Env): Promise<number> {
     logs,
     steps,
     ...(checkpoint ? { checkpoint } : {}),
-    expected: { manifest: packed.id, commit: source.commit },
+    expected: { manifest: packed.id, commit: source.commit, sourceTree: source.sourceTree },
   }
   const own = await verifyRelease(bytes, signatures, { ...options, steps: alone(options.steps) })
   if (own.status !== 'verified' || own.freshness !== (checkpoint ? 'next' : 'unknown'))
@@ -383,6 +428,7 @@ async function signNew(args: Args, env: Env): Promise<number> {
       branch: release.branch,
       manifest: packed.id,
       commit: release.commit,
+      sourceTree: source.sourceTree,
       package: packageFile,
       proof: proofFile,
       approved,
@@ -481,9 +527,7 @@ async function countersign(args: Args, env: Env): Promise<number> {
     )
   if (checkpoint && !acceptedFreshness(before.freshness, true))
     throw new Failure(`${FRESHNESS[before.freshness]} Do not approve it.`)
-  // The tool cannot compute the digest of a source tree, so it cannot check the one that the release names.
-  if (release.sourceTree !== undefined)
-    throw new Failure('The release names a digest of the source tree, and the tool cannot check it. Do not approve it.')
+  await checkSourceTree(root, release)
   const problem = claimProblem(release, { project: project.project, branch: project.branch, policy })
   if (problem) throw new Failure(`${problem} Do not approve it.`)
   const named = release.signers.find((signer) => signer.person === me)
@@ -518,7 +562,7 @@ async function countersign(args: Args, env: Env): Promise<number> {
   }
   for (const line of describe(release, before.id!, undefined, policy)) env.io.err(line)
   // Here a missing old package is a warning: the person checks a package that another owner made.
-  const listed = await listChanges({ root, vars: env.vars, accepted: saved, data, manifest })
+  const listed = await listChanges({ root, accepted: saved, data, manifest })
   if (listed.changes === null)
     env.io.err(
       `Warning: the files of release ${saved!.sequence}, the last release that you accepted, are not on this ` +

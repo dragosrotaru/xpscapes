@@ -7,6 +7,8 @@ export type ReleaseFacts = {
   branch: string
   /** Where to find the source. */
   commit: Release['commit']
+  /** The `tree1` digest of the tree of exactly that commit. Each new release names it (docs/tooling/cli.md). */
+  sourceTree: string
   /** The manifest digest of the package. */
   manifest: string
   /** The last release that the author accepted for this branch. None for the first release. */
@@ -17,6 +19,14 @@ export type ReleaseFacts = {
   signers: Release['signers']
 }
 
+/**
+ * The last paragraph of the refusal of a folder that does not hold its commit as it is (S6 in the guide
+ * docs/tooling/cli.md, 'What `sign` refuses'): why a clean checkout can differ from the raw bytes of Git.
+ */
+export const RAW_BYTES =
+  'The tool compares the raw bytes of Git. Line-ending conversion (core.autocrlf), a filter such as LFS, or a ' +
+  'sparse checkout also makes files differ. Then sign from a full clone with core.autocrlf=false and no filter.'
+
 /** The record of the next release: the one after the checkpoint, or the first one. */
 export function nextRelease(facts: ReleaseFacts): Release {
   const { checkpoint, fields } = facts
@@ -26,6 +36,7 @@ export function nextRelease(facts: ReleaseFacts): Release {
     project: facts.project,
     branch: facts.branch,
     commit: facts.commit,
+    sourceTree: facts.sourceTree,
     manifest: facts.manifest,
     previous: checkpoint ? checkpoint.id : null,
     sequence: checkpoint ? checkpoint.sequence + 1 : 0,

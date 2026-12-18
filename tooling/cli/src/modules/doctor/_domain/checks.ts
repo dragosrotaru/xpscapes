@@ -12,6 +12,7 @@ import {
   type HostProbe,
 } from '../../../deps.ts'
 import { policyId, type Project } from '../../scape/_schemas/project.ts'
+import { RAW_BYTES } from '../../release/_domain/release.ts'
 import { plain } from '../../shared/_domain/plain.ts'
 
 /**
@@ -107,9 +108,17 @@ export type RepoFact =
   | { state: 'none' }
   | { state: 'nested'; top: string }
   | { state: 'empty' }
+  /** A refusal of `xpscapes sign` (S1 to S5, S7 to S10): its text. */
   | { state: 'error'; reason: string }
-  /** `changed` holds each packed file that the last commit does not hold as it is, in the words of `xpscapes sign`. */
-  | { state: 'ok'; changed: string[] }
+  | {
+      state: 'ok'
+      /** The source tree of the last commit, as `xpscapes sign` names it. */
+      sourceTree: string
+      /** Each difference of the folder or the index with the last commit: `<word> <path>`, as `xpscapes sign` shows it. */
+      dirty: string[]
+      /** True when the clone is partial (`git clone --filter`). */
+      partial: boolean
+    }
 
 const has = <T>(read: Read<T>): read is { value: T } => 'value' in read
 
@@ -124,6 +133,24 @@ const isHybrid = (type: string) => type.startsWith(HYBRID)
 
 /** Rows of the shared host rules for programs that xpscapes never starts. */
 const NOT_USED = new Set(['git-lfs', 'rustc'])
+/** `xpscapes sign` and `verify --source` refuse an older Git (S10, V19): 2.44 is the first with `--no-lazy-fetch`. */
+const GIT_FOR_SOURCE = [2, 44, 0] as const
+
+/**
+ * The row of Git: the security floor of the shared rules, and the version that the reader of the source tree needs.
+ * Below 2.44, `xpscapes sign` refuses: a failure when this computer has an identity, else a warning.
+ */
+function gitRow(row: Check, probe: ComputerProbe, identity: boolean): Check {
+  const found = parseVersion(probe.git)
+  if (!found || compareVersions(found, GIT_FOR_SOURCE) >= 0) return row
+  return {
+    ...row,
+    status: identity ? 'fail' : 'warn',
+    detail:
+      `This tool needs Git 2.44 or later. This computer has Git ${formatVer(found)}. xpscapes sign and ` +
+      'xpscapes verify --source read the source tree with Git.',
+  }
+}
 
 /**
  * The rows of this computer: the shared host rules, the `ssh-keygen` of the tool and ML-DSA. With an identity on
@@ -140,6 +167,8 @@ export function hostChecks(probe: ComputerProbe, identity = false): Check[] {
     ...(check.found === null ? {} : { found: check.found }),
     minimum: check.minimum,
   }))
+  const git = rows.findIndex((row) => row.id === 'git')
+  if (git >= 0) rows[git] = gitRow(rows[git]!, probe, identity)
   rows.push(keygenCheck(probe, identity))
   rows.push({
     group: 'host',
@@ -476,7 +505,7 @@ export function scapeChecks(facts: Read<ScapeFacts>, person?: string): Check[] {
         ? ownersRows(scape.owners.value)
         : [scapeRow('owners', 'Changes of owners', 'fail', scape.owners.fault)]),
     )
-  rows.push(repositoryRow(scape.git))
+  rows.push(repositoryRow(scape.git), ...partialRow(scape.git))
   return rows
 }
 
@@ -504,20 +533,37 @@ function repositoryRow(git: RepoFact): Check {
     case 'error':
       return repositoryFail(git.reason)
     case 'ok': {
-      const count = git.changed.length
-      if (!count)
-        return scapeRow(
-          'repository',
-          'Git repository',
-          'ok',
-          'The Scape has its own Git repository. Each packed file is in the last commit.',
+      const count = git.dirty.length
+      if (count)
+        return repositoryFail(
+          `The folder does not hold the last commit as it is (${count} ${count === 1 ? 'path' : 'paths'}): ` +
+            `${listed(git.dirty)}. Commit these files, or sign with --allow-dirty. ${RAW_BYTES}`,
         )
-      const [noun, it] = count === 1 ? ['file', 'it'] : ['files', 'them']
-      return repositoryFail(
-        `The last commit does not hold ${count} packed ${noun} as the folder holds ${it}: ${listed(git.changed)}. Commit ${it}, or sign with --allow-dirty.`,
+      return scapeRow(
+        'repository',
+        'Git repository',
+        'ok',
+        `The Scape has its own Git repository. The folder holds the last commit as it is. Its source tree is ${git.sourceTree}.`,
       )
     }
   }
+}
+
+/**
+ * The row of a partial clone (`git clone --filter`). `xpscapes sign` reads each object of the commit and never
+ * fetches one: it works while the clone holds them all, and refuses (S4) when one is missing.
+ */
+function partialRow(git: RepoFact): Check[] {
+  if (git.state !== 'ok' || !git.partial) return []
+  return [
+    scapeRow(
+      'partial-clone',
+      'Partial clone',
+      'warn',
+      'This is a partial clone (git clone --filter). xpscapes sign never fetches an object: it signs now, because ' +
+        'the clone holds each object of the last commit, but a later commit can miss one. Make a full clone with no --filter.',
+    ),
+  ]
 }
 
 export function summarize(checks: Check[]): Summary {

@@ -47,7 +47,7 @@ export async function doctor(
     const person = identity.state === 'loaded' ? identity.person : undefined
     let facts: Awaited<ReturnType<typeof readScapeFacts>> | undefined
     if ('value' in root) {
-      facts = await readScapeFacts(root.value, env.vars)
+      facts = await readScapeFacts(root.value)
       const owners = await readOwnersFacts(env, root.value)
       if (owners) facts.owners = owners
     }

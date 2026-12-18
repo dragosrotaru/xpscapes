@@ -213,7 +213,7 @@ async function readGit(env: Env, local: Local, noGit: boolean): Promise<Source> 
   let source: Source
   if (noGit) source = { branch: (await currentBranch(local.root, env.vars)) ?? 'main' }
   else {
-    await ownRepository(local.root, env.vars)
+    await ownRepository(local.root)
     const found = await readSource(local.root, env.vars)
     if (found.commit !== local.claim.commit.id)
       throw new Failure(

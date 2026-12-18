@@ -2,7 +2,7 @@
 import { cpSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join, sep } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { RELEASE_NAMESPACE, encodeRelease, policyOrder } from '../../deps.ts'
+import { RELEASE_NAMESPACE, encodeRelease, policyOrder, readWorkTree } from '../../deps.ts'
 import { start } from '../../main.ts'
 import { addContact, git, makeIdentity, makeScape, testEnv, type TestEnv } from '../../testing.ts'
 import { checkpointFile, deviceKeys, readCheckpoint, writeCheckpoint, type Identity } from '../identity/_repo/home.ts'
@@ -286,11 +286,11 @@ describe('xpscapes sign, after the review', () => {
     git(t, root, 'add', '-A')
     git(t, root, 'commit', '-q', '-m', 'Ignore the draft')
     expect(await mine(root, 'sign')).toBe(1)
-    expect(t.takeErr()).toContain('content/draft.pal (not in the last commit)')
+    expect(t.takeErr()).toContain('\n  new content/draft.pal\n')
     rmSync(join(root, 'content', 'draft.pal'))
     rmSync(join(root, 'content', 'band', 'keys.pal'))
     expect(await mine(root, 'sign')).toBe(1)
-    expect(t.takeErr()).toContain('content/band/keys.pal (in the last commit, not in the folder)')
+    expect(t.takeErr()).toContain('\n  missing content/band/keys.pal\n')
     expect(await mine(root, 'sign', '--allow-dirty')).toBe(0)
   })
 
@@ -328,6 +328,9 @@ describe('the second owner, after the review', () => {
   let copy: string
   const inCopy = (...argv: string[]) => theirs(copy, ...argv)
   const local = (file: string) => join(copy, 'releases', file.split(sep).at(-1)!)
+  /** The second owner approves the proof `<name>.proof.json` of the package `tree.scape`. */
+  const approve = (name: string) =>
+    inCopy('sign', '--proof', local(name + '.proof.json'), '--package', local('tree.scape'))
 
   /** The second owner gets a fresh copy of the project folder. */
   function share(): void {
@@ -440,6 +443,7 @@ describe('the second owner, after the review', () => {
           project: project.project,
           branch: project.branch,
           commit: { algorithm: 'sha1' as const, id: git(t, root, 'rev-parse', 'HEAD') },
+          sourceTree: (await readWorkTree(root, 'HEAD')).tree,
           manifest: r1b.manifest,
           checkpoint: { id: r1a.release, sequence: 1 },
           fields: { policy: policy.id },
@@ -512,6 +516,7 @@ describe('the second owner, after the review', () => {
           project: project.project,
           branch: project.branch,
           commit: { algorithm: 'sha1' as const, id: git(t, root, 'rev-parse', 'HEAD') },
+          sourceTree: (await readWorkTree(root, 'HEAD')).tree,
           manifest,
           checkpoint: { id: theirs1, sequence: sequence - 1 },
           fields: { policy: policy.id },
@@ -561,6 +566,7 @@ describe('the second owner, after the review', () => {
         project: project.project,
         branch: project.branch,
         commit: source,
+        sourceTree: (await readWorkTree(root, 'HEAD')).tree,
         manifest,
         fields: { policy: policy.id },
         signers: [
@@ -602,52 +608,78 @@ describe('the second owner, after the review', () => {
     expect(other.takeErr()).toContain('The record does not have the fields of a release.')
   })
 
-  it('refuses to approve a release that names a source tree, which this tool cannot check', async () => {
+  it('approves only a release whose source tree it computes again from the commit, and writes nothing else', async () => {
     await shared()
     const project = readProjectFile(root)!
     const policy = project.policy!
     const pack = join(root, 'releases')
     expect(await mine(root, 'pack', '--out', join(pack, 'tree.scape'), '--json')).toBe(0)
     const manifest = JSON.parse(t.takeOut()).manifest as string
-    const release = {
-      ...nextRelease({
+    const head = git(t, root, 'rev-parse', 'HEAD')
+    const right = (await readWorkTree(root, 'HEAD')).tree
+    /** A release of the author with this source tree, or with none. */
+    async function byHand(name: string, sourceTree: string | undefined) {
+      const { sourceTree: _made, ...base } = nextRelease({
         project: project.project,
         branch: project.branch,
-        commit: { algorithm: 'sha1' as const, id: git(t, root, 'rev-parse', 'HEAD') },
+        commit: { algorithm: 'sha1' as const, id: head },
+        sourceTree: right,
         manifest,
         fields: { policy: policy.id },
         signers: [
           { person: me.config.person, keylog: me.state.head },
           { person: you.config.person, keylog: you.state.head },
         ],
-      }),
-      sourceTree: 'tree1:' + '3'.repeat(64),
-    }
-    const bytes = encodeRelease(release)
-    const signatures = []
-    for (const key of deviceKeys(me))
-      signatures.push({
-        person: me.config.person,
-        key: key.line,
-        signature: await signChecked(t.env.signer, key, RELEASE_NAMESPACE, bytes),
       })
-    writeFileSync(join(pack, 'tree.proof.json'), jsonText(proofToJson({ bytes, signatures })))
+      const bytes = encodeRelease(sourceTree === undefined ? base : { ...base, sourceTree })
+      const signatures = []
+      for (const key of deviceKeys(me))
+        signatures.push({
+          person: me.config.person,
+          key: key.line,
+          signature: await signChecked(t.env.signer, key, RELEASE_NAMESPACE, bytes),
+        })
+      writeFileSync(join(pack, name + '.proof.json'), jsonText(proofToJson({ bytes, signatures })))
+    }
+    const wrong = 'tree1:' + '3'.repeat(64)
+    await byHand('wrong', wrong)
+    await byHand('none', undefined)
+    await byHand('right', right)
     share()
-    expect(await inCopy('sign', '--proof', local('tree.proof.json'), '--package', local('tree.scape'))).toBe(1)
-    expect(other.takeErr()).toContain('the tool cannot check it. Do not approve it.')
+    for (const [name, said] of [
+      ['wrong', `The release names the source tree ${wrong}, and commit ${head} gives ${right}. Do not approve it.`],
+      [
+        'none',
+        'The release names no digest of its source tree. This tool writes one in each release. Ask its author to ' +
+          'sign it again. Do not approve it.',
+      ],
+    ] as const) {
+      const before = readFileSync(local(name + '.proof.json'), 'utf8')
+      expect(await approve(name)).toBe(1)
+      expect(other.takeErr()).toContain(said)
+      expect(readFileSync(local(name + '.proof.json'), 'utf8')).toBe(before)
+    }
+    // A clone with no commit of the release: exit 3, nothing written.
+    rmSync(join(copy, '.git'), { recursive: true })
+    git(other, copy, 'init', '-q', '-b', 'main')
+    git(other, copy, 'commit', '-q', '--allow-empty', '-m', 'Other')
+    expect(await approve('right')).toBe(3)
+    expect(other.takeErr()).toContain(
+      `This computer does not have commit ${head}. Fetch the branch of the release, then approve it.`,
+    )
+    share()
+    expect(await approve('right'), other.takeErr()).toBe(0)
   })
 
-  it('signs nothing under a policy that needs attested keys or a source tree', async () => {
+  it('signs nothing under a policy that needs attested keys', async () => {
     await shared()
     const project = readProjectFile(root)!
     const { id: _, ...content } = project.policy!
-    for (const [rule, said] of [
-      [{ requireAttested: true }, 'needs attested keys'],
-      [{ requireSourceTree: true }, 'needs a digest of the source tree'],
-    ] as const) {
-      writeFileSync(join(copy, 'xpscapes.json'), jsonText({ ...project, policy: makePolicy({ ...content, ...rule }) }))
-      expect(await inCopy('sign', '--allow-dirty')).toBe(1)
-      expect(other.takeErr()).toContain(said)
-    }
+    writeFileSync(
+      join(copy, 'xpscapes.json'),
+      jsonText({ ...project, policy: makePolicy({ ...content, requireAttested: true }) }),
+    )
+    expect(await inCopy('sign', '--allow-dirty')).toBe(1)
+    expect(other.takeErr()).toContain('needs attested keys')
   })
 })

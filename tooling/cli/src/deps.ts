@@ -47,6 +47,28 @@ export {
   type ReleaseCheck,
   type ReleaseSignature,
 } from '@xpscapes/protocol/release'
+// The digest of the source tree of a release (`tree1`): the record, the readers of Git and of a copy.
+export {
+  TREE_ID,
+  TREE_LIMITS,
+  TreeFault,
+  showPath,
+  treeId,
+  type TreeEntry,
+  type TreeFaultCode,
+} from '@xpscapes/protocol/tree'
+export {
+  GitReadFault,
+  readBareRepository,
+  readWorkTree,
+  runGit,
+  type CommitWalk,
+  type GitReadCode,
+  type GitTree,
+  type GitTreeOptions,
+  type TreeWalk,
+} from '@xpscapes/protocol/tree-git'
+export { CopyReadFault, readCopy, type CopyReadCode } from '@xpscapes/protocol/tree-folder'
 export { decodeRecord, encodeRecord, recordId, type Value } from '@xpscapes/protocol/record'
 export { POLICY_ID_PREFIX, policyId as sharedPolicyId, policyRecord } from '@xpscapes/protocol/policy'
 export { MAX_POLICY_OWNERS, policyOrder, policyProblem, policyStep } from '@xpscapes/protocol/policy'
@@ -99,7 +121,7 @@ export {
 } from '@xpscapes/protocol/people/records'
 
 // Packages, proofs and reuse.
-export { MAX_BYTES, digest, fileRole, pack, playback, unpack } from '@xpscapes/scape-core/package'
+export { MAX_BYTES, digest, fileRole, isPackedPath, pack, playback, unpack } from '@xpscapes/scape-core/package'
 export {
   MAX_CHANGE_TEXT,
   MAX_LATER_PROOFS,

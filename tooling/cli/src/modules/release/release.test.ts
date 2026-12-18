@@ -163,6 +163,7 @@ describe('xpscapes sign and verify', () => {
 
   it('never signs a proof file twice for one release', async () => {
     const first = await sign()
+    git(t, root, 'commit', '-q', '-am', 'Policy')
     expect(await run(root, 'sign')).toBe(1)
     expect(t.takeErr()).toContain(first.proof)
   })
@@ -429,7 +430,8 @@ function commit(files: Record<string, string | Buffer | null>) {
     if (text === null) rmSync(join(root, path))
     else writeFileSync(join(root, path), text)
   }
-  git(t, root, 'add', '-A', 'content', 'scape.pal')
+  // The first release writes the ownership policy into xpscapes.json: the commit holds it too.
+  git(t, root, 'add', '-A', 'content', 'scape.pal', 'xpscapes.json')
   git(t, root, 'commit', '-q', '-m', 'Change')
 }
 
@@ -666,6 +668,8 @@ describe('the list of changes before a key signs', () => {
       expect(r1.changes).toEqual([{ path: 'content/tempo.pal', change: 'changed', marks: ['no record'] }])
       cpSync(r1.package, inCopy(r1.package))
       cpSync(r1.proof, inCopy(r1.proof))
+      // The second owner fetches the commit: the command computes its source tree again.
+      git(other, copy, 'fetch', '-q', root, 'HEAD')
       expect(await theirs('sign', '--proof', inCopy(r1.proof), '--package', inCopy(r1.package), '--json')).toBe(0)
       expect(JSON.parse(other.takeOut()).changes).toEqual(r1.changes)
       expect(other.takeErr()).toContain('    changed  content/tempo.pal')
@@ -673,7 +677,6 @@ describe('the list of changes before a key signs', () => {
       // Without the old files the second owner gets a warning, not a refusal.
       rmSync(inCopy(r0.package))
       rmSync(inCopy(r0.proof))
-      rmSync(join(copy, '.git'), { recursive: true })
       writeFileSync(inCopy(r1.proof), readFileSync(r1.proof))
       expect(await theirs('sign', '--proof', inCopy(r1.proof), '--package', inCopy(r1.package), '--json')).toBe(0)
       expect(JSON.parse(other.takeOut()).changes).toBeNull()

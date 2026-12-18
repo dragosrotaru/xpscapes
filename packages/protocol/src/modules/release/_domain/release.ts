@@ -13,6 +13,7 @@ import {
   type Need,
   type Step,
 } from './rotation.ts'
+import { TREE_ID } from './tree.ts'
 
 /**
  * A release: the version of a Scape that its owners approved. It names an exact manifest of files by its digest.
@@ -121,7 +122,6 @@ export function encodeRelease(release: Release): Uint8Array {
 
 const KEYLOG_ID = /^keylog1:[0-9a-f]{64}$/
 const STATEMENT_ID = /^stmt1:[0-9a-f]{64}$/
-const TREE_ID = /^tree1:[0-9a-f]{64}$/
 
 /**
  * A name inside a release that a person reads before they approve: at most 512 characters and no control

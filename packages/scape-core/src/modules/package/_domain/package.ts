@@ -10,6 +10,8 @@ export const MAX_BYTES = 256 * 1024 * 1024
 const MAX_MANIFEST = 2 * 1024 * 1024
 const MAX_FILES = 8192
 type Entry = [path: string, id: string, size: number]
+/** A row of the manifest that `unpack` checked against the bytes of the package. */
+type Row = readonly [path: string, digest: string, size: number]
 type Bytes = Uint8Array<ArrayBuffer>
 const hex = (bytes: Uint8Array) => 'sha256:' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
 async function hash(bytes: Bytes) {
@@ -19,12 +21,38 @@ export async function digest(bytes: Bytes) {
   return hex(await hash(bytes))
 }
 
+const STATEMENT = /^statements\/[a-z0-9_-]+\.json$/
+
+/**
+ * Whether the tool packs a file at this path of a Scape folder (a path from the folder root, with `/` between the
+ * parts). These are the names that the selection takes:
+ * - `scape.pal`;
+ * - `content/<name><extension>`: `<name>` matches `NAME` (lower-case parts of `a-z`, `0-9`, `_` and `-`, with no dot,
+ *   in folders with such names) and `<extension>` is `.pal` or a key of `FILE_TYPES`, in lower case;
+ * - `statements/<name>.json` directly in `statements/`, where `<name>` has only `a-z`, `0-9`, `_` and `-`.
+ * Nothing else: not `book.txt`, not `public/screens/`, not `content/notes.txt`, not `content/Tempo.pal`.
+ *
+ * It decides by the name only. A path alone cannot decide the rest of the selection, and the predicate does not
+ * cover it: the file must be a plain file (not a link, not a folder); two files with one name (`content/a.pal` and
+ * `content/a.png`) make the selection refuse the folder; `fileRole` refuses a path of more than 512 characters, and
+ * the pack refuses a selection with too many files or bytes.
+ */
+export function isPackedPath(path: string): boolean {
+  if (path === 'scape.pal') return true
+  if (path.startsWith('statements/')) return STATEMENT.test(path)
+  if (!path.startsWith('content/')) return false
+  const dot = path.lastIndexOf('.')
+  if (dot < 0) return false
+  const extension = path.slice(dot)
+  return (extension === '.pal' || Object.hasOwn(FILE_TYPES, extension)) && NAME.test(path.slice('content/'.length, dot))
+}
+
 export function fileRole(path: string) {
   if (path.length > 512 || !/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*(\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)*$/.test(path))
     throw Error('Invalid package path.')
   if (path === 'scape.pal') return 'header'
   if (path === 'book.txt') return 'book'
-  if (/^statements\/[a-z0-9_-]+\.json$/.test(path)) return 'statement'
+  if (STATEMENT.test(path)) return 'statement'
   if (/^public\/screens\/[a-z0-9_-]+\/.+\.(html|css|js|png|jpg|jpeg|gif|webp|wav|mp3|woff2)$/.test(path))
     return 'program'
   if (path.startsWith('content/')) {
@@ -147,7 +175,9 @@ export async function unpack(data: Bytes, expected?: string) {
   }
   if (offset !== data.length) throw Error('Unexpected data at end of package.')
   const book = files.has('book.txt') ? utf8.decode(files.get('book.txt')) : undefined
-  return { id, files, programs, book }
+  // The rows `[path, digest, size]` of the manifest after the checks, in its order. Frozen: a caller cannot change them.
+  const rows: readonly Row[] = Object.freeze(entries.map((entry) => Object.freeze([...entry] as const)))
+  return { id, files, programs, book, rows }
 }
 
 export function playback(item: Awaited<ReturnType<typeof unpack>>) {

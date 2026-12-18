@@ -181,14 +181,112 @@ xpscapes publish releases/<name>.scape --proof releases/<name>.proof.json --node
 
 The Scape folder must be the top folder of its own Git repository. A release names a commit of the whole repository, and a push sends the whole repository.
 
-1. `sign` packs the folder, names the last commit as the source, and shows what you approve. Then each key that the release needs signs one time. It compares each packed file with the commit, so it also finds a file that Git ignores. The first `sign` writes the ownership policy into `xpscapes.json`. Commit that file.
-2. `verify` gives one of three answers: verified, invalid, cannot verify. Freshness is a separate answer. After a release that you accepted, the command takes `same`, `next` and `resolved` (the next release that ends a conflict and names the release that you accepted). It refuses `jump` (the release skips releases), `fork` (the release follows another release), `rollback` and `conflict`. A release under a version of the ownership policy that this computer does not know gives cannot verify: the computer needs the change of owners to that version first. A policy that needs attested keys also gives cannot verify. In the folder of a project that you own, the command uses `xpscapes.json`, the changes of owners in `releases/`, your key log, the key logs of your contacts and the key logs that you accepted for the branch. In any other folder, give your own trust file with `--trust`.
+1. `sign` packs the folder, names the last commit as the source with the digest of its tree (`sourceTree`), and shows what you approve. Then each key that the release needs signs one time. It reads the tree from the Git objects of the commit, and it refuses when the folder or the Git index does not hold that commit as it is. So it also finds a packed file that Git ignores. See [The source tree of a release](#the-source-tree-of-a-release). The first `sign` writes the ownership policy into `xpscapes.json`. Commit that file.
+2. `verify` gives one of three answers: verified, invalid, cannot verify. Freshness is a separate answer. After a release that you accepted, the command takes `same`, `next` and `resolved` (the next release that ends a conflict and names the release that you accepted). It refuses `jump` (the release skips releases), `fork` (the release follows another release), `rollback` and `conflict`. A release under a version of the ownership policy that this computer does not know gives cannot verify: the computer needs the change of owners to that version first. A policy that needs attested keys also gives cannot verify. In the folder of a project that you own, the command uses `xpscapes.json`, the changes of owners in `releases/`, your key log, the key logs of your contacts and the key logs that you accepted for the branch. In any other folder, give your own trust file with `--trust`. With `--source <dir>`, the command also checks that `<dir>` holds the source tree that the owners signed.
 3. `--accept` stores this release as the last one that you accepted. The next `sign` then makes the release after it. The stored release only moves forward: an older release, a second release with the same number, a release that skips releases and a release that follows another release are refused. After a change of owners, `verify --reset` is the one way back. See [Change the owners](#change-the-owners).
 4. `publish` checks the release again before it sends anything. Then it asks the node for its address, its protocol and its limits. The node must give the address that you gave with `--node`. The command sends your key log and the key logs of the other owners, requests the repository, sends the owners files that the node does not hold (see [After the change](#after-the-change)) and pushes the signed source. It presents the proof to get an upload ticket for that package. It checks the manifest ID, uploads the package with the ticket and asks the node to publish the release. When the node holds the release already, it sends nothing. The push goes to the Git branch that the node holds for the repository. At the end the command reads the release and the proof back from the node, checks the approvals of that proof, and stores the same checkpoint as `--accept`. `--dry-run` asks the node only for its address and its limits. It shows what the command would send, and sends nothing of yours.
 
-For a project with two owners, the author gives `--owner <person>` before the first release and `--with <person>` on each release. The second owner runs `xpscapes sign --proof <file> --package <file>` in a copy of the project and adds an approval to the same bytes. This form prints the same list of changes for the package that it gets. When the old files are not on this computer, it prints a warning and each file of the package, and it goes on. It refuses `--allow-unlisted`. Each owner adds the other one with `xpscapes contact add`. Each owner runs `xpscapes verify` with `--accept` on each complete release. An owner who skips one cannot approve the release after it.
+For a project with two owners, the author gives `--owner <person>` before the first release and `--with <person>` on each release. The second owner runs `xpscapes sign --proof <file> --package <file>` in a copy of the project and adds an approval to the same bytes. This form computes the source tree of the commit of the release again from the Git repository of the second owner, and refuses a release that names another digest or no digest. It prints the same list of changes for the package that it gets. When the old files are not on this computer, it prints a warning and each file of the package, and it goes on. It refuses `--allow-unlisted`. Each owner adds the other one with `xpscapes contact add`. Each owner runs `xpscapes verify` with `--accept` on each complete release. An owner who skips one cannot approve the release after it.
 
 Exit codes of each command: 0 for success, 1 for a refusal, 2 for a wrong command line, 3 when a check has no answer yet.
+
+### The source tree of a release
+
+Each release names a commit and the digest of the tree of that commit: `sourceTree`, `tree1:` and 64 hex digits. The digest covers the path, the kind (file, executable file or link) and the SHA-256 of the bytes of each file of the commit. The owners sign it with the release. So a reader can check that a clone or a copy of the source holds exactly the files that the owners signed. The record, the rules of the paths and the contract for other programs are in [tree1](../packages/protocol/tree1.md).
+
+The tool reads the tree from the Git objects of the commit, never from the files of the folder. It computes the Git hash of the commit, of each tree and of each file itself, so a changed object in the repository is refused. It runs Git with its own environment, turns off each program that a Git setting can start (hooks, fsmonitor, a pager, ssh), and never fetches an object. It needs Git 2.44 or later. A Git call that is silent for 30 seconds is stopped, and the whole read stops after 10 minutes. A tree holds at most 100,000 entries (files and folders), a path of at most 1,024 bytes, a file of at most 1 GiB and 4 GiB of files together.
+
+#### What `sign` refuses
+
+`sign` reads the tree of the commit at HEAD before a key signs. Each refusal has exit code 1 and writes nothing:
+
+| # | When | Text |
+| --- | --- | --- |
+| S1 | The folder is not the top folder of its own repository | `This folder is not in a Git repository. A release names a commit as its source: run git init, git add -A and git commit.`, `This Scape is inside a larger Git repository (<folder>). ...`, or `Git cannot find the top folder of this repository: <line>`. With no Git: `Git is not installed. A release names a commit as its source.` With no commit: `This repository has no commit yet. Run git add -A and git commit.` |
+| S2 | Another object format than sha1 or sha256 | `Git reports the object format <x>. The tool knows only sha1 and sha256.` |
+| S3 | A path that no release can hold | `Commit <id> has a path that a release cannot hold. <fault text> Change it in Git, commit, and sign again.` |
+| S4 | A missing or damaged object | `The clone does not hold all objects of commit <id>, or one is damaged. The tool does not fetch them. Run git fsck. Make a full clone with no --filter, and sign there.` |
+| S5 | An object that does not have its Git ID | `Git gave bytes for <p> that do not have their Git ID. The repository is damaged or changed. Run git fsck, and sign from a fresh clone.` |
+| S6 | The folder or the index does not hold the commit | `The folder does not hold the last commit as it is. Commit these files, or add --allow-dirty:`, then the lines, then the paragraph below. |
+| S7 | Another user owns the folder | `Git does not trust this folder, because another user owns it. The tool does not use your safe.directory setting. Sign as that user, or in a clone that you own.` |
+| S8 | Another fault of Git | `Git failed: <first line of the error of Git>` or `Git stopped with signal <n>.` |
+| S9 | The time limit | `Git did not answer for 30 seconds (or the read took more than 10 minutes). A setting or a file in the repository can make Git wait. Sign from a fresh clone.` |
+| S10 | Git is older than 2.44 | `This tool needs Git 2.44 or later. This computer has Git <v>.` |
+
+The fault text of S3 is one of the rules of the paths: for example a path that is not UTF-8, a control character, a backslash, a name that a disk can read as `.git`, a name that Windows cannot hold (`CON`, `a:b`, a dot or a space at the end), an empty folder, a submodule, or two paths that a disk that ignores case makes one (`README.md` and `readme.md`). The full list is in [the rules of the paths](../packages/protocol/tree1.md#the-rules-of-the-paths).
+
+S6 shows at most 20 lines `  <word> <path>`, then `  and <n> more`. The words:
+
+- `staged`: the Git index holds another file, mode or path than the commit.
+- `missing`: the folder does not hold the path. For the package, `missing` means that the commit holds a file at a path that the tool packs, but the package does not hold that file.
+- `kind`: a folder on the path is a link or a file, or the folder holds a file where the commit has a link, or the reverse.
+- `special`: the path is a FIFO, a socket or a device.
+- `mode`: the executable bit of the owner is not as in the commit.
+- `changed`: the bytes of the file or the target of the link differ, or the tool cannot read the file. The package is checked too: a file that a program changed after the pack and before the check gets this word.
+- `new`: a file of the package is not in the commit, for example a file that Git ignores.
+
+The tool compares the bytes that it packed with the commit, not only the folder: the SHA-256 and the size of each file of the package must be those of the file of the commit at that path, else the path is `changed` (`kind` when the commit holds a link there). So a program that changes a file while `sign` packs it, and then puts the committed bytes back, cannot get those bytes signed in the name of the commit. The tool also checks the other way: each file of the commit at a path that the tool packs (`scape.pal`, an entry or a media file of `content/` with a lower-case name, a record directly in `statements/`) must be in the package, else the path is `missing` (`kind` for a link). So a name in another case on a disk that ignores case (`content/Tempo.pal` for the `content/tempo.pal` of the commit), or a file that a program moves away while `sign` packs, cannot leave a file of the commit out of the release. A file that the commit does not hold and the package does not hold (for example `notes.txt`) is not a difference, and neither is a file of the commit that the tool does not pack (for example `README.md` or `content/notes.txt`). The last paragraph of S6 is: `The tool compares the raw bytes of Git. Line-ending conversion (core.autocrlf), a filter such as LFS, or a sparse checkout also makes files differ. Then sign from a full clone with core.autocrlf=false and no filter.` So a clean checkout under `core.autocrlf=true`, LFS or a sparse checkout is refused too.
+
+`--allow-dirty` skips only S6. It never skips S1 to S5 or S7 to S10. The release still names the commit and its source tree, not the folder. `sign` then prints a warning, for example `Warning: the folder does not hold commit <id> as it is (2 paths). The release names the commit and its source tree, not the folder.`
+
+The description before the touch shows the digest on the line `  Source tree     tree1:<64 hex>`. `sign --json` gives it in `sourceTree`. `xpscapes doctor` runs the same reader: it shows the source tree of the last commit, fails for each refusal of `sign`, and warns for a partial clone (`git clone --filter`).
+
+#### What `sign --proof` refuses
+
+The second owner approves only the digest that their own clone gives for the commit of the release. There is no check of the folder. Each refusal comes before a key signs:
+
+- A release with no digest: `The release names no digest of its source tree. This tool writes one in each release. Ask its author to sign it again. Do not approve it.`
+- A commit that the clone does not have (exit code 3): `This computer does not have commit <id>. Fetch the branch of the release, then approve it.`
+- S1 to S5 and S7 to S10, each with ` Do not approve it.` at the end.
+- Another digest: `The release names the source tree <want>, and commit <id> gives <got>. Do not approve it.`
+
+#### Check the source with `verify --source`
+
+```sh
+xpscapes verify releases/<name>.scape --proof releases/<name>.proof.json --source ../clone
+```
+
+`--source <dir>` checks that `<dir>` holds the source tree that the owners signed. It goes only with `--proof`: else the command stops with exit code 2 and `--source goes with --proof: without a proof there is no signed source tree.` The check runs after the release is verified and fresh, and before `--accept` writes. A failed check stores nothing.
+
+1. When `<dir>` holds `.git` (a folder or a file), the command uses Git. It reads the objects of the commit of the release, never the files of the folder. Use a full clone that holds the commit.
+2. Else `<dir>` must be a plain copy of the commit. The command reads the folder and never starts Git. Each file counts, also `.DS_Store` and `._x`, and each link and the executable bit of each file.
+
+Make a plain copy of a commit with this command, in a clone with no file `.git/info/attributes`, into an empty folder on an APFS or ext4 disk:
+
+```sh
+mkdir <dir>
+git -c core.autocrlf=false -c core.eol=lf -c core.attributesFile=/dev/null archive --end-of-options <commit> | tar -x -C <dir>
+```
+
+The options turn off the settings of your Git that change the bytes of a copy: `core.autocrlf=true` writes CRLF line endings, and `export-ignore` in `.git/info/attributes` leaves out a file. A tree whose `.gitattributes` sets `filter`, `export-subst`, `export-ignore`, `text`, `eol`, `crlf`, `ident` or `working-tree-encoding` cannot be checked as a copy (V13): check a Git clone then. A disk such as HFS+, FAT or exFAT can change the names or the modes of the files.
+
+A verified release with `--source` prints `Source   <tree1> matches commit <id> in <dir>` or `Source   <tree1> matches the copy in <dir>`, and `--json` gives `source: { tree, form, matched: true }` (`form` is `git` or `copy`). Without `--source`, a release with a digest prints `Source tree <tree1> (named by the owners; not checked. Check it with --source <dir>.)`, and `--json` gives `sourceTree: { tree, checked: false }`.
+
+The answers of the check. An answer that starts with `invalid: ` has exit code 1, and one that starts with `cannot verify: ` has exit code 3:
+
+| # | When | Exit | Text |
+| --- | --- | --- | --- |
+| V1 | The release has no digest | 3 | `The release names no digest of the source tree, so nothing can show that <dir> is its source.` |
+| V2 | `<dir>` is not a folder | 2 | `There is no folder at <dir>.` |
+| V3 | Git reads another folder as the top | 2 | `<dir> holds .git, but Git reads another folder as the top of the repository. Give the top folder of a clone.` |
+| V4 | Another user owns the folder | 3 | `Git does not trust <dir>, because another user owns it. The tool does not use your safe.directory setting. Check it as that user, or check a clone that you own.` |
+| V5 | Another object format | 3 | `The release names a <alg> commit, and the repository in <dir> uses <fmt>. Check a clone with the object format <alg>.` |
+| V6 | The clone does not have the commit | 3 | `The repository in <dir> does not have commit <id>. Fetch the branch of the release, then check again.` |
+| V7 | A missing or damaged object | 3 | `The repository in <dir> does not hold all objects of commit <id>, or one is damaged. Run git fsck. Make a full clone with no --filter, then check again.` |
+| V8 | An object that does not have its Git ID | 3 | `The repository in <dir> holds a changed copy of <p>. Run git fsck, or check a fresh clone.` |
+| V9 | Git form: a path that no release can hold | 1 | `The source holds a path that no release can hold. <fault text>` |
+| V10 | Git form: another digest | 1 | `Commit <id> in <dir> gives <got>, and the release names <want>. The owners signed a digest that is not this commit's tree.` |
+| V11 | A FIFO, a socket or a device in the copy | 1 | `<p> is <a FIFO, a socket or a device>. A copy of a Git tree holds only files, links and folders.` |
+| V12 | An empty folder in the copy | 1 | `The folder <p> is empty. A copy of a Git tree has no empty folder. Make the copy again with git archive.` |
+| V13 | A `.gitattributes` setting in the copy | 3 | `<p> sets <attr>. Git changes the bytes of files under this setting, so a copy cannot show the signed bytes. Check a Git clone with --source instead.` |
+| V14 | A file that changes or cannot be read | 3 | `The command cannot read <p> as one stable file: <reason>. Check again when no program writes to <dir>.` |
+| V15 | Copy form: another digest | 1 | `The copy in <dir> gives <got>, and the release names <want>. The release holds only the digest, so the command cannot tell which file differs. ...`, then the reasons and the command that makes a copy. |
+| V16 | Another fault of Git | 3 | `Git failed: <first line of the error of Git>` or `Git stopped with signal <n>.` |
+| V17 | Copy form: a path that no release can hold | 3 | `<fault text> Some disks (HFS+, FAT, exFAT) change file names or modes, so the copy in <dir> cannot show the signed tree. Make the copy on an APFS or ext4 disk, or check a Git clone with --source.` |
+| V18 | The time limit | 3 | `Git did not answer for 30 seconds (or the read took more than 10 minutes). A setting or a file in the repository in <dir> can make Git wait. Check a fresh clone.` |
+| V19 | Git is older than 2.44 | 3 | `This tool needs Git 2.44 or later. This computer has Git <v>.` |
+
+When `<dir>` holds `HEAD`, `objects/` and `refs/` at its top, V12 and V15 end with `<dir> looks like a bare repository. Give a clone with a work folder.` A runtime with a Unicode version older than 16.0 gives `cannot verify:` and the text of F0 in both forms.
 
 ### The list of changes in sign
 
@@ -393,8 +491,8 @@ You sign the grant with your hardware key. The agent signs each draft with its k
 - **Do not use `ssh-keygen -Y verify` to decide trust.** It accepts a signature that a hardware token made with no touch. The reader of this project checks the touch, the PIN and the application of the key.
 - **A hybrid key file does not prove that a person signed.** Only the hardware key does. The hybrid key adds a post-quantum signature to the same bytes.
 - **The two hybrid key types do not mix.** OpenSSH 10.5 writes `ssh-mldsa44-ed25519@openssh.com`. OpenSSH 10.6 writes `ssh-mldsa44-ed25519` and cannot read the older type. The tool takes the type from the `.pub` file. All owners of one policy need the same type.
-- **A release names a commit, and the commit is only a pointer.** A reader trusts the manifest digest of the package. `sign` refuses packed files that differ from the commit, so that the pointer leads to the right source.
-- **The policy ID is the hash of the owners and the threshold.** The hash also covers each optional field when the policy has it: `version`, `chain`, `requiredSuites`, `requireAttested`, `requireSourceTree` and `forbidGuardians`. The tool reads each of these fields with the shared rules of the protocol package. `xpscapes.json` holds the first policy of the project for ever: the tool refuses a policy with a `version` there. A change of owners holds the next policy with its `version` and its `chain` (the ID of the first policy). The tool writes `requiredSuites`, and `requireSourceTree` only with `owners propose --require-source-tree`. It does not sign under a policy with `requireAttested` or `requireSourceTree`, so after a change with `--require-source-tree`, `sign` refuses each release. A change can never turn off `requireAttested` or `requireSourceTree`. `publish` sends each field of the first policy, and the node reads the policy with the same shared rules. A node computes the ID with the same rule. A release names the ID inside its signed bytes. To change the owners, see [Change the owners](#change-the-owners).
+- **A release names a commit and the digest of its source tree.** A reader trusts the manifest digest of the package. The commit ID alone is only a pointer. The source tree digest covers the SHA-256 of each file of the commit, so `verify --source` checks the source itself. `sign` refuses a folder or an index that does not hold the commit as it is, and a package whose files are not exactly the files of the commit at the paths that the tool packs, so that the package and the commit hold the same files. A node does not check the digest yet: only `sign`, `sign --proof`, `verify --source` and `doctor` compute it.
+- **The policy ID is the hash of the owners and the threshold.** The hash also covers each optional field when the policy has it: `version`, `chain`, `requiredSuites`, `requireAttested`, `requireSourceTree` and `forbidGuardians`. The tool reads each of these fields with the shared rules of the protocol package. `xpscapes.json` holds the first policy of the project for ever: the tool refuses a policy with a `version` there. A change of owners holds the next policy with its `version` and its `chain` (the ID of the first policy). The tool writes `requiredSuites`, and `requireSourceTree` only with `owners propose --require-source-tree`. Under `requireSourceTree` a reader refuses a release with no source tree digest; `sign` writes the digest in each release, so it signs under this policy. It does not sign under a policy with `requireAttested`. A change can never turn off `requireAttested` or `requireSourceTree`. `publish` sends each field of the first policy, and the node reads the policy with the same shared rules. A node computes the ID with the same rule. A release names the ID inside its signed bytes. To change the owners, see [Change the owners](#change-the-owners).
 - **`verify` never stores a release unless you add `--accept`.** A file cannot prove that no newer release exists.
 - **The accepted release is stored with its project, its branch, its policy and the change of owners of that policy.** The file is `releases/<project>/<branch>/checkpoint.json` in the private folder. Its field `rotation` is the ID of the change of owners that made the policy, or null under the first policy. The companion app reads and writes the same file. The tool refuses a file that does not have each field, and a file whose policy is not the policy of its change of owners: `The checkpoint <path> does not agree with the changes of owners. Move it away, then run xpscapes verify --accept on the last release that you trust.` The same folder holds `logs.json` (the key logs that you accepted for the branch, written by `verify --accept`), `follow.json` (your choices of `owners follow`) and `anchored.json` (the changes of owners that you approved on this computer). An ID with an upper-case letter or more than 100 characters gets a folder named by its SHA-256 digest, because some disks ignore the case of letters.
 - **An act of the person alone needs the hardware key.** A grant to an agent and a request to a node are such acts. When your identity has a hardware key, the tool signs them only with that key, and each reader refuses such an act from a key file.
@@ -419,7 +517,6 @@ You sign the grant with your hardware key. The agent signs each draft with its k
 
 ## Larger ideas FUTURE_TASK
 
-- A node, the companion app and the site that take the changes of owners: a node that keeps each rule of [the node](../packages/protocol/policy-change.md#the-node) and takes a release under a later version, `follow.json` in the companion app, and the changes of owners in Explorer.
 - One `owners propose` for several branches, an approval with `rotate`, and `--require-attested`.
 - Screens (`public/screens/`) in a package that the tool writes.
 - A lock that the tool and the companion app share for `inbox/state.json`.

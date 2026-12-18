@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync } from 'node:fs'
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync } from 'node:fs'
 import { contentPath } from '../../scape/_services/content.ts'
 import { fileRole, MAX_BYTES } from '../_domain/package.ts'
 
@@ -15,7 +15,23 @@ export function readSelection(root: string, list: unknown) {
     const stat = lstatSync(file)
     total += stat.size
     if (!stat.isFile() || total > MAX_BYTES) throw Error('Invalid file or size: ' + path)
-    files.set(path, readFileSync(file))
+    // O_NONBLOCK: a FIFO put at the path after the lstat opens at once, and the fstat refuses it (an open of a
+    // FIFO without it waits for a writer for ever). O_NOFOLLOW refuses a link put there after the lstat.
+    let fd: number
+    try {
+      fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
+    } catch {
+      throw Error('Invalid file or size: ' + path)
+    }
+    try {
+      const info = fstatSync(fd)
+      if (!info.isFile() || info.size !== stat.size) throw Error('Invalid file or size: ' + path)
+      const bytes = readFileSync(fd)
+      if (bytes.byteLength !== stat.size) throw Error('Invalid file or size: ' + path)
+      files.set(path, bytes)
+    } finally {
+      closeSync(fd)
+    }
   }
   return files
 }

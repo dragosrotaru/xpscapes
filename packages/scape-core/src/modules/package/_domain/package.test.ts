@@ -1,9 +1,11 @@
 import { describe, it, expect } from 'vitest'
-import { mkdtempSync, symlinkSync, writeFileSync, mkdirSync, rmSync, readFileSync } from 'node:fs'
+import { mkdtempSync, symlinkSync, writeFileSync, mkdirSync, rmSync, readFileSync, readdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pack, unpack, playback, digest } from './package.ts'
+import { pack, unpack, playback, digest, fileRole, isPackedPath } from './package.ts'
 import { readSelection } from '../_services/selection.ts'
+import { FILE_TYPES } from '../../scape/_domain/media.ts'
+import { readContent } from '../../scape/_services/content.ts'
 
 const bytes = (s: string) => new TextEncoder().encode(s)
 const art = new Map([
@@ -14,6 +16,7 @@ const art = new Map([
   ['statements/idea.json', bytes('idea')],
   ['public/screens/other/index.html', bytes('<p>Screen</p>')],
 ])
+const sha = (text: string) => digest(bytes(text))
 describe('portable files', () => {
   it('gives the same package ID for the files of a published Scape', async () => {
     const corpus = JSON.parse(
@@ -54,6 +57,30 @@ describe('portable files', () => {
     }
     await expect(unpack(data.slice(0, -1), id)).rejects.toThrow()
     await expect(unpack(new Uint8Array([...data, 1]), id)).rejects.toThrow()
+  })
+  it('gives back the checked rows of the manifest, in its order, and a caller cannot change them', async () => {
+    const { data, id } = await pack(art)
+    const { rows, files } = await unpack(data, id)
+    expect(rows).toEqual([
+      ['content/bells.wav', await sha('same bytes'), 10],
+      ['content/chord.wav', await sha('same bytes'), 10],
+      ['content/tone.pal', await sha('1e-7'), 4],
+      ['public/screens/other/index.html', await sha('<p>Screen</p>'), 13],
+      ['scape.pal', await sha('(scape "Morning" :language 2)'), 29],
+      ['statements/idea.json', await sha('idea'), 4],
+    ])
+    for (const [path, key, size] of rows) {
+      expect(await digest(files.get(path)!)).toBe(key)
+      expect(files.get(path)!.byteLength).toBe(size)
+    }
+    expect(Object.isFrozen(rows)).toBe(true)
+    expect(rows.every((row) => Object.isFrozen(row))).toBe(true)
+    expect(() => (rows as unknown as unknown[]).push(['x', 'y', 0])).toThrow()
+    expect(() => {
+      ;(rows[0] as unknown as unknown[])[2] = 99
+    }).toThrow()
+    // A second read gives rows of its own.
+    expect((await unpack(data, id)).rows).not.toBe(rows)
   })
   it('keeps vector images in an image data URL and preserves their exact bytes', async () => {
     const source =
@@ -115,6 +142,119 @@ describe('portable files', () => {
       expect(new TextDecoder().decode(data)).not.toContain('private')
       expect(() => readSelection(dir, [...list, 'content/link.pal'])).toThrow()
       expect(() => readSelection(dir, [...list, 'content/wind.pal'])).toThrow()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+/** Paths that the tool packs, by their name. */
+const PACKED = [
+  'scape.pal',
+  'content/tempo.pal',
+  'content/band/keys.pal',
+  'content/a/b-c/d_e/0f.pal',
+  'content/9.pal',
+  ...Object.keys(FILE_TYPES).map((extension) => 'content/media/one' + extension),
+  'statements/idea.json',
+  'statements/a_b-0.json',
+]
+/** Paths that the tool does not pack, by their name. */
+const NOT_PACKED = [
+  '',
+  'book.txt',
+  'public/screens/other/index.html',
+  'README.md',
+  'scape.PAL',
+  'content/scape.pal/x',
+  'content/notes.txt',
+  'content/Tempo.pal',
+  'content/tempo.PAL',
+  'content/horn.WAV',
+  'content/Band/keys.pal',
+  'content/a.b/c.pal',
+  'content/a.b.pal',
+  'content/.pal',
+  'content/_x.pal',
+  'content/-x.pal',
+  'content/x/.png',
+  'content//x.pal',
+  'content/x/../y.pal',
+  'content/x',
+  'content/x.',
+  'content.pal',
+  'contents/x.pal',
+  'statements/Idea.json',
+  'statements/idea.JSON',
+  'statements/x/idea.json',
+  'statements/idea.json.txt',
+  'statements/.json',
+  'statements/idé.json',
+  'content/é.pal',
+  'scape.pal/x',
+  '/scape.pal',
+  './scape.pal',
+]
+
+describe('the paths that the tool packs (isPackedPath)', () => {
+  it('takes scape.pal, the entries and media of content/ and the records directly in statements/', () => {
+    for (const path of PACKED) expect(isPackedPath(path), path).toBe(true)
+    for (const path of NOT_PACKED) expect(isPackedPath(path), path).toBe(false)
+  })
+  it('agrees with the roles of the package for each path that it takes', () => {
+    for (const path of PACKED) expect(['header', 'entry', 'media', 'statement']).toContain(fileRole(path))
+    for (const path of NOT_PACKED) {
+      let role: string | undefined
+      try {
+        role = fileRole(path)
+      } catch {
+        role = undefined
+      }
+      expect(['header', 'entry', 'media', 'statement'], path).not.toContain(role)
+    }
+  })
+  it('takes exactly the plain files of a content folder that the walk of the player reads', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'xp-names-'))
+    try {
+      const content = join(dir, 'content')
+      const names = [
+        'tempo.pal',
+        'band/keys.pal',
+        'band/deep/er/most.ogg',
+        'Upper.pal',
+        'Folder/x.pal',
+        'dot.ted/x.pal',
+        'two.dots.pal',
+        'notes.txt',
+        'loud.WAV',
+        '.hidden.pal',
+        '_under.pal',
+        'x/.png',
+        'trail.',
+        'noext',
+        'é.pal',
+        'sp ace.pal',
+        ...Object.keys(FILE_TYPES).map((extension) => 'media/one' + extension.replace('.', '')),
+        ...Object.keys(FILE_TYPES).map((extension) => 'media/one-' + extension.slice(1) + extension),
+      ]
+      for (const name of names) {
+        mkdirSync(join(content, name, '..'), { recursive: true })
+        writeFileSync(join(content, name), 'x')
+      }
+      symlinkSync('tempo.pal', join(content, 'link.pal'))
+      mkdirSync(join(content, 'folder.pal'))
+      const all: string[] = []
+      const walk = (folder: string, prefix: string) => {
+        for (const item of readdirSync(folder, { withFileTypes: true })) {
+          if (item.isDirectory()) walk(join(folder, item.name), prefix + item.name + '/')
+          else if (item.isFile()) all.push(prefix + item.name)
+        }
+      }
+      walk(content, 'content/')
+      const taken = [...readContent(content).files.values()].map((path) => 'content/' + path.slice(content.length + 1))
+      expect(taken.toSorted()).toEqual(all.filter(isPackedPath).toSorted())
+      expect(taken).toContain('content/band/deep/er/most.ogg')
+      expect(taken).not.toContain('content/link.pal')
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

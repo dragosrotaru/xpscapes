@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync
 import { join } from 'node:path'
 import { deflateSync } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { LIVE_FOLDER, encodeRelease, openLive, recordId } from '../../../deps.ts'
+import { LIVE_FOLDER, encodeRelease, openLive, readWorkTree, recordId } from '../../../deps.ts'
 import { git, makeScape, testEnv, type TestEnv } from '../../../testing.ts'
 import { packFolder, packagePath, writePackage } from '../../package/pack.ts'
 import { makePolicy } from '../../scape/_schemas/project.ts'
@@ -31,6 +31,7 @@ async function release(options: { keepPackage?: boolean; keepProof?: boolean } =
   const record = nextRelease({
     ...project,
     commit: { algorithm: 'sha1', id: git(t, root, 'rev-parse', 'HEAD') },
+    sourceTree: (await readWorkTree(root, 'HEAD')).tree,
     manifest: packed.id,
     fields: { policy: makePolicy({ owners: [PERSON], threshold: 1 }).id },
     signers: [{ person: PERSON, keylog: 'sha256:' + '0'.repeat(64) }],
@@ -62,12 +63,12 @@ const live = () => openLive({ live: join(root, LIVE_FOLDER), content: join(root,
 describe('the files of the accepted release', () => {
   it('reads them from the package of that manifest, also under another name', async () => {
     const { accepted, packed, file } = await release()
-    const found = await acceptedFiles(root, t.env.vars, accepted)
+    const found = await acceptedFiles(root, accepted)
     expect(found?.from).toBe('package')
     expect(found?.files).toEqual((await packageFiles(packed.data, packed.id)).hashes)
     expect(found?.files.get('content/tempo.pal')).toBe(sha256('96\n'))
     renameSync(file, join(root, 'releases', 'renamed.scape'))
-    expect((await acceptedFiles(root, t.env.vars, accepted))?.where).toBe('releases/renamed.scape')
+    expect((await acceptedFiles(root, accepted))?.where).toBe('releases/renamed.scape')
   })
 
   it('takes no package whose digest is another one, and then reads the commit of the proof with Git', async () => {
@@ -76,7 +77,7 @@ describe('the files of the accepted release', () => {
     bytes[bytes.length - 1]! ^= 1
     writeFileSync(file, bytes)
     commit({ 'content/tempo.pal': '100\n', 'content/band/keys.pal': null })
-    const found = await acceptedFiles(root, t.env.vars, accepted)
+    const found = await acceptedFiles(root, accepted)
     expect(found?.from).toBe('git')
     expect(found?.files.get('content/tempo.pal')).toBe(sha256('96\n'))
     expect([...found!.files.keys()].toSorted()).toEqual(['content/band/keys.pal', 'content/tempo.pal', 'scape.pal'])
@@ -89,20 +90,20 @@ describe('the files of the accepted release', () => {
     git(t, root, 'add', '-A', 'content')
     git(t, root, 'commit', '-q', '-m', 'Sky')
     const { accepted } = await release({ keepPackage: false })
-    const found = await acceptedFiles(root, t.env.vars, accepted)
+    const found = await acceptedFiles(root, accepted)
     expect(found?.from).toBe('git')
     expect(found?.files.get('content/sky.png')).toBe(sha256(png))
   })
 
   it('finds nothing with no package and no proof, with a proof of another release, or with a link at releases', async () => {
     const { accepted } = await release({ keepPackage: false, keepProof: false })
-    expect(await acceptedFiles(root, t.env.vars, accepted)).toBeUndefined()
+    expect(await acceptedFiles(root, accepted)).toBeUndefined()
     await release({ keepPackage: false })
-    expect(await acceptedFiles(root, t.env.vars, { ...accepted, id: 'stmt1:' + '1'.repeat(64) })).toBeUndefined()
+    expect(await acceptedFiles(root, { ...accepted, id: 'stmt1:' + '1'.repeat(64) })).toBeUndefined()
     const elsewhere = join(t.dir, 'elsewhere')
     renameSync(join(root, 'releases'), elsewhere)
     symlinkSync(elsewhere, join(root, 'releases'))
-    expect(await acceptedFiles(root, t.env.vars, accepted)).toBeUndefined()
+    expect(await acceptedFiles(root, accepted)).toBeUndefined()
   })
 
   it('takes no old files from a replace ref that points the old commit at the new tree', async () => {
@@ -111,7 +112,7 @@ describe('the files of the accepted release', () => {
     commit({ 'content/tempo.pal': '100\n' })
     // A hostile program can write .git: the old commit now shows the new files.
     git(t, root, 'replace', old, 'HEAD')
-    const found = await acceptedFiles(root, t.env.vars, accepted)
+    const found = await acceptedFiles(root, accepted)
     expect(found?.from).toBe('git')
     expect(found?.files.get('content/tempo.pal')).toBe(sha256('96\n'))
   })
@@ -123,7 +124,7 @@ describe('the files of the accepted release', () => {
     rmSync(file, { force: true })
     writeFileSync(file, deflateSync(Buffer.from('blob 4\x00100\n')))
     commit({ 'content/tempo.pal': '100\n' })
-    expect(await acceptedFiles(root, t.env.vars, accepted)).toBeUndefined()
+    expect(await acceptedFiles(root, accepted)).toBeUndefined()
   })
 
   it('takes no old files from a commit that does not hold the bytes of the package (a release with --allow-dirty)', async () => {
@@ -131,14 +132,14 @@ describe('the files of the accepted release', () => {
     writeFileSync(join(root, 'content', 'tempo.pal'), '200\n')
     const { accepted } = await release({ keepPackage: false })
     git(t, root, 'checkout', '--', 'content/tempo.pal')
-    expect(await acceptedFiles(root, t.env.vars, accepted)).toBeUndefined()
+    expect(await acceptedFiles(root, accepted)).toBeUndefined()
   })
 
   it('finds nothing when Git does not hold the commit', async () => {
     const { accepted } = await release({ keepPackage: false })
     rmSync(join(root, '.git'), { recursive: true })
     git(t, root, 'init', '-q', '-b', 'main')
-    expect(await acceptedFiles(root, t.env.vars, accepted)).toBeUndefined()
+    expect(await acceptedFiles(root, accepted)).toBeUndefined()
   })
 })
 
@@ -154,7 +155,7 @@ describe('listChanges', () => {
     git(t, root, 'add', '-A', 'content')
     git(t, root, 'commit', '-q', '-m', 'Edits')
     const packed = await packFolder(root)
-    const listed = await listChanges({ root, vars: t.env.vars, accepted, data: packed.data, manifest: packed.id })
+    const listed = await listChanges({ root, accepted, data: packed.data, manifest: packed.id })
     expect(listed.changes).toEqual([
       { path: 'content/band/keys.pal', change: 'removed', marks: ['no label'] },
       { path: 'content/fresh.pal', change: 'added', marks: ['the player'] },
@@ -173,7 +174,7 @@ describe('listChanges', () => {
     mkdirSync(join(root, LIVE_FOLDER))
     writeFileSync(join(root, LIVE_FOLDER, 'history.ndjson'), '{"v":1,"n":1,\n\u0000garbage\n')
     const packed = await packFolder(root)
-    const input = { root, vars: t.env.vars, accepted, data: packed.data, manifest: packed.id }
+    const input = { root, accepted, data: packed.data, manifest: packed.id }
     const expected = [{ path: 'content/tempo.pal', change: 'changed', marks: ['no record'] }]
     expect((await listChanges(input)).changes).toEqual(expected)
     rmSync(join(root, LIVE_FOLDER), { recursive: true })

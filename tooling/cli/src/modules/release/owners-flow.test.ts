@@ -6,7 +6,14 @@
 import { cpSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { RELEASE_NAMESPACE, REQUIRED_NODE_PQC, decodeRecord, encodeRelease, recordId } from '../../deps.ts'
+import {
+  RELEASE_NAMESPACE,
+  REQUIRED_NODE_PQC,
+  decodeRecord,
+  encodeRelease,
+  readWorkTree,
+  recordId,
+} from '../../deps.ts'
 import type { Check, ComputerProbe } from '../doctor/_domain/checks.ts'
 import { doctor } from '../doctor/doctor.ts'
 import { git } from '../../testing.ts'
@@ -145,6 +152,7 @@ async function late(p: Who, w: World, after: SignedRelease, sequence: number, in
     project: w.project.project,
     branch: w.project.branch,
     commit: { algorithm: 'sha1', id: git(p.t, w.root, 'rev-parse', 'HEAD') },
+    sourceTree: (await readWorkTree(w.root, 'HEAD')).tree,
     manifest: after.manifest,
     checkpoint: { id: after.release, sequence: sequence - 1 },
     fields: { policy: w.first.id },

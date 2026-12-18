@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { delimiter, join } from 'node:path'
 import { promisify } from 'node:util'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
@@ -538,6 +538,36 @@ describe('xpscapes publish', () => {
     expect(errors()).toContain('inside a larger Git repository')
     expect(served.requests).toEqual([])
     expect(existsSync(checkpoint(f))).toBe(false)
+  })
+
+  it('gives the text S10 for a Git older than 2.44 before any request, never the error of an unknown option', async () => {
+    const served = await fake()
+    const f = await fixture({ git: true })
+    // A `git` first in PATH that acts as 2.39.5: it gives that version and does not know --no-lazy-fetch. The reader
+    // of the tool takes the PATH of the process.
+    const real = (await exec('sh', ['-c', 'command -v git'], { env: { ...process.env } })).stdout.trim()
+    const bin = join(t.dir, 'fake-bin')
+    mkdirSync(bin)
+    writeFileSync(
+      join(bin, 'git'),
+      '#!/bin/sh\ncase "$*" in\n' +
+        'version) echo "git version 2.39.5"; exit 0;;\n' +
+        '*--no-lazy-fetch*) echo "unknown option: --no-lazy-fetch" >&2; exit 129;;\n' +
+        `esac\nexec "${real}" "$@"\n`,
+      { mode: 0o755 },
+    )
+    const path = process.env.PATH
+    process.env.PATH = bin + delimiter + path
+    try {
+      expect(await publish(f)).toBe(1)
+    } finally {
+      process.env.PATH = path
+    }
+    expect(errors()).toContain('This tool needs Git 2.44 or later. This computer has Git 2.39.5.')
+    expect(errors()).not.toContain('unknown option')
+    expect(served.requests).toEqual([])
+    expect(existsSync(checkpoint(f))).toBe(false)
+    expect(f.signatures()).toBe(0)
   })
 
   it('skips the push with --no-git: a node with Git then refuses a commit that it does not hold', async () => {

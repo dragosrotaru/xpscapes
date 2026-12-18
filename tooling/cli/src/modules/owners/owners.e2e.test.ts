@@ -90,8 +90,10 @@ async function ceremony(labels: string[], owners: string[], threshold: number): 
   return { project: made.project, first, node, seat: (label) => seats.get(label)! }
 }
 
-/** Git pull: the files of releases/ of one clone come into another. A file that `from` lacks stays. */
+/** Git pull: the commits and the files of releases/ of one clone come into another. A file that `from` lacks stays. */
 function pull(to: Seat, from: Seat) {
+  // The commits come too: the second owner computes the source tree of the release from their own clone.
+  git(to.t, to.root, 'fetch', '-q', from.root, 'HEAD')
   const dir = join(from.root, 'releases')
   if (!existsSync(dir)) return
   mkdirSync(join(to.root, 'releases'), { recursive: true })

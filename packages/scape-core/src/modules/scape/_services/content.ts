@@ -2,6 +2,7 @@ import { lstatSync, readFileSync, readdirSync } from 'node:fs'
 import { extname, join, relative, sep } from 'node:path'
 import { EXTENSION, FILE_TYPES, NAME, mediaKind, type Media } from '../_domain/media.ts'
 import { header } from '../_domain/header.ts'
+import { isPackedPath } from '../../package/_domain/package.ts'
 
 export const ROOT = join(import.meta.dirname, '..', '..', '..', '..', '..', '..')
 export const CONTENT = join(ROOT, 'content')
@@ -47,11 +48,12 @@ export function readContent(root = CONTENT) {
         continue
       }
       if (!item.isFile()) continue
-      // An extension is lower case: `x.PAL` and `horn.WAV` are not an entry or a media file.
+      // The name rule of the package (`isPackedPath`): an extension is lower case, so `x.PAL` and `horn.WAV` are not
+      // an entry or a media file, and a name has lower-case parts with no dot.
+      const file = relative(root, path).split(sep).join('/')
+      if (!isPackedPath('content/' + file)) continue
       const extension = extname(path)
-      if (extension !== EXTENSION && !Object.hasOwn(FILE_TYPES, extension)) continue
-      const name = relative(root, path).split(sep).join('/').slice(0, -extension.length)
-      if (!NAME.test(name)) continue
+      const name = file.slice(0, -extension.length)
       if (files.has(name)) throw Error('Two files use the name ' + name)
       files.set(name, path)
       if (extension === EXTENSION) texts[name] = readFileSync(path, 'utf8')

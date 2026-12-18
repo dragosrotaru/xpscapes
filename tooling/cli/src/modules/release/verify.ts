@@ -1,12 +1,19 @@
-import { dirname, resolve } from 'node:path'
+import { lstatSync, statSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import {
+  CopyReadFault,
+  GitReadFault,
   MAX_BYTES,
   MAX_PROOF,
+  TreeFault,
   compareLogs,
   keyLine,
   openRelease,
   playback,
+  readCopy,
   readIdeas,
+  readWorkTree,
+  showPath,
   trustText,
   unpack,
   verifyLog,
@@ -55,7 +62,7 @@ import {
 } from './_services/walk.ts'
 
 const USAGE = `xpscapes verify <package.scape> [--pin <sha256:...>] [--json]
-xpscapes verify <package.scape> --proof <file> [--trust <file>] [--pin <sha256:...>] [--accept] [--json]
+xpscapes verify <package.scape> --proof <file> [--trust <file>] [--pin <sha256:...>] [--source <dir>] [--accept] [--json]
 xpscapes verify --reset [--trust <file>] [--json]
 
 The first form checks that the package is whole. With --pin it also checks that the package is the one that a
@@ -83,10 +90,215 @@ no newer release exists.
               branch, and takes a newer key log of a contact.
   --reset     Go back to an older release when a change of owners that you accepted no longer counts. It works
               only when the check says so, and it shows the releases that stop being valid.
+  --source    Check that the folder <dir> holds the source that the owners signed. The release names a commit
+              and the digest of its source tree. When <dir> holds .git, the command reads the objects of that
+              commit with Git (a full clone that holds the commit). Else <dir> must be a copy of the commit,
+              made with:
+                git -c core.autocrlf=false -c core.eol=lf -c core.attributesFile=/dev/null archive
+                  --end-of-options <commit> | tar -x -C <dir>
+              in a clone with no file .git/info/attributes, into an empty folder on an APFS or ext4 disk. The
+              check runs after the release is verified and before --accept writes: a failed check stores
+              nothing.
 
-Exit code: 0 verified or whole, 1 invalid, 3 cannot verify.`
+Exit code: 0 verified or whole, 1 invalid, 2 a wrong command line, 3 cannot verify.`
 
 const invalid = (why: string) => new Failure('invalid: ' + why)
+const unknown = (why: string) => new Failure('cannot verify: ' + why, EXIT.unknown)
+
+/** The folder of `--source`: as the person typed it (for the texts) and as a path. */
+type SourceDir = { shown: string; typed: string; path: string; form: 'git' | 'copy' }
+
+/**
+ * The folder of `--source` (the guide docs/tooling/cli.md, 'Check the source with `verify --source`'). V2 when it is
+ * no folder. A `.git` of any kind (a folder, the file of a
+ * worktree, a link) selects the Git form; Git then decides what it is. Else the copy form, which never starts Git.
+ * Choice where the text does not decide: the command checks the folder before it verifies the release, because a
+ * wrong command line is exit 2 and needs no work.
+ */
+function sourceDir(env: Env, typed: string): SourceDir {
+  const path = resolve(env.cwd, typed)
+  const shown = plain(typed, 2000)
+  let folder = false
+  try {
+    folder = statSync(path).isDirectory()
+  } catch {
+    folder = false
+  }
+  if (!folder) throw wrongUse(`There is no folder at ${shown}.`)
+  const git = lstatSync(join(path, '.git'), { throwIfNoEntry: false }) !== undefined
+  return { shown, typed, path, form: git ? 'git' : 'copy' }
+}
+
+/** A word for a shell: as it is when it holds no character that the shell reads, else in single quotes. */
+const shellWord = (text: string) =>
+  /^[A-Za-z0-9_./:@%+=,-]+$/.test(text) ? text : `'${text.replaceAll("'", `'\\''`)}'`
+
+/**
+ * The command of cli.md that makes a copy of commit `id` in `dir`, with its two conditions: a clone with no
+ * .git/info/attributes, and an APFS or ext4 disk. Choice where the text does not decide: V15 ends with this command,
+ * and both conditions go into the text, because each one alone changes the copy.
+ */
+function copyCommand(id: string, dir: SourceDir): string {
+  return (
+    'git -c core.autocrlf=false -c core.eol=lf -c core.attributesFile=/dev/null archive --end-of-options ' +
+    `${plain(id)} | tar -x -C ${plain(shellWord(dir.typed), 2000)} (in a clone with no file .git/info/attributes, ` +
+    'into an empty folder on an APFS or ext4 disk)'
+  )
+}
+
+/** True when the folder holds `HEAD`, `objects/` and `refs/` at its top: a bare repository given as a copy. */
+function looksBare(path: string): boolean {
+  const at = (name: string) => lstatSync(join(path, name), { throwIfNoEntry: false })
+  return at('HEAD')?.isFile() === true && at('objects')?.isDirectory() === true && at('refs')?.isDirectory() === true
+}
+
+/** The last sentence of V15 (and V12) for a bare repository given as a copy, with its leading space; else ''. */
+const bareHint = (dir: SourceDir) =>
+  looksBare(dir.path) ? ` ${dir.shown} looks like a bare repository. Give a clone with a work folder.` : ''
+
+/**
+ * F0 is a fault of this program, not of the source: the runtime knows a Unicode version older than 16.0. Choice
+ * where the text does not decide: it is `cannot verify` in both forms (never V9 `invalid`), with the text of F0.
+ */
+const tooOldUnicode = (error: TreeFault) => (error.code === 'unicode' ? unknown(error.text) : undefined)
+
+/** The answer V3 to V9, V16, V18 and V19 for a refusal of the Git reader (cli.md, the table of V1 to V19). */
+function gitSourceFailure(error: unknown, dir: SourceDir, commit: { algorithm: string; id: string }): Error {
+  const id = plain(commit.id)
+  if (error instanceof TreeFault)
+    return tooOldUnicode(error) ?? invalid(`The source holds a path that no release can hold. ${error.text}`)
+  if (!(error instanceof GitReadFault)) return error instanceof Error ? error : new Error(String(error))
+  switch (error.code) {
+    case 'not-top':
+      // Choice where the text does not decide: V3 is for a top folder that Git names. When Git finds no repository
+      // at all (`.git` is empty or damaged), the detail is the error line of Git, and the answer is V16 with it.
+      if (/^(fatal|error):/.test(error.detail)) return unknown(`Git failed: ${plain(error.detail)}`)
+      return wrongUse(
+        `${dir.shown} holds .git, but Git reads another folder as the top of the repository. Give the top folder of a clone.`,
+      )
+    case 'dubious':
+      return unknown(
+        `Git does not trust ${dir.shown}, because another user owns it. The tool does not use your safe.directory ` +
+          'setting. Check it as that user, or check a clone that you own.',
+      )
+    case 'object-format':
+      return unknown(
+        `The release names a ${plain(commit.algorithm)} commit, and the repository in ${dir.shown} uses ` +
+          `${plain(error.detail)}. Check a clone with the object format ${plain(commit.algorithm)}.`,
+      )
+    case 'no-commit':
+      return unknown(
+        `The repository in ${dir.shown} does not have commit ${id}. Fetch the branch of the release, then check again.`,
+      )
+    case 'missing':
+      return unknown(
+        `The repository in ${dir.shown} does not hold all objects of commit ${id}, or one is damaged. Run git fsck. ` +
+          'Make a full clone with no --filter, then check again.',
+      )
+    case 'changed':
+      return unknown(
+        `The repository in ${dir.shown} holds a changed copy of ${plain(error.detail, 2000)}. Run git fsck, or check ` +
+          'a fresh clone.',
+      )
+    case 'signal':
+      return unknown(`Git stopped with signal ${plain(error.detail)}.`)
+    case 'timeout':
+      // One text for both limits, as the text of V18 in cli.md writes it.
+      return unknown(
+        'Git did not answer for 30 seconds (or the read took more than 10 minutes). A setting or a file in the ' +
+          `repository in ${dir.shown} can make Git wait. Check a fresh clone.`,
+      )
+    case 'git-old':
+      return unknown(`This tool needs Git 2.44 or later. This computer has Git ${plain(error.detail)}.`)
+    // `failed`, and `not-bare`, which the work-tree reader never gives.
+    default:
+      return unknown(`Git failed: ${plain(error.detail)}`)
+  }
+}
+
+/** The path of a fault of the copy form for a person. The empty path is the folder itself. */
+const copyPath = (path: Uint8Array, dir: SourceDir) => (path.length === 0 ? dir.shown : showPath(path))
+
+/** The answer V11 to V14 and V17 for a refusal of the copy reader (cli.md, the table of V1 to V19). */
+function copySourceFailure(error: unknown, dir: SourceDir): Error {
+  if (error instanceof TreeFault)
+    return (
+      tooOldUnicode(error) ??
+      unknown(
+        `${error.text} Some disks (HFS+, FAT, exFAT) change file names or modes, so the copy in ${dir.shown} cannot ` +
+          'show the signed tree. Make the copy on an APFS or ext4 disk, or check a Git clone with --source.',
+      )
+    )
+  if (!(error instanceof CopyReadFault)) return error instanceof Error ? error : new Error(String(error))
+  const p = copyPath(error.path, dir)
+  switch (error.code) {
+    case 'special':
+      return invalid(`${p} is ${plain(error.detail)}. A copy of a Git tree holds only files, links and folders.`)
+    case 'empty-folder':
+      // A bare repository given as a copy: `git clone --bare` leaves empty folders (refs/tags, objects/info), so it
+      // ends here, and V12 gets the same hint as V15 (cli.md, the paragraph after the table of V1 to V19).
+      return invalid(
+        `The folder ${p} is empty. A copy of a Git tree has no empty folder. Make the copy again with git archive.` +
+          bareHint(dir),
+      )
+    case 'attributes':
+      return unknown(
+        `${p} sets ${plain(error.detail)}. Git changes the bytes of files under this setting, so a copy cannot show ` +
+          'the signed bytes. Check a Git clone with --source instead.',
+      )
+    case 'unstable':
+      return unknown(
+        `The command cannot read ${p} as one stable file: ${plain(error.detail)}. Check again when no program ` +
+          `writes to ${dir.shown}.`,
+      )
+  }
+}
+
+/**
+ * `verify --source` (cli.md, 'Check the source with `verify --source`'): the `tree1` digest of the commit of the
+ * release in a clone (G0-G5 on its objects, never its files), or of a copy of that commit, against the digest that the
+ * owners signed. It runs after the release is verified and before `--accept` writes. It gives the answer of a match, or
+ * throws V1 or V3 to V19.
+ */
+async function checkSource(dir: SourceDir, release: Opened['release']): Promise<{ tree: string; line: string }> {
+  const want = release.sourceTree
+  if (want === undefined)
+    throw unknown(
+      `The release names no digest of the source tree, so nothing can show that ${dir.shown} is its source.`,
+    )
+  const { commit } = release
+  const id = plain(commit.id)
+  if (dir.form === 'git') {
+    let got: string
+    try {
+      got = (await readWorkTree(dir.path, commit.id, { algorithm: commit.algorithm })).tree
+    } catch (error) {
+      throw gitSourceFailure(error, dir, commit)
+    }
+    if (got !== want)
+      throw invalid(
+        `Commit ${id} in ${dir.shown} gives ${got}, and the release names ${plain(want)}. The owners signed a digest ` +
+          "that is not this commit's tree.",
+      )
+    return { tree: got, line: `Source   ${got} matches commit ${id} in ${dir.shown}` }
+  }
+  let got: string
+  try {
+    got = (await readCopy(dir.path)).tree
+  } catch (error) {
+    throw copySourceFailure(error, dir)
+  }
+  if (got !== want)
+    throw invalid(
+      `The copy in ${dir.shown} gives ${got}, and the release names ${plain(want)}. The release holds only the ` +
+        'digest, so the command cannot tell which file differs. A copy must hold each file of the commit and no ' +
+        'other file. Line endings, a lost executable bit or link, a file that the archive left out, or files that ' +
+        `the disk adds (._*, .DS_Store) also give this answer. Make the copy with: ${copyCommand(commit.id, dir)}, ` +
+        'or check a Git clone with --source.' +
+        bareHint(dir),
+    )
+  return { tree: got, line: `Source   ${got} matches the copy in ${dir.shown}` }
+}
 
 /**
  * True when the proof names a key that a later entry of the signer's key log removed. The signature is not
@@ -415,6 +627,10 @@ async function verify(args: Args, env: Env, json: boolean): Promise<number> {
   const proofPath = args.text('proof')
   if (proofPath === undefined && (args.text('trust') !== undefined || args.flag('accept')))
     throw wrongUse('--trust and --accept go with --proof: without a proof there is no approval to check.')
+  const sourceText = args.text('source')
+  if (proofPath === undefined && sourceText !== undefined)
+    throw wrongUse('--source goes with --proof: without a proof there is no signed source tree.')
+  const source = sourceText === undefined ? undefined : sourceDir(env, sourceText)
   const data = readLimited(resolve(env.cwd, args.positionals[0]!), MAX_BYTES, 'package')
 
   if (proofPath === undefined) {
@@ -484,6 +700,8 @@ async function verify(args: Args, env: Env, json: boolean): Promise<number> {
       )
     throw invalid(FRESHNESS[freshness])
   }
+  // The source check runs after the release is verified and fresh, and before --accept writes anything.
+  const matched = source === undefined ? undefined : await checkSource(source, release)
   let accepted = false
   let notes: string[] = []
   if (args.flag('accept')) {
@@ -510,11 +728,25 @@ async function verify(args: Args, env: Env, json: boolean): Promise<number> {
       rotation: opened.rotation,
       warnings,
       need: opened.need,
+      // Choice where the text does not decide: a release with no digest and no --source gives neither key.
+      ...(matched !== undefined
+        ? { source: { tree: matched.tree, form: source!.form, matched: true } }
+        : release.sourceTree !== undefined
+          ? { sourceTree: { tree: release.sourceTree, checked: false } }
+          : {}),
     },
     [
       `verified: release ${release.sequence} of ${plain(project)} (${plain(branch)})`,
       `Release  ${release.id}`,
       `Manifest ${item.id}`,
+      ...(matched !== undefined
+        ? [matched.line]
+        : release.sourceTree !== undefined
+          ? [
+              `Source tree ${plain(release.sourceTree)} (named by the owners; not checked. Check it with --source ` +
+                '<dir>.)',
+            ]
+          : []),
       ...changedLines(opened.steps),
       src.trust === undefined
         ? opened.steps.length > 1
@@ -541,7 +773,7 @@ async function verify(args: Args, env: Env, json: boolean): Promise<number> {
  * changes `follow.json` or a trust file. No key signs.
  */
 async function reset(args: Args, env: Env, json: boolean): Promise<number> {
-  for (const name of ['proof', 'pin'])
+  for (const name of ['proof', 'pin', 'source'])
     if (args.text(name) !== undefined) throw wrongUse(`--reset does not go with --${name}.`)
   if (args.flag('accept')) throw wrongUse('--reset does not go with --accept.')
   if (args.positionals.length) throw wrongUse('--reset takes no package: xpscapes verify --reset [--trust <file>].')
@@ -624,6 +856,7 @@ export const run: Command = async (argv, env) => {
       proof: { type: 'string' },
       trust: { type: 'string' },
       pin: { type: 'string' },
+      source: { type: 'string' },
       accept: { type: 'boolean' },
       reset: { type: 'boolean' },
     },

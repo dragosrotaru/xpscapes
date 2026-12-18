@@ -23,6 +23,8 @@ export type Packed = {
   id: string
   data: Bytes
   paths: string[]
+  /** The rows `[path, digest, size]` of the manifest, as `unpack` checked them against the bytes of the package. */
+  rows: Awaited<ReturnType<typeof unpack>>['rows']
   /** Faults of entries, as `name: reason`. The package still plays its other entries. */
   faults: string[]
 }
@@ -42,7 +44,7 @@ export async function packFolder(root: string): Promise<Packed> {
     const faults = Object.values(inspect(texts, {}, assets).entries)
       .filter((entry) => entry.fault !== undefined || entry.missing.length > 0)
       .map((entry) => `${entry.name}: ${entry.fault ?? 'it reads ' + entry.missing.join(', ') + ', which is not here'}`)
-    return { root, title, id: packed.id, data, paths, faults }
+    return { root, title, id: packed.id, data, paths, rows: item.rows, faults }
   } catch (error) {
     if (error instanceof Failure) throw error
     throw new Failure(`The Scape cannot be packed: ${reason(error)}`)
