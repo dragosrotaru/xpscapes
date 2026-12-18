@@ -1,9 +1,11 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
 import { Icon } from '@/app/Icons'
+import type { useInspection } from '@/modules/explore/_components/useInspection'
+import type { Release } from '@/modules/explore/_services/catalog'
 
 export type Selection = { file: File; proof?: File; pin?: string; trust?: File }
-type Source = 'local' | Selection
+type Source = 'local' | (Selection & { listing?: Release })
 
 // The iframe has an opaque origin. Only its window can offer the one-use port.
 // A reload (Open another file) must never resend a previous selection.
@@ -75,22 +77,40 @@ function Frame({ source }: { source: Source }) {
   )
 }
 
-export function Player({ source, close }: { source: Source; close: () => void }) {
+export function Player({
+  source,
+  close,
+  verifier,
+}: {
+  source: Source
+  close: () => void
+  verifier?: ReturnType<typeof useInspection>
+}) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [selection, select] = useState<Source>(source)
   const [error, setError] = useState('')
+  const pending = verifier?.pending
+  const failure = verifier?.error
   useEffect(() => {
     const modal = dialog.current!
     modal.showModal()
     return () => modal.close()
   }, [])
   function trust(file: File | undefined) {
+    verifier?.clear()
+    setError('')
     if (!file || typeof source === 'string') return
     if (file.size > 2 * 1024 * 1024) {
       setError('Choose a trust file of at most 2 MiB.')
       return
     }
-    select({ ...source, trust: file })
+    const { proof, listing, pin } = source
+    const checked = { file: source.file, pin, proof, trust: file }
+    if (!proof || !listing) return select(checked)
+    if (!verifier) return setError('Open the catalog again to check this release.')
+    verifier.start({ op: 'play', source: { file: source.file, pin }, evidence: { proof, trust: file, listing } }, () =>
+      select(checked),
+    )
   }
   return (
     <dialog
@@ -121,11 +141,26 @@ export function Player({ source, close }: { source: Source; close: () => void })
           </p>
           <label>
             Trust file (.json)
-            <input type="file" accept=".json" onChange={(e) => trust(e.target.files?.[0])} />
+            <input
+              type="file"
+              accept=".json"
+              onChange={(e) => {
+                const file = e.currentTarget.files?.[0]
+                e.currentTarget.value = ''
+                trust(file)
+              }}
+            />
           </label>
-          {error && <p role="alert">{error}</p>}
+          {pending && <p role="status">Checking the selected release…</p>}
+          {(error || failure) && <p role="alert">{error || failure}</p>}
           <p>Without a trust file you can check only that the Scape matches the catalog.</p>
-          <button className="text-link" onClick={() => select({ file: selection.file, pin: selection.pin })}>
+          <button
+            className="text-link"
+            onClick={() => {
+              verifier?.clear()
+              select({ file: selection.file, pin: selection.pin })
+            }}
+          >
             Open without checking the owner <Icon name="next" />
           </button>
         </section>

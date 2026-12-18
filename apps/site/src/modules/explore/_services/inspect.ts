@@ -68,6 +68,13 @@ async function check(data: Bytes, pin: string | undefined, evidence: Evidence) {
   }
 }
 
+// A package digest alone cannot distinguish two signed releases containing the same files.
+// Return no private material to the page. The isolated viewer still verifies the files it receives.
+export async function checkPlayback(source: Source, evidence: Evidence & { listing: CatalogSelection }) {
+  if (!evidence.listing) throw Error('Select a release in the catalog.')
+  await check(await bytes(source.file), source.pin, evidence)
+}
+
 function inventoryOf(item: Item) {
   const view = playback(item)
   const { title, language, texts, media, requires } = view.snapshot
@@ -393,6 +400,7 @@ export type Request =
   | { op: 'create'; draft: Draft }
   | { op: 'compare'; source: Source; name: string; original: File }
   | { op: 'open'; source: Source; evidence?: Evidence; part?: ListedPart }
+  | { op: 'play'; source: Source; evidence: Evidence & { listing: CatalogSelection } }
   | { op: 'edit'; source: Source; edit: Edit }
   | { op: 'part'; source: Origin; entry: string; saved?: File }
   | { op: 'combine'; source: Origin; entry: string; host: File }
@@ -402,6 +410,8 @@ export function run(request: Request) {
       return createDraft(request.draft)
     case 'compare':
       return compareSource(request.source, request.name, request.original)
+    case 'play':
+      return checkPlayback(request.source, request.evidence)
     case 'open':
       return examine(request.source, request.evidence, request.part)
     case 'edit':

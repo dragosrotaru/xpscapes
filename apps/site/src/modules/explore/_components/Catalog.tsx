@@ -20,7 +20,7 @@ type Start = LocalOrNode | { saved: DraftInfo } | 'iris' | { draft: Draft } | { 
 type Session = { key: number; start: LocalOrNode; original: Inspection }
 
 export function Catalog() {
-  const [player, play] = useState<Selection>()
+  const [player, play] = useState<Selection & { listing?: Release }>()
   const [session, setSession] = useState<Session>()
   const [creating, form] = useState(false)
   const [work, mark] = useState<string>()
@@ -51,6 +51,7 @@ export function Catalog() {
   const input = useRef<HTMLInputElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const { start, error, pending, clear } = useInspection()
+  const playback = useInspection()
   function focus() {
     requestAnimationFrame(() => panel.current?.focus())
   }
@@ -245,10 +246,19 @@ export function Catalog() {
             }
           />
         }
-        open={(file, proof, pin) => play({ file, proof, pin })}
+        open={(file, proof, pin, listing) => play({ file, proof, pin, listing })}
         inspect={(file, proof, pin, listing, part) => requestFile({ file, proof, pin, listing, part })}
       />
-      {player && <Player source={player} close={() => play(undefined)} />}
+      {player && (
+        <Player
+          source={player}
+          verifier={playback}
+          close={() => {
+            playback.clear()
+            play(undefined)
+          }}
+        />
+      )}
     </>
   )
 }
