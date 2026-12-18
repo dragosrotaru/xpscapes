@@ -113,7 +113,12 @@ function Proof({
               {record.sourceTree ? (
                 <>
                   <code>{record.sourceTree}</code>
-                  <SourceFiles key={record.id} expected={record.sourceTree} commit={record.commit.id} />
+                  <SourceFiles
+                    key={record.id}
+                    expected={record.sourceTree}
+                    commit={record.commit.id}
+                    rows={view.sourceRows}
+                  />
                 </>
               ) : (
                 noSourceId

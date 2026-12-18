@@ -33,7 +33,7 @@ Explorer and the offline CLI checker offer this step after verifying a release w
 
 The source archive limit is 5 GiB. The reader allows up to 100,000 files and folders, at most 1 GiB for one file and 4 GiB of file contents in all. It reads the archive once, keeps file metadata and streams each file through SHA-256. It uses the shared `tree1` path rules and sorts entries by their original path bytes. The comparison times out after ten minutes. Changing the file or stopping the check discards the result. The browser never updates trust or installs software on the strength of this comparison.
 
-Use a clone with no `.git/info/attributes` file. Git export rules can change the contents. To check the commit directly use `xpscapes verify <package> --proof <proof> --trust <trust> --source <clone>`. A match confirms the archive holds the signed source tree. The reader does not compare each packaged file with the source or reproduce a build.
+Use a clone with no `.git/info/attributes` file. Git export rules can change the contents. To check the commit directly use `xpscapes verify <package> --proof <proof> --trust <trust> --source <clone>`. A match confirms the archive holds the signed source tree. For a Scape, Explorer then runs `packageAgainstSource` on the verified manifest rows and the matching source listing. It shows up to 20 paths per category and counts any others. A difference leaves the signature and source ID results intact. The offline CLI checker does not reproduce a build.
 
 ## Explorer
 

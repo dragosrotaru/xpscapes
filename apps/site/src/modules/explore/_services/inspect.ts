@@ -166,6 +166,9 @@ export async function examine(source: Source, evidence?: Evidence, part?: Listed
   const content = item.book === undefined ? contentOf(item) : undefined
   return {
     file: source.file,
+    // These are the rows unpack verified against the approved manifest.
+    // Keep the original snapshot even if the selected file later changes.
+    sourceRows: approval?.sourceTree ? item.rows : undefined,
     id: item.id,
     files,
     book: item.book,
@@ -420,7 +423,7 @@ export async function compareSource(source: Source, name: string, original: File
 }
 
 export type Request =
-  | { op: 'sourceArchive'; file: File; expected: string; commit: string }
+  | { op: 'sourceArchive'; file: File; expected: string; commit: string; rows?: Item['rows'] }
   | { op: 'owners'; input: ReviewInput }
   | { op: 'choose'; input: ReviewInput; id: string }
   | { op: 'create'; draft: Draft }
@@ -433,7 +436,7 @@ export type Request =
 export function run(request: Request, progress?: (percent: number) => void) {
   switch (request.op) {
     case 'sourceArchive':
-      return compareArchive(request.file, request.expected, request.commit, undefined, progress)
+      return compareArchive(request.file, request.expected, request.commit, undefined, progress, request.rows)
     case 'owners':
       return reviewOwners(request.input)
     case 'choose':

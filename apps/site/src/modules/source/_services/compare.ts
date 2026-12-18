@@ -5,6 +5,10 @@ import {
   showPath,
   type TreeEntry,
 } from '../../../../../../packages/protocol/src/modules/release/_domain/tree.ts'
+import {
+  packageAgainstSource,
+  type unpack,
+} from '../../../../../../packages/scape-core/src/modules/package/_domain/package.ts'
 import { ArchiveFault } from '../_domain/tar-fault.ts'
 import { comparisonText } from '../_domain/report.ts'
 import { archiveEntries } from './git-archive.ts'
@@ -25,6 +29,7 @@ export async function compareArchive(
   commit: string,
   signal?: AbortSignal,
   progress?: (percent: number) => void,
+  rows?: Awaited<ReturnType<typeof unpack>>['rows'],
 ) {
   if (!TREE_ID.test(expected)) throw Error('Check a release with a signed source tree ID first.')
   let dot = false
@@ -40,7 +45,9 @@ export async function compareArchive(
       comment,
       actual === expected ? undefined : commonPrefix(entries),
     )
-    return { matches: actual === expected, message }
+    const matches = actual === expected
+    const packageCheck = matches && rows ? packageAgainstSource(rows, entries) : null
+    return { matches, message, packageCheck }
   } catch (error) {
     signal?.throwIfAborted()
     if (!(error instanceof ArchiveFault || error instanceof TreeFault))

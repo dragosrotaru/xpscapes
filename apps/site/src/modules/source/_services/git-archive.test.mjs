@@ -337,3 +337,66 @@ test('attributes can follow a quoted pattern without a space, and pattern words 
   equal(entries.length, 2)
   await rejects(archiveEntries(settings('\uFEFF"*.txt"eol=crlf\n')), { code: 'tar-attributes', message: /sets eol/ })
 })
+
+test('compare a verified Scape with matching source only and report differences in both directions', async () => {
+  const { examine, run } = await import('../../explore/_services/inspect.ts')
+  const { signedStatement } = await import('../../../lib/testing/statement.mjs')
+  const { treeId } = await import('../../../../../../packages/protocol/src/modules/release/_domain/tree.ts')
+  const contents = '(scape "Statement" :language 2)\n'
+  const tempo = 'content/tempo.pal'
+  const original = archive(
+    header('scape.pal', { data: contents }),
+    header(tempo, { mode: '0000755', data: '120' }),
+    header('README.md'),
+  )
+  const samples = [
+    [original, null],
+    [archive(header('scape.pal', { data: contents })), 'absent'],
+    [archive(header('scape.pal', { data: contents }), header(tempo, { data: '144' })), 'differs'],
+    [archive(header('scape.pal', { data: contents }), header(tempo, { type: '2', target: '120' })), 'link'],
+  ]
+  for (const [tar, group] of samples) {
+    const expected = await treeId((await archiveEntries(tar)).entries)
+    const {
+      file: pack,
+      proof,
+      trust,
+    } = await signedStatement('project1:iris', tempo, () => 120, 'main', false, expected)
+    const before = await examine({ file: pack })
+    equal(before.sourceRows, undefined)
+    const view = await examine({ file: pack }, { proof, trust })
+    const request = {
+      op: 'sourceArchive',
+      file: tar,
+      expected: view.approval.sourceTree,
+      commit: view.approval.commit.id,
+      rows: view.sourceRows,
+    }
+    const same = await run(request)
+    equal(same.matches, true)
+    equal(same.packageCheck.files, 2)
+    equal(same.packageCheck.same, group ? 1 : 2)
+    for (const reason of ['absent', 'differs', 'link', 'omitted'])
+      deepEqual(same.packageCheck[reason], { paths: group === reason ? [tempo] : [], more: 0 })
+    const other = await run({ ...request, file: archive(header('other')) })
+    equal(other.matches, false)
+    equal(other.packageCheck, null)
+    await rejects(run({ ...request, file: new File(['cut'], 'invalid.tar') }), /cannot be checked/)
+  }
+})
+
+test('the list of omitted package files is bounded and the source match remains separate', async () => {
+  const { compareArchive } = await import('./compare.ts')
+  const { treeId } = await import('../../../../../../packages/protocol/src/modules/release/_domain/tree.ts')
+  const { pack, unpack } = await import('../../../../../../packages/scape-core/src/modules/package/_domain/package.ts')
+  const paths = Array.from({ length: 23 }, (_, i) => 'content/example' + String(i).padStart(2, '0') + '.pal')
+  const source = archive(header('scape.pal'), ...paths.map((p) => header(p)), header('extra.md'))
+  const expected = await treeId((await archiveEntries(source)).entries)
+  const { rows } = await unpack((await pack(new Map([['scape.pal', bytes('')]]))).data)
+  const result = await compareArchive(source, expected, '1'.repeat(40), undefined, undefined, rows)
+  equal(result.matches, true)
+  equal(result.packageCheck.same, 1)
+  deepEqual(result.packageCheck.omitted, { paths: paths.slice(0, 20), more: 3 })
+  const book = await unpack((await pack(new Map([['book.txt', bytes('example')]]))).data)
+  equal((await compareArchive(source, expected, '1'.repeat(40), undefined, undefined, book.rows)).packageCheck, null)
+})

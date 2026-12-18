@@ -404,11 +404,17 @@ export async function Hosting() {
         </li>
         <li>
           Choose that uncompressed <code>.tar</code> file. The browser reads it on your device. It compares the ID it
-          computes with the ID the owners signed. A match confirms the archive holds the approved source files. Explorer
-          checks the Scape package separately. To see whether each packaged file came from the commit, compare those
-          files with the source. For a compiled program, you would also need to reproduce the build.
+          computes with the ID the owners signed. A match confirms the archive holds the approved source files. For a
+          Scape, Explorer then compares each file in the package with that source. To check a compiled program, you
+          would also need to reproduce the build.
         </li>
       </ol>
+      <p>
+        Look for <strong>Package files match</strong> or <strong>Package differences found</strong>. Explorer compares
+        paths, sizes and a SHA-256 checksum of each file. It flags missing files, different contents and links. It also
+        checks the other direction. If Jane leaves <code>content/tempo.pal</code> out of the package, Explorer lists it
+        under <strong>Left out of the package</strong>. It ignores her notes because the packaging tool skips them.
+      </p>
       <p>
         If the IDs differ, check the commit before using the files. Git export rules can omit files, change line endings
         or remove executable bits. An extra folder around the files also changes the ID. You can stop the comparison or
