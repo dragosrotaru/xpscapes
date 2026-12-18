@@ -25,6 +25,7 @@ import { InboxService } from './modules/inbox/_services/inbox-service.ts'
 import { NodesRepo } from './modules/nodes/_repo/nodes-repo.ts'
 import { NodesService } from './modules/nodes/_services/nodes-service.ts'
 import { CheckpointsRepo } from './modules/scapes/_repo/checkpoints-repo.ts'
+import { ScapesPublishService } from './modules/scapes/_services/publish-service.ts'
 import { ScapesService } from './modules/scapes/_services/scapes-service.ts'
 import type { VaultKeyBinding } from './modules/vault/_domain/key-binding.ts'
 import { LocalVaultRepo, type SerializedVaultPublicKey } from './modules/vault/_repo/vault-repo.ts'
@@ -72,6 +73,12 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
   const inboxService = new InboxService({ repo: inboxRepo, contacts: contactsRepo })
   const checkpointsRepo = new CheckpointsRepo(homeDir)
   const scapesService = new ScapesService(checkpointsRepo)
+  const scapesPublishService = new ScapesPublishService({
+    homeDir,
+    identity: identityService,
+    checkpoints: checkpointsRepo,
+    signer,
+  })
   const nodesRepo = new NodesRepo(homeDir)
   const nodesService = new NodesService({ repo: nodesRepo })
   const vaultRepo = new LocalVaultRepo(homeDir)
@@ -535,9 +542,30 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
       return
     }
 
-    // Scapes checkpoints & verified remote release inspection
+    // Scapes checkpoints, 1-click Option A publish, & verified remote release inspection
     if (req.method === 'GET' && pathname === '/api/scapes/checkpoints') {
       sendVaultJson(res, 200, { checkpoints: scapesService.listCheckpoints() })
+      return
+    }
+    if (req.method === 'GET' && pathname === '/api/scapes/published') {
+      sendVaultJson(res, 200, { projects: scapesPublishService.listPublishedProjects() })
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/scapes/publish') {
+      const body = await readVaultJsonBody(req, 64 * 1024 * 1024)
+      const result = await scapesPublishService.publish({
+        repoName: String(body.repoName ?? ''),
+        nodeUrl: String(body.nodeUrl ?? ''),
+        packageBase64:
+          typeof body.packageBase64 === 'string' && body.packageBase64.trim() ? body.packageBase64.trim() : undefined,
+        folderPath: typeof body.folderPath === 'string' && body.folderPath.trim() ? body.folderPath.trim() : undefined,
+        branch: typeof body.branch === 'string' && body.branch.trim() ? body.branch.trim() : undefined,
+        gitSignKeyPath:
+          typeof body.gitSignKeyPath === 'string' && body.gitSignKeyPath.trim()
+            ? body.gitSignKeyPath.trim()
+            : undefined,
+      })
+      sendVaultJson(res, 201, result)
       return
     }
     if (req.method === 'POST' && pathname === '/api/scapes/catalog') {

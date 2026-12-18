@@ -1253,9 +1253,81 @@ document.getElementById('check-repo-form')?.addEventListener('submit', async (e)
   }
 })
 
+async function refreshPublishedScapes() {
+  const el = document.getElementById('published-projects-list')
+  if (!el) return
+  try {
+    const data = await api('/api/scapes/published')
+    el.textContent = ''
+    const projects = data.projects ?? []
+    for (const p of projects) {
+      const div = document.createElement('div')
+      div.className = 'item'
+      const title = document.createElement('strong')
+      title.textContent = `${p.repo} (${p.branch})`
+      const meta = document.createElement('div')
+      meta.className = 'muted mono'
+      meta.textContent = `${p.project} · ${p.nodeUrl}`
+      div.append(title, meta)
+      el.append(div)
+    }
+  } catch {
+    // Ignore when not initialized
+  }
+}
+
+document.getElementById('publish-scape-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const form = e.currentTarget
+  const fd = new FormData(form)
+  const repoName = String(fd.get('repoName') ?? '').trim()
+  const nodeUrl = String(fd.get('nodeUrl') ?? '').trim()
+  const folderPath = String(fd.get('folderPath') ?? '').trim()
+  const fileInput = document.getElementById('publish-scape-file')
+  const file = fileInput?.files?.[0]
+  const box = document.getElementById('publish-result-box')
+  try {
+    let packageBase64
+    if (file) {
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      let bin = ''
+      for (let i = 0; i < bytes.length; i += 0x8000) {
+        bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+      }
+      packageBase64 = btoa(bin)
+    }
+    if (box) {
+      box.classList.remove('hidden')
+      box.textContent = 'Publishing Scape... touch your hardware key if prompted.'
+    }
+    const res = await api('/api/scapes/publish', {
+      method: 'POST',
+      body: JSON.stringify({
+        repoName,
+        nodeUrl,
+        ...(packageBase64 ? { packageBase64 } : {}),
+        ...(folderPath ? { folderPath } : {}),
+      }),
+    })
+    if (box) {
+      box.classList.remove('hidden')
+      box.textContent = `Published ${res.repo} seq ${res.sequence} (${res.releaseId}) — manifest ${res.manifest}`
+    }
+    showToast(`Published ${res.repo} (sequence ${res.sequence})!`)
+    await Promise.all([refreshCheckpoints(), refreshPublishedScapes()])
+  } catch (err) {
+    if (box) {
+      box.classList.remove('hidden')
+      box.textContent = `Publish failed: ${err.message}`
+    }
+    showToast(err.message)
+  }
+})
+
 void Promise.all([
   refreshIdentity(),
   refreshCheckpoints(),
+  refreshPublishedScapes(),
   refreshNodes(),
   refreshContacts(),
   refreshInbox(),

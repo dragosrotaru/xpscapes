@@ -97,6 +97,39 @@
 
       <!-- TAB 2: SCAPES -->
       <section class="panel" id="tab-scapes">
+        <article class="card">
+          <h2>Publish a Scape (1-Click)</h2>
+          <p class="muted">
+            Choose a <code>.scape</code> file or local Scape folder. Vault packs only allowlisted files, updates its
+            hidden bare Git mirror, asks you to touch your hardware key, and pins your new checkpoint.
+          </p>
+          <form id="publish-scape-form" class="stack">
+            <div class="row">
+              <label>
+                Repository Slug
+                <input name="repoName" type="text" placeholder="e.g. first-light" required />
+              </label>
+              <label>
+                Target Node URL
+                <input name="nodeUrl" type="url" placeholder="http://127.0.0.1:4180" required />
+              </label>
+            </div>
+            <label>
+              Option A: Pick a <code>.scape</code> Package File
+              <input id="publish-scape-file" type="file" accept=".scape,application/octet-stream" />
+            </label>
+            <label>
+              Option B: Or Enter a Local Scape Folder Path (containing <code>scape.pal</code>)
+              <input name="folderPath" type="text" placeholder="~/my-scape" />
+            </label>
+            <div class="row">
+              <button type="submit" class="btn primary">Publish Scape</button>
+            </div>
+          </form>
+          <div id="publish-result-box" class="preview-box muted hidden"></div>
+          <div id="published-projects-list" class="list"></div>
+        </article>
+
         <div class="grid-two">
           <article class="card">
             <h2>Accepted Scape Checkpoints</h2>
