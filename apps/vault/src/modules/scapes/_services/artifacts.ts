@@ -1,10 +1,10 @@
 import { readBoundedBytes } from '@xpscapes/protocol/node/public-api'
 import { MAX_BYTES } from '@xpscapes/scape-core/package'
-import { MAX_PROOF } from '@xpscapes/scape-core/proof'
+import { MAX_PROOF, MAX_LATER_TOTAL } from '@xpscapes/scape-core/proof'
 import { VaultHttpError } from '../../../lib/security.ts'
 
 const LATER_FETCH_CONCURRENCY = 8
-export const MAX_LATER_BYTES = 32 * 1024 * 1024
+export const MAX_LATER_BYTES = MAX_LATER_TOTAL
 
 /** Fetch only the files selected by this request. Cancel the other reads on the first failure. */
 export async function downloadArtifacts(

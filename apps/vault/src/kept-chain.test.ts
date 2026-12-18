@@ -310,7 +310,7 @@ describe('Vault ScapesService kept-chain verification and verified claim fields'
     ).rejects.toMatchObject({ status: 400 })
   })
 
-  it('refuses a verified release under a later ownership policy: the vault does not follow changes of owners yet', async () => {
+  it('verifies a first release under new owners, saves the applied policy and exports the first policy', async () => {
     const A = await Person.make('A')
     const C = await Person.make('C')
     const project = 'project1:22222222222222222222222222222222'
@@ -354,17 +354,28 @@ describe('Vault ScapesService kept-chain verification and verified claim fields'
 
     const checkpoints = new CheckpointsRepo(join(workDir, 'vault-v2'))
     const service = new ScapesService(checkpoints)
-    await expect(
-      service.verifyRemoteRelease({
-        scapeUrl: `${fixtureUrl}/v2.scape`,
-        proofUrl: `${fixtureUrl}/v2.proof.json`,
-        trustUrl: `${fixtureUrl}/v2.trust.json`,
-        accept: true,
-      }),
-    ).rejects.toMatchObject({
-      status: 409,
-      message: 'Check the ownership policy version before opening this release.',
-    })
+    const input = {
+      scapeUrl: `${fixtureUrl}/v2.scape`,
+      proofUrl: `${fixtureUrl}/v2.proof.json`,
+      trustUrl: `${fixtureUrl}/v2.trust.json`,
+    }
+    const reviewed = await service.verifyRemoteRelease(input)
+    expect(reviewed.first).toBe(first.id)
+    expect(reviewed.changes[0]?.id).toBe(X.id)
+    expect(reviewed.policyVersion).toBe(2)
+    expect(reviewed.accepted).toBe(false)
+    await expect(service.verifyRemoteRelease({ ...input, first: reviewed.policy, accept: true })).rejects.toMatchObject(
+      { status: 409 },
+    )
     expect(checkpoints.get(project, branch)).toBeNull()
+    const accepted = await service.verifyRemoteRelease({ ...input, first: reviewed.first, accept: true })
+    expect(accepted.portableTrust).toMatchObject({
+      policy: first,
+      follow: [],
+      changes: [b64(X.bytes)],
+      checkpoint: { rotation: X.id, sequence: 0, id: accepted.releaseId },
+    })
+    expect(checkpoints.get(project, branch)).toMatchObject({ rotation: X.id, policy: await policyId(X.record.next) })
+    expect((await service.verifyRemoteRelease(input)).freshness).toBe('same')
   })
 })

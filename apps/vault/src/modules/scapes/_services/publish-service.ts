@@ -2,12 +2,12 @@ import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { chmodSync, existsSync, lstatSync, readFileSync, readdirSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
-import { keyLine, verifyLog, type LogState } from '@xpscapes/protocol/keylog'
+import { keyLine } from '@xpscapes/protocol/keylog'
 import { policyId, readOwnerPolicy } from '@xpscapes/protocol/policy'
 import { decodeRecord } from '@xpscapes/protocol/record'
 import {
   encodeRelease,
-  firstSteps,
+  MAX_RELEASE_SIGNATURES,
   RELEASE_NAMESPACE,
   verifyRelease,
   type OwnerPolicy,
@@ -16,7 +16,8 @@ import {
 } from '@xpscapes/protocol/release'
 import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
 import { MAX_BYTES, pack, unpack } from '@xpscapes/scape-core/package'
-import { openRelease } from '@xpscapes/scape-core/proof'
+import { readBoundedJson, readBoundedBytes } from '@xpscapes/protocol/node/public-api'
+import { openRelease, MAX_PROOF, MAX_LATER_TOTAL, MAX_LATER_PROOFS } from '@xpscapes/scape-core/proof'
 import { readContent } from '@xpscapes/scape-core/scape/content'
 import { header } from '@xpscapes/scape-core/scape/header'
 import { readSelection } from '@xpscapes/scape-core/selection'
@@ -25,7 +26,7 @@ import { normalizeVaultNodeOrigin } from '../../../lib/node-url.ts'
 import { VaultHttpError } from '../../../lib/security.ts'
 import type { SignerAdapter } from '../../../lib/signer.ts'
 import { decodeB64, encodeB64, ensurePrivateDir, safeVaultJoin } from '../../../lib/store.ts'
-import { decodeWireLog, type WireLogEntry } from '../../identity/_domain/identity.ts'
+import { publicationRecords, publishTrust } from './publish-trust.ts'
 import type { IdentityService } from '../../identity/_services/identity-service.ts'
 import {
   buildGitFileTree,
@@ -107,14 +108,11 @@ type NodeBranchSpec = {
 
 type NodeRepoMetaResponse = {
   readonly name: string
-  readonly owner: string
   readonly branch: string
   readonly project: string
   readonly releaseBranch: string
   readonly policy: unknown
   readonly createdAt?: string
-  readonly latest?: NodeReleaseEntry | null
-  readonly releaseCount?: number
   readonly branches?: readonly NodeBranchSpec[]
 }
 
@@ -517,17 +515,26 @@ export class ScapesPublishService {
       redirect: 'error',
     })
     let repoExistedOnNode = false
-    let targetBranch = requestedBranch
+    const targetBranch = requestedBranch
+    let isPrimary = true
+    let createdAt = new Date().toISOString()
     let targetProject: string
     let targetReleaseBranch: string
     let targetPolicy: OwnerPolicy
     let nodeLatest: NodeReleaseEntry | null = null
-    let nodeReleaseCount = 0
 
     const localMeta = this.publishedProjects.get(repoName)
 
     if (metaRes.status === 404) {
-      if (localMeta && localMeta.branch === requestedBranch && localMeta.policy.owners.includes(person)) {
+      if (localMeta && localMeta.branch === requestedBranch) {
+        if (
+          !localMeta.policy.owners.includes(person) ||
+          this.checkpoints.get(localMeta.project, localMeta.releaseBranch)
+        )
+          throw new VaultHttpError(
+            409,
+            'The published branch is missing from this node. Restore it before publishing another release.',
+          )
         targetProject = localMeta.project
         targetReleaseBranch = localMeta.releaseBranch
         targetPolicy = await readOwnerPolicy(localMeta.policy)
@@ -582,63 +589,16 @@ export class ScapesPublishService {
       })
     } else if (metaRes.status === 200) {
       repoExistedOnNode = true
-      const remoteMeta = (await metaRes.json()) as NodeRepoMetaResponse
-      if (remoteMeta.branch === requestedBranch) {
-        targetBranch = remoteMeta.branch
-        targetProject = remoteMeta.project
-        targetReleaseBranch = remoteMeta.releaseBranch
-        targetPolicy = await readOwnerPolicy(remoteMeta.policy)
-        nodeLatest = remoteMeta.latest ? parseNodeReleaseEntry(remoteMeta.latest) : null
-        nodeReleaseCount = typeof remoteMeta.releaseCount === 'number' ? remoteMeta.releaseCount : nodeLatest ? 1 : 0
-      } else {
-        const extra = (remoteMeta.branches ?? []).find((b) => b.branch === requestedBranch)
-        if (!extra) {
-          throw new VaultHttpError(
-            409,
-            `Repository ${repoName} on node is pinned to branch ${remoteMeta.branch}, not ${requestedBranch}.`,
-          )
-        }
-        targetBranch = extra.branch
-        targetProject = extra.project
-        targetReleaseBranch = extra.releaseBranch
-        targetPolicy = await readOwnerPolicy(extra.policy)
-        const branchIndexRes = await fetch(
-          `${nodeUrl}/api/v1/repos/${encodeURIComponent(repoName)}/releases?branch=${encodeURIComponent(targetReleaseBranch)}`,
-          { redirect: 'error' },
-        )
-        if (!branchIndexRes.ok) {
-          throw new VaultHttpError(
-            502,
-            `Could not read branch releases for ${repoName}: ${await readNodeError(branchIndexRes)}`,
-          )
-        }
-        const branchIndex = (await branchIndexRes.json()) as { latest?: unknown; total?: unknown }
-        nodeLatest = branchIndex.latest ? parseNodeReleaseEntry(branchIndex.latest) : null
-        nodeReleaseCount = typeof branchIndex.total === 'number' ? branchIndex.total : nodeLatest ? 1 : 0
-      }
-
-      if (!targetPolicy.owners.includes(person)) {
-        throw new VaultHttpError(403, `Your identity (${person}) is not an owner of repository ${repoName}.`)
-      }
-      if (localMeta && localMeta.branch === targetBranch) {
-        if (localMeta.project !== targetProject || localMeta.policy.id !== targetPolicy.id) {
-          throw new VaultHttpError(
-            409,
-            `Repository ${repoName} metadata on node conflicts with locally pinned project/policy.`,
-          )
-        }
-      } else {
-        // Multi-device continuity: record pinned metadata on Device 2 when adopting an existing repo.
-        this.publishedProjects.save({
-          repo: repoName,
-          project: targetProject,
-          branch: targetBranch,
-          releaseBranch: targetReleaseBranch,
-          policy: targetPolicy,
-          nodeUrl,
-          createdAt: typeof remoteMeta.createdAt === 'string' ? remoteMeta.createdAt : new Date().toISOString(),
-        })
-      }
+      const remoteMeta = (await readBoundedJson(metaRes, MAX_PROOF)) as NodeRepoMetaResponse
+      const matches = [remoteMeta, ...(remoteMeta.branches ?? [])].filter((b) => b.branch === requestedBranch)
+      const selected = matches[0]
+      if (remoteMeta.name !== repoName || !selected || matches.length !== 1)
+        throw new VaultHttpError(409, 'Select a single existing Git branch of this repository.')
+      isPrimary = selected === remoteMeta
+      targetProject = selected.project
+      targetReleaseBranch = selected.releaseBranch
+      targetPolicy = await readOwnerPolicy(selected.policy)
+      if (typeof remoteMeta.createdAt === 'string') createdAt = remoteMeta.createdAt
     } else {
       throw new VaultHttpError(
         metaRes.status,
@@ -646,17 +606,42 @@ export class ScapesPublishService {
       )
     }
 
-    // 6. Compute & verify next (sequence, previous) against local checkpoint + node releases BEFORE pushing Git!
-    const { sequence, previous, activeCheckpoint, ownerLogs } = await this.resolveNextReleasePointer({
-      nodeUrl,
-      repoName,
+    // The repository's latest release can belong to another branch. Always select the exact stream.
+    const target = {
+      repo: repoName,
       project: targetProject,
+      branch: targetBranch,
       releaseBranch: targetReleaseBranch,
       policy: targetPolicy,
-      person,
-      selfLogState: loaded.state,
-      nodeLatest,
-    })
+      isPrimary,
+      nodeUrl,
+    }
+    const publisher = { person, head }
+    const evidence = repoExistedOnNode
+      ? await publicationRecords(this.checkpoints, target, localMeta, person)
+      : undefined
+    if (repoExistedOnNode) {
+      const response = await fetch(
+        `${nodeUrl}/api/v1/repos/${encodeURIComponent(repoName)}/releases?branch=${encodeURIComponent(targetReleaseBranch)}&limit=1`,
+        { redirect: 'error', signal: AbortSignal.timeout(15000) },
+      )
+      const index = (await readBoundedJson(response, MAX_PROOF)) as { latest?: unknown; total?: number }
+      nodeLatest = index.latest ? parseNodeReleaseEntry(index.latest) : null
+      if (index.total !== (nodeLatest ? nodeLatest.sequence + 1 : 0))
+        throw new VaultHttpError(409, 'The server returned an incomplete release history for this branch.')
+    }
+
+    let authority = await publishTrust(this.checkpoints, target, publisher, evidence)
+    const activeCheckpoint = await this.resolveNextReleasePointer(target, authority, nodeLatest)
+    const sequence = activeCheckpoint ? activeCheckpoint.sequence + 1 : 0
+    const previous = activeCheckpoint?.id ?? null
+    const fields = authority.fields(activeCheckpoint)
+    authority.state.unchanged()
+    if (authority.checkpoint && activeCheckpoint && authority.checkpoint.id !== activeCheckpoint.id) {
+      // All intervening signed releases checked out. Commit only the final checkpoint.
+      this.checkpoints.save(targetProject, targetReleaseBranch, activeCheckpoint)
+      authority = await publishTrust(this.checkpoints, target, publisher, evidence)
+    }
 
     // 7. Manage hidden bare Git repo, fetch from mirror if repo existed, commit unpacked.files via pure plumbing, push --signed.
     const gitBin = resolveHostBinary('git')
@@ -689,7 +674,7 @@ export class ScapesPublishService {
         ],
         { env: gitEnv },
       )
-      if (fetchRes.status !== 0 && (nodeLatest !== null || nodeReleaseCount > 0)) {
+      if (fetchRes.status !== 0 && nodeLatest !== null) {
         const detail = sanitizeMessage(fetchRes.stderr || fetchRes.stdout || 'git fetch failed')
         throw new VaultHttpError(502, `Failed to fetch existing branch ${targetBranch} from node mirror: ${detail}`)
       }
@@ -734,6 +719,7 @@ export class ScapesPublishService {
     await runGitChecked(gitBin, updateRefArgs, { env: gitEnv, label: 'git update-ref' })
 
     // Step 4: Signed Git push to node smart-HTTP endpoint.
+    authority.state.unchanged()
     const pushUrl = `${nodeUrl}/git/${encodeURIComponent(repoName)}.git`
     const pushRes = await runGit(
       gitBin,
@@ -776,11 +762,11 @@ export class ScapesPublishService {
       manifest: pkg.manifest,
       previous,
       sequence,
-      policy: targetPolicy.id,
-      ...(targetPolicy.version !== undefined ? { policyVersion: targetPolicy.version } : {}),
+      ...fields,
       signers: [{ person, keylog: head }],
     }
     const releaseBytes = encodeRelease(releaseRecord)
+    authority.state.unchanged()
     const releaseSig = await signHardware(releaseBytes, RELEASE_NAMESPACE)
     const proof: WireProof = {
       bytes: encodeB64(releaseBytes),
@@ -789,8 +775,7 @@ export class ScapesPublishService {
 
     // Self-verify release proof locally before uploading to the node.
     const localCheck = await verifyRelease(releaseBytes, proof.signatures, {
-      logs: ownerLogs,
-      steps: firstSteps(targetPolicy),
+      ...authority.verify,
       ...(activeCheckpoint
         ? {
             checkpoint: {
@@ -807,12 +792,18 @@ export class ScapesPublishService {
         commit: { algorithm: commit.algorithm, id: commit.id },
       },
     })
-    if (localCheck.status !== 'verified' || !localCheck.id) {
+    if (
+      localCheck.status !== 'verified' ||
+      !localCheck.id ||
+      localCheck.rotation !== authority.top.rotation ||
+      (activeCheckpoint && localCheck.freshness !== 'next')
+    ) {
       throw new VaultHttpError(
         500,
         `Local release verification failed before upload: ${localCheck.reason ?? localCheck.status}`,
       )
     }
+    authority.state.unchanged()
     const expectedReleaseId = localCheck.id
 
     // 8a. POST /api/v1/repos/${repoName}/uploads
@@ -856,6 +847,7 @@ export class ScapesPublishService {
     }
 
     // 8c. POST /api/v1/repos/${repoName}/releases
+    authority.state.unchanged()
     const relRes = await fetch(`${nodeUrl}/api/v1/repos/${encodeURIComponent(repoName)}/releases`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -866,7 +858,12 @@ export class ScapesPublishService {
       throw new VaultHttpError(relRes.status, `Node rejected release publication: ${await readNodeError(relRes)}`)
     }
     const storedEntry = parseNodeReleaseEntry(await relRes.json())
-    if (storedEntry.id !== expectedReleaseId || storedEntry.manifest !== pkg.manifest) {
+    if (
+      storedEntry.id !== expectedReleaseId ||
+      storedEntry.manifest !== pkg.manifest ||
+      storedEntry.sequence !== sequence ||
+      storedEntry.previous !== previous
+    ) {
       throw new VaultHttpError(502, 'Node returned a release entry that does not match the signed release.')
     }
 
@@ -882,44 +879,27 @@ export class ScapesPublishService {
     if (!storedProofRes.ok || !storedTrustRes.ok) {
       throw new VaultHttpError(502, 'Could not fetch stored proof and trust artifacts from node after publish.')
     }
-    const storedProofText = await storedProofRes.text()
-    const storedTrustText = await storedTrustRes.text()
-
-    let trustObj: Record<string, unknown>
-    try {
-      const parsedTrust = JSON.parse(storedTrustText) as unknown
-      if (!parsedTrust || typeof parsedTrust !== 'object' || Array.isArray(parsedTrust)) {
-        throw new Error('Trust payload is not a JSON object.')
-      }
-      trustObj = parsedTrust as Record<string, unknown>
-    } catch (error) {
-      throw new VaultHttpError(
-        502,
-        `Node served malformed trust JSON: ${error instanceof Error ? error.message : String(error)}`,
-      )
-    }
-
-    const trustPolicy = await readOwnerPolicy(trustObj.policy)
-    if (
-      trustObj.project !== targetProject ||
-      trustObj.branch !== targetReleaseBranch ||
-      trustPolicy.id !== targetPolicy.id
-    ) {
-      throw new VaultHttpError(502, 'Node served trust JSON that does not match the pinned project, branch, or policy.')
-    }
-    if (activeCheckpoint) {
-      trustObj.checkpoint = {
-        id: activeCheckpoint.id,
-        sequence: activeCheckpoint.sequence,
-        rotation: activeCheckpoint.rotation,
-      }
-    } else {
-      delete trustObj.checkpoint
-    }
-
+    const [storedProofText, storedTrust] = await Promise.all([
+      readBoundedBytes(storedProofRes, MAX_PROOF).then((bytes) =>
+        new TextDecoder('utf-8', { fatal: true }).decode(bytes),
+      ),
+      readBoundedJson(storedTrustRes, MAX_PROOF),
+    ])
+    if (!storedTrust || typeof storedTrust !== 'object' || Array.isArray(storedTrust))
+      throw new VaultHttpError(502, 'The server returned an invalid release trust file.')
+    authority.state.unchanged()
+    const confirmed = await publishTrust(
+      this.checkpoints,
+      target,
+      publisher,
+      evidence,
+      storedTrust as Record<string, unknown>,
+    )
     let opened
     try {
-      opened = await openRelease(pkg.packageBytes, storedProofText, JSON.stringify(trustObj), pkg.manifest)
+      opened = await openRelease(pkg.packageBytes, storedProofText, confirmed.state.reading.trust, pkg.manifest, {
+        chosenHere: confirmed.state.follow,
+      })
     } catch (error) {
       throw new VaultHttpError(
         502,
@@ -928,6 +908,8 @@ export class ScapesPublishService {
     }
     if (
       opened.release.id !== expectedReleaseId ||
+      opened.rotation !== authority.top.rotation ||
+      opened.policy.id !== fields.policy ||
       opened.release.sequence !== sequence ||
       opened.item.id !== pkg.manifest ||
       opened.project !== targetProject ||
@@ -936,16 +918,18 @@ export class ScapesPublishService {
       throw new VaultHttpError(502, 'Post-publish verified release does not match the published claim.')
     }
 
-    this.checkpoints.save(targetProject, targetReleaseBranch, {
-      project: targetProject,
-      branch: targetReleaseBranch,
-      policy: targetPolicy.id,
-      id: opened.release.id,
-      sequence: opened.release.sequence,
-      rotation: opened.rotation,
-      manifest: opened.item.id,
-      updatedAt: new Date().toISOString(),
-    })
+    authority.state.unchanged()
+    await confirmed.state.accept(opened)
+    if (repoExistedOnNode && !localMeta)
+      this.publishedProjects.save({
+        repo: repoName,
+        project: targetProject,
+        branch: targetBranch,
+        releaseBranch: targetReleaseBranch,
+        policy: targetPolicy,
+        nodeUrl,
+        createdAt,
+      })
 
     return {
       published: true,
@@ -1001,223 +985,102 @@ export class ScapesPublishService {
     return treeOid
   }
 
-  private async loadVerifiedOwnerLogsFromTrust(
-    trustUrl: string,
-    policy: OwnerPolicy,
-    person: string,
-    selfLogState: LogState,
-  ): Promise<Map<string, LogState>> {
-    const logs = new Map<string, LogState>([[person, selfLogState]])
-    if (policy.owners.every((owner) => logs.has(owner))) {
-      return logs
-    }
-    const res = await fetch(trustUrl, { redirect: 'error' })
-    if (!res.ok) {
-      throw new VaultHttpError(502, `Could not fetch owner trust logs from node (${await readNodeError(res)}).`)
-    }
-    const trust = (await res.json()) as { logs?: unknown }
-    if (!Array.isArray(trust.logs)) {
-      throw new VaultHttpError(502, 'Node trust file is missing owner key logs.')
-    }
-    for (const rawLog of trust.logs) {
-      if (!Array.isArray(rawLog)) continue
-      const checked = await verifyLog(decodeWireLog(rawLog as WireLogEntry[]))
-      if (checked.status !== 'valid') {
-        throw new VaultHttpError(409, `Node served an invalid owner key log: ${checked.reason}`)
+  private async resolveNextReleasePointer(
+    target: { nodeUrl: string; repo: string; project: string; releaseBranch: string },
+    authority: Awaited<ReturnType<typeof publishTrust>>,
+    latest: NodeReleaseEntry | null,
+  ): Promise<StoredCheckpoint | null> {
+    const { nodeUrl, repo, project, releaseBranch: branch } = target
+    const saved = this.checkpoints.get(project, branch)
+    if (saved && (!latest || latest.sequence < saved.sequence))
+      throw new VaultHttpError(409, 'The server is behind the saved release. Refusing rollback.')
+    if (!latest) return null
+    if (saved && saved.sequence === latest.sequence && (saved.id !== latest.id || saved.manifest !== latest.manifest))
+      throw new VaultHttpError(409, 'The server and Vault have conflicting releases at the same sequence.')
+
+    const entries: NodeReleaseEntry[] = []
+    const signal = AbortSignal.timeout(120000)
+    if (saved && latest.sequence > saved.sequence + 1) {
+      if (latest.sequence - saved.sequence > MAX_LATER_PROOFS)
+        throw new VaultHttpError(409, 'Verify and accept an intermediate release in Vault before publishing.')
+      let cursor = saved.sequence
+      while (cursor < latest.sequence) {
+        const url = `${nodeUrl}/api/v1/repos/${encodeURIComponent(repo)}/releases?branch=${encodeURIComponent(branch)}&cursor=${cursor}&limit=100`
+        const page = (await readBoundedJson(await fetch(url, { redirect: 'error', signal }), MAX_PROOF)) as {
+          releases?: unknown[]
+          nextCursor?: number | null
+        }
+        if (!Array.isArray(page.releases) || !page.releases.length || page.releases.length > 100)
+          throw new VaultHttpError(409, 'The release history is incomplete.')
+        for (const raw of page.releases) {
+          const entry = parseNodeReleaseEntry(raw)
+          if (entry.sequence !== cursor + 1 || entry.sequence > latest.sequence)
+            throw new VaultHttpError(409, 'The release history skips a release or changed during publication.')
+          cursor = entry.sequence
+          entries.push(entry)
+        }
+        if (page.nextCursor !== (cursor === latest.sequence ? null : cursor))
+          throw new VaultHttpError(409, 'The release history changed. Check it again.')
       }
-      if (checked.state.person !== person && policy.owners.includes(checked.state.person)) {
-        logs.set(checked.state.person, checked.state)
-      }
-    }
-    return logs
-  }
+      if (entries.at(-1)?.id !== latest.id || entries.at(-1)?.manifest !== latest.manifest)
+        throw new VaultHttpError(409, 'The release history ends at a different release.')
+    } else entries.push(latest)
 
-  private async fetchAndVerifyRemoteRelease(options: {
-    readonly nodeUrl: string
-    readonly entry: NodeReleaseEntry
-    readonly policy: OwnerPolicy
-    readonly project: string
-    readonly releaseBranch: string
-    readonly logs: ReadonlyMap<string, LogState>
-    readonly checkpoint?: { readonly id: string; readonly sequence: number; readonly rotation: string | null }
-  }): Promise<{ readonly id: string; readonly sequence: number; readonly manifest: string }> {
-    const proofUrl = resolveUrlOnNode(options.entry.proofUrl, options.nodeUrl)
-    const res = await fetch(proofUrl, { redirect: 'error' })
-    if (!res.ok) {
-      throw new VaultHttpError(502, `Could not fetch existing release proof from node (${await readNodeError(res)}).`)
-    }
-    const rawProof = (await res.json()) as Partial<WireProof>
-    if (typeof rawProof.bytes !== 'string' || !Array.isArray(rawProof.signatures) || !rawProof.signatures.length) {
-      throw new VaultHttpError(502, 'Node served a malformed existing release proof.')
-    }
-    const proofBytes = decodeB64(rawProof.bytes)
-    const check = await verifyRelease(proofBytes, rawProof.signatures, {
-      logs: options.logs,
-      steps: firstSteps(options.policy),
-      ...(options.checkpoint ? { checkpoint: options.checkpoint } : {}),
-      expected: {
-        project: options.project,
-        branch: options.releaseBranch,
-        manifest: options.entry.manifest,
-      },
-    })
-    if (check.status !== 'verified' || check.id !== options.entry.id || !check.manifest) {
-      throw new VaultHttpError(
-        409,
-        `Existing release ${options.entry.id} on node failed verification: ${check.reason ?? check.status}`,
+    const proofs: { bytes: Uint8Array<ArrayBuffer>; signatures: readonly ReleaseSignature[] }[] = []
+    let remaining = MAX_LATER_TOTAL
+    for (const entry of entries) {
+      const url = resolveUrlOnNode(entry.proofUrl, nodeUrl)
+      const proof = (await readBoundedJson(await fetch(url, { redirect: 'error', signal }), MAX_PROOF, (n) => {
+        remaining -= n
+        if (remaining < 0)
+          throw new VaultHttpError(409, 'Verify an intermediate release first. The proofs exceed 32 MiB.')
+      })) as Partial<WireProof>
+      if (
+        typeof proof.bytes !== 'string' ||
+        !Array.isArray(proof.signatures) ||
+        !proof.signatures.length ||
+        proof.signatures.length > MAX_RELEASE_SIGNATURES
       )
-    }
-    if (options.checkpoint && check.freshness !== 'next' && check.freshness !== 'resolved') {
-      throw new VaultHttpError(
-        409,
-        `Existing release ${options.entry.id} on node has unexpected freshness (${check.freshness}) relative to local checkpoint.`,
-      )
-    }
-    const claim = decodeRecord(proofBytes) as unknown as Release
-    if (claim.sequence !== options.entry.sequence) {
-      throw new VaultHttpError(409, 'Node release index sequence does not match signed release claim.')
-    }
-    return { id: check.id, sequence: claim.sequence, manifest: check.manifest }
-  }
-
-  private async resolveNextReleasePointer(options: {
-    readonly nodeUrl: string
-    readonly repoName: string
-    readonly project: string
-    readonly releaseBranch: string
-    readonly policy: OwnerPolicy
-    readonly person: string
-    readonly selfLogState: LogState
-    readonly nodeLatest: NodeReleaseEntry | null
-  }): Promise<{
-    readonly sequence: number
-    readonly previous: string | null
-    readonly activeCheckpoint: StoredCheckpoint | null
-    readonly ownerLogs: Map<string, LogState>
-  }> {
-    let savedCheckpoint = this.checkpoints.get(options.project, options.releaseBranch)
-    if (savedCheckpoint && savedCheckpoint.policy !== options.policy.id) {
-      throw new VaultHttpError(
-        409,
-        `Local checkpoint for ${options.project} (${options.releaseBranch}) pins policy ${savedCheckpoint.policy}, refusing ${options.policy.id}.`,
-      )
+        throw new VaultHttpError(502, 'The server returned a malformed release proof.')
+      proofs.push({ bytes: decodeB64(proof.bytes), signatures: proof.signatures })
     }
 
-    let ownerLogs = new Map<string, LogState>([[options.person, options.selfLogState]])
-    if (options.nodeLatest) {
-      const trustUrl = resolveUrlOnNode(options.nodeLatest.trustUrl, options.nodeUrl)
-      ownerLogs = await this.loadVerifiedOwnerLogsFromTrust(
-        trustUrl,
-        options.policy,
-        options.person,
-        options.selfLogState,
-      )
-    }
-
-    if (!savedCheckpoint && !options.nodeLatest) {
-      return { sequence: 0, previous: null, activeCheckpoint: null, ownerLogs }
-    }
-
-    if (!savedCheckpoint && options.nodeLatest) {
-      // Fresh second device adopting an existing release chain: cryptographically verify the node's tip before building seq+1.
-      const verifiedTip = await this.fetchAndVerifyRemoteRelease({
-        nodeUrl: options.nodeUrl,
-        entry: options.nodeLatest,
-        policy: options.policy,
-        project: options.project,
-        releaseBranch: options.releaseBranch,
-        logs: ownerLogs,
+    let checkpoint = saved
+    for (const [i, entry] of entries.entries()) {
+      const proof = proofs[i]!
+      const check = await verifyRelease(proof.bytes, proof.signatures, {
+        ...authority.verify,
+        expected: { project, branch, manifest: entry.manifest },
+        checkpoint: checkpoint
+          ? { id: checkpoint.id, sequence: checkpoint.sequence, rotation: checkpoint.rotation }
+          : undefined,
+        later: proofs.slice(i + 1).map((p) => p.bytes),
       })
-      return {
-        sequence: verifiedTip.sequence + 1,
-        previous: verifiedTip.id,
-        activeCheckpoint: null,
-        ownerLogs,
-      }
-    }
-
-    if (savedCheckpoint && !options.nodeLatest) {
-      throw new VaultHttpError(
-        409,
-        `Node reports no releases for ${options.repoName}, but local checkpoint is already at sequence ${savedCheckpoint.sequence}; refusing rollback.`,
+      if (
+        check.status !== 'verified' ||
+        check.id !== entry.id ||
+        !check.policy ||
+        check.rotation === undefined ||
+        (checkpoint && !['same', 'next', 'resolved'].includes(check.freshness))
       )
-    }
-
-    const latest = options.nodeLatest!
-    const cp = savedCheckpoint!
-    if (latest.sequence < cp.sequence) {
-      throw new VaultHttpError(
-        409,
-        `Node release sequence (${latest.sequence}) is behind local checkpoint (${cp.sequence}); refusing rollback.`,
-      )
-    }
-    if (latest.sequence === cp.sequence) {
-      if (latest.id !== cp.id) {
         throw new VaultHttpError(
           409,
-          `Node release ID (${latest.id}) conflicts with local checkpoint (${cp.id}) at sequence ${cp.sequence}.`,
+          'Cannot verify the previous release. Check the ownership records and saved release.',
         )
-      }
-      return {
-        sequence: cp.sequence + 1,
-        previous: cp.id,
-        activeCheckpoint: cp,
-        ownerLogs,
-      }
-    }
-
-    // Node is ahead of this device's checkpoint (e.g. another device published): verify every intermediate release in order!
-    const intermediate: NodeReleaseEntry[] = []
-    let cursor: number | null = cp.sequence
-    while (cursor !== null) {
-      const url = `${options.nodeUrl}/api/v1/repos/${encodeURIComponent(options.repoName)}/releases?branch=${encodeURIComponent(options.releaseBranch)}&cursor=${cursor}&limit=100`
-      const res = await fetch(url, { redirect: 'error' })
-      if (!res.ok) {
-        throw new VaultHttpError(502, `Could not fetch intermediate releases from node (${await readNodeError(res)}).`)
-      }
-      const page = (await res.json()) as { releases?: unknown[]; nextCursor?: number | null }
-      for (const raw of page.releases ?? []) {
-        intermediate.push(parseNodeReleaseEntry(raw))
-      }
-      cursor = typeof page.nextCursor === 'number' ? page.nextCursor : null
-    }
-    const ordered = intermediate.toSorted((a, b) => a.sequence - b.sequence)
-    if (!ordered.length || ordered.at(-1)!.id !== latest.id) {
-      throw new VaultHttpError(409, 'Node release chain from local checkpoint to latest tip is incomplete.')
-    }
-
-    let currentCp = cp
-    for (const entry of ordered) {
-      const verified = await this.fetchAndVerifyRemoteRelease({
-        nodeUrl: options.nodeUrl,
-        entry,
-        policy: options.policy,
-        project: options.project,
-        releaseBranch: options.releaseBranch,
-        logs: ownerLogs,
-        checkpoint: { id: currentCp.id, sequence: currentCp.sequence, rotation: currentCp.rotation },
-      })
-      const advanced: StoredCheckpoint = {
-        project: options.project,
-        branch: options.releaseBranch,
-        policy: options.policy.id,
-        id: verified.id,
-        sequence: verified.sequence,
-        // The walk is the first policy alone, so each verified release is under it.
-        rotation: null,
-        manifest: verified.manifest,
+      const claim = decodeRecord(proof.bytes) as unknown as Release
+      if (claim.sequence !== entry.sequence || claim.previous !== entry.previous)
+        throw new VaultHttpError(409, 'The release list differs from the signed history.')
+      checkpoint = {
+        project,
+        branch,
+        policy: check.policy.id,
+        rotation: check.rotation,
+        id: check.id,
+        sequence: claim.sequence,
+        manifest: entry.manifest,
         updatedAt: new Date().toISOString(),
       }
-      this.checkpoints.save(options.project, options.releaseBranch, advanced)
-      currentCp = advanced
     }
-    savedCheckpoint = currentCp
-
-    return {
-      sequence: savedCheckpoint.sequence + 1,
-      previous: savedCheckpoint.id,
-      activeCheckpoint: savedCheckpoint,
-      ownerLogs,
-    }
+    return checkpoint
   }
 }

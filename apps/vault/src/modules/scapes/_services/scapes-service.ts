@@ -1,13 +1,41 @@
 import { isSelection, matchesSelection, type CatalogSelection } from '@xpscapes/protocol/node/catalog'
 import { downloadArtifacts, MAX_LATER_BYTES } from './artifacts.ts'
 import { readVaultCatalog } from '../../../lib/node-catalog.ts'
-import { MAX_PROOF, openRelease } from '@xpscapes/scape-core/proof'
+import { MAX_PROOF, MAX_LATER_PROOFS, openRelease, type TrustReading } from '@xpscapes/scape-core/proof'
 import { header } from '@xpscapes/scape-core/scape/header'
 import { normalizeVaultNodeOrigin, validateRemoteArtifactUrl } from '../../../lib/node-url.ts'
 import { VaultHttpError } from '../../../lib/security.ts'
 import type { CheckpointsRepo } from '../_repo/checkpoints-repo.ts'
 
-const MAX_LATER_PROOFS = 1024
+import { readResetTrust, resetPreview } from './checkpoint-reset.ts'
+import { branchTrust, OwnershipProblem } from './branch-trust.ts'
+import { readOwnerRecords } from './owner-records.ts'
+
+type RemoteInput = {
+  scapeUrl: string
+  proofUrl: string
+  trustUrl: string
+  first?: string
+  accept?: boolean
+  expected?: CatalogSelection
+  laterProofUrls?: readonly string[]
+  laterProofs?: readonly string[]
+}
+
+function refuse(error: unknown, reading?: TrustReading, logsLeftOut?: string[]): never {
+  const message =
+    error instanceof Error && !(error instanceof SyntaxError)
+      ? error.message
+      : 'Cannot read the saved ownership records.'
+  // A missing key history can be the reason verification stopped. Keep the warning visible in that case too.
+  if (reading && logsLeftOut?.length && (!(error instanceof VaultHttpError) || error.status === 409)) {
+    const problem = error instanceof OwnershipProblem ? error : new OwnershipProblem(message, reading)
+    problem.review.logsLeftOut = logsLeftOut
+    throw problem
+  }
+  if (error instanceof VaultHttpError) throw error
+  throw new VaultHttpError(409, message)
+}
 
 export class ScapesService {
   private readonly checkpoints: CheckpointsRepo
@@ -32,40 +60,26 @@ export class ScapesService {
     return res.json()
   }
 
-  /** Builds a portable trust.json carrying the reader's pinned checkpoint + verified owner logs. */
-  exportPortableTrust(options: {
+  /** Export the locally held checkpoint and choices only after checking the ownership path. */
+  async exportPortableTrust(options: {
     project: string
     branch: string
     policy: Record<string, unknown>
     logs: unknown[]
-  }): Record<string, unknown> {
-    const cp = this.checkpoints.get(options.project, options.branch)
-    return {
-      project: options.project,
-      branch: options.branch,
-      policy: options.policy,
-      logs: options.logs,
-      changes: [],
-      follow: [],
-      ...(cp ? { checkpoint: { id: cp.id, sequence: cp.sequence, rotation: cp.rotation } } : {}),
+    changes?: unknown[]
+  }) {
+    try {
+      const state = await branchTrust(this.checkpoints, { ...options, changes: options.changes ?? [] })
+      state.validate()
+      return JSON.parse(state.reading.trust) as Record<string, unknown>
+    } catch (error) {
+      refuse(error)
     }
   }
 
-  /**
-   * Downloads a `.scape`, its detached `.proof.json`, and its `.trust.json` (plus optional succeeding
-   * `laterProofUrls` or inline `laterProofs` for kept-chain verification after device removal), verifies them
-   * locally against the pinned ownership policy and newer-of-(stored, trust) checkpoint using `openRelease()`,
-   * and only advances the local checkpoint forward when `accept: true` is explicitly passed.
-   */
-  async verifyRemoteRelease(input: {
-    scapeUrl: string
-    proofUrl: string
-    trustUrl: string
-    accept?: boolean
-    expected?: CatalogSelection
-    laterProofUrls?: readonly string[]
-    laterProofs?: readonly string[]
-  }) {
+  private async prepare(input: RemoteInput) {
+    if (input.first !== undefined && (typeof input.first !== 'string' || !/^policy1:[0-9a-f]{64}$/.test(input.first)))
+      throw new VaultHttpError(400, 'Enter the first policy ID starting with policy1:.')
     if (input.expected !== undefined && !isSelection(input.expected))
       throw new VaultHttpError(400, 'Invalid catalog selection.')
     if (input.accept !== undefined && typeof input.accept !== 'boolean')
@@ -121,55 +135,81 @@ export class ScapesService {
     } = await downloadArtifacts(scapeUrl, proofUrl, trustUrl, validatedLaterUrls)
     if (fetched.length) later = fetched
 
-    const project = String(trustRaw.project ?? '')
-    const branch = String(trustRaw.branch ?? '')
-    const trustPolicy = trustRaw.policy as { id?: unknown } | undefined
-    const policyId = typeof trustPolicy?.id === 'string' ? trustPolicy.id : ''
-    const savedCheckpoint = project && branch ? this.checkpoints.get(project, branch) : null
+    try {
+      if (input.expected && (trustRaw.project !== input.expected.project || trustRaw.branch !== input.expected.branch))
+        throw new VaultHttpError(409, 'The trust file names another project or branch.')
+      const node = await readOwnerRecords(trustUrl, input.expected)
+      const state = await branchTrust(this.checkpoints, trustRaw, node, input.first)
+      return { state, scapeBytes, proofText, later, node }
+    } catch (error) {
+      refuse(error)
+    }
+  }
 
-    // V1: Refuse policy substitution under an already-accepted (project, branch) checkpoint.
-    if (savedCheckpoint && savedCheckpoint.policy !== policyId) {
+  /** A preview never writes. Confirmation recomputes the same signed destination from the start. */
+  async reset(input: RemoteInput, confirm?: unknown, review?: unknown) {
+    if (
+      !input.first ||
+      !input.expected ||
+      !isSelection(input.expected) ||
+      input.accept !== undefined ||
+      (confirm !== undefined && confirm !== true) ||
+      (confirm === true) !== (typeof review === 'string') ||
+      (confirm === undefined && review !== undefined)
+    )
+      throw new VaultHttpError(400, 'Select a release and its first policy. Review the checkpoint before confirming.')
+    const trustUrl = validateRemoteArtifactUrl(input.trustUrl)
+    const node = await readOwnerRecords(trustUrl, input.expected)
+    if (!node) throw new VaultHttpError(400, 'Choose a release from the node catalog to review a checkpoint.')
+    const raw = await readResetTrust(trustUrl, input.expected.project, input.expected.branch)
+    try {
+      const state = await branchTrust(this.checkpoints, raw, node, input.first)
+      const preview = await resetPreview(state.reading, state.checkpoint, trustUrl)
+      state.unchanged()
+      if (confirm === undefined) return { ...preview, logsLeftOut: node.logsLeftOut, applied: false }
+      if (review !== preview.review)
+        throw new VaultHttpError(409, 'The checkpoint or ownership records changed. Review the reset again.')
+      this.checkpoints.reset(
+        preview.from,
+        preview.to === null
+          ? null
+          : { ...preview.to, project: preview.project, branch: preview.branch, updatedAt: new Date().toISOString() },
+      )
+      return { ...preview, logsLeftOut: node.logsLeftOut, applied: true }
+    } catch (error) {
+      if (error instanceof VaultHttpError) throw error
       throw new VaultHttpError(
         409,
-        `Policy mismatch for ${project} (${branch}): stored checkpoint pins ${savedCheckpoint.policy}, refusing ${policyId || '(missing)'}.`,
+        'Could not confirm the checkpoint and the ownership records. Check the saved files.',
       )
     }
+  }
 
-    // V1 + VEN-1: NEVER let an untrusted remote trust.json advance or weaken a stored local checkpoint!
-    if (savedCheckpoint) {
-      const rawCp = trustRaw.checkpoint as { id?: unknown; sequence?: unknown } | undefined
-      if (
-        rawCp &&
-        typeof rawCp.id === 'string' &&
-        typeof rawCp.sequence === 'number' &&
-        rawCp.sequence === savedCheckpoint.sequence &&
-        rawCp.id !== savedCheckpoint.id
-      ) {
-        throw new VaultHttpError(409, 'Trust file checkpoint conflicts with stored checkpoint at the same sequence.')
-      }
-      trustRaw.checkpoint = {
-        id: savedCheckpoint.id,
-        sequence: savedCheckpoint.sequence,
-        rotation: savedCheckpoint.rotation,
-      }
+  async follow(input: RemoteInput, id: string) {
+    if (!input.expected || !input.first || !/^stmt1:[0-9a-f]{64}$/.test(id))
+      throw new VaultHttpError(400, 'Select a release, its first policy and a competing record.')
+    const { state, node } = await this.prepare(input)
+    try {
+      return { ...(await state.choose(id)), logsLeftOut: node?.logsLeftOut ?? [] }
+    } catch (error) {
+      refuse(error, state.reading, node?.logsLeftOut)
     }
+  }
 
+  /** Verification never imports a server's checkpoint or choices. Only explicit acceptance writes the result. */
+  async verifyRemoteRelease(input: RemoteInput) {
+    const { state, scapeBytes, proofText, later, node } = await this.prepare(input)
+    const { reading, follow } = state
     let opened
     try {
-      opened = await openRelease(
-        scapeBytes,
-        proofText,
-        JSON.stringify(trustRaw),
-        input.expected?.manifest,
-        later?.length ? { later } : undefined,
-      )
+      state.validate()
+      opened = await openRelease(scapeBytes, proofText, reading.trust, input.expected?.manifest, {
+        later,
+        chosenHere: follow,
+      })
     } catch (error) {
-      throw new VaultHttpError(409, error instanceof Error ? error.message : 'Release verification failed.')
+      refuse(error, reading, node?.logsLeftOut)
     }
-    // The vault pins the first policy and stores no changes of owners yet: it keeps the refusal of a release
-    // under a later policy until it follows changes of owners (section 5 of the specification of step 3).
-    if (opened.rotation !== null)
-      throw new VaultHttpError(409, 'Check the ownership policy version before opening this release.')
 
     if (input.expected && !matchesSelection(input.expected, opened))
       throw new VaultHttpError(
@@ -179,17 +219,13 @@ export class ScapesService {
     const scapePal = opened.item.files.get('scape.pal')
     const title = scapePal ? header(new TextDecoder().decode(scapePal)).title : opened.project
 
+    let portableTrust
     if (input.accept) {
-      this.checkpoints.save(opened.project, opened.branch, {
-        project: opened.project,
-        branch: opened.branch,
-        policy: policyId,
-        id: opened.release.id,
-        sequence: opened.release.sequence,
-        rotation: opened.rotation,
-        manifest: opened.item.id,
-        updatedAt: new Date().toISOString(),
-      })
+      try {
+        portableTrust = await state.accept(opened)
+      } catch (error) {
+        refuse(error)
+      }
     }
 
     return {
@@ -198,7 +234,21 @@ export class ScapesService {
       title,
       project: opened.project,
       branch: opened.branch,
-      policy: policyId,
+      first: opened.first,
+      firstOwners: reading.policy.owners,
+      policy: opened.policy.id,
+      rotation: opened.rotation,
+      owners: opened.policy.owners,
+      threshold: opened.policy.threshold,
+      changes: reading.changes.slice(0, opened.steps.length - 1),
+      warnings: opened.warnings,
+      need: opened.need,
+      forked: reading.forked,
+      changesIgnored: reading.changesIgnored,
+      logsIgnored: reading.logsIgnored,
+      nodeForks: node?.forked ?? [],
+      logsLeftOut: node?.logsLeftOut ?? [],
+      ...(portableTrust ? { portableTrust } : {}),
       releaseId: opened.release.id,
       sequence: opened.release.sequence,
       manifest: opened.item.id,

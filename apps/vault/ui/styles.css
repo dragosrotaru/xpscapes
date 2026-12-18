@@ -283,6 +283,26 @@ textarea:focus {
   font-weight: 700;
 }
 
+#contacts-list {
+  overflow-wrap: anywhere;
+}
+
+.contact-review {
+  margin-top: 12px;
+}
+
+.contact-review summary {
+  color: var(--acid-green);
+  cursor: pointer;
+}
+
+.contact-review input,
+.contact-review button,
+.owner-review button {
+  margin: 6px 0;
+}
+
+.owner-review,
 #publish-file-review {
   overflow-wrap: anywhere;
   white-space: pre-wrap;

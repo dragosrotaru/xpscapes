@@ -15,7 +15,7 @@ function showToast(message) {
 
 async function api(path, options = {}) {
   const method = options.method ?? 'GET'
-  const headers = { ...(options.headers ?? {}) }
+  const headers = { ...options.headers }
   if (method !== 'GET' && method !== 'HEAD') {
     headers['X-XP-Token'] = csrf
     headers['Content-Type'] = options.body instanceof Blob ? 'application/octet-stream' : 'application/json'
@@ -26,7 +26,9 @@ async function api(path, options = {}) {
   const res = await fetch(path, { ...options, method, headers })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {
-    throw new Error(data.error ?? `Request failed (${res.status})`)
+    const error = new Error(data.error ?? `Request failed (${res.status})`)
+    if (data.review) error.review = data.review
+    throw error
   }
   return data
 }
@@ -131,6 +133,98 @@ async function refreshCheckpoints() {
   }
 }
 
+function replaceLogAction(contact) {
+  const box = document.createElement('details')
+  box.className = 'contact-review'
+  const label = document.createElement('summary')
+  label.textContent = 'Compare a different key history'
+  const note = document.createElement('p')
+  note.textContent =
+    'Choose a signed key history or a contact card from this person. Vault checks the file locally. It keeps the contact name and encryption key.'
+  const file = document.createElement('input')
+  file.type = 'file'
+  file.accept = '.json,application/json'
+  file.setAttribute('aria-label', 'Signed key history for ' + contact.displayName)
+  const panel = document.createElement('div')
+  panel.setAttribute('role', 'status')
+  box.append(label, note, file, panel)
+  function line(text) {
+    const p = document.createElement('p')
+    p.textContent = text
+    panel.append(p)
+  }
+  file.addEventListener('change', async () => {
+    panel.replaceChildren()
+    const source = file.files[0]
+    if (!source) return
+    file.disabled = true
+    try {
+      if (source.size > 2 * 1024 * 1024) throw Error('Choose a file up to 2 MiB.')
+      const data = JSON.parse(await source.text())
+      const request = { person: contact.person, log: Array.isArray(data) ? data : data?.log }
+      const post = (fields) =>
+        api('/api/contacts/replace-log', { method: 'POST', body: JSON.stringify({ ...request, ...fields }) })
+      const preview = await post({})
+      line('The histories first differ at entry ' + preview.at + '.')
+      for (const [name, copy] of [
+        ['Saved', preview.old],
+        ['New', preview.next],
+      ]) {
+        line(name + ' · ' + copy.count + ' entries · head ' + copy.head)
+        for (const [i, id] of copy.entries.entries()) line(name + ' entry ' + (i + preview.at) + ' · ' + id)
+      }
+      line(
+        'This changes the contact and ' +
+          preview.branches +
+          ' branch histories on this computer, including the copies used by the command-line client.',
+      )
+      const head = document.createElement('input')
+      head.type = 'text'
+      head.placeholder = 'keylog1:…'
+      head.autocomplete = 'off'
+      head.spellcheck = false
+      const instruction = document.createElement('label')
+      instruction.textContent =
+        'Ask the person for the full new head through a trusted channel. Enter the ID they gave you.'
+      instruction.append(head)
+      const apply = document.createElement('button')
+      apply.className = 'btn accent'
+      apply.type = 'button'
+      apply.textContent = 'Replace saved key history'
+      apply.disabled = true
+      head.addEventListener('input', () => {
+        apply.disabled = head.value.trim() !== preview.next.head
+      })
+      apply.addEventListener('click', async () => {
+        if (!window.confirm('Trust this copy for ' + contact.displayName + ' and replace the listed local histories?'))
+          return
+        file.disabled = true
+        apply.disabled = true
+        try {
+          await post({ confirm: true, head: head.value.trim(), review: preview.review })
+          panel.replaceChildren()
+          line('Key history replaced. Vault kept private copies of the earlier records.')
+          showToast('Replaced the key history of ' + contact.displayName + '.')
+          await refreshContacts()
+        } catch (error) {
+          panel.replaceChildren()
+          line(error.message)
+          file.value = ''
+        } finally {
+          file.disabled = false
+        }
+      })
+      panel.append(instruction, apply)
+    } catch (error) {
+      line(error instanceof SyntaxError ? 'Choose a valid JSON key history.' : error.message)
+      file.value = ''
+    } finally {
+      file.disabled = false
+    }
+  })
+  return box
+}
+
 async function refreshContacts() {
   const data = await api('/api/contacts')
   const el = document.getElementById('contacts-list')
@@ -191,7 +285,7 @@ async function refreshContacts() {
       }
     })
     btnRow.append(btn, refreshBtn)
-    div.append(title, sub, btnRow)
+    div.append(title, sub, btnRow, replaceLogAction(c))
     el.append(div)
   }
 
@@ -911,6 +1005,252 @@ document.getElementById('import-identity-form')?.addEventListener('submit', asyn
   }
 })
 
+function releaseActions(parent, latest, meta) {
+  const { id, manifest, sequence, project, branch, scapeUrl, proofUrl, trustUrl } = latest
+  const request = { expected: { id, manifest, sequence, project, branch }, scapeUrl, proofUrl, trustUrl }
+  const button = document.createElement('button')
+  button.className = 'btn primary'
+  button.type = 'button'
+  button.textContent = 'Check signatures'
+  const note = document.createElement('p')
+  note.className = 'muted'
+  note.textContent = 'The node can see which release and branch you check. Your saved records stay here.'
+  const panel = document.createElement('div')
+  panel.className = 'owner-review'
+  panel.setAttribute('role', 'status')
+  parent.append(note, button, panel)
+
+  function line(text, style = '') {
+    const p = document.createElement('p')
+    p.className = style
+    p.textContent = text
+    panel.append(p)
+  }
+  function action(label, run) {
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'btn accent'
+    btn.textContent = label
+    btn.addEventListener('click', run)
+    panel.append(btn)
+  }
+  function warnings(result) {
+    if (result.logsLeftOut?.length) {
+      line(
+        'The node left out some key histories to keep the reply small. Ask these people for any histories you still need.',
+        'pill-warn',
+      )
+      const details = document.createElement('details')
+      const summary = document.createElement('summary')
+      summary.textContent = 'People whose key histories were left out (' + result.logsLeftOut.length + ')'
+      details.append(summary)
+      for (const person of result.logsLeftOut) {
+        const personId = document.createElement('p')
+        personId.textContent = person
+        details.append(personId)
+      }
+      panel.append(details)
+    }
+    if (result.changesIgnored || result.logsIgnored)
+      line(
+        'Skipped ' +
+          (result.changesIgnored ?? 0) +
+          ' ownership records and ' +
+          (result.logsIgnored ?? 0) +
+          ' key histories. Check any missing records with the owners.',
+        'pill-warn',
+      )
+    for (const fork of result.forked ?? []) line(fork.reason, 'pill-warn')
+    for (const fork of result.nodeForks ?? [])
+      line(
+        'The node reports a different key history for ' +
+          fork.person +
+          ' at entry ' +
+          fork.at +
+          '. Check with this person.',
+        'pill-warn',
+      )
+    for (const warning of result.warnings ?? []) line(warning, 'pill-warn')
+    for (const item of result.need ?? []) {
+      const message =
+        item.kind === 'keylog'
+          ? 'key history for ' + item.person + (item.after ? ' after ' + item.after : '')
+          : item.kind === 'record'
+            ? 'record ' + item.id
+            : 'change of owners for version ' + item.version
+      line('Ask the owners for the missing ' + message + '.', 'pill-warn')
+    }
+  }
+  function decision(item) {
+    line('Record ' + item.id)
+    if (item.sources?.length) line('Offered by ' + item.sources.join(', '))
+    if (item.kind === 'change') {
+      line(
+        'Version ' +
+          item.version +
+          ' starts at release ' +
+          item.cut.from +
+          '. It requires ' +
+          item.threshold +
+          ' of ' +
+          item.owners.length +
+          ' owners to sign.',
+      )
+      line('Policy ' + item.policy)
+      if (item.cut.effectiveAfter) line('Last release under the earlier rules ' + item.cut.effectiveAfter)
+      for (const person of item.owners) line('Owner ' + person)
+    } else {
+      if (item.keep) line('Keep ' + item.keep)
+      for (const dropped of item.drop) line('Set aside ' + dropped)
+    }
+    for (const person of item.approvedBy) line('Approved by ' + person)
+  }
+  async function resetCheckpoint(first, preview) {
+    if (
+      preview &&
+      !window.confirm(
+        'Move this checkpoint back from release #' +
+          preview.from.sequence +
+          (preview.to ? ' to release #' + preview.to.sequence : ' to no accepted release') +
+          '? Vault will keep a private copy of the old checkpoint.',
+      )
+    )
+      return
+    button.disabled = true
+    panel.replaceChildren()
+    line('Checking the checkpoint against the ownership records…')
+    try {
+      const result = await api('/api/scapes/reset', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...request,
+          first,
+          ...(preview ? { confirm: true, review: preview.review } : {}),
+        }),
+      })
+      panel.replaceChildren()
+      warnings(result)
+      if (result.applied) {
+        meta.textContent = 'Release #' + sequence + ' · Check again'
+        line(
+          result.to
+            ? 'Checkpoint restored to release #' + result.to.sequence + '.'
+            : 'This branch now has no accepted release.',
+        )
+        line('Vault kept a private copy of your old checkpoint. Check the signatures again before accepting a release.')
+        await refreshCheckpoints().catch(() => showToast('Reload to refresh the checkpoint list.'))
+        return
+      }
+      line('Branch ' + result.branch + ' in ' + result.project)
+      line('First policy ' + result.first)
+      line('Current release #' + result.from.sequence + ' · ' + result.from.id)
+      line('Current policy ' + result.from.policy)
+      if (result.to) {
+        line('Return to release #' + result.to.sequence + ' · ' + result.to.id)
+        line('Earlier policy ' + result.to.policy)
+        line('Earlier package ' + result.to.manifest)
+      } else line('The ownership change starts at release #0. This branch will have no accepted release.')
+      line(
+        'Releases #' +
+          (result.to ? result.to.sequence + 1 : 0) +
+          ' through #' +
+          result.from.sequence +
+          ' will lose their accepted status here and in the command-line client. Your choices and key histories stay in place.',
+        'pill-warn',
+      )
+      line(
+        'Check these IDs with the owners first. Keep any earlier trust files private and download a new one after accepting a release.',
+      )
+      action('Confirm checkpoint reset', () => resetCheckpoint(result.first, result))
+      action('Cancel', () => panel.replaceChildren())
+    } catch (error) {
+      panel.replaceChildren()
+      line(error.message, 'pill-warn')
+    } finally {
+      button.disabled = false
+    }
+  }
+  async function check(first, accept = false, choice) {
+    button.disabled = true
+    panel.replaceChildren()
+    line(choice ? 'Checking your choice…' : 'Checking the package and signed records…')
+    try {
+      if (choice) {
+        const saved = await api('/api/scapes/follow', {
+          method: 'POST',
+          body: JSON.stringify({ ...request, first, choice }),
+        })
+        panel.replaceChildren()
+        warnings(saved)
+        line('Choice saved on this device. Check the signatures again before saving a release.')
+        return
+      }
+      const result = await api('/api/scapes/verify-remote', {
+        method: 'POST',
+        body: JSON.stringify({ ...request, first, accept }),
+      })
+      panel.replaceChildren()
+      meta.textContent =
+        'Release #' +
+        sequence +
+        (result.accepted ? ' · Checkpoint saved' : ' · Signatures verified against these records')
+      line('Release ID ' + result.releaseId)
+      line('First policy ' + result.first)
+      for (const person of result.firstOwners) line('Original owner ' + person)
+      for (const change of result.changes) decision(change)
+      line('Signing policy · Version ' + (result.policyVersion ?? 1) + ' · ' + result.policy)
+      line('This release requires ' + result.threshold + ' of ' + result.owners.length + ' owners to sign.')
+      if (result.commit) line('Git commit ' + result.commit.id)
+      if (result.sourceTree) line('Source tree ' + result.sourceTree)
+      if (result.resolves?.length) line('Resolves ' + result.resolves.join(' and '))
+      warnings(result)
+      if (result.accepted) {
+        line('The trust file includes key histories, your choices and your checkpoint. Keep it private.')
+        action('Download trust file', () => {
+          const url = URL.createObjectURL(
+            new Blob([JSON.stringify(result.portableTrust)], { type: 'application/json' }),
+          )
+          const link = document.createElement('a')
+          link.download = 'trust.json'
+          link.href = url
+          link.click()
+          setTimeout(() => URL.revokeObjectURL(url), 30000)
+        })
+        await refreshCheckpoints().catch(() => showToast('Saved. Reload to refresh the checkpoint list.'))
+      } else {
+        line(
+          'Before saving, confirm the full first policy ID with the owners through another channel. This saves a checkpoint and updates the key histories of existing contacts.',
+        )
+        action('Accept this release', () => check(result.first, true))
+      }
+    } catch (error) {
+      panel.replaceChildren()
+      meta.textContent = 'Release #' + sequence + ' · Check failed'
+      line(error.message, 'pill-warn')
+      const review = error.review
+      if (!review) return
+      warnings(review)
+      if (review.status === 'conflict') {
+        line('First policy ' + review.first)
+        line(
+          'Confirm the first policy and the record ID with the owners. Your choice applies to this branch in Vault and the command-line client. It leaves the checkpoint unchanged.',
+        )
+        for (const [index, item] of review.rivals.entries()) {
+          decision(item)
+          action('Follow record ' + (index + 1), () => check(review.first, false, item.id))
+        }
+      } else if (Object.hasOwn(review, 'reset')) {
+        line(review.reset ? 'Last common release ' + review.reset.id : 'The change starts at the first release.')
+        line('Confirm the history with the owners. The node can see which earlier proof you check.')
+        action('Review checkpoint reset', () => resetCheckpoint(review.first))
+      }
+    } finally {
+      button.disabled = false
+    }
+  }
+  button.addEventListener('click', () => check())
+}
+
 document.getElementById('catalog-form')?.addEventListener('submit', async (e) => {
   e.preventDefault()
   const nodeUrl = String(new FormData(e.currentTarget).get('nodeUrl') ?? '').replace(/\/+$/, '')
@@ -934,64 +1274,7 @@ document.getElementById('catalog-form')?.addEventListener('submit', async (e) =>
       if (repo.latest && !repo.latest.trustUrl) {
         meta.textContent += ' · This node has no valid link to the owner records.'
       }
-      if (repo.latest?.trustUrl) {
-        const btn = document.createElement('button')
-        btn.className = 'btn primary'
-        btn.type = 'button'
-        btn.textContent = 'Verify & Pin Checkpoint'
-        const verifiedDetails = document.createElement('div')
-        verifiedDetails.className = 'muted mono hidden'
-        btn.addEventListener('click', async () => {
-          try {
-            const res = await api('/api/scapes/verify-remote', {
-              method: 'POST',
-              body: JSON.stringify({
-                expected: {
-                  id: repo.latest.id,
-                  manifest: repo.latest.manifest,
-                  sequence: repo.latest.sequence,
-                  project: repo.latest.project,
-                  branch: repo.latest.branch,
-                },
-                scapeUrl: repo.latest.scapeUrl,
-                proofUrl: repo.latest.proofUrl,
-                trustUrl: repo.latest.trustUrl,
-                accept: true,
-              }),
-            })
-            const details = []
-            if (res.commit?.id) {
-              const alg = res.commit.algorithm ? `${res.commit.algorithm}:` : ''
-              details.push(`commit ${alg}${res.commit.id.slice(0, 12)}`)
-            }
-            if (res.sourceTree) {
-              details.push(`sourceTree ${res.sourceTree.slice(0, 18)}...`)
-            }
-            if (res.policyVersion !== undefined) {
-              details.push(`policy v${res.policyVersion}`)
-            }
-            if (Array.isArray(res.resolves) && res.resolves.length > 0) {
-              details.push(`resolves ${res.resolves.length} release(s)`)
-            }
-            const summary = details.join(' · ')
-            verifiedDetails.textContent = summary ? `Verified: ${summary}` : 'Verified and pinned.'
-            verifiedDetails.classList.remove('hidden')
-            showToast(
-              summary
-                ? `Verified and pinned ${res.title} (seq ${res.sequence} · ${summary}).`
-                : `Verified and pinned ${res.title} (seq ${res.sequence}).`,
-            )
-            await refreshCheckpoints()
-          } catch (err) {
-            showToast(err.message)
-          }
-        })
-        const note = document.createElement('p')
-        note.className = 'muted'
-        note.textContent =
-          'For a first release, Vault uses the owner records from this node. Check them independently before saving a checkpoint.'
-        div.append(note, btn, verifiedDetails)
-      }
+      if (repo.latest?.trustUrl) releaseActions(div, repo.latest, meta)
       el.append(div)
     }
   } catch (err) {

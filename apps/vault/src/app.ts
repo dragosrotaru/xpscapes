@@ -1,3 +1,4 @@
+import { OwnershipProblem } from './modules/scapes/_services/branch-trust.ts'
 import { createHmac, randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -20,6 +21,7 @@ import {
 } from './modules/backup/_services/backup-service.ts'
 import { computeMeetPinHash, computeVaultKeyBindingId, encodeMeetUri } from './modules/contacts/_domain/meet-uri.ts'
 import { ContactsRepo } from './modules/contacts/_repo/contacts-repo.ts'
+import { replaceContactLog } from './modules/contacts/_services/replace-contact-log.ts'
 import { ContactsService } from './modules/contacts/_services/contacts-service.ts'
 import type { WireLogEntry } from './modules/identity/_domain/identity.ts'
 import { IdentityRepo } from './modules/identity/_repo/identity-repo.ts'
@@ -369,6 +371,11 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
       sendVaultJson(res, 201, contact)
       return
     }
+    if (req.method === 'POST' && pathname === '/api/contacts/replace-log') {
+      const body = await readVaultJsonBody(req, 2 * 1024 * 1024)
+      sendVaultJson(res, 200, await replaceContactLog(homeDir, body))
+      return
+    }
     if (req.method === 'POST' && pathname === '/api/contacts/refresh-node') {
       const body = await readVaultJsonBody(req)
       const refreshed = await contactsService.refreshContactFromNode(
@@ -622,16 +629,22 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
       sendVaultJson(
         res,
         200,
-        scapesService.exportPortableTrust({
+        await scapesService.exportPortableTrust({
           project: String(body.project ?? ''),
           branch: String(body.branch ?? ''),
           policy: (body.policy as Record<string, unknown>) ?? {},
           logs: Array.isArray(body.logs) ? body.logs : [],
+          changes: Array.isArray(body.changes) ? body.changes : [],
         }),
       )
       return
     }
-    if (req.method === 'POST' && pathname === '/api/scapes/verify-remote') {
+    if (
+      req.method === 'POST' &&
+      (pathname === '/api/scapes/verify-remote' ||
+        pathname === '/api/scapes/follow' ||
+        pathname === '/api/scapes/reset')
+    ) {
       const body = await readVaultJsonBody(req)
       let laterProofUrls: string[] | undefined
       if (body.laterProofUrls !== undefined) {
@@ -651,7 +664,10 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
         throw new VaultHttpError(400, 'Invalid catalog selection.')
       if (body.accept !== undefined && typeof body.accept !== 'boolean')
         throw new VaultHttpError(400, 'Accept must be true or false.')
-      const result = await scapesService.verifyRemoteRelease({
+      if (body.first !== undefined && typeof body.first !== 'string')
+        throw new VaultHttpError(400, 'Invalid first policy.')
+      const input = {
+        first: body.first,
         expected: body.expected,
         scapeUrl: String(body.scapeUrl ?? ''),
         proofUrl: String(body.proofUrl ?? ''),
@@ -659,7 +675,13 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
         accept: body.accept,
         ...(laterProofUrls !== undefined ? { laterProofUrls } : {}),
         ...(laterProofs !== undefined ? { laterProofs } : {}),
-      })
+      }
+      const result =
+        pathname === '/api/scapes/reset'
+          ? await scapesService.reset(input, body.confirm, body.review)
+          : pathname === '/api/scapes/follow'
+            ? await scapesService.follow(input, typeof body.choice === 'string' ? body.choice : '')
+            : await scapesService.verifyRemoteRelease(input)
       sendVaultJson(res, 200, result)
       return
     }
@@ -812,7 +834,10 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
     void handleRequest(req, res).catch((error: unknown) => {
       if (res.writableEnded) return
       if (error instanceof VaultHttpError) {
-        sendVaultJson(res, error.status, { error: error.message })
+        sendVaultJson(res, error.status, {
+          error: error.message,
+          ...(error instanceof OwnershipProblem ? { review: error.review } : {}),
+        })
         return
       }
       sendVaultJson(res, 500, { error: error instanceof Error ? error.message : 'Internal companion error.' })

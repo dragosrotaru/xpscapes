@@ -1,5 +1,5 @@
-import { createHash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, readdirSync, readFileSync, renameSync, lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { VaultHttpError } from '../../../lib/security.ts'
 import { ensurePrivateDir, safeVaultJoin, writePrivateJsonAtomic } from '../../../lib/store.ts'
@@ -84,7 +84,10 @@ export function checkpointSegment(id: string): string {
 export class CheckpointsRepo {
   readonly dir: string
 
+  readonly homeDir: string
+
   constructor(homeDir: string) {
+    this.homeDir = homeDir
     this.dir = join(homeDir, 'releases')
     ensurePrivateDir(this.dir)
   }
@@ -112,7 +115,7 @@ export class CheckpointsRepo {
     return checkpoint
   }
 
-  /** V1: Strictly enforce 8-field schema, policy pinning, and forward-only monotonic checkpoint advancement. */
+  /** The shared reader checks the signed path. A policy can change only with a new rotation on a later release. */
   save(project: string, branch: string, checkpoint: StoredCheckpoint): void {
     const normalized = parseStrictCheckpoint(checkpoint, 400)
     if (normalized.project !== project || normalized.branch !== branch) {
@@ -123,17 +126,48 @@ export class CheckpointsRepo {
     }
     const existing = this.get(project, branch)
     if (existing) {
-      if (existing.policy !== normalized.policy) {
-        throw new VaultHttpError(409, 'Checkpoint policy mismatch: refusing to switch ownership policy.')
+      if (existing.policy !== normalized.policy && existing.rotation === normalized.rotation) {
+        throw new VaultHttpError(409, 'Checkpoint policy changed without an ownership change.')
+      }
+      if (existing.rotation && !normalized.rotation) {
+        throw new VaultHttpError(409, 'Checkpoint rollback to the first ownership policy refused.')
       }
       if (normalized.sequence < existing.sequence) {
         throw new VaultHttpError(409, 'Checkpoint rollback refused: sequence is behind stored checkpoint.')
       }
-      if (normalized.sequence === existing.sequence && normalized.id !== existing.id) {
-        throw new VaultHttpError(409, 'Checkpoint conflict refused: same sequence names a different release ID.')
+      if (
+        normalized.sequence === existing.sequence &&
+        (normalized.id !== existing.id ||
+          normalized.rotation !== existing.rotation ||
+          normalized.manifest !== existing.manifest)
+      ) {
+        throw new VaultHttpError(409, 'Checkpoint conflict refused: same sequence names different release details.')
       }
     }
     writePrivateJsonAtomic(this.pathFor(project, branch), normalized)
+  }
+
+  /** Only the confirmed reset path may move back. Keep the old checkpoint beside its replacement. */
+  reset(from: StoredCheckpoint, to: StoredCheckpoint | null) {
+    const { project, branch } = from
+    const file = this.pathFor(project, branch)
+    if (JSON.stringify(this.get(project, branch)) !== JSON.stringify(from) || !lstatSync(file).isFile())
+      throw new VaultHttpError(409, 'The checkpoint changed. Review it again.')
+    const archive = join(
+      this.dir,
+      checkpointSegment(project),
+      checkpointSegment(branch),
+      'checkpoint-before-reset-' + randomUUID() + '.json',
+    )
+    if (to === null) {
+      renameSync(file, archive)
+      return
+    }
+    const checked = parseStrictCheckpoint(to, 409)
+    if (checked.project !== project || checked.branch !== branch || checked.sequence >= from.sequence)
+      throw new VaultHttpError(409, 'A reset must go back to an earlier release on this branch.')
+    writePrivateJsonAtomic(archive, from)
+    writePrivateJsonAtomic(file, checked)
   }
 
   list(): CheckpointListing[] {
