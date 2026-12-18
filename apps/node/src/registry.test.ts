@@ -253,7 +253,7 @@ describe('Wave 3B-2 Signed Node Registry strict expiry and Layered Verifying CAS
       ).status,
     ).toBe(201)
 
-    const policyBody = { owners: [va.state.person], threshold: 1, version: 1 }
+    const policyBody = { owners: [va.state.person], threshold: 1 }
     const policy = { id: await computePolicyId(policyBody), ...policyBody }
     const project = 'project1:77777777777777777777777777777777'
     const createBytes = encodeRecord({
@@ -314,7 +314,6 @@ describe('Wave 3B-2 Signed Node Registry strict expiry and Layered Verifying CAS
       previous: null,
       sequence: 0,
       policy: policy.id,
-      policyVersion: 1,
       signers: [{ person: va.state.person, keylog: va.state.head }],
     })
     expect(

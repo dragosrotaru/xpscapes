@@ -1,4 +1,5 @@
 import type { ReleaseCheck, Value } from '../../../deps.ts'
+import { FRESHNESS, acceptedFreshness } from '../../release/_domain/release.ts'
 
 /** The fields of a release record that the publish command uses. */
 export type Claim = {
@@ -45,11 +46,14 @@ export function readClaim(value: Value): Claim {
 
 /**
  * Why a verified release cannot go to a node, or nothing when it can. With no checkpoint the client cannot
- * compare: the release is the first one of this computer. With a checkpoint the release must be the same one
- * or the next one.
+ * compare: the release is the first one of this computer. With a checkpoint the release must be the same one,
+ * the next one, or the next one that ends a conflict (`resolved`).
  */
 export function freshnessProblem(freshness: ReleaseCheck['freshness'], checkpoint: boolean): string | undefined {
-  if (!checkpoint) return freshness === 'unknown' ? undefined : `The release check gives the freshness ${freshness}.`
-  if (freshness === 'same' || freshness === 'next') return undefined
-  return `The release is not the next one after your last published release (freshness: ${freshness}).`
+  if (acceptedFreshness(freshness, checkpoint)) return undefined
+  if (!checkpoint) return `The release check gives the freshness ${freshness}.`
+  return (
+    `The release is not the next one after your last published release (freshness: ${freshness}). ` +
+    FRESHNESS[freshness]
+  )
 }

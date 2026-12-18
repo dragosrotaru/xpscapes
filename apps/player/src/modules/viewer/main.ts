@@ -31,13 +31,16 @@ async function read(input: File) {
   const checked = proof === undefined ? undefined : await openRelease(data, proof, trust!, expected)
   const item = checked?.item ?? (await unpack(data, expected))
   const ideas = checked?.ideas ?? (await readIdeas(item.files))
+  // `openRelease` gives only a verified release, and with a checkpoint only `same`, `next` or `resolved`.
   const summary = checked
     ? 'Owner approval verified. ' +
       (checked.release.freshness === 'same'
         ? 'Matches your checkpoint.'
         : checked.release.freshness === 'next'
           ? 'Follows your checkpoint.'
-          : 'No checkpoint.') +
+          : checked.release.freshness === 'resolved'
+            ? 'Ends a split: it names your checkpoint and the other release with the same number.'
+            : 'No checkpoint.') +
       ' Latest version unknown offline.'
     : (expected ? 'Digest matches.' : 'No external digest supplied.') + ' Author unverified.'
   const record = el('details', 'record')

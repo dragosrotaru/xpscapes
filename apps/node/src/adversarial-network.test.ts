@@ -175,7 +175,7 @@ describe('full-stack adversarial network, federation failover, key rotation, wit
     // Alice registers on Node A, creates repo, pushes 2 signed commits, publishes seq 0 & seq 1.
     expect((await authedPost(aliceVault, '/api/identity/register-node', { nodeUrl: nodeA.url })).status).toBe(200)
 
-    const policyBody = { owners: [va.state.person], threshold: 1, version: 1 }
+    const policyBody = { owners: [va.state.person], threshold: 1 }
     const policy = { id: await computePolicyId(policyBody), ...policyBody }
     const project = 'project1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
     const releaseBranch = 'branch1:main'
@@ -233,7 +233,6 @@ describe('full-stack adversarial network, federation failover, key rotation, wit
       previous: null,
       sequence: 0,
       policy: policy.id,
-      policyVersion: 1,
       signers: [{ person: va.state.person, keylog: va.state.head }],
     })
     const rel0Id = await recordId('stmt1', rel0Bytes)
@@ -276,7 +275,6 @@ describe('full-stack adversarial network, federation failover, key rotation, wit
       previous: rel0Id,
       sequence: 1,
       policy: policy.id,
-      policyVersion: 1,
       signers: [{ person: va.state.person, keylog: va.state.head }],
     })
     expect(
@@ -408,7 +406,7 @@ describe('full-stack adversarial network, federation failover, key rotation, wit
       ).status,
     ).toBe(201)
 
-    const policyBody = { owners: [v0.state.person], threshold: 1, version: 1 }
+    const policyBody = { owners: [v0.state.person], threshold: 1 }
     const policy = { id: await computePolicyId(policyBody), ...policyBody }
     const createBytes = encodeRecord({
       v: 1,

@@ -8,6 +8,8 @@ import { computePolicyId, openRelease } from './proof.ts'
 
 const text = (s: string) => new TextEncoder().encode(s)
 const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64')
+const idOf = async (signed: { bytes: string }) =>
+  recordId('stmt1', Uint8Array.from(Buffer.from(signed.bytes, 'base64')))
 async function example() {
   const key = testKey()
   const first = await inception([key], [testKey('sk-ed25519')])
@@ -79,7 +81,7 @@ it('refuses a broken chain, a different file and an explicit pin that differs fr
   const fork = sign({ sequence: 1, previous: 'stmt1:' + 'f'.repeat(64) })
   await expect(
     openRelease(book.data, JSON.stringify(fork), JSON.stringify({ ...trust, checkpoint: { id, sequence: 0 } })),
-  ).rejects.toThrow(/chain|conflict/)
+  ).rejects.toThrow(/^Release fork\. The release is not the next one after the release that you accepted/)
   const other = await pack(new Map([['book.txt', text('Other')]]))
   await expect(openRelease(other.data, JSON.stringify(proof), JSON.stringify(trust))).rejects.toThrow(/digest/)
   await expect(openRelease(book.data, JSON.stringify(proof), JSON.stringify(trust), other.id)).rejects.toThrow(/digest/)
@@ -110,21 +112,114 @@ it('rebuilds a signed public trail for a book without a player and refuses an om
   await expect(open(missing.data, sign({ manifest: missing.id }))).rejects.toThrow(/parent/)
 })
 
+it('accepts the next release and a release that ends a split, and refuses a release that skips releases', async () => {
+  const { book, trust, sign, id } = await example()
+  const at = (signed: unknown) =>
+    openRelease(book.data, JSON.stringify(signed), JSON.stringify({ ...trust, checkpoint: { id, sequence: 0 } }))
+  expect((await at(sign({ sequence: 1, previous: id }))).release).toMatchObject({
+    status: 'verified',
+    freshness: 'next',
+  })
+  // The other release at sequence 0 that this release follows. The resolution names both releases.
+  const other = 'stmt1:' + 'f'.repeat(64)
+  expect((await at(sign({ sequence: 1, previous: other, resolves: [id, other] }))).release).toMatchObject({
+    status: 'verified',
+    freshness: 'resolved',
+  })
+  await expect(
+    at(sign({ sequence: 1, previous: other, resolves: [other, 'stmt1:' + 'e'.repeat(64)] })),
+  ).rejects.toThrow(/^invalid — A conflict resolution must name the last accepted checkpoint/)
+  // A jump: the release skips releases. The command-line tool reads this exact text.
+  await expect(at(sign({ sequence: 2, previous: other }))).rejects.toThrow(
+    /^Missing chain from the last accepted release\.$/,
+  )
+})
+
+it('reads a policy only through the one reader of the protocol package', async () => {
+  const { book, trust, sign } = await example()
+  const open = (policy: unknown, signed: unknown = sign()) =>
+    openRelease(book.data, JSON.stringify(signed), JSON.stringify({ ...trust, policy }))
+  const body = { owners: trust.policy.owners, threshold: trust.policy.threshold }
+  await expect(open({ ...trust.policy, guardians: [] })).rejects.toThrow(
+    /^Invalid ownership policy\. The policy has an unknown field "guardians"\.$/,
+  )
+  // Version 1 has one form: the absent field.
+  const v1 = { ...body, version: 1 }
+  await expect(open({ id: await computePolicyId(v1), ...v1 })).rejects.toThrow(
+    /^Invalid ownership policy\. A genesis policy has no version field\.$/,
+  )
+  const noChain = { ...body, version: 2 }
+  await expect(open({ id: await computePolicyId(noChain), ...noChain })).rejects.toThrow(
+    /^Invalid ownership policy\. A policy with a version must have a chain\.$/,
+  )
+  const wrongDefault = { ...body, forbidGuardians: true }
+  await expect(open({ id: await computePolicyId(wrongDefault), ...wrongDefault })).rejects.toThrow(
+    /^Invalid ownership policy\. forbidGuardians is false or absent/,
+  )
+  const tree = { ...body, requireSourceTree: true }
+  const treeId = await computePolicyId(tree)
+  await expect(open({ id: treeId, ...tree }, sign({ policy: treeId }))).rejects.toThrow(
+    /^invalid — The ownership policy needs a digest of the source tree/,
+  )
+  const withTree = sign({ policy: treeId, sourceTree: 'tree1:' + 'c'.repeat(64) })
+  expect((await open({ id: treeId, ...tree }, withTree)).release.status).toBe('verified')
+  // A cannot-verify answer is no approval: the file does not open.
+  const attested = { ...body, requireAttested: true }
+  const attestedId = await computePolicyId(attested)
+  await expect(open({ id: attestedId, ...attested }, sign({ policy: attestedId }))).rejects.toThrow(
+    /^cannot-verify — This reader cannot check that the keys are attested\.$/,
+  )
+})
+
 it('keeps the accepted policy version through the file reader and refuses tampered policy owners under an old policy ID', async () => {
   const { book, trust, sign } = await example()
-  const v2Body = { owners: trust.policy.owners, threshold: trust.policy.threshold, version: 2 }
+  const v2Body = { owners: trust.policy.owners, threshold: trust.policy.threshold, version: 2, chain: trust.policy.id }
   const v2Id = await computePolicyId(v2Body)
   const t = JSON.stringify({ ...trust, policy: { id: v2Id, ...v2Body } })
-  async function at(policyVersion: number) {
-    return openRelease(book.data, JSON.stringify(sign({ policy: v2Id, policyVersion })), t)
+  async function at(policyVersion: number | undefined) {
+    const signed = sign({ policy: v2Id, ...(policyVersion === undefined ? {} : { policyVersion }) })
+    return openRelease(book.data, JSON.stringify(signed), t)
   }
   expect((await at(2)).release.status).toBe('verified')
-  await expect(at(1)).rejects.toThrow(/policy/)
-  await expect(at(3)).rejects.toThrow(/policy/)
+  // The genesis is version 1, and a release under it has no version field.
+  await expect(at(undefined)).rejects.toThrow(/^invalid — The release rolls back the ownership policy version\.$/)
+  // Version 1 has no field form in a release either.
+  await expect(at(1)).rejects.toThrow(/^invalid — The record does not have the fields of a release\.$/)
+  // A newer version is no approval: the reader must get the rotation records first.
+  await expect(at(3)).rejects.toThrow(
+    /^cannot-verify — The release is under a newer version of the ownership policy than this reader holds\.$/,
+  )
   // V2: swapping policy owners while reusing the old policy.id is refused before verifying the release.
   const tamperedTrust = JSON.stringify({
     ...trust,
     policy: { ...trust.policy, owners: [...trust.policy.owners, 'keylog1:' + '0'.repeat(64)] },
   })
   await expect(openRelease(book.data, JSON.stringify(sign()), tamperedTrust)).rejects.toThrow(/Policy ID/)
+})
+
+it('moves a reader on either side of a split to the release that ends it, and no reader of a third side', async () => {
+  const { book, trust, sign, id } = await example()
+  // Two releases at sequence 1 that both follow release 0: a split.
+  const a = sign({ sequence: 1, previous: id, commit: { algorithm: 'sha1', id: '1'.repeat(40) } })
+  const b = sign({ sequence: 1, previous: id, commit: { algorithm: 'sha1', id: '2'.repeat(40) } })
+  const c = sign({ sequence: 1, previous: id, commit: { algorithm: 'sha1', id: '3'.repeat(40) } })
+  const [aId, bId, cId] = await Promise.all([idOf(a), idOf(b), idOf(c)])
+  const end = sign({ sequence: 2, previous: aId, resolves: [aId, bId] })
+  const at = (checkpoint: { id: string; sequence: number } | undefined, signed: unknown = end) =>
+    openRelease(book.data, JSON.stringify(signed), JSON.stringify({ ...trust, ...(checkpoint ? { checkpoint } : {}) }))
+  expect((await at({ id: aId, sequence: 1 })).release.freshness).toBe('next')
+  expect((await at({ id: bId, sequence: 1 })).release.freshness).toBe('resolved')
+  expect((await at(undefined)).release.freshness).toBe('unknown')
+  // A reader at a third release of sequence 1: the end names neither its checkpoint nor its chain.
+  await expect(at({ id: cId, sequence: 1 })).rejects.toThrow(/^invalid — A conflict resolution must name/)
+  // A reader at release 0 has not seen the split. For it the end is a jump: it must walk release 1 first.
+  await expect(at({ id, sequence: 0 })).rejects.toThrow('Missing chain from the last accepted release.')
+  // After the end, the losing side cannot go on.
+  const endId = await idOf(end)
+  await expect(at({ id: endId, sequence: 2 }, sign({ sequence: 2, previous: bId }))).rejects.toThrow(/conflict/)
+  await expect(at({ id: endId, sequence: 2 }, sign({ sequence: 3, previous: bId }))).rejects.toThrow(/^Release fork\./)
+  // A release that names the checkpoint, but follows a release that it does not name, is a fork.
+  await expect(
+    at({ id: bId, sequence: 1 }, sign({ sequence: 2, previous: cId, resolves: [aId, bId] })),
+  ).rejects.toThrow(/^Release fork\./)
 })

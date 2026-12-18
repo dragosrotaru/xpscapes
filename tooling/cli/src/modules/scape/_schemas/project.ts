@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { KEY_TYPES, POLICY_ID_PREFIX, policyRecord, type OwnerPolicy } from '../../../deps.ts'
+import { KEY_TYPES, POLICY_ID_PREFIX, policyProblem, policyRecord, type OwnerPolicy } from '../../../deps.ts'
 import { sha256Hex } from '../../shared/_domain/bytes.ts'
 import { PERSON, list, matching, record, whole } from '../../shared/_domain/shape.ts'
 
@@ -53,30 +53,30 @@ export function makePolicy(policy: Omit<OwnerPolicy, 'id'>): OwnerPolicy {
   return readPolicy({ ...policy, id: policyId(policy) })
 }
 
+/** The optional fields of a policy. `PolicyContent` of the protocol package gives the meaning of each one. */
+const OPTIONAL = ['version', 'chain', 'requiredSuites', 'requireAttested', 'requireSourceTree', 'forbidGuardians']
+
 /**
- * Reads a policy with the limits of the proof reader. The ID must be the hash of the content: a policy whose
- * owners or threshold were changed by hand keeps an ID that releases name, and would pass for the old policy.
+ * Reads a policy with the shared rules of the protocol package (`policyProblem`). The ID must be the hash of the
+ * content: a policy whose owners or threshold were changed by hand keeps an ID that releases name, and would pass
+ * for the old policy. The tool reads each field of the shared rules, but it writes none of the new ones yet.
  */
 export function readPolicy(input: unknown): OwnerPolicy {
-  const p = record(input, ['id', 'owners', 'threshold'], ['version', 'requiredSuites'])
+  const p = record(input, ['id', 'owners', 'threshold'], OPTIONAL)
   const owners = list(p.owners, 'owners', 16).map((owner) => matching(owner, 'An owner', PERSON))
   if (!owners.length || new Set(owners).size !== owners.length) throw Error('Name each owner once.')
   const threshold = whole(p.threshold, 'threshold', 1, owners.length)
-  const version = p.version === undefined ? undefined : whole(p.version, 'version', 1)
-  const requiredSuites =
-    p.requiredSuites === undefined
-      ? undefined
-      : list(p.requiredSuites, 'requiredSuites', 4).map((suite) => {
-          if (typeof suite !== 'string' || !(KEY_TYPES as readonly string[]).includes(suite))
-            throw Error('A required suite is not a known key type.')
-          return suite
-        })
-  const content = {
-    owners,
-    threshold,
-    ...(version === undefined ? {} : { version }),
-    ...(requiredSuites === undefined ? {} : { requiredSuites }),
-  }
+  if (p.requiredSuites !== undefined)
+    for (const suite of list(p.requiredSuites, 'requiredSuites', 4))
+      if (typeof suite !== 'string' || !(KEY_TYPES as readonly string[]).includes(suite))
+        throw Error('A required suite is not a known key type.')
+  // The order of the fields is the order that the tool wrote before, so a policy of today gives the same file.
+  const content: Omit<OwnerPolicy, 'id'> = { owners, threshold }
+  const copy = content as Record<string, unknown>
+  for (const key of OPTIONAL)
+    if (p[key] !== undefined) copy[key] = Array.isArray(p[key]) ? Array.from(p[key] as unknown[]) : p[key]
+  const problem = policyProblem(content)
+  if (problem) throw Error(`The ownership policy is not valid: ${problem}`)
   const id = matching(p.id, 'policy id', ID)
   if (id !== policyId(content))
     throw Error('The ownership policy was changed by hand: its ID is not the hash of its content.')

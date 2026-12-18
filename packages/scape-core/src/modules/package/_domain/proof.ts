@@ -1,8 +1,7 @@
 import { verifyLog, type LogState, type Signed } from '@xpscapes/protocol/keylog'
-import { policyId } from '@xpscapes/protocol/policy'
+import { policyId, readOwnerPolicy } from '@xpscapes/protocol/policy'
 import { decodeRecord } from '@xpscapes/protocol/record'
 import { verifyRelease, type Release, type ReleaseSignature, type OwnerPolicy } from '@xpscapes/protocol/release'
-import { KEY_TYPES } from '@xpscapes/protocol/sshsig'
 import { readIdeas } from './ideas.ts'
 import { unpack } from './package.ts'
 
@@ -48,37 +47,19 @@ function signed(input: unknown): Signed {
 /** The ID of an ownership policy. It is the one rule of the protocol package: `policyId` of `@xpscapes/protocol/policy`. */
 export const computePolicyId = policyId
 
+/** The one reader of a policy is `readOwnerPolicy` of the protocol package. This adds the messages of this file. */
 async function readPolicy(input: unknown): Promise<OwnerPolicy> {
-  const p = fields(input, ['id', 'owners', 'threshold'], ['version', 'requiredSuites'])
-  const version = p.version
-  if (version !== undefined && (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1))
-    throw Error('Invalid policy version.')
-  const owners = list(p.owners, 16).map((x) => value(x, 160))
-  const threshold = p.threshold
-  if (
-    new Set(owners).size !== owners.length ||
-    typeof threshold !== 'number' ||
-    !Number.isSafeInteger(threshold) ||
-    threshold < 1 ||
-    threshold > owners.length
-  )
-    throw Error('Invalid approval threshold or duplicate owner.')
-  const requiredSuites = p.requiredSuites === undefined ? undefined : list(p.requiredSuites, 4).map((x) => value(x, 64))
-  if (requiredSuites?.some((suite) => !(KEY_TYPES as readonly string[]).includes(suite)))
-    throw Error('Invalid required suite.')
-  const id = value(p.id, 512)
-  const body: Omit<OwnerPolicy, 'id'> = {
-    owners,
-    threshold,
-    ...(version !== undefined ? { version } : {}),
-    ...(requiredSuites ? { requiredSuites } : {}),
+  try {
+    return await readOwnerPolicy(input)
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error)
+    if (reason === 'The ID of the policy is not the ID of its content.')
+      throw Error('Policy ID does not match the hash of its owners, threshold, and requirements.', { cause: error })
+    throw Error('Invalid ownership policy. ' + reason, { cause: error })
   }
-  const expectedId = await computePolicyId(body)
-  if (id !== expectedId) {
-    throw Error('Policy ID does not match the hash of its owners, threshold, and requirements.')
-  }
-  return { id, ...body }
 }
+/** A reader accepts these answers when it holds a checkpoint. */
+const ACCEPTED: readonly string[] = ['same', 'next', 'resolved']
 function checkpointOf(input: unknown) {
   if (input === undefined) return undefined
   const { id, sequence } = fields(input, ['id', 'sequence'])
@@ -121,8 +102,12 @@ export async function openRelease(data: Uint8Array<ArrayBuffer>, proofJSON: stri
     throw Error('This release belongs to another project or branch.')
   if (release.freshness === 'rollback' || release.freshness === 'conflict')
     throw Error('Release ' + release.freshness + '. Keep the last accepted release.')
-  if (checkpoint && release.freshness !== 'same' && release.freshness !== 'next')
-    throw Error('Missing chain from the last accepted release.')
+  if (release.freshness === 'fork')
+    throw Error(
+      'Release fork. The release is not the next one after the release that you accepted: it follows another release. Keep the last accepted release.',
+    )
+  // `jump`: the release skips releases. The command-line tool reads this exact text and asks for the releases between.
+  if (checkpoint && !ACCEPTED.includes(release.freshness)) throw Error('Missing chain from the last accepted release.')
   if (pin !== undefined && pin !== release.manifest) throw Error('Expected digest differs from the signed selection.')
   const item = await unpack(data, release.manifest)
   return {

@@ -16,6 +16,7 @@ import { plain } from '../shared/_domain/plain.ts'
 import { MANIFEST } from '../shared/_domain/shape.ts'
 import { readJson, readLimited, readText } from '../shared/_services/files.ts'
 import { report } from '../shared/_services/io.ts'
+import { FRESHNESS, acceptedFreshness } from './_domain/release.ts'
 import { trustFromJson, trustToJson, type Trust } from './_schemas/proof.ts'
 import { ownerLogs } from './_services/trust.ts'
 
@@ -34,15 +35,10 @@ The answer is one of: verified, invalid, cannot verify. Freshness is a separate 
 no newer release exists.
 
   --accept    Remember this release as the last one that you accepted for this branch. A later check then
-              accepts only this release or the next one, under the same owners. It refuses an older release.
+              accepts only this release or the next one, under the same owners. It refuses an older release,
+              a release that skips releases and a release that follows another release.
 
 Exit code: 0 verified or whole, 1 invalid, 3 cannot verify.`
-
-const FRESHNESS: Record<string, string> = {
-  unknown: 'You accepted no release of this branch before, so this check cannot tell if it is the newest.',
-  same: 'This is the release that you accepted last.',
-  next: 'This is the next release after the one that you accepted.',
-}
 
 const invalid = (why: string) => new Failure('invalid: ' + why)
 
@@ -143,16 +139,21 @@ async function verify(args: Args, env: Env, json: boolean): Promise<number> {
       const text = plain(why.replace(/^cannot-verify — /, ''))
       // The usual cause: an owner changed their keys, and the reader holds the key log from before the change.
       // The reader cannot tell this from a signature of a stranger, so the hint does not say that it is so.
-      const hint = !/head of the key log|copy of the key log/.test(text)
-        ? ''
-        : trustPath === undefined
-          ? ' If an owner changed their keys, ask this owner for their key log and add it with xpscapes contact add.'
-          : ' If an owner changed their keys, ask this owner for their key log and put it into your trust file.'
+      const hint = /newer version of the ownership policy/.test(text)
+        ? // Anyone whose key log the reader holds can write a higher version, so the hint does not say that it is so.
+          ' The release says that the owners changed the ownership policy. This version of the tool cannot check ' +
+          'such a change yet.'
+        : !/head of the key log|copy of the key log/.test(text)
+          ? ''
+          : trustPath === undefined
+            ? ' If an owner changed their keys, ask this owner for their key log and add it with xpscapes contact add.'
+            : ' If an owner changed their keys, ask this owner for their key log and put it into your trust file.'
       throw new Failure('cannot verify: ' + text + hint, EXIT.unknown)
     }
+    // The reader of scape-core gives this text when the release skips releases after the checkpoint.
     if (checkpoint && why === 'Missing chain from the last accepted release.')
       throw new Failure(
-        `cannot verify: You accepted release ${checkpoint.sequence} of this branch, and this release is not the next one. ` +
+        `cannot verify: ${FRESHNESS.jump} You accepted release ${checkpoint.sequence} of this branch. ` +
           'Get each release between them and check it with --accept first.',
         EXIT.unknown,
       )
@@ -160,6 +161,16 @@ async function verify(args: Args, env: Env, json: boolean): Promise<number> {
   }
   const { release, project, branch, item } = opened
   const freshness = checkpoint ? release.freshness : 'unknown'
+  // The reader of scape-core refuses these answers already. This check keeps the rule if that reader changes.
+  if (checkpoint && !acceptedFreshness(freshness, true)) {
+    if (freshness === 'jump')
+      throw new Failure(
+        `cannot verify: ${FRESHNESS.jump} You accepted release ${checkpoint.sequence} of this branch. ` +
+          'Get each release between them and check it with --accept first.',
+        EXIT.unknown,
+      )
+    throw invalid(FRESHNESS[freshness])
+  }
   let accepted = false
   if (args.flag('accept')) {
     writeCheckpoint(env.home, project, branch, {
@@ -192,7 +203,7 @@ async function verify(args: Args, env: Env, json: boolean): Promise<number> {
       trustPath === undefined
         ? 'The owners are those of xpscapes.json in this folder. You are one of them.'
         : 'The owners are those of your trust file.',
-      `Freshness: ${freshness}. ${FRESHNESS[freshness] ?? ''}`,
+      `Freshness: ${freshness}. ${FRESHNESS[freshness]}`,
       accepted
         ? 'You accepted this release. A later check accepts only this release or the next one.'
         : 'Nothing was stored. Add --accept to remember this release.',

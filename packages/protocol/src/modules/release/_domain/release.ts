@@ -1,6 +1,7 @@
 import { keyLine, signerAt, type LogState } from '../../identity/_domain/keylog.ts'
 import { decodeRecord, encodeRecord, recordId, type Value } from './record.ts'
-import { KEY_TYPES, readPublicKey, verifySignature, XPSCAPES_APPLICATIONS } from '../../identity/_domain/sshsig.ts'
+import { readPublicKey, verifySignature, XPSCAPES_APPLICATIONS } from '../../identity/_domain/sshsig.ts'
+import { policyProblem } from './policy.ts'
 
 /**
  * A release: the version of a Scape that its owners approved. It names an exact manifest of files by its digest.
@@ -35,21 +36,36 @@ export type Release = {
   sequence: number
   /** The ID of the ownership policy that the release claims. */
   policy: string
-  /** Optional monotonic policy version preventing rollback to older trusted policies. */
+  /**
+   * The version of the ownership policy that the release is under: 2 or more. Absent under the genesis policy
+   * (version 1). A reader refuses a release under an older version than the policy that it holds.
+   */
   policyVersion?: number
+  /**
+   * `stmt1:` and the ID of the rotation record that started `policyVersion`. The first release under a new policy
+   * version names it. Allowed only with `policyVersion`.
+   */
+  policyRotation?: string
+  /** `tree1:` and the digest of the source tree of the commit. */
+  sourceTree?: string
   /** Optional conflict/fast-forward resolution naming BOTH competing release IDs. */
   resolves?: readonly [string, string]
   /** Each owner who signs, with the head of their key log at the time. */
   signers: { person: string; keylog: string }[]
 }
 
+/** An ownership policy and its ID. `PolicyContent` of [[policy.ts]] gives the meaning of each optional field. */
 export type OwnerPolicy = {
   id: string
   version?: number
+  chain?: string
   owners: readonly string[]
   threshold: number
   /** Key types that each approving owner must also sign with, as a post-quantum suite. */
   requiredSuites?: readonly string[]
+  requireAttested?: boolean
+  requireSourceTree?: boolean
+  forbidGuardians?: boolean
 }
 
 /** One signature of one owner: an SSHSIG of the release bytes made by a device key of the owner. */
@@ -60,8 +76,11 @@ export type ReleaseCheck = {
   reason?: string
   id?: string
   manifest?: string
-  /** Compared with the last release that this reader accepted for the branch. */
-  freshness: 'unknown' | 'same' | 'next' | 'newer' | 'rollback' | 'conflict'
+  /**
+   * Compared with the last release that this reader accepted for the branch. A reader accepts `same`, `next` and
+   * `resolved`. It refuses `jump`, `fork`, `rollback` and `conflict`. With no checkpoint the answer is `unknown`.
+   */
+  freshness: 'unknown' | 'same' | 'next' | 'resolved' | 'jump' | 'fork' | 'rollback' | 'conflict'
 }
 
 export function encodeRelease(release: Release): Uint8Array {
@@ -70,6 +89,7 @@ export function encodeRelease(release: Release): Uint8Array {
 
 const KEYLOG_ID = /^keylog1:[0-9a-f]{64}$/
 const STATEMENT_ID = /^stmt1:[0-9a-f]{64}$/
+const TREE_ID = /^tree1:[0-9a-f]{64}$/
 
 /**
  * A name inside a release that a person reads before they approve: at most 512 characters and no control
@@ -87,7 +107,12 @@ function name(value: unknown): value is string {
 function decodeRelease(bytes: Uint8Array): Release {
   const r = decodeRecord(bytes) as unknown as Release
   const keys = Object.keys(r)
-  const expectedKeys = 10 + (r.policyVersion !== undefined ? 1 : 0) + (r.resolves !== undefined ? 1 : 0)
+  const expectedKeys =
+    10 +
+    (r.policyVersion !== undefined ? 1 : 0) +
+    (r.policyRotation !== undefined ? 1 : 0) +
+    (r.sourceTree !== undefined ? 1 : 0) +
+    (r.resolves !== undefined ? 1 : 0)
   const validSigners =
     Array.isArray(r.signers) &&
     r.signers.length > 0 &&
@@ -122,7 +147,12 @@ function decodeRelease(bytes: Uint8Array): Release {
     (r.sequence === 0) !== (r.previous === null) ||
     (r.previous !== null && (typeof r.previous !== 'string' || !STATEMENT_ID.test(r.previous))) ||
     !name(r.policy) ||
-    (r.policyVersion !== undefined && (!Number.isSafeInteger(r.policyVersion) || r.policyVersion < 1)) ||
+    (r.policyVersion !== undefined && (!Number.isSafeInteger(r.policyVersion) || r.policyVersion < 2)) ||
+    (r.policyRotation !== undefined &&
+      (r.policyVersion === undefined ||
+        typeof r.policyRotation !== 'string' ||
+        !STATEMENT_ID.test(r.policyRotation))) ||
+    (r.sourceTree !== undefined && (typeof r.sourceTree !== 'string' || !TREE_ID.test(r.sourceTree))) ||
     (r.resolves !== undefined &&
       (!Array.isArray(r.resolves) ||
         r.resolves.length !== 2 ||
@@ -146,22 +176,39 @@ export async function verifyRelease(
     policy: OwnerPolicy
     /** The last release that this reader accepted for the branch. */
     checkpoint?: { id: string; sequence: number }
-    /** What the reader holds: the release must name this package and this source. */
-    expected?: { manifest?: string; commit?: { algorithm: 'sha1' | 'sha256'; id: string } }
+    /**
+     * What the reader holds or asked for: the release must name this project, this branch, this package and this
+     * source. A reader that found the release through a list of another party (a venue, a node) gives the
+     * project and the branch that it asked for: the signatures alone do not say which project a release is of.
+     */
+    expected?: {
+      project?: string
+      branch?: string
+      manifest?: string
+      commit?: { algorithm: 'sha1' | 'sha256'; id: string }
+      sourceTree?: string
+    }
   },
 ): Promise<ReleaseCheck> {
   if (bytes.byteLength > MAX_RELEASE_BYTES)
     return { status: 'invalid', reason: 'The release record is too large.', freshness: 'unknown' }
   const id = await recordId('stmt1', bytes)
   const required = options.policy.requiredSuites ?? []
-  if (
-    !Number.isSafeInteger(options.policy.threshold) ||
-    options.policy.threshold < 1 ||
-    options.policy.threshold > options.policy.owners.length ||
-    new Set(options.policy.owners).size !== options.policy.owners.length ||
-    required.some((suite) => !(KEY_TYPES as readonly string[]).includes(suite))
-  )
+  // The ID is no field of the content. A field with the value undefined counts as absent.
+  if (policyProblem({ ...options.policy, id: undefined }) !== undefined)
     return { status: 'invalid', reason: 'The ownership policy is not valid.', id, freshness: 'unknown' }
+  // A checkpoint comes from a file of the reader. With a sequence that is no whole number, each comparison of
+  // sequences is false, and a release at any sequence would count as the next one.
+  const point = options.checkpoint
+  if (
+    point !== undefined &&
+    (point === null ||
+      typeof point !== 'object' ||
+      typeof point.id !== 'string' ||
+      !Number.isSafeInteger(point.sequence) ||
+      point.sequence < 0)
+  )
+    return { status: 'invalid', reason: 'The checkpoint of the reader is not valid.', id, freshness: 'unknown' }
   // Verify before parse: check each signature over the raw bytes, with a key that is a device of the person.
   const good: { person: string; key: string }[] = []
   let unknown: string | undefined
@@ -221,29 +268,64 @@ export async function verifyRelease(
     if (!cp) return 'unknown'
     if (release.sequence === cp.sequence) return id === cp.id ? 'same' : 'conflict'
     if (release.sequence < cp.sequence) return 'rollback'
-    return release.sequence === cp.sequence + 1 && release.previous === cp.id ? 'next' : 'newer'
+    if (release.sequence > cp.sequence + 1) return 'jump'
+    if (release.previous === cp.id) return 'next'
+    // The release follows another release at the sequence of the checkpoint. It ends the conflict only when it
+    // names both that release and the checkpoint.
+    const resolves = release.resolves
+    return resolves && resolves.includes(cp.id) && resolves.includes(release.previous!) ? 'resolved' : 'fork'
   })()
   const base = { id, manifest: release.manifest, freshness }
+  if (options.expected?.project !== undefined && release.project !== options.expected.project)
+    return { status: 'invalid', reason: 'The release is of another project.', ...base }
+  if (options.expected?.branch !== undefined && release.branch !== options.expected.branch)
+    return { status: 'invalid', reason: 'The release is of another branch.', ...base }
   if (options.expected?.manifest !== undefined && release.manifest !== options.expected.manifest)
     return { status: 'invalid', reason: 'The release names another package.', ...base }
   const commit = options.expected?.commit
   if (commit && (release.commit.algorithm !== commit.algorithm || release.commit.id !== commit.id))
     return { status: 'invalid', reason: 'The release names another source commit.', ...base }
-  if (release.policy !== options.policy.id)
-    return { status: 'invalid', reason: 'The release claims another ownership policy.', ...base }
-  if (options.policy.version !== undefined && (release.policyVersion ?? 0) < options.policy.version)
+  if (options.expected?.sourceTree !== undefined && release.sourceTree !== options.expected.sourceTree)
+    return { status: 'invalid', reason: 'The release names another source tree.', ...base }
+  // This rule needs no policy, so it comes before the check of the version: a forged newer version cannot make it
+  // `cannot-verify`. It is for a release at the next sequence or below. A reader that is two or more releases
+  // behind gets `jump`: the release can be good, and the reader must walk the releases between first.
+  if (
+    release.resolves &&
+    options.checkpoint &&
+    release.sequence <= options.checkpoint.sequence + 1 &&
+    !release.resolves.includes(options.checkpoint.id)
+  )
+    return {
+      status: 'invalid',
+      reason: 'A conflict resolution must name the last accepted checkpoint alongside the competing tip.',
+      ...base,
+      freshness: 'conflict',
+    }
+  // The genesis policy is version 1 and has no version field.
+  const releaseVersion = release.policyVersion ?? 1
+  const policyVersion = options.policy.version ?? 1
+  // No approval: the reader must get the rotation records to the newer policy first.
+  if (releaseVersion > policyVersion)
+    return {
+      status: 'cannot-verify',
+      reason: 'The release is under a newer version of the ownership policy than this reader holds.',
+      ...base,
+    }
+  if (releaseVersion < policyVersion)
     return {
       status: 'invalid',
       reason: 'The release rolls back the ownership policy version.',
       ...base,
       freshness: 'rollback',
     }
-  if (release.resolves && options.checkpoint && !release.resolves.includes(options.checkpoint.id))
+  if (release.policy !== options.policy.id)
+    return { status: 'invalid', reason: 'The release claims another ownership policy.', ...base }
+  if (options.policy.requireSourceTree === true && release.sourceTree === undefined)
     return {
       status: 'invalid',
-      reason: 'A conflict resolution must name the last accepted checkpoint alongside the competing tip.',
+      reason: 'The ownership policy needs a digest of the source tree, and the release has none.',
       ...base,
-      freshness: 'conflict',
     }
   const approved = new Set<string>()
   for (const { person, keylog } of release.signers) {
@@ -269,7 +351,12 @@ export async function verifyRelease(
     )
     if (complete) approved.add(person)
   }
-  if (approved.size >= options.policy.threshold) return { status: 'verified', ...base }
+  if (approved.size >= options.policy.threshold) {
+    // This reader cannot check an attestation yet, so such a policy never gives `verified`.
+    if (options.policy.requireAttested === true)
+      return { status: 'cannot-verify', reason: 'This reader cannot check that the keys are attested.', ...base }
+    return { status: 'verified', ...base }
+  }
   if (unknown) return { status: 'cannot-verify', reason: unknown, ...base }
   return { status: 'invalid', reason: `${approved.size} of ${options.policy.threshold} owners approved it.`, ...base }
 }

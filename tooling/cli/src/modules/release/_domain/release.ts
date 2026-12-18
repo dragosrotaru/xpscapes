@@ -1,4 +1,4 @@
-import type { OwnerPolicy, Release } from '../../../deps.ts'
+import type { OwnerPolicy, Release, ReleaseCheck } from '../../../deps.ts'
 import { plain } from '../../shared/_domain/plain.ts'
 
 /** What a new release names. The owners approve exactly these facts. */
@@ -54,6 +54,8 @@ export function describe(release: Release, id: string, title: string | undefined
     `  Previous  ${release.previous === null ? 'none: this is the first release' : plain(release.previous)}`,
     `  Policy    ${policy.threshold} of ${policy.owners.length} owners (${plain(policy.id)})`,
     ...(release.policyVersion === undefined ? [] : [`  Policy version  ${release.policyVersion}`]),
+    ...(release.policyRotation === undefined ? [] : [`  Policy change   ${plain(release.policyRotation)}`]),
+    ...(release.sourceTree === undefined ? [] : [`  Source tree     ${plain(release.sourceTree)}`]),
     ...(release.resolves
       ? [`  Resolves a conflict of  ${release.resolves.map((item) => plain(item)).join(' and ')}`]
       : []),
@@ -77,4 +79,30 @@ export function claimProblem(
   if (release.policyVersion !== expected.policy.version)
     return 'The release names another version of the ownership policy.'
   return undefined
+}
+
+/**
+ * A plain sentence for each freshness answer of `verifyRelease`. Freshness compares a release with the last
+ * release that this person accepted for the branch.
+ */
+export const FRESHNESS: Record<ReleaseCheck['freshness'], string> = {
+  unknown: 'You accepted no release of this branch before, so this check cannot tell if it is the newest.',
+  same: 'This is the release that you accepted last.',
+  next: 'This is the next release after the one that you accepted.',
+  resolved:
+    'This is the next release after the one that you accepted. It ends a conflict: it names the release that you ' +
+    'accepted and the other release with the same number.',
+  jump: 'The release is not the next one after the release that you accepted: it skips releases.',
+  fork: 'The release is not the next one after the release that you accepted: it follows another release.',
+  rollback: 'The release is older than the release that you accepted.',
+  conflict: 'The release is another release with the number of the release that you accepted: a conflict.',
+}
+
+/**
+ * True when a person with a checkpoint can take the release: `same`, `next` or `resolved`. With no checkpoint
+ * the only answer is `unknown`, and the person decides alone.
+ */
+export function acceptedFreshness(freshness: ReleaseCheck['freshness'], checkpoint: boolean): boolean {
+  if (!checkpoint) return freshness === 'unknown'
+  return freshness === 'same' || freshness === 'next' || freshness === 'resolved'
 }

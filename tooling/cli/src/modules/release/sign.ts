@@ -28,7 +28,7 @@ import { plain } from '../shared/_domain/plain.ts'
 import { PERSON } from '../shared/_domain/shape.ts'
 import { jsonText, readJson, readLimited, writeNew, writeWhole } from '../shared/_services/files.ts'
 import { report } from '../shared/_services/io.ts'
-import { claimProblem, describe, nextRelease, suitesOf } from './_domain/release.ts'
+import { FRESHNESS, acceptedFreshness, claimProblem, describe, nextRelease, suitesOf } from './_domain/release.ts'
 import { proofFromJson, proofToJson, type Proof } from './_schemas/proof.ts'
 import { listChanges, markRelease } from './_services/changes.ts'
 import { sourceCommit } from './_services/source.ts'
@@ -109,6 +109,17 @@ function checkPolicy(policy: OwnerPolicy, me: string): OwnerPolicy {
     )
   if (!policy.owners.includes(me))
     throw new Failure('You are not an owner of this project, so you cannot approve a release.')
+  // A reader refuses each release under these rules that this tool can make, so no key signs one.
+  if (policy.requireAttested === true)
+    throw new Failure(
+      'The ownership policy needs attested keys, and this version of the tool cannot check an attestation. ' +
+        'It cannot approve a release under this policy.',
+    )
+  if (policy.requireSourceTree === true)
+    throw new Failure(
+      'The ownership policy needs a digest of the source tree, and this version of the tool cannot make one. ' +
+        'It cannot approve a release under this policy.',
+    )
   return policy
 }
 
@@ -346,20 +357,24 @@ async function countersign(args: Args, env: Env): Promise<number> {
   const checkpoint = saved && { id: saved.id, sequence: saved.sequence }
   const options = { logs: states, policy, ...(checkpoint ? { checkpoint } : {}), expected: { manifest } }
   const before = await verifyRelease(proof.bytes, proof.signatures, { ...options, policy: { ...policy, threshold: 1 } })
+  // A `cannot-verify` answer is no approval: the person gets what is missing first, then approves.
+  if (before.status === 'cannot-verify')
+    throw new Failure(`This computer cannot check this release: ${before.reason} Do not approve it yet.`, EXIT.unknown)
   if (before.status !== 'verified')
-    throw new Failure(
-      `No owner that you know approved this release of this package: ${before.reason}`,
-      before.status === 'cannot-verify' ? EXIT.unknown : EXIT.failed,
-    )
+    throw new Failure(`No owner that you know approved this release of this package: ${before.reason}`, EXIT.failed)
   const release = decodeRecord(proof.bytes) as unknown as Release
-  if (saved && before.freshness === 'newer')
+  if (saved && before.freshness === 'jump')
     throw new Failure(
-      `You accepted release ${saved.sequence} of this branch, and this is release ${release.sequence}. ` +
-        'Check each release between them first: xpscapes verify <package> --proof <file> --accept. Then approve this one.',
+      `${FRESHNESS.jump} You accepted release ${saved.sequence} of this branch, and this is release ` +
+        `${release.sequence}. Check each release between them first: xpscapes verify <package> --proof <file> ` +
+        '--accept. Then approve this one.',
     )
-  if (checkpoint && before.freshness !== 'next' && before.freshness !== 'same')
+  if (checkpoint && !acceptedFreshness(before.freshness, true))
+    throw new Failure(`${FRESHNESS[before.freshness]} Do not approve it.`)
+  // This tool cannot compute the digest of a source tree yet, so it cannot check the one that the release names.
+  if (release.sourceTree !== undefined)
     throw new Failure(
-      `This release does not follow the release that you accepted (${before.freshness}). Do not approve it.`,
+      'The release names a digest of the source tree, and this version of the tool cannot check it. Do not approve it.',
     )
   const problem = claimProblem(release, { project: project.project, branch: project.branch, policy })
   if (problem) throw new Failure(`${problem} Do not approve it.`)

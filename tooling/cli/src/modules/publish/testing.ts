@@ -5,7 +5,7 @@
  * - a key log with `verifyLog`, and `compareLogs` of the sent log against the stored one;
  * - a request for a repository: exactly ten fields, its own origin, a time in the clock window, the policy ID by
  *   the rule, each owner registered, and a signature of a device at the named head;
- * - an upload ticket for one repository and one manifest, used once;
+ * - an upload ticket for one repository and one manifest, used once, and only for release 0 or the next release;
  * - a release against the PINNED policy with the last release as checkpoint: first, next or same only, and with
  *   Git, a commit that is on the branch.
  *
@@ -182,6 +182,11 @@ async function readBody(request: IncomingMessage, limit: number): Promise<Buffer
 /** The policy of a request for a repository: known fields only, and the ID by the rule. */
 function pinnedPolicy(input: unknown): OwnerPolicy {
   let policy: OwnerPolicy
+  // The real node reads only these fields (apps/node, parseAndVerifyPolicy). The stand-in takes no more.
+  if (input && typeof input === 'object' && !Array.isArray(input))
+    for (const key of Object.keys(input))
+      if (!['id', 'owners', 'threshold', 'version', 'requiredSuites'].includes(key))
+        refuse(400, `Unexpected policy field: ${key}`)
   try {
     policy = readPolicy(input)
   } catch (error) {
@@ -411,7 +416,13 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
   }
 
   async function uploadTicket(repo: FakeRepo, body: unknown): Promise<Reply> {
-    const { check } = await verifyPinned(repo, readProof(body))
+    // As the real node: only a proof of release 0 for an empty branch, or of the next release, opens an upload.
+    const last = repo.releases.at(-1)
+    const { check, claim } = await verifyPinned(repo, readProof(body), last && { id: last.id, sequence: last.sequence })
+    if (!last) {
+      if (claim.sequence !== 0 || claim.previous !== null)
+        refuse(409, 'Package upload requires a fresh sequence 0 proof (previous: null).')
+    } else if (check.freshness !== 'next') refuse(409, `Package upload refused (${check.freshness}).`)
     const manifestHex = check.manifest.slice('sha256:'.length)
     const upload = randomBytes(16).toString('hex')
     const expiresAt = now().getTime() + TICKET_LIFE

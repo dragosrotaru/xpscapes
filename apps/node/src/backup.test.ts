@@ -98,8 +98,7 @@ describe('node expressions ?summary=1 and SHA-256 verified backup/restore', () =
     const project = 'project1:' + 'a'.repeat(64)
     const releaseBranch = 'branch1:' + 'b'.repeat(64)
     const policy = {
-      version: 1,
-      id: await computePolicyId({ version: 1, owners: [person], threshold: 1 }),
+      id: await computePolicyId({ owners: [person], threshold: 1 }),
       owners: [person],
       threshold: 1,
     }
@@ -161,7 +160,6 @@ describe('node expressions ?summary=1 and SHA-256 verified backup/restore', () =
       previous: null,
       sequence: 0,
       policy: policy.id,
-      policyVersion: 1,
       signers: [{ person, keylog: head }],
     }
     const relBytes = encodeRelease(rel0)

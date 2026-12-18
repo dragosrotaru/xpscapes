@@ -73,7 +73,6 @@ describe('Slice 3 Old-Branch Publish Invariant (Test #11 — Aurora at pinned M1
       const project = 'project1:xpscapes'
       const branch = 'branch1:aurora'
       const policyBody = {
-        version: 1,
         owners: [person],
         threshold: 1,
         requiredSuites: [HYBRID],
@@ -92,7 +91,6 @@ describe('Slice 3 Old-Branch Publish Invariant (Test #11 — Aurora at pinned M1
         previous: null,
         sequence: 0,
         policy: policy.id,
-        policyVersion: 1,
         signers: [{ person, keylog: log.state.head }],
       }
       const bytes = encodeRelease(release)

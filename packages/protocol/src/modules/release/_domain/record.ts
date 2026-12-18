@@ -1,7 +1,7 @@
 /**
  * The bytes of a signed record, encoded in Layer 0 `csexp1` (Typed Canonical S-Expressions).
  * A record is signed and hashed as these exact bytes, never as a reading of them.
- * Whole numbers only, text in Unicode form NFC, keys sorted lexicographically with strict canonicality.
+ * Whole numbers only, text in Unicode form NFC, keys sorted by their UTF-8 bytes with strict canonicality.
  */
 import {
   canonicalToJson,

@@ -54,9 +54,25 @@ export const cInt = (value: bigint): CanonicalValue => ({ kind: 'int', value })
 export const cBool = (value: boolean): CanonicalValue => ({ kind: 'bool', value })
 export const cNull = (): CanonicalValue => ({ kind: 'null' })
 
+/**
+ * Compares two texts in the order of their UTF-8 bytes. That order is the order of the code points. The operator `<`
+ * on JavaScript texts compares UTF-16 units, and gives another order when a text mixes U+E000 to U+FFFF with
+ * U+10000 and above. A verifier in another language compares the bytes, so the encoder and the decoder use this.
+ */
+export function compareUtf8(a: string, b: string): number {
+  let i = 0
+  while (i < a.length && i < b.length) {
+    const x = a.codePointAt(i)!
+    const y = b.codePointAt(i)!
+    if (x !== y) return x < y ? -1 : 1
+    i += x > 0xffff ? 2 : 1
+  }
+  return a.length === b.length ? 0 : a.length < b.length ? -1 : 1
+}
+
 /** Build a canonical tagged record `(tag (k1 v1) (k2 v2) ...)` with keys sorted by UTF-8 bytes and no duplicates. */
 export function cRecord(tag: string, fields: Readonly<Record<string, CanonicalValue>>): CanonicalValue {
-  const keys = Object.keys(fields).toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0))
+  const keys = Object.keys(fields).toSorted(compareUtf8)
   const items: CanonicalValue[] = [cSym(tag)]
   for (const key of keys) items.push(cList([cKw(key), fields[key]!]))
   return cList(items)
@@ -235,7 +251,7 @@ export function decodeCanonical(
   return root
 }
 
-/** Read and validate a canonical tagged record `(tag (k1 v1) ...)` checking strictly sorted unique keys. */
+/** Read and validate a canonical tagged record `(tag (k1 v1) ...)` checking unique keys in the order of their UTF-8 bytes. */
 export function readCanonicalRecord(
   value: CanonicalValue,
   expectedTag?: string,
@@ -255,7 +271,7 @@ export function readCanonicalRecord(
       throw new Error('Malformed record field pair.')
     }
     const key = entry.items[0]!.value
-    if (prevKey !== null && !(prevKey < key)) {
+    if (prevKey !== null && compareUtf8(prevKey, key) >= 0) {
       throw new Error(`Non-canonical or duplicate record key "${key}".`)
     }
     prevKey = key

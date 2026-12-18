@@ -230,7 +230,6 @@ describe('Adversarial Security, Exploit & Performance Stress Suite', () => {
     const logs = new Map([[alice.person, alice]])
     const policy = {
       id: 'policy1:pq-owner',
-      version: 2,
       owners: [alice.person],
       threshold: 1,
       requiredSuites: ['sk-ssh-ed25519@openssh.com', 'ssh-mldsa44-ed25519@openssh.com'],
@@ -245,7 +244,6 @@ describe('Adversarial Security, Exploit & Performance Stress Suite', () => {
       previous: null,
       sequence: 0,
       policy: policy.id,
-      policyVersion: 2,
       signers: [{ person: alice.person, keylog: alice.head }],
     }
     const bytes = encodeRelease(rel)

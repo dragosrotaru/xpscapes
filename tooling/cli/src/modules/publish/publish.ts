@@ -18,7 +18,7 @@ import { EXIT, Failure, reason, wrongUse } from '../shared/_domain/failure.ts'
 import { readJson, readLimited } from '../shared/_services/files.ts'
 import { report } from '../shared/_services/io.ts'
 import { freshnessProblem, readClaim, type Claim } from './_domain/claim.ts'
-import { GIT_BRANCH, REPO_CREATE_NAMESPACE, repoCreateBytes, repoName } from './_domain/request.ts'
+import { GIT_BRANCH, REPO_CREATE_NAMESPACE, nodePolicyProblem, repoCreateBytes, repoName } from './_domain/request.ts'
 import { currentBranch, pushSigned, readSource } from './_services/git.ts'
 import { nodeClient, onNode, plain, type Entry, type NodeClient, type Repo } from './_services/node.ts'
 
@@ -79,6 +79,8 @@ async function checkLocal(env: Env, packageFile: string, proofFile: string): Pro
   const person = identity.config.person
   if (!policy.owners.includes(person))
     throw new Failure('You are not an owner in the policy of xpscapes.json. An owner of the Scape publishes it.')
+  const unsent = nodePolicyProblem(policy)
+  if (unsent) throw new Failure(unsent)
   let name: string
   try {
     name = repoName(project.repo)
@@ -122,7 +124,9 @@ async function checkLocal(env: Env, packageFile: string, proofFile: string): Pro
     // The next step depends on what is missing: a key log, an approval, or a new release.
     const next =
       check.status === 'cannot-verify'
-        ? 'Add each owner with xpscapes contact add, then run the command again.'
+        ? /newer version of the ownership policy|attested/.test(check.reason ?? '')
+          ? 'This version of the tool cannot publish this release.'
+          : 'Add each owner with xpscapes contact add, then run the command again.'
         : /^\d+ of \d+ owners approved it\.$/.test(check.reason ?? '')
           ? 'Send the package and the proof to the other owners. Each one runs: xpscapes sign --proof <file> --package <file>'
           : 'Sign the release again with xpscapes sign.'

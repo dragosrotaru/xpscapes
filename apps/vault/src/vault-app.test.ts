@@ -217,7 +217,7 @@ describe('apps/vault local companion & end-to-end node integration', () => {
     expect((await authedPost(bobVault, '/api/identity/register-node', { nodeUrl: node.url })).status).toBe(200)
 
     // 2. Alice creates repo on apps/node, pushes signed Git commit, uploads via body-authorized ticket, and publishes release 0.
-    const policyBody = { owners: [alicePerson], threshold: 1, version: 1 }
+    const policyBody = { owners: [alicePerson], threshold: 1 }
     const policy = { id: await computePolicyId(policyBody), ...policyBody }
     const project = 'project1:11111111111111111111111111111111'
     const releaseBranch = 'branch1:main'
@@ -283,7 +283,6 @@ describe('apps/vault local companion & end-to-end node integration', () => {
       previous: null,
       sequence: 0,
       policy: policy.id,
-      policyVersion: 1,
       signers: [{ person: alicePerson, keylog: aliceHead }],
     }
     const rel0Bytes = encodeRelease(rel0)

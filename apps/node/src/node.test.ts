@@ -243,7 +243,7 @@ describe('xpscapes-node@1 hardened node service', () => {
   })
 
   it('pins policy + node origin on repo-create, blocks attacker policy hijack, enforces git commit + strict freshness + borrow()', async () => {
-    const policyBody = { owners: [alicePerson], threshold: 1, version: 1 }
+    const policyBody = { owners: [alicePerson], threshold: 1 }
     const policyId = await computePolicyId(policyBody)
     const policy = { id: policyId, ...policyBody }
     const project = 'project1:0123456789abcdef0123456789abcdef'
@@ -327,7 +327,6 @@ describe('xpscapes-node@1 hardened node service', () => {
       previous: null,
       sequence: 0,
       policy: policyId,
-      policyVersion: 1,
       signers: [{ person: alicePerson, keylog: aliceHead }],
     }
     const rel0Bytes = encodeRelease(rel0Record)
@@ -357,7 +356,7 @@ describe('xpscapes-node@1 hardened node service', () => {
     expect((await fetch(`${node.url}/mirrors/aurora.git/xpscapes-signers`)).status).toBe(404)
 
     // 4. CLAUDE #1 REGRESSION: Attacker M tries to hijack Alice's repo with a spoofed policy {owners:[Alice,M],threshold:1}.
-    const spoofPolicyBody = { owners: [alicePerson, attackerPerson], threshold: 1, version: 1 }
+    const spoofPolicyBody = { owners: [alicePerson, attackerPerson], threshold: 1 }
     const spoofPolicyId = await computePolicyId(spoofPolicyBody)
     const hijackRecord: Release = {
       v: 1,
@@ -369,7 +368,6 @@ describe('xpscapes-node@1 hardened node service', () => {
       previous: null,
       sequence: 0,
       policy: spoofPolicyId,
-      policyVersion: 1,
       signers: [{ person: attackerPerson, keylog: attackerHead }],
     }
     const hijackBytes = encodeRelease(hijackRecord)
@@ -689,7 +687,7 @@ describe('xpscapes-node@1 hardened node service', () => {
     }
 
     // P1: Alice has an sk-* hardware key on her head, so signing repo-create with her plain ed25519 git key is REFUSED (403).
-    const policyBody = { owners: [alicePerson], threshold: 1, version: 1 }
+    const policyBody = { owners: [alicePerson], threshold: 1 }
     const policy = { id: await computePolicyId(policyBody), ...policyBody }
     const p1Bytes = encodeRecord({
       v: 1,
@@ -730,7 +728,7 @@ describe('xpscapes-node@1 hardened node service', () => {
       releaseBranch: 'branch1:main',
       policy,
     })
-    const attackerPolicyBody = { owners: [attackerPerson], threshold: 1, version: 1 }
+    const attackerPolicyBody = { owners: [attackerPerson], threshold: 1 }
     const attackerPolicy = { id: await computePolicyId(attackerPolicyBody), ...attackerPolicyBody }
     const attackerRaceBytes = encodeRecord({
       v: 1,
@@ -826,7 +824,6 @@ describe('xpscapes-node@1 hardened node service', () => {
         previous: null,
         sequence: 0,
         policy: policy.id,
-        policyVersion: 1,
         signers: [{ person: alicePerson, keylog: aliceHead }],
       })
       return {
@@ -866,7 +863,7 @@ describe('xpscapes-node@1 hardened node service', () => {
       ]),
     )
 
-    const policyBody = { owners: [alicePerson], threshold: 1, version: 1 }
+    const policyBody = { owners: [alicePerson], threshold: 1 }
     const policy = { id: await computePolicyId(policyBody), ...policyBody }
     const enc = new TextEncoder()
     const fakeWav = new Uint8Array([0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4])
@@ -928,7 +925,6 @@ describe('xpscapes-node@1 hardened node service', () => {
         previous: null,
         sequence: 0,
         policy: policy.id,
-        policyVersion: 1,
         signers: [{ person: alicePerson, keylog: aliceHead }],
       })
       const res = await fetch(`${node.url}/api/v1/repos/${repoName}/releases`, {

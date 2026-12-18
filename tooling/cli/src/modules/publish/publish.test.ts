@@ -301,6 +301,21 @@ describe('xpscapes publish', () => {
     expect(readFileSync(checkpoint(f), 'utf8')).toBe(saved)
   }, 60_000)
 
+  it('gives no upload ticket for a proof of a release that the node holds already, as the real node', async () => {
+    // The real node (releases-service.ts, verifyFreshUploadProof) takes only a proof of release 0 for a new
+    // branch or of the next release: an old public proof must not open uploads.
+    const served = await fake()
+    const f = await fixture()
+    expect(await publish(f, '--no-git'), errors()).toBe(0)
+    const sent = served.requests.find(is('POST', `${API}/uploads`))!.body
+    const again = await fetch(served.url + `${API}/uploads`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(sent),
+    })
+    expect(again.status).toBe(409)
+  })
+
   it('shows the plan with --dry-run and sends only the health check', async () => {
     const served = await fake()
     const f = await fixture({ git: true })

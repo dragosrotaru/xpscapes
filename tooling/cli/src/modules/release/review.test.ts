@@ -398,7 +398,124 @@ describe('the second owner, after the review', () => {
     expect(readCheckpoint(other.env.home, project.project, project.branch)).toMatchObject({ id: r0.release })
   })
 
-  it('refuses a release whose policy version is not the one of the policy', async () => {
+  it('moves a reader on the other side of a split to the release that ends it, and refuses a fork', async () => {
+    const r0 = await sign()
+    await accept(r0)
+    edit('100\n')
+    const r1a = await sign()
+    const r1aProof = join(t.dir, 'r1a.proof.json')
+    renameSync(r1a.proof, r1aProof)
+    edit('200\n')
+    const r1b = await sign()
+    expect(r1b.sequence).toBe(1)
+    const project = readProjectFile(root)!
+    const policy = project.policy!
+    // A release 2 that the author makes by hand: after r1a, and with `resolves` when it ends the split.
+    async function byHand(name: string, extra: { resolves?: [string, string] }) {
+      const release = {
+        ...nextRelease({
+          project: project.project,
+          branch: project.branch,
+          commit: { algorithm: 'sha1' as const, id: git(t, root, 'rev-parse', 'HEAD') },
+          manifest: r1b.manifest,
+          checkpoint: { id: r1a.release, sequence: 1 },
+          policy,
+          signers: [{ person: me.config.person, keylog: me.state.head }],
+        }),
+        ...extra,
+      }
+      const bytes = encodeRelease(release)
+      const signatures = []
+      for (const key of deviceKeys(me))
+        signatures.push({
+          person: me.config.person,
+          key: key.line,
+          signature: await signChecked(t.env.signer, key, RELEASE_NAMESPACE, bytes),
+        })
+      const file = join(t.dir, name + '.proof.json')
+      writeFileSync(file, jsonText(proofToJson({ bytes, signatures })))
+      return file
+    }
+    const fork = await byHand('fork', {})
+    const end = await byHand('end', { resolves: [r1a.release, r1b.release] })
+
+    // A reader on the side of r1b.
+    const trust = join(other.dir, 'trust.json')
+    writeFileSync(
+      trust,
+      jsonText(trustToJson({ project: project.project, branch: project.branch, policy, logs: [me.log] })),
+    )
+    const reader = (...argv: string[]) => theirs(other.dir, 'verify', ...argv, '--trust', trust)
+    expect(await reader(r0.package, '--proof', r0.proof, '--accept')).toBe(0)
+    expect(await reader(r1b.package, '--proof', r1b.proof, '--accept')).toBe(0)
+    other.takeOut()
+    other.takeErr()
+    expect(await reader(r1b.package, '--proof', fork, '--accept', '--json')).toBe(1)
+    expect(JSON.parse(other.takeOut())).toMatchObject({ status: 'invalid', accepted: false })
+    expect(other.takeErr()).toContain('it follows another release')
+    expect(readCheckpoint(other.env.home, project.project, project.branch)).toMatchObject({ id: r1b.release })
+    expect(await reader(r1b.package, '--proof', end, '--accept', '--json')).toBe(0)
+    expect(JSON.parse(other.takeOut())).toMatchObject({ status: 'verified', freshness: 'resolved', accepted: true })
+    expect(readCheckpoint(other.env.home, project.project, project.branch)).toMatchObject({ sequence: 2 })
+  }, 120_000)
+
+  it('approves the release that ends a split in the second form, and refuses a fork and a jump', async () => {
+    await shared()
+    const project = readProjectFile(root)!
+    const policy = project.policy!
+    const pack = join(root, 'releases')
+    expect(await mine(root, 'pack', '--out', join(pack, 'split.scape'), '--json')).toBe(0)
+    const manifest = JSON.parse(t.takeOut()).manifest as string
+    const theirs1 = 'stmt1:' + 'a'.repeat(64)
+    const mine1 = 'stmt1:' + 'b'.repeat(64)
+    // The second owner accepted release 1 `mine1`. The author made release 2 after the other release 1.
+    writeCheckpoint(other.env.home, project.project, project.branch, {
+      ...sample(1, 'b'),
+      policy: policy.id,
+    })
+    async function byHand(name: string, sequence: number, extra: { resolves?: [string, string] }) {
+      const release = {
+        ...nextRelease({
+          project: project.project,
+          branch: project.branch,
+          commit: { algorithm: 'sha1' as const, id: git(t, root, 'rev-parse', 'HEAD') },
+          manifest,
+          checkpoint: { id: theirs1, sequence: sequence - 1 },
+          policy,
+          signers: [
+            { person: me.config.person, keylog: me.state.head },
+            { person: you.config.person, keylog: you.state.head },
+          ],
+        }),
+        ...extra,
+      }
+      const bytes = encodeRelease(release)
+      const signatures = []
+      for (const key of deviceKeys(me))
+        signatures.push({
+          person: me.config.person,
+          key: key.line,
+          signature: await signChecked(t.env.signer, key, RELEASE_NAMESPACE, bytes),
+        })
+      writeFileSync(join(pack, name + '.proof.json'), jsonText(proofToJson({ bytes, signatures })))
+    }
+    await byHand('fork', 2, {})
+    await byHand('jump', 3, {})
+    await byHand('end', 2, { resolves: [theirs1, mine1] })
+    share()
+    const scape = local('split.scape')
+    expect(await inCopy('sign', '--proof', local('fork.proof.json'), '--package', scape, '--json')).toBe(1)
+    expect(other.takeErr()).toContain('it follows another release. Do not approve it.')
+    expect(await inCopy('sign', '--proof', local('jump.proof.json'), '--package', scape, '--json')).toBe(1)
+    expect(other.takeErr()).toContain('it skips releases.')
+    expect(
+      await inCopy('sign', '--proof', local('end.proof.json'), '--package', scape, '--json'),
+      other.takeErr(),
+    ).toBe(0)
+    expect(JSON.parse(other.takeOut())).toMatchObject({ complete: true, changed: true })
+  }, 120_000)
+
+  it('answers cannot verify for a release under a newer policy version, and refuses version 1', async () => {
     await shared()
     const project = readProjectFile(root)!
     const policy = project.policy!
@@ -418,7 +535,7 @@ describe('the second owner, after the review', () => {
           { person: you.config.person, keylog: you.state.head },
         ],
       }),
-      policyVersion: 1,
+      policyVersion: 2,
     }
     const bytes = encodeRelease(release)
     const signatures = []
@@ -430,7 +547,73 @@ describe('the second owner, after the review', () => {
       })
     writeFileSync(join(pack, 'odd.proof.json'), jsonText(proofToJson({ bytes, signatures })))
     share()
-    expect(await inCopy('sign', '--proof', local('odd.proof.json'), '--package', local('odd.scape'))).toBe(1)
-    expect(other.takeErr()).toContain('another version of the ownership policy')
+    // No approval: the reader must get the change of the policy first. Exit code 3 is cannot verify.
+    expect(await inCopy('sign', '--proof', local('odd.proof.json'), '--package', local('odd.scape'))).toBe(3)
+    expect(other.takeErr()).toContain(
+      'This computer cannot check this release: The release is under a newer version of the ownership policy',
+    )
+
+    // Version 1 has one form, the absent field: a release that names it is not a release.
+    const one = encodeRelease({ ...release, policyVersion: 1 })
+    const oneSignatures = []
+    for (const key of deviceKeys(me))
+      oneSignatures.push({
+        person: me.config.person,
+        key: key.line,
+        signature: await signChecked(t.env.signer, key, RELEASE_NAMESPACE, one),
+      })
+    writeFileSync(join(pack, 'one.proof.json'), jsonText(proofToJson({ bytes: one, signatures: oneSignatures })))
+    share()
+    expect(await inCopy('sign', '--proof', local('one.proof.json'), '--package', local('odd.scape'))).toBe(1)
+    expect(other.takeErr()).toContain('The record does not have the fields of a release.')
+  })
+
+  it('refuses to approve a release that names a source tree, which this tool cannot check', async () => {
+    await shared()
+    const project = readProjectFile(root)!
+    const policy = project.policy!
+    const pack = join(root, 'releases')
+    expect(await mine(root, 'pack', '--out', join(pack, 'tree.scape'), '--json')).toBe(0)
+    const manifest = JSON.parse(t.takeOut()).manifest as string
+    const release = {
+      ...nextRelease({
+        project: project.project,
+        branch: project.branch,
+        commit: { algorithm: 'sha1' as const, id: git(t, root, 'rev-parse', 'HEAD') },
+        manifest,
+        policy,
+        signers: [
+          { person: me.config.person, keylog: me.state.head },
+          { person: you.config.person, keylog: you.state.head },
+        ],
+      }),
+      sourceTree: 'tree1:' + '3'.repeat(64),
+    }
+    const bytes = encodeRelease(release)
+    const signatures = []
+    for (const key of deviceKeys(me))
+      signatures.push({
+        person: me.config.person,
+        key: key.line,
+        signature: await signChecked(t.env.signer, key, RELEASE_NAMESPACE, bytes),
+      })
+    writeFileSync(join(pack, 'tree.proof.json'), jsonText(proofToJson({ bytes, signatures })))
+    share()
+    expect(await inCopy('sign', '--proof', local('tree.proof.json'), '--package', local('tree.scape'))).toBe(1)
+    expect(other.takeErr()).toContain('this version of the tool cannot check it. Do not approve it.')
+  })
+
+  it('signs nothing under a policy that needs attested keys or a source tree', async () => {
+    await shared()
+    const project = readProjectFile(root)!
+    const { id: _, ...content } = project.policy!
+    for (const [rule, said] of [
+      [{ requireAttested: true }, 'needs attested keys'],
+      [{ requireSourceTree: true }, 'needs a digest of the source tree'],
+    ] as const) {
+      writeFileSync(join(copy, 'xpscapes.json'), jsonText({ ...project, policy: makePolicy({ ...content, ...rule }) }))
+      expect(await inCopy('sign', '--allow-dirty')).toBe(1)
+      expect(other.takeErr()).toContain(said)
+    }
   })
 })

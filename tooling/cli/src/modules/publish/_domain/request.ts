@@ -46,12 +46,31 @@ export type RepoCreate = {
   policy: OwnerPolicy
 }
 
+/** The fields of a policy that a node takes today. A node refuses a policy with any other field. */
+const NODE_POLICY_FIELDS: readonly string[] = ['id', 'owners', 'threshold', 'version', 'requiredSuites']
+
+/**
+ * Why a node cannot take this policy, or nothing when it can. The shared rules know more fields (a chain of
+ * policies and rules for each release) than a node reads today. A request that drops such a field gives a
+ * policy whose ID is not the ID of its content, so the tool refuses the policy before any request.
+ */
+export function nodePolicyProblem(policy: OwnerPolicy): string | undefined {
+  const other = Object.keys(policy).filter(
+    (key) => !NODE_POLICY_FIELDS.includes(key) && (policy as Record<string, unknown>)[key] !== undefined,
+  )
+  if (other.length)
+    return `A node does not take an ownership policy with the field ${other.join(', ')} yet. This version of the tool cannot publish under this policy.`
+  return undefined
+}
+
 /**
  * The exact bytes of a request for a repository: a record with exactly ten fields. A record holds no undefined
  * value and the node refuses null, so an absent field of the policy is left out.
  */
 export function repoCreateBytes(request: RepoCreate): Uint8Array {
   const { policy } = request
+  const problem = nodePolicyProblem(policy)
+  if (problem) throw Error(problem)
   const pinned: { [key: string]: Value } = {
     id: policy.id,
     owners: [...policy.owners],
