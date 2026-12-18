@@ -2,6 +2,7 @@
 
 Run `node packages/scape-core/conformance/closure/check.ts` from the project root with Node 24.
 It reads [vectors.json](vectors.json) and needs no network. The Vitest test in [closure.test.ts](../../src/modules/package/_domain/closure.test.ts) reads the same file.
+To make vectors.json again, run `node packages/scape-core/conformance/closure/generate.ts` from the project root, then format the file with oxfmt. The second reader [independent.ts](independent.ts) and `check.ts` then check it.
 
 A closure ID names a borrowed part: an entry or a media file, and what it needs to do the same thing in another Scape. [closure.ts](../../src/modules/package/_domain/closure.ts) computes it.
 The ID is `closure2:` and the SHA-256 of the UTF-8 text `xpscapes:closure2`, one zero byte and the `csexp1` record `closure`. This is the construction of `stmt1:` and `keylog1:`.
