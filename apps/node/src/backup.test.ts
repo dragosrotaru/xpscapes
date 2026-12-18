@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 vi.setConfig({ testTimeout: 20_000 })
 import { startNode, type RunningNode } from './app.ts'
 import { createNodeBackup, restoreNodeBackup, verifyNodeBackup } from './modules/backup/_services/backup-service.ts'
+import { HOST_GRANT_NAMESPACE } from './modules/grants/_domain/grant.ts'
 import { NODE_OPERATOR_NAMESPACE } from './modules/operator/_domain/node-identity.ts'
 import { NODE_TOMBSTONE_NAMESPACE } from './modules/operator/_domain/tombstone.ts'
 import { REPO_CREATE_NAMESPACE } from './modules/repos/_domain/policy.ts'
@@ -477,7 +478,44 @@ describe('node expressions ?summary=1 and SHA-256 verified backup/restore', () =
         ).status,
       ).toBe(201)
 
-      // Snapshot /data via the documented backup.ts CLI tool BEFORE tombstones exist
+      // Register a guest with an active Friend Hosting Grant (seq 0) BEFORE taking the backup
+      const guestSk = testKey('sk-ed25519')
+      const guestEntry0 = await inception([guestSk], [testKey('sk-ed25519')], ['sk-ssh-ed25519@openssh.com'])
+      const guestReg = await fetch(`${live.url}/api/v1/identities`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ log: [{ bytes: encodeB64(guestEntry0.bytes), signatures: guestEntry0.signatures }] }),
+      })
+      expect(guestReg.status).toBe(201)
+      const { person: guestPerson, head: guestHead } = (await guestReg.json()) as { person: string; head: string }
+
+      const grant0Bytes = encodeRecord({
+        v: 1,
+        kind: 'host-grant',
+        sequence: 0,
+        previous: null,
+        hostOperator: opPerson,
+        hostNodeKey: live.nodeKey,
+        guestPerson,
+        maxBytes: 10 * 1024 * 1024,
+        maxRepos: 4,
+        allowPublic: true,
+        allowVault: true,
+        issued: new Date().toISOString(),
+        expires: new Date(Date.now() + 90 * 86_400_000).toISOString(),
+      })
+      const grant0Res = await fetch(`${live.url}/api/v1/grants`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          recordBytesBase64: encodeB64(grant0Bytes),
+          signer: { key: opSk.publicKey, keylog: opHead, signature: opSk.sign(grant0Bytes, HOST_GRANT_NAMESPACE) },
+        }),
+      })
+      expect(grant0Res.status).toBe(201)
+      const grant0Id = ((await grant0Res.json()) as { id: string }).id
+
+      // Snapshot /data via the documented backup.ts CLI tool BEFORE tombstones and grant revocation exist
       const cliBackupDir = join(drillDir, 'cli-backup')
       const createOut = execFileSync(
         process.execPath,
@@ -529,6 +567,35 @@ describe('node expressions ?summary=1 and SHA-256 verified backup/restore', () =
         prevTomb = ((await tRes.json()) as { id: string }).id
       }
 
+      // Revoke the guest's hosting grant (seq 1) AFTER taking the backup -> external /keys pins record seq 1!
+      const grant1Bytes = encodeRecord({
+        v: 1,
+        kind: 'host-grant',
+        sequence: 1,
+        previous: grant0Id,
+        hostOperator: opPerson,
+        hostNodeKey: live.nodeKey,
+        guestPerson,
+        maxBytes: 0,
+        maxRepos: 0,
+        allowPublic: false,
+        allowVault: false,
+        issued: new Date().toISOString(),
+        expires: new Date(Date.now() + 90 * 86_400_000).toISOString(),
+      })
+      expect(
+        (
+          await fetch(`${live.url}/api/v1/grants`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              recordBytesBase64: encodeB64(grant1Bytes),
+              signer: { key: opSk.publicKey, keylog: opHead, signature: opSk.sign(grant1Bytes, HOST_GRANT_NAMESPACE) },
+            }),
+          })
+        ).status,
+      ).toBe(201)
+
       await live.stop()
       live = null
 
@@ -567,6 +634,38 @@ describe('node expressions ?summary=1 and SHA-256 verified backup/restore', () =
       expect(cat.repos).toEqual([])
       const venuesList = (await (await fetch(`${rebooted.url}/api/v1/venues`)).json()) as { venues: unknown[] }
       expect(venuesList.venues).toEqual([])
+
+      // HG-2: Even though restored /data/grants holds pre-revocation seq 0, external /keys high-water (seq 1) MUST block guest writes!
+      const guestPolicy = {
+        id: await policyId({ owners: [guestPerson], threshold: 1 }),
+        owners: [guestPerson],
+        threshold: 1,
+      }
+      const resurrectedRepoBytes = encodeRecord({
+        v: 1,
+        kind: 'repo-create',
+        node: rebooted.origin,
+        issued: new Date().toISOString(),
+        name: 'guest-resurrected',
+        owner: guestPerson,
+        branch: 'main',
+        project: 'project1:' + 'e'.repeat(64),
+        releaseBranch: 'branch1:' + 'f'.repeat(64),
+        policy: guestPolicy,
+      })
+      const blockedWrite = await fetch(`${rebooted.url}/api/v1/repos`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          recordBytesBase64: encodeB64(resurrectedRepoBytes),
+          signer: {
+            key: guestSk.publicKey,
+            keylog: guestHead,
+            signature: guestSk.sign(resurrectedRepoBytes, REPO_CREATE_NAMESPACE),
+          },
+        }),
+      })
+      expect(blockedWrite.status).toBe(403)
     } finally {
       await rebooted?.stop()
       await live?.stop()

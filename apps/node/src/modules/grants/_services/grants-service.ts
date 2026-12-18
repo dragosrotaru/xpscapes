@@ -221,6 +221,20 @@ export class GrantsService {
   }): WriteQuotaAllowance {
     const opPerson = this.operator.getPinnedOperator()
     const stored = this.repo.get(options.person)
+    const extHighWater = this.operator.getGrantHighWater(options.person)
+    // HG-2: Even if `/data/grants/` is rolled back via an older backup or wiped, block writes whenever
+    // the local grant record is missing or behind the externally pinned `/keys` high-water mark!
+    if (
+      extHighWater &&
+      (!stored ||
+        stored.record.sequence < extHighWater.sequence ||
+        (stored.record.sequence === extHighWater.sequence && stored.id !== extHighWater.id))
+    ) {
+      throw new HttpError(
+        403,
+        `Hosting grant for ${options.person} is behind externally pinned high-water mark (seq ${extHighWater.sequence}); writes blocked until current grant or revocation is present.`,
+      )
+    }
     if (!stored) {
       if (this.requireGrants && options.person !== opPerson) {
         throw new HttpError(
