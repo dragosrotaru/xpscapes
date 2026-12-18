@@ -20,7 +20,8 @@ const sshTypes = (() => {
   }
 })()
 const hasSsh = sshTypes.includes('ssh-ed25519')
-const hybridType = sshTypes.find((type) => type === 'ssh-mldsa44-ed25519' || type === 'ssh-mldsa44-ed25519@openssh.com')
+// OpenSSH 10.6 and later write the one name of the hybrid type. The name of OpenSSH 10.5 is refused.
+const hybridType = sshTypes.find((type) => type === 'ssh-mldsa44-ed25519')
 const mlDsa = await hasMlDsa()
 /** A stand-in for ssh-keygen is a Node program. Its first line names this Node, which needs a path with no space. */
 const canStandIn = process.platform !== 'win32' && !/\s/.test(process.execPath)
@@ -96,6 +97,19 @@ describe('the ssh-keygen signer', () => {
     await expect(signChecked(real.signer, key, 'xpscapes-release@1', utf8('a release'))).resolves.toContain(
       'SSH SIGNATURE',
     )
+  })
+
+  it('holds a key only when the file that ssh-keygen signs with is on this computer', () => {
+    const signer = sshKeygenSigner({ vars: {}, terminal: false, io: t.io })
+    const key = t.software('one')
+    // The test signer keeps the private part in memory: only `one.pub` is on the disk.
+    expect(signer.holds(key)).toBe(false)
+    writeFileSync(key.path, 'a private key\n')
+    expect(signer.holds(key)).toBe(true)
+    // A folder is not a key file.
+    const folder = t.publicOnly('folder')
+    mkdirSync(folder.path)
+    expect(signer.holds(folder)).toBe(false)
   })
 
   it.runIf(hasSsh)('says why a key did not sign', async () => {
@@ -182,9 +196,9 @@ describe('the ssh-keygen signer', () => {
   it('refuses a signature that a reader would refuse', async () => {
     const key = t.software('one')
     const other = t.software('two')
-    const wrongKey = { sign: () => t.env.signer.sign(other, 'xpscapes-release@1', utf8('x')) }
+    const wrongKey = { sign: () => t.env.signer.sign(other, 'xpscapes-release@1', utf8('x')), holds: () => true }
     await expect(signChecked(wrongKey, key, 'xpscapes-release@1', utf8('x'))).rejects.toThrow('not good')
-    const wrongPurpose = { sign: () => t.env.signer.sign(key, 'xpscapes-keylog@1', utf8('x')) }
+    const wrongPurpose = { sign: () => t.env.signer.sign(key, 'xpscapes-keylog@1', utf8('x')), holds: () => true }
     await expect(signChecked(wrongPurpose, key, 'xpscapes-release@1', utf8('x'))).rejects.toThrow('another purpose')
     const noTouch = t.hardware('h', 0)
     await expect(signChecked(t.env.signer, noTouch, 'xpscapes-release@1', utf8('x'))).rejects.toThrow('touched')

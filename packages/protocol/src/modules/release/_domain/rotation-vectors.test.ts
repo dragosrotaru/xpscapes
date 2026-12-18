@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { mergeLogs, verifyLog, type LogState, type OfferedLog, type Signed } from '../../identity/_domain/keylog.ts'
+import { KEY_TYPES } from '../../identity/_domain/sshsig.ts'
 import { recordId } from './record.ts'
 import type { OwnerPolicy } from './release.ts'
 import {
@@ -37,6 +38,7 @@ type Vectors = {
     followPolicy: unknown
     check?: { kind: 'rotation' | 'resolve'; record: string; before: Step; held: string[]; answer: unknown }
   }[]
+  refusedLogs: { name: string; about: string; log: { bytes: string; signatures: string[] }[]; reason: string }[]
 }
 
 const vectors = JSON.parse(
@@ -66,6 +68,43 @@ describe('the vectors of a change of owners', { timeout: 120_000 }, () => {
       }
       expect(await slotOf(record)).toBe(r.slot)
     }
+  })
+
+  it('has key logs that verifyLog refuses, each with its reason', async () => {
+    const names = vectors.refusedLogs.map((c) => c.name)
+    expect(new Set(names).size).toBe(names.length)
+    // One case of each rule of an entry: the proof of possession, the rotation keys and the device keys never meet,
+    // one device key one time, the limits of an entry, the limit of a log, the one spelling of a key.
+    for (const prefix of [
+      'an added device with no signature',
+      'the reveal as a device of its entry',
+      'a device twice in a first entry',
+      'an entry with 17 signatures',
+      'a log of 129 entries',
+      'a reveal with a comment',
+    ])
+      expect(
+        names.some((name) => name.startsWith(prefix)),
+        prefix,
+      ).toBe(true)
+    for (const c of vectors.refusedLogs) {
+      const log = c.log.map((entry) => ({ bytes: bytes(entry.bytes), signatures: entry.signatures }))
+      const result = await verifyLog(log)
+      expect([c.name, result.status === 'invalid' ? result.reason : result.status]).toEqual([c.name, c.reason])
+    }
+  })
+
+  it('tells a second reader in its about text the order of the checks, each reason and each known key type', () => {
+    const about = (vectors as unknown as { about: string }).about
+    // Each step (1) to (16) in order, and each reason of a refused log, word for word.
+    let at = -1
+    for (let step = 1; step <= 16; step++) {
+      const next = about.indexOf(`(${step}) `)
+      expect([step, next > at]).toEqual([step, true])
+      at = next
+    }
+    for (const c of vectors.refusedLogs) expect([c.name, about.includes(`"${c.reason}"`)]).toEqual([c.name, true])
+    for (const type of KEY_TYPES) expect(about).toContain(`"${type}"`)
   })
 
   it('has the cases that the specification names', () => {

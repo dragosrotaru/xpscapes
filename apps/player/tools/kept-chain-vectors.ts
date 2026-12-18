@@ -4,8 +4,8 @@
  * Run from the root: node apps/player/tools/kept-chain-vectors.ts, then format the file with oxfmt.
  *
  * A device signs releases 1 to 3 and two forged releases. A rotation removes the device and keeps release 3. The
- * tool checks each case with `verifyRelease` and `chainAfter` before it writes the file. Each run makes other
- * keys, so the bytes of the file change and its tests still hold.
+ * tool checks each case with `verifyRelease` and `chainAfter` before it writes the file. Each key comes from a fixed
+ * seed and an Ed25519 signature has no random part, so two runs give the same file.
  */
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -28,10 +28,10 @@ import { inception, rotation, testKey } from '@xpscapes/protocol/testing'
 const hex = (b: Uint8Array) => Buffer.from(b).toString('hex')
 const bytes = (h: string) => new Uint8Array(Buffer.from(h, 'hex'))
 const suites = ['sk-ssh-ed25519@openssh.com']
-const laptop = testKey('sk-ed25519')
-const device = testKey('sk-ed25519')
-const paper = testKey('sk-ed25519')
-const spare = testKey('sk-ed25519')
+const laptop = testKey('sk-ed25519', 'kept-chain laptop')
+const device = testKey('sk-ed25519', 'kept-chain device')
+const paper = testKey('sk-ed25519', 'kept-chain paper')
+const spare = testKey('sk-ed25519', 'kept-chain spare')
 
 const first = await inception([laptop, device], [paper], suites)
 const before = await verifyLog([first])

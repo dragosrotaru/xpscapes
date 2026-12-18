@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { keyLine } from '@xpscapes/protocol/keylog'
+import { KEYLOG_NAMESPACE, keyLine } from '@xpscapes/protocol/keylog'
 import { decodeRecord } from '@xpscapes/protocol/record'
 import { change, firstPolicy, firstStep, Person, stepOf } from '@xpscapes/protocol/rotation/testing'
 import { testKey } from '@xpscapes/protocol/testing'
@@ -37,8 +37,16 @@ async function device(name: string) {
   const gitSignKeyPath = join(homeDir, 'git')
   execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', gitSignKeyPath])
   const gitKey = keyLine(readFileSync(gitSignKeyPath + '.pub', 'utf8'))
-  // The device used by Git is separate from the hardware key required to sign releases.
-  person.log.push(await person.entryAfter(1, { edit: (entry) => ({ ...entry, devices: [...entry.devices, gitKey] }) }))
+  // The device used by Git is separate from the hardware key required to sign releases. A rotation proves each
+  // device key that it adds: the Git key signs the entry once, after the rotation key.
+  const added = await person.entryAfter(1, { edit: (entry) => ({ ...entry, devices: [...entry.devices, gitKey] }) })
+  added.signatures.push(
+    execFileSync('ssh-keygen', ['-Y', 'sign', '-n', KEYLOG_NAMESPACE, '-f', gitSignKeyPath], {
+      input: added.bytes,
+      stdio: ['pipe', 'pipe', 'ignore'],
+    }).toString(),
+  )
+  person.log.push(added)
   person.nextKeys.push(person.nextKeys[0]!)
   const primaryKeyPath = join(homeDir, 'hardware')
   writeFileSync(primaryKeyPath + '.pub', key.publicKey)

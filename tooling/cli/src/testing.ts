@@ -32,6 +32,7 @@ export function testEnv() {
       if (!sign) throw Error('The test has no key at ' + key.path)
       return sign(bytes, namespace)
     },
+    holds: (key) => keys.has(key.path),
   }
   const env: Env = {
     cwd: dir,
@@ -90,6 +91,12 @@ export function testEnv() {
     software(name: string): KeyFile {
       const key = testKey()
       return addKey(name, key.publicKey, (bytes, namespace) => key.sign(bytes, namespace))
+    },
+    /** Only the public part `keys/<name>.pub` of a hardware key: the signer of the test does not hold it. */
+    publicOnly(name: string): KeyFile {
+      const path = join(dir, 'keys', name)
+      writeFileSync(path + '.pub', testKey('sk-ed25519').publicKey + ' test\n')
+      return readKeyFile(path)
     },
     /** A hybrid post-quantum key. Nothing where this Node has no ML-DSA. */
     async hybrid(name: string): Promise<KeyFile | undefined> {

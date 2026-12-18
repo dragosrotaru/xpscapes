@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { createHash, hash, type Hash } from 'node:crypto'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -133,6 +133,8 @@ interface Context {
   home: string
   idleMs: number
   deadline: number
+  /** The Git calls whose pipes are still open. */
+  running: Set<ChildProcess>
 }
 
 function open(dir: string, options: GitTreeOptions, refusal: GitReadCode): Context {
@@ -167,11 +169,33 @@ function open(dir: string, options: GitTreeOptions, refusal: GitReadCode): Conte
     home,
     idleMs: options.idleMs ?? IDLE_MS,
     deadline: Date.now() + (options.totalMs ?? TOTAL_MS),
+    running: new Set(),
   }
 }
 
 function close(ctx: Context): void {
+  // The reader can end (an error, a fault of the tree) while a Git call still runs: end it and its group.
+  for (const child of ctx.running) kill(child)
+  ctx.running.clear()
   rmSync(ctx.home, { recursive: true, force: true })
+}
+
+/** True where each Git call gets a process group of its own (POSIX). */
+const GROUPS = process.platform !== 'win32'
+
+/**
+ * Ends a Git call with SIGKILL: on POSIX its whole process group (a wrapper script and each child of it), on
+ * Windows the first process only. A group that has ended already is no error.
+ */
+function kill(child: ChildProcess): void {
+  if (GROUPS && child.pid !== undefined)
+    try {
+      process.kill(-child.pid, 'SIGKILL')
+      return
+    } catch {
+      // The group has ended. The first process can still be there as a zombie: kill() below is harmless.
+    }
+  child.kill('SIGKILL')
 }
 
 /** The options before each Git command. Never `-c safe.directory=*`. */
@@ -223,7 +247,12 @@ function start(ctx: Context, args: readonly string[], onStdout: (chunk: Buffer) 
     // The type of the website makes NODE_ENV necessary. The allow-list does not give it to Git.
     env: ctx.env as NodeJS.ProcessEnv,
     stdio: ['pipe', 'pipe', 'pipe'],
+    // On a POSIX system Git starts in a process group of its own, so a stop ends each process that it or a
+    // wrapper script started. On Windows there are no process groups: a stop ends the first process only.
+    detached: GROUPS,
   })
+  ctx.running.add(child)
+  child.once('close', () => ctx.running.delete(child))
   const stderr: Buffer[] = []
   let stderrBytes = 0
   let failure: Error | null = null
@@ -232,9 +261,9 @@ function start(ctx: Context, args: readonly string[], onStdout: (chunk: Buffer) 
   let settle: ((error: Error | null) => void) | null = null
   const stop = (error: Error) => {
     failure ??= error
-    child.kill('SIGKILL')
-    // A program that Git started, or a wrapper script that runs Git as its child, can keep the pipes open after
-    // SIGKILL, so the 'close' event may never come. The reader does not wait for it after a stop.
+    kill(child)
+    // On Windows a program that Git started, or a wrapper script that runs Git as its child, can keep the pipes
+    // open after SIGKILL, so the 'close' event may never come. The reader does not wait for it after a stop.
     child.stdin.destroy()
     child.stdout.destroy()
     child.stderr.destroy()

@@ -11,7 +11,7 @@ import { hasMlDsa } from '@xpscapes/protocol/sshsig'
 import { hybridKey, inception, testKey } from '@xpscapes/protocol/testing'
 
 const HARDWARE = 'sk-ssh-ed25519@openssh.com'
-const HYBRID = 'ssh-mldsa44-ed25519@openssh.com'
+const HYBRID = 'ssh-mldsa44-ed25519'
 /** The source commit that the release names. The release does not prove it against the package. */
 const COMMIT = 'c'.repeat(40)
 

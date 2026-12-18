@@ -31,14 +31,13 @@ export interface HostProbe {
 export const FLOORS = {
   node: [24, 0, 0] as SemVer,
   git: [2, 56, 1] as SemVer,
-  openssh: [10, 5, 0] as SemVer,
+  openssh: [10, 6, 0] as SemVer,
   gitLfs: [3, 8, 1] as SemVer,
   rustc: [1, 80, 0] as SemVer,
 } as const
 
 export const REQUIRED_NODE_PQC = ['ml-kem-1024', 'ml-dsa-65', 'ml-dsa-87', 'slh-dsa-shake-192f'] as const
 export const REQUIRED_SSH_KEYS = ['sk-ssh-ed25519@openssh.com', 'ssh-mldsa44-ed25519'] as const
-export const HYBRID_SSH_KEY_TYPES = ['ssh-mldsa44-ed25519', 'ssh-mldsa44-ed25519@openssh.com'] as const
 
 export function formatVer(v: SemVer): string {
   return `${v[0]}.${v[1]}.${v[2]}`
@@ -145,10 +144,11 @@ export function evaluateHost(probe: HostProbe): {
     })
   }
 
-  // 4. OpenSSH (>= 10.5 for FIDO2 sk-ssh-ed25519 + hybrid PQ ssh-mldsa44-ed25519, with libfido2 provider)
+  // 4. OpenSSH (>= 10.6 for FIDO2 sk-ssh-ed25519 + hybrid PQ ssh-mldsa44-ed25519, with libfido2 provider).
+  // OpenSSH 10.5 wrote the hybrid type under another name, which the protocol refuses.
   const sshVer = parseVersion(probe.openssh)
   const hasSk = probe.sshKeyTypes.includes('sk-ssh-ed25519@openssh.com')
-  const hasHybrid = HYBRID_SSH_KEY_TYPES.some((k) => probe.sshKeyTypes.includes(k))
+  const hasHybrid = probe.sshKeyTypes.includes('ssh-mldsa44-ed25519')
   const missingSshKeys = [
     ...(hasSk ? [] : ['sk-ssh-ed25519@openssh.com']),
     ...(hasHybrid ? [] : ['ssh-mldsa44-ed25519']),

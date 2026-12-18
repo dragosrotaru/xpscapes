@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import type { Args } from '../../shared/args.ts'
 import { Failure } from '../../shared/_domain/failure.ts'
+import { plain } from '../../shared/_domain/plain.ts'
 import { readKeyFile, readPublicFile, type KeyFile } from '../_domain/keys.ts'
 
 /** The device keys that a person names on the command line, for a new identity and for a change of the key log. */
@@ -15,7 +16,7 @@ export type DeviceArgs = {
 
 const NO_RECOVERY = 'Give the public part of a recovery key with --recovery <file>.\n\n'
 
-export const isHybrid = (key: { type: string }) => key.type.startsWith('ssh-mldsa44-ed25519')
+export const isHybrid = (key: { type: string }) => key.type === 'ssh-mldsa44-ed25519'
 
 /**
  * Reads --key, --backup and --pq. A key file in the place of a hardware key is refused unless the person adds
@@ -41,11 +42,22 @@ export function readDeviceArgs(args: Args, cwd: string, usage: string): DeviceAr
   const pq = pqPath ? readKeyFile(at(pqPath)) : undefined
   if (pq && !isHybrid(pq))
     throw new Failure(`${pq.path} has the type ${pq.type}. Give --pq a hybrid key: ssh-keygen -t mldsa44-ed25519.`)
+  // One key twice would sign twice, and the key log refuses an entry that names one device key twice. Keys compare
+  // as key lines: each key has one line. This runs before any key signs.
+  const devices = [primary, ...(backup ? [backup] : []), ...(pq ? [pq] : [])]
+  for (const [place, key] of devices.entries()) {
+    const first = devices.findIndex((other) => other.line === key.line)
+    if (first !== place)
+      throw new Failure(
+        `You gave one device key more than once: ${plain(devices[first]!.path)} and ${plain(key.path)} hold the ` +
+          'same key. Give each device key once (--key, --backup, --pq). Nothing was signed.',
+      )
+  }
   return {
     primary,
     ...(backup ? { backup } : {}),
     ...(pq ? { pq } : {}),
-    devices: [primary, ...(backup ? [backup] : []), ...(pq ? [pq] : [])],
+    devices,
   }
 }
 

@@ -166,6 +166,7 @@ async function fixture(
       signatures++
       return signer.sign(...args)
     },
+    holds: (k) => signer.holds(k),
   }
   return {
     env: { ...t.env, cwd: scape, signer: counted, fetch: globalThis.fetch },

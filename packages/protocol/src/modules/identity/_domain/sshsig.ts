@@ -10,15 +10,16 @@
  *   are inside the signed bytes. `ssh-keygen -Y verify` accepts a signature with no touch; this reader does not,
  *   unless the policy allows it. Only this check makes "a person was present" true.
  * - A hybrid key signs with ML-DSA-44 and Ed25519. Both halves must be good.
+ * - Each key has one form (`readKeyBlob`). A second encoding of the same key is refused where a key line, a key
+ *   blob or a signature is read, so "the same key" is equality of key lines everywhere.
  */
 
 export const SK_ED25519 = 'sk-ssh-ed25519@openssh.com'
 export const SK_P256 = 'sk-ecdsa-sha2-nistp256@openssh.com'
 export const ED25519 = 'ssh-ed25519'
-/** The hybrid post-quantum key of OpenSSH 10.5 (`@openssh.com`) and 10.6+ (standardized name). */
-export const MLDSA44_ED25519 = 'ssh-mldsa44-ed25519@openssh.com'
-export const MLDSA44_ED25519_STD = 'ssh-mldsa44-ed25519'
-export const KEY_TYPES = [ED25519, SK_ED25519, SK_P256, MLDSA44_ED25519, MLDSA44_ED25519_STD] as const
+/** The hybrid post-quantum key (ML-DSA-44 and Ed25519), as OpenSSH 10.6 and later name it. */
+export const MLDSA44_ED25519 = 'ssh-mldsa44-ed25519'
+export const KEY_TYPES = [ED25519, SK_ED25519, SK_P256, MLDSA44_ED25519] as const
 export type KeyType = (typeof KEY_TYPES)[number]
 
 /** The one application of a hardware key that signs XP Scapes records: `ssh-keygen -O application=ssh:xpscapes`. */
@@ -50,6 +51,13 @@ export type Result =
   /** The signature can be good, but this reader cannot check one of its parts, as ML-DSA in an older browser. */
   | { status: 'unsupported'; reason: string }
 
+/**
+ * The name that OpenSSH 10.5 gave the hybrid type. The two names sign the same bytes, so one key would have two
+ * lines. The protocol knows one name and refuses this one with `OLD_HYBRID_TEXT`.
+ */
+const OLD_HYBRID = 'ssh-mldsa44-ed25519@openssh.com'
+const OLD_HYBRID_TEXT = `The key type ${OLD_HYBRID} is not allowed. Make the key again with OpenSSH 10.6 or later.`
+
 const text = new TextEncoder()
 
 class Reader {
@@ -57,12 +65,14 @@ class Reader {
   private at = 0
   private readonly bytes: Uint8Array
   private readonly view: DataView
-  constructor(bytes: Uint8Array) {
+  private readonly what: string
+  constructor(bytes: Uint8Array, what = 'signature') {
     this.bytes = bytes
     this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+    this.what = what
   }
   take(n: number): Uint8Array {
-    if (n < 0 || this.at + n > this.bytes.length) throw new Error('The signature is cut short.')
+    if (n < 0 || this.at + n > this.bytes.length) throw new Error(`The ${this.what} is cut short.`)
     const out = this.bytes.subarray(this.at, this.at + n)
     this.at += n
     return out
@@ -82,7 +92,7 @@ class Reader {
     return this.take(1)[0]!
   }
   end(): void {
-    if (this.at !== this.bytes.length) throw new Error('The signature has bytes after its end.')
+    if (this.at !== this.bytes.length) throw new Error(`The ${this.what} has bytes after its end.`)
   }
 }
 
@@ -139,12 +149,98 @@ function base64(textValue: string): Uint8Array {
   return out
 }
 
-/** The key type and the blob of a `.pub` line: `ssh-ed25519 AAAA... comment`. */
+/** A number from big-endian bytes. */
+function big(bytes: Uint8Array): bigint {
+  let n = 0n
+  for (const byte of bytes) n = (n << 8n) | BigInt(byte)
+  return n
+}
+
+const ED25519_P = 2n ** 255n - 19n
+const P256_P = 2n ** 256n - 2n ** 224n + 2n ** 192n + 2n ** 96n - 1n
+const P256_B = 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604bn
+
+/** The y coordinate of a point of order 8. The 8 points of small order have y = 0, 1, -1 or +-this number. */
+const ED25519_Y8 = 0x5fc536d880238b13933c6d305acdfd5f098eff289f4c345b027b2c28f95e826n
+const SMALL_ORDER = [0n, 1n, ED25519_P - 1n, ED25519_Y8, ED25519_P - ED25519_Y8]
+
+/**
+ * An Ed25519 point in its one encoding: 32 bytes, the y coordinate below the prime, and no sign bit when x is
+ * zero (y = 1 or y = -1). Each other encoding names a point that has a canonical encoding too. A point of small
+ * order (the identity point, for example) is no key: a signature with S = 0 checks for each message, so any person
+ * could sign for it and a key log could name a device that nobody holds.
+ */
+function edwardsPoint(point: Uint8Array): void {
+  if (point.length !== 32) throw new Error('An Ed25519 key must have 32 bytes.')
+  const sign = point[31]! >> 7
+  const y = big(Uint8Array.from(point, (_, i) => point[31 - i]! & (i === 0 ? 0x7f : 0xff)))
+  if (y >= ED25519_P || (sign === 1 && (y === 1n || y === ED25519_P - 1n)))
+    throw new Error('The Ed25519 key is not in its one canonical form.')
+  if (SMALL_ORDER.includes(y)) throw new Error('The Ed25519 key is a point of small order. Any person can sign for it.')
+}
+
+/**
+ * A P-256 point in its one encoding: uncompressed (65 bytes, first byte 0x04), each coordinate below the prime,
+ * on the curve. A compressed or hybrid point is a second encoding of a point; the point at infinity is no key.
+ */
+function p256Point(point: Uint8Array): void {
+  if (point.length !== 65 || point[0] !== 0x04)
+    throw new Error('A P-256 key must have its point uncompressed: 65 bytes that start with 0x04.')
+  const x = big(point.subarray(1, 33))
+  const y = big(point.subarray(33))
+  if (x >= P256_P || y >= P256_P || (y * y - (x * x * x - 3n * x + P256_B)) % P256_P !== 0n)
+    throw new Error('The P-256 point is not on the curve.')
+}
+
+/** The parts of a key blob. `key` is the raw public key: the Ed25519 point, the P-256 point or the hybrid keys. */
+export type KeyParts = { type: string; key: Uint8Array; application?: string }
+
+/**
+ * Reads a key blob of a known type in its one form, so one key has one blob and one key line:
+ * - the name of OpenSSH 10.5 for the hybrid type is refused (the protocol knows only `MLDSA44_ED25519`);
+ * - each field is a 32-bit length and its bytes (the length field has one form), and no byte follows the last
+ *   field;
+ * - an Ed25519 point (also the Ed25519 half of a hybrid key) is canonical; a P-256 point is uncompressed and on the
+ *   curve, and its curve is `nistp256`;
+ * - the ML-DSA-44 half of a hybrid key has 1312 bytes, and each byte string of that size is a different key.
+ * A blob of another type gives only its type: no signature of such a key ever checks.
+ */
+export function readKeyBlob(blob: Uint8Array): KeyParts {
+  const r = new Reader(blob, 'key')
+  const type = r.word()
+  if (type === OLD_HYBRID) throw new Error(OLD_HYBRID_TEXT)
+  if (type === ED25519 || type === SK_ED25519) {
+    const key = r.string()
+    edwardsPoint(key)
+    const application = type === SK_ED25519 ? r.word() : undefined
+    r.end()
+    return application === undefined ? { type, key } : { type, key, application }
+  }
+  if (type === SK_P256) {
+    if (r.word() !== 'nistp256') throw new Error('The key uses a curve that is not allowed.')
+    const key = r.string()
+    p256Point(key)
+    const application = r.word()
+    r.end()
+    return { type, key, application }
+  }
+  if (type === MLDSA44_ED25519) {
+    const key = r.string()
+    r.end()
+    if (key.length !== 1312 + 32) throw new Error('The hybrid key has the wrong size.')
+    edwardsPoint(key.subarray(1312))
+    return { type, key }
+  }
+  return { type, key: blob }
+}
+
+/** The key type and the blob of a `.pub` line: `ssh-ed25519 AAAA... comment`. The blob is in its one form. */
 export function readPublicKey(line: string): { type: string; blob: Uint8Array } {
   const [type, data] = line.trim().split(/\s+/)
   if (!type || !data) throw new Error('A public key line has a type and a key.')
+  if (type === OLD_HYBRID) throw new Error(OLD_HYBRID_TEXT)
   const blob = base64(data)
-  if (new Reader(blob).word() !== type) throw new Error('The key does not have the type of its line.')
+  if (readKeyBlob(blob).type !== type) throw new Error('The key does not have the type of its line.')
   return { type, blob }
 }
 
@@ -195,19 +291,24 @@ export async function verifySignature(armored: string, message: Uint8Array, poli
       sshString(hashed),
     )
 
-    const k = new Reader(publicKey)
+    // A second form of a key never reaches a check: the key and the type of the signature have one form each.
+    const parts = readKeyBlob(publicKey)
+    const type = parts.type
     const s = new Reader(signature)
-    const type = k.word()
-    if (s.word() !== type) return invalid('The signature and the key have different types.')
+    const signatureType = s.word()
+    if (signatureType === OLD_HYBRID) return invalid(OLD_HYBRID_TEXT)
+    if (signatureType !== type) return invalid('The signature and the key have different types.')
 
     if (type === ED25519) {
-      const raw = k.string()
-      k.end()
       const sig = s.string()
       s.end()
-      const key = await crypto.subtle.importKey('raw', raw as Uint8Array<ArrayBuffer>, { name: 'Ed25519' }, false, [
-        'verify',
-      ])
+      const key = await crypto.subtle.importKey(
+        'raw',
+        parts.key as Uint8Array<ArrayBuffer>,
+        { name: 'Ed25519' },
+        false,
+        ['verify'],
+      )
       const good = await crypto.subtle.verify(
         { name: 'Ed25519' },
         key,
@@ -218,26 +319,16 @@ export async function verifySignature(armored: string, message: Uint8Array, poli
     }
 
     if (type === SK_ED25519 || type === SK_P256) {
-      let key: CryptoKey
-      let algorithm: AlgorithmIdentifier | EcdsaParams
-      if (type === SK_ED25519) {
-        key = await crypto.subtle.importKey('raw', k.string() as Uint8Array<ArrayBuffer>, { name: 'Ed25519' }, false, [
-          'verify',
-        ])
-        algorithm = { name: 'Ed25519' }
-      } else {
-        if (k.word() !== 'nistp256') return invalid('The key uses a curve that is not allowed.')
-        key = await crypto.subtle.importKey(
-          'raw',
-          k.string() as Uint8Array<ArrayBuffer>,
-          { name: 'ECDSA', namedCurve: 'P-256' },
-          false,
-          ['verify'],
-        )
-        algorithm = { name: 'ECDSA', hash: 'SHA-256' }
-      }
-      const application = k.word()
-      k.end()
+      const key = await crypto.subtle.importKey(
+        'raw',
+        parts.key as Uint8Array<ArrayBuffer>,
+        type === SK_ED25519 ? { name: 'Ed25519' } : { name: 'ECDSA', namedCurve: 'P-256' },
+        false,
+        ['verify'],
+      )
+      const algorithm: AlgorithmIdentifier | EcdsaParams =
+        type === SK_ED25519 ? { name: 'Ed25519' } : { name: 'ECDSA', hash: 'SHA-256' }
+      const application = parts.application!
       const field = s.string()
       const flags = s.byte()
       const counter = s.u32()
@@ -272,15 +363,13 @@ export async function verifySignature(armored: string, message: Uint8Array, poli
       return { status: 'valid', type, flags, counter }
     }
 
-    if (type === MLDSA44_ED25519 || type === MLDSA44_ED25519_STD) {
-      const keys = k.string()
-      k.end()
+    if (type === MLDSA44_ED25519) {
+      const keys = parts.key
       const sigs = s.string()
       s.end()
-      if (keys.length !== 1312 + 32 || sigs.length !== 2420 + 64)
-        return invalid('The hybrid key or signature has the wrong size.')
+      if (sigs.length !== 2420 + 64) return invalid('The hybrid signature has the wrong size.')
       // Both keys sign the same bytes: a fixed prefix, a label, an empty context and the SHA-512 of the data.
-      // This is the construction of the IETF composite signatures that OpenSSH 10.5 uses.
+      // This is the construction of the IETF composite signatures that OpenSSH uses.
       const label = 'COMPSIG-MLDSA44-Ed25519-SHA512'
       const signed = concat(
         text.encode('CompositeAlgorithmSignatures2025'),

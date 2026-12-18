@@ -2,10 +2,10 @@
  * Keys for tests: software stand-ins that make the same SSHSIG bytes as `ssh-keygen` and as a FIDO2 key.
  * Node only. The player never imports this file.
  */
-import { createHash, generateKeyPairSync, sign, type KeyObject } from 'node:crypto'
-import { XPSCAPES_APPLICATION } from './sshsig.ts'
+import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, type KeyObject } from 'node:crypto'
+import { MLDSA44_ED25519, XPSCAPES_APPLICATION } from './sshsig.ts'
 import { commitment, encodeEntry, KEYLOG_NAMESPACE, type Anchor, type Entry, type Signed } from './keylog.ts'
-import { recordId } from '../../release/_domain/record.ts'
+import { decodeRecord, recordId } from '../../release/_domain/record.ts'
 
 const u32 = (n: number) => {
   const b = Buffer.alloc(4)
@@ -21,9 +21,16 @@ export type TestKey = {
   sign: (message: Uint8Array, namespace: string, flags?: number, counter?: number) => string
 }
 
-/** A plain Ed25519 key, or a hardware Ed25519 key with the application `ssh:xpscapes`. */
-export function testKey(kind: 'ed25519' | 'sk-ed25519' = 'ed25519'): TestKey {
-  const { publicKey, privateKey } = generateKeyPairSync('ed25519')
+/** The DER prefix of an Ed25519 private key in PKCS #8; the 32 bytes of the seed follow it. */
+const ED25519_PKCS8 = Buffer.from('302e020100300506032b657004220420', 'hex')
+
+/**
+ * A plain Ed25519 key, or a hardware Ed25519 key with the application `ssh:xpscapes`. With a `seed` text the key
+ * is fixed: its private seed is the SHA-256 of the text, so a vector tool gives the same bytes on each run (an
+ * Ed25519 signature has no random part).
+ */
+export function testKey(kind: 'ed25519' | 'sk-ed25519' = 'ed25519', seed?: string): TestKey {
+  const { publicKey, privateKey } = seed === undefined ? generateKeyPairSync('ed25519') : seeded(seed)
   const raw = Buffer.from(publicKey.export({ format: 'jwk' }).x!, 'base64url')
   const type = kind === 'ed25519' ? 'ssh-ed25519' : 'sk-ssh-ed25519@openssh.com'
   const blob =
@@ -35,6 +42,14 @@ export function testKey(kind: 'ed25519' | 'sk-ed25519' = 'ed25519'): TestKey {
     sign: (message, namespace, flags = 0x05, counter = 1) =>
       armor(blob, type, privateKey, message, namespace, kind, flags, counter),
   }
+}
+
+function seeded(seed: string): { publicKey: KeyObject; privateKey: KeyObject } {
+  const d = createHash('sha256')
+    .update('xpscapes test key ' + seed)
+    .digest()
+  const privateKey = createPrivateKey({ key: Buffer.concat([ED25519_PKCS8, d]), format: 'der', type: 'pkcs8' })
+  return { publicKey: createPublicKey(privateKey), privateKey }
 }
 
 function armor(
@@ -103,14 +118,28 @@ export async function inception(devices: TestKey[], next: TestKey[], suites = ['
   return { bytes, signatures: devices.map((d) => d.sign(bytes, KEYLOG_NAMESPACE)) }
 }
 
+/**
+ * A rotation of a test key log. The rotation key signs, then each device that the entry adds to the devices of
+ * `before`, in the order of `devices`. `signer` signs in place of the rotation key; `added` replaces the list of
+ * the added devices that sign.
+ */
 export async function rotation(
   before: Signed,
   seq: number,
   reveal: TestKey,
   devices: TestKey[],
   next: TestKey[],
-  options: { retain?: string[]; signer?: TestKey; flags?: number; suites?: string[]; anchors?: Anchor[] } = {},
+  options: {
+    retain?: string[]
+    signer?: TestKey
+    flags?: number
+    suites?: string[]
+    anchors?: Anchor[]
+    added?: TestKey[]
+  } = {},
 ): Promise<Signed> {
+  const held = (decodeRecord(before.bytes) as unknown as Entry).devices
+  const added = options.added ?? devices.filter((d) => !held.includes(d.publicKey))
   const entry: Entry = {
     v: 1,
     kind: 'rotation',
@@ -124,14 +153,20 @@ export async function rotation(
     ...(options.anchors === undefined ? {} : { anchors: options.anchors }),
   }
   const bytes = encodeEntry(entry)
-  return { bytes, signatures: [(options.signer ?? reveal).sign(bytes, KEYLOG_NAMESPACE, options.flags)] }
+  return {
+    bytes,
+    signatures: [
+      (options.signer ?? reveal).sign(bytes, KEYLOG_NAMESPACE, options.flags),
+      ...added.map((d) => d.sign(bytes, KEYLOG_NAMESPACE)),
+    ],
+  }
 }
 
-const HYBRID = 'ssh-mldsa44-ed25519@openssh.com'
+const HYBRID = MLDSA44_ED25519
 const LABEL = 'COMPSIG-MLDSA44-Ed25519-SHA512'
 
 /**
- * A hybrid ML-DSA-44 and Ed25519 key in the form of OpenSSH 10.5, made with WebCrypto. Nothing where this
+ * A hybrid ML-DSA-44 and Ed25519 key in the form of OpenSSH 10.6, made with WebCrypto. Nothing where this
  * WebCrypto has no ML-DSA.
  */
 export async function hybridKey(): Promise<

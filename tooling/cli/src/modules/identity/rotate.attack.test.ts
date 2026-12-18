@@ -52,6 +52,7 @@ const noSigner: Signer = {
   sign: async () => {
     throw Error('No key may sign here.')
   },
+  holds: (k) => t.env.signer.holds(k),
 }
 const unsigned = (...argv: string[]) => start(argv, { ...t.env, cwd: t.dir, signer: noSigner })
 
@@ -147,12 +148,13 @@ describe('the next recovery key', () => {
 describe('a refusal at the signature', () => {
   it('writes nothing when the signer fails, gives garbage, or signs with another key or purpose', async () => {
     const before = snapshot()
-    const signers: Signer[] = [
-      { sign: async () => Promise.reject(Error('The token was pulled out.')) },
-      { sign: async () => 'not a signature' },
-      { sign: async (_key, namespace, bytes) => t.env.signer.sign({ path: key('a') } as never, namespace, bytes) },
-      { sign: async (k, _namespace, bytes) => t.env.signer.sign(k, 'xpscapes-release@1', bytes) },
+    const signs: Signer['sign'][] = [
+      async () => Promise.reject(Error('The token was pulled out.')),
+      async () => 'not a signature',
+      async (_key, namespace, bytes) => t.env.signer.sign({ path: key('a') } as never, namespace, bytes),
+      async (k, _namespace, bytes) => t.env.signer.sign(k, 'xpscapes-release@1', bytes),
     ]
+    const signers: Signer[] = signs.map((sign) => ({ sign, holds: (k) => t.env.signer.holds(k) }))
     const args = replace('--keep-nothing')
     for (const signer of signers) {
       const code = await start(args, { ...t.env, cwd: t.dir, signer })
@@ -305,7 +307,7 @@ describe('what the change keeps', () => {
     const said = t.takeErr()
     expect(said).toContain(r0.release)
     expect(said).toMatch(new RegExp(`Do not keep  release 1 of project1:\\S+ branch1:\\S+  ${forged.release}`))
-    expect(said.indexOf(forged.release)).toBeLessThan(said.indexOf('now signs the change'))
+    expect(said.indexOf(forged.release)).toBeLessThan(said.indexOf('signs the change.'))
   })
 
   it('keeps only the releases of this person that a removed device signed', async () => {
@@ -709,7 +711,7 @@ describe('a kept chain', () => {
     expect(how).toContain('xpscapes verify <package> --proof ')
     expect(how).toContain('zz-forged.proof.json --accept')
     expect(how).toContain(`--keep ${forged.id}`)
-    expect(said.indexOf(forged.id)).toBeLessThan(said.indexOf('now signs the change'))
+    expect(said.indexOf(forged.id)).toBeLessThan(said.indexOf('signs the change.'))
   }, 60_000)
 
   it('keeps a release after the accepted one that the person names with --keep', async () => {
@@ -796,7 +798,7 @@ describe('a kept chain', () => {
     const real = JSON.parse(t.takeOut()) as Result
     const realLines = t.takeErr()
     expect(realLines.startsWith(dryLines + '\n')).toBe(true)
-    expect(realLines).toContain('now signs the change')
+    expect(realLines).toContain('signs the change.')
     expect({ kept: real.kept, chained: real.chained, notKept: real.notKept }).toEqual({
       kept: dry.kept,
       chained: dry.chained,

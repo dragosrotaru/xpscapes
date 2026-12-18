@@ -35,16 +35,57 @@ Forms: `STMT` is `stmt1:` and 64 hex digits, `POLICY` is `policy1:` and 64 hex d
 
 ## Records
 
-### The anchor in a key log entry
+### A key log entry
 
-An entry can have the field `anchors`: 1 to 64 items `{ id: STMT, slot: SLOT }`, each with exactly these two keys, sorted by `id`. An entry without anchors has 9 keys; an entry with anchors has 10. `[]` is refused. Each form error gives `The entry does not have the fields of a key log entry.`
+Each device key signs the first entry. An entry after the first one is a ROTATION: it is signed by the rotation key that it reveals and by each device key that it ADDS, a key of its `devices` that is not in the `devices` of the entry before it. A key that an older entry held and a later entry removed is added again, so it signs again. An entry that only removes devices or only approves needs the rotation key alone, so a person who lost a device can still recover. Each signature is over the exact bytes of the entry, in the namespace `xpscapes-keylog@1`, with presence and verification for a hardware key. The signers of a rotation are the rotation key, then each added key in the order of `devices`. The number of signatures must be the number of signers, and each signer must have a good signature among them. So a person can list a device key only when its holder signed that entry (proof of possession).
 
-`verifyLog` also refuses:
+The rotation keys and the device keys of one log never meet, for the whole life of the log. A key that is or was a device key cannot rotate the log. An entry cannot list as a device the rotation key that it reveals, or a rotation key that an earlier entry revealed. Else one signature could stand for the rotation key and for an added device.
 
-- an anchor in the first entry: `The first entry cannot anchor a record. Only a rotation key can.`
-- one ID in two entries: `The key log anchors one record twice.`
+An entry names a device key one time. One key twice would be a signer twice, and a junk signature could fill its second place.
 
-Only the revealed rotation key signs an entry after the first one, so a thief of a device cannot approve. A device removal never changes an anchor. The creator tool writes an entry that only approves: it copies `devices` and `suites` from the entry before it, names the same `next` (or the keys of `--recovery`) and has `retain: []`.
+Each key has ONE spelling. `readPublicKey` reads the key blob of a line in its one form and refuses each other form, also inside a signature: the type name `ssh-mldsa44-ed25519@openssh.com` that OpenSSH 10.5 wrote for the hybrid key (the protocol knows only `ssh-mldsa44-ed25519`, the name of OpenSSH 10.6 and later), a P-256 point that is not uncompressed (65 bytes, first byte `0x04`) or not on the curve, a curve other than `nistp256`, an Ed25519 point that is not canonical or that has a small order (also the Ed25519 half of a hybrid key), and a key blob with bytes after its last field. A point of small order is no key: any person can make a signature that checks with it. The line itself can have a comment, other spaces or other base64 padding; `keyLine` gives its one form, the type, one space and the base64 of the blob with padding. A device line and the revealed rotation key of an entry must be that form. So two keys are the same key when their key lines are equal, in each rule that compares keys. The texts of the door:
+
+- `The key type ssh-mldsa44-ed25519@openssh.com is not allowed. Make the key again with OpenSSH 10.6 or later.`
+- `A P-256 key must have its point uncompressed: 65 bytes that start with 0x04.`
+- `The P-256 point is not on the curve.`
+- `The key uses a curve that is not allowed.`
+- `The Ed25519 key is not in its one canonical form.`
+- `The Ed25519 key is a point of small order. Any person can sign for it.`
+- `An Ed25519 key must have 32 bytes.`
+- `The hybrid key has the wrong size.`
+- `The key has bytes after its end.` and `The key is cut short.`
+- `The key does not have the type of its line.`
+
+The limits: a log has at most 128 entries (`MAX_LOG_ENTRIES`). An entry has at most 65,536 bytes (`MAX_ENTRY_BYTES`), 16 signatures (`MAX_ENTRY_SIGNATURES`, so a rotation adds at most 15 devices at once) of at most 32,768 characters each (`MAX_SIGNATURE_TEXT`), 16 device keys (`MAX_ENTRY_DEVICES`) and 16 next rotation keys (`MAX_ENTRY_NEXT`). `verifyLog` checks them before any hash or signature.
+
+#### The one order of the checks of an entry
+
+`verifyLog` refuses a log of more than 128 entries before it reads one: `The key log has more than 128 entries.` (`at` is 128). Then it checks each entry in this order and gives the text of the FIRST check that fails, with the number of the entry (`at`). A second implementation keeps this order and these texts.
+
+1. The bytes: at most 65,536. `An entry of the key log is too large.`
+2. The signatures: at most 16, `An entry has more than 16 signatures.`; then each at most 32,768 characters, `A signature of the entry is too long.`
+3. The form: the bytes decode to the fields of an entry (also the form of `anchors`, below). `The entry does not have the fields of a key log entry.`
+4. The sequence: `seq` is the number of the entry, `The entry has the wrong number.` The first entry anchors nothing, `The first entry cannot anchor a record. Only a rotation key can.`, and is an inception with no `previous`, no `reveal` and an empty `retain`, `The first entry must be an inception with nothing before it.` A later entry is a rotation that names the entry before it and reveals a key, `A later entry must be a rotation that names the entry before it.`
+5. No empty list: `An entry needs device keys, next rotation keys and suites.`
+6. The lists: at most 16 device keys, `An entry names more than 16 device keys.`; then at most 16 next rotation keys, `An entry names more than 16 next rotation keys.`
+7. No device key twice (the texts compared as they are; check 9 refuses each text that is not a key line): `An entry names one device key twice.`
+8. The suites: each is a known key type, `The suite <suite> is not known.`, and a device of the entry has it, `No device can sign the suite <suite>.`
+9. The devices: each is a key in its one form (else the text of the door, above), each is its key line with no comment, `A device key must be a .pub line with no comment.`, and none is a next rotation key of the entry, `A device key is also a next rotation key.`
+10. A rotation only: the revealed key is in its one form (else the text of the door), it is its key line with no comment, `A rotation key must be a .pub line with no comment.`, and the entry before committed to it, `The rotation key was not committed in the entry before. A device key cannot change the log.`
+11. A rotation only: `A key that is or was a device key cannot rotate the log.`
+12. A rotation only: `The rotation key of an entry cannot be one of its device keys.`
+13. A rotation only: `A key that rotated the log cannot be a device key.`
+14. No record anchored in two entries: `The key log anchors one record twice.`
+15. The number of signatures equals the number of signers: `The entry has the wrong number of signatures.`
+16. Each signer has a good signature: `A signature of the entry is missing or bad.` A signature that this reader cannot check (the post-quantum half in an older browser) gives `cannot-verify` with its reason.
+
+A log with no entry gives `The log is empty.`
+
+#### The anchor in a key log entry
+
+An entry can have the field `anchors`: 1 to 64 items `{ id: STMT, slot: SLOT }`, each with exactly these two keys, sorted by `id`. An entry without anchors has 9 keys; an entry with anchors has 10. `[]` is refused. Each form error gives `The entry does not have the fields of a key log entry.` An anchor in the first entry and one ID in two entries are refused in checks 4 and 14.
+
+A thief of a device cannot approve: a device key never writes an entry alone. A device removal never changes an anchor. The creator tool writes an entry that only approves: it copies `devices` and `suites` from the entry before it, names the same `next` (or the keys of `--recovery`) and has `retain: []`.
 
 ### The change record `policy-rotate`
 
@@ -145,10 +186,10 @@ A policy is canonical: `policyProblem` refuses owners or suites that are not sor
 | 7b  | a new owner with no join                                                                                                             | `invalid` `The new owner <p> did not join the change.`                                                                                    |
 | 8   | no key log of a new owner                                                                                                            | `cannot-verify` `The reader does not have the key log of the new owner <p>.`                                                              |
 | 9   | the head that the joins name is not in that log                                                                                      | `cannot-verify` `A join names a head of the key log of <p> that this reader does not have.`                                               |
-| 10  | for each suite of the head and of `next.requiredSuites`: one join with a device of that type AT the named head and a valid signature | else `invalid` `The new owner <p> did not sign the change with a device for each suite.`                                                  |
+| 10  | for each suite of the head and of `next.requiredSuites`: one join with a device of that type AT the named head and a valid signature, with a key that counts (see [one device key, one person](#one-device-key-one-person)) | else `invalid` `The new owner <p> did not sign the change with a device for each suite.`, after the sentence of each shared key |
 | 11  | the owners of `before` whose anchor COUNTS reach the threshold                                                                       | else `cannot-verify` `<c> of <t> owners of the policy before approved the change in their key logs.` and the needs (see [the second approval](#the-second-approval-of-an-owner-rule-l2)) |
 
-Checks 8 to 10 run for each new owner, in the order of their IDs. The first `invalid` answer wins over `cannot-verify`; else the answer is `cannot-verify` with the needs of all. A signature that this reader cannot check gives `cannot-verify` with the reason of the SSHSIG check. A join is checked only against the head that it names. When all checks pass, the answer is `valid` with the next step: `{ version, policy: { id: policyId(next), ...next }, rotation: <ID>, cut, warnings }`.
+Checks 8 to 10 run for each new owner, in the order of their IDs. Each good join of a new owner takes part in check 10, also a join of a suite that this owner does not need. A device key with good joins for two or more new owners who each have a good join for each suite counts for none of them. Each sentence of such a key uses the words `new owners`. The first `invalid` answer wins over `cannot-verify`; else the answer is `cannot-verify` with the needs of all. A signature that this reader cannot check gives `cannot-verify` with the reason of the SSHSIG check. A join is checked only against the head that it names. When all checks pass, the answer is `valid` with the next step: `{ version, policy: { id: policyId(next), ...next }, rotation: <ID>, cut, warnings }`.
 
 The text of check 11 gets ` The reader needs newer key logs of: <IDs>.` when an owner has no anchor of the change, with a `need` keylog for each of them. For each owner whose approval does not count, it gets ` <ID> approved another change for version <v> first: <other>. That approval counts, not this one.`
 
@@ -225,8 +266,28 @@ The answer is `valid { steps, pending, candidates }`, `conflict { version, ids, 
 | 12  | the first release of a step                                                                 | it must name the change (`policyRotation`) and come right after `effectiveAfter`: else `invalid` `The first release under version <rv> must name the change of owners <id>.` or `The first release under version <rv> must come right after release <effectiveAfter>.` |
 | 13  | a later release names a change                                                              | `invalid` `Only the first release under a version names the change of owners.`                                                                                                                                                    |
 | 14  | `release.policy` is not the policy of its step                                              | `invalid` `The release claims another ownership policy.` When a step up to `T` has a `follow` warning and `release.policy` is the `next` of a rival there that is not the pick, the text of row 11b. A record above 65,536 bytes is skipped before its hash. |
-| 15  | source tree, count, `later`, attested                                                       | with the policy of the step of the release: under `requireSourceTree`, a release with no `sourceTree` is `invalid` `The ownership policy needs a digest of the source tree, and the release has none.` The other checks as before. The digest itself: [tree1](tree1.md). |
-| 16  | verified                                                                                    | `policy`, `rotation`, the warnings of the steps after the checkpoint, the `follow` warning of each step; and when a candidate of the next version starts at or before this release, the warning `A change of owners may start at or before this release. Get the newest key logs of the owners before you trust it.` and `need`. It does not refuse. |
+| 15  | source tree, count, `later`, attested                                                       | with the policy of the step of the release: under `requireSourceTree`, a release with no `sourceTree` is `invalid` `The ownership policy needs a digest of the source tree, and the release has none.` The count uses [one device key, one person](#one-device-key-one-person) with the words `owners`: the sentence of each shared key is a warning of the answer, and when the count is below the threshold it also comes first in the reason, before `<n> of <t> owners approved it.` The releases of `later` are read when the count is below the threshold, or when a good key has signatures for two or more owners that the release names. The other checks as before. The digest itself: [tree1](tree1.md). |
+| 16  | verified                                                                                    | `policy`, `rotation`, the warnings of the steps after the checkpoint, the `follow` warning of each step, the sentence of each shared key; and when a candidate of the next version starts at or before this release, the warning `A change of owners may start at or before this release. Get the newest key logs of the owners before you trust it.` and `need`. It does not refuse. |
+
+Row 5 also refuses a release whose `signers` name one person twice: `invalid` `The release names one signer twice.` One person names one head.
+
+### One device key, one person
+
+A device key counts for one person at most. In each check that counts persons, a COMPLETE person has a good signature for each suite that it needs: an owner that the release names, at the head that it names (row 15 of `verifyRelease`), a new owner (check 10 of `checkRotation`), or a signer of a witness checkpoint (`verifyCheckpoint`). Each good signature of a complete person takes part, also a signature of a suite that this person does not need. A device key with good signatures for two or more complete persons counts for none of them. Keys are compared as key lines (`keyLine`): each key has one spelling, and a second spelling is refused where it is read (see [a key log entry](#a-key-log-entry)). Each of them then counts only with its other keys, so a person with a second device that no other person uses still counts through it. A person who is not complete takes no part.
+
+The answer gets one sentence for each such key, in the order of the fingerprints:
+
+`The device key <fingerprint> has signatures for <n> <owners | new owners | persons> (<IDs, sorted, joined by ", ">). It counts for none.`
+
+`<fingerprint>` is the SSH fingerprint of the key in its one form: `SHA256:` and the base64 of the SHA-256 of the key blob, with no padding. A text never shows the key itself.
+
+A key log lists a device key only when its holder signed that entry. So two persons hold one key only when they chose to share it, and a reader with every key log never removes a person who did not.
+
+A reader can lack the key log of an owner that the release names, or the head that the release names, or the key log of a person of the roster of a checkpoint. That person can be complete for a reader that has the log. So each of its good signatures, checked with the key that it names, removes that key from the count, with no sentence. When the count then falls short, the answer is `cannot-verify` with the reason of the missing log, never `verified` or `valid`. Any party can add such a signature item, so a reader that lacks a log can give `cannot-verify` until it gets that log.
+
+The head (`keylog`) of a signature item of a checkpoint is not signed: any party can copy a good signature with another head of the same log. So a person counts at the latest head whose signatures have each suite that it needs, and the signatures of other heads never mix in. A copy with another head removes nobody.
+
+`verifyCheckpoint` takes the option `roster`: the persons that the reader accepts as witnesses, at most 4,096 key log IDs. A person who is not in it and is not the author never counts and takes no part. With no roster, each person of `logs` can count, so the caller gives only the key logs of the author and of the persons that it trusts as witnesses. A roster that is not a list of at most 4,096 key log IDs is refused: `The roster is not a list of at most 4096 key log IDs.`
 
 ### `staleCheckpoint(steps, checkpoint)`: the one rule of row 7
 
@@ -305,8 +366,8 @@ The work:
 
 ## Test vectors
 
-- [`policy-rotation-v1.json`](../../../packages/protocol/test-vectors/policy-rotation-v1.json) holds the key logs, records and first policies of each case, and for each case the input of a reader (`trusted`, `offered`, `records`, `follow`, `checkpoint`) and the answers of `mergeLogs`, `followPolicy` and, in some cases, `checkRotation` or `checkResolve`. Entries and records are csexp1 in hex. The cases cover L1, L2, L3, refusals of the change and the resolve, the first policy checks and the limit of 64 records. [`rotation-vectors.test.ts`](../../../packages/protocol/src/modules/release/_domain/rotation-vectors.test.ts) reads it.
-- [`release-policy-v1.json`](../../../packages/protocol/test-vectors/release-policy-v1.json) holds the reader walks (`readers.steps`) and cases for rows 2 and 6 to 14 of `verifyRelease`, row 11b included (`policyVersions`).
+- [`policy-rotation-v1.json`](../../../packages/protocol/test-vectors/policy-rotation-v1.json) holds the key logs, records and first policies of each case, and for each case the input of a reader (`trusted`, `offered`, `records`, `follow`, `checkpoint`) and the answers of `mergeLogs`, `followPolicy` and, in some cases, `checkRotation` or `checkResolve`. Entries and records are csexp1 in hex. The cases cover L1, L2, L3, refusals of the change and the resolve, the first policy checks, the limit of 64 records, and a device key that two new owners share (with and without own second devices). Its key logs add devices with the signature of each added key; two of them are at the limits of an entry (16 device keys and 16 signatures, 16 next rotation keys). `refusedLogs` lists key logs that `verifyLog` refuses, each with `name`, `about`, `log` (its entries, in the form of `logs`) and the exact `reason`: an added device with no signature, the signature of the rotation key twice, the reveal as a device, an earlier reveal as a device, a device twice, each limit of an entry one above its edge (and the edges of the bytes and of the size of a signature, where the next check speaks), a log of 129 entries, the hybrid type name of OpenSSH 10.5, and one P-256 key with its point compressed. [`rotation-vectors.test.ts`](../../../packages/protocol/src/modules/release/_domain/rotation-vectors.test.ts) reads it.
+- [`release-policy-v1.json`](../../../packages/protocol/test-vectors/release-policy-v1.json) holds the reader walks (`readers.steps`) and cases for rows 2 and 6 to 14 of `verifyRelease`, row 11b included (`policyVersions`). `refusedReleases` gives each refused record with its reason, also a release that names one signer twice.
 - [`tree1-v1.json`](../../../packages/protocol/test-vectors/tree1-v1.json) holds the trees, listings and tar archives of `tree1`, the digest that `sourceTree` names, with their IDs or refusals. Its tool is [`tree1-vectors.ts`](../../../apps/player/tools/tree1-vectors.ts). See [the test vectors of tree1](tree1.md#test-vectors-and-the-second-reader).
 
 Make the files again with their tools, never by hand. Run from the root, then format the file with oxfmt:
@@ -316,7 +377,7 @@ node apps/player/tools/policy-rotation-vectors.ts
 node apps/player/tools/release-policy-vectors.ts
 ```
 
-[`policy-rotation-vectors.ts`](../../../apps/player/tools/policy-rotation-vectors.ts) makes new keys on each run. It checks each answer against the outcome of the specification before it writes. So the bytes of the file change on each run, and its tests still hold. A second implementation reads the file and must give the same answers.
+Two runs of each tool give the same file. [`policy-rotation-vectors.ts`](../../../apps/player/tools/policy-rotation-vectors.ts) and [`kept-chain-vectors.ts`](../../../apps/player/tools/kept-chain-vectors.ts) make each Ed25519 key from a fixed seed (an Ed25519 signature has no random part). The one P-256 key comes from a fixed scalar and signs with a nonce from HMAC-SHA-256 of the scalar and the signed bytes, because WebCrypto and `node:crypto` sign ECDSA only with a fresh random nonce. Each tool checks each answer against the outcome of the specification before it writes. A second implementation reads the file and must give the same answers.
 
 ## What a reader stores, and what it never does
 
@@ -386,6 +447,7 @@ The numbers, as the code has them:
 | What                                                         | Limit                                                  |
 | ------------------------------------------------------------ | ------------------------------------------------------ |
 | entries of one key log (`MAX_LOG_ENTRIES`)                   | 128                                                    |
+| one key log entry: bytes, signatures, one signature, device keys, next rotation keys | 65,536; 16; 32,768 characters; 16; 16 |
 | anchor items in one entry (`MAX_ANCHORS`)                    | 64                                                     |
 | signatures of one entry (trust file, owners file)            | 16                                                     |
 | owners of one policy, required suites of one policy          | 16, 4                                                  |

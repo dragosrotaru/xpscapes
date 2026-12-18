@@ -145,6 +145,7 @@ describe('xpscapes init', () => {
           signatures++
           return t.env.signer.sign(...input)
         },
+        holds: (key: Parameters<typeof t.env.signer.holds>[0]) => t.env.signer.holds(key),
       },
     }
     const init = (...more: string[]) => start(['init', '--key', a.path, '--recovery', paper, ...more], counted)
@@ -175,6 +176,54 @@ describe('xpscapes init', () => {
     expect(await init('--label', 'x'.repeat(100))).toBe(0)
     expect(signatures).toBe(1)
     expect((await loadIdentity(t.env.home)).config.label).toBe('x'.repeat(100))
+  })
+
+  it('refuses one key given twice, a device that is not present and a hardware key with no person at a terminal, before any key signs', async () => {
+    const a = t.hardware('a')
+    const b = t.hardware('b')
+    const paper = pub(t.software('paper').path)
+    const copy = t.addKey('copy', a.line, async () => {
+      throw Error('The copy never signs.')
+    })
+    const lone = t.publicOnly('lone')
+    const signed: string[] = []
+    const signer = (refusal?: (key: { hardware: boolean }) => string | undefined) => ({
+      ...t.env,
+      signer: {
+        sign: (...input: Parameters<typeof t.env.signer.sign>) => {
+          signed.push(input[0].path)
+          return t.env.signer.sign(...input)
+        },
+        holds: (key: Parameters<typeof t.env.signer.holds>[0]) => t.env.signer.holds(key),
+        ...(refusal ? { refusal } : {}),
+      },
+    })
+    const init = (env: typeof t.env, ...more: string[]) => start(['init', '--recovery', paper, ...more], env)
+    for (const twice of [
+      ['--key', a.path, '--backup', a.path],
+      ['--key', a.path, '--backup', copy.path],
+    ]) {
+      expect(await init(signer(), ...twice)).toBe(1)
+      expect(t.takeErr()).toContain(
+        `You gave one device key more than once: ${a.path} and ${twice[3]} hold the same key. Give each device key ` +
+          'once (--key, --backup, --pq). Nothing was signed.',
+      )
+    }
+    // The first device is present, the second is only a public key: the first must not sign.
+    expect(await init(signer(), '--key', a.path, '--backup', lone.path)).toBe(1)
+    expect(t.takeErr()).toContain(
+      `The device key ${lone.path} is not on this computer: only its public part is here. Each device of a new ` +
+        'identity must be present and sign the first entry once.',
+    )
+    const noTerminal = 'A hardware key signs only for a person at a terminal. Run this command yourself in a terminal.'
+    const refusing = signer((key) => (key.hardware ? noTerminal : undefined))
+    expect(await init(refusing, '--key', a.path, '--backup', b.path)).toBe(1)
+    expect(t.takeErr()).toContain(`${a.path}: ${noTerminal} Nothing was signed.`)
+    expect(signed).toEqual([])
+    expect(existsSync(t.env.home)).toBe(false)
+    // The same keys, given once each and present: each device signs once, in the order of the entry.
+    expect(await init(signer(), '--key', a.path, '--backup', b.path)).toBe(0)
+    expect(signed).toEqual([a.path, b.path])
   })
 
   it('takes the name of the user as the label, and "me" when that name cannot be a label', async () => {
@@ -277,5 +326,23 @@ describe('a key file', () => {
       'ssh-rsa ' +
       Buffer.concat([str('ssh-rsa'), str(Buffer.alloc(3, 1)), str(Buffer.alloc(256, 1))]).toString('base64')
     expect(() => readKeyLine(rsa, 'the key')).toThrow('key type ssh-rsa')
+  })
+
+  it('refuses a hybrid key of OpenSSH 10.5 and a compressed P-256 point: the protocol knows one form of a key', () => {
+    const old = 'ssh-mldsa44-ed25519@openssh.com'
+    const keys = Buffer.concat([Buffer.alloc(1312, 1), Buffer.alloc(32, 1)])
+    const line = old + ' ' + Buffer.concat([str(old), str(keys)]).toString('base64')
+    expect(() => readKeyLine(line, 'the key')).toThrow(
+      'the key is not a public key: The key type ssh-mldsa44-ed25519@openssh.com is not allowed. Make the key again with OpenSSH 10.6 or later.',
+    )
+    const one = 'ssh-mldsa44-ed25519'
+    expect(readKeyLine(one + ' ' + Buffer.concat([str(one), str(keys)]).toString('base64'), 'the key').type).toBe(one)
+    const p256 = 'sk-ecdsa-sha2-nistp256@openssh.com'
+    const point = Buffer.concat([Buffer.from([2]), Buffer.alloc(32, 1)])
+    const compressed =
+      p256 + ' ' + Buffer.concat([str(p256), str('nistp256'), str(point), str('ssh:xpscapes')]).toString('base64')
+    expect(() => readKeyLine(compressed, 'the key')).toThrow(
+      'A P-256 key must have its point uncompressed: 65 bytes that start with 0x04.',
+    )
   })
 })

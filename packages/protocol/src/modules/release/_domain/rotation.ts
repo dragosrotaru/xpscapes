@@ -3,6 +3,7 @@ import { readPublicKey, verifySignature, XPSCAPES_APPLICATION, type Result } fro
 import { decodeRecord, encodeRecord, hex, recordId, type Value } from './record.ts'
 import { policyId, policyProblem, policyStep, type PolicyContent } from './policy.ts'
 import type { OwnerPolicy } from './release.ts'
+import { sharedKeys, sharedText } from './shared.ts'
 
 /**
  * A project changes its owners.
@@ -337,7 +338,15 @@ type AnchorIndex = {
  */
 type Level = 'full' | 'plain'
 
-type OwnerJoin = { status: 'valid' } | Invalid | CannotVerify
+/** The joins of one new owner: the suites that it needs, its good joins, and a reason for each unsupported suite. */
+type Ready = {
+  status: 'ready'
+  suites: string[]
+  /** `key`: the key line, the form in which the rule one device key, one person compares keys. */
+  good: { key: string; suite: string }[]
+  unchecked: Map<string, string>
+}
+type OwnerJoin = Ready | CannotVerify
 
 /**
  * The work of one check or one walk, done once. The logs and the held records do not change during a walk, and a
@@ -402,8 +411,10 @@ const stepKey = (step: Step) => step.rotation ?? 'first'
 const ids = (map: ReadonlyMap<string, unknown>) => sorted(map.keys())
 
 /**
- * Checks 8 to 10 for the new owner `p`. They depend only on the record and the log of `p`, so they run once for
- * each record and owner. Each join signature is checked at most once.
+ * Checks 8 and 9 for the new owner `p`, and each join signature of `p` (check 10 reads them). They depend only on
+ * the record and the log of `p`, so they run once for each record and owner. Each join of `p` with a key that is a
+ * device at the named head is checked once, also a join of a suite that `p` does not need: each good join takes
+ * part in the rule one device key, one person. Work: at most MAX_JOINS signature checks for one record.
  */
 function ownerJoin(s: Session, id: string, change: PolicyRotation, p: string): Promise<OwnerJoin> {
   return s.once(`join ${id} ${p}`, async () => {
@@ -420,35 +431,75 @@ function ownerJoin(s: Session, id: string, change: PolicyRotation, p: string): P
       ])
     const bytes = joinBytes(change)
     const suites = sorted(new Set([...head.entry.suites, ...(change.next.requiredSuites ?? [])]))
+    const good: Ready['good'] = []
+    const unchecked = new Map<string, string>()
+    for (const join of joins) {
+      if (!head.entry.devices.includes(join.key)) continue
+      const { type, blob } = readPublicKey(join.key)
+      const result = await s.once<Result>(`signature ${id} ${p} ${join.key}`, () =>
+        verifySignature(join.signature, bytes, {
+          namespace: ROTATION_NAMESPACE,
+          key: blob,
+          application: XPSCAPES_APPLICATION,
+          present: true,
+          verified: true,
+        }),
+      )
+      if (result.status === 'valid') good.push({ key: join.key, suite: type })
+      if (result.status === 'unsupported' && !unchecked.has(type)) unchecked.set(type, result.reason)
+    }
+    return { status: 'ready', suites, good, unchecked }
+  })
+}
+
+/**
+ * Check 10 for each new owner, in the order of their IDs, with the rule one device key, one person. A new owner is
+ * COMPLETE with a good join for each suite of the head and of `next.requiredSuites`. A key with good joins for two
+ * or more complete new owners counts for none of them; then each new owner needs, for each suite, a good join with
+ * another key. The first `invalid` (the lowest owner ID) wins; its text starts with the sentence of each shared
+ * key. Else `cannot-verify` with the needs of all. A new owner who is not complete never takes part, so one key
+ * still counts for one new owner at most. Work: at most MAX_JOINS items.
+ */
+async function joinsCheck(
+  s: Session,
+  id: string,
+  change: PolicyRotation,
+  added: readonly string[],
+): Promise<Invalid | CannotVerify | undefined> {
+  // The answer of each new owner that waits, by its place in `added`: the text keeps the order of the IDs.
+  const waiting: (CannotVerify | undefined)[] = []
+  const ready: { at: number; p: string; join: Ready }[] = []
+  for (const [at, p] of added.entries()) {
+    const join = await ownerJoin(s, id, change, p)
+    if (join.status === 'cannot-verify') waiting[at] = join
+    else ready.push({ at, p, join })
+  }
+  const covers = (good: Ready['good'], suite: string) => good.some((g) => g.suite === suite)
+  const shared = sharedKeys(
+    ready
+      .filter(({ join }) => join.suites.every((suite) => covers(join.good, suite)))
+      .flatMap(({ p, join }) => join.good.map((g) => ({ person: p, key: g.key }))),
+  )
+  for (const { at, p, join } of ready) {
+    const counted = join.good.filter((g) => !shared.has(g.key))
     // A suite with no good join is `invalid`, also when another suite cannot be checked here.
     let unsupported: string | undefined
-    for (const suite of suites) {
-      let found = false
-      let unchecked: string | undefined
-      for (const join of joins) {
-        if (readPublicKey(join.key).type !== suite || !head.entry.devices.includes(join.key)) continue
-        const result = await s.once<Result>(`signature ${id} ${p} ${join.key}`, () =>
-          verifySignature(join.signature, bytes, {
-            namespace: ROTATION_NAMESPACE,
-            key: readPublicKey(join.key).blob,
-            application: XPSCAPES_APPLICATION,
-            present: true,
-            verified: true,
-          }),
-        )
-        if (result.status === 'valid') {
-          found = true
-          break
-        }
-        if (result.status === 'unsupported') unchecked ??= result.reason
-      }
-      if (found) continue
+    for (const suite of join.suites) {
+      if (covers(counted, suite)) continue
+      const unchecked = join.unchecked.get(suite)
       if (unchecked === undefined)
-        return invalid(`The new owner ${p} did not sign the change with a device for each suite.`)
+        return invalid(
+          [
+            ...(await sharedText(shared, 'new owners')),
+            `The new owner ${p} did not sign the change with a device for each suite.`,
+          ].join(' '),
+        )
       unsupported ??= unchecked
     }
-    return unsupported === undefined ? { status: 'valid' } : cannot(unsupported, [])
-  })
+    if (unsupported !== undefined) waiting[at] = cannot(unsupported, [])
+  }
+  const wait = waiting.filter((w) => w !== undefined)
+  return wait.length ? cannot(wait.map((w) => w.reason).join(' '), needs(wait.flatMap((w) => w.need))) : undefined
 }
 
 /**
@@ -613,13 +664,8 @@ async function rotationCheck(
       if (!change.joins.some((join) => join.person === p)) return invalid(`The new owner ${p} did not join the change.`)
     // Checks 8 to 10 for each new owner, in the order of their IDs: the first `invalid` (the lowest owner ID)
     // wins, else `cannot-verify` with the needs of all. So the answer does not depend on the order.
-    const waiting: CannotVerify[] = []
-    for (const p of added) {
-      const result = await ownerJoin(s, id, change, p)
-      if (result.status === 'invalid') return result
-      if (result.status === 'cannot-verify') waiting.push(result)
-    }
-    if (waiting.length) return cannot(waiting.map((w) => w.reason).join(' '), needs(waiting.flatMap((w) => w.need)))
+    const joined = await joinsCheck(s, id, change, added)
+    if (joined) return joined
     const { count, missing, burned, need } = await approvals(s, id, change, before, level)
     const threshold = before.policy.threshold
     if (count < threshold) {

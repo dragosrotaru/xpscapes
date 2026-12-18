@@ -146,9 +146,22 @@ export const run: Command = async (argv, env) => {
   const bytes = encodeEntry(entry)
 
   env.io.err('You make a new identity with these keys.')
-  for (const key of devices) env.io.err(`  Device    ${key.type}  ${await print(key.line)}  ${key.path}`)
+  for (const key of devices) env.io.err(`  Device    ${key.type}  ${await print(key.line)}  ${plain(key.path)}`)
   for (const key of recovery) env.io.err(`  Recovery  ${key.type}  ${await print(key.line)}`)
   for (const note of keyNotes(recovered, pq)) env.io.err(note)
+  // The same early refusals as rotate: each device signs, so each must be on this computer, and a hardware key
+  // needs a person at a terminal. A refusal here costs no touch and writes nothing.
+  for (const key of devices)
+    if (!env.signer.holds(key))
+      throw new Failure(
+        `The device key ${plain(key.path)} is not on this computer: only its public part is here. Each device ` +
+          'of a new identity must be present and sign the first entry once. Give the file that ssh-keygen made ' +
+          'for the key, not only its .pub file. Nothing was signed.',
+      )
+  for (const key of devices) {
+    const refusal = env.signer.refusal?.(key)
+    if (refusal !== undefined) throw new Failure(`${plain(key.path)}: ${refusal} Nothing was signed.`)
+  }
   env.io.err('Keep each recovery key away from this computer. Each device now signs the first entry once.')
 
   const signatures: string[] = []

@@ -26,7 +26,7 @@ describe('host preflight doctor', () => {
     const clean: HostProbe = {
       node: 'v24.13.0',
       git: 'git version 2.56.1',
-      openssh: 'OpenSSH_10.5p1',
+      openssh: 'OpenSSH_10.6p2',
       gitLfs: null,
       rustc: 'rustc 1.93.1',
       nodePqcAlgorithms: [...REQUIRED_NODE_PQC],
@@ -42,7 +42,7 @@ describe('host preflight doctor', () => {
     const probe: HostProbe = {
       node: 'v24.13.0',
       git: 'git version 2.54.0',
-      openssh: 'OpenSSH_10.5p1',
+      openssh: 'OpenSSH_10.6p2',
       gitLfs: 'git-lfs/3.5.0',
       rustc: null,
       nodePqcAlgorithms: ['ml-dsa-65'],
@@ -60,11 +60,11 @@ describe('host preflight doctor', () => {
     const noFido = evaluateHost({
       node: 'v24.13.0',
       git: 'git version 2.56.1',
-      openssh: 'OpenSSH_10.5p1',
+      openssh: 'OpenSSH_10.6p2',
       gitLfs: null,
       rustc: 'rustc 1.93.1',
       nodePqcAlgorithms: [...REQUIRED_NODE_PQC],
-      sshKeyTypes: ['sk-ssh-ed25519@openssh.com', 'ssh-mldsa44-ed25519@openssh.com'],
+      sshKeyTypes: ['sk-ssh-ed25519@openssh.com', 'ssh-mldsa44-ed25519'],
       sshFidoProvider: false,
     })
     expect(noFido.checks.find((c) => c.id === 'openssh')?.status).toBe('warn')

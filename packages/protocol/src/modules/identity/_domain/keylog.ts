@@ -9,7 +9,15 @@ import { KEY_TYPES, readPublicKey, verifySignature, XPSCAPES_APPLICATION, type P
  * - Device keys sign content only. They can never change the log.
  * - Each entry commits to the next rotation keys by their SHA-384 hash. To change the log, the person reveals
  *   one of them and signs with it. A thief of a device cannot rotate: the rotation key was never on the device.
- *   A key that any entry had as a device can never rotate the log.
+ *   A key that any entry had as a device can never rotate the log, and a key that rotated the log can never be
+ *   a device.
+ * - Each device key of the first entry signs it. A rotation is signed by the rotation key that it reveals and by
+ *   each device key that it adds, so a log can name only a device that the person holds. An entry names a device
+ *   key once. Each key has one form (`readPublicKey` refuses each other form), so two keys are the same key when
+ *   their key lines (`keyLine`) are equal.
+ * - A log has at most `MAX_LOG_ENTRIES` entries. An entry has at most `MAX_ENTRY_BYTES` bytes,
+ *   `MAX_ENTRY_SIGNATURES` signatures of at most `MAX_SIGNATURE_TEXT` characters each, `MAX_ENTRY_DEVICES` device
+ *   keys and `MAX_ENTRY_NEXT` next rotation keys. `verifyLog` checks these limits before any hash or signature.
  * - Each statement of the person names the head of the log that it was signed under. A device that a later
  *   entry removes keeps only the statements that the removing entry lists as kept. So a stolen key cannot
  *   sign with an old head and an old date after its removal. A reader can also give a proof that a kept
@@ -50,6 +58,16 @@ export type Anchor = { id: string; slot: string }
 export const MAX_LOG_ENTRIES = 128
 /** One entry anchors at most this number of records. */
 export const MAX_ANCHORS = 64
+/** The bytes of one entry are at most this long. */
+export const MAX_ENTRY_BYTES = 65536
+/** One entry names at most this number of device keys. */
+export const MAX_ENTRY_DEVICES = 16
+/** One entry names at most this number of next rotation keys. */
+export const MAX_ENTRY_NEXT = 16
+/** One entry has at most this number of signatures. So a rotation adds at most 15 devices at once. */
+export const MAX_ENTRY_SIGNATURES = 16
+/** One signature of an entry (its armored text) has at most this number of characters. */
+export const MAX_SIGNATURE_TEXT = 32768
 
 const STATEMENT = /^stmt1:[0-9a-f]{64}$/
 const SLOT = /^slot1:[0-9a-f]{64}$/
@@ -76,15 +94,6 @@ export async function commitment(publicKey: string): Promise<string> {
 export function keyLine(publicKey: string): string {
   const { type, blob } = readPublicKey(publicKey)
   return type + ' ' + btoa(String.fromCharCode(...blob))
-}
-
-/** The `.pub` line of a key with no comment, or nothing when the text is not a public key. */
-function lineOf(publicKey: string): string | undefined {
-  try {
-    return keyLine(publicKey)
-  } catch {
-    return undefined
-  }
 }
 
 /** The bytes of an entry. An entry that anchors nothing has no field `anchors`, so its bytes have 9 fields. */
@@ -143,61 +152,115 @@ function human(key: string): Policy {
   }
 }
 
-/** Checks a key log from its first entry to its head. */
+/**
+ * Checks a key log from its first entry to its head. The checks of an entry run in one order, so each reader
+ * gives one reason for one entry (docs/packages/protocol/policy-change.md lists them with their texts):
+ * (1) bytes, (2) signatures: their number and the size of each, (3) the form, (4) the sequence, (5) no empty list,
+ * (6) the number of device keys and of next rotation keys, (7) no device key twice, (8) the suites, (9) canonical
+ * device lines, none a next rotation key; for a rotation: (10) the reveal is its key line and was committed, (11) it
+ * is not and was not a device, (12) it is not a device of the entry, (13) no earlier reveal is a device of the
+ * entry; then (14) no record anchored twice, (15) the number of signatures, (16) a good signature of each signer.
+ */
 export async function verifyLog(log: readonly Signed[]): Promise<LogResult> {
+  // Before any work. `at` names the first entry over the limit.
+  if (log.length > MAX_LOG_ENTRIES)
+    return { status: 'invalid', at: MAX_LOG_ENTRIES, reason: 'The key log has more than 128 entries.' }
   const entries: { id: string; entry: Entry }[] = []
   const anchored = new Set<string>()
+  // The key lines that any entry so far had as a device, and the key lines that rotated the log.
+  const wereDevices = new Set<string>()
+  const rotated = new Set<string>()
   for (let at = 0; at < log.length; at++) {
     const { bytes, signatures } = log[at]!
+    const invalid = (reason: string): LogResult => ({ status: 'invalid', at, reason })
+    // (1) and (2): the limits come before any decode, hash or signature. With them the signature loop below checks
+    // at most 16 x 16 pairs of at most 32,768 characters each.
+    if (bytes.length > MAX_ENTRY_BYTES) return invalid('An entry of the key log is too large.')
+    if (signatures.length > MAX_ENTRY_SIGNATURES) return invalid('An entry has more than 16 signatures.')
+    if (signatures.some((signature) => signature.length > MAX_SIGNATURE_TEXT))
+      return invalid('A signature of the entry is too long.')
+    // (3) The form.
     let entry: Entry
     try {
       entry = decodeEntry(bytes)
     } catch (error) {
-      return { status: 'invalid', at, reason: error instanceof Error ? error.message : String(error) }
+      return invalid(error instanceof Error ? error.message : String(error))
     }
-    const invalid = (reason: string): LogResult => ({ status: 'invalid', at, reason })
+    // (4) The sequence. The devices sign the first entry. An approval needs a rotation key.
     if (entry.seq !== at) return invalid('The entry has the wrong number.')
+    const before = at === 0 ? undefined : entries[at - 1]!
+    if (!before) {
+      if (entry.anchors !== undefined)
+        return invalid('The first entry cannot anchor a record. Only a rotation key can.')
+      if (entry.kind !== 'inception' || entry.previous !== null || entry.reveal !== null || entry.retain.length)
+        return invalid('The first entry must be an inception with nothing before it.')
+    } else if (entry.kind !== 'rotation' || entry.previous !== before.id || entry.reveal === null)
+      return invalid('A later entry must be a rotation that names the entry before it.')
+    // (5) No empty list.
     if (!entry.devices.length || !entry.next.length || !entry.suites.length)
       return invalid('An entry needs device keys, next rotation keys and suites.')
+    // (6) The limits of the lists.
+    if (entry.devices.length > MAX_ENTRY_DEVICES) return invalid('An entry names more than 16 device keys.')
+    if (entry.next.length > MAX_ENTRY_NEXT) return invalid('An entry names more than 16 next rotation keys.')
+    // (7) One key twice would be a signer twice, and a junk signature would fill its second place. The texts are
+    // compared as they are: (9) then refuses each text that is not the one line of its key.
+    const named = new Set(entry.devices)
+    if (named.size !== entry.devices.length) return invalid('An entry names one device key twice.')
+    // (8) The suites.
     for (const suite of entry.suites) {
       if (!(KEY_TYPES as readonly string[]).includes(suite)) return invalid(`The suite ${suite} is not known.`)
       if (!entry.devices.some((d) => d.startsWith(suite + ' ')))
         return invalid(`No device can sign the suite ${suite}.`)
     }
-    // A rotation key is never a device key: the two must stay apart.
+    // (9) Each device is the one line of its key, and a rotation key is never a device key. A key that is not in
+    // its one form gives the text of `readPublicKey`.
     for (const device of entry.devices) {
-      if (lineOf(device) !== device) return invalid('A device key must be a .pub line with no comment.')
+      let line: string
+      try {
+        line = keyLine(device)
+      } catch (error) {
+        return invalid(error instanceof Error ? error.message : String(error))
+      }
+      if (line !== device) return invalid('A device key must be a .pub line with no comment.')
       if (entry.next.includes(await commitment(device))) return invalid('A device key is also a next rotation key.')
     }
-    const id = await recordId('keylog1', bytes)
     let signers: string[]
-    if (at === 0) {
-      // The devices sign the first entry. An approval needs a rotation key.
-      if (entry.anchors !== undefined)
-        return invalid('The first entry cannot anchor a record. Only a rotation key can.')
-      if (entry.kind !== 'inception' || entry.previous !== null || entry.reveal !== null || entry.retain.length)
-        return invalid('The first entry must be an inception with nothing before it.')
+    if (!before) {
       // Each first device proves that the person holds it.
       signers = entry.devices
     } else {
-      const before = entries[at - 1]!
-      if (entry.kind !== 'rotation' || entry.previous !== before.id || entry.reveal === null)
-        return invalid('A later entry must be a rotation that names the entry before it.')
-      // A text that is not a public key has no commitment.
-      if (lineOf(entry.reveal) === undefined || !before.entry.next.includes(await commitment(entry.reveal)))
+      // (10) A text that is not a key in its one form has no commitment. The reveal is its key line, as a device is:
+      // else one rotation would have an entry ID for each spelling of its key.
+      let reveal: string
+      try {
+        reveal = keyLine(entry.reveal!)
+      } catch (error) {
+        return invalid(error instanceof Error ? error.message : String(error))
+      }
+      if (reveal !== entry.reveal) return invalid('A rotation key must be a .pub line with no comment.')
+      if (!before.entry.next.includes(await commitment(reveal)))
         return invalid('The rotation key was not committed in the entry before. A device key cannot change the log.')
-      // Also a key that an older entry had as a device, and that a later entry removed. A thief of that device
-      // must never change the log, even when an entry names the key as a next rotation key by mistake.
-      const reveal = keyLine(entry.reveal)
-      if (entries.some((earlier) => earlier.entry.devices.includes(reveal)))
-        return invalid('A key that is or was a device key cannot rotate the log.')
-      signers = [entry.reveal]
+      // (11) Also a key that an older entry had as a device, and that a later entry removed. A thief of that
+      // device must never change the log, even when an entry names the key as a next rotation key by mistake.
+      if (wereDevices.has(reveal)) return invalid('A key that is or was a device key cannot rotate the log.')
+      // (12) and (13): the other direction, for the whole life of the log: a rotation key never becomes a device
+      // key. Else one signature could stand for the rotation key and for an added device.
+      if (named.has(reveal)) return invalid('The rotation key of an entry cannot be one of its device keys.')
+      for (const key of named)
+        if (rotated.has(key)) return invalid('A key that rotated the log cannot be a device key.')
+      rotated.add(reveal)
+      // Each device that the entry adds proves that the person holds it, as each first device does. A key that
+      // an older entry held and a later entry removed is added again. A rotation that only removes devices adds
+      // nothing, so the rotation key alone signs it. Work: (devices of the entry) x (devices of the entry before).
+      const added = entry.devices.filter((device) => !before.entry.devices.includes(device))
+      signers = [entry.reveal!, ...added]
     }
-    // An ID twice in one entry is a form error of `decodeEntry`; here an ID in two entries.
+    // (14) An ID twice in one entry is a form error of `decodeEntry`; here an ID in two entries.
     for (const item of entry.anchors ?? []) {
       if (anchored.has(item.id)) return invalid('The key log anchors one record twice.')
       anchored.add(item.id)
     }
+    // (15) and (16).
     if (signatures.length !== signers.length) return invalid('The entry has the wrong number of signatures.')
     for (const signer of signers) {
       let found = false
@@ -208,7 +271,8 @@ export async function verifyLog(log: readonly Signed[]): Promise<LogResult> {
       }
       if (!found) return invalid('A signature of the entry is missing or bad.')
     }
-    entries.push({ id, entry })
+    for (const key of named) wereDevices.add(key)
+    entries.push({ id: await recordId('keylog1', bytes), entry })
   }
   if (!entries.length) return { status: 'invalid', at: 0, reason: 'The log is empty.' }
   return { status: 'valid', state: { person: entries[0]!.id, head: entries.at(-1)!.id, entries } }
