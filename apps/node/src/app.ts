@@ -167,7 +167,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
       if (seg.endsWith('.git')) {
         operatorService.assertNotTombstoned('repo', seg.slice(0, -'.git'.length))
       }
-      gitService.handleSmartHttp(req, res, subPath, url.search.slice(1))
+      await gitService.handleSmartHttp(req, res, subPath, url.search.slice(1))
       return
     }
     if (pathname.startsWith('/mirrors/')) {
@@ -176,7 +176,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
       if (seg.endsWith('.git')) {
         operatorService.assertNotTombstoned('repo', seg.slice(0, -'.git'.length))
       }
-      gitService.handleStaticMirror(req, res, subPath)
+      await gitService.handleStaticMirror(req, res, subPath)
       return
     }
 
@@ -573,8 +573,9 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     throw new HttpError(404, 'Not found.')
   }
 
+  const inflight = new Set<Promise<void>>()
   const listener = (req: IncomingMessage, res: ServerResponse) => {
-    void handleRequest(req, res).catch((error: unknown) => {
+    const task = handleRequest(req, res).catch((error: unknown) => {
       stats.errors += 1
       if (res.writableEnded) return
       if (error instanceof HttpError) {
@@ -586,6 +587,10 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
         `xpscapes-node internal error: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`,
       )
       sendJson(res, 500, { error: 'Internal server error.' })
+    })
+    inflight.add(task)
+    void task.finally(() => {
+      inflight.delete(task)
     })
   }
 
@@ -628,9 +633,16 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     publicKeySpkiBase64: operatorService.publicKeySpkiBase64,
     syncFromPeer: (peerUrl, repoName) => federationService.syncRepoFromPeer(peerUrl, repoName),
     syncAllFromPeer: (peerUrl) => federationService.syncAllFromPeer(peerUrl),
-    stop: () =>
-      new Promise<void>((resolve, reject) => {
+    stop: async () => {
+      const closed = new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()))
-      }),
+      })
+      server.closeIdleConnections()
+      while (inflight.size > 0) {
+        await Promise.allSettled(inflight)
+      }
+      await gitService.drain()
+      await closed
+    },
   }
 }
