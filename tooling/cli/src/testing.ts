@@ -55,6 +55,13 @@ export function testEnv() {
       GIT_AUTHOR_EMAIL: 'test@example.invalid',
       GIT_COMMITTER_NAME: 'Test',
       GIT_COMMITTER_EMAIL: 'test@example.invalid',
+      // Git must not pack or prune objects in the background after a commit: a test copies a repository right
+      // after one, and a file of .git/objects that goes away during the copy fails the copy.
+      GIT_CONFIG_COUNT: '2',
+      GIT_CONFIG_KEY_0: 'gc.auto',
+      GIT_CONFIG_VALUE_0: '0',
+      GIT_CONFIG_KEY_1: 'maintenance.auto',
+      GIT_CONFIG_VALUE_1: 'false',
     },
   }
   /** Adds a key file `keys/<name>.pub`. The signer of the test holds the private part. */
