@@ -7,7 +7,7 @@ import { normalizeNodeOrigin, resolveNodeConfig, type NodeConfig } from './lib/c
 import { applySecurityHeaders, HttpError, readJsonBody, sendBytes, sendJson } from './lib/http.ts'
 import { WriteRateLimiter } from './lib/rate-limit.ts'
 import { CatalogService } from './modules/catalog/_services/catalog-service.ts'
-import { ExpressionsRepo, type ClosureFilter } from './modules/expressions/_repo/expressions-repo.ts'
+import { ExpressionsRepo } from './modules/expressions/_repo/expressions-repo.ts'
 import { ExpressionsService } from './modules/expressions/_services/expressions-service.ts'
 import {
   FederationService,
@@ -180,7 +180,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
       return
     }
 
-    if (req.method === 'GET' && (pathname === '/api/v1/health' || pathname === '/health')) {
+    if (req.method === 'GET' && pathname === '/api/v1/health') {
       const opStmt = operatorService.getOperatorStatement()
       sendJson(res, 200, {
         ok: true,
@@ -422,17 +422,6 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
       const meta = reposService.get(name)
       if (!meta) throw new HttpError(404, 'Repository not found.')
       const index = releasesService.getIndex(meta.name)
-      const summaryParam = url.searchParams.get('summary')
-      if (summaryParam === '1' || summaryParam === 'true') {
-        sendJson(res, 200, {
-          ...meta,
-          gitUrl: `${resolvedOrigin}/git/${meta.repoFile}`,
-          mirrorUrl: `${resolvedOrigin}/mirrors/${meta.repoFile}`,
-          latest: index.latest,
-          releaseCount: index.total,
-        })
-        return
-      }
       sendJson(res, 200, {
         ...meta,
         gitUrl: `${resolvedOrigin}/git/${meta.repoFile}`,
@@ -534,11 +523,6 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
 
     // Shared expressions. Each ID is closure2:.
     if (req.method === 'GET' && pathname === '/api/v1/expressions') {
-      const rawClosure = url.searchParams.get('closure') ?? '2'
-      if (rawClosure !== '1' && rawClosure !== '2' && rawClosure !== 'all') {
-        throw new HttpError(400, 'Query parameter closure must be 1, 2, or all.')
-      }
-      const closure: ClosureFilter = rawClosure
       const repo = url.searchParams.get('repo') ?? undefined
       const entry = url.searchParams.get('entry') ?? undefined
       const summaryParam = url.searchParams.get('summary')
@@ -549,7 +533,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
       if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) {
         throw new HttpError(400, 'Query parameter limit must be a positive integer.')
       }
-      const page = expressionsService.listPage({ closure, repo, entry, limit, cursor })
+      const page = expressionsService.listPage({ repo, entry, limit, cursor })
       const expressions = summary ? page.expressions.map(({ files: _files, ...rest }) => rest) : page.expressions
       sendJson(res, 200, { expressions, total: page.total, nextCursor: page.nextCursor }, 'public, max-age=30')
       return

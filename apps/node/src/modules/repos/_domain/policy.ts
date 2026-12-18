@@ -1,5 +1,5 @@
 import { keyLine, signerAt, type LogState } from '@xpscapes/protocol/keylog'
-import { policyId, readOwnerPolicy } from '@xpscapes/protocol/policy'
+import { readOwnerPolicy } from '@xpscapes/protocol/policy'
 import { decodeRecord, recordId } from '@xpscapes/protocol/record'
 import type { OwnerPolicy } from '@xpscapes/protocol/release'
 import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
@@ -91,7 +91,7 @@ export type StoredRepoMeta = {
   readonly releaseBranch: string
   readonly policy: OwnerPolicy
   readonly createdAt: string
-  readonly creationProof?: RepoCreateProof
+  readonly creationProof: RepoCreateProof
   readonly branches?: readonly StoredBranchSpec[]
 }
 
@@ -134,8 +134,6 @@ export function validateRepoName(name: string): string {
   }
   return clean
 }
-
-export const computePolicyId = policyId
 
 export async function parseAndVerifyPolicy(input: unknown): Promise<OwnerPolicy> {
   try {

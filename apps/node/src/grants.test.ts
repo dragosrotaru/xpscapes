@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { keyLine, verifyLog, type Signed } from '@xpscapes/protocol/keylog'
+import { policyId } from '@xpscapes/protocol/policy'
 import { encodeRecord } from '@xpscapes/protocol/record'
 import type { OwnerPolicy } from '@xpscapes/protocol/release'
 import { inception, testKey, type TestKey } from '@xpscapes/protocol/testing'
@@ -16,7 +17,7 @@ import { encodeBase64 } from './lib/http.ts'
 import { HOST_GRANT_DEFAULTS, HOST_GRANT_NAMESPACE } from './modules/grants/_domain/grant.ts'
 import { NODE_OPERATOR_NAMESPACE } from './modules/operator/_domain/node-identity.ts'
 import { NODE_TOMBSTONE_NAMESPACE } from './modules/operator/_domain/tombstone.ts'
-import { computePolicyId, REPO_CREATE_NAMESPACE } from './modules/repos/_domain/policy.ts'
+import { REPO_CREATE_NAMESPACE } from './modules/repos/_domain/policy.ts'
 import { VAULT_PUT_NAMESPACE } from './modules/vault/_domain/vault-auth.ts'
 
 const toWire = (log: readonly Signed[]) => log.map((e) => ({ bytes: encodeBase64(e.bytes), signatures: e.signatures }))
@@ -82,7 +83,7 @@ async function createRepoPayload(
   name: string,
 ): Promise<Record<string, unknown>> {
   const policyBase = { owners: [user.person], threshold: 1 }
-  const policy: OwnerPolicy = { id: await computePolicyId(policyBase), ...policyBase }
+  const policy: OwnerPolicy = { id: await policyId(policyBase), ...policyBase }
   const recordBytes = encodeRecord({
     v: 1,
     kind: 'repo-create',

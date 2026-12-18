@@ -1,10 +1,11 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { createServer } from 'node:http'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { keyLine, verifyLog, type Signed } from '@xpscapes/protocol/keylog'
+import { policyId } from '@xpscapes/protocol/policy'
 import { encodeRecord } from '@xpscapes/protocol/record'
 import { encodeRelease, RELEASE_NAMESPACE } from '@xpscapes/protocol/release'
 import { inception, testKey } from '@xpscapes/protocol/testing'
@@ -17,7 +18,7 @@ import { startNode, type RunningNode } from './app.ts'
 import { encodeBase64 } from './lib/http.ts'
 import { parseAndCheckNodeRegistry, verifySignedNodeRegistryRelease } from './modules/registry/_domain/registry.ts'
 import { candidatesFromRegistry, LayeredCasResolver } from './modules/registry/_services/resolver.ts'
-import { computePolicyId, REPO_CREATE_NAMESPACE } from './modules/repos/_domain/policy.ts'
+import { REPO_CREATE_NAMESPACE } from './modules/repos/_domain/policy.ts'
 
 const toWire = (log: readonly Signed[]) => log.map((e) => ({ bytes: encodeBase64(e.bytes), signatures: e.signatures }))
 
@@ -141,7 +142,7 @@ describe('Wave 3B-2 Signed Node Registry strict expiry and Layered Verifying CAS
       ]),
     )
     const regPolicyBase = { owners: [checked.state.person], threshold: 1 }
-    const regPolicy = { id: await computePolicyId(regPolicyBase), ...regPolicyBase }
+    const regPolicy = { id: await policyId(regPolicyBase), ...regPolicyBase }
     const regRelBytes = encodeRelease({
       v: 1,
       kind: 'release',
@@ -254,7 +255,7 @@ describe('Wave 3B-2 Signed Node Registry strict expiry and Layered Verifying CAS
     ).toBe(201)
 
     const policyBody = { owners: [va.state.person], threshold: 1 }
-    const policy = { id: await computePolicyId(policyBody), ...policyBody }
+    const policy = { id: await policyId(policyBody), ...policyBody }
     const project = 'project1:77777777777777777777777777777777'
     const createBytes = encodeRecord({
       v: 1,
@@ -339,12 +340,11 @@ describe('Wave 3B-2 Signed Node Registry strict expiry and Layered Verifying CAS
     ).toBe(201)
 
     const exprs = (await (await fetch(`${node1.url}/api/v1/expressions?summary=1`)).json()) as {
-      expressions: Array<{ id: string; entry: string; ids?: { 1?: string; 2?: string } }>
+      expressions: Array<{ id: string; sources: Array<{ entry: string; repo: string; manifest: string }> }>
     }
-    const glowExpr = exprs.expressions.find((e) => e.entry === 'glow')!
+    const glowExpr = exprs.expressions.find((e) => e.sources.some((s) => s.entry === 'glow'))!
     const glowId = glowExpr.id
-    const glowV2Id = glowExpr.ids?.[2] ?? ''
-    expect(glowV2Id).toMatch(/^closure2:[0-9a-f]{64}$/)
+    expect(glowId).toMatch(/^closure2:[0-9a-f]{64}$/)
 
     // Mirror onto Node 2, then KILL Node 1 completely!
     expect((await node2.syncFromPeer(node1.url, 'cas-failover')).syncedReleases).toBe(1)
@@ -355,7 +355,12 @@ describe('Wave 3B-2 Signed Node Registry strict expiry and Layered Verifying CAS
       const u = new URL(req.url ?? '/', 'http://127.0.0.1')
       if (u.pathname.startsWith('/api/v1/expressions/')) {
         res.setHeader('Content-Type', 'application/json')
-        res.end(JSON.stringify({ id: glowId, entry: 'glow', repo: 'cas-failover', manifest: pkg.id }))
+        res.end(
+          JSON.stringify({
+            id: glowId,
+            sources: [{ entry: 'glow', repo: 'cas-failover', manifest: pkg.id }],
+          }),
+        )
         return
       }
       res.end(Buffer.from('corrupted-not-a-valid-scape-package'))
@@ -409,13 +414,19 @@ describe('Wave 3B-2 Signed Node Registry strict expiry and Layered Verifying CAS
       expect(regCheck.status).toBe('active')
       if (regCheck.status !== 'active') return
 
-      const resolver = new LayeredCasResolver({ cacheDir: join(workDir, 'cas-cache'), fanoutK: 1 })
+      const cacheDir = join(workDir, 'cas-cache')
+      const resolver = new LayeredCasResolver({ cacheDir, fanoutK: 1 })
       const candidates = [{ origin: badPkgUrl }, ...candidatesFromRegistry(regCheck.activeNodes)]
       const firstHit = await resolver.resolvePublicExpression(glowId, candidates)
       expect(firstHit.source).toBe('remote-node')
       expect(firstHit.nodeOrigin).toBe(node2.origin)
       expect(firstHit.nodeKeyVerified).toBe(true)
       expect(firstHit.attempts.length).toBe(4) // badPkgUrl + dead node1 + failed imposter challenge + verified node2
+
+      // Flat cache path (<cacheDir>/<hex>.{meta.json,scape}) without prefix subdir
+      const glowHex = glowId.slice('closure2:'.length)
+      expect(existsSync(join(cacheDir, `${glowHex}.meta.json`))).toBe(true)
+      expect(existsSync(join(cacheDir, `${glowHex}.scape`))).toBe(true)
 
       // Second lookup hits Layer 1 local verified cache even with ZERO remote nodes!
       const cachedHit = await resolver.resolvePublicExpression(glowId, [])
@@ -438,7 +449,7 @@ describe('Wave 3B-2 Signed Node Registry strict expiry and Layered Verifying CAS
           timeoutMs: 2000,
         })
         const t0 = Date.now()
-        const v2Hit = await hedgedResolver.resolvePublicExpression(glowV2Id, [
+        const v2Hit = await hedgedResolver.resolvePublicExpression(glowId, [
           { origin: tarpitUrl },
           ...candidatesFromRegistry(regCheck.activeNodes),
         ])

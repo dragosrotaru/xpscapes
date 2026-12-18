@@ -115,12 +115,9 @@ async function verifyPackageMatchesClosure(
   entry: string,
   manifest: string,
 ): Promise<boolean> {
-  const parsed = parseClosureId(expectedId)
-  const part = (await borrow(packageBytes, entry, { pin: manifest })) as Awaited<ReturnType<typeof borrow>> & {
-    readonly ids?: { readonly 1?: string; readonly 2?: string }
-  }
-  const computed = part.ids?.[parsed.version] ?? part.id
-  return computed === expectedId
+  parseClosureId(expectedId)
+  const part = await borrow(packageBytes, entry, { pin: manifest })
+  return part.id === expectedId
 }
 
 /**
@@ -129,7 +126,7 @@ async function verifyPackageMatchesClosure(
  * 2. Layer 2: Hedged Parallel K=3 (default `fanoutK=3`, `hedgeDelayMs=300`, `timeoutMs=1500`) with
  *    full-candidate-pool replacement. Verifies live Ed25519 `nodeKey` challenge when pinned, treats
  *    expression listings as untrusted hints, downloads `.scape`, and recomputes exact SHA-256 manifest
- *    and `closure1:`/`closure2:` locally.
+ *    and `closure2:` locally.
  * Hard privacy invariant: private `cipher1:` / `env1:` vault IDs are ALWAYS rejected before any network call.
  */
 export class LayeredCasResolver {
@@ -155,12 +152,10 @@ export class LayeredCasResolver {
   }
 
   private cachePaths(id: string): { metaPath: string; pkgPath: string } {
-    const parsed = parseClosureId(id)
-    const dir = safeJoin(this.cacheDir, parsed.prefix)
-    ensureDir(dir)
+    const { hex } = parseClosureId(id)
     return {
-      metaPath: safeJoin(dir, `${parsed.hex}.meta.json`),
-      pkgPath: safeJoin(dir, `${parsed.hex}.scape`),
+      metaPath: safeJoin(this.cacheDir, `${hex}.meta.json`),
+      pkgPath: safeJoin(this.cacheDir, `${hex}.scape`),
     }
   }
 
@@ -195,20 +190,20 @@ export class LayeredCasResolver {
         return { ok: false, origin, outcome: `lookup HTTP ${exprRes.status}` }
       }
       const hint = (await exprRes.json()) as {
-        entry?: string
-        repo?: string
-        manifest?: string
         sources?: readonly { repo: string; manifest: string; entry: string }[]
       }
-      const hintSources =
-        Array.isArray(hint.sources) && hint.sources.length > 0
-          ? hint.sources
-          : hint.repo && hint.manifest && hint.entry
-            ? [{ repo: hint.repo, manifest: hint.manifest, entry: hint.entry }]
-            : []
+      const hintSources = Array.isArray(hint.sources) ? hint.sources : []
 
       for (const src of hintSources) {
-        if (!/^sha256:[0-9a-f]{64}$/.test(src.manifest)) continue
+        if (
+          !src ||
+          typeof src.repo !== 'string' ||
+          typeof src.entry !== 'string' ||
+          typeof src.manifest !== 'string' ||
+          !/^sha256:[0-9a-f]{64}$/.test(src.manifest)
+        ) {
+          continue
+        }
         const manifestHex = src.manifest.slice('sha256:'.length)
         const pkgRes = await fetchWithTimeout(
           `${origin}/api/v1/repos/${encodeURIComponent(src.repo)}/packages/${manifestHex}.scape`,

@@ -1,20 +1,13 @@
 import { unpack } from '@xpscapes/scape-core/package'
 import { borrow } from '@xpscapes/scape-core/reuse'
+import { EXTENSION, FILE_TYPES } from '@xpscapes/scape-core/scape/media'
 import { encodeBase64 } from '../../../lib/http.ts'
 import {
   parseClosureId,
-  type ClosureFilter,
   type ExpressionsRepo,
   type StoredExpression,
   type StoredExpressionSource,
 } from '../_repo/expressions-repo.ts'
-
-type BorrowWithIds = Awaited<ReturnType<typeof borrow>> & {
-  readonly ids?: {
-    readonly 1?: string
-    readonly 2?: string
-  }
-}
 
 export class ExpressionsService {
   private readonly repo: ExpressionsRepo
@@ -27,17 +20,16 @@ export class ExpressionsService {
     return this.repo.get(id)
   }
 
-  list(filter?: { closure?: ClosureFilter; repo?: string; entry?: string }): StoredExpression[] {
+  list(filter?: { repo?: string; entry?: string }): StoredExpression[] {
     return this.repo.list(filter)
   }
 
-  listPage(options?: { closure?: ClosureFilter; repo?: string; entry?: string; limit?: number; cursor?: string }): {
+  listPage(options?: { repo?: string; entry?: string; limit?: number; cursor?: string }): {
     readonly expressions: StoredExpression[]
     readonly total: number
     readonly nextCursor: string | null
   } {
     const all = this.repo.list({
-      closure: options?.closure ?? '2',
       repo: options?.repo,
       entry: options?.entry,
     })
@@ -55,9 +47,8 @@ export class ExpressionsService {
   }
 
   /**
-   * Computes canonical `borrow(packageBytes, entry, { pin })` records in memory WITHOUT persisting yet,
-   * supporting `.pal`, legacy uppercase `.PAL`, and explicit standalone media entries under `content/`.
-   * Emits both `closure1:` and (when provided by scape-core Step 0) `closure2:` records cross-linked via `ids`.
+   * Computes canonical `borrow(packageBytes, entry, { pin })` `closure2:` records in memory WITHOUT persisting yet,
+   * requiring strict lowercase `.pal` for expressions and exact lowercase `FILE_TYPES` extensions for standalone media under `content/`.
    */
   async extractRelease(options: {
     packageBytes: Uint8Array<ArrayBuffer>
@@ -75,8 +66,15 @@ export class ExpressionsService {
       const dot = path.lastIndexOf('.')
       if (dot <= 'content/'.length) continue
       const entry = path.slice('content/'.length, dot)
-      const ext = path.slice(dot).toLowerCase()
-      const kind: 'expression' | 'media' = ext === '.pal' ? 'expression' : 'media'
+      const ext = path.slice(dot)
+      let kind: 'expression' | 'media'
+      if (ext === EXTENSION) {
+        kind = 'expression'
+      } else if (Object.hasOwn(FILE_TYPES, ext)) {
+        kind = 'media'
+      } else {
+        continue
+      }
       if (!entries.has(entry) || kind === 'expression') {
         entries.set(entry, kind)
       }
@@ -85,9 +83,9 @@ export class ExpressionsService {
     const records: StoredExpression[] = []
     const now = new Date().toISOString()
     for (const [entry, kind] of [...entries.entries()].toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-      let part: BorrowWithIds
+      let part: Awaited<ReturnType<typeof borrow>>
       try {
-        part = (await borrow(options.packageBytes, entry, { pin: item.id })) as BorrowWithIds
+        part = await borrow(options.packageBytes, entry, { pin: item.id })
       } catch (err) {
         process.stderr.write(
           `xpscapes-node: skipped non-borrowable entry ${options.repoName}/${entry}: ${err instanceof Error ? err.message : String(err)}\n`,
@@ -97,6 +95,7 @@ export class ExpressionsService {
       if (typeof part.language !== 'number' || !Number.isInteger(part.language)) {
         continue
       }
+      parseClosureId(part.id)
       const files: Record<string, string> = {}
       for (const [path, body] of part.files) {
         files[path] = encodeBase64(body)
@@ -111,38 +110,15 @@ export class ExpressionsService {
         entry,
         indexedAt: now,
       }
-
-      const idMap: { 1?: string; 2?: string } = {}
-      const primaryParsed = parseClosureId(part.id)
-      idMap[primaryParsed.version] = part.id
-      if (typeof part.ids?.[1] === 'string') idMap[1] = part.ids[1]
-      if (typeof part.ids?.[2] === 'string') idMap[2] = part.ids[2]
-
-      const emittedIds = new Set<string>()
-      for (const candidateId of [idMap[1], idMap[2]]) {
-        if (!candidateId || emittedIds.has(candidateId)) continue
-        emittedIds.add(candidateId)
-        const parsed = parseClosureId(candidateId)
-        records.push({
-          id: candidateId,
-          closureVersion: parsed.version,
-          ids: { ...idMap },
-          kind,
-          entry,
-          language: part.language,
-          manifest: item.id,
-          release: options.releaseId,
-          sequence: options.sequence,
-          repo: options.repoName,
-          project: options.project,
-          branch: options.branch,
-          context: [...part.context],
-          signals: [...part.signals],
-          files,
-          indexedAt: now,
-          sources: [source],
-        })
-      }
+      records.push({
+        id: part.id,
+        kind,
+        language: part.language,
+        context: [...part.context],
+        signals: [...part.signals],
+        files,
+        sources: [source],
+      })
     }
     return records
   }

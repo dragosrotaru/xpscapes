@@ -213,12 +213,7 @@ export async function verifySignedNodeRegistryRelease(input: {
   if (check.status !== 'verified' || !check.id || !check.manifest) {
     throw new Error(`Signed node registry verification failed (${check.status}): ${check.reason ?? 'invalid proof'}`)
   }
-  if (
-    input.checkpoint &&
-    check.freshness !== 'same' &&
-    check.freshness !== 'next' &&
-    (check.freshness as string) !== 'resolved'
-  ) {
+  if (input.checkpoint && check.freshness !== 'same' && check.freshness !== 'next' && check.freshness !== 'resolved') {
     throw new Error(`Signed node registry rejected (${check.freshness}) against stored checkpoint.`)
   }
   const claim = decodeRecord(input.releaseRecordBytes) as unknown as Release

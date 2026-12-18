@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { keyLine, verifyLog, type Signed } from '@xpscapes/protocol/keylog'
+import { policyId } from '@xpscapes/protocol/policy'
 import { encodeRecord } from '@xpscapes/protocol/record'
 import { encodeRelease, RELEASE_NAMESPACE, type OwnerPolicy, type Release } from '@xpscapes/protocol/release'
 import { inception, testKey, type TestKey } from '@xpscapes/protocol/testing'
@@ -15,7 +16,7 @@ vi.setConfig({ testTimeout: 30_000 })
 
 import { startNode, type RunningNode } from './app.ts'
 import { encodeBase64 } from './lib/http.ts'
-import { computePolicyId, REPO_BRANCH_NAMESPACE, REPO_CREATE_NAMESPACE } from './modules/repos/_domain/policy.ts'
+import { REPO_BRANCH_NAMESPACE, REPO_CREATE_NAMESPACE } from './modules/repos/_domain/policy.ts'
 
 const toWire = (log: readonly Signed[]) => log.map((e) => ({ bytes: encodeBase64(e.bytes), signatures: e.signatures }))
 
@@ -151,7 +152,7 @@ describe('Wave 3B-2 multi-branch repositories, per-branch release chains, and mu
 
     // 1. Alice creates multi-branch repo `xpscapes` with primary branch `main`.
     const mainPolicyBase = { owners: [alice.person], threshold: 1 }
-    const mainPolicy: OwnerPolicy = { id: await computePolicyId(mainPolicyBase), ...mainPolicyBase }
+    const mainPolicy: OwnerPolicy = { id: await policyId(mainPolicyBase), ...mainPolicyBase }
     const createBytes = encodeRecord({
       v: 1,
       kind: 'repo-create',
@@ -180,7 +181,7 @@ describe('Wave 3B-2 multi-branch repositories, per-branch release chains, and mu
 
     // 2. Bob (NOT a root owner) MUST be refused when trying to add a branch.
     const bobPolicyBase = { owners: [bob.person], threshold: 1 }
-    const bobPolicy: OwnerPolicy = { id: await computePolicyId(bobPolicyBase), ...bobPolicyBase }
+    const bobPolicy: OwnerPolicy = { id: await policyId(bobPolicyBase), ...bobPolicyBase }
     const forgedBranchBytes = encodeRecord({
       v: 1,
       kind: 'repo-branch',
@@ -428,15 +429,19 @@ describe('Wave 3B-2 multi-branch repositories, per-branch release chains, and mu
       'scape/first-light:First Light',
     ])
 
-    const exprs = (await (await fetch(`${primary.url}/api/v1/expressions?closure=all&repo=xpscapes`)).json()) as {
-      expressions: Array<{ id: string; entry: string; branch: string }>
+    const exprs = (await (await fetch(`${primary.url}/api/v1/expressions?repo=xpscapes`)).json()) as {
+      expressions: Array<{ id: string; sources: Array<{ entry: string; branch: string }> }>
     }
     expect(
-      exprs.expressions.some((e) => e.id.startsWith('closure2:') && e.entry === 'words/pulse' && e.branch === 'main'),
+      exprs.expressions.some(
+        (e) => e.id.startsWith('closure2:') && e.sources.some((s) => s.entry === 'words/pulse' && s.branch === 'main'),
+      ),
     ).toBe(true)
     expect(
       exprs.expressions.some(
-        (e) => e.id.startsWith('closure2:') && e.entry === 'words/glow' && e.branch === 'scape/first-light',
+        (e) =>
+          e.id.startsWith('closure2:') &&
+          e.sources.some((s) => s.entry === 'words/glow' && s.branch === 'scape/first-light'),
       ),
     ).toBe(true)
 

@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { keyLine, verifyLog, type Signed } from '@xpscapes/protocol/keylog'
+import { policyId } from '@xpscapes/protocol/policy'
 import { encodeRecord } from '@xpscapes/protocol/record'
 import { encodeRelease, RELEASE_NAMESPACE, type Release } from '@xpscapes/protocol/release'
 import { inception, testKey, type TestKey } from '@xpscapes/protocol/testing'
@@ -12,7 +13,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 vi.setConfig({ testTimeout: 20_000 })
 import { startNode, type RunningNode } from '../../node/src/app.ts'
-import { computePolicyId, REPO_CREATE_NAMESPACE } from '../../node/src/modules/repos/_domain/policy.ts'
+import { REPO_CREATE_NAMESPACE } from '../../node/src/modules/repos/_domain/policy.ts'
 import { startVaultApp, type RunningVaultApp } from './app.ts'
 import type { SignerAdapter } from './lib/signer.ts'
 import { encodeB64 } from './lib/store.ts'
@@ -224,7 +225,7 @@ describe('apps/vault local companion & end-to-end node integration', () => {
 
     // 2. Alice creates repo on apps/node, pushes signed Git commit, uploads via body-authorized ticket, and publishes release 0.
     const policyBody = { owners: [alicePerson], threshold: 1 }
-    const policy = { id: await computePolicyId(policyBody), ...policyBody }
+    const policy = { id: await policyId(policyBody), ...policyBody }
     const project = 'project1:11111111111111111111111111111111'
     const releaseBranch = 'branch1:main'
 

@@ -20,7 +20,7 @@ const backend = join(execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).
 const NAME = /^[a-z0-9][a-z0-9._-]*\.git$/
 
 const HOOK = `#!/bin/sh
-# Refuse a push that is not signed by an owner of each ref. See scripts/git-service/service.mjs.
+# Refuse a push that is not signed by an owner of each ref. See apps/node/service.mjs.
 case "$GIT_PUSH_CERT_STATUS" in
   G) ;;
   *) echo "The push needs a good signature: git push --signed." >&2; exit 1 ;;

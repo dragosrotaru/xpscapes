@@ -176,14 +176,10 @@ export class FederationService {
 
   private async fetchRemoteMeta(cleanPeer: string, cleanRepo: string): Promise<RemoteRepoMeta> {
     const metaRes = await fetch(`${cleanPeer}/api/v1/repos/${encodeURIComponent(cleanRepo)}/meta`)
-    if (metaRes.ok) {
-      return (await metaRes.json()) as RemoteRepoMeta
+    if (!metaRes.ok) {
+      throw new HttpError(502, `Peer ${cleanPeer} returned ${metaRes.status} for repo ${cleanRepo}.`)
     }
-    const fallbackRes = await fetch(`${cleanPeer}/api/v1/repos/${encodeURIComponent(cleanRepo)}`)
-    if (!fallbackRes.ok) {
-      throw new HttpError(502, `Peer ${cleanPeer} returned ${fallbackRes.status} for repo ${cleanRepo}.`)
-    }
-    return (await fallbackRes.json()) as RemoteRepoMeta
+    return (await metaRes.json()) as RemoteRepoMeta
   }
 
   private async fetchRemoteReleasesAfter(

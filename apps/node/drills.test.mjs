@@ -1,5 +1,5 @@
 // Drills for the Git service: who may push, clone, a mirror when the primary is gone, and a stale mirror.
-// Run: node --test scripts/git-service/drills.test.mjs
+// Run: node --test apps/node/drills.test.mjs (exercises apps/node/service.mjs)
 // They need git and ssh-keygen, so they are not part of the default checks, which run without git.
 // Set XPS_DRILL_REPO to a clone with origin/scape/horse-dream to push and clone a real Scape too.
 

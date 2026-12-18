@@ -5,8 +5,6 @@ import { ensureDir, readJsonOrNull, safeJoin, writeJsonAtomic } from '../../../l
 import { HttpError } from '../../../lib/http.ts'
 
 export const CLOSURE_ID_RE = CLOSURE_ID
-export type ClosureVersion = 1 | 2
-export type ClosureFilter = '1' | '2' | 'all'
 
 export type StoredExpressionSource = {
   readonly repo: string
@@ -20,116 +18,81 @@ export type StoredExpressionSource = {
 }
 
 export type StoredExpression = {
-  readonly id: string
-  readonly closureVersion: ClosureVersion
-  readonly ids?: {
-    readonly 1?: string
-    readonly 2?: string
-  }
-  readonly kind?: 'expression' | 'media'
-  readonly entry: string
+  readonly id: string // closure2:<64 hex>
+  readonly kind: 'expression' | 'media'
   readonly language: number
-  readonly manifest: string
-  readonly release: string
-  readonly sequence: number
-  readonly repo: string
-  readonly project: string
-  readonly branch: string
   readonly context: readonly string[]
   readonly signals: readonly string[]
   readonly files: Readonly<Record<string, string>>
-  readonly indexedAt: string
-  readonly sources?: readonly StoredExpressionSource[]
+  readonly sources: readonly StoredExpressionSource[] // non-empty
 }
 
-export function parseClosureId(id: string): { prefix: 'closure2'; version: ClosureVersion; hex: string } {
+export function parseClosureId(id: string): { hex: string } {
   if (!CLOSURE_ID.test(id)) throw new HttpError(400, 'Expression ID must be formatted as closure2:<64 hex>.')
-  return { prefix: 'closure2', version: 2, hex: id.slice('closure2:'.length) }
+  return { hex: id.slice('closure2:'.length) }
 }
 
 export function closureHexOf(id: string): string {
   return parseClosureId(id).hex
 }
 
-function primarySourceOf(expr: StoredExpression): StoredExpressionSource {
-  return {
-    repo: expr.repo,
-    release: expr.release,
-    sequence: expr.sequence,
-    manifest: expr.manifest,
-    project: expr.project,
-    branch: expr.branch,
-    entry: expr.entry,
-    indexedAt: expr.indexedAt,
-  }
-}
-
 function sourceKey(s: StoredExpressionSource): string {
   return `${s.repo}|${s.release}|${s.manifest}|${s.entry}`
 }
 
-function normalizeLoaded(raw: StoredExpression): StoredExpression {
-  const parsed = parseClosureId(raw.id)
-  const sources = Array.isArray(raw.sources) && raw.sources.length > 0 ? raw.sources : [primarySourceOf(raw)]
+function validateExpression(raw: StoredExpression): StoredExpression {
+  parseClosureId(raw.id)
+  if (raw.kind !== 'expression' && raw.kind !== 'media') {
+    throw new HttpError(400, 'Expression kind must be expression or media.')
+  }
+  if (!Array.isArray(raw.sources) || raw.sources.length === 0) {
+    throw new HttpError(400, 'Expression record must include a non-empty sources array.')
+  }
   return {
-    ...raw,
-    closureVersion: raw.closureVersion ?? parsed.version,
-    ids: raw.ids ?? { [parsed.version]: raw.id },
-    kind: raw.kind ?? 'expression',
-    sources,
+    id: raw.id,
+    kind: raw.kind,
+    language: raw.language,
+    context: [...raw.context],
+    signals: [...raw.signals],
+    files: { ...raw.files },
+    sources: [...raw.sources],
   }
 }
 
 export class ExpressionsRepo {
   readonly dir: string
-  readonly v1Dir: string
-  readonly v2Dir: string
 
   constructor(dataDir: string) {
     this.dir = join(dataDir, 'expressions')
-    this.v1Dir = join(this.dir, 'closure1')
-    this.v2Dir = join(this.dir, 'closure2')
     ensureDir(this.dir)
-    ensureDir(this.v1Dir)
-    ensureDir(this.v2Dir)
   }
 
   private pathFor(id: string): string {
-    const parsed = parseClosureId(id)
-    return safeJoin(parsed.version === 2 ? this.v2Dir : this.v1Dir, `${parsed.hex}.json`)
-  }
-
-  private legacyV1PathFor(hex: string): string {
+    const { hex } = parseClosureId(id)
     return safeJoin(this.dir, `${hex}.json`)
   }
 
   get(id: string): StoredExpression | null {
-    const parsed = parseClosureId(id)
-    const modern = readJsonOrNull<StoredExpression>(this.pathFor(id))
-    if (modern) return normalizeLoaded(modern)
-    if (parsed.version === 1) {
-      const legacy = readJsonOrNull<StoredExpression>(this.legacyV1PathFor(parsed.hex))
-      if (legacy) return normalizeLoaded(legacy)
-    }
-    return null
+    const record = readJsonOrNull<StoredExpression>(this.pathFor(id))
+    return record ? validateExpression(record) : null
   }
 
   /**
-   * Saves a part record while keeping part identity separate from publisher sources:
-   * - The FIRST publisher's top-level fields (`repo`, `release`, `manifest`, `entry`, etc.) are NEVER overwritten.
+   * Saves a canonical `closure2:` part record while keeping part identity separate from publisher sources:
+   * - Existing publisher entries in `sources[]` keep their order (`sources[0]` stays the first publisher).
    * - Subsequent repositories or releases publishing the same part append deduplicated entries to `sources[]`.
    */
   save(incoming: StoredExpression): StoredExpression {
-    const normalized = normalizeLoaded(incoming)
-    const existing = this.get(normalized.id)
+    const valid = validateExpression(incoming)
+    const existing = this.get(valid.id)
     if (!existing) {
-      writeJsonAtomic(this.pathFor(normalized.id), normalized)
-      return normalized
+      writeJsonAtomic(this.pathFor(valid.id), valid)
+      return valid
     }
 
-    const mergedSources = [...(existing.sources ?? [primarySourceOf(existing)])]
+    const mergedSources = [...existing.sources]
     const seen = new Set(mergedSources.map(sourceKey))
-    for (const s of normalized.sources ?? [primarySourceOf(normalized)]) {
+    for (const s of valid.sources) {
       const key = sourceKey(s)
       if (!seen.has(key)) {
         seen.add(key)
@@ -139,54 +102,27 @@ export class ExpressionsRepo {
 
     const merged: StoredExpression = {
       ...existing,
-      ids: {
-        ...existing.ids,
-        ...normalized.ids,
-      },
       sources: mergedSources,
     }
     writeJsonAtomic(this.pathFor(merged.id), merged)
     return merged
   }
 
-  private readDirRecords(dir: string, into: Map<string, StoredExpression>): void {
-    if (!existsSync(dir)) return
-    for (const file of readdirSync(dir)) {
-      if (!/^[0-9a-f]{64}\.json$/.test(file)) continue
-      const parsed = readJsonOrNull<StoredExpression>(safeJoin(dir, file))
-      if (!parsed || typeof parsed.id !== 'string') continue
-      try {
-        const normalized = normalizeLoaded(parsed)
-        if (!into.has(normalized.id)) into.set(normalized.id, normalized)
-      } catch {
-        // Ignore malformed files
-      }
-    }
-  }
-
-  list(filter?: { closure?: ClosureFilter; repo?: string; entry?: string }): StoredExpression[] {
-    const closure = filter?.closure ?? '2'
-    const byId = new Map<string, StoredExpression>()
-    if (closure === '1' || closure === 'all') {
-      this.readDirRecords(this.v1Dir, byId)
-      this.readDirRecords(this.dir, byId)
-    }
-    if (closure === '2' || closure === 'all') {
-      this.readDirRecords(this.v2Dir, byId)
-    }
-
+  list(filter?: { repo?: string; entry?: string }): StoredExpression[] {
+    if (!existsSync(this.dir)) return []
     const items: StoredExpression[] = []
-    for (const item of byId.values()) {
-      if (closure === '1' && item.closureVersion !== 1) continue
-      if (closure === '2' && item.closureVersion !== 2) continue
-      if (filter?.repo) {
-        const matchesRepo = item.repo === filter.repo || (item.sources ?? []).some((s) => s.repo === filter.repo)
-        if (!matchesRepo) continue
+    for (const file of readdirSync(this.dir)) {
+      if (!/^[0-9a-f]{64}\.json$/.test(file)) continue
+      const parsed = readJsonOrNull<StoredExpression>(safeJoin(this.dir, file))
+      if (!parsed || typeof parsed.id !== 'string') continue
+      let item: StoredExpression
+      try {
+        item = validateExpression(parsed)
+      } catch {
+        continue
       }
-      if (filter?.entry) {
-        const matchesEntry = item.entry === filter.entry || (item.sources ?? []).some((s) => s.entry === filter.entry)
-        if (!matchesEntry) continue
-      }
+      if (filter?.repo && !item.sources.some((s) => s.repo === filter.repo)) continue
+      if (filter?.entry && !item.sources.some((s) => s.entry === filter.entry)) continue
       items.push(item)
     }
     return items.toSorted((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))

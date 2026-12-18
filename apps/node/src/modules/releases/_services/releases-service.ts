@@ -73,9 +73,7 @@ export class ReleasesService {
     const full = this.repo.getIndex(meta.name)
     const branchFilter = pagination?.branch
     const scopedReleases = branchFilter
-      ? full.releases.filter(
-          (r) => (r.releaseBranch ?? meta.releaseBranch) === branchFilter || (r.branch ?? meta.branch) === branchFilter,
-        )
+      ? full.releases.filter((r) => r.releaseBranch === branchFilter || r.branch === branchFilter)
       : full.releases
     const scopedLatest = branchFilter ? (scopedReleases.at(-1) ?? null) : full.latest
     const total = scopedReleases.length
@@ -156,7 +154,6 @@ export class ReleasesService {
   private async verifyProofAgainstStoredPolicy(
     meta: StoredRepoMeta,
     parsed: ParsedProof,
-    expectedManifest?: string,
     resolveCheckpoint?: (target: RepoBranchTarget) => { id: string; sequence: number } | undefined,
     options?: { later?: readonly Uint8Array[] },
   ) {
@@ -182,7 +179,6 @@ export class ReleasesService {
       const check = await verifyRelease(parsed.recordBytes, parsed.signatures, {
         logs,
         policy,
-        expected: expectedManifest ? { manifest: expectedManifest } : undefined,
         ...laterOption,
       })
       baseCheck = check
@@ -222,7 +218,6 @@ export class ReleasesService {
         logs: matchedLogs,
         policy: target.policy,
         checkpoint,
-        expected: expectedManifest ? { manifest: expectedManifest } : undefined,
         ...laterOption,
       })
       if (finalCheck.status !== 'verified' || !finalCheck.id || !finalCheck.manifest) {
@@ -238,7 +233,6 @@ export class ReleasesService {
   private async verifyFreshUploadProof(
     meta: StoredRepoMeta,
     parsedProof: ParsedProof,
-    expectedManifest?: string,
     options?: { later?: readonly Uint8Array[] },
   ) {
     const index = this.repo.getIndex(meta.name)
@@ -246,12 +240,9 @@ export class ReleasesService {
     const verified = await this.verifyProofAgainstStoredPolicy(
       meta,
       parsedProof,
-      expectedManifest,
       (resolvedTarget) => {
         const branchReleases = index.releases.filter(
-          (r) =>
-            (r.releaseBranch ?? meta.releaseBranch) === resolvedTarget.releaseBranch &&
-            (r.project ?? meta.project) === resolvedTarget.project,
+          (r) => r.releaseBranch === resolvedTarget.releaseBranch && r.project === resolvedTarget.project,
         )
         const latest = branchReleases.at(-1)
         return latest ? { id: latest.id, sequence: latest.sequence } : undefined
@@ -287,12 +278,7 @@ export class ReleasesService {
     const obj = body as Record<string, unknown>
     const parsedProof = parseWireProof(obj.proof)
     const later = obj.later !== undefined ? parseWireLater(obj.later) : undefined
-    const { check } = await this.verifyFreshUploadProof(
-      meta,
-      parsedProof,
-      undefined,
-      later?.length ? { later } : undefined,
-    )
+    const { check } = await this.verifyFreshUploadProof(meta, parsedProof, later?.length ? { later } : undefined)
     this.grants?.assertWriteAllowed({ person: meta.owner, surface: 'public' })
     const manifest = check.manifest!
     const manifestHex = manifest.slice('sha256:'.length)
@@ -338,9 +324,8 @@ export class ReleasesService {
   }
 
   /**
-   * Streams a raw `.scape` package (up to 256 MiB) to disk ONLY AFTER verifying either:
-   * - a short-lived `?upload=<id>` ticket from `POST /api/v1/repos/:name/uploads` (supports arbitrary-size PQ proofs), or
-   * - a compact `X-XP-Proof` header (for small single-key proofs under 8 KiB).
+   * Streams a raw `.scape` package (up to 256 MiB) to disk ONLY AFTER verifying a short-lived
+   * `?upload=<id>` ticket from `POST /api/v1/repos/:name/uploads` (supports arbitrary-size PQ proofs).
    */
   async stagePackageStream(
     repoName: string,
@@ -353,32 +338,18 @@ export class ReleasesService {
     const cleanHex = validateHex64(manifestHex, 'manifestHex')
     const expectedManifest = `sha256:${cleanHex}`
 
-    if (uploadTicketId) {
-      const ticket = this.uploadTickets.get(uploadTicketId)
-      if (!ticket || ticket.expiresAt <= Date.now()) {
-        this.uploadTickets.delete(uploadTicketId)
-        throw new HttpError(403, 'Upload ticket is missing or expired. Request a new ticket from POST /uploads.')
-      }
-      if (ticket.repo !== meta.name || ticket.manifestHex !== cleanHex) {
-        throw new HttpError(403, 'Upload ticket is bound to a different repository or manifest digest.')
-      }
-      this.uploadTickets.delete(uploadTicketId)
-    } else {
-      const rawProofHeader = req.headers['x-xp-proof']
-      if (typeof rawProofHeader !== 'string' || !rawProofHeader.length) {
-        throw new HttpError(401, 'Provide ?upload=<ticket> from POST /uploads or an X-XP-Proof header.')
-      }
-      let parsedProofJson: unknown
-      try {
-        const decoded = decodeBase64Strict(rawProofHeader, 256 * 1024)
-        parsedProofJson = JSON.parse(new TextDecoder().decode(decoded)) as unknown
-      } catch (error) {
-        if (error instanceof HttpError) throw error
-        throw new HttpError(400, 'Malformed X-XP-Proof JSON header.')
-      }
-      const parsedProof = parseWireProof(parsedProofJson)
-      await this.verifyFreshUploadProof(meta, parsedProof, expectedManifest)
+    if (!uploadTicketId) {
+      throw new HttpError(401, 'Missing ?upload=<ticket> query parameter. Request a ticket from POST /uploads.')
     }
+    const ticket = this.uploadTickets.get(uploadTicketId)
+    if (!ticket || ticket.expiresAt <= Date.now()) {
+      this.uploadTickets.delete(uploadTicketId)
+      throw new HttpError(403, 'Upload ticket is missing or expired. Request a new ticket from POST /uploads.')
+    }
+    if (ticket.repo !== meta.name || ticket.manifestHex !== cleanHex) {
+      throw new HttpError(403, 'Upload ticket is bound to a different repository or manifest digest.')
+    }
+    this.uploadTickets.delete(uploadTicketId)
 
     const runStage = async (): Promise<{ manifest: string; bytes: number }> => {
       const allowance = this.grants?.assertWriteAllowed({ person: meta.owner, surface: 'public' })
@@ -485,12 +456,9 @@ export class ReleasesService {
     const { check, claim, wireLogs, target, checkpoint } = await this.verifyProofAgainstStoredPolicy(
       meta,
       parsedProof,
-      undefined,
       (resolvedTarget) => {
         const branchReleases = index.releases.filter(
-          (r) =>
-            (r.releaseBranch ?? meta.releaseBranch) === resolvedTarget.releaseBranch &&
-            (r.project ?? meta.project) === resolvedTarget.project,
+          (r) => r.releaseBranch === resolvedTarget.releaseBranch && r.project === resolvedTarget.project,
         )
         branchLatest = branchReleases.at(-1) ?? null
         return branchLatest ? { id: branchLatest.id, sequence: branchLatest.sequence } : undefined

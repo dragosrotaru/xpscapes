@@ -15,7 +15,7 @@ export function applySecurityHeaders(res: ServerResponse, corsOrigin: string): v
   if (corsOrigin) {
     res.setHeader('Access-Control-Allow-Origin', corsOrigin)
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS, HEAD')
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-XP-Proof, X-XP-Auth')
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-XP-Auth')
   }
 }
 

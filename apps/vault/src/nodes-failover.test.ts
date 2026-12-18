@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { keyLine, verifyLog, type Signed } from '@xpscapes/protocol/keylog'
+import { policyId } from '@xpscapes/protocol/policy'
 import { encodeRecord } from '@xpscapes/protocol/record'
 import { encodeRelease, RELEASE_NAMESPACE, type OwnerPolicy } from '@xpscapes/protocol/release'
 import { inception, testKey } from '@xpscapes/protocol/testing'
@@ -14,7 +15,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest'
 vi.setConfig({ testTimeout: 30_000 })
 
 import { startNode, type RunningNode } from '../../node/src/app.ts'
-import { computePolicyId, REPO_CREATE_NAMESPACE } from '../../node/src/modules/repos/_domain/policy.ts'
+import { REPO_CREATE_NAMESPACE } from '../../node/src/modules/repos/_domain/policy.ts'
 import { startVaultApp, type RunningVaultApp } from './app.ts'
 
 const encodeB64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64')
@@ -113,7 +114,7 @@ describe('Vault Signed Node Registry, Ed25519 nodeKey probe, Hedged Parallel K=3
     ).toBe(201)
 
     const policyBody = { owners: [va.state.person], threshold: 1 }
-    const policy: OwnerPolicy = { id: await computePolicyId(policyBody), ...policyBody }
+    const policy: OwnerPolicy = { id: await policyId(policyBody), ...policyBody }
     const createBytes = encodeRecord({
       v: 1,
       kind: 'repo-create',
@@ -197,9 +198,11 @@ describe('Vault Signed Node Registry, Ed25519 nodeKey probe, Hedged Parallel K=3
     ).toBe(201)
 
     const exprs = (await (await fetch(`${node1.url}/api/v1/expressions?summary=1`)).json()) as {
-      expressions: Array<{ id: string; entry: string }>
+      expressions: Array<{ id: string; sources: Array<{ entry: string }> }>
     }
-    const beamV2 = exprs.expressions.find((e) => e.entry === 'beam' && e.id.startsWith('closure2:'))!.id
+    const beamV2 = exprs.expressions.find(
+      (e) => e.sources.some((s) => s.entry === 'beam') && e.id.startsWith('closure2:'),
+    )!.id
 
     expect((await node2.syncFromPeer(node1.url, 'aurora-k3')).syncedReleases).toBe(1)
 

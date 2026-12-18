@@ -32,7 +32,10 @@ type RealNode = {
   }): Promise<{ url: string; origin: string; stop(): Promise<void> }>
 }
 
-type Listed = { id: string; entry: string; manifest: string; release: string; sequence: number }
+type Listed = {
+  id: string
+  sources: Array<{ entry: string; manifest: string; release: string; sequence: number }>
+}
 
 const SWELL = `(define swell
   :length (bars 4)
@@ -100,10 +103,15 @@ describe.runIf(existsSync(app))('xpscapes borrow <closure ID> against the real n
       const listing = await fetch(`${node.origin}/api/v1/expressions?repo=${encodeURIComponent(repo)}`)
       expect(listing.status).toBe(200)
       const { expressions } = (await listing.json()) as { expressions: Listed[] }
-      const listed = expressions.find((item) => item.entry === 'picture')
-      expect(listed, JSON.stringify(expressions.map((item) => item.entry))).toBeDefined()
+      const listed = expressions.find((item) => item.sources.some((s) => s.entry === 'picture'))
+      expect(listed, JSON.stringify(expressions.map((item) => item.sources.map((s) => s.entry)))).toBeDefined()
       const id = listed!.id
-      expect(listed).toMatchObject({ manifest: signed.manifest, release: signed.release, sequence: 0 })
+      expect(listed!.sources[0]).toMatchObject({
+        entry: 'picture',
+        manifest: signed.manifest,
+        release: signed.release,
+        sequence: 0,
+      })
 
       // Static: the files arrive, and the record names the closure and the manifest.
       expect(await run(['borrow', id, '--node', node.url, '--json'], host), errors()).toBe(0)

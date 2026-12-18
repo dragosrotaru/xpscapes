@@ -23,15 +23,16 @@ Read [HOSTING_POLICY.md](HOSTING_POLICY.md) before you mirror other people's rep
 
 ```bash
 XPS_NODE_ORIGIN=https://homelab.node.example.com \
+XPS_NODE_OPERATOR=keylog1:<your-person-id> \
 CLOUDFLARE_TUNNEL_TOKEN="<your-tunnel-token>" \
 XPS_NODE_PEERS="https://gcp.node.example.com" \
 docker compose -f apps/node/deploy/docker-compose.homelab.yml up -d --build
 ```
 
-4. Check the node key and health:
+4. Verify `/api/v1/health`, live Ed25519 `nodeKey` challenge, operator status, and tombstones:
 
 ```bash
-curl https://homelab.node.example.com/api/v1/health
+node apps/node/deploy/verify-live-node.mjs https://homelab.node.example.com
 ```
 
 ---
@@ -45,8 +46,15 @@ curl https://homelab.node.example.com/api/v1/health
 ```bash
 XPS_NODE_DOMAIN=gcp.node.example.com \
 XPS_NODE_ORIGIN=https://gcp.node.example.com \
+XPS_NODE_OPERATOR=keylog1:<your-person-id> \
 XPS_NODE_PEERS="https://homelab.node.example.com" \
 docker compose -f apps/node/deploy/docker-compose.gcp.yml up -d --build
+```
+
+4. Verify `/api/v1/health`, live Ed25519 `nodeKey` challenge, operator status, and tombstones:
+
+```bash
+node apps/node/deploy/verify-live-node.mjs https://gcp.node.example.com
 ```
 
 Caddy obtains and renews TLS certificates automatically and allows package uploads up to `256 MiB`.

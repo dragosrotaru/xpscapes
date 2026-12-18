@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { keyLine, verifyLog, type Signed } from '@xpscapes/protocol/keylog'
+import { policyId } from '@xpscapes/protocol/policy'
 import { encodeRecord, recordId } from '@xpscapes/protocol/record'
 import { encodeRelease, RELEASE_NAMESPACE } from '@xpscapes/protocol/release'
 import { inception, rotation, testKey, type TestKey } from '@xpscapes/protocol/testing'
@@ -14,7 +15,7 @@ import { startVaultApp, type RunningVaultApp } from '../../vault/src/app.ts'
 import type { SignerAdapter } from '../../vault/src/lib/signer.ts'
 import { startNode, type RunningNode } from './app.ts'
 import { encodeBase64 } from './lib/http.ts'
-import { computePolicyId, REPO_CREATE_NAMESPACE } from './modules/repos/_domain/policy.ts'
+import { REPO_CREATE_NAMESPACE } from './modules/repos/_domain/policy.ts'
 
 const toWire = (log: readonly Signed[]) => log.map((e) => ({ bytes: encodeBase64(e.bytes), signatures: e.signatures }))
 
@@ -176,7 +177,7 @@ describe('full-stack adversarial network, federation failover, key rotation, wit
     expect((await authedPost(aliceVault, '/api/identity/register-node', { nodeUrl: nodeA.url })).status).toBe(200)
 
     const policyBody = { owners: [va.state.person], threshold: 1 }
-    const policy = { id: await computePolicyId(policyBody), ...policyBody }
+    const policy = { id: await policyId(policyBody), ...policyBody }
     const project = 'project1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
     const releaseBranch = 'branch1:main'
 
@@ -361,8 +362,14 @@ describe('full-stack adversarial network, federation failover, key rotation, wit
       repo: 'federated-song',
     })
     expect(exprRes.status).toBe(200)
-    const exprData = (await exprRes.json()) as { expressions: { id: string; entry: string }[] }
-    expect(exprData.expressions.some((e) => e.id.startsWith('closure2:') && e.entry === 'words/swell')).toBe(true)
+    const exprData = (await exprRes.json()) as {
+      expressions: { id: string; sources: Array<{ entry: string; repo: string }> }[]
+    }
+    expect(
+      exprData.expressions.some(
+        (e) => e.id.startsWith('closure2:') && e.sources.some((s) => s.entry === 'words/swell'),
+      ),
+    ).toBe(true)
 
     // Git clone from Node B's static mirror succeeds after Node A is dead.
     const cloneAfterDeath = join(workDir, 'clone-from-node-b')
@@ -407,7 +414,7 @@ describe('full-stack adversarial network, federation failover, key rotation, wit
     ).toBe(201)
 
     const policyBody = { owners: [v0.state.person], threshold: 1 }
-    const policy = { id: await computePolicyId(policyBody), ...policyBody }
+    const policy = { id: await policyId(policyBody), ...policyBody }
     const createBytes = encodeRecord({
       v: 1,
       kind: 'repo-create',
@@ -601,7 +608,7 @@ describe('full-stack adversarial network, federation failover, key rotation, wit
       ).toBe(201)
 
       const policyBody = { owners: [v0.state.person], threshold: 1 }
-      const policy = { id: await computePolicyId(policyBody), ...policyBody }
+      const policy = { id: await policyId(policyBody), ...policyBody }
       const project = 'project1:cccccccccccccccccccccccccccccccc'
       const releaseBranch = 'branch1:main'
 

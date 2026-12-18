@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { keyLine } from '@xpscapes/protocol/keylog'
+import { policyId } from '@xpscapes/protocol/policy'
 import { encodeRecord } from '@xpscapes/protocol/record'
 import { encodeRelease, RELEASE_NAMESPACE, type Release } from '@xpscapes/protocol/release'
 import { inception, testKey } from '@xpscapes/protocol/testing'
@@ -14,7 +15,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 vi.setConfig({ testTimeout: 20_000 })
 import { startNode, type RunningNode } from './app.ts'
 import { createNodeBackup, restoreNodeBackup, verifyNodeBackup } from './modules/backup/_services/backup-service.ts'
-import { computePolicyId, REPO_CREATE_NAMESPACE } from './modules/repos/_domain/policy.ts'
+import { REPO_CREATE_NAMESPACE } from './modules/repos/_domain/policy.ts'
 
 const execFileAsync = promisify(execFile)
 const encodeB64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64')
@@ -98,7 +99,7 @@ describe('node expressions ?summary=1 and SHA-256 verified backup/restore', () =
     const project = 'project1:' + 'a'.repeat(64)
     const releaseBranch = 'branch1:' + 'b'.repeat(64)
     const policy = {
-      id: await computePolicyId({ owners: [person], threshold: 1 }),
+      id: await policyId({ owners: [person], threshold: 1 }),
       owners: [person],
       threshold: 1,
     }
@@ -195,9 +196,11 @@ describe('node expressions ?summary=1 and SHA-256 verified backup/restore', () =
     const summaryRes = await fetch(`${nodeA.url}/api/v1/expressions?summary=1`)
     expect(summaryRes.status).toBe(200)
     expect(summaryRes.headers.get('cache-control')).toBe('public, max-age=30')
-    const summaryBody = (await summaryRes.json()) as { expressions: Array<Record<string, unknown>> }
+    const summaryBody = (await summaryRes.json()) as {
+      expressions: Array<{ id: string; sources: Array<{ entry: string; repo: string }> }>
+    }
     expect(summaryBody.expressions.length).toBe(1)
-    expect(summaryBody.expressions[0]?.entry).toBe('words/glow')
+    expect(summaryBody.expressions[0]?.sources[0]?.entry).toBe('words/glow')
     expect('files' in summaryBody.expressions[0]!).toBe(false)
 
     const exprId = String(summaryBody.expressions[0]!.id)

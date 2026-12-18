@@ -43,9 +43,15 @@ export class IdentitiesService {
   }
 
   async register(body: unknown): Promise<{ status: 200 | 201; identity: StoredIdentity }> {
-    const bodyObj = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : null
-    const rawLog = bodyObj && 'log' in bodyObj ? bodyObj.log : body
-    const rawVaultKeyBinding = bodyObj && 'vaultKeyBinding' in bodyObj ? bodyObj.vaultKeyBinding : undefined
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw new HttpError(400, 'Expected JSON object { log, vaultKeyBinding? }.')
+    }
+    const bodyObj = body as Record<string, unknown>
+    if (!('log' in bodyObj)) {
+      throw new HttpError(400, 'Expected JSON object { log, vaultKeyBinding? }.')
+    }
+    const rawLog = bodyObj.log
+    const rawVaultKeyBinding = bodyObj.vaultKeyBinding
 
     const { wire, signed } = parseWireLog(rawLog)
     const verified = await verifyLog(signed)

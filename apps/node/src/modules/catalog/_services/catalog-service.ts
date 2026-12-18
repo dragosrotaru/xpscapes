@@ -29,13 +29,11 @@ export class CatalogService {
       const latest = relIndex.latest
       const branchTargets = allRepoBranches(meta)
       for (const rel of relIndex.releases) {
-        const relProject = rel.project ?? meta.project
-        const relBranch = rel.releaseBranch ?? meta.releaseBranch
-        const target = branchTargets.find((b) => b.project === relProject && b.releaseBranch === relBranch)
+        const target = branchTargets.find((b) => b.project === rel.project && b.releaseBranch === rel.releaseBranch)
         flatReleases.push({
           repo: meta.repoFile,
-          project: relProject,
-          branch: relBranch,
+          project: rel.project,
+          branch: rel.releaseBranch,
           sequence: rel.sequence,
           id: rel.id,
           manifest: rel.manifest,
