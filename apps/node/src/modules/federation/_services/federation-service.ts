@@ -9,11 +9,15 @@ import type { GrantsService } from '../../grants/_services/grants-service.ts'
 import { formatAllowedSigners, type StoredIdentity, type WireSignedEntry } from '../../identities/_domain/identity.ts'
 import type { IdentitiesService } from '../../identities/_services/identities-service.ts'
 import type { OperatorService } from '../../operator/_services/operator-service.ts'
+import { MAX_OWNERS_FILE_BYTES } from '../../owners/_domain/owners.ts'
+import { ownerFiles } from '../_domain/owner-records.ts'
 import type { OwnersService } from '../../owners/_services/owners-service.ts'
 import { parseWireProof, validateHex64, type WireProof } from '../../releases/_domain/release-record.ts'
 import type { ReleasesService } from '../../releases/_services/releases-service.ts'
 import {
   allRepoBranches,
+  assertUnambiguousBranches,
+  type RepoBranchTarget,
   parseAndVerifyPolicy,
   validateRepoName,
   verifyRepoBranchProof,
@@ -138,30 +142,41 @@ export class FederationService {
     this.operator = options.operator
   }
 
-  private async syncBranchOwnersFromPeer(cleanPeer: string, cleanRepo: string, releaseBranch: string): Promise<void> {
+  private async syncBranchOwnersFromPeer(
+    cleanPeer: string,
+    cleanRepo: string,
+    target: RepoBranchTarget,
+  ): Promise<void> {
     if (!this.owners) return
+    const { releaseBranch } = target
     const url = `${cleanPeer}/api/v1/repos/${encodeURIComponent(cleanRepo)}/owners?branch=${encodeURIComponent(releaseBranch)}`
     const { ok, status, bytes } = await fetchPeerBytes(url, {
-      maxBytes: 8 * 1024 * 1024,
+      maxBytes: MAX_OWNERS_FILE_BYTES,
       allowNonOk: true,
     })
     if (status === 404) return
     if (!ok) {
       throw new HttpError(502, `Peer ${cleanPeer} returned ${status} for owners of ${cleanRepo} (${releaseBranch}).`)
     }
-    let body: { changes?: unknown; logs?: unknown }
+    let body: unknown
     try {
-      body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as {
-        changes?: unknown
-        logs?: unknown
-      }
+      body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
     } catch {
       throw new HttpError(502, `Peer ${cleanPeer} returned malformed JSON for owners of ${cleanRepo}.`)
     }
-    const changes = Array.isArray(body.changes) ? body.changes.filter((c): c is string => typeof c === 'string') : []
-    const logs = Array.isArray(body.logs) ? body.logs : []
-    for (const record of changes) {
-      await this.owners.registerOwnersRecord(cleanRepo, { record, logs })
+    const { files, verified } = await ownerFiles(cleanRepo, target, body)
+    for (const file of files) {
+      const result = await this.owners.registerOwnersRecord(cleanRepo, file)
+      // A held record returns 200 without processing the logs. An owner who joined in an earlier
+      // sync may since have removed a device or supplied the missing approval for a candidate.
+      if (result.status === 200) {
+        for (const wire of file.logs) {
+          const state = verified.get(wire)
+          if (!state) continue
+          verified.delete(wire)
+          await this.identities.advanceIfAhead(state, wire)
+        }
+      }
     }
   }
 
@@ -263,20 +278,48 @@ export class FederationService {
       )
     }
 
-    // 3. Ensure local repository metadata & pinned policy agree (refuse peer policy substitution!).
-    const existingMeta = this.repos.get(cleanRepo)
-    if (existingMeta) {
-      if (
-        existingMeta.policy.id !== signedMeta.policy.id ||
-        existingMeta.project !== signedMeta.project ||
-        existingMeta.releaseBranch !== signedMeta.releaseBranch
-      ) {
-        throw new HttpError(
-          409,
-          `Peer ${cleanPeer} metadata conflicts with locally pinned policy/project/branch for ${cleanRepo}.`,
-        )
+    // Reject ambiguous peer metadata before creating the repository or reading any branch's records.
+    if (remote.branches !== undefined && !Array.isArray(remote.branches))
+      throw new HttpError(502, 'Peer returned malformed branch metadata.')
+    const additional = (remote.branches ?? []).map((item) => {
+      if (!item?.proof) throw new HttpError(502, `Peer ${cleanPeer} advertised an unsigned branch on ${cleanRepo}.`)
+      if (typeof item.branch !== 'string' || typeof item.releaseBranch !== 'string' || typeof item.project !== 'string')
+        throw new HttpError(502, 'Peer returned malformed branch metadata.')
+      return {
+        ...item,
+        branch: item.branch,
+        releaseBranch: item.releaseBranch,
+        project: item.project,
+        proof: item.proof,
       }
-    } else {
+    })
+    assertUnambiguousBranches([signedMeta, ...additional])
+
+    let localMeta = await this.repos.withRepoLock(cleanRepo, () => {
+      const existingMeta = this.repos.get(cleanRepo)
+      if (existingMeta) {
+        if (
+          existingMeta.branch !== signedMeta.branch ||
+          existingMeta.owner !== signedMeta.owner ||
+          existingMeta.policy.id !== signedMeta.policy.id ||
+          existingMeta.project !== signedMeta.project ||
+          existingMeta.releaseBranch !== signedMeta.releaseBranch
+        ) {
+          throw new HttpError(
+            409,
+            `Peer ${cleanPeer} metadata conflicts with locally pinned policy/project/branch for ${cleanRepo}.`,
+          )
+        }
+        const existing = allRepoBranches(existingMeta)
+        const byRef = new Map(existing.map((item) => [item.branch, item]))
+        for (const item of additional) {
+          const pinned = byRef.get(item.branch)
+          if (pinned && (pinned.project !== item.project || pinned.releaseBranch !== item.releaseBranch))
+            throw new HttpError(409, `Peer conflicts with locally pinned branch ${item.branch}.`)
+        }
+        assertUnambiguousBranches([...existing, ...additional.filter((item) => !byRef.has(item.branch))])
+        return existingMeta
+      }
       this.grants?.assertWriteAllowed({ person: signedMeta.owner, surface: 'public', addRepos: 1 })
       const repoFile = `${cleanRepo}.git`
       const signers = formatAllowedSigners(ownerIdentities)
@@ -297,22 +340,20 @@ export class FederationService {
         creationProof: verifiedCreation.proof,
       }
       this.reposRepo.save(meta)
-    }
+      return meta
+    })
 
     // 3a. Sync root branch ownership changes FIRST so TOP-step root owners authorize extra branches.
-    let localMeta = this.repos.get(cleanRepo)!
-    await this.syncBranchOwnersFromPeer(cleanPeer, cleanRepo, localMeta.releaseBranch)
     const rootTarget = allRepoBranches(localMeta)[0]!
+    await this.syncBranchOwnersFromPeer(cleanPeer, cleanRepo, rootTarget)
     const allowedRootOwners = this.owners
       ? await this.owners.resolveActiveBranchOwners(localMeta, rootTarget)
       : localMeta.policy.owners
 
     // 3b. Cryptographically verify and apply any additional branches (`xpscapes-repo-branch@1`), then sync each branch's `/owners`.
     const seenOwnerIds = new Set(ownerIdentities.map((o) => o.person))
-    for (const remoteBranch of remote.branches ?? []) {
-      if (!remoteBranch || typeof remoteBranch !== 'object' || !remoteBranch.proof) {
-        throw new HttpError(502, `Peer ${cleanPeer} advertised an unsigned branch on ${cleanRepo}.`)
-      }
+    const branchTargets = [rootTarget]
+    for (const remoteBranch of additional) {
       const branchPolicy = await parseAndVerifyPolicy(remoteBranch.policy)
       for (const owner of branchPolicy.owners) {
         if (seenOwnerIds.has(owner)) continue
@@ -353,14 +394,15 @@ export class FederationService {
         proof: verifiedBranch.proof,
       }
       localMeta = await this.repos.applyMirroredBranch(localMeta, spec)
-      await this.syncBranchOwnersFromPeer(cleanPeer, cleanRepo, br.releaseBranch)
+      const target = { ...spec, isPrimary: false }
+      branchTargets.push(target)
+      await this.syncBranchOwnersFromPeer(cleanPeer, cleanRepo, target)
     }
 
     // 4. Mirror Git commits for EVERY authorized branch from the peer's public dumb-HTTP mirror (if initialized).
     const bareDir = this.repos.barePath(localMeta)
     const mirrorTarget = join(this.reposRepo.mirrorsDir, localMeta.repoFile)
     const peerMirrorUrl = `${cleanPeer}/mirrors/${localMeta.repoFile}`
-    const branchTargets = allRepoBranches(localMeta)
     const mirrorProbe = await fetchPeerBytes(`${peerMirrorUrl}/info/refs`, {
       maxBytes: 1024 * 1024,
       allowNonOk: true,
@@ -412,8 +454,8 @@ export class FederationService {
     // (preserving kept-chain releases signed by a device that was later removed retaining only the tip).
     let syncedReleases = 0
     for (const target of branchTargets) {
-      const branchQuery = branchTargets.length > 1 ? target.releaseBranch : undefined
-      const initialLocal = this.releases.getIndex(cleanRepo, branchQuery ? { branch: branchQuery } : undefined)
+      const branchQuery = target.releaseBranch
+      const initialLocal = this.releases.getIndex(cleanRepo, { branch: branchQuery })
       const startAfter =
         initialLocal.latest && initialLocal.latest.sequence > 0 ? initialLocal.latest.sequence - 1 : null
       const remoteReleases = await this.fetchRemoteReleasesAfter(cleanPeer, cleanRepo, startAfter, branchQuery)
@@ -457,7 +499,7 @@ export class FederationService {
 
       for (let i = 0; i < pending.length; i += 1) {
         const item = pending[i]!
-        const localIndex = this.releases.getIndex(cleanRepo, branchQuery ? { branch: branchQuery } : undefined)
+        const localIndex = this.releases.getIndex(cleanRepo, { branch: branchQuery })
         if (localIndex.latest && item.row.sequence <= localIndex.latest.sequence) {
           if (item.row.sequence === localIndex.latest.sequence && item.row.id !== localIndex.latest.id) {
             throw new HttpError(

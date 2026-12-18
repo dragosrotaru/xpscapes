@@ -318,31 +318,66 @@ describe.runIf(existsSync(app))('publish after a change of owners to the real no
       const { startNode } = (await import(app)) as RealNode
       const real = await startNode({ dataDir, host: '127.0.0.1', port: 0, requireHardware: false })
       done.push(() => real.stop())
-      for (const p of [A, R]) Object.assign(p.t.env, { now: () => new Date(), fetch: globalThis.fetch })
+      for (const p of [A, B, R]) Object.assign(p.t.env, { now: () => new Date(), fetch: globalThis.fetch })
       const r0 = await sign(A)
       await accept(A, r0)
-      // The node makes the repository, then refuses release 0: with --no-git the commit is not on the node.
-      await run(A, 'publish', r0.package, '--proof', r0.proof, '--node', real.url, '--no-git')
-      const x = await propose(A, '--add', B.id, '--threshold', '1')
+      await accept(B, r0, '--trust', trustFile(w, B.t.dir, [logToJson((await A.identity()).log)]))
+      // The test identities sign in memory. Give the node each real Git commit locally and exercise the
+      // publishing protocol with --no-git. The node still checks Git reachability before accepting the package.
+      const args = ['--node', real.url, '--no-git']
+      const pushSource = () =>
+        git(A.t, join(dataDir, 'git', 'aurora.git'), 'fetch', '--quiet', w.root, 'HEAD:refs/heads/main')
+      const empty = await run(A, 'publish', r0.package, '--proof', r0.proof, ...args)
+      expect(empty.err).toContain('not reachable')
+      pushSource()
+      const p0 = await run(A, 'publish', r0.package, '--proof', r0.proof, ...args)
+      expect(p0.code, p0.err).toBe(0)
+      const x = await propose(A, '--add', B.id, '--remove', A.id, '--threshold', '1')
       await joined(B, x)
       await approved(A, x)
       edit(A, w.root, '100\n')
-      const r1 = await sign(A)
-      await accept(A, r1)
+      const r1 = await sign(B)
+      await accept(B, r1)
 
       // publish sends the owners file of the path before the release. The node stores it.
-      const p1 = await run(A, 'publish', r1.package, '--proof', r1.proof, '--node', real.url, '--no-git')
+      pushSource()
+      const p1 = await run(B, 'publish', r1.package, '--proof', r1.proof, ...args)
       expect(p1.err).toContain(`The node now holds releases/${x}.`)
-      // The node of today refuses a release under version 2: it checks a release against the first policy only
-      // (releases-service.ts). The person sees the plain line of the node.
-      expect(p1.code).toBe(1)
-      expect(p1.err).toContain(
-        'The node gives no upload ticket: Release verification failed (cannot-verify): The release is under ' +
-          'version 2 of the ownership policy. This reader knows the owners only up to version 1.',
-      )
-
+      expect(p1.code, p1.err).toBe(0)
       // GET /owners gives the record back, with the logs of the persons on the path.
       const file = readOwners(w.root, x)
+      // The catalog reports each signing policy, while a reader starts from the original one.
+      const changed = policyOf((file.decoded as { record: Parameters<typeof policyOf>[0] }).record)
+      const changeId = await recordId('stmt1', file.record)
+      const directory = await fetch(real.origin + '/api/v1/catalog')
+      const listing = (await directory.json()) as {
+        releases: { id: string; policy: string; trustUrl: string }[]
+        repos: { branches: { policyId: string }[] }[]
+      }
+      expect(listing.repos[0]?.branches[0]?.policyId).toBe(w.first.id)
+      const older = listing.releases.find((r) => r.id === r0.release)
+      const newer = listing.releases.find((r) => r.id === r1.release)
+      expect(older?.policy).toBe(w.first.id)
+      expect(newer?.policy).toBe(changed.id)
+      const served = await fetch(new URL(newer!.trustUrl, real.origin))
+      expect(await served.json()).toMatchObject({
+        policy: { id: w.first.id },
+        changes: [toBase64(file.record)],
+        follow: [],
+      })
+      const index = await fetch(real.origin + '/api/v1/repos/aurora/releases')
+      expect(await index.json()).toMatchObject({
+        releases: [
+          { id: r0.release, policy: w.first.id, rotation: null },
+          { id: r1.release, policy: changed.id, rotation: changeId },
+        ],
+      })
+      const replay = await fetch(real.origin + '/api/v1/repos/aurora/uploads', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ proof: JSON.parse(readFileSync(r1.proof, 'utf8')) }),
+      })
+      expect(replay.status).toBe(409)
       const got = await fetch(
         `${real.origin}/api/v1/repos/aurora/owners?branch=${encodeURIComponent(w.project.branch)}`,
       )

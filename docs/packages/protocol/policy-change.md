@@ -12,7 +12,7 @@ The code is the reference:
 
 Each function is pure. Use these functions. Do not write a second walk.
 
-Status: the protocol package, scape-core and the creator tool implement this contract. [The node](#the-node) is the contract of a node; its last part lists what the owners routes of the node of this repository do not do yet.
+See [The node](#the-node) for storage, replication and the decisions a server operator can make.
 
 ## Words
 
@@ -337,41 +337,46 @@ A reader never:
 
 ## The node
 
-The contract:
+Each repository stores a history for each pair of project ID and release branch ID. The node checks both fields in the signed records. A Git branch name can be different from the release branch ID. The node rejects a lookup if the name could refer to two histories.
 
-- `POST /api/v1/repos` and a branch add refuse a policy with a `version`: `A new repository starts with the first policy of a project.` An owner of the TOP step of the root branch approves a branch add.
-- `POST /api/v1/repos/:name/owners` takes an owners file of one branch, under the lock of the releases:
-  1. A record that the node holds already gets 200, before each other check.
-  2. The node verifies the logs of the body and merges them with `mergeLogs` (its stored copy is trusted). It keeps an ignored copy as evidence and never serves it in `logs`.
-  3. It walks from the first policy of the branch over the stored records and the new one, with its own `follow` and no checkpoint. `invalid` gives 403 `{ status, reason }`. `cannot-verify` gives 422 `{ status, reason, need }`.
-  4. It stores a record that decodes for the project and the branch (201) only when the record is one of these:
-     - a step of the walk. A change on the path gives 409 `A release came after the release that the change names. Propose the change again.` only when the node holds a release at `from` that does not name it, or a release at `from - 1` that is not `effectiveAfter`;
-     - a valid rival of a conflict: the node stores and serves the conflict;
-     - a candidate at the version after the top step whose approval needs only newer key logs, only when at least one owner of its policy before approved it: an anchor with its ID and its slot that counts, in a key log that the node holds or that the request gives. A proposal with no approval goes by Git or another channel, not through a node;
-     - a resolve record that an owner of its policy before anchored in a key log that the node holds or that the request gives, when that owner is also an owner of the step in force on the node;
-     - a change that a stored resolve record, or a resolve record of the same request, names in `drop` or `keep`, valid or not: a reader counts a second approval of an owner only when it holds the change that the resolve record drops.
+A new repository or branch starts with its first policy. `POST /api/v1/repos` and the branch creation route reject a policy with a `version`. An owner under the current policy of the root branch must approve each new branch.
 
-     Each other record gets 422 with the reason. So a stranger cannot fill the 64 records of a branch. A limit: one hostile owner of the step in force can still store 64 records with one key log entry (4 resolve records that each drop 16 records).
-  5. It refuses a record after which the answer of `GET /owners` would be larger than 2 MiB or hold more than 64 records or 64 key logs: 422 `The changes of owners of this branch do not fit a trust file.`
-  6. It keys the stored records by the project ID and the branch ID of the record, not by a Git ref or by the repository name alone.
-- `GET /api/v1/repos/:name/owners?branch=<b>` gives `{ changes, logs, forked }`: each stored record of that branch, the logs of each person on the path, and `forked: [{ person, at }]`. The answer is at most 2 MiB of JSON text with at most 64 records and 64 key logs, also when the node serves it: a key log of a person on the path can grow after the node stored a record. Then the node gives each record, leaves out the key logs that do not fit, and names their persons in the field `logsLeftOut`. A reader takes these logs as offered. The creator tool reads at most 2 MiB of this answer.
-- A client sends the owners files of each version in the order of the versions, and in one version: the resolve records, then the changes that they drop, then the change of the path.
-- `/meta`: `policyId` stays the ID of the first policy. For each branch, `current: { policy, version, rotation, follow }` holds the applied policy, its version and the change that made it, and at a conflict the last step before it and `conflict: { version, ids }`.
-- The operator actions of the admin tool of the node, each one in the log of the node: `follow` for a branch, with the rules of `owners follow`, which no route and no rule of the node sets; the replacement of the stored log of a person with a stored evidence copy, with the head check of `contact add --replace`; the move of the index back after row 7 or a `reset` of the walk.
-- A release: `followPolicy` and `verifyRelease` with the stored records and logs and the checkpoint of the last index entry. The index entry gains `policy` and `rotation`. `cannot-verify` gives 422 with `need`. `conflict` gives 409 `{ status, version, ids, reason }` `The node's operator must choose one change of owners.` At row 7 or a `reset` of the walk, the node gives 422 until the operator moves the index back.
-- The trust file of a release: `{ project, branch, policy: <first>, logs: <each person on the path>, changes: <the records of the branch>, follow: [] }`. The choice of the node is in `/meta`, never in a trust file.
-- The Git access of the owners uses the owners of the top step. Federation sends the owners files of a peer first, one POST for each record with the key logs that this record needs (its approvers and its new owners), in the order of the client above, then the releases in order.
+### Send an ownership record
 
-The owners routes of the node of this repository (`apps/node/src/modules/owners/`) do not do this yet:
+`POST /api/v1/repos/:name/owners` takes one owners file. The node checks it under the same lock it uses for releases.
 
-- They answer 200 for a held record only after the walk and the checks. For a change on the path they answer 409 when the node holds any release at `from`, also the release that names the change, and for a change that starts at release 0 when the branch has any release.
-- They store a change only when it is a step of the walk or a rival of a conflict. A candidate and a dropped change that is not valid get 403 or 422.
-- They store a resolve record only when `checkResolve` finds it valid against the step before it. They do not check that the owner who anchored it is an owner of the step in force.
-- They key the stored records by the repository name and the branch ID, not by the project ID.
-- They refuse a 65th record of a branch with 422, but they do not check the bound of 2 MiB and 64 key logs at `POST /owners`, and `GET /owners` has no bound and no `logsLeftOut`.
-- For `/meta` they give `current: null` at a conflict, with `conflict: { version, ids, reason }`, not the last step before it.
+1. A repeat of a stored record returns 200. A retry does not update a key history.
+2. The node verifies the supplied key histories and compares them with its saved copies using `mergeLogs`. It keeps conflicting copies for the operator to inspect. It leaves them out of the public list of histories.
+3. Starting at the first policy, the node checks the stored records and the proposed one with its own `follow` choices. It does this first check without a release checkpoint. An invalid history returns 403 with the reason. If evidence is missing it can return 422 with `need`.
+4. The node returns 201 when it stores one of the records below. Storage alone grants no right to push or publish.
 
-The companion app gets `changes` from `GET /owners`, stores the 8 fields of the checkpoint, uses `releaseFields` to publish, and shares `follow.json` with the creator tool. The site passes the trust form to `openRelease` with `follow` only from the trust file of the visitor, and takes the logs of a node as offered.
+| Record                              | Condition                                                                                                                                                     |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A change on the accepted path       | At release number `from`, any existing release must name this change. At `from - 1`, an existing release must match `effectiveAfter`. A mismatch returns 409. |
+| A competing record                  | It is a valid rival. The node keeps the evidence even when its operator picked another path.                                                                  |
+| A proposal for the next version     | At least one owner under the previous policy approved the exact ID and slot. Only newer key histories are missing. Share unsigned proposals through Git.      |
+| A decision to keep or drop changes  | Someone who owned the branch under the earlier policy and still owns it approved this decision. At a split the node uses the last policy both sides shared.   |
+| A change named by a stored decision | The decision lists its ID in `drop` or `keep`. A reader needs the dropped record to check whether an owner's second approval counts.                          |
+
+The node refuses other proposals with 422. A branch can hold 64 records. A current owner could still fill it by signing four decisions that each drop 16 records.
+
+Send records in version order. For each version send decisions first, then the changes they drop, then the change they keep. A mirror verifies these records before processing releases in order. It sends one record per request with the key histories needed to check its approvals and new owners.
+
+### Read a branch
+
+`GET /api/v1/repos/:name/owners?branch=<b>` returns `changes`, `logs` and `forked`. Each entry in `forked` identifies a person and the first entry where histories diverged. The reply can contain at most 64 records and 64 key histories in 2 MiB of JSON. A write that would exceed those limits returns 422.
+
+A key history can grow after the node accepts a change. The node still returns all the records. It skips whole histories when necessary and lists the affected people in `logsLeftOut`, sorted by ID. The first policy and 64 changes can each name up to 16 owners, so the list can contain up to 1,040 people. Readers check the supplied histories against their own copies.
+
+In `/meta`, the first policy stays fixed. Each branch reports its active policy ID, version, change ID and operator choices in `current`. At a split, `current` is null and `conflict` names the version, competing IDs, reason and last shared policy ID (`previousPolicy`). Git pushes remain blocked until the conflict is settled.
+
+### Check a release
+
+The node checks the ownership history with `followPolicy`, then checks the release with `verifyRelease` against the last saved release. Each index entry records the policy and the ownership change in effect. Missing evidence returns 422 with `need`. A conflict returns 409 with the version and competing IDs. If the checkpoint is on a discarded path, the operator must review the proposed earlier release and confirm the move before publishing can continue.
+
+The [local admin tool](../../../apps/node/README.md#how-a-branch-changes-hands) lets the operator choose a competing record, replace a key history after checking its ID, or move the release index back. A visitor cannot set those choices over HTTP. The release trust file includes the first policy, public key histories and change records. Its `follow` list is empty.
+
+The [companion app](../../../apps/vault/README.md) checks the selected release against the catalog, remembers accepted releases in `checkpoint.json` and shares `follow.json` with the creator tool. It uses `releaseFields` to prepare a new release. Explorer takes choices from the visitor's trust file. The server can supply evidence and describe its choices, and the visitor decides which path to follow.
 
 ## Limits
 

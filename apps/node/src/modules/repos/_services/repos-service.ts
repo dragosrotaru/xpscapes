@@ -10,6 +10,7 @@ import type { OperatorService } from '../../operator/_services/operator-service.
 import {
   allRepoBranches,
   allRepoOwners,
+  assertUnambiguousBranches,
   decodeRepoCreateRecord,
   parseRawRepoCreateProof,
   validateRepoName,
@@ -144,13 +145,8 @@ export class ReposService {
     }
   }
 
-  async addBranch(
-    repoName: string,
-    body: unknown,
-    expectedOrigin: string,
-    now = new Date(),
-  ): Promise<{ meta: StoredRepoMeta; branch: StoredBranchSpec }> {
-    const cleanName = validateRepoName(repoName)
+  /** Creation, local branch additions and mirror updates share the same repository lock. */
+  async withRepoLock<T>(cleanName: string, update: () => Promise<T> | T): Promise<T> {
     const lockPath = safeJoin(this.repo.metaDir, `${cleanName}.lock`)
     let lockFd: number
     try {
@@ -163,6 +159,20 @@ export class ReposService {
     }
     try {
       closeSync(lockFd)
+      return await update()
+    } finally {
+      rmSync(lockPath, { force: true })
+    }
+  }
+
+  async addBranch(
+    repoName: string,
+    body: unknown,
+    expectedOrigin: string,
+    now = new Date(),
+  ): Promise<{ meta: StoredRepoMeta; branch: StoredBranchSpec }> {
+    const cleanName = validateRepoName(repoName)
+    return this.withRepoLock(cleanName, async () => {
       const meta = this.repo.get(cleanName)
       if (!meta) {
         throw new HttpError(404, `Repository ${cleanName} not found.`)
@@ -180,16 +190,7 @@ export class ReposService {
         verifyOwner: (person) => this.identities.verifyStored(person),
       })
       this.grants?.assertWriteAllowed({ person: record.owner, surface: 'public', now })
-      const existingBranches = allRepoBranches(meta)
-      if (existingBranches.some((b) => b.branch === record.branch)) {
-        throw new HttpError(409, `Branch ${record.branch} already exists on repository ${meta.name}.`)
-      }
-      if (existingBranches.some((b) => b.project === record.project && b.releaseBranch === record.releaseBranch)) {
-        throw new HttpError(
-          409,
-          `Release stream ${record.project} / ${record.releaseBranch} already exists on repository ${meta.name}.`,
-        )
-      }
+      assertUnambiguousBranches([...allRepoBranches(meta), record])
       this.collectOwnerIdentities(record.policy.owners)
       const branchSpec: StoredBranchSpec = {
         branch: record.branch,
@@ -206,54 +207,46 @@ export class ReposService {
       this.repo.save(updated)
       await this.syncRepoAccessFilesAsync(updated)
       return { meta: updated, branch: branchSpec }
-    } finally {
-      rmSync(lockPath, { force: true })
-    }
+    })
   }
 
   /** Applies an already cryptographically verified mirrored branch specification locally, preserving rotated TOP-step owners. */
   async applyMirroredBranch(meta: StoredRepoMeta, spec: StoredBranchSpec): Promise<StoredRepoMeta> {
-    const existing = allRepoBranches(meta).find((b) => b.branch === spec.branch)
-    if (existing) {
-      if (
-        existing.policy.id !== spec.policy.id ||
-        existing.project !== spec.project ||
-        existing.releaseBranch !== spec.releaseBranch
-      ) {
-        throw new HttpError(
-          409,
-          `Mirrored branch ${spec.branch} conflicts with locally pinned branch policy/project/releaseBranch on ${meta.name}.`,
-        )
+    return this.withRepoLock(meta.name, async () => {
+      // A local branch may have been added while the mirror fetched and checked the peer's evidence.
+      const current = this.get(meta.name)
+      if (!current || current.creationProof.recordBytesBase64 !== meta.creationProof.recordBytesBase64)
+        throw new HttpError(409, `Repository ${meta.name} changed during mirroring.`)
+      const targets = allRepoBranches(current)
+      assertUnambiguousBranches(targets)
+      const existing = targets.find((b) => b.branch === spec.branch)
+      if (existing) {
+        if (
+          existing.policy.id !== spec.policy.id ||
+          existing.project !== spec.project ||
+          existing.releaseBranch !== spec.releaseBranch
+        ) {
+          throw new HttpError(
+            409,
+            `Mirrored branch ${spec.branch} conflicts with locally pinned branch policy/project/releaseBranch on ${meta.name}.`,
+          )
+        }
+        return current
       }
-      return meta
-    }
-    const updated: StoredRepoMeta = {
-      ...meta,
-      branches: [...(meta.branches ?? []), spec],
-    }
-    this.repo.save(updated)
-    await this.syncRepoAccessFilesAsync(updated)
-    return updated
+      assertUnambiguousBranches([...targets, spec])
+      const updated = { ...current, branches: [...(current.branches ?? []), spec] }
+      this.repo.save(updated)
+      await this.syncRepoAccessFilesAsync(updated)
+      return updated
+    })
   }
 
   async create(body: unknown, expectedOrigin: string, now = new Date()): Promise<StoredRepoMeta> {
     const rawParsed = parseRawRepoCreateProof(body)
     const preDecoded = await decodeRepoCreateRecord(rawParsed.recordBytes, expectedOrigin, now, this.maxClockSkewMs)
     this.operator?.assertNotTombstoned('repo', preDecoded.name)
-    const run = async (): Promise<StoredRepoMeta> => {
-      // N1: Atomically claim the repository name on disk BEFORE any async verification or Git initialization.
-      const lockPath = safeJoin(this.repo.metaDir, `${preDecoded.name}.lock`)
-      let lockFd: number
-      try {
-        lockFd = openSync(lockPath, 'wx', 0o600)
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-          throw new HttpError(409, `Repository ${preDecoded.name} is already being created.`)
-        }
-        throw error
-      }
-      try {
-        closeSync(lockFd)
+    const run = () =>
+      this.withRepoLock(preDecoded.name, async () => {
         if (this.repo.get(preDecoded.name)) {
           throw new HttpError(409, `Repository ${preDecoded.name} already exists on this node.`)
         }
@@ -288,10 +281,7 @@ export class ReposService {
         }
         this.repo.save(meta)
         return meta
-      } finally {
-        rmSync(lockPath, { force: true })
-      }
-    }
+      })
     return this.grants ? this.grants.withGuestLock(preDecoded.owner, run) : run()
   }
 }

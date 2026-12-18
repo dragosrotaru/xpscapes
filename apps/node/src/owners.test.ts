@@ -581,6 +581,7 @@ describe('Step 3 Section 5: node /owners, L1 evidence, /keys branchFollows, TOP-
       conflict?: { version: number; ids: string[] }
     }
     expect(metaBeforeFollow.current).toBeNull()
+    expect(metaBeforeFollow.conflict).toMatchObject({ version: 2, previousPolicy: p1.id })
     expect(metaBeforeFollow.conflict?.ids).toEqual([rivalX.id, rivalY.id].toSorted())
 
     const conflictOwnersFile = readFileSync(join(dataDir, 'git', 'split.git', 'xpscapes-owners'), 'utf8')

@@ -14,6 +14,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest'
 
 vi.setConfig({ testTimeout: 30_000 })
 
+import { ReleasesRepo } from './modules/releases/_repo/releases-repo.ts'
 import { startNode, type RunningNode } from './app.ts'
 import { encodeBase64 } from './lib/http.ts'
 import { REPO_BRANCH_NAMESPACE, REPO_CREATE_NAMESPACE } from './modules/repos/_domain/policy.ts'
@@ -457,6 +458,25 @@ describe('Wave 3B-2 multi-branch repositories, per-branch release chains, and mu
       'main:Core Starter',
       'scape/first-light:First Light',
     ])
+
+    // Mirror evidence stays on disk after a rewind, but only active releases may advertise a part or artifact.
+    const store = new ReleasesRepo(join(workDir, 'mirror'))
+    const index = store.getIndex('xpscapes')
+    const hidden = index.releases.find((r) => r.branch === 'scape/first-light')!
+    const active = index.releases.find((r) => r.branch === 'main')!
+    expect(hidden.expressions.length).toBeGreaterThan(0)
+    store.saveIndex({ ...index, latest: active, releases: [active], rewound: [hidden] })
+    for (const path of [hidden.scapeUrl, hidden.proofUrl, hidden.trustUrl]) {
+      expect((await fetch(mirror.url + path)).status).toBe(404)
+    }
+    expect(store.readArtifact(store.releaseProofPath('xpscapes', hidden.releaseHex))).not.toBeNull()
+    expect((await fetch(mirror.url + active.proofUrl)).status).toBe(200)
+    const visible = (await (await fetch(mirror.url + '/api/v1/expressions?repo=xpscapes')).json()) as typeof exprs
+    expect(visible.expressions.length).toBeGreaterThan(0)
+    expect(visible.expressions.every((part) => part.sources.every((s) => s.branch === 'main'))).toBe(true)
+    const hiddenPart = hidden.expressions.find((id) => !active.expressions.includes(id))!
+    expect(hiddenPart).toBeDefined()
+    expect((await fetch(mirror.url + '/api/v1/expressions/' + hiddenPart)).status).toBe(404)
 
     // 8. Malicious peer injecting an unsigned extra branch MUST be refused by mirror federation!
     const evilMeta = (await (await fetch(`${primary.url}/api/v1/repos/xpscapes/meta`)).json()) as Record<

@@ -93,7 +93,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     operator: operatorService,
     maxClockSkewMs: config.maxClockSkewMs,
   })
-  const expressionsService = new ExpressionsService(expressionsRepo)
+  const expressionsService = new ExpressionsService(expressionsRepo, releasesRepo)
   const ownersService = new OwnersService({
     repo: ownersRepo,
     repos: reposService,
@@ -104,6 +104,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
   reposService.setBranchOwnersResolver((meta, target) => ownersService.resolveActiveBranchOwners(meta, target))
   const releasesService = new ReleasesService({
     repo: releasesRepo,
+    owners: ownersService,
     repos: reposService,
     identities: identitiesService,
     expressions: expressionsService,

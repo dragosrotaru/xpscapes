@@ -40,7 +40,7 @@ export class CatalogService {
           commit: rel.commit,
           title: rel.title,
           publishedAt: rel.publishedAt,
-          policy: target?.policy.id ?? meta.policy.id,
+          policy: rel.policy ?? target?.policy.id ?? meta.policy.id,
           packageUrl: `/api/v1/repos/${meta.repoFile}/packages/${rel.manifestHex}.scape`,
           proofUrl: `/api/v1/repos/${meta.repoFile}/proofs/${rel.releaseHex}.proof.json`,
           trustUrl: `/api/v1/repos/${meta.repoFile}/trust/${rel.releaseHex}.trust.json`,

@@ -95,6 +95,17 @@ export type StoredRepoMeta = {
   readonly branches?: readonly StoredBranchSpec[]
 }
 
+// Both forms are accepted by the branch query. They may alias each other only on the same target.
+export function assertUnambiguousBranches(branches: readonly Pick<RepoBranchTarget, 'branch' | 'releaseBranch'>[]) {
+  const names = new Set<string>()
+  for (const { branch, releaseBranch } of branches) {
+    for (const name of new Set([branch, releaseBranch])) {
+      if (names.has(name)) throw new HttpError(409, `Ambiguous Git or release branch name ${name}.`)
+      names.add(name)
+    }
+  }
+}
+
 export function allRepoBranches(meta: StoredRepoMeta): readonly RepoBranchTarget[] {
   const list: RepoBranchTarget[] = [
     {

@@ -1,5 +1,15 @@
 import { decodeRecord } from '@xpscapes/protocol/record'
-import { MAX_RELEASE_BYTES, type OwnerPolicy, type Release, type ReleaseSignature } from '@xpscapes/protocol/release'
+import { keyLine } from '@xpscapes/protocol/keylog'
+import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
+import { allRepoBranches, type StoredRepoMeta } from '../../repos/_domain/policy.ts'
+import {
+  RELEASE_NAMESPACE,
+  MAX_RELEASE_BYTES,
+  MAX_RELEASE_SIGNATURES,
+  type OwnerPolicy,
+  type Release,
+  type ReleaseSignature,
+} from '@xpscapes/protocol/release'
 import { decodeBase64Strict, HttpError } from '../../../lib/http.ts'
 import type { WireSignedEntry } from '../../identities/_domain/identity.ts'
 
@@ -20,6 +30,8 @@ export type ParsedProof = {
 export type StoredReleaseEntry = {
   readonly id: string
   readonly releaseHex: string
+  readonly policy: string
+  readonly rotation: string | null
   readonly sequence: number
   readonly previous: string | null
   readonly branch: string
@@ -41,6 +53,8 @@ export type StoredRepoReleases = {
   readonly repo: string
   readonly latest: StoredReleaseEntry | null
   readonly releases: readonly StoredReleaseEntry[]
+  /** Inactive index rows preserved by the local operator. Never serve these as releases. */
+  readonly rewound?: readonly StoredReleaseEntry[]
 }
 
 export function validateHex64(value: string, label: string): string {
@@ -59,7 +73,7 @@ export function parseWireProof(input: unknown): ParsedProof {
     typeof obj.bytes !== 'string' ||
     !Array.isArray(obj.signatures) ||
     obj.signatures.length === 0 ||
-    obj.signatures.length > 64
+    obj.signatures.length > MAX_RELEASE_SIGNATURES
   ) {
     throw new HttpError(400, 'Proof must include base64 bytes and 1..64 signatures.')
   }
@@ -85,7 +99,7 @@ export function parseWireProof(input: unknown): ParsedProof {
     }
     signatures.push({ person: s.person, key: s.key, signature: s.signature })
   }
-  // Verify-before-parse: do NOT decode recordBytes until verifyRelease() verifies the signatures.
+  // Leave the signed bytes intact. The verifier authenticates them before reading the claim.
   return {
     wire: { bytes: obj.bytes, signatures },
     recordBytes,
@@ -124,10 +138,41 @@ export function decodeVerifiedRelease(recordBytes: Uint8Array): Release {
   return claim
 }
 
+// The branch is inside the signed bytes. For a multi-branch repo, check a signature before reading a
+// routing hint. A signed hint grants no rights. verifyRelease makes the decision using only the branch's
+// stored policies, logs, checkpoint and expected project/branch, even if the caller supplied their own key.
+export async function releaseTarget(meta: StoredRepoMeta, parsed: ParsedProof) {
+  const branches = allRepoBranches(meta)
+  if (branches.length === 1) return branches[0]!
+  for (const item of parsed.signatures) {
+    let key
+    try {
+      key = readPublicKey(keyLine(item.key)).blob
+    } catch {
+      continue
+    }
+    const result = await verifySignature(item.signature, parsed.recordBytes, {
+      namespace: RELEASE_NAMESPACE,
+      key,
+      application: XPSCAPES_APPLICATION,
+      present: true,
+      verified: true,
+    })
+    if (result.status !== 'valid') continue
+    const { project, branch } = decodeVerifiedRelease(parsed.recordBytes)
+    const [target, duplicate] = branches.filter((b) => b.project === project && b.releaseBranch === branch)
+    if (!target || duplicate)
+      throw new HttpError(403, 'The signed project and branch do not identify one branch in this repository.')
+    return target
+  }
+  throw new HttpError(403, 'Release verification failed. No valid signature on the release record.')
+}
+
 export function buildPreviewTrustObject(options: {
   project: string
   branch: string
   policy: OwnerPolicy
+  changes: readonly string[]
   ownerLogs: readonly (readonly WireSignedEntry[])[]
 }): Record<string, unknown> {
   return {
@@ -135,7 +180,7 @@ export function buildPreviewTrustObject(options: {
     branch: options.branch,
     policy: options.policy,
     logs: options.ownerLogs,
-    changes: [],
+    changes: options.changes,
     follow: [],
   }
 }

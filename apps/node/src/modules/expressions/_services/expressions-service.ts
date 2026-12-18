@@ -1,6 +1,7 @@
 import { unpack } from '@xpscapes/scape-core/package'
 import { borrow } from '@xpscapes/scape-core/reuse'
 import { EXTENSION, FILE_TYPES } from '@xpscapes/scape-core/scape/media'
+import type { ReleasesRepo } from '../../releases/_repo/releases-repo.ts'
 import { encodeBase64 } from '../../../lib/http.ts'
 import {
   parseClosureId,
@@ -12,16 +13,44 @@ import {
 export class ExpressionsService {
   private readonly repo: ExpressionsRepo
 
-  constructor(repo: ExpressionsRepo) {
+  private readonly releases: ReleasesRepo
+
+  constructor(repo: ExpressionsRepo, releases: ReleasesRepo) {
     this.repo = repo
+    this.releases = releases
+  }
+
+  // Hide a rewound source without removing the same part from another publisher or the standalone part store.
+  // A fresh cache for each request avoids reading one repository's index for every expression it published.
+  private visible(items: StoredExpression[], filter?: { repo?: string; entry?: string }) {
+    const byRepo = new Map<string, Set<string>>()
+    const visible: StoredExpression[] = []
+    for (const item of items) {
+      const sources = item.sources.filter((source) => {
+        let hidden = byRepo.get(source.repo)
+        if (!hidden) {
+          const index = this.releases.getIndex(source.repo)
+          hidden = new Set(index.rewound?.map((release) => release.id))
+          if (hidden.size) for (const active of index.releases) hidden.delete(active.id)
+          byRepo.set(source.repo, hidden)
+        }
+        return !hidden.has(source.release)
+      })
+      if (
+        sources.some((s) => (!filter?.repo || filter.repo === s.repo) && (!filter?.entry || filter.entry === s.entry))
+      )
+        visible.push({ ...item, sources })
+    }
+    return visible
   }
 
   get(id: string): StoredExpression | null {
-    return this.repo.get(id)
+    const item = this.repo.get(id)
+    return item ? (this.visible([item])[0] ?? null) : null
   }
 
   list(filter?: { repo?: string; entry?: string }): StoredExpression[] {
-    return this.repo.list(filter)
+    return this.visible(this.repo.list(filter), filter)
   }
 
   listPage(options?: { repo?: string; entry?: string; limit?: number; cursor?: string }): {
@@ -29,7 +58,7 @@ export class ExpressionsService {
     readonly total: number
     readonly nextCursor: string | null
   } {
-    const all = this.repo.list({
+    const all = this.list({
       repo: options?.repo,
       entry: options?.entry,
     })

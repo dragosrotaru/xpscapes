@@ -1,25 +1,29 @@
 import { mergeLogs, verifyLog, type LogState, type OfferedLog } from '@xpscapes/protocol/keylog'
 import { recordId } from '@xpscapes/protocol/record'
 import {
-  checkResolve,
-  checkRotation,
-  decodeResolve,
-  decodeRotation,
   followPolicy,
   type Checkpoint,
   type PolicyResolve,
   type PolicyRotation,
-  type Step,
   type Walk,
 } from '@xpscapes/protocol/rotation'
-import { decodeBase64Strict, HttpError } from '../../../lib/http.ts'
+import { MAX_TRUST_LOGS } from '@xpscapes/scape-core/proof'
+import { encodeBase64, HttpError } from '../../../lib/http.ts'
 import type { WireSignedEntry } from '../../identities/_domain/identity.ts'
 import type { IdentitiesService } from '../../identities/_services/identities-service.ts'
 import type { OperatorService } from '../../operator/_services/operator-service.ts'
 import type { ReleasesRepo } from '../../releases/_repo/releases-repo.ts'
 import { allRepoBranches, type RepoBranchTarget, type StoredRepoMeta } from '../../repos/_domain/policy.ts'
 import type { ReposService } from '../../repos/_services/repos-service.ts'
-import { parseOwnersFileBody } from '../_domain/owners.ts'
+import {
+  MAX_OWNERS_FILE_BYTES,
+  MAX_STORED_BRANCH_CHANGES,
+  conflictForChoice,
+  orderedOwnersRecords,
+  parseOwnersFileBody,
+  retainedEvidence,
+  sharedPolicy,
+} from '../_domain/owners.ts'
 import type { OwnersRepo } from '../_repo/owners-repo.ts'
 
 export type BranchPolicyMeta = {
@@ -33,12 +37,19 @@ export type BranchPolicyMeta = {
     readonly version: number
     readonly ids: readonly string[]
     readonly reason: string
+    readonly previousPolicy?: string
   }
 }
 
 export type RegisterOwnersResult = {
   readonly status: 200 | 201
   readonly body: Record<string, unknown>
+}
+
+type WireLog = readonly WireSignedEntry[]
+
+function tooLarge(): never {
+  throw new HttpError(422, 'The changes of owners of this branch do not fit a trust file.')
 }
 
 export class OwnersService {
@@ -63,7 +74,7 @@ export class OwnersService {
     this.operator = options.operator
   }
 
-  private async withRepoLock<T>(repoName: string, fn: () => Promise<T>): Promise<T> {
+  async withRepoLock<T>(repoName: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.repoLocks.get(repoName) ?? Promise.resolve()
     let release!: () => void
     const gate = new Promise<void>((resolve) => {
@@ -73,7 +84,8 @@ export class OwnersService {
     this.repoLocks.set(repoName, tail)
     await prev
     try {
-      return await fn()
+      // A separate local admin process can also change the release index or the branch's follow list.
+      return await this.repos.withRepoLock(repoName, fn)
     } finally {
       release()
       if (this.repoLocks.get(repoName) === tail) {
@@ -82,43 +94,58 @@ export class OwnersService {
     }
   }
 
-  private resolveTargetBranch(meta: StoredRepoMeta, branchParam?: string): RepoBranchTarget {
+  resolveTargetBranch(meta: StoredRepoMeta, branchParam?: string): RepoBranchTarget {
     const branches = allRepoBranches(meta)
-    if (!branchParam) return branches[0]!
-    const match = branches.find((b) => b.releaseBranch === branchParam || b.branch === branchParam)
-    if (!match) {
-      throw new HttpError(404, `Branch ${branchParam} not found on repository ${meta.name}.`)
-    }
-    return match
+    const matches =
+      branchParam === undefined
+        ? [branches[0]!]
+        : branches.filter((b) => b.releaseBranch === branchParam || b.branch === branchParam)
+    const target = matches[0]
+    if (!target) throw new HttpError(404, 'Branch not found on this repository.')
+    // Older repositories could have two projects using the same release ID, or a ref shadowing it.
+    if (
+      matches.length !== 1 ||
+      branches.some(
+        (other) =>
+          other !== target && (other.releaseBranch === target.releaseBranch || other.branch === target.releaseBranch),
+      )
+    )
+      throw new HttpError(409, 'The ownership records do not identify one branch of this repository.')
+    return target
   }
 
   private async loadStoredRecords(
     repoName: string,
-    releaseBranch: string,
+    target: RepoBranchTarget,
   ): Promise<{
+    readonly encoded: Map<string, string>
     readonly rawBytes: Uint8Array<ArrayBuffer>[]
     readonly changes: Map<string, PolicyRotation>
     readonly resolves: Map<string, PolicyResolve>
   }> {
-    const encodedList = this.repo.getBranchRecords(repoName, releaseBranch)
+    const encodedList = this.repo.getBranchRecords(repoName, target.project, target.releaseBranch)
+    if (encodedList.length > MAX_STORED_BRANCH_CHANGES) tooLarge()
+    const encoded = new Map<string, string>()
     const rawBytes: Uint8Array<ArrayBuffer>[] = []
     const changes = new Map<string, PolicyRotation>()
     const resolves = new Map<string, PolicyResolve>()
     for (const b64 of encodedList) {
-      const bytes = decodeBase64Strict(b64, 65_536)
+      let file
+      try {
+        file = parseOwnersFileBody({ record: b64, logs: [] })
+      } catch {
+        throw new HttpError(500, 'A stored ownership record is unreadable.')
+      }
+      const { recordBytes: bytes, parsed } = file
+      if (parsed.project !== target.project || parsed.branch !== target.releaseBranch)
+        throw new HttpError(500, 'A stored ownership record belongs to another project or branch.')
       rawBytes.push(bytes)
       const id = await recordId('stmt1', bytes)
-      try {
-        changes.set(id, decodeRotation(bytes))
-      } catch {
-        try {
-          resolves.set(id, decodeResolve(bytes))
-        } catch {
-          // Ignored corrupt entry; walk handles junk cleanly.
-        }
-      }
+      encoded.set(id, file.recordBase64)
+      if (parsed.kind === 'policy-rotate') changes.set(id, parsed)
+      else resolves.set(id, parsed)
     }
-    return { rawBytes, changes, resolves }
+    return { rawBytes, changes, resolves, encoded }
   }
 
   private collectPeople(
@@ -130,7 +157,6 @@ export class OwnersService {
     for (const p of extraPeople) people.add(p)
     for (const change of changes.values()) {
       for (const owner of change.next.owners) people.add(owner)
-      for (const join of change.joins) people.add(join.person)
     }
     return [...people].toSorted()
   }
@@ -144,13 +170,48 @@ export class OwnersService {
     return trusted
   }
 
+  /** Validate a local operator choice against the verified branch, without writing operator pins. */
+  async planFollow(meta: StoredRepoMeta, target: RepoBranchTarget, id: string) {
+    const { rawBytes, changes, resolves } = await this.loadStoredRecords(meta.name, target)
+    const logs = await this.loadTrustedLogs(this.collectPeople(target, changes))
+    const follow = this.operator.getBranchFollow(meta.name, target.releaseBranch)
+    const conflict = await conflictForChoice(
+      id,
+      {
+        first: target.policy,
+        records: rawBytes,
+        logs,
+        project: target.project,
+        branch: target.releaseBranch,
+        follow,
+      },
+      changes,
+      resolves,
+    )
+    if (!conflict) throw new Error('Choose a rival in a current ownership conflict on this branch.')
+    return {
+      version: conflict.version,
+      rivals: conflict.ids,
+      follow: [...follow.filter((pick) => !conflict.ids.includes(pick)), id],
+    }
+  }
+
   /** Walks the stored ownership changes for `(meta, target)` using trusted node logs + external `/keys` `follow`. */
   async walkBranch(
     meta: StoredRepoMeta,
     target: RepoBranchTarget,
     options: { checkpoint?: Checkpoint | null } = {},
-  ): Promise<{ walk: Walk; follow: string[]; people: string[] }> {
-    const { rawBytes, changes } = await this.loadStoredRecords(meta.name, target.releaseBranch)
+  ): Promise<{
+    walk: Walk
+    follow: string[]
+    people: string[]
+    logs: Map<string, LogState>
+    records: Uint8Array<ArrayBuffer>[]
+    previousPolicy?: string
+  }> {
+    // Refuse ambiguous aliases in older metadata before resolving Git access or accepting a release.
+    this.resolveTargetBranch(meta, target.releaseBranch)
+    const { rawBytes, changes, resolves } = await this.loadStoredRecords(meta.name, target)
     const people = this.collectPeople(target, changes)
     const logs = await this.loadTrustedLogs(people)
     const follow = this.operator.getBranchFollow(meta.name, target.releaseBranch)
@@ -163,7 +224,7 @@ export class OwnersService {
       follow,
       checkpoint: options.checkpoint ?? null,
     })
-    return { walk, follow, people }
+    return { walk, follow, people, logs, records: rawBytes, previousPolicy: sharedPolicy(walk, changes, resolves) }
   }
 
   /**
@@ -181,7 +242,7 @@ export class OwnersService {
 
   /** Summarizes current policy version/rotation (or conflict) for `GET /api/v1/repos/:name/meta`. */
   async describeBranchPolicy(meta: StoredRepoMeta, target: RepoBranchTarget): Promise<BranchPolicyMeta> {
-    const { walk, follow } = await this.walkBranch(meta, target)
+    const { walk, follow, previousPolicy } = await this.walkBranch(meta, target)
     if (walk.status === 'valid' && walk.steps.length > 0) {
       const top = walk.steps.at(-1)!
       return {
@@ -200,46 +261,86 @@ export class OwnersService {
           version: walk.version,
           ids: walk.ids,
           reason: walk.reason,
+          previousPolicy,
         },
       }
     }
     return { current: null }
   }
 
-  /**
-   * `GET /api/v1/repos/:name/owners?branch=<b>`
-   * Serves stored changes/resolves, trusted logs of persons on the branch path, and local L1 fork notices.
-   * NEVER serves ignored evidence copies in `logs`.
-   */
-  async getOwners(
-    repoName: string,
-    branchParam?: string,
-  ): Promise<{
-    readonly repo: string
-    readonly branch: string
-    readonly changes: readonly string[]
-    readonly logs: readonly (readonly WireSignedEntry[])[]
-    readonly forked: readonly { readonly person: string; readonly at: number }[]
-  }> {
+  // Size the identical envelope used by GET, including sendJson's indentation and final newline.
+  // Check the logs that POST would advance, without mutating the trusted identity store.
+  private report(
+    repo: string,
+    target: RepoBranchTarget,
+    changes: string[],
+    people: string[],
+    advancing?: ReadonlyMap<string, WireLog>,
+  ) {
+    if (changes.length > MAX_STORED_BRANCH_CHANGES) tooLarge()
+    // POST must fit the entire reply. For GET a person's history may have grown
+    // independently since the branch was last written. Keep every ownership record.
+    const strict = advancing !== undefined
+    const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value, null, 2) + '\n')
+    const forks = this.identities.listForkedSummary(people)
+    if (strict && forks.length > MAX_TRUST_LOGS) tooLarge()
+    const forked = forks.slice(0, MAX_TRUST_LOGS)
+    const skipped = new Set(forks.slice(MAX_TRUST_LOGS).map((fork) => fork.person))
+    const logs: WireLog[] = []
+    const included: string[] = []
+    const report = { repo, branch: target.releaseBranch, changes, logs, forked }
+    let size = bytes(report)
+    // Measure one item at the same indentation as sendJson. A second item also adds a comma.
+    const emptyBytes = bytes({ logs: [] })
+    const oneBytes = bytes({ logs: [null] })
+    for (const person of people) {
+      const raw = advancing?.get(person) ?? this.identities.get(person)?.log
+      if (!raw || skipped.has(person)) continue
+      if (logs.length === MAX_TRUST_LOGS) {
+        if (strict) tooLarge()
+        skipped.add(person)
+        continue
+      }
+      const log = raw.map(({ bytes, signatures }) => ({
+        bytes: encodeBase64(Buffer.from(bytes, 'base64')),
+        signatures,
+      }))
+      const cost = logs.length ? bytes({ logs: [null, log] }) - oneBytes : bytes({ logs: [log] }) - emptyBytes
+      if (size + cost > MAX_OWNERS_FILE_BYTES) {
+        if (strict) tooLarge()
+        skipped.add(person)
+        continue
+      }
+      size += cost
+      logs.push(log)
+      included.push(person)
+    }
+    if (!skipped.size) {
+      if (size > MAX_OWNERS_FILE_BYTES) tooLarge()
+      return report
+    }
+    // Leave room for the names, too. Never send a partial key history.
+    for (;;) {
+      const answer = { ...report, logsLeftOut: [...skipped].toSorted() }
+      if (bytes(answer) <= MAX_OWNERS_FILE_BYTES) return answer
+      const last = included.pop()
+      if (last === undefined) tooLarge()
+      logs.pop()
+      skipped.add(last)
+    }
+  }
+
+  async getOwners(repoName: string, branchParam?: string) {
     const meta = this.repos.get(repoName)
     if (!meta) throw new HttpError(404, `Repository ${repoName} not found.`)
     const target = this.resolveTargetBranch(meta, branchParam)
-    const encodedList = this.repo.getBranchRecords(meta.name, target.releaseBranch)
-    const { changes } = await this.loadStoredRecords(meta.name, target.releaseBranch)
-    const people = this.collectPeople(target, changes)
-    const wireLogs: (readonly WireSignedEntry[])[] = []
-    for (const person of people) {
-      const stored = this.identities.get(person)
-      if (stored) wireLogs.push(stored.log)
-    }
-    const forked = this.identities.listForkedSummary(people)
-    return {
-      repo: meta.name,
-      branch: target.releaseBranch,
-      changes: encodedList,
-      logs: wireLogs,
-      forked,
-    }
+    const { changes, resolves, encoded } = await this.loadStoredRecords(meta.name, target)
+    return this.report(
+      meta.name,
+      target,
+      orderedOwnersRecords(changes, resolves, encoded),
+      this.collectPeople(target, changes),
+    )
   }
 
   /**
@@ -249,26 +350,30 @@ export class OwnersService {
    * conflicting records, and refreshes Git push `xpscapes-owners` + `xpscapes-signers`.
    */
   async registerOwnersRecord(repoName: string, body: unknown): Promise<RegisterOwnersResult> {
-    const meta = this.repos.get(repoName)
-    if (!meta) throw new HttpError(404, `Repository ${repoName} not found.`)
+    const repo = this.repos.get(repoName)
+    if (!repo) throw new HttpError(404, `Repository ${repoName} not found.`)
 
-    return this.withRepoLock(meta.name, async () => {
-      const { recordBase64, recordBytes, parsed, offeredLogs } = parseOwnersFileBody(body)
+    return this.withRepoLock(repo.name, async () => {
+      const meta = this.repos.get(repo.name)
+      if (!meta) throw new HttpError(404, `Repository ${repoName} not found.`)
+      const file = parseOwnersFileBody(body)
+      const { recordBase64, recordBytes, parsed, offeredLogs } = file
       const id = await recordId('stmt1', recordBytes)
 
-      const target = allRepoBranches(meta).find(
-        (b) => b.project === parsed.project && b.releaseBranch === parsed.branch,
-      )
-      if (!target) {
+      const target = this.resolveTargetBranch(meta, parsed.branch)
+      if (target.releaseBranch !== parsed.branch || target.project !== parsed.project)
         throw new HttpError(
           404,
           `Repository ${meta.name} has no branch configured for (${parsed.project}, ${parsed.branch}).`,
         )
-      }
+      const identity = { id, repo: meta.name, branch: target.releaseBranch }
+      const { rawBytes, changes, resolves, encoded } = await this.loadStoredRecords(meta.name, target)
+      // A retry is a read, even if newer signatures, releases or a resolution have since arrived.
+      if (encoded.has(id)) return { status: 200, body: { status: 'stored', ...identity } }
+      if (encoded.size >= MAX_STORED_BRANCH_CHANGES) tooLarge()
 
       // 1. Verify every offered key log cryptographically.
       const verifiedOffered: { state: LogState; wire: readonly WireSignedEntry[] }[] = []
-      const offeredByHead = new Map<string, { state: LogState; wire: readonly WireSignedEntry[] }>()
       for (let i = 0; i < offeredLogs.length; i += 1) {
         const entry = offeredLogs[i]!
         const checked = await verifyLog(entry.signed)
@@ -276,11 +381,9 @@ export class OwnersService {
           throw new HttpError(400, `Offered key log #${i} invalid at entry ${checked.at}: ${checked.reason}`)
         }
         verifiedOffered.push({ state: checked.state, wire: entry.wire })
-        offeredByHead.set(`${checked.state.person}:${checked.state.head}`, { state: checked.state, wire: entry.wire })
       }
 
       // 2. Load stored records + trusted logs, then merge offered logs via L1 first-seen `mergeLogs`.
-      const { rawBytes, changes, resolves } = await this.loadStoredRecords(meta.name, target.releaseBranch)
       const allChanges = new Map(changes)
       const allResolves = new Map(resolves)
       if (parsed.kind === 'policy-rotate') allChanges.set(id, parsed)
@@ -309,21 +412,16 @@ export class OwnersService {
 
       // 3. Walk `followPolicy` without checkpoint (including the newly submitted record).
       const follow = this.operator.getBranchFollow(meta.name, target.releaseBranch)
-      const combinedBytes = rawBytes.some(
-        (b) => Buffer.from(b.buffer, b.byteOffset, b.byteLength).toString('base64') === recordBase64,
-      )
-        ? rawBytes
-        : [...rawBytes, recordBytes]
-
-      const walk = await followPolicy({
+      const input = {
         first: target.policy,
-        records: combinedBytes,
+        records: [...rawBytes, recordBytes],
         logs: merged.logs,
         project: target.project,
         branch: target.releaseBranch,
         follow,
         checkpoint: null,
-      })
+      }
+      const walk = await followPolicy(input)
 
       if (walk.status === 'invalid') {
         throw new HttpError(403, walk.reason, { status: 'invalid', reason: walk.reason })
@@ -332,164 +430,59 @@ export class OwnersService {
         throw new HttpError(422, walk.reason, { status: 'cannot-verify', reason: walk.reason, need: walk.need })
       }
 
-      const persistLogs = async () => {
-        for (const [person, mergedState] of merged.logs) {
-          const offered = offeredByHead.get(`${person}:${mergedState.head}`)
-          if (!offered) continue
-          await this.identities.advanceIfAhead(offered.state, offered.wire, { allowNew: true })
-        }
-      }
-
-      // Helper to verify the submitted record itself against the step before its version.
-      const checkSubmittedAgainst = async (before: Step | undefined) => {
-        if (!before) {
-          throw new HttpError(403, 'The record does not come after any valid policy step on this branch.', {
-            status: 'invalid',
-            reason: 'The record does not come after any valid policy step on this branch.',
-          })
-        }
-        const ctx = {
-          project: target.project,
-          branch: target.releaseBranch,
-          before,
-          logs: merged.logs,
-          changes: allChanges,
-          resolves: allResolves,
-        }
-        if (parsed.kind === 'policy-rotate') {
-          const chk = await checkRotation(recordBytes, ctx)
-          if (chk.status === 'invalid') {
-            throw new HttpError(403, chk.reason, { status: 'invalid', reason: chk.reason })
-          }
-          if (chk.status === 'cannot-verify') {
-            throw new HttpError(422, chk.reason, { status: 'cannot-verify', reason: chk.reason, need: chk.need })
-          }
-        } else {
-          const chk = await checkResolve(recordBytes, ctx)
-          if (chk.status === 'invalid') {
-            throw new HttpError(403, chk.reason, { status: 'invalid', reason: chk.reason })
-          }
-          if (chk.status === 'cannot-verify') {
-            throw new HttpError(422, chk.reason, { status: 'cannot-verify', reason: chk.reason, need: chk.need })
-          }
-        }
-      }
-
-      if (walk.status === 'conflict') {
-        // Verify the submitted record is not junk riding on an unrelated existing conflict:
-        // If `id` is one of the conflicting rivals at `walk.version`, it is already proven valid by the walk!
-        if (!walk.ids.includes(id)) {
-          // Run walk without the new record to obtain the pre-conflict step if possible.
-          const preWalk = await followPolicy({
-            first: target.policy,
-            records: rawBytes,
-            logs: merged.logs,
-            project: target.project,
-            branch: target.releaseBranch,
-            follow,
-            checkpoint: null,
-          })
-          const before =
-            preWalk.status === 'valid'
-              ? preWalk.steps.find((s) => s.version === parsed.version - 1)
-              : parsed.version === 2
-                ? { version: 1, policy: target.policy, rotation: null, cut: null, warnings: [] }
-                : undefined
-          await checkSubmittedAgainst(before)
-        }
-        await persistLogs()
-        const { added } = this.repo.addBranchRecord(meta.name, target.releaseBranch, recordBase64)
-        await this.repos.syncRepoAccessFilesAsync(meta)
-        return {
-          status: added ? 201 : 200,
-          body: {
-            status: 'conflict',
-            id,
-            repo: meta.name,
-            branch: target.releaseBranch,
-            version: walk.version,
-            ids: walk.ids,
-            reason: walk.reason,
-          },
-        }
-      }
-
-      // `walk.status === 'valid'`
-      if (parsed.kind === 'policy-rotate') {
-        const appliedStep = walk.steps.find((s) => s.rotation === id)
-        if (!appliedStep) {
-          const before = walk.steps.find((s) => s.version === parsed.version - 1) ?? walk.steps.at(-1)
-          await checkSubmittedAgainst(before)
-          throw new HttpError(403, 'The change of owners does not take effect on the current branch policy walk.', {
-            status: 'invalid',
-            reason: 'The change of owners does not take effect on the current branch policy walk.',
-          })
-        }
-
-        // Check release cut conflict against releases already stored on this branch (`409`).
-        const branchReleases = this.releasesRepo
-          .getIndex(meta.name)
-          .releases.filter((r) => r.releaseBranch === target.releaseBranch)
-        if (parsed.effectiveAfter === null) {
-          if (branchReleases.length > 0) {
+      const step = walk.status === 'valid' ? walk.steps.find((s) => s.rotation === id) : undefined
+      let result: Record<string, unknown>
+      if (step && parsed.kind === 'policy-rotate') {
+        // A mirror may already have the matching release at the cut. Older index entries have no rotation.
+        for (const release of this.releasesRepo.getIndex(meta.name).releases) {
+          if (release.project !== target.project || release.releaseBranch !== target.releaseBranch) continue
+          if (
+            (release.sequence === parsed.from && release.rotation !== id) ||
+            (release.sequence === parsed.from - 1 && release.id !== parsed.effectiveAfter)
+          )
             throw new HttpError(
               409,
               'A release came after the release that the change names. Propose the change again.',
             )
-          }
-        } else {
-          const atFrom = branchReleases.find((r) => r.sequence === parsed.from)
-          const atPrev = branchReleases.find((r) => r.sequence === parsed.from - 1)
-          if (atFrom || (atPrev && atPrev.id !== parsed.effectiveAfter)) {
-            throw new HttpError(
-              409,
-              'A release came after the release that the change names. Propose the change again.',
-            )
-          }
         }
-
-        await persistLogs()
-        const { added } = this.repo.addBranchRecord(meta.name, target.releaseBranch, recordBase64)
-        await this.repos.syncRepoAccessFilesAsync(meta)
-        return {
-          status: added ? 201 : 200,
-          body: {
-            status: 'valid',
-            id,
-            repo: meta.name,
-            branch: target.releaseBranch,
-            step: {
-              version: appliedStep.version,
-              policy: appliedStep.policy.id,
-              rotation: appliedStep.rotation,
-              cut: appliedStep.cut,
-              warnings: appliedStep.warnings,
-            },
-          },
-        }
+        result = { status: 'valid', step: { ...step, policy: step.policy.id } }
+      } else if (walk.status === 'conflict' && walk.ids.includes(id)) {
+        result = walk
       } else {
-        // `parsed.kind === 'policy-resolve'`
-        const before = walk.steps.find((s) => s.version === parsed.version - 1)
-        await checkSubmittedAgainst(before)
-        await persistLogs()
-        const { added } = this.repo.addBranchRecord(meta.name, target.releaseBranch, recordBase64)
-        await this.repos.syncRepoAccessFilesAsync(meta)
-        const top = walk.steps.at(-1)!
-        return {
-          status: added ? 201 : 200,
-          body: {
-            status: 'valid',
-            id,
-            repo: meta.name,
-            branch: target.releaseBranch,
-            current: {
-              version: top.version,
-              policy: top.policy.id,
-              rotation: top.rotation,
-            },
-          },
-        }
+        // A local operator's pick must not hide other valid rivals from readers with their own choices.
+        const rival =
+          parsed.kind === 'policy-rotate' &&
+          follow.some((pick) => allChanges.get(pick)?.version === parsed.version) &&
+          (await conflictForChoice(id, input, allChanges, allResolves))
+        const current =
+          parsed.kind === 'policy-resolve'
+            ? await followPolicy({ ...input, records: rawBytes, logs: trusted })
+            : undefined
+        result = rival
+          ? { status: 'stored' }
+          : await retainedEvidence(file, id, target.policy, walk, merged.logs, allChanges, allResolves, current)
       }
+
+      const advancing = new Map<string, WireLog>()
+      for (const [person, state] of merged.logs) {
+        if (trusted.get(person)?.head === state.head) continue
+        // Two newer copies may agree up to an approval but differ later. Store only their verified common prefix.
+        const n = state.entries.length
+        const offered = verifiedOffered.find(
+          ({ state: copy }) => copy.person === person && copy.entries[n - 1]?.id === state.head,
+        )
+        if (offered) advancing.set(person, offered.wire.slice(0, n))
+      }
+      const branchPeople = this.collectPeople(target, allChanges)
+      const next = [...encoded.values(), recordBase64]
+      this.report(meta.name, target, next, branchPeople, advancing)
+      for (const [person, wire] of advancing)
+        await this.identities.advanceIfAhead(merged.logs.get(person)!, wire, { allowNew: true })
+      // Another identity update may have completed during verification.
+      this.report(meta.name, target, next, branchPeople, new Map())
+      this.repo.addBranchRecord(meta.name, target.releaseBranch, recordBase64)
+      await this.repos.syncRepoAccessFilesAsync(meta)
+      return { status: 201, body: { ...result, ...identity } }
     })
   }
 }
