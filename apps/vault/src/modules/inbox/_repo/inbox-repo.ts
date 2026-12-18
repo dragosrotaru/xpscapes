@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import type { Offer } from '@xpscapes/protocol/people/attention'
 import { ensurePrivateDir, readJsonIfExists, writePrivateJsonAtomic } from '../../../lib/store.ts'
+import type { StoredSubscribedVenue } from '../_domain/venues.ts'
 
 export type StoredInboxRules = {
   readonly perIntroducer: number
@@ -51,5 +52,21 @@ export class InboxRepo {
 
   saveOffers(offers: readonly StoredOffer[]): void {
     writePrivateJsonAtomic(join(this.dir, 'offers.json'), offers)
+  }
+
+  readVenues(): StoredSubscribedVenue[] {
+    return readJsonIfExists<StoredSubscribedVenue[]>(join(this.dir, 'venues.json')) ?? []
+  }
+
+  saveVenues(venues: readonly StoredSubscribedVenue[]): void {
+    writePrivateJsonAtomic(join(this.dir, 'venues.json'), venues)
+  }
+
+  readAuthorHistory(): Record<string, number> {
+    return readJsonIfExists<Record<string, number>>(join(this.dir, 'author-history.json')) ?? {}
+  }
+
+  saveAuthorHistory(history: Record<string, number>): void {
+    writePrivateJsonAtomic(join(this.dir, 'author-history.json'), history)
   }
 }

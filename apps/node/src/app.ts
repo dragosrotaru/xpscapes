@@ -27,6 +27,8 @@ import { ReposRepo } from './modules/repos/_repo/repos-repo.ts'
 import { ReposService } from './modules/repos/_services/repos-service.ts'
 import { VaultRepo } from './modules/vault/_repo/vault-repo.ts'
 import { VaultService } from './modules/vault/_services/vault-service.ts'
+import { VenuesRepo } from './modules/venues/_repo/venues-repo.ts'
+import { VenuesService } from './modules/venues/_services/venues-service.ts'
 
 export type RunningNode = {
   readonly url: string
@@ -58,6 +60,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
   const expressionsRepo = new ExpressionsRepo(config.dataDir)
   const vaultRepo = new VaultRepo(config.dataDir)
   const grantsRepo = new GrantsRepo(config.dataDir)
+  const venuesRepo = new VenuesRepo(config.dataDir)
 
   let reposService!: ReposService
   const identitiesService = new IdentitiesService({
@@ -99,6 +102,11 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     grants: grantsService,
     maxVaultBytes: config.maxVaultBytes,
     maxClockSkewMs: config.maxClockSkewMs,
+  })
+  const venuesService = new VenuesService({
+    repo: venuesRepo,
+    identities: identitiesService,
+    grants: grantsService,
   })
   const gitService = new GitHttpService({
     reposRepo,
@@ -177,6 +185,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
           'node-operator-statement',
           'multi-branch-repos',
           'host-grants',
+          'curated-venues',
         ],
         maxPackageBytes: config.maxPackageBytes,
         maxGitPushBytes: config.maxGitPushBytes,
@@ -235,6 +244,29 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
       return
     }
 
+    // Curated Venues (`xpscapes-venue@1`) signed data programs (zero executable code)
+    if (pathname === '/api/v1/venues') {
+      if (req.method === 'GET') {
+        const includeExpired = url.searchParams.get('includeExpired') === '1'
+        sendJson(res, 200, { venues: venuesService.list({ includeExpired }) }, 'public, max-age=30')
+        return
+      }
+      if (req.method === 'POST') {
+        const body = await readJsonBody(req, config.maxJsonBytes)
+        const view = await venuesService.publish(body)
+        sendJson(res, 201, view)
+        return
+      }
+    }
+    const venueMatch = /^\/api\/v1\/venues\/([^/]+)$/.exec(pathname)
+    if (req.method === 'GET' && venueMatch) {
+      const venueId = decodeSegment(venueMatch[1]!)
+      const view = venuesService.get(venueId)
+      if (!view) throw new HttpError(404, 'Curated venue not found.')
+      sendJson(res, 200, view, 'public, max-age=30')
+      return
+    }
+
     if (req.method === 'GET' && pathname === '/api/v1/metrics') {
       const repos = reposService.list()
       let releaseCount = 0
@@ -251,6 +283,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
           releases: releaseCount,
           expressions: expressionsService.list().length,
           vaultObjects: vaultRepo.count(),
+          venues: venuesService.list().length,
         },
         requests: { ...stats },
       })

@@ -366,6 +366,42 @@ async function refreshInbox() {
   renderOfferList('inbox-follow', data.follow)
   renderOfferList('inbox-introduced', data.introduced)
   renderOfferList('inbox-showcase', data.showcase)
+  const venuesEl = document.getElementById('inbox-venues')
+  if (venuesEl) {
+    venuesEl.replaceChildren()
+    const items = data.venues ?? []
+    if (!items.length) {
+      const empty = document.createElement('div')
+      empty.className = 'muted'
+      empty.textContent = 'No curated venue works yet. Pull signed venues from a node above.'
+      venuesEl.append(empty)
+    } else {
+      for (const w of items) {
+        const div = document.createElement('div')
+        div.className = 'item'
+        const title = document.createElement('div')
+        title.className = 'item-title'
+        title.textContent = `${w.title ?? w.project} · via ${w.venueTitle}`
+        const meta = document.createElement('div')
+        meta.className = 'muted'
+        meta.textContent = `By ${w.authorName} · curated by ${w.curatorName}${w.note ? ` — ${w.note}` : ''}`
+        const muteBtn = document.createElement('button')
+        muteBtn.className = 'btn warn'
+        muteBtn.type = 'button'
+        muteBtn.textContent = 'Mute Venue Locally'
+        muteBtn.addEventListener('click', async () => {
+          await api('/api/inbox/venues/preference', {
+            method: 'POST',
+            body: JSON.stringify({ venue: w.venueId, muted: true }),
+          })
+          showToast(`Muted venue "${w.venueTitle}" on this device only.`)
+          await refreshInbox()
+        })
+        div.append(title, meta, muteBtn)
+        venuesEl.append(div)
+      }
+    }
+  }
 }
 
 async function refreshVault() {
@@ -806,6 +842,18 @@ document.getElementById('issue-discovery-btn')?.addEventListener('click', async 
     await api('/api/contacts/discovery', { method: 'POST', body: JSON.stringify({ peer, exclude }) })
     showToast('Signed mutual discovery consent locally. Copy its receipt to send to your contact.')
     await refreshContacts()
+  } catch (err) {
+    showToast(err.message)
+  }
+})
+
+document.getElementById('pull-venues-btn')?.addEventListener('click', async () => {
+  const form = document.getElementById('pull-inbox-form')
+  const nodeUrl = String(form?.elements.nodeUrl.value || defaultNodeUrl).trim()
+  try {
+    const res = await api('/api/inbox/venues/pull-node', { method: 'POST', body: JSON.stringify({ nodeUrl }) })
+    showToast(`Verified ${res.verified} curated venue(s) locally (${res.skipped} skipped).`)
+    await refreshInbox()
   } catch (err) {
     showToast(err.message)
   }

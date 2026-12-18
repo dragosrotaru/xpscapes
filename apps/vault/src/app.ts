@@ -347,6 +347,34 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
       )
       return
     }
+    if (req.method === 'POST' && pathname === '/api/inbox/venues/subscribe') {
+      const body = await readVaultJsonBody(req)
+      const entry = await inboxService.subscribeVenue({
+        statement: body.statement ?? body,
+        curatorLog: Array.isArray(body.curatorLog) ? (body.curatorLog as WireLogEntry[]) : undefined,
+        nodeUrl: typeof body.nodeUrl === 'string' ? body.nodeUrl : undefined,
+      })
+      sendVaultJson(res, 201, entry)
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/inbox/venues/pull-node') {
+      const body = await readVaultJsonBody(req)
+      sendVaultJson(res, 200, await inboxService.pullVenuesFromNode(String(body.nodeUrl ?? '')))
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/inbox/venues/preference') {
+      const body = await readVaultJsonBody(req)
+      sendVaultJson(
+        res,
+        200,
+        inboxService.setVenuePreference({
+          venue: String(body.venue ?? ''),
+          muted: typeof body.muted === 'boolean' ? body.muted : undefined,
+          attenuation: typeof body.attenuation === 'number' ? body.attenuation : undefined,
+        }),
+      )
+      return
+    }
 
     // Multi-node pool, signed Node Registry, and Hedged Parallel K=3 failover
     if (req.method === 'GET' && pathname === '/api/nodes') {
