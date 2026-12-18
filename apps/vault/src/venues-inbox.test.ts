@@ -206,5 +206,83 @@ describe('Wave 3C-2 Vault Curated Venue verification, 25% share cap, per-venue a
     const inbox2 = (await muteRes.json()) as { venues: unknown[]; subscribedVenues: Array<{ muted: boolean }> }
     expect(inbox2.venues.length).toBe(0)
     expect(inbox2.subscribedVenues[0]!.muted).toBe(true)
+
+    // Publish seq 1 update to the venue -> GET /api/v1/venues exposes complete genesis-to-tip history[],
+    // so BOTH an updating Vault AND a brand-new fresh Vault verify seq 0 -> seq 1 cleanly!
+    const prevList = (await (await fetch(`${node.url}/api/v1/venues`)).json()) as {
+      venues: Array<{ id: string; history: unknown[] }>
+    }
+    const seq0Id = prevList.venues[0]!.id
+    expect(prevList.venues[0]!.history.length).toBe(1)
+
+    const seq1Bytes = encodeRecord({
+      v: 1,
+      kind: 'venue',
+      venue: venueId,
+      sequence: 1,
+      previous: seq0Id,
+      curator: vc.state.person,
+      title: 'Night Signals',
+      description: 'Ambient night-walk scapes (issue 2).',
+      maxPerAuthor: 2,
+      items: [
+        {
+          release: 'stmt1:' + 'a'.repeat(64),
+          project: 'project1:' + 'b'.repeat(64),
+          branch: 'main',
+          manifest: 'sha256:' + 'c'.repeat(64),
+          author: 'keylog1:' + 'd'.repeat(64),
+          title: 'Moonlit Drift',
+          topic: 'sound',
+          note: 'Issue 2 pick.',
+          hints: [node.nodeKey],
+        },
+      ],
+      issued: new Date(now + 1000).toISOString(),
+      expires: new Date(now + 20 * 86_400_000).toISOString(),
+    })
+    expect(
+      (
+        await fetch(`${node.url}/api/v1/venues`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            recordBytesBase64: encodeB64(seq1Bytes),
+            signer: {
+              key: curatorSk.publicKey,
+              keylog: vc.state.head,
+              signature: curatorSk.sign(seq1Bytes, VENUE_NAMESPACE),
+            },
+          }),
+        })
+      ).status,
+    ).toBe(201)
+
+    const updatedList = (await (await fetch(`${node.url}/api/v1/venues`)).json()) as {
+      venues: Array<{ history: Array<{ record: { sequence: number } }> }>
+    }
+    expect(updatedList.venues[0]!.history.map((h) => h.record.sequence)).toEqual([0, 1])
+
+    // Existing Vault advances 0 -> 1 cleanly (unmuting first to inspect)
+    await authedPost(vault, '/api/inbox/venues/preference', { venue: venueId, muted: false })
+    const pullUpdate = await authedPost(vault, '/api/inbox/venues/pull-node', { nodeUrl: node.url })
+    expect(pullUpdate.status).toBe(200)
+    expect(await pullUpdate.json()).toEqual({ verified: 1, skipped: 0 })
+    const inbox3 = (await (await fetch(`${vault.url}/api/inbox`)).json()) as { venues: Array<{ title: string }> }
+    expect(inbox3.venues[0]!.title).toBe('Moonlit Drift')
+
+    // Brand-new fresh Vault verifies the full 0 -> 1 history chain from genesis!
+    const freshVault = await startVaultApp({ homeDir: join(workDir, 'fresh-vault'), host: '127.0.0.1', port: 0 })
+    try {
+      const freshPull = await authedPost(freshVault, '/api/inbox/venues/pull-node', { nodeUrl: node.url })
+      expect(freshPull.status).toBe(200)
+      expect(await freshPull.json()).toEqual({ verified: 1, skipped: 0 })
+      const freshInbox = (await (await fetch(`${freshVault.url}/api/inbox`)).json()) as {
+        venues: Array<{ title: string }>
+      }
+      expect(freshInbox.venues[0]!.title).toBe('Moonlit Drift')
+    } finally {
+      await freshVault.stop()
+    }
   })
 })

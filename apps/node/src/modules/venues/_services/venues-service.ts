@@ -3,7 +3,7 @@ import type { GrantsService } from '../../grants/_services/grants-service.ts'
 import type { IdentitiesService } from '../../identities/_services/identities-service.ts'
 import type { OperatorService } from '../../operator/_services/operator-service.ts'
 import { decodeVenueRecord, isVenueActive, verifySignedVenueStatement } from '../_domain/venue.ts'
-import type { StoredVenue, VenuesRepo } from '../_repo/venues-repo.ts'
+import type { StoredVenue, StoredVenueIssue, VenuesRepo } from '../_repo/venues-repo.ts'
 
 export type VenueView = StoredVenue & {
   readonly status: 'active' | 'expired'
@@ -102,11 +102,25 @@ export class VenuesService {
         now,
       })
       this.grants?.assertWriteAllowed({ person: verified.record.curator, surface: 'public', now })
-      const stored: StoredVenue = {
+      const issue: StoredVenueIssue = {
         id: verified.id,
         record: verified.record,
         statement: verified.statement,
         savedAt: now.toISOString(),
+      }
+      const prevHistory: readonly StoredVenueIssue[] = existing
+        ? (existing.history ?? [
+            {
+              id: existing.id,
+              record: existing.record,
+              statement: existing.statement,
+              savedAt: existing.savedAt,
+            },
+          ])
+        : []
+      const stored: StoredVenue = {
+        ...issue,
+        history: [...prevHistory, issue],
       }
       this.repo.save(stored)
       return this.toView(stored, now)

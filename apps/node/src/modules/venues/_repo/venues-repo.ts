@@ -4,11 +4,15 @@ import { ensureDir, readJsonOrNull, safeJoin, writeJsonAtomic } from '../../../l
 import { HttpError } from '../../../lib/http.ts'
 import { VENUE_ID_RE, type SignedVenueStatement, type VenueRecord } from '../_domain/venue.ts'
 
-export type StoredVenue = {
+export type StoredVenueIssue = {
   readonly id: string
   readonly record: VenueRecord
   readonly statement: SignedVenueStatement
   readonly savedAt: string
+}
+
+export type StoredVenue = StoredVenueIssue & {
+  readonly history?: readonly StoredVenueIssue[]
 }
 
 export class VenuesRepo {

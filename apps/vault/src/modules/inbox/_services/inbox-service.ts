@@ -142,12 +142,27 @@ export class InboxService {
     }
 
     const existingList = this.repo.readVenues()
-    const preVerified = await verifySignedVenueStatement(input.statement, {
-      curatorState: checkedLog.state,
-      previousVenue: null,
-      now,
-    })
-    const existing = existingList.find((v) => v.record.venue === preVerified.record.venue)
+    // Peek venueId safely: sequence 0 derives venue1 from genesis bytes; sequence > 0 carries record.venue.
+    let targetVenueId: string | null = null
+    try {
+      const preVerified = await verifySignedVenueStatement(input.statement, {
+        curatorState: checkedLog.state,
+        previousVenue: null,
+        now,
+      })
+      targetVenueId = preVerified.record.venue
+    } catch (error) {
+      if (error instanceof VaultHttpError && error.status === 409) {
+        const rawObj = input.statement as { recordBytesBase64?: unknown }
+        if (typeof rawObj?.recordBytesBase64 === 'string') {
+          const decoded = decodeVenueRecord(Buffer.from(rawObj.recordBytesBase64, 'base64'), now)
+          targetVenueId = decoded.venue
+        }
+      } else {
+        throw error
+      }
+    }
+    const existing = targetVenueId ? existingList.find((v) => v.record.venue === targetVenueId) : undefined
     const verified = await verifySignedVenueStatement(input.statement, {
       curatorState: checkedLog.state,
       previousVenue: existing
@@ -170,21 +185,36 @@ export class InboxService {
     return nextEntry
   }
 
-  /** Pulls active curated venues from a node and cryptographically verifies each one locally. */
+  /** Pulls active curated venues from a node and cryptographically verifies each genesis-to-tip chain locally. */
   async pullVenuesFromNode(nodeUrl: string): Promise<{ verified: number; skipped: number }> {
     const clean = normalizeVaultNodeOrigin(nodeUrl)
     const res = await fetch(`${clean}/api/v1/venues`)
     if (!res.ok) throw new VaultHttpError(res.status, 'Could not fetch curated venues from node.')
-    const data = (await res.json()) as { venues?: Array<{ statement?: unknown }> }
+    const data = (await res.json()) as {
+      venues?: Array<{ statement?: unknown; history?: Array<{ statement?: unknown; record?: { sequence?: number } }> }>
+    }
     let verified = 0
     let skipped = 0
     for (const v of data.venues ?? []) {
-      try {
-        await this.subscribeVenue({ statement: v.statement, nodeUrl: clean })
-        verified += 1
-      } catch {
-        skipped += 1
+      const chain =
+        Array.isArray(v.history) && v.history.length > 0
+          ? [...v.history].toSorted((a, b) => (a.record?.sequence ?? 0) - (b.record?.sequence ?? 0))
+          : [{ statement: v.statement }]
+      let advanced = false
+      let failed = false
+      for (const step of chain) {
+        try {
+          await this.subscribeVenue({ statement: step.statement, nodeUrl: clean })
+          advanced = true
+        } catch (err) {
+          // If we already hold an earlier sequence in this chain, skip already-applied older issues (409) and continue walking forward.
+          if (err instanceof VaultHttpError && err.status === 409) continue
+          failed = true
+          break
+        }
       }
+      if (advanced && !failed) verified += 1
+      else skipped += 1
     }
     return { verified, skipped }
   }
