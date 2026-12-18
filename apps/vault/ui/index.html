@@ -101,6 +101,32 @@
             <div id="expressions-list" class="list"></div>
           </article>
         </div>
+
+        <article class="card">
+          <h2>Node Pool, Signed Registry &amp; K=3 Failover</h2>
+          <p class="muted">
+            Add personal or friend nodes and probe live Ed25519 node keys. Multi-node queries hedge across up to 3
+            distinct operators and flag conflicting release sequences.
+          </p>
+          <div id="nodes-status-box" class="preview-box muted">Loading node pool...</div>
+          <form id="personal-nodes-form" class="stack">
+            <label>
+              Personal &amp; Friend Node URLs (one per line)
+              <textarea name="urls" rows="3" placeholder="http://127.0.0.1:4180"></textarea>
+            </label>
+            <div class="row">
+              <button type="submit" class="btn primary">Save Node Pool</button>
+              <button type="button" id="probe-nodes-btn" class="btn accent">Probe Live Node Keys</button>
+              <button type="button" id="failover-catalog-btn" class="btn">Load Catalog (K=3 Failover)</button>
+            </div>
+          </form>
+          <form id="check-repo-form" class="row">
+            <input name="repo" type="text" placeholder="Repository slug to cross-check (e.g. first-light)" required />
+            <input name="branch" type="text" placeholder="Optional branch (e.g. main)" />
+            <button type="submit" class="btn accent">Check K=3 Consistency</button>
+          </form>
+          <div id="nodes-probe-list" class="list"></div>
+        </article>
       </section>
 
       <!-- TAB 3: PEOPLE & DISCOVERY -->

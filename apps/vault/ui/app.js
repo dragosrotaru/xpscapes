@@ -875,4 +875,111 @@ document.getElementById('seal-form')?.addEventListener('submit', async (e) => {
   }
 })
 
-void Promise.all([refreshIdentity(), refreshCheckpoints(), refreshContacts(), refreshInbox(), refreshVault()])
+async function refreshNodes() {
+  const data = await api('/api/nodes')
+  const box = document.getElementById('nodes-status-box')
+  if (box) {
+    const regLine =
+      data.registryStatus === 'active'
+        ? `Signed Registry active (seq ${data.signedRegistry.releaseSequence}, expires ${data.signedRegistry.registry.expires})`
+        : data.registryStatus === 'expired'
+          ? `Signed Registry EXPIRED: ${data.registryReason}`
+          : 'No signed Node Registry imported yet (using personal nodes).'
+    box.textContent = `${regLine} · Active pool: ${data.activeNodes.length} node(s) · Hedged Parallel K=${data.failoverPolicy.fanoutK} (${data.failoverPolicy.hedgeDelayMs}ms hedge)`
+  }
+  const form = document.getElementById('personal-nodes-form')
+  if (form) {
+    form.elements.urls.value = (data.personalNodes ?? []).join('\n')
+  }
+}
+
+document.getElementById('personal-nodes-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const raw = String(new FormData(e.currentTarget).get('urls') ?? '')
+  const urls = raw
+    .split(/[\n,]/)
+    .map((u) => u.trim())
+    .filter(Boolean)
+  try {
+    await api('/api/nodes/personal', { method: 'POST', body: JSON.stringify({ urls }) })
+    showToast(`Saved ${urls.length} personal node URL(s).`)
+    await refreshNodes()
+  } catch (err) {
+    showToast(err.message)
+  }
+})
+
+document.getElementById('probe-nodes-btn')?.addEventListener('click', async () => {
+  try {
+    const data = await api('/api/nodes/probe', { method: 'POST', body: JSON.stringify({}) })
+    const el = document.getElementById('nodes-probe-list')
+    if (!el) return
+    el.replaceChildren()
+    for (const r of data.results ?? []) {
+      const div = document.createElement('div')
+      div.className = 'item'
+      const title = document.createElement('div')
+      title.className = 'item-title'
+      title.textContent = r.ok
+        ? `[LIVE] ${r.origin} · ${r.latencyMs}ms · ${r.nodeKeyVerified ? 'Ed25519 nodeKey verified' : 'unpinned'}`
+        : `[DOWN/REJECTED] ${r.origin} · ${r.error ?? 'unreachable'}`
+      const meta = document.createElement('div')
+      meta.className = 'muted'
+      meta.textContent = r.nodeKey ? `${r.source} · ${r.nodeKey}` : `${r.source}`
+      div.append(title, meta)
+      el.append(div)
+    }
+    showToast(`Probed ${(data.results ?? []).length} node(s).`)
+  } catch (err) {
+    showToast(err.message)
+  }
+})
+
+document.getElementById('failover-catalog-btn')?.addEventListener('click', async () => {
+  try {
+    const res = await api('/api/nodes/catalog', { method: 'POST', body: JSON.stringify({}) })
+    const repos = res.catalog?.repos ?? []
+    showToast(`Loaded ${repos.length} repo(s) via K=3 failover from ${res.nodeOrigin}.`)
+  } catch (err) {
+    showToast(err.message)
+  }
+})
+
+document.getElementById('check-repo-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const fd = new FormData(e.currentTarget)
+  const repo = String(fd.get('repo') ?? '').trim()
+  const branch = String(fd.get('branch') ?? '').trim()
+  try {
+    const res = await api('/api/nodes/check-repo', {
+      method: 'POST',
+      body: JSON.stringify({ repo, ...(branch ? { branch } : {}) }),
+    })
+    const el = document.getElementById('nodes-probe-list')
+    if (el) {
+      const div = document.createElement('div')
+      div.className = 'item'
+      div.textContent =
+        res.result.status === 'equivocation'
+          ? `EQUIVOCATION ALARM on ${res.repo}: conflicting release IDs at sequence ${res.result.conflicts.map((c) => c.sequence).join(', ')}!`
+          : `Consistent across ${res.observedCount}/${res.targetQuorum} node(s): highest seq ${res.result.highestSequence ?? 'none'} (${res.result.latestId ?? '—'})`
+      el.prepend(div)
+    }
+    showToast(
+      res.result.status === 'equivocation'
+        ? `Equivocation detected for ${res.repo}!`
+        : `${res.repo} consistent across ${res.observedCount} node(s).`,
+    )
+  } catch (err) {
+    showToast(err.message)
+  }
+})
+
+void Promise.all([
+  refreshIdentity(),
+  refreshCheckpoints(),
+  refreshNodes(),
+  refreshContacts(),
+  refreshInbox(),
+  refreshVault(),
+])

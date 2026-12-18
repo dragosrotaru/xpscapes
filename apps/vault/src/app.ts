@@ -17,8 +17,11 @@ import { ContactsService } from './modules/contacts/_services/contacts-service.t
 import type { WireLogEntry } from './modules/identity/_domain/identity.ts'
 import { IdentityRepo } from './modules/identity/_repo/identity-repo.ts'
 import { IdentityService } from './modules/identity/_services/identity-service.ts'
+import type { OwnerPolicy, ReleaseSignature } from '@xpscapes/protocol/release'
 import { InboxRepo, type StoredOffer } from './modules/inbox/_repo/inbox-repo.ts'
 import { InboxService } from './modules/inbox/_services/inbox-service.ts'
+import { NodesRepo } from './modules/nodes/_repo/nodes-repo.ts'
+import { NodesService } from './modules/nodes/_services/nodes-service.ts'
 import { CheckpointsRepo } from './modules/scapes/_repo/checkpoints-repo.ts'
 import { ScapesService } from './modules/scapes/_services/scapes-service.ts'
 import type { VaultKeyBinding } from './modules/vault/_domain/key-binding.ts'
@@ -61,6 +64,8 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
   const inboxService = new InboxService({ repo: inboxRepo, contacts: contactsRepo })
   const checkpointsRepo = new CheckpointsRepo(homeDir)
   const scapesService = new ScapesService(checkpointsRepo)
+  const nodesRepo = new NodesRepo(homeDir)
+  const nodesService = new NodesService({ repo: nodesRepo })
   const vaultRepo = new LocalVaultRepo(homeDir)
   const vaultService = new LocalVaultService({
     repo: vaultRepo,
@@ -339,6 +344,65 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
           route: typeof body.route === 'string' ? body.route : undefined,
           topic: typeof body.topic === 'string' ? body.topic : undefined,
         }),
+      )
+      return
+    }
+
+    // Multi-node pool, signed Node Registry, and Hedged Parallel K=3 failover
+    if (req.method === 'GET' && pathname === '/api/nodes') {
+      sendVaultJson(res, 200, nodesService.status())
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/nodes/personal') {
+      const body = await readVaultJsonBody(req)
+      const urls = Array.isArray(body.urls) ? body.urls.map(String) : []
+      sendVaultJson(res, 200, nodesService.setPersonalNodes(urls))
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/nodes/registry') {
+      const body = await readVaultJsonBody(req)
+      const proof = body.proof as { bytes?: string; signatures?: ReleaseSignature[] } | undefined
+      const trust = body.trust as { policy?: OwnerPolicy; logs?: WireLogEntry[][] } | undefined
+      if (!proof?.bytes || !Array.isArray(proof.signatures) || !trust?.policy || !Array.isArray(trust.logs)) {
+        throw new VaultHttpError(
+          400,
+          'Provide { packageBase64, proof: { bytes, signatures }, trust: { policy, logs } }.',
+        )
+      }
+      const status = await nodesService.importSignedRegistryRelease({
+        packageBase64: String(body.packageBase64 ?? ''),
+        proof: { bytes: proof.bytes, signatures: proof.signatures },
+        trust: { policy: trust.policy, logs: trust.logs },
+      })
+      sendVaultJson(res, 201, status)
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/nodes/probe') {
+      const body = await readVaultJsonBody(req)
+      const extra = typeof body.nodeUrl === 'string' && body.nodeUrl.trim() ? body.nodeUrl.trim() : undefined
+      sendVaultJson(res, 200, await nodesService.probeNodes(extra))
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/nodes/catalog') {
+      const body = await readVaultJsonBody(req)
+      const extra = typeof body.nodeUrl === 'string' && body.nodeUrl.trim() ? body.nodeUrl.trim() : undefined
+      sendVaultJson(res, 200, await nodesService.browseCatalogFailover(extra))
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/nodes/resolve-expression') {
+      const body = await readVaultJsonBody(req)
+      const extra = typeof body.nodeUrl === 'string' && body.nodeUrl.trim() ? body.nodeUrl.trim() : undefined
+      sendVaultJson(res, 200, await nodesService.resolvePublicExpression(String(body.id ?? ''), extra))
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/nodes/check-repo') {
+      const body = await readVaultJsonBody(req)
+      const extra = typeof body.nodeUrl === 'string' && body.nodeUrl.trim() ? body.nodeUrl.trim() : undefined
+      const branch = typeof body.branch === 'string' && body.branch.trim() ? body.branch.trim() : undefined
+      sendVaultJson(
+        res,
+        200,
+        await nodesService.checkRepoEquivocation(String(body.repo ?? ''), { branch, extraNodeUrl: extra }),
       )
       return
     }
