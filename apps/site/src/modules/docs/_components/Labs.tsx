@@ -123,6 +123,7 @@ const cases = [
   ['same', 'Same release'],
   ['edit', 'Change tempo'],
   ['branch', 'Wrong branch'],
+  ['catalog', 'Wrong listing'],
   ['rollback', 'Older release'],
 ] as const
 
@@ -130,6 +131,7 @@ const trial = {
   original: 'Ben has no previous copy. This is his first check.',
   same: 'Ben has already accepted release 0. He gets the same file again.',
   edit: 'The signed copy plays at 120 BPM. Someone changed the download to 121 BPM.',
+  catalog: 'Ben selects release 1 in the catalog. The server sends Jane’s original signed copy of release 0.',
   branch: 'Ben expects the River branch. The signed release names the Iris branch.',
   rollback: 'Ben has already accepted release 1. The server sends him release 0.',
 }
@@ -155,9 +157,11 @@ export function ProofLab() {
       (result) => {
         if (active)
           report(
-            result === 'same'
-              ? 'The signature matches. This is the same release Ben kept.'
-              : 'The signature matches. Ben cannot tell if a newer release exists.',
+            result === 'different-selection'
+              ? 'Jane’s signature is valid for release 0. Ben asked for release 1, so the app refuses this download.'
+              : result === 'same'
+                ? 'The signature matches. This is the same release Ben kept.'
+                : 'The signature matches. Ben cannot tell if a newer release exists.',
           )
       },
       (error) => {

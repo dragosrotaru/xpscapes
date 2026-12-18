@@ -159,11 +159,18 @@ test('a saved part cannot go to a Scape of another language or omit a dependency
 })
 
 test('a node cannot substitute a different signed release with the same package', async () => {
-  const listing = { project: sample.trust.project, branch: sample.trust.branch, id: sample.id, sequence: 0 }
+  const listing = {
+    project: sample.trust.project,
+    branch: sample.trust.branch,
+    id: sample.id,
+    sequence: 0,
+    manifest: id,
+  }
   equal((await examine(source, { ...evidence, listing })).approval.id, sample.id)
   for (const changed of [
     { id: 'stmt1:' + 'f'.repeat(64) },
     { sequence: 1 },
+    { manifest: 'sha256:' + '7'.repeat(64) },
     { branch: 'branch1:fake' },
     { project: 'another' },
   ]) {
@@ -405,6 +412,7 @@ test('shows only the signed source, policy change and both sides of a resolved s
     branch: trust.branch,
     sequence: 2,
     id: releaseId,
+    manifest: claim.manifest,
     sourceTree: 'tree1:' + '0'.repeat(64),
     policyRotation: 'stmt1:' + '0'.repeat(64),
     resolves: [],

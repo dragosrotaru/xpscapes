@@ -13,6 +13,10 @@ import {
 } from '../../../../../../packages/scape-core/src/modules/package/_domain/package.ts'
 import { LANGUAGE } from '../../../../../../packages/scape-core/src/modules/lisp/_domain/parse.ts'
 import { CLOSURE_ID } from '../../../../../../packages/scape-core/src/modules/package/_domain/closure.ts'
+import {
+  matchesSelection,
+  type CatalogSelection,
+} from '../../../../../../packages/protocol/src/modules/node/_domain/catalog.ts'
 import { MAX_PROOF, openRelease } from '../../../../../../packages/scape-core/src/modules/package/_domain/proof.ts'
 import {
   audition,
@@ -29,7 +33,7 @@ type Source = { file: File; pin?: string }
 type Evidence = {
   proof: File
   trust: File
-  listing?: { project: string; branch: string; id: string; sequence: number }
+  listing?: CatalogSelection
 }
 type Item = Awaited<ReturnType<typeof unpack>>
 type Bytes = Uint8Array<ArrayBuffer>
@@ -54,15 +58,9 @@ async function check(data: Bytes, pin: string | undefined, evidence: Evidence) {
   if (evidence.proof.size > MAX_PROOF || evidence.trust.size > MAX_PROOF)
     throw Error('Each verification file must be 2 MiB or smaller.')
   const [proof, trust] = await Promise.all([evidence.proof.text(), evidence.trust.text()])
-  const { project, branch, release, item } = await openRelease(data, proof, trust, pin)
-  const listed = evidence.listing
-  if (
-    listed &&
-    (listed.project !== project ||
-      listed.branch !== branch ||
-      listed.id !== release.id ||
-      listed.sequence !== release.sequence)
-  )
+  const opened = await openRelease(data, proof, trust, pin)
+  const { project, branch, release, item } = opened
+  if (evidence.listing && !matchesSelection(evidence.listing, opened))
     throw Error('The signed release does not match the one you selected in the catalog.')
   return {
     item,

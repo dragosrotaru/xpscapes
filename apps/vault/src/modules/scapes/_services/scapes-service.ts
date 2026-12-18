@@ -1,4 +1,4 @@
-import { isSelection, matchesSelection, type Selection } from '../_domain/selection.ts'
+import { isSelection, matchesSelection, type CatalogSelection } from '@xpscapes/protocol/node/catalog'
 import { downloadArtifacts, MAX_LATER_BYTES } from './artifacts.ts'
 import { readVaultCatalog } from '../../../lib/node-catalog.ts'
 import { MAX_PROOF, openRelease } from '@xpscapes/scape-core/proof'
@@ -60,7 +60,7 @@ export class ScapesService {
     proofUrl: string
     trustUrl: string
     accept?: boolean
-    expected?: Selection
+    expected?: CatalogSelection
     laterProofUrls?: readonly string[]
     laterProofs?: readonly string[]
   }) {
@@ -161,16 +161,7 @@ export class ScapesService {
       throw new VaultHttpError(409, error instanceof Error ? error.message : 'Release verification failed.')
     }
 
-    if (
-      input.expected &&
-      !matchesSelection(input.expected, {
-        project: opened.project,
-        branch: opened.branch,
-        id: opened.release.id,
-        sequence: opened.release.sequence,
-        manifest: opened.item.id,
-      })
-    )
+    if (input.expected && !matchesSelection(input.expected, opened))
       throw new VaultHttpError(
         409,
         'The signed release does not match the catalog selection. The saved checkpoint did not change.',

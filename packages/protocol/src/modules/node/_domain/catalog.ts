@@ -1,4 +1,5 @@
 import { nodeOrigin } from './address.ts'
+export { isSelection, matchesSelection, type Selection as CatalogSelection } from './selection.ts'
 
 export type Release = {
   gitBranch: string

@@ -1,4 +1,4 @@
-/** The listing is untrusted. It only says what the person asked Vault to check. */
+/** The listing is untrusted. It only says what the person chose. */
 export type Selection = { id: string; manifest: string; project: string; branch: string; sequence: number }
 export function isSelection(value: unknown): value is Selection {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
@@ -17,12 +17,20 @@ export function isSelection(value: unknown): value is Selection {
     )
   )
 }
-export function matchesSelection(expected: Selection, actual: Selection) {
+export function matchesSelection(
+  expected: Selection,
+  opened: {
+    project: string
+    branch: string
+    release: { id: string; sequence: number }
+    item: { id: string }
+  },
+) {
   return (
-    expected.id === actual.id &&
-    expected.manifest === actual.manifest &&
-    expected.project === actual.project &&
-    expected.branch === actual.branch &&
-    expected.sequence === actual.sequence
+    expected.id === opened.release.id &&
+    expected.manifest === opened.item.id &&
+    expected.project === opened.project &&
+    expected.branch === opened.branch &&
+    expected.sequence === opened.release.sequence
   )
 }

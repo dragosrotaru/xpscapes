@@ -159,10 +159,11 @@ export function Releases() {
         The checker also accepts a signed description, its proof and your trust file. Confirm the owner policy ID
         through a separate channel first. The project has yet to publish these signatures for the CLI.
       </p>
-      <h3>Try five checks on one signed copy</h3>
+      <h3>Try six checks on one signed copy</h3>
       <p>
         This example uses a test signing key and a fixed copy of Iris at 120 BPM. It leaves your edits alone. Select{' '}
-        <strong>Change tempo</strong> to see what happens when one file changes after signing.
+        <strong>Change tempo</strong> to see what happens when one file changes after signing. Then try{' '}
+        <strong>Wrong listing</strong>. The signature still works. Does it cover the release Ben chose?
       </p>
       <ProofLab />
       <p>
@@ -286,6 +287,29 @@ export function Hosting() {
         Explorer shows the ID the owners signed. To compare the source, you also need the files from the Git commit. A
         policy change ID points to the record that changed the approval rules.
       </p>
+      <details>
+        <summary>How do I check a release in the Vault companion?</summary>
+        <ol>
+          <li>
+            Open <strong>Scapes</strong>. Under <strong>Browse a Node</strong>, enter the node address and choose{' '}
+            <strong>Load Catalog</strong>.
+          </li>
+          <li>
+            Check the project and owner records with the publisher before saving a first checkpoint. The companion gets
+            those records from the node. A server can supply its own keys and sign its own copy.
+          </li>
+          <li>
+            Select <strong>Verify &amp; Pin Checkpoint</strong>. Vault downloads the proof, owner records and package.
+            It checks the signatures and compares the project, branch, release ID, release number and file list with
+            your selection.
+          </li>
+        </ol>
+        <p>
+          Vault only saves a checkpoint if the checks pass. Think of choosing a Git tag and then checking which commit
+          arrived. The file list has its own hash, called the manifest ID. A server cannot substitute another signed
+          release during this check, even if both releases contain the same files.
+        </p>
+      </details>
       <h3>Recover a specific release from another server</h3>
       <p>
         Suppose Jane’s server stops responding. Ben saved the release ID and his trust file for Iris. A second server

@@ -128,8 +128,15 @@ export function People() {
         <strong>Open Showcase</strong>.
       </p>
       <p>
-        This action does not check signatures or collect introductions from your contacts. Select{' '}
-        <strong>Mute Locally</strong> to hide an author’s work on your device.
+        A contact match only tells you which name the node used. The inbox labels that name as unconfirmed.{' '}
+        <a href="#hosting">Check the release</a> before relying on it. Reading the catalog again keeps the first receipt
+        time, even if a second node lists the same release. Select <strong>Mute Locally</strong> to hide an author’s
+        work on your device.
+      </p>
+      <p>
+        Use <strong>Pull Signed Venues</strong> for collections. The companion checks the curator’s signatures before it
+        saves a collection. Choose <strong>Pull next venues</strong> to continue. Changing the node address starts a new
+        list.
       </p>
       <details>
         <summary>How the software chooses which introductions to show</summary>
