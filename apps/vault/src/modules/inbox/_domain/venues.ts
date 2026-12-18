@@ -9,6 +9,7 @@ export const VENUE_ID_RE = /^venue1:[0-9a-f]{64}$/
 /** VEN-9: Hard 64 KiB cap checked strictly BEFORE signature verification. */
 export const MAX_VENUE_RECORD_BYTES = 64 * 1024
 export const MAX_VENUE_ITEMS = 64
+export const MAX_VENUE_HISTORY = 256
 /** VEN-3: Short 30-day max issue validity so curator removals propagate promptly. */
 export const MAX_VENUE_SPAN_MS = 30 * 86_400_000
 export const MAX_VENUE_CLOCK_SKEW_MS = 15 * 60 * 1000
@@ -304,7 +305,13 @@ export async function verifySignedVenueStatement(
   raw: unknown,
   options: {
     curatorState: LogState
-    previousVenue?: { readonly id: string; readonly sequence: number; readonly curator: string } | null
+    previousVenue?: {
+      readonly id: string
+      readonly venue: string
+      readonly sequence: number
+      readonly curator: string
+    } | null
+    allowExpired?: boolean
     now?: Date
   },
 ): Promise<{ id: string; record: VenueRecord; statement: SignedVenueStatement }> {
@@ -348,7 +355,7 @@ export async function verifySignedVenueStatement(
   if (record.curator !== options.curatorState.person) {
     throw new VaultHttpError(403, 'Venue curator does not match provided verified key log.')
   }
-  if (now.getTime() >= Date.parse(record.expires)) {
+  if (!options.allowExpired && now.getTime() >= Date.parse(record.expires)) {
     throw new VaultHttpError(400, 'Curated venue statement has expired.')
   }
   const stmtId = await recordId('stmt1', recordBytes)
@@ -358,6 +365,9 @@ export async function verifySignedVenueStatement(
   }
 
   if (options.previousVenue) {
+    if (record.venue !== options.previousVenue.venue) {
+      throw new VaultHttpError(403, 'Venue ID mismatch against subscribed venue.')
+    }
     if (record.curator !== options.previousVenue.curator) {
       throw new VaultHttpError(403, 'Venue curator mismatch against subscribed venue.')
     }
@@ -376,6 +386,8 @@ export async function verifySignedVenueStatement(
         `Venue chain jump/fork rejected: expected sequence ${options.previousVenue.sequence + 1} linking to ${options.previousVenue.id}.`,
       )
     }
+  } else if (record.sequence !== 0) {
+    throw new VaultHttpError(409, 'Venue subscription must start at sequence 0 (genesis).')
   }
 
   return {
@@ -386,6 +398,79 @@ export async function verifySignedVenueStatement(
       signer: { key: normalizedKey, keylog: signer.keylog, signature: signer.signature },
     },
   }
+}
+
+/**
+ * Atomically verifies a complete genesis-to-tip venue history chain (`seq 0..N`) before saving anything.
+ * Allows expired historical ancestors (`0..N-1`) ONLY as cryptographic continuity proofs leading to an active tip (`N`),
+ * enforces monotonic continuity against any already-subscribed local tip, and rejects forks, gaps, or oversized histories.
+ */
+export async function verifySignedVenueChain(
+  statements: readonly unknown[],
+  options: {
+    curatorState: LogState
+    existingVenue?: {
+      readonly id: string
+      readonly venue: string
+      readonly sequence: number
+      readonly curator: string
+    } | null
+    now?: Date
+  },
+): Promise<{ id: string; record: VenueRecord; statement: SignedVenueStatement }> {
+  if (!Array.isArray(statements) || statements.length === 0) {
+    throw new VaultHttpError(400, 'Venue history chain must contain at least one statement.')
+  }
+  if (statements.length > MAX_VENUE_HISTORY) {
+    throw new VaultHttpError(400, `Venue history chain exceeds maximum of ${MAX_VENUE_HISTORY} issues.`)
+  }
+  const now = options.now ?? new Date()
+  const verifiedSteps: { id: string; record: VenueRecord; statement: SignedVenueStatement }[] = []
+  let prev: {
+    readonly id: string
+    readonly venue: string
+    readonly sequence: number
+    readonly curator: string
+  } | null = null
+
+  for (let i = 0; i < statements.length; i += 1) {
+    const isTip = i === statements.length - 1
+    const step = await verifySignedVenueStatement(statements[i], {
+      curatorState: options.curatorState,
+      previousVenue: prev,
+      allowExpired: !isTip,
+      now,
+    })
+    if (step.record.sequence !== i) {
+      throw new VaultHttpError(
+        409,
+        `Venue history chain must advance sequentially from 0 (got ${step.record.sequence} at index ${i}).`,
+      )
+    }
+    verifiedSteps.push(step)
+    prev = {
+      id: step.id,
+      venue: step.record.venue,
+      sequence: step.record.sequence,
+      curator: step.record.curator,
+    }
+  }
+
+  const tip = verifiedSteps.at(-1)!
+  if (options.existingVenue) {
+    if (tip.record.venue !== options.existingVenue.venue || tip.record.curator !== options.existingVenue.curator) {
+      throw new VaultHttpError(403, 'Venue history chain does not match subscribed venue or curator.')
+    }
+    if (tip.record.sequence < options.existingVenue.sequence) {
+      throw new VaultHttpError(409, 'Venue rollback rejected.')
+    }
+    const anchor = verifiedSteps[options.existingVenue.sequence]
+    if (!anchor || anchor.id !== options.existingVenue.id) {
+      throw new VaultHttpError(409, 'Venue equivocation conflict: history chain diverges from subscribed issue.')
+    }
+  }
+
+  return tip
 }
 
 /**

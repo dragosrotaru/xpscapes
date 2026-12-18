@@ -1,4 +1,4 @@
-import { verifyLog } from '@xpscapes/protocol/keylog'
+import { compareLogs, verifyLog, type LogState } from '@xpscapes/protocol/keylog'
 import { choose } from '@xpscapes/protocol/people/attention'
 import { normalizeVaultNodeOrigin } from '../../../lib/node-url.ts'
 import { VaultHttpError } from '../../../lib/security.ts'
@@ -7,7 +7,9 @@ import { decodeWireLog, type WireLogEntry } from '../../identity/_domain/identit
 import {
   chooseVenues,
   decodeVenueRecord,
+  MAX_VENUE_RECORD_BYTES,
   VENUE_ATTENTION_DEFAULTS,
+  verifySignedVenueChain,
   verifySignedVenueStatement,
   type StoredSubscribedVenue,
 } from '../_domain/venues.ts'
@@ -91,9 +93,104 @@ export class InboxService {
     }
   }
 
+  private peekVenueRecord(statement: unknown, now: Date) {
+    const rawObj = statement && typeof statement === 'object' ? (statement as { recordBytesBase64?: unknown }) : null
+    if (!rawObj || typeof rawObj.recordBytesBase64 !== 'string') {
+      throw new VaultHttpError(400, 'Expected venue statement { recordBytesBase64, signer }.')
+    }
+    if (rawObj.recordBytesBase64.length > Math.ceil((MAX_VENUE_RECORD_BYTES * 4) / 3) + 8) {
+      throw new VaultHttpError(400, 'Venue record exceeds size cap.')
+    }
+    const bytes = Buffer.from(rawObj.recordBytesBase64, 'base64')
+    if (bytes.byteLength > MAX_VENUE_RECORD_BYTES) {
+      throw new VaultHttpError(400, 'Venue record exceeds size cap.')
+    }
+    return decodeVenueRecord(bytes, now)
+  }
+
+  private async resolveCuratorState(
+    curator: string,
+    explicitLog?: readonly WireLogEntry[],
+    cleanNode?: string,
+  ): Promise<LogState> {
+    const curatorHex = curator.slice('keylog1:'.length)
+    const storedContact = this.contacts.getContact(curatorHex)
+    let trustedState: LogState | null = null
+    if (storedContact) {
+      const checkedContact = await verifyLog(decodeWireLog(storedContact.log))
+      if (checkedContact.status === 'valid' && checkedContact.state.person === curator) {
+        trustedState = checkedContact.state
+      }
+    }
+
+    if (explicitLog && Array.isArray(explicitLog) && explicitLog.length > 0) {
+      const checked = await verifyLog(decodeWireLog(explicitLog))
+      if (checked.status !== 'valid') {
+        throw new VaultHttpError(403, `Curator key log invalid: ${checked.reason}`)
+      }
+      if (checked.state.person !== curator) {
+        throw new VaultHttpError(403, 'Curator key log does not match venue curator.')
+      }
+      if (trustedState) {
+        const rel = compareLogs(checked.state, trustedState)
+        if (rel === 'conflict' || rel === 'other-person') {
+          throw new VaultHttpError(409, 'Provided curator key log conflicts with trusted contact log.')
+        }
+        return rel === 'ahead' ? checked.state : trustedState
+      }
+      return checked.state
+    }
+
+    if (trustedState) {
+      if (cleanNode) {
+        try {
+          const idRes = await fetch(`${cleanNode}/api/v1/identities/${encodeURIComponent(curator)}`)
+          if (idRes.ok) {
+            const idJson = (await idRes.json()) as { log?: WireLogEntry[] }
+            if (Array.isArray(idJson.log) && idJson.log.length > 0) {
+              const checkedRemote = await verifyLog(decodeWireLog(idJson.log))
+              if (
+                checkedRemote.status === 'valid' &&
+                checkedRemote.state.person === curator &&
+                compareLogs(checkedRemote.state, trustedState) === 'ahead'
+              ) {
+                return checkedRemote.state
+              }
+            }
+          }
+        } catch {
+          // Keep trusted local contact log when node fetch fails.
+        }
+      }
+      return trustedState
+    }
+
+    if (cleanNode) {
+      const idRes = await fetch(`${cleanNode}/api/v1/identities/${encodeURIComponent(curator)}`)
+      if (idRes.ok) {
+        const idJson = (await idRes.json()) as { log?: WireLogEntry[] }
+        if (Array.isArray(idJson.log) && idJson.log.length > 0) {
+          const checkedRemote = await verifyLog(decodeWireLog(idJson.log))
+          if (checkedRemote.status !== 'valid') {
+            throw new VaultHttpError(403, `Curator key log invalid: ${checkedRemote.reason}`)
+          }
+          if (checkedRemote.state.person !== curator) {
+            throw new VaultHttpError(403, 'Node returned key log for a different curator.')
+          }
+          return checkedRemote.state
+        }
+      }
+    }
+
+    throw new VaultHttpError(
+      400,
+      'Curator key log is required (import the curator as a contact or provide curatorLog/nodeUrl).',
+    )
+  }
+
   /**
    * Cryptographically verifies a curator-signed `xpscapes-venue@1` statement locally against the curator's
-   * verified key log (either provided inline or fetched from contacts/node) and subscribes on-device.
+   * verified key log (preferring trusted local contacts before optional node fetch) and subscribes on-device.
    */
   async subscribeVenue(input: {
     readonly statement: unknown
@@ -102,71 +199,21 @@ export class InboxService {
     readonly now?: Date
   }) {
     const now = input.now ?? new Date()
-    let curatorLog = input.curatorLog
     const cleanNode = input.nodeUrl?.trim() ? normalizeVaultNodeOrigin(input.nodeUrl.trim()) : undefined
-
-    if (!curatorLog && cleanNode) {
-      const rawObj = input.statement as { recordBytesBase64?: string } | null
-      if (rawObj && typeof rawObj.recordBytesBase64 === 'string') {
-        const hinted = decodeVenueRecord(Buffer.from(rawObj.recordBytesBase64, 'base64'), now)
-        const storedContact = this.contacts.getContact(hinted.curator)
-        if (storedContact) {
-          curatorLog = storedContact.log
-        } else {
-          const idRes = await fetch(`${cleanNode}/api/v1/identities/${encodeURIComponent(hinted.curator)}`)
-          if (idRes.ok) {
-            const idJson = (await idRes.json()) as { log?: WireLogEntry[] }
-            curatorLog = idJson.log
-          }
-        }
-      }
-    }
-
-    if (!curatorLog) {
-      const rawObj = input.statement as { recordBytesBase64?: string } | null
-      if (rawObj && typeof rawObj.recordBytesBase64 === 'string') {
-        const hinted = decodeVenueRecord(Buffer.from(rawObj.recordBytesBase64, 'base64'), now)
-        curatorLog = this.contacts.getContact(hinted.curator)?.log
-      }
-    }
-    if (!curatorLog || !Array.isArray(curatorLog) || curatorLog.length === 0) {
-      throw new VaultHttpError(
-        400,
-        'Curator key log is required (import the curator as a contact or provide curatorLog/nodeUrl).',
-      )
-    }
-
-    const checkedLog = await verifyLog(decodeWireLog(curatorLog))
-    if (checkedLog.status !== 'valid') {
-      throw new VaultHttpError(403, `Curator key log invalid: ${checkedLog.reason}`)
-    }
+    const hinted = this.peekVenueRecord(input.statement, now)
+    const curatorState = await this.resolveCuratorState(hinted.curator, input.curatorLog, cleanNode)
 
     const existingList = this.repo.readVenues()
-    // Peek venueId safely: sequence 0 derives venue1 from genesis bytes; sequence > 0 carries record.venue.
-    let targetVenueId: string | null = null
-    try {
-      const preVerified = await verifySignedVenueStatement(input.statement, {
-        curatorState: checkedLog.state,
-        previousVenue: null,
-        now,
-      })
-      targetVenueId = preVerified.record.venue
-    } catch (error) {
-      if (error instanceof VaultHttpError && error.status === 409) {
-        const rawObj = input.statement as { recordBytesBase64?: unknown }
-        if (typeof rawObj?.recordBytesBase64 === 'string') {
-          const decoded = decodeVenueRecord(Buffer.from(rawObj.recordBytesBase64, 'base64'), now)
-          targetVenueId = decoded.venue
-        }
-      } else {
-        throw error
-      }
-    }
-    const existing = targetVenueId ? existingList.find((v) => v.record.venue === targetVenueId) : undefined
+    const existing = existingList.find((v) => v.record.venue === hinted.venue)
     const verified = await verifySignedVenueStatement(input.statement, {
-      curatorState: checkedLog.state,
+      curatorState,
       previousVenue: existing
-        ? { id: existing.id, sequence: existing.record.sequence, curator: existing.record.curator }
+        ? {
+            id: existing.id,
+            venue: existing.record.venue,
+            sequence: existing.record.sequence,
+            curator: existing.record.curator,
+          }
         : null,
       now,
     })
@@ -185,8 +232,55 @@ export class InboxService {
     return nextEntry
   }
 
-  /** Pulls active curated venues from a node and cryptographically verifies each genesis-to-tip chain locally. */
-  async pullVenuesFromNode(nodeUrl: string): Promise<{ verified: number; skipped: number }> {
+  /**
+   * Atomically verifies a complete genesis-to-tip curated venue `history[]` chain (supporting expired historical
+   * ancestors that prove continuity to an active tip) and persists the verified active tip on-device.
+   */
+  async subscribeVenueChain(input: {
+    readonly statements: readonly unknown[]
+    readonly curatorLog?: readonly WireLogEntry[]
+    readonly nodeUrl?: string
+    readonly now?: Date
+  }) {
+    if (!Array.isArray(input.statements) || input.statements.length === 0) {
+      throw new VaultHttpError(400, 'Venue history chain must contain at least one statement.')
+    }
+    const now = input.now ?? new Date()
+    const cleanNode = input.nodeUrl?.trim() ? normalizeVaultNodeOrigin(input.nodeUrl.trim()) : undefined
+    const genesisHint = this.peekVenueRecord(input.statements[0], now)
+    const curatorState = await this.resolveCuratorState(genesisHint.curator, input.curatorLog, cleanNode)
+
+    const existingList = this.repo.readVenues()
+    const existing = existingList.find((v) => v.record.venue === genesisHint.venue)
+    const verifiedTip = await verifySignedVenueChain(input.statements, {
+      curatorState,
+      existingVenue: existing
+        ? {
+            id: existing.id,
+            venue: existing.record.venue,
+            sequence: existing.record.sequence,
+            curator: existing.record.curator,
+          }
+        : null,
+      now,
+    })
+
+    const nextEntry: StoredSubscribedVenue = {
+      id: verifiedTip.id,
+      record: verifiedTip.record,
+      statement: verifiedTip.statement,
+      ...(cleanNode ? { nodeUrl: cleanNode } : existing?.nodeUrl ? { nodeUrl: existing.nodeUrl } : {}),
+      subscribedAt: existing?.subscribedAt ?? now.toISOString(),
+      muted: existing?.muted ?? false,
+      attenuation: existing?.attenuation ?? 1,
+    }
+    const updated = [...existingList.filter((v) => v.record.venue !== verifiedTip.record.venue), nextEntry]
+    this.repo.saveVenues(updated)
+    return nextEntry
+  }
+
+  /** Pulls active curated venues from a node and cryptographically verifies each genesis-to-tip chain atomically. */
+  async pullVenuesFromNode(nodeUrl: string, now = new Date()): Promise<{ verified: number; skipped: number }> {
     const clean = normalizeVaultNodeOrigin(nodeUrl)
     const res = await fetch(`${clean}/api/v1/venues`)
     if (!res.ok) throw new VaultHttpError(res.status, 'Could not fetch curated venues from node.')
@@ -196,25 +290,18 @@ export class InboxService {
     let verified = 0
     let skipped = 0
     for (const v of data.venues ?? []) {
-      const chain =
+      const statements =
         Array.isArray(v.history) && v.history.length > 0
-          ? [...v.history].toSorted((a, b) => (a.record?.sequence ?? 0) - (b.record?.sequence ?? 0))
-          : [{ statement: v.statement }]
-      let advanced = false
-      let failed = false
-      for (const step of chain) {
-        try {
-          await this.subscribeVenue({ statement: step.statement, nodeUrl: clean })
-          advanced = true
-        } catch (err) {
-          // If we already hold an earlier sequence in this chain, skip already-applied older issues (409) and continue walking forward.
-          if (err instanceof VaultHttpError && err.status === 409) continue
-          failed = true
-          break
-        }
+          ? [...v.history]
+              .toSorted((a, b) => (a.record?.sequence ?? 0) - (b.record?.sequence ?? 0))
+              .map((h) => h.statement)
+          : [v.statement]
+      try {
+        await this.subscribeVenueChain({ statements, nodeUrl: clean, now })
+        verified += 1
+      } catch {
+        skipped += 1
       }
-      if (advanced && !failed) verified += 1
-      else skipped += 1
     }
     return { verified, skipped }
   }

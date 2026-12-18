@@ -462,11 +462,19 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
     }
     if (req.method === 'POST' && pathname === '/api/inbox/venues/subscribe') {
       const body = await readVaultJsonBody(req)
-      const entry = await inboxService.subscribeVenue({
-        statement: body.statement ?? body,
-        curatorLog: Array.isArray(body.curatorLog) ? (body.curatorLog as WireLogEntry[]) : undefined,
-        nodeUrl: typeof body.nodeUrl === 'string' ? body.nodeUrl : undefined,
-      })
+      const curatorLog = Array.isArray(body.curatorLog) ? (body.curatorLog as WireLogEntry[]) : undefined
+      const nodeUrl = typeof body.nodeUrl === 'string' ? body.nodeUrl : undefined
+      const entry = Array.isArray(body.statements)
+        ? await inboxService.subscribeVenueChain({
+            statements: body.statements,
+            curatorLog,
+            nodeUrl,
+          })
+        : await inboxService.subscribeVenue({
+            statement: body.statement ?? body,
+            curatorLog,
+            nodeUrl,
+          })
       sendVaultJson(res, 201, entry)
       return
     }

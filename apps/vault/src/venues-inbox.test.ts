@@ -2,8 +2,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { verifyLog, type Signed } from '@xpscapes/protocol/keylog'
+import { recordId } from '@xpscapes/protocol/record'
 import { encodeRecord } from '@xpscapes/protocol/record'
-import { inception, testKey } from '@xpscapes/protocol/testing'
+import { inception, rotation, testKey } from '@xpscapes/protocol/testing'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 
 vi.setConfig({ testTimeout: 20_000 })
@@ -11,7 +12,12 @@ vi.setConfig({ testTimeout: 20_000 })
 import { startNode, type RunningNode } from '../../node/src/app.ts'
 import { deriveVenueIdFromGenesis, VENUE_NAMESPACE } from '../../node/src/modules/venues/_domain/venue.ts'
 import { startVaultApp, type RunningVaultApp } from './app.ts'
-import { chooseVenues, VENUE_ATTENTION_DEFAULTS, type StoredSubscribedVenue } from './modules/inbox/_domain/venues.ts'
+import {
+  chooseVenues,
+  VENUE_ATTENTION_DEFAULTS,
+  verifySignedVenueChain,
+  type StoredSubscribedVenue,
+} from './modules/inbox/_domain/venues.ts'
 
 const encodeB64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64')
 const toWire = (log: readonly Signed[]) => log.map((e) => ({ bytes: encodeB64(e.bytes), signatures: e.signatures }))
@@ -283,6 +289,174 @@ describe('Wave 3C-2 Vault Curated Venue verification, 25% share cap, per-venue a
       expect(freshInbox.venues[0]!.title).toBe('Moonlit Drift')
     } finally {
       await freshVault.stop()
+    }
+  })
+
+  it('resolves trusted local contacts offline, allows expired historical ancestors with an active tip, and blocks non-genesis or forked histories', async () => {
+    const offlineVault = await startVaultApp({
+      homeDir: join(workDir, 'offline-contact-vault'),
+      host: '127.0.0.1',
+      port: 0,
+      scryptN: 1024,
+    })
+    try {
+      const curatorSk = testKey('sk-ed25519')
+      const recovery = testKey('sk-ed25519')
+      const genEntry = await inception([curatorSk], [recovery], ['sk-ssh-ed25519@openssh.com'])
+      const curatorLog = [genEntry]
+      const vc = await verifyLog(curatorLog)
+      if (vc.status !== 'valid') throw new Error(vc.reason)
+
+      // Import curator as a trusted local contact (stored at contacts/<personHex>.json)
+      const importRes = await authedPost(offlineVault, '/api/contacts', {
+        displayName: 'Curator Mira',
+        log: toWire(curatorLog),
+      })
+      expect(importRes.status).toBe(201)
+
+      const nowMs = Date.now()
+      const expiredIssued = new Date(nowMs - 55 * 86_400_000).toISOString()
+      const expiredAt = new Date(nowMs - 30 * 86_400_000).toISOString()
+      const activeIssued = new Date(nowMs - 60_000).toISOString()
+      const activeExpires = new Date(nowMs + 20 * 86_400_000).toISOString()
+
+      const seq0Bytes = encodeRecord({
+        v: 1,
+        kind: 'venue',
+        venue: null,
+        sequence: 0,
+        previous: null,
+        curator: vc.state.person,
+        title: 'Long-Lived Archive',
+        description: 'Genesis issue (now expired).',
+        maxPerAuthor: 1,
+        items: [],
+        issued: expiredIssued,
+        expires: expiredAt,
+      })
+      const venueId = deriveVenueIdFromGenesis(seq0Bytes)
+      const seq0Id = await recordId('stmt1', seq0Bytes)
+      const seq0Stmt = {
+        recordBytesBase64: encodeB64(seq0Bytes),
+        signer: {
+          key: curatorSk.publicKey,
+          keylog: vc.state.head,
+          signature: curatorSk.sign(seq0Bytes, VENUE_NAMESPACE),
+        },
+      }
+
+      const seq1Bytes = encodeRecord({
+        v: 1,
+        kind: 'venue',
+        venue: venueId,
+        sequence: 1,
+        previous: seq0Id,
+        curator: vc.state.person,
+        title: 'Long-Lived Archive',
+        description: 'Active renewal issue.',
+        maxPerAuthor: 1,
+        items: [
+          {
+            release: 'stmt1:' + '1'.repeat(64),
+            project: 'archive-one',
+            branch: 'main',
+            manifest: 'sha256:' + '2'.repeat(64),
+            author: 'keylog1:' + '3'.repeat(64),
+            title: 'Still Standing',
+          },
+        ],
+        issued: activeIssued,
+        expires: activeExpires,
+      })
+      const seq1Stmt = {
+        recordBytesBase64: encodeB64(seq1Bytes),
+        signer: {
+          key: curatorSk.publicKey,
+          keylog: vc.state.head,
+          signature: curatorSk.sign(seq1Bytes, VENUE_NAMESPACE),
+        },
+      }
+
+      // 1. Non-genesis seq 1 alone WITHOUT prior subscription MUST fail with 409 (prevents forged venue1 IDs)
+      const forgeRes = await authedPost(offlineVault, '/api/inbox/venues/subscribe', {
+        statement: seq1Stmt,
+      })
+      expect(forgeRes.status).toBe(409)
+
+      // 2. Full genesis-to-tip chain [expired seq 0 -> active seq 1] verifies OFFLINE using trusted local contact ONLY!
+      const chainRes = await authedPost(offlineVault, '/api/inbox/venues/subscribe', {
+        statements: [seq0Stmt, seq1Stmt],
+      })
+      expect(chainRes.status).toBe(201)
+      const inbox = (await (await fetch(`${offlineVault.url}/api/inbox`)).json()) as {
+        venues: Array<{ title: string; venueId: string }>
+      }
+      expect(inbox.venues).toHaveLength(1)
+      expect(inbox.venues[0]!.title).toBe('Still Standing')
+      expect(inbox.venues[0]!.venueId).toBe(venueId)
+
+      // 3. Chain whose TIP is expired MUST still be refused
+      await expect(
+        verifySignedVenueChain([seq0Stmt], { curatorState: vc.state, now: new Date(nowMs) }),
+      ).rejects.toThrow(/expired/i)
+
+      // 4. Equivocating / forked seq 1' with same venueId MUST be rejected with 409
+      const fork1Bytes = encodeRecord({
+        v: 1,
+        kind: 'venue',
+        venue: venueId,
+        sequence: 1,
+        previous: seq0Id,
+        curator: vc.state.person,
+        title: 'Equivocated Archive',
+        description: 'Conflicting issue 1.',
+        maxPerAuthor: 1,
+        items: [],
+        issued: activeIssued,
+        expires: activeExpires,
+      })
+      const fork1Stmt = {
+        recordBytesBase64: encodeB64(fork1Bytes),
+        signer: {
+          key: curatorSk.publicKey,
+          keylog: vc.state.head,
+          signature: curatorSk.sign(fork1Bytes, VENUE_NAMESPACE),
+        },
+      }
+      const forkRes = await authedPost(offlineVault, '/api/inbox/venues/subscribe', {
+        statements: [seq0Stmt, fork1Stmt],
+      })
+      expect(forkRes.status).toBe(409)
+
+      // 5. Conflicting curatorLog fork against trusted local contact MUST be rejected with 409 (L1)
+      const altDeviceA = testKey('sk-ed25519')
+      const altDeviceB = testKey('sk-ed25519')
+      const branchA = [
+        genEntry,
+        await rotation(genEntry, 1, recovery, [altDeviceA], [testKey('sk-ed25519')], {
+          suites: ['sk-ssh-ed25519@openssh.com'],
+        }),
+      ]
+      const branchB = [
+        genEntry,
+        await rotation(genEntry, 1, recovery, [altDeviceB], [testKey('sk-ed25519')], {
+          suites: ['sk-ssh-ed25519@openssh.com'],
+        }),
+      ]
+      // Advance trusted contact to branchA
+      const advRes = await authedPost(offlineVault, '/api/contacts', {
+        displayName: 'Curator Mira',
+        log: toWire(branchA),
+      })
+      expect(advRes.status).toBe(201)
+      // Submitting branchB as curatorLog conflicts with trusted contact branchA -> 409
+      const conflictLogRes = await authedPost(offlineVault, '/api/inbox/venues/subscribe', {
+        statements: [seq0Stmt, seq1Stmt],
+        curatorLog: toWire(branchB),
+      })
+      expect(conflictLogRes.status).toBe(409)
+    } finally {
+      await offlineVault.stop()
     }
   })
 })
