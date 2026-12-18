@@ -1,4 +1,5 @@
 import { compareLogs, verifyLog, type LogState } from '@xpscapes/protocol/keylog'
+import { venueStatus, MAX_VENUE_HISTORY } from '@xpscapes/protocol/people/venue'
 import { choose } from '@xpscapes/protocol/people/attention'
 import { normalizeVaultNodeOrigin } from '../../../lib/node-url.ts'
 import { VaultHttpError } from '../../../lib/security.ts'
@@ -53,8 +54,10 @@ export class InboxService {
       alreadySelectedContent.add(item.id)
     }
     const recentAuthors = new Map<string, number>(Object.entries(this.repo.readAuthorHistory()))
-    const subscribedVenues = this.repo.readVenues()
+    const now = new Date()
+    const subscribedVenues = this.repo.readVenues().filter((v) => venueStatus(v.record, now) !== 'scheduled')
     const venueWorks = chooseVenues(subscribedVenues, {
+      now,
       totalSlots: VENUE_ATTENTION_DEFAULTS.totalVenueSlots,
       perVenueSlots: VENUE_ATTENTION_DEFAULTS.perVenueSlots,
       maxVenueShare: VENUE_ATTENTION_DEFAULTS.maxVenueShare,
@@ -245,6 +248,8 @@ export class InboxService {
     if (!Array.isArray(input.statements) || input.statements.length === 0) {
       throw new VaultHttpError(400, 'Venue history chain must contain at least one statement.')
     }
+    if (input.statements.length > MAX_VENUE_HISTORY)
+      throw new VaultHttpError(400, `Venue history exceeds ${MAX_VENUE_HISTORY} issues.`)
     const now = input.now ?? new Date()
     const cleanNode = input.nodeUrl?.trim() ? normalizeVaultNodeOrigin(input.nodeUrl.trim()) : undefined
     const genesisHint = this.peekVenueRecord(input.statements[0], now)
@@ -284,19 +289,18 @@ export class InboxService {
     const clean = normalizeVaultNodeOrigin(nodeUrl)
     const res = await fetch(`${clean}/api/v1/venues`)
     if (!res.ok) throw new VaultHttpError(res.status, 'Could not fetch curated venues from node.')
-    const data = (await res.json()) as {
-      venues?: Array<{ statement?: unknown; history?: Array<{ statement?: unknown; record?: { sequence?: number } }> }>
-    }
+    const data = (await res.json()) as { venues?: Array<{ history?: Array<{ statement?: unknown }> }> }
+    if (!Array.isArray(data?.venues)) throw new VaultHttpError(502, 'Invalid venue listing.')
     let verified = 0
     let skipped = 0
-    for (const v of data.venues ?? []) {
-      const statements =
-        Array.isArray(v.history) && v.history.length > 0
-          ? [...v.history]
-              .toSorted((a, b) => (a.record?.sequence ?? 0) - (b.record?.sequence ?? 0))
-              .map((h) => h.statement)
-          : [v.statement]
+    for (const v of data.venues) {
+      if (!Array.isArray(v?.history) || !v.history.length || v.history.length > MAX_VENUE_HISTORY) {
+        skipped++
+        continue
+      }
       try {
+        // The node lists oldest first. Only signed sequence numbers establish continuity.
+        const statements = v.history.map((issue) => issue.statement)
         await this.subscribeVenueChain({ statements, nodeUrl: clean, now })
         verified += 1
       } catch {

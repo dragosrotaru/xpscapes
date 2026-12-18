@@ -1,12 +1,13 @@
+import { venueStatus } from '@xpscapes/protocol/people/venue'
 import { HttpError } from '../../../lib/http.ts'
 import type { GrantsService } from '../../grants/_services/grants-service.ts'
 import type { IdentitiesService } from '../../identities/_services/identities-service.ts'
 import type { OperatorService } from '../../operator/_services/operator-service.ts'
-import { decodeVenueRecord, isVenueActive, verifySignedVenueStatement } from '../_domain/venue.ts'
+import { decodeVenueRecord, verifySignedVenueStatement } from '../_domain/venue.ts'
 import type { StoredVenue, StoredVenueIssue, VenuesRepo } from '../_repo/venues-repo.ts'
 
 export type VenueView = StoredVenue & {
-  readonly status: 'active' | 'expired'
+  readonly status: ReturnType<typeof venueStatus>
 }
 
 export class VenuesService {
@@ -47,7 +48,7 @@ export class VenuesService {
   private toView(stored: StoredVenue, now: Date): VenueView {
     return {
       ...stored,
-      status: isVenueActive(stored.record, now) ? 'active' : 'expired',
+      status: venueStatus(stored.record, now),
     }
   }
 
@@ -57,7 +58,7 @@ export class VenuesService {
       .list()
       .filter((v) => !this.operator?.isTombstoned('venue', v.record.venue))
       .map((v) => this.toView(v, now))
-    return options.includeExpired ? views : views.filter((v) => v.status === 'active')
+    return views.filter((view) => view.status === 'active' || (options.includeExpired && view.status === 'expired'))
   }
 
   get(venueId: string, now = new Date()): VenueView | null {

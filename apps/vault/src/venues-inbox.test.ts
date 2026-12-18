@@ -11,6 +11,10 @@ vi.setConfig({ testTimeout: 20_000 })
 
 import { startNode, type RunningNode } from '../../node/src/app.ts'
 import { deriveVenueIdFromGenesis, VENUE_NAMESPACE } from '../../node/src/modules/venues/_domain/venue.ts'
+import { MAX_VENUE_HISTORY } from '@xpscapes/protocol/people/venue'
+import { InboxService } from './modules/inbox/_services/inbox-service.ts'
+import { InboxRepo } from './modules/inbox/_repo/inbox-repo.ts'
+import { ContactsRepo } from './modules/contacts/_repo/contacts-repo.ts'
 import { startVaultApp, type RunningVaultApp } from './app.ts'
 import {
   chooseVenues,
@@ -39,6 +43,25 @@ describe('Wave 3C-2 Vault Curated Venue verification, 25% share cap, per-venue a
     if (vault) await vault.stop().catch(() => {})
     if (node) await node.stop().catch(() => {})
     rmSync(workDir, { recursive: true, force: true })
+  })
+
+  it('rejects oversized histories before examining any statement or looking up a curator', async () => {
+    const home = join(workDir, 'bounds')
+    const service = new InboxService({ repo: new InboxRepo(home), contacts: new ContactsRepo(home) })
+    const statements = Array.from({ length: MAX_VENUE_HISTORY + 1 }, () => ({}))
+    await expect(service.subscribeVenueChain({ statements })).rejects.toThrow(/128/)
+    const read = vi.spyOn(service, 'subscribeVenueChain')
+    const fetchList = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(Response.json({ venues: [{ history: statements }, { history: [] }, { statement: {} }, null] }))
+    try {
+      expect(await service.pullVenuesFromNode('https://node.example.org')).toEqual({ verified: 0, skipped: 4 })
+      expect(read).not.toHaveBeenCalled()
+      expect(fetchList).toHaveBeenCalledTimes(1)
+    } finally {
+      fetchList.mockRestore()
+      read.mockRestore()
+    }
   })
 
   it('enforces maxVenueShare=0.25, perVenueSlots=3, permanent contentDedup, per-venue author isolation, and local mute', () => {
@@ -98,6 +121,10 @@ describe('Wave 3C-2 Vault Curated Venue verification, 25% share cap, per-venue a
     const vSybil = mkVenue(1, 20, sharedMan, targetAuthor)
     const vHonest = mkVenue(2, 6, sharedMan, targetAuthor)
     const recentAuthor = vHonest.record.items[1]!.author
+    const selection = { mutedAuthors: new Set<string>(), mutedRoutes: new Set<string>() }
+    expect(chooseVenues([vHonest], { ...selection, now: new Date(now.getTime() - 1) })).toEqual([])
+    expect(chooseVenues([vHonest], { ...selection, now })).not.toEqual([])
+    expect(chooseVenues([vHonest], { ...selection, now: new Date(expires) })).toEqual([])
 
     const picked = chooseVenues([vSybil, vHonest], {
       mutedAuthors: new Set(),
@@ -148,7 +175,8 @@ describe('Wave 3C-2 Vault Curated Venue verification, 25% share cap, per-venue a
       ).status,
     ).toBe(201)
 
-    const now = Date.now()
+    // The second issue is dated one second after the first. Both are already public during this test.
+    const now = Date.now() - 2000
     const bytes = encodeRecord({
       v: 1,
       kind: 'venue',

@@ -302,9 +302,40 @@ describe('Wave 3C-2 Curated Venues (xpscapes-venue@1) verify-before-parse, genes
       ).status,
     ).toBe(409)
 
+    // A small clock difference may let the node store an issue before its publication time.
+    const scheduled = encodeRecord({
+      v: 1,
+      kind: 'venue',
+      venue: null,
+      sequence: 0,
+      previous: null,
+      curator: vc.state.person,
+      title: 'Coming soon',
+      description: '',
+      maxPerAuthor: 1,
+      items: [],
+      issued: new Date(now + 300000).toISOString(),
+      expires: new Date(now + 86400000).toISOString(),
+    })
+    const queued = await fetch(node.url + '/api/v1/venues', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        recordBytesBase64: encodeBase64(scheduled),
+        signer: {
+          key: curatorSk.publicKey,
+          keylog: vc.state.head,
+          signature: curatorSk.sign(scheduled, VENUE_NAMESPACE),
+        },
+      }),
+    })
+    expect(queued.status).toBe(201)
+    expect(await queued.json()).toMatchObject({ status: 'scheduled' })
     const listed = (await (await fetch(`${node.url}/api/v1/venues`)).json()) as {
       venues: Array<{ record: { venue: string; title: string; sequence: number } }>
     }
+    const includingExpired = await fetch(node.url + '/api/v1/venues?includeExpired=1')
+    expect((await includingExpired.json()).venues).toHaveLength(1)
     expect(listed.venues.length).toBe(1)
     expect(listed.venues[0]!.record.venue).toBe(expectedVenueId)
     expect(listed.venues[0]!.record.sequence).toBe(1)

@@ -1,24 +1,31 @@
 import { createHash } from 'node:crypto'
 import { keyLine, signerAt, type LogState } from '@xpscapes/protocol/keylog'
-import { decodeRecord, recordId } from '@xpscapes/protocol/record'
+import { recordId } from '@xpscapes/protocol/record'
 import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
 import { VaultHttpError } from '../../../lib/security.ts'
 
-export const VENUE_NAMESPACE = 'xpscapes-venue@1'
-export const VENUE_ID_RE = /^venue1:[0-9a-f]{64}$/
-/** VEN-9: Hard 64 KiB cap checked strictly BEFORE signature verification. */
-export const MAX_VENUE_RECORD_BYTES = 64 * 1024
-export const MAX_VENUE_ITEMS = 64
-export const MAX_VENUE_HISTORY = 256
-/** VEN-3: Short 30-day max issue validity so curator removals propagate promptly. */
-export const MAX_VENUE_SPAN_MS = 30 * 86_400_000
-export const MAX_VENUE_CLOCK_SKEW_MS = 15 * 60 * 1000
-
-const PERSON_ID_RE = /^keylog1:[0-9a-f]{64}$/
-const NODE_KEY_RE = /^nodekey1:[0-9a-f]{64}$/
-const STMT_ID_RE = /^stmt1:[0-9a-f]{64}$/
-const MANIFEST_RE = /^sha256:[0-9a-f]{64}$/
-const ISO_TIME_RE = /T.*(?:Z|[+-][0-9]{2}:[0-9]{2})$/
+import {
+  readVenueBody,
+  venueStatus,
+  VENUE_NAMESPACE,
+  MAX_VENUE_RECORD_BYTES,
+  type VenueRecord,
+  type SignedVenueStatement,
+  MAX_VENUE_HISTORY,
+  type VenueItem,
+} from '@xpscapes/protocol/people/venue'
+export {
+  VENUE_NAMESPACE,
+  VENUE_ID_RE,
+  MAX_VENUE_RECORD_BYTES,
+  MAX_VENUE_ITEMS,
+  MAX_VENUE_HISTORY,
+  MAX_VENUE_SPAN_MS,
+  MAX_VENUE_CLOCK_SKEW_MS,
+  type VenueItem,
+  type VenueRecord,
+  type SignedVenueStatement,
+} from '@xpscapes/protocol/people/venue'
 
 /**
  * Reader-local Curated Venue display defaults (not wire fields; backed by adversarial simulation):
@@ -31,42 +38,6 @@ export const VENUE_ATTENTION_DEFAULTS = {
   maxVenueShare: 0.25,
   authorDedupWindowMs: 7 * 86_400_000,
 } as const
-
-export type VenueItem = {
-  readonly release: string
-  readonly project: string
-  readonly branch: string
-  readonly manifest: string
-  readonly author: string
-  readonly title?: string
-  readonly topic?: string
-  readonly note?: string
-  readonly hints?: readonly string[]
-}
-
-export type VenueRecord = {
-  readonly v: 1
-  readonly kind: 'venue'
-  readonly venue: string
-  readonly sequence: number
-  readonly previous: string | null
-  readonly curator: string
-  readonly title: string
-  readonly description: string
-  readonly maxPerAuthor: number
-  readonly items: readonly VenueItem[]
-  readonly issued: string
-  readonly expires: string
-}
-
-export type SignedVenueStatement = {
-  readonly recordBytesBase64: string
-  readonly signer: {
-    readonly key: string
-    readonly keylog: string
-    readonly signature: string
-  }
-}
 
 export type StoredSubscribedVenue = {
   readonly id: string
@@ -104,203 +75,15 @@ function decodeBase64Bounded(raw: string, maxBytes: number): Uint8Array<ArrayBuf
   return out
 }
 
-function parseVenueItem(raw: unknown): VenueItem {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new VaultHttpError(400, 'Each venue item must be an object.')
-  }
-  const it = raw as Record<string, unknown>
-  const required = ['release', 'project', 'branch', 'manifest', 'author']
-  const allowed = new Set([...required, 'title', 'topic', 'note', 'hints'])
-  for (const k of Object.keys(it)) {
-    if (!allowed.has(k)) throw new VaultHttpError(400, `Unexpected field in venue item: ${k}`)
-  }
-  for (const k of required) {
-    if (!Object.hasOwn(it, k)) throw new VaultHttpError(400, `Missing field in venue item: ${k}`)
-  }
-  if (typeof it.release !== 'string' || !STMT_ID_RE.test(it.release)) {
-    throw new VaultHttpError(400, 'venue item.release must be stmt1:<64 hex>.')
-  }
-  if (typeof it.project !== 'string' || !it.project.length || it.project.length > 256) {
-    throw new VaultHttpError(400, 'Invalid venue item.project.')
-  }
-  if (typeof it.branch !== 'string' || !it.branch.length || it.branch.length > 256) {
-    throw new VaultHttpError(400, 'Invalid venue item.branch.')
-  }
-  if (typeof it.manifest !== 'string' || !MANIFEST_RE.test(it.manifest)) {
-    throw new VaultHttpError(400, 'venue item.manifest must be sha256:<64 hex>.')
-  }
-  if (typeof it.author !== 'string' || !PERSON_ID_RE.test(it.author)) {
-    throw new VaultHttpError(400, 'venue item.author must be keylog1:<64 hex>.')
-  }
-  let title: string | undefined
-  if (it.title !== undefined) {
-    if (typeof it.title !== 'string' || !it.title.trim() || it.title.length > 120) {
-      throw new VaultHttpError(400, 'Invalid venue item.title.')
-    }
-    title = it.title.trim()
-  }
-  let topic: string | undefined
-  if (it.topic !== undefined) {
-    if (typeof it.topic !== 'string' || !it.topic.trim() || it.topic.length > 64) {
-      throw new VaultHttpError(400, 'Invalid venue item.topic.')
-    }
-    topic = it.topic.trim()
-  }
-  let note: string | undefined
-  if (it.note !== undefined) {
-    if (typeof it.note !== 'string' || it.note.length > 280) {
-      throw new VaultHttpError(400, 'Invalid venue item.note.')
-    }
-    note = it.note
-  }
-  let hints: string[] | undefined
-  if (it.hints !== undefined) {
-    // VEN-8: Closed list of nodekey1 IDs only — never URLs (prevents tracking beacons & SSRF)!
-    if (!Array.isArray(it.hints) || it.hints.length > 4) {
-      throw new VaultHttpError(400, 'venue item.hints must have at most 4 nodekey1 IDs.')
-    }
-    hints = []
-    for (const h of it.hints) {
-      if (typeof h !== 'string' || !NODE_KEY_RE.test(h)) {
-        throw new VaultHttpError(400, 'venue item.hints must contain nodekey1:<64 hex> IDs only (URLs forbidden).')
-      }
-      hints.push(h)
-    }
-  }
-  return {
-    release: it.release,
-    project: it.project,
-    branch: it.branch,
-    manifest: it.manifest,
-    author: it.author,
-    ...(title !== undefined ? { title } : {}),
-    ...(topic !== undefined ? { topic } : {}),
-    ...(note !== undefined ? { note } : {}),
-    ...(hints !== undefined ? { hints } : {}),
-  }
-}
-
 export function decodeVenueRecord(bytes: Uint8Array, now = new Date()): VenueRecord {
-  let raw: unknown
   try {
-    raw = decodeRecord(bytes)
+    const record = readVenueBody(bytes, now)
+    return { ...record, venue: record.venue ?? deriveVenueIdFromGenesis(bytes) }
   } catch (error) {
-    throw new VaultHttpError(400, error instanceof Error ? error.message : 'Invalid venue canonical record.')
-  }
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-    throw new VaultHttpError(400, 'venue record must be a canonical map.')
-  }
-  const r = raw as Record<string, unknown>
-  const required = [
-    'v',
-    'kind',
-    'venue',
-    'sequence',
-    'previous',
-    'curator',
-    'title',
-    'description',
-    'maxPerAuthor',
-    'items',
-    'issued',
-    'expires',
-  ]
-  if (Object.keys(r).length !== required.length || !required.every((k) => Object.hasOwn(r, k))) {
-    throw new VaultHttpError(400, 'venue record must contain exact required fields.')
-  }
-  if (r.v !== 1 || r.kind !== 'venue') throw new VaultHttpError(400, 'Expected v:1 and kind:"venue".')
-  if (typeof r.sequence !== 'number' || !Number.isSafeInteger(r.sequence) || r.sequence < 0) {
-    throw new VaultHttpError(400, 'Invalid venue sequence.')
-  }
-  let venueId: string
-  let previous: string | null = null
-  if (r.sequence === 0) {
-    if (r.previous !== null) throw new VaultHttpError(400, 'Invalid venue previous pointer.')
-    if (r.venue !== null) throw new VaultHttpError(400, 'venue sequence 0 must have venue: null.')
-    venueId = deriveVenueIdFromGenesis(bytes)
-  } else {
-    if (typeof r.previous !== 'string' || !STMT_ID_RE.test(r.previous)) {
-      throw new VaultHttpError(400, 'Invalid venue previous pointer.')
-    }
-    if (typeof r.venue !== 'string' || !VENUE_ID_RE.test(r.venue)) {
-      throw new VaultHttpError(400, 'Invalid venue1 ID.')
-    }
-    venueId = r.venue
-    previous = r.previous
-  }
-  if (typeof r.curator !== 'string' || !PERSON_ID_RE.test(r.curator)) {
-    throw new VaultHttpError(400, 'Invalid curator person ID.')
-  }
-  if (typeof r.title !== 'string' || !r.title.trim() || r.title.length > 96) {
-    throw new VaultHttpError(400, 'Invalid venue title.')
-  }
-  if (typeof r.description !== 'string' || r.description.length > 512) {
-    throw new VaultHttpError(400, 'Invalid venue description.')
-  }
-  if (
-    typeof r.maxPerAuthor !== 'number' ||
-    !Number.isSafeInteger(r.maxPerAuthor) ||
-    r.maxPerAuthor < 1 ||
-    r.maxPerAuthor > 3
-  ) {
-    throw new VaultHttpError(400, 'venue maxPerAuthor must be 1..3.')
-  }
-  if (!Array.isArray(r.items) || r.items.length > MAX_VENUE_ITEMS) {
-    throw new VaultHttpError(400, `venue items exceeds ${MAX_VENUE_ITEMS}.`)
-  }
-  const items: VenueItem[] = []
-  const seenRel = new Set<string>()
-  const seenMan = new Set<string>()
-  const countByAuthor = new Map<string, number>()
-  for (const rawItem of r.items) {
-    const item = parseVenueItem(rawItem)
-    if (seenRel.has(item.release) || seenMan.has(item.manifest)) {
-      throw new VaultHttpError(400, 'Duplicate release or manifest in venue items.')
-    }
-    seenRel.add(item.release)
-    seenMan.add(item.manifest)
-    const count = (countByAuthor.get(item.author) ?? 0) + 1
-    if (count > r.maxPerAuthor) {
-      throw new VaultHttpError(400, 'Venue item list exceeds maxPerAuthor.')
-    }
-    countByAuthor.set(item.author, count)
-    items.push(item)
-  }
-  if (
-    typeof r.issued !== 'string' ||
-    !ISO_TIME_RE.test(r.issued) ||
-    !Number.isFinite(Date.parse(r.issued)) ||
-    typeof r.expires !== 'string' ||
-    !ISO_TIME_RE.test(r.expires) ||
-    !Number.isFinite(Date.parse(r.expires))
-  ) {
-    throw new VaultHttpError(400, 'Invalid issued/expires timestamp in venue.')
-  }
-  const nowMs = now.getTime()
-  const issuedMs = Date.parse(r.issued)
-  const expiresMs = Date.parse(r.expires)
-  if (issuedMs > nowMs + MAX_VENUE_CLOCK_SKEW_MS) throw new VaultHttpError(400, 'Venue issued in the future.')
-  if (expiresMs <= issuedMs || expiresMs - issuedMs > MAX_VENUE_SPAN_MS || expiresMs - nowMs > MAX_VENUE_SPAN_MS) {
-    throw new VaultHttpError(400, 'Venue validity span invalid or exceeds 30 days.')
-  }
-
-  return {
-    v: 1,
-    kind: 'venue',
-    venue: venueId,
-    sequence: r.sequence,
-    previous,
-    curator: r.curator,
-    title: r.title.trim(),
-    description: r.description,
-    maxPerAuthor: r.maxPerAuthor,
-    items,
-    issued: r.issued,
-    expires: r.expires,
+    throw new VaultHttpError(400, error instanceof Error ? error.message : 'Invalid venue record.')
   }
 }
 
-/** Strict verify-before-parse verification of a curator-signed `xpscapes-venue@1` statement on the reader's device. */
 export async function verifySignedVenueStatement(
   raw: unknown,
   options: {
@@ -496,7 +279,8 @@ export function chooseVenues(
     readonly now?: Date
   },
 ): SelectedVenueWork[] {
-  const nowMs = (options.now ?? new Date()).getTime()
+  const now = options.now ?? new Date()
+  const nowMs = now.getTime()
   const totalSlots = Math.max(0, options.totalSlots ?? VENUE_ATTENTION_DEFAULTS.totalVenueSlots)
   const perVenueSlots = Math.max(1, options.perVenueSlots ?? VENUE_ATTENTION_DEFAULTS.perVenueSlots)
   const maxVenueShare = options.maxVenueShare ?? VENUE_ATTENTION_DEFAULTS.maxVenueShare
@@ -508,7 +292,7 @@ export function chooseVenues(
       v.attenuation > 0 &&
       !options.mutedAuthors.has(v.record.curator) &&
       !options.mutedRoutes.has(v.record.venue) &&
-      nowMs < Date.parse(v.record.expires),
+      venueStatus(v.record, now) === 'active',
   )
   if (active.length === 0 || totalSlots === 0) return []
 

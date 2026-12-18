@@ -1,9 +1,9 @@
+import { parseIsoMs } from '../../../lib/iso.ts'
 import { nodeOrigin, type NodeOriginOptions } from './address.ts'
 
 const NODE_KEY_RE = /^nodekey1:[0-9a-f]{64}$/
 const PERSON_ID_RE = /^keylog1:[0-9a-f]{64}$/
 const ALLOWED_NODE_ROLES = new Set(['seed', 'git', 'releases', 'expressions', 'vault', 'mirror'])
-const ISO_TIME_RE = /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/
 const STMT_ID_RE = /^stmt1:[0-9a-f]{64}$/
 const MAX_REGISTRY_SPAN_MS = 180 * 86_400_000
 const MAX_REGISTRY_CLOCK_SKEW_MS = 15 * 60 * 1000
@@ -35,20 +35,6 @@ export type RegistryCheckResult =
       readonly activeNodes: readonly NodeRegistryEntry[]
     }
   | { readonly status: 'expired'; readonly registry: NodeRegistryDocument; readonly reason: string }
-
-function parseIsoMs(raw: unknown, field: string): { iso: string; ms: number } {
-  if (typeof raw !== 'string' || !ISO_TIME_RE.test(raw)) {
-    throw new Error(`Invalid ISO-8601 timestamp for ${field}.`)
-  }
-  const ms = Date.parse(raw)
-  // Date.parse can silently move an invalid day into the following month.
-  const day = raw.slice(0, 10)
-  const date = new Date(day + 'T00:00:00Z')
-  if (!Number.isFinite(ms) || !Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== day) {
-    throw new Error(`Unparseable timestamp for ${field}.`)
-  }
-  return { iso: raw, ms }
-}
 
 /**
  * Read an authenticated registry. The caller supplies the time so all entries use the same instant.

@@ -409,9 +409,9 @@ curl -fsS http://127.0.0.1:4180/api/v1/catalog`}
           point to the previous issue. A missing issue breaks the chain.
         </p>
         <p>
-          An older issue can expire while the current issue stays active. Explorer checks up to 12 collections and up to
-          128 issues per collection. The curator signs the selection. Open a release to check who signed the work
-          itself.
+          A collection can have up to 128 issues. Explorer checks up to 12 collections at a time. An issue appears from
+          its publication time until it expires. An expired issue can still prove how a newer one follows it. The
+          curator signs the selection. Open a release to check who signed the work itself.
         </p>
       </details>
       <details>

@@ -96,6 +96,8 @@ test('filters malformed and unbound issues before reading identity logs', async 
     await issue({ expires: date(30 * day + 1) }),
     await issue({ issued: date(-day), expires: date(0) }),
     await issue({ issued: date(day) }),
+    await issue({ issued: date(1) }),
+    await issue({ issued: '2026-11-31T00:00:00.000Z' }),
     await issue({ issued: date(-day) }),
     await issue({ items: [{ ...item, hints: ['https://tracker.example.org'] }] }),
     await issue({ items: [item, item] }),
@@ -156,6 +158,12 @@ test('keeps an expired signed parent as proof and shows the active successor', a
   assert.equal(venues[0].items[0].ownershipConfirmed, false)
   assert.equal(calls.length, 2)
   assert.equal((await read([history(genesis)])).venues.length, 0)
+})
+
+test('applies the display time to the latest issue while allowing clock differences in its history', async () => {
+  const ahead = await issue({ issued: date(60000), expires: date(30 * day + 60000) })
+  assert.equal((await read([history(ahead)])).venues.length, 0)
+  assert.equal((await read([history(ahead, await follow(ahead))])).venues.length, 1)
 })
 
 test('requires signed continuity from the first issue, including the same curator and venue ID', async () => {

@@ -1,3 +1,10 @@
+import {
+  readVenueBody,
+  venueStatus,
+  MAX_VENUE_HISTORY,
+  VENUE_NAMESPACE,
+  MAX_VENUE_RECORD_BYTES,
+} from '../../../../../../packages/protocol/src/modules/people/_domain/venue.ts'
 import { domainSha256 } from '../../../../../../packages/protocol/src/modules/canonical/_domain/canonical.ts'
 import {
   keyLine,
@@ -9,7 +16,7 @@ import {
   verifySignature,
   XPSCAPES_APPLICATION,
 } from '../../../../../../packages/protocol/src/modules/identity/_domain/sshsig.ts'
-import { decodeRecord, recordId } from '../../../../../../packages/protocol/src/modules/release/_domain/record.ts'
+import { recordId } from '../../../../../../packages/protocol/src/modules/release/_domain/record.ts'
 import { verifyPerson, base64, fields } from '../_domain/public-record.ts'
 
 type Load = (path: string) => Promise<unknown>
@@ -35,7 +42,6 @@ export type Venue = {
 }
 
 const person = /^keylog1:[0-9a-f]{64}$/
-const span = 30 * 86_400_000
 function invalid(): never {
   throw Error('Could not verify this venue.')
 }
@@ -54,56 +60,6 @@ function id(value: unknown, pattern: RegExp) {
   return value
 }
 
-const itemFields = new Set(['release', 'project', 'branch', 'manifest', 'author', 'title', 'topic', 'note', 'hints'])
-function itemsOf(input: unknown, limit: unknown) {
-  if (
-    !Array.isArray(input) ||
-    input.length > 64 ||
-    typeof limit !== 'number' ||
-    !Number.isInteger(limit) ||
-    limit < 1 ||
-    limit > 3
-  )
-    return invalid()
-  const counts = new Map<string, number>()
-  const seen = new Set<string>()
-  return input.map((item): VenueItem => {
-    const r = fields(item)
-    if (Object.keys(r).some((k) => !itemFields.has(k))) return invalid()
-    const release = id(r.release, /^stmt1:[0-9a-f]{64}$/)
-    const manifest = id(r.manifest, /^sha256:[0-9a-f]{64}$/)
-    const author = id(r.author, person)
-    const count = (counts.get(author) ?? 0) + 1
-    if (count > limit || seen.has(release) || seen.has(manifest)) return invalid()
-    counts.set(author, count)
-    seen.add(release)
-    seen.add(manifest)
-    // Hints are node IDs. They never become URLs or trigger requests.
-    if (r.hints !== undefined) {
-      if (!Array.isArray(r.hints) || r.hints.length > 4) return invalid()
-      for (const hint of r.hints) id(hint, /^nodekey1:[0-9a-f]{64}$/)
-    }
-    return {
-      release,
-      manifest,
-      author,
-      project: text(r.project, 256),
-      branch: text(r.branch, 256),
-      title: r.title === undefined ? undefined : text(r.title, 120).trim(),
-      topic: r.topic === undefined ? undefined : text(r.topic, 64).trim(),
-      note: r.note === undefined ? undefined : text(r.note, 280, true),
-      ownershipConfirmed: false,
-    }
-  })
-}
-
-function time(value: unknown) {
-  const stamp = id(value, /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/)
-  const ms = Date.parse(stamp)
-  if (!Number.isFinite(ms)) return invalid()
-  return ms
-}
-
 type Issue = { id: string; venue: Venue }
 type CuratorLog = (person: string) => Promise<LogState>
 
@@ -117,12 +73,12 @@ async function verifyIssue(
   const listing = fields(row)
   const statement = fields(listing.statement)
   const signer = fields(statement.signer)
-  const body = base64(statement.recordBytesBase64, 65536)
+  const body = base64(statement.recordBytesBase64, MAX_VENUE_RECORD_BYTES)
   const key = keyLine(text(signer.key, 16384))
   if (!key.startsWith('sk-') || typeof signer.signature !== 'string' || signer.signature.length > 32768)
     return invalid()
   const result = await verifySignature(signer.signature, body, {
-    namespace: 'xpscapes-venue@1',
+    namespace: VENUE_NAMESPACE,
     key: readPublicKey(key).blob,
     application: XPSCAPES_APPLICATION,
     present: true,
@@ -130,13 +86,11 @@ async function verifyIssue(
   })
   if (result.status !== 'valid') return invalid()
 
-  const record = fields(decodeRecord(body))
-  const sequence = previous ? previous.venue.sequence + 1 : 0
+  const date = new Date(now)
+  const record = readVenueBody(body, date)
+  const { sequence, curator, title, description } = record
   if (
-    Object.keys(record).length !== 12 ||
-    record.v !== 1 ||
-    record.kind !== 'venue' ||
-    record.sequence !== sequence ||
+    sequence !== (previous ? previous.venue.sequence + 1 : 0) ||
     record.previous !== (previous?.id ?? null) ||
     record.venue !== (previous?.venue.id ?? null)
   )
@@ -144,14 +98,23 @@ async function verifyIssue(
   const venue = previous?.venue.id ?? 'venue1:' + (await domainSha256('xpscapes:venue1', body))
   const issue = await recordId('stmt1', body)
   if (listing.id !== issue || fields(listing.record).venue !== venue) return invalid()
-  const issued = time(record.issued)
-  const expires = time(record.expires)
-  if (issued > now || expires <= issued || expires - issued > span || (current && expires <= now)) return invalid()
-  const curator = id(record.curator, person)
+  if (current && venueStatus(record, date) !== 'active') return invalid()
+  const expires = Date.parse(record.expires)
   if (previous && curator !== previous.venue.curator) return invalid()
-  const title = text(record.title, 96).trim()
-  const description = text(record.description, 512, true)
-  const items = itemsOf(record.items, record.maxPerAuthor)
+  // Do not expose routing hints or treat a curator's choice as an ownership statement.
+  const items = record.items.map(
+    ({ release, manifest, author, project, branch, title: itemTitle, topic, note }): VenueItem => ({
+      release,
+      manifest,
+      author,
+      project,
+      branch,
+      title: itemTitle,
+      topic,
+      note,
+      ownershipConfirmed: false,
+    }),
+  )
   const head = id(signer.keylog, person)
   if (signerAt(await log(curator), head, key, issue).status !== 'valid') return invalid()
   return {
@@ -179,7 +142,7 @@ function checkTip(listing: Record<string, unknown>, tip: Record<string, unknown>
 async function verifyVenue(row: unknown, log: CuratorLog, now: number): Promise<Issue> {
   const listing = fields(row)
   const history = listing.history
-  if (!Array.isArray(history) || !history.length || history.length > 128) return invalid()
+  if (!Array.isArray(history) || !history.length || history.length > MAX_VENUE_HISTORY) return invalid()
   checkTip(listing, fields(history.at(-1)))
   let tip: Issue | undefined
   // Past issues establish continuity. Only the current shelf must still be active.
