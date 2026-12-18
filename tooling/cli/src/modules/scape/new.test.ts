@@ -100,7 +100,7 @@ describe('xpscapes new <folder>', () => {
     expect(readFileSync(join(folder, 'scape.pal'), 'utf8')).toBe('(scape "My First Scape")\n')
     for (const [path, text] of Object.entries(STARTER))
       expect(readFileSync(join(folder, 'content', path), 'utf8')).toBe(text)
-    expect(readFileSync(join(folder, '.gitignore'), 'utf8')).toBe('releases/*.scape\n.DS_Store\n')
+    expect(readFileSync(join(folder, '.gitignore'), 'utf8')).toBe('releases/*.scape\n.DS_Store\n.scape-live/\n')
     expect(readProjectFile(folder)).toEqual({
       v: 1,
       project: result.project,

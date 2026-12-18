@@ -96,5 +96,19 @@ export {
 export { readSelection } from '@xpscapes/scape-core/selection'
 export { inventoryDirectory } from '@xpscapes/scape-core/scape/inventory'
 
+// The live folder: session words, the history of edits and its lock.
+export {
+  LABEL,
+  SESSION_NAMES,
+  isSessionName,
+  readLabel,
+  summary,
+  type EditRecord,
+  type SessionName,
+  type Via,
+  type Writer,
+} from '@xpscapes/scape-core/live/history'
+export { LIVE_FOLDER, openLive, type Live } from '@xpscapes/scape-core/live/store'
+
 // The live server of the player.
 export { attach as attachLive, localRequest } from '@xpscapes/player/live-server.ts'

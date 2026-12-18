@@ -23,15 +23,18 @@ import { makePolicy, policyId, slug, type Project } from '../scape/_schemas/proj
 import { readArgs, wholeNumber, type Args } from '../shared/args.ts'
 import type { Command, Env } from '../shared/_domain/env.ts'
 import { EXIT, Failure, reason, wrongUse } from '../shared/_domain/failure.ts'
+import type { Bytes } from '../shared/_domain/bytes.ts'
+import { plain } from '../shared/_domain/plain.ts'
 import { PERSON } from '../shared/_domain/shape.ts'
 import { jsonText, readJson, readLimited, writeNew, writeWhole } from '../shared/_services/files.ts'
 import { report } from '../shared/_services/io.ts'
 import { claimProblem, describe, nextRelease, suitesOf } from './_domain/release.ts'
 import { proofFromJson, proofToJson, type Proof } from './_schemas/proof.ts'
+import { listChanges, markRelease } from './_services/changes.ts'
 import { sourceCommit } from './_services/source.ts'
 import { approvers, ownerLogs } from './_services/trust.ts'
 
-const USAGE = `xpscapes sign [folder] [--with <person>]... [--key <file>]... [--allow-dirty] [--allow-faults] [--json]
+const USAGE = `xpscapes sign [folder] [--with <person>]... [--key <file>]... [--allow-dirty] [--allow-faults] [--allow-unlisted] [--json]
 xpscapes sign [folder] --proof <file> --package <file> [--key <file>]... [--json]
 
 The first form makes the next release of the Scape in this folder and approves it with your keys. It packs the
@@ -45,12 +48,18 @@ Scape folder must be the top folder of its own Git repository.
   --key <file>        Sign with this device key, for example your second hardware key.
   --allow-dirty       Sign although a packed file is not in the last commit as it is in the folder.
   --allow-faults      Sign although an entry has a fault.
+  --allow-unlisted    Sign although the files of the last release that you accepted are not on this computer, so
+                      the command cannot list the changes.
 
 The second form adds your approval to a release that another owner made. Run it in your copy of the project.
 You approve exactly the package that you give: check it first.
 
-Before a key signs, the command shows what you approve. A hardware key then asks for its PIN and a touch. An
-agent key can never approve a release. The command stores nothing about the release in your private folder:
+Before a key signs, the command shows what you approve, with one line for each file that was added, changed or
+removed since the last release that you accepted. It finds the old files in the package of that release in
+releases/, or else in the Git commit that its proof in releases/ names. Marks from the history of edits in
+.scape-live/ follow each changed entry: a label, "the player", "no label", "file change", or "no record" when
+the history does not hold the text of the file now. A mark is a hint: each program can write the history.
+A hardware key then asks for its PIN and a touch. An agent key can never approve a release. The command stores nothing about the release in your private folder:
 xpscapes verify with --accept, or xpscapes publish, remembers a release as the last one that you accepted.`
 
 const isHybrid = (type: string) => type.startsWith('ssh-mldsa44-ed25519')
@@ -232,6 +241,16 @@ async function signNew(args: Args, env: Env): Promise<number> {
     )
   for (const line of describe(release, id, packed.title, policy)) env.io.err(line)
   env.io.err(`  Files     ${packed.paths.length} files, ${packed.data.byteLength} bytes`)
+  // The list comes from the bytes of the old and the new files. The history gives only marks.
+  const listed = await listChanges({ root, vars: env.vars, accepted: saved, data: packed.data, manifest: packed.id })
+  if (listed.changes === null && !args.flag('allow-unlisted'))
+    throw new Failure(
+      `The files of release ${saved!.sequence}, the last release that you accepted, are not on this computer: no ` +
+        `package in releases/ has the manifest ${saved!.manifest}, and no proof in releases/ names a commit that Git ` +
+        'holds with exactly the files of that manifest. So the command cannot show what changed. Put that package ' +
+        'in releases/, or add --allow-unlisted.',
+    )
+  for (const line of listed.lines) env.io.err(line)
 
   const signatures = await approve(env, identity, policy, bytes, chosen)
   const options = {
@@ -252,6 +271,9 @@ async function signNew(args: Args, env: Env): Promise<number> {
   if (made) writeProjectFile(root, { ...project, policy })
   writePackage(packageFile, packed.data)
   writeNew(proofFile, jsonText(proofToJson({ bytes, signatures })))
+  const unmarked = markRelease(root, id, packed.id)
+  if (unmarked !== undefined)
+    env.io.err(`Warning: the history in .scape-live/ has no mark of this release: ${plain(unmarked)}`)
   const shown = (file: string) => relative(env.cwd, file) || file
   report(
     env.io,
@@ -268,6 +290,7 @@ async function signNew(args: Args, env: Env): Promise<number> {
       approved,
       threshold: policy.threshold,
       complete,
+      changes: listed.changes,
     },
     [
       `Signed release ${release.sequence}: ${id}`,
@@ -291,7 +314,7 @@ async function countersign(args: Args, env: Env): Promise<number> {
     if (args.texts(name).length) throw wrongUse(`--${name} is for a new release. Leave it out with --proof.`)
   if (args.text('threshold') !== undefined)
     throw wrongUse('--threshold is for a new release. Leave it out with --proof.')
-  for (const name of ['allow-dirty', 'allow-faults'])
+  for (const name of ['allow-dirty', 'allow-faults', 'allow-unlisted'])
     if (args.flag(name)) throw wrongUse(`--${name} is for a new release. Leave it out with --proof.`)
   const json = args.flag('json')
   const identity = await loadIdentity(env.home)
@@ -306,9 +329,11 @@ async function countersign(args: Args, env: Env): Promise<number> {
   const packageFile = resolve(env.cwd, packagePathGiven)
   let proof: Proof
   let manifest: string
+  let data: Bytes
   try {
     proof = proofFromJson(readJson(proofFile, MAX_PROOF, 'proof'))
-    manifest = (await unpack(readLimited(packageFile, MAX_BYTES, 'package'))).id
+    data = readLimited(packageFile, MAX_BYTES, 'package')
+    manifest = (await unpack(data)).id
   } catch (error) {
     if (error instanceof Failure) throw error
     throw new Failure(`The proof or the package cannot be read: ${reason(error)}`)
@@ -369,6 +394,14 @@ async function countersign(args: Args, env: Env): Promise<number> {
     return 0
   }
   for (const line of describe(release, before.id!, undefined, policy)) env.io.err(line)
+  // Here a missing old package is a warning: the person checks a package that another owner made.
+  const listed = await listChanges({ root, vars: env.vars, accepted: saved, data, manifest })
+  if (listed.changes === null)
+    env.io.err(
+      `Warning: the files of release ${saved!.sequence}, the last release that you accepted, are not on this ` +
+        'computer. The command cannot show what changed. Check the package with care.',
+    )
+  for (const line of listed.lines) env.io.err(line)
 
   const mine = await approve(env, identity, policy, proof.bytes, chosen)
   const own = await verifyRelease(proof.bytes, mine, { ...options, policy: { ...policy, threshold: 1 } })
@@ -391,6 +424,7 @@ async function countersign(args: Args, env: Env): Promise<number> {
       threshold: policy.threshold,
       complete,
       changed: true,
+      changes: listed.changes,
     },
     [
       `Added your approval to ${shown(proofFile)}`,
@@ -417,6 +451,7 @@ export const run: Command = async (argv, env) => {
       package: { type: 'string' },
       'allow-dirty': { type: 'boolean' },
       'allow-faults': { type: 'boolean' },
+      'allow-unlisted': { type: 'boolean' },
     },
     { max: 1 },
   )

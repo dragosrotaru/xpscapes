@@ -147,6 +147,12 @@ describe('the closure ID', () => {
   })
 })
 
+/** The closure2 ID of record bytes, with no code of the encoder. */
+const id = (changed: Buffer) =>
+  'closure2:' + createHash('sha256').update('xpscapes:closure2\0', 'utf8').update(changed).digest('hex')
+/** One csexp1 atom. */
+const atom = (tag: string, text: string) => Buffer.from(`${1 + Buffer.byteLength(text)}:${tag}${text}`, 'utf8')
+
 describe('the conformance vectors', () => {
   const path = new URL('../../../../conformance/closure/vectors.json', import.meta.url)
   const { vectors, relations } = JSON.parse(readFileSync(path, 'utf8')) as { vectors: Vector[]; relations: Relation[] }
@@ -173,9 +179,6 @@ describe('the conformance vectors', () => {
     const base = vectors.find((vector) => vector.name === 'plain-entry')!
     const bytes = Buffer.from(base.bytes, 'hex')
     const latin = bytes.toString('latin1')
-    const id = (changed: Buffer) =>
-      'closure2:' + createHash('sha256').update('xpscapes:closure2\0', 'utf8').update(changed).digest('hex')
-    const atom = (tag: string, text: string) => Buffer.from(`${1 + Buffer.byteLength(text)}:${tag}${text}`, 'utf8')
     const two = Buffer.concat([Buffer.from('9:i'), Buffer.from([0, 0, 0, 0, 0, 0, 0, 2])])
     const field = (key: string, value: Buffer) =>
       Buffer.concat([Buffer.from('('), atom('k', key), value, Buffer.from(')')])

@@ -46,7 +46,8 @@ export function liveSource(): ContentSource {
     return result
   }
   async function send(name: string, options: RequestInit, route: string): Promise<void> {
-    const response = await fetch('/live/' + route + '/' + name + '?from=' + id, options)
+    // `by` is a label for the history of the folder. It is a hint: each program can give each label.
+    const response = await fetch('/live/' + route + '/' + name + '?from=' + id + '&by=player', options)
     if (response.status === 412) throw new Error(exists(name))
     if (response.status === 409 && options.method === 'PATCH') throw new Error(conflict)
     if (!response.ok) throw new Error('Could not save ' + name + '.')

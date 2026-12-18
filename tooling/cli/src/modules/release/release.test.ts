@@ -1,12 +1,24 @@
-import { cpSync, existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { hasMlDsa } from '../../deps.ts'
+import { LIVE_FOLDER, hasMlDsa, openLive } from '../../deps.ts'
 import { start } from '../../main.ts'
 import { addContact, git, makeIdentity, makeScape, testEnv, type TestEnv } from '../../testing.ts'
 import { checkpointFile, type Identity } from '../identity/_repo/home.ts'
 import { readProjectFile } from '../scape/_repo/folder.ts'
 import { policyId } from '../scape/_schemas/project.ts'
+import { hasControl } from '../shared/_domain/plain.ts'
 import { jsonText } from '../shared/_services/files.ts'
 import { trustToJson } from './_schemas/proof.ts'
 
@@ -314,5 +326,272 @@ describe('a release that two owners must approve', () => {
     rmSync(join(t.env.home, 'contacts'), { recursive: true })
     expect(await run(root, 'sign', '--owner', you.config.person, '--with', you.config.person)).toBe(1)
     expect(t.takeErr()).toContain('do not have the key log')
+  })
+})
+
+/** Remembers a release as the last one that the person accepted. */
+async function accept(release: { package: string; proof: string }) {
+  expect(await run(root, 'verify', release.package, '--proof', release.proof, '--accept')).toBe(0)
+  t.takeOut()
+}
+
+/** Writes (or, for null, removes) files of the Scape and commits them. */
+function commit(files: Record<string, string | Buffer | null>) {
+  for (const [path, text] of Object.entries(files)) {
+    if (text === null) rmSync(join(root, path))
+    else writeFileSync(join(root, path), text)
+  }
+  git(t, root, 'add', '-A', 'content', 'scape.pal')
+  git(t, root, 'commit', '-q', '-m', 'Change')
+}
+
+const live = () => openLive({ live: join(root, LIVE_FOLDER), content: join(root, 'content') })
+
+describe('the list of changes before a key signs', () => {
+  type Listed = { changes: Array<{ path: string; change: string; marks: string[] }> | null; manifest: string }
+
+  /** Signs, and gives the result with the lines for the person. */
+  async function signed(...more: string[]) {
+    expect(await run(root, 'sign', '--json', ...more)).toBe(0)
+    const err = t.takeErr()
+    return { ...(json() as Listed & { package: string; proof: string; release: string }), err }
+  }
+
+  it('says that each file of the first release is new, lists them, and marks the release in the history', async () => {
+    const first = await signed()
+    expect(first.changes).toEqual([
+      { path: 'content/band/keys.pal', change: 'added', marks: ['no record'] },
+      { path: 'content/tempo.pal', change: 'added', marks: ['no record'] },
+      { path: 'scape.pal', change: 'added', marks: [] },
+    ])
+    expect(first.err).toContain('each file is new: 3 files')
+    expect(first.err).toContain('    added    content/tempo.pal  (no record)')
+    expect(live().records()).toMatchObject([{ kind: 'release', name: first.release, manifest: first.manifest }])
+  })
+
+  it('lists a changed, an added and a removed entry and a media file since the accepted release', async () => {
+    await accept(await signed())
+    commit({
+      'content/tempo.pal': '100\n',
+      'content/new.pal': '1\n',
+      'content/band/keys.pal': null,
+      'content/sky.png': Buffer.from([0x89, 0x50, 0x4e, 0x47]),
+    })
+    const second = await signed()
+    expect(second.changes!.map(({ path, change }) => [path, change])).toEqual([
+      ['content/band/keys.pal', 'removed'],
+      ['content/new.pal', 'added'],
+      ['content/sky.png', 'added'],
+      ['content/tempo.pal', 'changed'],
+    ])
+    expect(second.changes!.find((item) => item.path === 'content/sky.png')!.marks).toEqual([])
+    expect(second.err).toContain('4 files since release 0 that you accepted')
+    expect(second.err).toContain('old files from the package releases/')
+    expect(second.err).toContain('    removed  content/band/keys.pal  (no record)')
+  })
+
+  it('reads the old files from the commit of the proof when the package is gone', async () => {
+    const first = await signed()
+    await accept(first)
+    rmSync(first.package)
+    commit({ 'content/tempo.pal': '100\n' })
+    const second = await signed()
+    expect(second.changes).toEqual([{ path: 'content/tempo.pal', change: 'changed', marks: ['no record'] }])
+    expect(second.err).toContain('old files from Git commit sha1:')
+  })
+
+  it('refuses when the old files are not on this computer, unless --allow-unlisted', async () => {
+    const first = await signed()
+    await accept(first)
+    rmSync(join(root, 'releases'), { recursive: true })
+    commit({ 'content/tempo.pal': '100\n' })
+    expect(await run(root, 'sign')).toBe(1)
+    expect(t.takeErr()).toContain('are not on this computer')
+    expect(existsSync(join(root, 'releases'))).toBe(false)
+    const second = await signed('--allow-unlisted')
+    expect(second.changes).toBeNull()
+    expect(second.err).toContain('    file     content/tempo.pal')
+    expect(await run(root, 'sign', '--proof', second.proof, '--package', second.package, '--allow-unlisted')).toBe(2)
+  })
+
+  it('refuses before any key signs and writes nothing, with planted packages and proofs that do not hold the old files', async () => {
+    const first = await signed()
+    await accept(first)
+    rmSync(first.package)
+    rmSync(first.proof)
+    // A package with the usual name and other bytes, a package of another manifest, and a proof of another release.
+    commit({ 'content/tempo.pal': '50\n' })
+    const other = await signed('--allow-unlisted')
+    writeFileSync(first.package, readFileSync(other.package))
+    writeFileSync(first.proof, readFileSync(other.proof))
+    commit({ 'content/tempo.pal': '100\n' })
+    const before = readdirSync(join(root, 'releases')).toSorted()
+    const history = readFileSync(join(root, LIVE_FOLDER, 'history.ndjson'), 'utf8')
+    const project = readFileSync(join(root, 'xpscapes.json'), 'utf8')
+    let calls = 0
+    const signer = t.env.signer
+    t.env.signer = { sign: (...argv) => (calls++, signer.sign(...argv)) }
+    expect(await run(root, 'sign', '--json')).toBe(1)
+    expect(t.takeErr()).toContain('are not on this computer')
+    expect(t.takeOut()).toBe('')
+    expect(calls).toBe(0)
+    expect(readdirSync(join(root, 'releases')).toSorted()).toEqual(before)
+    expect(readFileSync(join(root, LIVE_FOLDER, 'history.ndjson'), 'utf8')).toBe(history)
+    expect(readFileSync(join(root, 'xpscapes.json'), 'utf8')).toBe(project)
+  })
+
+  it('warns when the live folder takes no mark, and the release files are complete', async () => {
+    mkdirSync(join(root, LIVE_FOLDER))
+    chmodSync(join(root, LIVE_FOLDER), 0o555)
+    try {
+      const first = await signed()
+      expect(first.err).toContain('Warning: the history in .scape-live/ has no mark of this release')
+      expect(await run(root, 'verify', first.package, '--proof', first.proof)).toBe(0)
+      t.takeOut()
+    } finally {
+      chmodSync(join(root, LIVE_FOLDER), 0o755)
+    }
+    rmSync(join(root, LIVE_FOLDER), { recursive: true })
+    symlinkSync(t.dir, join(root, LIVE_FOLDER))
+    commit({ 'content/tempo.pal': '100\n' })
+    const second = await signed()
+    expect(second.err).toContain('the live folder is not a plain folder')
+    expect(existsSync(second.package) && existsSync(second.proof)).toBe(true)
+    expect(existsSync(join(t.dir, 'history.ndjson'))).toBe(false)
+  })
+
+  it('lists each of 300 changed files', async () => {
+    for (let i = 0; i < 300; i++) writeFileSync(join(root, 'content', `e${i}.pal`), `${i}\n`)
+    commit({})
+    await accept(await signed())
+    for (let i = 0; i < 300; i++) writeFileSync(join(root, 'content', `e${i}.pal`), `${i + 1000}\n`)
+    commit({})
+    const second = await signed()
+    expect(second.changes).toHaveLength(300)
+    for (let i = 0; i < 300; i++) expect(second.err).toContain(`    changed  content/e${i}.pal`)
+  })
+
+  it('marks each entry from the history since the mark of the accepted release, as hints', async () => {
+    live().writeEntry('tempo', '50', { via: 'tool', by: 'before' })
+    commit({})
+    await accept(await signed())
+    live().writeEntry('tempo', '100', { via: 'tool', by: 'claude' })
+    live().writeEntry('tempo', '101', { via: 'live', by: 'player' })
+    live().writeEntry('tempo', '102', { via: 'tool', by: null })
+    writeFileSync(join(root, 'content', 'new.pal'), '7\n')
+    live().observeEntry('new')
+    live().writeEntry('band/keys', '1', { via: 'live', by: 'codex' })
+    writeFileSync(join(root, 'content', 'band', 'keys.pal'), '2\n')
+    commit({})
+    const second = await signed()
+    expect(second.changes).toEqual([
+      { path: 'content/band/keys.pal', change: 'changed', marks: ['label codex', 'no record'] },
+      { path: 'content/new.pal', change: 'added', marks: ['file change'] },
+      { path: 'content/tempo.pal', change: 'changed', marks: ['label claude', 'the player', 'no label'] },
+    ])
+    expect(second.err).toContain('    changed  content/tempo.pal  (label claude, the player, no label)')
+    expect(second.err).not.toContain('label before')
+  })
+
+  it('gives the same list with a damaged history, and keeps a hostile line off the terminal', async () => {
+    await accept(await signed())
+    commit({ 'content/tempo.pal': '100\n' })
+    const hash = 'sha256:' + createHash('sha256').update('100').digest('hex')
+    const line = (by: string, text: string) =>
+      JSON.stringify({
+        v: 1,
+        n: 50,
+        time: '2026-12-17T00:00:00.000Z',
+        kind: 'entry',
+        name: 'tempo',
+        before: null,
+        after: hash,
+        via: 'tool',
+        by,
+        text,
+      })
+    writeFileSync(
+      join(root, LIVE_FOLDER, 'history.ndjson'),
+      '\u0000\u001b[2J not json\n' + line('\u001b]0;evil\u0007\u001b[31m', '100') + '\n{"v":1',
+      { flag: 'a' },
+    )
+    const second = await signed()
+    expect(second.changes).toEqual([{ path: 'content/tempo.pal', change: 'changed', marks: ['no record'] }])
+    for (const shown of second.err.split('\n')) expect(hasControl(shown)).toBe(false)
+    expect(second.err).not.toContain('evil')
+  })
+
+  it('finds the record of an entry file that holds no text', async () => {
+    await accept(await signed())
+    // The control window writes an entry with no text when a person clears the code box.
+    live().writeEntry('tempo', '', { via: 'live', by: 'player' })
+    expect(readFileSync(join(root, 'content', 'tempo.pal'), 'utf8')).toBe('\n')
+    commit({})
+    const second = await signed('--allow-faults')
+    expect(second.changes).toEqual([{ path: 'content/tempo.pal', change: 'changed', marks: ['the player'] }])
+  })
+
+  it('says no record for a history that lies about the text of the file', async () => {
+    await accept(await signed())
+    commit({ 'content/tempo.pal': '100\n' })
+    const hash = 'sha256:' + createHash('sha256').update('100').digest('hex')
+    // The mark of the first release is record 1. The lie is the next line, so its number is 2.
+    const lie = {
+      v: 1,
+      n: 2,
+      time: '2026-12-17T00:00:00.000Z',
+      kind: 'entry',
+      name: 'tempo',
+      before: null,
+      after: hash,
+      via: 'tool',
+      by: 'claude',
+      text: '999',
+    }
+    writeFileSync(join(root, LIVE_FOLDER, 'history.ndjson'), JSON.stringify(lie) + '\n', { flag: 'a' })
+    const second = await signed()
+    expect(second.changes).toEqual([
+      { path: 'content/tempo.pal', change: 'changed', marks: ['label claude', 'no record'] },
+    ])
+  })
+
+  it('shows the list to the second owner, and warns when the old files are not there', async () => {
+    const other = testEnv()
+    try {
+      const you = await makeIdentity(other)
+      addContact(t.env.home, you)
+      addContact(other.env.home, me)
+      const copy = join(other.dir, 'night-walk')
+      const theirs = (...argv: string[]) => start(argv, { ...other.env, cwd: copy })
+      const r0 = await signed('--owner', you.config.person, '--with', you.config.person)
+      cpSync(root, copy, { recursive: true })
+      const inCopy = (file: string) => join(copy, 'releases', file.split('/').at(-1)!)
+      expect(await theirs('sign', '--proof', inCopy(r0.proof), '--package', inCopy(r0.package), '--json')).toBe(0)
+      expect(JSON.parse(other.takeOut()).changes).toHaveLength(3)
+      expect(other.takeErr()).toContain('each file is new')
+      expect(await theirs('verify', inCopy(r0.package), '--proof', inCopy(r0.proof), '--accept')).toBe(0)
+      other.takeOut()
+      await accept({ package: inCopy(r0.package), proof: inCopy(r0.proof) })
+
+      commit({ 'content/tempo.pal': '100\n' })
+      const r1 = await signed('--with', you.config.person)
+      expect(r1.changes).toEqual([{ path: 'content/tempo.pal', change: 'changed', marks: ['no record'] }])
+      cpSync(r1.package, inCopy(r1.package))
+      cpSync(r1.proof, inCopy(r1.proof))
+      expect(await theirs('sign', '--proof', inCopy(r1.proof), '--package', inCopy(r1.package), '--json')).toBe(0)
+      expect(JSON.parse(other.takeOut()).changes).toEqual(r1.changes)
+      expect(other.takeErr()).toContain('    changed  content/tempo.pal')
+
+      // Without the old files the second owner gets a warning, not a refusal.
+      rmSync(inCopy(r0.package))
+      rmSync(inCopy(r0.proof))
+      rmSync(join(copy, '.git'), { recursive: true })
+      writeFileSync(inCopy(r1.proof), readFileSync(r1.proof))
+      expect(await theirs('sign', '--proof', inCopy(r1.proof), '--package', inCopy(r1.package), '--json')).toBe(0)
+      expect(JSON.parse(other.takeOut()).changes).toBeNull()
+      expect(other.takeErr()).toContain('Warning: the files of release 0')
+    } finally {
+      other.cleanup()
+    }
   })
 })

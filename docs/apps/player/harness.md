@@ -29,8 +29,67 @@ Each program on this computer can read and change the Scape while it plays. So a
 - A program needs no key, no password and no browser header. For example, `curl -X PUT --data '100' http://localhost:5181/live/entry/tempo` sets the tempo while the Scape plays.
 - The server answers only requests for this computer, and it refuses a page of another site in your browser. With `pnpm work:open --lan`, each device on the network can connect too.
 - The development server itself serves only the player, the shared packages and the installed modules. It serves no other file of the checkout.
+- `xpscapes mcp` gives the same actions to an AI tool as MCP tools. See [the xpscapes tool](../../tooling/cli.md#let-an-ai-tool-change-the-scape).
 
 A program can change the Scape that you work on. It cannot approve a release: only the keys of the owners can.
+
+#### The live folder
+
+The player keeps no state of its own in memory. The texts are the files of `content/`. The session words and the history of edits are the files of `.scape-live/`, beside `scape.pal` and `content/`. In this repository it is `.scape-live/` at the root of the checkout. Each program on this computer can read and change these files too.
+
+| Path                                   | Holds                                                                                         |
+| -------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `.scape-live/.gitignore`               | One line, `*`, so Git ignores the folder in each checkout. A package never holds the folder.  |
+| `.scape-live/session/scene.pal`        | A session word: its value and one line break. The file exists only while the word is set.     |
+| `.scape-live/session/look/palette.pal` | A session word, as above                                                                      |
+| `.scape-live/session/look/change.pal`  | A session word, as above                                                                      |
+| `.scape-live/history.ndjson`           | The history of edits: one JSON record on each line                                            |
+| `.scape-live/lock/`                    | A folder that exists while one writer writes. It holds `owner`, the process ID of the writer. |
+| `.scape-live/lock.break/`              | A folder that exists for a moment while a writer removes an old lock                          |
+
+The player makes `.scape-live/`, its `.gitignore` and the session folders when it starts.
+
+- **The session words** are `scene`, `look/palette` and `look/change`: the scene, the palette and the change that the journey plays now. The TV and the phone follow them. A value has the form of an entry name. A program that writes or removes a session file changes the playback at once. `curl -X PUT --data 'scene/dusk' http://localhost:5181/live/session/scene` sets the scene. An empty body clears the word. The words stay after the windows close. A stop of playback in the control window clears them. A change of the entry with the same name (for example `scene`) clears that session word too. The session words are not in the history: a journey changes them again and again.
+- **The history** gets one record for each change of an entry through `/live` or `xpscapes mcp`, for each change of an entry or a media file that the player saw in `content/`, and a mark for each new release that `xpscapes sign` makes. A record names the entry and the SHA-256 of its trimmed text before and after (`null`: no file). It also holds the text after the change, and the text before when no earlier record holds it. `via` says how the change came: `live` (the server), `tool` (`xpscapes mcp` or `xpscapes sign`) or `file` (a change in the files). `by` is the label of the writer, or `null`.
+- **A label is a hint, not a proof.** A program gives its label with `?by=<label>` on each write route. A label is 1 to 64 letters, digits, spaces and `. _ @ : + -`, with a letter or a digit first. The server answers 400 `bad label` to another value. With no `?by=` the label is `null`. The pages of the player send `by=player`. Each program can give each label, also `player`.
+- **An undo is a new edit.** `PUT /live/undo/<n>` writes the text from before record `n` as a new record with `"undoes": n`. When there was no file before the record, the undo removes the file. An undo of an undo writes the change again. The server refuses an undo that would lose a later change.
+
+In this example a program sets the tempo from 96 to 100. Then a person sets it to 120 in the control window.
+
+```bash
+curl -X PUT --data '100' 'http://localhost:5181/live/entry/tempo?by=claude'
+curl 'http://localhost:5181/live/history?limit=2'
+```
+
+The second command gives the last two records, oldest first, with no texts. Each hash is `sha256:` and 64 hex digits. This example cuts them.
+
+```json
+{"records":[{"v":1,"n":1,"time":"2026-12-18T02:17:20.318Z","kind":"entry","name":"tempo","before":"sha256:7b1a278f…","after":"sha256:ad573668…","via":"live","by":"claude"},
+{"v":1,"n":2,"time":"2026-12-18T02:17:20.321Z","kind":"entry","name":"tempo","before":"sha256:ad573668…","after":"sha256:2abaca49…","via":"live","by":"player"}],"more":false}
+```
+
+The first command below gives the text after record 2, `120`. The second command takes back record 2: the tempo is 100 again, in a new record 3 with `"undoes":2`.
+
+```bash
+curl http://localhost:5181/live/history/text/2abaca4911e68fa9bfbf3482ee797fd5b9045b841fdff7253557c5fe15de6477
+curl -X PUT 'http://localhost:5181/live/undo/2?by=claude'
+```
+
+| Route                                    | Answer                                                                                                                                                                                                                                                                |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /live/history?limit=<n>&before=<n>` | JSON `{ records, more }`: the last `limit` records (default 50, at most 500) with a number below `before`, oldest first, with no texts. `more` is true when older records exist. 400 `bad limit` or `bad before` for a value that is not a whole number of 1 or more. |
+| `GET /live/history/text/<64 hex>`        | The text with this SHA-256 (the hex of `before` or `after`, with no `sha256:`), as `text/plain`. 404 `not found` when the history holds no such text. 400 `bad hash`.                                                                                                 |
+| `PUT /live/undo/<n>`                     | 204. 404 `no record`. 409 `changed`: the entry does not hold the text after record `n` now. 400 `not an edit`: a media or a release record. 410 `no text`: the history does not hold the text before. 400 `bad record`.                                               |
+
+Limits:
+
+- **The history only grows.** The player and the tool only add lines to `history.ndjson`. They never shorten it or change a line. It has no limit on its size. A reader skips a line that is not one valid record, a line longer than 1 MiB, and a record whose number is not above each number before it or is more than 1,048,576 above the number before it. So a line that a program wrote by hand with a very large number cannot use up the numbers.
+- **The history is not proof.** A program with access to the files can write a false record, and it can change or remove `history.ndjson`. The proof of a release is the signature of its owners.
+- **The history can miss a change.** The player records a change in `content/` only while it runs. A change while no player runs gets no record of its own. When the history holds an earlier record of that entry, the next write of the entry through `/live` or `xpscapes mcp` first adds a `file` record from the last text of the history to the text on disk. A file that is not UTF-8 text and a file over 1 MiB give no text in the history.
+- **A write waits for the lock.** The player, `xpscapes dev` and `xpscapes mcp` use the same lock, so they can work on one folder at the same time. A write through `/live` that waits more than 5 seconds answers 503 `busy`. A lock that is older than 10 seconds, or whose process is gone, is removed.
+- **A link stops the edits.** A checkout can come from another person. When `.scape-live`, `session`, `session/look` or `lock` is a link or a file, or `history.ndjson` is not a plain file, each write of an entry, a session word or an undo answers 500 `the live folder is not a plain folder`. The player still plays and reads the files, with no session words and an empty history. Remove the link to edit again.
+- **The server does not write over a file that the history cannot keep.** When the file of an entry is not UTF-8 text, or its text is longer than 64 KiB, `PUT` and `DELETE` of that entry answer 409 `the history cannot keep the text of this file`, and the file stays as it is. Change or remove the file itself.
+- **An entry can hold no text.** `PUT /live/entry/<name>` with an empty body, or a body of only white space, writes a file with one line break. The control window does this when a person clears the code box. The history holds the empty text as a text. A checked edit (`PATCH`) cannot empty an entry: it answers 400 `bad edit`. Use `DELETE` to remove an entry.
 
 ### The remote
 
@@ -464,7 +523,7 @@ The videos are from [Pexels](https://www.pexels.com/license/), under the Pexels 
 - **A large model file loads in a worker.** [`mesh-worker.ts`](../../../apps/player/src/modules/visual/mesh-worker.ts) reads the file and makes it lighter off the main thread. On the main thread, a museum scan stops the picture for some seconds.
 - **A video plays only while a scene shows it.** The TV window decodes each video that the picture names and copies its frame to the graphics card on each frame of the picture. The clips of `horse-dream` are 9 to 12 seconds long, at 1280 by 720.
 - **Images, 3D models and videos share 8 places.** One picture can name 8 of them in total. A scene change needs the places of the old and of the new scene at the same time. When they do not fit, the new scene shows with no effect.
-- **The journey lasts for one session.** The control window shares the active scene, transition and palette with the TV and phone. Automatic changes leave the files intact. Stop playback to see the saved values. In the editor, a click on a scene button saves that scene. In a viewer, controls change only the copy in memory.
+- **The journey changes only the session words.** The control window shares the active scene, transition and palette with the TV and phone through the session files in `.scape-live/session/`. The words stay until playback stops or a program clears them, also when each window closes. Automatic changes leave the files of `content/` intact. Stop playback to see the saved values. In the editor, a click on a scene button saves that scene. In a viewer, controls change only the copy in memory.
 - **The loudness of a Scape with a band was set with a meter, not by ear.** The loud parts of `horse-dream` are at -7 dB RMS with peaks at -2 dB, and the calm parts are 8 to 9 dB under them. An instrument that is louder than the others pushes the whole mix into the limiter.
 - **The Mandelbrot set turns to blocks past zoom 15.** The graphics card counts with 7 digits. The picture is clean at `:zoom 14` and is blocks at `:zoom 20`. For a long dive, let the zoom start again: `(mod (* 0.25 time) 15)`.
 - **The seed of a land moves it.** A change of `:seed` by a small number makes the land slide, so use whole numbers, and change the seed at a scene change.

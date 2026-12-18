@@ -110,6 +110,45 @@ A package holds `scape.pal`, the playable files in `content/` and the records in
 
 `xpscapes dev` serves the player on this computer. While the command runs, each program on this computer can read and change the Scape: in the files of the folder, or through the server. So an AI or another tool can work on the Scape with you in real time. The server asks for no key, no password and no browser header: `curl -X PUT --data '100' http://127.0.0.1:<port>/live/entry/tempo` sets the tempo while the Scape plays. Use the port that the command prints. With `--lan`, each device on the network can do this too. Use `--lan` on a network that you trust.
 
+`xpscapes dev` keeps the session words and the history of edits in `.scape-live/` in the Scape folder. `xpscapes new` writes `.scape-live/` into `.gitignore`, and a package never holds the folder. See [the live folder](../apps/player/harness.md#the-live-folder) for its files, the history, undo and labels.
+
+## Let an AI tool change the Scape
+
+`xpscapes mcp [folder] [--label <text>]` gives an AI tool the actions of the player as MCP tools. The AI tool starts the command and talks to it on stdin and stdout, one JSON-RPC message on each line. Many AI tools take a local (stdio) server in this form:
+
+```json
+{
+  "mcpServers": {
+    "xpscapes": {
+      "command": "xpscapes",
+      "args": ["mcp", "/Users/you/my-scape", "--label", "claude"]
+    }
+  }
+}
+```
+
+Give the full path of the Scape folder: the AI tool can start the command in another folder. The command finds the Scape as the other commands do, in the folder or in a folder above it. `xpscapes dev` can play the same folder at the same time: each edit of a tool shows at once in the player.
+
+| Tool                 | Arguments                             | Does                                                                                                                                |
+| -------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `scape_read`         | none                                  | Gives the title, the language, the text of each entry, the media names, the session words and the fault of each entry               |
+| `scape_entry_read`   | `name`                                | Gives the text of one entry                                                                                                         |
+| `scape_entry_write`  | `name`, `text`, `create`              | Writes the whole text of one entry. With `create` true it refuses when the entry exists. Gives the fault after the write, or null   |
+| `scape_entry_edit`   | `name`, `before`, `after`, `expected` | Writes `after` only when the entry still has `before` and each entry of `expected` still has its text. A refusal gives the text now |
+| `scape_entry_delete` | `name`                                | Removes the file of one entry                                                                                                       |
+| `scape_session_set`  | `name`, `value`                       | Sets a session word (`scene`, `look/palette`, `look/change`). `value` null clears it                                                |
+| `scape_history`      | `limit`, `before`                     | Lists the records of the history, oldest first, with no texts: the last `limit` (default 50, at most 500) below `before`            |
+| `scape_history_text` | `hash`                                | Gives the text that a hash of a record names                                                                                        |
+| `scape_undo`         | `record`                              | Takes back one record with a new edit                                                                                               |
+
+`create`, `expected`, `limit` and `before` are optional. Each result is one text that holds JSON. A refusal has `isError: true` and one plain sentence, and it changed no file of `content/`.
+
+- **The label.** The history gives each edit of a tool `via: "tool"` and a label in `by`. The label is `--label` when you give it. Else it is the client name that the AI tool gives in the `initialize` handshake, when that name is a valid label. Else it is null. A client of MCP `2026-07-28` sends no handshake, so its edits have the label null unless you give `--label`. A label is 1 to 64 letters, digits, spaces and `. _ @ : + -`, with a letter or a digit first. The command refuses another `--label` with exit code 2. A label is a hint, not a proof: each program can give each label.
+- **stdout holds only the protocol.** Each line on stdout is one JSON-RPC answer. A message for a person goes to stderr. A line of input can hold at most 1 MiB.
+- **The command needs no identity and no key.** It reads nothing in your private folder. A tool cannot approve a release: only the keys of the owners can, through `xpscapes sign`.
+- **A tool does not write over a file that the history cannot keep.** When the file of an entry is not UTF-8 text, or its text is longer than 64 KiB, a write or a removal refuses and the file stays. Change or remove the file itself.
+- **A tool waits for the lock of the folder.** When another program holds it for more than 5 seconds, the tool refuses with a sentence, and you can try again.
+
 ## Borrow an expression
 
 ```sh
@@ -144,9 +183,27 @@ The Scape folder must be the top folder of its own Git repository. A release nam
 3. `--accept` stores this release as the last one that you accepted. The next `sign` then makes the release after it. The stored release only moves forward: an older release, a second release with the same number and a release under other owners are refused.
 4. `publish` checks the release again before it sends anything. Then it asks the node for its address, its protocol and its limits. The node must give the address that you gave with `--node`. Then the command sends your key log, the request for the repository, a signed push of the source, the package and the proof. When the node holds the release already, it sends nothing. The push goes to the Git branch that the node holds for the repository. At the end the command reads the release and the proof back from the node, checks the approvals of that proof, and stores the same checkpoint as `--accept`. `--dry-run` asks the node only for its address and its limits. It shows what the command would send, and sends nothing of yours.
 
-For a project with two owners, the author gives `--owner <person>` before the first release and `--with <person>` on each release. The second owner runs `xpscapes sign --proof <file> --package <file>` in a copy of the project and adds an approval to the same bytes. Each owner adds the other one with `xpscapes contact add`. Each owner runs `xpscapes verify` with `--accept` on each complete release. An owner who skips one cannot approve the release after it.
+For a project with two owners, the author gives `--owner <person>` before the first release and `--with <person>` on each release. The second owner runs `xpscapes sign --proof <file> --package <file>` in a copy of the project and adds an approval to the same bytes. This form prints the same list of changes for the package that it gets. When the old files are not on this computer, it prints a warning and each file of the package, and it goes on. It refuses `--allow-unlisted`. Each owner adds the other one with `xpscapes contact add`. Each owner runs `xpscapes verify` with `--accept` on each complete release. An owner who skips one cannot approve the release after it.
 
 Exit codes of each command: 0 for success, 1 for a refusal, 2 for a wrong command line, 3 when a check has no answer yet.
+
+### The list of changes in sign
+
+Before a key signs, `sign` prints on stderr one line for each file that was added, changed or removed since the last release that you accepted. The list is sorted by path and has no limit on the number of lines. For example:
+
+```text
+  Changes   3 files since release 1 that you accepted (sha256:<64 hex>, old files from the package releases/<name>.scape)
+    added    content/scene/dusk.pal  (label claude)
+    changed  content/tempo.pal  (label claude, the player, no label)
+    removed  content/band/keys.pal  (no record)
+```
+
+- **The list comes from the bytes of the files.** `sign` compares the SHA-256 of each file of the new package with the files of the release that you accepted. It finds those old files in this order: (1) a package in `releases/` with the manifest of that release (the manifest digest checks each byte); (2) the Git commit that the proof of that release in `releases/` names, when the files of that commit have exactly that manifest. The list does not depend on the history of edits.
+- **For the first release each file is new.** When you accepted no release of the branch before, `sign` lists each file as `added`.
+- **The marks come from the history.** After an entry, the marks in parentheses come from the records of `.scape-live/history.ndjson` since the mark of the release that you accepted (all records when the history has no such mark): `label <text>` for a label, `the player` for the label `player`, `no label` for an edit through the server or a tool with no label, and `file change` for a change in the files. `no record` says that the last record of the entry does not hold the text of the file in the package, or that the entry has no record. A mark is a hint: each program on this computer can write the history and give each label. A missing or damaged history changes only the marks. A media file, `scape.pal` and a statement get no marks.
+- **`--allow-unlisted`.** When neither the package nor the commit of the accepted release is on this computer, `sign` refuses with exit code 1, and no key signs. Put the package of that release in `releases/`, or add `--allow-unlisted`. With it, `sign` lists each file of the new release as `file`, with no comparison. The commit of a release that you signed with `--allow-dirty` can hold other bytes than its package, so keep that package.
+- **`--json`** adds `changes`: `[{ "path": "content/tempo.pal", "change": "changed", "marks": ["label claude"] }]`. `changes` is null when the old files are not on this computer.
+- **A mark of the release.** After it writes the package and the proof, `sign` adds a `release` record to the history. When it cannot, it prints a warning that starts with `Warning: the history in .scape-live/ has no mark of this release`. The release is complete all the same.
 
 ## Let an agent propose a draft
 

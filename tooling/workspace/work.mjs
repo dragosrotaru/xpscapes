@@ -380,6 +380,7 @@ async function remove(name, args) {
           'harness/node_modules/',
           'harness/dist/',
           'harness/live/',
+          '.scape-live/',
           'site/node_modules/',
           'site/.next/',
           'site/next-env.d.ts',

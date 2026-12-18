@@ -44,8 +44,8 @@ async function fake(options: FakeNodeOptions = {}): Promise<FakeNode> {
 
 const online = (...argv: string[]) => start(argv, { ...t.env, cwd: root, fetch: globalThis.fetch })
 
-async function sign(): Promise<Signed> {
-  expect(await online('sign', '--json'), t.io.stderr.join('\n')).toBe(0)
+async function sign(...flags: string[]): Promise<Signed> {
+  expect(await online('sign', '--json', ...flags), t.io.stderr.join('\n')).toBe(0)
   t.takeErr()
   return JSON.parse(t.takeOut()) as Signed
 }
@@ -211,7 +211,8 @@ describe('xpscapes publish, and the index of the releases on a node', () => {
       policy: project.policy!.id,
     })
     edit('100\n')
-    const release = await sign()
+    // The checkpoint is written by hand: the files of release 2999 are not on this computer.
+    const release = await sign('--allow-unlisted')
     expect(release.sequence).toBe(3000)
 
     // An older node with the same repository: its answer holds the whole index, and the tool reads at most 1 MiB.

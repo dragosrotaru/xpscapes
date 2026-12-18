@@ -5,6 +5,8 @@ import { header } from '../_domain/header.ts'
 
 export const ROOT = join(import.meta.dirname, '..', '..', '..', '..', '..', '..')
 export const CONTENT = join(ROOT, 'content')
+/** The live folder of this checkout: session words, the history of edits and the lock. Git ignores it. */
+export const LIVE = join(ROOT, '.scape-live')
 
 export function scapeTitle(source: string): string {
   return header(source).title

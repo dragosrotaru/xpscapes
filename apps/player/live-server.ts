@@ -1,27 +1,37 @@
 import { createHash } from 'node:crypto'
 import {
   createReadStream,
+  lstatSync,
   mkdirSync,
   readFileSync,
   realpathSync,
-  rmSync,
   statSync,
   watch,
   writeFileSync,
 } from 'node:fs'
+import type { FSWatcher } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { networkInterfaces } from 'node:os'
-import { dirname, extname, join, relative, sep } from 'node:path'
+import { extname, join, relative, sep } from 'node:path'
 import { pipeline } from 'node:stream'
 import {
   CONTENT,
   EXTENSION,
   FILE_TYPES,
+  LIVE,
   NAME,
   readContent,
   contentPath,
   readScape,
 } from '@xpscapes/scape-core/scape/content'
+import {
+  SESSION_NAMES,
+  isSessionName,
+  readLabel,
+  type SessionName,
+  type Writer,
+} from '@xpscapes/scape-core/live/history'
+import { LIVE_FOLDER, openLive } from '@xpscapes/scape-core/live/store'
 import type { Plugin } from 'vite'
 import type { Media } from '@xpscapes/scape-core/scape/media'
 import type { Change, Snapshot } from '@xpscapes/scape-core/scape/source'
@@ -32,32 +42,93 @@ const HERE = import.meta.dirname
 const MAX_BYTES = 64 * 1024
 const RESCAN_AFTER_MS = 25
 const PING_EVERY_MS = 20_000
+const NOT_PLAIN = 'the live folder is not a plain folder'
+/** A whole number of 1 or more that is a safe integer. */
+const COUNT = /^[1-9]\d{0,15}$/
+const strictUtf8 = new TextDecoder('utf-8', { fatal: true })
 
 function readAll(contentDir?: string) {
   const root = contentDir ?? CONTENT
   const content = contentDir ? readContent(contentDir) : readContent()
   const texts = new Map(Object.entries(content.texts).map(([name, text]) => [name, text.trim()]))
+  // The reader puts U+FFFD in place of bytes that are not UTF-8. The history must not hold that text as the file.
+  const broken = new Set<string>()
+  for (const [name, text] of texts) {
+    if (!text.includes('�')) continue
+    try {
+      strictUtf8.decode(readFileSync(content.files.get(name)!))
+    } catch {
+      broken.add(name)
+    }
+  }
   const media = new Map<string, Media>()
+  const sizes = new Map<string, number>()
   for (const name of content.assets) {
     const path = content.files.get(name)!
     const file = relative(root, path).split(sep).join('/')
-    const url = `/live/file/${file}?v=${Math.round(statSync(path).mtimeMs)}`
+    const info = statSync(path)
+    const url = `/live/file/${file}?v=${Math.round(info.mtimeMs)}`
     media.set(name, { ...content.media.get(name)!, url })
+    sizes.set(name, info.size)
   }
-  return { texts, media }
+  return { texts, media, sizes, broken }
 }
 
 function body(request: IncomingMessage, limit = MAX_BYTES): Promise<string> {
   return new Promise((resolve, reject) => {
     let text = ''
+    let over = false
     request.setEncoding('utf8')
     request.on('data', (chunk: string) => {
+      // After the limit the server reads the rest and keeps none of it.
+      if (over) return
       text += chunk
-      if (text.length > limit) reject(new Error('too large'))
+      if (text.length > limit) {
+        over = true
+        text = ''
+        reject(new Error('too large'))
+      }
     })
     request.on('end', () => resolve(text))
     request.on('error', reject)
   })
+}
+
+/** The text of a path part, or undefined when its percent codes are not valid. */
+function decoded(part: string): string | undefined {
+  try {
+    return decodeURIComponent(part)
+  } catch {
+    return undefined
+  }
+}
+
+function count(value: string): number | undefined {
+  const number = Number(value)
+  return COUNT.test(value) && Number.isSafeInteger(number) ? number : undefined
+}
+
+/**
+ * Makes the live folder, its `.gitignore` and the session folders, so that the watch of the session can start.
+ * Gives the reason when the folder is refused. A checkout can come from another person: a link or a file at a
+ * part of the folder is refused, and nothing is made through it.
+ */
+function prepareLive(live: string): string | undefined {
+  try {
+    for (const path of [live, join(live, 'session'), join(live, 'session', 'look')]) {
+      if (!lstatSync(path, { throwIfNoEntry: false })) mkdirSync(path)
+      if (!lstatSync(path).isDirectory()) return NOT_PLAIN
+      if (path !== live) continue
+      try {
+        writeFileSync(join(live, '.gitignore'), '*\n', { flag: 'wx' })
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      }
+    }
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error)
+  }
+  return undefined
 }
 
 /**
@@ -98,18 +169,54 @@ export type Middlewares = {
   use(route: string, handler: (request: IncomingMessage, response: ServerResponse, next: () => void) => void): unknown
 }
 
+/**
+ * The player keeps no state of its own in memory. The texts and media are the files of the content folder. The
+ * session words and the history of edits are the files of the live folder (`.scape-live`), which each program
+ * on this computer can also read and change. The values in memory are a cache of those files.
+ */
 export function attach(middlewares: Middlewares, host: string | boolean | undefined, folder?: string): () => void {
   const contentDir = folder ? join(folder, 'content') : undefined
   const root = contentDir ?? CONTENT
+  const liveDir = folder ? join(folder, LIVE_FOLDER) : LIVE
   const workspaceRoot = folder ?? HERE
   const manifest = folder ? readScape(folder) : readScape()
+  const live = openLive({ live: liveDir, content: root })
   let known = readAll(contentDir)
   const listeners = new Set<ServerResponse>()
-  const session = new Map<string, string>()
+  const refused = prepareLive(liveDir)
+  if (refused) process.stderr.write(`The player plays with no session files. ${liveDir}: ${refused}\n`)
+  /** A cache of the session files. */
+  let words = live.session()
+
+  const forget = (name: string): void => {
+    words = Object.fromEntries(Object.entries(words).filter(([key]) => key !== name))
+  }
+
+  /** A text change of an entry clears the session word of the same name. */
+  const clearWord = (name: SessionName): void => {
+    if (!Object.hasOwn(words, name) && !Object.hasOwn(live.session(), name)) return
+    forget(name)
+    try {
+      live.setSession(name, null)
+    } catch (error) {
+      process.stderr.write(`Could not clear the session word ${name}: ${String(error)}\n`)
+    }
+  }
 
   const tell = (change: Change): void => {
-    if (change.text !== undefined) session.delete(change.name)
+    if (change.text !== undefined && isSessionName(change.name)) clearWord(change.name)
     for (const listener of listeners) listener.write(`data: ${JSON.stringify(change)}\n\n`)
+  }
+
+  /** Reads the session files again and tells the browser each difference. A program can write those files. */
+  const rescanSession = (): void => {
+    const now = live.session()
+    const old = words
+    words = now
+    for (const name of SESSION_NAMES) {
+      const value = now[name] ?? null
+      if ((old[name] ?? null) !== value) tell({ name, session: value, from: null })
+    }
   }
 
   /** Reads the folder again and tells the browser each difference. `from` is the window that made it. */
@@ -122,10 +229,30 @@ export function attach(middlewares: Middlewares, host: string | boolean | undefi
       process.stderr.write(String(error) + '\n')
       return
     }
-    for (const [name, text] of now.texts) if (known.texts.get(name) !== text) tell({ name, text, from })
-    for (const name of known.texts.keys()) if (!now.texts.has(name)) tell({ name, text: null, from })
-    for (const [name, media] of now.media) if (known.media.get(name)?.url !== media.url) tell({ name, media, from })
-    for (const name of known.media.keys()) if (!now.media.has(name)) tell({ name, media: null, from })
+    // The history gets each change that the server did not make itself, before the pages see it. The store
+    // reads the file again inside its lock: the text of this scan can be an older one by then.
+    // A text that was not UTF-8 counts as no text before: the store cannot hold it.
+    const previous = (name: string) => (known.broken.has(name) ? null : known.texts.get(name))
+    for (const [name, text] of now.texts) {
+      if (known.texts.get(name) === text) continue
+      live.observeEntry(name, previous(name))
+      tell({ name, text, from })
+    }
+    for (const name of known.texts.keys()) {
+      if (now.texts.has(name)) continue
+      live.observeEntry(name, previous(name))
+      tell({ name, text: null, from })
+    }
+    for (const [name, media] of now.media) {
+      if (known.media.get(name)?.url === media.url) continue
+      live.observeMedia(name, now.sizes.get(name) ?? null)
+      tell({ name, media, from })
+    }
+    for (const name of known.media.keys()) {
+      if (now.media.has(name)) continue
+      live.observeMedia(name, null)
+      tell({ name, media: null, from })
+    }
     known = now
   }
 
@@ -136,6 +263,21 @@ export function attach(middlewares: Middlewares, host: string | boolean | undefi
     timer = setTimeout(rescan, RESCAN_AFTER_MS)
   })
   watcher.unref()
+
+  let sessionTimer: NodeJS.Timeout | undefined
+  let sessionWatcher: FSWatcher | undefined
+  if (!refused) {
+    try {
+      sessionWatcher = watch(join(liveDir, 'session'), { recursive: true }, () => {
+        clearTimeout(sessionTimer)
+        sessionTimer = setTimeout(rescanSession, RESCAN_AFTER_MS)
+      })
+      sessionWatcher.on('error', (error) => process.stderr.write(`The session watch stopped: ${String(error)}\n`))
+      sessionWatcher.unref()
+    } catch (error) {
+      process.stderr.write(`The player does not follow the session files: ${String(error)}\n`)
+    }
+  }
   const ping = setInterval(() => {
     for (const listener of listeners) listener.write(': ping\n\n')
   }, PING_EVERY_MS).unref()
@@ -146,8 +288,19 @@ export function attach(middlewares: Middlewares, host: string | boolean | undefi
       response.statusCode = status
       response.end(text)
     }
+    /** The answer to an error of the live store. */
+    const fail = (error: unknown, fallback: string): void => {
+      const message = error instanceof Error ? error.message : ''
+      if (message === 'busy') return send(503, 'busy')
+      if (message === 'bad path' || message === 'bad name') return send(400, message)
+      // The file of the entry is not UTF-8 or is too long. The history could not keep it, so it stays.
+      if (message === 'cannot hold') return send(409, 'the history cannot keep the text of this file')
+      if (message === NOT_PLAIN) return send(500, NOT_PLAIN)
+      process.stderr.write(String(error) + '\n')
+      send(500, fallback)
+    }
 
-    if (url.pathname.startsWith('/file/')) {
+    if (url.pathname.startsWith('/file/') || url.pathname.startsWith('/history/text/')) {
       response.setHeader('X-Content-Type-Options', 'nosniff')
       response.setHeader('Content-Security-Policy', 'sandbox')
     }
@@ -156,13 +309,26 @@ export function attach(middlewares: Middlewares, host: string | boolean | undefi
       host === true || host === '0.0.0.0' || host === '::'
         ? remoteAddresses(networkInterfaces(), request.socket.localPort ?? 0)
         : []
-    const snapshot = (): Snapshot => ({
-      ...manifest,
-      texts: Object.fromEntries(known.texts),
-      media: Object.fromEntries(known.media),
-      addresses: addresses(),
-      session: Object.fromEntries(session),
-    })
+    const snapshot = (): Snapshot => {
+      // A watch event can come late. The snapshot reads the session files now.
+      rescanSession()
+      return {
+        ...manifest,
+        texts: Object.fromEntries(known.texts),
+        media: Object.fromEntries(known.media),
+        addresses: addresses(),
+        session: { ...words },
+      }
+    }
+    /** The writer of a write route. undefined: the label is bad, and the answer is sent. */
+    const writer = (): Writer | undefined => {
+      try {
+        return { via: 'live', by: readLabel(url.searchParams.get('by')) }
+      } catch {
+        send(400, 'bad label')
+        return undefined
+      }
+    }
     if (request.method === 'GET' && url.pathname === '/all') {
       response.setHeader('Content-Type', 'application/json')
       return send(200, JSON.stringify(snapshot()))
@@ -180,14 +346,33 @@ export function attach(middlewares: Middlewares, host: string | boolean | undefi
       // This is also the catch-up point for clients reconnecting after missed file events.
       response.write('event: snapshot\ndata: ' + JSON.stringify(snapshot()) + '\n\n')
       listeners.add(response)
-      request.on('close', () => {
-        listeners.delete(response)
-        if (!listeners.size) session.clear()
-      })
+      // The session words are files. They stay when the last window closes.
+      request.on('close', () => listeners.delete(response))
       return
     }
+    if (request.method === 'GET' && url.pathname === '/history') {
+      const options: { limit?: number; before?: number } = {}
+      for (const key of ['limit', 'before'] as const) {
+        const value = url.searchParams.get(key)
+        if (value === null) continue
+        const number = count(value)
+        if (number === undefined) return send(400, 'bad ' + key)
+        options[key] = number
+      }
+      response.setHeader('Content-Type', 'application/json')
+      return send(200, JSON.stringify(live.history(options)))
+    }
+    if (request.method === 'GET' && url.pathname.startsWith('/history/text/')) {
+      const hex = url.pathname.slice('/history/text/'.length)
+      if (!/^[0-9a-f]{64}$/.test(hex)) return send(400, 'bad hash')
+      const text = live.text('sha256:' + hex)
+      if (text === undefined) return send(404, 'not found')
+      response.setHeader('Content-Type', 'text/plain; charset=utf-8')
+      return send(200, text)
+    }
     if (request.method === 'GET' && url.pathname.startsWith('/file/')) {
-      const file = decodeURIComponent(url.pathname.slice('/file/'.length))
+      const file = decoded(url.pathname.slice('/file/'.length))
+      if (file === undefined) return send(400, 'bad name')
       const extension = extname(file).toLowerCase()
       const type = FILE_TYPES[extension]
       // The name test keeps the path inside the content folder.
@@ -218,32 +403,72 @@ export function attach(middlewares: Middlewares, host: string | boolean | undefi
       pipeline(createReadStream(path), response, () => {})
       return
     }
-    // The TV and phone follow the current look. These three words never have a file path.
+    const from = url.searchParams.get('from')
+    // The TV and phone follow the current look. These three words never have a file path in the content.
     if (request.method === 'PUT' && url.pathname.startsWith('/session/')) {
       const name = url.pathname.slice('/session/'.length)
-      if (!['scene', 'look/palette', 'look/change'].includes(name)) return send(400, 'bad session name')
+      if (!isSessionName(name)) return send(400, 'bad session name')
+      // The store keeps no label for a session word. A bad label is refused as on each write route.
+      if (!writer()) return
       body(request, 1024).then(
         (value) => {
           if (value && !NAME.test(value)) return send(400, 'bad session value')
-          if (value) session.set(name, value)
-          else session.delete(name)
-          tell({ name, session: value || null, from: url.searchParams.get('from') })
+          try {
+            live.setSession(name, value || null)
+          } catch (error) {
+            return fail(error, 'could not write session')
+          }
+          forget(name)
+          if (value) words = { ...words, [name]: value }
+          tell({ name, session: value || null, from })
           send(204)
         },
         () => send(413, 'too large'),
       )
       return
     }
+    if (request.method === 'PUT' && url.pathname.startsWith('/undo/')) {
+      const n = count(url.pathname.slice('/undo/'.length))
+      if (n === undefined) return send(400, 'bad record')
+      const by = writer()
+      if (!by) return
+      request.resume()
+      let result
+      try {
+        result = live.undo(n, by)
+      } catch (error) {
+        return fail(error, 'could not write entry')
+      }
+      if (result.status !== 'done') {
+        const answers = {
+          'no-record': [404, 'no record'],
+          changed: [409, 'changed'],
+          'not-an-edit': [400, 'not an edit'],
+          'no-text': [410, 'no text'],
+        } as const
+        const [status, text] = answers[result.status]
+        return send(status, text)
+      }
+      const { name } = result.record
+      if (result.text === null) known.texts.delete(name)
+      else known.texts.set(name, result.text)
+      tell({ name, text: result.text, from })
+      return send(204)
+    }
     if (url.pathname.startsWith('/entry/')) {
-      const name = decodeURIComponent(url.pathname.slice('/entry/'.length))
-      if (!NAME.test(name)) return send(400, 'bad name')
+      const name = decoded(url.pathname.slice('/entry/'.length))
+      if (name === undefined || !NAME.test(name)) return send(400, 'bad name')
       const path = contentPath(root, name + EXTENSION)
       if (!path) return send(400, 'bad path')
-      const from = url.searchParams.get('from')
+      if (request.method !== 'PATCH' && request.method !== 'PUT' && request.method !== 'DELETE') return next()
+      const by = writer()
+      if (!by) return
       if (request.method === 'PATCH') {
         // A browser may have missed a file watch event. Check disk again before accepting the edit.
         body(request, MAX_BYTES * 16).then(
           (data) => {
+            let edit: { before: string; after: string; others: [string, unknown][] }
+            let current
             try {
               const { before, after, expected } = JSON.parse(data)
               if (
@@ -255,26 +480,33 @@ export function attach(middlewares: Middlewares, host: string | boolean | undefi
                 after.length > MAX_BYTES
               )
                 return send(400, 'bad edit')
-              const current = readAll(contentDir)
-              if (
-                current.texts.get(name) !== before ||
-                Object.entries(expected).some(([key, text]) => current.texts.get(key) !== text)
-              ) {
-                rescan()
-                return send(409, 'source changed')
-              }
-              const raw = readFileSync(path, 'utf8')
-              if (raw.trim() !== before) return send(409, 'source changed')
-              writeFileSync(
-                path,
-                raw.slice(0, raw.length - raw.trimStart().length) + after.trim() + raw.slice(raw.trimEnd().length),
-              )
-              known.texts.set(name, after.trim())
-              tell({ name, text: after.trim(), from })
-              send(204)
+              edit = { before, after, others: Object.entries(expected) }
+              current = readAll(contentDir)
             } catch {
               return send(400, 'bad edit')
             }
+            const { before, after, others } = edit
+            if (current.texts.get(name) !== before || others.some(([key, text]) => current.texts.get(key) !== text)) {
+              rescan()
+              return send(409, 'source changed')
+            }
+            let result
+            try {
+              // The store checks the texts again inside its lock.
+              // After the check above, each expected value is a string.
+              result = live.editEntry(name, before, after, Object.fromEntries(others) as Record<string, string>, by)
+            } catch (error) {
+              const message = error instanceof Error ? error.message : ''
+              if (message === 'bad text' || message === 'bad name') return send(400, 'bad edit')
+              return fail(error, 'could not write entry')
+            }
+            if (result.status === 'conflict') {
+              rescan()
+              return send(409, 'source changed')
+            }
+            known.texts.set(name, result.text)
+            tell({ name, text: result.text, from })
+            send(204)
           },
           () => send(413, 'too large'),
         )
@@ -284,33 +516,41 @@ export function attach(middlewares: Middlewares, host: string | boolean | undefi
         if (known.media.has(name)) return send(409, 'a media file uses this name')
         body(request).then(
           (text) => {
+            let result
             try {
-              mkdirSync(dirname(path), { recursive: true })
-              writeFileSync(path, text.trim() + '\n', { flag: request.headers['if-none-match'] === '*' ? 'wx' : 'w' })
-            } catch (e) {
-              if ((e as NodeJS.ErrnoException).code === 'EEXIST') return send(412, 'already exists')
-              return send(500, 'could not write entry')
+              result = live.writeEntry(name, text, by, { create: request.headers['if-none-match'] === '*' })
+            } catch (error) {
+              if (error instanceof Error && error.message === 'bad text') return send(400, 'bad text')
+              return fail(error, 'could not write entry')
             }
-            known.texts.set(name, text.trim())
-            tell({ name, text: text.trim(), from })
+            if (result.status === 'exists') return send(412, 'already exists')
+            if (result.status === 'media') return send(409, 'a media file uses this name')
+            const written = result.text ?? text.trim()
+            known.texts.set(name, written)
+            tell({ name, text: written, from })
             send(204)
           },
           () => send(413, 'too large'),
         )
         return
       }
-      if (request.method === 'DELETE') {
-        rmSync(path, { force: true })
-        if (known.texts.delete(name) || session.has(name)) tell({ name, text: null, from })
-        return send(204)
+      let result
+      try {
+        result = live.removeEntry(name, by)
+      } catch (error) {
+        return fail(error, 'could not write entry')
       }
+      if (known.texts.delete(name) || result.removed || Object.hasOwn(words, name)) tell({ name, text: null, from })
+      return send(204)
     }
     next()
   })
   return () => {
     clearTimeout(timer)
+    clearTimeout(sessionTimer)
     clearInterval(ping)
     watcher.close()
+    sessionWatcher?.close()
     for (const listener of listeners) listener.end()
   }
 }

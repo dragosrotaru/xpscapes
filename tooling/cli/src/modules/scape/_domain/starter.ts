@@ -30,7 +30,8 @@ export const STARTER: Readonly<Record<string, string>> = Object.freeze({
 `,
 })
 
-export const GITIGNORE = 'releases/*.scape\n.DS_Store\n'
+/** `.scape-live/` holds the session words and the history of edits of one checkout. A package never holds it. */
+export const GITIGNORE = 'releases/*.scape\n.DS_Store\n.scape-live/\n'
 
 export const MAX_TITLE = 100
 

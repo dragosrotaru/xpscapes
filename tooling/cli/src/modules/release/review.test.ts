@@ -156,7 +156,9 @@ describe('xpscapes verify, after the review', () => {
       manifest: r0.manifest,
       updatedAt: 'x',
     })
-    expect(await theirs(theirRoot, 'sign', '--json')).toBe(0)
+    // The folder of the other owners holds neither the package nor the proof of release 0, so the command
+    // cannot list the changes since it.
+    expect(await theirs(theirRoot, 'sign', '--json', '--allow-unlisted')).toBe(0)
     const trap = JSON.parse(other.takeOut()) as Signed
     expect(trap.sequence).toBe(1)
     const copy = join(t.dir, 'trap')

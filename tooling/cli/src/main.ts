@@ -31,6 +31,10 @@ export const COMMANDS: Readonly<Record<string, Entry>> = {
     summary: 'Play the Scape in this folder while you edit it.',
     load: () => import('./modules/dev/dev.ts'),
   },
+  mcp: {
+    summary: 'Let an AI tool read and change the Scape in this folder through MCP.',
+    load: () => import('./modules/mcp/mcp.ts'),
+  },
   borrow: {
     summary: 'Copy an expression from another Scape and keep a record of its source.',
     load: () => import('./modules/borrow/borrow.ts'),

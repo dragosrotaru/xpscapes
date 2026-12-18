@@ -25,6 +25,8 @@
     "./scape/content": "./src/modules/scape/_services/content.ts",
     "./scape/inventory": "./src/modules/scape/_services/inventory.ts",
     "./scape/assets": "./src/modules/scape/_services/assets.ts",
+    "./live/history": "./src/modules/live/_domain/history.ts",
+    "./live/store": "./src/modules/live/_services/store.ts",
     "./package": "./src/modules/package/_domain/package.ts",
     "./proof": "./src/modules/package/_domain/proof.ts",
     "./ideas": "./src/modules/package/_domain/ideas.ts",
