@@ -50,7 +50,7 @@ Jane signs a change with her recovery key. Each device she adds or adds back sig
 
 Ben needs the updated log to learn that Jane removed a device. Suppose Jane keeps release 5. She also keeps release 3 if the proofs show that release 5 follows release 4 and release 4 follows release 3. A different release 3 on another path gets no approval from this decision.
 
-Explorer checks one proof at a time. If you need a later release to confirm an earlier one, keep the `*.proof.json` files together in one folder. Run `xpscapes verify` with the proof for the earlier release. The client reads the other proofs in that folder.
+To check release 3 in Explorer, open **Later Scape proofs** and select the proofs for releases 4 and 5 together. The order does not matter. If you need a later release to confirm an earlier one, keep the `*.proof.json` files together in one folder. Run `xpscapes verify` with the proof for the earlier release. The client reads the other proofs in that folder.
 
 Jane runs `xpscapes rotate --help`. She uses `--with` for the current recovery key. She lists **every device she wants to keep** and gives the public key for the next recovery with `--recovery`. She must choose a key she has never used as a device key. Her person ID stays the same.
 

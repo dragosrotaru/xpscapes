@@ -1,6 +1,6 @@
 # XP Scapes
 
-[Welcome to XP SCAPES](docs/welcome.md) · [Repository map](INDEX.md) · [How to contribute](CONTRIBUTING.md)
+[Welcome to XP SCAPES](docs/welcome.md) · [5-minute quickstart](docs/quickstart.md) · [Repository map](INDEX.md) · [How to contribute](CONTRIBUTING.md)
 
 A Scape can be a story, an instrument, a game or a living piece of software. You decide the form. [Try an edit in your browser](https://xpscapes.com/explore) or start with the [interactive guide](https://xpscapes.com/docs).
 
@@ -25,7 +25,7 @@ See [the concept](docs/concept.md) for the terms, [the design notes](docs/design
 
 ## Run
 
-Requires Node 24, pnpm and Google Chrome.
+Requires Node 24, pnpm and Google Chrome. Follow the [5-minute quickstart](docs/quickstart.md) for live editing, published Scape worktrees, MCP setup, and signing a standalone `.scape`.
 
 ```bash
 pnpm install
