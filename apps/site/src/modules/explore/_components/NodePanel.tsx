@@ -190,7 +190,9 @@ function Shelf({ venue, props }: { venue: Venue; props: Props }) {
           <bdi>{venue.description}</bdi>
         </p>
       )}
-      <p>Curator signature checked · expires {venue.expires}</p>
+      <p>
+        Issue {venue.sequence + 1} · Curator signature checked · expires {venue.expires}
+      </p>
       <dl>
         <dt>Curator</dt>
         <dd>
@@ -271,9 +273,9 @@ export function NodePanel(props: Props) {
           <span>Discovery</span>
         </summary>
         <p>
-          A venue is a selection of releases signed by a curator. This checks up to 12 listings and their public key
-          logs on this node. Only first issues with a verified signature appear. Check the release and its owner before
-          trusting an author.
+          A venue is a collection of releases. Explorer checks up to 12 collections on this node. It verifies the
+          curator’s signature on every issue, starting with the first. Check each release separately to confirm the
+          author.
         </p>
         {pending ? (
           <button onClick={reset}>Cancel</button>
@@ -287,8 +289,8 @@ export function NodePanel(props: Props) {
           {error && <p className={styles.error}>{error}</p>}
           {data && (
             <p>
-              {data.venues.length} verified first issues · {data.omitted} skipped. Later issues need their original
-              record. Expired or invalid records stay hidden.
+              {data.venues.length} shown · {data.omitted} skipped. Explorer hides expired collections and any history it
+              cannot verify.
             </p>
           )}
         </div>

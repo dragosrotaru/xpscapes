@@ -26,6 +26,7 @@ type VenueItem = {
 }
 export type Venue = {
   id: string
+  sequence: number
   curator: string
   title: string
   description: string
@@ -103,7 +104,16 @@ function time(value: unknown) {
   return ms
 }
 
-async function verifyVenue(row: unknown, log: (person: string) => Promise<LogState>, now: number): Promise<Venue> {
+type Issue = { id: string; venue: Venue }
+type CuratorLog = (person: string) => Promise<LogState>
+
+async function verifyIssue(
+  row: unknown,
+  previous: Issue | undefined,
+  log: CuratorLog,
+  now: number,
+  current: boolean,
+): Promise<Issue> {
   const listing = fields(row)
   const statement = fields(listing.statement)
   const signer = fields(statement.signer)
@@ -120,31 +130,63 @@ async function verifyVenue(row: unknown, log: (person: string) => Promise<LogSta
   })
   if (result.status !== 'valid') return invalid()
 
-  // The endpoint supplies one issue, not its ancestors. A successor alone cannot establish the curator.
   const record = fields(decodeRecord(body))
+  const sequence = previous ? previous.venue.sequence + 1 : 0
   if (
     Object.keys(record).length !== 12 ||
     record.v !== 1 ||
     record.kind !== 'venue' ||
-    record.sequence !== 0 ||
-    record.previous !== null ||
-    record.venue !== null
+    record.sequence !== sequence ||
+    record.previous !== (previous?.id ?? null) ||
+    record.venue !== (previous?.venue.id ?? null)
   )
     return invalid()
-  const venue = 'venue1:' + (await domainSha256('xpscapes:venue1', body))
+  const venue = previous?.venue.id ?? 'venue1:' + (await domainSha256('xpscapes:venue1', body))
   const issue = await recordId('stmt1', body)
   if (listing.id !== issue || fields(listing.record).venue !== venue) return invalid()
   const issued = time(record.issued)
   const expires = time(record.expires)
-  if (issued > now + 900000 || expires <= now || expires <= issued || expires - issued > span || expires - now > span)
-    return invalid()
+  if (issued > now || expires <= issued || expires - issued > span || (current && expires <= now)) return invalid()
   const curator = id(record.curator, person)
+  if (previous && curator !== previous.venue.curator) return invalid()
   const title = text(record.title, 96).trim()
   const description = text(record.description, 512, true)
   const items = itemsOf(record.items, record.maxPerAuthor)
   const head = id(signer.keylog, person)
   if (signerAt(await log(curator), head, key, issue).status !== 'valid') return invalid()
-  return { id: venue, curator, title, description, expires: new Date(expires).toISOString(), items }
+  return {
+    id: issue,
+    venue: { id: venue, sequence, curator, title, description, expires: new Date(expires).toISOString(), items },
+  }
+}
+
+function checkTip(listing: Record<string, unknown>, tip: Record<string, unknown>) {
+  const top = fields(listing.statement)
+  const last = fields(tip.statement)
+  const signer = fields(top.signer)
+  const expected = fields(last.signer)
+  if (
+    listing.id !== tip.id ||
+    fields(listing.record).venue !== fields(tip.record).venue ||
+    top.recordBytesBase64 !== last.recordBytesBase64 ||
+    signer.key !== expected.key ||
+    signer.keylog !== expected.keylog ||
+    signer.signature !== expected.signature
+  )
+    return invalid()
+}
+
+async function verifyVenue(row: unknown, log: CuratorLog, now: number): Promise<Issue> {
+  const listing = fields(row)
+  const history = listing.history
+  if (!Array.isArray(history) || !history.length || history.length > 128) return invalid()
+  checkTip(listing, fields(history.at(-1)))
+  let tip: Issue | undefined
+  // Past issues establish continuity. Only the current shelf must still be active.
+  for (const [index, issue] of history.entries())
+    tip = await verifyIssue(issue, tip, log, now, index === history.length - 1)
+  if (!tip) return invalid()
+  return tip
 }
 
 /** A venue signature proves the curator selected the works. Each release still needs its own verification. */
@@ -159,15 +201,19 @@ export async function readVenues(load: Load, now = Date.now()) {
     logs.set(name, next)
     return next
   }
-  const verified = new Map<string, Venue>()
+  const verified = new Map<string, Issue | null>()
   // Bound both signature checks and the number of same-node identity requests per action.
   for (const row of rows.slice(0, 12)) {
     try {
-      const venue = await verifyVenue(row, log, now)
-      verified.set(venue.id, venue)
+      const issue = await verifyVenue(row, log, now)
+      const venueId = issue.venue.id
+      const seen = verified.get(venueId)
+      // Conflicting listings cannot settle which issue a reader should see.
+      verified.set(venueId, seen === undefined || seen?.id === issue.id ? issue : null)
     } catch (error) {
       if (error instanceof Error && error.name === 'AbortError') throw error
     }
   }
-  return { venues: [...verified.values()], omitted: rows.length - verified.size }
+  const venues = [...verified.values()].flatMap((issue) => (issue ? [issue.venue] : []))
+  return { venues, omitted: rows.length - venues.length }
 }

@@ -320,8 +320,26 @@ curl -fsS http://127.0.0.1:4180/api/v1/catalog`}
           code="node apps/node/deploy/verify-live-node.mjs https://node.example.org NODE_KEY_ID"
         />
         <p>
-          The script checks the health response, the expected node key and a signature. It also reports whether an
-          operator record is available. Check each release separately before you rely on it.
+          The script checks that the node answers a fresh request with the expected key, address and time. It also
+          reports whether the node has an operator record.
+        </p>
+      </details>
+      <details>
+        <summary>How do I check a node and its collections in Explorer?</summary>
+        <p>
+          Connect to the node in <a href="/explore#node">Explorer</a>. Open <strong>Check this node</strong>. Paste the
+          node key you got from the operator and select <strong>Check signature</strong>. Without an expected key, a
+          valid reply only tells you that the server holds the key it sent you.
+        </p>
+        <p>
+          Open <strong>Curated venues</strong> and select <strong>Browse venues</strong>. Think of a venue as a playlist
+          with a signed edit history. Explorer checks each signature against the curator’s public keys. Each update must
+          point to the previous issue. A missing issue breaks the chain.
+        </p>
+        <p>
+          An older issue can expire while the current issue stays active. Explorer checks up to 12 collections and up to
+          128 issues per collection. The curator signs the selection. Open a release to check who signed the work
+          itself.
         </p>
       </details>
       <details>
