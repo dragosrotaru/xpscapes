@@ -7,14 +7,15 @@ Read [INDEX.md](INDEX.md) for the repository map and [the concept](docs/concept.
 - `apps/` holds user-facing apps and services: `apps/site` (Vercel website), `apps/player` (studio, TV output, phone remote, standalone viewer), `apps/vault` (local identity, social, inbox, and private vault app), and `apps/node` (self-hostable Git, mirror, release, and ciphertext node).
 - `packages/` holds shared workspace libraries: `packages/protocol` (`@xpscapes/protocol`), `packages/scape-core` (`@xpscapes/scape-core`), and `packages/plugins` (`@xpscapes/plugins`).
 - `tooling/` holds CLIs: `tooling/cli` (`xpscapes` creator CLI) and `tooling/workspace` (`pnpm work:*` and `git xp` sandbox).
+- `examples/` holds reference Scapes on `main`, starting with `examples/first-light/` (First Light).
 - Inside each app or package, group code by feature under `src/modules/<feature>/` using underscore structural buckets (`_domain/`, `_schemas/`, `_services/`, `_repo/`, `_actions/`, `_components/`, `_constants/`). Keep generic shared utilities in `src/lib/`. Keep domain logic pure (zero I/O or UI imports).
 - Update [INDEX.md](INDEX.md) whenever you add, move, or remove a top-level app, package, tool, or doc.
 
 ## One Scape per published branch
 
-- `main` holds the shared architecture. Keep the starter small. Use it to exercise shared capabilities.
+- `main` holds the shared architecture. Its small starter Scape lives in `examples/first-light/`. Keep the starter small and use it to exercise shared capabilities.
 - Each `origin/scape/<name>` holds one experience. Its commit fixes the player, TypeScript plugins, Lisp, media and title together. Work on the intended Scape commit in its own checkout.
-- Put the piece in `content/` and its title in `scape.pal`. Put a new operation in `packages/plugins/`. Put shared language rules in `packages/scape-core/` and protocol primitives in `packages/protocol/`. Follow the [player rules](apps/player/AGENTS.md) and [manual](docs/apps/player/player.md).
+- On a root-layout Scape branch (`origin/scape/<name>`), put the piece in `content/` and its title in `scape.pal` at the branch root (pass `XPSCAPES_SCAPE=.` when launching the player directly on a root-layout checkout; `pnpm work:open` sets this automatically). On `main`, the starter lives in `examples/first-light/`. Put a new operation in `packages/plugins/`. Put shared language rules in `packages/scape-core/` and protocol primitives in `packages/protocol/`. Follow the [player rules](apps/player/AGENTS.md) and [manual](docs/apps/player/player.md).
 - Keep creative edits on the author's branch. For a reusable change, compare with the common ancestor, extract the smallest shared capability and test it on the starter. Never bring a whole Scape into `main`.
 - [The site](apps/site/README.md) is the Vercel app. Keep public words and artwork in the [brand guide](apps/site/README.md#brand) and [Welcome](docs/welcome.md). Leave [the research](roots/AGENTS.md) in `roots/` unchanged.
 

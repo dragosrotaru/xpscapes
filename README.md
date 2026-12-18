@@ -12,11 +12,11 @@ A Scape can be a story, an instrument, a game or a living piece of software. You
 
 A [portable package](docs/apps/player/viewer.md) lets you share the files you select in one `.scape` file. A separate proof records who approved a release. The recipient needs their own copy of the public keys and approval rules to check it.
 
-`main` is the home of the shared starter. The starter plays **First Light**. Its `swell` word changes the upper oscillator, the rings and the mist together.
+`main` is the home of the shared starter. The starter plays **First Light** from `examples/first-light/`. Its `swell` word changes the upper oscillator, the rings and the mist together.
 
 - [INDEX.md](INDEX.md) maps every app, package, tool, and guide.
-- [scape.pal](scape.pal) names this Scape.
-- [content/](content/) holds its Lisp entries and media. Edit an entry while it plays.
+- [examples/first-light/scape.pal](examples/first-light/scape.pal) names the starter Scape (see [examples/first-light/README.md](examples/first-light/README.md)).
+- [examples/first-light/content/](examples/first-light/content/) holds its Lisp entries and media. Edit an entry while it plays.
 - [apps/](apps/) holds `site` (Vercel website), `player` (live studio and viewer), `vault` (local identity, social, inbox, and vault), and `node` (self-hostable Git and release node).
 - [packages/](packages/) holds `protocol` (`@xpscapes/protocol`), `scape-core` (`@xpscapes/scape-core`), and `plugins` (`@xpscapes/plugins`).
 - [tooling/](tooling/) holds `cli` (`xpscapes`) and `workspace` (`pnpm work:*` and `git xp`).

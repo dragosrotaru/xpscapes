@@ -27,8 +27,9 @@ Creator and repository CLIs.
 
 ## Starter Scape (on `main`)
 
-- [scape.pal](scape.pal) — header for the starter Scape (**First Light**)
-- [content/](content/) — editable `.pal` entries and media for the starter Scape
+- [examples/first-light/README.md](examples/first-light/README.md) — local starter guide and standalone-repository rule for `xpscapes`
+- [examples/first-light/scape.pal](examples/first-light/scape.pal) — header for the starter Scape (**First Light**)
+- [examples/first-light/content/](examples/first-light/content/) — editable `.pal` entries and media for the starter Scape
 
 ## Docs, Brand & Archive
 

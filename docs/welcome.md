@@ -44,7 +44,7 @@ You do not need to write code to work here. A writer, a designer, a DJ and a pro
 
 Start with the [player guide](../README.md#run). Open First Light or choose a [Scape branch](workspaces.md#choose-the-branch). The [player manual](apps/player/player.md) shows how to put the picture on a TV and use a phone as a remote.
 
-Tell an agent “more blue, slower” while a Scape plays. The agent changes files in `content/`. The room changes with them.
+Tell an agent “more blue, slower” while a Scape plays. The agent changes files in `content/` (`examples/first-light/content/` on `main`). The room changes with them.
 
 ## Where it comes from
 

@@ -6,7 +6,7 @@ One Scape includes the player that plays it. Its shared home is `origin/scape/<n
 
 ## In a live Scape
 
-- **Change the Scape through the files in `content/` at the repository root.** A write to a `.pal` file changes the picture or the music with no reload. The music does not stop.
+- **Change the Scape through the files in the active Scape's `content/` folder (`examples/first-light/content/` on `main`, or `content/` at the root of a root-layout Scape branch).** A write to a `.pal` file changes the picture or the music with no reload. The music does not stop.
 - **Do not edit `apps/player/src/`, `packages/scape-core/`, or `packages/plugins/` while the Scape plays.** An edit there loads the two windows again and stops the music.
 - **One small change for each request.** Write the file, then say in one line what changed. Do not explain the code.
 - **Check a fault after a write to the picture.** A picture with a fault does not show, and the old one stays. A wrong layer name or a wrong number of arguments is the usual cause: the table in [docs/apps/player/player.md](../../docs/apps/player/player.md) has each form.

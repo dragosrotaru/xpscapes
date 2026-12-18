@@ -2,7 +2,7 @@
 
 The [player app](../../../apps/player/) lets you edit a Scape while it runs. The control window plays the sound. A second window can show the picture on a TV. A phone can act as a remote. Read [What is a Scape?](../../concept.md) for the terms.
 
-One branch holds the Scape. The server reads the name, language and capabilities from `scape.pal` on startup. A change to a file in `content/` changes the Scape that plays, with no reload. So a person, an editor or an agent can play it. The model comes from Pal ([`roots/pal-ts/`](../../../roots/pal-ts/)): the environment is a folder, and each file is a value.
+One branch holds the Scape. The server reads the name, language and capabilities from `scape.pal` on startup (`examples/first-light/scape.pal` by default on `main`; set `XPSCAPES_SCAPE` to select another folder, such as `XPSCAPES_SCAPE=.` on a root-layout Scape branch). A change to a file in `content/` changes the Scape that plays, with no reload. So a person, an editor or an agent can play it. The model comes from Pal ([`roots/pal-ts/`](../../../roots/pal-ts/)): the environment is a folder, and each file is a value.
 
 ## Run
 
@@ -35,7 +35,7 @@ A program can change the Scape that you work on. It cannot approve a release: on
 
 #### The live folder
 
-The player keeps no state of its own in memory. The texts are the files of `content/`. The session words and the history of edits are the files of `.scape-live/`, beside `scape.pal` and `content/`. In this repository it is `.scape-live/` at the root of the checkout. Each program on this computer can read and change these files too.
+The player keeps no state of its own in memory. The texts are the files of `content/`. The session words and the history of edits are the files of `.scape-live/`, beside `scape.pal` and `content/`. On `main` it is `examples/first-light/.scape-live/`; on a root-layout Scape branch it is `.scape-live/` at the root of the checkout. Each program on this computer can read and change these files too.
 
 | Path                                   | Holds                                                                                         |
 | -------------------------------------- | --------------------------------------------------------------------------------------------- |
@@ -99,7 +99,7 @@ The remote reads the same files as the control window. It has the same instrumen
 
 ## The content folder
 
-- Git tracks `content/` at the root of the repository. The board reads and writes these files. Check `git status` to see changes, including new files. A commit saves a version.
+- Git tracks `content/` at the root of a root-layout Scape branch (and `examples/first-light/content/` for the starter on `main`). The board reads and writes these files. Check `git status` to see changes, including new files. A commit saves a version.
 - Use lower-case file names and extensions in `content/`. For example, name a picture `content/assets/cloud.jpg`.
 - Each `.pal` file is one entry. Its path without `.pal` is its name: `content/sound/filter.pal` is the entry `sound/filter`.
 - Each image file is an entry too: `content/assets/riders.png` is the entry `assets/riders`. The types are PNG, JPG, WebP, SVG and GIF.

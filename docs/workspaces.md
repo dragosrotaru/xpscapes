@@ -47,7 +47,7 @@ Give each session write access only to its own folder and the Git operations it 
 | Work | Command | Result |
 | --- | --- | --- |
 | Open Aurora | `pnpm work:scape aurora` | Check out `scape/aurora` in its own folder. |
-| Make a new Scape | `pnpm work:scape river` | If no local or fetched branch exists, create `scape/river` from the starter. Give it a name in `scape.pal`. |
+| Make a new Scape | `pnpm work:scape river` | If no local or fetched branch exists, create `scape/river` from the starter (`examples/first-light/` on `main`). Give it a name in `scape.pal`. |
 | Start with another Scape | `pnpm work:scape delta --from scape/river` | Create `scape/delta` at the selected commit. An existing branch keeps its history. |
 | Try a change in Aurora | `pnpm work:new bells --from scape/aurora` | Create `work/bells`. Keep the experiment local until its author wants to publish it. |
 | Change the shared player | `pnpm work:check --all` in the architecture checkout | Test the shared change before the owner publishes it. |
@@ -56,11 +56,11 @@ Run `git fetch origin` to see newly published branches. A local Scape branch tak
 
 Inside a `scape/` branch, `work:new` uses that branch by default. For other tasks and new Scapes, the default is the latest fetched `origin/main`. The command fetches it first. With no origin it uses local `main`. Use `--from <ref>` for an explicit branch or commit. A new worktree contains committed files only.
 
-Each worktree has a folder under `~/.codex/worktrees/<task>/<repo>`. Setup installs dependencies with the lockfile. Use `--skip-install` for a docs change. Run `pnpm work:setup` inside a linked checkout to register it or retry an install. Setup leaves `content/` intact.
+Each worktree has a folder under `~/.codex/worktrees/<task>/<repo>`. Setup installs dependencies with the lockfile. Use `--skip-install` for a docs change. Run `pnpm work:setup` inside a linked checkout to register it or retry an install. Setup leaves the Scape's `content/` intact.
 
 ## Share a change
 
-The owner reviews changes to the starter on `main`. A Scape can take a shared change by merging `main` into its own branch. Review conflicts in `scape.pal` and `content/` against the creative intent of that Scape. Keep shared fixes in separate commits so a different branch can take one fix with `git cherry-pick`.
+The owner reviews changes to the starter (`examples/first-light/`) on `main`. A Scape can take a shared change by merging `main` into its own branch. Review conflicts in `scape.pal` and `content/` against the creative intent of that Scape. Keep shared fixes in separate commits so a different branch can take one fix with `git cherry-pick`.
 
 For a Lisp word, copy its definition and dependencies. In a checkout of `scape/inhale`, run `pnpm --dir apps/player --silent scape --entry words/breath --export /tmp/inhale-breath`. Review the files before adding them under `content/` in the receiving checkout. A TypeScript plugin also needs an entry in [packages/plugins/index.ts](../packages/plugins/index.ts). The [plugin guide](../packages/plugins/README.md) gives the interface.
 
@@ -80,7 +80,7 @@ The main checkout uses port 5181. Git lists the linked checkouts. Each registere
 - `pnpm work:list --prs` reads open pull requests with the signed-in GitHub CLI. Use `--json` for tools.
 - `pnpm --silent work:path spatial-audio` prints just the path.
 - `pnpm work:check spatial-audio` runs the workspace tests and the five root checks (`format:check`, `typecheck`, `lint`, `test`, `build`). Add `--site` for only the site checks (`apps/site/`) or `--all` for both.
-- `pnpm work:handoff spatial-audio` prints the checkout, base, commits, Scape name, Git status and result of the check against `origin`. Check for new files under `content/` before a commit.
+- `pnpm work:handoff spatial-audio` prints the checkout, base, commits, Scape name, Git status and result of the check against `origin`. Check for new files under `content/` (or `examples/first-light/content/` on `main`) before a commit.
 
 The commands for opening, checking and handing off default to the current checkout. The task name stays the same if you change editors or models.
 
@@ -170,4 +170,4 @@ Hosted commands use the homelab Bitwarden Secrets Manager launcher. Set `XP_HOME
 
 Run `pnpm work:remove spatial-audio` from another checkout after the owner accepts or discards the work. It keeps the branch and its commits. It refuses a locked worktree, a running preview, a changed branch, unsaved Git changes and unknown ignored files. Installed dependencies and build outputs go with the checkout.
 
-Git tracks the work in `content/`. Commit new files and changes before removal. The ignored live folder `.scape-live/` goes with the checkout. Save it first to keep the session words and the history of edits.
+Git tracks the work in `content/` (`examples/first-light/content/` on `main`). Commit new files and changes before removal. The ignored live folder `.scape-live/` (beside `scape.pal` and `content/`) goes with the checkout. Save it first to keep the session words and the history of edits.

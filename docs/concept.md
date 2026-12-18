@@ -19,7 +19,7 @@ This example shows how the [controls](design.md) work. A Scape can also be a sin
 
 In the shared repository, one published Scape lives on one Git branch, such as `scape/aurora`. The branch name leads to the current version. A commit ID selects one version of the whole tree. A [worktree](workspaces.md) is a folder on your computer where you can edit that version.
 
-The branch contains the work and the software that runs it. The shared architecture lives on `main`. Its small example, **First Light**, exercises the language, plugins and player together. Authors can take different directions on their branches. A change to a branch does not update the other branches.
+The branch contains the work and the software that runs it. The shared architecture lives on `main`. Its small example, **First Light** ([`examples/first-light/`](../examples/first-light/README.md)), exercises the language, plugins and player together. Authors can take different directions on their branches. A change to a branch does not update the other branches.
 
 A **package** is a portable selection of files in one `.scape` file. It can travel without the repository. It has no Git history and does not install the author's player or plugins. A text package uses `book.txt`. A package for the player uses `scape.pal` and selected files from `content/`. Either can include [public ideas](apps/player/ideas.md).
 
@@ -29,11 +29,11 @@ The [player app](../apps/player/) is the software that reads and runs a Scape. I
 
 | What you want to do | Where the change belongs | Example |
 | --- | --- | --- |
-| Use an operation the player already knows | [Content](../content/) | Write a synth patch, define a word or add a recording. |
+| Use an operation the player already knows | [Content](../examples/first-light/content/) | Write a synth patch, define a word or add a recording. |
 | Give the language a new operation | [TypeScript plugins](../packages/plugins/) | Add a new voice or picture layer. Describe its inputs so the player can build controls. |
 | Change a rule that many operations share | [Scape core](../packages/scape-core/) or [player app](../apps/player/) | Change how the reader resolves a name or how the player schedules notes. |
 
-A branch can contain its own interpreter. The interpreter is the program that reads and runs expressions. If you change the meaning of an operation, a different player might give a different result. Declare the language version and the features your work needs in [scape.pal](../scape.pal). Share the source branch if the work needs a custom player.
+A branch can contain its own interpreter. The interpreter is the program that reads and runs expressions. If you change the meaning of an operation, a different player might give a different result. Declare the language version and the features your work needs in [scape.pal](../examples/first-light/scape.pal). Share the source branch if the work needs a custom player.
 
 A patch can use several oscillators. The patch belongs in content. A plugin generates the sound of each oscillator. The player app decides when a note starts. The same files let people use the controls, edit the code or ask an agent to propose a change.
 

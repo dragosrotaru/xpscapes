@@ -17,4 +17,4 @@ Open the address printed by the server in Chrome and press Space. The main check
 
 ## Art files
 
-Git tracks art, sound, models and video under `content/assets/` at the root of each Scape branch. The table "Art" in [docs/apps/player/player.md](../../docs/apps/player/player.md) gives the source and the licence of each file.
+Git tracks art, sound, models and video under `content/assets/` at the root of each Scape branch (or `examples/first-light/content/assets/` for the starter on `main`). The table "Art" in [docs/apps/player/player.md](../../docs/apps/player/player.md) gives the source and the licence of each file.
