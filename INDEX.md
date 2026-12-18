@@ -35,6 +35,7 @@ Creator and repository CLIs.
 - [docs/concept.md](docs/concept.md) — terms, layers, and mental model
 - [docs/design.md](docs/design.md) — how a Lisp expression becomes a control
 - [docs/master-plan.md](docs/master-plan.md) — architecture and security roadmap
+- [docs/phase3-plan.md](docs/phase3-plan.md) — owner-approved Phase 3 design decisions and implementation waves (Waves 3A–3D)
 - [docs/workspaces.md](docs/workspaces.md) — branches, worktrees, checks, handoffs, and Docker sandbox
 - [docs/apps/player/harness.md](docs/apps/player/harness.md) — player language reference, layers, and art table
 - [docs/packages/scape-core/grammar.md](docs/packages/scape-core/grammar.md) — Pal language grammar
