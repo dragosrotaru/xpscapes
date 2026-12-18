@@ -16,6 +16,6 @@
     "types": ["node"],
     "allowImportingTsExtensions": true
   },
-  "include": ["src"],
+  "include": ["src", "build-daemon.ts"],
   "exclude": ["node_modules", "dist", "desktop"]
 }

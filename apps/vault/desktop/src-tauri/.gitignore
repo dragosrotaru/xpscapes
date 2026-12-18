@@ -1,0 +1,4 @@
+# Generated daemon bundle, UI assets, bundled Node sidecar binary, and Cargo build artifacts
+/resources/
+/binaries/
+/target/

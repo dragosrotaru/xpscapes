@@ -1,5 +1,5 @@
 import { createHmac, randomBytes } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
@@ -51,13 +51,20 @@ export type RunningVaultApp = {
   stop(): Promise<void>
 }
 
-const DEFAULT_UI_DIR = join(import.meta.dirname, '..', 'ui')
+function resolveDefaultUiDir(): string {
+  const bundledUi = join(import.meta.dirname, 'ui')
+  if (existsSync(join(bundledUi, 'index.html'))) {
+    return bundledUi
+  }
+  return join(import.meta.dirname, '..', 'ui')
+}
 
 export async function startVaultApp(options: VaultAppOptions = {}): Promise<RunningVaultApp> {
   const homeDir = resolveXpsHome(options.homeDir)
   const host = options.host ?? process.env.XPS_VAULT_HOST ?? '127.0.0.1'
   const port = options.port ?? Number(process.env.XPS_VAULT_PORT ?? 4191)
-  const uiDir = options.uiDir ?? process.env.XPS_VAULT_UI_DIR ?? DEFAULT_UI_DIR
+  const envUiDir = process.env.XPS_VAULT_UI_DIR?.trim() || undefined
+  const uiDir = options.uiDir ?? envUiDir ?? resolveDefaultUiDir()
   const launchSecret = options.launchSecret ?? process.env.XPS_VAULT_LAUNCH_SECRET
   const signer = options.signer ?? opensshSigner
   const csrfToken = randomBytes(32).toString('hex')

@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "start": "node src/server.ts",
+    "build:daemon": "node build-daemon.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

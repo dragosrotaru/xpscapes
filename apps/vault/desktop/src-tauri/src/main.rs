@@ -19,6 +19,14 @@ struct ReadinessLine {
     launch_proof: String,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HealthResponse {
+    ok: bool,
+    app: String,
+    launch_proof: Option<String>,
+}
+
 fn generate_launch_secret() -> String {
     let mut bytes = [0u8; 32];
     let mut f = File::open("/dev/urandom").expect("failed to open /dev/urandom for launch secret");
@@ -46,6 +54,9 @@ fn finder_safe_path() -> String {
 fn resolve_node_binary() -> PathBuf {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
+            #[cfg(target_os = "windows")]
+            let bundled = dir.join("xpscapes-node.exe");
+            #[cfg(not(target_os = "windows"))]
             let bundled = dir.join("xpscapes-node");
             if bundled.is_file() {
                 return bundled;
@@ -90,8 +101,18 @@ fn verify_vault_health(port: u16, expected_proof: &str) -> bool {
     let mut buf = Vec::new();
     let _ = stream.read_to_end(&mut buf);
     let reply = String::from_utf8_lossy(&buf);
-    let expected_field = format!("\"launchProof\":\"{expected_proof}\"");
-    reply.contains("\"xpscapes-vault@1\"") && reply.contains(&expected_field)
+    let Some((head, body)) = reply.split_once("\r\n\r\n") else {
+        return false;
+    };
+    if !head.starts_with("HTTP/1.1 200") && !head.starts_with("HTTP/1.0 200") {
+        return false;
+    }
+    let Ok(parsed) = serde_json::from_str::<HealthResponse>(body.trim()) else {
+        return false;
+    };
+    parsed.ok
+        && parsed.app == "xpscapes-vault@1"
+        && parsed.launch_proof.as_deref() == Some(expected_proof)
 }
 
 /// UX-11: Always spawn a private sidecar on an OS-assigned ephemeral loopback port with a fresh
