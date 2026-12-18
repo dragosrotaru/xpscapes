@@ -613,6 +613,61 @@ export function Security() {
         cannot open those messages.
       </p>
       <details>
+        <summary>Which backup do I need?</summary>
+        <dl>
+          <dt>Keep editing in this browser</dt>
+          <dd>
+            In Explorer, <strong>Save on this device</strong> keeps a version in this browser profile. Clearing site
+            data can erase it.
+          </dd>
+          <dt>Take a Scape to another computer</dt>
+          <dd>
+            Choose <strong>Download draft</strong> for a <code>.scape</code> file. A draft has no owner approval. To
+            check a published release later, keep its original package, its proof and the trust file you checked with
+            the owners. Keep the Git history separately.
+          </dd>
+          <dt>Recover the companion app</dt>
+          <dd>
+            A Vault snapshot copies local records such as your identity log, contacts, inbox, release checkpoints and
+            encrypted keys. It leaves out browser drafts, earlier snapshots and keys on a separate signing device. Keep
+            your Vault passphrases separately.
+          </dd>
+        </dl>
+        <h3>Make and test a Vault snapshot</h3>
+        <ol>
+          <li>
+            In the companion, open <strong>Private Vault</strong>. Under <strong>Local Verified Home Backups</strong>,
+            choose <strong>Create Verified Backup</strong>. Select <strong>Verify SHA-256</strong> beside the new copy.
+          </li>
+          <li>
+            The companion compares each file with the list of hashes in <code>manifest.json</code>. It checks the format
+            of the encrypted key file if one exists. It does not try your passphrase. Anyone who can replace both the
+            files and the list can make them match.
+          </li>
+          <li>
+            Copy the whole snapshot folder, including <code>manifest.json</code> and <code>home</code>, to a second,
+            protected device. The backup stays on the original disk until you copy it. Some records, including contacts,
+            are readable without a passphrase.
+          </li>
+        </ol>
+        <p>
+          To test the copy, stop the companion. From the XP Scapes source folder on macOS or Linux, run each command in
+          order. Replace <code>/media/drive/snapshot</code> with the path to your copy. Use a new, empty folder outside
+          the project for the restored files. Stop if a check fails.
+        </p>
+        <Snippet
+          title="Terminal / check and restore a copy"
+          code={`node apps/vault/src/tools/backup.ts verify "/media/drive/snapshot"
+node apps/vault/src/tools/backup.ts restore "/media/drive/snapshot" "../restored-vault"
+XPSCAPES_HOME="$PWD/../restored-vault" node apps/vault/src/server.ts`}
+        />
+        <p>
+          Open the local address printed in the terminal. Under <strong>Private Vault</strong>, unlock the copy and open
+          a private file you recognize. This checks that the keys work. Stop the test app with Ctrl+C. The folder
+          setting applies only to that run. Your original Vault stays in place.
+        </p>
+      </details>
+      <details>
         <summary>What changes when Jane adds or removes a reader?</summary>
         <p>
           To share the same note with another reader, Jane checks both contacts and selects{' '}
