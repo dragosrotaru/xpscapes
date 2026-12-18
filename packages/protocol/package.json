@@ -11,6 +11,7 @@
     "./testing": "./src/modules/identity/_domain/testing.ts",
     "./record": "./src/modules/release/_domain/record.ts",
     "./release": "./src/modules/release/_domain/release.ts",
+    "./software": "./src/modules/release/_domain/software.ts",
     "./checkpoint": "./src/modules/release/_domain/checkpoint.ts",
     "./policy": "./src/modules/release/_domain/policy.ts",
     "./node/address": "./src/modules/node/_domain/address.ts",
