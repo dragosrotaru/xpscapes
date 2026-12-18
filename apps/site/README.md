@@ -110,7 +110,7 @@ In Mirage, use **Create with AI**. The Mirage editor accepts drafts with words, 
 | [Apollo head](examples/mirage/content/assets/apollo.glb)      | [Apollo Belvedere, KAS353](https://commons.wikimedia.org/wiki/File:Apollo_Belvedere_-_KAS353.stl), Statens Museum for Kunst, Copenhagen. Reduced mesh with baked occlusion. | CC0         |
 | [Desktop](public/mirage.webp) and [phone](public/apollo.webp) | Stills from the WebGL renderer using that scan.                                                                                                                             | Same source |
 
-The [opening recording](examples/mirage/content/assets/intro.mp3) contains dialogue from _The Matrix_. The project owner supplied the file and confirmed permission to publish it with the XP Scapes homepage.
+The [opening recording](examples/mirage/content/assets/intro.mp3) (original file in [originals/](examples/mirage/originals/do-you-believe-in-fate-neo-no-why-not-because-i-don't-like-the-idea-that-i'm-not-in-control-of-my-life.mp3)) contains dialogue from _The Matrix_. The project owner supplied the file and confirmed permission to publish it with the XP Scapes homepage.
 
 ## How a change goes live
 
@@ -118,9 +118,9 @@ Vercel builds the public site from `main`. A push to that branch can change the 
 
 ## Brand
 
-Read [BRAND.md](../../branding/BRAND.md), the [manifesto](../../branding/MANIFESTO.md) and the [record of approved words](../../branding/CHANGELOG.md) before changing public text. Use XP SCAPES in public. The brand kit records the early language. The home page uses the words of its active Scape. The logo and typeface are concepts.
+Read [identity.md](../../docs/brand/identity.md), the [manifesto](../../docs/brand/thesis.md) and the [record of approved words](../../docs/brand/changelog.md) before changing public text. Use XP SCAPES in public. The brand kit records the early language. The home page uses the words of its active Scape. The logo and typeface are concepts.
 
-[The palette](../../branding/brand/tokens.json) supplies the colours for [the site](src/app/globals.css) and [the welcome artwork](../../docs/assets/). Keep those copies in sync. The Markdown brand source and [its HTML version](../../branding/index.html) carry the same words.
+[The palette](public/brand/tokens.json) supplies the colours for [the site](src/app/globals.css) and [the welcome artwork](../../docs/assets/). Keep those copies in sync.
 
 ## Hosting
 

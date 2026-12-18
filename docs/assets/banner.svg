@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 440" width="1280" height="440" role="img" aria-labelledby="t d">
   <title id="t">XP SCAPES</title>
   <desc id="d">REALITY IS A SETTING. Experimental experience studio. XP / WORLDS, XP / LIVE, XP / SIGNAL.</desc>
-  <!-- The colours are a copy of xp-scapes-source/brand/tokens.json. -->
+  <!-- The colours are a copy of apps/site/public/brand/tokens.json. -->
   <defs>
     <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
       <path d="M40 0H0V40" fill="none" stroke="#292B30" stroke-width="1"/>

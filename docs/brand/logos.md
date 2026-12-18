@@ -1,6 +1,6 @@
 # Logo exploration
 
-![Original concept board](concept-board.png)
+![Original concept board](../../apps/site/public/brand/concept-board.png)
 
 Original nine-concept board, retained as the starting point for refinement.
 

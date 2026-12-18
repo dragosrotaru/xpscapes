@@ -2,7 +2,7 @@
 
 > Art that exists because you are there. Art that changes because you participate. Art that cannot be experienced in precisely the same way twice.
 >
-> — from the [manifesto](../branding/MANIFESTO.md)
+> — from the [manifesto](brand/thesis.md)
 
 A Scape can be a narrative, an experience or a living piece of software. Share music, writing, images, ideas or code. Choose how other people can take part. Someone who opens a Scape can make a version of their own.
 
@@ -14,8 +14,8 @@ You do not need to write code to work here. A writer, a designer, a DJ and a pro
 
 | You want to | Start here |
 | --- | --- |
-| Read the idea | The [manifesto](../branding/MANIFESTO.md), then the [concept](concept.md) |
-| See who we are | The [brand bible](../branding/README.md): the name, the colours, the logo concepts |
+| Read the idea | The [manifesto](brand/thesis.md), then the [concept](concept.md) |
+| See who we are | The [brand bible](brand/README.md): the name, the colours, the logo concepts |
 | Play a Scape | [Play a Scape](#play-a-scape), below |
 | Write, design or shape the brand, with no code | [CONTRIBUTING.md](../CONTRIBUTING.md): an AI agent does the technical part for you |
 | Build the player or a Scape | [CONTRIBUTING.md](../CONTRIBUTING.md), then the [player manual](apps/player/player.md) |
@@ -25,15 +25,15 @@ You do not need to write code to work here. A writer, a designer, a DJ and a pro
 
 | | | |
 | --- | --- | --- |
-| <img src="assets/worlds.svg" width="14" height="14" alt=""> **XP / WORLDS** | Interactive browser-based experiences, cinematic RPGs and explorable environments. | [More](../branding/experiences/worlds.md) |
-| <img src="assets/live.svg" width="14" height="14" alt=""> **XP / LIVE** | Immersive parties, DJ sets, raves and physical installations. | [More](../branding/experiences/live.md) |
-| <img src="assets/signal.svg" width="14" height="14" alt=""> **XP / SIGNAL** | Online content, audiovisual broadcasts and experimental digital media. | [More](../branding/experiences/signal.md) |
+| <img src="assets/worlds.svg" width="14" height="14" alt=""> **XP / WORLDS** | Interactive browser-based experiences, cinematic RPGs and explorable environments. | [More](brand/experiences/worlds.md) |
+| <img src="assets/live.svg" width="14" height="14" alt=""> **XP / LIVE** | Immersive parties, DJ sets, raves and physical installations. | [More](brand/experiences/live.md) |
+| <img src="assets/signal.svg" width="14" height="14" alt=""> **XP / SIGNAL** | Online content, audiovisual broadcasts and experimental digital media. | [More](brand/experiences/signal.md) |
 
 ## Find the files
 
 | Room | What is in it |
 | --- | --- |
-| [`branding/`](../branding/) | The brand bible: the manifesto, the identity, the colours, the ideas for experiences |
+| [`docs/brand/`](brand/README.md) | The brand bible: the manifesto, the identity, the ideas for experiences (tokens and artwork in [`apps/site/public/brand/`](../apps/site/public/brand/)) |
 | [`apps/site/`](../apps/site/) | The public website, [xpscapes.com](https://xpscapes.com) |
 | [`apps/player/`](../apps/player/) | The program that plays a Scape, in the browser |
 | [Scape branches](workspaces.md#share-a-branch) | Each branch holds a work and the software that runs it. |
@@ -48,6 +48,6 @@ Tell an agent “more blue, slower” while a Scape plays. The agent changes fil
 
 ## Where it comes from
 
-XP Scapes began with two people, a television and a live performance in a Roman bath house. The [brand bible](../branding/BRAND.md) tells the story.
+XP Scapes began with two people, a television and a live performance in a Roman bath house. The [brand bible](brand/identity.md) tells the story.
 
 Its roots are older. XP SCAPES grows out of Pal, a research project that started in 2019. The core idea of Pal is the core idea of a Scape: the environment is a folder, and each file is a value. The Pal packages and the research notes are in [`roots/`](../roots/).

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 72" width="1280" height="72" role="img" aria-label="XP SCAPES / REALITY IS A SETTING.">
-  <!-- The colours are a copy of xp-scapes-source/brand/tokens.json. -->
+  <!-- The colours are a copy of apps/site/public/brand/tokens.json. -->
   <rect width="1280" height="72" rx="10" fill="#18191D"/>
   <rect x="0" y="66" width="427" height="6" fill="#C1FF00"/>
   <rect x="427" y="66" width="426" height="6" fill="#FF168F"/>

@@ -46,5 +46,5 @@ Creator and repository CLIs.
 - [docs/packages/protocol/policy-change.md](docs/packages/protocol/policy-change.md) — contract for a change of owners: records, checks, the walk from the first policy, and the test vectors
 - [docs/packages/protocol/tree1.md](docs/packages/protocol/tree1.md) — contract for `tree1`, the source tree digest of a release: record, path rules, fold key and Unicode data, Git, copy and tar forms, and the test vectors
 - [docs/tooling/cli.md](docs/tooling/cli.md) — the `xpscapes` tool: keys, identity, releases, drafts of agents and the download
-- [branding/](branding/) — brand tokens, approved manifesto (`MANIFESTO.md`), and visual identity (`BRAND.md`)
+- [docs/brand/](docs/brand/README.md) — brand bible: visual identity (`identity.md`), approved manifesto (`thesis.md`), experience design, and decisions (`changelog.md`); visual assets and design tokens live in [apps/site/public/brand/](apps/site/public/brand/tokens.json)
 - [roots/](roots/AGENTS.md) — historical Pal research archive (read-only; leave unchanged)
