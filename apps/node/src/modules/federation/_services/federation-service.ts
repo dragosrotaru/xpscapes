@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { createRepository, mirror } from '../../../../service.mjs'
 import { encodeBase64, HttpError } from '../../../lib/http.ts'
+import type { GrantsService } from '../../grants/_services/grants-service.ts'
 import { formatAllowedSigners, type StoredIdentity, type WireSignedEntry } from '../../identities/_domain/identity.ts'
 import type { IdentitiesService } from '../../identities/_services/identities-service.ts'
 import { validateHex64, type WireProof } from '../../releases/_domain/release-record.ts'
@@ -101,17 +102,20 @@ export class FederationService {
   private readonly reposRepo: ReposRepo
   private readonly repos: ReposService
   private readonly releases: ReleasesService
+  private readonly grants?: GrantsService
 
   constructor(options: {
     identities: IdentitiesService
     reposRepo: ReposRepo
     repos: ReposService
     releases: ReleasesService
+    grants?: GrantsService
   }) {
     this.identities = options.identities
     this.reposRepo = options.reposRepo
     this.repos = options.repos
     this.releases = options.releases
+    this.grants = options.grants
   }
 
   private async fetchRemoteMeta(cleanPeer: string, cleanRepo: string): Promise<RemoteRepoMeta> {
@@ -234,6 +238,7 @@ export class FederationService {
         )
       }
     } else {
+      this.grants?.assertWriteAllowed({ person: signedMeta.owner, surface: 'public', addRepos: 1 })
       const repoFile = `${cleanRepo}.git`
       const signers = formatAllowedSigners(ownerIdentities)
       createRepository(this.reposRepo.gitDir, repoFile, {

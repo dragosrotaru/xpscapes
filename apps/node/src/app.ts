@@ -15,6 +15,8 @@ import {
   type FederationSyncResult,
 } from './modules/federation/_services/federation-service.ts'
 import { GitHttpService } from './modules/git/_services/git-http.ts'
+import { GrantsRepo } from './modules/grants/_repo/grants-repo.ts'
+import { GrantsService } from './modules/grants/_services/grants-service.ts'
 import { IdentitiesRepo } from './modules/identities/_repo/identities-repo.ts'
 import { IdentitiesService } from './modules/identities/_services/identities-service.ts'
 import { OperatorService } from './modules/operator/_services/operator-service.ts'
@@ -55,6 +57,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
   const releasesRepo = new ReleasesRepo(config.dataDir)
   const expressionsRepo = new ExpressionsRepo(config.dataDir)
   const vaultRepo = new VaultRepo(config.dataDir)
+  const grantsRepo = new GrantsRepo(config.dataDir)
 
   let reposService!: ReposService
   const identitiesService = new IdentitiesService({
@@ -62,9 +65,23 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     requireHardware: config.requireHardware,
     onUpdated: (person) => reposService?.syncOwnerSigners(person),
   })
+  const operatorService = new OperatorService({
+    dataDir: config.dataDir,
+    keyPath: config.nodeKeyPath,
+    identities: identitiesService,
+  })
+  const grantsService = new GrantsService({
+    repo: grantsRepo,
+    operator: operatorService,
+    identities: identitiesService,
+    reposRepo,
+    releasesRepo,
+    requireGrants: config.requireGrants,
+  })
   reposService = new ReposService({
     repo: reposRepo,
     identities: identitiesService,
+    grants: grantsService,
     maxClockSkewMs: config.maxClockSkewMs,
   })
   const expressionsService = new ExpressionsService(expressionsRepo)
@@ -73,15 +90,21 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     repos: reposService,
     identities: identitiesService,
     expressions: expressionsService,
+    grants: grantsService,
     maxPackageBytes: config.maxPackageBytes,
   })
   const vaultService = new VaultService({
     repo: vaultRepo,
     identities: identitiesService,
+    grants: grantsService,
     maxVaultBytes: config.maxVaultBytes,
     maxClockSkewMs: config.maxClockSkewMs,
   })
-  const gitService = new GitHttpService({ reposRepo, maxGitPushBytes: config.maxGitPushBytes })
+  const gitService = new GitHttpService({
+    reposRepo,
+    grants: grantsService,
+    maxGitPushBytes: config.maxGitPushBytes,
+  })
   const catalogService = new CatalogService({
     repos: reposService,
     releases: releasesService,
@@ -93,11 +116,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     reposRepo,
     repos: reposService,
     releases: releasesService,
-  })
-  const operatorService = new OperatorService({
-    dataDir: config.dataDir,
-    keyPath: config.nodeKeyPath,
-    identities: identitiesService,
+    grants: grantsService,
   })
   const writeLimiter = new WriteRateLimiter(config.rateLimitPerMinute)
   const startedAt = Date.now()
@@ -157,11 +176,13 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
           'node-identity-challenge',
           'node-operator-statement',
           'multi-branch-repos',
+          'host-grants',
         ],
         maxPackageBytes: config.maxPackageBytes,
         maxGitPushBytes: config.maxGitPushBytes,
         maxVaultBytes: config.maxVaultBytes,
         requireHardware: config.requireHardware,
+        requireGrants: config.requireGrants,
         maxClockSkewMs: config.maxClockSkewMs,
       })
       return
@@ -190,6 +211,28 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
         sendJson(res, 201, stored)
         return
       }
+    }
+
+    // Friend Hosting Grants (`xpscapes-host-grant@1`) signed offline by the operator's hardware key
+    if (pathname === '/api/v1/grants') {
+      if (req.method === 'GET') {
+        sendJson(res, 200, { requireGrants: config.requireGrants, grants: grantsService.list() })
+        return
+      }
+      if (req.method === 'POST') {
+        const body = await readJsonBody(req, config.maxJsonBytes)
+        const view = await grantsService.register(body)
+        sendJson(res, 201, view)
+        return
+      }
+    }
+    const grantMatch = /^\/api\/v1\/grants\/([^/]+)$/.exec(pathname)
+    if (req.method === 'GET' && grantMatch) {
+      const person = decodeSegment(grantMatch[1]!)
+      const view = grantsService.get(person)
+      if (!view) throw new HttpError(404, 'Hosting grant not found.')
+      sendJson(res, 200, view)
+      return
     }
 
     if (req.method === 'GET' && pathname === '/api/v1/metrics') {

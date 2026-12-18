@@ -9,6 +9,7 @@ import { unpack } from '@xpscapes/scape-core/package'
 import { header } from '@xpscapes/scape-core/scape/header'
 import { decodeBase64Strict, HttpError } from '../../../lib/http.ts'
 import type { ExpressionsService } from '../../expressions/_services/expressions-service.ts'
+import type { GrantsService } from '../../grants/_services/grants-service.ts'
 import type { WireSignedEntry } from '../../identities/_domain/identity.ts'
 import type { IdentitiesService } from '../../identities/_services/identities-service.ts'
 import { allRepoBranches, type RepoBranchTarget, type StoredRepoMeta } from '../../repos/_domain/policy.ts'
@@ -38,6 +39,7 @@ export class ReleasesService {
   private readonly repos: ReposService
   private readonly identities: IdentitiesService
   private readonly expressions: ExpressionsService
+  private readonly grants?: GrantsService
   private readonly maxPackageBytes: number
   private readonly uploadTickets = new Map<string, UploadTicket>()
   private readonly repoLocks = new Map<string, Promise<unknown>>()
@@ -47,12 +49,14 @@ export class ReleasesService {
     repos: ReposService
     identities: IdentitiesService
     expressions: ExpressionsService
+    grants?: GrantsService
     maxPackageBytes: number
   }) {
     this.repo = options.repo
     this.repos = options.repos
     this.identities = options.identities
     this.expressions = options.expressions
+    this.grants = options.grants
     this.maxPackageBytes = options.maxPackageBytes
   }
 
@@ -239,6 +243,7 @@ export class ReleasesService {
     }
     const parsedProof = parseWireProof((body as Record<string, unknown>).proof)
     const { check } = await this.verifyProofAgainstStoredPolicy(meta, parsedProof)
+    this.grants?.assertWriteAllowed({ person: meta.owner, surface: 'public' })
     const manifest = check.manifest!
     const manifestHex = manifest.slice('sha256:'.length)
 
@@ -325,54 +330,63 @@ export class ReleasesService {
       await this.verifyProofAgainstStoredPolicy(meta, parsedProof, expectedManifest)
     }
 
-    const targetPath = this.repo.stagedPackagePath(meta.name, cleanHex)
-    const tempPath = `${targetPath}.tmp.${process.pid}.${randomBytes(8).toString('hex')}`
-    let written = 0
+    const runStage = async (): Promise<{ manifest: string; bytes: number }> => {
+      const allowance = this.grants?.assertWriteAllowed({ person: meta.owner, surface: 'public' })
+      const effectiveMaxBytes = Math.min(
+        this.maxPackageBytes,
+        allowance?.remainingBytes ?? this.maxPackageBytes,
+        allowance?.maxObjectBytes ?? this.maxPackageBytes,
+      )
+      const targetPath = this.repo.stagedPackagePath(meta.name, cleanHex)
+      const tempPath = `${targetPath}.tmp.${process.pid}.${randomBytes(8).toString('hex')}`
+      let written = 0
 
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const out = createWriteStream(tempPath, { mode: 0o644 })
-        let finished = false
-        const fail = (err: Error) => {
-          if (finished) return
-          finished = true
-          req.unpipe(out)
-          out.destroy()
-          reject(err)
-        }
-        req.on('data', (chunk: Buffer) => {
-          if (finished) return
-          written += chunk.byteLength
-          if (written > this.maxPackageBytes) {
-            req.pause()
-            fail(new HttpError(413, `Package exceeds ${this.maxPackageBytes} byte limit.`))
-          }
-        })
-        req.on('error', fail)
-        out.on('error', fail)
-        out.on('finish', () => {
-          if (finished) return
-          finished = true
-          resolve()
-        })
-        req.pipe(out)
-      })
-
-      const buf = readFileSync(tempPath)
-      const ab = new ArrayBuffer(buf.byteLength)
-      const bytes = new Uint8Array(ab)
-      bytes.set(buf)
       try {
-        await unpack(bytes, expectedManifest)
+        await new Promise<void>((resolve, reject) => {
+          const out = createWriteStream(tempPath, { mode: 0o644 })
+          let finished = false
+          const fail = (err: Error) => {
+            if (finished) return
+            finished = true
+            req.unpipe(out)
+            out.destroy()
+            reject(err)
+          }
+          req.on('data', (chunk: Buffer) => {
+            if (finished) return
+            written += chunk.byteLength
+            if (written > effectiveMaxBytes) {
+              req.pause()
+              fail(new HttpError(413, `Package exceeds ${effectiveMaxBytes} byte limit.`))
+            }
+          })
+          req.on('error', fail)
+          out.on('error', fail)
+          out.on('finish', () => {
+            if (finished) return
+            finished = true
+            resolve()
+          })
+          req.pipe(out)
+        })
+
+        const buf = readFileSync(tempPath)
+        const ab = new ArrayBuffer(buf.byteLength)
+        const bytes = new Uint8Array(ab)
+        bytes.set(buf)
+        try {
+          await unpack(bytes, expectedManifest)
+        } catch (error) {
+          throw new HttpError(400, error instanceof Error ? error.message : 'Package unpack or manifest digest failed.')
+        }
+        renameSync(tempPath, targetPath)
+        return { manifest: expectedManifest, bytes: written }
       } catch (error) {
-        throw new HttpError(400, error instanceof Error ? error.message : 'Package unpack or manifest digest failed.')
+        rmSync(tempPath, { force: true })
+        throw error
       }
-      renameSync(tempPath, targetPath)
-      return { manifest: expectedManifest, bytes: written }
-    } catch (error) {
-      rmSync(tempPath, { force: true })
-      throw error
     }
+    return this.grants ? this.grants.withGuestLock(meta.owner, runStage) : runStage()
   }
 
   /** N2: Serialize release writes per repository so concurrent publishes cannot lose updates or create hidden forks. */
@@ -395,7 +409,8 @@ export class ReleasesService {
   async publish(repoName: string, body: unknown): Promise<{ status: 200 | 201; release: StoredReleaseEntry }> {
     const meta = this.repos.get(repoName)
     if (!meta) throw new HttpError(404, `Repository ${repoName} not found.`)
-    return this.withRepoLock(meta.name, () => this.publishLocked(meta, body))
+    const locked = () => this.withRepoLock(meta.name, () => this.publishLocked(meta, body))
+    return this.grants ? this.grants.withGuestLock(meta.owner, locked) : locked()
   }
 
   private async publishLocked(
@@ -465,6 +480,13 @@ export class ReleasesService {
     } catch (error) {
       throw new HttpError(400, error instanceof Error ? error.message : 'Package verification failed.')
     }
+
+    this.grants?.assertWriteAllowed({
+      person: meta.owner,
+      surface: 'public',
+      addBytes: packageBytes.byteLength,
+      objectBytes: packageBytes.byteLength,
+    })
 
     const scapePalBytes = unpacked.files.get('scape.pal')
     let title = meta.name

@@ -22,6 +22,8 @@ export type NodeConfig = {
   readonly tlsKeyPath?: string
   /** Path to the node's Ed25519 private key PEM; MUST reside outside `dataDir`. */
   readonly nodeKeyPath?: string
+  /** Require an active operator-signed Friend Hosting Grant (`xpscapes-host-grant@1`) for non-operator writes. */
+  readonly requireGrants: boolean
 }
 
 export const DEFAULT_MAX_JSON_BYTES = 16 * 1024 * 1024
@@ -60,5 +62,6 @@ export function resolveNodeConfig(partial: Partial<NodeConfig> = {}): NodeConfig
     tlsCertPath: partial.tlsCertPath ?? process.env.XPS_NODE_TLS_CERT,
     tlsKeyPath: partial.tlsKeyPath ?? process.env.XPS_NODE_TLS_KEY,
     nodeKeyPath: partial.nodeKeyPath ?? process.env.XPS_NODE_KEY_PATH,
+    requireGrants: partial.requireGrants ?? process.env.XPS_NODE_REQUIRE_GRANTS === '1',
   }
 }

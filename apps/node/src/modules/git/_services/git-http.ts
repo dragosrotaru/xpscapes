@@ -3,6 +3,8 @@ import { createReadStream, existsSync, realpathSync, statSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join, sep } from 'node:path'
 import { Transform } from 'node:stream'
+import { HttpError } from '../../../lib/http.ts'
+import type { GrantsService } from '../../grants/_services/grants-service.ts'
 import type { ReposRepo } from '../../repos/_repo/repos-repo.ts'
 
 const GIT_BACKEND = join(execFileSync('git', ['--exec-path'], { encoding: 'utf8' }).trim(), 'git-http-backend')
@@ -12,14 +14,16 @@ const DUMB_HTTP_ALLOWED_RE =
 
 export class GitHttpService {
   private readonly reposRepo: ReposRepo
+  private readonly grants?: GrantsService
   private readonly maxGitPushBytes: number
 
-  constructor(options: { reposRepo: ReposRepo; maxGitPushBytes: number }) {
+  constructor(options: { reposRepo: ReposRepo; grants?: GrantsService; maxGitPushBytes: number }) {
     this.reposRepo = options.reposRepo
+    this.grants = options.grants
     this.maxGitPushBytes = options.maxGitPushBytes
   }
 
-  /** Smart HTTP Git backend mounted at `/git/<name>.git/*` with strict push body size cap. */
+  /** Smart HTTP Git backend mounted at `/git/<name>.git/*` with strict push body size & hosting grant quota caps. */
   handleSmartHttp(req: IncomingMessage, res: ServerResponse, subPath: string, query: string): void {
     const repoSegment = subPath.split('/')[1] ?? ''
     if (!REPO_SEGMENT_RE.test(repoSegment) || !existsSync(join(this.reposRepo.gitDir, repoSegment))) {
@@ -28,8 +32,32 @@ export class GitHttpService {
       return
     }
 
+    let effectivePushLimit = this.maxGitPushBytes
+    const isReceivePack = subPath.endsWith('/git-receive-pack') || query.includes('service=git-receive-pack')
+    if (isReceivePack && this.grants) {
+      const repoName = repoSegment.slice(0, -'.git'.length)
+      const meta = this.reposRepo.get(repoName)
+      if (meta) {
+        try {
+          const allowance = this.grants.assertWriteAllowed({ person: meta.owner, surface: 'public' })
+          effectivePushLimit = Math.min(
+            this.maxGitPushBytes,
+            allowance.remainingBytes ?? this.maxGitPushBytes,
+            allowance.maxObjectBytes ?? this.maxGitPushBytes,
+          )
+        } catch (error) {
+          if (error instanceof HttpError) {
+            res.statusCode = error.status
+            res.end(error.message)
+            return
+          }
+          throw error
+        }
+      }
+    }
+
     const declaredLength = Number(req.headers['content-length'] ?? 0)
-    if (Number.isFinite(declaredLength) && declaredLength > this.maxGitPushBytes) {
+    if (Number.isFinite(declaredLength) && declaredLength > effectivePushLimit) {
       res.statusCode = 413
       res.end('git push body too large')
       return
@@ -52,7 +80,7 @@ export class GitHttpService {
 
     let received = 0
     let abortedForSize = false
-    const limit = this.maxGitPushBytes
+    const limit = effectivePushLimit
     const limiter = new Transform({
       transform(chunk: Buffer, _enc, cb) {
         received += chunk.byteLength
