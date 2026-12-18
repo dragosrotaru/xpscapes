@@ -34,6 +34,8 @@ Creator and repository CLIs.
 ## Docs, Brand & Archive
 
 - [docs/welcome.md](docs/welcome.md) — first-visit introduction to XP Scapes
+- [docs/manifesto.md](docs/manifesto.md) — single-source public manifesto rendered at `xpscapes.com/manifesto`
+- [docs/guide/](docs/guide/01-overview.md) — single-source 16-chapter user guide (`01-overview.md`–`16-reference.md`) rendered at `xpscapes.com/docs`
 - [docs/concept.md](docs/concept.md) — terms, layers, and mental model
 - [docs/architecture.md](docs/architecture.md) — system architecture diagrams, trust boundaries, protocol flows, and deployment topology
 - [docs/capabilities-delta.md](docs/capabilities-delta.md) — audit of all 15 `origin/scape/*` branches and top shared platform capabilities
