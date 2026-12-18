@@ -1,6 +1,8 @@
 import { resolve } from 'node:path'
 import { nodeOrigin } from '@xpscapes/protocol/node/address'
 
+export type TrustProxyMode = 'none' | 'forwarded' | 'cloudflare'
+
 export type NodeConfig = {
   readonly dataDir: string
   readonly host: string
@@ -18,6 +20,8 @@ export type NodeConfig = {
   readonly maxClockSkewMs: number
   /** Per-IP write requests (POST/PUT) allowed per minute; 0 disables rate limiting (default 120). */
   readonly rateLimitPerMinute: number
+  /** Reverse-proxy client-IP trust mode for rate limiting ('none' | 'forwarded' | 'cloudflare'; default 'none'). */
+  readonly trustProxy: TrustProxyMode
   readonly tlsCertPath?: string
   readonly tlsKeyPath?: string
   /** Path to the node's Ed25519 private key PEM; MUST reside outside `dataDir`. */
@@ -35,6 +39,21 @@ export const DEFAULT_MAX_GIT_PUSH_BYTES = 256 * 1024 * 1024
 export const DEFAULT_MAX_CLOCK_SKEW_MS = 15 * 60 * 1000
 export const DEFAULT_RATE_LIMIT_PER_MINUTE = 120
 
+export function parseTrustProxyMode(raw: string | undefined): TrustProxyMode {
+  const normalized = (raw ?? 'none').trim().toLowerCase()
+  if (normalized === '' || normalized === 'none') return 'none'
+  if (normalized === 'forwarded' || normalized === 'cloudflare') return normalized
+  throw new Error(`Invalid XPS_NODE_TRUST_PROXY "${raw}". Expected "none", "forwarded", or "cloudflare".`)
+}
+
+function parseNonNegativeInt(raw: number | string | undefined, fallback: number, name: string): number {
+  const value = raw === undefined || raw === '' ? fallback : Number(raw)
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`Invalid ${name} "${String(raw)}". Expected a non-negative integer.`)
+  }
+  return value
+}
+
 export function normalizeNodeOrigin(raw: string): string {
   try {
     return nodeOrigin(raw, { allowPlainHttp: true })
@@ -47,10 +66,14 @@ export function normalizeNodeOrigin(raw: string): string {
 
 export function resolveNodeConfig(partial: Partial<NodeConfig> = {}): NodeConfig {
   const rawOrigin = partial.origin ?? process.env.XPS_NODE_ORIGIN
+  const port = parseNonNegativeInt(partial.port ?? process.env.XPS_NODE_PORT, 4180, 'XPS_NODE_PORT')
+  if (port > 65_535) {
+    throw new Error(`Invalid XPS_NODE_PORT "${port}". Expected 0..65535.`)
+  }
   return {
     dataDir: resolve(partial.dataDir ?? process.env.XPS_NODE_DATA ?? './node-data'),
     host: partial.host ?? process.env.XPS_NODE_HOST ?? '127.0.0.1',
-    port: partial.port ?? Number(process.env.XPS_NODE_PORT ?? 4180),
+    port,
     origin: rawOrigin ? normalizeNodeOrigin(rawOrigin) : undefined,
     corsOrigin: partial.corsOrigin ?? process.env.XPS_NODE_CORS ?? '*',
     maxJsonBytes: partial.maxJsonBytes ?? DEFAULT_MAX_JSON_BYTES,
@@ -59,8 +82,12 @@ export function resolveNodeConfig(partial: Partial<NodeConfig> = {}): NodeConfig
     maxGitPushBytes: partial.maxGitPushBytes ?? DEFAULT_MAX_GIT_PUSH_BYTES,
     requireHardware: partial.requireHardware ?? process.env.XPS_NODE_ALLOW_SOFTWARE_KEYS !== '1',
     maxClockSkewMs: partial.maxClockSkewMs ?? DEFAULT_MAX_CLOCK_SKEW_MS,
-    rateLimitPerMinute:
-      partial.rateLimitPerMinute ?? Number(process.env.XPS_NODE_RATE_LIMIT ?? DEFAULT_RATE_LIMIT_PER_MINUTE),
+    rateLimitPerMinute: parseNonNegativeInt(
+      partial.rateLimitPerMinute ?? process.env.XPS_NODE_RATE_LIMIT,
+      DEFAULT_RATE_LIMIT_PER_MINUTE,
+      'XPS_NODE_RATE_LIMIT',
+    ),
+    trustProxy: partial.trustProxy ?? parseTrustProxyMode(process.env.XPS_NODE_TRUST_PROXY),
     tlsCertPath: partial.tlsCertPath ?? process.env.XPS_NODE_TLS_CERT,
     tlsKeyPath: partial.tlsKeyPath ?? process.env.XPS_NODE_TLS_KEY,
     nodeKeyPath: partial.nodeKeyPath ?? process.env.XPS_NODE_KEY_PATH,

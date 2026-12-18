@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net'
 import { ensureDir, safeJoin } from './lib/atomic-fs.ts'
 import { normalizeNodeOrigin, resolveNodeConfig, type NodeConfig } from './lib/config.ts'
 import { applySecurityHeaders, HttpError, readJsonBody, sendBytes, sendJson } from './lib/http.ts'
-import { WriteRateLimiter } from './lib/rate-limit.ts'
+import { resolveClientIp, WriteRateLimiter } from './lib/rate-limit.ts'
 import { CatalogService } from './modules/catalog/_services/catalog-service.ts'
 import { ExpressionsRepo } from './modules/expressions/_repo/expressions-repo.ts'
 import { ExpressionsService } from './modules/expressions/_services/expressions-service.ts'
@@ -162,7 +162,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
 
     if (req.method === 'POST' || req.method === 'PUT') {
       stats.writes += 1
-      const clientIp = req.socket.remoteAddress ?? 'unknown'
+      const clientIp = resolveClientIp(req, config.trustProxy)
       const limitCheck = writeLimiter.check(clientIp)
       if (!limitCheck.allowed) {
         stats.rateLimited += 1

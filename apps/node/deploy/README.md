@@ -11,6 +11,7 @@ Read [HOSTING_POLICY.md](HOSTING_POLICY.md) before you mirror other people's rep
 - Set `XPS_NODE_OPERATOR=keylog1:<your-person-id>` on first launch so a stranger cannot claim `POST /api/v1/operator` before you do (`HG-1`).
 - Never place your personal hardware signing key or recovery key on a server.
 - For private friend hosting (homelab), set `XPS_NODE_REQUIRE_GRANTS=1` and issue offline hardware-signed Friend Hosting Grants (`xpscapes-host-grant@1`, simulation defaults: `512 MiB`, `16 repos`, `90 days`, `14-day` read-only grace).
+- **Per-IP Rate Limiting Behind Proxies:** `XPS_NODE_TRUST_PROXY` defaults to `none` (ignores forwarded headers). The compose templates set `forwarded` behind Caddy (uses the rightmost `X-Forwarded-For` entry) and `cloudflare` behind Cloudflare Tunnel (uses `CF-Connecting-IP`). Never enable `XPS_NODE_TRUST_PROXY` if port `4180` is reachable directly from the internet.
 - **Provider Independence for `K = 3` Quorum:** Do not place two seed nodes behind the same Cloudflare proxy/CDN account when counting them as independent `K = 3` sources. Keep the GCP node direct behind Caddy TLS (Option 2) while the homelab uses Cloudflare Tunnel (Option 1).
 
 ---
