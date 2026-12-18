@@ -70,10 +70,12 @@ export function SaveVersion({
 export function Drafts({
   open,
   onRemove,
+  onList,
   revision,
 }: {
   open: (info: DraftInfo) => void
   onRemove: (id: string) => void
+  onList: (rows: DraftInfo[]) => void
   revision: number
 }) {
   const [expanded, expand] = useState(false)
@@ -90,7 +92,10 @@ export function Drafts({
     confirm(undefined)
     try {
       const rows = await listDrafts()
-      if (key === request.current) setItems(rows)
+      if (key === request.current) {
+        setItems(rows)
+        onList(rows)
+      }
     } catch (cause) {
       if (key === request.current) report(storageMessage(cause))
     } finally {

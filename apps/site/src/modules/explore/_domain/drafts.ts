@@ -21,6 +21,13 @@ export function draftInfo(id: string, name: string, size: number, savedAt: numbe
   return { id, name: name.trim(), size, savedAt }
 }
 
+// A refresh can reveal a deletion in another tab. A listing alone cannot prove we
+// saved or opened any of the other versions.
+export function retainSaved(known: ReadonlySet<string>, rows: DraftInfo[]) {
+  const listed = new Set(rows.map((row) => row.id))
+  return new Set([...known].filter((id) => listed.has(id)))
+}
+
 // Never copy an inspection, file name, source URL, trust decision or proof into browser storage.
 export function draftCopy(id: string, name: string, file: File, now: number) {
   const info = draftInfo(id, name, file.size, now)

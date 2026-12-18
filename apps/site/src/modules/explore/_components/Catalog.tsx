@@ -4,8 +4,8 @@ import { Icon } from '@/app/Icons'
 import { Player, type Selection } from '@/modules/player/_components/Player'
 import type { Release, ListedPart } from '../_services/catalog'
 import { Drafts } from './Drafts'
-import { loadDraft, storageMessage } from '../_repo/drafts'
-import type { DraftInfo } from '../_domain/drafts'
+import { loadDraft, stillStored, storageMessage } from '../_repo/drafts'
+import { retainSaved, type DraftInfo } from '../_domain/drafts'
 import { Create } from './Create'
 import type { Draft, Inspection } from '../_services/inspect'
 import Explorer from './Explorer'
@@ -37,6 +37,7 @@ export function Catalog() {
     refresh((n) => n + 1)
   }
   function removedVersion(id: string) {
+    if (work === id) edits.current++
     remember((previous) => {
       const next = new Set(previous)
       next.delete(id)
@@ -64,8 +65,15 @@ export function Catalog() {
     cancel()
     const current = selection.current
     const before = edits.current
-    function opened(source: LocalOrNode, original: Inspection) {
+    async function opened(source: LocalOrNode, original: Inspection) {
       if (current !== selection.current) return
+      if (work && saved.has(work)) {
+        sample(true)
+        const kept = await stillStored(work)
+        if (current !== selection.current) return
+        sample(false)
+        if (!kept) removedVersion(work)
+      }
       // A slow file read must not replace an edit made after the visitor chose to open it.
       if (edits.current !== before) {
         ask(request)
@@ -170,7 +178,12 @@ export function Catalog() {
           Start a Scape or open an existing one. Save a version in this browser or download a copy before closing the
           tab.
         </p>
-        <Drafts open={(info) => requestFile({ saved: info })} revision={revision} onRemove={removedVersion} />
+        <Drafts
+          open={(info) => requestFile({ saved: info })}
+          revision={revision}
+          onRemove={removedVersion}
+          onList={(rows) => remember((known) => retainSaved(known, rows))}
+        />
         {creating && (
           <Create
             submit={(draft) => requestFile({ draft })}

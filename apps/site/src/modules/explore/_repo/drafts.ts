@@ -59,6 +59,20 @@ export async function loadDraft(info: DraftInfo) {
   const body: unknown = await transact(['packages'], 'readonly', (tx) => tx.objectStore('packages').get(info.id))
   return reopenDraft(info, body)
 }
+// Check both records before closing the only open copy. Another tab may have
+// removed them even when the saved list has not been refreshed.
+export async function stillStored(id: string) {
+  try {
+    const info: DraftInfo | undefined = await transact(['drafts'], 'readonly', (tx) => tx.objectStore('drafts').get(id))
+    if (!info || info.id !== id) return false
+    await loadDraft(info)
+    return true
+  } catch {
+    // If storage is unavailable, ask before discarding work.
+    return false
+  }
+}
+
 export async function removeDraft(id: string) {
   await transact(['drafts', 'packages'], 'readwrite', (tx) => {
     tx.objectStore('packages').delete(id)

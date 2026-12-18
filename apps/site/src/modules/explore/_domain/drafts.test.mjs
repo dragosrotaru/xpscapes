@@ -1,10 +1,19 @@
 import test from 'node:test'
 import { deepEqual, equal, ok, rejects, throws } from 'node:assert/strict'
-import { draftCopy, draftInfo, reopenDraft } from './drafts.ts'
+import { draftCopy, draftInfo, reopenDraft, retainSaved } from './drafts.ts'
 import { storageMessage } from '../_repo/drafts.ts'
 import { createDraft, examine, packageFile } from '../_services/inspect.ts'
 import { archive, iris } from '../../docs/_domain/iris.ts'
 import sample from '../../docs/_domain/sample.json' with { type: 'json' }
+
+test('refresh discards stale save claims without trusting unrelated listings', () => {
+  const ids = ['a', 'b', 'c'].map((char) => 'sha256:' + char.repeat(64))
+  const known = new Set(ids.slice(0, 2))
+  const listed = ids.slice(1).map((id) => draftInfo(id, 'Version', 100, 123))
+  deepEqual([...retainSaved(known, listed)], [ids[1]])
+  deepEqual([...retainSaved(known, [])], [])
+  deepEqual([...known], ids.slice(0, 2))
+})
 
 const json = (value) => new File([JSON.stringify(value)], 'record.json')
 test('a saved signed Scape reopens with the same bytes and no retained approval or filename', async () => {
