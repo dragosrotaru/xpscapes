@@ -7,6 +7,7 @@ import { keyLine, verifyLog } from '@xpscapes/protocol/keylog'
 import { policyId, policyOrder } from '@xpscapes/protocol/policy'
 import { encodeRecord, recordId } from '@xpscapes/protocol/record'
 import { encodeRelease, RELEASE_NAMESPACE, type Release } from '@xpscapes/protocol/release'
+import { readWorkTree } from '@xpscapes/protocol/tree-git'
 import { encodeRotation, joinBytes, ROTATION_NAMESPACE, slotOf, type PolicyRotation } from '@xpscapes/protocol/rotation'
 import { inception, rotation, testKey } from '@xpscapes/protocol/testing'
 import { generateVaultKeyPair, sealVaultObject } from '@xpscapes/protocol/vault'
@@ -147,6 +148,7 @@ describe('node expressions ?summary=1 and SHA-256 verified backup/restore', () =
     expect((await runGit(src, ['add', 'scape.pal'])).status).toBe(0)
     expect((await runGit(src, ['commit', '-m', 'Aurora'])).status).toBe(0)
     const commitId = (await runGit(src, ['rev-parse', 'HEAD'])).stdout.trim()
+    const sourceTree = (await readWorkTree(src, commitId)).tree
     expect((await runGit(src, ['push', '--signed', `${nodeA.url}/git/aurora.git`, 'main'])).status).toBe(0)
 
     const enc = new TextEncoder()
@@ -162,6 +164,7 @@ describe('node expressions ?summary=1 and SHA-256 verified backup/restore', () =
       project,
       branch: releaseBranch,
       commit: { algorithm: 'sha1', id: commitId },
+      sourceTree,
       manifest: pkg.id,
       previous: null,
       sequence: 0,

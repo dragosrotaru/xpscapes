@@ -8,6 +8,7 @@ import { keyLine, verifyLog, type Signed } from '@xpscapes/protocol/keylog'
 import { policyId } from '@xpscapes/protocol/policy'
 import { encodeRecord } from '@xpscapes/protocol/record'
 import { encodeRelease, RELEASE_NAMESPACE } from '@xpscapes/protocol/release'
+import { readWorkTree } from '@xpscapes/protocol/tree-git'
 import { inception, testKey } from '@xpscapes/protocol/testing'
 import { pack } from '@xpscapes/scape-core/package'
 import { afterAll, describe, expect, it, vi } from 'vitest'
@@ -296,6 +297,7 @@ describe('Wave 3B-2 Signed Node Registry strict expiry and Layered Verifying CAS
     expect((await runGit(srcDir, ['add', 'scape.pal'])).status).toBe(0)
     expect((await runGit(srcDir, ['commit', '-m', 'init'])).status).toBe(0)
     const commitId = (await runGit(srcDir, ['rev-parse', 'HEAD'])).stdout.trim()
+    const sourceTree = (await readWorkTree(srcDir, commitId)).tree
     expect((await runGit(srcDir, ['push', '--signed', `${node1.url}/git/cas-failover.git`, 'main'])).status).toBe(0)
 
     const enc = new TextEncoder()
@@ -311,6 +313,7 @@ describe('Wave 3B-2 Signed Node Registry strict expiry and Layered Verifying CAS
       project,
       branch: 'branch1:main',
       commit: { algorithm: 'sha1', id: commitId },
+      sourceTree,
       manifest: pkg.id,
       previous: null,
       sequence: 0,

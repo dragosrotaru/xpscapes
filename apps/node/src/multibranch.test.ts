@@ -8,6 +8,7 @@ import { keyLine, verifyLog, type Signed } from '@xpscapes/protocol/keylog'
 import { policyId } from '@xpscapes/protocol/policy'
 import { encodeRecord } from '@xpscapes/protocol/record'
 import { encodeRelease, RELEASE_NAMESPACE, type OwnerPolicy, type Release } from '@xpscapes/protocol/release'
+import { readWorkTree } from '@xpscapes/protocol/tree-git'
 import { inception, testKey, type TestKey } from '@xpscapes/protocol/testing'
 import { pack } from '@xpscapes/scape-core/package'
 import { afterAll, describe, expect, it, vi } from 'vitest'
@@ -306,6 +307,8 @@ describe('Wave 3B-2 multi-branch repositories, per-branch release chains, and mu
     // 6. Publish independent seq=0 release on `main` (Alice) AND seq=0 release on `scape/first-light` (Bob)!
     const mainPkg = await makeScapePackage('Core Starter', 'pulse', '0.25')
     const scapePkg = await makeScapePackage('First Light', 'glow', '0.40')
+    const mainTree = (await readWorkTree(mainWork.dir, mainWork.commitId)).tree
+    const scapeTree = (await readWorkTree(scapeWork.dir, scapeWork.commitId)).tree
 
     const mainRelease: Release = {
       v: 1,
@@ -316,6 +319,7 @@ describe('Wave 3B-2 multi-branch repositories, per-branch release chains, and mu
       previous: null,
       manifest: mainPkg.id,
       commit: { algorithm: 'sha1', id: mainWork.commitId },
+      sourceTree: mainTree,
       policy: mainPolicy.id,
       signers: [{ person: alice.person, keylog: alice.head }],
     }
@@ -349,6 +353,7 @@ describe('Wave 3B-2 multi-branch repositories, per-branch release chains, and mu
       previous: null,
       manifest: scapePkg.id,
       commit: { algorithm: 'sha1', id: mainWork.commitId },
+      sourceTree: mainTree,
       policy: bobPolicy.id,
       signers: [{ person: bob.person, keylog: bob.head }],
     }
@@ -382,6 +387,7 @@ describe('Wave 3B-2 multi-branch repositories, per-branch release chains, and mu
       previous: null,
       manifest: scapePkg.id,
       commit: { algorithm: 'sha1', id: scapeWork.commitId },
+      sourceTree: scapeTree,
       policy: bobPolicy.id,
       signers: [{ person: bob.person, keylog: bob.head }],
     }

@@ -8,6 +8,7 @@ import { keyLine, verifyLog, type Signed } from '@xpscapes/protocol/keylog'
 import { policyId } from '@xpscapes/protocol/policy'
 import { encodeRecord } from '@xpscapes/protocol/record'
 import { encodeRelease, RELEASE_NAMESPACE, type OwnerPolicy } from '@xpscapes/protocol/release'
+import { readWorkTree } from '@xpscapes/protocol/tree-git'
 import { inception, testKey } from '@xpscapes/protocol/testing'
 import { pack } from '@xpscapes/scape-core/package'
 import { afterAll, describe, expect, it, vi } from 'vitest'
@@ -154,6 +155,7 @@ describe('Vault Signed Node Registry, Ed25519 nodeKey probe, Hedged Parallel K=3
     await runGit(srcDir, ['add', '.'])
     await runGit(srcDir, ['commit', '-m', 'init'])
     const commitId = (await runGit(srcDir, ['rev-parse', 'HEAD'])).stdout.trim()
+    const sourceTree = (await readWorkTree(srcDir, commitId)).tree
     expect((await runGit(srcDir, ['push', '--signed', `${node1.url}/git/aurora-k3.git`, 'main'])).status).toBe(0)
 
     const enc = new TextEncoder()
@@ -169,6 +171,7 @@ describe('Vault Signed Node Registry, Ed25519 nodeKey probe, Hedged Parallel K=3
       project: 'proj-aurora-k3',
       branch: 'main',
       commit: { algorithm: 'sha1', id: commitId },
+      sourceTree,
       manifest: pkg.id,
       previous: null,
       sequence: 0,

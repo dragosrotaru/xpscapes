@@ -355,7 +355,7 @@ Where the rules do not decide, the second reader chooses so, and a reader of the
 - `xpscapes verify --source <dir>` computes it on request, from a clone or a copy.
 - The node must compute it when it accepts a release, after it finds that the commit is in the branch. It holds the objects, so it calls `readBareRepository(bareDir, commit.id, { algorithm })`. It must refuse a release with no `sourceTree`, a fault of the paths, or another digest: `The release names the source tree <want>, and commit <id> gives <got>.` It never fetches an object to compute the digest. The publisher of the companion app does the same when it holds a bare repository.
 
-The node of this repository does not compute the digest yet.
+The node computes and verifies `sourceTree` for every accepted release.
 
 ### The companion app
 
@@ -373,7 +373,7 @@ The site shows the commit and `sourceTree` of a verified release with the label 
 
 `openRelease` of scape-core passes no expected `sourceTree`. A later client that fetches the source of a release (a clone, an update of the tool, a mirror) computes the digest with the Git reader and refuses another digest.
 
-The site and the companion app show the digest today with the label `Source tree`. The check of an archive on the site is not built yet.
+The site and the companion app show `sourceTree` with the label `Source tree (named by the owners, not checked here)`, and the site compares an uncompressed tar archive against it offline.
 
 ## Test vectors and the second reader
 

@@ -7,6 +7,7 @@ import { keyLine, verifyLog, type Signed } from '@xpscapes/protocol/keylog'
 import { policyId } from '@xpscapes/protocol/policy'
 import { encodeRecord } from '@xpscapes/protocol/record'
 import { encodeRelease, RELEASE_NAMESPACE, type Release } from '@xpscapes/protocol/release'
+import { readWorkTree } from '@xpscapes/protocol/tree-git'
 import { inception, testKey, type TestKey } from '@xpscapes/protocol/testing'
 import { pack } from '@xpscapes/scape-core/package'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -265,6 +266,7 @@ describe('apps/vault local companion & end-to-end node integration', () => {
     expect((await runGit(srcDir, ['add', 'scape.pal'])).status).toBe(0)
     expect((await runGit(srcDir, ['commit', '-m', 'First Light'])).status).toBe(0)
     const commitId = (await runGit(srcDir, ['rev-parse', 'HEAD'])).stdout.trim()
+    const sourceTree = (await readWorkTree(srcDir, commitId)).tree
     expect((await runGit(srcDir, ['push', '--signed', `${node.url}/git/first-light.git`, 'main'])).status).toBe(0)
 
     const enc = new TextEncoder()
@@ -286,6 +288,7 @@ describe('apps/vault local companion & end-to-end node integration', () => {
       project,
       branch: releaseBranch,
       commit: { algorithm: 'sha1', id: commitId },
+      sourceTree,
       manifest: pkg.id,
       previous: null,
       sequence: 0,

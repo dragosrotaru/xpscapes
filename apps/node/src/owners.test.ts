@@ -9,6 +9,7 @@ import { policyId, policyOrder, type PolicyContent } from '@xpscapes/protocol/po
 import { encodeRecord, recordId } from '@xpscapes/protocol/record'
 import { encodeRelease, RELEASE_NAMESPACE, type OwnerPolicy, type Release } from '@xpscapes/protocol/release'
 import { encodeRotation, joinBytes, ROTATION_NAMESPACE, slotOf, type PolicyRotation } from '@xpscapes/protocol/rotation'
+import { readBareRepository } from '@xpscapes/protocol/tree-git'
 import { inception, rotation, testKey, type TestKey } from '@xpscapes/protocol/testing'
 import { pack } from '@xpscapes/scape-core/package'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -404,6 +405,7 @@ describe('Step 3 Section 5: node /owners, L1 evidence, /keys branchFollows, TOP-
 
     // 5. Cut conflict (409): on `feature` branch (Carol owns it), publish seq 0 release, then try rotation with effectiveAfter: null (from: 0) -> 409!
     const featureCommit = seedBareCommit(join(dataA, 'git', 'solstice.git'), 'feature')
+    const featureTree = (await readBareRepository(join(dataA, 'git', 'solstice.git'), featureCommit)).tree
     const pkg = await pack(new Map([['book.txt', new TextEncoder().encode('hello')]]))
     const relRec: Release = {
       v: 1,
@@ -411,6 +413,7 @@ describe('Step 3 Section 5: node /owners, L1 evidence, /keys branchFollows, TOP-
       project: 'project1:solstice-feature',
       branch: 'feature',
       commit: { algorithm: 'sha1', id: featureCommit },
+      sourceTree: featureTree,
       manifest: pkg.id,
       previous: null,
       sequence: 0,

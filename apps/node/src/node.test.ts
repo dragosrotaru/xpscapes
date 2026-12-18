@@ -9,6 +9,7 @@ import { keyLine, verifyLog, type Signed } from '@xpscapes/protocol/keylog'
 import { policyId, policyOrder } from '@xpscapes/protocol/policy'
 import { encodeRecord, recordId } from '@xpscapes/protocol/record'
 import { encodeRelease, RELEASE_NAMESPACE, type Release } from '@xpscapes/protocol/release'
+import { readWorkTree } from '@xpscapes/protocol/tree-git'
 import { inception, rotation, testKey, type TestKey } from '@xpscapes/protocol/testing'
 import { generateVaultKeyPair, openVaultObject, sealVaultObject } from '@xpscapes/protocol/vault'
 import { pack } from '@xpscapes/scape-core/package'
@@ -326,6 +327,7 @@ describe('xpscapes-node@1 hardened node service', () => {
     expect((await runGit(localRepo, ['add', 'scape.pal'])).status).toBe(0)
     expect((await runGit(localRepo, ['commit', '-m', 'Initial Scape'])).status).toBe(0)
     const commit0 = (await runGit(localRepo, ['rev-parse', 'HEAD'])).stdout.trim()
+    const sourceTree0 = (await readWorkTree(localRepo, commit0)).tree
 
     // Release naming commit0 BEFORE push must fail 409 (commit not on refs/heads/main).
     const pkg0 = await makeScapePackage('Aurora', '0.35')
@@ -335,6 +337,7 @@ describe('xpscapes-node@1 hardened node service', () => {
       project,
       branch: releaseBranch,
       commit: { algorithm: 'sha1', id: commit0 },
+      sourceTree: sourceTree0,
       manifest: pkg0.id,
       previous: null,
       sequence: 0,
@@ -376,6 +379,7 @@ describe('xpscapes-node@1 hardened node service', () => {
       project,
       branch: releaseBranch,
       commit: { algorithm: 'sha1', id: commit0 },
+      sourceTree: sourceTree0,
       manifest: pkg0.id,
       previous: null,
       sequence: 0,
@@ -838,6 +842,7 @@ describe('xpscapes-node@1 hardened node service', () => {
     expect((await runGit(srcDir, ['add', 'scape.pal'])).status).toBe(0)
     expect((await runGit(srcDir, ['commit', '-m', 'Race'])).status).toBe(0)
     const commitId = (await runGit(srcDir, ['rev-parse', 'HEAD'])).stdout.trim()
+    const n2SourceTree = (await readWorkTree(srcDir, commitId)).tree
 
     const n2CreateBytes = encodeRecord({
       v: 1,
@@ -877,6 +882,7 @@ describe('xpscapes-node@1 hardened node service', () => {
         project: 'project1:44444444444444444444444444444444',
         branch: 'branch1:main',
         commit: { algorithm: 'sha1', id: commitId },
+        sourceTree: n2SourceTree,
         manifest,
         previous: null,
         sequence: 0,
@@ -969,6 +975,7 @@ describe('xpscapes-node@1 hardened node service', () => {
       expect((await runGit(srcDir, ['add', 'scape.pal'])).status).toBe(0)
       expect((await runGit(srcDir, ['commit', '-m', repoName])).status).toBe(0)
       const commitId = (await runGit(srcDir, ['rev-parse', 'HEAD'])).stdout.trim()
+      const sourceTree = (await readWorkTree(srcDir, commitId)).tree
       expect((await runGit(srcDir, ['push', '--signed', `${node.url}/git/${repoName}.git`, 'main'])).status).toBe(0)
 
       const pkg = await pack(files)
@@ -978,6 +985,7 @@ describe('xpscapes-node@1 hardened node service', () => {
         project,
         branch: 'branch1:main',
         commit: { algorithm: 'sha1', id: commitId },
+        sourceTree,
         manifest: pkg.id,
         previous: null,
         sequence: 0,
@@ -999,7 +1007,7 @@ describe('xpscapes-node@1 hardened node service', () => {
         }),
       })
       expect(res.status).toBe(201)
-      return { pkg, commitId, relId }
+      return { pkg, commitId, sourceTree, relId }
     }
 
     // Strict lowercase .pal only: uppercase .PAL is rejected by pack() and by the node release endpoint.
@@ -1063,6 +1071,7 @@ describe('xpscapes-node@1 hardened node service', () => {
       project: 'project1:66666666666666666666666666666666',
       branch: 'branch1:main',
       commit: { algorithm: 'sha1', id: second.commitId },
+      sourceTree: second.sourceTree,
       manifest: rawManifestId,
       previous: second.relId,
       sequence: 1,

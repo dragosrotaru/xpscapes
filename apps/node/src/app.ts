@@ -217,6 +217,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
           'curated-venues',
           'node-tombstones',
           'policy-rotation',
+          'source-tree',
         ],
         maxPackageBytes: config.maxPackageBytes,
         maxGitPushBytes: config.maxGitPushBytes,

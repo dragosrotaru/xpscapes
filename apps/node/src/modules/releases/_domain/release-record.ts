@@ -40,6 +40,7 @@ export type StoredReleaseEntry = {
   readonly manifest: string
   readonly manifestHex: string
   readonly commit: { readonly algorithm: 'sha1' | 'sha256'; readonly id: string }
+  readonly sourceTree?: string
   readonly title: string
   readonly scapeBytes: number
   readonly scapeUrl: string

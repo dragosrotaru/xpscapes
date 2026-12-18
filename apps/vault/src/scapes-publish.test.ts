@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { keyLine, verifyLog, type Signed } from '@xpscapes/protocol/keylog'
 import { inception, testKey, type TestKey } from '@xpscapes/protocol/testing'
+import { readWorkTree } from '@xpscapes/protocol/tree-git'
 import { pack, unpack } from '@xpscapes/scape-core/package'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { startNode, type RunningNode } from '../../node/src/app.ts'
@@ -230,6 +231,12 @@ describe('ScapesPublishService 1-click end-to-end publish', () => {
     expect(readFileSync(join(clone1, 'statements', 'about.json'), 'utf8')).toBe(aboutJson)
     expect(existsSync(join(clone1, 'secret-notes.txt'))).toBe(false)
     expect(existsSync(join(clone1, '.env'))).toBe(false)
+
+    // Verify published release carries the exact tree1: sourceTree matching the mirrored commit.
+    expect(result1.sourceTree).toMatch(/^tree1:[0-9a-f]{64}$/)
+    expect((await readWorkTree(clone1, result1.commit.id)).tree).toBe(result1.sourceTree)
+    const uiSource = readFileSync(join(import.meta.dirname, '..', 'ui', 'app.js'), 'utf8')
+    expect(uiSource).toContain('Source tree (named by the owners, not checked here): ')
 
     // Download the published .scape package and verify ZERO secret-notes.txt inside the package too!
     const scapeRes = await fetch(result1.scapeUrl)

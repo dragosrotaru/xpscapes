@@ -1201,7 +1201,7 @@ function releaseActions(parent, latest, meta) {
       line('Signing policy · Version ' + (result.policyVersion ?? 1) + ' · ' + result.policy)
       line('This release requires ' + result.threshold + ' of ' + result.owners.length + ' owners to sign.')
       if (result.commit) line('Git commit ' + result.commit.id)
-      if (result.sourceTree) line('Source tree ' + result.sourceTree)
+      if (result.sourceTree) line('Source tree (named by the owners, not checked here): ' + result.sourceTree)
       if (result.resolves?.length) line('Resolves ' + result.resolves.join(' and '))
       warnings(result)
       if (result.accepted) {

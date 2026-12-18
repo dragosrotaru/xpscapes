@@ -6,6 +6,7 @@ import { keyLine, verifyLog, type Signed } from '@xpscapes/protocol/keylog'
 import { policyId } from '@xpscapes/protocol/policy'
 import { encodeRecord, recordId } from '@xpscapes/protocol/record'
 import { encodeRelease, RELEASE_NAMESPACE } from '@xpscapes/protocol/release'
+import { readWorkTree } from '@xpscapes/protocol/tree-git'
 import { inception, rotation, testKey, type TestKey } from '@xpscapes/protocol/testing'
 import { pack } from '@xpscapes/scape-core/package'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -221,6 +222,7 @@ describe('full-stack adversarial network, federation failover, key rotation, wit
     expect((await runGit(src, ['add', 'scape.pal'])).status).toBe(0)
     expect((await runGit(src, ['commit', '-m', 'v0'])).status).toBe(0)
     const c0 = (await runGit(src, ['rev-parse', 'HEAD'])).stdout.trim()
+    const c0Tree = (await readWorkTree(src, c0)).tree
     expect((await runGit(src, ['push', '--signed', `${nodeA.url}/git/federated-song.git`, 'main'])).status).toBe(0)
 
     const pkg0 = await makePackage('Federated v0', '0.25')
@@ -230,6 +232,7 @@ describe('full-stack adversarial network, federation failover, key rotation, wit
       project,
       branch: releaseBranch,
       commit: { algorithm: 'sha1', id: c0 },
+      sourceTree: c0Tree,
       manifest: pkg0.id,
       previous: null,
       sequence: 0,
@@ -263,6 +266,7 @@ describe('full-stack adversarial network, federation failover, key rotation, wit
     expect((await runGit(src, ['add', 'scape.pal'])).status).toBe(0)
     expect((await runGit(src, ['commit', '-m', 'v1'])).status).toBe(0)
     const c1 = (await runGit(src, ['rev-parse', 'HEAD'])).stdout.trim()
+    const c1Tree = (await readWorkTree(src, c1)).tree
     expect((await runGit(src, ['push', '--signed', `${nodeA.url}/git/federated-song.git`, 'main'])).status).toBe(0)
 
     const pkg1 = await makePackage('Federated v1', '0.45')
@@ -272,6 +276,7 @@ describe('full-stack adversarial network, federation failover, key rotation, wit
       project,
       branch: releaseBranch,
       commit: { algorithm: 'sha1', id: c1 },
+      sourceTree: c1Tree,
       manifest: pkg1.id,
       previous: rel0Id,
       sequence: 1,
@@ -674,6 +679,7 @@ describe('full-stack adversarial network, federation failover, key rotation, wit
         expect((await runGit(src, ['add', 'scape.pal'])).status).toBe(0)
         expect((await runGit(src, ['commit', '-m', `v${seq}`])).status).toBe(0)
         const commitId = (await runGit(src, ['rev-parse', 'HEAD'])).stdout.trim()
+        const commitTree = (await readWorkTree(src, commitId)).tree
         expect((await runGit(src, ['push', '--signed', `${srcNode.url}/git/kept-chain-song.git`, 'main'])).status).toBe(
           0,
         )
@@ -685,6 +691,7 @@ describe('full-stack adversarial network, federation failover, key rotation, wit
           project,
           branch: releaseBranch,
           commit: { algorithm: 'sha1', id: commitId },
+          sourceTree: commitTree,
           manifest: pkg.id,
           previous: published.at(-1)?.id ?? null,
           sequence: seq,

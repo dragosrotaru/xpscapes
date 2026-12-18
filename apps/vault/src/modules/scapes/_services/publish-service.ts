@@ -15,6 +15,8 @@ import {
   type ReleaseSignature,
 } from '@xpscapes/protocol/release'
 import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
+import { TreeFault } from '@xpscapes/protocol/tree'
+import { GitReadFault, readBareRepository } from '@xpscapes/protocol/tree-git'
 import { MAX_BYTES, pack, unpack } from '@xpscapes/scape-core/package'
 import { readBoundedJson, readBoundedBytes } from '@xpscapes/protocol/node/public-api'
 import { openRelease, MAX_PROOF, MAX_LATER_TOTAL, MAX_LATER_PROOFS } from '@xpscapes/scape-core/proof'
@@ -76,6 +78,7 @@ export type PublishScapeResult = {
   readonly sequence: number
   readonly manifest: string
   readonly commit: CommitRef
+  readonly sourceTree: string
   readonly scapeUrl: string
   readonly proofUrl: string
   readonly trustUrl: string
@@ -759,6 +762,25 @@ export class ScapesPublishService {
       : ['-C', bareDir, 'update-ref', refName, commit.id]
     await runGitChecked(gitBin, updateRefArgs, { env: gitEnv, label: 'git update-ref' })
 
+    // Compute canonical SHA-256 tree1 sourceTree from the exact bare Git objects before pushing.
+    let sourceTree: string
+    try {
+      sourceTree = (await readBareRepository(bareDir, commit.id, { algorithm: commit.algorithm })).tree
+    } catch (error) {
+      if (parentCommit) {
+        await runGit(gitBin, ['-C', bareDir, 'update-ref', refName, parentCommit, commit.id], { env: gitEnv })
+      } else {
+        await runGit(gitBin, ['-C', bareDir, 'update-ref', '-d', refName, commit.id], { env: gitEnv })
+      }
+      if (error instanceof TreeFault) {
+        throw new VaultHttpError(400, error.text || error.message)
+      }
+      if (error instanceof GitReadFault) {
+        throw new VaultHttpError(500, error.message)
+      }
+      throw error
+    }
+
     // Step 4: Signed Git push to node smart-HTTP endpoint.
     authority.state.unchanged()
     const pushUrl = `${nodeUrl}/git/${encodeURIComponent(repoName)}.git`
@@ -800,6 +822,7 @@ export class ScapesPublishService {
       project: targetProject,
       branch: targetReleaseBranch,
       commit: { algorithm: commit.algorithm, id: commit.id },
+      sourceTree,
       manifest: pkg.manifest,
       previous,
       sequence,
@@ -831,6 +854,7 @@ export class ScapesPublishService {
         branch: targetReleaseBranch,
         manifest: pkg.manifest,
         commit: { algorithm: commit.algorithm, id: commit.id },
+        sourceTree,
       },
     })
     if (
@@ -961,6 +985,7 @@ export class ScapesPublishService {
       opened.rotation !== authority.top.rotation ||
       opened.policy.id !== fields.policy ||
       opened.release.sequence !== sequence ||
+      opened.release.sourceTree !== sourceTree ||
       opened.item.id !== pkg.manifest ||
       opened.project !== targetProject ||
       opened.branch !== targetReleaseBranch
@@ -991,6 +1016,7 @@ export class ScapesPublishService {
       sequence: opened.release.sequence,
       manifest: opened.item.id,
       commit,
+      sourceTree,
       scapeUrl,
       proofUrl,
       trustUrl,

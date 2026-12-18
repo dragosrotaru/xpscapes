@@ -4,6 +4,8 @@ import { createWriteStream, readFileSync, renameSync, rmSync } from 'node:fs'
 import type { IncomingMessage } from 'node:http'
 import { verifyRelease } from '@xpscapes/protocol/release'
 import { staleCheckpoint } from '@xpscapes/protocol/rotation'
+import { TreeFault } from '@xpscapes/protocol/tree'
+import { GitReadFault, readBareRepository } from '@xpscapes/protocol/tree-git'
 import { MAX_PROOF } from '@xpscapes/scape-core/proof'
 import type { OwnersService } from '../../owners/_services/owners-service.ts'
 import { unpack } from '@xpscapes/scape-core/package'
@@ -243,6 +245,9 @@ export class ReleasesService {
         `Package upload refused (${verified.check.freshness}): proof must be the direct next or conflict-resolving release (sequence ${verified.checkpoint.sequence + 1}).`,
       )
     }
+    if (!verified.claim.sourceTree) {
+      throw new HttpError(422, 'The release names no digest of its source tree.')
+    }
     return verified
   }
 
@@ -307,6 +312,37 @@ export class ReleasesService {
         `Release commit ${commit.id} is not reachable from ${branchRef}. Push the signed Git commit first.`,
       )
     }
+  }
+
+  private async verifySourceTree(
+    meta: StoredRepoMeta,
+    commit: { algorithm: 'sha1' | 'sha256'; id: string },
+    sourceTree: string | undefined,
+  ): Promise<string> {
+    if (!sourceTree) {
+      throw new HttpError(422, 'The release names no digest of its source tree.')
+    }
+    const bareDir = this.repos.barePath(meta)
+    let computed
+    try {
+      computed = await readBareRepository(bareDir, commit.id, { algorithm: commit.algorithm })
+    } catch (error) {
+      if (error instanceof TreeFault) {
+        throw new HttpError(409, error.text || error.message)
+      }
+      if (error instanceof GitReadFault) {
+        const status = error.code === 'git-old' || error.code === 'timeout' ? 503 : 409
+        throw new HttpError(status, error.message)
+      }
+      throw error
+    }
+    if (computed.tree !== sourceTree) {
+      throw new HttpError(
+        409,
+        `The release names the source tree ${sourceTree}, and commit ${commit.id} gives ${computed.tree}.`,
+      )
+    }
+    return computed.tree
   }
 
   /**
@@ -446,6 +482,7 @@ export class ReleasesService {
     }
 
     this.verifyCommitReachable(meta, claim.commit, target.branch)
+    const verifiedSourceTree = await this.verifySourceTree(meta, claim.commit, claim.sourceTree)
 
     const manifestHex = check.manifest.slice('sha256:'.length)
     let packageBytes: Uint8Array<ArrayBuffer>
@@ -535,6 +572,7 @@ export class ReleasesService {
       manifest: check.manifest,
       manifestHex,
       commit: claim.commit,
+      sourceTree: verifiedSourceTree,
       title,
       scapeBytes: packageBytes.byteLength,
       scapeUrl: `/api/v1/repos/${meta.name}/scapes/${releaseHex}.scape`,
