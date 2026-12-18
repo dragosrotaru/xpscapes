@@ -2,7 +2,7 @@ import { publicIdea } from './ideas.ts'
 import { expect, it } from 'vitest'
 import { recordId } from '@xpscapes/protocol/record'
 import { encodeRelease, RELEASE_NAMESPACE, type Release } from '@xpscapes/protocol/release'
-import { inception, testKey } from '@xpscapes/protocol/testing'
+import { inception, rotation, testKey } from '@xpscapes/protocol/testing'
 import { pack } from './package.ts'
 import { computePolicyId, openRelease } from './proof.ts'
 
@@ -209,6 +209,13 @@ it('moves a reader on either side of a split to the release that ends it, and no
     openRelease(book.data, JSON.stringify(signed), JSON.stringify({ ...trust, ...(checkpoint ? { checkpoint } : {}) }))
   expect((await at({ id: aId, sequence: 1 })).release.freshness).toBe('next')
   expect((await at({ id: bId, sequence: 1 })).release.freshness).toBe('resolved')
+  // The fields of the signed claim come back with the answer, for a reader that shows them.
+  const shown = (await at({ id: bId, sequence: 1 })).release
+  expect(shown).toMatchObject({ sequence: 2, previous: aId, resolves: [aId, bId] })
+  expect(shown.commit).toMatchObject({ algorithm: 'sha1' })
+  expect(shown).not.toHaveProperty('sourceTree')
+  expect(shown).not.toHaveProperty('policyRotation')
+  expect(shown).not.toHaveProperty('policyVersion')
   expect((await at(undefined)).release.freshness).toBe('unknown')
   // A reader at a third release of sequence 1: the end names neither its checkpoint nor its chain.
   await expect(at({ id: cId, sequence: 1 })).rejects.toThrow(/^invalid — A conflict resolution must name/)
@@ -222,4 +229,68 @@ it('moves a reader on either side of a split to the release that ends it, and no
   await expect(
     at({ id: bId, sequence: 1 }, sign({ sequence: 2, previous: cId, resolves: [aId, bId] })),
   ).rejects.toThrow(/^Release fork\./)
+})
+
+it('opens an old release of a removed device when the reader gives the releases after it up to a kept one', async () => {
+  const laptop = testKey()
+  const phone = testKey()
+  const paper = testKey()
+  const first = await inception([laptop, phone], [paper])
+  const person = await recordId('keylog1', first.bytes)
+  const policyBody = { threshold: 1, owners: [person] }
+  const policy = { id: await computePolicyId(policyBody), ...policyBody }
+  const book = await pack(new Map([['book.txt', text('A letter to the room.')]]))
+  const base: Release = {
+    v: 1,
+    kind: 'release',
+    project: 'project1:library',
+    branch: 'branch1:book',
+    commit: { algorithm: 'sha1', id: 'a'.repeat(40) },
+    manifest: book.id,
+    previous: null,
+    sequence: 0,
+    policy: policy.id,
+    signers: [{ person, keylog: person }],
+  }
+  // Releases 0 to 3, each signed by the phone. The owner then removes the phone and keeps only release 3.
+  const proofs: string[] = []
+  const ids: string[] = []
+  for (let sequence = 0; sequence < 4; sequence++) {
+    const bytes = encodeRelease({ ...base, sequence, previous: ids.at(-1) ?? null })
+    ids.push(await recordId('stmt1', bytes))
+    const signatures = [{ person, key: phone.publicKey, signature: phone.sign(bytes, RELEASE_NAMESPACE) }]
+    proofs.push(JSON.stringify({ bytes: b64(bytes), signatures }))
+  }
+  const removal = await rotation(first, 1, paper, [laptop], [testKey()], { retain: [ids[3]!] })
+  const signed = (entry: typeof first) => ({ bytes: b64(entry.bytes), signatures: entry.signatures })
+  const trust = JSON.stringify({
+    project: base.project,
+    branch: base.branch,
+    policy,
+    logs: [[signed(first), signed(removal)]],
+  })
+  const open = (at: number, later?: readonly string[]) =>
+    openRelease(book.data, proofs[at]!, trust, undefined, later === undefined ? undefined : { later })
+  // The rule of the removing entry alone: only release 3 is kept.
+  expect((await open(3)).release.id).toBe(ids[3])
+  for (const at of [0, 1, 2]) {
+    await expect(open(at)).rejects.toThrow(/^invalid — 0 of 1 owners approved it\./)
+    await expect(open(at, [])).rejects.toThrow(/0 of 1 owners approved it/)
+    expect((await open(at, proofs.slice(at + 1))).release).toMatchObject({ id: ids[at], status: 'verified' })
+  }
+  // A text that is not a proof ends the list there: the releases after it do not count.
+  await expect(open(1, [proofs[2]!, 'not json', proofs[3]!])).rejects.toThrow(/0 of 1 owners approved it/)
+  await expect(open(1, [proofs[2]!, '{"bytes":"x"}', proofs[3]!])).rejects.toThrow(/0 of 1 owners approved it/)
+  // The wrong order, or a gap, proves nothing.
+  await expect(open(1, [proofs[3]!, proofs[2]!])).rejects.toThrow(/0 of 1 owners approved it/)
+  await expect(open(1, [proofs[3]!])).rejects.toThrow(/0 of 1 owners approved it/)
+  // A release that the thief signed after the removal follows the kept release: nothing keeps it.
+  const forgedBytes = encodeRelease({ ...base, sequence: 4, previous: ids[3]! })
+  const forged = JSON.stringify({
+    bytes: b64(forgedBytes),
+    signatures: [{ person, key: phone.publicKey, signature: phone.sign(forgedBytes, RELEASE_NAMESPACE) }],
+  })
+  await expect(openRelease(book.data, forged, trust, undefined, { later: [proofs[3]!, ...proofs] })).rejects.toThrow(
+    /0 of 1 owners approved it/,
+  )
 })

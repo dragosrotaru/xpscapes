@@ -74,8 +74,37 @@ function checkpointOf(input: unknown) {
   return { id, sequence }
 }
 
-/** The reader supplies the policy and the latest known logs separately. The package cannot choose them. */
-export async function openRelease(data: Uint8Array<ArrayBuffer>, proofJSON: string, trustJSON: string, pin?: string) {
+/** `verifyRelease` reads no more releases after this one. */
+const MAX_LATER = 65_536
+
+/** The bytes of each proof in `texts`, in order. The first text that is not a proof ends the list. */
+function laterBytes(texts: readonly string[]): Uint8Array[] {
+  const out: Uint8Array[] = []
+  for (const text of texts.slice(0, MAX_LATER)) {
+    try {
+      if (typeof text !== 'string') break
+      out.push(bytes(fields(read(text), ['bytes', 'signatures']).bytes))
+    } catch {
+      break
+    }
+  }
+  return out
+}
+
+/**
+ * The reader supplies the policy and the latest known logs separately. The package cannot choose them.
+ *
+ * `options.later` holds the proof JSON texts of the releases that follow this one in its chain, in order: the
+ * next one first. A device removal that keeps one of them also keeps this release. With no `later` a removed
+ * device keeps only the releases that the removing entry lists itself.
+ */
+export async function openRelease(
+  data: Uint8Array<ArrayBuffer>,
+  proofJSON: string,
+  trustJSON: string,
+  pin?: string,
+  options?: { later?: readonly string[] },
+) {
   const proof = fields(read(proofJSON), ['bytes', 'signatures'])
   const trust = fields(read(trustJSON), ['project', 'branch', 'policy', 'logs'], ['checkpoint'])
   const project = value(trust.project, 512),
@@ -92,7 +121,13 @@ export async function openRelease(data: Uint8Array<ArrayBuffer>, proofJSON: stri
     if (logs.has(log.person) || !policy.owners.includes(log.person)) throw Error('Unexpected or duplicate key log.')
     logs.set(log.person, log)
   }
-  const release = await verifyRelease(record, signatures, { policy, logs, checkpoint })
+  const later = options?.later === undefined ? undefined : laterBytes(options.later)
+  const release = await verifyRelease(record, signatures, {
+    policy,
+    logs,
+    checkpoint,
+    ...(later === undefined ? {} : { later }),
+  })
   if (release.status !== 'verified' || !release.manifest || !release.id)
     throw Error(release.status + ' — ' + (release.reason ?? 'Incomplete proof.'))
   const claim = decodeRecord(record) as unknown as Release
@@ -113,7 +148,18 @@ export async function openRelease(data: Uint8Array<ArrayBuffer>, proofJSON: stri
   return {
     item,
     ideas: await readIdeas(item.files),
-    release: { ...release, id: release.id, previous: claim.previous, sequence: claim.sequence },
+    // The fields of the claim come from the bytes that `verifyRelease` accepted, never from a text beside them.
+    release: {
+      ...release,
+      id: release.id,
+      previous: claim.previous,
+      sequence: claim.sequence,
+      commit: claim.commit,
+      ...(claim.policyVersion === undefined ? {} : { policyVersion: claim.policyVersion }),
+      ...(claim.policyRotation === undefined ? {} : { policyRotation: claim.policyRotation }),
+      ...(claim.sourceTree === undefined ? {} : { sourceTree: claim.sourceTree }),
+      ...(claim.resolves === undefined ? {} : { resolves: [claim.resolves[0], claim.resolves[1]] as const }),
+    },
     project,
     branch,
   }

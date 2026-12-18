@@ -168,6 +168,47 @@ function decodeRelease(bytes: Uint8Array): Release {
   return r
 }
 
+/** `chainAfter` reads no more items than this. */
+const MAX_LATER = 65_536
+
+/**
+ * The IDs of the releases of `later` that provably follow the release `id` in its chain.
+ *
+ * `later` holds the bytes of the releases after this one, in order: the next one first. Each release names the ID
+ * of the release before it, and an ID is a hash of the bytes. So the ID of a later release commits to each release
+ * before it, and the proof needs no signature. The walk stops at the first item that does not continue the chain.
+ */
+export async function chainAfter(
+  id: string,
+  release: { project: string; branch: string; sequence: number },
+  later: readonly Uint8Array[],
+): Promise<ReadonlySet<string>> {
+  const after = new Set<string>()
+  try {
+    let before = id
+    let sequence = release.sequence
+    const count = Math.min(later.length, MAX_LATER)
+    for (let i = 0; i < count; i++) {
+      const bytes = later[i]
+      if (!(bytes instanceof Uint8Array) || bytes.byteLength > MAX_RELEASE_BYTES) break
+      const next = decodeRelease(bytes)
+      if (
+        next.previous !== before ||
+        next.sequence !== sequence + 1 ||
+        next.project !== release.project ||
+        next.branch !== release.branch
+      )
+        break
+      before = await recordId('stmt1', bytes)
+      sequence = next.sequence
+      after.add(before)
+    }
+  } catch {
+    // A record that does not decode ends the chain. The IDs before it stay proven.
+  }
+  return after
+}
+
 export async function verifyRelease(
   bytes: Uint8Array,
   signatures: readonly ReleaseSignature[],
@@ -188,6 +229,12 @@ export async function verifyRelease(
       commit?: { algorithm: 'sha1' | 'sha256'; id: string }
       sourceTree?: string
     }
+    /**
+     * The bytes of the releases that follow this one in its chain, in order, as far as the reader holds them. A
+     * device removal that keeps one of them also keeps this release. They can only keep a release that a removed
+     * device signed: they never make a release valid in another way.
+     */
+    later?: readonly Uint8Array[]
   },
 ): Promise<ReleaseCheck> {
   if (bytes.byteLength > MAX_RELEASE_BYTES)
@@ -327,29 +374,42 @@ export async function verifyRelease(
       reason: 'The ownership policy needs a digest of the source tree, and the release has none.',
       ...base,
     }
-  const approved = new Set<string>()
-  for (const { person, keylog } of release.signers) {
-    if (!options.policy.owners.includes(person) || approved.has(person)) continue
-    const log = options.logs.get(person)
-    if (!log) {
-      unknown = 'The reader does not have the key log of an owner.'
-      continue
+  /** The owners who approved the release. `covers`: see `signerAt`. */
+  const count = (covers?: (retained: string) => boolean): Set<string> => {
+    const approved = new Set<string>()
+    for (const { person, keylog } of release.signers) {
+      if (!options.policy.owners.includes(person) || approved.has(person)) continue
+      const log = options.logs.get(person)
+      if (!log) {
+        unknown = 'The reader does not have the key log of an owner.'
+        continue
+      }
+      const head = log.entries.find((e) => e.id === keylog)
+      if (!head) {
+        unknown = 'The reader does not have the head of the key log that the release names.'
+        continue
+      }
+      // One good signature for each suite that the head or the policy requires, each from a device of that type
+      // that is a device at the head that the release names.
+      const suites = new Set([...head.entry.suites, ...required])
+      const complete = [...suites].every((suite) =>
+        good.some(
+          (g) =>
+            g.person === person &&
+            g.key.startsWith(suite + ' ') &&
+            signerAt(log, keylog, g.key, id, covers).status === 'valid',
+        ),
+      )
+      if (complete) approved.add(person)
     }
-    const head = log.entries.find((e) => e.id === keylog)
-    if (!head) {
-      unknown = 'The reader does not have the head of the key log that the release names.'
-      continue
-    }
-    // One good signature for each suite that the head or the policy requires, each from a device of that type
-    // that is a device at the head that the release names.
-    const suites = new Set([...head.entry.suites, ...required])
-    const complete = [...suites].every((suite) =>
-      good.some(
-        (g) =>
-          g.person === person && g.key.startsWith(suite + ' ') && signerAt(log, keylog, g.key, id).status === 'valid',
-      ),
-    )
-    if (complete) approved.add(person)
+    return approved
+  }
+  let approved = count()
+  // The releases after this one are read only when they can change the answer: when the count is too low with
+  // the rule of each kept ID alone. So a long list costs nothing for a release that needs no kept chain.
+  if (approved.size < options.policy.threshold && options.later !== undefined) {
+    const after = await chainAfter(id, release, options.later)
+    if (after.size) approved = count((retained) => after.has(retained))
   }
   if (approved.size >= options.policy.threshold) {
     // This reader cannot check an attestation yet, so such a policy never gives `verified`.

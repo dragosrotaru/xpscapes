@@ -12,7 +12,8 @@ import { KEY_TYPES, readPublicKey, verifySignature, XPSCAPES_APPLICATIONS, type 
  *   A key that any entry had as a device can never rotate the log.
  * - Each statement of the person names the head of the log that it was signed under. A device that a later
  *   entry removes keeps only the statements that the removing entry lists as kept. So a stolen key cannot
- *   sign with an old head and an old date after its removal.
+ *   sign with an old head and an old date after its removal. A reader can also give a proof that a kept
+ *   statement follows the statement under check (for releases: a chain of hashes), see `signerAt`.
  */
 
 export const KEYLOG_NAMESPACE = 'xpscapes-keylog@1'
@@ -167,9 +168,18 @@ export type SignerCheck = { status: 'valid'; at: number } | { status: 'invalid' 
 
 /**
  * May this device key sign for the person a statement that names `head`? The head must be in the log, the key
- * must be a device there, and a later removal of the key must list the statement as kept.
+ * must be a device there, and a later removal of the key must keep the statement. Only the first entry without
+ * the key counts. It keeps the statement when its `retain` lists the ID of the statement, or when `covers` is
+ * true for an ID of its `retain`. With no `covers` only the ID of the statement itself counts.
  */
-export function signerAt(state: LogState, head: string, device: string, statement: string): SignerCheck {
+export function signerAt(
+  state: LogState,
+  head: string,
+  device: string,
+  statement: string,
+  /** True when a kept statement with this ID also keeps the statement under check. */
+  covers?: (retained: string) => boolean,
+): SignerCheck {
   const at = state.entries.findIndex((e) => e.id === head)
   if (at < 0)
     return { status: 'cannot-verify', reason: 'The statement names a head that this copy of the log does not have.' }
@@ -179,7 +189,8 @@ export function signerAt(state: LogState, head: string, device: string, statemen
   for (let later = at + 1; later < state.entries.length; later++) {
     const entry = state.entries[later]!.entry
     if (!entry.devices.includes(key))
-      return entry.retain.includes(statement)
+      return entry.retain.includes(statement) ||
+        (typeof covers === 'function' && entry.retain.some((retained) => covers(retained)))
         ? { status: 'valid', at }
         : { status: 'invalid', reason: 'A later entry removed the key and did not keep this statement.' }
   }
