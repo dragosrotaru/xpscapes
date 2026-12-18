@@ -74,6 +74,11 @@ export function surfaceOf(env: Pick<LiveEnv, 'names' | 'form'>, slot: number) {
     'picture',
     'song',
     'journey',
+    'midi',
+    ...under('midi'),
+    'dmx',
+    ...under('dmx'),
+    ...under('output'),
   ])
   for (const name of [...instruments, ...TRACKS.map(fileOf)]) {
     handled.add('level/' + name)

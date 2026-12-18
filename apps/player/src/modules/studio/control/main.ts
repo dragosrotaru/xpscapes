@@ -6,7 +6,11 @@ import { expressionView, literalRow } from './editor.ts'
 import { surfaceOf } from './surface.ts'
 import { readPatch } from '../live/synth.ts'
 import { Engine, RISE_SECONDS, type Tick } from '../../audio/engine.ts'
+import { AudioInput } from '../../audio/input.ts'
+import { BeatClock } from '../../audio/_domain/bpm.ts'
+import { createLiveAudioPanel } from '../../audio/_components/live-panel.ts'
 import { SampleBank } from '../../audio/samples.ts'
+import { createMidiPanel } from '../../midi/_components/panel.ts'
 import { REST } from '@xpscapes/scape-core/lisp/eval'
 import { isList, showNumber } from '@xpscapes/scape-core/lisp/parse'
 import { LiveEnv } from '../live/env.ts'
@@ -15,7 +19,7 @@ import { BAND, hitAt, inPart, noteOf, numberOf, readInstrument, TRACK_OF } from 
 import { PLAYERS, playerNumber, playerStarts, playerSteps, readPlayer, voiceOf, withSteps } from '../live/players.ts'
 import { followJourney, readSong, songNumbers } from '../live/song.ts'
 import { barOf, fileOf, isDrum, patternName, readSound, rowText, slotOf, stepOf } from '../live/sound.ts'
-import { openBus, type Message } from '../../../lib/bus.ts'
+import { openBus, wallNow, type Message } from '../../../lib/bus.ts'
 import {
   KEYS,
   ROLL_ROWS,
@@ -66,6 +70,10 @@ function leaf(name: string): string {
   return name.slice(name.lastIndexOf('/') + 1)
 }
 
+function dispatchExternalMidiAction(action: string, active: boolean, value?: number): void {
+  window.dispatchEvent(new CustomEvent('xpscapes:midi-action', { detail: { action, active, value } }))
+}
+
 export async function start(source: ContentSource): Promise<void> {
   const env = await LiveEnv.connect(source)
   const driver = new VisualDriver(env)
@@ -86,9 +94,15 @@ export async function start(source: ContentSource): Promise<void> {
   /** The part of the song whose scene the journey showed last. */
   let journeyPart: string | undefined
   const fx = { strobe: false, blackout: false }
-  let tvSeenAt = -TV_GONE_AFTER_MS
-  /** The frames that the TV window drew in its last two seconds. 0 means that it is open but shows nothing new. */
-  let tvFrames = 0
+  const outputs = new Map<string, { seenAt: number; frames: number }>()
+  let liveAudioActive = false
+  let synthMuted = false
+  let previewPaused = false
+  const actionStates = new Map<string, boolean>()
+  const actionValues = new Map<string, number>()
+
+  const audioInput = new AudioInput(() => engine?.ctx ?? null)
+  const beatClock = new BeatClock({ bpm: sound.bpm, mode: 'tap' })
 
   const faultBox = el('div', 'fault hidden')
   function showFault(text: string): void {
@@ -100,14 +114,20 @@ export async function start(source: ContentSource): Promise<void> {
     ? { send: (_message: Message) => {} }
     : openBus((message) => {
         if (message.type !== 'hello') return
-        tvSeenAt = performance.now()
-        tvFrames = message.frames
+        const id = message.out || 'tv'
+        outputs.set(id, { seenAt: performance.now(), frames: message.frames })
         if (faultBox.textContent === TV_NOT_LINKED) showFault('')
         bus.send({ type: 'fx', ...fx })
-        bus.send({ type: 'transport', playing, bpm: sound.bpm })
+        bus.send({
+          type: 'transport',
+          playing: playing || liveAudioActive,
+          bpm: liveAudioActive ? beatClock.bpm : sound.bpm,
+        })
       })
 
-  /** Sends a message to the TV window and to the preview in this window. */
+  env.onFast((name, text) => bus.send({ type: 'entry', name, text }))
+
+  /** Sends a message to all output windows and to the preview in this window. */
   function emit(message: Message): void {
     bus.send(message)
     driver.handle(message)
@@ -290,10 +310,11 @@ export async function start(source: ContentSource): Promise<void> {
       return
     }
     showFault('')
+    engine.setSynthMuted(synthMuted)
     engine.setSound(sound)
     engine.start()
     playing = true
-    emit({ type: 'transport', playing, bpm: sound.bpm })
+    emit({ type: 'transport', playing: true, bpm: liveAudioActive ? beatClock.bpm : sound.bpm })
     paintTransport()
   }
 
@@ -304,10 +325,12 @@ export async function start(source: ContentSource): Promise<void> {
     journeyPart = undefined
     env.endJourney()
     queuedSlot = null
-    riseSince = null
-    dropNext = false
-    paintRise()
-    emit({ type: 'transport', playing, bpm: sound.bpm })
+    if (!liveAudioActive) {
+      riseSince = null
+      dropNext = false
+      paintRise()
+    }
+    emit({ type: 'transport', playing: liveAudioActive, bpm: liveAudioActive ? beatClock.bpm : sound.bpm })
     showPlayhead(-1)
     paintTransport()
     paintSlots()
@@ -323,16 +346,20 @@ export async function start(source: ContentSource): Promise<void> {
   const riseButton = el('button', 'rise', 'Rise')
   riseButton.type = 'button'
   riseButton.title = 'Hold for a build-up. Let go for the drop (hold key R).'
+  riseButton.dataset.midiKind = 'action'
+  riseButton.dataset.midiTarget = 'rise'
   function setRise(on: boolean): void {
-    if (!playing || !engine || on === (riseSince !== null)) return
+    const active = (playing && engine !== null) || liveAudioActive
+    if (!active || on === (riseSince !== null)) return
     if (on) {
       riseSince = performance.now()
-      engine.startRise()
+      if (engine && !synthMuted) engine.startRise()
     } else {
       riseSince = null
       dropNext = true
     }
     paintRise()
+    midiPanel.syncLeds()
   }
   function paintRise(): void {
     riseButton.classList.toggle('on', riseSince !== null)
@@ -390,32 +417,56 @@ export async function start(source: ContentSource): Promise<void> {
 
   const tvStatus = el('span', 'tv-status')
   function paintTvStatus(): void {
-    const on = performance.now() - tvSeenAt < TV_GONE_AFTER_MS
-    const fps = Math.round(tvFrames / 2)
-    tvStatus.textContent = !on ? 'TV window: off' : fps > 0 ? `TV window: on, ${fps} fps` : 'TV window: on, but hidden'
-    tvStatus.classList.toggle('on', on)
+    const now = performance.now()
+    const active: string[] = []
+    for (const [id, info] of outputs) {
+      if (now - info.seenAt >= TV_GONE_AFTER_MS) continue
+      const label = id === 'tv' ? 'TV' : id === 'ceiling' ? 'Ceiling' : id
+      const fps = Math.round(info.frames / 2)
+      active.push(fps > 0 ? `${label}: ${fps} fps` : `${label}: hidden`)
+    }
+    tvStatus.textContent = active.length > 0 ? active.join(' · ') : 'TV window: off'
+    tvStatus.classList.toggle('on', active.length > 0)
   }
   setInterval(paintTvStatus, 1000)
 
-  async function openTv(url = '/output.html'): Promise<void> {
-    let features = 'popup,width=1280,height=720'
+  type OutputTarget = { url: string; id: string; label: string; screenIndex: number; checkLink?: boolean }
+
+  async function openTv(target: OutputTarget | string = '/output.html?out=tv&maxw=1920'): Promise<void> {
+    const spec: OutputTarget =
+      typeof target === 'string'
+        ? {
+            url: target,
+            id: target.startsWith('/output.html') ? 'tv' : target.replace(/[^a-z0-9]+/gi, '-'),
+            label: 'TV',
+            screenIndex: 0,
+            checkLink: target.startsWith('/output.html'),
+          }
+        : target
+    let features =
+      spec.screenIndex > 0
+        ? `popup,left=${80 * spec.screenIndex},top=${80 * spec.screenIndex},width=1280,height=720`
+        : 'popup,width=1280,height=720'
     try {
-      // With permission, Chrome tells us where the second display is, and the window opens there.
+      // With permission, Chrome tells us where external displays are so TV and Ceiling open on distinct screens.
       const details = await window.getScreenDetails?.()
-      const other = details?.screens.find((screen) => screen !== details.currentScreen)
-      if (other) {
-        features = `popup,left=${other.availLeft},top=${other.availTop},width=${other.availWidth},height=${other.availHeight}`
+      const others = details?.screens.filter((screen) => screen !== details.currentScreen) ?? []
+      const screen = others[spec.screenIndex] ?? others[0]
+      if (screen) {
+        const offset = others.length === 1 && spec.screenIndex > 0 ? 48 * spec.screenIndex : 0
+        features = `popup,left=${screen.availLeft + offset},top=${screen.availTop + offset},width=${screen.availWidth},height=${screen.availHeight}`
       }
     } catch {
       // Permission refused: the window opens on this display, and the user moves it.
     }
     const openedAt = performance.now()
-    const opened = window.open(url, 'rave-output', features)
-    showFault(opened ? '' : 'The browser blocked the TV window. Click "Open TV window" again.')
-    if (url !== '/output.html') return
+    const opened = window.open(spec.url, `rave-output-${spec.id}`, features)
+    showFault(opened ? '' : `The browser blocked the ${spec.label} window. Click "Open ${spec.label}" again.`)
+    if (!spec.checkLink) return
     // A window that opened in another browser cannot hear this one. This happens when this page is not in Chrome.
     window.setTimeout(() => {
-      if (tvSeenAt < openedAt) showFault(TV_NOT_LINKED)
+      const seen = outputs.get(spec.id)?.seenAt ?? -TV_GONE_AFTER_MS
+      if (seen < openedAt) showFault(TV_NOT_LINKED)
     }, TV_MUST_ANSWER_MS)
   }
 
@@ -427,10 +478,28 @@ export async function start(source: ContentSource): Promise<void> {
     remoteBox.classList.remove('hidden')
   }
 
-  const outputButton = button('Open TV window', 'tv-open', 'Open the picture on a second screen', () => void openTv())
+  const outputButton = button(
+    'Open TV',
+    'tv-open',
+    'Open TV output (max 1920px wide) on external screen 1',
+    () => void openTv({ url: '/output.html?out=tv&maxw=1920', id: 'tv', label: 'TV', screenIndex: 0, checkLink: true }),
+  )
+  const ceilingButton = button(
+    'Open Ceiling',
+    'tv-open',
+    'Open Ceiling Projector output (max 1280px wide, optional content/output/ceiling.pal) on external screen 2',
+    () =>
+      void openTv({
+        url: '/output.html?out=ceiling&maxw=1280',
+        id: 'ceiling',
+        label: 'Ceiling',
+        screenIndex: 1,
+        checkLink: true,
+      }),
+  )
   const screenButtons = el('div', 'tv')
   let lastScreens = ''
-  const tv = el('div', 'tv', outputButton, screenButtons, tvStatus)
+  const tv = el('div', 'tv', outputButton, ceilingButton, screenButtons, tvStatus)
   const header = el('header', 'top', el('h1', '', env.title), transport, slots, tv)
   if (env.unsupported.length) header.append(el('span', 'notice', 'Unavailable here: ' + env.unsupported.join(', ')))
   if (env.viewer) header.append(el('span', 'notice', 'Changes last for this session.'))
@@ -492,6 +561,10 @@ export async function start(source: ContentSource): Promise<void> {
     level.max = '1'
     level.step = '0.01'
     level.title = `Loudness of ${TRACK_LABELS[track]}\nEntry: ${levelName}`
+    level.dataset.midiKind = 'cc'
+    level.dataset.midiTarget = levelName
+    level.dataset.midiMin = '0'
+    level.dataset.midiMax = '1'
     level.addEventListener('input', () => env.set(levelName, showNumber(Number(level.value))))
     trackMix.set(track, { mute, level })
     return el('div', 'track-head', mute, level)
@@ -664,6 +737,10 @@ export async function start(source: ContentSource): Promise<void> {
     level.max = '1'
     level.step = '0.01'
     level.title = `Mixer trim for ${leaf(name)}\nEntry: ${levelName}`
+    level.dataset.midiKind = 'cc'
+    level.dataset.midiTarget = levelName
+    level.dataset.midiMin = '0'
+    level.dataset.midiMax = '1'
     level.addEventListener('input', () => env.set(levelName, showNumber(Number(level.value))))
     const cells = Array.from({ length: STEPS }, (_, step) =>
       stepCell(
@@ -748,6 +825,10 @@ export async function start(source: ContentSource): Promise<void> {
     level.max = '1'
     level.step = '0.01'
     level.title = `Mixer trim for ${leaf(name)}\nEntry: ${levelName}`
+    level.dataset.midiKind = 'cc'
+    level.dataset.midiTarget = levelName
+    level.dataset.midiMin = '0'
+    level.dataset.midiMax = '1'
     level.addEventListener('input', () => env.set(levelName, showNumber(Number(level.value))))
     const cells = Array.from({ length: STEPS }, (_, step) =>
       el('span', step % 4 === 0 ? 'cell beat show' : 'cell show'),
@@ -831,11 +912,19 @@ export async function start(source: ContentSource): Promise<void> {
 
   const preview = el('canvas', 'preview')
   const previewFault = el('div', 'preview-fault')
+  const previewPausedBadge = el('div', 'preview-paused hidden', 'Preview paused · outputs live')
 
   function nextScene(): void {
     const scenes = surface.scenes
     if (scenes.length === 0) return
     env.playWord('scene', scenes[(scenes.indexOf(env.word('scene', '')) + 1) % scenes.length]!)
+  }
+
+  function prevScene(): void {
+    const scenes = surface.scenes
+    if (scenes.length === 0) return
+    const idx = scenes.indexOf(env.word('scene', ''))
+    env.playWord('scene', scenes[idx <= 0 ? scenes.length - 1 : idx - 1]!)
   }
 
   // One button for each entry under `scene/` and one for each under `palette/`. A new file gives a new button.
@@ -848,15 +937,23 @@ export async function start(source: ContentSource): Promise<void> {
     if (key !== choicesKey) {
       choicesKey = key
       sceneBox.replaceChildren(
-        ...scenes.map((name, i) =>
-          button(leaf(name), 'choice', `Show the scene ${leaf(name)}${i < 9 ? ` (key ${i + 1})` : ''}`, () =>
-            env.set('scene', name),
-          ),
-        ),
+        ...scenes.map((name, i) => {
+          const node = button(
+            leaf(name),
+            'choice',
+            `Show the scene ${leaf(name)}${i < 9 ? ` (key ${i + 1})` : ''}`,
+            () => env.set('scene', name),
+          )
+          node.dataset.midiKind = 'scene'
+          node.dataset.midiTarget = name
+          return node
+        }),
       )
       paletteBox.replaceChildren(
         ...palettes.map((name) => {
           const node = button('', 'swatch', leaf(name), () => env.set('look/palette', leaf(name)))
+          node.dataset.midiKind = 'palette'
+          node.dataset.midiTarget = leaf(name)
           const colors = env.texts4(name)
           if (colors) {
             node.style.background = `linear-gradient(135deg, ${colors[1]} 0 50%, ${colors[2]} 50% 80%, ${colors[3]} 80%)`
@@ -876,13 +973,18 @@ export async function start(source: ContentSource): Promise<void> {
     emit({ type: 'fx', ...fx })
     blackoutButton.classList.toggle('on', fx.blackout)
     strobeButton.classList.toggle('on', fx.strobe)
+    midiPanel.syncLeds()
   }
   const blackoutButton = button('Blackout', 'choice', 'Fade the TV to black, and back (key B)', () =>
     setFx({ blackout: !fx.blackout }),
   )
+  blackoutButton.dataset.midiKind = 'action'
+  blackoutButton.dataset.midiTarget = 'blackout'
   const strobeButton = el('button', 'choice', 'Strobe')
   strobeButton.type = 'button'
   strobeButton.title = 'Hold for a strobe light (hold key S)'
+  strobeButton.dataset.midiKind = 'action'
+  strobeButton.dataset.midiTarget = 'strobe'
   strobeButton.addEventListener('pointerdown', () => setFx({ strobe: true }))
   for (const name of ['pointerup', 'pointerleave', 'pointercancel'] as const) {
     strobeButton.addEventListener(name, () => fx.strobe && setFx({ strobe: false }))
@@ -892,7 +994,7 @@ export async function start(source: ContentSource): Promise<void> {
     'section',
     'visuals panel',
     el('h2', '', 'Picture'),
-    el('div', 'preview-box', preview, previewFault),
+    el('div', 'preview-box', preview, previewFault, previewPausedBadge),
     sceneBox,
     paletteBox,
     el('div', 'choices', strobeButton, blackoutButton),
@@ -1046,12 +1148,140 @@ export async function start(source: ContentSource): Promise<void> {
     faultList,
   )
 
+  // ------------------------------------------------------------------ live audio & midi
+
+  function setSynthMuted(muted: boolean): void {
+    synthMuted = muted
+    engine?.setSynthMuted(muted)
+    livePanel.syncSynthMuted(muted)
+  }
+
+  function setPreviewPaused(paused: boolean): void {
+    previewPaused = paused
+    previewPausedBadge.classList.toggle('hidden', !paused)
+    livePanel.syncPreviewPaused(paused)
+  }
+
+  function tapTempo(): void {
+    const res = beatClock.tap(wallNow())
+    livePanel.syncTempo(res.bpm, beatClock.mode, beatClock.confidence)
+    if (liveAudioActive) {
+      emit({ type: 'transport', playing: true, bpm: res.bpm })
+      emit({ type: 'step', step: res.step.step, at: res.step.at })
+    } else if (env.text('tempo') !== undefined && env.isPlain('tempo')) {
+      env.setFast('tempo', showNumber(res.bpm))
+    }
+  }
+
+  function resyncDownbeat(): void {
+    const ev = beatClock.resyncDownbeat(wallNow())
+    emit({
+      type: 'transport',
+      playing: liveAudioActive || playing,
+      bpm: liveAudioActive ? beatClock.bpm : sound.bpm,
+    })
+    emit({ type: 'step', step: ev.step, at: ev.at })
+  }
+
+  async function setLiveAudio(active: boolean, deviceId?: string): Promise<void> {
+    if (!active) {
+      audioInput.stop()
+      liveAudioActive = false
+      beatClock.stop()
+      if (!playing) {
+        riseSince = null
+        dropNext = false
+        paintRise()
+        emit({ type: 'transport', playing: false, bpm: sound.bpm })
+      }
+      refreshAll()
+      return
+    }
+    // VJ-Only safety: automatically mute internal synths whenever live external DJ audio is enabled.
+    setSynthMuted(true)
+    const ok = await audioInput.start(deviceId)
+    if (!ok) {
+      liveAudioActive = false
+      refreshAll()
+      return
+    }
+    liveAudioActive = true
+    const startStep = beatClock.start(wallNow())
+    emit({ type: 'transport', playing: true, bpm: beatClock.bpm })
+    emit({ type: 'step', step: startStep.step, at: startStep.at })
+    refreshAll()
+  }
+
+  const livePanel = createLiveAudioPanel(audioInput, {
+    onToggleActive: (active) => void setLiveAudio(active),
+    onSelectDevice: (deviceId) => {
+      if (liveAudioActive) void setLiveAudio(true, deviceId)
+    },
+    onGainChange: (gain) => audioInput.setGain(gain),
+    onSensitivityChange: (sensitivity) => audioInput.setSensitivity(sensitivity),
+    onTap: tapTempo,
+    onResync: resyncDownbeat,
+    onModeChange: (mode) => {
+      beatClock.setMode(mode)
+      livePanel.syncTempo(beatClock.bpm, beatClock.mode, beatClock.confidence)
+    },
+    onToggleSynthMuted: () => setSynthMuted(!synthMuted),
+    onTogglePausePreview: () => setPreviewPaused(!previewPaused),
+  })
+  audioInput.onStatus((status) => livePanel.updateStatus(status))
+  void audioInput.listDevices()
+  livePanel.syncSynthMuted(synthMuted)
+  livePanel.syncPreviewPaused(previewPaused)
+  livePanel.syncTempo(beatClock.bpm, beatClock.mode)
+
+  const midiPanel = createMidiPanel({
+    env,
+    root: app,
+    openEntry,
+    readContinuousAction: (action) => {
+      if (action === 'input-gain') return audioInput.getGain()
+      if (action === 'onset-sens') return audioInput.getSensitivity()
+      return actionValues.get(action)
+    },
+    writeContinuousAction: (action, value) => {
+      if (action === 'input-gain') {
+        audioInput.setGain(value)
+        livePanel.syncGain(audioInput.getGain())
+        return
+      }
+      if (action === 'onset-sens') {
+        audioInput.setSensitivity(value)
+        livePanel.syncSensitivity(audioInput.getSensitivity())
+        return
+      }
+      actionValues.set(action, value)
+      dispatchExternalMidiAction(action, value > 0, value)
+    },
+    readActionState: (action) => {
+      if (action === 'strobe') return fx.strobe
+      if (action === 'blackout') return fx.blackout
+      if (action === 'rise') return riseSince !== null
+      return actionStates.get(action) ?? false
+    },
+    runAction: (action, active) => {
+      if (action === 'strobe') return setFx({ strobe: active })
+      if (action === 'blackout') return setFx({ blackout: active })
+      if (action === 'rise') return setRise(active)
+      if (action === 'tap') return tapTempo()
+      if (action === 'resync') return resyncDownbeat()
+      if (action === 'next-scene') return nextScene()
+      if (action === 'prev-scene') return prevScene()
+      actionStates.set(action, active)
+      dispatchExternalMidiAction(action, active)
+    },
+  })
+
   // ------------------------------------------------------------------ page
 
   const help = el('footer', 'help')
   const side = el('div', 'side monitor', picture, controls.rails)
-  const main = el('main', '', el('div', 'side', sequencer, controls.node, code), side)
-  app.append(header, faultBox, main, help, remoteBox)
+  const main = el('main', '', el('div', 'side', sequencer, controls.node, midiPanel.node, code), side)
+  app.append(header, faultBox, livePanel.node, main, help, remoteBox)
   if (env.viewer) {
     code.remove()
     tv.remove()
@@ -1063,7 +1293,7 @@ export async function start(source: ContentSource): Promise<void> {
     const hasSamples = !!(players.length || (audio && env.soundNames().length))
     if (!clock && playing) stop()
     playButton.classList.toggle('hidden', !clock)
-    riseButton.classList.toggle('hidden', !audio)
+    riseButton.classList.toggle('hidden', !audio && !liveAudioActive)
     slots.classList.toggle('hidden', !available.length)
     samples.classList.toggle('hidden', !hasSamples)
     sequencer.classList.toggle('hidden', !tracks.length && !band.length && !hasSamples)
@@ -1078,6 +1308,7 @@ export async function start(source: ContentSource): Promise<void> {
     }
     screenButtons.classList.toggle('hidden', !surface.screens.length)
     outputButton.classList.toggle('hidden', !visual)
+    ceilingButton.classList.toggle('hidden', !visual)
     tvStatus.classList.toggle('hidden', !visual)
     tv.classList.toggle('hidden', env.viewer || (!visual && !surface.screens.length))
     picture.classList.toggle('hidden', !visual)
@@ -1086,13 +1317,16 @@ export async function start(source: ContentSource): Promise<void> {
     main.classList.toggle('solo', !sidebar)
     if (visual && !previewStarted) {
       previewStarted = true
-      void runPicture(preview, env, driver, (message) => (previewFault.textContent = message))
+      void runPicture(preview, env, driver, (message) => (previewFault.textContent = message), {
+        isPaused: () => previewPaused,
+      })
     }
     help.textContent = [
       clock ? 'Space · play or stop' : '',
       surface.scenes.length ? '1–9 · scene' : '',
       visual ? 'B · blackout     S · hold for strobe' : '',
-      audio ? 'R · hold for rise' : '',
+      audio || liveAudioActive ? 'R · hold for rise' : '',
+      'T · tap     Shift+T · downbeat     M · MIDI learn',
     ]
       .filter(Boolean)
       .join('     ')
@@ -1108,6 +1342,7 @@ export async function start(source: ContentSource): Promise<void> {
     paintTransport()
     paintTvStatus()
     paintCode()
+    midiPanel.refresh()
   }
   refreshAll()
 
@@ -1131,6 +1366,11 @@ export async function start(source: ContentSource): Promise<void> {
 
   window.addEventListener('keydown', (event) => {
     if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return
+    if (event.key === 'Escape' && midiPanel.isLearning()) {
+      event.preventDefault()
+      midiPanel.cancelLearn()
+      return
+    }
     const target = event.target
     if (
       target instanceof HTMLInputElement ||
@@ -1151,8 +1391,13 @@ export async function start(source: ContentSource): Promise<void> {
       setFx({ blackout: !fx.blackout })
     } else if (surface.picture && (event.key === 's' || event.key === 'S')) {
       setFx({ strobe: true })
-    } else if (surface.audio && (event.key === 'r' || event.key === 'R')) {
+    } else if ((surface.audio || liveAudioActive) && (event.key === 'r' || event.key === 'R')) {
       setRise(true)
+    } else if (event.key === 't' || event.key === 'T') {
+      if (event.shiftKey) resyncDownbeat()
+      else tapTempo()
+    } else if (event.key === 'm' || event.key === 'M') {
+      midiPanel.toggleLearn()
     }
   })
   window.addEventListener('keyup', (event) => {
@@ -1160,17 +1405,59 @@ export async function start(source: ContentSource): Promise<void> {
     if (event.key === 'r' || event.key === 'R') setRise(false)
   })
 
-  // The loudness of the mix, for the picture. It runs on each frame of this window.
+  // The loudness of the mix (or live external audio feed), for the picture. It runs on each frame of this window.
   let lastFrame = performance.now()
   function sendLevels(): void {
     const now = performance.now()
     if (!previewStarted || previewFault.textContent) driver.frame(1, 1, Math.min(0.1, (now - lastFrame) / 1000))
     lastFrame = now
-    if (engine) emit({ type: 'levels', ...engine.levels() })
+    if (liveAudioActive && audioInput.active) {
+      const wall = wallNow()
+      const analysis = audioInput.sample(now)
+      const clockUpdate = beatClock.update(wall, analysis.lowFlux, analysis.kickHit)
+      if (clockUpdate.bpmChanged) emit({ type: 'transport', playing: true, bpm: clockUpdate.bpm })
+      for (const ev of clockUpdate.steps) {
+        emit({ type: 'step', step: ev.step, at: ev.at })
+        if (dropNext) {
+          dropNext = false
+          emit({ type: 'drop', at: ev.at })
+          if (env.number('look/auto', signals, 0) > 0) nextScene()
+        }
+        if (riseSince !== null) {
+          const progress = Math.min(1, (now - riseSince) / 1000 / RISE_SECONDS)
+          emit({ type: 'rise', level: progress })
+        }
+        if (ev.step % STEPS === 0 && ev.step > 0) {
+          const every = Math.round(env.number('look/auto', signals, 0))
+          const bar = ev.step / STEPS
+          if (every > 0 && bar % every === 0) nextScene()
+        }
+      }
+      if (analysis.kickHit) emit({ type: 'hit', track: 'kick', at: wall, note: 0 })
+      if (analysis.clapHit) emit({ type: 'hit', track: 'clap', at: wall, note: 0 })
+      if (analysis.hatHit) emit({ type: 'hit', track: 'hat', at: wall, note: 0 })
+      emit({
+        type: 'levels',
+        rms: analysis.rms,
+        low: analysis.low,
+        mid: analysis.mid,
+        high: analysis.high,
+        bass: analysis.bass,
+        onset: analysis.onset,
+        bpm: beatClock.bpm,
+      })
+      livePanel.updateMeters(analysis, beatClock.bpm, beatClock.confidence, beatClock.mode, now)
+    } else if (engine) {
+      emit({ type: 'levels', ...engine.levels() })
+    }
     requestAnimationFrame(sendLevels)
   }
   requestAnimationFrame(sendLevels)
 
-  // The music stops when the control window closes, so the TV must know.
-  window.addEventListener('pagehide', () => bus.send({ type: 'transport', playing: false, bpm: sound.bpm }))
+  // Clean up hardware streams and notify output windows when the control window closes.
+  window.addEventListener('pagehide', () => {
+    audioInput.dispose()
+    midiPanel.dispose()
+    bus.send({ type: 'transport', playing: false, bpm: sound.bpm })
+  })
 }

@@ -31,6 +31,10 @@ export type SliderOptions = {
   set: (value: number) => void
   /** The text beside the slider. The default is a percentage. */
   format?: (value: number) => string
+  /** Optional MIDI Learn binding target (entry path, nested control ID, or continuous built-in action). */
+  midiTarget?: string
+  /** Optional MIDI Learn kind (defaults to `'cc'` when `midiTarget` is set). */
+  midiKind?: 'cc' | 'action'
 }
 
 /** A labelled slider. `refresh` shows the value again after the state changed from another place. */
@@ -56,6 +60,12 @@ export function slider(options: SliderOptions): { node: HTMLElement; refresh: ()
   })
   const node = el('label', 'slider', el('span', 'slider-label', options.label), input, value)
   node.title = options.title
+  if (options.midiTarget) {
+    node.dataset.midiKind = options.midiKind ?? 'cc'
+    node.dataset.midiTarget = options.midiTarget
+    node.dataset.midiMin = String(min)
+    node.dataset.midiMax = String(max)
+  }
   refresh()
   return { node, refresh }
 }

@@ -20,7 +20,9 @@ export class LiveEnv {
   /** The entries whose text does not read. */
   private readonly broken = new Set<string>()
   private readonly listeners = new Set<(name: string) => void>()
+  private readonly fastListeners = new Set<(name: string, text: string) => void>()
   private readonly writes = new Map<string, ReturnType<typeof setTimeout>>()
+  private readonly lastSavedAt = new Map<string, number>()
   private readonly linkListeners = new Set<(up: boolean) => void>()
   private unsubscribe?: () => void
 
@@ -220,8 +222,15 @@ export class LiveEnv {
     if (!this.texts.has(name)) this.apply(name, text.trim())
   }
 
+  /** `listener` gets fast transient entry writes (e.g. rapid MIDI CC sweeps) for `<1 ms` BroadcastChannel broadcast. */
+  onFast(listener: (name: string, text: string) => void): () => void {
+    this.fastListeners.add(listener)
+    return () => this.fastListeners.delete(listener)
+  }
+
   private save(name: string): void {
     this.writes.delete(name)
+    this.lastSavedAt.set(name, Date.now())
     void this.source.set(name, this.texts.get(name) ?? '').catch((error) => this.fault(name, error))
   }
 
@@ -236,6 +245,42 @@ export class LiveEnv {
         name,
         setTimeout(() => this.save(name), WRITE_AFTER_MS),
       )
+  }
+
+  /**
+   * Low-latency write for rapid MIDI CC sweeps and live performance triggers:
+   * updates local state and notifies `onFast` listeners immediately (`<1 ms` over BroadcastChannel),
+   * while leading+trailing throttling disk `PUT /live/entry/<name>` so continuous sweeps never starve saves.
+   */
+  setFast(name: string, text: string, throttleMs = 180): void {
+    if (this.files.has(name)) return this.fault(name, 'A media file uses this name.')
+    const trimmed = text.trim()
+    this.apply(name, trimmed)
+    for (const listener of this.fastListeners) listener(name, trimmed)
+    if (this.viewer) {
+      this.save(name)
+      return
+    }
+    if (this.writes.has(name)) return
+    const waitMs = Math.max(0, throttleMs)
+    const elapsed = Date.now() - (this.lastSavedAt.get(name) ?? 0)
+    if (waitMs === 0 || elapsed >= waitMs) {
+      this.save(name)
+    } else {
+      this.writes.set(
+        name,
+        setTimeout(() => this.save(name), waitMs - elapsed),
+      )
+    }
+  }
+
+  /**
+   * Applies an incoming fast-path `{ type: 'entry' }` update in-memory only (zero disk or network writes).
+   * Used by output windows receiving `<1 ms` BroadcastChannel updates from the control window.
+   */
+  applyTransient(name: string, text: string): void {
+    if (this.files.has(name)) return
+    this.apply(name, text.trim())
   }
 
   remove(name: string): void {

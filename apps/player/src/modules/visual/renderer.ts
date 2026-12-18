@@ -24,6 +24,11 @@ fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
 }
 `
 
+export type RendererOptions = {
+  /** Caps the canvas pixel width so dual outputs (TV + ceiling projector) hold 60 fps on laptop GPUs. */
+  maxWidth?: number
+}
+
 /**
  * Draws the picture. It can hold two pictures at one time: the one that shows, and a new one that fades in.
  * So a change of the Scape never gives a black frame.
@@ -55,10 +60,11 @@ export class Renderer {
     /** What a picture reads where it has no image: one clear pixel. */
     private readonly noImage: GPUTexture,
     private readonly copy: GPURenderPipeline,
+    private readonly maxWidth: number,
   ) {}
 
   /** Throws an Error with a message for the user when the browser has no WebGPU. */
-  static async create(canvas: HTMLCanvasElement): Promise<Renderer> {
+  static async create(canvas: HTMLCanvasElement, options?: RendererOptions): Promise<Renderer> {
     if (!navigator.gpu) throw new Error('This browser has no WebGPU. Use Google Chrome.')
     const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })
     if (!adapter) throw new Error('WebGPU found no graphics adapter.')
@@ -96,7 +102,12 @@ export class Renderer {
       vertex: { module, entryPoint: 'vs' },
       fragment: { module, entryPoint: 'fs', targets: [{ format }] },
     })
-    return new Renderer(canvas, device, context, uniformBuffer, layout, sampler, noImage, copy)
+    const rawMaxWidth = options?.maxWidth
+    const maxWidth =
+      rawMaxWidth !== undefined && Number.isFinite(rawMaxWidth)
+        ? Math.max(160, Math.min(MAX_WIDTH, Math.round(rawMaxWidth)))
+        : MAX_WIDTH
+    return new Renderer(canvas, device, context, uniformBuffer, layout, sampler, noImage, copy, maxWidth)
   }
 
   /** Makes the two frames for the size of the canvas, and the bindings that go with them. */
@@ -183,7 +194,7 @@ export class Renderer {
   /** Makes the canvas as sharp as its place on the screen, and returns its size in pixels. */
   fit(): [number, number] {
     const { canvas } = this
-    const ratio = Math.min(window.devicePixelRatio || 1, MAX_WIDTH / Math.max(1, canvas.clientWidth))
+    const ratio = Math.min(window.devicePixelRatio || 1, this.maxWidth / Math.max(1, canvas.clientWidth))
     const width = Math.max(1, Math.round(canvas.clientWidth * ratio))
     const height = Math.max(1, Math.round(canvas.clientHeight * ratio))
     if (canvas.width !== width || canvas.height !== height) {

@@ -36,7 +36,7 @@ function at(form: Ast, path: string) {
   return form
 }
 
-function dial(edit: Edit, field: Field, step: number, unit: string) {
+function dial(edit: Edit, field: Field, step: number, unit: string, midiTarget?: string) {
   const { key, min, max } = field
   let value = Number(field.value)
   return slider({
@@ -45,6 +45,7 @@ function dial(edit: Edit, field: Field, step: number, unit: string) {
     min,
     max,
     step,
+    midiTarget,
     get: () => value,
     format: (x) => showNumber(x) + unit,
     set: (x) => {
@@ -183,7 +184,7 @@ function makeView(host: Host, name: string, compact: boolean): View {
         continue
       }
       const { step, unit } = describeField(f, formIsSynth ? 'synth' : groups.length ? 'instrument' : 'layer')
-      part.append(dial(edit, f, step, unit ? ' ' + unit : ''))
+      part.append(dial(edit, f, step, unit ? ' ' + unit : '', `${edit.name}#${path}:${f.key}`))
     }
     if (!groups.length) return part
     block.forEach((word, i) => {
@@ -209,7 +210,7 @@ function makeView(host: Host, name: string, compact: boolean): View {
       scope,
       (f) =>
         typeof f.value === 'number'
-          ? dial(edit, f, f.step!, f.unit ? ' ' + f.unit : '')
+          ? dial(edit, f, f.step!, f.unit ? ' ' + f.unit : '', `${edit.name}#${group.path}@${group.word}:${f.key}`)
           : formula(f.key, f.path, f.value),
       (f) => host.inspector.focus(name, f.path, f.key),
       host.reveal,
@@ -232,7 +233,13 @@ function makeView(host: Host, name: string, compact: boolean): View {
   } else if (typeof form === 'number') {
     const { min, max, step, unit } = limits(name, form)
     node.append(
-      dial(edit, { key: label(name), min, max, value: form, fallback: form, path: '' }, step, unit ? ' ' + unit : ''),
+      dial(
+        edit,
+        { key: label(name), min, max, value: form, fallback: form, path: '' },
+        step,
+        unit ? ' ' + unit : '',
+        edit.name,
+      ),
     )
     if (name.startsWith('control/'))
       node.append(

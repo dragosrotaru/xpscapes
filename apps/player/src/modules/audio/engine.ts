@@ -358,6 +358,7 @@ export class Engine {
   private readonly filter: BiquadFilterNode
   private readonly drive: WaveShaperNode
   private readonly master: GainNode
+  private readonly synthGate: GainNode
   private readonly reverbReturn: GainNode
   private readonly echo: DelayNode
   private readonly echoFeedback: GainNode
@@ -378,6 +379,8 @@ export class Engine {
   private sound: Sound
   private appliedDrive = -1
   private lyreSide = 1
+  private synthMuted = false
+  private running = false
 
   private constructor(ctx: AudioContext, sound: Sound, onTick: (tick: Tick) => void, useWorklet: boolean) {
     this.ctx = ctx
@@ -421,7 +424,10 @@ export class Engine {
       .connect(limiter)
       .connect(this.master)
     this.master.connect(this.analyser)
-    this.master.connect(ctx.destination)
+    this.synthGate = ctx.createGain()
+    this.synthGate.gain.value = 1
+    this.master.connect(this.synthGate)
+    this.synthGate.connect(ctx.destination)
 
     this.pump = ctx.createGain()
     this.pump.connect(mix)
@@ -523,7 +529,33 @@ export class Engine {
     this.clock.setTempo(sound.bpm, sound.swing)
   }
 
+  isSynthMuted(): boolean {
+    return this.synthMuted
+  }
+
+  /**
+   * Mutes all internal synth / drum / pad / sample / riser output via a dedicated post-master gate
+   * (VJ-Only mode when reacting to an external live DJ audio feed) while keeping visual FX working.
+   */
+  setSynthMuted(muted: boolean): void {
+    if (this.synthMuted === muted) return
+    this.synthMuted = muted
+    const now = this.ctx.currentTime
+    this.synthGate.gain.cancelScheduledValues(now)
+    this.synthGate.gain.setTargetAtTime(muted ? 0 : 1, now, 0.015)
+    if (muted) {
+      this.endRise(now, false)
+      for (const voice of this.playing) this.fadeOut(voice, now)
+      this.synth.stop(now)
+      stopLines(this.kit, now)
+      this.stopPad()
+    } else if (this.running) {
+      this.startPad()
+    }
+  }
+
   start(): void {
+    this.running = true
     try {
       void Promise.resolve(this.ctx.resume()).catch(() => undefined)
     } catch {
@@ -535,6 +567,7 @@ export class Engine {
   }
 
   stop(): void {
+    this.running = false
     this.clock.stop()
     this.endRise(this.ctx.currentTime, false)
     for (const voice of this.playing) this.fadeOut(voice, this.ctx.currentTime)
@@ -545,7 +578,7 @@ export class Engine {
 
   /** Starts a build-up: a noise that climbs, while the low frequencies go away. */
   startRise(): void {
-    if (this.riser) return
+    if (this.riser || this.synthMuted) return
     const { ctx } = this
     const now = ctx.currentTime
     this.riseFilter.frequency.cancelScheduledValues(now)
@@ -577,7 +610,7 @@ export class Engine {
       this.riser.source.stop(time + 0.1)
       this.riser = null
     }
-    if (!drop) return
+    if (!drop || this.synthMuted) return
     const { ctx } = this
     const boom = ctx.createOscillator()
     boom.frequency.setValueAtTime(90, time)
@@ -600,6 +633,7 @@ export class Engine {
 
   /** One hit of the drum roll in a rise. `progress` is 0 to 1: later hits are higher and louder. */
   roll(time: number, progress: number): void {
+    if (this.synthMuted) return
     const { ctx } = this
     const source = this.noiseSource(time, 0.12)
     const tone = ctx.createBiquadFilter()
@@ -675,11 +709,13 @@ export class Engine {
   }
 
   playSynth(name: string, time: number, note: Note, patch: Patch, sample: (name: string) => AudioBuffer | undefined) {
+    if (this.synthMuted) return
     this.synth.play(this.ctx, this.strip(name).input, time, note, patch, sample)
   }
 
   /** Plays one note of an instrument of the band: `kind` is a name in `VOICES`, `name` the entry of the instrument. */
   playVoice(kind: string, name: string, time: number, note: Note): void {
+    if (this.synthMuted) return
     const voice = VOICES[kind]
     if (!voice) return
     voice.play(this.ctx, this.strip(name).input, time, note, { ...this.kit, name })
@@ -690,7 +726,13 @@ export class Engine {
    * Plays a sound file at audio time `time`. `into` is the track whose loudness and mute it uses, or the name
    * of an instrument of the band whose mixer strip it uses.
    */
-  playSample(buffer: AudioBuffer, time: number, options: SampleOptions, into?: string): AudioBufferSourceNode {
+  playSample(
+    buffer: AudioBuffer,
+    time: number,
+    options: SampleOptions,
+    into?: string,
+  ): AudioBufferSourceNode | undefined {
+    if (this.synthMuted) return undefined
     const { ctx } = this
     if (options.choke) {
       for (const voice of this.playing) if (voice.choke === options.choke) this.fadeOut(voice, time)
@@ -733,7 +775,7 @@ export class Engine {
    * the bass and the lyre higher for a higher note.
    */
   trigger(track: Track, time: number, stepSeconds: number, degree = 0, sample?: AudioBuffer): void {
-    if (this.sound.mutes[track]) return
+    if (this.synthMuted || this.sound.mutes[track]) return
     if (sample) {
       const pitched = track === 'bass' || track === 'lyre'
       const rate = pitched ? 2 ** (degreeSemitones(this.sound, degree) / 12) : 1
@@ -931,7 +973,7 @@ export class Engine {
 
   /** A slow chord that plays while the transport runs: the air of the room. */
   private startPad(): void {
-    if (this.pad) return
+    if (this.pad || this.synthMuted) return
     const { ctx } = this
     const now = ctx.currentTime
     const tone = ctx.createBiquadFilter()

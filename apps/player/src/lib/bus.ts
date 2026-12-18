@@ -6,10 +6,10 @@ import type { Track } from '@xpscapes/scape-core/scape/state'
  */
 export type Message =
   /**
-   * From the TV window, each two seconds. `frames` and `hits` count what it drew and what it showed
-   * since the last hello, so the control window can tell a TV window that is open from one that works.
+   * From an output window (TV or Ceiling), each two seconds. `frames` and `hits` count what it drew and what it showed
+   * since the last hello, so the control window can tell an output window that is open from one that works.
    */
-  | { type: 'hello'; frames: number; hits: number }
+  | { type: 'hello'; frames: number; hits: number; out?: string }
   /** The two switches that are not in the Scape: they last only while a button is down or on. */
   | { type: 'fx'; strobe: boolean; blackout: boolean }
   | { type: 'transport'; playing: boolean; bpm: number }
@@ -23,7 +23,18 @@ export type Message =
   | { type: 'rise'; level: number }
   /** The drop at the end of a rise, at `at`. */
   | { type: 'drop'; at: number }
-  | { type: 'levels'; rms: number; low: number; mid: number; high: number }
+  | {
+      type: 'levels'
+      rms: number
+      low: number
+      mid: number
+      high: number
+      bass?: number
+      onset?: number
+      bpm?: number
+    }
+  /** Fast-path transient entry update (<1 ms over BroadcastChannel) for rapid MIDI CC sweeps. */
+  | { type: 'entry'; name: string; text: string }
 
 /**
  * The system clock. Do not use `performance.now()` here: in Chrome on macOS it stops while the Mac sleeps,

@@ -33,10 +33,19 @@ function arrange(old: readonly string[], needed: readonly string[], shown: reado
   return { places, clash }
 }
 
+export type PictureOptions = {
+  /** Caps backing GPU texture width (e.g. 1920 for TV, 1280 for ceiling projector). */
+  maxWidth?: number
+  /** Optional output-specific root entry (e.g. `output/ceiling`), falling back to `'picture'` when absent. */
+  entry?: string
+  /** Optional pause check: skips GPU drawing while still ticking driver signals. */
+  isPaused?: () => boolean
+}
+
 /**
  * Draws the picture of the Scape on `canvas` for as long as the page lives.
  * When an entry changes, it compiles the picture again and fades the new one in. A picture with a fault never
- * shows: the old one stays, and the fault goes in the faults of the Scape, under `picture`.
+ * shows: the old one stays, and the fault goes in the faults of the Scape, under the active root entry.
  * `onFault` gets a message when the graphics itself cannot start or stops.
  */
 export async function runPicture(
@@ -44,10 +53,11 @@ export async function runPicture(
   env: LiveEnv,
   driver: VisualDriver,
   onFault: (message: string) => void,
+  options?: PictureOptions,
 ): Promise<void> {
   let renderer: Renderer
   try {
-    renderer = await Renderer.create(canvas)
+    renderer = await Renderer.create(canvas, { maxWidth: options?.maxWidth })
   } catch (error) {
     onFault(error instanceof Error ? error.message : String(error))
     return
@@ -74,8 +84,11 @@ export async function runPicture(
   let wanted = ''
   let scene = env.word(SCENE, '')
 
+  const rootName = (): string => (options?.entry && env.form(options.entry) !== undefined ? options.entry : PICTURE)
+
   const build = (): void => {
-    const root = env.form(PICTURE)
+    const entry = rootName()
+    const root = env.form(entry)
     let picture: Picture
     let clash = false
     // True when the picture shows with nothing in the place of a file or an entry that is not here.
@@ -91,7 +104,7 @@ export async function runPicture(
       places = next.places
       clash = next.clash
     } catch (error) {
-      env.fault(PICTURE, error)
+      env.fault(entry, error)
       // A window that opens while the picture has a fault has no old picture to keep. When the fault is a file
       // or an entry that is not here, it shows the other layers. For each other fault it shows a plain scene.
       if (wanted !== '') return
@@ -116,7 +129,7 @@ export async function runPicture(
     models.sync(picture.models)
     videos.sync(picture.videos)
     // The fault of a picture that is not whole stays, so the person sees which name is not here.
-    if (code === wanted) return partial ? undefined : env.clear(PICTURE)
+    if (code === wanted) return partial ? undefined : env.clear(entry)
     wanted = code
     const needed = picture.images.filter((name) => name !== '')
     // With a clash, the old picture would show the images of the new one in the fade: change with no fade.
@@ -129,9 +142,9 @@ export async function runPicture(
       () => {
         if (code !== wanted) return
         shown = needed
-        if (!partial) env.clear(PICTURE)
+        if (!partial) env.clear(entry)
       },
-      (error: unknown) => code === wanted && env.fault(PICTURE, error),
+      (error: unknown) => code === wanted && env.fault(entry, error),
     )
   }
 
@@ -157,7 +170,7 @@ export async function runPicture(
     // A hidden window gets no frames. The limit keeps the first frame after that from a large jump.
     const dt = Math.min(0.1, (time - last) / 1000)
     last = time
-    if (env.form(PICTURE) === undefined) {
+    if (options?.isPaused?.() || env.form(rootName()) === undefined) {
       driver.frame(1, 1, dt)
       requestAnimationFrame(loop)
       return

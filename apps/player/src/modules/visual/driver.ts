@@ -67,7 +67,14 @@ export class VisualDriver {
   private readonly plays = new Map<string, number>()
   private bassNote = 0
   private lyreNote = 0
-  private readonly levels = { rms: 0, low: 0, mid: 0, high: 0 }
+  private readonly levels: {
+    rms: number
+    low: number
+    mid: number
+    high: number
+    bass: number | undefined
+    onset: number
+  } = { rms: 0, low: 0, mid: 0, high: 0, bass: undefined, onset: 0 }
   private playing = false
   private bpm = 120
   private beatAt = 0
@@ -92,9 +99,17 @@ export class VisualDriver {
   private readonly uniforms = new Float32Array(UNIFORM_FLOATS)
 
   constructor(private readonly env: LiveEnv) {
+    this.signals.energy = 0
+    this.signals.onset = 0
+    this.signals.bpm = 120
     this.readPalette()
     this.colors.set(this.paletteTarget)
     this.writeSignals(wallNow())
+  }
+
+  /** Read-only snapshot of the 4 smoothed linear-RGB RGBA palette colors (16 floats). */
+  palette(): Float32Array {
+    return this.colors.slice()
   }
 
   handle(message: Message): void {
@@ -125,8 +140,12 @@ export class VisualDriver {
         this.levels.low = message.low
         this.levels.mid = message.mid
         this.levels.high = message.high
+        this.levels.bass = message.bass
+        this.levels.onset = message.onset ?? 0
+        if (message.bpm !== undefined && Number.isFinite(message.bpm) && message.bpm > 0) this.bpm = message.bpm
         break
       case 'hello':
+      case 'entry':
         break
     }
   }
@@ -155,14 +174,17 @@ export class VisualDriver {
     s.clap = this.envelopes.clap
     s.hat = this.envelopes.hat
     s.cymbala = this.envelopes.cymbala
-    s.bass = this.envelopes.bass
+    s.bass = this.levels.bass !== undefined ? Math.max(this.envelopes.bass, this.levels.bass) : this.envelopes.bass
     s.lyre = this.envelopes.lyre
     s.bassnote = this.bassNote
     s.lyrenote = this.lyreNote
     s.level = this.levels.rms
+    s.energy = this.levels.rms
     s.low = this.levels.low
     s.mid = this.levels.mid
     s.high = this.levels.high
+    s.onset = this.levels.onset
+    s.bpm = this.bpm
     s.beat = phase(this.beatAt, stepMs * 4)
     s.bar = phase(this.barAt, stepMs * STEPS)
     s.playing = this.playing ? 1 : 0

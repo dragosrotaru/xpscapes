@@ -9,6 +9,15 @@ import { runPicture } from '../visual/picture.ts'
 const HELLO_EVERY_MS = 2000
 const HINT_SHOWS_MS = 6000
 const POINTER_HIDES_MS = 2000
+const OUTPUT_ID = /^[a-z0-9][a-z0-9_-]*$/
+
+const params = new URLSearchParams(location.search)
+const rawOut = params.get('out')?.trim().toLowerCase() ?? ''
+const outId = OUTPUT_ID.test(rawOut) ? rawOut : 'tv'
+const entryName = rawOut && OUTPUT_ID.test(rawOut) ? `output/${rawOut}` : undefined
+const rawMaxW = Number(params.get('maxw'))
+const maxWidth = Number.isFinite(rawMaxW) && rawMaxW >= 160 ? Math.round(rawMaxW) : undefined
+if (rawOut && OUTPUT_ID.test(rawOut)) document.title = `XP Scapes: ${rawOut.toUpperCase()}`
 
 const canvas = document.querySelector<HTMLCanvasElement>('#stage')!
 const note = document.querySelector<HTMLDivElement>('#note')!
@@ -21,7 +30,7 @@ function showNote(): void {
   let text = ''
   if (fault) text = fault
   else if (!heardControl) {
-    text = 'No control window found. Open this window with the button "Open TV window", in the same browser (Chrome).'
+    text = `No control window found. Open this ${outId.toUpperCase()} window from the studio in the same browser (Chrome).`
   } else if (!document.fullscreenElement && performance.now() < hintUntil) text = 'Click or press F for full screen'
   note.textContent = text
   note.classList.toggle('hidden', text === '')
@@ -34,20 +43,30 @@ async function start(): Promise<void> {
   const driver = new VisualDriver(env)
   const bus = openBus((message) => {
     if (message.type !== 'hello') heardControl = true
+    if (message.type === 'entry') {
+      env.applyTransient(message.name, message.text)
+      return
+    }
     driver.handle(message)
   })
-  // The control window answers each hello with the transport, and uses it to show that the TV works.
+  // The control window answers each hello with the transport, and uses it to show that each output works.
   const hello = (): void => {
-    bus.send({ type: 'hello', frames: driver.frames, hits: driver.hits })
+    bus.send({ type: 'hello', frames: driver.frames, hits: driver.hits, out: outId })
     driver.frames = 0
     driver.hits = 0
   }
   hello()
   setInterval(hello, HELLO_EVERY_MS)
-  await runPicture(canvas, env, driver, (message) => {
-    fault = message
-    showNote()
-  })
+  await runPicture(
+    canvas,
+    env,
+    driver,
+    (message) => {
+      fault = message
+      showNote()
+    },
+    { maxWidth, entry: entryName },
+  )
 }
 start().catch((error: unknown) => {
   fault = error instanceof Error ? error.message : String(error)
