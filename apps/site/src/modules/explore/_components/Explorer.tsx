@@ -5,6 +5,7 @@ import { readCatalog, readRelease, type Catalog, type Release, type ListedPart }
 import styles from './Explorer.module.css'
 import { NodePanel } from './NodePanel'
 import { Expressions } from './Expressions'
+import { Ownership } from './Ownership'
 
 type Action = (file: File, proof: File, pin: string, listing: Release, part?: ListedPart) => void
 type Props = { open: Action; inspect: Action; recovery: React.ReactNode }
@@ -187,8 +188,8 @@ export default function Explorer({ open, inspect, recovery }: Props) {
             <p>This node lists no repositories.</p>
           ) : (
             <p>
-              The node supplies this list. Each button below downloads a package and its proof. Use your own trust file
-              to check who approved the release.
+              The node supplies this list. Opening or inspecting a release downloads the package and its proof. Use your
+              own trust file to check who approved it.
             </p>
           )}
           {catalog.repos.map((repo, index) => (
@@ -225,6 +226,7 @@ export default function Explorer({ open, inspect, recovery }: Props) {
                     <Field label="Release branch" value={branch.releaseBranch} />
                     <Field label="Listed policy" value={branch.policyId} />
                   </dl>
+                  <Ownership origin={catalog.origin} repo={repo.name} branch={branch} />
                   {branch.releases.length === 0 && <p>No releases on this branch yet.</p>}
                   {branch.releases.map((release) => (
                     <details key={release.id} className={styles.release}>

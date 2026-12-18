@@ -312,6 +312,12 @@ export function Hosting() {
           different name.
         </li>
         <li>
+          To see which approval rules the server uses today, select <strong>Read node’s ownership report</strong>. For
+          example, Jane may have handed Iris to a new owner since your last visit. Compare the policy ID on the server
+          with the one you saved. If the server lists competing changes, ask the owners which one they approved. Opening
+          the report leaves your trust file unchanged.
+        </li>
+        <li>
           Select a release and choose <strong>Open in player</strong>. The viewer asks for{' '}
           <a href="#releases">your trust file</a> to check the owners’ signatures.
         </li>

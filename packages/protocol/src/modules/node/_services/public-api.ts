@@ -97,6 +97,15 @@ export function nodeApi(address: string, signal: AbortSignal, fetchFn: typeof fe
   return {
     origin,
     challenge: (nonce: string) => request('/api/v1/challenge', nonce),
+    async ownership(repo: string, target: import('../_domain/ownership.ts').BranchListing) {
+      const { ownershipTarget, ownershipReport } = await import('../_domain/ownership.ts')
+      const { name, branch } = ownershipTarget(repo, target)
+      const prefix = '/api/v1/repos/' + name
+      const meta = await request(prefix + '/meta')
+      const evidence = await request(prefix + '/owners?branch=' + encodeURIComponent(branch))
+      signal.throwIfAborted()
+      return ownershipReport(repo, target, meta, evidence)
+    },
     async read(path: string) {
       if (!allowed.test(path)) throw Error('Unexpected node route.')
       return request(path)

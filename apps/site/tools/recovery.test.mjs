@@ -9,6 +9,8 @@ import { ReleasesRepo } from '../../node/src/modules/releases/_repo/releases-rep
 import { directoryFiles, iso, jsonFile } from '../src/lib/testing/statement.mjs'
 import { archive, iris } from '../src/modules/docs/_domain/iris.ts'
 import sample from '../src/modules/docs/_domain/sample.json' with { type: 'json' }
+import { nodeApi } from '../src/modules/explore/_services/node-api.ts'
+import { readCatalog } from '../src/modules/explore/_services/catalog.ts'
 import { recover, verifyRegistry } from '../src/modules/explore/_services/recovery.ts'
 
 const { data, id: manifest } = await archive(iris())
@@ -76,6 +78,11 @@ test('recover Iris over HTTP after stopping the first of two actual nodes', asyn
   try {
     const a = await host('first')
     const b = await host('second')
+    const signal = AbortSignal.timeout(10000)
+    const listing = (await readCatalog(b.url, signal)).repos[0]
+    const { report, offered } = await nodeApi(b.url, signal).ownership(listing.name, listing.branches[0])
+    assert.deepEqual(report, { status: 'current', version: 1, policy: policy.id, rotation: null, operatorChoices: [] })
+    assert.deepEqual(offered, { changes: [], logs: [] })
     const files = await directoryFiles([a, b].map((node) => ({ nodeKey: node.nodeKey, originHint: node.origin })))
     const directory = await verifyRegistry(files)
     const input = {

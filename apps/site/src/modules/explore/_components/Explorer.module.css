@@ -207,6 +207,29 @@
   letter-spacing: 0;
 }
 
+.ownership {
+  margin-bottom: 1.5rem;
+}
+
+.ownership dl {
+  margin-block: 0.9rem;
+}
+
+.ownership button {
+  max-width: 100%;
+  white-space: normal;
+  min-height: 2.75rem;
+  background: transparent;
+  color: #ccff33;
+  border: 1px solid var(--edge);
+  border-radius: 99px;
+  font-size: 0.93rem;
+}
+
+.ownership button:hover {
+  background: #33333c;
+}
+
 .release {
   border-top: 1px solid var(--edge);
   padding-inline: clamp(1rem, 3vw, 2rem);
