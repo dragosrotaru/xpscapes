@@ -22,6 +22,14 @@ import type { IdentityService } from '../../identity/_services/identity-service.
 import { verifyVaultKeyBinding, type VaultKeyBinding } from '../../vault/_domain/key-binding.ts'
 import { deserializePublicKey, type SerializedVaultPublicKey } from '../../vault/_repo/vault-repo.ts'
 import {
+  computeMeetPinHash,
+  computeVaultKeyBindingId,
+  encodeReceiptUri as encodeCompactReceiptUri,
+  parseMeetOrReceiptUri,
+  pinHashesEqual,
+  type ReceiptKind,
+} from '../_domain/meet-uri.ts'
+import {
   buildDiscoveryPreview,
   evaluateSocialPaths,
   type StoredContact,
@@ -70,6 +78,7 @@ export class ContactsService {
     vaultKeyBinding?: VaultKeyBinding
     confirmKeyChange?: boolean
     expectedPerson?: string
+    expectedPinHash?: string
   }): Promise<StoredContact> {
     if (!input.displayName?.trim()) throw new VaultHttpError(400, 'Give this contact a display name.')
     if (!Array.isArray(input.log) || !input.log.length) throw new VaultHttpError(400, 'Missing contact key log.')
@@ -77,6 +86,12 @@ export class ContactsService {
       try {
         deserializePublicKey(input.vaultPublicKey)
       } catch (err) {
+        if (input.expectedPinHash !== undefined) {
+          throw new VaultHttpError(
+            409,
+            `Meet URI pin mismatch: invalid PQ vaultPublicKey returned by node (${err instanceof Error ? err.message : String(err)}).`,
+          )
+        }
         throw new VaultHttpError(
           400,
           `Invalid PQ vaultPublicKey in contact card: ${err instanceof Error ? err.message : String(err)}`,
@@ -89,15 +104,50 @@ export class ContactsService {
     }
     const person = checked.state.person
     if (input.expectedPerson && input.expectedPerson !== person) {
-      throw new VaultHttpError(400, 'Card person ID does not match the verified key log.')
+      throw new VaultHttpError(
+        input.expectedPinHash !== undefined ? 409 : 400,
+        'Card person ID does not match the verified key log.',
+      )
     }
     if (input.vaultPublicKey !== undefined) {
-      await verifyVaultKeyBinding({
-        binding: input.vaultKeyBinding,
-        expectedPerson: person,
-        expectedPublicKey: input.vaultPublicKey,
-        state: checked.state,
-      })
+      try {
+        await verifyVaultKeyBinding({
+          binding: input.vaultKeyBinding,
+          expectedPerson: person,
+          expectedPublicKey: input.vaultPublicKey,
+          state: checked.state,
+        })
+      } catch (err) {
+        if (input.expectedPinHash !== undefined) {
+          throw new VaultHttpError(
+            409,
+            `Meet URI pin mismatch: node returned an invalid or tampered PQ vaultKeyBinding (${err instanceof Error ? err.message : String(err)}).`,
+          )
+        }
+        throw err
+      }
+    }
+    if (input.expectedPinHash !== undefined) {
+      const fetchedVaultKeyId = input.vaultPublicKey ? input.vaultPublicKey.id : null
+      const fetchedBindingId =
+        input.vaultPublicKey && input.vaultKeyBinding ? computeVaultKeyBindingId(input.vaultKeyBinding) : null
+      const pinMatched = checked.state.entries.some((entry) =>
+        pinHashesEqual(
+          computeMeetPinHash({
+            person,
+            head: entry.id,
+            vaultKeyId: fetchedVaultKeyId,
+            bindingId: fetchedBindingId,
+          }),
+          input.expectedPinHash!,
+        ),
+      )
+      if (!pinMatched) {
+        throw new VaultHttpError(
+          409,
+          'Meet URI pin mismatch: fetched key log head or PQ vault key binding does not match pinned hash h.',
+        )
+      }
     }
     const personHex = person.slice('keylog1:'.length)
     const existing = this.repo.getContact(personHex)
@@ -182,7 +232,7 @@ export class ContactsService {
     nodeUrl: string,
     person: string,
     displayName: string,
-    options?: { confirmKeyChange?: boolean },
+    options?: { confirmKeyChange?: boolean; expectedPinHash?: string },
   ): Promise<StoredContact> {
     const clean = normalizeVaultNodeOrigin(nodeUrl)
     const res = await fetch(`${clean}/api/v1/identities/${encodeURIComponent(person)}`)
@@ -197,6 +247,7 @@ export class ContactsService {
       displayName,
       log: data.log,
       expectedPerson: person,
+      expectedPinHash: options?.expectedPinHash,
       ...(data.vaultPublicKey && data.vaultKeyBinding
         ? {
             vaultPublicKey: data.vaultPublicKey,
@@ -205,6 +256,170 @@ export class ContactsService {
           }
         : {}),
     })
+  }
+
+  /**
+   * UX-14: Purely local inspection of a Tier 1 `xpscapes://meet?...` URI or Tier 2 `XPSCAPES://R/1/...`
+   * offline compact receipt URI. Performs ZERO network calls so the UI shows a confirmation screen first.
+   */
+  async inspectMeetUri(uri: string) {
+    const parsed = parseMeetOrReceiptUri(uri)
+    const selfStatus = await this.identity.status()
+    if (parsed.kind === 'meet') {
+      const existing = this.repo.getContact(parsed.personHex)
+      const sameDefaultNode =
+        typeof selfStatus.config.defaultNode === 'string' &&
+        selfStatus.config.defaultNode.trim().length > 0 &&
+        (() => {
+          try {
+            return normalizeVaultNodeOrigin(selfStatus.config.defaultNode) === parsed.nodeOrigin
+          } catch {
+            return false
+          }
+        })()
+      const warning = sameDefaultNode
+        ? `Confirming will contact your configured node (${parsed.nodeOrigin}) over the network to fetch this person's key log and verify pin ${parsed.pinHash.slice(0, 12)}...`
+        : `Confirming will contact ${parsed.nodeOrigin} over the network (revealing your IP address to that node) to fetch this person's key log and verify pin ${parsed.pinHash.slice(0, 12)}...`
+      return {
+        kind: 'meet' as const,
+        person: parsed.person,
+        nodeOrigin: parsed.nodeOrigin,
+        displayName: parsed.displayName,
+        pinHash: parsed.pinHash,
+        warning,
+        requiresNetwork: true,
+        alreadyKnown: Boolean(existing),
+        existingDisplayName: existing?.displayName ?? null,
+      }
+    }
+
+    const person = parsed.kind === 'discovery' ? String(parsed.record.person ?? '') : String(parsed.record.issuer ?? '')
+    const personHex = /^keylog1:[0-9a-f]{64}$/.test(person) ? person.slice('keylog1:'.length) : ''
+    const existing = personHex ? this.repo.getContact(personHex) : null
+    const isSelf = Boolean(selfStatus.person && selfStatus.person === person)
+    const known = Boolean(existing || isSelf)
+    const displayName = existing?.displayName ?? (isSelf ? (selfStatus.config.displayName ?? 'You') : null)
+    const warning = known
+      ? `Offline ${parsed.kind} receipt decoded with zero network calls. Confirm to verify its cryptographic signature locally and save it.`
+      : `Offline ${parsed.kind} receipt decoded with zero network calls. The issuer (${person.slice(0, 18)}...) is not in your saved contacts yet — import their contact first so your device can verify the signature.`
+
+    return {
+      kind: parsed.kind,
+      person,
+      nodeOrigin: null,
+      displayName,
+      pinHash: null,
+      warning,
+      requiresNetwork: false,
+      alreadyKnown: known,
+      existingDisplayName: existing?.displayName ?? null,
+      receipt: {
+        kind: parsed.kind,
+        keylog: parsed.signer.keylog,
+        ...(parsed.kind === 'met'
+          ? {
+              subject: String(parsed.record.subject ?? ''),
+              channel: String(parsed.record.channel ?? ''),
+              issued: String(parsed.record.issued ?? ''),
+              expires: String(parsed.record.expires ?? ''),
+            }
+          : parsed.kind === 'discovery'
+            ? {
+                peer: String(parsed.record.peer ?? ''),
+                expires: String(parsed.record.expires ?? ''),
+                excludeCount: Array.isArray(parsed.record.exclude) ? parsed.record.exclude.length : 0,
+              }
+            : {
+                sequence: Number(parsed.record.sequence ?? 0),
+                withdrawnCount: Array.isArray(parsed.record.withdrawn) ? parsed.record.withdrawn.length : 0,
+              }),
+      },
+    }
+  }
+
+  /**
+   * Imports a confirmed Tier 1 `xpscapes://meet?...` pointer (fetches from `nodeOrigin` and enforces UX-13
+   * canonical pin hash `h`, throwing 409 on any mismatch) or a Tier 2 offline `XPSCAPES://R/1/...` receipt.
+   */
+  async importMeetUri(input: {
+    uri: string
+    displayName?: string
+    confirmKeyChange?: boolean
+    confirmed?: boolean
+  }): Promise<
+    | {
+        readonly kind: 'meet'
+        readonly contact: StoredContact
+        readonly pinVerified: true
+        readonly pinHash: string
+        readonly nodeOrigin: string
+      }
+    | { readonly kind: 'met'; readonly record: StoredMetRecord }
+    | { readonly kind: 'discovery'; readonly record: StoredDiscoveryRecord }
+    | { readonly kind: 'withdraw'; readonly record: StoredWithdrawRecord }
+  > {
+    if (input.confirmed === false) {
+      throw new VaultHttpError(400, 'Explicit user confirmation is required before importing a Meet URI.')
+    }
+    const parsed = parseMeetOrReceiptUri(input.uri)
+    if (parsed.kind === 'meet') {
+      const displayName = input.displayName?.trim() || parsed.displayName || parsed.person.slice(0, 18)
+      const contact = await this.fetchContactFromNode(parsed.nodeOrigin, parsed.person, displayName, {
+        confirmKeyChange: input.confirmKeyChange,
+        expectedPinHash: parsed.pinHash,
+      })
+      return {
+        kind: 'meet',
+        contact,
+        pinVerified: true,
+        pinHash: parsed.pinHash,
+        nodeOrigin: parsed.nodeOrigin,
+      }
+    }
+    if (parsed.kind === 'met') {
+      const record = await this.importMet({ bytesBase64: parsed.bytesBase64, signer: parsed.signer })
+      return { kind: 'met', record }
+    }
+    if (parsed.kind === 'discovery') {
+      const record = await this.importDiscovery({ bytesBase64: parsed.bytesBase64, signer: parsed.signer })
+      return { kind: 'discovery', record }
+    }
+    const record = await this.importWithdraw({ bytesBase64: parsed.bytesBase64, signer: parsed.signer })
+    return { kind: 'withdraw', record }
+  }
+
+  /** Encodes a signed `met`, `discovery`, or `withdraw` receipt into an offline `XPSCAPES://R/1/...` QR URI. */
+  encodeReceiptUri(input: { kind: ReceiptKind; id?: string; bytesBase64?: string; signer?: Signature }): {
+    uri: string
+    kind: ReceiptKind
+    chars: number
+    alphanumeric: true
+  } {
+    let bytesBase64 = input.bytesBase64
+    let signer = input.signer
+    if ((!bytesBase64 || !signer) && input.id) {
+      if (input.kind === 'met') {
+        const found = this.repo.listMets().find((m) => m.id === input.id)
+        if (!found) throw new VaultHttpError(404, `Meeting receipt ${input.id} not found.`)
+        bytesBase64 = found.bytesBase64
+        signer = found.signer
+      } else if (input.kind === 'discovery') {
+        const found = this.repo.listDiscoveries().find((d) => d.id === input.id)
+        if (!found) throw new VaultHttpError(404, `Discovery receipt ${input.id} not found.`)
+        bytesBase64 = found.bytesBase64
+        signer = found.signer
+      } else {
+        const found = this.repo.listWithdraws().find((w) => w.id === input.id)
+        if (!found) throw new VaultHttpError(404, `Withdrawal receipt ${input.id} not found.`)
+        bytesBase64 = found.bytesBase64
+        signer = found.signer
+      }
+    }
+    if (!bytesBase64 || !signer) {
+      throw new VaultHttpError(400, 'Provide { kind, bytesBase64, signer } or { kind, id } to encode a receipt URI.')
+    }
+    const uri = encodeCompactReceiptUri({ kind: input.kind, bytesBase64, signer })
+    return { uri, kind: input.kind, chars: uri.length, alphanumeric: true }
   }
 
   /** Refreshes an existing contact's key log (and optional signed vault key card) from a node. */

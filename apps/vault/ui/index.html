@@ -52,9 +52,23 @@
               <div class="row">
                 <button type="submit" class="btn primary">Save Local Settings</button>
                 <button type="button" id="register-node-btn" class="btn accent">Register Key Log on Node</button>
+                <button type="button" id="show-meet-qr-btn" class="btn primary">Show Meet QR</button>
                 <button type="button" id="export-card-btn" class="btn">Copy Public Identity &amp; Vault Card</button>
               </div>
             </form>
+
+            <div id="meet-qr-panel" class="qr-panel hidden">
+              <div class="row between">
+                <h3 class="branch-worlds">Your Pinned Meet QR</h3>
+                <button type="button" id="hide-meet-qr-btn" class="btn">Hide QR</button>
+              </div>
+              <div id="meet-qr-svg" class="qr-frame"></div>
+              <div id="meet-qr-meta" class="muted"></div>
+              <div id="meet-qr-uri" class="mono-box"></div>
+              <div class="row">
+                <button type="button" id="copy-meet-uri-btn" class="btn accent">Copy Meet URI</button>
+              </div>
+            </div>
 
             <form id="import-identity-form" class="stack">
               <label>
@@ -138,6 +152,18 @@
               Private by default. Friend-of-friend discovery only activates when you meet in person and both people
               agree.
             </p>
+            <form id="import-meet-uri-form" class="stack">
+              <label>
+                Paste Meet URI (<code>xpscapes://meet?...</code>) or Offline Receipt QR
+                (<code>XPSCAPES://R/1/...</code>)
+                <textarea
+                  name="uri"
+                  rows="2"
+                  placeholder="xpscapes://meet?p=...&h=...&n=https%3A%2F%2Fnode.example&d=Peyton  or  XPSCAPES://R/1/..."
+                ></textarea>
+              </label>
+              <button type="submit" class="btn primary">Inspect Meet URI / Receipt</button>
+            </form>
             <form id="fetch-contact-form" class="stack">
               <label>
                 Node Address
@@ -171,6 +197,8 @@
             <div id="contacts-list" class="list"></div>
             <h3 class="branch-live">Recorded Meetings</h3>
             <div id="mets-list" class="list"></div>
+            <h3 class="branch-signal">Signed Withdrawals</h3>
+            <div id="withdraws-list" class="list"></div>
             <form id="import-receipt-form" class="stack">
               <label>
                 Import Friend's Signed Receipt (Meeting, Discovery Consent, or Withdrawal JSON)
@@ -334,6 +362,48 @@
       </section>
     </main>
 
+    <div
+      id="meet-confirm-modal"
+      class="modal-backdrop hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="meet-confirm-title"
+    >
+      <div class="card modal-card stack">
+        <h2 id="meet-confirm-title">Confirm Meet URI / Receipt Import</h2>
+        <div id="meet-confirm-warning" class="warning-box"></div>
+        <dl class="kv" id="meet-confirm-details"></dl>
+        <label id="meet-confirm-name-wrap">
+          Name You Know Them By
+          <input id="meet-confirm-name" type="text" placeholder="Optional local display name" />
+        </label>
+        <div class="row between">
+          <button type="button" id="meet-confirm-cancel-btn" class="btn">Cancel</button>
+          <button type="button" id="meet-confirm-accept-btn" class="btn primary">Confirm &amp; Import</button>
+        </div>
+      </div>
+    </div>
+
+    <div
+      id="receipt-qr-modal"
+      class="modal-backdrop hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="receipt-qr-title"
+    >
+      <div class="card modal-card stack">
+        <h2 id="receipt-qr-title">Offline Compact Receipt QR</h2>
+        <p id="receipt-qr-subtitle" class="muted"></p>
+        <div id="receipt-qr-svg" class="qr-frame"></div>
+        <div id="receipt-qr-uri" class="mono-box"></div>
+        <div class="row between">
+          <button type="button" id="copy-receipt-qr-btn" class="btn accent">Copy Compact URI</button>
+          <button type="button" id="close-receipt-qr-btn" class="btn">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="/qr.js"></script>
     <script src="/app.js"></script>
   </body>
 </html>

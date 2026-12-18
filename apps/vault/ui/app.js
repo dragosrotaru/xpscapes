@@ -1,6 +1,9 @@
 const csrf = document.querySelector('meta[name="xp-csrf"]')?.getAttribute('content') ?? ''
 let vaultSessionToken = ''
 let defaultNodeUrl = 'http://127.0.0.1:4180'
+let currentMeetUri = ''
+let currentReceiptQrUri = ''
+let pendingMeetImport = null
 
 function showToast(message) {
   const el = document.getElementById('toast')
@@ -255,6 +258,14 @@ async function refreshContacts() {
         }
       })
       row.append(copyBtn)
+      const qrBtn = document.createElement('button')
+      qrBtn.className = 'btn'
+      qrBtn.type = 'button'
+      qrBtn.textContent = 'Show Offline QR'
+      qrBtn.addEventListener('click', () => {
+        void openOfflineReceiptQr('met', m.bytesBase64, m.signer, `Offline Meeting Receipt · ${subjectLabel}`)
+      })
+      row.append(qrBtn)
       if (!isWithdrawn) {
         const wBtn = document.createElement('button')
         wBtn.className = 'btn warn'
@@ -276,6 +287,47 @@ async function refreshContacts() {
     }
   }
 
+  const withdrawsEl = document.getElementById('withdraws-list')
+  if (withdrawsEl) {
+    withdrawsEl.replaceChildren()
+    for (const w of data.withdraws ?? []) {
+      const div = document.createElement('div')
+      div.className = 'item'
+      const label = document.createElement('div')
+      label.textContent = `Withdrawal seq ${w.withdraw.sequence} · ${w.withdraw.withdrawn.length} salted hash(es)`
+      const row = document.createElement('div')
+      row.className = 'row'
+      const copyBtn = document.createElement('button')
+      copyBtn.className = 'btn accent'
+      copyBtn.type = 'button'
+      copyBtn.textContent = 'Copy Withdrawal'
+      copyBtn.addEventListener('click', async () => {
+        const receipt = JSON.stringify({ kind: 'withdraw', bytesBase64: w.bytesBase64, signer: w.signer }, null, 2)
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(receipt)
+          showToast('Copied signed withdrawal receipt JSON to clipboard.')
+        } else {
+          showToast('Signed withdrawal receipt ready.')
+        }
+      })
+      const qrBtn = document.createElement('button')
+      qrBtn.className = 'btn'
+      qrBtn.type = 'button'
+      qrBtn.textContent = 'Show Offline QR'
+      qrBtn.addEventListener('click', () => {
+        void openOfflineReceiptQr(
+          'withdraw',
+          w.bytesBase64,
+          w.signer,
+          `Offline Withdrawal Receipt · seq ${w.withdraw.sequence}`,
+        )
+      })
+      row.append(copyBtn, qrBtn)
+      div.append(label, row)
+      withdrawsEl.append(div)
+    }
+  }
+
   const discEl = document.getElementById('discoveries-list')
   if (discEl) {
     discEl.replaceChildren()
@@ -285,6 +337,8 @@ async function refreshContacts() {
       const peerLabel = contactNameMap.get(d.discovery.peer) ?? `${d.discovery.peer.slice(0, 20)}...`
       const label = document.createElement('div')
       label.textContent = `Mutual discovery via ${peerLabel} · expires ${String(d.discovery.expires).slice(0, 10)}`
+      const row = document.createElement('div')
+      row.className = 'row'
       const copyBtn = document.createElement('button')
       copyBtn.className = 'btn accent'
       copyBtn.type = 'button'
@@ -298,7 +352,15 @@ async function refreshContacts() {
           showToast('Signed discovery receipt ready.')
         }
       })
-      div.append(label, copyBtn)
+      const qrBtn = document.createElement('button')
+      qrBtn.className = 'btn'
+      qrBtn.type = 'button'
+      qrBtn.textContent = 'Show Offline QR'
+      qrBtn.addEventListener('click', () => {
+        void openOfflineReceiptQr('discovery', d.bytesBase64, d.signer, `Offline Discovery Consent · ${peerLabel}`)
+      })
+      row.append(copyBtn, qrBtn)
+      div.append(label, row)
       discEl.append(div)
     }
   }
@@ -639,6 +701,172 @@ document.getElementById('import-keylog-file')?.addEventListener('change', async 
   const form = document.getElementById('import-identity-form')
   if (!file || !form) return
   form.elements.logJson.value = await file.text()
+})
+
+async function openOfflineReceiptQr(kind, bytesBase64, signer, subtitle) {
+  try {
+    const encoded = await api('/api/contacts/encode-receipt-uri', {
+      method: 'POST',
+      body: JSON.stringify({ kind, bytesBase64, signer }),
+    })
+    currentReceiptQrUri = encoded.uri
+    const modal = document.getElementById('receipt-qr-modal')
+    const subEl = document.getElementById('receipt-qr-subtitle')
+    const svgBox = document.getElementById('receipt-qr-svg')
+    const uriBox = document.getElementById('receipt-qr-uri')
+    if (subEl) subEl.textContent = `${subtitle} (${encoded.chars} uppercase Alphanumeric chars · 100% offline)`
+    if (svgBox && window.XpQr) {
+      svgBox.replaceChildren(window.XpQr.renderQrSvg(encoded.uri, { label: subtitle }))
+    }
+    if (uriBox) uriBox.textContent = encoded.uri
+    if (modal) modal.classList.remove('hidden')
+  } catch (err) {
+    showToast(err.message)
+  }
+}
+
+document.getElementById('copy-receipt-qr-btn')?.addEventListener('click', async () => {
+  if (!currentReceiptQrUri) return
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(currentReceiptQrUri)
+    showToast('Copied offline compact receipt URI to clipboard.')
+  } else {
+    showToast('Offline compact receipt URI ready.')
+  }
+})
+
+document.getElementById('close-receipt-qr-btn')?.addEventListener('click', () => {
+  document.getElementById('receipt-qr-modal')?.classList.add('hidden')
+})
+
+document.getElementById('show-meet-qr-btn')?.addEventListener('click', async () => {
+  try {
+    const form = document.getElementById('config-form')
+    const nodeOverride = String(form?.elements.defaultNode.value ?? '').trim()
+    const query = nodeOverride ? `?nodeUrl=${encodeURIComponent(nodeOverride)}` : ''
+    const data = await api(`/api/identity/meet-uri${query}`)
+    currentMeetUri = data.uri
+    const panel = document.getElementById('meet-qr-panel')
+    const svgBox = document.getElementById('meet-qr-svg')
+    const metaEl = document.getElementById('meet-qr-meta')
+    const uriBox = document.getElementById('meet-qr-uri')
+    if (svgBox && window.XpQr) {
+      svgBox.replaceChildren(window.XpQr.renderQrSvg(data.uri, { label: 'Your XP Scapes pinned Meet QR code' }))
+    }
+    if (metaEl) {
+      const pqLabel = data.vaultKeyId ? `PQ vault key pinned (${data.vaultKeyId})` : 'No PQ vault key bound yet'
+      metaEl.textContent = `Node: ${data.nodeOrigin} · Pin: ${data.pinHash.slice(0, 14)}... · ${pqLabel}`
+    }
+    if (uriBox) uriBox.textContent = data.uri
+    if (panel) panel.classList.remove('hidden')
+    showToast('Generated pinned Meet URI and inline SVG QR.')
+  } catch (err) {
+    showToast(err.message)
+  }
+})
+
+document.getElementById('copy-meet-uri-btn')?.addEventListener('click', async () => {
+  if (!currentMeetUri) return
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(currentMeetUri)
+    showToast('Copied pinned Meet URI to clipboard.')
+  } else {
+    showToast('Meet URI ready.')
+  }
+})
+
+document.getElementById('hide-meet-qr-btn')?.addEventListener('click', () => {
+  document.getElementById('meet-qr-panel')?.classList.add('hidden')
+})
+
+function closeMeetConfirmModal() {
+  pendingMeetImport = null
+  document.getElementById('meet-confirm-modal')?.classList.add('hidden')
+}
+
+document.getElementById('meet-confirm-cancel-btn')?.addEventListener('click', () => {
+  closeMeetConfirmModal()
+  showToast('Import cancelled — no network request was made.')
+})
+
+document.getElementById('meet-confirm-accept-btn')?.addEventListener('click', async () => {
+  if (!pendingMeetImport) return
+  const { uri, form, preview } = pendingMeetImport
+  const nameInput = document.getElementById('meet-confirm-name')
+  const displayName = preview.kind === 'meet' ? String(nameInput?.value ?? '').trim() || undefined : undefined
+  try {
+    const imported = await api('/api/contacts/import-meet-uri', {
+      method: 'POST',
+      body: JSON.stringify({ uri, displayName, confirmed: true }),
+    })
+    closeMeetConfirmModal()
+    form?.reset()
+    showToast(
+      imported.kind === 'meet'
+        ? `Verified pin and saved contact ${imported.contact.displayName}.`
+        : `Verified and imported offline ${imported.kind} receipt.`,
+    )
+    await refreshContacts()
+  } catch (err) {
+    showToast(err.message)
+  }
+})
+
+document.getElementById('import-meet-uri-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const form = e.currentTarget
+  const uri = String(new FormData(form).get('uri') ?? '').trim()
+  if (!uri) {
+    showToast('Paste a Meet URI (xpscapes://meet?...) or offline receipt URI (XPSCAPES://R/1/...) first.')
+    return
+  }
+  try {
+    const preview = await api('/api/contacts/inspect-meet-uri', {
+      method: 'POST',
+      body: JSON.stringify({ uri }),
+    })
+    pendingMeetImport = { uri, form, preview }
+    const modal = document.getElementById('meet-confirm-modal')
+    const titleEl = document.getElementById('meet-confirm-title')
+    const warnEl = document.getElementById('meet-confirm-warning')
+    const detailsEl = document.getElementById('meet-confirm-details')
+    const nameWrap = document.getElementById('meet-confirm-name-wrap')
+    const nameInput = document.getElementById('meet-confirm-name')
+    const acceptBtn = document.getElementById('meet-confirm-accept-btn')
+
+    if (titleEl) {
+      titleEl.textContent =
+        preview.kind === 'meet'
+          ? 'Confirm Network Fetch for Meet URI'
+          : `Confirm Offline ${preview.kind.toUpperCase()} Receipt Import`
+    }
+    if (warnEl) warnEl.textContent = preview.warning
+    if (detailsEl) {
+      detailsEl.replaceChildren()
+      const rows = [
+        ['Kind', preview.kind === 'meet' ? 'Tier 1 Pinned Meet Pointer' : `Tier 2 Offline Receipt (${preview.kind})`],
+        ['Person ID', preview.person || '—'],
+        ['Node Origin', preview.nodeOrigin ?? 'None (100% offline)'],
+        ['Display Name', preview.displayName ?? '—'],
+        ['Pin Hash (h)', preview.pinHash ?? '—'],
+      ]
+      for (const [k, v] of rows) {
+        const dt = document.createElement('dt')
+        dt.textContent = k
+        const dd = document.createElement('dd')
+        dd.textContent = v
+        detailsEl.append(dt, dd)
+      }
+    }
+    if (nameWrap) nameWrap.classList.toggle('hidden', preview.kind !== 'meet')
+    if (nameInput) nameInput.value = preview.displayName ?? ''
+    if (acceptBtn) {
+      acceptBtn.textContent = preview.kind === 'meet' ? 'Confirm & Fetch from Node' : 'Confirm & Verify Offline Receipt'
+    }
+    if (modal) modal.classList.remove('hidden')
+  } catch (err) {
+    showToast(err.message)
+  }
 })
 
 document.getElementById('export-card-btn')?.addEventListener('click', async () => {

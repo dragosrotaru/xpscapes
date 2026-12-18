@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join } from 'node:path'
+import { normalizeVaultNodeOrigin } from './lib/node-url.ts'
 import {
   applyCompanionHeaders,
   readVaultJsonBody,
@@ -12,6 +13,7 @@ import {
 } from './lib/security.ts'
 import { opensshSigner, type SignerAdapter } from './lib/signer.ts'
 import { ensurePrivateDir, resolveXpsHome } from './lib/store.ts'
+import { computeMeetPinHash, computeVaultKeyBindingId, encodeMeetUri } from './modules/contacts/_domain/meet-uri.ts'
 import { ContactsRepo } from './modules/contacts/_repo/contacts-repo.ts'
 import { ContactsService } from './modules/contacts/_services/contacts-service.ts'
 import type { WireLogEntry } from './modules/identity/_domain/identity.ts'
@@ -82,6 +84,7 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
 
   const indexTemplate = readFileSync(join(uiDir, 'index.html'), 'utf8')
   const stylesCss = readFileSync(join(uiDir, 'styles.css'))
+  const qrJs = readFileSync(join(uiDir, 'qr.js'))
   const appJs = readFileSync(join(uiDir, 'app.js'))
 
   const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
@@ -113,6 +116,15 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
         'Cache-Control': 'no-store',
       })
       res.end(stylesCss)
+      return
+    }
+    if (req.method === 'GET' && pathname === '/qr.js') {
+      res.writeHead(200, {
+        'Content-Type': 'application/javascript; charset=utf-8',
+        'Content-Length': qrJs.byteLength,
+        'Cache-Control': 'no-store',
+      })
+      res.end(qrJs)
       return
     }
     if (req.method === 'GET' && pathname === '/app.js') {
@@ -169,6 +181,49 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
         log: loaded?.wire ?? [],
         vaultPublicKey: vaultStatus.publicKey,
         vaultKeyBinding,
+      })
+      return
+    }
+    if (req.method === 'GET' && pathname === '/api/identity/meet-uri') {
+      const loaded = await identityService.loadVerified()
+      if (!loaded) {
+        throw new VaultHttpError(400, 'Initialize or import your identity before generating a Meet URI.')
+      }
+      const status = await identityService.status()
+      const requestedNode = url.searchParams.get('nodeUrl')?.trim() || status.config.defaultNode?.trim() || ''
+      if (!requestedNode) {
+        throw new VaultHttpError(
+          400,
+          'Configure a Default Node Address (or register your key log on a node) before generating a Meet URI.',
+        )
+      }
+      const nodeOrigin = normalizeVaultNodeOrigin(requestedNode)
+      const vaultKeyBinding = await vaultService.readValidKeyBinding()
+      const vaultPublicKey = vaultKeyBinding ? vaultService.status().publicKey : null
+      const vaultKeyId = vaultKeyBinding && vaultPublicKey ? vaultPublicKey.id : null
+      const bindingId = vaultKeyBinding && vaultPublicKey ? computeVaultKeyBindingId(vaultKeyBinding) : null
+      const displayName = status.config.displayName?.trim() || null
+      const pinHash = computeMeetPinHash({
+        person: loaded.state.person,
+        head: loaded.state.head,
+        vaultKeyId,
+        bindingId,
+      })
+      const uri = encodeMeetUri({
+        person: loaded.state.person,
+        pinHash,
+        nodeOrigin,
+        displayName,
+      })
+      sendVaultJson(res, 200, {
+        uri,
+        person: loaded.state.person,
+        head: loaded.state.head,
+        pinHash,
+        nodeOrigin,
+        displayName,
+        vaultKeyId,
+        bindingId,
       })
       return
     }
@@ -246,6 +301,40 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
         confirmKeyChange: Boolean(body.confirmKeyChange),
       })
       sendVaultJson(res, 201, contact)
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/contacts/inspect-meet-uri') {
+      const body = await readVaultJsonBody(req)
+      sendVaultJson(res, 200, await contactsService.inspectMeetUri(String(body.uri ?? '')))
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/contacts/import-meet-uri') {
+      const body = await readVaultJsonBody(req)
+      const imported = await contactsService.importMeetUri({
+        uri: String(body.uri ?? ''),
+        displayName: typeof body.displayName === 'string' && body.displayName.trim() ? body.displayName : undefined,
+        confirmKeyChange: Boolean(body.confirmKeyChange),
+        confirmed: typeof body.confirmed === 'boolean' ? body.confirmed : undefined,
+      })
+      sendVaultJson(res, 201, imported)
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/contacts/encode-receipt-uri') {
+      const body = await readVaultJsonBody(req)
+      const kind = body.kind === 'met' || body.kind === 'discovery' || body.kind === 'withdraw' ? body.kind : null
+      if (!kind) {
+        throw new VaultHttpError(400, 'Provide kind: "met", "discovery", or "withdraw".')
+      }
+      sendVaultJson(
+        res,
+        200,
+        contactsService.encodeReceiptUri({
+          kind,
+          id: typeof body.id === 'string' ? body.id : undefined,
+          bytesBase64: typeof body.bytesBase64 === 'string' ? body.bytesBase64 : undefined,
+          signer: body.signer as Signature | undefined,
+        }),
+      )
       return
     }
     if (req.method === 'POST' && pathname === '/api/contacts/fetch-node') {
