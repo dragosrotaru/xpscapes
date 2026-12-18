@@ -16,6 +16,7 @@ export type DmxPanelControls = {
   layout: DmxBarLayout
   dimmer: number
   dmxBlackout: boolean
+  dmxStrobe: boolean
   laserArmed: boolean
 }
 
@@ -30,6 +31,9 @@ export type DmxPanelHandle = {
   readonly node: HTMLElement
   readonly canvas: HTMLCanvasElement
   getControls: () => DmxPanelControls
+  setControls: (
+    partial: Partial<Pick<DmxPanelControls, 'layout' | 'dimmer' | 'dmxBlackout' | 'dmxStrobe' | 'laserArmed'>>,
+  ) => void
   updateMonitor: (patch: DmxPatch, universes: ReadonlyMap<number, Uint8Array>) => void
   setStatusText: (text: string, isError?: boolean) => void
   syncFromRemote: (status: {
@@ -227,6 +231,7 @@ export function createDmxPanel(options: DmxPanelOptions = {}): DmxPanelHandle {
     layout: options.initial?.layout ?? CHRISTIAAN_NYE_PATCH.layout,
     dimmer: options.initial?.dimmer ?? 1,
     dmxBlackout: options.initial?.dmxBlackout ?? false,
+    dmxStrobe: options.initial?.dmxStrobe ?? false,
     // Safety invariant: Laser is ALWAYS disarmed by default unless explicitly armed by operator.
     laserArmed: false,
   }
@@ -253,6 +258,8 @@ export function createDmxPanel(options: DmxPanelOptions = {}): DmxPanelHandle {
   const blackoutBtn = makeEl('button', 'choice dmx-blackout', 'DMX Blackout')
   blackoutBtn.type = 'button'
   blackoutBtn.title = 'Immediately zero all LEDs and blank laser output'
+  blackoutBtn.dataset.midiKind = 'action'
+  blackoutBtn.dataset.midiTarget = 'dmx-blackout'
 
   // Protocol selector + Host input
   const protocolSelect = makeEl('select')
@@ -297,11 +304,23 @@ export function createDmxPanel(options: DmxPanelOptions = {}): DmxPanelHandle {
   const dimmerValue = makeEl('span', 'slider-value', `${Math.round(controls.dimmer * 100)}%`)
   const dimmerRow = makeEl('label', 'slider', makeEl('span', 'slider-label', 'Dimmer'), dimmerInput, dimmerValue)
   dimmerRow.title = 'Master DMX LED dimmer (0% also blanks laser)'
+  dimmerRow.dataset.midiKind = 'action'
+  dimmerRow.dataset.midiTarget = 'dmx-dimmer'
+  dimmerRow.dataset.midiMin = '0'
+  dimmerRow.dataset.midiMax = '1'
 
-  // Arm Laser safety button (OFF by default)
+  // DMX Strobe toggle + Arm Laser safety button (OFF by default)
+  const dmxStrobeBtn = makeEl('button', 'choice', 'DMX Strobe')
+  dmxStrobeBtn.type = 'button'
+  dmxStrobeBtn.title = 'Toggle strobe on DMX LED bars and PARs independently of visuals'
+  dmxStrobeBtn.dataset.midiKind = 'action'
+  dmxStrobeBtn.dataset.midiTarget = 'dmx-strobe'
+
   const laserBtn = makeEl('button', 'choice dmx-laser-btn', 'Arm Laser: Off')
   laserBtn.type = 'button'
   laserBtn.title = 'Arm Universe 2 laser output (off by default; still gated by energy & blackout)'
+  laserBtn.dataset.midiKind = 'action'
+  laserBtn.dataset.midiTarget = 'laser-arm'
 
   const statusLine = makeEl('div', 'dmx-status')
 
@@ -331,6 +350,9 @@ export function createDmxPanel(options: DmxPanelOptions = {}): DmxPanelHandle {
 
     dimmerInput.value = String(controls.dimmer)
     dimmerValue.textContent = `${Math.round(controls.dimmer * 100)}%`
+
+    dmxStrobeBtn.classList.toggle('on', controls.dmxStrobe)
+    dmxStrobeBtn.textContent = controls.dmxStrobe ? 'DMX Strobe: ON' : 'DMX Strobe'
 
     laserBtn.classList.toggle('armed', controls.laserArmed)
     laserBtn.textContent = controls.laserArmed ? 'Laser: ARMED' : 'Arm Laser: Off'
@@ -403,6 +425,12 @@ export function createDmxPanel(options: DmxPanelOptions = {}): DmxPanelHandle {
     options.onControlsChange?.({ ...controls })
   })
 
+  dmxStrobeBtn.addEventListener('click', () => {
+    controls.dmxStrobe = !controls.dmxStrobe
+    paintState()
+    options.onControlsChange?.({ ...controls })
+  })
+
   laserBtn.addEventListener('click', () => {
     controls.laserArmed = !controls.laserArmed
     paintState()
@@ -418,7 +446,7 @@ export function createDmxPanel(options: DmxPanelOptions = {}): DmxPanelHandle {
     makeEl('div', 'dmx-row', protocolSelect, hostInput),
     layoutRow,
     dimmerRow,
-    makeEl('div', 'dmx-row', laserBtn),
+    makeEl('div', 'dmx-row', dmxStrobeBtn, laserBtn),
     statusLine,
   )
 
@@ -428,10 +456,22 @@ export function createDmxPanel(options: DmxPanelOptions = {}): DmxPanelHandle {
     node,
     canvas,
     getControls: () => ({ ...controls }),
+    setControls(partial) {
+      if (partial.layout !== undefined) controls.layout = partial.layout
+      if (partial.dimmer !== undefined && Number.isFinite(partial.dimmer)) {
+        controls.dimmer = Math.max(0, Math.min(1, partial.dimmer))
+      }
+      if (partial.dmxBlackout !== undefined) controls.dmxBlackout = partial.dmxBlackout
+      if (partial.dmxStrobe !== undefined) controls.dmxStrobe = partial.dmxStrobe
+      if (partial.laserArmed !== undefined) controls.laserArmed = partial.laserArmed
+      paintState()
+    },
     updateMonitor(patch, universes) {
+      const fpsChanged = patch.fps !== lastPatch.fps
       lastPatch = patch
       lastUniverses = universes
-      repaintCanvas()
+      if (fpsChanged) paintState()
+      else repaintCanvas()
     },
     setStatusText(text, isError = false) {
       statusLine.textContent = text

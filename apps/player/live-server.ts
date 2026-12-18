@@ -36,10 +36,13 @@ import type { Plugin } from 'vite'
 import type { Media } from '@xpscapes/scape-core/scape/media'
 import type { Change, Snapshot } from '@xpscapes/scape-core/scape/source'
 import { remoteAddresses } from './src/modules/studio/live/address.ts'
+import { DmxBridge } from './src/modules/dmx/_server/bridge.ts'
 
 // Each browser follows the tracked files in this checkout. The URL stays stable for remote players.
 const HERE = import.meta.dirname
 const MAX_BYTES = 64 * 1024
+const DMX_CONFIG_MAX_BYTES = 16 * 1024
+const DMX_FRAMES_MAX_BYTES = 32 * 1024
 const RESCAN_AFTER_MS = 25
 /**
  * The server also reads the folders again at this pace. The watcher of the operating system can lose a change
@@ -96,6 +99,32 @@ function body(request: IncomingMessage, limit = MAX_BYTES): Promise<string> {
       }
     })
     request.on('end', () => resolve(text))
+    request.on('error', reject)
+  })
+}
+
+function binaryBody(request: IncomingMessage, limit: number): Promise<Uint8Array> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = []
+    let total = 0
+    let over = false
+    request.on('data', (chunk: Buffer | string) => {
+      if (over) return
+      const buf = typeof chunk === 'string' ? Buffer.from(chunk) : chunk
+      total += buf.byteLength
+      if (total > limit) {
+        over = true
+        chunks.length = 0
+        reject(new Error('too large'))
+        return
+      }
+      chunks.push(buf)
+    })
+    request.on('end', () => {
+      if (over) return
+      const combined = Buffer.concat(chunks, total)
+      resolve(new Uint8Array(combined.buffer, combined.byteOffset, combined.byteLength))
+    })
     request.on('error', reject)
   })
 }
@@ -191,6 +220,7 @@ export function attach(middlewares: Middlewares, host: string | boolean | undefi
   const listeners = new Set<ServerResponse>()
   const refused = prepareLive(liveDir)
   if (refused) process.stderr.write(`The player plays with no session files. ${liveDir}: ${refused}\n`)
+  const dmxBridge = new DmxBridge({ liveDir: refused ? undefined : liveDir })
   /** A cache of the session files. */
   let words = live.session()
 
@@ -356,6 +386,64 @@ export function attach(middlewares: Middlewares, host: string | boolean | undefi
       // The control window shows these, so a person can open the remote page on a phone.
       response.setHeader('Content-Type', 'application/json')
       return send(200, JSON.stringify(addresses()))
+    }
+    if (request.method === 'GET' && (url.pathname === '/dmx/status' || url.pathname === '/dmx/config')) {
+      response.setHeader('Content-Type', 'application/json')
+      return send(200, JSON.stringify(dmxBridge.getStatus()))
+    }
+    if (request.method === 'PUT' && url.pathname === '/dmx/config') {
+      binaryBody(request, DMX_CONFIG_MAX_BYTES).then(
+        (bytes) => {
+          let parsed: unknown
+          try {
+            parsed = JSON.parse(strictUtf8.decode(bytes))
+          } catch {
+            return send(400, 'bad json')
+          }
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+            return send(400, 'DMX config must be an object.')
+          }
+          try {
+            const status = dmxBridge.updateConfig(parsed)
+            response.setHeader('Content-Type', 'application/json')
+            send(200, JSON.stringify(status))
+          } catch (error) {
+            const message = error instanceof Error ? error.message : 'bad dmx config'
+            send(message === 'DMX bridge is closed.' ? 503 : 400, message)
+          }
+        },
+        () => send(413, 'too large'),
+      )
+      return
+    }
+    if (request.method === 'PUT' && url.pathname === '/dmx/frames') {
+      binaryBody(request, DMX_FRAMES_MAX_BYTES).then(
+        (bytes) => {
+          try {
+            const result = dmxBridge.sendFrameBatch(bytes)
+            response.setHeader('Content-Type', 'application/json')
+            send(200, JSON.stringify(result))
+          } catch (error) {
+            const message = error instanceof Error ? error.message : 'bad dmx frame batch'
+            send(message === 'DMX bridge is closed.' ? 503 : 400, message)
+          }
+        },
+        () => send(413, 'too large'),
+      )
+      return
+    }
+    if (request.method === 'PUT' && url.pathname === '/dmx/blackout') {
+      request.resume()
+      void dmxBridge.blackout().then(
+        (sent) => {
+          response.setHeader('Content-Type', 'application/json')
+          send(200, JSON.stringify({ ok: true, sent }))
+        },
+        (error) => {
+          send(500, error instanceof Error ? error.message : 'blackout failed')
+        },
+      )
+      return
     }
     if (request.method === 'GET' && url.pathname === '/events') {
       response.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' })
@@ -569,6 +657,7 @@ export function attach(middlewares: Middlewares, host: string | boolean | undefi
     clearInterval(sweep)
     watcher.close()
     sessionWatcher?.close()
+    void dmxBridge.close()
     for (const listener of listeners) listener.end()
   }
 }

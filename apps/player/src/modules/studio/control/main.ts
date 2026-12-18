@@ -10,7 +10,9 @@ import { AudioInput } from '../../audio/input.ts'
 import { BeatClock } from '../../audio/_domain/bpm.ts'
 import { createLiveAudioPanel } from '../../audio/_components/live-panel.ts'
 import { SampleBank } from '../../audio/samples.ts'
+import { createDmxPanel, DmxSender, type DmxPanelHandle } from '../../dmx/index.ts'
 import { createMidiPanel } from '../../midi/_components/panel.ts'
+import { CHRISTIAAN_NYE_PATCH, getLaserSafetyChannels, parseDmxPatch, type DmxPatch } from '@xpscapes/plugins/dmx'
 import { REST } from '@xpscapes/scape-core/lisp/eval'
 import { isList, showNumber } from '@xpscapes/scape-core/lisp/parse'
 import { LiveEnv } from '../live/env.ts'
@@ -100,6 +102,9 @@ export async function start(source: ContentSource): Promise<void> {
   let previewPaused = false
   const actionStates = new Map<string, boolean>()
   const actionValues = new Map<string, number>()
+  let dmxPanel: DmxPanelHandle | null = null
+  let dmxSender: DmxSender | null = null
+  let reloadDmxPatch: (() => void) | null = null
 
   const audioInput = new AudioInput(() => engine?.ctx ?? null)
   const beatClock = new BeatClock({ bpm: sound.bpm, mode: 'tap' })
@@ -973,6 +978,7 @@ export async function start(source: ContentSource): Promise<void> {
     emit({ type: 'fx', ...fx })
     blackoutButton.classList.toggle('on', fx.blackout)
     strobeButton.classList.toggle('on', fx.strobe)
+    dmxSender?.tick()
     midiPanel.syncLeds()
   }
   const blackoutButton = button('Blackout', 'choice', 'Fade the TV to black, and back (key B)', () =>
@@ -1241,6 +1247,7 @@ export async function start(source: ContentSource): Promise<void> {
     readContinuousAction: (action) => {
       if (action === 'input-gain') return audioInput.getGain()
       if (action === 'onset-sens') return audioInput.getSensitivity()
+      if (action === 'dmx-dimmer') return dmxPanel ? dmxPanel.getControls().dimmer : actionValues.get(action)
       return actionValues.get(action)
     },
     writeContinuousAction: (action, value) => {
@@ -1254,6 +1261,12 @@ export async function start(source: ContentSource): Promise<void> {
         livePanel.syncSensitivity(audioInput.getSensitivity())
         return
       }
+      if (action === 'dmx-dimmer') {
+        const clamped = Math.max(0, Math.min(1, value))
+        actionValues.set(action, clamped)
+        dmxPanel?.setControls({ dimmer: clamped })
+        return
+      }
       actionValues.set(action, value)
       dispatchExternalMidiAction(action, value > 0, value)
     },
@@ -1261,6 +1274,12 @@ export async function start(source: ContentSource): Promise<void> {
       if (action === 'strobe') return fx.strobe
       if (action === 'blackout') return fx.blackout
       if (action === 'rise') return riseSince !== null
+      if (action === 'dmx-blackout')
+        return dmxPanel ? dmxPanel.getControls().dmxBlackout : (actionStates.get(action) ?? false)
+      if (action === 'dmx-strobe')
+        return dmxPanel ? dmxPanel.getControls().dmxStrobe : (actionStates.get(action) ?? false)
+      if (action === 'laser-arm')
+        return dmxPanel ? dmxPanel.getControls().laserArmed : (actionStates.get(action) ?? false)
       return actionStates.get(action) ?? false
     },
     runAction: (action, active) => {
@@ -1271,15 +1290,196 @@ export async function start(source: ContentSource): Promise<void> {
       if (action === 'resync') return resyncDownbeat()
       if (action === 'next-scene') return nextScene()
       if (action === 'prev-scene') return prevScene()
+      if (action === 'dmx-blackout') {
+        actionStates.set(action, active)
+        dmxPanel?.setControls({ dmxBlackout: active })
+        if (active) void dmxSender?.sendBlackout()
+        else dmxSender?.tick()
+        midiPanel.syncLeds()
+        return
+      }
+      if (action === 'dmx-strobe') {
+        actionStates.set(action, active)
+        dmxPanel?.setControls({ dmxStrobe: active })
+        dmxSender?.tick()
+        midiPanel.syncLeds()
+        return
+      }
+      if (action === 'laser-arm') {
+        actionStates.set(action, active)
+        dmxPanel?.setControls({ laserArmed: active })
+        dmxSender?.tick()
+        midiPanel.syncLeds()
+        return
+      }
       actionStates.set(action, active)
       dispatchExternalMidiAction(action, active)
     },
   })
 
+  // ------------------------------------------------------------------ dmx lighting (studio only)
+
+  if (!env.viewer) {
+    let dmxPatch: DmxPatch = CHRISTIAAN_NYE_PATCH
+    let dmxPatchText: string | undefined
+
+    const loadDmxPatch = (syncSafety: boolean): void => {
+      const raw = env.text('dmx')
+      if (raw === dmxPatchText) return
+      dmxPatchText = raw
+      if (raw === undefined || raw.trim() === '') {
+        dmxPatch = CHRISTIAAN_NYE_PATCH
+        env.clear('dmx')
+        dmxPanel?.setStatusText('', false)
+        dmxPanel?.setControls({ layout: dmxPatch.layout })
+        if (syncSafety && dmxSender) {
+          void dmxSender.updateRemoteConfig({ laserSafetyChannels: getLaserSafetyChannels(dmxPatch) })
+        }
+        return
+      }
+      try {
+        const parsed = parseDmxPatch(raw)
+        dmxPatch = parsed
+        env.clear('dmx')
+        dmxPanel?.setStatusText('', false)
+        dmxPanel?.setControls({ layout: parsed.layout })
+        if (syncSafety && dmxSender) {
+          void dmxSender.updateRemoteConfig({ laserSafetyChannels: getLaserSafetyChannels(parsed) })
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        env.fault('dmx', message)
+        dmxPanel?.setStatusText(`dmx.pal error: ${message}`, true)
+      }
+    }
+
+    reloadDmxPatch = () => loadDmxPatch(true)
+
+    const panel = createDmxPanel({
+      onConfigChange: (partial) => {
+        if (!dmxSender) return
+        const sender = dmxSender
+        void (async () => {
+          const payload = partial.enabled
+            ? { ...partial, laserSafetyChannels: getLaserSafetyChannels(dmxPatch) }
+            : partial
+          const status = await sender.updateRemoteConfig(payload)
+          if (status) {
+            sender.setStreaming(status.config.enabled)
+            panel.syncFromRemote({
+              enabled: status.config.enabled,
+              protocol: status.config.protocol,
+              host: status.config.host,
+              port: status.config.port,
+              blackoutActive: status.blackoutActive,
+              watchdogTripped: status.watchdogTripped,
+            })
+            return
+          }
+          const current = await sender.fetchStatus()
+          if (current) {
+            sender.setStreaming(current.config.enabled)
+            const err = panel.node.querySelector('.dmx-status.error')?.textContent ?? ''
+            panel.syncFromRemote({
+              enabled: current.config.enabled,
+              protocol: current.config.protocol,
+              host: current.config.host,
+              port: current.config.port,
+              blackoutActive: current.blackoutActive,
+              watchdogTripped: current.watchdogTripped,
+            })
+            if (err) panel.setStatusText(err, true)
+          }
+        })()
+      },
+      onBlackout: (active) => {
+        if (active) void dmxSender?.sendBlackout()
+        else dmxSender?.tick()
+      },
+      onControlsChange: () => {
+        midiPanel.syncLeds()
+      },
+    })
+    dmxPanel = panel
+
+    const sender = new DmxSender({
+      getPatch: () => dmxPatch,
+      getFrameInput: () => {
+        const dmxControls = panel.getControls()
+        const sceneIdx = surface.scenes.indexOf(env.word('scene', ''))
+        const sceneValue =
+          sceneIdx >= 0 && surface.scenes.length > 0
+            ? Math.round(((sceneIdx + 1) / surface.scenes.length) * 255)
+            : undefined
+        return {
+          signals: {
+            low: signals.low ?? 0,
+            mid: signals.mid ?? 0,
+            high: signals.high ?? 0,
+            rms: signals.level ?? 0,
+            kick: signals.kick ?? 0,
+            clap: signals.clap ?? 0,
+            hat: signals.hat ?? 0,
+            beat: signals.beat ?? 0,
+            bar: signals.bar ?? 0,
+            energy: signals.energy ?? signals.level ?? 0,
+            onset: signals.onset ?? 0,
+          },
+          palette: driver.palette(),
+          fx: {
+            strobe: fx.strobe || dmxControls.dmxStrobe,
+            blackout: fx.blackout,
+            rise: signals.rise ?? 0,
+            drop: signals.drop ?? 0,
+          },
+          controls: {
+            dimmer: dmxControls.dimmer,
+            dmxBlackout: dmxControls.dmxBlackout,
+            layoutOverride: dmxControls.layout,
+            laserArmed: dmxControls.laserArmed,
+          },
+          timeSec: signals.real ?? performance.now() / 1000,
+          ...(sceneValue === undefined ? {} : { sceneValue }),
+        }
+      },
+      onFrame: (universes, patch) => {
+        panel.updateMonitor(patch, universes)
+      },
+      onError: (message) => {
+        if (message) {
+          panel.setStatusText(message, true)
+        } else if (panel.node.querySelector('.dmx-status.error') && !env.faults.has('dmx')) {
+          panel.setStatusText('', false)
+          panel.setControls({})
+        }
+      },
+    })
+    dmxSender = sender
+
+    loadDmxPatch(false)
+    sender.start()
+    void sender.fetchStatus().then((status) => {
+      if (!status) return
+      sender.setStreaming(status.config.enabled)
+      panel.syncFromRemote({
+        enabled: status.config.enabled,
+        protocol: status.config.protocol,
+        host: status.config.host,
+        port: status.config.port,
+        blackoutActive: status.blackoutActive,
+        watchdogTripped: status.watchdogTripped,
+      })
+      const desiredSafety = getLaserSafetyChannels(dmxPatch)
+      if (JSON.stringify(desiredSafety) !== JSON.stringify(status.config.laserSafetyChannels)) {
+        void sender.updateRemoteConfig({ laserSafetyChannels: desiredSafety })
+      }
+    })
+  }
+
   // ------------------------------------------------------------------ page
 
   const help = el('footer', 'help')
-  const side = el('div', 'side monitor', picture, controls.rails)
+  const side = el('div', 'side monitor', picture, ...(dmxPanel ? [dmxPanel.node] : []), controls.rails)
   const main = el('main', '', el('div', 'side', sequencer, controls.node, midiPanel.node, code), side)
   app.append(header, faultBox, livePanel.node, main, help, remoteBox)
   if (env.viewer) {
@@ -1312,7 +1512,7 @@ export async function start(source: ContentSource): Promise<void> {
     tvStatus.classList.toggle('hidden', !visual)
     tv.classList.toggle('hidden', env.viewer || (!visual && !surface.screens.length))
     picture.classList.toggle('hidden', !visual)
-    const sidebar = visual || surface.looks.length || surface.sound.length || surface.shared.length
+    const sidebar = visual || Boolean(dmxPanel) || surface.looks.length || surface.sound.length || surface.shared.length
     side.classList.toggle('hidden', !sidebar)
     main.classList.toggle('solo', !sidebar)
     if (visual && !previewStarted) {
@@ -1349,6 +1549,7 @@ export async function start(source: ContentSource): Promise<void> {
   // One repaint for a group of changes: several files can change together.
   let repaint = false
   env.onChange((key) => {
+    if (key === 'dmx') reloadDmxPatch?.()
     if (engine && (key.startsWith('level/band/') || key.startsWith('mute/band/'))) {
       const name = key.slice(key.indexOf('/') + 1)
       engine.setTrim(name, env.number('mute/' + name, signals, 0) > 0.5 ? 0 : env.number('level/' + name, signals, 1))
@@ -1458,6 +1659,12 @@ export async function start(source: ContentSource): Promise<void> {
   window.addEventListener('pagehide', () => {
     audioInput.dispose()
     midiPanel.dispose()
+    if (dmxSender) {
+      const wasStreaming = dmxSender.getStats().streaming
+      dmxSender.stop()
+      if (wasStreaming) void fetch('/live/dmx/blackout', { method: 'PUT', keepalive: true }).catch(() => {})
+    }
+    dmxPanel?.destroy()
     bus.send({ type: 'transport', playing: false, bpm: sound.bpm })
   })
 }

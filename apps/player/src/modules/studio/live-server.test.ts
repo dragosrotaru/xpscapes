@@ -1,5 +1,6 @@
 import { liveSource, memorySource, type Change, type Snapshot } from '@xpscapes/scape-core/scape/source'
 import type { EditRecord } from '@xpscapes/scape-core/live/history'
+import { encodeFrameBatch } from '@xpscapes/plugins/dmx'
 import { LiveEnv } from './live/env.ts'
 import { createHash } from 'node:crypto'
 import {
@@ -477,6 +478,79 @@ describe('live requests', () => {
     expect(existsSync(join(fixture.live, 'session', 'scene.pal'))).toBe(false)
     expect((await (await fetch(origin + '/live/all')).json()).session).toEqual({})
     expect((await fetch(origin + '/live/entry/scene', { method: 'DELETE' })).status).toBe(204)
+  })
+
+  it('guards the DMX bridge routes against cross-origin requests and validates config and binary frames', async () => {
+    const sameOrigin = { Origin: origin }
+    const statusRes = await fetch(origin + '/live/dmx/status', { headers: sameOrigin })
+    expect(statusRes.status).toBe(200)
+    const status = (await statusRes.json()) as { config: { enabled: boolean; protocol: string; host: string } }
+    expect(status.config).toMatchObject({ enabled: false, protocol: 'artnet', host: '127.0.0.1' })
+
+    // GET /live/dmx/config aliases /live/dmx/status.
+    const aliasRes = await fetch(origin + '/live/dmx/config', { headers: sameOrigin })
+    expect(aliasRes.status).toBe(200)
+    expect(await aliasRes.json()).toMatchObject({ config: { protocol: 'artnet', host: '127.0.0.1' } })
+
+    // Cross-origin and cross-site requests are refused with 403 across all DMX routes.
+    const foreignHeaders: Record<string, string>[] = [
+      { Origin: 'https://evil.example' },
+      { 'Sec-Fetch-Site': 'cross-site' },
+    ]
+    for (const headers of foreignHeaders) {
+      expect((await fetch(origin + '/live/dmx/status', { headers })).status).toBe(403)
+      expect((await fetch(origin + '/live/dmx/config', { headers })).status).toBe(403)
+      expect(
+        (await fetch(origin + '/live/dmx/config', { method: 'PUT', headers, body: '{"enabled":false}' })).status,
+      ).toBe(403)
+      expect(
+        (await fetch(origin + '/live/dmx/frames', { method: 'PUT', headers, body: new Uint8Array(6) })).status,
+      ).toBe(403)
+      expect((await fetch(origin + '/live/dmx/blackout', { method: 'PUT', headers })).status).toBe(403)
+    }
+
+    // Valid config updates and SSRF host validation.
+    const badHost = await fetch(origin + '/live/dmx/config', {
+      method: 'PUT',
+      headers: { ...sameOrigin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ host: '8.8.8.8' }),
+    })
+    expect(badHost.status).toBe(400)
+
+    const goodConfig = await fetch(origin + '/live/dmx/config', {
+      method: 'PUT',
+      headers: { ...sameOrigin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ protocol: 'sacn', enabled: false }),
+    })
+    expect(goodConfig.status).toBe(200)
+    expect(await goodConfig.json()).toMatchObject({ config: { protocol: 'sacn', port: 5568, enabled: false } })
+
+    // Restore artnet default so later tests stay predictable.
+    const resetConfig = await fetch(origin + '/live/dmx/config', {
+      method: 'PUT',
+      headers: { ...sameOrigin, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ protocol: 'artnet', enabled: false }),
+    })
+    expect(resetConfig.status).toBe(200)
+
+    // Binary frame batch validation and blackout endpoint.
+    expect(
+      (await fetch(origin + '/live/dmx/frames', { method: 'PUT', headers: sameOrigin, body: new Uint8Array([1, 2]) }))
+        .status,
+    ).toBe(400)
+
+    const batch = encodeFrameBatch(new Map([[1, new Uint8Array(512)]]))
+    const frameRes = await fetch(origin + '/live/dmx/frames', {
+      method: 'PUT',
+      headers: { ...sameOrigin, 'Content-Type': 'application/octet-stream' },
+      body: new Uint8Array(batch),
+    })
+    expect(frameRes.status).toBe(200)
+    expect(await frameRes.json()).toEqual({ sent: 0, universes: [1] })
+
+    const blackoutRes = await fetch(origin + '/live/dmx/blackout', { method: 'PUT', headers: sameOrigin })
+    expect(blackoutRes.status).toBe(200)
+    expect(await blackoutRes.json()).toMatchObject({ ok: true })
   })
 })
 
