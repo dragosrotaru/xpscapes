@@ -394,6 +394,17 @@ export function Security() {
         private message. The same distinction applies to a Scape. Signing a release does not encrypt the package or the
         Git history.
       </p>
+      <h3>Open your private vault</h3>
+      <p>
+        In the <a href="/tools#companion">companion app</a>, open <strong>Private Vault</strong>. The first time, enter
+        two different passphrases. One is for daily use. The other is for recovery. Select{' '}
+        <strong>Create Encrypted Vault Keystore</strong>. When you restart the companion, the vault is locked. Enter
+        either passphrase and select <strong>Unlock Vault</strong>.
+      </p>
+      <p>
+        A vault passphrase unlocks the keys that decrypt your files. Your identity recovery key lets you replace a
+        signing device.
+      </p>
       <details>
         <summary>How does Jane encrypt a note for Ben?</summary>
         <ol>
@@ -442,14 +453,36 @@ export function Security() {
         <li>Protect your private decryption key. You need it to recover the data key from your envelope.</li>
       </ol>
       <p>
-        Adding a recipient can change the envelope without changing the encrypted data. Removing a recipient cannot
-        erase copies that person already has. Anyone with the IDs can request the encrypted files from the host. The
-        host can see the file sizes and requests.
+        The companion keeps your private keys encrypted in <code>vault/keystore.v1.json</code>. If you have an older{' '}
+        <code>vault/keypair.json</code> file, setup saves its keys in the encrypted file and removes the old file.
+        Earlier backups can still contain the unencrypted keys.
       </p>
-      <p>
-        The companion stores private decryption keys in <code>vault/keypair.json</code> in its data folder. File
-        permissions restrict access. The file uses Base64 to represent the keys. That encoding does not encrypt them.
-      </p>
+      <details>
+        <summary>What changes when Jane adds or removes a reader?</summary>
+        <p>
+          To share the same note with another reader, Jane checks both contacts and selects{' '}
+          <strong>Add Checked Contacts (Re-wrap)</strong>. The companion makes a new envelope. The encrypted file keeps
+          its ID.
+        </p>
+        <p>
+          To remove Ben, Jane checks only the contacts who should keep access and selects{' '}
+          <strong>Rekey for Checked Contacts Only</strong>. The companion encrypts the file again with a new key. Jane
+          shares the new file and envelope with the remaining readers. Ben can still read any old copy for which he has
+          the key.
+        </p>
+        <p>
+          Anyone who knows the IDs can request the encrypted files from the host. The host can see file sizes and
+          requests.
+        </p>
+      </details>
+      <details>
+        <summary>What if Jane changes her own encryption key?</summary>
+        <p>
+          <strong>Rotate PQ Keypair</strong> makes a new key pair. The companion keeps the previous private key
+          encrypted so Jane can open older files. She signs a new vault card and gives it to her contacts so they can
+          use her new key.
+        </p>
+      </details>
       <details>
         <summary>Which signatures can the software check?</summary>
         <p>
