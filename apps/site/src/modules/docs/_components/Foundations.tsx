@@ -243,6 +243,21 @@ xpscapes doctor`
         you trust the other devices on your network. With <code>--lan</code>, anyone who can reach the studio can change
         its files. On that network you can open the remote address from the studio on your phone.
       </p>
+      <details>
+        <summary>Where does the player keep a live edit?</summary>
+        <p>
+          An edit to the synth changes a file in <code>content/</code>. A temporary choice such as the current palette
+          goes in <code>.scape-live/session/</code>. The player records entry edits in{' '}
+          <code>.scape-live/history.ndjson</code>, one record per line. Undo adds another edit. The package leaves out
+          the entire <code>.scape-live/</code> folder.
+        </p>
+        <p>
+          With client 0.3.0 or later, an AI app can edit these same entries through{' '}
+          <a href="/tools#live-mcp">a local MCP server</a>. Try asking it to read <code>band/keys</code> and show you
+          the level before making a change. The tool <code>scape_entry_edit</code> checks that the original text still
+          matches. If someone else edited the file, read it again before you retry.
+        </p>
+      </details>
       <h3>4. Make a copy for playback</h3>
       <p>
         In the terminal, press <kbd>Ctrl+C</kbd> to stop the studio. Check your files before you share them. The client

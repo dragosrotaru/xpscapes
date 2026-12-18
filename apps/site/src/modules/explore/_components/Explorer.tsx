@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { readCatalog, readRelease, type Catalog, type Release, type ListedPart } from '../_services/catalog'
 import styles from './Explorer.module.css'
+import { NodePanel } from './NodePanel'
 import { Expressions } from './Expressions'
 
 type Action = (file: File, proof: File, pin: string, listing: Release, part?: ListedPart) => void
@@ -159,6 +160,17 @@ export default function Explorer({ open, inspect }: Props) {
             <span>Repositories {catalog.repos.length}</span>
             <span>Releases {catalog.repos.reduce((total, repo) => total + repo.releases.length, 0)}</span>
           </div>
+          <NodePanel
+            key={catalog.origin}
+            catalog={catalog}
+            busy={!!pending}
+            inspect={(release) => void load(release, inspect)}
+            active={
+              pending && pending !== 'catalog' ? pending : error?.target !== 'catalog' ? error?.target : undefined
+            }
+            error={error?.message}
+            cancel={cancel}
+          />
           {catalog.expressions > 0 && (
             <Expressions
               key={catalog.origin}

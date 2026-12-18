@@ -94,6 +94,36 @@ export default function Tools() {
               if you have the project files.
             </p>
           )}
+          <details id="live-mcp">
+            <summary>Edit a live Scape with your AI</summary>
+            <p>
+              Client 0.3.0 introduced <code>xpscapes mcp</code>. It lets an AI app read, change and delete entries in
+              one Scape folder. For suggestions you can review before applying, use the{' '}
+              <a className="text-link" href="#package-mcp">
+                package tools
+              </a>{' '}
+              instead.
+            </p>
+            <p>
+              Add a local Model Context Protocol (MCP) server in your AI app. Choose standard input and output (stdio).
+              If the app accepts JSON, use this example. Replace the example path with the full path to your Scape
+              folder.
+            </p>
+            <pre>
+              {JSON.stringify(
+                {
+                  mcpServers: { river: { command: 'xpscapes', args: ['mcp', '/path/to/river', '--label', 'studio'] } },
+                },
+                null,
+                2,
+              )}
+            </pre>
+            <p>
+              Run <code>xpscapes dev</code> in that folder to see edits as they happen. The player keeps the edit
+              history in <code>.scape-live/</code>. The label helps you find changes. Any program can use that label.
+              These tools cannot sign a release.
+            </p>
+          </details>
           <a className="text-link" href="/docs#local">
             Make your first Scape <Icon name="next" />
           </a>
@@ -104,7 +134,11 @@ export default function Tools() {
         <div>
           <h2>Desktop companion</h2>
           <p>
-            Save contacts, find their work on a server and keep encrypted files on your computer.{' '}
+            Exchange contact details with a{' '}
+            <a className="text-link" href="/identity#meet">
+              Meet QR code
+            </a>
+            , find your contacts’ work on a server and keep encrypted files on your computer.{' '}
             <a className="text-link" href="/docs#network">
               See how to add a contact
             </a>

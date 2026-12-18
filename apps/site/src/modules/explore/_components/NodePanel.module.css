@@ -1,0 +1,78 @@
+.panel {
+  border-bottom: 1px solid var(--edge);
+}
+.panel[open],
+.shelf[open] {
+  padding-bottom: 1.5rem;
+}
+.panel p + p,
+.panel button,
+.panel dl,
+.panel .shelf,
+.panel [role='status']:not(:empty) {
+  margin-top: 1rem;
+}
+.panel .check {
+  display: flex;
+  align-items: end;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-top: 1.1rem;
+}
+.panel .check label {
+  flex: 1 1 19rem;
+  margin: 0;
+  min-width: 0;
+}
+.panel .check input {
+  width: 100%;
+  display: block;
+  margin-top: 0.55rem;
+  font: 0.88rem/1.5 var(--type);
+  text-transform: none;
+}
+.panel .check button {
+  margin-top: 0;
+}
+.panel .good {
+  color: #c1ff00;
+}
+.panel .notice {
+  color: #ffcd81;
+}
+.shelf {
+  border: 1px solid var(--edge);
+  padding-inline: 1rem;
+}
+.panel .shelf summary strong {
+  font-size: 1.18rem;
+}
+.list {
+  display: grid;
+  gap: 0.8rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));
+  list-style: none;
+  margin: 1rem 0 0;
+  padding: 0;
+}
+.list li {
+  padding: 1rem;
+  background: #202126;
+  border-left: 2px solid var(--edge);
+  min-width: 0;
+}
+.list li code {
+  display: block;
+  font-size: 0.76rem;
+}
+.list li p {
+  margin: 0.5rem 0 0.25rem;
+}
+@media (max-width: 550px) {
+  .panel summary span {
+    display: none;
+  }
+  .panel dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

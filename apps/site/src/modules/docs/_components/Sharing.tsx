@@ -33,6 +33,19 @@ export function People() {
       </ol>
       <p>The node can see which ID you request. The name you give Ben stays on your computer.</p>
       <details>
+        <summary>Use a Meet link instead of typing Ben’s ID</summary>
+        <p>
+          Ask Ben to <a href="/identity#meet">show his Meet QR code</a>. Use a QR reader to get the text or ask him to
+          copy the link. In <strong>People &amp; Discovery</strong>, paste the link and select{' '}
+          <strong>Inspect Meet URI / Receipt</strong>. This preview stays on your computer.
+        </p>
+        <p>
+          Compare the person ID and node address with Ben. Only select <strong>Confirm &amp; Fetch from Node</strong> if
+          you want to contact that node. It can see your IP address and the ID you request. The companion checks the
+          signed key log against the hash from Ben’s link. If Ben has changed keys, ask for a fresh code.
+        </p>
+      </details>
+      <details>
         <summary>Save a contact from a public key log</summary>
         <p>
           With client 0.2 or later, save Ben’s public log as <code>ben-keylog.json</code>. In the command below, replace{' '}
@@ -70,20 +83,43 @@ export function People() {
           record can last up to 30 days. A signature tells you who made the claim. You decide whether to believe it.
         </p>
         <p>
-          To sign a meeting or permission, you need a <a href="#people">signing identity in the companion</a>. Select{' '}
-          <strong>Enable Mutual Discovery</strong> to sign your side of the agreement. The other person must sign
-          separately.
+          Set up a <a href="#people">signing identity in the companion</a>. After you meet Ben, select{' '}
+          <strong>Record In-Person Meeting</strong> on his contact. If you want introductions, choose Ben under{' '}
+          <strong>Shared Contact</strong> and select <strong>Preview Audience</strong>. Select{' '}
+          <strong>Enable Mutual Discovery</strong> to sign your side of the agreement. Ben must sign separately.
         </p>
         <p>
-          The current window has no button to import the other person’s permission. That step requires the companion’s
-          programming interface. <strong>Preview Audience</strong> can list people you saved even when the app cannot
-          confirm a connection.
+          To exchange signed records, use the offline steps below. If you have a JSON receipt, paste it under{' '}
+          <strong>Import Friend’s Signed Receipt</strong> and select <strong>Verify &amp; Import Receipt</strong>.
         </p>
         <p>
-          The preview ignores meetings that have expired or that the issuer has withdrawn in your copy of the records.
-          It can still list saved contacts. It does not check every permission again for expiration. A name in the
-          preview does not guarantee a current agreement.
+          <strong>Preview Audience</strong> ignores meetings that have expired or that the issuer has withdrawn in your
+          copy of the records. It can still list saved contacts. It does not check every permission again for
+          expiration. A name in the preview does not guarantee a current agreement.
         </p>
+      </details>
+      <details>
+        <summary>Exchange a signed receipt without a network connection</summary>
+        <p>
+          First, save each other as contacts. A receipt can record a meeting, permission for introductions or a
+          withdrawal. The QR code carries the signed record itself.
+        </p>
+        <ol>
+          <li>
+            In <strong>People &amp; Discovery</strong>, select <strong>Show Offline QR</strong> on a signed record. The
+            companion encodes the receipt as Base32 text and draws one SVG QR code locally. No external QR service
+            receives the record.
+          </li>
+          <li>
+            The other person can read the code or use the text from <strong>Copy Compact URI</strong>. It starts with{' '}
+            <code>XPSCAPES://R/1/</code>.
+          </li>
+          <li>
+            Paste that text into the Meet field and select <strong>Inspect Meet URI / Receipt</strong>. Check the sender
+            and the kind of record. Select <strong>Confirm &amp; Verify Offline Receipt</strong> to check the signature
+            with the saved keys and import the record.
+          </li>
+        </ol>
       </details>
       <h3>Read the inbox</h3>
       <p>
@@ -189,6 +225,11 @@ JS`}
         local edit should change <code>content/synth/prism.pal</code>. If the suggestion changes{' '}
         <code>control/glow</code>, the eye will change too. You decide whether to keep it. Your request stays out of the
         package.
+      </p>
+      <p>
+        To edit a folder directly, <a href="/tools#live-mcp">connect your AI to the player</a> with{' '}
+        <code>xpscapes mcp</code>. For example, <code>scape_history</code> lists edits and <code>scape_undo</code>{' '}
+        records a new edit that reverses an earlier one.
       </p>
       <p>
         The <a href="/tools#package-mcp">package tools</a> let a desktop AI client work with a file you choose.{' '}

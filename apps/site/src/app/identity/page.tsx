@@ -82,6 +82,33 @@ xpscapes init --show`}</pre>
           <CheckLog />
         </div>
       </section>
+      <section className="row" id="meet">
+        <p className="eyebrow">03 / Share your ID</p>
+        <div>
+          <h2>Show a friend your Meet QR code.</h2>
+          <p>
+            Open <strong>Identity</strong> in the{' '}
+            <a className="text-link" href="/tools#companion">
+              companion app
+            </a>
+            . Set <strong>Default Node Address</strong> to a node that holds your current public key log. Select{' '}
+            <strong>Save Local Settings</strong>. If you want to publish the log there for the first time, select{' '}
+            <strong>Register Key Log on Node</strong>.
+          </p>
+          <p>
+            Select <strong>Show Meet QR</strong> or use <strong>Copy Meet URI</strong> under the code. The link starts
+            with <code>xpscapes://meet</code>. It gives your friend the node address, your person ID and a hash to check
+            the copy they fetch. It can also include your display name.
+          </p>
+          <p>
+            Compare your full IDs with each other. Sharing a code does not record a meeting or give permission for
+            introductions.
+          </p>
+          <a className="text-link" href="/docs#network">
+            Check a contact or exchange a receipt offline <Icon name="next" />
+          </a>
+        </div>
+      </section>
     </main>
   )
 }

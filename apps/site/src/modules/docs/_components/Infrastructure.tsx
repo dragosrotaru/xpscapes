@@ -290,6 +290,41 @@ curl -fsS http://127.0.0.1:4180/api/v1/catalog`}
         </p>
       </details>
       <details>
+        <summary>Host a node on your network or in the cloud</summary>
+        <p>
+          In the <a href="#source">source folder</a>, open <code>apps/node/deploy/</code>. Read <code>README.md</code>{' '}
+          and <code>HOSTING_POLICY.md</code>. Choose one Docker Compose template.
+        </p>
+        <ul>
+          <li>
+            <code>docker-compose.homelab.yml</code> uses Cloudflare Tunnel. The tunnel connects your hostname to the
+            local node without opening a port on your router.
+          </li>
+          <li>
+            <code>docker-compose.gcp.yml</code> runs on a Google Cloud Compute Engine virtual machine. Point your
+            hostname at the machine. Caddy handles HTTPS.
+          </li>
+        </ul>
+        <p>
+          Set <code>XPS_NODE_ORIGIN</code> to the public HTTPS address and <code>XPS_NODE_OPERATOR</code> to the
+          operator’s full person ID before the first start. Keep the node key separate from the data volume. Your
+          personal signing keys stay on your device.
+        </p>
+        <p>
+          After startup, replace the example address and <code>NODE_KEY_ID</code> below. Use the full{' '}
+          <code>nodekey1:</code> ID you checked with the operator. This ID identifies the server. The operator’s{' '}
+          <code>keylog1:</code> ID identifies the person.
+        </p>
+        <Snippet
+          title="Terminal / source folder"
+          code="node apps/node/deploy/verify-live-node.mjs https://node.example.org NODE_KEY_ID"
+        />
+        <p>
+          The script checks the health response, the expected node key and a signature. It also reports whether an
+          operator record is available. Check each release separately before you rely on it.
+        </p>
+      </details>
+      <details>
         <summary>What does the client send when I publish?</summary>
         <p>
           Use the client from commit <code>8505e19</code> or a later version that supports <code>xpscapes-node@1</code>.
