@@ -136,13 +136,7 @@ export default function Tools() {
               . If your copy includes <code>apps/vault</code>, run this command from the project folder.
             </p>
             <pre>node apps/vault/src/server.ts</pre>
-            <p>
-              Open{' '}
-              <a href="http://127.0.0.1:4190/" target="_blank" rel="noreferrer">
-                127.0.0.1:4190
-              </a>{' '}
-              on the same computer.
-            </p>
+            <p>Open the local address that the companion prints in your terminal. Use the same computer.</p>
           </details>
           <details>
             <summary>Can I sign with the same identity as the client?</summary>

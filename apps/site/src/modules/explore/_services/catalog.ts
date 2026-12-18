@@ -197,30 +197,45 @@ export function parseExpressions(catalog: Catalog, input: unknown) {
     for (const release of repo.releases) releases.set(repo.name + '/' + release.id, release)
   const seen = new Set<string>()
   const matches: Match[] = []
+  let omitted = 0
+  let sourcesRead = 0
   for (const item of rows) {
     const row = fields(item)
-    const id = label(row.id),
-      entry = label(row.entry),
-      repo = label(row.repo),
-      language = count(row.language)
-    if (!/^closure1:[a-f0-9]{64}$/.test(id) || !NAME.test(entry) || seen.has(id) || !(language === 1 || language === 2))
-      return invalidList()
+    const id = label(row.id)
+    const language = count(row.language)
+    if (!/^closure1:[a-f0-9]{64}$/.test(id) || seen.has(id) || !(language === 1 || language === 2)) return invalidList()
     seen.add(id)
-    // Only a previously checked catalog may supply the download addresses.
-    // Node expressions name the repository without the Git transport suffix.
-    const idOfRelease = label(row.release)
-    const release = releases.get(repo + '.git/' + idOfRelease) ?? releases.get(repo + '/' + idOfRelease)
-    if (
-      !release ||
-      row.manifest !== release.manifest ||
-      row.sequence !== release.sequence ||
-      row.project !== release.project ||
-      row.branch !== release.branch
-    )
-      continue
-    matches.push({ id, entry, repo, language, release })
+    // The legacy fields name the first release. A newer node can repeat it in sources.
+    const extra = row.sources === undefined ? [] : row.sources
+    if (!Array.isArray(extra)) return invalidList()
+    sourcesRead += extra.length
+    if (sourcesRead > 8192) return invalidList()
+    const listed = new Set<string>()
+    for (const candidate of [row, ...extra]) {
+      const source = fields(candidate)
+      const entry = label(source.entry)
+      const repo = label(source.repo)
+      const releaseId = label(source.release)
+      if (!NAME.test(entry)) return invalidList()
+      // Only the catalog can supply a download address, even for a second publisher.
+      const release = releases.get(repo + '.git/' + releaseId) ?? releases.get(repo + '/' + releaseId)
+      if (
+        !release ||
+        source.manifest !== release.manifest ||
+        source.sequence !== release.sequence ||
+        source.project !== release.project ||
+        source.branch !== release.branch
+      ) {
+        omitted++
+        continue
+      }
+      const key = release.proofUrl + '/' + entry
+      if (listed.has(key)) continue
+      listed.add(key)
+      matches.push({ id, entry, repo, language, release })
+    }
   }
-  return { matches: matches.toSorted((a, b) => a.entry.localeCompare(b.entry)), omitted: rows.length - matches.length }
+  return { matches: matches.toSorted((a, b) => a.entry.localeCompare(b.entry)), omitted }
 }
 
 export async function readExpressions(catalog: Catalog, signal: AbortSignal) {

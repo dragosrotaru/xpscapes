@@ -224,6 +224,42 @@ test('resolve the repository name used by the node and never follow addresses fr
   assert.equal(matches[0].release.packageUrl, origin + release.packageUrl)
   assert.equal(parseExpressions(listing, { expressions: [{ ...part, repo: 'sun.git' }] }).matches.length, 1)
 })
+test('one ID can have several sources, each with its own catalog download and credit', () => {
+  const second = { ...repository, name: 'moon.git', gitUrl: '/git/moon.git', mirrorUrl: '/mirrors/moon.git' }
+  const other = {
+    ...release,
+    id: 'stmt1:' + 'd'.repeat(64),
+    repo: second.name,
+    project: 'Moon',
+    title: 'Summer solstice',
+    packageUrl: release.packageUrl.replace(repo, second.name),
+    proofUrl: release.proofUrl.replace(repo, second.name).replace(statement, 'd'.repeat(64)),
+  }
+  const listing = parseCatalog(origin, { ...catalog, repos: [repository, second], releases: [release, other] })
+  const alternate = {
+    ...part,
+    release: other.id,
+    repo: 'moon',
+    project: 'Moon',
+    proofUrl: 'https://elsewhere.example/proof',
+  }
+  const read = (sources) => parseExpressions(listing, { expressions: [{ ...part, sources }] })
+  const result = read([part, alternate, { ...alternate, repo: 'moon.git' }])
+  assert.equal(result.omitted, 0)
+  assert.deepEqual(
+    result.matches.map((m) => m.repo),
+    ['sun', 'moon'],
+  )
+  assert.equal(result.matches[1].release.proofUrl, other.proofUrl)
+  assert.equal(result.matches[1].release.packageUrl, origin + other.packageUrl)
+  const stale = parseExpressions(listing, { expressions: [{ ...part, repo: 'gone', sources: [alternate] }] })
+  assert.deepEqual(stale, { matches: [result.matches[1]], omitted: 1 })
+  for (const bad of [{ branch: 'other' }, { sequence: 3 }, { manifest: 'other' }, { project: 'Sun' }])
+    assert.deepEqual(read([{ ...alternate, ...bad }]), { matches: [result.matches[0]], omitted: 1 })
+  for (const sources of [null, {}, [null], [{ ...alternate, entry: '../oops' }], Array(8193).fill(part)])
+    assert.throws(() => read(sources))
+})
+
 test('stale or unrelated releases do not become downloads and malformed part IDs are rejected', () => {
   const listing = parseCatalog(origin, catalog)
   const parse = (...rows) => parseExpressions(listing, { expressions: rows })

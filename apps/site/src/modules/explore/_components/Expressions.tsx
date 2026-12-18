@@ -62,7 +62,9 @@ export function Expressions({ catalog, busy, active, error, inspect, cancel }: P
   const search = query.toLowerCase().trim()
   const matches =
     index?.matches.filter((item) =>
-      [item.id, item.entry, item.repo, item.release.title ?? ''].some((label) => label.toLowerCase().includes(search)),
+      [item.id, item.entry, item.repo, item.release.branch, item.release.title ?? ''].some((label) =>
+        label.toLowerCase().includes(search),
+      ),
     ) ?? []
   return (
     <section className={styles.parts} aria-label="Shared parts">
@@ -94,10 +96,11 @@ export function Expressions({ catalog, busy, active, error, inspect, cancel }: P
       ) : (
         <>
           <p>
-            Search this list in your browser. When you select a part, Explorer downloads its source package and proof.
-            It checks the part ID against the files. You can check who approved the release separately.
+            Several releases can share the same part. Choose a source to download its package and proof. Explorer checks
+            the part ID against the files. Check owner approval to include the project, branch and release in the source
+            credit.
           </p>
-          <label htmlFor={input}>Part name, ID or Scape</label>
+          <label htmlFor={input}>Part name, ID, Scape or branch</label>
           <div className={styles.controls}>
             <input
               id={input}
@@ -126,11 +129,17 @@ export function Expressions({ catalog, busy, active, error, inspect, cancel }: P
           )}
           <ul>
             {matches.slice(page * size, (page + 1) * size).map((item) => (
-              <li key={item.id}>
+              <li key={item.id + item.release.proofUrl + '/' + item.entry}>
                 <div>
                   <strong>{item.entry}</strong>
                   <span>
-                    <bdi>{item.release.title ?? item.repo}</bdi> · #{item.release.sequence} · Pal {item.language}
+                    {item.release.title && (
+                      <>
+                        <bdi>{item.release.title}</bdi> ·{' '}
+                      </>
+                    )}
+                    <bdi>{item.repo}</bdi> · <bdi>{item.release.branch}</bdi> · #{item.release.sequence} · Pal{' '}
+                    {item.language}
                   </span>
                   <code>{item.id}</code>
                 </div>
