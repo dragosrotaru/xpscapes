@@ -1,3 +1,4 @@
+import { readLaterProofs } from '../../../lib/later-proofs.ts'
 import { readSoftwareFile } from '../../../../../../packages/protocol/src/modules/release/_domain/software.ts'
 import { digest } from '../../../../../../packages/scape-core/src/modules/package/_domain/package.ts'
 import { MAX_PROOF, openRelease } from '../../../../../../packages/scape-core/src/modules/package/_domain/proof.ts'
@@ -5,7 +6,7 @@ import { MAX_PROOF, openRelease } from '../../../../../../packages/scape-core/sr
 export const PIN = /^policy1:[0-9a-f]{64}$/
 const LIMIT = 256 * 1024 * 1024
 
-export type ProofFiles = { file: File; proof: File; trust: File; pin: string }
+export type ProofFiles = { file: File; proof: File; trust: File; pin: string; later?: readonly File[] }
 
 function archiveSize(archive: File) {
   if (!archive.size || archive.size > LIMIT) throw Error('Choose a nonempty CLI archive no larger than 256 MiB.')
@@ -20,7 +21,7 @@ export async function checkDigest(archive: File, expected: string) {
   return id
 }
 
-export async function verifySoftware(archive: File, { file, proof, trust, pin }: ProofFiles) {
+export async function verifySoftware(archive: File, { file, proof, trust, pin, later }: ProofFiles) {
   archiveSize(archive)
   if (!PIN.test(pin)) throw Error('Enter the policy ID you checked separately. It starts with policy1:.')
   if (!file.size || file.size > 4 * 1024 * 1024) throw Error('Choose a signed description package of at most 4 MiB.')
@@ -34,6 +35,8 @@ export async function verifySoftware(archive: File, { file, proof, trust, pin }:
     new Uint8Array(await file.arrayBuffer()),
     await proof.text(),
     text,
+    undefined,
+    { later: await readLaterProofs(later) },
   )
   if (project !== 'software:xpscapes-cli' || branch !== 'main')
     throw Error('The owners signed a different product or branch.')

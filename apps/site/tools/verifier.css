@@ -108,6 +108,11 @@ input::file-selector-button {
   gap: 0.875rem;
   margin-bottom: 1rem;
 }
+summary {
+  color: var(--acid);
+  margin-bottom: 0.9rem;
+  cursor: pointer;
+}
 fieldset {
   margin: 0 0 1.1rem;
   padding: 0;
@@ -158,6 +163,23 @@ button:disabled {
 :focus-visible {
   outline: 2px solid #fff;
   outline-offset: 3px;
+}
+#proof-order {
+  max-height: 10rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font: 0.85rem/1.5 var(--mono);
+}
+#clear-later {
+  padding: 0;
+  color: var(--acid);
+  background: transparent;
+  margin: 0;
+  min-height: 2.75rem;
+  text-decoration: underline;
+}
+#clear-later:disabled {
+  display: none;
 }
 #result {
   border-left: 3px solid var(--acid);

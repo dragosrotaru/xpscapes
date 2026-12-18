@@ -1,3 +1,4 @@
+import { MAX_LATER_FILES } from '../../../lib/later-proofs.ts'
 import { checkDigest, verifySoftware } from '../_services/verify.ts'
 
 const control = (id: string) => document.querySelector<HTMLInputElement>('#' + id)!
@@ -68,6 +69,7 @@ check.addEventListener('click', async () => {
       file: file('description', 'signed description package'),
       proof: file('proof', 'release proof'),
       trust: file('trust', 'trust file'),
+      later: Array.from(control('later').files ?? []),
       pin: control('pin').value.trim(),
     })
     if (current !== revision) return
@@ -101,6 +103,29 @@ check.addEventListener('click', async () => {
     }
   }
 })
+const order = document.getElementById('proof-order')!
+const laterInput = control('later')
+const removeLater = document.querySelector<HTMLButtonElement>('#clear-later')!
+function showSelection() {
+  order.replaceChildren()
+  const files = laterInput.files
+  removeLater.disabled = !files?.length
+  if (!files || files.length > MAX_LATER_FILES) return
+  for (const selected of files) {
+    const row = document.createElement('li')
+    row.textContent = selected.name
+    order.append(row)
+  }
+}
+removeLater.addEventListener('click', () => {
+  laterInput.value = ''
+  showSelection()
+  reset()
+  laterInput.focus()
+})
+laterInput.addEventListener('change', showSelection)
+window.addEventListener('pageshow', showSelection)
+showSelection()
 document.addEventListener('input', reset)
 document.addEventListener('change', reset)
 window.addEventListener('pageshow', reset)

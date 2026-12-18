@@ -126,6 +126,11 @@ export default function Tools() {
               enter it. An old copy can still have valid signatures. Keep your last accepted release in the trust file
               to catch older copies.
             </p>
+            <p>
+              If an owner retired a signing device, you may need proof that the owner kept a later release in the same
+              history. In the checker, open <strong>Checking an older release</strong> and choose the proofs from the
+              next release through the one the owner kept. This does not override your saved checkpoint.
+            </p>
           </details>
           <details id="live-mcp">
             <summary>Edit a live Scape with your AI</summary>

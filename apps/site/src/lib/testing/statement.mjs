@@ -1,4 +1,4 @@
-import { testKey, inception } from '../../../../../packages/protocol/src/modules/identity/_domain/testing.ts'
+import { testKey, inception, rotation } from '../../../../../packages/protocol/src/modules/identity/_domain/testing.ts'
 import { recordId } from '../../../../../packages/protocol/src/modules/release/_domain/record.ts'
 import {
   encodeRelease,
@@ -10,9 +10,10 @@ import { pack } from '../../../../../packages/scape-core/src/modules/package/_do
 export const jsonFile = (value) => new File([JSON.stringify(value)], 'record.json')
 const base64 = (bytes) => Buffer.from(bytes).toString('base64')
 // Generate a new test owner and an actual signed package for each test. No saved secret or published identity.
-export async function signedStatement(project, path, statement, branch = 'main') {
+export async function signedStatement(project, path, statement, branch = 'main', retire = false) {
   const device = testKey()
-  const first = await inception([device], [testKey('sk-ed25519')])
+  const recovery = testKey('sk-ed25519')
+  const first = await inception([device], [recovery])
   const person = await recordId('keylog1', first.bytes)
   const owners = { owners: [person], threshold: 1 }
   const trust = {
@@ -28,7 +29,7 @@ export async function signedStatement(project, path, statement, branch = 'main')
       [path, enc.encode(JSON.stringify(statement(person)))],
     ]),
   )
-  const body = encodeRelease({
+  const claim = {
     v: 1,
     kind: 'release',
     project: trust.project,
@@ -39,12 +40,30 @@ export async function signedStatement(project, path, statement, branch = 'main')
     sequence: 0,
     policy: trust.policy.id,
     signers: [{ person, keylog: person }],
-  })
-  const proof = {
-    bytes: base64(body),
-    signatures: [{ person, key: device.publicKey, signature: device.sign(body, RELEASE_NAMESPACE) }],
   }
-  return { file: new File([data], 'description.scape'), trust: jsonFile(trust), proof: jsonFile(proof) }
+  function sign(body) {
+    return jsonFile({
+      bytes: base64(body),
+      signatures: [{ person, key: device.publicKey, signature: device.sign(body, RELEASE_NAMESPACE) }],
+    })
+  }
+  const body = encodeRelease(claim)
+  const later = []
+  if (retire) {
+    // Retire the signing device keeping only the next release, which links to this one.
+    const next = encodeRelease({ ...claim, sequence: 1, previous: await recordId('stmt1', body) })
+    const removed = await rotation(first, 1, recovery, [testKey()], [testKey('sk-ed25519')], {
+      retain: [await recordId('stmt1', next)],
+    })
+    trust.logs[0].push({ bytes: base64(removed.bytes), signatures: removed.signatures })
+    later.push(sign(next))
+  }
+  return {
+    file: new File([data], 'description.scape'),
+    trust: jsonFile(trust),
+    proof: sign(body),
+    ...(retire ? { later } : {}),
+  }
 }
 
 export const iso = (offset) => new Date(Date.now() + offset).toISOString()

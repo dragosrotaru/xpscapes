@@ -4,12 +4,14 @@ import { createHash } from 'node:crypto'
 import { Script } from 'node:vm'
 import { verifierHtml } from './verifier.mjs'
 
+const hash = (value) => "'sha256-" + createHash('sha256').update(value).digest('base64') + "'"
+
 test('the offline checker contains exactly the allowed code and styles with no external resources', async () => {
   const html = await verifierHtml()
   const [script] = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1])
   const [style] = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((match) => match[1])
   assert.ok(new Script(script))
-  const hash = (value) => "'sha256-" + createHash('sha256').update(value).digest('base64') + "'"
+  assert.match(html, /<input type="file" id="later" accept="\.json" multiple/)
   assert.ok(
     html.includes(
       "default-src 'none'; script-src " +
