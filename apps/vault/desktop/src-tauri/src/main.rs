@@ -56,7 +56,7 @@ fn main() {
     let port: u16 = std::env::var("XPS_VAULT_PORT")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(4190);
+        .unwrap_or(4191);
 
     let child = if is_xpscapes_vault_listening(port) {
         None

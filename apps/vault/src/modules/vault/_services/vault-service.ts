@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { encodeRecord } from '@xpscapes/protocol/record'
 import {
   generateVaultKeyPair,
@@ -7,6 +7,7 @@ import {
   sealVaultObject,
   type VaultKeyPair,
 } from '@xpscapes/protocol/vault'
+import { normalizeVaultNodeOrigin } from '../../../lib/node-url.ts'
 import { VaultHttpError } from '../../../lib/security.ts'
 import { decodeB64, encodeB64 } from '../../../lib/store.ts'
 import type { ContactsRepo } from '../../contacts/_repo/contacts-repo.ts'
@@ -18,7 +19,19 @@ import {
   type VaultKeyBinding,
 } from '../_domain/key-binding.ts'
 import {
+  createEncryptedKeystore,
+  DEFAULT_SCRYPT_N,
+  reencryptKeystorePayload,
+  summarizeWraps,
+  unlockEncryptedKeystore,
+  wrapMasterKey,
+  type PublicWrapSummary,
+  type WrapKind,
+} from '../_domain/keystore.ts'
+import {
+  deserializeKeyPair,
   deserializePublicKey,
+  serializeKeyPair,
   serializePublicKey,
   type LocalVaultRepo,
   type SerializedVaultPublicKey,
@@ -27,15 +40,42 @@ import {
 
 const VAULT_PUT_NAMESPACE = 'xpscapes-vault-put@1'
 
+type UnlockedVaultState = {
+  masterKey: Buffer
+  current: VaultKeyPair
+  retired: VaultKeyPair[]
+  sessionToken: string
+  unlockedVia: PublicWrapSummary
+}
+
+export type VaultStatus = {
+  readonly initialized: boolean
+  readonly locked: boolean
+  readonly hasLegacyPlaintextKey: boolean
+  readonly publicKey: SerializedVaultPublicKey | null
+  readonly retiredKeyIds: readonly string[]
+  readonly wraps: readonly PublicWrapSummary[]
+  readonly unlockedVia: PublicWrapSummary | null
+  readonly items: readonly StoredVaultItem[]
+}
+
+function zeroKeyPair(pair: VaultKeyPair): void {
+  pair.x25519Pkcs8.fill(0)
+  pair.mlkemPkcs8.fill(0)
+}
+
 export class LocalVaultService {
   private readonly repo: LocalVaultRepo
   private readonly identity: IdentityService
   private readonly contacts?: ContactsRepo
+  private readonly scryptN: number
+  private unlocked: UnlockedVaultState | null = null
 
-  constructor(options: { repo: LocalVaultRepo; identity: IdentityService; contacts?: ContactsRepo }) {
+  constructor(options: { repo: LocalVaultRepo; identity: IdentityService; contacts?: ContactsRepo; scryptN?: number }) {
     this.repo = options.repo
     this.identity = options.identity
     this.contacts = options.contacts
+    this.scryptN = options.scryptN ?? DEFAULT_SCRYPT_N
   }
 
   private resolvePersonPublicKeys(recipientPersons?: readonly string[]): SerializedVaultPublicKey[] {
@@ -59,19 +99,238 @@ export class LocalVaultService {
     return out
   }
 
-  ensureKeyPair(): VaultKeyPair {
-    const existing = this.repo.readKeyPair()
-    if (existing) return existing
-    const fresh = generateVaultKeyPair('hybrid-mlkem1024-x25519@1')
-    this.repo.saveKeyPair(fresh)
-    return fresh
+  private requireUnlocked(): UnlockedVaultState {
+    if (!this.unlocked) {
+      throw new VaultHttpError(
+        423,
+        this.repo.readKeystore()
+          ? 'Private vault is locked. Unlock it with your primary or recovery passphrase first.'
+          : 'Private vault is not initialized yet. Set up your primary and recovery unlock passphrases first.',
+      )
+    }
+    return this.unlocked
   }
 
-  status() {
-    const pair = this.ensureKeyPair()
+  /**
+   * Verifies the unlocked vault session token (`X-XP-Vault-Session`) which is ONLY returned by
+   * `POST /api/vault/setup` or `POST /api/vault/unlock` and NEVER embedded in `GET /`.
+   * This prevents a second local OS account from reading `GET /` and calling `/api/vault/open`.
+   */
+  verifySession(providedToken: string | undefined): void {
+    const state = this.requireUnlocked()
+    if (typeof providedToken !== 'string' || providedToken.length !== state.sessionToken.length) {
+      throw new VaultHttpError(
+        401,
+        'Missing or invalid X-XP-Vault-Session token. Unlock the vault to obtain a live session token.',
+      )
+    }
+    const a = Buffer.from(providedToken, 'utf8')
+    const b = Buffer.from(state.sessionToken, 'utf8')
+    if (a.byteLength !== b.byteLength || !timingSafeEqual(a, b)) {
+      throw new VaultHttpError(401, 'Invalid X-XP-Vault-Session token.')
+    }
+  }
+
+  status(): VaultStatus {
+    const ks = this.repo.readKeystore()
+    const publicKey = this.unlocked
+      ? serializePublicKey(this.unlocked.current.publicKey)
+      : (ks?.publicKey ?? this.repo.readPublicKey())
     return {
-      publicKey: serializePublicKey(pair.publicKey),
+      initialized: Boolean(ks),
+      locked: !this.unlocked,
+      hasLegacyPlaintextKey: this.repo.hasLegacyPlaintextKeyPair(),
+      publicKey,
+      retiredKeyIds: ks?.retiredKeyIds ?? [],
+      wraps: ks ? summarizeWraps(ks) : [],
+      unlockedVia: this.unlocked?.unlockedVia ?? null,
       items: this.repo.listItems(),
+    }
+  }
+
+  /**
+   * Initializes the AEAD-encrypted PQ vault keystore with at least two independent unlock wraps
+   * (primary + recovery). Safely migrates and deletes any legacy plaintext `vault/keypair.json`.
+   */
+  setup(input: { primarySecret: string; recoverySecret: string; primaryLabel?: string; recoveryLabel?: string }): {
+    sessionToken: string
+    migratedLegacyKey: boolean
+    status: VaultStatus
+  } {
+    if (this.repo.readKeystore()) {
+      throw new VaultHttpError(409, 'Vault keystore is already initialized. Unlock it instead.')
+    }
+    const legacy = this.repo.readLegacyPlaintextKeyPair()
+    const current = legacy ?? generateVaultKeyPair('hybrid-mlkem1024-x25519@1')
+    let created
+    try {
+      created = createEncryptedKeystore({
+        current: serializeKeyPair(current),
+        retired: [],
+        primarySecret: input.primarySecret,
+        primaryLabel: input.primaryLabel,
+        recoverySecret: input.recoverySecret,
+        recoveryLabel: input.recoveryLabel,
+        scryptN: this.scryptN,
+      })
+    } catch (err) {
+      throw new VaultHttpError(400, err instanceof Error ? err.message : 'Vault keystore setup failed.')
+    }
+
+    this.repo.saveKeystore(created.keystore)
+    if (legacy) {
+      this.repo.removeLegacyPlaintextKeyPair()
+    }
+
+    this.lock()
+    const sessionToken = randomBytes(32).toString('hex')
+    const primaryWrap = created.keystore.wraps[0]!
+    this.unlocked = {
+      masterKey: created.masterKey,
+      current,
+      retired: [],
+      sessionToken,
+      unlockedVia: {
+        id: primaryWrap.id,
+        kind: primaryWrap.kind,
+        label: primaryWrap.label,
+        createdAt: primaryWrap.createdAt,
+      },
+    }
+    return {
+      sessionToken,
+      migratedLegacyKey: Boolean(legacy),
+      status: this.status(),
+    }
+  }
+
+  /** Unlocks the encrypted vault keystore with any registered wrap secret and mints a live session token. */
+  unlock(input: { secret: string }): { sessionToken: string; unlockedVia: PublicWrapSummary; status: VaultStatus } {
+    const ks = this.repo.readKeystore()
+    if (!ks) {
+      throw new VaultHttpError(400, 'Vault keystore is not initialized yet. Run setup first.')
+    }
+    let opened
+    try {
+      opened = unlockEncryptedKeystore(ks, input.secret)
+    } catch (err) {
+      throw new VaultHttpError(401, err instanceof Error ? err.message : 'Invalid vault unlock passphrase.')
+    }
+    this.lock()
+    const sessionToken = randomBytes(32).toString('hex')
+    this.unlocked = {
+      masterKey: opened.masterKey,
+      current: deserializeKeyPair(opened.payload.current),
+      retired: opened.payload.retired.map(deserializeKeyPair),
+      sessionToken,
+      unlockedVia: opened.matchedWrap,
+    }
+    return {
+      sessionToken,
+      unlockedVia: opened.matchedWrap,
+      status: this.status(),
+    }
+  }
+
+  /** Zeroizes decrypted private keys & master key in RAM and invalidates the live vault session token. */
+  lock(): { locked: true } {
+    if (this.unlocked) {
+      this.unlocked.masterKey.fill(0)
+      zeroKeyPair(this.unlocked.current)
+      for (const old of this.unlocked.retired) zeroKeyPair(old)
+      this.unlocked = null
+    }
+    return { locked: true }
+  }
+
+  /** Adds an additional independent unlock wrap (e.g. hardware-backed keychain secret or new recovery wrap). */
+  addWrap(input: { secret: string; kind?: WrapKind; label?: string }): {
+    wrap: PublicWrapSummary
+    wraps: readonly PublicWrapSummary[]
+  } {
+    const state = this.requireUnlocked()
+    const ks = this.repo.readKeystore()
+    if (!ks) throw new VaultHttpError(500, 'Vault keystore missing on disk.')
+    const kind: WrapKind = input.kind === 'primary' || input.kind === 'recovery' ? input.kind : 'device'
+    let wrap
+    try {
+      wrap = wrapMasterKey({
+        masterKey: state.masterKey,
+        secret: input.secret,
+        kind,
+        label: input.label?.trim() || `${kind} wrap`,
+        scryptN: this.scryptN,
+      })
+    } catch (err) {
+      throw new VaultHttpError(400, err instanceof Error ? err.message : 'Failed to create vault wrap.')
+    }
+    const next = {
+      ...ks,
+      wraps: [...ks.wraps, wrap],
+      updatedAt: new Date().toISOString(),
+    }
+    this.repo.saveKeystore(next)
+    return {
+      wrap: { id: wrap.id, kind: wrap.kind, label: wrap.label, createdAt: wrap.createdAt },
+      wraps: summarizeWraps(next),
+    }
+  }
+
+  /** Removes a wrap while strictly enforcing at least two independent wraps remain at all times. */
+  removeWrap(input: { wrapId: string }): { wraps: readonly PublicWrapSummary[] } {
+    this.requireUnlocked()
+    const ks = this.repo.readKeystore()
+    if (!ks) throw new VaultHttpError(500, 'Vault keystore missing on disk.')
+    if (!ks.wraps.some((w) => w.id === input.wrapId)) {
+      throw new VaultHttpError(404, `Vault wrap ${input.wrapId} not found.`)
+    }
+    if (ks.wraps.length <= 2) {
+      throw new VaultHttpError(
+        400,
+        'Vault must retain at least two independent unlock wraps so losing one never destroys the vault. Add a replacement wrap first.',
+      )
+    }
+    const next = {
+      ...ks,
+      wraps: ks.wraps.filter((w) => w.id !== input.wrapId),
+      updatedAt: new Date().toISOString(),
+    }
+    this.repo.saveKeystore(next)
+    return { wraps: summarizeWraps(next) }
+  }
+
+  /**
+   * Rotates the local PQ vault keypair to a brand-new `hybrid-mlkem1024-x25519@1` keypair,
+   * preserving the previous keypair inside the encrypted `retired[]` array so historical items still decrypt.
+   * Clears the cached hardware-signed vault key binding so a fresh card is signed for the new public key.
+   */
+  rotateKeyPair(): {
+    previousKeyId: string
+    publicKey: SerializedVaultPublicKey
+    retiredKeyIds: readonly string[]
+    note: string
+  } {
+    const state = this.requireUnlocked()
+    const ks = this.repo.readKeystore()
+    if (!ks) throw new VaultHttpError(500, 'Vault keystore missing on disk.')
+
+    const previousKeyId = state.current.publicKey.id
+    const fresh = generateVaultKeyPair('hybrid-mlkem1024-x25519@1')
+    const nextRetired = [state.current, ...state.retired]
+    const nextKs = reencryptKeystorePayload(ks, state.masterKey, {
+      current: serializeKeyPair(fresh),
+      retired: nextRetired.map(serializeKeyPair),
+    })
+    this.repo.saveKeystore(nextKs)
+    this.repo.clearKeyBinding()
+    state.current = fresh
+    state.retired = nextRetired
+
+    return {
+      previousKeyId,
+      publicKey: serializePublicKey(fresh.publicKey),
+      retiredKeyIds: nextKs.retiredKeyIds,
+      note: 'Rotated local PQ vault keypair. Sign and publish a new Identity & PQ Vault Card so contacts encrypt future items to the new key. Previous keypair remains encrypted in retired keys so older items still decrypt.',
     }
   }
 
@@ -81,7 +340,8 @@ export class LocalVaultService {
     if (!loaded) return null
     const existing = this.repo.readKeyBinding()
     if (!existing) return null
-    const pk = serializePublicKey(this.ensureKeyPair().publicKey)
+    const pk = this.status().publicKey
+    if (!pk) return null
     try {
       await verifyVaultKeyBinding({
         binding: existing,
@@ -103,7 +363,10 @@ export class LocalVaultService {
     if (!loaded) {
       throw new VaultHttpError(400, 'Initialize or import your identity before signing your vault key card.')
     }
-    const pk = serializePublicKey(this.ensureKeyPair().publicKey)
+    const pk = this.status().publicKey
+    if (!pk) {
+      throw new VaultHttpError(400, 'Initialize your private vault keystore before signing your vault key card.')
+    }
     const recordBytes = encodeVaultKeyBindingRecord(loaded.state.person, pk)
     const signed = await this.identity.signAsSelf(recordBytes, VAULT_KEY_BIND_NAMESPACE)
     const binding: VaultKeyBinding = {
@@ -123,14 +386,17 @@ export class LocalVaultService {
     extraRecipients?: readonly SerializedVaultPublicKey[]
     recipientPersons?: readonly string[]
   }): StoredVaultItem {
+    const state = this.requireUnlocked()
     if (!input.label?.trim()) throw new VaultHttpError(400, 'Provide a label for the private item.')
-    const pair = this.ensureKeyPair()
     const bytes =
       input.plaintextBase64 !== undefined
         ? decodeB64(input.plaintextBase64)
         : new TextEncoder().encode(input.plaintextText ?? '')
     const contactKeys = this.resolvePersonPublicKeys(input.recipientPersons)
-    const recipients = [pair.publicKey, ...[...(input.extraRecipients ?? []), ...contactKeys].map(deserializePublicKey)]
+    const recipients = [
+      state.current.publicKey,
+      ...[...(input.extraRecipients ?? []), ...contactKeys].map(deserializePublicKey),
+    ]
     const sealed = sealVaultObject(bytes, recipients)
     this.repo.saveBlob(sealed.ciphertextId, sealed.ciphertextBlob)
     this.repo.saveBlob(sealed.envelopeId, sealed.keyEnvelope)
@@ -149,6 +415,22 @@ export class LocalVaultService {
     return item
   }
 
+  private openWithAnyUnlockedKey(cipherBlob: Uint8Array, envBlob: Uint8Array, state: UnlockedVaultState): Uint8Array {
+    const candidates = [state.current, ...state.retired]
+    let lastErr: unknown
+    for (const pair of candidates) {
+      try {
+        return openVaultObject(cipherBlob, envBlob, pair)
+      } catch (err) {
+        lastErr = err
+      }
+    }
+    throw new VaultHttpError(
+      403,
+      `Could not decrypt vault item with active or retired keys: ${lastErr instanceof Error ? lastErr.message : String(lastErr)}`,
+    )
+  }
+
   /** Opens a local or remote private item, verifying ciphertext hash, AEAD tags, and key commitment. */
   async open(input: {
     itemId?: string
@@ -156,7 +438,7 @@ export class LocalVaultService {
     envelopeId?: string
     nodeUrl?: string
   }): Promise<{ plaintextBase64: string; plaintextText: string; ciphertextId: string; envelopeId: string }> {
-    const pair = this.ensureKeyPair()
+    const state = this.requireUnlocked()
     let ciphertextId = input.ciphertextId
     let envelopeId = input.envelopeId
     if (input.itemId) {
@@ -172,7 +454,7 @@ export class LocalVaultService {
     let cipherBlob = this.repo.readBlob(ciphertextId)
     let envBlob = this.repo.readBlob(envelopeId)
     if ((!cipherBlob || !envBlob) && input.nodeUrl) {
-      const clean = input.nodeUrl.replace(/\/+$/, '')
+      const clean = normalizeVaultNodeOrigin(input.nodeUrl)
       if (!cipherBlob) {
         const res = await fetch(`${clean}/api/v1/vault/${encodeURIComponent(ciphertextId)}`)
         if (!res.ok) throw new VaultHttpError(res.status, 'Could not fetch ciphertext blob from node.')
@@ -190,7 +472,7 @@ export class LocalVaultService {
       throw new VaultHttpError(404, 'Missing ciphertext or key envelope locally; supply nodeUrl to fetch.')
     }
 
-    const plaintext = openVaultObject(cipherBlob, envBlob, pair)
+    const plaintext = this.openWithAnyUnlockedKey(cipherBlob, envBlob, state)
     return {
       ciphertextId,
       envelopeId,
@@ -199,13 +481,17 @@ export class LocalVaultService {
     }
   }
 
-  /** Re-wraps an existing item's key envelope to new recipients without altering `cipher1:`. */
+  /**
+   * Re-wraps an existing item's key envelope to ADD recipients without changing `cipher1:`.
+   * Refuses recipient removal because `rewrap` preserves the same symmetric content key while nodes
+   * serve `cipher1:` blobs publicly; removing any recipient requires `rekey()`.
+   */
   rewrap(input: {
     itemId: string
     recipients?: readonly SerializedVaultPublicKey[]
     recipientPersons?: readonly string[]
   }): StoredVaultItem {
-    const pair = this.ensureKeyPair()
+    const state = this.requireUnlocked()
     const items = this.repo.listItems()
     const idx = items.findIndex((i) => i.id === input.itemId)
     if (idx < 0) throw new VaultHttpError(404, 'Vault item not found.')
@@ -214,15 +500,41 @@ export class LocalVaultService {
     if (!oldEnv) throw new VaultHttpError(404, 'Key envelope not found locally.')
     const contactKeys = this.resolvePersonPublicKeys(input.recipientPersons)
     const targetRecipients = [
-      pair.publicKey,
+      state.current.publicKey,
       ...[...(input.recipients ?? []), ...contactKeys].map(deserializePublicKey),
     ]
-    const rewrapped = rewrapVaultEnvelope(oldEnv, pair, targetRecipients)
+    const targetIds = new Set(targetRecipients.map((r) => r.id))
+    const ownIds = new Set([state.current.publicKey.id, ...state.retired.map((r) => r.publicKey.id)])
+    const removedExternal = item.recipients.filter((id) => !ownIds.has(id) && !targetIds.has(id))
+    if (removedExternal.length > 0) {
+      throw new VaultHttpError(
+        400,
+        'Re-wrap preserves the existing symmetric content key and cannot safely remove recipients because nodes serve cipher1: publicly. Use POST /api/vault/rekey to re-encrypt with a fresh content key.',
+      )
+    }
+
+    let rewrapped: ReturnType<typeof rewrapVaultEnvelope> | null = null
+    let lastErr: unknown
+    for (const pair of [state.current, ...state.retired]) {
+      try {
+        rewrapped = rewrapVaultEnvelope(oldEnv, pair, targetRecipients)
+        break
+      } catch (err) {
+        lastErr = err
+      }
+    }
+    if (!rewrapped) {
+      throw new VaultHttpError(
+        403,
+        `Could not unwrap envelope for rewrap: ${lastErr instanceof Error ? lastErr.message : String(lastErr)}`,
+      )
+    }
+
     this.repo.saveBlob(rewrapped.envelopeId, rewrapped.keyEnvelope)
     const updated: StoredVaultItem = {
       ...item,
       envelopeId: rewrapped.envelopeId,
-      recipients: targetRecipients.map((r) => r.id),
+      recipients: [...new Set(targetRecipients.map((r) => r.id))],
     }
     const next = [...items]
     next[idx] = updated
@@ -231,8 +543,59 @@ export class LocalVaultService {
   }
 
   /**
+   * True content re-encryption (`rekey`): decrypts the item locally and seals it with a brand-new
+   * random symmetric content key (`cipher1:` + `env1:`) strictly for the new recipient set.
+   * Required whenever removing a recipient or migrating off a retired PQ keypair.
+   */
+  rekey(input: {
+    itemId: string
+    recipients?: readonly SerializedVaultPublicKey[]
+    recipientPersons?: readonly string[]
+  }): { item: StoredVaultItem; previousCiphertextId: string; previousEnvelopeId: string; note: string } {
+    const state = this.requireUnlocked()
+    const items = this.repo.listItems()
+    const idx = items.findIndex((i) => i.id === input.itemId)
+    if (idx < 0) throw new VaultHttpError(404, 'Vault item not found.')
+    const item = items[idx]!
+    const cipherBlob = this.repo.readBlob(item.ciphertextId)
+    const envBlob = this.repo.readBlob(item.envelopeId)
+    if (!cipherBlob || !envBlob) {
+      throw new VaultHttpError(404, 'Missing ciphertext or key envelope locally; cannot rekey.')
+    }
+
+    const plaintext = this.openWithAnyUnlockedKey(cipherBlob, envBlob, state)
+    const contactKeys = this.resolvePersonPublicKeys(input.recipientPersons)
+    const targetRecipients = [
+      state.current.publicKey,
+      ...[...(input.recipients ?? []), ...contactKeys].map(deserializePublicKey),
+    ]
+    const sealed = sealVaultObject(plaintext, targetRecipients)
+    this.repo.saveBlob(sealed.ciphertextId, sealed.ciphertextBlob)
+    this.repo.saveBlob(sealed.envelopeId, sealed.keyEnvelope)
+
+    const updated: StoredVaultItem = {
+      ...item,
+      ciphertextId: sealed.ciphertextId,
+      envelopeId: sealed.envelopeId,
+      cipherBytes: sealed.ciphertextBlob.byteLength,
+      recipients: [...new Set(targetRecipients.map((r) => r.id))],
+      syncedNodes: [],
+      rekeyedFrom: item.ciphertextId,
+    }
+    const next = [...items]
+    next[idx] = updated
+    this.repo.saveItems(next)
+    return {
+      item: updated,
+      previousCiphertextId: item.ciphertextId,
+      previousEnvelopeId: item.envelopeId,
+      note: 'Re-encrypted with a fresh content key (new cipher1: and env1:). Previously downloaded copies held by removed recipients cannot be recalled.',
+    }
+  }
+
+  /**
    * Syncs an item's opaque `cipher1:` + `env1:` blobs to any `xpscapes-node@1` server under
-   * ONE single hardware-signed `xpscapes-vault-put@1` batch record bound to that node's origin.
+   * ONE single hardware-signed `xpscapes-vault-put@1` batch record bound to that verified node's origin.
    */
   async syncToNode(input: { itemId: string; nodeUrl: string }): Promise<{
     item: StoredVaultItem
@@ -246,11 +609,17 @@ export class LocalVaultService {
     const envBlob = this.repo.readBlob(item.envelopeId)
     if (!cipherBlob || !envBlob) throw new VaultHttpError(404, 'Encrypted blobs missing locally.')
 
-    const clean = input.nodeUrl.replace(/\/+$/, '')
+    const clean = normalizeVaultNodeOrigin(input.nodeUrl)
     const healthRes = await fetch(`${clean}/api/v1/health`)
     if (!healthRes.ok) throw new VaultHttpError(502, 'Could not reach node /api/v1/health.')
     const health = (await healthRes.json()) as { origin?: string }
-    const origin = health.origin ?? clean
+    if (typeof health.origin === 'string' && normalizeVaultNodeOrigin(health.origin) !== clean) {
+      throw new VaultHttpError(
+        502,
+        `Node at ${clean} reported mismatched canonical origin ${health.origin}; refusing to sign upload.`,
+      )
+    }
+    const origin = health.origin ? normalizeVaultNodeOrigin(health.origin) : clean
 
     const status = await this.identity.status()
     if (!status.person) throw new VaultHttpError(400, 'Initialize your identity before syncing to a node.')

@@ -1,5 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process'
+import { createServer } from 'node:http'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { keyLine, verifyLog, type Signed } from '@xpscapes/protocol/keylog'
@@ -15,6 +17,8 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 vi.setConfig({ testTimeout: 20_000 })
 import { startNode, type RunningNode } from './app.ts'
 import { encodeBase64 } from './lib/http.ts'
+import { ExpressionsRepo } from './modules/expressions/_repo/expressions-repo.ts'
+import { VAULT_KEY_BIND_NAMESPACE } from './modules/identities/_domain/identity.ts'
 import { computePolicyId, REPO_CREATE_NAMESPACE } from './modules/repos/_domain/policy.ts'
 import { VAULT_PUT_NAMESPACE } from './modules/vault/_domain/vault-auth.ts'
 
@@ -832,5 +836,313 @@ describe('xpscapes-node@1 hardened node service', () => {
     expect([pubA.status, pubB.status].toSorted()).toEqual([201, 409])
     const idx = (await (await fetch(`${node.url}/api/v1/repos/n2-serial/releases`)).json()) as { releases: unknown[] }
     expect(idx.releases.length).toBe(1)
+  })
+
+  it('preserves multi-publisher expression credit, indexes legacy .PAL + standalone media, and serves versioned ?closure=1|2|all pagination alongside /api/v1/health capabilities', async () => {
+    const health = (await (await fetch(`${node.url}/api/v1/health`)).json()) as { capabilities?: string[] }
+    expect(health.capabilities).toEqual(
+      expect.arrayContaining([
+        'repos-meta',
+        'release-single',
+        'expressions-v2',
+        'expressions-multi-source',
+        'repo-create-proof',
+        'identity-vault-binding',
+      ]),
+    )
+
+    const policyBody = { owners: [alicePerson], threshold: 1, version: 1 }
+    const policy = { id: await computePolicyId(policyBody), ...policyBody }
+    const enc = new TextEncoder()
+    const fakeWav = new Uint8Array([0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4])
+
+    const publishRepoWithFiles = async (
+      repoName: string,
+      project: string,
+      files: Map<string, Uint8Array<ArrayBuffer>>,
+    ) => {
+      const createBytes = encodeRecord({
+        v: 1,
+        kind: 'repo-create',
+        node: node.origin,
+        issued: new Date().toISOString(),
+        name: repoName,
+        owner: alicePerson,
+        branch: 'main',
+        project,
+        releaseBranch: 'branch1:main',
+        policy,
+      })
+      expect(
+        (
+          await fetch(`${node.url}/api/v1/repos`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              recordBytesBase64: encodeBase64(createBytes),
+              signer: {
+                key: aliceSk.publicKey,
+                keylog: aliceHead,
+                signature: aliceSk.sign(createBytes, REPO_CREATE_NAMESPACE),
+              },
+            }),
+          })
+        ).status,
+      ).toBe(201)
+
+      const srcDir = join(workDir, `${repoName}-src`)
+      expect((await runGit(workDir, ['init', '--initial-branch=main', srcDir])).status).toBe(0)
+      expect((await runGit(srcDir, ['config', 'user.name', 'Alice'])).status).toBe(0)
+      expect((await runGit(srcDir, ['config', 'user.email', 'alice@example.invalid'])).status).toBe(0)
+      expect((await runGit(srcDir, ['config', 'gpg.format', 'ssh'])).status).toBe(0)
+      expect((await runGit(srcDir, ['config', 'user.signingkey', aliceGitKey.path])).status).toBe(0)
+      writeFileSync(join(srcDir, 'scape.pal'), '(scape "Shared Part" :language 2)\n')
+      expect((await runGit(srcDir, ['add', 'scape.pal'])).status).toBe(0)
+      expect((await runGit(srcDir, ['commit', '-m', repoName])).status).toBe(0)
+      const commitId = (await runGit(srcDir, ['rev-parse', 'HEAD'])).stdout.trim()
+      expect((await runGit(srcDir, ['push', '--signed', `${node.url}/git/${repoName}.git`, 'main'])).status).toBe(0)
+
+      const pkg = await pack(files)
+      const relBytes = encodeRelease({
+        v: 1,
+        kind: 'release',
+        project,
+        branch: 'branch1:main',
+        commit: { algorithm: 'sha1', id: commitId },
+        manifest: pkg.id,
+        previous: null,
+        sequence: 0,
+        policy: policy.id,
+        policyVersion: 1,
+        signers: [{ person: alicePerson, keylog: aliceHead }],
+      })
+      const res = await fetch(`${node.url}/api/v1/repos/${repoName}/releases`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          proof: {
+            bytes: encodeBase64(relBytes),
+            signatures: [
+              { person: alicePerson, key: aliceSk.publicKey, signature: aliceSk.sign(relBytes, RELEASE_NAMESPACE) },
+            ],
+          },
+          packageBase64: encodeBase64(pkg.data),
+        }),
+      })
+      expect(res.status).toBe(201)
+      return pkg
+    }
+
+    // Repo 1 publishes glow.pal, legacy uppercase pulse.PAL, and standalone media assets/horn.wav
+    await publishRepoWithFiles(
+      'shared-first',
+      'project1:55555555555555555555555555555555',
+      new Map([
+        ['scape.pal', enc.encode('(scape "Shared First" :language 2)\n')],
+        ['content/glow.pal', enc.encode('0.42\n')],
+        ['content/pulse.PAL', enc.encode('(* 0.5 0.5)\n')],
+        ['content/assets/horn.wav', fakeWav],
+      ]),
+    )
+
+    // Repo 2 publishes the exact same glow.pal — MUST NOT overwrite Repo 1's top-level credit!
+    await publishRepoWithFiles(
+      'shared-second',
+      'project1:66666666666666666666666666666666',
+      new Map([
+        ['scape.pal', enc.encode('(scape "Shared Second" :language 2)\n')],
+        ['content/glow.pal', enc.encode('0.42\n')],
+      ]),
+    )
+
+    const listFirst = (await (await fetch(`${node.url}/api/v1/expressions?summary=1&repo=shared-first`)).json()) as {
+      expressions: Array<{
+        id: string
+        entry: string
+        repo: string
+        kind?: string
+        sources?: Array<{ repo: string; entry: string }>
+      }>
+    }
+    expect(listFirst.expressions.some((e) => e.entry === 'glow' && e.kind === 'expression')).toBe(true)
+    expect(listFirst.expressions.some((e) => e.entry === 'pulse' && e.kind === 'expression')).toBe(true)
+    expect(listFirst.expressions.some((e) => e.entry === 'assets/horn' && e.kind === 'media')).toBe(true)
+
+    const glow = listFirst.expressions.find((e) => e.entry === 'glow')!
+    expect(glow.repo).toBe('shared-first')
+    expect(glow.sources?.map((s) => s.repo)).toEqual(['shared-first', 'shared-second'])
+
+    // Filtering by the second publisher STILL finds the shared expression via sources[]
+    const listSecond = (await (await fetch(`${node.url}/api/v1/expressions?summary=1&repo=shared-second`)).json()) as {
+      expressions: Array<{ id: string; repo: string }>
+    }
+    expect(listSecond.expressions.some((e) => e.id === glow.id && e.repo === 'shared-first')).toBe(true)
+
+    // Seed a closure2: record on disk and verify default (?closure=1) keeps legacy 0.2.x listings pure closure1:
+    const v2Id = 'closure2:' + 'a'.repeat(64)
+    const repoDirect = new ExpressionsRepo(node.dataDir)
+    repoDirect.save({
+      id: v2Id,
+      closureVersion: 2,
+      ids: { 1: glow.id, 2: v2Id },
+      kind: 'expression',
+      entry: 'glow',
+      language: 2,
+      manifest: 'sha256:' + '1'.repeat(64),
+      release: 'stmt1:' + '2'.repeat(64),
+      sequence: 0,
+      repo: 'shared-first',
+      project: 'project1:55555555555555555555555555555555',
+      branch: 'branch1:main',
+      context: [],
+      signals: [],
+      files: { 'content/glow.pal': encodeBase64(enc.encode('0.42\n')) },
+      indexedAt: new Date().toISOString(),
+    })
+
+    const legacyDefault = (await (await fetch(`${node.url}/api/v1/expressions?summary=1`)).json()) as {
+      expressions: Array<{ id: string }>
+    }
+    expect(legacyDefault.expressions.every((e) => e.id.startsWith('closure1:'))).toBe(true)
+
+    const v2Only = (await (await fetch(`${node.url}/api/v1/expressions?closure=2&summary=1`)).json()) as {
+      expressions: Array<{ id: string }>
+    }
+    expect(v2Only.expressions.map((e) => e.id)).toEqual([v2Id])
+
+    const allClosures = (await (await fetch(`${node.url}/api/v1/expressions?closure=all&summary=1`)).json()) as {
+      expressions: Array<{ id: string }>
+    }
+    expect(allClosures.expressions.some((e) => e.id === glow.id)).toBe(true)
+    expect(allClosures.expressions.some((e) => e.id === v2Id)).toBe(true)
+
+    expect((await fetch(`${node.url}/api/v1/expressions?closure=9`)).status).toBe(400)
+    const directV2 = await fetch(`${node.url}/api/v1/expressions/${encodeURIComponent(v2Id)}?summary=1`)
+    expect(directV2.status).toBe(200)
+    expect(((await directV2.json()) as { id: string }).id).toBe(v2Id)
+  })
+
+  it('stores verified vaultKeyBinding beside identities and rejects unsigned or tampered creationProof during federation', async () => {
+    // 1. Hardware-signed xpscapes-vault-key@1 card is verified, stored, served, and updatable on POST /api/v1/identities
+    const pair1 = generateVaultKeyPair('hybrid-mlkem1024-x25519@1')
+    const makeBinding = (pair: ReturnType<typeof generateVaultKeyPair>, keyOverride?: TestKey) => {
+      const x25519SpkiBase64 = encodeBase64(pair.publicKey.x25519Spki)
+      const mlkemSpkiBase64 = encodeBase64(pair.publicKey.mlkemSpki)
+      const recordBytes = encodeRecord({
+        v: 1,
+        kind: 'vault-key',
+        person: alicePerson,
+        vaultKeyId: pair.publicKey.id,
+        suite: pair.publicKey.suite,
+        x25519SpkiBase64,
+        mlkemSpkiBase64,
+      })
+      const signerKey = keyOverride ?? aliceSk
+      return {
+        recordBytesBase64: encodeBase64(recordBytes),
+        signer: {
+          key: signerKey.publicKey,
+          keylog: aliceHead,
+          signature: signerKey.sign(recordBytes, VAULT_KEY_BIND_NAMESPACE),
+        },
+      }
+    }
+
+    // Forged signer key MUST fail (403)
+    const forgedBinding = makeBinding(pair1, testKey('sk-ed25519'))
+    const badCardRes = await fetch(`${node.url}/api/v1/identities`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ log: toWireLog(aliceLog), vaultKeyBinding: forgedBinding }),
+    })
+    expect(badCardRes.status).toBe(403)
+
+    // Valid binding succeeds (200) and is served on GET /api/v1/identities/:person
+    const okCardRes = await fetch(`${node.url}/api/v1/identities`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ log: toWireLog(aliceLog), vaultKeyBinding: makeBinding(pair1) }),
+    })
+    expect(okCardRes.status).toBe(200)
+    const fetchedId = (await (
+      await fetch(`${node.url}/api/v1/identities/${encodeURIComponent(alicePerson)}`)
+    ).json()) as {
+      vaultPublicKey?: { id: string }
+      vaultKeyBinding?: { recordBytesBase64: string }
+    }
+    expect(fetchedId.vaultPublicKey?.id).toBe(pair1.publicKey.id)
+    expect(fetchedId.vaultKeyBinding?.recordBytesBase64).toBeTruthy()
+
+    // Rotating PQ vault keypair updates vaultKeyBinding cleanly even with unchanged SSH key log
+    const pair2 = generateVaultKeyPair('hybrid-mlkem1024-x25519@1')
+    expect(
+      (
+        await fetch(`${node.url}/api/v1/identities`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ log: toWireLog(aliceLog), vaultKeyBinding: makeBinding(pair2) }),
+        })
+      ).status,
+    ).toBe(200)
+    const fetchedRotated = (await (
+      await fetch(`${node.url}/api/v1/identities/${encodeURIComponent(alicePerson)}`)
+    ).json()) as { vaultPublicKey?: { id: string } }
+    expect(fetchedRotated.vaultPublicKey?.id).toBe(pair2.publicKey.id)
+
+    // 2. Hostile peer serving unsigned /meta (no creationProof) OR tampered /meta MUST be rejected by syncFromPeer!
+    const validMeta = (await (await fetch(`${node.url}/api/v1/repos/shared-first/meta`)).json()) as Record<
+      string,
+      unknown
+    >
+    expect(validMeta.creationProof).toBeTruthy()
+
+    let mode: 'unsigned' | 'tampered' = 'unsigned'
+    const hostileServer = createServer((req, res) => {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+      res.setHeader('Content-Type', 'application/json')
+      if (url.pathname.startsWith('/api/v1/identities/')) {
+        res.end(JSON.stringify({ log: toWireLog(aliceLog) }))
+        return
+      }
+      if (url.pathname === '/api/v1/repos/shared-first/meta') {
+        if (mode === 'unsigned') {
+          const { creationProof: _omitted, ...unsigned } = validMeta
+          res.end(JSON.stringify(unsigned))
+        } else {
+          res.end(JSON.stringify({ ...validMeta, project: 'project1:99999999999999999999999999999999' }))
+        }
+        return
+      }
+      res.statusCode = 404
+      res.end(JSON.stringify({ error: 'not found' }))
+    })
+    await new Promise<void>((resolve) => hostileServer.listen(0, '127.0.0.1', () => resolve()))
+    const hostilePort = (hostileServer.address() as AddressInfo).port
+    const hostileUrl = `http://127.0.0.1:${hostilePort}`
+
+    const mirrorB = await startNode({ dataDir: join(workDir, 'mirror-b'), host: '127.0.0.1', port: 0 })
+    const mirrorC = await startNode({ dataDir: join(workDir, 'mirror-c'), host: '127.0.0.1', port: 0 })
+    try {
+      mode = 'unsigned'
+      await expect(mirrorB.syncFromPeer(hostileUrl, 'shared-first')).rejects.toThrow(/creationProof/)
+      mode = 'tampered'
+      await expect(mirrorB.syncFromPeer(hostileUrl, 'shared-first')).rejects.toThrow(/does not match/)
+
+      // Honest multi-hop mirroring (Node A -> Mirror B -> Mirror C) succeeds and preserves signed creationProof + vaultKeyBinding!
+      const syncB = await mirrorB.syncFromPeer(node.url, 'shared-first')
+      expect(syncB.syncedReleases).toBe(1)
+      const syncC = await mirrorC.syncFromPeer(mirrorB.url, 'shared-first')
+      expect(syncC.syncedReleases).toBe(1)
+      const mirroredId = (await (
+        await fetch(`${mirrorC.url}/api/v1/identities/${encodeURIComponent(alicePerson)}`)
+      ).json()) as { vaultPublicKey?: { id: string } }
+      expect(mirroredId.vaultPublicKey?.id).toBe(pair2.publicKey.id)
+    } finally {
+      await Promise.all([
+        mirrorB.stop(),
+        mirrorC.stop(),
+        new Promise<void>((resolve) => hostileServer.close(() => resolve())),
+      ])
+    }
   })
 })

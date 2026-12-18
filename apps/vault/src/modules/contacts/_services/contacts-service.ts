@@ -14,6 +14,7 @@ import {
   type Withdraw,
 } from '@xpscapes/protocol/people/records'
 import { decodeRecord } from '@xpscapes/protocol/record'
+import { normalizeVaultNodeOrigin } from '../../../lib/node-url.ts'
 import { VaultHttpError } from '../../../lib/security.ts'
 import { decodeB64, encodeB64 } from '../../../lib/store.ts'
 import { decodeWireLog, type WireLogEntry } from '../../identity/_domain/identity.ts'
@@ -177,24 +178,48 @@ export class ContactsService {
     })
   }
 
-  async fetchContactFromNode(nodeUrl: string, person: string, displayName: string): Promise<StoredContact> {
-    const clean = nodeUrl.replace(/\/+$/, '')
+  async fetchContactFromNode(
+    nodeUrl: string,
+    person: string,
+    displayName: string,
+    options?: { confirmKeyChange?: boolean },
+  ): Promise<StoredContact> {
+    const clean = normalizeVaultNodeOrigin(nodeUrl)
     const res = await fetch(`${clean}/api/v1/identities/${encodeURIComponent(person)}`)
     if (!res.ok) throw new VaultHttpError(res.status, 'Could not fetch contact key log from node.')
-    const data = (await res.json()) as { log?: WireLogEntry[] }
+    const data = (await res.json()) as {
+      log?: WireLogEntry[]
+      vaultPublicKey?: SerializedVaultPublicKey
+      vaultKeyBinding?: VaultKeyBinding
+    }
     if (!Array.isArray(data.log)) throw new VaultHttpError(502, 'Node returned malformed identity response.')
-    return this.importContact({ displayName, log: data.log, expectedPerson: person })
+    return this.importContact({
+      displayName,
+      log: data.log,
+      expectedPerson: person,
+      ...(data.vaultPublicKey && data.vaultKeyBinding
+        ? {
+            vaultPublicKey: data.vaultPublicKey,
+            vaultKeyBinding: data.vaultKeyBinding,
+            confirmKeyChange: options?.confirmKeyChange,
+          }
+        : {}),
+    })
   }
 
-  /** Refreshes an existing contact's key log from a node while preserving displayName, trustNote, and PQ vault key. */
-  async refreshContactFromNode(nodeUrl: string, person: string): Promise<{ contact: StoredContact; updated: boolean }> {
+  /** Refreshes an existing contact's key log (and optional signed vault key card) from a node. */
+  async refreshContactFromNode(
+    nodeUrl: string,
+    person: string,
+    options?: { confirmKeyChange?: boolean },
+  ): Promise<{ contact: StoredContact; updated: boolean }> {
     if (!/^keylog1:[0-9a-f]{64}$/.test(person)) {
       throw new VaultHttpError(400, 'Invalid contact person ID.')
     }
     const existing = this.repo.getContact(person.slice('keylog1:'.length))
     if (!existing) throw new VaultHttpError(404, `Contact ${person} is not saved yet.`)
     const prevSeq = existing.seq
-    const contact = await this.fetchContactFromNode(nodeUrl, person, existing.displayName)
+    const contact = await this.fetchContactFromNode(nodeUrl, person, existing.displayName, options)
     return { contact, updated: contact.seq > prevSeq }
   }
 

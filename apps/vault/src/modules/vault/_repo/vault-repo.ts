@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { VaultKemSuite, VaultKeyPair, VaultPublicKey } from '@xpscapes/protocol/vault'
 import {
@@ -10,19 +10,14 @@ import {
   writePrivateBytesAtomic,
   writePrivateJsonAtomic,
 } from '../../../lib/store.ts'
-
 import type { VaultKeyBinding } from '../_domain/key-binding.ts'
+import type { EncryptedVaultKeystore, KeystoreKeyPair } from '../_domain/keystore.ts'
 
 export type SerializedVaultPublicKey = {
   readonly suite: VaultKemSuite
   readonly id: string
   readonly x25519SpkiBase64: string
   readonly mlkemSpkiBase64: string
-}
-
-type SerializedVaultKeyPair = SerializedVaultPublicKey & {
-  readonly x25519Pkcs8Base64: string
-  readonly mlkemPkcs8Base64: string
 }
 
 export type StoredVaultItem = {
@@ -35,6 +30,7 @@ export type StoredVaultItem = {
   readonly recipients: readonly string[]
   readonly syncedNodes: readonly string[]
   readonly createdAt: string
+  readonly rekeyedFrom?: string
 }
 
 export function serializePublicKey(pk: VaultPublicKey): SerializedVaultPublicKey {
@@ -55,6 +51,22 @@ export function deserializePublicKey(raw: SerializedVaultPublicKey): VaultPublic
   }
 }
 
+export function serializeKeyPair(pair: VaultKeyPair): KeystoreKeyPair {
+  return {
+    ...serializePublicKey(pair.publicKey),
+    x25519Pkcs8Base64: encodeB64(pair.x25519Pkcs8),
+    mlkemPkcs8Base64: encodeB64(pair.mlkemPkcs8),
+  }
+}
+
+export function deserializeKeyPair(raw: KeystoreKeyPair): VaultKeyPair {
+  return {
+    publicKey: deserializePublicKey(raw),
+    x25519Pkcs8: decodeB64(raw.x25519Pkcs8Base64),
+    mlkemPkcs8: decodeB64(raw.mlkemPkcs8Base64),
+  }
+}
+
 export class LocalVaultRepo {
   readonly dir: string
   readonly blobsDir: string
@@ -67,23 +79,49 @@ export class LocalVaultRepo {
     ensurePrivateDir(join(this.blobsDir, 'env1'))
   }
 
-  readKeyPair(): VaultKeyPair | null {
-    const raw = readJsonIfExists<SerializedVaultKeyPair>(join(this.dir, 'keypair.json'))
-    if (!raw) return null
-    return {
-      publicKey: deserializePublicKey(raw),
-      x25519Pkcs8: decodeB64(raw.x25519Pkcs8Base64),
-      mlkemPkcs8: decodeB64(raw.mlkemPkcs8Base64),
-    }
+  private keystorePath(): string {
+    return join(this.dir, 'keystore.v1.json')
   }
 
-  saveKeyPair(pair: VaultKeyPair): void {
-    const serialized: SerializedVaultKeyPair = {
-      ...serializePublicKey(pair.publicKey),
-      x25519Pkcs8Base64: encodeB64(pair.x25519Pkcs8),
-      mlkemPkcs8Base64: encodeB64(pair.mlkemPkcs8),
+  private publicKeyPath(): string {
+    return join(this.dir, 'public-key.json')
+  }
+
+  private legacyKeyPairPath(): string {
+    return join(this.dir, 'keypair.json')
+  }
+
+  readKeystore(): EncryptedVaultKeystore | null {
+    return readJsonIfExists<EncryptedVaultKeystore>(this.keystorePath())
+  }
+
+  saveKeystore(store: EncryptedVaultKeystore): void {
+    writePrivateJsonAtomic(this.keystorePath(), store)
+    writePrivateJsonAtomic(this.publicKeyPath(), store.publicKey)
+  }
+
+  readPublicKey(): SerializedVaultPublicKey | null {
+    const pub = readJsonIfExists<SerializedVaultPublicKey>(this.publicKeyPath())
+    if (pub) return pub
+    const ks = this.readKeystore()
+    return ks ? ks.publicKey : null
+  }
+
+  /** Detects an unencrypted legacy `vault/keypair.json` file left over from pre-Wave-3A runs. */
+  hasLegacyPlaintextKeyPair(): boolean {
+    return existsSync(this.legacyKeyPairPath())
+  }
+
+  readLegacyPlaintextKeyPair(): VaultKeyPair | null {
+    const raw = readJsonIfExists<KeystoreKeyPair>(this.legacyKeyPairPath())
+    if (!raw) return null
+    return deserializeKeyPair(raw)
+  }
+
+  removeLegacyPlaintextKeyPair(): void {
+    if (existsSync(this.legacyKeyPairPath())) {
+      rmSync(this.legacyKeyPairPath(), { force: true })
     }
-    writePrivateJsonAtomic(join(this.dir, 'keypair.json'), serialized)
   }
 
   private blobPath(id: string): string {
@@ -108,6 +146,11 @@ export class LocalVaultRepo {
 
   saveKeyBinding(binding: VaultKeyBinding): void {
     writePrivateJsonAtomic(join(this.dir, 'key-binding.json'), binding)
+  }
+
+  clearKeyBinding(): void {
+    const file = join(this.dir, 'key-binding.json')
+    if (existsSync(file)) rmSync(file, { force: true })
   }
 
   listItems(): StoredVaultItem[] {

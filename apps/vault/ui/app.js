@@ -1,4 +1,5 @@
 const csrf = document.querySelector('meta[name="xp-csrf"]')?.getAttribute('content') ?? ''
+let vaultSessionToken = ''
 let defaultNodeUrl = 'http://127.0.0.1:4180'
 
 function showToast(message) {
@@ -15,6 +16,9 @@ async function api(path, options = {}) {
   if (method !== 'GET' && method !== 'HEAD') {
     headers['X-XP-Token'] = csrf
     headers['Content-Type'] = 'application/json'
+    if (vaultSessionToken && path.startsWith('/api/vault')) {
+      headers['X-XP-Vault-Session'] = vaultSessionToken
+    }
   }
   const res = await fetch(path, { ...options, method, headers })
   const data = await res.json().catch(() => ({}))
@@ -286,9 +290,35 @@ async function refreshInbox() {
 
 async function refreshVault() {
   const data = await api('/api/vault')
+  const lockStatus = document.getElementById('vault-lock-status')
+  const setupForm = document.getElementById('vault-setup-form')
+  const unlockForm = document.getElementById('vault-unlock-form')
+  const lockBtn = document.getElementById('vault-lock-btn')
+  const rotateBtn = document.getElementById('vault-rotate-key-btn')
+  const isUnlocked = data.initialized && !data.locked && Boolean(vaultSessionToken)
+
+  if (setupForm) setupForm.classList.toggle('hidden', data.initialized)
+  if (unlockForm) unlockForm.classList.toggle('hidden', !data.initialized || isUnlocked)
+  if (lockBtn) lockBtn.classList.toggle('hidden', !isUnlocked)
+  if (rotateBtn) rotateBtn.classList.toggle('hidden', !isUnlocked)
+
+  if (lockStatus) {
+    if (!data.initialized) {
+      lockStatus.textContent = data.hasLegacyPlaintextKey
+        ? 'Legacy plaintext vault key detected. Set a primary + independent recovery passphrase to encrypt and migrate it.'
+        : 'Not initialized yet. Create an encrypted vault keystore with a primary and an independent recovery passphrase.'
+    } else if (isUnlocked) {
+      lockStatus.textContent = `Unlocked via ${data.unlockedVia?.label ?? 'passphrase'} (${data.wraps.length} independent wraps, ${data.retiredKeyIds.length} retired key(s)).`
+    } else {
+      lockStatus.textContent = `Locked (${data.wraps.length} independent wraps on disk). Enter your primary or recovery passphrase to unlock.`
+    }
+  }
+
   const pkBox = document.getElementById('vault-pubkey-box')
   if (pkBox) {
-    pkBox.textContent = `Vault Key: ${data.publicKey.id} (${data.publicKey.suite})`
+    pkBox.textContent = data.publicKey
+      ? `Vault Key: ${data.publicKey.id} (${data.publicKey.suite})${data.locked ? ' · LOCKED' : ' · UNLOCKED'}`
+      : 'Vault Key: Not initialized yet'
   }
   const el = document.getElementById('vault-items')
   if (!el) return
@@ -308,7 +338,7 @@ async function refreshVault() {
     title.textContent = item.label
     const meta = document.createElement('div')
     meta.className = 'muted'
-    meta.textContent = `${item.ciphertextId.slice(0, 24)}... · ${item.cipherBytes} bytes`
+    meta.textContent = `${item.ciphertextId.slice(0, 24)}... · ${item.cipherBytes} bytes · ${item.recipients.length} recipient(s)`
     const row = document.createElement('div')
     row.className = 'row'
     const openBtn = document.createElement('button')
@@ -346,7 +376,7 @@ async function refreshVault() {
     const rewrapBtn = document.createElement('button')
     rewrapBtn.className = 'btn'
     rewrapBtn.type = 'button'
-    rewrapBtn.textContent = 'Re-wrap to Checked Contacts'
+    rewrapBtn.textContent = 'Add Checked Contacts (Re-wrap)'
     rewrapBtn.addEventListener('click', async () => {
       try {
         const checked = [...document.querySelectorAll('#vault-recipients-list input[name="recipientPerson"]:checked')]
@@ -356,21 +386,105 @@ async function refreshVault() {
           method: 'POST',
           body: JSON.stringify({ itemId: item.id, recipientPersons: checked }),
         })
-        showToast(
-          checked.length
-            ? `Re-wrapped key envelope for you + ${checked.length} PQ contact(s) without changing cipher1:.`
-            : 'Re-wrapped key envelope for your device only (removed other recipients).',
-        )
+        showToast(`Re-wrapped key envelope without changing cipher1: (${checked.length} contact(s) selected).`)
         await refreshVault()
       } catch (err) {
         showToast(err.message)
       }
     })
-    row.append(openBtn, syncBtn, rewrapBtn)
+    const rekeyBtn = document.createElement('button')
+    rekeyBtn.className = 'btn warn'
+    rekeyBtn.type = 'button'
+    rekeyBtn.textContent = 'Rekey for Checked Contacts Only'
+    rekeyBtn.addEventListener('click', async () => {
+      try {
+        const checked = [...document.querySelectorAll('#vault-recipients-list input[name="recipientPerson"]:checked')]
+          .map((input) => input.value)
+          .filter(Boolean)
+        const res = await api('/api/vault/rekey', {
+          method: 'POST',
+          body: JSON.stringify({ itemId: item.id, recipientPersons: checked }),
+        })
+        showToast(res.note ?? 'Re-encrypted item with a fresh symmetric content key.')
+        await refreshVault()
+      } catch (err) {
+        showToast(err.message)
+      }
+    })
+    row.append(openBtn, syncBtn, rewrapBtn, rekeyBtn)
     div.append(title, meta, row)
     el.append(div)
   }
 }
+
+document.getElementById('vault-setup-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const form = e.currentTarget
+  const fd = new FormData(form)
+  try {
+    const res = await api('/api/vault/setup', {
+      method: 'POST',
+      body: JSON.stringify({
+        primarySecret: String(fd.get('primarySecret') ?? ''),
+        recoverySecret: String(fd.get('recoverySecret') ?? ''),
+      }),
+    })
+    vaultSessionToken = res.sessionToken ?? ''
+    form.reset()
+    showToast(
+      res.migratedLegacyKey
+        ? 'Encrypted and migrated legacy vault keypair with 2 independent wraps.'
+        : 'Created encrypted PQ vault keystore with 2 independent wraps.',
+    )
+    await refreshVault()
+  } catch (err) {
+    showToast(err.message)
+  }
+})
+
+document.getElementById('vault-unlock-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const form = e.currentTarget
+  const fd = new FormData(form)
+  try {
+    const res = await api('/api/vault/unlock', {
+      method: 'POST',
+      body: JSON.stringify({ secret: String(fd.get('secret') ?? '') }),
+    })
+    vaultSessionToken = res.sessionToken ?? ''
+    form.reset()
+    showToast(`Vault unlocked via ${res.unlockedVia?.label ?? 'passphrase'}.`)
+    await refreshVault()
+  } catch (err) {
+    showToast(err.message)
+  }
+})
+
+document.getElementById('vault-lock-btn')?.addEventListener('click', async () => {
+  try {
+    await api('/api/vault/lock', { method: 'POST', body: JSON.stringify({}) })
+    vaultSessionToken = ''
+    const pre = document.getElementById('vault-opened')
+    if (pre) {
+      pre.textContent = ''
+      pre.classList.add('hidden')
+    }
+    showToast('Vault locked and private keys cleared from memory.')
+    await refreshVault()
+  } catch (err) {
+    showToast(err.message)
+  }
+})
+
+document.getElementById('vault-rotate-key-btn')?.addEventListener('click', async () => {
+  try {
+    const res = await api('/api/vault/rotate-key', { method: 'POST', body: JSON.stringify({}) })
+    showToast(res.note ?? `Rotated PQ vault key to ${res.publicKey?.id}.`)
+    await refreshVault()
+  } catch (err) {
+    showToast(err.message)
+  }
+})
 
 document.getElementById('config-form')?.addEventListener('submit', async (e) => {
   e.preventDefault()

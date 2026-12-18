@@ -8,7 +8,7 @@ Your Bitwarden-style local-first companion app for self-sovereign identity, veri
 pnpm vault
 ```
 
-Open `http://127.0.0.1:4190` (or `http://127.0.0.1:4190/#identity`).
+Open `http://127.0.0.1:4191` (or `http://127.0.0.1:4191/#identity`).
 
 ## Capabilities
 
@@ -16,12 +16,12 @@ Open `http://127.0.0.1:4190` (or `http://127.0.0.1:4190/#identity`).
 - **Hardware-Signed Identity & PQ Vault Cards (`POST /api/identity/card/sign`, `POST /api/contacts/import-card`)**: binds your ML-KEM-1024 + X25519 vault public key (`vaultkey1:`) to your hardware identity with a signed `xpscapes-vault-key@1` record, defeating MITM key substitution and requiring explicit `confirmKeyChange` before replacing a contact's pinned encryption key.
 - **Verified Contacts, Withdrawal & 2-Hop Discovery (`POST /api/contacts/refresh-node`, `POST /api/contacts/met`, `POST /api/contacts/withdraw`, `POST /api/contacts/discovery/preview`)**: private by default; previews exact second-hop reachability before you touch your hardware key; salted `withdraw` records revoke meetings and tear down 2-hop paths immediately.
 - **Local Telemetry-Free Inbox & Pinned Scape Checkpoints (`/api/inbox`, `/api/scapes/verify-remote`, `/api/scapes/export-trust`, `/api/scapes/expressions`)**: ranks updates strictly on your device with local-only mutes, verifies detached proofs + pinned policies, and advances checkpoints monotonically forward only.
-- **Hybrid Post-Quantum Private Vault (`/api/vault/seal`, `/api/vault/rewrap`, `/api/vault/open`, `/api/vault/sync-node`)**: seals items locally with ML-KEM-1024 + X25519 + ChaCha20-Poly1305 STREAM, lets you seal or re-wrap envelopes to saved PQ contacts without re-encrypting `cipher1:`, and syncs opaque ciphertext blobs to any `xpscapes-node@1` server under one hardware-signed `xpscapes-vault-put@1` batch record.
+- **Encrypted Double-Wrapped Hybrid PQ Private Vault (`/api/vault/setup`, `/api/vault/unlock`, `/api/vault/lock`, `/api/vault/rotate-key`, `/api/vault/seal`, `/api/vault/rewrap`, `/api/vault/rekey`, `/api/vault/open`, `/api/vault/sync-node`)**: encrypts the ML-KEM-1024 + X25519 private keypair on disk inside an AEAD container (`keystore.v1.json`) wrapped under at least two independent unlock secrets (primary + recovery), starts locked behind an un-leaked `X-XP-Vault-Session` token, supports PQ keypair rotation with encrypted retired keys, adds recipients via `rewrap` without altering `cipher1:`, re-encrypts with a fresh symmetric content key via `rekey` whenever removing a recipient, and syncs opaque ciphertext blobs to any `xpscapes-node@1` server under one hardware-signed `xpscapes-vault-put@1` batch record.
 
 ## Security model
 
-- Listens on `127.0.0.1:4190` only.
-- Emits zero CORS headers and enforces strict `Host`, `Origin`, `Sec-Fetch-Site`, and per-session `X-XP-Token` CSRF checks on every mutating request.
+- Listens on `127.0.0.1:4191` only (port `4190` is avoided because browsers block it as ManageSieve `ERR_UNSAFE_PORT`).
+- Emits zero CORS headers and enforces strict `Host`, `Origin`, `Sec-Fetch-Site`, per-session `X-XP-Token` CSRF checks, and a separate unlock-only `X-XP-Vault-Session` header (never served on `GET /`) on every privileged vault decryption or mutation route.
 - Stores local state under `$XPSCAPES_HOME` (`~/.xpscapes`) with `0700` directories and `0600` files.
 - Never stores private SSH keys, passphrases, or YubiKey PINs.
 

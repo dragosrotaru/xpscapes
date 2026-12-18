@@ -6,7 +6,7 @@ User-facing apps and deployable services.
 
 - [apps/site](apps/site/README.md) — public website on Vercel (`xpscapes.com`): manifesto, playable demo Scape, embedded viewer, CLI downloads, node explorer
 - [apps/player](apps/player/README.md) — live music and visuals studio, TV output, phone remote, and standalone single-file `.scape` viewer
-- [apps/vault](apps/vault/README.md) — local-first identity, social discovery, inbox, and hybrid post-quantum vault daemon (`127.0.0.1:4190`) with Web UI and Tauri desktop shell
+- [apps/vault](apps/vault/README.md) — local-first identity, social discovery, inbox, and hybrid post-quantum vault daemon (`127.0.0.1:4191`) with Web UI and Tauri desktop shell
 - [apps/node](apps/node/README.md) — self-hostable multi-user accountless Git host, dumb-HTTP static mirror, `.scape` publisher, shared-expression store, and ciphertext-only vault store (`xpscapes-node@1`)
 
 ## `packages/`

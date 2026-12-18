@@ -202,6 +202,39 @@
 
       <!-- TAB 5: PRIVATE VAULT -->
       <section class="panel" id="tab-vault">
+        <article class="card" id="vault-lock-card">
+          <div class="row between">
+            <div>
+              <h2>Private Vault Lock &amp; Keys</h2>
+              <p class="muted" id="vault-lock-status">
+                Vault starts locked. Private ML-KEM-1024 + X25519 keys stay encrypted on disk under at least two
+                independent unlock secrets.
+              </p>
+            </div>
+            <div class="row">
+              <button type="button" id="vault-rotate-key-btn" class="btn accent hidden">Rotate PQ Keypair</button>
+              <button type="button" id="vault-lock-btn" class="btn warn hidden">Lock Vault</button>
+            </div>
+          </div>
+
+          <form id="vault-setup-form" class="stack hidden">
+            <label>
+              Primary Unlock Passphrase (min 8 chars)
+              <input name="primarySecret" type="password" minlength="8" autocomplete="new-password" required />
+            </label>
+            <label>
+              Independent Recovery Passphrase (min 8 chars, must differ from primary)
+              <input name="recoverySecret" type="password" minlength="8" autocomplete="new-password" required />
+            </label>
+            <button type="submit" class="btn primary">Create Encrypted Vault Keystore</button>
+          </form>
+
+          <form id="vault-unlock-form" class="row hidden">
+            <input name="secret" type="password" placeholder="Primary or recovery passphrase..." required />
+            <button type="submit" class="btn primary">Unlock Vault</button>
+          </form>
+        </article>
+
         <div class="grid-two">
           <article class="card">
             <h2>Seal a Private Note or Archive</h2>
@@ -234,7 +267,10 @@
 
           <article class="card">
             <h2>Sealed Items</h2>
-            <p class="muted">Open locally or sync opaque encrypted blobs to a node with one hardware touch.</p>
+            <p class="muted">
+              Open locally, add recipients via re-wrap, or re-encrypt with a fresh content key (rekey) when removing a
+              recipient. Previously downloaded copies cannot be recalled.
+            </p>
             <div id="vault-items" class="list"></div>
             <pre id="vault-opened" class="mono-box hidden"></pre>
           </article>

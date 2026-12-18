@@ -1,13 +1,24 @@
-import { decodeRecord, encodeRecord, hex, type Value } from '@xpscapes/protocol/record'
+import { keyLine, signerAt, type LogState } from '@xpscapes/protocol/keylog'
+import { decodeRecord, encodeRecord, hex, recordId, type Value } from '@xpscapes/protocol/record'
 import type { OwnerPolicy } from '@xpscapes/protocol/release'
-import { KEY_TYPES } from '@xpscapes/protocol/sshsig'
-import { HttpError } from '../../../lib/http.ts'
-import { PERSON_ID_RE } from '../../identities/_domain/identity.ts'
+import { KEY_TYPES, readPublicKey, verifySignature, XPSCAPES_APPLICATIONS } from '@xpscapes/protocol/sshsig'
+import { normalizeNodeOrigin } from '../../../lib/config.ts'
+import { decodeBase64Strict, HttpError } from '../../../lib/http.ts'
+import { assertHumanHardwareDevice, PERSON_ID_RE } from '../../identities/_domain/identity.ts'
 
 export const REPO_CREATE_NAMESPACE = 'xpscapes-repo-create@1'
 export const REPO_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,62}$/
 const GIT_BRANCH_RE = /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$/
 const ISO_TIME_RE = /T.*(?:Z|[+-][0-9]{2}:[0-9]{2})$/
+
+export type RepoCreateProof = {
+  readonly recordBytesBase64: string
+  readonly signer: {
+    readonly key: string
+    readonly keylog: string
+    readonly signature: string
+  }
+}
 
 export type RepoCreateRecord = {
   readonly v: 1
@@ -31,6 +42,7 @@ export type StoredRepoMeta = {
   readonly releaseBranch: string
   readonly policy: OwnerPolicy
   readonly createdAt: string
+  readonly creationProof?: RepoCreateProof
 }
 
 export function validateRepoName(name: string): string {
@@ -121,9 +133,9 @@ export async function parseAndVerifyPolicy(input: unknown): Promise<OwnerPolicy>
 
 export async function decodeRepoCreateRecord(
   bytes: Uint8Array,
-  expectedOrigin: string,
+  expectedOrigin: string | null,
   now: Date,
-  maxClockSkewMs: number,
+  maxClockSkewMs: number | null,
 ): Promise<RepoCreateRecord> {
   let raw: unknown
   try {
@@ -142,13 +154,22 @@ export async function decodeRepoCreateRecord(
   if (r.v !== 1 || r.kind !== 'repo-create') {
     throw new HttpError(400, 'Expected v:1 and kind:"repo-create".')
   }
-  if (typeof r.node !== 'string' || r.node !== expectedOrigin) {
+  if (typeof r.node !== 'string') {
+    throw new HttpError(400, 'Missing node origin in repo-create record.')
+  }
+  let normalizedNode: string
+  try {
+    normalizedNode = normalizeNodeOrigin(r.node)
+  } catch {
+    throw new HttpError(400, 'Invalid node origin in repo-create record.')
+  }
+  if (expectedOrigin !== null && normalizedNode !== expectedOrigin) {
     throw new HttpError(403, `repo-create record is bound to another node (expected ${expectedOrigin}).`)
   }
   if (typeof r.issued !== 'string' || !ISO_TIME_RE.test(r.issued) || !Number.isFinite(Date.parse(r.issued))) {
     throw new HttpError(400, 'Invalid ISO-8601 issued timestamp in repo-create record.')
   }
-  if (Math.abs(now.getTime() - Date.parse(r.issued)) > maxClockSkewMs) {
+  if (maxClockSkewMs !== null && Math.abs(now.getTime() - Date.parse(r.issued)) > maxClockSkewMs) {
     throw new HttpError(400, 'repo-create record timestamp is outside the accepted clock skew window.')
   }
   if (typeof r.name !== 'string') throw new HttpError(400, 'Missing repository name.')
@@ -172,7 +193,7 @@ export async function decodeRepoCreateRecord(
   return {
     v: 1,
     kind: 'repo-create',
-    node: r.node,
+    node: normalizedNode,
     issued: r.issued,
     name,
     owner: r.owner,
@@ -180,5 +201,94 @@ export async function decodeRepoCreateRecord(
     project: r.project,
     releaseBranch: r.releaseBranch,
     policy,
+  }
+}
+
+export function parseRawRepoCreateProof(input: unknown): {
+  recordBytes: Uint8Array
+  recordBytesBase64: string
+  signer: { key: string; keylog: string; signature: string }
+} {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new HttpError(400, 'Expected JSON object with recordBytesBase64 and signer.')
+  }
+  const obj = input as Record<string, unknown>
+  if (typeof obj.recordBytesBase64 !== 'string' || !obj.recordBytesBase64.length) {
+    throw new HttpError(400, 'Missing recordBytesBase64 for repo-create.')
+  }
+  const recordBytes = decodeBase64Strict(obj.recordBytesBase64, 64 * 1024)
+  const signer = obj.signer as Record<string, unknown> | undefined
+  if (
+    !signer ||
+    typeof signer !== 'object' ||
+    typeof signer.key !== 'string' ||
+    typeof signer.keylog !== 'string' ||
+    typeof signer.signature !== 'string'
+  ) {
+    throw new HttpError(400, 'Missing signer { key, keylog, signature } for repo-create.')
+  }
+  return {
+    recordBytes,
+    recordBytesBase64: obj.recordBytesBase64,
+    signer: { key: signer.key, keylog: signer.keylog, signature: signer.signature },
+  }
+}
+
+/**
+ * Cryptographically verifies an owner-signed `xpscapes-repo-create@1` proof against the owner's
+ * independently verified key log. Used both on direct repo creation and on peer mirror federation.
+ */
+export async function verifyRepoCreateProof(
+  rawProof: unknown,
+  options: {
+    expectedOrigin: string | null
+    now: Date
+    maxClockSkewMs: number | null
+    verifyOwner: (person: string) => Promise<{ state: LogState } | null>
+  },
+): Promise<{ record: RepoCreateRecord; proof: RepoCreateProof }> {
+  const parsed = parseRawRepoCreateProof(rawProof)
+  const record = await decodeRepoCreateRecord(
+    parsed.recordBytes,
+    options.expectedOrigin,
+    options.now,
+    options.maxClockSkewMs,
+  )
+  const ownerVerified = await options.verifyOwner(record.owner)
+  if (!ownerVerified) {
+    throw new HttpError(403, 'Repository owner identity is not registered on this node.')
+  }
+  let normalizedKey: string
+  try {
+    normalizedKey = keyLine(parsed.signer.key)
+  } catch {
+    throw new HttpError(400, 'Invalid signer public key format.')
+  }
+  const stmtId = await recordId('stmt1', parsed.recordBytes)
+  const deviceCheck = signerAt(ownerVerified.state, parsed.signer.keylog, normalizedKey, stmtId)
+  if (deviceCheck.status !== 'valid') {
+    throw new HttpError(403, `Signer device rejected: ${deviceCheck.reason}`)
+  }
+  assertHumanHardwareDevice(ownerVerified.state, parsed.signer.keylog, normalizedKey)
+  const sigCheck = await verifySignature(parsed.signer.signature, parsed.recordBytes, {
+    namespace: REPO_CREATE_NAMESPACE,
+    key: readPublicKey(normalizedKey).blob,
+    application: XPSCAPES_APPLICATIONS,
+    present: true,
+    verified: true,
+  })
+  if (sigCheck.status !== 'valid') {
+    throw new HttpError(403, `repo-create signature invalid: ${sigCheck.reason ?? sigCheck.status}`)
+  }
+  return {
+    record,
+    proof: {
+      recordBytesBase64: parsed.recordBytesBase64,
+      signer: {
+        key: normalizedKey,
+        keylog: parsed.signer.keylog,
+        signature: parsed.signer.signature,
+      },
+    },
   }
 }

@@ -1,4 +1,5 @@
 import { choose } from '@xpscapes/protocol/people/attention'
+import { normalizeVaultNodeOrigin } from '../../../lib/node-url.ts'
 import { VaultHttpError } from '../../../lib/security.ts'
 import type { ContactsRepo } from '../../contacts/_repo/contacts-repo.ts'
 import type { InboxRepo, StoredInboxRules, StoredOffer } from '../_repo/inbox-repo.ts'
@@ -57,7 +58,7 @@ export class InboxService {
 
   /** Pulls latest Scape releases from a node catalog into the local inbox without reporting reads back. */
   async pullFromNode(nodeUrl: string): Promise<{ added: number; total: number }> {
-    const clean = nodeUrl.replace(/\/+$/, '')
+    const clean = normalizeVaultNodeOrigin(nodeUrl)
     const res = await fetch(`${clean}/api/v1/catalog`)
     if (!res.ok) throw new VaultHttpError(res.status, 'Could not fetch node catalog.')
     const catalog = (await res.json()) as {

@@ -7,7 +7,13 @@ import { formatAllowedSigners, type StoredIdentity, type WireSignedEntry } from 
 import type { IdentitiesService } from '../../identities/_services/identities-service.ts'
 import { validateHex64, type WireProof } from '../../releases/_domain/release-record.ts'
 import type { ReleasesService } from '../../releases/_services/releases-service.ts'
-import { parseAndVerifyPolicy, validateRepoName, type StoredRepoMeta } from '../../repos/_domain/policy.ts'
+import {
+  parseAndVerifyPolicy,
+  validateRepoName,
+  verifyRepoCreateProof,
+  type RepoCreateProof,
+  type StoredRepoMeta,
+} from '../../repos/_domain/policy.ts'
 import type { ReposRepo } from '../../repos/_repo/repos-repo.ts'
 import type { ReposService } from '../../repos/_services/repos-service.ts'
 
@@ -55,11 +61,22 @@ type RemoteReleaseRow = {
   readonly manifestHex: string
 }
 
+type RemoteRepoMeta = {
+  owner?: string
+  branch?: string
+  project?: string
+  releaseBranch?: string
+  policy?: unknown
+  createdAt?: string
+  creationProof?: RepoCreateProof
+}
+
 /**
  * Cryptographic peer-node mirror federation:
- * Pulls owner key logs, pinned repo metadata, bare Git objects (from the peer's dumb-HTTP mirror),
- * and paginated signed releases from `peerUrl`, re-verifying EVERY signature, policy hash, Git commit
- * ancestry, and manifest digest locally from scratch before accepting anything.
+ * Pulls owner key logs, owner-signed `xpscapes-repo-create@1` proof, bare Git objects (from the peer's
+ * dumb-HTTP mirror), and paginated signed releases from `peerUrl`, re-verifying EVERY signature,
+ * policy hash, repo-create proof, Git commit ancestry, and manifest digest locally from scratch before
+ * accepting anything. Never creates a mirrored repository from unsigned peer `/meta`.
  */
 export class FederationService {
   private readonly identities: IdentitiesService
@@ -79,40 +96,16 @@ export class FederationService {
     this.releases = options.releases
   }
 
-  private async fetchRemoteMeta(
-    cleanPeer: string,
-    cleanRepo: string,
-  ): Promise<{
-    owner?: string
-    branch?: string
-    project?: string
-    releaseBranch?: string
-    policy?: unknown
-    createdAt?: string
-  }> {
+  private async fetchRemoteMeta(cleanPeer: string, cleanRepo: string): Promise<RemoteRepoMeta> {
     const metaRes = await fetch(`${cleanPeer}/api/v1/repos/${encodeURIComponent(cleanRepo)}/meta`)
     if (metaRes.ok) {
-      return (await metaRes.json()) as {
-        owner?: string
-        branch?: string
-        project?: string
-        releaseBranch?: string
-        policy?: unknown
-        createdAt?: string
-      }
+      return (await metaRes.json()) as RemoteRepoMeta
     }
     const fallbackRes = await fetch(`${cleanPeer}/api/v1/repos/${encodeURIComponent(cleanRepo)}`)
     if (!fallbackRes.ok) {
       throw new HttpError(502, `Peer ${cleanPeer} returned ${fallbackRes.status} for repo ${cleanRepo}.`)
     }
-    return (await fallbackRes.json()) as {
-      owner?: string
-      branch?: string
-      project?: string
-      releaseBranch?: string
-      policy?: unknown
-      createdAt?: string
-    }
+    return (await fallbackRes.json()) as RemoteRepoMeta
   }
 
   private async fetchRemoteReleasesAfter(
@@ -160,26 +153,57 @@ export class FederationService {
     ) {
       throw new HttpError(502, 'Peer returned malformed repository metadata.')
     }
+    if (!remote.creationProof) {
+      throw new HttpError(
+        502,
+        `Peer ${cleanPeer} omitted signed creationProof for repository ${cleanRepo}; refusing unsigned metadata.`,
+      )
+    }
 
-    // 1. Independently fetch and cryptographically verify every owner's key log from inception.
+    // 1. Independently fetch and cryptographically verify every owner's key log (and optional signed vault key card) from inception.
     const ownerIdentities: StoredIdentity[] = []
     for (const owner of policy.owners) {
       const idRes = await fetch(`${cleanPeer}/api/v1/identities/${encodeURIComponent(owner)}`)
       if (!idRes.ok) {
         throw new HttpError(502, `Peer missing identity key log for policy owner ${owner}.`)
       }
-      const idJson = (await idRes.json()) as { log?: WireSignedEntry[] }
-      const saved = await this.identities.register({ log: idJson.log })
+      const idJson = (await idRes.json()) as { log?: WireSignedEntry[]; vaultKeyBinding?: unknown }
+      const saved = await this.identities.register({
+        log: idJson.log,
+        ...(idJson.vaultKeyBinding ? { vaultKeyBinding: idJson.vaultKeyBinding } : {}),
+      })
       ownerIdentities.push(saved.identity)
     }
 
-    // 2. Ensure local repository metadata & pinned policy agree (refuse peer policy substitution!).
+    // 2. Cryptographically verify the owner's signed `xpscapes-repo-create@1` proof and confirm it matches EVERY reported field!
+    const verifiedCreation = await verifyRepoCreateProof(remote.creationProof, {
+      expectedOrigin: null, // Multi-hop mirrors preserve the owner's original signed creation origin
+      now: new Date(),
+      maxClockSkewMs: null, // Historical repos may be mirrored long after initial creation
+      verifyOwner: (person) => this.identities.verifyStored(person),
+    })
+    const signedMeta = verifiedCreation.record
+    if (
+      signedMeta.name !== cleanRepo ||
+      signedMeta.owner !== remote.owner ||
+      signedMeta.branch !== remote.branch ||
+      signedMeta.project !== remote.project ||
+      signedMeta.releaseBranch !== remote.releaseBranch ||
+      signedMeta.policy.id !== policy.id
+    ) {
+      throw new HttpError(
+        502,
+        `Peer ${cleanPeer} metadata for ${cleanRepo} does not match the owner-signed repo-create proof.`,
+      )
+    }
+
+    // 3. Ensure local repository metadata & pinned policy agree (refuse peer policy substitution!).
     const existingMeta = this.repos.get(cleanRepo)
     if (existingMeta) {
       if (
-        existingMeta.policy.id !== policy.id ||
-        existingMeta.project !== remote.project ||
-        existingMeta.releaseBranch !== remote.releaseBranch
+        existingMeta.policy.id !== signedMeta.policy.id ||
+        existingMeta.project !== signedMeta.project ||
+        existingMeta.releaseBranch !== signedMeta.releaseBranch
       ) {
         throw new HttpError(
           409,
@@ -190,24 +214,25 @@ export class FederationService {
       const repoFile = `${cleanRepo}.git`
       const signers = formatAllowedSigners(ownerIdentities)
       createRepository(this.reposRepo.gitDir, repoFile, {
-        owners: { [`refs/heads/${remote.branch}`]: [...policy.owners] },
+        owners: { [`refs/heads/${signedMeta.branch}`]: [...signedMeta.policy.owners] },
         signers,
         mirrors: [this.reposRepo.mirrorsDir],
       })
       const meta: StoredRepoMeta = {
         name: cleanRepo,
         repoFile,
-        owner: remote.owner,
-        branch: remote.branch,
-        project: remote.project,
-        releaseBranch: remote.releaseBranch,
-        policy,
-        createdAt: remote.createdAt ?? new Date().toISOString(),
+        owner: signedMeta.owner,
+        branch: signedMeta.branch,
+        project: signedMeta.project,
+        releaseBranch: signedMeta.releaseBranch,
+        policy: signedMeta.policy,
+        createdAt: remote.createdAt ?? signedMeta.issued,
+        creationProof: verifiedCreation.proof,
       }
       this.reposRepo.save(meta)
     }
 
-    // 3. Mirror Git commits from the peer's public dumb-HTTP mirror into our local bare repo + static mirror.
+    // 4. Mirror Git commits from the peer's public dumb-HTTP mirror into our local bare repo + static mirror.
     const localMeta = this.repos.get(cleanRepo)!
     const bareDir = this.repos.barePath(localMeta)
     const mirrorTarget = join(this.reposRepo.mirrorsDir, localMeta.repoFile)
@@ -226,7 +251,7 @@ export class FederationService {
       mirror(bareDir, mirrorTarget)
     }
 
-    // 4. Paginate & cryptographically re-verify EVERY release strictly via canonical artifact URLs.
+    // 5. Paginate & cryptographically re-verify EVERY release strictly via canonical artifact URLs.
     const initialLocal = this.releases.getIndex(cleanRepo)
     const startAfter = initialLocal.latest ? initialLocal.latest.sequence - 1 : null
     const remoteReleases = await this.fetchRemoteReleasesAfter(cleanPeer, cleanRepo, startAfter)

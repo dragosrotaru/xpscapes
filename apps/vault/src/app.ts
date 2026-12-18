@@ -31,6 +31,7 @@ export type VaultAppOptions = {
   readonly host?: string
   readonly port?: number
   readonly signer?: SignerAdapter
+  readonly scryptN?: number
 }
 
 export type RunningVaultApp = {
@@ -46,7 +47,7 @@ const UI_DIR = join(import.meta.dirname, '..', 'ui')
 export async function startVaultApp(options: VaultAppOptions = {}): Promise<RunningVaultApp> {
   const homeDir = resolveXpsHome(options.homeDir)
   const host = options.host ?? process.env.XPS_VAULT_HOST ?? '127.0.0.1'
-  const port = options.port ?? Number(process.env.XPS_VAULT_PORT ?? 4190)
+  const port = options.port ?? Number(process.env.XPS_VAULT_PORT ?? 4191)
   const signer = options.signer ?? opensshSigner
   const csrfToken = randomBytes(32).toString('hex')
 
@@ -61,7 +62,12 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
   const checkpointsRepo = new CheckpointsRepo(homeDir)
   const scapesService = new ScapesService(checkpointsRepo)
   const vaultRepo = new LocalVaultRepo(homeDir)
-  const vaultService = new LocalVaultService({ repo: vaultRepo, identity: identityService, contacts: contactsRepo })
+  const vaultService = new LocalVaultService({
+    repo: vaultRepo,
+    identity: identityService,
+    contacts: contactsRepo,
+    scryptN: options.scryptN,
+  })
 
   const indexTemplate = readFileSync(join(UI_DIR, 'index.html'), 'utf8')
   const stylesCss = readFileSync(join(UI_DIR, 'styles.css'))
@@ -184,7 +190,8 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
       if (typeof body.nodeUrl !== 'string' || !body.nodeUrl.trim()) {
         throw new VaultHttpError(400, 'Provide nodeUrl.')
       }
-      sendVaultJson(res, 200, await identityService.registerOnNode(body.nodeUrl.trim()))
+      const vaultKeyBinding = await vaultService.readValidKeyBinding()
+      sendVaultJson(res, 200, await identityService.registerOnNode(body.nodeUrl.trim(), vaultKeyBinding ?? undefined))
       return
     }
 
@@ -231,6 +238,7 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
         String(body.nodeUrl ?? ''),
         String(body.person ?? ''),
         String(body.displayName ?? ''),
+        { confirmKeyChange: Boolean(body.confirmKeyChange) },
       )
       sendVaultJson(res, 201, contact)
       return
@@ -240,6 +248,7 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
       const refreshed = await contactsService.refreshContactFromNode(
         String(body.nodeUrl ?? ''),
         String(body.person ?? ''),
+        { confirmKeyChange: Boolean(body.confirmKeyChange) },
       )
       sendVaultJson(res, 200, refreshed)
       return
@@ -382,12 +391,64 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
       return
     }
 
-    // Hybrid ML-KEM-1024 + X25519 private vault
+    // Hybrid ML-KEM-1024 + X25519 private vault (starts locked; privileged routes require X-XP-Vault-Session)
+    const vaultSessionHeader =
+      typeof req.headers['x-xp-vault-session'] === 'string' ? req.headers['x-xp-vault-session'] : undefined
+
     if (req.method === 'GET' && pathname === '/api/vault') {
       sendVaultJson(res, 200, vaultService.status())
       return
     }
+    if (req.method === 'POST' && pathname === '/api/vault/setup') {
+      const body = await readVaultJsonBody(req)
+      const result = vaultService.setup({
+        primarySecret: String(body.primarySecret ?? ''),
+        recoverySecret: String(body.recoverySecret ?? ''),
+        primaryLabel: typeof body.primaryLabel === 'string' ? body.primaryLabel : undefined,
+        recoveryLabel: typeof body.recoveryLabel === 'string' ? body.recoveryLabel : undefined,
+      })
+      sendVaultJson(res, 201, result)
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/vault/unlock') {
+      const body = await readVaultJsonBody(req)
+      const result = vaultService.unlock({ secret: String(body.secret ?? '') })
+      sendVaultJson(res, 200, result)
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/vault/lock') {
+      vaultService.verifySession(vaultSessionHeader)
+      sendVaultJson(res, 200, vaultService.lock())
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/vault/wraps/add') {
+      vaultService.verifySession(vaultSessionHeader)
+      const body = await readVaultJsonBody(req)
+      const kind = body.kind === 'primary' || body.kind === 'recovery' ? body.kind : 'device'
+      sendVaultJson(
+        res,
+        201,
+        vaultService.addWrap({
+          secret: String(body.secret ?? ''),
+          kind,
+          label: typeof body.label === 'string' ? body.label : undefined,
+        }),
+      )
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/vault/wraps/remove') {
+      vaultService.verifySession(vaultSessionHeader)
+      const body = await readVaultJsonBody(req)
+      sendVaultJson(res, 200, vaultService.removeWrap({ wrapId: String(body.wrapId ?? '') }))
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/vault/rotate-key') {
+      vaultService.verifySession(vaultSessionHeader)
+      sendVaultJson(res, 200, vaultService.rotateKeyPair())
+      return
+    }
     if (req.method === 'POST' && pathname === '/api/vault/seal') {
+      vaultService.verifySession(vaultSessionHeader)
       const body = await readVaultJsonBody(req)
       const item = vaultService.seal({
         label: String(body.label ?? ''),
@@ -403,6 +464,7 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
       return
     }
     if (req.method === 'POST' && pathname === '/api/vault/open') {
+      vaultService.verifySession(vaultSessionHeader)
       const body = await readVaultJsonBody(req)
       const opened = await vaultService.open({
         itemId: typeof body.itemId === 'string' ? body.itemId : undefined,
@@ -414,6 +476,7 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
       return
     }
     if (req.method === 'POST' && pathname === '/api/vault/rewrap') {
+      vaultService.verifySession(vaultSessionHeader)
       const body = await readVaultJsonBody(req)
       const updated = vaultService.rewrap({
         itemId: String(body.itemId ?? ''),
@@ -423,7 +486,19 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
       sendVaultJson(res, 200, updated)
       return
     }
+    if (req.method === 'POST' && pathname === '/api/vault/rekey') {
+      vaultService.verifySession(vaultSessionHeader)
+      const body = await readVaultJsonBody(req)
+      const result = vaultService.rekey({
+        itemId: String(body.itemId ?? ''),
+        recipients: Array.isArray(body.recipients) ? (body.recipients as SerializedVaultPublicKey[]) : undefined,
+        recipientPersons: Array.isArray(body.recipientPersons) ? body.recipientPersons.map(String) : undefined,
+      })
+      sendVaultJson(res, 200, result)
+      return
+    }
     if (req.method === 'POST' && pathname === '/api/vault/sync-node') {
+      vaultService.verifySession(vaultSessionHeader)
       const body = await readVaultJsonBody(req)
       const synced = await vaultService.syncToNode({
         itemId: String(body.itemId ?? ''),
@@ -463,6 +538,7 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
     csrfToken,
     stop: () =>
       new Promise<void>((resolve, reject) => {
+        vaultService.lock()
         server.close((err) => (err ? reject(err) : resolve()))
       }),
   }

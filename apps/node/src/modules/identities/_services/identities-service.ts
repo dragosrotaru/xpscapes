@@ -1,6 +1,14 @@
 import { compareLogs, verifyLog, type LogState } from '@xpscapes/protocol/keylog'
 import { HttpError } from '../../../lib/http.ts'
-import { hasHardwareSuite, parseWireLog, personHexOf, type StoredIdentity } from '../_domain/identity.ts'
+import {
+  hasHardwareSuite,
+  parseWireLog,
+  personHexOf,
+  verifyAndExtractVaultKeyBinding,
+  type StoredIdentity,
+  type StoredVaultKeyBinding,
+  type StoredVaultPublicKey,
+} from '../_domain/identity.ts'
 import type { IdentitiesRepo } from '../_repo/identities-repo.ts'
 
 export class IdentitiesService {
@@ -35,10 +43,10 @@ export class IdentitiesService {
   }
 
   async register(body: unknown): Promise<{ status: 200 | 201; identity: StoredIdentity }> {
-    const rawLog =
-      body && typeof body === 'object' && !Array.isArray(body) && 'log' in body
-        ? (body as Record<string, unknown>).log
-        : body
+    const bodyObj = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : null
+    const rawLog = bodyObj && 'log' in bodyObj ? bodyObj.log : body
+    const rawVaultKeyBinding = bodyObj && 'vaultKeyBinding' in bodyObj ? bodyObj.vaultKeyBinding : undefined
+
     const { wire, signed } = parseWireLog(rawLog)
     const verified = await verifyLog(signed)
     if (verified.status !== 'valid') {
@@ -52,11 +60,32 @@ export class IdentitiesService {
       )
     }
 
+    let verifiedBinding: { vaultPublicKey: StoredVaultPublicKey; vaultKeyBinding: StoredVaultKeyBinding } | null = null
+    if (rawVaultKeyBinding !== undefined && rawVaultKeyBinding !== null) {
+      verifiedBinding = await verifyAndExtractVaultKeyBinding(rawVaultKeyBinding, nextState)
+    }
+
     const existing = await this.verifyStored(nextState.person)
     if (existing) {
       const relation = compareLogs(nextState, existing.state)
       if (relation === 'same') {
-        return { status: 200, identity: existing.record }
+        if (!verifiedBinding) {
+          return { status: 200, identity: existing.record }
+        }
+        const sameBinding =
+          existing.record.vaultKeyBinding?.recordBytesBase64 === verifiedBinding.vaultKeyBinding.recordBytesBase64 &&
+          existing.record.vaultKeyBinding?.signer.signature === verifiedBinding.vaultKeyBinding.signer.signature
+        if (sameBinding) {
+          return { status: 200, identity: existing.record }
+        }
+        const updatedWithCard: StoredIdentity = {
+          ...existing.record,
+          updatedAt: new Date().toISOString(),
+          vaultPublicKey: verifiedBinding.vaultPublicKey,
+          vaultKeyBinding: verifiedBinding.vaultKeyBinding,
+        }
+        this.repo.save(updatedWithCard)
+        return { status: 200, identity: updatedWithCard }
       }
       if (relation === 'behind') {
         throw new HttpError(409, 'Key log rollback refused: submitted log is behind the current head.')
@@ -75,6 +104,12 @@ export class IdentitiesService {
       devices: [...head.entry.devices],
       suites: [...head.entry.suites],
       log: wire,
+      ...(verifiedBinding
+        ? {
+            vaultPublicKey: verifiedBinding.vaultPublicKey,
+            vaultKeyBinding: verifiedBinding.vaultKeyBinding,
+          }
+        : {}),
     }
     this.repo.save(identity)
     this.onUpdated?.(identity.person)

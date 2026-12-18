@@ -1,7 +1,9 @@
 import { spawnSync } from 'node:child_process'
-import { getCurves } from 'node:crypto'
-import { verifyLog, type LogState } from '@xpscapes/protocol/keylog'
+import { generateKeyPairSync } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
+import { keyLine, verifyLog, type LogState } from '@xpscapes/protocol/keylog'
 import { evaluateHost } from '@xpscapes/scape-core/doctor'
+import { normalizeVaultNodeOrigin } from '../../../lib/node-url.ts'
 import { VaultHttpError } from '../../../lib/security.ts'
 import type { SignerAdapter } from '../../../lib/signer.ts'
 import {
@@ -12,6 +14,24 @@ import {
   type WireLogEntry,
 } from '../_domain/identity.ts'
 import type { IdentityRepo } from '../_repo/identity-repo.ts'
+
+const PQC_CANDIDATES = ['ml-kem-768', 'ml-kem-1024', 'ml-dsa-65', 'ml-dsa-87', 'slh-dsa-shake-192f'] as const
+let cachedSupportedPqc: readonly string[] | null = null
+
+function probeSupportedPqcAlgorithms(): readonly string[] {
+  if (cachedSupportedPqc) return cachedSupportedPqc
+  const supported: string[] = []
+  for (const alg of PQC_CANDIDATES) {
+    try {
+      ;(generateKeyPairSync as unknown as (type: string) => unknown)(alg)
+      supported.push(alg)
+    } catch {
+      // Algorithm genuinely unavailable in this Node/OpenSSL runtime
+    }
+  }
+  cachedSupportedPqc = supported
+  return supported
+}
 
 function readCmd(cmd: string, args: string[]): string | null {
   const res = spawnSync(cmd, args, { encoding: 'utf8' })
@@ -49,17 +69,13 @@ export class IdentityService {
       .split(/\r?\n/)
       .map((s) => s.trim())
       .filter(Boolean)
-    const pqc: string[] = []
-    for (const alg of ['ml-kem-768', 'ml-kem-1024', 'ml-dsa-65', 'ml-dsa-87', 'slh-dsa-shake-192f']) {
-      if (getCurves().length >= 0) pqc.push(alg)
-    }
     return evaluateHost({
       node: process.version,
       git: readCmd('git', ['--version']),
       openssh: readCmd('ssh', ['-V']),
       gitLfs: readCmd('git-lfs', ['--version']),
       rustc: readCmd('rustc', ['--version']),
-      nodePqcAlgorithms: pqc,
+      nodePqcAlgorithms: [...probeSupportedPqcAlgorithms()],
       sshKeyTypes: sshTypes,
     })
   }
@@ -79,6 +95,10 @@ export class IdentityService {
     if (checked.status !== 'valid') {
       throw new VaultHttpError(400, `Key log verification failed: ${checked.reason}`)
     }
+    const normalizedNode =
+      input.defaultNode !== undefined && input.defaultNode.trim()
+        ? normalizeVaultNodeOrigin(input.defaultNode)
+        : input.defaultNode
     this.repo.saveKeylog(input.log)
     const prev = this.repo.readConfig()
     const nextConfig: LocalIdentityConfig = {
@@ -87,7 +107,7 @@ export class IdentityService {
       person: checked.state.person,
       personHex: checked.state.person.slice('keylog1:'.length),
       ...(input.displayName !== undefined ? { displayName: input.displayName } : {}),
-      ...(input.defaultNode !== undefined ? { defaultNode: input.defaultNode } : {}),
+      ...(normalizedNode !== undefined ? { defaultNode: normalizedNode } : {}),
       ...(input.primaryKeyPath !== undefined ? { primaryKeyPath: input.primaryKeyPath } : {}),
       ...(input.backupKeyPath !== undefined ? { backupKeyPath: input.backupKeyPath } : {}),
       ...(input.pqKeyPath !== undefined ? { pqKeyPath: input.pqKeyPath } : {}),
@@ -99,8 +119,12 @@ export class IdentityService {
   async updateConfig(
     patch: Partial<Omit<LocalIdentityConfig, 'version' | 'person' | 'personHex'>>,
   ): Promise<IdentityStatus> {
+    const normalizedPatch =
+      patch.defaultNode !== undefined && patch.defaultNode.trim()
+        ? { ...patch, defaultNode: normalizeVaultNodeOrigin(patch.defaultNode) }
+        : patch
     const prev = this.repo.readConfig()
-    const next: LocalIdentityConfig = { ...prev, ...patch, version: 1 }
+    const next: LocalIdentityConfig = { ...prev, ...normalizedPatch, version: 1 }
     this.repo.saveConfig(next)
     return this.status()
   }
@@ -121,10 +145,24 @@ export class IdentityService {
     if (!config.primaryKeyPath) {
       throw new VaultHttpError(400, 'Configure primaryKeyPath in Identity settings before signing.')
     }
-    const signed = await this.signer.sign({ keyPath: config.primaryKeyPath, bytes, namespace })
-    // P1: When the active key-log head contains an sk-* hardware key, refuse non-sk-* keys for human acts.
+
+    // P1 pre-sign guard: verify `${primaryKeyPath}.pub` BEFORE invoking ssh-keygen so a software key is refused immediately.
     const headEntry = loaded.state.entries.at(-1)?.entry
-    if (headEntry?.devices.some((d) => d.startsWith('sk-')) && !signed.key.startsWith('sk-')) {
+    const headRequiresHardware = Boolean(headEntry?.devices.some((d) => d.startsWith('sk-')))
+    const pubPath = `${config.primaryKeyPath}.pub`
+    if (headRequiresHardware && existsSync(pubPath)) {
+      const pubLine = keyLine(readFileSync(pubPath, 'utf8'))
+      if (!pubLine.startsWith('sk-')) {
+        throw new VaultHttpError(
+          403,
+          'Your key log includes a FIDO2 hardware key (sk-*); configure primaryKeyPath to your hardware key before signing.',
+        )
+      }
+    }
+
+    const signed = await this.signer.sign({ keyPath: config.primaryKeyPath, bytes, namespace })
+    // P1 post-sign belt-and-suspenders guard (also covers mock signers without on-disk .pub files).
+    if (headRequiresHardware && !signed.key.startsWith('sk-')) {
       throw new VaultHttpError(
         403,
         'Your key log includes a FIDO2 hardware key (sk-*); configure primaryKeyPath to your hardware key for human acts.',
@@ -138,15 +176,17 @@ export class IdentityService {
     }
   }
 
-  /** Registers the local verified key log with any `xpscapes-node@1` server. */
-  async registerOnNode(nodeUrl: string): Promise<unknown> {
+  /** Registers the local verified key log (and optional signed PQ vault key binding) with an `xpscapes-node@1` server. */
+  async registerOnNode(nodeUrl: string, vaultKeyBinding?: unknown): Promise<unknown> {
     const loaded = await this.loadVerified()
     if (!loaded) throw new VaultHttpError(400, 'Initialize or import your identity before registering on a node.')
-    const clean = nodeUrl.replace(/\/+$/, '')
+    const clean = normalizeVaultNodeOrigin(nodeUrl)
+    const body: Record<string, unknown> = { log: loaded.wire }
+    if (vaultKeyBinding) body.vaultKeyBinding = vaultKeyBinding
     const res = await fetch(`${clean}/api/v1/identities`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ log: loaded.wire }),
+      body: JSON.stringify(body),
     })
     const payload = (await res.json()) as unknown
     if (!res.ok) {

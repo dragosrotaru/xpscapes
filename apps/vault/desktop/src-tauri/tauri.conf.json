@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "identifier": "com.xpscapes.vault",
   "build": {
-    "devUrl": "http://127.0.0.1:4190",
+    "devUrl": "http://127.0.0.1:4191",
     "frontendDist": "../../ui"
   },
   "app": {
@@ -19,7 +19,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' http://127.0.0.1:4190; frame-ancestors 'none'; base-uri 'none'"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' http://127.0.0.1:4191; frame-ancestors 'none'; base-uri 'none'"
     }
   },
   "bundle": {

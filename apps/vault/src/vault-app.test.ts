@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { keyLine, verifyLog, type Signed } from '@xpscapes/protocol/keylog'
@@ -52,12 +52,13 @@ function runGit(cwd: string, args: string[]): Promise<{ status: number | null; s
   })
 }
 
-async function authedPost(app: RunningVaultApp, path: string, body: unknown) {
+async function authedPost(app: RunningVaultApp, path: string, body: unknown, vaultSession?: string) {
   return fetch(`${app.url}${path}`, {
     method: 'POST',
     headers: {
       Origin: app.url,
       'X-XP-Token': app.csrfToken,
+      ...(vaultSession ? { 'X-XP-Vault-Session': vaultSession } : {}),
       'Content-Type': 'application/json',
     },
     body: JSON.stringify(body),
@@ -69,6 +70,8 @@ describe('apps/vault local companion & end-to-end node integration', () => {
   let node: RunningNode
   let aliceVault: RunningVaultApp
   let bobVault: RunningVaultApp
+  let aliceVaultSession = ''
+  let bobVaultSession = ''
 
   let aliceSk: TestKey
   let bobSk: TestKey
@@ -119,12 +122,14 @@ describe('apps/vault local companion & end-to-end node integration', () => {
       host: '127.0.0.1',
       port: 0,
       signer: makeSigner(aliceSk),
+      scryptN: 1024,
     })
     bobVault = await startVaultApp({
       homeDir: join(workDir, 'bob-home'),
       host: '127.0.0.1',
       port: 0,
       signer: makeSigner(bobSk),
+      scryptN: 1024,
     })
   })
 
@@ -365,28 +370,108 @@ describe('apps/vault local companion & end-to-end node integration', () => {
     const mutedInbox = (await (await fetch(`${bobVault.url}/api/inbox`)).json()) as { follow: unknown[] }
     expect(mutedInbox.follow.length).toBe(0)
 
-    // 5. Hybrid ML-KEM-1024 + X25519 private vault: Alice seals for Alice + Bob, syncs ciphertext to apps/node, Bob decrypts!
-    const bobVaultStatus = (await (await fetch(`${bobVault.url}/api/vault`)).json()) as { publicKey: unknown }
-    const sealRes = await authedPost(aliceVault, '/api/vault/seal', {
-      label: 'Secret Unreleased Track',
-      plaintextText: 'Hybrid ML-KEM-1024 + X25519 private scape notes!',
-      extraRecipients: [bobVaultStatus.publicKey],
+    // 5. Encrypted double-wrapped AEAD vault setup, session isolation, and hybrid ML-KEM-1024 + X25519 sync!
+    // Daemon starts locked (423) and refuses identical primary/recovery secrets (400).
+    expect((await authedPost(aliceVault, '/api/vault/seal', { label: 'Locked', plaintextText: 'nope' })).status).toBe(
+      423,
+    )
+    expect(
+      (
+        await authedPost(aliceVault, '/api/vault/setup', {
+          primarySecret: 'same-passphrase-123',
+          recoverySecret: 'same-passphrase-123',
+        })
+      ).status,
+    ).toBe(400)
+
+    const aliceSetupRes = await authedPost(aliceVault, '/api/vault/setup', {
+      primarySecret: 'alice-primary-secret-1!',
+      recoverySecret: 'alice-recovery-secret-2!',
     })
+    expect(aliceSetupRes.status).toBe(201)
+    aliceVaultSession = ((await aliceSetupRes.json()) as { sessionToken: string }).sessionToken
+    expect(aliceVaultSession).toMatch(/^[0-9a-f]{64}$/)
+
+    const bobSetupRes = await authedPost(bobVault, '/api/vault/setup', {
+      primarySecret: 'bob-primary-secret-1!',
+      recoverySecret: 'bob-recovery-secret-2!',
+    })
+    expect(bobSetupRes.status).toBe(201)
+    bobVaultSession = ((await bobSetupRes.json()) as { sessionToken: string }).sessionToken
+
+    // Plaintext vault/keypair.json MUST NOT exist on disk; keystore.v1.json is AEAD encrypted (0600) with zero plaintext PKCS8!
+    expect(existsSync(join(aliceVault.homeDir, 'vault', 'keypair.json'))).toBe(false)
+    const keystorePath = join(aliceVault.homeDir, 'vault', 'keystore.v1.json')
+    expect(statSync(keystorePath).mode & 0o777).toBe(0o600)
+    const keystoreText = readFileSync(keystorePath, 'utf8')
+    expect(keystoreText).not.toContain('x25519Pkcs8Base64')
+    expect(keystoreText).not.toContain('mlkemPkcs8Base64')
+
+    // Second local OS user scraping GET / gets CSRF token ONLY — NEVER vaultSessionToken! Calling /seal or /open without X-XP-Vault-Session -> 401!
+    const scrapedHtml = await (await fetch(`${aliceVault.url}/`)).text()
+    expect(scrapedHtml).not.toContain(aliceVaultSession)
+    expect((await authedPost(aliceVault, '/api/vault/seal', { label: 'Hijack', plaintextText: 'stolen' })).status).toBe(
+      401,
+    )
+
+    // Recovery wrap independently unlocks the vault and mints a fresh session token
+    expect((await authedPost(aliceVault, '/api/vault/lock', {}, aliceVaultSession)).status).toBe(200)
+    expect(
+      (
+        await authedPost(
+          aliceVault,
+          '/api/vault/seal',
+          { label: 'After Lock', plaintextText: 'nope' },
+          aliceVaultSession,
+        )
+      ).status,
+    ).toBe(423)
+    const recoveryUnlock = await authedPost(aliceVault, '/api/vault/unlock', { secret: 'alice-recovery-secret-2!' })
+    expect(recoveryUnlock.status).toBe(200)
+    const unlockedJson = (await recoveryUnlock.json()) as {
+      sessionToken: string
+      unlockedVia: { kind: string }
+    }
+    expect(unlockedJson.unlockedVia.kind).toBe('recovery')
+    aliceVaultSession = unlockedJson.sessionToken
+
+    // Hybrid ML-KEM-1024 + X25519 private vault: Alice seals for Alice + Bob, syncs ciphertext to apps/node, Bob decrypts!
+    const bobVaultStatus = (await (await fetch(`${bobVault.url}/api/vault`)).json()) as { publicKey: unknown }
+    const sealRes = await authedPost(
+      aliceVault,
+      '/api/vault/seal',
+      {
+        label: 'Secret Unreleased Track',
+        plaintextText: 'Hybrid ML-KEM-1024 + X25519 private scape notes!',
+        extraRecipients: [bobVaultStatus.publicKey],
+      },
+      aliceVaultSession,
+    )
     expect(sealRes.status).toBe(201)
     const sealedItem = (await sealRes.json()) as { id: string; ciphertextId: string; envelopeId: string }
 
-    const syncRes = await authedPost(aliceVault, '/api/vault/sync-node', {
-      itemId: sealedItem.id,
-      nodeUrl: node.url,
-    })
+    const syncRes = await authedPost(
+      aliceVault,
+      '/api/vault/sync-node',
+      {
+        itemId: sealedItem.id,
+        nodeUrl: node.url,
+      },
+      aliceVaultSession,
+    )
     expect(syncRes.status).toBe(200)
 
     // Bob has neither blob locally -> fetches opaque cipher1: & env1: from apps/node and decrypts!
-    const bobOpenRes = await authedPost(bobVault, '/api/vault/open', {
-      ciphertextId: sealedItem.ciphertextId,
-      envelopeId: sealedItem.envelopeId,
-      nodeUrl: node.url,
-    })
+    const bobOpenRes = await authedPost(
+      bobVault,
+      '/api/vault/open',
+      {
+        ciphertextId: sealedItem.ciphertextId,
+        envelopeId: sealedItem.envelopeId,
+        nodeUrl: node.url,
+      },
+      bobVaultSession,
+    )
     expect(bobOpenRes.status).toBe(200)
     const bobOpened = (await bobOpenRes.json()) as { plaintextText: string }
     expect(bobOpened.plaintextText).toBe('Hybrid ML-KEM-1024 + X25519 private scape notes!')
@@ -554,49 +639,152 @@ describe('apps/vault local companion & end-to-end node integration', () => {
     expect(contactFile.vaultPublicKey?.id).toBe(bobCard.vaultPublicKey.id)
 
     // 2. Alice seals a private item using ONLY recipientPersons: [bobPerson] -> syncs to node -> Bob opens it!
-    const sealByPerson = await authedPost(aliceVault, '/api/vault/seal', {
-      label: 'Card-Shared Secret',
-      plaintextText: 'Sealed directly to Bob via imported PQ Identity Card!',
-      recipientPersons: [bobPerson],
-    })
+    const sealByPerson = await authedPost(
+      aliceVault,
+      '/api/vault/seal',
+      {
+        label: 'Card-Shared Secret',
+        plaintextText: 'Sealed directly to Bob via imported PQ Identity Card!',
+        recipientPersons: [bobPerson],
+      },
+      aliceVaultSession,
+    )
     expect(sealByPerson.status).toBe(201)
     const sealed = (await sealByPerson.json()) as { id: string; ciphertextId: string; envelopeId: string }
     expect(
-      (await authedPost(aliceVault, '/api/vault/sync-node', { itemId: sealed.id, nodeUrl: node.url })).status,
+      (
+        await authedPost(
+          aliceVault,
+          '/api/vault/sync-node',
+          { itemId: sealed.id, nodeUrl: node.url },
+          aliceVaultSession,
+        )
+      ).status,
     ).toBe(200)
-    const bobOpen = await authedPost(bobVault, '/api/vault/open', {
-      ciphertextId: sealed.ciphertextId,
-      envelopeId: sealed.envelopeId,
-      nodeUrl: node.url,
-    })
+    const bobOpen = await authedPost(
+      bobVault,
+      '/api/vault/open',
+      {
+        ciphertextId: sealed.ciphertextId,
+        envelopeId: sealed.envelopeId,
+        nodeUrl: node.url,
+      },
+      bobVaultSession,
+    )
     expect(bobOpen.status).toBe(200)
     expect(((await bobOpen.json()) as { plaintextText: string }).plaintextText).toBe(
       'Sealed directly to Bob via imported PQ Identity Card!',
     )
 
-    // Re-wrap the existing item for Alice ONLY -> cipher1: stays identical, env1: changes, Alice opens, Bob cannot!
-    const rewrapRes = await authedPost(aliceVault, '/api/vault/rewrap', {
-      itemId: sealed.id,
-      recipientPersons: [],
-    })
-    expect(rewrapRes.status).toBe(200)
-    const rewrapped = (await rewrapRes.json()) as { id: string; ciphertextId: string; envelopeId: string }
-    expect(rewrapped.ciphertextId).toBe(sealed.ciphertextId)
-    expect(rewrapped.envelopeId).not.toBe(sealed.envelopeId)
+    // Attempting to REMOVE Bob via /api/vault/rewrap MUST be refused (400) because rewrap keeps the same content key!
+    const badRewrap = await authedPost(
+      aliceVault,
+      '/api/vault/rewrap',
+      {
+        itemId: sealed.id,
+        recipientPersons: [],
+      },
+      aliceVaultSession,
+    )
+    expect(badRewrap.status).toBe(400)
+
+    // Re-wrap keeping Bob (superset) still succeeds without altering cipher1:
+    const keepRewrap = await authedPost(
+      aliceVault,
+      '/api/vault/rewrap',
+      {
+        itemId: sealed.id,
+        recipientPersons: [bobPerson],
+      },
+      aliceVaultSession,
+    )
+    expect(keepRewrap.status).toBe(200)
+    expect(((await keepRewrap.json()) as { ciphertextId: string }).ciphertextId).toBe(sealed.ciphertextId)
+
+    // True REKEY for Alice ONLY generates a brand-new symmetric content key (NEW cipher1: AND NEW env1:)!
+    const rekeyRes = await authedPost(
+      aliceVault,
+      '/api/vault/rekey',
+      {
+        itemId: sealed.id,
+        recipientPersons: [],
+      },
+      aliceVaultSession,
+    )
+    expect(rekeyRes.status).toBe(200)
+    const rekeyed = (await rekeyRes.json()) as {
+      item: { id: string; ciphertextId: string; envelopeId: string; rekeyedFrom?: string }
+      previousCiphertextId: string
+      note: string
+    }
+    expect(rekeyed.previousCiphertextId).toBe(sealed.ciphertextId)
+    expect(rekeyed.item.ciphertextId).not.toBe(sealed.ciphertextId)
+    expect(rekeyed.item.envelopeId).not.toBe(sealed.envelopeId)
+    expect(rekeyed.item.rekeyedFrom).toBe(sealed.ciphertextId)
     expect(
-      (await authedPost(aliceVault, '/api/vault/sync-node', { itemId: sealed.id, nodeUrl: node.url })).status,
+      (
+        await authedPost(
+          aliceVault,
+          '/api/vault/sync-node',
+          { itemId: sealed.id, nodeUrl: node.url },
+          aliceVaultSession,
+        )
+      ).status,
     ).toBe(200)
-    const aliceReopened = await authedPost(aliceVault, '/api/vault/open', { itemId: sealed.id })
+    const aliceReopened = await authedPost(aliceVault, '/api/vault/open', { itemId: sealed.id }, aliceVaultSession)
     expect(aliceReopened.status).toBe(200)
     expect(((await aliceReopened.json()) as { plaintextText: string }).plaintextText).toBe(
       'Sealed directly to Bob via imported PQ Identity Card!',
     )
-    const bobRevokedOpen = await authedPost(bobVault, '/api/vault/open', {
-      ciphertextId: rewrapped.ciphertextId,
-      envelopeId: rewrapped.envelopeId,
-      nodeUrl: node.url,
-    })
+    const bobRevokedOpen = await authedPost(
+      bobVault,
+      '/api/vault/open',
+      {
+        ciphertextId: rekeyed.item.ciphertextId,
+        envelopeId: rekeyed.item.envelopeId,
+        nodeUrl: node.url,
+      },
+      bobVaultSession,
+    )
     expect(bobRevokedOpen.status).toBeGreaterThanOrEqual(400)
+
+    // Rotating Alice's PQ vault keypair moves the old key into encrypted retired[] while keeping old items readable!
+    const beforeRotate = (await (await fetch(`${aliceVault.url}/api/vault`)).json()) as { publicKey: { id: string } }
+    const rotRes = await authedPost(aliceVault, '/api/vault/rotate-key', {}, aliceVaultSession)
+    expect(rotRes.status).toBe(200)
+    const rotated = (await rotRes.json()) as {
+      previousKeyId: string
+      publicKey: { id: string }
+      retiredKeyIds: string[]
+    }
+    expect(rotated.previousKeyId).toBe(beforeRotate.publicKey.id)
+    expect(rotated.publicKey.id).not.toBe(beforeRotate.publicKey.id)
+    expect(rotated.retiredKeyIds).toContain(beforeRotate.publicKey.id)
+    const afterRotateOpen = await authedPost(aliceVault, '/api/vault/open', { itemId: sealed.id }, aliceVaultSession)
+    expect(afterRotateOpen.status).toBe(200)
+    expect(((await afterRotateOpen.json()) as { plaintextText: string }).plaintextText).toBe(
+      'Sealed directly to Bob via imported PQ Identity Card!',
+    )
+
+    // Minimum-2-wraps guard + adding/removing a 3rd wrap cleanly
+    const wrapsBefore = ((await (await fetch(`${aliceVault.url}/api/vault`)).json()) as { wraps: { id: string }[] })
+      .wraps
+    expect(wrapsBefore.length).toBe(2)
+    expect(
+      (await authedPost(aliceVault, '/api/vault/wraps/remove', { wrapId: wrapsBefore[0]!.id }, aliceVaultSession))
+        .status,
+    ).toBe(400)
+    const addedWrap = await authedPost(
+      aliceVault,
+      '/api/vault/wraps/add',
+      { secret: 'alice-third-device-wrap-3!', kind: 'device', label: 'Hardware Keychain Wrap' },
+      aliceVaultSession,
+    )
+    expect(addedWrap.status).toBe(201)
+    const newWrapId = ((await addedWrap.json()) as { wrap: { id: string } }).wrap.id
+    expect(
+      (await authedPost(aliceVault, '/api/vault/wraps/remove', { wrapId: newWrapId }, aliceVaultSession)).status,
+    ).toBe(200)
 
     // 3. Contract 1 CLI identity/config.json strict schema round-trip + label-only contact guard
     const cliConfig = JSON.parse(readFileSync(join(aliceVault.homeDir, 'identity', 'config.json'), 'utf8')) as Record<
@@ -646,5 +834,59 @@ describe('apps/vault local companion & end-to-end node integration', () => {
     expect(refreshed.updated).toBe(false)
     expect(refreshed.contact.displayName).toBe('Bob PQ')
     expect(refreshed.contact.vaultPublicKey?.id).toBe(bobCard.vaultPublicKey.id)
+  })
+
+  it('closes Wave 3A audit findings: strict node URL validation, pre-sign hardware check before signer.sign(), and real PQC doctor probe', async () => {
+    // 1. Non-loopback http://, credentials, and path suffixes are rejected across vault node routes
+    for (const badUrl of [
+      'http://evil.example',
+      'https://user:pass@node.example',
+      'https://node.example/extra/path',
+      'javascript:alert(1)',
+    ]) {
+      expect((await authedPost(aliceVault, '/api/identity/register-node', { nodeUrl: badUrl })).status).toBe(400)
+      expect((await authedPost(aliceVault, '/api/scapes/catalog', { nodeUrl: badUrl })).status).toBe(400)
+      expect((await authedPost(aliceVault, '/api/inbox/pull-node', { nodeUrl: badUrl })).status).toBe(400)
+    }
+
+    // 2. Pre-sign hardware guard refuses a non-sk .pub key BEFORE invoking signer.sign()
+    let signCalls = 0
+    const spyVault = await startVaultApp({
+      homeDir: join(workDir, 'spy-home'),
+      host: '127.0.0.1',
+      port: 0,
+      scryptN: 1024,
+      signer: {
+        async sign({ bytes, namespace }) {
+          signCalls += 1
+          return { key: aliceSk.publicKey, signature: aliceSk.sign(bytes, namespace) }
+        },
+      },
+    })
+    try {
+      expect(
+        (
+          await authedPost(spyVault, '/api/identity/import', {
+            log: toWire(aliceLog),
+            displayName: 'Alice PreSign Test',
+            primaryKeyPath: aliceGitKeyPath, // software ed25519 .pub exists on disk!
+          })
+        ).status,
+      ).toBe(200)
+      const metAttempt = await authedPost(spyVault, '/api/contacts/met', {
+        subject: alicePerson,
+        channel: 'in-person',
+      })
+      expect(metAttempt.status).toBe(403)
+      expect(signCalls).toBe(0)
+
+      // 3. doctor() runs cleanly with real runtime PQC checks
+      const docRes = await fetch(`${spyVault.url}/api/doctor`)
+      expect(docRes.status).toBe(200)
+      const doc = (await docRes.json()) as { checks: Array<{ tool: string; status: string }> }
+      expect(Array.isArray(doc.checks) && doc.checks.length > 0).toBe(true)
+    } finally {
+      await spyVault.stop()
+    }
   })
 })

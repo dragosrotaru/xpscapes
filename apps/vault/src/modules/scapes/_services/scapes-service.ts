@@ -1,5 +1,6 @@
 import { openRelease } from '@xpscapes/scape-core/proof'
 import { header } from '@xpscapes/scape-core/scape/header'
+import { normalizeVaultNodeOrigin, validateRemoteArtifactUrl } from '../../../lib/node-url.ts'
 import { VaultHttpError } from '../../../lib/security.ts'
 import type { CheckpointsRepo } from '../_repo/checkpoints-repo.ts'
 
@@ -15,14 +16,14 @@ export class ScapesService {
   }
 
   async browseNodeCatalog(nodeUrl: string): Promise<unknown> {
-    const clean = nodeUrl.replace(/\/+$/, '')
+    const clean = normalizeVaultNodeOrigin(nodeUrl)
     const res = await fetch(`${clean}/api/v1/catalog`)
     if (!res.ok) throw new VaultHttpError(res.status, 'Failed to fetch catalog from node.')
     return res.json()
   }
 
   async browseNodeExpressions(nodeUrl: string, repo?: string): Promise<unknown> {
-    const clean = nodeUrl.replace(/\/+$/, '')
+    const clean = normalizeVaultNodeOrigin(nodeUrl)
     const qs = repo ? `?summary=1&repo=${encodeURIComponent(repo)}` : '?summary=1'
     const res = await fetch(`${clean}/api/v1/expressions${qs}`)
     if (!res.ok) throw new VaultHttpError(res.status, 'Failed to fetch shared expressions from node.')
@@ -52,11 +53,10 @@ export class ScapesService {
    * and only advances the local checkpoint forward when `accept: true` is explicitly passed.
    */
   async verifyRemoteRelease(input: { scapeUrl: string; proofUrl: string; trustUrl: string; accept?: boolean }) {
-    const [scapeRes, proofRes, trustRes] = await Promise.all([
-      fetch(input.scapeUrl),
-      fetch(input.proofUrl),
-      fetch(input.trustUrl),
-    ])
+    const scapeUrl = validateRemoteArtifactUrl(input.scapeUrl)
+    const proofUrl = validateRemoteArtifactUrl(input.proofUrl)
+    const trustUrl = validateRemoteArtifactUrl(input.trustUrl)
+    const [scapeRes, proofRes, trustRes] = await Promise.all([fetch(scapeUrl), fetch(proofUrl), fetch(trustUrl)])
     if (!scapeRes.ok || !proofRes.ok || !trustRes.ok) {
       throw new VaultHttpError(502, 'Could not download release artifacts from node.')
     }

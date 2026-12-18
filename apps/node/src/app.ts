@@ -7,7 +7,7 @@ import { resolveNodeConfig, type NodeConfig } from './lib/config.ts'
 import { applySecurityHeaders, HttpError, readJsonBody, sendBytes, sendJson } from './lib/http.ts'
 import { WriteRateLimiter } from './lib/rate-limit.ts'
 import { CatalogService } from './modules/catalog/_services/catalog-service.ts'
-import { ExpressionsRepo } from './modules/expressions/_repo/expressions-repo.ts'
+import { ExpressionsRepo, type ClosureFilter } from './modules/expressions/_repo/expressions-repo.ts'
 import { ExpressionsService } from './modules/expressions/_services/expressions-service.ts'
 import {
   FederationService,
@@ -134,6 +134,14 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
         ok: true,
         protocol: 'xpscapes-node@1',
         origin: resolvedOrigin,
+        capabilities: [
+          'repos-meta',
+          'release-single',
+          'expressions-v2',
+          'expressions-multi-source',
+          'repo-create-proof',
+          'identity-vault-binding',
+        ],
         maxPackageBytes: config.maxPackageBytes,
         maxGitPushBytes: config.maxGitPushBytes,
         maxVaultBytes: config.maxVaultBytes,
@@ -336,8 +344,13 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
       return
     }
 
-    // Shared expressions (closure1: via borrow() only; ?summary=1 omits base64 file bodies; supports ?limit=&cursor=)
+    // Shared expressions (default ?closure=1 keeps legacy 0.2.x clients safe; ?closure=2|all returns closure2: too)
     if (req.method === 'GET' && pathname === '/api/v1/expressions') {
+      const rawClosure = url.searchParams.get('closure') ?? '1'
+      if (rawClosure !== '1' && rawClosure !== '2' && rawClosure !== 'all') {
+        throw new HttpError(400, 'Query parameter closure must be 1, 2, or all.')
+      }
+      const closure: ClosureFilter = rawClosure
       const repo = url.searchParams.get('repo') ?? undefined
       const entry = url.searchParams.get('entry') ?? undefined
       const summaryParam = url.searchParams.get('summary')
@@ -348,7 +361,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
       if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) {
         throw new HttpError(400, 'Query parameter limit must be a positive integer.')
       }
-      const page = expressionsService.listPage({ repo, entry, limit, cursor })
+      const page = expressionsService.listPage({ closure, repo, entry, limit, cursor })
       const expressions = summary ? page.expressions.map(({ files: _files, ...rest }) => rest) : page.expressions
       sendJson(res, 200, { expressions, total: page.total, nextCursor: page.nextCursor }, 'public, max-age=30')
       return

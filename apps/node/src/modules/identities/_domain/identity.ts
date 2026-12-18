@@ -1,13 +1,33 @@
-import type { LogState, Signed } from '@xpscapes/protocol/keylog'
+import { createHash } from 'node:crypto'
+import { keyLine, type LogState, type Signed } from '@xpscapes/protocol/keylog'
+import { decodeRecord } from '@xpscapes/protocol/record'
+import { readPublicKey, verifySignature, XPSCAPES_APPLICATIONS } from '@xpscapes/protocol/sshsig'
 import { decodeBase64Strict, HttpError } from '../../../lib/http.ts'
 
 export const PERSON_ID_RE = /^keylog1:[0-9a-f]{64}$/
 export const MAX_KEYLOG_ENTRIES = 128
 export const MAX_KEYLOG_ENTRY_BYTES = 64 * 1024
+export const VAULT_KEY_BIND_NAMESPACE = 'xpscapes-vault-key@1'
 
 export type WireSignedEntry = {
   readonly bytes: string
   readonly signatures: readonly string[]
+}
+
+export type StoredVaultPublicKey = {
+  readonly suite: 'hybrid-mlkem1024-x25519@1' | 'hybrid-mlkem768-x25519@1'
+  readonly id: string
+  readonly x25519SpkiBase64: string
+  readonly mlkemSpkiBase64: string
+}
+
+export type StoredVaultKeyBinding = {
+  readonly recordBytesBase64: string
+  readonly signer: {
+    readonly key: string
+    readonly keylog: string
+    readonly signature: string
+  }
 }
 
 export type StoredIdentity = {
@@ -18,6 +38,8 @@ export type StoredIdentity = {
   readonly devices: readonly string[]
   readonly suites: readonly string[]
   readonly log: readonly WireSignedEntry[]
+  readonly vaultPublicKey?: StoredVaultPublicKey
+  readonly vaultKeyBinding?: StoredVaultKeyBinding
 }
 
 export function personHexOf(person: string): string {
@@ -82,4 +104,118 @@ export function formatAllowedSigners(identities: readonly StoredIdentity[]): str
     }
   }
   return lines.join('\n') + (lines.length ? '\n' : '')
+}
+
+function deriveVaultPublicKeyId(pk: StoredVaultPublicKey): string {
+  const x25519Spki = decodeBase64Strict(pk.x25519SpkiBase64, 4096)
+  const mlkemSpki = decodeBase64Strict(pk.mlkemSpkiBase64, 8192)
+  return (
+    'vaultkey1:' +
+    createHash('sha384')
+      .update(pk.suite, 'utf8')
+      .update('\0')
+      .update(x25519Spki)
+      .update(mlkemSpki)
+      .digest('hex')
+      .slice(0, 32)
+  )
+}
+
+/**
+ * Cryptographically verifies a signed `xpscapes-vault-key@1` binding card submitted beside a key log,
+ * checking canonical record fields, SPKI-derived `vaultkey1:` ID, active head device, P1 hardware rule,
+ * and UP+UV SSHSIG signature.
+ */
+export async function verifyAndExtractVaultKeyBinding(
+  rawBinding: unknown,
+  state: LogState,
+): Promise<{ vaultPublicKey: StoredVaultPublicKey; vaultKeyBinding: StoredVaultKeyBinding }> {
+  if (!rawBinding || typeof rawBinding !== 'object' || Array.isArray(rawBinding)) {
+    throw new HttpError(400, 'vaultKeyBinding must be an object with recordBytesBase64 and signer.')
+  }
+  const obj = rawBinding as Record<string, unknown>
+  if (typeof obj.recordBytesBase64 !== 'string' || !obj.signer || typeof obj.signer !== 'object') {
+    throw new HttpError(400, 'Malformed vaultKeyBinding payload.')
+  }
+  const signer = obj.signer as Record<string, unknown>
+  if (typeof signer.key !== 'string' || typeof signer.keylog !== 'string' || typeof signer.signature !== 'string') {
+    throw new HttpError(400, 'Malformed signer in vaultKeyBinding.')
+  }
+
+  const recordBytes = decodeBase64Strict(obj.recordBytesBase64, 32 * 1024)
+  let parsed: unknown
+  try {
+    parsed = decodeRecord(recordBytes)
+  } catch {
+    throw new HttpError(400, 'Malformed vaultKeyBinding canonical record.')
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new HttpError(400, 'vaultKeyBinding record must be a canonical map.')
+  }
+  const r = parsed as Record<string, unknown>
+  const expectedKeys = ['v', 'kind', 'person', 'vaultKeyId', 'suite', 'x25519SpkiBase64', 'mlkemSpkiBase64']
+  if (Object.keys(r).length !== expectedKeys.length || !expectedKeys.every((k) => Object.hasOwn(r, k))) {
+    throw new HttpError(400, 'vaultKeyBinding record must contain exact required fields.')
+  }
+  if (
+    r.v !== 1 ||
+    r.kind !== 'vault-key' ||
+    r.person !== state.person ||
+    (r.suite !== 'hybrid-mlkem1024-x25519@1' && r.suite !== 'hybrid-mlkem768-x25519@1') ||
+    typeof r.vaultKeyId !== 'string' ||
+    typeof r.x25519SpkiBase64 !== 'string' ||
+    typeof r.mlkemSpkiBase64 !== 'string'
+  ) {
+    throw new HttpError(400, 'Invalid vaultKeyBinding fields or person mismatch.')
+  }
+
+  const vaultPublicKey: StoredVaultPublicKey = {
+    suite: r.suite,
+    id: r.vaultKeyId,
+    x25519SpkiBase64: r.x25519SpkiBase64,
+    mlkemSpkiBase64: r.mlkemSpkiBase64,
+  }
+  if (deriveVaultPublicKeyId(vaultPublicKey) !== vaultPublicKey.id) {
+    throw new HttpError(400, 'vaultKeyBinding vaultKeyId does not match SPKI bytes.')
+  }
+
+  if (signer.keylog !== state.head) {
+    throw new HttpError(400, 'vaultKeyBinding must be signed at the current head of the identity key log.')
+  }
+  const headEntry = state.entries.at(-1)?.entry
+  if (!headEntry) throw new HttpError(400, 'Empty key log state.')
+
+  let normalizedKey: string
+  try {
+    normalizedKey = keyLine(signer.key)
+  } catch {
+    throw new HttpError(400, 'Invalid signer public key in vaultKeyBinding.')
+  }
+  if (!headEntry.devices.includes(normalizedKey)) {
+    throw new HttpError(403, 'vaultKeyBinding signer is not an active device in the identity key log.')
+  }
+  assertHumanHardwareDevice(state, signer.keylog, normalizedKey)
+
+  const sigCheck = await verifySignature(signer.signature, recordBytes, {
+    namespace: VAULT_KEY_BIND_NAMESPACE,
+    key: readPublicKey(normalizedKey).blob,
+    application: XPSCAPES_APPLICATIONS,
+    present: true,
+    verified: true,
+  })
+  if (sigCheck.status !== 'valid') {
+    throw new HttpError(403, `Invalid vaultKeyBinding signature: ${sigCheck.reason ?? sigCheck.status}`)
+  }
+
+  return {
+    vaultPublicKey,
+    vaultKeyBinding: {
+      recordBytesBase64: obj.recordBytesBase64,
+      signer: {
+        key: normalizedKey,
+        keylog: signer.keylog,
+        signature: signer.signature,
+      },
+    },
+  }
 }
