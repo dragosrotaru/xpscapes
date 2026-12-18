@@ -47,6 +47,70 @@ function smoothstep(low: number, high: number, x: number): number {
   return t * t * (3 - 2 * t)
 }
 
+function remap(x: number, inLo: number, inHi: number, outLo: number, outHi: number): number {
+  const span = inHi - inLo
+  if (span === 0) return x >= inLo ? outHi : outLo
+  const t = clamp((x - inLo) / span, 0, 1)
+  return outLo + (outHi - outLo) * t
+}
+
+function ease(t: number): number {
+  const c = clamp(t, 0, 1)
+  return c * c * (3 - 2 * c)
+}
+
+function easeIn(t: number, power: number): number {
+  const c = clamp(t, 0, 1)
+  const e = Math.max(power, 0)
+  if (e === 0) return 1
+  return c === 0 ? 0 : c ** e
+}
+
+function easeOut(t: number, power: number): number {
+  return 1 - easeIn(1 - t, power)
+}
+
+function quant(x: number, steps: number): number {
+  if (steps <= 0) return x
+  return Math.floor(x * steps) / steps
+}
+
+function sdBox(px: number, py: number, halfW: number, halfH: number): number {
+  const dx = Math.abs(px) - halfW
+  const dy = Math.abs(py) - halfH
+  return Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) + Math.min(Math.max(dx, dy), 0)
+}
+
+function sdRing(px: number, py: number, radius: number, halfThick: number): number {
+  return Math.abs(Math.hypot(px, py) - radius) - halfThick
+}
+
+function sdSeg(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const pax = px - ax
+  const pay = py - ay
+  const bax = bx - ax
+  const bay = by - ay
+  const bb = bax * bax + bay * bay
+  if (bb === 0) return Math.hypot(pax, pay)
+  const h = clamp((pax * bax + pay * bay) / bb, 0, 1)
+  return Math.hypot(pax - bax * h, pay - bay * h)
+}
+
+function smin(a: number, b: number, k: number): number {
+  if (k <= 0) return Math.min(a, b)
+  const h = Math.max(k - Math.abs(a - b), 0) / k
+  return Math.min(a, b) - h * h * k * 0.25
+}
+
+function stroke(d: number, width: number): number {
+  return 1 - smoothstep(0, Math.max(width, 1e-4), Math.abs(d))
+}
+
+function fill(d: number, edge: number): number {
+  const e = Math.max(edge, 1e-4)
+  return 1 - smoothstep(-e, e, d)
+}
+
 /** Folds a function of two arguments over a list, for `(+ a b c)`. */
 function chain(js: (a: number, b: number) => number, sign: string): Pick<Op, 'js' | 'wgsl'> {
   return {
@@ -99,6 +163,73 @@ export const OPS: Record<string, Op> = table({
   /** `(if test then else)`: `test` is true when it is more than 0. */
   if: { min: 3, max: 3, js: (c, a, b) => (c > 0 ? a : b), wgsl: (c, a, b) => `select(${b}, ${a}, ${c} > 0.0)` },
   noise: { min: 2, max: 2, js: noise, wgsl: (x, y) => `vnoise(vec2f(${x}, ${y}))` },
+  /** A 0..1 rising sawtooth wave, one cycle for each 1 of `x`. Named `sawtooth` because `saw` is a band voice. */
+  sawtooth: { min: 1, max: 1, js: fract, wgsl: (x) => `fract(${x})` },
+  /** A 0 or 1 square wave at 50% duty: 1 while `fract(x) < 0.5`, else 0. */
+  square: { min: 1, max: 1, js: (x) => (fract(x) < 0.5 ? 1 : 0), wgsl: (x) => truth(`fract(${x}) < 0.5`) },
+  /** `(pulse-wave x width)`: 1 while `fract(x) < clamp(width, 0, 1)`, else 0. Named `pulse-wave` so creators keep `words/pulse`. */
+  'pulse-wave': {
+    min: 2,
+    max: 2,
+    js: (x, width) => (fract(x) < clamp(width, 0, 1) ? 1 : 0),
+    wgsl: (x, width) => truth(`fract(${x}) < clamp(${width}, 0.0, 1.0)`),
+  },
+  /** `(gate x threshold)`: 1 when `x >= threshold`, else 0. */
+  gate: {
+    min: 2,
+    max: 2,
+    js: (x, threshold) => (x >= threshold ? 1 : 0),
+    wgsl: (x, threshold) => truth(`${x} >= ${threshold}`),
+  },
+  /** `(remap x inLo inHi outLo outHi)`: clamped linear remap; safe when `inLo = inHi`. */
+  remap: {
+    min: 5,
+    max: 5,
+    js: remap,
+    wgsl: (x, inLo, inHi, outLo, outHi) => `remapVal(${x}, ${inLo}, ${inHi}, ${outLo}, ${outHi})`,
+  },
+  /** `(ease t)`: smooth cubic 0..1 curve `t*t*(3-2*t)` clamped to 0..1. */
+  ease: { min: 1, max: 1, js: ease, wgsl: (t) => `smoothstep(0.0, 1.0, ${t})` },
+  /** `(ease-in t p)`: power ease-in `pow(clamp(t, 0, 1), max(p, 0))`. */
+  'ease-in': { min: 2, max: 2, js: easeIn, wgsl: (t, p) => `easeIn(${t}, ${p})` },
+  /** `(ease-out t p)`: power ease-out `1 - pow(1 - clamp(t, 0, 1), max(p, 0))`. */
+  'ease-out': { min: 2, max: 2, js: easeOut, wgsl: (t, p) => `easeOut(${t}, ${p})` },
+  /** `(quant x steps)`: stepped quantization `floor(x * steps) / steps`; returns `x` when `steps <= 0`. */
+  quant: { min: 2, max: 2, js: quant, wgsl: (x, steps) => `quantVal(${x}, ${steps})` },
+  /** `(sd-circle px py radius)`: signed distance to a circle centred at `(0, 0)`. */
+  'sd-circle': {
+    min: 3,
+    max: 3,
+    js: (px, py, radius) => Math.hypot(px, py) - radius,
+    wgsl: (px, py, radius) => `sdCircle(vec2f(${px}, ${py}), ${radius})`,
+  },
+  /** `(sd-box px py halfW halfH)`: exact 2D box signed distance centred at `(0, 0)`. */
+  'sd-box': {
+    min: 4,
+    max: 4,
+    js: sdBox,
+    wgsl: (px, py, halfW, halfH) => `sdBox(vec2f(${px}, ${py}), vec2f(${halfW}, ${halfH}))`,
+  },
+  /** `(sd-ring px py radius halfThick)`: signed distance to an annular ring centred at `(0, 0)`. */
+  'sd-ring': {
+    min: 4,
+    max: 4,
+    js: sdRing,
+    wgsl: (px, py, radius, halfThick) => `sdRing(vec2f(${px}, ${py}), ${radius}, ${halfThick})`,
+  },
+  /** `(sd-seg px py ax ay bx by)`: distance from `(px, py)` to segment `(ax, ay)-(bx, by)`. */
+  'sd-seg': {
+    min: 6,
+    max: 6,
+    js: sdSeg,
+    wgsl: (px, py, ax, ay, bx, by) => `sdSeg(vec2f(${px}, ${py}), vec2f(${ax}, ${ay}), vec2f(${bx}, ${by}))`,
+  },
+  /** `(smin a b k)`: quadratic smooth minimum of `a` and `b` with blend width `k`; returns `min(a, b)` when `k <= 0`. */
+  smin: { min: 3, max: 3, js: smin, wgsl: (a, b, k) => `sminVal(${a}, ${b}, ${k})` },
+  /** `(stroke d width)`: smooth 0..1 outline mask around `d = 0`. */
+  stroke: { min: 2, max: 2, js: stroke, wgsl: (d, width) => `sdfStroke(${d}, ${width})` },
+  /** `(fill d edge)`: smooth 0..1 interior mask where `d < 0`. */
+  fill: { min: 2, max: 2, js: fill, wgsl: (d, edge) => `sdfFill(${d}, ${edge})` },
 })
 
 /**

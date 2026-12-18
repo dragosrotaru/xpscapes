@@ -62,7 +62,7 @@ function numbers(defs: Definitions, words: ReturnType<typeof vocabulary>, pixel:
   const groups = new Map<string, { min: number; max: number; names: string[] }>()
   for (const [name, op] of Object.entries(words.operators)) {
     const { min } = op
-    const max = Math.min(op.max, limits.arguments)
+    const max = op.min === op.max ? op.max : Math.min(op.max, limits.arguments)
     if (min > max) continue
     const key = min + '-' + max
     const group = groups.get(key) ?? { min, max, names: [] as string[] }

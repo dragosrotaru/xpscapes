@@ -42,6 +42,7 @@ Creator and repository CLIs.
 - [docs/apps/player/player.md](docs/apps/player/player.md) — player language reference, layers, and art table
 - [docs/apps/player/live-rave.md](docs/apps/player/live-rave.md) — Live Rave setup guide for Windows, Zoom LiveTrak L-12, dual displays, MIDI, and QLC+ DMX512
 - [docs/packages/scape-core/grammar.md](docs/packages/scape-core/grammar.md) — Pal language grammar
+- [docs/packages/scape-core/stdlib.md](docs/packages/scape-core/stdlib.md) — Standard Library v1 signal, curve, gate, and 2D SDF operations
 - [docs/packages/protocol/policy-change.md](docs/packages/protocol/policy-change.md) — contract for a change of owners: records, checks, the walk from the first policy, and the test vectors
 - [docs/tooling/cli.md](docs/tooling/cli.md) — the `xpscapes` tool: keys, identity, releases, drafts of agents and the download
 - [branding/](branding/) — brand tokens, approved manifesto (`MANIFESTO.md`), and visual identity (`BRAND.md`)

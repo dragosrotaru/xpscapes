@@ -51,6 +51,79 @@ fn pmod(x: f32, y: f32) -> f32 {
   return x - y * floor(x / y);
 }
 
+fn remapVal(x: f32, inLo: f32, inHi: f32, outLo: f32, outHi: f32) -> f32 {
+  let span = inHi - inLo;
+  if (span == 0.0) {
+    return select(outLo, outHi, x >= inLo);
+  }
+  let t = clamp((x - inLo) / span, 0.0, 1.0);
+  return mix(outLo, outHi, t);
+}
+
+fn easeIn(t: f32, power: f32) -> f32 {
+  let c = clamp(t, 0.0, 1.0);
+  let e = max(power, 0.0);
+  if (e == 0.0) {
+    return 1.0;
+  }
+  if (c == 0.0) {
+    return 0.0;
+  }
+  return pow(c, e);
+}
+
+fn easeOut(t: f32, power: f32) -> f32 {
+  return 1.0 - easeIn(1.0 - t, power);
+}
+
+fn quantVal(x: f32, steps: f32) -> f32 {
+  if (steps <= 0.0) {
+    return x;
+  }
+  return floor(x * steps) / steps;
+}
+
+fn sdCircle(p: vec2f, r: f32) -> f32 {
+  return length(p) - r;
+}
+
+fn sdBox(p: vec2f, b: vec2f) -> f32 {
+  let d = abs(p) - b;
+  return length(max(d, vec2f(0.0))) + min(max(d.x, d.y), 0.0);
+}
+
+fn sdRing(p: vec2f, r: f32, halfThick: f32) -> f32 {
+  return abs(length(p) - r) - halfThick;
+}
+
+fn sdSeg(p: vec2f, a: vec2f, b: vec2f) -> f32 {
+  let pa = p - a;
+  let ba = b - a;
+  let bb = dot(ba, ba);
+  if (bb == 0.0) {
+    return length(pa);
+  }
+  let h = clamp(dot(pa, ba) / bb, 0.0, 1.0);
+  return length(pa - ba * h);
+}
+
+fn sminVal(a: f32, b: f32, k: f32) -> f32 {
+  if (k <= 0.0) {
+    return min(a, b);
+  }
+  let h = max(k - abs(a - b), 0.0) / k;
+  return min(a, b) - h * h * k * 0.25;
+}
+
+fn sdfStroke(d: f32, width: f32) -> f32 {
+  return 1.0 - smoothstep(0.0, max(width, 1.0e-4), abs(d));
+}
+
+fn sdfFill(d: f32, edge: f32) -> f32 {
+  let e = max(edge, 1.0e-4);
+  return 1.0 - smoothstep(-e, e, d);
+}
+
 fn hash21(p: vec2f) -> f32 {
   var q = fract(p * vec2f(123.34, 456.21));
   q = q + vec2f(dot(q, q + vec2f(45.32)));

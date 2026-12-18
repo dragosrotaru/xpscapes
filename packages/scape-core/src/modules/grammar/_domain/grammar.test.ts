@@ -60,7 +60,7 @@ describe('local generation', () => {
   })
   it('checks each registered operator and each layer offered for generation', () => {
     for (const [name, op] of Object.entries(OPS)) {
-      const args = [1, 2, 3, 4].slice(0, op.min)
+      const args = Array.from({ length: op.min }, (_, i) => i + 1)
       expect(check(JSON.stringify([name, ...args]), 'number').source).toBe('(' + name + ' ' + args.join(' ') + ')')
       expect(() => check(JSON.stringify([name, ...args.slice(1)]), 'number')).toThrow(/grammar/)
     }
