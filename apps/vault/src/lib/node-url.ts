@@ -1,3 +1,4 @@
+import { nodeOrigin } from '@xpscapes/protocol/node/address'
 import { VaultHttpError } from './security.ts'
 
 function isLoopbackHost(hostname: string): boolean {
@@ -6,26 +7,16 @@ function isLoopbackHost(hostname: string): boolean {
 }
 
 /**
- * Validates and normalizes an `xpscapes-node@1` origin URL:
- * - Only `https:` origins, or `http:` strictly on local loopback (`127.0.0.1`, `localhost`, `[::1]`)
- * - Rejects embedded credentials, paths (other than `/`), query strings, and URL fragments
+ * Validates and normalizes an `xpscapes-node@1` origin URL using the single shared protocol rule
+ * (`@xpscapes/protocol/node/address`): `https:` origins or loopback `http:` only, with no credentials,
+ * path, query, fragment, trailing dot, or non-canonical IPv4.
  */
 export function normalizeVaultNodeOrigin(raw: string): string {
-  let parsed: URL
   try {
-    parsed = new URL(raw.trim())
-  } catch {
-    throw new VaultHttpError(400, `Invalid node URL: ${raw}`)
+    return nodeOrigin(raw)
+  } catch (error) {
+    throw new VaultHttpError(400, error instanceof Error ? error.message : `Invalid node URL: ${raw}`)
   }
-  const allowedProtocol =
-    parsed.protocol === 'https:' || (parsed.protocol === 'http:' && isLoopbackHost(parsed.hostname))
-  if (!allowedProtocol) {
-    throw new VaultHttpError(400, `Node URL must use https:// (or http:// on localhost/127.0.0.1 only): ${raw}`)
-  }
-  if (parsed.username || parsed.password || parsed.search || parsed.hash || parsed.pathname !== '/') {
-    throw new VaultHttpError(400, `Node URL must be a bare origin without credentials, path, query, or hash: ${raw}`)
-  }
-  return parsed.origin
 }
 
 /**

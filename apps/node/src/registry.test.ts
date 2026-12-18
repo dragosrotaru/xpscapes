@@ -228,9 +228,12 @@ describe('Wave 3B-2 Signed Node Registry strict expiry and Layered Verifying CAS
     ).toBe(201)
 
     const exprs = (await (await fetch(`${node1.url}/api/v1/expressions?summary=1`)).json()) as {
-      expressions: Array<{ id: string; entry: string }>
+      expressions: Array<{ id: string; entry: string; ids?: { 1?: string; 2?: string } }>
     }
-    const glowId = exprs.expressions.find((e) => e.entry === 'glow')!.id
+    const glowExpr = exprs.expressions.find((e) => e.entry === 'glow')!
+    const glowId = glowExpr.id
+    const glowV2Id = glowExpr.ids?.[2] ?? ''
+    expect(glowV2Id).toMatch(/^closure2:[0-9a-f]{64}$/)
 
     // Mirror onto Node 2, then KILL Node 1 completely!
     expect((await node2.syncFromPeer(node1.url, 'cas-failover')).syncedReleases).toBe(1)
@@ -307,6 +310,13 @@ describe('Wave 3B-2 Signed Node Registry strict expiry and Layered Verifying CAS
       const cachedHit = await resolver.resolvePublicExpression(glowId, [])
       expect(cachedHit.source).toBe('local-cache')
       expect(cachedHit.manifest).toBe(pkg.id)
+
+      // closure2: ID also resolves & verifies cleanly across Node 2 failover!
+      const v2Hit = await resolver.resolvePublicExpression(glowV2Id, candidatesFromRegistry(regCheck.activeNodes))
+      expect(v2Hit.source).toBe('remote-node')
+      expect(v2Hit.nodeOrigin).toBe(node2.origin)
+      expect(v2Hit.nodeKeyVerified).toBe(true)
+      expect(v2Hit.manifest).toBe(pkg.id)
     } finally {
       await new Promise<void>((resolve) => badPkgServer.close(() => resolve()))
     }

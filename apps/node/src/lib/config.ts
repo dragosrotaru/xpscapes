@@ -1,4 +1,5 @@
 import { resolve } from 'node:path'
+import { nodeOrigin } from '@xpscapes/protocol/node/address'
 
 export type NodeConfig = {
   readonly dataDir: string
@@ -31,23 +32,13 @@ export const DEFAULT_MAX_CLOCK_SKEW_MS = 15 * 60 * 1000
 export const DEFAULT_RATE_LIMIT_PER_MINUTE = 120
 
 export function normalizeNodeOrigin(raw: string): string {
-  let parsed: URL
   try {
-    parsed = new URL(raw.trim())
-  } catch {
-    throw new Error(`Invalid XPS_NODE_ORIGIN: ${raw}`)
+    return nodeOrigin(raw, { allowPlainHttp: true })
+  } catch (error) {
+    throw new Error(`Invalid XPS_NODE_ORIGIN: ${error instanceof Error ? error.message : String(error)}`, {
+      cause: error,
+    })
   }
-  if (
-    (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
-    parsed.username ||
-    parsed.password ||
-    parsed.search ||
-    parsed.hash ||
-    parsed.pathname !== '/'
-  ) {
-    throw new Error(`XPS_NODE_ORIGIN must be an HTTP/HTTPS origin without path, query, hash, or credentials: ${raw}`)
-  }
-  return parsed.origin
 }
 
 export function resolveNodeConfig(partial: Partial<NodeConfig> = {}): NodeConfig {

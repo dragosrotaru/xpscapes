@@ -1,11 +1,11 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { CLOSURE_ID, closureVersion, type ClosureVersion } from '@xpscapes/scape-core/closure'
 import { ensureDir, readJsonOrNull, safeJoin, writeJsonAtomic } from '../../../lib/atomic-fs.ts'
 import { HttpError } from '../../../lib/http.ts'
 
-export const CLOSURE_ID_RE = /^(closure[12]):([0-9a-f]{64})$/
-
-export type ClosureVersion = 1 | 2
+export const CLOSURE_ID_RE = CLOSURE_ID
+export type { ClosureVersion }
 export type ClosureFilter = '1' | '2' | 'all'
 
 export type StoredExpressionSource = {
@@ -43,15 +43,15 @@ export type StoredExpression = {
 }
 
 export function parseClosureId(id: string): { prefix: 'closure1' | 'closure2'; version: ClosureVersion; hex: string } {
-  const match = CLOSURE_ID_RE.exec(id)
-  if (!match) {
+  const version = closureVersion(id)
+  if (version === undefined) {
     throw new HttpError(400, 'Expression ID must be formatted as closure1:<64 hex> or closure2:<64 hex>.')
   }
-  const prefix = match[1] as 'closure1' | 'closure2'
+  const prefix = version === 2 ? 'closure2' : 'closure1'
   return {
     prefix,
-    version: prefix === 'closure2' ? 2 : 1,
-    hex: match[2]!,
+    version,
+    hex: id.slice(`${prefix}:`.length),
   }
 }
 

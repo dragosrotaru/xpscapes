@@ -1,5 +1,6 @@
 import { keyLine, signerAt, type LogState } from '@xpscapes/protocol/keylog'
-import { decodeRecord, encodeRecord, hex, recordId, type Value } from '@xpscapes/protocol/record'
+import { policyId } from '@xpscapes/protocol/policy'
+import { decodeRecord, recordId } from '@xpscapes/protocol/record'
 import type { OwnerPolicy } from '@xpscapes/protocol/release'
 import { KEY_TYPES, readPublicKey, verifySignature, XPSCAPES_APPLICATIONS } from '@xpscapes/protocol/sshsig'
 import { normalizeNodeOrigin } from '../../../lib/config.ts'
@@ -53,17 +54,7 @@ export function validateRepoName(name: string): string {
   return clean
 }
 
-export async function computePolicyId(policy: Omit<OwnerPolicy, 'id'>): Promise<string> {
-  const fields: Record<string, Value> = {
-    v: 1,
-    kind: 'policy',
-    owners: [...policy.owners],
-    threshold: policy.threshold,
-  }
-  if (policy.version !== undefined) fields.version = policy.version
-  if (policy.requiredSuites !== undefined) fields.requiredSuites = [...policy.requiredSuites]
-  return 'policy1:' + (await hex('SHA-256', encodeRecord(fields)))
-}
+export const computePolicyId = policyId
 
 export async function parseAndVerifyPolicy(input: unknown): Promise<OwnerPolicy> {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {

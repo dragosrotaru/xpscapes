@@ -3,7 +3,7 @@ import { createServer as createHttpServer, type IncomingMessage, type ServerResp
 import { createServer as createHttpsServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { ensureDir } from './lib/atomic-fs.ts'
-import { resolveNodeConfig, type NodeConfig } from './lib/config.ts'
+import { normalizeNodeOrigin, resolveNodeConfig, type NodeConfig } from './lib/config.ts'
 import { applySecurityHeaders, HttpError, readJsonBody, sendBytes, sendJson } from './lib/http.ts'
 import { WriteRateLimiter } from './lib/rate-limit.ts'
 import { CatalogService } from './modules/catalog/_services/catalog-service.ts'
@@ -480,7 +480,8 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
   const rawHost = config.host === '0.0.0.0' || config.host === '::' ? '127.0.0.1' : config.host
   // N3: Bracket IPv6 literals such as ::1 so URL formatting and origin matching stay valid.
   const hostForUrl = rawHost.includes(':') && !rawHost.startsWith('[') ? `[${rawHost}]` : rawHost
-  const url = `${scheme}://${hostForUrl}:${addr.port}`
+  const rawUrl = `${scheme}://${hostForUrl}:${addr.port}`
+  const url = normalizeNodeOrigin(rawUrl)
   if (!resolvedOrigin) {
     resolvedOrigin = url
   }
