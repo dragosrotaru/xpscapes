@@ -34,6 +34,7 @@ Creator and repository CLIs.
 
 - [docs/welcome.md](docs/welcome.md) — first-visit introduction to XP Scapes
 - [docs/concept.md](docs/concept.md) — terms, layers, and mental model
+- [docs/architecture.md](docs/architecture.md) — system architecture diagrams, trust boundaries, protocol flows, and deployment topology
 - [docs/design.md](docs/design.md) — how a Lisp expression becomes a control
 - [docs/master-plan.md](docs/master-plan.md) — architecture and security roadmap
 - [docs/phase3-plan.md](docs/phase3-plan.md) — owner-approved Phase 3 design decisions and implementation waves (Waves 3A–3D)
