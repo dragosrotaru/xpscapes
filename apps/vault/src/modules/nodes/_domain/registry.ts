@@ -321,12 +321,7 @@ export async function verifySignedNodeRegistryRelease(input: {
       `Signed node registry verification failed (${check.status}): ${check.reason ?? 'invalid proof'}`,
     )
   }
-  if (
-    input.checkpoint &&
-    check.freshness !== 'same' &&
-    check.freshness !== 'next' &&
-    (check.freshness as string) !== 'resolved'
-  ) {
+  if (input.checkpoint && check.freshness !== 'same' && check.freshness !== 'next' && check.freshness !== 'resolved') {
     throw new VaultHttpError(409, `Signed node registry rejected (${check.freshness}) against stored checkpoint.`)
   }
   const claim = decodeRecord(input.releaseRecordBytes) as unknown as Release

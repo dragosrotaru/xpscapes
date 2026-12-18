@@ -304,7 +304,6 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
         displayName?: string | null
         person?: string | null
         log?: WireLogEntry[]
-        keylog?: WireLogEntry[]
         vaultPublicKey?: SerializedVaultPublicKey
         vaultKeyBinding?: VaultKeyBinding
       }

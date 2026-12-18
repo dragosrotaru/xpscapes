@@ -934,6 +934,8 @@ document.getElementById('catalog-form')?.addEventListener('submit', async (e) =>
         btn.className = 'btn primary'
         btn.type = 'button'
         btn.textContent = 'Verify & Pin Checkpoint'
+        const verifiedDetails = document.createElement('div')
+        verifiedDetails.className = 'muted mono hidden'
         btn.addEventListener('click', async () => {
           try {
             const res = await api('/api/scapes/verify-remote', {
@@ -945,13 +947,34 @@ document.getElementById('catalog-form')?.addEventListener('submit', async (e) =>
                 accept: true,
               }),
             })
-            showToast(`Verified and pinned ${res.title} (seq ${res.sequence}).`)
+            const details = []
+            if (res.commit?.id) {
+              const alg = res.commit.algorithm ? `${res.commit.algorithm}:` : ''
+              details.push(`commit ${alg}${res.commit.id.slice(0, 12)}`)
+            }
+            if (res.sourceTree) {
+              details.push(`sourceTree ${res.sourceTree.slice(0, 18)}...`)
+            }
+            if (res.policyVersion !== undefined) {
+              details.push(`policy v${res.policyVersion}`)
+            }
+            if (Array.isArray(res.resolves) && res.resolves.length > 0) {
+              details.push(`resolves ${res.resolves.length} release(s)`)
+            }
+            const summary = details.join(' · ')
+            verifiedDetails.textContent = summary ? `Verified: ${summary}` : 'Verified and pinned.'
+            verifiedDetails.classList.remove('hidden')
+            showToast(
+              summary
+                ? `Verified and pinned ${res.title} (seq ${res.sequence} · ${summary}).`
+                : `Verified and pinned ${res.title} (seq ${res.sequence}).`,
+            )
             await refreshCheckpoints()
           } catch (err) {
             showToast(err.message)
           }
         })
-        div.append(btn)
+        div.append(btn, verifiedDetails)
       }
       el.append(div)
     }
@@ -1109,7 +1132,10 @@ document.getElementById('load-expressions-btn')?.addEventListener('click', async
       div.className = 'item'
       const title = document.createElement('div')
       title.className = 'item-title'
-      title.textContent = `${expr.entry} (${expr.repo} · lang ${expr.language})`
+      const primary = Array.isArray(expr.sources) ? expr.sources[0] : null
+      title.textContent = primary
+        ? `${primary.entry} (${primary.repo} · lang ${expr.language})`
+        : `${expr.entry} (lang ${expr.language})`
       const meta = document.createElement('div')
       meta.className = 'muted'
       meta.textContent = expr.id

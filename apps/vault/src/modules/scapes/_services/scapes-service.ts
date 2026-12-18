@@ -178,10 +178,10 @@ export class ScapesService {
     const savedCheckpoint = project && branch ? this.checkpoints.get(project, branch) : null
 
     // V1: Refuse policy substitution under an already-accepted (project, branch) checkpoint.
-    if (savedCheckpoint?.policy && policyId && savedCheckpoint.policy !== policyId) {
+    if (savedCheckpoint && savedCheckpoint.policy !== policyId) {
       throw new VaultHttpError(
         409,
-        `Policy mismatch for ${project} (${branch}): stored checkpoint pins ${savedCheckpoint.policy}, refusing ${policyId}.`,
+        `Policy mismatch for ${project} (${branch}): stored checkpoint pins ${savedCheckpoint.policy}, refusing ${policyId || '(missing)'}.`,
       )
     }
 

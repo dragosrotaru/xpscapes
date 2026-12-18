@@ -20,29 +20,60 @@ export class ContactsRepo {
     ensurePrivateDir(this.discoveryDir)
   }
 
-  private normalizeContact(raw: (StoredContact & { label?: string }) | null): StoredContact | null {
-    if (!raw) return null
-    const log = Array.isArray(raw.log) ? raw.log : Array.isArray(raw.keylog) ? raw.keylog : []
-    const displayName =
-      typeof raw.displayName === 'string' && raw.displayName.trim()
-        ? raw.displayName
-        : typeof raw.label === 'string' && raw.label.trim()
-          ? raw.label
-          : typeof raw.person === 'string'
-            ? raw.person.slice(0, 18)
-            : ''
-    return { ...raw, displayName, log, keylog: log }
+  private normalizeContact(raw: unknown): StoredContact | null {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+    const rec = raw as Record<string, unknown>
+    if (
+      typeof rec.person !== 'string' ||
+      typeof rec.personHex !== 'string' ||
+      typeof rec.displayName !== 'string' ||
+      !rec.displayName.trim() ||
+      !Array.isArray(rec.log) ||
+      rec.log.length === 0 ||
+      typeof rec.head !== 'string' ||
+      typeof rec.seq !== 'number' ||
+      !Array.isArray(rec.devices) ||
+      !Array.isArray(rec.suites) ||
+      typeof rec.addedAt !== 'string'
+    ) {
+      return null
+    }
+    return {
+      person: rec.person,
+      personHex: rec.personHex,
+      displayName: rec.displayName,
+      ...(typeof rec.trustNote === 'string' ? { trustNote: rec.trustNote } : {}),
+      head: rec.head,
+      seq: rec.seq,
+      devices: rec.devices as readonly string[],
+      suites: rec.suites as readonly string[],
+      log: rec.log as readonly StoredContact['log'][number][],
+      ...(rec.vaultPublicKey && typeof rec.vaultPublicKey === 'object'
+        ? { vaultPublicKey: rec.vaultPublicKey as NonNullable<StoredContact['vaultPublicKey']> }
+        : {}),
+      addedAt: rec.addedAt,
+    }
   }
 
   getContact(personHex: string): StoredContact | null {
-    return this.normalizeContact(
-      readJsonIfExists<StoredContact & { label?: string }>(safeVaultJoin(this.contactsDir, `${personHex}.json`)),
-    )
+    return this.normalizeContact(readJsonIfExists<unknown>(safeVaultJoin(this.contactsDir, `${personHex}.json`)))
   }
 
   saveContact(contact: StoredContact): void {
-    const normalized: StoredContact = { ...contact, keylog: contact.log }
-    writePrivateJsonAtomic(safeVaultJoin(this.contactsDir, `${contact.personHex}.json`), normalized)
+    const canonical: StoredContact = {
+      person: contact.person,
+      personHex: contact.personHex,
+      displayName: contact.displayName,
+      ...(contact.trustNote !== undefined ? { trustNote: contact.trustNote } : {}),
+      head: contact.head,
+      seq: contact.seq,
+      devices: [...contact.devices],
+      suites: [...contact.suites],
+      log: [...contact.log],
+      ...(contact.vaultPublicKey !== undefined ? { vaultPublicKey: contact.vaultPublicKey } : {}),
+      addedAt: contact.addedAt,
+    }
+    writePrivateJsonAtomic(safeVaultJoin(this.contactsDir, `${contact.personHex}.json`), canonical)
   }
 
   listContacts(): StoredContact[] {
@@ -50,12 +81,10 @@ export class ContactsRepo {
     const out: StoredContact[] = []
     for (const file of readdirSync(this.contactsDir)) {
       if (!/^[0-9a-f]{64}\.json$/.test(file)) continue
-      const item = this.normalizeContact(
-        readJsonIfExists<StoredContact & { label?: string }>(safeVaultJoin(this.contactsDir, file)),
-      )
+      const item = this.normalizeContact(readJsonIfExists<unknown>(safeVaultJoin(this.contactsDir, file)))
       if (item) out.push(item)
     }
-    return out.toSorted((a, b) => (a.displayName ?? '').localeCompare(b.displayName ?? ''))
+    return out.toSorted((a, b) => a.displayName.localeCompare(b.displayName))
   }
 
   saveMet(record: StoredMetRecord): void {

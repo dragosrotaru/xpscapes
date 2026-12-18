@@ -6,7 +6,7 @@ export const NODE_PROTOCOL = 'xpscapes-node@1'
 export const REPO_CREATE_NAMESPACE = 'xpscapes-repo-create@1'
 export const REPO_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,62}$/
 export const GIT_BRANCH_RE = /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$/
-export const STATEMENT_FILE_RE = /^[a-z0-9_-]+\.(cbor|stmt|json)$/
+export const STATEMENT_FILE_RE = /^[a-z0-9_-]+\.json$/
 const BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/
 
 export type CommitRef = {

@@ -429,11 +429,10 @@ export class NodesService {
       throw new VaultHttpError(400, 'Private vault IDs (cipher1:/env1:) must NEVER query public CAS lookups.')
     }
     if (!CLOSURE_ID.test(id)) throw new VaultHttpError(400, 'Expression ID must be closure2:<64 hex>.')
-    const prefix = 'closure2'
-    const hex = id.slice(prefix.length + 1)
+    const hex = id.slice('closure2:'.length)
 
     // Layer 1: local verified cache
-    const cached = this.repo.readCachedExpression(prefix, hex)
+    const cached = this.repo.readCachedExpression(hex)
     if (cached) {
       try {
         const ok = await verifyPackageMatchesClosure(cached.bytes, id, cached.meta.entry, cached.meta.manifest)
@@ -471,19 +470,24 @@ export class NodesService {
           )
           if (!exprRes.ok) return { ok: false, outcome: `lookup HTTP ${exprRes.status}` }
           const hint = (await exprRes.json()) as {
-            entry?: string
-            repo?: string
-            manifest?: string
-            sources?: readonly { repo: string; manifest: string; entry: string }[]
+            sources?: readonly { repo?: unknown; manifest?: unknown; entry?: unknown }[]
           }
-          const sources =
-            Array.isArray(hint.sources) && hint.sources.length > 0
-              ? hint.sources
-              : hint.repo && hint.manifest && hint.entry
-                ? [{ repo: hint.repo, manifest: hint.manifest, entry: hint.entry }]
-                : []
+          const sources = Array.isArray(hint.sources) ? hint.sources : []
+          if (sources.length === 0) {
+            return { ok: false, outcome: 'missing-sources' }
+          }
           for (const src of sources) {
-            if (!/^sha256:[0-9a-f]{64}$/.test(src.manifest)) continue
+            if (
+              !src ||
+              typeof src.repo !== 'string' ||
+              !src.repo ||
+              typeof src.entry !== 'string' ||
+              !src.entry ||
+              typeof src.manifest !== 'string' ||
+              !/^sha256:[0-9a-f]{64}$/.test(src.manifest)
+            ) {
+              continue
+            }
             const manifestHex = src.manifest.slice('sha256:'.length)
             const pkgRes = await fetchWithTimeout(
               `${c.origin}/api/v1/repos/${encodeURIComponent(src.repo)}/packages/${manifestHex}.scape`,
@@ -494,7 +498,7 @@ export class NodesService {
             const pkgBytes = toArrayBufferView(new Uint8Array(await pkgRes.arrayBuffer()))
             const ok = await verifyPackageMatchesClosure(pkgBytes, id, src.entry, src.manifest)
             if (!ok) continue
-            this.repo.writeCachedExpression(prefix, hex, { id, entry: src.entry, manifest: src.manifest }, pkgBytes)
+            this.repo.writeCachedExpression(hex, { id, entry: src.entry, manifest: src.manifest }, pkgBytes)
             return {
               ok: true,
               value: {

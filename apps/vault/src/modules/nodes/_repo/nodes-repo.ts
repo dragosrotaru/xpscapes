@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import {
   ensurePrivateDir,
   readJsonIfExists,
+  safeVaultJoin,
   writePrivateBytesAtomic,
   writePrivateJsonAtomic,
 } from '../../../lib/store.ts'
@@ -57,20 +58,18 @@ export class NodesRepo {
     writePrivateJsonAtomic(this.statePath, state)
   }
 
-  private cachePaths(prefix: 'closure1' | 'closure2', hex: string): { metaPath: string; pkgPath: string } {
-    const dir = join(this.cacheDir, prefix)
-    ensurePrivateDir(dir)
+  private cachePaths(hex: string): { metaPath: string; pkgPath: string } {
+    if (!/^[0-9a-f]{64}$/.test(hex)) {
+      throw new Error(`Invalid closure2 hex digest: ${hex}`)
+    }
     return {
-      metaPath: join(dir, `${hex}.meta.json`),
-      pkgPath: join(dir, `${hex}.scape`),
+      metaPath: safeVaultJoin(this.cacheDir, `${hex}.meta.json`),
+      pkgPath: safeVaultJoin(this.cacheDir, `${hex}.scape`),
     }
   }
 
-  readCachedExpression(
-    prefix: 'closure1' | 'closure2',
-    hex: string,
-  ): { meta: CachedExpressionMeta; bytes: Uint8Array<ArrayBuffer> } | null {
-    const { metaPath, pkgPath } = this.cachePaths(prefix, hex)
+  readCachedExpression(hex: string): { meta: CachedExpressionMeta; bytes: Uint8Array<ArrayBuffer> } | null {
+    const { metaPath, pkgPath } = this.cachePaths(hex)
     if (!existsSync(metaPath) || !existsSync(pkgPath)) return null
     const meta = readJsonIfExists<CachedExpressionMeta>(metaPath)
     if (!meta) return null
@@ -81,13 +80,8 @@ export class NodesRepo {
     return { meta, bytes }
   }
 
-  writeCachedExpression(
-    prefix: 'closure1' | 'closure2',
-    hex: string,
-    meta: CachedExpressionMeta,
-    bytes: Uint8Array,
-  ): void {
-    const { metaPath, pkgPath } = this.cachePaths(prefix, hex)
+  writeCachedExpression(hex: string, meta: CachedExpressionMeta, bytes: Uint8Array): void {
+    const { metaPath, pkgPath } = this.cachePaths(hex)
     writePrivateBytesAtomic(pkgPath, bytes)
     writePrivateJsonAtomic(metaPath, meta)
   }

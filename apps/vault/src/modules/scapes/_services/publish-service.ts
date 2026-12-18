@@ -1105,7 +1105,7 @@ export class ScapesPublishService {
     readonly ownerLogs: Map<string, LogState>
   }> {
     let savedCheckpoint = this.checkpoints.get(options.project, options.releaseBranch)
-    if (savedCheckpoint?.policy && savedCheckpoint.policy !== options.policy.id) {
+    if (savedCheckpoint && savedCheckpoint.policy !== options.policy.id) {
       throw new VaultHttpError(
         409,
         `Local checkpoint for ${options.project} (${options.releaseBranch}) pins policy ${savedCheckpoint.policy}, refusing ${options.policy.id}.`,

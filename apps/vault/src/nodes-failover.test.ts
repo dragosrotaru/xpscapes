@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -196,7 +196,7 @@ describe('Vault Signed Node Registry, Ed25519 nodeKey probe, Hedged Parallel K=3
       ).status,
     ).toBe(201)
 
-    const exprs = (await (await fetch(`${node1.url}/api/v1/expressions?summary=1&closure=all`)).json()) as {
+    const exprs = (await (await fetch(`${node1.url}/api/v1/expressions?summary=1`)).json()) as {
       expressions: Array<{ id: string; entry: string }>
     }
     const beamV2 = exprs.expressions.find((e) => e.entry === 'beam' && e.id.startsWith('closure2:'))!.id
@@ -322,10 +322,63 @@ describe('Vault Signed Node Registry, Ed25519 nodeKey probe, Hedged Parallel K=3
     expect(resolved.nodeOrigin).toBe(node2.origin)
     expect(resolved.nodeKeyVerified).toBe(true)
 
+    // Layer 1 cache stores closure2 files directly under cache/expressions/<hex>.{meta.json,scape} (no closure1/ subdir)
+    const beamHex = beamV2.slice('closure2:'.length)
+    expect(existsSync(join(vault.homeDir, 'cache', 'expressions', `${beamHex}.meta.json`))).toBe(true)
+    expect(existsSync(join(vault.homeDir, 'cache', 'expressions', `${beamHex}.scape`))).toBe(true)
+    expect(existsSync(join(vault.homeDir, 'cache', 'expressions', 'closure1'))).toBe(false)
+
     // Second lookup serves straight from Layer 1 verified local cache!
     const cachedRes = await authedPost(vault, '/api/nodes/resolve-expression', { id: beamV2 })
     expect(cachedRes.status).toBe(200)
     expect(((await cachedRes.json()) as { source: string }).source).toBe('local-cache')
+
+    // Pure closure2: rule: closure1: IDs MUST be refused (400)!
+    expect(
+      (await authedPost(vault, '/api/nodes/resolve-expression', { id: 'closure1:' + 'c'.repeat(64) })).status,
+    ).toBe(400)
+
+    // Pure sources[] rule: a node returning only top-level { repo, manifest, entry } (no sources[]) MUST be rejected!
+    const legacyExprServer = createServer((req, res) => {
+      if (req.url?.startsWith('/api/v1/expressions/')) {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(
+          JSON.stringify({
+            id: beamV2,
+            repo: 'aurora-k3',
+            manifest: pkg.id,
+            entry: 'beam',
+          }),
+        )
+        return
+      }
+      if (req.url?.includes('/packages/')) {
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream' })
+        res.end(pkg.data)
+        return
+      }
+      res.writeHead(404).end()
+    })
+    await new Promise<void>((r) => legacyExprServer.listen(0, '127.0.0.1', r))
+    const legacyExprOrigin = `http://127.0.0.1:${(legacyExprServer.address() as AddressInfo).port}`
+    const freshVault = await startVaultApp({
+      homeDir: join(workDir, 'vault-sources-only'),
+      host: '127.0.0.1',
+      port: 0,
+      scryptN: 1024,
+    })
+    try {
+      const legacyResolve = await authedPost(freshVault, '/api/nodes/resolve-expression', {
+        id: beamV2,
+        nodeUrl: legacyExprOrigin,
+      })
+      expect(legacyResolve.status).toBe(502)
+      const legacyBody = (await legacyResolve.json()) as { error?: string }
+      expect(legacyBody.error).toContain('missing-sources')
+    } finally {
+      await freshVault.stop()
+      await new Promise<void>((r) => legacyExprServer.close(() => r()))
+    }
 
     // Hard privacy rule: cipher1: / env1: MUST be refused (400)!
     expect((await authedPost(vault, '/api/nodes/resolve-expression', { id: 'cipher1:' + 'a'.repeat(64) })).status).toBe(

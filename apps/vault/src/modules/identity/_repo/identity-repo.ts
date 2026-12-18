@@ -1,4 +1,5 @@
 import { isAbsolute, join } from 'node:path'
+import { normalizeVaultNodeOrigin } from '../../../lib/node-url.ts'
 import { ensurePrivateDir, readJsonIfExists, writePrivateJsonAtomic } from '../../../lib/store.ts'
 import type { LocalIdentityConfig, WireLogEntry } from '../_domain/identity.ts'
 
@@ -13,26 +14,19 @@ type CliIdentityConfig = {
 
 const PERSON_RE = /^keylog1:[0-9a-f]{64}$/
 
-function isCliNodeAddress(value: string): boolean {
-  try {
-    const parsed = new URL(value)
-    const local = ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)
-    if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && local)) return false
-    if (parsed.username || parsed.password || parsed.search || parsed.hash) return false
-    return true
-  } catch {
-    return false
-  }
-}
-
 function normalizeNodeList(defaultNode?: string, existing?: readonly string[]): string[] {
   const seen = new Set<string>()
   const out: string[] = []
   const candidates = [defaultNode, ...(existing ?? [])]
   for (const raw of candidates) {
     if (!raw?.trim()) continue
-    const clean = raw.trim().replace(/\/+$/, '')
-    if (!isCliNodeAddress(clean) || seen.has(clean)) continue
+    let clean: string
+    try {
+      clean = normalizeVaultNodeOrigin(raw)
+    } catch {
+      continue
+    }
+    if (seen.has(clean)) continue
     seen.add(clean)
     out.push(clean)
   }

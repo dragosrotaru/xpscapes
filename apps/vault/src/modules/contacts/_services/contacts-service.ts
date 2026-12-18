@@ -183,7 +183,6 @@ export class ContactsService {
       devices: [...head.entry.devices],
       suites: [...head.entry.suites],
       log: input.log,
-      keylog: input.log,
       ...(vaultPublicKey ? { vaultPublicKey } : {}),
       addedAt: existing?.addedAt ?? new Date().toISOString(),
     }
@@ -197,7 +196,6 @@ export class ContactsService {
       readonly displayName?: string | null
       readonly person?: string | null
       readonly log?: readonly WireLogEntry[]
-      readonly keylog?: readonly WireLogEntry[]
       readonly vaultPublicKey?: SerializedVaultPublicKey
       readonly vaultKeyBinding?: VaultKeyBinding
     }
@@ -208,11 +206,7 @@ export class ContactsService {
     if (!input.card || typeof input.card !== 'object') {
       throw new VaultHttpError(400, 'Provide a JSON identity & vault card object.')
     }
-    const log = Array.isArray(input.card.log)
-      ? input.card.log
-      : Array.isArray(input.card.keylog)
-        ? input.card.keylog
-        : []
+    const log = Array.isArray(input.card.log) ? input.card.log : []
     const displayName = (input.displayName ?? input.card.displayName ?? '').trim()
     if (!displayName) {
       throw new VaultHttpError(400, 'Provide a display name for this contact card.')

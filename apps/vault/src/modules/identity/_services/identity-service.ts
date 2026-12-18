@@ -16,7 +16,7 @@ import {
 } from '../_domain/identity.ts'
 import type { IdentityRepo } from '../_repo/identity-repo.ts'
 
-const PQC_CANDIDATES = ['ml-kem-768', 'ml-kem-1024', 'ml-dsa-65', 'ml-dsa-87', 'slh-dsa-shake-192f'] as const
+const PQC_CANDIDATES = ['ml-kem-1024', 'ml-dsa-65', 'ml-dsa-87', 'slh-dsa-shake-192f'] as const
 let cachedSupportedPqc: readonly string[] | null = null
 
 function probeSupportedPqcAlgorithms(): readonly string[] {

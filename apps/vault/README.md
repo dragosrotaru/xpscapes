@@ -12,7 +12,7 @@ Open `http://127.0.0.1:4191` (or `http://127.0.0.1:4191/#identity`).
 
 ## Capabilities
 
-- **Contract 1 Shared Identity (`$XPSCAPES_HOME/identity/{config.json,keylog.json}`)**: shares the exact identity config, key log, `contacts/<hex>.json` (`log` + `keylog`), and `releases/<project>/<branch>/checkpoint.json` store with `tooling/cli` (`xpscapes`).
+- **Contract 1 Shared Identity (`$XPSCAPES_HOME/identity/{config.json,keylog.json}`)**: shares the exact identity config, key log, `contacts/<hex>.json` (`displayName` + `log`), and `releases/<project>/<branch>/checkpoint.json` store with `tooling/cli` (`xpscapes`).
 - **Hardware-Signed Identity & PQ Vault Cards (`POST /api/identity/card/sign`, `POST /api/contacts/import-card`)**: binds your ML-KEM-1024 + X25519 vault public key (`vaultkey1:`) to your hardware identity with a signed `xpscapes-vault-key@1` record, defeating MITM key substitution and requiring explicit `confirmKeyChange` before replacing a contact's pinned encryption key.
 - **Verified Contacts, Withdrawal & 2-Hop Discovery (`POST /api/contacts/refresh-node`, `POST /api/contacts/met`, `POST /api/contacts/withdraw`, `POST /api/contacts/discovery/preview`)**: private by default; previews exact second-hop reachability before you touch your hardware key; salted `withdraw` records revoke meetings and tear down 2-hop paths immediately.
 - **Local Telemetry-Free Inbox & Pinned Scape Checkpoints (`/api/inbox`, `/api/scapes/verify-remote`, `/api/scapes/export-trust`, `/api/scapes/expressions`)**: ranks updates strictly on your device with local-only mutes, verifies detached proofs + pinned policies, and advances checkpoints monotonically forward only.

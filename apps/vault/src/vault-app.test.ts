@@ -17,6 +17,7 @@ import { startVaultApp, type RunningVaultApp } from './app.ts'
 import type { SignerAdapter } from './lib/signer.ts'
 import { encodeB64 } from './lib/store.ts'
 import { CheckpointsRepo, checkpointSegment } from './modules/scapes/_repo/checkpoints-repo.ts'
+import { IdentityRepo } from './modules/identity/_repo/identity-repo.ts'
 
 const toWire = (log: readonly Signed[]) => log.map((e) => ({ bytes: encodeB64(e.bytes), signatures: e.signatures }))
 
@@ -161,6 +162,10 @@ describe('apps/vault local companion & end-to-end node integration', () => {
     expect(appJsRes.status).toBe(200)
     const appJs = await appJsRes.text()
     expect(appJs).not.toContain('e.currentTarget.reset()')
+    expect(appJs).not.toContain('innerHTML')
+    expect(appJs).toContain('sourceTree')
+    expect(appJs).toContain('policyVersion')
+    expect(appJs).toContain('resolves')
 
     // 2. Foreign Origin -> 403
     const badOrigin = await fetch(`${aliceVault.url}/api/identity`, {
@@ -559,8 +564,62 @@ describe('apps/vault local companion & end-to-end node integration', () => {
       'checkpoint.json',
     )
     const raw = JSON.parse(readFileSync(cpFile, 'utf8')) as Record<string, unknown>
+    expect(repo.list()).toHaveLength(1)
+    expect(repo.list()[0]?.policy).toBe(p1)
+
     writeFileSync(cpFile, JSON.stringify({ ...raw, project: 'project1:other' }))
     expect(() => repo.get('project1:alpha', 'branch1:main')).toThrow(/mismatch/)
+    expect(repo.list()).toEqual([])
+
+    // Strict 7-field fail-closed rule: missing/empty policy, invalid prefixes, extra fields, or broken JSON -> 409
+    const withoutPolicy = { ...raw }
+    delete withoutPolicy.policy
+    for (const badOnDisk of [
+      JSON.stringify(withoutPolicy),
+      JSON.stringify({ ...raw, policy: '' }),
+      JSON.stringify({ ...raw, policy: 'not-a-policy' }),
+      JSON.stringify({ ...raw, id: 'not-a-stmt' }),
+      JSON.stringify({ ...raw, manifest: 'not-a-manifest' }),
+      JSON.stringify({ ...raw, updatedAt: '' }),
+      JSON.stringify({ ...raw, extra: 'unexpected' }),
+      '{corrupt json',
+    ]) {
+      writeFileSync(cpFile, badOnDisk)
+      expect(() => repo.get('project1:alpha', 'branch1:main')).toThrow(/Malformed checkpoint/)
+      try {
+        repo.get('project1:alpha', 'branch1:main')
+        throw new Error('Expected 409')
+      } catch (err) {
+        expect((err as { status?: number }).status).toBe(409)
+      }
+      // save() also fails closed instead of overwriting a malformed checkpoint
+      expect(() =>
+        repo.save('project1:alpha', 'branch1:main', {
+          project: 'project1:alpha',
+          branch: 'branch1:main',
+          policy: p1,
+          id: idConflict,
+          sequence: 2,
+          manifest: m,
+          updatedAt: new Date().toISOString(),
+        }),
+      ).toThrow(/Malformed checkpoint/)
+      expect(repo.list()).toEqual([])
+    }
+
+    // Saving a checkpoint missing a valid policy1:/stmt1:/sha256:/updatedAt is rejected immediately
+    const freshRepo = new CheckpointsRepo(join(workDir, 'cp-strict-save'))
+    expect(() =>
+      freshRepo.save('project1:beta', 'branch1:main', {
+        project: 'project1:beta',
+        branch: 'branch1:main',
+        policy: '',
+        id: id0,
+        sequence: 0,
+        manifest: m,
+        updatedAt: new Date().toISOString(),
+      }),
+    ).toThrow(/policy1:/)
 
     // Contract 1 folderName edge cases match tooling/cli (`''`, `'.'`, `'..'`)
     expect(checkpointSegment('')).toMatch(/^sha256-[0-9a-f]{64}$/)
@@ -568,7 +627,7 @@ describe('apps/vault local companion & end-to-end node integration', () => {
     expect(checkpointSegment('..')).toMatch(/^sha256-[0-9a-f]{64}$/)
   })
 
-  it('maintains Contract 1 CLI interop (identity/{config,keylog}, contact keylog+label) and PQ contact card seal-to-person', async () => {
+  it('maintains Contract 1 CLI interop (identity/{config,keylog}, canonical {displayName, log} contacts) and PQ contact card seal-to-person', async () => {
     const bobId = (await (await fetch(`${bobVault.url}/api/identity`)).json()) as { person: string }
     const bobPerson = bobId.person
 
@@ -628,7 +687,24 @@ describe('apps/vault local companion & end-to-end node integration', () => {
     }
     expect(aliceContactsBefore.contacts.some((c) => c.person === bobPerson)).toBe(false)
 
-    // Valid card import stores BOTH log & keylog (Contract 1 CLI compatibility) plus Bob's PQ vaultPublicKey
+    // Card carrying only legacy `keylog` (no canonical `log`) MUST be rejected (400)
+    const legacyCard = {
+      person: bobCard.person,
+      displayName: bobCard.displayName,
+      keylog: bobCard.log,
+      vaultPublicKey: bobCard.vaultPublicKey,
+      vaultKeyBinding: bobCard.vaultKeyBinding,
+    }
+    expect(
+      (
+        await authedPost(aliceVault, '/api/contacts/import-card', {
+          card: legacyCard,
+          displayName: 'Legacy Bob',
+        })
+      ).status,
+    ).toBe(400)
+
+    // Valid card import stores ONLY canonical { displayName, log } (zero legacy `keylog` or `label` fields!)
     const importRes = await authedPost(aliceVault, '/api/contacts/import-card', {
       card: bobCard,
       displayName: 'Bob PQ',
@@ -636,9 +712,11 @@ describe('apps/vault local companion & end-to-end node integration', () => {
     expect(importRes.status).toBe(201)
     const contactFile = JSON.parse(
       readFileSync(join(aliceVault.homeDir, 'contacts', `${bobPerson.slice('keylog1:'.length)}.json`), 'utf8'),
-    ) as { log?: unknown[]; keylog?: unknown[]; vaultPublicKey?: { id: string } }
+    ) as Record<string, unknown> & { displayName?: string; log?: unknown[]; vaultPublicKey?: { id: string } }
+    expect(contactFile.displayName).toBe('Bob PQ')
     expect(Array.isArray(contactFile.log) && contactFile.log.length > 0).toBe(true)
-    expect(Array.isArray(contactFile.keylog) && contactFile.keylog.length > 0).toBe(true)
+    expect(Object.hasOwn(contactFile, 'keylog')).toBe(false)
+    expect(Object.hasOwn(contactFile, 'label')).toBe(false)
     expect(contactFile.vaultPublicKey?.id).toBe(bobCard.vaultPublicKey.id)
 
     // 2. Alice seals a private item using ONLY recipientPersons: [bobPerson] -> syncs to node -> Bob opens it!
@@ -845,14 +923,14 @@ describe('apps/vault local companion & end-to-end node integration', () => {
     expect(cliConfig.person).toBe(alicePerson)
     expect(Array.isArray(cliConfig.nodes)).toBe(true)
 
-    // A CLI-written contact with `label` (no `displayName`) and only `keylog` must list cleanly without throwing!
-    const syntheticHex = 'f'.repeat(64)
+    // Legacy contact file with only `label` + `keylog` (no `displayName`/`log`) MUST NOT be read; canonical CLI contact MUST list cleanly!
+    const legacyHex = 'f'.repeat(64)
     writeFileSync(
-      join(aliceVault.homeDir, 'contacts', `${syntheticHex}.json`),
+      join(aliceVault.homeDir, 'contacts', `${legacyHex}.json`),
       JSON.stringify({
-        person: `keylog1:${syntheticHex}`,
-        personHex: syntheticHex,
-        label: 'CLI-Only Friend',
+        person: `keylog1:${legacyHex}`,
+        personHex: legacyHex,
+        label: 'Legacy-Only Friend',
         head: 'entry1:' + '0'.repeat(64),
         seq: 0,
         devices: [],
@@ -861,12 +939,28 @@ describe('apps/vault local companion & end-to-end node integration', () => {
         addedAt: new Date().toISOString(),
       }),
     )
+    const canonicalCliHex = 'e'.repeat(64)
+    writeFileSync(
+      join(aliceVault.homeDir, 'contacts', `${canonicalCliHex}.json`),
+      JSON.stringify({
+        person: `keylog1:${canonicalCliHex}`,
+        personHex: canonicalCliHex,
+        displayName: 'CLI Canonical Friend',
+        head: 'entry1:' + '0'.repeat(64),
+        seq: 0,
+        devices: [],
+        suites: [],
+        log: bobCard.log,
+        addedAt: new Date().toISOString(),
+      }),
+    )
     const listed = (await (await fetch(`${aliceVault.url}/api/contacts`)).json()) as {
-      contacts: Array<{ displayName: string; person: string }>
+      contacts: Array<Record<string, unknown> & { displayName: string; person: string }>
     }
-    expect(
-      listed.contacts.some((c) => c.person === `keylog1:${syntheticHex}` && c.displayName === 'CLI-Only Friend'),
-    ).toBe(true)
+    expect(listed.contacts.some((c) => c.person === `keylog1:${legacyHex}`)).toBe(false)
+    const canonicalListed = listed.contacts.find((c) => c.person === `keylog1:${canonicalCliHex}`)
+    expect(canonicalListed?.displayName).toBe('CLI Canonical Friend')
+    expect(Object.hasOwn(canonicalListed ?? {}, 'keylog')).toBe(false)
 
     // 4. Refreshing Bob's key log from node preserves his displayName ('Bob PQ') and PQ vaultPublicKey
     const refreshRes = await authedPost(aliceVault, '/api/contacts/refresh-node', {
@@ -895,6 +989,27 @@ describe('apps/vault local companion & end-to-end node integration', () => {
       expect((await authedPost(aliceVault, '/api/scapes/catalog', { nodeUrl: badUrl })).status).toBe(400)
       expect((await authedPost(aliceVault, '/api/inbox/pull-node', { nodeUrl: badUrl })).status).toBe(400)
     }
+
+    // IdentityRepo uses canonical normalizeVaultNodeOrigin and strips paths/unsafe URLs from identity/config.json nodes[]
+    const idRepo = new IdentityRepo(join(workDir, 'id-url-check'))
+    idRepo.saveConfig({
+      version: 1,
+      person: alicePerson,
+      personHex: alicePerson.slice('keylog1:'.length),
+      displayName: 'Alice',
+      primaryKeyPath: '/virtual/alice_sk',
+      defaultNode: 'https://valid.example/',
+      nodes: [
+        'https://node.example/extra/path',
+        'http://evil.example',
+        'https://user:pass@node.example',
+        'http://127.0.0.1:4180/',
+      ],
+    })
+    const savedCli = JSON.parse(readFileSync(join(workDir, 'id-url-check', 'identity', 'config.json'), 'utf8')) as {
+      nodes: string[]
+    }
+    expect(savedCli.nodes).toEqual(['https://valid.example', 'http://127.0.0.1:4180'])
 
     // 2. Pre-sign hardware guard refuses a non-sk .pub key BEFORE invoking signer.sign()
     let signCalls = 0

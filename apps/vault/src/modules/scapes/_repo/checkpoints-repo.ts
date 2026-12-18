@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { VaultHttpError } from '../../../lib/security.ts'
-import { ensurePrivateDir, readJsonIfExists, safeVaultJoin, writePrivateJsonAtomic } from '../../../lib/store.ts'
+import { ensurePrivateDir, safeVaultJoin, writePrivateJsonAtomic } from '../../../lib/store.ts'
 
 export type StoredCheckpoint = {
   readonly project: string
@@ -15,6 +15,54 @@ export type StoredCheckpoint = {
 }
 
 export type CheckpointListing = StoredCheckpoint
+
+const CHECKPOINT_KEYS = ['project', 'branch', 'policy', 'id', 'sequence', 'manifest', 'updatedAt'] as const
+const POLICY_RE = /^policy1:[0-9a-f]{64}$/
+const STATEMENT_RE = /^stmt1:[0-9a-f]{64}$/
+const MANIFEST_RE = /^sha256:[0-9a-f]{64}$/
+
+function parseStrictCheckpoint(raw: unknown, status: number): StoredCheckpoint {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new VaultHttpError(status, 'Malformed checkpoint: expected a JSON object.')
+  }
+  const obj = raw as Record<string, unknown>
+  for (const required of CHECKPOINT_KEYS) {
+    if (!Object.hasOwn(obj, required)) {
+      throw new VaultHttpError(status, `Malformed checkpoint: missing required field "${required}".`)
+    }
+  }
+  if (Object.keys(obj).length !== CHECKPOINT_KEYS.length) {
+    throw new VaultHttpError(status, 'Malformed checkpoint: unexpected extra fields.')
+  }
+  const { project, branch, policy, id, sequence, manifest, updatedAt } = obj
+  if (typeof project !== 'string' || !project.trim() || project.length > 512) {
+    throw new VaultHttpError(status, 'Malformed checkpoint: project must be a non-empty string.')
+  }
+  if (typeof branch !== 'string' || !branch.trim() || branch.length > 512) {
+    throw new VaultHttpError(status, 'Malformed checkpoint: branch must be a non-empty string.')
+  }
+  if (typeof policy !== 'string' || !POLICY_RE.test(policy)) {
+    throw new VaultHttpError(status, 'Malformed checkpoint: policy must be a valid policy1:<64 hex> ID.')
+  }
+  if (typeof id !== 'string' || !STATEMENT_RE.test(id)) {
+    throw new VaultHttpError(status, 'Malformed checkpoint: id must be a valid stmt1:<64 hex> ID.')
+  }
+  if (typeof sequence !== 'number' || !Number.isSafeInteger(sequence) || sequence < 0) {
+    throw new VaultHttpError(status, 'Malformed checkpoint: sequence must be a non-negative safe integer.')
+  }
+  if (typeof manifest !== 'string' || !MANIFEST_RE.test(manifest)) {
+    throw new VaultHttpError(status, 'Malformed checkpoint: manifest must be a valid sha256:<64 hex> ID.')
+  }
+  if (
+    typeof updatedAt !== 'string' ||
+    !updatedAt.trim() ||
+    updatedAt.length > 64 ||
+    !Number.isFinite(Date.parse(updatedAt))
+  ) {
+    throw new VaultHttpError(status, 'Malformed checkpoint: updatedAt must be a valid ISO timestamp string.')
+  }
+  return { project, branch, policy, id, sequence, manifest, updatedAt }
+}
 
 /**
  * V1: Keep `encodeURIComponent(id)` for normal lowercase IDs <= 100 chars, and fall back to
@@ -41,72 +89,73 @@ export class CheckpointsRepo {
   }
 
   get(project: string, branch: string): StoredCheckpoint | null {
-    const raw = readJsonIfExists<Partial<StoredCheckpoint>>(this.pathFor(project, branch))
-    if (!raw || typeof raw.id !== 'string' || typeof raw.sequence !== 'number' || typeof raw.manifest !== 'string') {
-      return null
+    const filePath = this.pathFor(project, branch)
+    if (!existsSync(filePath)) return null
+    let raw: unknown
+    try {
+      raw = JSON.parse(readFileSync(filePath, 'utf8')) as unknown
+    } catch {
+      throw new VaultHttpError(409, 'Malformed checkpoint file on disk: invalid JSON.')
     }
-    if ((raw.project && raw.project !== project) || (raw.branch && raw.branch !== branch)) {
+    const checkpoint = parseStrictCheckpoint(raw, 409)
+    if (checkpoint.project !== project || checkpoint.branch !== branch) {
       throw new VaultHttpError(
         409,
-        `Checkpoint file mismatch: stored (${raw.project ?? '?'}, ${raw.branch ?? '?'}) differs from requested (${project}, ${branch}).`,
+        `Checkpoint file mismatch: stored (${checkpoint.project}, ${checkpoint.branch}) differs from requested (${project}, ${branch}).`,
       )
     }
-    return {
-      project: raw.project ?? project,
-      branch: raw.branch ?? branch,
-      policy: raw.policy ?? '',
-      id: raw.id,
-      sequence: raw.sequence,
-      manifest: raw.manifest,
-      updatedAt: raw.updatedAt ?? '',
-    }
+    return checkpoint
   }
 
-  /** V1: Strictly enforce policy pinning and forward-only monotonic checkpoint advancement. */
+  /** V1: Strictly enforce 7-field schema, policy pinning, and forward-only monotonic checkpoint advancement. */
   save(project: string, branch: string, checkpoint: StoredCheckpoint): void {
+    const normalized = parseStrictCheckpoint(checkpoint, 400)
+    if (normalized.project !== project || normalized.branch !== branch) {
+      throw new VaultHttpError(
+        409,
+        `Checkpoint mismatch: payload (${normalized.project}, ${normalized.branch}) differs from target (${project}, ${branch}).`,
+      )
+    }
     const existing = this.get(project, branch)
     if (existing) {
-      if (existing.policy && checkpoint.policy && existing.policy !== checkpoint.policy) {
+      if (existing.policy !== normalized.policy) {
         throw new VaultHttpError(409, 'Checkpoint policy mismatch: refusing to switch ownership policy.')
       }
-      if (checkpoint.sequence < existing.sequence) {
+      if (normalized.sequence < existing.sequence) {
         throw new VaultHttpError(409, 'Checkpoint rollback refused: sequence is behind stored checkpoint.')
       }
-      if (checkpoint.sequence === existing.sequence && checkpoint.id !== existing.id) {
+      if (normalized.sequence === existing.sequence && normalized.id !== existing.id) {
         throw new VaultHttpError(409, 'Checkpoint conflict refused: same sequence names a different release ID.')
       }
     }
-    writePrivateJsonAtomic(this.pathFor(project, branch), {
-      ...checkpoint,
-      project,
-      branch,
-    })
+    writePrivateJsonAtomic(this.pathFor(project, branch), normalized)
   }
 
   list(): CheckpointListing[] {
     if (!existsSync(this.dir)) return []
     const items: CheckpointListing[] = []
-    for (const encProject of readdirSync(this.dir)) {
+    for (const projEntry of readdirSync(this.dir, { withFileTypes: true })) {
+      if (!projEntry.isDirectory()) continue
+      const encProject = projEntry.name
       const projDir = safeVaultJoin(this.dir, encProject)
-      for (const encBranch of readdirSync(projDir)) {
-        const raw = readJsonIfExists<Partial<StoredCheckpoint>>(safeVaultJoin(projDir, encBranch, 'checkpoint.json'))
-        if (
-          !raw ||
-          typeof raw.id !== 'string' ||
-          typeof raw.sequence !== 'number' ||
-          typeof raw.manifest !== 'string'
-        ) {
+      for (const branchEntry of readdirSync(projDir, { withFileTypes: true })) {
+        if (!branchEntry.isDirectory()) continue
+        const encBranch = branchEntry.name
+        const filePath = safeVaultJoin(projDir, encBranch, 'checkpoint.json')
+        if (!existsSync(filePath)) continue
+        try {
+          const raw = JSON.parse(readFileSync(filePath, 'utf8')) as unknown
+          const checkpoint = parseStrictCheckpoint(raw, 409)
+          if (
+            checkpointSegment(checkpoint.project) !== encProject ||
+            checkpointSegment(checkpoint.branch) !== encBranch
+          ) {
+            continue
+          }
+          items.push(checkpoint)
+        } catch {
           continue
         }
-        items.push({
-          project: raw.project ?? decodeURIComponent(encProject),
-          branch: raw.branch ?? decodeURIComponent(encBranch),
-          policy: raw.policy ?? '',
-          id: raw.id,
-          sequence: raw.sequence,
-          manifest: raw.manifest,
-          updatedAt: raw.updatedAt ?? '',
-        })
       }
     }
     return items
