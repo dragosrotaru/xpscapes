@@ -305,6 +305,12 @@ test('an edited part keeps its path and compares each linked file independently'
   equal((await compareSource({ file: next.file, pin: next.id }, name, source.file)).sameId, false)
 })
 
+test('a mixed-case Pal extension is not an expression file', async () => {
+  const { files } = await unpack(data, id)
+  files.set('content/control/glow.PAL', files.get('content/control/glow.pal'))
+  await rejects(pack(files), /Unsupported package path/)
+})
+
 test('the worker verifies closure2 listed parts, decodes closure2 credits and rejects tampered IDs', async () => {
   const entry = 'synth/prism'
   const checked = await borrow(data, entry, { pin: id })

@@ -62,9 +62,15 @@ export function Expressions({ catalog, busy, active, error, inspect, cancel }: P
   const search = query.toLowerCase().trim()
   const matches =
     index?.matches.filter((item) =>
-      [item.id, item.entry, item.repo, item.release.branch, item.release.title ?? ''].some((label) =>
-        label.toLowerCase().includes(search),
-      ),
+      [
+        item.id,
+        item.entry,
+        item.repo,
+        item.release.project,
+        item.release.gitBranch,
+        item.release.branch,
+        item.release.title ?? '',
+      ].some((label) => label.toLowerCase().includes(search)),
     ) ?? []
   return (
     <section className={styles.parts} aria-label="Shared parts">
@@ -73,7 +79,7 @@ export function Expressions({ catalog, busy, active, error, inspect, cancel }: P
         <>
           <p>
             Look for a synth, a picture or another expression. You can also search for a part ID that starts with{' '}
-            <code>closure1:</code> or <code>closure2:</code>.
+            <code>closure2:</code>.
           </p>
           <div className={styles.controls}>
             {loading ? (
@@ -100,7 +106,7 @@ export function Expressions({ catalog, busy, active, error, inspect, cancel }: P
             the part ID against the files. Check owner approval to include the project, branch and release in the source
             credit.
           </p>
-          <label htmlFor={input}>Part name, ID, Scape or branch</label>
+          <label htmlFor={input}>Part name, ID, project or branch</label>
           <div className={styles.controls}>
             <input
               id={input}
@@ -111,7 +117,7 @@ export function Expressions({ catalog, busy, active, error, inspect, cancel }: P
                 setQuery(e.target.value)
                 setPage(0)
               }}
-              placeholder="synth, control/glow, closure1:…, closure2:…"
+              placeholder="synth, control/glow, closure2:…"
             />
           </div>
           <p role="status">
@@ -138,8 +144,10 @@ export function Expressions({ catalog, busy, active, error, inspect, cancel }: P
                         <bdi>{item.release.title}</bdi> ·{' '}
                       </>
                     )}
-                    <bdi>{item.repo}</bdi> · <bdi>{item.release.branch}</bdi> · #{item.release.sequence} · Pal{' '}
-                    {item.language}
+                    <bdi>{item.repo}</bdi> · <bdi>{item.release.gitBranch}</bdi> · #{item.release.sequence}
+                  </span>
+                  <span>
+                    Project <bdi>{item.release.project}</bdi> · Release branch <bdi>{item.release.branch}</bdi>
                   </span>
                   <code>{item.id}</code>
                 </div>

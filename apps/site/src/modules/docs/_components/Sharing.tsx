@@ -319,8 +319,8 @@ export function Trouble() {
       <details>
         <summary>A part sounds different after I copy it.</summary>
         <p>
-          Compare the tempo, musical key and scale in the two Scapes. Check the files the part reads. Both Scapes must
-          use the same language version for a preview. See <a href="#reuse">Storage and reuse</a>.
+          Compare the tempo, musical key and scale in the two Scapes. Check the files the part reads. Preview the part
+          in the receiving Scape before you keep it. See <a href="#reuse">Storage and reuse</a>.
         </p>
       </details>
       <details>

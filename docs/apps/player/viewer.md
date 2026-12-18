@@ -23,8 +23,8 @@ node apps/player/tools/package.ts verify night.scape night.proof.json my-trust.j
 ```
 
 - The proof is a JSON object with `bytes` (the release bytes in base64) and `signatures` (a list of `{person, key, signature}`). Each signature covers the release that names the manifest. The proof travels outside that manifest.
-- Your JSON trust file has `project`, `branch`, `policy` (an object with `id`, `owners`, `threshold`, the matching `version` for a versioned policy, and optional `requiredSuites`: the key types that each approving owner must also sign with, such as a post-quantum key type) and `logs`. Each log is a list of signed entries in order. Each entry has base64 `bytes` and a list of signature strings in `signatures`. Use the latest logs you trust. You can include `checkpoint` with the `id` and `sequence` of the last release you accepted on this branch.
-- With a checkpoint the reader accepts the same release or its direct successor. It stops on missing links, rollback or conflict. It never advances the checkpoint for you. Even a valid offline release can have a newer version elsewhere.
+- Your trust file contains `project`, `branch`, `policy` and `logs`. The policy identifies the owners and the number of approvals required. The first policy omits both `version` and `chain`. Later policies include both. A policy can require additional key types through `requiredSuites`. Each key log contains signed entries in order, with base64 `bytes` and a list of `signatures`. Use the latest logs you trust.
+- You can add a `checkpoint` with the `id` and `sequence` of the last release you accepted on this branch. The viewer accepts the same release or its direct successor. If two releases have the same number, the next signed release can settle the split by naming both IDs, including the one you saved. The viewer rejects gaps, older releases and unresolved conflicts. It leaves your checkpoint unchanged. A newer release can exist elsewhere.
 - The reader checks [public ideas](ideas.md) and shows parents before replies. Owner approval covers the selection. It does not identify each writer.
 
 ## Choose the files

@@ -38,8 +38,10 @@ export function Identity() {
         Run <code>xpscapes doctor</code> and <code>xpscapes init --help</code> to check what your computer supports.
       </p>
       <p>
-        By default, the client uses a physical security key that supports FIDO2. When you set up that device, OpenSSH
-        creates a local file called a <strong>key handle</strong>. The client uses this file to ask the device to sign.
+        By default, the client uses a physical security key that supports FIDO2. When you create its key in OpenSSH,
+        include <code>-O verify-required</code> and <code>-O application=ssh:xpscapes</code>. The first option requires
+        you to verify your identity on the device. The second identifies XP Scapes. OpenSSH creates a local file called
+        a <strong>key handle</strong>. The client uses this file to ask the device to sign.
       </p>
       <p>
         Use a separate recovery key to authorize future changes to your keys. Keep its private part offline. For{' '}
@@ -68,18 +70,24 @@ export function Identity() {
           previous record. This change is called <strong>key rotation</strong>.
         </p>
         <p>
-          Ben needs the updated log to learn that Jane removed a device. With the new log, he can still check older
-          approvals that Jane chose to keep. If she leaves one out, a check with the new log will reject that approval.
+          Ben needs the updated log to learn that Jane removed a device. Suppose Jane keeps release 5. She also keeps
+          release 3 if the proofs show that release 5 follows release 4 and release 4 follows release 3. A different
+          release 3 on another path gets no approval from this decision.
         </p>
         <p>
-          With client 0.2 or later, Jane runs <code>xpscapes rotate --help</code>. She uses <code>--with</code> for the
-          current recovery key. She lists <strong>every device she wants to keep</strong> and gives the public key for
-          the next recovery with <code>--recovery</code>. She must choose a key she has never used as a device key. Her
-          person ID stays the same.
+          Explorer checks one proof at a time. If you need a later release to confirm an earlier one, keep the{' '}
+          <code>*.proof.json</code> files together in one folder. Run <code>xpscapes verify</code> with the proof for
+          the earlier release. The client reads the other proofs in that folder.
+        </p>
+        <p>
+          Jane runs <code>xpscapes rotate --help</code>. She uses <code>--with</code> for the current recovery key. She
+          lists <strong>every device she wants to keep</strong> and gives the public key for the next recovery with{' '}
+          <code>--recovery</code>. She must choose a key she has never used as a device key. Her person ID stays the
+          same.
         </p>
         <p>
           A device she leaves out loses its authority. Jane can keep approvals from a release folder with{' '}
-          <code>--keep-proofs</code>, or keep one approval by ID with <code>--keep</code>. If she wants to reject all
+          <code>--keep-proofs</code>, or name a release by ID with <code>--keep</code>. If she wants to reject all
           approvals by the removed device, she uses <code>--keep-nothing</code>. She adds <code>--dry-run</code> to
           preview the change before she signs. Once she signs, she shares the new public log with Ben and the nodes that
           host her work.
@@ -293,7 +301,7 @@ XPS_NODE_DATA="$store" XPS_NODE_PORT=4180 node apps/node/src/server.ts`}
         />
         <Snippet
           title="Terminal 2 / check the server and read its catalog"
-          code={`curl -fsS http://127.0.0.1:4180/health
+          code={`curl -fsS http://127.0.0.1:4180/api/v1/health
 curl -fsS http://127.0.0.1:4180/api/v1/catalog`}
         />
         <p>
@@ -406,7 +414,8 @@ curl -fsS http://127.0.0.1:4180/api/v1/catalog`}
           <li>
             In <a href="/explore#node">Explorer</a>, connect to the node. Select <strong>Browse expressions</strong> and
             search by name or paste the complete part ID. Choose <strong>Inspect part</strong>. Explorer downloads the
-            source package and checks that the files produce that ID.
+            source package and checks that the files produce that ID. Two people can publish the same part. Explorer
+            shows each source with its Git branch, project and release number. Choose the source you want to credit.
           </li>
           <li>
             Compare the ID with one you received directly from the author. To check the release, open{' '}
@@ -418,8 +427,8 @@ curl -fsS http://127.0.0.1:4180/api/v1/catalog`}
       <details>
         <summary>Borrow a part from a node in the terminal</summary>
         <p>
-          With client 0.2 or later, open your project folder. Replace <code>PART_ID</code> with the whole ID starting
-          with <code>closure1:</code>. Replace the example address with the node that lists the part.
+          Open your project folder. Replace <code>PART_ID</code> with the whole ID starting with <code>closure2:</code>.
+          Replace the example address with the node that lists the part.
         </p>
         <Snippet
           title="Terminal / check the part without adding files"

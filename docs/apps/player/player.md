@@ -100,6 +100,7 @@ The remote reads the same files as the control window. It has the same instrumen
 ## The content folder
 
 - Git tracks `content/` at the root of the repository. The board reads and writes these files. Check `git status` to see changes, including new files. A commit saves a version.
+- Use lower-case file names and extensions in `content/`. For example, name a picture `content/assets/cloud.jpg`.
 - Each `.pal` file is one entry. Its path without `.pal` is its name: `content/sound/filter.pal` is the entry `sound/filter`.
 - Each image file is an entry too: `content/assets/riders.png` is the entry `assets/riders`. The types are PNG, JPG, WebP, SVG and GIF.
 - Each sound file is an entry too: `content/assets/wolf.flac` is the entry `assets/wolf`. The types are WAV, MP3, OGG, FLAC and M4A.

@@ -1,21 +1,11 @@
 import { NAME } from '../../../../../../packages/scape-core/src/modules/scape/_domain/media.ts'
 
-// Keep the node as a single origin. Never follow a catalog to another host.
-export function nodeOrigin(address: string) {
-  const raw = address.trim()
-  const invalid = new Error('Enter an HTTPS node address without a path. Local nodes can use HTTP.')
-  if (!/^https?:\/\/[^/?#@\\\s%]+\/?$/i.test(raw)) throw invalid
-  let url: URL
-  try {
-    url = new URL(raw)
-  } catch {
-    throw invalid
-  }
-  if (url.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) throw invalid
-  return url.origin
-}
+import { LANGUAGE } from '../../../../../../packages/scape-core/src/modules/lisp/_domain/parse.ts'
+import { CLOSURE_ID } from '../../../../../../packages/scape-core/src/modules/package/_domain/closure.ts'
+import { nodeOrigin } from '../../../../../../packages/protocol/src/modules/node/_domain/address.ts'
 
 export type Release = {
+  gitBranch: string
   title?: string
   publishedAt?: string
   policy?: string
@@ -165,6 +155,7 @@ export function parseCatalog(address: string, input: unknown): Catalog {
     const target = targets.get(keyOf(name, project, branch))
     if (!target) malformed()
     const release: Release = {
+      gitBranch: target.branch,
       project,
       branch,
       sequence: count(item.sequence),
@@ -238,8 +229,6 @@ export async function readRelease(release: Release, signal: AbortSignal) {
 export type ListedPart = { id: string; entry: string; language: number }
 export type Match = ListedPart & { repo: string; release: Release }
 
-const CLOSURE_ID = /^closure[12]:[0-9a-f]{64}$/
-
 function invalidList(): never {
   throw Error('The node returned an invalid expression list.')
 }
@@ -257,22 +246,21 @@ export function parseExpressions(catalog: Catalog, input: unknown) {
     const row = fields(item)
     const id = label(row.id)
     const language = count(row.language)
-    if (!CLOSURE_ID.test(id) || seen.has(id) || !(language === 1 || language === 2)) return invalidList()
+    if (!CLOSURE_ID.test(id) || seen.has(id) || language !== LANGUAGE) return invalidList()
     seen.add(id)
-    // The legacy fields name the first release. A newer node can repeat it in sources.
-    const extra = row.sources === undefined ? [] : row.sources
-    if (!Array.isArray(extra)) return invalidList()
-    sourcesRead += extra.length
+    const sources = row.sources
+    if (!Array.isArray(sources) || !sources.length) return invalidList()
+    sourcesRead += sources.length
     if (sourcesRead > 8192) return invalidList()
     const listed = new Set<string>()
-    for (const candidate of [row, ...extra]) {
+    for (const candidate of sources) {
       const source = fields(candidate)
       const entry = label(source.entry)
       const repo = label(source.repo)
       const releaseId = label(source.release)
       if (!NAME.test(entry)) return invalidList()
       // Only the catalog can supply a download address, even for a second publisher.
-      const release = releases.get(repo + '.git/' + releaseId) ?? releases.get(repo + '/' + releaseId)
+      const release = releases.get(repo + '.git/' + releaseId)
       if (
         !release ||
         source.manifest !== release.manifest ||
@@ -297,7 +285,7 @@ export async function readExpressions(catalog: Catalog, signal: AbortSignal) {
   let cursor = '',
     bytes = 0
   const entries: unknown[] = []
-  // Older nodes respond with the whole list and no cursor. Bound both the number and size of requests.
+  // At 200 records per page, 41 pages cover the 8,192 record limit.
   for (let page = 0; page < 41; page++) {
     const file = await download(base + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), 2, signal)
     bytes += file.size
@@ -309,21 +297,20 @@ export async function readExpressions(catalog: Catalog, signal: AbortSignal) {
       return invalidList()
     }
     const { expressions, nextCursor: next } = body
-    if (!Array.isArray(expressions)) return invalidList()
+    if (!Array.isArray(expressions) || expressions.length > 200) return invalidList()
     if (entries.length + expressions.length > 8192)
       throw Error('This node lists over 8,192 expressions. Inspect a release instead.')
+    // A node lists IDs in increasing order, including across page boundaries.
+    let last = cursor
+    for (const entry of expressions) {
+      const id = fields(entry).id
+      if (typeof id !== 'string' || !CLOSURE_ID.test(id) || id <= last) return invalidList()
+      last = id
+    }
     entries.push(...expressions)
-    if (next === null || next === undefined) return parseExpressions(catalog, { expressions: entries })
-    // The cursor is an ID and cannot choose an address or add query parameters.
-    if (
-      typeof next !== 'string' ||
-      !CLOSURE_ID.test(next) ||
-      next <= cursor ||
-      !expressions.length ||
-      expressions.length > 200 ||
-      fields(expressions.at(-1)).id !== next
-    )
-      return invalidList()
+    if (next === null) return parseExpressions(catalog, { expressions: entries })
+    // Only the last checked ID can select the next page.
+    if (!expressions.length || next !== last) return invalidList()
     cursor = next
   }
   throw Error('The node sent too many pages. Inspect a release instead.')

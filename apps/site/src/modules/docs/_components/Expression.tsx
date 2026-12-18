@@ -97,15 +97,15 @@ export function Language() {
         the sound gets brighter.
       </p>
       <details>
-        <summary>How the player selects a language version</summary>
+        <summary>How does the player read a Pal file?</summary>
         <p>
-          Open <code>scape.pal</code> in the example. This file gives the Scape its title and selects the rules for
-          reading the other files. Iris uses <code>:language 2</code>. If the file omits that setting, the player uses
-          version 1.
+          Open <code>scape.pal</code> in the example. This file gives Iris its title and declares{' '}
+          <code>:language 2</code>. The player also uses Pal 2 if you leave out that setting. It stops if the file
+          requests a different version.
         </p>
         <p>
-          The version can change the meaning of the same text. Version 1 reads <code>1e-7</code> as a name. Version 2
-          reads it as a number. The player must already support the version you select.
+          Pal reads <code>1e-7</code> as the number 0.0000001. In a text value, <code>{String.raw`\n`}</code>
+          starts a new line. Write <code>{String.raw`\\`}</code> for one backslash.
         </p>
       </details>
     </>
@@ -338,7 +338,7 @@ export function Reuse() {
           change this ID. Changing the value of a file the expression reads does not change it either.
         </dd>
         <dt>
-          <code>closure1:</code>
+          <code>closure2:</code>
         </dt>
         <dd>
           Identifies the expression together with its dependencies and the settings it needs. This group is a{' '}

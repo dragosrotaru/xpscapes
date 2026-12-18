@@ -528,7 +528,7 @@ export function Workspace({ source, original, play, changed }: Props) {
               )
             }}
           />
-          {content && <Assistant key={view.id} language={content.language ?? 1} packageId={view.id} review={review} />}
+          {content && <Assistant key={view.id} language={content.language} packageId={view.id} review={review} />}
           {content && <MediaForm review={review} />}
           {content && <ExpressionForm review={review} first={!name} />}
           <div className={s.content} data-editor>

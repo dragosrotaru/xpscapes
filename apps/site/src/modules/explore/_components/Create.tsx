@@ -143,8 +143,8 @@ export function ExpressionForm({
         </button>
       </form>
       <p className={s.hint}>
-        The editor checks syntax and links. Use the preview to test playback. Your package keeps its existing language
-        and feature declarations.
+        The editor checks syntax and links. Use the preview to test playback. Your package keeps its feature
+        declarations.
       </p>
     </details>
   )

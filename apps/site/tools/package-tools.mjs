@@ -74,14 +74,14 @@ export async function packageTools(path) {
         throw Error('Use only a valid offset.')
       return {
         packageId,
-        language: view.content ? (view.content.language ?? 1) : undefined,
+        language: view.content?.language,
         controls: results.slice(offset, offset + 24),
         next: offset + 24 < results.length ? offset + 24 : null,
       }
     }
     if (name === expressionTool.name && view.content) {
       const edit = checkExpression(args, packageId)
-      parse(edit.text, { language: view.content.language })
+      parse(edit.text)
       return { packageId, entry: edit.name, expression: edit.text }
     }
     if (name !== proposalTool.name) throw Error('Unknown tool.')

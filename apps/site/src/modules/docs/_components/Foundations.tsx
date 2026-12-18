@@ -209,7 +209,7 @@ export function Start() {
         title={cli ? 'Terminal / install and create the project' : 'Terminal / with the client installed'}
         code={
           (cli ? 'npm install -g ./' + cli.file + '\n' : '') +
-          `xpscapes new river --language 2
+          `xpscapes new river
 cd river
 xpscapes doctor`
         }

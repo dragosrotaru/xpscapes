@@ -366,8 +366,8 @@ export function Reuse({
           </div>
           <h3>Try it in another Scape</h3>
           <p>
-            Choose another package that uses Pal {part.language}. The preview leaves both files intact. It keeps the
-            receiving Scape’s ideas and adds a record of the part you borrowed.
+            Choose the Scape that will receive this part. The preview leaves both files intact. It keeps the receiving
+            Scape’s ideas and adds a record of the part you borrowed.
           </p>
           <label>
             Receiving Scape

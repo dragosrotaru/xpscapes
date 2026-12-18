@@ -11,6 +11,7 @@ import {
   playback,
   unpack,
 } from '../../../../../../packages/scape-core/src/modules/package/_domain/package.ts'
+import { LANGUAGE } from '../../../../../../packages/scape-core/src/modules/lisp/_domain/parse.ts'
 import { CLOSURE_ID } from '../../../../../../packages/scape-core/src/modules/package/_domain/closure.ts'
 import { MAX_PROOF, openRelease } from '../../../../../../packages/scape-core/src/modules/package/_domain/proof.ts'
 import {
@@ -163,17 +164,18 @@ export async function createDraft(draft: Draft) {
     files.set('book.txt', encode(draft.text))
   } else {
     const title = draft.title.trim()
-    // The title goes into scape.pal as it is, so it must hold no double quote.
-    if (!title || title.length > 120 || /["\p{Cc}\p{Bidi_Control}]/u.test(title))
-      throw Error('Use a title on one line up to 120 characters, without double quotes.')
-    files.set('scape.pal', encode('(scape "' + title + '" :language 2)\n'))
+    // The client writes the title literally into a quoted Pal string.
+    if (!title || title.length > 120 || /["\\\p{Cc}\p{Bidi_Control}\u2028\u2029]/u.test(title))
+      throw Error('Use a title on one line up to 120 characters, without double quotes or backslashes.')
+    files.set('scape.pal', encode('(scape "' + title + '" :language ' + LANGUAGE + ')\n'))
   }
   const { data, id } = await pack(files)
   return examine({ file: packageFile(data, draft.type === 'page' ? 'page.scape' : 'draft.scape'), pin: id })
 }
 
 function pathFor(files: Item['files'], name: string) {
-  return [...files.keys()].find((p) => p === 'content/' + name + '.pal')
+  const path = 'content/' + name + '.pal'
+  return files.has(path) ? path : undefined
 }
 
 // Check the new or changed form and the entries that now depend on it. The package header stays intact.
@@ -214,7 +216,6 @@ export async function change(source: Source, edit: Edit) {
     const update = propose(texts, edit.id, edit.value, edit.mode, {})
     if (update.before === update.after) throw Error('Choose a different value.')
     const name = update.name
-    // A package can spell the extension .PAL or .Pal. Preserve the original path and file count.
     const path = pathFor(files, name)
     if (!path) throw Error('The control source file is missing.')
     const original = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(files.get(path)!)
@@ -329,24 +330,13 @@ async function sourcePart(source: Origin, entry: string, saved?: File) {
 
 type BorrowedPart = Awaited<ReturnType<typeof borrow>>
 
-async function creditOf(reference: Reference) {
-  const body = encodeReference(reference)
+async function credit(part: BorrowedPart) {
+  const body = encodeReference(part.reference)
   return { body, name: 'borrow-' + (await digest(body)).slice(7) + '.json' }
-}
-
-function credit(part: BorrowedPart) {
-  return creditOf(part.reference)
 }
 
 function sameBytes(a: Uint8Array, b: Uint8Array) {
   return a.length === b.length && a.every((byte, index) => byte === b[index])
-}
-
-// Check the primary record first, then any other version of the same closure ID.
-// Only the closure field may vary: mode, entry, manifest and release fields must match byte-for-byte.
-function creditsFor(part: BorrowedPart) {
-  const closures = [...new Set([part.reference.closure, part.id])]
-  return Promise.all(closures.map((closure) => creditOf({ ...part.reference, closure })))
 }
 
 export async function selection(source: Origin, entry: string, saved?: File) {
@@ -368,26 +358,16 @@ export async function combinePart(part: BorrowedPart, host: File) {
   const base = await unpack(hostData)
   const clean = await unpack(preview.data, preview.id)
   const files = new Map(clean.files)
-  const candidates = await creditsFor(part)
-  const primary = candidates[0]!
+  const record = await credit(part)
   // Keep the receiving work's provenance. Never import the donor's programs or unrelated statements.
   for (const [p, body] of base.files) if (p.startsWith('statements/')) files.set(p, body)
-  let path = 'statements/' + primary.name
-  let matched = false
-  for (const candidate of candidates) {
-    const candidatePath = 'statements/' + candidate.name
-    const existing = files.get(candidatePath)
-    if (!existing) continue
-    if (!sameBytes(existing, candidate.body))
-      throw Error('The receiving package has a conflicting record for this part.')
-    if (!matched) {
-      path = candidatePath
-      matched = true
-    }
-  }
+  const path = 'statements/' + record.name
+  const existing = files.get(path)
+  if (existing && !sameBytes(existing, record.body))
+    throw Error('The receiving package has a conflicting record for this part.')
   if ((await creditsIn(files)).invalid.length)
     throw Error('The receiving package has an unreadable source record. Check it before you make a remix.')
-  if (!matched) files.set(path, primary.body)
+  if (!existing) files.set(path, record.body)
   await readIdeas(files)
   const result = await pack(files)
   return {

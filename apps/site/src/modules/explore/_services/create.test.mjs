@@ -17,7 +17,16 @@ test('a new Scape can hold a page or begin with only a title', async () => {
   equal(blank.content.language, 2)
   deepEqual(blank.content.entries, [])
   equal(blank.files.length, 1)
-  for (const title of ['', 'Line\nbreak', '\u202e', '" :language 1)', 'a'.repeat(121)])
+  for (const title of [
+    '',
+    'Pie\\new',
+    'XP\\Scapes',
+    'Line\u2028break',
+    'Line\nbreak',
+    '\u202e',
+    '" :language 1)',
+    'a'.repeat(121),
+  ])
     await rejects(createDraft({ type: 'pal', title }), /title/)
 })
 test('write a linked picture and a melody from a blank Scape, then edit a generated control', async () => {

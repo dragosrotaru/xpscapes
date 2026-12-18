@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import test from 'node:test'
-import { parseExpressions, readExpressions, nodeOrigin, parseCatalog, readCatalog, readRelease } from './catalog.ts'
+import { parseExpressions, readExpressions, parseCatalog, readCatalog, readRelease } from './catalog.ts'
 
 const origin = 'https://example.org'
 const repo = 'sun.git'
@@ -53,15 +53,22 @@ const catalog = {
   releases: [release],
 }
 
+const address = (value) => parseCatalog(value, { ...catalog, repos: [], releases: [] }).origin
+
 test('accepts only HTTPS origins or local HTTP origins', () => {
-  assert.equal(nodeOrigin('  https://EXAMPLE.org/  '), origin)
+  assert.equal(address('https://EXAMPLE.org/'), origin)
   for (const host of ['localhost', '127.0.0.1', '[::1]']) {
     const local = 'http://' + host + ':4180'
-    assert.equal(nodeOrigin(local), local)
+    assert.equal(address(local), local)
   }
   for (const bad of [
     '',
     '//example.org',
+    ' https://example.org',
+    'https://example.org.',
+    'https://example.org:0',
+    'http://127.1',
+    'http://2130706433',
     'javascript:alert(1)',
     'file:///tmp/file',
     'https://',
@@ -76,7 +83,7 @@ test('accepts only HTTPS origins or local HTTP origins', () => {
     origin + '#secret',
     origin + '\\other',
   ])
-    assert.throws(() => nodeOrigin(bad), bad)
+    assert.throws(() => address(bad), bad)
 })
 
 test('derives clone URLs from the selected node and handles empty nodes', () => {
@@ -140,6 +147,8 @@ test('groups releases by project and release branch, even when Git refs differ o
     releases: [release, stars],
   })
   const [night, noon, dusk] = parsed.repos[0].branches
+  assert.equal(noon.releases[0].gitBranch, primary.branch)
+  assert.equal(noon.releases[0].branch, primary.releaseBranch)
   assert.equal(noon.branch, 'scape/sun')
   assert.equal(noon.releases[0], parsed.repos[0].releases[0])
   assert.equal(night.releases[0].id, stars.id)
@@ -243,9 +252,7 @@ test('stops before a package when the proof exceeds 2 MiB and caps packages at 2
   await assert.rejects(readRelease(selected, signal), /256 MiB/)
 })
 
-const part = {
-  id: 'closure1:' + '4'.repeat(64),
-  language: 2,
+const publisher = {
   entry: 'synth/prism',
   repo: 'sun',
   release: release.id,
@@ -253,9 +260,11 @@ const part = {
   branch: release.branch,
   sequence: release.sequence,
   manifest: release.manifest,
-  files: { 'content/a.pal': 'untrusted' },
+  indexedAt: release.publishedAt,
   packageUrl: 'https://not-the-node.example/tampered',
 }
+const part = { id: 'closure2:' + '4'.repeat(64), language: 2, sources: [publisher] }
+
 test('resolve the repository name used by the node and never follow addresses from an expression list', async (t) => {
   const listing = parseCatalog(origin, catalog)
   const abort = new AbortController()
@@ -264,15 +273,18 @@ test('resolve the repository name used by the node and never follow addresses fr
     assert.equal(options.redirect, 'error')
     assert.equal(options.credentials, 'omit')
     assert.equal(options.signal, abort.signal)
-    return Response.json({ expressions: [part] })
+    return Response.json({ expressions: [part], nextCursor: null })
   })
   const { matches, omitted } = await readExpressions(listing, abort.signal)
   assert.equal(omitted, 0)
   assert.deepEqual(matches, [
-    { id: part.id, language: 2, entry: part.entry, repo: 'sun', release: listing.repos[0].releases[0] },
+    { id: part.id, language: 2, entry: publisher.entry, repo: 'sun', release: listing.repos[0].releases[0] },
   ])
   assert.equal(matches[0].release.packageUrl, origin + release.packageUrl)
-  assert.equal(parseExpressions(listing, { expressions: [{ ...part, repo: 'sun.git' }] }).matches.length, 1)
+  // An unrelated publisher on the row cannot add a source or change a download.
+  const supplied = { ...part, ...publisher, entry: 'picture', packageUrl: 'https://elsewhere.example' }
+  assert.deepEqual(parseExpressions(listing, { expressions: [supplied] }), { matches, omitted: 0 })
+  assert.throws(() => parseExpressions(listing, { expressions: [{ ...supplied, sources: undefined }] }))
 })
 test('one ID can have several sources, each with its own catalog download and credit', () => {
   const second = {
@@ -294,14 +306,14 @@ test('one ID can have several sources, each with its own catalog download and cr
   }
   const listing = parseCatalog(origin, { ...catalog, repos: [repository, second], releases: [release, other] })
   const alternate = {
-    ...part,
+    ...publisher,
     release: other.id,
     repo: 'moon',
     project: 'Moon',
     proofUrl: 'https://elsewhere.example/proof',
   }
   const read = (sources) => parseExpressions(listing, { expressions: [{ ...part, sources }] })
-  const result = read([part, alternate, { ...alternate, repo: 'moon.git' }])
+  const result = read([publisher, alternate, { ...alternate }])
   assert.equal(result.omitted, 0)
   assert.deepEqual(
     result.matches.map((m) => m.repo),
@@ -309,16 +321,18 @@ test('one ID can have several sources, each with its own catalog download and cr
   )
   assert.equal(result.matches[1].release.proofUrl, other.proofUrl)
   assert.equal(result.matches[1].release.packageUrl, origin + other.packageUrl)
-  const stale = parseExpressions(listing, { expressions: [{ ...part, repo: 'gone', sources: [alternate] }] })
+  const stale = read([{ ...publisher, repo: 'gone' }, alternate])
   assert.deepEqual(stale, { matches: [result.matches[1]], omitted: 1 })
   for (const bad of [{ branch: 'other' }, { sequence: 3 }, { manifest: 'other' }, { project: 'Sun' }])
-    assert.deepEqual(read([{ ...alternate, ...bad }]), { matches: [result.matches[0]], omitted: 1 })
+    assert.deepEqual(read([publisher, { ...alternate, ...bad }]), { matches: [result.matches[0]], omitted: 1 })
   for (const sources of [
+    undefined,
+    [],
     null,
     {},
     [null],
     [{ ...alternate, entry: '../oops' }],
-    Array.from({ length: 8193 }, () => ({ ...part })),
+    Array.from({ length: 8193 }, () => ({ ...publisher })),
   ])
     assert.throws(() => read(sources))
 })
@@ -333,17 +347,20 @@ test('stale or unrelated releases do not become downloads and malformed part IDs
     { sequence: 2 },
     { release: 'other' },
     { repo: 'unknown' },
+    { repo: 'sun.git' },
   ])
-    assert.deepEqual(parse({ ...part, ...patch }), { matches: [], omitted: 1 })
-  for (const patch of [{ id: 'bad' }, { entry: '../file' }, { language: 17 }, { entry: '%2f' }])
-    assert.throws(() => parse({ ...part, ...patch }))
+    assert.deepEqual(parse({ ...part, sources: [{ ...publisher, ...patch }] }), { matches: [], omitted: 1 })
+  for (const entry of ['../file', '%2f']) assert.throws(() => parse({ ...part, sources: [{ ...publisher, entry }] }))
+  for (const language of [1, 3, undefined]) assert.throws(() => parse({ ...part, language }))
+  for (const id of ['bad', 'closure1:' + '4'.repeat(64), 'closure2:' + '4'.repeat(63), 'closure2:' + 'A'.repeat(64)])
+    assert.throws(() => parse({ ...part, id }))
   assert.throws(() => parse(part, part))
   assert.throws(() => parseExpressions(listing, { expressions: Array(8193) }))
 })
 
 test('read summary pages from one origin and search all returned entries together', async (t) => {
   const listing = parseCatalog(origin, catalog)
-  const later = { ...part, id: 'closure1:' + '7'.repeat(64), entry: 'band/keys' }
+  const later = { ...part, id: 'closure2:' + '7'.repeat(64), sources: [{ ...publisher, entry: 'band/keys' }] }
   const first = origin + '/api/v1/expressions?summary=1&limit=200'
   const urls = []
   t.mock.method(globalThis, 'fetch', async (url) => {
@@ -369,7 +386,15 @@ test('never follow a link, inconsistent cursor, or endlessly repeated page', asy
     count++
     return Response.json({ expressions: [part], nextCursor })
   })
-  for (const invalid of ['https://another.example/x', part.id + '&extra=1', 'closure1:' + '7'.repeat(64), part.id]) {
+  for (const invalid of [
+    undefined,
+    '',
+    'https://another.example/x',
+    part.id + '&extra=1',
+    'closure1:' + '7'.repeat(64),
+    'closure2:' + '7'.repeat(64),
+    part.id,
+  ]) {
     count = 0
     nextCursor = invalid
     await assert.rejects(readExpressions(listing, new AbortController().signal), /invalid expression list/)
@@ -377,71 +402,18 @@ test('never follow a link, inconsistent cursor, or endlessly repeated page', asy
   }
 })
 
-test('accepts both closure1 and closure2 IDs and pagination cursors while rejecting malformed IDs', async (t) => {
+test('checks the last page too, including its size and the order across pages', async (t) => {
   const listing = parseCatalog(origin, catalog)
-  const partV2 = { ...part, id: 'closure2:' + '4'.repeat(64), entry: 'band/keys' }
-  const partV2Later = { ...part, id: 'closure2:' + '9'.repeat(64), entry: 'picture' }
-  const mixed = parseExpressions(listing, { expressions: [part, partV2] })
-  assert.equal(mixed.omitted, 0)
-  assert.deepEqual(
-    mixed.matches.map((m) => [m.entry, m.id]),
-    [
-      ['band/keys', partV2.id],
-      ['synth/prism', part.id],
-    ],
-  )
-  for (const badId of [
-    'closure0:' + '4'.repeat(64),
-    'closure3:' + '4'.repeat(64),
-    'closure2:' + '4'.repeat(63),
-    'closure2:' + 'A'.repeat(64),
-  ]) {
-    assert.throws(() => parseExpressions(listing, { expressions: [{ ...part, id: badId }] }), /invalid expression list/)
-  }
-  assert.throws(() => parseExpressions(listing, { expressions: [partV2, partV2] }), /invalid expression list/)
-
-  const first = origin + '/api/v1/expressions?summary=1&limit=200'
+  const rows = Array.from({ length: 201 }, (_, i) => ({ ...part, id: 'closure2:' + i.toString(16).padStart(64, '0') }))
+  const read = () => readExpressions(listing, new AbortController().signal)
   const pages = [
-    { expressions: [part], total: 3, nextCursor: part.id },
-    { expressions: [partV2], total: 3, nextCursor: partV2.id },
-    { expressions: [partV2Later], total: 3, nextCursor: null },
+    { expressions: rows, nextCursor: null },
+    { expressions: [part], nextCursor: part.id },
+    { expressions: [rows[0]], nextCursor: null },
+    { expressions: [rows[1], rows[0]], nextCursor: null },
+    { expressions: [], nextCursor: null },
   ]
-  const urls = []
-  t.mock.method(globalThis, 'fetch', async (url) => {
-    urls.push(url)
-    return Response.json(pages[urls.length - 1])
-  })
-  const paged = await readExpressions(listing, new AbortController().signal)
-  assert.deepEqual(
-    paged.matches.map((m) => [m.entry, m.id]),
-    [
-      ['band/keys', partV2.id],
-      ['picture', partV2Later.id],
-      ['synth/prism', part.id],
-    ],
-  )
-  assert.deepEqual(urls, [
-    first,
-    first + '&cursor=' + encodeURIComponent(part.id),
-    first + '&cursor=' + encodeURIComponent(partV2.id),
-  ])
-
-  for (const [rows, badCursor] of [
-    [[partV2], 'closure3:' + '4'.repeat(64)],
-    [[partV2], 'closure2:' + 'A'.repeat(64)],
-    [[partV2], 'closure2:' + '4'.repeat(63)],
-    [[partV2], partV2.id + '&extra=1'],
-    [[partV2], partV2Later.id],
-  ]) {
-    t.mock.method(globalThis, 'fetch', async () => Response.json({ expressions: rows, nextCursor: badCursor }))
-    await assert.rejects(readExpressions(listing, new AbortController().signal), /invalid expression list/)
-  }
-
-  let step = 0
-  t.mock.method(globalThis, 'fetch', async () =>
-    step++ === 0
-      ? Response.json({ expressions: [partV2], nextCursor: partV2.id })
-      : Response.json({ expressions: [part], nextCursor: part.id }),
-  )
-  await assert.rejects(readExpressions(listing, new AbortController().signal), /invalid expression list/)
+  t.mock.method(globalThis, 'fetch', async () => Response.json(pages.shift()))
+  for (let i = 0; i < 3; i++) await assert.rejects(read(), /invalid expression list/)
+  assert.deepEqual(await read(), { matches: [], omitted: 0 })
 })

@@ -28,8 +28,9 @@ xpscapes init --help`}</pre>
           <details>
             <summary>Use your keys to create an ID</summary>
             <p>
-              When you set up your security key with OpenSSH, it creates a file called a key handle. The client uses
-              that file to ask the device to sign.
+              When you create the key with OpenSSH, include <code>-O verify-required</code> and{' '}
+              <code>-O application=ssh:xpscapes</code>. OpenSSH creates a file called a key handle. The client uses that
+              file to ask the device to sign.
             </p>
             <p>
               If you want to add a post-quantum signature,{' '}
