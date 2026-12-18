@@ -4,31 +4,10 @@ import {
   generateNodeKeyPair,
   signNodeChallenge,
 } from '../../../../../node/src/modules/operator/_domain/node-identity.ts'
-import { signedStatement, jsonFile } from '../../../lib/testing/statement.mjs'
+import { directoryFiles, iso, jsonFile } from '../../../lib/testing/statement.mjs'
 import { archive, iris } from '../../docs/_domain/iris.ts'
 import sample from '../../docs/_domain/sample.json' with { type: 'json' }
 import { recover, verifyRegistry } from './recovery.ts'
-
-const iso = (offset) => new Date(Date.now() + offset).toISOString()
-
-async function directoryFiles(entries, overrides = {}, project = 'registry:nodes') {
-  return signedStatement(project, 'statements/nodes.json', (person) => ({
-    v: 1,
-    kind: 'node-registry',
-    sequence: 0,
-    issued: iso(-60000),
-    expires: iso(120000),
-    nodes: entries.map((entry) => ({
-      roles: ['mirror'],
-      operator: person,
-      region: 'Test',
-      since: iso(-50000),
-      expires: iso(60000),
-      ...entry,
-    })),
-    ...overrides,
-  }))
-}
 
 const machines = ['first', 'second', 'third'].map((name) => {
   const { material } = generateNodeKeyPair()

@@ -46,3 +46,24 @@ export async function signedStatement(project, path, statement, branch = 'main')
   }
   return { file: new File([data], 'description.scape'), trust: jsonFile(trust), proof: jsonFile(proof) }
 }
+
+export const iso = (offset) => new Date(Date.now() + offset).toISOString()
+
+export async function directoryFiles(entries, overrides = {}, project = 'registry:nodes') {
+  return signedStatement(project, 'statements/nodes.json', (person) => ({
+    v: 1,
+    kind: 'node-registry',
+    sequence: 0,
+    issued: iso(-60000),
+    expires: iso(120000),
+    nodes: entries.map((entry) => ({
+      roles: ['mirror'],
+      operator: person,
+      region: 'Test',
+      since: iso(-50000),
+      expires: iso(60000),
+      ...entry,
+    })),
+    ...overrides,
+  }))
+}
