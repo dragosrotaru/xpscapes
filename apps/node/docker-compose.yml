@@ -10,9 +10,12 @@ services:
       XPS_NODE_PORT: '4180'
       XPS_NODE_ORIGIN: '${XPS_NODE_ORIGIN:-http://127.0.0.1:4180}'
       XPS_NODE_DATA: '/data'
+      XPS_NODE_KEY_PATH: '/keys/node-key.pem'
     volumes:
       - xpscapes-node-data:/data
+      - xpscapes-node-keys:/keys
     restart: unless-stopped
 
 volumes:
   xpscapes-node-data:
+  xpscapes-node-keys:

@@ -144,14 +144,35 @@ describe('Wave 3B-2 node cryptographic identity (nodeKey), liveness challenge, o
     const validBytes = encodeRecord({
       v: 1,
       kind: 'node-operator',
+      sequence: 0,
+      previous: null,
       nodeKey: node.nodeKey,
       originHint: node.origin,
       operator: opPerson,
-      roles: ['git', 'releases', 'expressions', 'vault'],
+      roles: ['seed', 'git', 'releases', 'expressions', 'vault'],
       region: 'us-east',
       since: now.toISOString(),
       expires: new Date(now.getTime() + 90 * 86_400_000).toISOString(),
     })
+
+    // Strict verify-before-parse: unparseable garbage with forged signature MUST fail with 403 (not 400 parse error)!
+    const garbageBytes = new Uint8Array([0xff, 0x00, 0x01, 0xfe])
+    expect(
+      (
+        await fetch(`${node.url}/api/v1/operator`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            recordBytesBase64: encodeBase64(garbageBytes),
+            signer: {
+              key: opSk.publicKey,
+              keylog: opHead,
+              signature: '-----BEGIN SSH SIGNATURE-----\nnot-valid\n-----END SSH SIGNATURE-----',
+            },
+          }),
+        })
+      ).status,
+    ).toBe(403)
 
     // Forged signer key -> 403
     const imposter = testKey('sk-ed25519')
@@ -176,6 +197,8 @@ describe('Wave 3B-2 node cryptographic identity (nodeKey), liveness challenge, o
     const expiredBytes = encodeRecord({
       v: 1,
       kind: 'node-operator',
+      sequence: 0,
+      previous: null,
       nodeKey: node.nodeKey,
       originHint: node.origin,
       operator: opPerson,
@@ -218,13 +241,74 @@ describe('Wave 3B-2 node cryptographic identity (nodeKey), liveness challenge, o
 
     const getRes = await fetch(`${node.url}/api/v1/operator`)
     expect(getRes.status).toBe(200)
-    const stored = (await getRes.json()) as { record: { operator: string; nodeKey: string; region: string } }
+    const stored = (await getRes.json()) as {
+      id: string
+      record: { sequence: number; operator: string; nodeKey: string; region: string }
+    }
+    expect(stored.record.sequence).toBe(0)
     expect(stored.record.operator).toBe(opPerson)
     expect(stored.record.nodeKey).toBe(node.nodeKey)
     expect(stored.record.region).toBe('us-east')
 
-    const health = (await (await fetch(`${node.url}/api/v1/health`)).json()) as { operator: string | null }
-    expect(health.operator).toBe(opPerson)
+    // Monotonic sequence enforcement (FACT-10): replaying seq 0 MUST fail (409), while seq 1 chained onto seq 0 succeeds (201)!
+    expect(
+      (
+        await fetch(`${node.url}/api/v1/operator`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            recordBytesBase64: encodeBase64(validBytes),
+            signer: {
+              key: opSk.publicKey,
+              keylog: opHead,
+              signature: opSk.sign(validBytes, NODE_OPERATOR_NAMESPACE),
+            },
+          }),
+        })
+      ).status,
+    ).toBe(409)
+
+    const seq1Bytes = encodeRecord({
+      v: 1,
+      kind: 'node-operator',
+      sequence: 1,
+      previous: stored.id,
+      nodeKey: node.nodeKey,
+      originHint: node.origin,
+      operator: opPerson,
+      roles: ['seed', 'git', 'releases', 'expressions', 'vault', 'mirror'],
+      region: 'us-east',
+      since: now.toISOString(),
+      expires: new Date(now.getTime() + 120 * 86_400_000).toISOString(),
+    })
+    expect(
+      (
+        await fetch(`${node.url}/api/v1/operator`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            recordBytesBase64: encodeBase64(seq1Bytes),
+            signer: {
+              key: opSk.publicKey,
+              keylog: opHead,
+              signature: opSk.sign(seq1Bytes, NODE_OPERATOR_NAMESPACE),
+            },
+          }),
+        })
+      ).status,
+    ).toBe(201)
+
+    // DR-11: Missing /keys file when an operator statement already exists MUST refuse silent regeneration!
+    const lostKeyData = join(workDir, 'operator-node')
+    await node.stop()
+    await expect(
+      startNode({
+        dataDir: lostKeyData,
+        nodeKeyPath: join(workDir, 'missing-key-never-created.pem'),
+        host: '127.0.0.1',
+        port: 0,
+      }),
+    ).rejects.toThrow(/missing.*already binds/)
   })
 
   it('parses peer lists cleanly and isolates failing peers during scheduled mirror cycles', async () => {

@@ -15,7 +15,7 @@ vi.setConfig({ testTimeout: 20_000 })
 
 import { startNode, type RunningNode } from './app.ts'
 import { encodeBase64 } from './lib/http.ts'
-import { parseAndCheckNodeRegistry } from './modules/registry/_domain/registry.ts'
+import { parseAndCheckNodeRegistry, verifySignedNodeRegistryRelease } from './modules/registry/_domain/registry.ts'
 import { candidatesFromRegistry, LayeredCasResolver } from './modules/registry/_services/resolver.ts'
 import { computePolicyId, REPO_CREATE_NAMESPACE } from './modules/repos/_domain/policy.ts'
 
@@ -86,6 +86,118 @@ describe('Wave 3B-2 Signed Node Registry strict expiry and Layered Verifying CAS
       new Date('2026-12-18T00:00:00.000Z'),
     )
     expect(expired.status).toBe('expired')
+
+    // DR-2: Future-dated registry stretching validity past 180 days MUST be rejected!
+    expect(() =>
+      parseAndCheckNodeRegistry(
+        {
+          v: 1,
+          kind: 'node-registry',
+          sequence: 1,
+          issued: '2027-06-01T00:00:00.000Z',
+          expires: '2027-11-01T00:00:00.000Z',
+          nodes: [
+            {
+              nodeKey: node.nodeKey,
+              originHint: node.origin,
+              operator: checked.state.person,
+              roles: ['seed', 'mirror'],
+              region: 'us-east',
+              since: '2027-06-01T00:00:00.000Z',
+              expires: '2027-11-01T00:00:00.000Z',
+            },
+          ],
+        },
+        new Date('2026-12-18T00:00:00.000Z'),
+      ),
+    ).toThrow(/in the future/)
+
+    // FACT-2: Real end-to-end cryptographic verification of a signed `.scape` Node Registry release!
+    const now = new Date('2026-12-18T00:00:00.000Z')
+    const future = new Date(now.getTime() + 90 * 86_400_000).toISOString()
+    const nodesJson = JSON.stringify({
+      v: 1,
+      kind: 'node-registry',
+      sequence: 0,
+      issued: now.toISOString(),
+      expires: future,
+      nodes: [
+        {
+          nodeKey: node.nodeKey,
+          originHint: node.origin,
+          operator: checked.state.person,
+          roles: ['seed', 'mirror'],
+          region: 'us-east',
+          since: now.toISOString(),
+          expires: future,
+        },
+      ],
+    })
+    const enc = new TextEncoder()
+    const regPkg = await pack(
+      new Map([
+        ['scape.pal', enc.encode('(scape "Node Registry" :language 2)\n')],
+        ['statements/nodes.json', enc.encode(nodesJson)],
+      ]),
+    )
+    const regPolicyBase = { owners: [checked.state.person], threshold: 1 }
+    const regPolicy = { id: await computePolicyId(regPolicyBase), ...regPolicyBase }
+    const regRelBytes = encodeRelease({
+      v: 1,
+      kind: 'release',
+      project: 'registry:nodes',
+      branch: 'main',
+      commit: { algorithm: 'sha1', id: 'a'.repeat(40) },
+      manifest: regPkg.id,
+      previous: null,
+      sequence: 0,
+      policy: regPolicy.id,
+      signers: [{ person: checked.state.person, keylog: checked.state.head }],
+    })
+    const regSigs = [
+      { person: checked.state.person, key: opSk.publicKey, signature: opSk.sign(regRelBytes, RELEASE_NAMESPACE) },
+    ]
+    const logs = new Map([[checked.state.person, checked.state]])
+    const verifiedReg = await verifySignedNodeRegistryRelease({
+      packageBytes: regPkg.data,
+      releaseRecordBytes: regRelBytes,
+      signatures: regSigs,
+      policy: regPolicy,
+      logs,
+      expectedProject: 'registry:nodes',
+      expectedBranch: 'main',
+      now,
+    })
+    expect(verifiedReg.status).toBe('active')
+    expect(verifiedReg.releaseSequence).toBe(0)
+
+    // Rollback against a newer checkpoint (seq 1) MUST fail!
+    await expect(
+      verifySignedNodeRegistryRelease({
+        packageBytes: regPkg.data,
+        releaseRecordBytes: regRelBytes,
+        signatures: regSigs,
+        policy: regPolicy,
+        logs,
+        checkpoint: { id: 'stmt1:' + '9'.repeat(64), sequence: 1 },
+        now,
+      }),
+    ).rejects.toThrow(/rollback/)
+
+    // Forged signature MUST fail!
+    const rogue = testKey('sk-ed25519')
+    await expect(
+      verifySignedNodeRegistryRelease({
+        packageBytes: regPkg.data,
+        releaseRecordBytes: regRelBytes,
+        signatures: [
+          { person: checked.state.person, key: rogue.publicKey, signature: rogue.sign(regRelBytes, RELEASE_NAMESPACE) },
+        ],
+        policy: regPolicy,
+        logs,
+        now,
+      }),
+    ).rejects.toThrow(/verification failed/)
 
     const resolver = new LayeredCasResolver({ cacheDir: join(workDir, 'priv-cache') })
     await expect(
@@ -298,7 +410,7 @@ describe('Wave 3B-2 Signed Node Registry strict expiry and Layered Verifying CAS
       expect(regCheck.status).toBe('active')
       if (regCheck.status !== 'active') return
 
-      const resolver = new LayeredCasResolver({ cacheDir: join(workDir, 'cas-cache') })
+      const resolver = new LayeredCasResolver({ cacheDir: join(workDir, 'cas-cache'), fanoutK: 1 })
       const candidates = [{ origin: badPkgUrl }, ...candidatesFromRegistry(regCheck.activeNodes)]
       const firstHit = await resolver.resolvePublicExpression(glowId, candidates)
       expect(firstHit.source).toBe('remote-node')
@@ -311,12 +423,35 @@ describe('Wave 3B-2 Signed Node Registry strict expiry and Layered Verifying CAS
       expect(cachedHit.source).toBe('local-cache')
       expect(cachedHit.manifest).toBe(pkg.id)
 
-      // closure2: ID also resolves & verifies cleanly across Node 2 failover!
-      const v2Hit = await resolver.resolvePublicExpression(glowV2Id, candidatesFromRegistry(regCheck.activeNodes))
-      expect(v2Hit.source).toBe('remote-node')
-      expect(v2Hit.nodeOrigin).toBe(node2.origin)
-      expect(v2Hit.nodeKeyVerified).toBe(true)
-      expect(v2Hit.manifest).toBe(pkg.id)
+      // Hedged Parallel K=3 escapes a 1500ms tarpit primary in ~150ms via backup mirror!
+      const tarpitServer = createServer((_req, res) => {
+        setTimeout(() => {
+          if (!res.writableEnded) res.writeHead(504).end('slow')
+        }, 1500)
+      })
+      await new Promise<void>((resolve) => tarpitServer.listen(0, '127.0.0.1', () => resolve()))
+      const tarpitUrl = `http://127.0.0.1:${(tarpitServer.address() as AddressInfo).port}`
+      try {
+        const hedgedResolver = new LayeredCasResolver({
+          cacheDir: join(workDir, 'hedged-cache'),
+          fanoutK: 3,
+          hedgeDelayMs: 80,
+          timeoutMs: 2000,
+        })
+        const t0 = Date.now()
+        const v2Hit = await hedgedResolver.resolvePublicExpression(glowV2Id, [
+          { origin: tarpitUrl },
+          ...candidatesFromRegistry(regCheck.activeNodes),
+        ])
+        const elapsed = Date.now() - t0
+        expect(v2Hit.source).toBe('remote-node')
+        expect(v2Hit.nodeOrigin).toBe(node2.origin)
+        expect(v2Hit.nodeKeyVerified).toBe(true)
+        expect(v2Hit.manifest).toBe(pkg.id)
+        expect(elapsed).toBeLessThan(900)
+      } finally {
+        await new Promise<void>((resolve) => tarpitServer.close(() => resolve()))
+      }
     } finally {
       await new Promise<void>((resolve) => badPkgServer.close(() => resolve()))
     }

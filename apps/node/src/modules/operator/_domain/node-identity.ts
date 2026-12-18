@@ -17,9 +17,17 @@ import { assertHumanHardwareDevice, PERSON_ID_RE } from '../../identities/_domai
 export const NODE_KEY_PREFIX = 'nodekey1:'
 export const NODE_KEY_RE = /^nodekey1:[0-9a-f]{64}$/
 export const NODE_OPERATOR_NAMESPACE = 'xpscapes-node-operator@1'
+/** Explicit domain separation prefix prepended to csexp1 challenge bytes before Ed25519 signing. */
+export const NODE_CHALLENGE_DOMAIN = 'xpscapes-node-challenge@1\0'
+export const MAX_OPERATOR_SPAN_MS = 180 * 86_400_000
+export const MAX_OPERATOR_CLOCK_SKEW_MS = 15 * 60 * 1000
+
 const NONCE_RE = /^[A-Za-z0-9_-]{16,128}$/
 const ISO_TIME_RE = /T.*(?:Z|[+-][0-9]{2}:[0-9]{2})$/
-const ALLOWED_ROLES = new Set(['git', 'releases', 'expressions', 'vault', 'mirror'])
+const STMT_ID_RE = /^stmt1:[0-9a-f]{64}$/
+
+/** Unified role vocabulary shared between `xpscapes-node-operator@1` and `statements/nodes.json`. */
+export const ALLOWED_NODE_ROLES = new Set(['seed', 'git', 'releases', 'expressions', 'vault', 'mirror'])
 
 export type NodeKeyMaterial = {
   readonly nodeKey: string
@@ -38,7 +46,10 @@ export type NodeChallengeResponse = {
 export type NodeOperatorRecord = {
   readonly v: 1
   readonly kind: 'node-operator'
+  readonly sequence: number
+  readonly previous: string | null
   readonly nodeKey: string
+  readonly replaces?: string
   readonly originHint: string
   readonly operator: string
   readonly roles: readonly string[]
@@ -91,7 +102,15 @@ export function loadNodeKeyFromPem(privateKeyPem: string): NodeKeyMaterial {
   }
 }
 
-/** Signs a fresh client challenge nonce proving live possession of `material.privateKey` for `nodeKey`. */
+function challengeSigningPayload(recordBytes: Uint8Array): Buffer {
+  return Buffer.concat([Buffer.from(NODE_CHALLENGE_DOMAIN, 'utf8'), Buffer.from(recordBytes)])
+}
+
+/**
+ * Signs a fresh client challenge nonce proving live possession of `material.privateKey` for `nodeKey`
+ * and `origin`. Note: this proves key liveness for the endpoint, NOT integrity of subsequent unsigned
+ * GET responses (which callers MUST always verify independently via manifest/closure/release proofs).
+ */
 export function signNodeChallenge(
   material: NodeKeyMaterial,
   options: { nonce: string; origin: string; now?: Date },
@@ -107,7 +126,7 @@ export function signNodeChallenge(
     nonce: options.nonce,
     issued: (options.now ?? new Date()).toISOString(),
   })
-  const sig = sign(null, Buffer.from(recordBytes), material.privateKey)
+  const sig = sign(null, challengeSigningPayload(recordBytes), material.privateKey)
   return {
     nodeKey: material.nodeKey,
     publicKeySpkiBase64: material.publicKeySpkiBase64,
@@ -116,7 +135,10 @@ export function signNodeChallenge(
   }
 }
 
-/** Verifies a node's fresh challenge signature against an expected `nodeKey` (e.g. from the Node Registry). */
+/**
+ * Verifies a node's domain-separated Ed25519 challenge signature over `NODE_CHALLENGE_DOMAIN || csexp1(record)`
+ * strictly before parsing the record body.
+ */
 export function verifyNodeChallengeResponse(
   response: NodeChallengeResponse,
   options: {
@@ -138,7 +160,7 @@ export function verifyNodeChallengeResponse(
   if (pubKey.asymmetricKeyType !== 'ed25519') {
     throw new Error('Node challenge key must be Ed25519.')
   }
-  if (!verify(null, Buffer.from(recordBytes), pubKey, Buffer.from(sigBytes))) {
+  if (!verify(null, challengeSigningPayload(recordBytes), pubKey, Buffer.from(sigBytes))) {
     throw new Error('Node challenge Ed25519 signature verification failed.')
   }
   const parsed = decodeRecord(recordBytes)
@@ -178,16 +200,19 @@ export function verifyNodeChallengeResponse(
 
 /**
  * Cryptographically verifies an operator's hardware-signed `xpscapes-node-operator@1` statement
- * binding `nodeKey` to `originHint` under `operatorState`.
+ * using STRICT VERIFY-BEFORE-PARSE: verifies the SSHSIG hardware signature over raw `recordBytes`
+ * FIRST, then decodes fields, checks `operator` key-log authorization, and enforces monotonic
+ * `sequence`/`previous` chaining + 180-day expiry cap.
  */
 export async function verifyNodeOperatorStatement(
   raw: unknown,
   options: {
     expectedNodeKey?: string
+    previousStatement?: { readonly id: string; readonly sequence: number; readonly operator: string } | null
     verifyOperator: (person: string) => Promise<{ state: LogState } | null>
     now?: Date
   },
-): Promise<{ record: NodeOperatorRecord; statement: SignedNodeOperatorStatement }> {
+): Promise<{ id: string; record: NodeOperatorRecord; statement: SignedNodeOperatorStatement }> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new HttpError(400, 'Expected operator statement object with recordBytesBase64 and signer.')
   }
@@ -201,6 +226,27 @@ export async function verifyNodeOperatorStatement(
   }
 
   const recordBytes = decodeBase64Strict(obj.recordBytesBase64, 32 * 1024)
+  let normalizedKey: string
+  let keyBlob: Uint8Array
+  try {
+    normalizedKey = keyLine(signer.key)
+    keyBlob = readPublicKey(normalizedKey).blob
+  } catch {
+    throw new HttpError(400, 'Invalid signer public key in node-operator statement.')
+  }
+
+  // STRICT VERIFY-BEFORE-PARSE: check cryptographic SSHSIG signature over raw bytes BEFORE decodeRecord!
+  const sigCheck = await verifySignature(signer.signature, recordBytes, {
+    namespace: NODE_OPERATOR_NAMESPACE,
+    key: keyBlob,
+    application: XPSCAPES_APPLICATIONS,
+    present: true,
+    verified: true,
+  })
+  if (sigCheck.status !== 'valid') {
+    throw new HttpError(403, `node-operator signature invalid: ${sigCheck.reason ?? sigCheck.status}`)
+  }
+
   let parsed: unknown
   try {
     parsed = decodeRecord(recordBytes)
@@ -211,18 +257,51 @@ export async function verifyNodeOperatorStatement(
     throw new HttpError(400, 'node-operator record must be a canonical map.')
   }
   const r = parsed as Record<string, unknown>
-  const expectedKeys = ['v', 'kind', 'nodeKey', 'originHint', 'operator', 'roles', 'region', 'since', 'expires']
-  if (Object.keys(r).length !== expectedKeys.length || !expectedKeys.every((k) => Object.hasOwn(r, k))) {
-    throw new HttpError(400, 'node-operator record must contain exact required fields.')
+  const requiredKeys = [
+    'v',
+    'kind',
+    'sequence',
+    'previous',
+    'nodeKey',
+    'originHint',
+    'operator',
+    'roles',
+    'region',
+    'since',
+    'expires',
+  ]
+  const allowedKeys = new Set([...requiredKeys, 'replaces'])
+  for (const key of Object.keys(r)) {
+    if (!allowedKeys.has(key)) throw new HttpError(400, `Unexpected field in node-operator record: ${key}`)
+  }
+  for (const key of requiredKeys) {
+    if (!Object.hasOwn(r, key)) throw new HttpError(400, `Missing required field in node-operator record: ${key}`)
   }
   if (r.v !== 1 || r.kind !== 'node-operator') {
     throw new HttpError(400, 'Expected v:1 and kind:"node-operator".')
+  }
+  if (typeof r.sequence !== 'number' || !Number.isSafeInteger(r.sequence) || r.sequence < 0) {
+    throw new HttpError(400, 'node-operator sequence must be a non-negative integer.')
+  }
+  if (r.sequence === 0) {
+    if (r.previous !== null) {
+      throw new HttpError(400, 'node-operator sequence 0 must have previous: null.')
+    }
+  } else if (typeof r.previous !== 'string' || !STMT_ID_RE.test(r.previous)) {
+    throw new HttpError(400, 'node-operator sequence > 0 must reference previous stmt1:<64 hex>.')
   }
   if (typeof r.nodeKey !== 'string' || !NODE_KEY_RE.test(r.nodeKey)) {
     throw new HttpError(400, 'Invalid nodeKey in node-operator record.')
   }
   if (options.expectedNodeKey && r.nodeKey !== options.expectedNodeKey) {
     throw new HttpError(400, `node-operator statement nodeKey does not match this node (${options.expectedNodeKey}).`)
+  }
+  let replaces: string | undefined
+  if (r.replaces !== undefined) {
+    if (typeof r.replaces !== 'string' || !NODE_KEY_RE.test(r.replaces) || r.replaces === r.nodeKey) {
+      throw new HttpError(400, 'Invalid replaces nodeKey in node-operator record.')
+    }
+    replaces = r.replaces
   }
   if (typeof r.originHint !== 'string') {
     throw new HttpError(400, 'Missing originHint in node-operator record.')
@@ -241,7 +320,7 @@ export async function verifyNodeOperatorStatement(
   }
   const roles: string[] = []
   for (const role of r.roles) {
-    if (typeof role !== 'string' || !ALLOWED_ROLES.has(role)) {
+    if (typeof role !== 'string' || !ALLOWED_NODE_ROLES.has(role)) {
       throw new HttpError(400, `Unknown node role: ${String(role)}`)
     }
     roles.push(role)
@@ -263,22 +342,25 @@ export async function verifyNodeOperatorStatement(
     throw new HttpError(400, 'Invalid ISO-8601 since or expires timestamp in node-operator record.')
   }
   const now = options.now ?? new Date()
-  if (Date.parse(r.expires) <= Date.parse(r.since)) {
+  const nowMs = now.getTime()
+  const sinceMs = Date.parse(r.since)
+  const expiresMs = Date.parse(r.expires)
+  if (sinceMs > nowMs + MAX_OPERATOR_CLOCK_SKEW_MS) {
+    throw new HttpError(400, 'node-operator since timestamp is in the future.')
+  }
+  if (expiresMs <= sinceMs) {
     throw new HttpError(400, 'node-operator expires must be strictly after since.')
   }
-  if (Date.parse(r.expires) <= now.getTime()) {
+  if (expiresMs - sinceMs > MAX_OPERATOR_SPAN_MS || expiresMs - nowMs > MAX_OPERATOR_SPAN_MS) {
+    throw new HttpError(400, 'node-operator validity window exceeds 180 days.')
+  }
+  if (expiresMs <= nowMs) {
     throw new HttpError(400, 'node-operator statement is expired.')
   }
 
   const operatorVerified = await options.verifyOperator(r.operator)
   if (!operatorVerified) {
     throw new HttpError(403, 'Operator identity key log is not registered on this node.')
-  }
-  let normalizedKey: string
-  try {
-    normalizedKey = keyLine(signer.key)
-  } catch {
-    throw new HttpError(400, 'Invalid signer public key in node-operator statement.')
   }
   const stmtId = await recordId('stmt1', recordBytes)
   const deviceCheck = signerAt(operatorVerified.state, signer.keylog, normalizedKey, stmtId)
@@ -287,22 +369,29 @@ export async function verifyNodeOperatorStatement(
   }
   assertHumanHardwareDevice(operatorVerified.state, signer.keylog, normalizedKey)
 
-  const sigCheck = await verifySignature(signer.signature, recordBytes, {
-    namespace: NODE_OPERATOR_NAMESPACE,
-    key: readPublicKey(normalizedKey).blob,
-    application: XPSCAPES_APPLICATIONS,
-    present: true,
-    verified: true,
-  })
-  if (sigCheck.status !== 'valid') {
-    throw new HttpError(403, `node-operator signature invalid: ${sigCheck.reason ?? sigCheck.status}`)
+  if (options.previousStatement) {
+    if (r.operator !== options.previousStatement.operator) {
+      throw new HttpError(403, 'Cannot replace registered node operator with a different operator identity.')
+    }
+    if (r.sequence !== options.previousStatement.sequence + 1 || r.previous !== options.previousStatement.id) {
+      throw new HttpError(
+        409,
+        `node-operator sequence conflict: expected sequence ${options.previousStatement.sequence + 1} with previous ${options.previousStatement.id}.`,
+      )
+    }
+  } else if (r.sequence !== 0 || r.previous !== null) {
+    throw new HttpError(409, 'First node-operator statement must have sequence 0 and previous: null.')
   }
 
   return {
+    id: stmtId,
     record: {
       v: 1,
       kind: 'node-operator',
+      sequence: r.sequence,
+      previous: r.previous,
       nodeKey: r.nodeKey,
+      ...(replaces ? { replaces } : {}),
       originHint: normalizedHint,
       operator: r.operator,
       roles,

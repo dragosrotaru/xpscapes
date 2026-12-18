@@ -254,6 +254,8 @@ describe('Wave 3C-3 Friend Hosting Grants (xpscapes-host-grant@1) & serialized p
     const opRecordBytes = encodeRecord({
       v: 1,
       kind: 'node-operator',
+      sequence: 0,
+      previous: null,
       nodeKey: node.nodeKey,
       originHint: node.origin,
       operator: operator.person,

@@ -14,6 +14,7 @@ import {
 } from '../_domain/node-identity.ts'
 
 export type StoredOperatorStatement = {
+  readonly id: string
   readonly record: NodeOperatorRecord
   readonly statement: SignedNodeOperatorStatement
   readonly savedAt: string
@@ -21,8 +22,8 @@ export type StoredOperatorStatement = {
 
 /**
  * Manages the node's cryptographic Ed25519 identity (`nodeKey`, stored strictly OUTSIDE `dataDir` so backups
- * never export the private key), signs fresh liveness challenges, and stores/serves the operator's signed
- * `xpscapes-node-operator@1` attestation.
+ * never export the private key), signs fresh domain-separated liveness challenges, and stores/serves the
+ * operator's monotonically chained hardware-signed `xpscapes-node-operator@1` statement.
  */
 export class OperatorService {
   readonly keyPath: string
@@ -41,19 +42,27 @@ export class OperatorService {
     this.keyPath = chosenKeyPath
     this.identities = options.identities
 
+    const opDir = join(absData, 'operator')
+    ensureDir(opDir)
+    this.statementFile = join(opDir, 'statement.json')
+
+    const existingStmt = readJsonOrNull<StoredOperatorStatement>(this.statementFile)
+
     if (existsSync(this.keyPath)) {
       const pem = readFileSync(this.keyPath, 'utf8')
       this.material = loadNodeKeyFromPem(pem)
     } else {
+      // DR-11: Refuse silent key regeneration when this dataDir already has a bound operator statement!
+      if (existingStmt) {
+        throw new Error(
+          `Node private key file ${this.keyPath} is missing, but ${this.statementFile} already binds this node to ${existingStmt.record.nodeKey}. Restore /keys before restarting, or explicitly rotate via a signed replacement operator statement.`,
+        )
+      }
       ensureDir(dirname(this.keyPath))
       const generated = generateNodeKeyPair()
       writeBytesAtomic(this.keyPath, Buffer.from(generated.privateKeyPem, 'utf8'), 0o600)
       this.material = generated.material
     }
-
-    const opDir = join(absData, 'operator')
-    ensureDir(opDir)
-    this.statementFile = join(opDir, 'statement.json')
   }
 
   get nodeKey(): string {
@@ -69,15 +78,25 @@ export class OperatorService {
   }
 
   getOperatorStatement(): StoredOperatorStatement | null {
-    return readJsonOrNull<StoredOperatorStatement>(this.statementFile)
+    const stored = readJsonOrNull<StoredOperatorStatement>(this.statementFile)
+    if (!stored) return null
+    if (stored.record.nodeKey !== this.nodeKey) {
+      return null
+    }
+    return stored
   }
 
   async setOperatorStatement(raw: unknown): Promise<StoredOperatorStatement> {
+    const existing = readJsonOrNull<StoredOperatorStatement>(this.statementFile)
     const verified = await verifyNodeOperatorStatement(raw, {
       expectedNodeKey: this.nodeKey,
+      previousStatement: existing
+        ? { id: existing.id, sequence: existing.record.sequence, operator: existing.record.operator }
+        : null,
       verifyOperator: (person) => this.identities.verifyStored(person),
     })
     const stored: StoredOperatorStatement = {
+      id: verified.id,
       record: verified.record,
       statement: verified.statement,
       savedAt: new Date().toISOString(),
