@@ -15,7 +15,10 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 vi.setConfig({ testTimeout: 20_000 })
 import { startNode, type RunningNode } from './app.ts'
 import { createNodeBackup, restoreNodeBackup, verifyNodeBackup } from './modules/backup/_services/backup-service.ts'
+import { NODE_OPERATOR_NAMESPACE } from './modules/operator/_domain/node-identity.ts'
+import { NODE_TOMBSTONE_NAMESPACE } from './modules/operator/_domain/tombstone.ts'
 import { REPO_CREATE_NAMESPACE } from './modules/repos/_domain/policy.ts'
+import { deriveVenueIdFromGenesis, VENUE_NAMESPACE } from './modules/venues/_domain/venue.ts'
 
 const execFileAsync = promisify(execFile)
 const encodeB64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64')
@@ -327,6 +330,247 @@ describe('node expressions ?summary=1 and SHA-256 verified backup/restore', () =
       expect(syncedAll.results[0]?.syncedReleases).toBe(1)
     } finally {
       await peerMirror.stop()
+    }
+  })
+
+  it('enforces HG-10 tombstone survival across pre-tombstone /data backup restore, DR-11 missing-key startup refusal, and backup.ts CLI', async () => {
+    const drillDir = mkdtempSync(join(tmpdir(), 'xps-node-dr-'))
+    const keysDir = join(drillDir, 'keys')
+    const dataDir = join(drillDir, 'data')
+    const keyPath = join(keysDir, 'node-key.pem')
+    let live: RunningNode | null = null
+    let rebooted: RunningNode | null = null
+
+    try {
+      const opSk = testKey('sk-ed25519')
+      const opEntry0 = await inception([opSk], [testKey('sk-ed25519')], ['sk-ssh-ed25519@openssh.com'])
+      const enc = new TextEncoder()
+
+      live = await startNode({
+        dataDir,
+        nodeKeyPath: keyPath,
+        host: '127.0.0.1',
+        port: 0,
+        requireHardware: true,
+      })
+
+      const regRes = await fetch(`${live.url}/api/v1/identities`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ log: [{ bytes: encodeB64(opEntry0.bytes), signatures: opEntry0.signatures }] }),
+      })
+      expect(regRes.status).toBe(201)
+      const { person: opPerson, head: opHead } = (await regRes.json()) as { person: string; head: string }
+
+      // Bind operator statement (creates /data/operator/statement.json + external /keys pins)
+      const opStmtBytes = encodeRecord({
+        v: 1,
+        kind: 'node-operator',
+        sequence: 0,
+        previous: null,
+        nodeKey: live.nodeKey,
+        originHint: live.origin,
+        operator: opPerson,
+        roles: ['mirror', 'releases'],
+        region: 'test',
+        since: new Date(Date.now() - 60_000).toISOString(),
+        expires: new Date(Date.now() + 90 * 86_400_000).toISOString(),
+      })
+      expect(
+        (
+          await fetch(`${live.url}/api/v1/operator`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              recordBytesBase64: encodeB64(opStmtBytes),
+              signer: {
+                key: opSk.publicKey,
+                keylog: opHead,
+                signature: opSk.sign(opStmtBytes, NODE_OPERATOR_NAMESPACE),
+              },
+            }),
+          })
+        ).status,
+      ).toBe(201)
+
+      // Create repo, vault ciphertext blob, and curated venue BEFORE taking backup
+      const policy = { id: await policyId({ owners: [opPerson], threshold: 1 }), owners: [opPerson], threshold: 1 }
+      const repoBytes = encodeRecord({
+        v: 1,
+        kind: 'repo-create',
+        node: live.origin,
+        issued: new Date().toISOString(),
+        name: 'doomed',
+        owner: opPerson,
+        branch: 'main',
+        project: 'project1:' + 'c'.repeat(64),
+        releaseBranch: 'branch1:' + 'd'.repeat(64),
+        policy,
+      })
+      expect(
+        (
+          await fetch(`${live.url}/api/v1/repos`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              recordBytesBase64: encodeB64(repoBytes),
+              signer: { key: opSk.publicKey, keylog: opHead, signature: opSk.sign(repoBytes, REPO_CREATE_NAMESPACE) },
+            }),
+          })
+        ).status,
+      ).toBe(201)
+
+      const kp = generateVaultKeyPair()
+      const sealed = sealVaultObject(enc.encode('tombstone-test'), [kp.publicKey])
+      const putRec = encodeRecord({
+        v: 1,
+        kind: 'vault-put',
+        node: live.origin,
+        owner: opPerson,
+        ids: [sealed.ciphertextId],
+        issued: new Date().toISOString(),
+        expires: new Date(Date.now() + 60_000).toISOString(),
+      })
+      const auth = encodeB64(
+        enc.encode(
+          JSON.stringify({
+            recordBytesBase64: encodeB64(putRec),
+            signer: { key: opSk.publicKey, keylog: opHead, signature: opSk.sign(putRec, 'xpscapes-vault-put@1') },
+          }),
+        ),
+      )
+      expect(
+        (
+          await fetch(`${live.url}/api/v1/vault/${encodeURIComponent(sealed.ciphertextId)}`, {
+            method: 'PUT',
+            headers: { 'X-XP-Auth': auth },
+            body: Buffer.from(sealed.ciphertextBlob),
+          })
+        ).status,
+      ).toBe(201)
+
+      const venueBytes = encodeRecord({
+        v: 1,
+        kind: 'venue',
+        venue: null,
+        sequence: 0,
+        previous: null,
+        curator: opPerson,
+        title: 'Doomed Venue',
+        description: 'Will be tombstoned.',
+        maxPerAuthor: 1,
+        items: [],
+        issued: new Date().toISOString(),
+        expires: new Date(Date.now() + 10 * 86_400_000).toISOString(),
+      })
+      const venueId = deriveVenueIdFromGenesis(venueBytes)
+      expect(
+        (
+          await fetch(`${live.url}/api/v1/venues`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              recordBytesBase64: encodeB64(venueBytes),
+              signer: { key: opSk.publicKey, keylog: opHead, signature: opSk.sign(venueBytes, VENUE_NAMESPACE) },
+            }),
+          })
+        ).status,
+      ).toBe(201)
+
+      // Snapshot /data via the documented backup.ts CLI tool BEFORE tombstones exist
+      const cliBackupDir = join(drillDir, 'cli-backup')
+      const createOut = execFileSync(
+        process.execPath,
+        [join(import.meta.dirname, 'tools', 'backup.ts'), 'create', dataDir, cliBackupDir],
+        { encoding: 'utf8' },
+      )
+      const createdManifest = JSON.parse(createOut) as { fileCount: number; files: Array<{ path: string }> }
+      expect(createdManifest.fileCount).toBeGreaterThan(3)
+      // /keys private key and external pins MUST NEVER enter a /data backup!
+      expect(createdManifest.files.some((f) => f.path.includes('node-key.pem') || f.path.includes('pins.json'))).toBe(
+        false,
+      )
+      const verifyOut = execFileSync(
+        process.execPath,
+        [join(import.meta.dirname, 'tools', 'backup.ts'), 'verify', cliBackupDir],
+        { encoding: 'utf8' },
+      )
+      expect((JSON.parse(verifyOut) as { ok: boolean }).ok).toBe(true)
+
+      // Issue 3 chained operator tombstones (repo, vault, venue) stored in external /keys pins
+      let prevTomb: string | null = null
+      const targets: Array<{ kind: 'repo' | 'vault' | 'venue'; id: string }> = [
+        { kind: 'repo', id: 'doomed' },
+        { kind: 'vault', id: sealed.ciphertextId },
+        { kind: 'venue', id: venueId },
+      ]
+      for (const [seq, target] of targets.entries()) {
+        const tombBytes = encodeRecord({
+          v: 1,
+          kind: 'node-tombstone',
+          sequence: seq,
+          previous: prevTomb,
+          nodeKey: live.nodeKey,
+          operator: opPerson,
+          targetKind: target.kind,
+          targetId: target.id,
+          reason: 'dr-test',
+          issued: new Date().toISOString(),
+        })
+        const tRes = await fetch(`${live.url}/api/v1/tombstones`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            recordBytesBase64: encodeB64(tombBytes),
+            signer: { key: opSk.publicKey, keylog: opHead, signature: opSk.sign(tombBytes, NODE_TOMBSTONE_NAMESPACE) },
+          }),
+        })
+        expect(tRes.status).toBe(201)
+        prevTomb = ((await tRes.json()) as { id: string }).id
+      }
+
+      await live.stop()
+      live = null
+
+      // Wipe /data and restore the OLDER pre-tombstone backup via backup.ts CLI!
+      rmSync(dataDir, { recursive: true, force: true })
+      const restoreOut = execFileSync(
+        process.execPath,
+        [join(import.meta.dirname, 'tools', 'backup.ts'), 'restore', cliBackupDir, dataDir],
+        { encoding: 'utf8' },
+      )
+      expect((JSON.parse(restoreOut) as { ok: boolean }).ok).toBe(true)
+
+      // DR-11: Booting with restored /data (which holds operator/statement.json) when /keys/node-key.pem is missing MUST refuse!
+      await expect(
+        startNode({
+          dataDir,
+          nodeKeyPath: join(drillDir, 'missing-keys', 'node-key.pem'),
+          host: '127.0.0.1',
+          port: 0,
+          requireHardware: true,
+        }),
+      ).rejects.toThrow(/missing.*already binds this node/i)
+
+      // HG-10: Booting with the intact /keys dir keeps ALL THREE tombstoned resources dead (410) & absent from listings!
+      rebooted = await startNode({
+        dataDir,
+        nodeKeyPath: keyPath,
+        host: '127.0.0.1',
+        port: 0,
+        requireHardware: true,
+      })
+      expect((await fetch(`${rebooted.url}/api/v1/repos/doomed/meta`)).status).toBe(410)
+      expect((await fetch(`${rebooted.url}/api/v1/vault/${encodeURIComponent(sealed.ciphertextId)}`)).status).toBe(410)
+      expect((await fetch(`${rebooted.url}/api/v1/venues/${encodeURIComponent(venueId)}`)).status).toBe(410)
+      const cat = (await (await fetch(`${rebooted.url}/api/v1/catalog`)).json()) as { repos: unknown[] }
+      expect(cat.repos).toEqual([])
+      const venuesList = (await (await fetch(`${rebooted.url}/api/v1/venues`)).json()) as { venues: unknown[] }
+      expect(venuesList.venues).toEqual([])
+    } finally {
+      await rebooted?.stop()
+      await live?.stop()
+      rmSync(drillDir, { recursive: true, force: true })
     }
   })
 })
