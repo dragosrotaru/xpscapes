@@ -35,6 +35,240 @@ const PUMPED: ReadonlySet<Track | 'pad'> = new Set(['bass', 'lyre', 'pad'])
 /** The seconds that a rise takes to get to its top. */
 export const RISE_SECONDS = 8
 
+const LOOK_AHEAD_SECONDS = 0.1
+const CLOCK_INTERVAL_MS = 25
+const WORKLET_WATCHDOG_MS = 250
+const RESUME_WAIT_MS = 300
+
+type Clock = {
+  setTempo(bpm: number, swing: number): void
+  start(): void
+  stop(): void
+}
+
+function createAudioContext(): AudioContext {
+  const Ctor =
+    globalThis.AudioContext ??
+    (globalThis as typeof globalThis & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+  if (!Ctor) throw Error('Web Audio is unavailable in this browser.')
+  try {
+    return new Ctor({ latencyHint: 'interactive' })
+  } catch {
+    return new Ctor()
+  }
+}
+
+function primeContext(ctx: AudioContext): Promise<void> {
+  // Dispatch both a silent 1-sample pulse and resume() synchronously inside the user gesture before any await.
+  try {
+    const pulse = ctx.createBufferSource()
+    pulse.buffer = ctx.createBuffer(1, 1, ctx.sampleRate || 44100)
+    pulse.connect(ctx.destination)
+    pulse.start(0)
+  } catch {
+    // Ignore if a constrained or mocked context refuses the unlock pulse.
+  }
+  try {
+    return Promise.resolve(ctx.resume()).catch(() => undefined)
+  } catch {
+    return Promise.resolve()
+  }
+}
+
+async function settleWithin(pending: Promise<void>, ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    await Promise.race([
+      pending,
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, ms)
+      }),
+    ])
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
+async function loadClockWorklet(ctx: AudioContext): Promise<boolean> {
+  if (!ctx.audioWorklet || typeof ctx.audioWorklet.addModule !== 'function' || typeof AudioWorkletNode === 'undefined')
+    return false
+  // A document opened from disk can have an opaque origin. Try data: first, then blob: for mobile Safari/WebKit.
+  const dataUrl = 'data:text/javascript;charset=utf-8,' + encodeURIComponent(clockCode)
+  try {
+    await ctx.audioWorklet.addModule(dataUrl)
+    return true
+  } catch {
+    // Fall through to Blob URL.
+  }
+  if (typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function')
+    return false
+  const blobUrl = URL.createObjectURL(new Blob([clockCode], { type: 'text/javascript' }))
+  try {
+    await ctx.audioWorklet.addModule(blobUrl)
+    return true
+  } catch {
+    return false
+  } finally {
+    URL.revokeObjectURL(blobUrl)
+  }
+}
+
+function timerClock(ctx: AudioContext, onTick: (tick: Tick) => void): Clock {
+  let playing = false
+  let bpm = 122
+  let swing = 0
+  let step = 0
+  let gridTime = 0
+  let timer: ReturnType<typeof setInterval> | undefined
+
+  function stop() {
+    playing = false
+    if (timer !== undefined) {
+      clearInterval(timer)
+      timer = undefined
+    }
+  }
+
+  function pump() {
+    if (!playing) return
+    if (ctx.state === 'closed') {
+      stop()
+      return
+    }
+    if (ctx.state && ctx.state !== 'running') return
+    const now = ctx.currentTime
+    const horizon = now + LOOK_AHEAD_SECONDS
+    if (gridTime < now - 0.5) gridTime = now + 0.02
+    for (;;) {
+      const stepSeconds = 60 / bpm / 4
+      const time = gridTime + (step % 2 === 1 ? swing * stepSeconds * 0.5 : 0)
+      if (time >= horizon) break
+      onTick({ step, time, stepSeconds })
+      step += 1
+      gridTime += stepSeconds
+    }
+  }
+
+  return {
+    setTempo(nextBpm, nextSwing) {
+      bpm = nextBpm
+      swing = nextSwing
+    },
+    start() {
+      stop()
+      playing = true
+      step = 0
+      gridTime = ctx.currentTime + 0.08
+      pump()
+      timer = setInterval(pump, CLOCK_INTERVAL_MS)
+    },
+    stop,
+  }
+}
+
+function workletClock(ctx: AudioContext, onTick: (tick: Tick) => void): Clock {
+  const node = new AudioWorkletNode(ctx, 'rave-clock', { numberOfInputs: 0, numberOfOutputs: 1 })
+  // The clock makes no sound. Retain the zero-gain sink so WebKit keeps pulling the worklet node.
+  const sink = ctx.createGain()
+  sink.gain.value = 0
+  node.connect(sink).connect(ctx.destination)
+
+  let bpm = 122
+  let swing = 0
+  let playing = false
+  let ticked = false
+  let watchdog: ReturnType<typeof setTimeout> | undefined
+  let waitingState = false
+  let fallback: Clock | undefined
+
+  const clearWatch = () => {
+    if (watchdog !== undefined) {
+      clearTimeout(watchdog)
+      watchdog = undefined
+    }
+    if (waitingState) {
+      waitingState = false
+      ctx.removeEventListener?.('statechange', onStateChange)
+    }
+  }
+
+  const failover = () => {
+    if (!playing || ticked || fallback || ctx.state === 'closed') return
+    node.port.postMessage({ type: 'stop' })
+    node.port.removeEventListener('message', onMessage)
+    try {
+      node.disconnect()
+      sink.disconnect()
+    } catch {
+      // Ignore disconnect errors on already-released nodes.
+    }
+    fallback = timerClock(ctx, onTick)
+    fallback.setTempo(bpm, swing)
+    fallback.start()
+  }
+
+  const armWatchdog = () => {
+    clearWatch()
+    watchdog = setTimeout(() => {
+      watchdog = undefined
+      if (!playing || ticked || fallback || ctx.state === 'closed') return
+      if (ctx.state && ctx.state !== 'running') {
+        if (typeof ctx.addEventListener === 'function') {
+          waitingState = true
+          ctx.addEventListener('statechange', onStateChange)
+        }
+        return
+      }
+      failover()
+    }, WORKLET_WATCHDOG_MS)
+  }
+
+  const onStateChange = () => {
+    if (!playing || ticked || fallback) {
+      clearWatch()
+      return
+    }
+    if (ctx.state === 'running') armWatchdog()
+    else if (ctx.state === 'closed') clearWatch()
+  }
+
+  const onMessage = (event: MessageEvent<Tick>) => {
+    ticked = true
+    clearWatch()
+    if (!fallback && playing) onTick(event.data)
+  }
+  node.port.addEventListener('message', onMessage)
+  node.port.start()
+
+  return {
+    setTempo(nextBpm, nextSwing) {
+      bpm = nextBpm
+      swing = nextSwing
+      if (fallback) fallback.setTempo(bpm, swing)
+      else node.port.postMessage({ type: 'tempo', bpm, swing })
+    },
+    start() {
+      playing = true
+      ticked = false
+      clearWatch()
+      if (fallback) {
+        fallback.setTempo(bpm, swing)
+        fallback.start()
+        return
+      }
+      node.port.postMessage({ type: 'tempo', bpm, swing })
+      node.port.postMessage({ type: 'start' })
+      armWatchdog()
+    },
+    stop() {
+      playing = false
+      clearWatch()
+      if (fallback) fallback.stop()
+      else node.port.postMessage({ type: 'stop' })
+    },
+  }
+}
+
 const BASS_OCTAVE_MIDI = 24
 const PAD_OCTAVE_MIDI = 48
 const LYRE_OCTAVE_MIDI = 60
@@ -117,7 +351,7 @@ type Pad = { oscillators: OscillatorNode[]; degrees: number[]; gain: GainNode; l
 
 export class Engine {
   readonly ctx: AudioContext
-  private readonly clock: AudioWorkletNode
+  private readonly clock: Clock
   private readonly noise: AudioBuffer
   private readonly trackGain = new Map<Track | 'pad', GainNode>()
   private readonly pump: GainNode
@@ -145,7 +379,7 @@ export class Engine {
   private appliedDrive = -1
   private lyreSide = 1
 
-  private constructor(ctx: AudioContext, sound: Sound, onTick: (tick: Tick) => void) {
+  private constructor(ctx: AudioContext, sound: Sound, onTick: (tick: Tick) => void, useWorklet: boolean) {
     this.ctx = ctx
     this.sound = sound
     this.noise = noiseBuffer(ctx)
@@ -221,30 +455,42 @@ export class Engine {
       this.trackGain.set(track, gain)
     }
 
-    this.clock = new AudioWorkletNode(ctx, 'rave-clock', { numberOfInputs: 0, numberOfOutputs: 1 })
-    this.clock.port.addEventListener('message', (event: MessageEvent<Tick>) => onTick(event.data))
-    this.clock.port.start()
-    // The clock makes no sound. The connection keeps the browser from stopping it.
-    const silent = ctx.createGain()
-    silent.gain.value = 0
-    this.clock.connect(silent).connect(ctx.destination)
+    let clock: Clock | undefined
+    if (useWorklet) {
+      try {
+        clock = workletClock(ctx, onTick)
+      } catch {
+        clock = undefined
+      }
+    }
+    this.clock = clock ?? timerClock(ctx, onTick)
 
     this.setSound(sound)
   }
 
   /** Must run from a click or a key press: the browser refuses sound before one. */
   static async create(sound: Sound, onTick: (tick: Tick) => void): Promise<Engine> {
-    const ctx = new AudioContext({ latencyHint: 'interactive' })
-    // A document opened from disk can have an opaque origin. Embed the trusted clock in its module URL.
-    const clockUrl = 'data:text/javascript;charset=utf-8,' + encodeURIComponent(clockCode)
+    const ctx = createAudioContext()
+    // Unlock inside the synchronous user gesture before awaiting worklet loading.
+    const resuming = primeContext(ctx)
+    const hasWorklet = await loadClockWorklet(ctx)
+    await settleWithin(resuming, RESUME_WAIT_MS)
+    if (ctx.state !== 'running' && ctx.state !== 'closed') {
+      try {
+        await settleWithin(
+          Promise.resolve(ctx.resume()).catch(() => undefined),
+          RESUME_WAIT_MS,
+        )
+      } catch {
+        // Keep the engine constructible so later gestures and fallback timing can recover.
+      }
+    }
     try {
-      await ctx.audioWorklet.addModule(clockUrl)
+      return new Engine(ctx, sound, onTick, hasWorklet)
     } catch (error) {
-      await ctx.close()
+      await Promise.resolve(ctx.close()).catch(() => undefined)
       throw error
     }
-    await ctx.resume()
-    return new Engine(ctx, sound, onTick)
   }
 
   /** Applies each control. Safe to call on each move of a slider. */
@@ -274,18 +520,22 @@ export class Engine {
         oscillator.frequency.setTargetAtTime(this.hz(PAD_OCTAVE_MIDI, degree), now, 0.3)
       })
     }
-    this.clock.port.postMessage({ type: 'tempo', bpm: sound.bpm, swing: sound.swing })
+    this.clock.setTempo(sound.bpm, sound.swing)
   }
 
   start(): void {
-    void this.ctx.resume()
-    this.clock.port.postMessage({ type: 'tempo', bpm: this.sound.bpm, swing: this.sound.swing })
-    this.clock.port.postMessage({ type: 'start' })
+    try {
+      void Promise.resolve(this.ctx.resume()).catch(() => undefined)
+    } catch {
+      // Ignore resume errors on constrained contexts.
+    }
+    this.clock.setTempo(this.sound.bpm, this.sound.swing)
+    this.clock.start()
     this.startPad()
   }
 
   stop(): void {
-    this.clock.port.postMessage({ type: 'stop' })
+    this.clock.stop()
     this.endRise(this.ctx.currentTime, false)
     for (const voice of this.playing) this.fadeOut(voice, this.ctx.currentTime)
     this.synth.stop(this.ctx.currentTime)
@@ -383,7 +633,11 @@ export class Engine {
   private fadeOut(voice: { source: AudioBufferSourceNode; amp: GainNode }, time: number): void {
     voice.amp.gain.cancelScheduledValues(time)
     voice.amp.gain.setTargetAtTime(0, time, 0.01)
-    voice.source.stop(time + 0.08)
+    try {
+      voice.source.stop(time + 0.08)
+    } catch {
+      // Ignore already-ended sources.
+    }
   }
 
   private strip(name: string): Strip {
@@ -436,7 +690,7 @@ export class Engine {
    * Plays a sound file at audio time `time`. `into` is the track whose loudness and mute it uses, or the name
    * of an instrument of the band whose mixer strip it uses.
    */
-  playSample(buffer: AudioBuffer, time: number, options: SampleOptions, into?: string): void {
+  playSample(buffer: AudioBuffer, time: number, options: SampleOptions, into?: string): AudioBufferSourceNode {
     const { ctx } = this
     if (options.choke) {
       for (const voice of this.playing) if (voice.choke === options.choke) this.fadeOut(voice, time)
@@ -470,6 +724,7 @@ export class Engine {
     })
     source.start(time, Math.min(0.999, Math.max(0, options.from)) * buffer.duration)
     if (options.seconds !== undefined) this.fadeOut(voice, time + options.seconds)
+    return source
   }
 
   /**

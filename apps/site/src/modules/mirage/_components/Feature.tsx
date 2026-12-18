@@ -209,8 +209,10 @@ export function Feature({
           finish() {
             const take = accept.current
             clearIntro()
-            if (take) go({ ...current.current, index: 1 })
-            else setPlaying(false)
+            if (take) {
+              if (current.current.story.scenes[1]) go({ ...current.current, index: 1 })
+              setPlaying(true)
+            } else setPlaying(false)
             return take
           },
         })
@@ -218,6 +220,8 @@ export function Feature({
       if (!openingScene || !session.hasIntro || first.current) setPlaying(true)
     } catch {
       clearIntro()
+      setPlaying(false)
+      if (advanceAfter && current.current.story.scenes[1]) go({ ...current.current, index: 1 })
       notify('Sound could not start. Check audio access and try again.')
     } finally {
       setBusy(false)

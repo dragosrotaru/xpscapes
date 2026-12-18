@@ -48,6 +48,40 @@ function namesOf(form?: Ast) {
   return form !== undefined && isList(form) ? form.filter(isText).map((word) => word.text) : []
 }
 
+function decodeClip(ctx: AudioContext, data: ArrayBuffer): Promise<AudioBuffer> {
+  return new Promise<AudioBuffer>((resolve, reject) => {
+    let settled = false
+    const done = (buffer: AudioBuffer) => {
+      if (settled) return
+      settled = true
+      resolve(buffer)
+    }
+    const fail = (error: unknown) => {
+      if (settled) return
+      settled = true
+      reject(error)
+    }
+    try {
+      const pending = ctx.decodeAudioData(data, done, fail)
+      if (pending && typeof pending.then === 'function') pending.then(done, fail)
+    } catch (error) {
+      fail(error)
+    }
+  })
+}
+
+function resumeIfNeeded(audio: Engine | undefined) {
+  const ctx = audio?.ctx
+  if (!ctx || typeof ctx.resume !== 'function') return
+  const state = ctx.state as string | undefined
+  if (!state || state === 'running' || state === 'closed') return
+  try {
+    void Promise.resolve(ctx.resume()).catch(() => undefined)
+  } catch {
+    // Ignore resume errors outside a user gesture.
+  }
+}
+
 export async function performanceOf(data: Bytes) {
   const item = await unpack(data)
   const mesh = item.files.get('content/assets/apollo.glb')
@@ -97,6 +131,7 @@ function performanceHost(env: LiveEnv, originals: ReadonlyMap<string, Bytes>, me
   const initial = new Map(controls.map(({ name, value }) => [name, value]))
   let engine: Engine | undefined
   let starting: Promise<void> | undefined
+  let cancelPrologue: (() => void) | undefined
   let generation = 0
   let closed = false
 
@@ -153,7 +188,7 @@ function performanceHost(env: LiveEnv, originals: ReadonlyMap<string, Bytes>, me
         if (generation === id) tick(event)
       })
       if (generation !== id) {
-        await audio.ctx.close()
+        await Promise.resolve(audio.ctx.close()).catch(() => undefined)
         return
       }
       engine = audio
@@ -164,22 +199,38 @@ function performanceHost(env: LiveEnv, originals: ReadonlyMap<string, Bytes>, me
         driver.handle({ type: 'transport', playing: true, bpm: sound.bpm })
       }
       if (opening && clip) {
-        const recording = await audio.ctx.decodeAudioData(clip.slice().buffer)
+        let recording: AudioBuffer | undefined
+        try {
+          recording = await decodeClip(audio.ctx, clip.slice().buffer)
+        } catch {
+          recording = undefined
+        }
         if (id !== generation) return
-        prologue(
-          audio,
-          env,
-          sound,
-          recording,
-          (line) => {
-            if (generation === id) opening.caption(line)
-          },
-          () => {
-            if (generation !== id) return
-            if (opening.finish()) drop()
-            else stop()
-          },
-        )
+        if (recording && recording.duration > 0) {
+          try {
+            cancelPrologue = prologue(
+              audio,
+              env,
+              sound,
+              recording,
+              (line) => {
+                if (generation === id) opening.caption(line)
+              },
+              () => {
+                cancelPrologue = undefined
+                if (generation !== id) return
+                if (opening.finish()) drop()
+                else stop()
+              },
+            )
+            return
+          } catch {
+            cancelPrologue?.()
+            cancelPrologue = undefined
+          }
+        }
+        if (opening.finish()) drop()
+        else stop()
       } else drop()
     } catch (error) {
       if (generation === id) stop()
@@ -192,8 +243,10 @@ function performanceHost(env: LiveEnv, originals: ReadonlyMap<string, Bytes>, me
   function stop() {
     generation++
     starting = undefined
+    cancelPrologue?.()
+    cancelPrologue = undefined
     engine?.stop()
-    void engine?.ctx.close()
+    void Promise.resolve(engine?.ctx.close()).catch(() => undefined)
     engine = undefined
     driver.handle({ type: 'transport', playing: false, bpm: sound.bpm })
     driver.handle({ type: 'levels', rms: 0, low: 0, mid: 0, high: 0 })
@@ -216,7 +269,10 @@ function performanceHost(env: LiveEnv, originals: ReadonlyMap<string, Bytes>, me
       env.set('band/drops', lead(notes, scene))
       const at = band.findIndex((i) => i.name === 'band/drops')
       band[at] = readInstrument(env, 'band/drops')!
-      if (engine) driver.handle({ type: 'transport', playing: true, bpm: sound.bpm })
+      if (engine) {
+        resumeIfNeeded(engine)
+        driver.handle({ type: 'transport', playing: true, bpm: sound.bpm })
+      }
     },
     controls,
     onStep(callback: (step: number) => void) {
@@ -239,6 +295,7 @@ function performanceHost(env: LiveEnv, originals: ReadonlyMap<string, Bytes>, me
         sound = mix()
         engine?.setSound(sound)
       }
+      resumeIfNeeded(engine)
     },
     frame(seconds: number, dt: number) {
       lastVisual = performance.now()
