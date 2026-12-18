@@ -55,6 +55,13 @@ export function Overview() {
           versions stay available.
         </p>
         <p>
+          Try changing <code>control/glow</code> from <code>0.55</code> to <code>0.75</code>. Keep the edit and save
+          another version. In <strong>Saved drafts</strong>, open <strong>Compare two saved drafts</strong>. Choose the
+          first version under <strong>Before</strong> and the next under <strong>After</strong>. Select{' '}
+          <strong>Compare files</strong>. Only <code>content/control/glow.pal</code> changed. The two values use the
+          same number of bytes, but the file contents changed, so the packages have different IDs.
+        </p>
+        <p>
           Anyone who uses this browser profile can read those drafts. Clearing site data removes them. Use{' '}
           <strong>Download draft</strong> to keep a portable backup. Creating a Git branch and publishing a release are
           separate steps.

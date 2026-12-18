@@ -138,6 +138,42 @@
 .saveDraft span[role='status'] {
   color: var(--acid-green);
 }
+.versionsPair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: 0.8rem;
+  margin-block: 1rem;
+}
+.versionsPair > * {
+  min-width: 0;
+}
+.fileChanges {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fileChanges li {
+  border-top: 1px solid var(--rule);
+  padding-block: 1rem;
+}
+.fileChanges details {
+  margin-top: 0.65rem;
+}
+.fileChanges [data-kind='Added'] {
+  color: var(--acid-green);
+}
+.fileChanges [data-kind='Removed'] {
+  color: #ffacb9;
+}
+.fileChanges ins,
+.fileChanges del {
+  text-decoration: none;
+  color: white;
+  background: #205839;
+}
+.fileChanges del {
+  background: #793145;
+}
 .versions {
   list-style: none;
   margin: 0;

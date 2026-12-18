@@ -4,7 +4,10 @@ import type { createDraft, compareSource, examine, change, combine, selection, R
 
 import type { verifyRegistry, recover, RecoveryRequest, Attempt } from '../_services/recovery'
 
+import type { compareDrafts, CompareDrafts } from '../_services/draft-diff'
+
 type Operations = {
+  draftDiff: typeof compareDrafts
   registry: typeof verifyRegistry
   recover: typeof recover
   create: typeof createDraft
@@ -28,7 +31,7 @@ export function useInspection() {
     report('')
   }
   function start<K extends keyof Operations>(
-    request: (Request | RecoveryRequest) & { op: K },
+    request: (Request | RecoveryRequest | CompareDrafts) & { op: K },
     done: (result: Result<K>) => void,
     onProgress?: (attempt: Attempt) => void,
   ) {

@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { DraftInfo } from '../_domain/drafts'
 import { listDrafts, removeDraft, saveDraft, storageMessage } from '../_repo/drafts'
+import { DraftComparison } from './DraftComparison'
 import s from './Inspect.module.css'
 
 export function SaveVersion({
@@ -75,6 +76,7 @@ export function Drafts({
   onRemove: (id: string) => void
   revision: number
 }) {
+  const [expanded, expand] = useState(false)
   const [items, setItems] = useState<DraftInfo[]>([])
   const [pending, wait] = useState(false)
   const [error, report] = useState('')
@@ -117,6 +119,8 @@ export function Drafts({
       className={s.drafts}
       ref={panel}
       onToggle={(event) => {
+        if (event.target !== event.currentTarget) return
+        expand(event.currentTarget.open)
         if (event.currentTarget.open) void refresh()
       }}
     >
@@ -132,6 +136,7 @@ export function Drafts({
       <div role="status">
         {pending ? 'Updating saved drafts…' : !error && !items.length ? 'No saved drafts in this browser.' : ''}
       </div>
+      {expanded && !pending && !error && items.length > 1 && <DraftComparison items={items} />}
       <ul className={s.versions}>
         {items.map((item) => (
           <li key={item.id}>
