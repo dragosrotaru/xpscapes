@@ -1,3 +1,4 @@
+import { siteFileLimit } from '../src/lib/site-file.ts'
 import { deepEqual, equal, match, ok, rejects } from 'node:assert/strict'
 import { test } from 'node:test'
 import { Script } from 'node:vm'
@@ -28,6 +29,10 @@ test('the download is the trusted viewer and the embed preserves its scripts and
   match(bridge, /location\.origin/)
   equal(player.split('<style>')[0], viewer.split('<style>')[0])
   deepEqual(files['mirage.scape'], (await mirage()).data)
+  for (const name of ['mirage.scape', 'story.template']) {
+    const size = Buffer.byteLength(files[name])
+    ok(size > 0 && size <= siteFileLimit, name)
+  }
 })
 
 test('Mirage travels alone and its picture, synths and rhythms share working controls', async () => {

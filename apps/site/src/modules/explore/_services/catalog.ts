@@ -54,7 +54,10 @@ async function download(url: string, limitMiB: number, signal: AbortSignal) {
     redirect: 'error',
     cache: 'no-store',
   })
-  if (!response.ok || !response.body) throw Error('The node returned HTTP ' + response.status + '.')
+  if (!response.ok || !response.body) {
+    void response.body?.cancel().catch(() => {})
+    throw Error('The node returned HTTP ' + response.status + '.')
+  }
   const limit = limitMiB * 1024 * 1024
   const reader = response.body.getReader()
   const parts: BlobPart[] = []

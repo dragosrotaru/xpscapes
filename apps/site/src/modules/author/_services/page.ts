@@ -1,8 +1,8 @@
+import { loadSiteFile } from '../../../lib/site-file.ts'
+
 // Only encode the package. Never substitute story text into HTML or JavaScript.
 export async function offlinePage(file: File) {
-  const response = await fetch('/story.template', { credentials: 'omit', redirect: 'error' })
-  if (!response.ok) throw Error('Could not load the offline player.')
-  const template = await response.text()
+  const template = new TextDecoder('utf-8', { fatal: true }).decode(await loadSiteFile('/story.template'))
   const slot = '>__STORY_BYTES__</script>'
   if (template.split(slot).length !== 2) throw Error('Unexpected offline template.')
   const data = await new Promise<string>((resolve, reject) => {

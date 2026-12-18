@@ -5,6 +5,7 @@ import { Player, type Selection } from '@/modules/player/_components/Player'
 import { Write, Assist } from '../../author/_components/Author'
 import type { Story } from '../../author/_domain/tools'
 import { importDraft, linkFor, fromLink } from '../../author/_services/transfer'
+import { loadSiteFile } from '../../../lib/site-file'
 import { offlinePage } from '../../author/_services/page'
 import { stage, type Session } from '../_services/stage'
 import styles from './Feature.module.css'
@@ -115,10 +116,10 @@ export function Feature({
     async function begin() {
       const [api, file] = await Promise.all([
         import('../_services/performance'),
-        embedded ? new Response(embedded) : fetch('/mirage.scape', { credentials: 'omit', signal: controller.signal }),
+        embedded ?? loadSiteFile('/mirage.scape', controller.signal),
       ])
-      if (!file.ok) throw Error('Missing Scape')
-      piece = await api.performanceOf(new Uint8Array(await file.arrayBuffer()))
+      if (controller.signal.aborted) return
+      piece = await api.performanceOf(file)
       if (controller.signal.aborted) {
         piece.close()
         return
@@ -306,7 +307,11 @@ export function Feature({
       a.click()
       setTimeout(() => URL.revokeObjectURL(url), 30000)
     } catch {
-      notify('Could not save. Check your story and try again.')
+      notify(
+        view === 'offline'
+          ? 'Could not prepare the offline player. Try again or download the Scape file.'
+          : 'Could not save. Check your story and try again.',
+      )
     }
   }
   function sliders(list: Control[]) {

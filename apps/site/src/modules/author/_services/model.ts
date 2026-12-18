@@ -1,3 +1,8 @@
+import {
+  NodeHttpError,
+  readBoundedBytes,
+} from '../../../../../../packages/protocol/src/modules/node/_services/public-api.ts'
+
 const limit = 64 * 1024
 
 type BrowserModel = {
@@ -53,25 +58,18 @@ export async function localReply(
       })),
     }),
   })
-  if (!response.ok || !response.body)
-    throw Error('The model returned ' + response.status + '. Check the model name and tool support.')
-  const reader = response.body.getReader()
-  let size = 0,
-    body = ''
-  const decoder = new TextDecoder()
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    size += value.byteLength
-    if (size > limit) {
-      await reader.cancel()
-      throw Error('The model reply exceeded 64 KB. Ask for a smaller change.')
-    }
-    body += decoder.decode(value, { stream: true })
+  let bytes
+  try {
+    bytes = await readBoundedBytes(response, limit)
+  } catch (error) {
+    signal.throwIfAborted()
+    if (error instanceof NodeHttpError)
+      throw Error('The model returned ' + error.status + '. Check the model name and tool support.', { cause: error })
+    throw Error('Could not read the local model reply. The limit is 64 KB. Try a smaller change.', { cause: error })
   }
   let message
   try {
-    message = JSON.parse(body + decoder.decode())?.choices?.[0]?.message
+    message = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))?.choices?.[0]?.message
   } catch {
     throw Error('The local model did not return a valid chat response.')
   }
