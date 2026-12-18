@@ -194,6 +194,19 @@
   user-select: all;
 }
 
+.branch {
+  border-top: 1px solid var(--edge);
+  padding-inline: clamp(0.65rem, 2.5vw, 1.5rem);
+  background: #18191d;
+}
+
+.branch > summary strong {
+  font: 1rem/1.4 var(--type);
+  color: #c1ff00;
+  overflow-wrap: anywhere;
+  letter-spacing: 0;
+}
+
 .release {
   border-top: 1px solid var(--edge);
   padding-inline: clamp(1rem, 3vw, 2rem);

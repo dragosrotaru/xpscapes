@@ -22,10 +22,21 @@ const release = {
   trustUrl: base + '/trust/' + statement + '.trust.json',
   proofUrl: origin + base + '/proofs/' + statement + '.proof.json',
 }
+const primary = {
+  branch: 'scape/sun',
+  project: release.project,
+  releaseBranch: release.branch,
+  policyId: release.policy.id,
+  isPrimary: true,
+}
 const repository = {
   name: repo,
   owner: 'keylog1:' + statement,
-  branch: release.branch,
+  branch: primary.branch,
+  project: primary.project,
+  releaseBranch: primary.releaseBranch,
+  policyId: primary.policyId,
+  branches: [primary],
   head: release.commit.id,
   gitUrl: '/git/' + repo,
   mirrorUrl: origin + '/mirrors/' + repo,
@@ -72,7 +83,7 @@ test('derives clone URLs from the selected node and handles empty nodes', () => 
   const { repos, expressions } = parseCatalog(origin, catalog)
   assert.equal(expressions, 12)
   assert.equal(repos[0].title, repository.title)
-  assert.equal(repos[0].branch, release.branch)
+  assert.equal(repos[0].branch, primary.branch)
   assert.equal(repos[0].head, repository.head)
   assert.equal(repos[0].releases[0].title, release.title)
   assert.equal(repos[0].releases[0].policy, release.policy.id)
@@ -111,6 +122,45 @@ test('supports a new repository without commits or releases', () => {
   const result = parseCatalog(origin, { ...catalog, repos, releases: [] })
   assert.equal(result.repos[0].head, undefined)
   assert.equal(result.repos[0].releases.length, 0)
+})
+
+test('groups releases by project and release branch, even when Git refs differ or a branch is empty', () => {
+  const extra = { ...primary, branch: 'scape/night', project: 'Stars', isPrimary: false }
+  const empty = { ...extra, branch: 'scape/dusk', releaseBranch: 'evening' }
+  const id = 'e'.repeat(64)
+  const stars = {
+    ...release,
+    project: extra.project,
+    id: 'stmt1:' + id,
+    proofUrl: release.proofUrl.replace(statement, id),
+  }
+  const parsed = parseCatalog(origin, {
+    ...catalog,
+    repos: [{ ...repository, branches: [extra, primary, empty] }],
+    releases: [release, stars],
+  })
+  const [night, noon, dusk] = parsed.repos[0].branches
+  assert.equal(noon.branch, 'scape/sun')
+  assert.equal(noon.releases[0], parsed.repos[0].releases[0])
+  assert.equal(night.releases[0].id, stars.id)
+  assert.deepEqual(dusk.releases, [])
+})
+
+test('requires one consistent primary and rejects missing or ambiguous branch targets', () => {
+  const other = { ...primary, branch: 'scape/dawn', releaseBranch: 'morning', isPrimary: false }
+  for (const branches of [
+    undefined,
+    [],
+    [other],
+    [primary, { ...other, isPrimary: true }],
+    [{ ...primary, branch: 'wrong' }],
+    [primary, { ...other, branch: primary.branch }],
+    [primary, { ...other, releaseBranch: primary.releaseBranch }],
+    [primary, { ...other, isPrimary: 1 }],
+    [primary, { ...other, policyId: '' }],
+  ])
+    assert.throws(() => parseCatalog(origin, { ...catalog, repos: [{ ...repository, branches }] }))
+  assert.throws(() => parseCatalog(origin, { ...catalog, releases: [{ ...release, branch: primary.branch }] }))
 })
 
 test('refuses ambiguous repositories, malformed fields and substituted files', () => {
@@ -225,7 +275,14 @@ test('resolve the repository name used by the node and never follow addresses fr
   assert.equal(parseExpressions(listing, { expressions: [{ ...part, repo: 'sun.git' }] }).matches.length, 1)
 })
 test('one ID can have several sources, each with its own catalog download and credit', () => {
-  const second = { ...repository, name: 'moon.git', gitUrl: '/git/moon.git', mirrorUrl: '/mirrors/moon.git' }
+  const second = {
+    ...repository,
+    project: 'Moon',
+    branches: [{ ...primary, project: 'Moon' }],
+    name: 'moon.git',
+    gitUrl: '/git/moon.git',
+    mirrorUrl: '/mirrors/moon.git',
+  }
   const other = {
     ...release,
     id: 'stmt1:' + 'd'.repeat(64),
@@ -256,7 +313,13 @@ test('one ID can have several sources, each with its own catalog download and cr
   assert.deepEqual(stale, { matches: [result.matches[1]], omitted: 1 })
   for (const bad of [{ branch: 'other' }, { sequence: 3 }, { manifest: 'other' }, { project: 'Sun' }])
     assert.deepEqual(read([{ ...alternate, ...bad }]), { matches: [result.matches[0]], omitted: 1 })
-  for (const sources of [null, {}, [null], [{ ...alternate, entry: '../oops' }], Array(8193).fill(part)])
+  for (const sources of [
+    null,
+    {},
+    [null],
+    [{ ...alternate, entry: '../oops' }],
+    Array.from({ length: 8193 }, () => ({ ...part })),
+  ])
     assert.throws(() => read(sources))
 })
 

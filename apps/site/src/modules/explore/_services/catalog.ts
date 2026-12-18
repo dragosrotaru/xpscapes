@@ -30,7 +30,16 @@ export type Release = {
   previewUrl?: string
 }
 
+type Branch = {
+  branch: string
+  project: string
+  releaseBranch: string
+  policyId: string
+  isPrimary: boolean
+  releases: Release[]
+}
 type Repo = {
+  branches: Branch[]
   name: string
   title?: string
   branch: string
@@ -76,6 +85,8 @@ function endpoint(value: unknown, origin: string, path: string) {
   return origin + path
 }
 
+const keyOf = (repo: string, project: string, branch: string) => JSON.stringify([repo, project, branch])
+
 export function parseCatalog(address: string, input: unknown): Catalog {
   const origin = nodeOrigin(address)
   const data = fields(input)
@@ -83,11 +94,46 @@ export function parseCatalog(address: string, input: unknown): Catalog {
   if (!Array.isArray(data.repos) || !Array.isArray(data.releases) || data.repos.length + data.releases.length > 4096)
     malformed()
   const repos = new Map<string, Repo>()
-  for (const row of data.repos) {
-    const repo = fields(row)
+  // A Git ref can differ from the branch ID in a signed release.
+  const targets = new Map<string, Branch>()
+  for (const repository of data.repos) {
+    const repo = fields(repository)
     const name = label(repo.name)
     if (!/^[a-z0-9][a-z0-9._-]*\.git$/.test(name) || repos.has(name)) malformed()
+    if (!Array.isArray(repo.branches) || !repo.branches.length || targets.size + repo.branches.length > 4096)
+      malformed()
+    const refs = new Set<string>()
+    const branches = repo.branches.map((entry): Branch => {
+      const row = fields(entry)
+      const branch = label(row.branch)
+      const project = label(row.project)
+      const releaseBranch = label(row.releaseBranch)
+      const key = keyOf(name, project, releaseBranch)
+      if (refs.has(branch) || targets.has(key) || typeof row.isPrimary !== 'boolean') malformed()
+      const result: Branch = {
+        branch,
+        project,
+        releaseBranch,
+        policyId: label(row.policyId),
+        isPrimary: row.isPrimary,
+        releases: [],
+      }
+      refs.add(branch)
+      targets.set(key, result)
+      return result
+    })
+    const [primary, extra] = branches.filter((b) => b.isPrimary)
+    if (
+      !primary ||
+      extra ||
+      primary.branch !== repo.branch ||
+      primary.project !== repo.project ||
+      primary.releaseBranch !== repo.releaseBranch ||
+      primary.policyId !== repo.policyId
+    )
+      malformed()
     repos.set(name, {
+      branches,
       name,
       title: optional(repo.title),
       owner: label(repo.owner),
@@ -114,9 +160,13 @@ export function parseCatalog(address: string, input: unknown): Catalog {
     seen.add(key)
     const base = '/api/v1/repos/' + name
     const preview = base + '/trust/' + id.slice(6) + '.trust.json'
-    repo.releases.push({
-      project: label(item.project),
-      branch: label(item.branch),
+    const project = label(item.project)
+    const branch = label(item.branch)
+    const target = targets.get(keyOf(name, project, branch))
+    if (!target) malformed()
+    const release: Release = {
+      project,
+      branch,
       sequence: count(item.sequence),
       id,
       manifest,
@@ -127,7 +177,9 @@ export function parseCatalog(address: string, input: unknown): Catalog {
       previewUrl: item.trustUrl === preview || item.trustUrl === origin + preview ? origin + preview : undefined,
       packageUrl: endpoint(item.packageUrl, origin, base + '/packages/' + manifest.slice(7) + '.scape'),
       proofUrl: endpoint(item.proofUrl, origin, base + '/proofs/' + id.slice(6) + '.proof.json'),
-    })
+    }
+    target.releases.push(release)
+    repo.releases.push(release)
   }
   return {
     origin,
