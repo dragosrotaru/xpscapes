@@ -36,6 +36,8 @@ Creator and repository CLIs.
 - [docs/welcome.md](docs/welcome.md) — first-visit introduction to XP Scapes
 - [docs/concept.md](docs/concept.md) — terms, layers, and mental model
 - [docs/architecture.md](docs/architecture.md) — system architecture diagrams, trust boundaries, protocol flows, and deployment topology
+- [docs/capabilities-delta.md](docs/capabilities-delta.md) — audit of all 15 `origin/scape/*` branches and top shared platform capabilities
+- [docs/crypto-agility.md](docs/crypto-agility.md) — post-quantum crypto-agility audit, shared-root protocol upgrades, and legacy-base Scape branch analysis
 - [docs/design.md](docs/design.md) — how a Lisp expression becomes a control
 - [docs/master-plan.md](docs/master-plan.md) — architecture and security roadmap
 - [docs/phase3-plan.md](docs/phase3-plan.md) — owner-approved Phase 3 design decisions and implementation waves (Waves 3A–3D)
