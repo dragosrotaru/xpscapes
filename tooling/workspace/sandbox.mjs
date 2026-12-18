@@ -24,18 +24,13 @@ const files = [
   'public',
   'content',
   'scape.pal',
-  // Backward compatibility for reviewing older Scape branches that still use harness/
-  'harness',
-  'scripts',
-  'plugins',
-  'site/package.json',
 ]
 const checks = [
   'set -eu',
   'tar -xf -',
   'pnpm install --offline --ignore-scripts --frozen-lockfile --store-dir /cache/store',
   'if [ "$#" -gt 0 ]; then exec "$@"; fi',
-  'if [ -d apps/player ]; then pnpm format:check && pnpm typecheck && pnpm lint && pnpm test && pnpm build; else cd harness && pnpm format:check && pnpm typecheck && pnpm lint && pnpm test && pnpm build; fi',
+  'pnpm format:check && pnpm typecheck && pnpm lint && pnpm test && pnpm build',
 ].join('\n')
 
 function run(command, args) {
@@ -116,7 +111,7 @@ export const docker = {
     const names = git('ls-tree', '--name-only', revision, '--', ...files)
       .split('\n')
       .filter((n) => files.includes(n))
-    if (!names.includes('apps/player') && !names.includes('harness')) throw Error('The commit has no player/harness.')
+    if (!names.includes('apps/player')) throw Error('The commit has no player.')
     const input = spawn('git', ['archive', '--format=tar', revision, '--', ...names], {
       stdio: ['ignore', 'pipe', 'inherit'],
     })

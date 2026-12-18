@@ -1,6 +1,7 @@
 /**
- * A stand-in node (`xpscapes-node@1`) for the tests of `xpscapes publish`. The real node is not on this branch
- * yet. The stand-in speaks the same contract and checks each write as strictly as the real node:
+ * A stand-in node (`xpscapes-node@1`) for the tests of `xpscapes publish`. The real node is apps/node, and
+ * publish.real.test.ts runs against it. The stand-in speaks the same contract and checks each write as strictly
+ * as the real node:
  *
  * - a key log with `verifyLog`, and `compareLogs` of the sent log against the stored one;
  * - a request for a repository: exactly ten fields, its own origin, a time in the clock window, the policy ID by
@@ -11,8 +12,7 @@
  *
  * It keeps its state in memory and records each request, so that a test can check what the client sent. With a
  * Git folder, it serves real Git at `/git/` through the shared Git service. It serves `/meta` and the route for
- * one release as the real node does. With `older`, it is an older node that has neither route. Only tests
- * import it.
+ * one release as the real node does. Only tests import it.
  */
 import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -22,7 +22,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import {
   ROOT,
-  XPSCAPES_APPLICATIONS,
+  XPSCAPES_APPLICATION,
   compareLogs,
   decodeRecord,
   keyLine,
@@ -131,8 +131,6 @@ export type FakeNodeOptions = {
   answer?: (request: Recorded, node: FakeNode) => Reply | undefined
   /** A reply to a Git request at `/git/` in place of the shared Git service. Nothing forwards the request. */
   git?: (request: Recorded, node: FakeNode) => Reply | undefined
-  /** An older node: it has no `/meta` and no route for one release, and answers 404 to both. */
-  older?: boolean
 }
 
 const MAX_JSON = 16 * 1024 * 1024
@@ -179,14 +177,12 @@ async function readBody(request: IncomingMessage, limit: number): Promise<Buffer
   return Buffer.concat(chunks)
 }
 
-/** The policy of a request for a repository: known fields only, and the ID by the rule. */
+/**
+ * The policy of a request for a repository, and the ID by the rule. The real node reads it with `readOwnerPolicy`
+ * of the protocol package. `readPolicy` takes and refuses the same policies (see project.test.ts).
+ */
 function pinnedPolicy(input: unknown): OwnerPolicy {
   let policy: OwnerPolicy
-  // The real node reads only these fields (apps/node, parseAndVerifyPolicy). The stand-in takes no more.
-  if (input && typeof input === 'object' && !Array.isArray(input))
-    for (const key of Object.keys(input))
-      if (!['id', 'owners', 'threshold', 'version', 'requiredSuites'].includes(key))
-        refuse(400, `Unexpected policy field: ${key}`)
   try {
     policy = readPolicy(input)
   } catch (error) {
@@ -344,7 +340,7 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
     const checked = await verifySignature(signer.signature, bytes, {
       namespace: REPO_CREATE_NAMESPACE,
       key: readPublicKey(key).blob,
-      application: XPSCAPES_APPLICATIONS,
+      application: XPSCAPES_APPLICATION,
       present: true,
       verified: true,
     })
@@ -514,7 +510,7 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
 
   async function route(recorded: Recorded, data: Bytes): Promise<Reply> {
     const { method, path, query, body } = recorded
-    if (method === 'GET' && (path === '/api/v1/health' || path === '/health'))
+    if (method === 'GET' && path === '/api/v1/health')
       return {
         status: 200,
         body: {
@@ -540,7 +536,6 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
     if (!parts) return refuse(404, 'Not found.')
     const rest = parts[2] ?? ''
     const single = /^\/releases\/([^/]+)$/.exec(rest)
-    if (options.older && method === 'GET' && (rest === '/meta' || single)) return refuse(404, 'Not found.')
     const repo = repoOf(decodeURIComponent(parts[1]!))
     if (method === 'GET' && rest === '')
       return { status: 200, body: { ...described(repo.meta), releases: index(repo) } }

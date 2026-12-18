@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { CONTENT, ROOT, readContent, readScape } from '@xpscapes/scape-core/scape/content'
 import { inventoryDirectory } from '@xpscapes/scape-core/scape/inventory'
 import { closure, inspect, related } from '@xpscapes/scape-core/scape/inspect'
-import { closureId, WRITE_VERSION } from '@xpscapes/scape-core/closure'
+import { closureId } from '@xpscapes/scape-core/closure'
 import { usage } from '@xpscapes/scape-core/scape/capabilities'
 import { propose } from '@xpscapes/scape-core/scape/edit'
 
@@ -38,17 +38,16 @@ if (positionals.length > 1) throw Error('Give at most one content folder.')
 const root = resolve(folder)
 const { texts, files, assets, media } = readContent(root)
 const manifest = existsSync(join(dirname(root), 'scape.pal')) ? readScape(dirname(root)) : undefined
-const language = manifest?.language ?? 1
-const detected = usage(texts, language, media.values())
+const detected = usage(texts, media.values())
 if (!Object.keys(texts).length) throw Error('No Scape entries in ' + folder)
 const bars = Number(values.bars ?? 0)
 if (!Number.isFinite(bars) || bars < 0) throw Error('Give a non-negative bar position.')
 const signals = { bars, bar: bars % 1, beat: (bars * 4) % 1, step: Math.floor(bars * 16) % 16 }
-const inventory = inspect(texts, signals, assets, language)
+const inventory = inspect(texts, signals, assets)
 const name = values.entry
 if (name && !inventory.entries[name]) throw Error('Unknown entry ' + name)
 if (values.export && !name) throw Error('Select an --entry to export.')
-let result: unknown = { ...manifest, language, detected, ...inventory }
+let result: unknown = { ...manifest, detected, ...inventory }
 if (name) {
   const reads = related(inventory, name, 'reads')
   const needs = closure(inventory, name, assets)
@@ -59,14 +58,13 @@ if (name) {
       return [file, { digest, extension: extname(path) }]
     }),
   )
-  // Both versions of the part ID. `closure` is the version that a new record holds. Version 2 gives no ID to
-  // a part with a text that does not read: this tool also shows an entry with a fault, so it prints null then.
-  const selected = { root: name, closure: needs, texts, language, files: records }
-  const closures = { 1: await closureId(1, selected), 2: await closureId(2, selected).catch(() => null) }
+  // A part with a text that does not read has no ID. This tool also shows an entry with a fault, so it prints
+  // null then.
+  const selected = { root: name, closure: needs, texts, files: records }
+  const id = await closureId(selected).catch(() => null)
   // `context` and `signals` are what the receiving Scape must give: the export does not copy them.
-  const receiver = { closure: closures[WRITE_VERSION], closures, context: needs.context, signals: needs.signals }
+  const receiver = { closure: id, context: needs.context, signals: needs.signals }
   result = {
-    language,
     version: inventory.version,
     ...inventory.entries[name],
     dependencies: reads,
@@ -89,7 +87,6 @@ if (name) {
       copyFileSync(part.path, target)
     }
     result = {
-      language,
       requires: manifest?.requires ?? [],
       version: inventory.version,
       entry: name,
@@ -101,6 +98,6 @@ if (name) {
 if (values.control || values.value !== undefined) {
   if (name || !values.control || values.value === undefined)
     throw Error('Use --control and --value together without --entry.')
-  result = propose(texts, values.control, Number(values.value), values.shared ? 'shared' : 'local', signals, language)
+  result = propose(texts, values.control, Number(values.value), values.shared ? 'shared' : 'local', signals)
 }
 process.stdout.write(JSON.stringify(result, null, 2) + '\n')

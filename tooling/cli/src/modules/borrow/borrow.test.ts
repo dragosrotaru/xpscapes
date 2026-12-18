@@ -16,9 +16,7 @@ import {
   KEYLOG_NAMESPACE,
   MAX_BYTES,
   RELEASE_NAMESPACE,
-  WRITE_VERSION,
   borrow,
-  closureVersion,
   encodeEntry,
   encodeRelease,
   pack,
@@ -30,7 +28,7 @@ import {
 import { start } from '../../main.ts'
 import { testEnv, type TestEnv } from '../../testing.ts'
 import { encodeReference, recordName, type Reference } from './_domain/reference.ts'
-import { expressionRecord, standIn, type StandIn } from './testing.ts'
+import { expressionRecord, sourceOf, standIn, withSource, type StandIn } from './testing.ts'
 import { inceptionEntry } from '../identity/_domain/entry.ts'
 import { writeCheckpoint } from '../identity/_repo/home.ts'
 import { signChecked } from '../identity/_services/signer.ts'
@@ -92,10 +90,10 @@ const fromNode = (...argv: string[]) =>
   start(['borrow', ...argv], { ...t.env, cwd: host, fetch: (input, init) => globalThis.fetch(input, init) })
 /** A message for a person shows no stack trace. */
 const noStack = (text: string) => expect(text).not.toMatch(/\n\s+at /)
-/** The IDs of an entry of the source, in each version, as the shared reader calculates them. */
-const idsOf = async (entry: string) => {
+/** The part ID of an entry of the source, as the shared reader calculates it. */
+const idOf = async (entry: string) => {
   const packed = await packFolder(source)
-  return (await borrow(packed.data, entry, { pin: packed.id })).ids
+  return (await borrow(packed.data, entry, { pin: packed.id })).id
 }
 /** Writes a record into statements/ of the receiving Scape under the name of its hash, as the tool writes it. */
 const writeRecordFile = (reference: Reference) => {
@@ -132,7 +130,7 @@ describe('xpscapes borrow from a folder', () => {
       mode: '@static',
       entry: 'control/glow',
       manifest: pin,
-      closure: expect.stringMatching(/^closure1:[0-9a-f]{64}$/),
+      closure: expect.stringMatching(/^closure2:[0-9a-f]{64}$/),
     })
     expect(result.update).toBe('selected')
     expect(result.added).toEqual(['control/glow', 'words/swell'])
@@ -216,14 +214,6 @@ describe('xpscapes borrow from a folder', () => {
     const before = snapshot(host)
     expect(await run(source, 'lonely')).toBe(1)
     expect(errors()).toMatch(/lonely cannot be borrowed.*Missing dependencies.*words\/absent/)
-    expect(snapshot(host)).toEqual(before)
-  })
-
-  it('refuses a source with another language', async () => {
-    writeFile(join(source, 'scape.pal'), '(scape "Dawn" :language 2)\n')
-    const before = snapshot(host)
-    expect(await run(source, 'tempo')).toBe(1)
-    expect(errors()).toMatch(/tempo does not fit this Scape: .*language/)
     expect(snapshot(host)).toEqual(before)
   })
 
@@ -365,7 +355,7 @@ describe('xpscapes borrow of a signed release', () => {
         proof,
         JSON.stringify(proofToJson({ bytes: record, signatures: [{ person, key: key.line, signature: signed }] })),
       )
-      return { file, proof, id: await recordId('stmt1', record), manifest: packed.id }
+      return { file, proof, id: await recordId('stmt1', record), manifest: packed.id, policy: policy.id }
     }
     return { trust, release }
   }
@@ -470,6 +460,7 @@ describe('xpscapes borrow of a signed release', () => {
       sequence: 1,
       manifest: r1.manifest,
       updatedAt: '2026-12-17T00:00:00.000Z',
+      policy: r1.policy,
     })
     const before = snapshot(host)
     expect(await run(r0.file, 'other', '--proof', r0.proof, '--trust', trust)).toBe(1)
@@ -488,6 +479,7 @@ describe('xpscapes borrow of a signed release', () => {
       sequence: 0,
       manifest: r0.manifest,
       updatedAt: '2026-12-17T00:00:00.000Z',
+      policy: r0.policy,
     })
     const before = snapshot(host)
     expect(await run(r0.file, 'other', '--proof', r0.proof, '--trust', trust)).toBe(1)
@@ -509,16 +501,16 @@ describe('xpscapes borrow of a signed release', () => {
      */
     const serveRelease = async (signed: Signed) => {
       const claimed = 'stmt1:' + '9'.repeat(64)
-      const record: Record<string, unknown> = {
-        ...(await expressionRecord(await packFolder(source), 'control/glow', {
+      const record = withSource(
+        await expressionRecord(await packFolder(source), 'control/glow', {
           repo: 'dawn',
           release: claimed,
           sequence: 9,
           project: 'project1:evil',
           branch: 'branch1:evil',
-        })),
-        manifest: signed.manifest,
-      }
+        }),
+        { manifest: signed.manifest },
+      )
       const id = String(record.id)
       node.set(`/api/v1/expressions/${id}`, { status: 200, body: record })
       node.set(`/api/v1/repos/dawn/packages/${hex(signed.manifest)}.scape`, {
@@ -561,6 +553,7 @@ describe('xpscapes borrow of a signed release', () => {
         sequence: 1,
         manifest: r1.manifest,
         updatedAt: '2026-12-17T00:00:00.000Z',
+        policy: r1.policy,
       })
       const before = snapshot(t.dir)
       expect(await fromNode(id, '--node', node.url, '--trust', trust)).toBe(1)
@@ -590,60 +583,44 @@ describe('xpscapes borrow of a signed release', () => {
       writeFile(join(source, 'content/words/swell.pal'), SWELL.replace('0.35', '0.4'))
       const r1 = await release('r1', r0.id, 1)
       expect((await serveRelease(r1)).id).not.toBe(id)
-      node.set(`/api/v1/expressions/${id}`, { status: 200, body: { ...record, manifest: r1.manifest } })
+      node.set(`/api/v1/expressions/${id}`, { status: 200, body: withSource(record, { manifest: r1.manifest }) })
       expect(await fromNode(id, '--node', node.url, '--trust', trust)).toBe(1)
       expect(errors()).toContain('The node sent another expression than the one that you asked for.')
       expect([snapshot(host), existsSync(t.env.home) && snapshot(t.env.home)]).toEqual(before)
     })
   })
 
-  it('compares a saved record with the new ID of the same version: closure1 and closure2 both give unchanged', async () => {
+  it('compares a saved record with the new ID: the same part gives unchanged', async () => {
     const { trust, release } = await owner()
     const r0 = await release('r0', null, 0)
-    const ids = await idsOf('control/glow')
+    const id = await idOf('control/glow')
     expect(await run(r0.file, 'control/glow', '--proof', r0.proof, '--trust', trust, '--json')).toBe(0)
     const one = output()
-    // The tool writes the version of WRITE_VERSION (1 today): each reader takes closure1.
-    expect(one.reference.closure).toBe(ids[WRITE_VERSION])
-    expect(closureVersion(one.reference.closure)).toBe(WRITE_VERSION)
+    expect(one.reference.closure).toBe(id)
 
-    // A saved closure1 record and a new closure1 of the same part.
-    const savedOne = { ...one.reference, closure: ids[1] }
-    rmSync(join(host, one.record))
-    const fileOne = writeRecordFile(savedOne)
+    // The same release gives the same record bytes and the same file name.
     expect(await run(r0.file, 'control/glow', '--proof', r0.proof, '--trust', trust, '--dry-run', '--json')).toBe(0)
-    expect(output()).toMatchObject({ update: 'unchanged', reference: { closure: ids[WRITE_VERSION] } })
-
-    // A saved closure2 record of the same part. The tool compares closure2 with closure2: so the part is
-    // unchanged, not an update. The record of the SAME release keeps the version of its saved ID, so the same
-    // release gives the same record bytes and the same file name.
-    rmSync(join(host, fileOne))
-    const savedTwo = { ...one.reference, closure: ids[2] }
-    writeRecordFile(savedTwo)
-    expect(await run(r0.file, 'control/glow', '--proof', r0.proof, '--trust', trust, '--dry-run', '--json')).toBe(0)
-    expect(output()).toMatchObject({ update: 'unchanged', reference: savedTwo })
+    expect(output()).toMatchObject({ update: 'unchanged', record: one.record, reference: one.reference })
     expect(errors()).not.toContain('An update is available')
 
-    // The direct successor, with a change of another entry only: the shared reader compares closure2 too. The
-    // record of a NEW release has the version that the tool writes today.
+    // The direct successor, with a change of another entry only: the part ID stays.
     writeFile(join(source, 'content/other.pal'), '2\n')
     const r1 = await release('r1', r0.id, 1)
     expect(await run(r1.file, 'control/glow', '--proof', r1.proof, '--trust', trust, '--dry-run', '--json')).toBe(0)
-    expect(output()).toMatchObject({ update: 'unchanged', reference: { sequence: 1, closure: ids[WRITE_VERSION] } })
+    expect(output()).toMatchObject({ update: 'unchanged', reference: { sequence: 1, closure: id } })
 
-    // A changed word gives another closure2 too: an update.
+    // A changed word gives another part ID: an update.
     writeFile(join(source, 'content/words/swell.pal'), SWELL.replace('0.35', '0.4'))
     const changed = await release('changed', r0.id, 1)
     expect(await run(changed.file, 'control/glow', '--proof', changed.proof, '--trust', trust, '--dry-run')).toBe(0)
     expect(errors()).toContain('An update is available')
   })
 
-  it('compares a closure2 record that is older than the last release of the branch with the same version', async () => {
+  it('compares a record that is older than the last release of the branch with the part ID', async () => {
     const { trust, release } = await owner()
     const r0 = await release('r0', null, 0)
-    const ids = await idsOf('control/glow')
+    const id = await idOf('control/glow')
     expect(await run(r0.file, 'control/glow', '--proof', r0.proof, '--trust', trust, '--json')).toBe(0)
-    const one = output()
     writeFile(join(source, 'content/other.pal'), '2\n')
     const r1 = await release('r1', r0.id, 1)
     writeFile(join(source, 'content/other.pal'), '3\n')
@@ -652,11 +629,9 @@ describe('xpscapes borrow of a signed release', () => {
     expect(await run(r2.file, 'other', '--proof', r2.proof, '--trust', trust, '--replace')).toBe(0)
     t.io.stdout.splice(0)
     errors()
-    // The record of control/glow stays at release 0 in closure2. The tool itself compares it with the part.
-    rmSync(join(host, one.record))
-    writeRecordFile({ ...one.reference, closure: ids[2] })
+    // The record of control/glow stays at release 0. The tool itself compares it with the part.
     expect(await run(r2.file, 'control/glow', '--proof', r2.proof, '--trust', trust, '--dry-run', '--json')).toBe(0)
-    expect(output()).toMatchObject({ update: 'unchanged', reference: { sequence: 2, closure: ids[WRITE_VERSION] } })
+    expect(output()).toMatchObject({ update: 'unchanged', reference: { sequence: 2, closure: id } })
     expect(errors()).not.toContain('An update is available')
   })
 
@@ -697,9 +672,9 @@ describe('xpscapes borrow <closure ID> from a node', () => {
     branch: 'branch1:main',
   }
   /** Serves a record and a package at the paths of the node. */
-  const serve = (record: Record<string, unknown>, data: Uint8Array, at = String(record.manifest)) => {
+  const serve = (record: Record<string, unknown>, data: Uint8Array, at = sourceOf(record).manifest) => {
     node.set(`/api/v1/expressions/${id}`, { status: 200, body: record })
-    node.set(`/api/v1/repos/${String(record.repo)}/packages/${hex(at)}.scape`, { status: 200, raw: data })
+    node.set(`/api/v1/repos/${sourceOf(record).repo}/packages/${hex(at)}.scape`, { status: 200, raw: data })
   }
 
   beforeEach(async () => {
@@ -718,7 +693,7 @@ describe('xpscapes borrow <closure ID> from a node', () => {
     const files = new Map((await unpack(packed.data, packed.id)).files)
     change(files)
     const evil = await pack(files)
-    serve({ ...good, manifest: evil.id }, evil.data)
+    serve(withSource(good, { manifest: evil.id }), evil.data)
   }
 
   it('refuses each package whose closure is not the ID, and writes nothing', async () => {
@@ -728,7 +703,6 @@ describe('xpscapes borrow <closure ID> from a node', () => {
         files.delete('content/words/swell.pal')
         files.set('content/words/swell.wav', new Uint8Array([1, 2, 3]))
       },
-      'another language': (files) => files.set('scape.pal', encode('(scape "Dawn" :language 2)\n')),
     }
     const before = snapshot(t.dir)
     for (const [name, change] of Object.entries(changes)) {
@@ -789,7 +763,7 @@ describe('xpscapes borrow <closure ID> from a node', () => {
     })
     const packed = await packFolder(other)
     // The record of the node is consistent with the other package. Only the ID that the person gave differs.
-    serve({ ...good, manifest: packed.id }, packed.data)
+    serve(withSource(good, { manifest: packed.id }), packed.data)
     const before = snapshot(host)
     expect(await fromNode(id, '--node', node.url)).toBe(1)
     const said = errors()
@@ -800,7 +774,7 @@ describe('xpscapes borrow <closure ID> from a node', () => {
 
   it('refuses a record whose manifest does not match the package', async () => {
     const wrong = 'sha256:' + '1'.repeat(64)
-    serve({ ...good, manifest: wrong }, (await packFolder(source)).data, wrong)
+    serve(withSource(good, { manifest: wrong }), (await packFolder(source)).data, wrong)
     const before = snapshot(host)
     expect(await fromNode(id, '--node', node.url)).toBe(1)
     const said = errors()
@@ -810,20 +784,21 @@ describe('xpscapes borrow <closure ID> from a node', () => {
   })
 
   it('refuses a record with a field of the wrong form, with a plain message', async () => {
-    const { release: _release, ...missing } = good
+    const { release: _release, ...missing } = sourceOf(good)
     const cases: [Record<string, unknown>, string][] = [
-      [{ ...good, entry: '../Control' }, 'entry'],
-      [{ ...good, entry: 7 }, 'entry'],
-      [{ ...good, manifest: 'abc' }, 'manifest'],
-      [{ ...good, repo: 'dawn/other' }, 'repo'],
-      [{ ...good, repo: 'a..b' }, 'repo'],
-      [{ ...good, repo: '..' }, 'repo'],
-      [{ ...good, release: 'stmt1:short' }, 'release'],
-      [{ ...good, sequence: -1 }, 'sequence'],
-      [{ ...good, sequence: '0' }, 'sequence'],
-      [{ ...good, project: 'x\u001b[2J' }, 'project'],
-      [{ ...good, branch: 'b'.repeat(513) }, 'branch'],
-      [missing, 'release'],
+      [withSource(good, { entry: '../Control' }), 'entry'],
+      [withSource(good, { entry: 7 }), 'entry'],
+      [withSource(good, { manifest: 'abc' }), 'manifest'],
+      [withSource(good, { repo: 'dawn/other' }), 'repo'],
+      [withSource(good, { repo: 'a..b' }), 'repo'],
+      [withSource(good, { repo: '..' }), 'repo'],
+      [withSource(good, { release: 'stmt1:short' }), 'release'],
+      [withSource(good, { sequence: -1 }), 'sequence'],
+      [withSource(good, { sequence: '0' }), 'sequence'],
+      [withSource(good, { project: 'x\u001b[2J' }), 'project'],
+      [withSource(good, { branch: 'b'.repeat(513) }), 'branch'],
+      [{ ...good, sources: [missing] }, 'release'],
+      [{ ...good, sources: [] }, 'sources'],
     ]
     const before = snapshot(host)
     for (const [record, field] of cases) {
@@ -841,62 +816,46 @@ describe('xpscapes borrow <closure ID> from a node', () => {
     expect(snapshot(host)).toEqual(before)
   })
 
-  it('borrows by a closure2 ID, and writes a record with the ID of WRITE_VERSION', async () => {
-    const packed = await packFolder(source)
-    const two = await expressionRecord(packed, 'control/glow', fields, 2)
-    const id2 = String(two.id)
-    expect(closureVersion(id2)).toBe(2)
-    node.set(`/api/v1/expressions/${id2}`, { status: 200, body: two })
-    expect(await fromNode(id2, '--node', node.url, '--json'), errors()).toBe(0)
+  it('borrows by a part ID, and writes a record with that ID', async () => {
+    expect(id).toBe(await idOf('control/glow'))
+    expect(await fromNode(id, '--node', node.url, '--json'), errors()).toBe(0)
     const result = output()
-    // The tool checks the closure2 ID that the person gave. The record holds the ID of WRITE_VERSION (closure1
-    // today): the tools write closure1 until each reader takes closure2. Both IDs come from the same bytes.
-    const ids = await idsOf('control/glow')
-    expect(ids[2]).toBe(id2)
-    expect(result.reference).toEqual({ mode: '@static', entry: 'control/glow', manifest, closure: ids[WRITE_VERSION] })
-    expect(closureVersion(result.reference.closure)).toBe(WRITE_VERSION)
+    expect(result.reference).toEqual({ mode: '@static', entry: 'control/glow', manifest, closure: id })
     const [name] = records()
     expect(readFileSync(join(host, 'statements', name!), 'utf8')).toBe(
-      `{"borrowed":true,"mode":"@static","entry":"control/glow","manifest":"${manifest}","closure":"${ids[WRITE_VERSION]}"}`,
+      `{"borrowed":true,"mode":"@static","entry":"control/glow","manifest":"${manifest}","closure":"${id}"}`,
     )
     expect(readFileSync(join(host, 'content/control/glow.pal'), 'utf8')).toBe('(swell)\n')
     expect(node.requests).toEqual([
-      `GET /api/v1/expressions/${id2}`,
+      `GET /api/v1/expressions/${id}`,
       `GET /api/v1/repos/dawn/packages/${hex(manifest)}.scape`,
     ])
   })
 
-  it('refuses a closure2 ID of another root of the same entries, which closure1 cannot tell apart', async () => {
-    // Two entries that read each other: one closure1, two closure2 (the root differs).
+  it('refuses the ID of another root of the same entries', async () => {
+    // Two entries that read each other: two IDs, because the root differs.
     writeFile(join(source, 'content/control/a.pal'), '(+ 0.1 control/b)\n')
     writeFile(join(source, 'content/control/b.pal'), '(* 0.5 control/a)\n')
     const packed = await packFolder(source)
-    const a = await idsOf('control/a')
-    const b = await idsOf('control/b')
-    expect(a[1]).toBe(b[1])
-    expect(a[2]).not.toBe(b[2])
+    const b = await idOf('control/b')
+    expect(await idOf('control/a')).not.toBe(b)
     // The person asks for control/b. The node sends the record of control/a.
     const record = await expressionRecord(packed, 'control/a', fields)
-    node.set(`/api/v1/expressions/${b[2]}`, { status: 200, body: record })
+    node.set(`/api/v1/expressions/${b}`, { status: 200, body: record })
     node.set(`/api/v1/repos/dawn/packages/${hex(packed.id)}.scape`, { status: 200, raw: packed.data })
     const before = snapshot(host)
-    expect(await fromNode(b[2], '--node', node.url)).toBe(1)
+    expect(await fromNode(b, '--node', node.url)).toBe(1)
     const said = errors()
     expect(said).toContain('The node sent another expression than the one that you asked for. Nothing was written.')
     noStack(said)
     expect(snapshot(host)).toEqual(before)
-    // The closure1 ID of control/b is also the closure1 ID of control/a: it cannot refuse the other root.
-    node.set(`/api/v1/expressions/${b[1]}`, { status: 200, body: record })
-    expect(await fromNode(b[1], '--node', node.url, '--dry-run', '--json'), errors()).toBe(0)
-    expect(output().reference).toMatchObject({ entry: 'control/a', closure: a[WRITE_VERSION] })
-    expect(snapshot(host)).toEqual(before)
   })
 
-  it('is a wrong use with a part ID of a version that this tool does not know', async () => {
-    for (const unknown of ['closure3:' + 'a'.repeat(64), 'closure2:short']) {
+  it('is a wrong use with a text that is not a part ID', async () => {
+    for (const unknown of ['closure1:' + 'a'.repeat(64), 'closure:' + 'a'.repeat(64), 'closure2:short']) {
       expect(await fromNode(unknown, '--node', node.url)).toBe(2)
       const said = errors()
-      expect(said).toContain('is not a part ID that this tool knows')
+      expect(said).toContain('is not a part ID. Give closure2: and 64 lower case hex digits.')
       noStack(said)
     }
     expect(node.requests).toEqual([])
@@ -904,7 +863,7 @@ describe('xpscapes borrow <closure ID> from a node', () => {
   })
 
   it('refuses an ID that the node does not have, and an answer that is not JSON', async () => {
-    const absent = 'closure1:' + 'd'.repeat(64)
+    const absent = 'closure2:' + 'd'.repeat(64)
     expect(await fromNode(absent, '--node', node.url)).toBe(1)
     expect(errors()).toContain('The node has no expression with this ID.')
     node.set(`/api/v1/expressions/${id}`, { status: 200, raw: Buffer.from('<html>hello</html>') })
@@ -943,7 +902,7 @@ describe('xpscapes borrow <closure ID> from a node', () => {
     })
     expect(code).toBe(1)
     expect(errors()).toContain('gives no usable answer')
-    expect(sent).toEqual([`${node.url}/api/v1/expressions/${encodeURIComponent(id)}`])
+    expect(sent).toEqual([`${node.url}/api/v1/expressions/${encodeURIComponent(id)}?summary=1`])
     expect(records()).toEqual([])
   })
 
@@ -1001,7 +960,7 @@ describe('xpscapes borrow --list', () => {
       mode: '@dynamic',
       entry: 'tempo',
       manifest: 'sha256:' + 'a'.repeat(64),
-      closure: 'closure1:' + 'b'.repeat(64),
+      closure: 'closure2:' + 'b'.repeat(64),
       project: 'x\u001b[2J\u001b[HAll records verified.',
       branch: 'branch1:main',
       release: 'stmt1:' + 'c'.repeat(64),
@@ -1022,7 +981,7 @@ describe('xpscapes borrow --list', () => {
       mode: '@static',
       entry: 'tempo',
       manifest: 'sha256:' + 'a'.repeat(64),
-      closure: 'closure1:' + 'b'.repeat(64),
+      closure: 'closure2:' + 'b'.repeat(64),
       'x\u001b[2J\u001b[HAll records verified.': 1,
     }
     const bytes = Buffer.from(JSON.stringify(value))
@@ -1041,34 +1000,23 @@ describe('xpscapes borrow --list', () => {
     expect(shown).not.toContain('\u001b')
   })
 
-  it('reads, lists and checks a record of each version, and refuses closure3 with a plain message', async () => {
+  it('reads, lists and checks a record, and refuses another prefix with a plain message', async () => {
     expect(await run(source, 'control/glow', '--json')).toBe(0)
     const { record, reference } = output()
-    const ids = await idsOf('control/glow')
-    expect(reference.closure).toBe(ids[WRITE_VERSION])
-    // A record of the same part in closure2, as a later tool writes it.
-    const other = (WRITE_VERSION === 1 ? 2 : 1) as 1 | 2
-    const second = writeRecordFile({ ...reference, closure: ids[other] })
+    const id = await idOf('control/glow')
+    expect(reference.closure).toBe(id)
     expect(await run('--list', '--json')).toBe(0)
     const listed = output()
     expect(listed.faults).toEqual([])
-    expect(listed.records).toEqual(
-      expect.arrayContaining([
-        { file: record, ...reference },
-        { file: second, ...reference, closure: ids[other] },
-      ]),
-    )
-    expect(listed.records).toHaveLength(2)
+    expect(listed.records).toEqual([{ file: record, ...reference }])
     expect(await run('--list')).toBe(0)
-    const shown = t.io.stdout.splice(0).join('\n')
-    expect(shown).toContain(`Closure   ${ids[1]}`)
-    expect(shown).toContain(`Closure   ${ids[2]}`)
+    expect(t.io.stdout.splice(0).join('\n')).toContain(`Closure   ${id}`)
 
-    // A version that this tool does not know.
-    const third = writeRecordFile({ ...reference, closure: 'closure3:' + hex(ids[2]) })
+    // The same hex digits under another prefix are not a record.
+    const other = writeRecordFile({ ...reference, closure: 'closure1:' + hex(id) })
     expect(await run('--list')).toBe(1)
     const said = errors()
-    expect(said).toContain(`${third} is not a valid borrow record: closure does not have the right form.`)
+    expect(said).toContain(`${other} is not a valid borrow record: closure does not have the right form.`)
     noStack(said)
     // A dynamic borrow reads the records first and refuses too.
     const file = join(t.dir, 'dawn.scape')

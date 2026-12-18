@@ -4,7 +4,7 @@ import { playerProfile, usage } from '../../scape/_domain/capabilities.ts'
 import { compilePicture } from '../../lisp/_domain/compile.ts'
 import { evalNumber } from '../../lisp/_domain/eval.ts'
 import { CONSTANTS, OPS, PLACES, SIGNALS } from '../../lisp/_domain/ops.ts'
-import { LANGUAGES, parse, print, type Ast, type Language } from '../../lisp/_domain/parse.ts'
+import { parse, print, type Ast } from '../../lisp/_domain/parse.ts'
 
 export type Target = 'number' | 'picture' | 'synth'
 export const MAX_RESPONSE_BYTES = 32768
@@ -120,15 +120,14 @@ function synth(): Rule {
   )
 }
 
-export function grammar(target: Target, language: Language) {
-  if (!LANGUAGES.includes(language)) throw Error('Unsupported Scape language.')
+export function grammar(target: Target) {
   if (!['number', 'picture', 'synth'].includes(target)) throw Error('Choose number, picture or synth.')
   const words = vocabulary()
   const defs: Definitions = {}
   const root = target === 'synth' ? synth() : numbers(defs, words, target === 'picture')
   const rule = target === 'picture' ? picture(defs, root) : root
   const schema = { $schema: 'https://json-schema.org/draft/2020-12/schema', $defs: defs, ...rule }
-  return { version: 1 as const, language, target, limits: { ...limits }, vocabulary: structuredClone(words), schema }
+  return { version: 1 as const, target, limits: { ...limits }, vocabulary: structuredClone(words), schema }
 }
 
 function matches(rule: Rule, value: unknown, defs: Definitions): boolean {
@@ -188,17 +187,17 @@ function form(target: Target, value: unknown): Ast {
 }
 
 /** Always use the local constraints, even if a provider claims to have applied them. */
-export function check(raw: string, target: Target, language: Language) {
+export function check(raw: string, target: Target) {
   if (typeof raw !== 'string') throw Error('Expected a JSON text from the model.')
   if (raw.length > limits.bytes || new TextEncoder().encode(raw).length > limits.bytes)
     throw Error('Model response exceeds the size limit.')
-  const { schema } = grammar(target, language)
+  const { schema } = grammar(target)
   const value: unknown = JSON.parse(raw)
   if (!matches(schema, value, schema.$defs)) throw Error('The response does not match the ' + target + ' grammar.')
-  const source = print(form(target, value), language)
-  const ast = parse(source, { language })
+  const source = print(form(target, value))
+  const ast = parse(source)
   if (target === 'picture') compilePicture(ast, scape, [], [])
   if (target === 'synth') patchOf(ast, scope)
   if (target === 'number' && !Number.isFinite(evalNumber(ast, scope))) throw Error('The number must be finite at rest.')
-  return { language, target, source, used: usage({ entry: source }, language) }
+  return { target, source, used: usage({ entry: source }) }
 }

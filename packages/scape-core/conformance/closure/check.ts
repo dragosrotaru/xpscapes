@@ -11,11 +11,10 @@ type Vector = {
   name: string
   entry: string
   files: Record<string, File>
-  closure1: string
   closure2: string
   bytes: string
 }
-type Relation = { a: string; b: string; closure1: 'equal' | 'different'; closure2: 'equal' | 'different' }
+type Relation = { a: string; b: string; closure2: 'equal' | 'different' }
 
 const { vectors, relations } = JSON.parse(readFileSync(new URL('./vectors.json', import.meta.url), 'utf8')) as {
   vectors: Vector[]
@@ -29,9 +28,8 @@ function body(file: File): Uint8Array<ArrayBuffer> {
 for (const vector of vectors) {
   const item = await pack(new Map(Object.entries(vector.files).map(([path, file]) => [path, body(file)])))
   const part = await borrow(item.data, vector.entry, { pin: item.id })
-  assert.equal(part.ids[1], vector.closure1, vector.name + ': closure1')
-  assert.equal(part.ids[2], vector.closure2, vector.name + ': closure2')
-  // The closure2 ID is the hash of these bytes, so the code gave the same bytes.
+  assert.equal(part.id, vector.closure2, vector.name + ': closure2')
+  // The ID is the hash of these bytes, so the code gave the same bytes.
   const bytes = new Uint8Array(Buffer.from(vector.bytes, 'hex'))
   assert.equal('closure2:' + (await domainSha256('xpscapes:closure2', bytes)), vector.closure2, vector.name + ': bytes')
   const { fields } = readCanonicalRecord(decodeCanonical(bytes), 'closure')
@@ -46,8 +44,7 @@ for (const relation of relations) {
   const a = byName.get(relation.a)
   const b = byName.get(relation.b)
   assert(a && b, relation.a + ' ' + relation.b)
-  for (const version of ['closure1', 'closure2'] as const)
-    assert.equal(a[version] === b[version], relation[version] === 'equal', `${a.name}, ${b.name}: ${version}`)
+  assert.equal(a.closure2 === b.closure2, relation.closure2 === 'equal', `${a.name}, ${b.name}`)
 }
 
 process.stdout.write(`PASS ${vectors.length} closure vectors and ${relations.length} relations\n`)

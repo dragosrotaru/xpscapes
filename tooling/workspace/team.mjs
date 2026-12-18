@@ -93,7 +93,7 @@ function text(value) {
   return body.startsWith('-') ? ' ' + body : body
 }
 
-// One trusted checkout provides the same commands to older Scapes in this clone.
+// Each worktree of this clone runs the script of one trusted checkout. A branch cannot change the Board tool.
 function link() {
   const quoted = import.meta.filename.replaceAll("'", "'\\''")
   const alias = "!node '" + quoted + "'"

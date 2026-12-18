@@ -21,8 +21,8 @@ export const MLDSA44_ED25519_STD = 'ssh-mldsa44-ed25519'
 export const KEY_TYPES = [ED25519, SK_ED25519, SK_P256, MLDSA44_ED25519, MLDSA44_ED25519_STD] as const
 export type KeyType = (typeof KEY_TYPES)[number]
 
-/** Hardware key applications accepted for XP Scapes human statements (dedicated app preferred, default `ssh:` allowed). */
-export const XPSCAPES_APPLICATIONS = ['ssh:xpscapes', 'ssh:'] as const
+/** The one application of a hardware key that signs XP Scapes records: `ssh-keygen -O application=ssh:xpscapes`. */
+export const XPSCAPES_APPLICATION = 'ssh:xpscapes'
 
 /** The person touched the key. */
 export const PRESENT = 0x01
@@ -34,8 +34,8 @@ export type Policy = {
   namespace: string
   /** The public key blob that the reader holds for this person: the base64 field of a `.pub` line, decoded. */
   key: Uint8Array
-  /** The application(s) of a hardware key. OpenSSH makes `ssh:` unless the person chose another (e.g. `ssh:xpscapes`). */
-  application?: string | readonly string[]
+  /** The application that a hardware key must have, as `XPSCAPES_APPLICATION`. */
+  application: string
   /** Require the touch of a hardware key. True unless set to false. */
   present?: boolean
   /** Require a PIN or a finger on a hardware key. */
@@ -185,8 +185,8 @@ export async function verifySignature(armored: string, message: Uint8Array, poli
     if (!same(publicKey, policy.key)) return invalid('The signature is from another key.')
     if (namespace !== policy.namespace || namespace === '') return invalid('The signature is for another purpose.')
     if (reserved.length !== 0) return invalid('The signature has data in a reserved field.')
-    if (hashName !== 'sha256' && hashName !== 'sha512') return invalid('The signature uses a hash that is not allowed.')
-    const hashed = await digest(hashName === 'sha256' ? 'SHA-256' : 'SHA-512', message)
+    if (hashName !== 'sha512') return invalid('The signature uses a hash that is not allowed.')
+    const hashed = await digest('SHA-512', message)
     const data = concat(
       text.encode('SSHSIG'),
       sshString(namespace),
@@ -248,9 +248,8 @@ export async function verifySignature(armored: string, message: Uint8Array, poli
         sig = concat(fixed(rs.string(), 32), fixed(rs.string(), 32))
         rs.end()
       }
-      const allowedApps = policy.application ?? 'ssh:'
-      const appOk = typeof allowedApps === 'string' ? application === allowedApps : allowedApps.includes(application)
-      if (!appOk) return invalid(`The key belongs to another application (${application}).`)
+      if (!policy.application) return invalid('The check names no application for a hardware key.')
+      if (application !== policy.application) return invalid(`The key belongs to another application (${application}).`)
       // A hardware key never sees the message: it signs the hash of the application, the flags, the counter
       // and the hash of the data.
       const signed = concat(

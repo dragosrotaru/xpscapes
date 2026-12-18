@@ -1,5 +1,5 @@
 import { LAYERS, VOICES } from '@xpscapes/plugins'
-import { isList, parse, type Language, type Ast } from '../../lisp/_domain/parse.ts'
+import { isList, parse, type Ast } from '../../lisp/_domain/parse.ts'
 import type { Contract } from './header.ts'
 
 export type Profile = 'full' | 'audio-only' | 'headless' | 'hardware'
@@ -25,11 +25,7 @@ export function compatibility(data: Contract, provided: ReadonlySet<string>) {
 }
 
 /** Report recognized operations separately from the author's required set. */
-export function usage(
-  texts: Readonly<Record<string, string>>,
-  language: Language,
-  media: Iterable<{ kind: string }> = [],
-): string[] {
+export function usage(texts: Readonly<Record<string, string>>, media: Iterable<{ kind: string }> = []): string[] {
   const seen = new Set<string>()
   function visit(ast: Ast) {
     if (!isList(ast)) return
@@ -43,7 +39,7 @@ export function usage(
   }
   for (const text of Object.values(texts)) {
     try {
-      visit(parse(text, { language }))
+      visit(parse(text))
     } catch {
       /* The editor reports each invalid entry. */
     }

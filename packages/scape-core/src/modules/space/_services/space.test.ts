@@ -23,7 +23,7 @@ describe('interchangeable execution hosts', () => {
     const here = await evaluate(localSpace)
     const there = await evaluate(workerSpace)
     expect(there).toStrictEqual(here)
-    expect(there).toMatchObject({ manifest: id, language: 2, entry: 'brightness', value: 0.5000001 })
+    expect(there).toMatchObject({ manifest: id, entry: 'brightness', value: 0.5000001 })
     expect(await workerSpace.run({ ...job, signals: { kick: 0 } })).toMatchObject({ value: 1e-7 })
     expect((await workerSpace.run({ ...job, entry: 'picture' })).shader).toMatch(/^sha256:/)
     expect((await localSpace.run({ ...job, entry: 'picture' })).shader).toBe(

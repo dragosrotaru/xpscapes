@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { keyLine, signerAt, type LogState } from '@xpscapes/protocol/keylog'
 import { decodeRecord, recordId } from '@xpscapes/protocol/record'
-import { readPublicKey, verifySignature, XPSCAPES_APPLICATIONS } from '@xpscapes/protocol/sshsig'
+import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
 import { VaultHttpError } from '../../../lib/security.ts'
 
 export const VENUE_NAMESPACE = 'xpscapes-venue@1'
@@ -335,7 +335,7 @@ export async function verifySignedVenueStatement(
   const sigCheck = await verifySignature(signer.signature, recordBytes, {
     namespace: VENUE_NAMESPACE,
     key: keyBlob,
-    application: XPSCAPES_APPLICATIONS,
+    application: XPSCAPES_APPLICATION,
     present: true,
     verified: true,
   })

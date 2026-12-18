@@ -4,7 +4,7 @@ import {
   KEYLOG_NAMESPACE,
   MAX_PROOF,
   RELEASE_NAMESPACE,
-  XPSCAPES_APPLICATIONS,
+  XPSCAPES_APPLICATION,
   decodeRecord,
   encodeEntry,
   fingerprint,
@@ -103,7 +103,7 @@ async function removedSigned(proof: ReturnType<typeof proofFromJson>, person: st
       const policy = {
         namespace: RELEASE_NAMESPACE,
         key: readPublicKey(line).blob,
-        application: XPSCAPES_APPLICATIONS,
+        application: XPSCAPES_APPLICATION,
         present: true,
         verified: true,
       }

@@ -45,7 +45,7 @@ describe('host preflight doctor', () => {
       openssh: 'OpenSSH_10.5p1',
       gitLfs: 'git-lfs/3.5.0',
       rustc: null,
-      nodePqcAlgorithms: ['ml-kem-768'],
+      nodePqcAlgorithms: ['ml-dsa-65'],
       sshKeyTypes: ['sk-ssh-ed25519@openssh.com'],
     }
     const res = evaluateHost(probe)

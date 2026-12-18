@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { parse, print, type Language } from '../../lisp/_domain/parse.ts'
+import { parse, print } from '../../lisp/_domain/parse.ts'
 import { evalNumber } from '../../lisp/_domain/eval.ts'
 import { header } from './header.ts'
 import { compatibility, playerProfile, usage } from './capabilities.ts'
@@ -13,7 +13,6 @@ const vectors = JSON.parse(
   readFileSync(new URL('../../../../test-vectors/conformance-v1.json', import.meta.url), 'utf8'),
 ) as {
   name: string
-  language: Language
   input: string
   expected?: unknown
   stage?: string
@@ -22,7 +21,7 @@ const vectors = JSON.parse(
 describe('the portable reader', () => {
   for (const v of vectors)
     it(v.name, () => {
-      const read = () => parse(v.input, { language: v.language })
+      const read = () => parse(v.input)
       if (v.name.startsWith('n_')) {
         expect(v.stage).toBe('parse')
         expect(read).toThrow()
@@ -32,13 +31,18 @@ describe('the portable reader', () => {
       } else {
         expect(v.name.startsWith('y_')).toBe(true)
         expect(read()).toStrictEqual(v.expected)
-        expect(parse(print(read(), v.language), { language: v.language })).toStrictEqual(v.expected)
+        expect(parse(print(read()))).toStrictEqual(v.expected)
       }
     })
-  it('reads a legacy header and checks each new field', () => {
-    expect(header('(scape "Night")')).toEqual({ title: 'Night', language: 1, used: [], requires: [] })
+  it('reads a header with no field and checks each field', () => {
+    expect(header('(scape "Night")')).toEqual({ title: 'Night', language: 2, used: [], requires: [] })
+    expect(header('(scape "Night" :language 2)')).toEqual({ title: 'Night', language: 2, used: [], requires: [] })
+    expect(header('(scape "Night" :requires (layer/rings@1))').used).toEqual(['layer/rings@1'])
+    expect(() => header('(scape "Night" :language 1)')).toThrow('language 2 only')
     for (const tail of [
+      ':language 1',
       ':language 3',
+      ':language "2"',
       ':language 2 :language 2',
       ':future 2',
       ':used (rings)',
@@ -55,17 +59,16 @@ describe('the portable reader', () => {
     expect(compatibility(data, playerProfile('hardware', ['layer/rings@1'])).missing).toEqual([])
     const next = header('(scape "Future" :requires (layer/rings@2))')
     await expect(LiveEnv.connect(memorySource({ ...next, texts: {}, media: {} }))).rejects.toThrow(/rings@2/)
-    expect(usage({ picture: '(rings)', title: '"rings"' }, 1)).toContain('layer/rings@1')
+    expect(usage({ picture: '(rings)', title: '"rings"' })).toContain('layer/rings@1')
   })
-  it('uses the declared language for edits, preview, and a second opening', async () => {
-    const data = header('(scape "Night" :language 2)')
+  it('reads exponents and escapes in edits, preview, and a second opening', async () => {
+    const data = header('(scape "Night")')
     const texts = { 'control/light': '1e-7', label: String.raw`"say \"hello\""` }
     const source = memorySource({ ...data, texts, media: {} })
     const env = await LiveEnv.connect(source)
-    expect(env.language).toBe(2)
     expect(env.form('label')).toEqual({ text: 'say "hello"' })
-    expect(inspect(texts, {}, [], env.language).entries['control/light']!.controls[0]!.current).toBe(1e-7)
-    const after = sourceOf(texts['control/light'], env.language).change('', 2e-7)
+    expect(inspect(texts).entries['control/light']!.controls[0]!.current).toBe(1e-7)
+    const after = sourceOf(texts['control/light']).change('', 2e-7)
     const change = { name: 'control/light', before: '1e-7', after }
     env.audition(change)
     expect(env.form('control/light')).toBe(2e-7)

@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { verifyLog, type LogState, type Signed } from '../../../deps.ts'
 import { Failure, EXIT, reason } from '../../shared/_domain/failure.ts'
-import { MANIFEST, STATEMENT, matching, record, string, whole } from '../../shared/_domain/shape.ts'
+import { MANIFEST, POLICY, STATEMENT, matching, record, string, whole } from '../../shared/_domain/shape.ts'
 import { jsonText, privateDir, readJson, writeWhole } from '../../shared/_services/files.ts'
 import { readKeyFile, type KeyFile } from '../_domain/keys.ts'
 import { readConfig, type IdentityConfig } from '../_schemas/config.ts'
@@ -82,21 +82,21 @@ export function deviceKeys(identity: Identity): KeyFile[] {
  *
  * The file also holds the project, the branch and the ID of the ownership policy. So a file for one project is
  * never read for another one, and a release under another policy never follows a release that the person
- * accepted. A file that an older tool or the companion app wrote can lack these three fields.
+ * accepted. The tool and the companion app write each field, and the reader refuses a file with a field missing.
  */
 export type Checkpoint = {
   id: string
   sequence: number
   manifest: string
   updatedAt: string
-  project?: string
-  branch?: string
-  policy?: string
+  project: string
+  branch: string
+  policy: string
 }
 
 export const POLICY_CHANGED =
   'The ownership policy of this project is not the policy of the release that you accepted. ' +
-  'This version of the tool cannot follow a change of owners. If you did not expect a change, do not trust this folder.'
+  'The tool cannot follow a change of owners. If you did not expect a change, do not trust this folder.'
 
 /**
  * The folder name of an ID. An ID holds a colon, which is not a safe file name everywhere. An ID that is long, or
@@ -118,42 +118,48 @@ export function readCheckpoint(home: string, project: string, branch: string): C
   if (!existsSync(path)) return undefined
   let checkpoint: Checkpoint
   try {
-    const c = record(
-      readJson(path, MAX_FILE, 'checkpoint'),
-      ['id', 'sequence', 'manifest', 'updatedAt'],
-      ['project', 'branch', 'policy'],
-    )
+    const c = record(readJson(path, MAX_FILE, 'checkpoint'), [
+      'id',
+      'sequence',
+      'manifest',
+      'updatedAt',
+      'project',
+      'branch',
+      'policy',
+    ])
     checkpoint = {
       id: matching(c.id, 'id', STATEMENT),
       sequence: whole(c.sequence, 'sequence', 0),
       manifest: matching(c.manifest, 'manifest', MANIFEST),
       updatedAt: string(c.updatedAt, 'updatedAt', 64),
-      ...(c.project === undefined ? {} : { project: string(c.project, 'project', 512) }),
-      ...(c.branch === undefined ? {} : { branch: string(c.branch, 'branch', 512) }),
-      ...(c.policy === undefined ? {} : { policy: string(c.policy, 'policy', 512) }),
+      project: string(c.project, 'project', 512),
+      branch: string(c.branch, 'branch', 512),
+      policy: matching(c.policy, 'policy', POLICY),
     }
   } catch (error) {
     if (error instanceof Failure) throw error
     throw new Failure(`The checkpoint ${path} cannot be read: ${reason(error)}`)
   }
-  if (
-    (checkpoint.project !== undefined && checkpoint.project !== project) ||
-    (checkpoint.branch !== undefined && checkpoint.branch !== branch)
-  )
+  if (checkpoint.project !== project || checkpoint.branch !== branch)
     throw new Failure(`The checkpoint ${path} is for another project or branch. Move it away, then check again.`)
   return checkpoint
 }
 
 /** Refuses a release under another ownership policy than the one of the accepted release. */
 export function samePolicy(stored: Checkpoint | undefined, policy: string): void {
-  if (stored?.policy !== undefined && stored.policy !== policy) throw new Failure(POLICY_CHANGED)
+  if (stored && stored.policy !== policy) throw new Failure(POLICY_CHANGED)
 }
 
 /**
  * Stores the release that the person accepted. The checkpoint only moves forward: an older release, another
  * release with the same number and a release under another policy are refused.
  */
-export function writeCheckpoint(home: string, project: string, branch: string, checkpoint: Checkpoint): void {
+export function writeCheckpoint(
+  home: string,
+  project: string,
+  branch: string,
+  checkpoint: Omit<Checkpoint, 'project' | 'branch'>,
+): void {
   const stored = readCheckpoint(home, project, branch)
   if (stored) {
     if (checkpoint.sequence < stored.sequence)
@@ -164,7 +170,7 @@ export function writeCheckpoint(home: string, project: string, branch: string, c
       throw new Failure(
         `You accepted another release ${stored.sequence} of this branch already. Two releases with one number are a conflict: ask the owners.`,
       )
-    if (checkpoint.policy !== undefined) samePolicy(stored, checkpoint.policy)
+    samePolicy(stored, checkpoint.policy)
   }
   privateDir(home)
   writeWhole(checkpointFile(home, project, branch), jsonText({ ...checkpoint, project, branch }))

@@ -29,7 +29,7 @@ export type Packed = {
 
 /** Packs a Scape folder in memory and reads the result back, as a reader will. */
 export async function packFolder(root: string): Promise<Packed> {
-  const { title, language } = readHeader(root)
+  const { title } = readHeader(root)
   const paths = selectionPaths(root)
   const files = readFiles(root, paths)
   try {
@@ -39,7 +39,7 @@ export async function packFolder(root: string): Promise<Packed> {
     await readIdeas(item.files)
     playback(item).close()
     const { texts, assets } = readContent(join(root, 'content'))
-    const faults = Object.values(inspect(texts, {}, assets, language).entries)
+    const faults = Object.values(inspect(texts, {}, assets).entries)
       .filter((entry) => entry.fault !== undefined || entry.missing.length > 0)
       .map((entry) => `${entry.name}: ${entry.fault ?? 'it reads ' + entry.missing.join(', ') + ', which is not here'}`)
     return { root, title, id: packed.id, data, paths, faults }

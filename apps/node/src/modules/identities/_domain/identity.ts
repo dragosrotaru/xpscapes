@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { keyLine, type LogState, type Signed } from '@xpscapes/protocol/keylog'
 import { decodeRecord } from '@xpscapes/protocol/record'
-import { readPublicKey, verifySignature, XPSCAPES_APPLICATIONS } from '@xpscapes/protocol/sshsig'
+import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
 import { decodeBase64Strict, HttpError } from '../../../lib/http.ts'
 
 export const PERSON_ID_RE = /^keylog1:[0-9a-f]{64}$/
@@ -15,7 +15,7 @@ export type WireSignedEntry = {
 }
 
 export type StoredVaultPublicKey = {
-  readonly suite: 'hybrid-mlkem1024-x25519@1' | 'hybrid-mlkem768-x25519@1'
+  readonly suite: 'hybrid-mlkem1024-x25519@1'
   readonly id: string
   readonly x25519SpkiBase64: string
   readonly mlkemSpkiBase64: string
@@ -161,7 +161,7 @@ export async function verifyAndExtractVaultKeyBinding(
     r.v !== 1 ||
     r.kind !== 'vault-key' ||
     r.person !== state.person ||
-    (r.suite !== 'hybrid-mlkem1024-x25519@1' && r.suite !== 'hybrid-mlkem768-x25519@1') ||
+    r.suite !== 'hybrid-mlkem1024-x25519@1' ||
     typeof r.vaultKeyId !== 'string' ||
     typeof r.x25519SpkiBase64 !== 'string' ||
     typeof r.mlkemSpkiBase64 !== 'string'
@@ -199,7 +199,7 @@ export async function verifyAndExtractVaultKeyBinding(
   const sigCheck = await verifySignature(signer.signature, recordBytes, {
     namespace: VAULT_KEY_BIND_NAMESPACE,
     key: readPublicKey(normalizedKey).blob,
-    application: XPSCAPES_APPLICATIONS,
+    application: XPSCAPES_APPLICATION,
     present: true,
     verified: true,
   })

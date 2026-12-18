@@ -1,10 +1,10 @@
 import { expect, it } from 'vitest'
 import { testKey, inception } from '@xpscapes/protocol/testing'
 import { recordId } from '@xpscapes/protocol/record'
+import { policyId } from '@xpscapes/protocol/policy'
 import { encodeRelease, RELEASE_NAMESPACE } from '@xpscapes/protocol/release'
 import { digest, pack, unpack } from './package.ts'
-import { computePolicyId } from './proof.ts'
-import { closureVersion } from './closure.ts'
+import { CLOSURE_ID } from './closure.ts'
 import {
   audition,
   borrow,
@@ -19,10 +19,10 @@ import {
 
 const b64 = (b: Uint8Array) => Buffer.from(b).toString('base64')
 const bytes = (s: string) => new TextEncoder().encode(s)
-async function song(key: string, light: string, lang = 1) {
+async function song(key: string, light: string) {
   return pack(
     new Map([
-      ['scape.pal', bytes('(scape "Room" :language ' + lang + ')')],
+      ['scape.pal', bytes('(scape "Room")')],
       ['content/key.pal', bytes(key)],
       ['content/control/light.pal', bytes(light)],
       ['content/synth/veil.pal', bytes('(synth (osc saw) (filter lowpass :cutoff (* 1800 control/light)))')],
@@ -45,7 +45,7 @@ it('auditions explicit dependencies, keeps the receiving key, and carries no pro
     'content/control/light.pal',
     'content/synth/veil.pal',
   ])
-  expect(part.reference.closure).toMatch(/^closure1:[0-9a-f]{64}$/)
+  expect(part.reference.closure).toMatch(/^closure2:[0-9a-f]{64}$/)
   const trial = await audition(host.data, part)
   expect(trial.changed).toEqual(['control/light'])
   expect(trial.contextChanged).toBe(true)
@@ -56,7 +56,6 @@ it('auditions explicit dependencies, keeps the receiving key, and carries no pro
   expect(draft.files.has('statements/other.json')).toBe(false)
   expect(host.data).toEqual(original)
   await expect(borrow(source.data, 'band/pad', { pin: host.id })).rejects.toThrow(/digest/)
-  await expect(audition((await song('c', '1', 2)).data, part)).rejects.toThrow(/language/)
 })
 it('can borrow a single media file and refuses broken references', async () => {
   const source = await song('d', '1')
@@ -78,7 +77,7 @@ it('checks one signed successor at a time and never updates the saved copy', asy
   const project = 'project1:local',
     branch = 'branch1:local'
   const policyBody = { owners: [person], threshold: 1 }
-  const policy = { id: await computePolicyId(policyBody), ...policyBody }
+  const policy = { id: await policyId(policyBody), ...policyBody }
   const trust = JSON.stringify({
     project,
     branch,
@@ -110,19 +109,10 @@ it('checks one signed successor at a time and never updates the saved copy', asy
   const original = JSON.stringify(saved)
   const now = await borrow(update.data, 'band/pad', { proof: proof(update.id, saved.release), trust, saved })
   expect(now.update).toBe('available')
-  // A saved ID is compared with the ID of its own version.
-  const second = { ...saved, closure: old.ids[2] }
-  expect((await borrow(source.data, 'band/pad', { proof: proof(source.id), trust, saved: second })).update).toBe(
-    'unchanged',
-  )
-  const next = await borrow(update.data, 'band/pad', { proof: proof(update.id, saved.release), trust, saved: second })
-  expect(next.update).toBe('available')
-  expect(next.reference.closure).toBe(next.ids[1])
-  // The record of the SAME release keeps the version of the saved ID, so its bytes and its file name stay.
-  const again = await borrow(source.data, 'band/pad', { proof: proof(source.id), trust, saved: second })
-  expect(again.reference).toEqual(second)
-  expect(again.id).toBe(again.ids[1])
+  expect(now.reference.closure).toBe(now.id)
+  // The same release gives the same record, so its bytes and its file name stay.
   const same = await borrow(source.data, 'band/pad', { proof: proof(source.id), trust, saved })
+  expect(same.update).toBe('unchanged')
   expect(same.reference).toEqual(saved)
   await expect(
     borrow(source.data, 'band/pad', {
@@ -131,6 +121,13 @@ it('checks one signed successor at a time and never updates the saved copy', asy
       saved: { ...saved, closure: 'closure3:' + '0'.repeat(64) },
     }),
   ).rejects.toThrow(/saved reference/)
+  await expect(
+    borrow(source.data, 'band/pad', {
+      proof: proof(source.id),
+      trust,
+      saved: { ...saved, closure: saved.closure.replace('closure2:', 'closure1:') },
+    }),
+  ).rejects.toThrow('Invalid saved reference.')
   expect(now.reference.closure).not.toBe(saved.closure)
   expect(JSON.stringify(saved)).toBe(original)
   await expect(
@@ -148,7 +145,7 @@ it('recognizes only exact source records with the matching file name', async () 
     branch: 'branch1:main',
     entry: 'synth/prism',
     manifest: 'sha256:' + 'a'.repeat(64),
-    closure: 'closure1:' + 'b'.repeat(64),
+    closure: 'closure2:' + 'b'.repeat(64),
     release: 'stmt1:' + 'c'.repeat(64),
     sequence: 1,
   }
@@ -166,7 +163,8 @@ it('recognizes only exact source records with the matching file name', async () 
     text.replace('"mode":', '"extra":0,"mode":'),
     text.replace('synth/prism', '../outside'),
     text.replace('project1:river', '\u202e'),
-    text.replace('closure1:', 'sha256:'),
+    text.replace('closure2:', 'sha256:'),
+    text.replace('closure2:', 'closure3:'),
     text.replace('stmt1:', 'release:'),
     text.replace('@dynamic', '@static'),
     text.replace('"sequence":1', '"sequence":-1'),
@@ -180,26 +178,24 @@ it('recognizes only exact source records with the matching file name', async () 
     await expect(decodeReference(await filename(corrupt), corrupt)).rejects.toThrow()
   }
   await expect(decodeReference(name, new Uint8Array(MAX_REFERENCE + 1))).rejects.toThrow(/16 KiB/)
+  // A part ID is closure2: only. A record with a closure1: ID is refused with a plain reason.
+  const first = new TextEncoder().encode(text.replace('closure2:', 'closure1:'))
+  await expect(decodeReference(await filename(first), first)).rejects.toThrow('closure does not have the right form.')
 })
 
-it('gives both versions of the part ID and writes the version of today', async () => {
+it('gives one part ID and compares the context with it', async () => {
   const source = await song('d', '0.5')
   const part = await borrow(source.data, 'band/pad', { pin: source.id })
-  expect(part.ids[1]).toMatch(/^closure1:[0-9a-f]{64}$/)
-  expect(part.ids[2]).toMatch(/^closure2:[0-9a-f]{64}$/)
-  expect(part.id).toBe(part.ids[1])
-  expect(part.reference.closure).toBe(part.ids[1])
-  // The same Scape as host: neither version sees a change of context.
-  const second = { ...part, reference: { ...part.reference, closure: part.ids[2] } }
+  expect(part.id).toMatch(CLOSURE_ID)
+  expect(part.reference.closure).toBe(part.id)
+  expect('ids' in part).toBe(false)
+  // The same Scape as host sees no change of context. Another key is another context.
   expect((await audition(source.data, part)).contextChanged).toBe(false)
-  expect((await audition(source.data, second)).contextChanged).toBe(false)
   const host = await song('e', '0.3')
-  expect((await audition(host.data, second)).contextChanged).toBe(true)
-  const unknown = { ...part, reference: { ...part.reference, closure: 'closure3:' + '0'.repeat(64) } }
-  await expect(audition(source.data, unknown)).rejects.toThrow(/version/)
+  expect((await audition(host.data, part)).contextChanged).toBe(true)
 })
 
-it('compares a recorded ID of either version with the ID of the same version', async () => {
+it('compares a recorded ID with the ID of the part', async () => {
   const source = await song('d', '0.5')
   const part = await borrow(source.data, 'band/pad', { pin: source.id })
   const files = (await unpack(source.data)).files
@@ -211,18 +207,14 @@ it('compares a recorded ID of either version with the ID of the same version', a
     const item = await pack(copy)
     return { item, name }
   }
-  for (const closure of [part.ids[1], part.ids[2]]) {
-    const { item, name } = await host({ ...part.reference, closure })
-    const result = await compareReference(item.data, item.id, name, source.data)
-    expect(result).toEqual({ sameId: true, changed: [], added: [], removed: [] })
-  }
-  for (const closure of ['closure2:' + '0'.repeat(64), 'closure1:' + '0'.repeat(64)]) {
-    const { item, name } = await host({ ...part.reference, closure })
-    await expect(compareReference(item.data, item.id, name, source.data)).rejects.toThrow(/does not contain/)
-  }
+  const same = await host(part.reference)
+  const result = await compareReference(same.item.data, same.item.id, same.name, source.data)
+  expect(result).toEqual({ sameId: true, changed: [], added: [], removed: [] })
+  const { item, name } = await host({ ...part.reference, closure: 'closure2:' + '0'.repeat(64) })
+  await expect(compareReference(item.data, item.id, name, source.data)).rejects.toThrow(/does not contain/)
 })
 
-it('reads a record of either version without a hash, and names the fault', () => {
+it('reads a record without a hash, and names the fault', () => {
   const still = {
     mode: '@static' as const,
     entry: 'control/glow',
@@ -237,12 +229,7 @@ it('reads a record of either version without a hash, and names the fault', () =>
     release: 'stmt1:' + 'c'.repeat(64),
     sequence: 4,
   }
-  for (const reference of [still, moving, { ...still, closure: 'closure1:' + 'b'.repeat(64) }]) {
-    expect(parseReference(encodeReference(reference))).toEqual(reference)
-    expect(closureVersion(parseReference(encodeReference(reference)).closure)).toBe(
-      reference.closure.startsWith('closure2:') ? 2 : 1,
-    )
-  }
+  for (const reference of [still, moving]) expect(parseReference(encodeReference(reference))).toEqual(reference)
   expect(REFERENCE_NAME.test('borrow-' + 'a'.repeat(64) + '.json')).toBe(true)
   const base = new TextDecoder().decode(encodeReference(still))
   const cases: [string, string][] = [

@@ -1,4 +1,4 @@
-import { parse, type Ast, type Language } from '../../lisp/_domain/parse.ts'
+import { parse, type Ast } from '../../lisp/_domain/parse.ts'
 import { evalNumber } from '../../lisp/_domain/eval.ts'
 import { compilePicture } from '../../lisp/_domain/compile.ts'
 import { compatibility, playerProfile } from '../../scape/_domain/capabilities.ts'
@@ -11,7 +11,7 @@ export type Job = {
   entry: string
   signals?: Record<string, number>
 }
-export type Result = { manifest: string; language: Language; entry: string } & (
+export type Result = { manifest: string; entry: string } & (
   | { value: number; shader?: never }
   | { shader: string; value?: never }
 )
@@ -27,19 +27,18 @@ export const localSpace: Space = {
     const { snapshot, close } = playback(item)
     try {
       const version = contract(snapshot)
-      const { language } = version
       const { missing } = compatibility(version, playerProfile('full'))
       if (missing.length) throw Error('Missing capabilities: ' + missing.join(', '))
       const cache = new Map<string, Ast>()
       function lookup(name: string) {
         const text = snapshot.texts[name]
         if (text === undefined) return
-        if (!cache.has(name)) cache.set(name, parse(text, { language }))
+        if (!cache.has(name)) cache.set(name, parse(text))
         return cache.get(name)
       }
       const form = lookup(entry)
       if (form === undefined) throw Error('Unknown entry: ' + entry)
-      const info = { manifest, language, entry }
+      const info = { manifest, entry }
       if (entry === 'picture' || entry.startsWith('scene/')) {
         const picture = compilePicture(
           form,

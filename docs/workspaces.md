@@ -10,7 +10,7 @@ Each Scape has one long-lived branch on `origin`. That branch holds the player a
 | --- | --- | --- |
 | A new Scape | The starter or another Scape | Publish `scape/<name>` on `origin`. Keep the branch. |
 | Music or picture in an existing Scape | The author’s Scape branch or a local worktree from it | Publish to the author’s Scape branch with permission. |
-| A shared harness rule or plugin | The owner’s architecture checkout | Test the change on `main`. Push directly with the owner’s authority. |
+| A shared player rule or plugin | The owner’s architecture checkout | Test the change on `main`. Push directly with the owner’s authority. |
 
 During architecture work, the owner and the designated Codex session share one writer on `main`. They fetch before editing and run `pnpm work:check --all` before a direct push. A normal push stops if another writer has advanced the branch. Fetch and check the combined change before retrying. Never force a push. Other people and agents keep their own branches. Repository protection still applies to them.
 
@@ -38,7 +38,7 @@ pnpm work:list
 pnpm work:open spatial-audio
 ```
 
-Open the folder printed by `work:new` in Codex, Claude Code, Antigravity or another editor. Give it the task and point it to [AGENTS.md](../AGENTS.md). The `CLAUDE.md` and `GEMINI.md` links lead to the same rules at the root and in the harness. If a tool does not load these files, give it the path to the rules.
+Open the folder printed by `work:new` in Codex, Claude Code, Antigravity or another editor. Give it the task and point it to [AGENTS.md](../AGENTS.md). The `CLAUDE.md` and `GEMINI.md` links lead to the same rules at the root and in `apps/player`. If a tool does not load these files, give it the path to the rules.
 
 Give each session write access only to its own folder and the Git operations it needs. A worktree separates files. It shares Git history, Git settings and the computer. Use a separate clone in a container or VM for code that you do not trust.
 
@@ -68,15 +68,15 @@ For a Lisp word, copy its definition and dependencies. In a checkout of `scape/i
 
 Run `git fetch origin --prune` and `pnpm work:delta` from the architecture checkout. The report uses the fetched commits. It ignores uncommitted files. Use `pnpm --silent work:delta --json` for file lists and commit IDs.
 
-The piece includes `scape.pal`, `content/`, author tools and custom screens. The other files describe shared code and support files. The report skips identical files. It names a shared file if it changed on the Scape since the common ancestor. It flags files that changed on both sides. The other differences are updates from `main`. Review the named files for reusable ideas before moving code. A file count alone cannot measure a capability.
+The piece includes `scape.pal`, `content/`, author tools and custom screens. The JSON report lists the files of the piece in `classes`, in four groups: `entry`, `media`, `author` and `program`. The other files describe shared code and support files. The report skips identical files. It names a shared file if it changed on the Scape since the common ancestor. It flags files that changed on both sides. The other differences are updates from `main`. Review the named files for reusable ideas before moving code. A file count alone cannot measure a capability.
 
 ## Run and compare
 
-The main checkout uses port 5181. Git lists the linked checkouts. Each registered task keeps its port in its own Git directory, even when the preview stops. Each preview listens on localhost by default. Use `--lan` only on a trusted network for a phone remote. The harness has no sign-in.
+The main checkout uses port 5181. Git lists the linked checkouts. Each registered task keeps its port in its own Git directory, even when the preview stops. Each preview listens on localhost by default. Use `--lan` only on a trusted network for a phone remote. The player has no sign-in.
 
-`work:open` runs the preview and opens the browser. Use `--no-browser` to run only the server. Stop it with Ctrl+C. Run each preview in its own terminal. Inside a task, `pnpm player` (or `pnpm harness`) uses its assigned port. For a website preview use `pnpm --dir apps/site dev --port 3001` with a free port for that task.
+`work:open` runs the preview and opens the browser. Use `--no-browser` to run only the server. Stop it with Ctrl+C. Run each preview in its own terminal. Inside a task, `pnpm player` uses its assigned port. For a website preview use `pnpm --dir apps/site dev --port 3001` with a free port for that task.
 
-- `pnpm work:list` shows the paths, branches, commits, ports, locks, Git changes and Scape names. A busy port has a listener that the command cannot identify as this checkout. An unassigned checkout needs setup. Older checkouts can have a legacy folder outside Git.
+- `pnpm work:list` shows the paths, branches, commits, ports, locks, Git changes and Scape names. A busy port has a listener that the command cannot identify as this checkout. An unassigned checkout needs setup.
 - `pnpm work:list --prs` reads open pull requests with the signed-in GitHub CLI. Use `--json` for tools.
 - `pnpm --silent work:path spatial-audio` prints just the path.
 - `pnpm work:check spatial-audio` runs the workspace tests and the five root checks (`format:check`, `typecheck`, `lint`, `test`, `build`). Add `--site` for only the site checks (`apps/site/`) or `--all` for both.
@@ -106,7 +106,7 @@ pnpm xp link
 git xp serve
 ```
 
-The link adds `git xp` to this clone. It leaves an existing command alone. All linked worktrees use the same script, even on an older Scape branch. Keep the trusted checkout at that path. To move the link, first check `git config --local --get alias.xp`. Remove the old XP Scapes link with `git config --local --unset alias.xp` and link from the new location.
+The link adds `git xp` to this clone. It leaves an existing command alone. All linked worktrees use the script of this trusted checkout, so a branch cannot change the Board tool. Keep the trusted checkout at that path. To move the link, first check `git config --local --get alias.xp`. Remove the old XP Scapes link with `git config --local --unset alias.xp` and link from the new location.
 
 Leave the server running. Open [the local board](http://127.0.0.1:4197). It listens only on this computer. It keeps messages in SQLite under `xpscapes-board` in the common Git directory. A push excludes them. Restart with `git xp serve`. For a second clone, set a different `XP_BOARD_PORT` in the server and its clients.
 
@@ -145,7 +145,7 @@ git xp claude inbox
 git xp claude claim 18
 git xp claude diff 18
 git xp claude test 18
-git xp claude finish 18 "All harness checks passed. The new dial needs a label."
+git xp claude finish 18 "All checks passed. The new dial needs a label."
 git xp codex read 18
 git xp codex verify 18
 ```
@@ -156,7 +156,7 @@ Use `-` for text to read a report from standard input. A request records the aut
 
 Agents and editors run on the host. A worktree keeps edits separate. Docker runs the code under review. Use `git xp check HEAD` for the five root checks or `git xp run HEAD pnpm test` for a specific command. Both use committed files. The website and the workspace tests have separate checks.
 
-`prepare` uses the trusted checkout's Dockerfile and lockfile. It needs the network. Repeat it after you accept dependency changes. Each run gets a new container. Git sends an archive of the harness, scripts, available Scape content, plugins and package files. Docker installs dependencies offline with install scripts off. A missing package stops the run.
+`prepare` uses the trusted checkout's Dockerfile and lockfile. It needs the network. Repeat it after you accept dependency changes. Each run gets a new container. Git sends an archive of the player, the packages, the tooling, the available Scape content and the package files. A commit with no `apps/player` stops the run. Docker installs dependencies offline with install scripts off. A missing package stops the run.
 
 The process runs as a regular user. It has temporary storage, two CPUs, 3 GB of memory and ten minutes. It has no external network, host folder, Docker socket or Git history. It receives no host credentials or uncommitted live edits. Output goes to the terminal. Docker discards file changes when the container stops.
 
@@ -170,4 +170,4 @@ Hosted commands use the homelab Bitwarden Secrets Manager launcher. Set `XP_HOME
 
 Run `pnpm work:remove spatial-audio` from another checkout after the owner accepts or discards the work. It keeps the branch and its commits. It refuses a locked worktree, a running preview, a changed branch, unsaved Git changes and unknown ignored files. Installed dependencies and build outputs go with the checkout.
 
-Git tracks the work in `content/`. Commit new files and changes before removal. An older checkout can also have an ignored `harness/live/` folder. Removal stops when that folder exists. Use `--archive` to move that folder beside the checkout. The command prints its path. This archive stays outside Git.
+Git tracks the work in `content/`. Commit new files and changes before removal. The ignored live folder `.scape-live/` goes with the checkout. Save it first to keep the session words and the history of edits.

@@ -991,7 +991,7 @@ export async function start(source: ContentSource): Promise<void> {
   async function createWord(make: () => string | Promise<string>) {
     try {
       const text = await make()
-      const entry = wordEntry(text, env.language)
+      const entry = wordEntry(text)
       await env.create(entry, text)
       wordForm.hidden = true
       wordName.value = ''

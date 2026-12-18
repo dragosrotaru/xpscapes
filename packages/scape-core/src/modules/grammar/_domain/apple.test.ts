@@ -4,7 +4,7 @@ import { generate } from './model.ts'
 import { appleModel } from './apple.ts'
 
 it('derives the on-device field constraints from the current grammar', async () => {
-  const { vocabulary } = grammar('number', 2)
+  const { vocabulary } = grammar('number')
   const number = appleModel(async ({ fields }) => {
     expect(fields[0]).toEqual({
       name: 'operation',
@@ -28,9 +28,9 @@ it('derives the on-device field constraints from the current grammar', async () 
     expect(fields[1]).toEqual({ name: 'level', minimum: 0, maximum: 1 })
     return { wave: 'sine', level: 0.5 }
   })
-  expect((await generate(number, '', 'number', 2)).source).toBe('(sin bars)')
-  expect((await generate(picture, '', 'picture', 2)).source).toBe('(stack (mist kick))')
-  expect((await generate(synth, '', 'synth', 2)).source).toBe('(synth (osc sine :level 0.5))')
+  expect((await generate(number, '', 'number')).source).toBe('(sin bars)')
+  expect((await generate(picture, '', 'picture')).source).toBe('(stack (mist kick))')
+  expect((await generate(synth, '', 'synth')).source).toBe('(synth (osc sine :level 0.5))')
 })
 it('rejects replies that omit or change the constrained fields', async () => {
   for (const value of [
@@ -44,7 +44,6 @@ it('rejects replies that omit or change the constrained fields', async () => {
         appleModel(async () => value),
         '',
         'synth',
-        2,
       ),
     ).rejects.toThrow()
   }

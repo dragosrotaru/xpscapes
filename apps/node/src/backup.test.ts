@@ -208,7 +208,7 @@ describe('node expressions ?summary=1 and SHA-256 verified backup/restore', () =
     expect(Object.keys(singleBody.files ?? {}).length).toBeGreaterThan(0)
 
     // Store an opaque PQ vault blob on nodeA so backup covers vault CAS too.
-    const kp = generateVaultKeyPair('hybrid-mlkem1024-x25519@1')
+    const kp = generateVaultKeyPair()
     const sealed = sealVaultObject(enc.encode('backup-secret'), [kp.publicKey])
     const putRecord = encodeRecord({
       v: 1,

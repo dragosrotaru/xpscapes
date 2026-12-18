@@ -6,7 +6,7 @@ import { dirname } from 'node:path'
  * A game master (a person or an agent) keeps the state of the game in a JSON file and runs this tool after
  * each change. The Scape that plays then shows the new card with no reload.
  *
- *   node harness/tools/game-card.mts content/game/state.json content/game/card.svg
+ *   node apps/player/tools/game-card.mts content/game/state.json content/game/card.svg
  */
 
 /** The state of the game that the card shows. Each field is optional: a card with only a title is valid. */
@@ -174,7 +174,7 @@ function draw(state: State): string {
 
 const [statePath, cardPath] = process.argv.slice(2)
 if (!statePath || !cardPath) {
-  process.stderr.write('Use: node game-card.mts <state.json> <card.svg>\n')
+  process.stderr.write('Use: node apps/player/tools/game-card.mts <state.json> <card.svg>\n')
   process.exit(1)
 }
 const state = JSON.parse(readFileSync(statePath, 'utf8')) as State

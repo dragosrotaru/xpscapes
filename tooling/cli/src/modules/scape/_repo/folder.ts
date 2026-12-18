@@ -38,7 +38,7 @@ export function readHeader(root: string): Header {
   }
 }
 
-const STATEMENT_FILE = /^[a-z0-9_-]+\.(cbor|stmt|json)$/
+const STATEMENT_FILE = /^[a-z0-9_-]+\.json$/
 
 /**
  * The files of a package of this folder, as sorted paths from its root: `scape.pal`, each entry and media file

@@ -1,6 +1,6 @@
 import { keyLine, signerAt, type LogState } from '../../identity/_domain/keylog.ts'
 import { decodeRecord, encodeRecord, recordId, type Value } from './record.ts'
-import { readPublicKey, verifySignature, XPSCAPES_APPLICATIONS } from '../../identity/_domain/sshsig.ts'
+import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '../../identity/_domain/sshsig.ts'
 import { policyProblem } from './policy.ts'
 
 /**
@@ -281,7 +281,7 @@ export async function verifyRelease(
     const policy = {
       namespace: RELEASE_NAMESPACE,
       key: readPublicKey(key).blob,
-      application: XPSCAPES_APPLICATIONS,
+      application: XPSCAPES_APPLICATION,
       present: true,
       verified: true,
     }

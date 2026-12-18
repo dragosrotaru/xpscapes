@@ -80,7 +80,7 @@ function serveStatic(playerReal: string, request: IncomingMessage, response: Ser
   }
   const path = staticPath(playerReal, pathname)
   if (typeof path === 'number') return answer(response, path, path === 400 ? 'bad path' : 'not found')
-  const extension = extname(path).toLowerCase()
+  const extension = extname(path)
   response.statusCode = 200
   response.setHeader('Content-Type', TYPES[extension] ?? 'application/octet-stream')
   response.setHeader('Content-Length', statSync(path).size)

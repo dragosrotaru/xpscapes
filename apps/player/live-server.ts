@@ -389,8 +389,9 @@ export function attach(middlewares: Middlewares, host: string | boolean | undefi
     if (request.method === 'GET' && url.pathname.startsWith('/file/')) {
       const file = decoded(url.pathname.slice('/file/'.length))
       if (file === undefined) return send(400, 'bad name')
-      const extension = extname(file).toLowerCase()
-      const type = FILE_TYPES[extension]
+      // An extension is lower case: `horn.WAV` is not a media file.
+      const extension = extname(file)
+      const type = Object.hasOwn(FILE_TYPES, extension) ? FILE_TYPES[extension] : undefined
       // The name test keeps the path inside the content folder.
       if (!type || !NAME.test(file.slice(0, -extension.length))) return send(400, 'bad name')
       const path = contentPath(root, file)

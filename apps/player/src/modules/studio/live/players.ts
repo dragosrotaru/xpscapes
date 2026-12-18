@@ -96,7 +96,7 @@ export function withSteps(env: LiveEnv, name: string, steps: readonly boolean[])
   }
   if (!placed) next.push(':when', row)
   const comments = (env.text(name) ?? '').split('\n').filter((line) => line.trimStart().startsWith(';'))
-  return [...comments, print(next, env.language)].join('\n')
+  return [...comments, print(next)].join('\n')
 }
 
 /** The sound entry that a track plays in place of its own sound, if the entry `voice/<track>` names one. */

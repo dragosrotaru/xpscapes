@@ -14,7 +14,7 @@ describe('Scape Lisp AST canonical csexp1 bridge (form1:)', () => {
     const entries = Object.entries(corpus.blobs)
     expect(entries.length).toBe(386)
     for (const [, src] of entries) {
-      const ast = parse(src, { language: 1 })
+      const ast = parse(src)
       const canon = astToCanonical(ast)
       const bytes = encodeCanonical(canon)
       const decoded = decodeCanonical(bytes)
@@ -23,7 +23,7 @@ describe('Scape Lisp AST canonical csexp1 bridge (form1:)', () => {
       expect(astToCanonical(canonicalToAst(decoded))).toEqual(canon)
     }
     const known = corpus.blobs['008d78aa121145a7c9bf80d31f2970d419d4db5ab6d040cf49753818119b3e47']!
-    const knownBytes = encodeCanonical(astToCanonical(parse(known, { language: 1 })))
+    const knownBytes = encodeCanonical(astToCanonical(parse(known)))
     expect(createHash('sha256').update(knownBytes).digest('hex')).toBe(
       'b704cddef3475c44555899ae50ab1f813a2b8f730b2b71ec98f0a9fdac9b0134',
     )

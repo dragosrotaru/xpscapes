@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { keyLine, type LogState } from '@xpscapes/protocol/keylog'
 import { decodeRecord, encodeRecord } from '@xpscapes/protocol/record'
-import { readPublicKey, verifySignature, XPSCAPES_APPLICATIONS } from '@xpscapes/protocol/sshsig'
+import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
 import { VaultHttpError } from '../../../lib/security.ts'
 import { decodeB64 } from '../../../lib/store.ts'
 import type { SerializedVaultPublicKey } from '../_repo/vault-repo.ts'
@@ -62,10 +62,7 @@ export async function verifyVaultKeyBinding(options: {
     )
   }
 
-  if (
-    expectedPublicKey.suite !== 'hybrid-mlkem1024-x25519@1' &&
-    expectedPublicKey.suite !== 'hybrid-mlkem768-x25519@1'
-  ) {
+  if (expectedPublicKey.suite !== 'hybrid-mlkem1024-x25519@1') {
     throw new VaultHttpError(400, 'Unsupported PQ vault public key suite.')
   }
   const derivedId = deriveVaultPublicKeyId(expectedPublicKey)
@@ -125,7 +122,7 @@ export async function verifyVaultKeyBinding(options: {
   const check = await verifySignature(signature, recordBytes, {
     namespace: VAULT_KEY_BIND_NAMESPACE,
     key: pub.blob,
-    application: XPSCAPES_APPLICATIONS,
+    application: XPSCAPES_APPLICATION,
     present: true,
     verified: true,
   })

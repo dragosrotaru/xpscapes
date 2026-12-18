@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { hasMlDsa, readPublicKey, verifySignature } from '../../../deps.ts'
+import { XPSCAPES_APPLICATION, hasMlDsa, readPublicKey, verifySignature } from '../../../deps.ts'
 import { start } from '../../../main.ts'
 import { makeScape, testEnv, type TestEnv } from '../../../testing.ts'
 import { utf8 } from '../../shared/_domain/bytes.ts'
@@ -74,7 +74,11 @@ describe('the ssh-keygen signer', () => {
     const message = utf8('a release')
     const signature = await signChecked(real.signer, key, 'xpscapes-release@1', message)
     expect(signature).toContain('-----BEGIN SSH SIGNATURE-----')
-    const policy = { namespace: 'xpscapes-release@1', key: readPublicKey(key.line).blob }
+    const policy = {
+      namespace: 'xpscapes-release@1',
+      key: readPublicKey(key.line).blob,
+      application: XPSCAPES_APPLICATION,
+    }
     expect((await verifySignature(signature, message, policy)).status).toBe('valid')
     // Another purpose and another message both fail.
     expect((await verifySignature(signature, message, { ...policy, namespace: 'xpscapes-keylog@1' })).status).toBe(

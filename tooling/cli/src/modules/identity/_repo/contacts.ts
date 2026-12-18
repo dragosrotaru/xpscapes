@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, readdirSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { compareLogs, verifyLog, type LogState, type Signed } from '../../../deps.ts'
+import { verifyLog, type LogState, type Signed } from '../../../deps.ts'
 import { Failure, reason } from '../../shared/_domain/failure.ts'
 import { plain } from '../../shared/_domain/plain.ts'
 import { PERSON } from '../../shared/_domain/shape.ts'
@@ -9,8 +9,9 @@ import { logFromJson, logToJson } from '../_schemas/keylog.ts'
 
 /**
  * The contacts of a person: `contacts/<hex of the ID>.json` in the private folder. A contact is a person whose
- * key log the reader accepted. The companion app writes the same files, so the tool keeps its form: the key log
- * in `log` and the name in `displayName`. An older form has `keylog` and `label`: the tool reads both.
+ * key log the reader accepted. A contact file is an object with `person`, `personHex`, `displayName` and `log`
+ * (the key log). The companion app writes the same files and adds fields beside these. The tool reads only
+ * `log` and `displayName`, and it keeps each other field on a write.
  */
 
 const MAX_FILE = 4 * 1024 * 1024
@@ -27,39 +28,29 @@ export function contactName(value: unknown): string {
   return typeof value === 'string' ? plain(value, MAX_NAME).trim() : ''
 }
 
-/**
- * The key logs in a JSON value: a key log file (a list of entries), or a record that holds one in `log` or in
- * `keylog`. A record that holds both gives both: the caller takes the newer one and refuses two that disagree.
- */
-export function logsIn(value: unknown): Signed[][] {
-  if (Array.isArray(value)) return [logFromJson(value)]
-  if (!value || typeof value !== 'object') throw Error('It has no key log.')
-  const item = value as Record<string, unknown>
-  const found = [item.log, item.keylog].filter((log) => log !== undefined)
-  if (!found.length) throw Error('It has no key log.')
-  return found.map(logFromJson)
+/** The key log of a key log file: the list of entries of identity/keylog.json. */
+export function keyLogFile(value: unknown): Signed[] {
+  if (!Array.isArray(value)) throw Error('It is not a list of key log entries.')
+  return logFromJson(value)
 }
 
-/** Checks the key logs of one record and gives the newest one. */
-export async function newestLog(logs: readonly Signed[][], what: string): Promise<{ log: Signed[]; state: LogState }> {
-  let best: { log: Signed[]; state: LogState } | undefined
-  for (const log of logs) {
-    const result = await verifyLog(log)
-    // The reason can quote a field of the entry: a key log of another person must not write on the terminal.
-    if (result.status === 'cannot-verify')
-      throw new Failure(`This computer cannot check ${what}: ${plain(result.reason)}`, 3)
-    if (result.status !== 'valid')
-      throw new Failure(`${what} is not valid at entry ${result.at}: ${plain(result.reason)}`)
-    if (!best) best = { log, state: result.state }
-    else {
-      const relation = compareLogs(result.state, best.state)
-      if (relation === 'conflict' || relation === 'other-person')
-        throw new Failure(`${what} holds two key logs that do not agree.`)
-      if (relation === 'ahead') best = { log, state: result.state }
-    }
-  }
-  if (!best) throw new Failure(`${what} has no key log.`)
-  return best
+/** The key log in the field `log` of an object: a contact file, or the answer of a node for a person. */
+export function logField(value: unknown): Signed[] {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw Error('It is not an object.')
+  const log = (value as Record<string, unknown>).log
+  if (log === undefined) throw Error('It has no key log in the field log.')
+  return logFromJson(log)
+}
+
+/** Checks a key log and gives its state. */
+export async function checkedLog(log: Signed[], what: string): Promise<{ log: Signed[]; state: LogState }> {
+  const result = await verifyLog(log)
+  // The reason can quote a field of the entry: a key log of another person must not write on the terminal.
+  if (result.status === 'cannot-verify')
+    throw new Failure(`This computer cannot check ${what}: ${plain(result.reason)}`, 3)
+  if (result.status !== 'valid')
+    throw new Failure(`${what} is not valid at entry ${result.at}: ${plain(result.reason)}`)
+  return { log, state: result.state }
 }
 
 /** The contact with this ID. Nothing when the person is not a contact. */
@@ -71,18 +62,17 @@ export async function contactRecord(home: string, person: string): Promise<Conta
   // tool never trusts it.
   if (!readdirSync(dirname(path)).includes(basename(path)))
     throw new Failure(`The contact file of ${person} has a name in upper case. Give it the name ${basename(path)}.`)
-  let logs: Signed[][]
+  let found: Signed[]
   let name: string
   try {
     const contact = readJson(path, MAX_FILE, 'contact file')
-    logs = logsIn(contact)
-    const item = contact as Record<string, unknown>
-    name = Array.isArray(contact) ? '' : contactName(item.displayName) || contactName(item.label)
+    found = logField(contact)
+    name = contactName((contact as Record<string, unknown>).displayName)
   } catch (error) {
     if (error instanceof Failure) throw error
     throw new Failure(`The contact file ${path} cannot be read: ${plain(reason(error))}`)
   }
-  const { log, state } = await newestLog(logs, `The key log in ${path}`)
+  const { log, state } = await checkedLog(found, `The key log in ${path}`)
   if (state.person !== person) throw new Failure(`The key log in ${path} is not a valid log of ${person}.`)
   return { person, name, log, state }
 }
@@ -127,9 +117,8 @@ export function saveContact(home: string, contact: Contact, now: Date, rename = 
     if (value && typeof value === 'object' && !Array.isArray(value)) old = value as Record<string, unknown>
   }
   const head = contact.state.entries.at(-1)!
-  const { keylog: _keylog, label: _label, ...kept } = old
-  const named = [old.displayName, old.label].find((name) => typeof name === 'string' && name.trim())
-  const displayName = !rename && typeof named === 'string' ? named : contact.name
+  const named = typeof old.displayName === 'string' && old.displayName.trim() ? old.displayName : undefined
+  const displayName = !rename && named !== undefined ? named : contact.name
   privateDir(home)
   privateDir(join(home, 'contacts'))
   // The folder can be there already with a wider mode: the companion app makes it private too.
@@ -137,7 +126,7 @@ export function saveContact(home: string, contact: Contact, now: Date, rename = 
   writeWhole(
     path,
     jsonText({
-      ...kept,
+      ...old,
       person: contact.person,
       personHex: contact.person.slice('keylog1:'.length),
       displayName,

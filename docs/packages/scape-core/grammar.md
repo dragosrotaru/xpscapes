@@ -8,9 +8,9 @@ node apps/player/tools/grammar.ts --target picture --schema
 printf '%s\n' '[{"layer":"mist","amount":"kick"}]' | node apps/player/tools/grammar.ts --target picture --check
 ```
 
-The first command lists the registered vocabulary and a smaller grammar. The second exports only the JSON Schema. The third checks one JSON reply. Each command accepts `--target number`, `--target synth` or `--target picture`. The reader uses the language in `scape.pal` unless you give `--language 1` or `--language 2`.
+The first command lists the registered vocabulary and a smaller grammar. The second exports only the JSON Schema. The third checks one JSON reply. Each command accepts `--target number`, `--target synth` or `--target picture`.
 
-Use a local decoder that supports the emitted Draft 2020-12 rules, including `prefixItems` and local references. The harness checks each reply again. It reads the resulting Lisp, then evaluates a number at rest, reads a synth patch or compiles a picture to WGSL. These checks do not play sound or render a frame.
+Use a local decoder that supports the emitted Draft 2020-12 rules, including `prefixItems` and local references. The tool checks each reply again. It reads the resulting Lisp, then evaluates a number at rest, reads a synth patch or compiles a picture to WGSL. These checks do not play sound or render a frame.
 
 ## Optional on-device trial for a Mac
 

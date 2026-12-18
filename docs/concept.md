@@ -25,7 +25,7 @@ A **package** is a portable selection of files in one `.scape` file. It can trav
 
 ## What runs the work?
 
-The **harness** is the software that reads and runs a Scape. It can schedule notes, draw a picture and generate controls from the expressions. The **player** can mean the person who changes a Scape while it plays. In a command such as `pnpm player`, it means the [player app](../apps/player/).
+The [player app](../apps/player/) is the software that reads and runs a Scape. It can schedule notes, draw a picture and generate controls from the expressions. `pnpm player` starts it. The word **player** can also mean the person who changes a Scape while it plays.
 
 | What you want to do | Where the change belongs | Example |
 | --- | --- | --- |
@@ -35,7 +35,7 @@ The **harness** is the software that reads and runs a Scape. It can schedule not
 
 A branch can contain its own interpreter. The interpreter is the program that reads and runs expressions. If you change the meaning of an operation, a different player might give a different result. Declare the language version and the features your work needs in [scape.pal](../scape.pal). Share the source branch if the work needs a custom player.
 
-A patch can use several oscillators. The patch belongs in content. A plugin generates the sound of each oscillator. The harness decides when a note starts. The same files let people use the controls, edit the code or ask an agent to propose a change.
+A patch can use several oscillators. The patch belongs in content. A plugin generates the sound of each oscillator. The player app decides when a note starts. The same files let people use the controls, edit the code or ask an agent to propose a change.
 
 ## How can someone reuse a part?
 
@@ -61,7 +61,7 @@ The [companion](../apps/vault/) keeps contacts on your device. You choose the na
 
 An author can share a prompt, explain a decision or reply to an earlier idea. Each public idea can identify an earlier work and one or more parent ideas. A reader can follow that history even when someone rewrites all the code. Keep private notes and chat transcripts outside the files you select for sharing.
 
-See the [interactive guide](https://xpscapes.com/docs) for hands-on examples. The [player manual](apps/player/harness.md) describes the language and the studio.
+See the [interactive guide](https://xpscapes.com/docs) for hands-on examples. The [player manual](apps/player/player.md) describes the language and the studio.
 
 ## Ideas FUTURE_TASK
 

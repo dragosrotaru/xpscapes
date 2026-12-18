@@ -36,15 +36,6 @@ const file = JSON.parse(
 const bytes = (hex: string) => new Uint8Array(Buffer.from(hex, 'hex'))
 const hex = (data: Uint8Array) => Buffer.from(data).toString('hex')
 
-/**
- * The IDs of these policies and releases come from the code before the new fields: the policy of one owner and the
- * policy of two of two are in `policy.test.ts` since commit a0c86c1. A change of them breaks each record of today.
- */
-const TODAY: Record<string, string> = {
-  'today: one owner (ID unchanged)': 'policy1:73a8cc76bdfa8c3e7aae3cfe56a225388d7084326bd5172e97bdd1798ddd988b',
-  'today: two of two (ID unchanged)': 'policy1:6199ee48dcd40ac042104526a6fbad0db18ef230310628195dc7851430624606',
-}
-
 describe('the vectors of the ownership policy', () => {
   it('give the record bytes and the ID of each valid policy', async () => {
     for (const vector of file.policies) {
@@ -55,9 +46,7 @@ describe('the vectors of the ownership policy', () => {
         id: vector.id,
         ...vector.content,
       })
-      if (TODAY[vector.name]) expect(vector.id).toBe(TODAY[vector.name])
     }
-    expect(file.policies.filter((v) => TODAY[v.name])).toHaveLength(Object.keys(TODAY).length)
   })
 
   it('give the reason for each form that is not canonical', async () => {
@@ -125,11 +114,7 @@ describe('the vectors of the release', async () => {
     }
     for (const vector of file.freshness.cases) {
       const release = file.freshness.records[vector.release]!
-      const result = await check(
-        bytes(release.record),
-        policyOf('today: two of two (ID unchanged)'),
-        vector.checkpoint ?? undefined,
-      )
+      const result = await check(bytes(release.record), policyOf('two of two'), vector.checkpoint ?? undefined)
       expect(result.id, vector.name).toBe(release.id)
       expect(result.freshness, vector.name).toBe(vector.freshness)
     }

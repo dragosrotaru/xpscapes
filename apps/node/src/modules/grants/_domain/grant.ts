@@ -1,6 +1,6 @@
 import { keyLine, signerAt, type LogState } from '@xpscapes/protocol/keylog'
 import { decodeRecord, recordId } from '@xpscapes/protocol/record'
-import { readPublicKey, verifySignature, XPSCAPES_APPLICATIONS } from '@xpscapes/protocol/sshsig'
+import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
 import { decodeBase64Strict, HttpError } from '../../../lib/http.ts'
 import { assertHumanHardwareDevice, PERSON_ID_RE } from '../../identities/_domain/identity.ts'
 import { NODE_KEY_RE } from '../../operator/_domain/node-identity.ts'
@@ -260,7 +260,7 @@ export async function verifySignedHostGrant(
   const sigCheck = await verifySignature(parsed.signer.signature, parsed.recordBytes, {
     namespace: HOST_GRANT_NAMESPACE,
     key: readPublicKey(normalizedKey).blob,
-    application: XPSCAPES_APPLICATIONS,
+    application: XPSCAPES_APPLICATION,
     present: true,
     verified: true,
   })

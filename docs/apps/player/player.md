@@ -1,4 +1,4 @@
-# The harness
+# The player
 
 The [player app](../../../apps/player/) lets you edit a Scape while it runs. The control window plays the sound. A second window can show the picture on a TV. A phone can act as a remote. Read [What is a Scape?](../../concept.md) for the terms.
 
@@ -13,7 +13,7 @@ pnpm install
 pnpm player
 ```
 
-1. Open the address that the harness prints in Google Chrome. The default is `http://localhost:5181`. Each worktree can use a different port. The visuals use WebGPU, so a browser with no WebGPU does not show the picture.
+1. Open the address that the player prints in Google Chrome. The default is `http://localhost:5181`. Each worktree can use a different port. The visuals use WebGPU, so a browser with no WebGPU does not show the picture.
 2. Set AirPlay to "Use As Separate Display", not to mirror. The TV must be a second screen.
 3. Click "Open TV window", then click in that window for full screen. Chrome asks one time for the permission to manage windows on all displays. With it, the window opens on the TV.
 4. Press Space.
@@ -137,7 +137,7 @@ node apps/player/tools/assets.ts restore ../packed ../restored --store ../media
 ```
 
 Keep both the packed folder and the media store. Use the restored folder for playback.
-This copies only `content/`. Keep the Git commit for the harness, plugins and title.
+This copies only `content/`. Keep the Git commit for the player, plugins and title.
 The copy includes private files such as game notes. Do not publish the folder as a player view.
 
 The entry name stays local to the Scape. The [HyperFS file ID](../../../roots/hyper-fs/src/hash-id.ts)
@@ -151,7 +151,7 @@ reader can fail verification until the copy is complete. Retry after the writer 
 
 ## Scape branches
 
-The starter **First Light** uses a word named `swell`. In **Words**, change Length to change the cycle of the upper oscillator, the rings and the mist. The Scape branches each carry the harness version that plays their content.
+The starter **First Light** uses a word named `swell`. In **Words**, change Length to change the cycle of the upper oscillator, the rings and the mist. The Scape branches each carry the player version that plays their content.
 
 | Branch              | Theme                                                                                                                                                                                                                                                                                                                       |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -167,13 +167,13 @@ From the repository root, run `pnpm work:scape aurora` and `pnpm work:open auror
 
 ## The language
 
-The header of a Scape uses the first reader. Restart the server after a change to the header.
+Restart the server after a change to the header of a Scape.
 
 ```lisp
 (scape "Night" :language 2 :used (layer/rings@1 voice/sample@1) :requires (layer/rings@1))
 ```
 
-- `(scape "Night")` selects language 1. It reads `1e-7` as a word. Language 2 reads it as a number. It also reads `\"`, `\\`, `\n` and `\t` inside text.
+- `:language 2` names the one language of a Scape. A header with no `:language` gives the same language. The player refuses another value. The reader reads `1e-7` as a number. It also reads `\"`, `\\`, `\n` and `\t` inside text.
 - `:used` lists the capabilities of this Scape. `:requires` lists those that must be present. Without `:used`, the declared list contains only the required items. The file client also reports the operations it detects in the entries.
 - The number after `@` is the capability version. The player stops before playback if a required version is missing. The board lists missing optional capabilities. A capability gives no permission to run a program.
 - The full profile lists registered layers and voices. The audio profile omits visual features. A headless player and a hardware player supply their capabilities explicitly.
@@ -230,7 +230,7 @@ The first Scapes use up to seven tracks and four pattern slots. Each slot shows 
 
 **The journey.** Each part can select a scene, a transition and a palette. In `((dawn scene/dawn melt) (peak scene/peak zoom dusk))`, the second part also selects `palette/dusk`. The board offers a palette control for that fourth word. It updates `look/palette` even when two parts use the same scene.
 
-**Extra screens.** The file `content/screen/prologue.pal` with `(page "Prologue")` adds an **Open Prologue** button. The player opens `/screens/prologue/index.html` on the second screen when available. Use `public/screens/prologue/` for a self-contained page. Use `apps/player/screens/prologue/` for source modules that Vite builds. The file name selects a local page. The label is plain text. Only publish trusted code in those folders. The public folder is visible to visitors.
+**Extra screens.** The file `content/screen/prologue.pal` with `(page "Prologue")` adds an **Open Prologue** button. The player opens `/screens/prologue/index.html` on the second screen when available. Put the self-contained page in `public/screens/prologue/`. The file name selects a local page. The label is plain text. Only publish trusted code in that folder. The public folder is visible to visitors.
 
 **An instrument** is an entry under `band/`: `(donk :notes (. . 0 .) :level 0.6 :in (peak))`. The first word is its kind.
 
@@ -294,7 +294,7 @@ Each named parameter gives the board a slider. The last expression gives the out
 
 - `(bars 4)` gives a default of four bars. The slider goes from 0.25 to 64 in steps of 0.25.
 - `(range 0 0.5 0.4 0.01)` gives the minimum, maximum, default and step. The default step is 0.001. An optional unit follows the step, as in `(range 20 20000 1200 1 "Hz")`.
-- An argument can be a number or another expression. A number outside its limits causes a fault. The harness limits a moving input to its range.
+- An argument can be a number or another expression. A number outside its limits causes a fault. The player limits a moving input to its range.
 
 In **Words**, change the default length. Each call to `(breath)` follows that change. In **Shared controls**, change Length under Light. This writes the length into that call only, as in `(breath :length 8)`. Click **Inherit length** to use the default again. The sliders write directly to `content/`. Use **Audition** to compare first.
 
@@ -302,7 +302,7 @@ The curve shows eight bars. It samples the expression every sixteenth note. Sign
 
 To use a new word named `swell` in Inhale, open `control/light` in Code and change `(breath)` to `(swell)`. Open the word with the arrow on its panel. In Ebb, look in **Synths** and **Layers** for calls with different lengths.
 
-**Download .pal** saves one definition. In another Scape, click **Import word** in Code and choose the file. The harness reads the name from the definition. An import stops if the name already exists. For a word with linked files, use the terminal export to copy the full set. Run this example from the project root on `main`. If you have no Inhale checkout yet, run `pnpm work:scape inhale` first.
+**Download .pal** saves one definition. In another Scape, click **Import word** in Code and choose the file. The player reads the name from the definition. An import stops if the name already exists. For a word with linked files, use the terminal export to copy the full set. Run this example from the project root on `main`. If you have no Inhale checkout yet, run `pnpm work:scape inhale` first.
 
 ```bash
 inhale=$(pnpm --silent work:path inhale)
@@ -355,9 +355,9 @@ For example, put this sound in `synth/air.pal`.
 Put `(synth/air :notes (0 . . . 3 . . .) :chord (0 2 4) :gate 4 :hall 0.3)` in `band/pad.pal`.
 A chord can have up to eight notes. Use 0 to include the root.
 
-The harness mixes one to four sources. It applies up to six effects in the order in the file.
+The player mixes one to four sources. It applies up to six effects in the order in the file.
 One optional envelope sets the volume after the effects.
-The harness reads number forms at each hit. A fault keeps the last good sound.
+The player reads number forms at each hit. A fault keeps the last good sound.
 Notes that already play keep their settings. The filter, chorus, pan and tremolo can move during the note. The mixer level also changes notes that already play.
 On `scape/aurora`, change `control/light` from 0 to 1 to increase the mist, open the filter and brighten the bells.
 
@@ -370,7 +370,7 @@ On `scape/aurora`, change `control/light` from 0 to 1 to increase the mist, open
 - `(pan :position 0 :depth 0.5 :rate 0.25)` moves the sound from side to side. Position goes from -1 (left) to 1 (right). Depth sets the fraction of the distance to the nearer side. At 0 the position stays fixed. Rate is in Hz.
 - `env` takes attack, decay and release in seconds. Sustain is a level from 0 to 1. Release starts at the end of the gate.
 
-The harness holds a gate for up to 30 seconds. It schedules up to 256 grains per hit.
+The player holds a gate for up to 30 seconds. It schedules up to 256 grains per hit.
 When 16 synth hits overlap across the band, the next hit fades out the oldest one.
 
 ## Trails and scene changes

@@ -85,11 +85,9 @@ describe('entryOf', () => {
     expect(entryOf('statements/a.json')).toBeUndefined()
   })
 
-  it('gives the entry name for each letter case of the extension, as the player and the package read it', () => {
-    expect(entryOf('content/tempo.PAL')).toBe('tempo')
-    expect(entryOf('content/band/keys.Pal')).toBe('band/keys')
-    const marked = markChanges([{ path: 'content/tempo.PAL', change: 'changed' }], [], new Map(), hashOf)
-    expect(marked[0]!.marks).toEqual(['no record'])
+  it('gives no entry name for an extension with an upper-case letter', () => {
+    expect(entryOf('content/tempo.PAL')).toBeUndefined()
+    expect(entryOf('content/band/keys.Pal')).toBeUndefined()
   })
 })
 

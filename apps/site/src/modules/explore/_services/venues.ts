@@ -7,7 +7,7 @@ import {
 import {
   readPublicKey,
   verifySignature,
-  XPSCAPES_APPLICATIONS,
+  XPSCAPES_APPLICATION,
 } from '../../../../../../packages/protocol/src/modules/identity/_domain/sshsig.ts'
 import { decodeRecord, recordId } from '../../../../../../packages/protocol/src/modules/release/_domain/record.ts'
 import { verifyPerson, base64, fields } from '../_domain/public-record.ts'
@@ -124,7 +124,7 @@ async function verifyIssue(
   const result = await verifySignature(signer.signature, body, {
     namespace: 'xpscapes-venue@1',
     key: readPublicKey(key).blob,
-    application: XPSCAPES_APPLICATIONS,
+    application: XPSCAPES_APPLICATION,
     present: true,
     verified: true,
   })

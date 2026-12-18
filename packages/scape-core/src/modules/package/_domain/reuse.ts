@@ -1,6 +1,6 @@
 import { closure as dependenciesOf, inspect, related } from '../../scape/_domain/inspect.ts'
 import { NAME } from '../../scape/_domain/media.ts'
-import { CLOSURE_ID, closureIds, closureVersion, WRITE_VERSION, type ClosureFile } from './closure.ts'
+import { CLOSURE_ID, closureId, type ClosureFile } from './closure.ts'
 import { digest, pack, playback, unpack } from './package.ts'
 import { openRelease } from './proof.ts'
 
@@ -122,8 +122,8 @@ function referenceOf(input: unknown): Reference {
 /**
  * Read the bytes of one record, with no hash, so that a caller with a synchronous hash can use it. It refuses
  * bytes that are too large, that are not UTF-8 JSON, a missing, an extra or a wrong field, and bytes that are not
- * exactly `encodeReference` of the record. A closure ID of each known version is valid. Each refusal is a plain
- * `Error` with a short reason that shows no part of the bytes.
+ * exactly `encodeReference` of the record. Each refusal is a plain `Error` with a short reason that shows no part
+ * of the bytes.
  */
 export function parseReference(bytes: Uint8Array): Reference {
   if (bytes.byteLength > MAX_REFERENCE) throw Error('The record is larger than 16 KiB.')
@@ -153,13 +153,6 @@ export async function decodeReference(name: string, body: Bytes): Promise<Refere
   return parseReference(body)
 }
 
-/** The version of a saved or recorded closure ID. An ID of a version that this code does not know is refused. */
-function versionOf(id: string) {
-  const version = closureVersion(id)
-  if (version === undefined) throw Error('The part ID has a version that this tool does not know.')
-  return version
-}
-
 function paths(item: Package) {
   const files = new Map<string, string>()
   for (const path of item.files.keys()) {
@@ -174,7 +167,7 @@ async function select(item: Package, entry: string) {
   const { texts, media, language } = view.snapshot
   view.close()
   const names = Object.keys(media)
-  const inventory = inspect(texts, {}, names, language)
+  const inventory = inspect(texts, {}, names)
   const needs = dependenciesOf(inventory, entry, names)
   if (needs.missing.length) throw Error('Missing dependencies for ' + entry + ': ' + needs.missing.join(', '))
   for (const name of [...needs.entries, ...needs.context]) {
@@ -186,17 +179,14 @@ async function select(item: Package, entry: string) {
     const path = filesByName.get(name)!
     records[name] = { digest: await digest(item.files.get(path)!), extension: path.slice(path.lastIndexOf('.') + 1) }
   }
-  // Both versions of the ID. `id` is the version that a new record holds.
-  const input = { root: entry, closure: needs, texts, language: language ?? 1, files: records }
-  const ids = await closureIds(input)
-  const id = ids[WRITE_VERSION]
+  const id = await closureId({ root: entry, closure: needs, texts, files: records })
   const files = new Map<string, Bytes>()
   for (const name of [entry, ...related(inventory, entry, 'reads')]) {
     const path = filesByName.get(name)
     if (!path) throw Error('Missing file for ' + name)
     files.set(path, item.files.get(path)!)
   }
-  return { id, ids, files, language, context: needs.context, signals: needs.signals }
+  return { id, files, language, context: needs.context, signals: needs.signals }
 }
 
 /** No lookup happens on playback. An author must supply the candidate and the evidence for it. */
@@ -222,7 +212,8 @@ export async function borrow(data: Bytes, entry: string, from: Source) {
         !STATEMENT.test(saved.release) ||
         typeof saved.manifest !== 'string' ||
         !MANIFEST.test(saved.manifest) ||
-        closureVersion(saved.closure) === undefined
+        typeof saved.closure !== 'string' ||
+        !CLOSURE_ID.test(saved.closure)
       )
         throw Error('Invalid saved reference.')
       if (saved.mode !== '@dynamic' || saved.project !== project || saved.branch !== branch || saved.entry !== entry)
@@ -233,28 +224,21 @@ export async function borrow(data: Bytes, entry: string, from: Source) {
     }
   }
   const part = await select(item, entry)
-  // Compare the saved ID with the ID of the same version.
-  const then = saved === undefined ? undefined : part.ids[versionOf(saved.closure)]
-  // A record of the release that the saved record names keeps the version of the saved ID. So the same release
-  // gives the same record bytes and the same file name, also after writers change to a newer version.
-  const closure = saved !== undefined && link !== undefined && saved.release === link.release ? then! : part.id
-  const reference: Reference = { ...(link ?? { mode: '@static' }), entry, manifest: item.id, closure }
-  const update = saved === undefined ? 'selected' : saved.closure === then ? 'unchanged' : 'available'
+  const reference: Reference = { ...(link ?? { mode: '@static' }), entry, manifest: item.id, closure: part.id }
+  const update = saved === undefined ? 'selected' : saved.closure === part.id ? 'unchanged' : 'available'
   return { ...part, reference, update }
 }
 
-/** A part ID normalizes forms. `closure1:` omits file extensions. A credit also pins the original package.
- * Compare the actual paths and bytes of the borrowed files in the two selections. */
+/** A part ID normalizes forms. A credit also pins the original package. Compare the actual paths and bytes of
+ * the borrowed files in the two selections. */
 export async function compareReference(host: Bytes, pin: string, name: string, original: Bytes) {
   if (!pin) throw Error('Check the receiving package first.')
   const item = await unpack(host, pin)
   const body = item.files.get('statements/' + name)
   if (!body) throw Error('The source record is missing from this copy.')
   const record = await decodeReference(name, body)
-  const version = versionOf(record.closure)
   const before = await select(await unpack(original, record.manifest), record.entry)
-  if (before.ids[version] !== record.closure)
-    throw Error('The source package does not contain the part in this record.')
+  if (before.id !== record.closure) throw Error('The source package does not contain the part in this record.')
   const after = await select(item, record.entry)
   const removed: string[] = [],
     changed: string[] = []
@@ -264,22 +248,20 @@ export async function compareReference(host: Bytes, pin: string, name: string, o
     else if (current.length !== prior.length || current.some((byte, i) => byte !== prior[i])) changed.push(path)
   }
   const added = Array.from(after.files.keys()).filter((path) => !before.files.has(path))
-  return { sameId: before.ids[version] === after.ids[version], changed, added, removed }
+  return { sameId: before.id === after.id, changed, added, removed }
 }
 
 /** Build an independent preview. Keep the receiving Scape's ambient settings and omit its programs and statements. */
 export async function audition(host: Bytes, part: Awaited<ReturnType<typeof borrow>>) {
   const original = await unpack(host)
   const base = playback(original)
-  const { language, texts, media } = base.snapshot
+  const { texts, media } = base.snapshot
   base.close()
-  const version = versionOf(part.reference.closure)
-  if (part.language !== language) throw Error('Choose a Scape with the same language.')
   const files = new Map([...original.files].filter(([path]) => path === 'scape.pal' || path.startsWith('content/')))
   const existing = paths(original)
   const changed: string[] = []
   const added: string[] = []
-  const inventory = inspect(texts, {}, Object.keys(media), language)
+  const inventory = inspect(texts, {}, Object.keys(media))
   const affected = new Set<string>()
   for (const [path, body] of part.files) {
     const name = path.slice('content/'.length, path.lastIndexOf('.'))
@@ -299,7 +281,7 @@ export async function audition(host: Bytes, part: Awaited<ReturnType<typeof borr
     changed: changed.toSorted(),
     added: added.toSorted(),
     affected: [...affected].toSorted(),
-    contextChanged: result.ids[version] !== part.reference.closure,
+    contextChanged: result.id !== part.reference.closure,
     closure: result.id,
     preview,
   }

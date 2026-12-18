@@ -3,6 +3,7 @@
  * Node only. The player never imports this file.
  */
 import { createHash, generateKeyPairSync, sign, type KeyObject } from 'node:crypto'
+import { XPSCAPES_APPLICATION } from './sshsig.ts'
 import { commitment, encodeEntry, KEYLOG_NAMESPACE, type Entry, type Signed } from './keylog.ts'
 import { recordId } from '../../release/_domain/record.ts'
 
@@ -20,13 +21,15 @@ export type TestKey = {
   sign: (message: Uint8Array, namespace: string, flags?: number, counter?: number) => string
 }
 
-/** A plain Ed25519 key, or a hardware Ed25519 key with the application `ssh:`. */
+/** A plain Ed25519 key, or a hardware Ed25519 key with the application `ssh:xpscapes`. */
 export function testKey(kind: 'ed25519' | 'sk-ed25519' = 'ed25519'): TestKey {
   const { publicKey, privateKey } = generateKeyPairSync('ed25519')
   const raw = Buffer.from(publicKey.export({ format: 'jwk' }).x!, 'base64url')
   const type = kind === 'ed25519' ? 'ssh-ed25519' : 'sk-ssh-ed25519@openssh.com'
   const blob =
-    kind === 'ed25519' ? Buffer.concat([str(type), str(raw)]) : Buffer.concat([str(type), str(raw), str('ssh:')])
+    kind === 'ed25519'
+      ? Buffer.concat([str(type), str(raw)])
+      : Buffer.concat([str(type), str(raw), str(XPSCAPES_APPLICATION)])
   return {
     publicKey: type + ' ' + blob.toString('base64'),
     sign: (message, namespace, flags = 0x05, counter = 1) =>
@@ -59,7 +62,7 @@ function armor(
             sign(
               null,
               Buffer.concat([
-                sha('sha256', Buffer.from('ssh:')),
+                sha('sha256', Buffer.from(XPSCAPES_APPLICATION)),
                 Buffer.from([flags]),
                 u32(counter),
                 sha('sha256', data),

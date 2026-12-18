@@ -215,13 +215,7 @@ export function identityChecks(facts: IdentityFacts, scape = false): Check[] {
       status = 'warn'
       notes.push('It is not a device at the head of the key log, so xpscapes does not sign with it.')
     }
-    if (key.hardware) {
-      if (key.application === 'ssh:xpscapes') notes.push('Its application is ssh:xpscapes.')
-      else {
-        status = 'warn'
-        notes.push(`Its application is ${key.application}. Make the next key with -O application=ssh:xpscapes.`)
-      }
-    }
+    if (key.hardware) notes.push(`Its application is ${key.application}.`)
     rows.push(identityRow('key-' + fact.role, subject, status, notes.join(' ')))
   }
   if (signing === 0)
@@ -280,9 +274,8 @@ export function scapeChecks(facts: Read<ScapeFacts>, person?: string): Check[] {
     const { texts, assets } = scape.content.value
     const entries = Object.keys(texts).length
     rows.push(scapeRow('content', 'content/', 'ok', `${entries} entries and ${assets.length} media files.`))
-    const language = has(scape.header) ? scape.header.value.language : 1
     let clean = true
-    for (const entry of Object.values(inspect(texts, {}, assets, language).entries)) {
+    for (const entry of Object.values(inspect(texts, {}, assets).entries)) {
       if (entry.fault !== undefined) {
         clean = false
         rows.push(scapeRow('entry', entry.name, 'fail', entry.fault))

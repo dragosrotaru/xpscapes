@@ -6,13 +6,13 @@
  *      ssh-keygen -t ed25519-sk -O verify-required -O application=ssh:xpscapes -f ~/.ssh/xpscapes_sk
  *    (On macOS, install Homebrew `openssh` so `ssh-keygen` has built-in `libfido2` support.)
  * 2. Run, with the hardware key in place:
- *      node harness/tools/agent-isolation.ts ~/.ssh/xpscapes_sk
+ *      node apps/player/tools/agent-isolation.ts ~/.ssh/xpscapes_sk
  *
  * The tool does four things:
  * a. It asks `ssh-keygen` to sign as a headless agent: detached session (no `/dev/tty`), no askpass program.
  *    This must fail. It stops the attempt after 20 seconds if it is still waiting.
  * b. It asks the person to sign in this terminal: touch the key and type the PIN.
- * c. It checks that signature with the verifier of the player: the key, application (`ssh:xpscapes` or `ssh:`),
+ * c. It checks that signature with the verifier of the player: the key, application (`ssh:xpscapes`),
  *    purpose, touch (UP=0x01) and PIN/biometric (UV=0x04).
  * d. It checks whether a local agent can silently strip the touch rule on a copy of the key file without a
  *    passphrase; if it can, it signs with the copy without touching the key and verifies refusal.
@@ -21,7 +21,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { readPublicKey, verifySignature, XPSCAPES_APPLICATIONS } from '@xpscapes/protocol/sshsig'
+import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
 
 const NAMESPACE = 'xpscapes-isolation-test@1'
 const key = process.argv[2]
@@ -47,7 +47,7 @@ const check = async (signature: string) =>
   verifySignature(signature, readFileSync(message), {
     namespace: NAMESPACE,
     key: blob,
-    application: XPSCAPES_APPLICATIONS,
+    application: XPSCAPES_APPLICATION,
     present: true,
     verified: true,
   })

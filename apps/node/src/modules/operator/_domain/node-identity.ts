@@ -9,7 +9,7 @@ import {
 } from 'node:crypto'
 import { keyLine, signerAt, type LogState } from '@xpscapes/protocol/keylog'
 import { decodeRecord, encodeRecord, recordId } from '@xpscapes/protocol/record'
-import { readPublicKey, verifySignature, XPSCAPES_APPLICATIONS } from '@xpscapes/protocol/sshsig'
+import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
 import { normalizeNodeOrigin } from '../../../lib/config.ts'
 import { decodeBase64Strict, encodeBase64, HttpError } from '../../../lib/http.ts'
 import { assertHumanHardwareDevice, PERSON_ID_RE } from '../../identities/_domain/identity.ts'
@@ -239,7 +239,7 @@ export async function verifyNodeOperatorStatement(
   const sigCheck = await verifySignature(signer.signature, recordBytes, {
     namespace: NODE_OPERATOR_NAMESPACE,
     key: keyBlob,
-    application: XPSCAPES_APPLICATIONS,
+    application: XPSCAPES_APPLICATION,
     present: true,
     verified: true,
   })

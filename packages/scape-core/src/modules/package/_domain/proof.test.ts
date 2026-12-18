@@ -4,7 +4,8 @@ import { recordId } from '@xpscapes/protocol/record'
 import { encodeRelease, RELEASE_NAMESPACE, type Release } from '@xpscapes/protocol/release'
 import { inception, rotation, testKey } from '@xpscapes/protocol/testing'
 import { pack } from './package.ts'
-import { computePolicyId, openRelease } from './proof.ts'
+import { openRelease } from './proof.ts'
+import { policyId } from '@xpscapes/protocol/policy'
 
 const text = (s: string) => new TextEncoder().encode(s)
 const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64')
@@ -17,11 +18,11 @@ async function example() {
   const project = 'project1:library'
   const branch = 'branch1:book'
   const policyBody = { threshold: 1, owners: [person] }
-  const policyId = await computePolicyId(policyBody)
+  const policyRef = await policyId(policyBody)
   const trust = {
     project,
     branch,
-    policy: { id: policyId, ...policyBody },
+    policy: { id: policyRef, ...policyBody },
     logs: [[{ bytes: b64(first.bytes), signatures: first.signatures }]],
   }
   const book = await pack(new Map([['book.txt', text('A letter to the room.')]]))
@@ -145,19 +146,19 @@ it('reads a policy only through the one reader of the protocol package', async (
   )
   // Version 1 has one form: the absent field.
   const v1 = { ...body, version: 1 }
-  await expect(open({ id: await computePolicyId(v1), ...v1 })).rejects.toThrow(
+  await expect(open({ id: await policyId(v1), ...v1 })).rejects.toThrow(
     /^Invalid ownership policy\. A genesis policy has no version field\.$/,
   )
   const noChain = { ...body, version: 2 }
-  await expect(open({ id: await computePolicyId(noChain), ...noChain })).rejects.toThrow(
+  await expect(open({ id: await policyId(noChain), ...noChain })).rejects.toThrow(
     /^Invalid ownership policy\. A policy with a version must have a chain\.$/,
   )
   const wrongDefault = { ...body, forbidGuardians: true }
-  await expect(open({ id: await computePolicyId(wrongDefault), ...wrongDefault })).rejects.toThrow(
+  await expect(open({ id: await policyId(wrongDefault), ...wrongDefault })).rejects.toThrow(
     /^Invalid ownership policy\. forbidGuardians is false or absent/,
   )
   const tree = { ...body, requireSourceTree: true }
-  const treeId = await computePolicyId(tree)
+  const treeId = await policyId(tree)
   await expect(open({ id: treeId, ...tree }, sign({ policy: treeId }))).rejects.toThrow(
     /^invalid — The ownership policy needs a digest of the source tree/,
   )
@@ -165,7 +166,7 @@ it('reads a policy only through the one reader of the protocol package', async (
   expect((await open({ id: treeId, ...tree }, withTree)).release.status).toBe('verified')
   // A cannot-verify answer is no approval: the file does not open.
   const attested = { ...body, requireAttested: true }
-  const attestedId = await computePolicyId(attested)
+  const attestedId = await policyId(attested)
   await expect(open({ id: attestedId, ...attested }, sign({ policy: attestedId }))).rejects.toThrow(
     /^cannot-verify — This reader cannot check that the keys are attested\.$/,
   )
@@ -174,7 +175,7 @@ it('reads a policy only through the one reader of the protocol package', async (
 it('keeps the accepted policy version through the file reader and refuses tampered policy owners under an old policy ID', async () => {
   const { book, trust, sign } = await example()
   const v2Body = { owners: trust.policy.owners, threshold: trust.policy.threshold, version: 2, chain: trust.policy.id }
-  const v2Id = await computePolicyId(v2Body)
+  const v2Id = await policyId(v2Body)
   const t = JSON.stringify({ ...trust, policy: { id: v2Id, ...v2Body } })
   async function at(policyVersion: number | undefined) {
     const signed = sign({ policy: v2Id, ...(policyVersion === undefined ? {} : { policyVersion }) })
@@ -238,7 +239,7 @@ it('opens an old release of a removed device when the reader gives the releases 
   const first = await inception([laptop, phone], [paper])
   const person = await recordId('keylog1', first.bytes)
   const policyBody = { threshold: 1, owners: [person] }
-  const policy = { id: await computePolicyId(policyBody), ...policyBody }
+  const policy = { id: await policyId(policyBody), ...policyBody }
   const book = await pack(new Map([['book.txt', text('A letter to the room.')]]))
   const base: Release = {
     v: 1,

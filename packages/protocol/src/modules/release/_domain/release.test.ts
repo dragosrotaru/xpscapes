@@ -448,7 +448,7 @@ describe('a release of a branch with two owners', async () => {
     })
   })
 
-  it('refuses the new fields of a release in a form that is not canonical', async () => {
+  it('refuses the optional fields of a release in a form that is not canonical', async () => {
     for (const fields of [
       { policyVersion: 1 },
       { policyVersion: 0 },
@@ -661,7 +661,7 @@ describe('a release of a branch with two owners', async () => {
     expect(await at({}, { id: X, sequence: -1 })).toMatchObject({ status: 'invalid', freshness: 'unknown' })
   })
 
-  it('reads each new field alone and together, and counts each key', async () => {
+  it('reads each optional field alone and together, and counts each key', async () => {
     const tree = 'tree1:' + 'd'.repeat(64)
     const rotationId = 'stmt1:' + '7'.repeat(64)
     const v2 = { ...policy, id: 'policy1:' + '2'.repeat(64), version: 2, chain }
@@ -776,7 +776,7 @@ describe('a kept release keeps each release before it in its chain', async () =>
   it('keeps releases 1 to 5 when the reader gives the releases after each one', async () => {
     for (let i = 0; i < 5; i++) {
       expect(await check(r[i]!, keepTip, r.slice(i + 1)), `release ${i + 1}`).toBe('verified')
-      // The rule of today: with no `later` only the listed release stays.
+      // With no `later` only the listed release stays.
       expect(await check(r[i]!, keepTip), `release ${i + 1}`).toBe(i === 4 ? 'verified' : 'invalid')
     }
     // The releases after the last one in the list count for nothing, and a list that stops early keeps nothing.

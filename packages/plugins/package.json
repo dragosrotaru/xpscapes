@@ -8,8 +8,6 @@
     ".": "./index.ts",
     "./rings": "./rings.ts",
     "./synthesis": "./synthesis/index.ts",
-    "./synthesis/patch": "./synthesis/patch.ts",
-    "./visuals": "./visuals/index.ts",
-    "./visuals/lib.wgsl": "./visuals/lib.wgsl"
+    "./synthesis/patch": "./synthesis/patch.ts"
   }
 }

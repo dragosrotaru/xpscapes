@@ -11,7 +11,7 @@ import {
   playback,
   unpack,
 } from '../../../../../../packages/scape-core/src/modules/package/_domain/package.ts'
-import { closureVersion } from '../../../../../../packages/scape-core/src/modules/package/_domain/closure.ts'
+import { CLOSURE_ID } from '../../../../../../packages/scape-core/src/modules/package/_domain/closure.ts'
 import { MAX_PROOF, openRelease } from '../../../../../../packages/scape-core/src/modules/package/_domain/proof.ts'
 import {
   audition,
@@ -73,7 +73,7 @@ function inventoryOf(item: Item) {
   const view = playback(item)
   const { title, language, texts, media, requires } = view.snapshot
   view.close()
-  const inventory = inspect(texts, {}, Object.keys(media), language)
+  const inventory = inspect(texts, {}, Object.keys(media))
   return { title, language, texts, media, requires, inventory }
 }
 
@@ -128,10 +128,9 @@ export async function examine(source: Source, evidence?: Evidence, part?: Listed
     : { item: await unpack(data, source.pin), approval: undefined }
   if (part) {
     if (!source.pin) throw Error('Check the source package first.')
-    const version = closureVersion(part.id)
-    if (version === undefined) throw Error('The files do not match the part ID or language in the node listing.')
+    if (!CLOSURE_ID.test(part.id)) throw Error('The files do not match the part ID or language in the node listing.')
     const checked = await borrow(data, part.entry, { pin: source.pin })
-    if (checked.ids[version] !== part.id || checked.language !== part.language)
+    if (checked.id !== part.id || checked.language !== part.language)
       throw Error('The files do not match the part ID or language in the node listing.')
   }
   const ideas = await readIdeas(item.files)
@@ -164,7 +163,7 @@ export async function createDraft(draft: Draft) {
     files.set('book.txt', encode(draft.text))
   } else {
     const title = draft.title.trim()
-    // scape.pal is always read as Pal 1, which ends the title at the next double quote.
+    // The title goes into scape.pal as it is, so it must hold no double quote.
     if (!title || title.length > 120 || /["\p{Cc}\p{Bidi_Control}]/u.test(title))
       throw Error('Use a title on one line up to 120 characters, without double quotes.')
     files.set('scape.pal', encode('(scape "' + title + '" :language 2)\n'))
@@ -174,7 +173,7 @@ export async function createDraft(draft: Draft) {
 }
 
 function pathFor(files: Item['files'], name: string) {
-  return [...files.keys()].find((p) => p.toLowerCase() === 'content/' + name + '.pal')
+  return [...files.keys()].find((p) => p === 'content/' + name + '.pal')
 }
 
 // Check the new or changed form and the entries that now depend on it. The package header stays intact.
@@ -184,14 +183,14 @@ function editExpression(item: Item, edit: Extract<Edit, { kind: 'expression' }>)
   if (!NAME.test(name) || name.length > 500)
     throw Error('Use a name like synth/prism with lower-case letters, numbers, dashes or underscores.')
   if (!text.trim() || encode(text).length > 65536) throw Error('Enter one expression up to 64 KiB.')
-  const { texts, media, language } = inventoryOf(item)
+  const { texts, media } = inventoryOf(item)
   const oldPath = pathFor(item.files, name)
   if (create && (oldPath || Object.hasOwn(media, name)))
     throw Error('This name is already in use. Change the name or edit the existing part.')
   if (!create && !oldPath) throw Error('The expression is no longer in this package.')
   if (texts[name] === text.trim()) throw Error('The expression has not changed.')
   const path = oldPath ?? 'content/' + name + '.pal'
-  const inventory = inspect({ ...texts, [name]: text }, {}, Object.keys(media), language)
+  const inventory = inspect({ ...texts, [name]: text }, {}, Object.keys(media))
   const affected = related(inventory, name, 'usedBy')
   const dependencies = new Set(related(inventory, name, 'reads'))
   for (const key of new Set([name, ...affected, ...dependencies])) {
@@ -211,8 +210,8 @@ export async function change(source: Source, edit: Edit) {
   const files = new Map(item.files)
   let detail: { path: string; before: string; after: string; affected: string[]; differences: string[] }
   if (edit.kind === 'control') {
-    const { texts, language, inventory } = inventoryOf(item)
-    const update = propose(texts, edit.id, edit.value, edit.mode, {}, language)
+    const { texts, inventory } = inventoryOf(item)
+    const update = propose(texts, edit.id, edit.value, edit.mode, {})
     if (update.before === update.after) throw Error('Choose a different value.')
     const name = update.name
     // A package can spell the extension .PAL or .Pal. Preserve the original path and file count.
@@ -346,7 +345,7 @@ function sameBytes(a: Uint8Array, b: Uint8Array) {
 // Check the primary record first, then any other version of the same closure ID.
 // Only the closure field may vary: mode, entry, manifest and release fields must match byte-for-byte.
 function creditsFor(part: BorrowedPart) {
-  const closures = [...new Set([part.reference.closure, ...Object.values(part.ids)])]
+  const closures = [...new Set([part.reference.closure, part.id])]
   return Promise.all(closures.map((closure) => creditOf({ ...part.reference, closure })))
 }
 

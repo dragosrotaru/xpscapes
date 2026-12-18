@@ -148,9 +148,8 @@ function readOctal(header: Uint8Array, at: number, width: number): number {
 }
 
 /**
- * Reads an archive that `tarGzip` wrote. Anything that `tarGzip` does not write is refused: another order,
- * another header, a link, a folder entry or bytes after the end. The gzip data can be stored or compressed, so
- * an archive of an older version of the writer, which compressed with zlib, is also read.
+ * Reads an archive that `tarGzip` wrote. Anything that `tarGzip` does not write is refused: compressed gzip
+ * data, another order, another header, a link, a folder entry or bytes after the end.
  */
 export function untarGzip(bytes: Uint8Array): TarEntry[] {
   const gzipHeader = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0]
@@ -162,6 +161,9 @@ export function untarGzip(bytes: Uint8Array): TarEntry[] {
   } catch (error) {
     throw new Failure(`The archive cannot be unpacked: ${reason(error)}`)
   }
+  // The writer stores the data in blocks with no compression.
+  if (!sameBytes(storedGzip(raw), bytes))
+    throw new Failure('The archive holds gzip data that this tool does not write.')
   const entries: TarEntry[] = []
   let at = 0
   for (;;) {

@@ -1,6 +1,6 @@
 import { keyLine, signerAt, type LogState } from '../../identity/_domain/keylog.ts'
 import { decodeRecord, encodeRecord, hex, recordId, type Value } from '../../release/_domain/record.ts'
-import { readPublicKey, verifySignature, XPSCAPES_APPLICATIONS } from '../../identity/_domain/sshsig.ts'
+import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '../../identity/_domain/sshsig.ts'
 
 /**
  * The records of the network of people. Each record is signed by a device key of a person, with a touch and a
@@ -121,7 +121,7 @@ async function human(
   const result = await verifySignature(signer.signature, bytes, {
     namespace,
     key: readPublicKey(signer.key).blob,
-    application: XPSCAPES_APPLICATIONS,
+    application: XPSCAPES_APPLICATION,
     present: true,
     verified: true,
   })
@@ -256,6 +256,7 @@ export async function verifyDelegated(
   const signed = await verifySignature(agentSignature, input, {
     namespace,
     key: readPublicKey(d.agent).blob,
+    application: XPSCAPES_APPLICATION,
     present: false,
   })
   if (signed.status !== 'valid')

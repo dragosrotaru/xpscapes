@@ -285,7 +285,12 @@ describe('xpscapes delegate', () => {
     mkdirSync(join(reader, 'contacts'), { recursive: true })
     writeFileSync(
       join(reader, 'contacts', person.slice('keylog1:'.length) + '.json'),
-      JSON.stringify({ keylog: logToJson(log) }),
+      JSON.stringify({
+        person,
+        personHex: person.slice('keylog1:'.length),
+        displayName: 'Person',
+        log: logToJson(log),
+      }),
     )
     expect(await run(['delegate', 'check', path], { home: reader })).toBe(0)
   })

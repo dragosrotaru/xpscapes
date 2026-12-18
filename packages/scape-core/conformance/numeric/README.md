@@ -13,7 +13,7 @@ Each evaluator resolves the default parameters independently. A mismatch stops t
 | Prove You Exist Crescendo harmony and space | One part starts at bar zero. The test fixes tempo at 137 BPM | Exact                  |
 | Horse Dream trail turn                      | Recorded tempo with `dream` set to 1                         | 0.00000000000001       |
 
-Each trace covers 129 sixteenth notes from bar zero through bar eight in both languages.
+Each trace covers 129 sixteenth notes from bar zero through bar eight.
 At each step the readers compare reduced fractions for bars and elapsed seconds exactly.
 The reference grid uses four beats per bar, fixed tempo and zero swing. The 137 BPM case tests a non-binary fraction.
 Single expressions also check exact numbers, signed zero and rejection at the parse or numeric evaluation stage.

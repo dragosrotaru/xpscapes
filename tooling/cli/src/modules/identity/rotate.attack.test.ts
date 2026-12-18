@@ -1011,7 +1011,15 @@ describe('a kept chain', () => {
     const acceptTop = (made: Made) =>
       writeFileSync(
         checkpointFile(t.env.home, project, branch),
-        jsonText({ id: made.id, sequence: made.record.sequence, manifest: made.record.manifest, updatedAt: 'x' }),
+        jsonText({
+          id: made.id,
+          sequence: made.record.sequence,
+          manifest: made.record.manifest,
+          updatedAt: 'x',
+          project,
+          branch,
+          policy: made.record.policy,
+        }),
       )
     mkdirSync(join(checkpointFile(t.env.home, project, branch), '..'), { recursive: true })
     acceptTop(top)
@@ -1045,6 +1053,7 @@ describe('a kept chain', () => {
       sequence: 1,
       manifest: chain[1]!.record.manifest,
       updatedAt: '2027-01-01T00:00:00Z',
+      policy: chain[1]!.record.policy,
     })
     const { result, said } = await dry()
     expect(result).toMatchObject({ kept: [], chained: 0 })

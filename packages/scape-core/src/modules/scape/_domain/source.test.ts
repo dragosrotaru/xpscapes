@@ -6,6 +6,9 @@ import { compilePicture } from '../../lisp/_domain/compile.ts'
 
 const seed: Snapshot = {
   title: 'Night',
+  language: 2,
+  used: [],
+  requires: [],
   texts: {
     scene: 'scene/sky',
     'scene/sky': '(oculus)',

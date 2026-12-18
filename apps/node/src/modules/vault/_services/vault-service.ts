@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 import { keyLine, signerAt } from '@xpscapes/protocol/keylog'
 import { recordId } from '@xpscapes/protocol/record'
-import { readPublicKey, verifySignature, XPSCAPES_APPLICATIONS } from '@xpscapes/protocol/sshsig'
+import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
 import { decodeBase64Strict, HttpError, readBodyBytes } from '../../../lib/http.ts'
 import type { GrantsService } from '../../grants/_services/grants-service.ts'
 import { assertHumanHardwareDevice } from '../../identities/_domain/identity.ts'
@@ -107,7 +107,7 @@ export class VaultService {
     const sigCheck = await verifySignature(signer.signature, recordBytes, {
       namespace: VAULT_PUT_NAMESPACE,
       key: readPublicKey(normalizedKey).blob,
-      application: XPSCAPES_APPLICATIONS,
+      application: XPSCAPES_APPLICATION,
       present: true,
       verified: true,
     })

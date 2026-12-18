@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { fingerprint, hasMlDsa, readPublicKey, verifySignature, XPSCAPES_APPLICATIONS, type Policy } from './sshsig.ts'
+import { fingerprint, hasMlDsa, readPublicKey, verifySignature, XPSCAPES_APPLICATION, type Policy } from './sshsig.ts'
 
 type Vector = {
   name: string
@@ -19,6 +19,7 @@ const bytes = (base64: string) => Uint8Array.from(atob(base64), (c) => c.charCod
 const policy = (v: Vector, extra: Partial<Policy> = {}): Policy => ({
   namespace: v.namespace,
   key: readPublicKey(v.publicKey).blob,
+  application: XPSCAPES_APPLICATION,
   verified: true,
   ...extra,
 })
@@ -27,17 +28,12 @@ const check = (v: Vector, extra: Partial<Policy> = {}, message = bytes(v.message
 
 describe('SSHSIG with WebCrypto only', () => {
   it('has vectors that OpenSSH accepted', () => {
-    expect(file.vectors.length).toBeGreaterThanOrEqual(12)
+    expect(file.vectors.length).toBeGreaterThanOrEqual(10)
     expect(file.vectors.every((v) => v.openssh)).toBe(true)
   })
 
   it('accepts a good signature of each key type', async () => {
-    for (const name of [
-      'ed25519: good',
-      'sk-ed25519: touch and PIN',
-      'sk-p256: touch and PIN',
-      'sk-ed25519: sha256 hash',
-    ]) {
+    for (const name of ['ed25519: good', 'sk-ed25519: touch and PIN', 'sk-p256: touch and PIN']) {
       expect([name, (await check(vector(name))).status]).toEqual([name, 'valid'])
     }
     const hybrid = await check(vector('mldsa44-ed25519: good'))
@@ -67,13 +63,19 @@ describe('SSHSIG with WebCrypto only', () => {
       expect((await check(vector(`${kind}: another application`), { application: 'ssh:elsewhere' })).status).toBe(
         'valid',
       )
-      expect((await check(vector(`${kind}: another application`), { application: XPSCAPES_APPLICATIONS })).status).toBe(
-        'invalid',
-      )
-      expect((await check(vector(`${kind}: touch and PIN`), { application: XPSCAPES_APPLICATIONS })).status).toBe(
-        'valid',
-      )
+      expect((await check(vector(`${kind}: touch and PIN`), { application: 'ssh:' })).status).toBe('invalid')
+      expect((await check(vector(`${kind}: touch and PIN`), { application: '' })).status).toBe('invalid')
     }
+  })
+
+  it('refuses a message hash other than SHA-512', async () => {
+    const v = vector('ed25519: good')
+    const blob = bytes(v.signature.replace(/-----[A-Z ]+-----/g, '').replace(/\s+/g, ''))
+    const at = blob.findIndex((_, i) => new TextDecoder().decode(blob.subarray(i, i + 6)) === 'sha512')
+    blob.set(new TextEncoder().encode('sha256'), at)
+    const armored = `-----BEGIN SSH SIGNATURE-----\n${btoa(String.fromCharCode(...blob))}\n-----END SSH SIGNATURE-----\n`
+    const result = await verifySignature(armored, bytes(v.message), policy(v))
+    expect(result).toEqual({ status: 'invalid', reason: 'The signature uses a hash that is not allowed.' })
   })
 
   it('refuses a flag that a mirror added after the signature', async () => {

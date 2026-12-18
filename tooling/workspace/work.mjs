@@ -1,11 +1,11 @@
 import { readTitle } from '@xpscapes/scape-core/scape/content'
 import { classifyScapeFile, classifyScapeFiles } from '@xpscapes/scape-core/scape/inventory'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmdirSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmdirSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { homedir } from 'node:os'
-import { basename, dirname, join } from 'node:path'
+import { basename, join } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 
@@ -18,7 +18,7 @@ pnpm work:path <task>
 pnpm work:open [task] [--no-browser] [--lan]
 pnpm work:check [task] [--site | --all]
 pnpm work:handoff [task]
-pnpm work:remove <task> [--archive]`
+pnpm work:remove <task>`
 
 function requireThat(condition, message) {
   if (!condition) throw new Error(message)
@@ -41,10 +41,8 @@ const root = git(process.cwd(), 'rev-parse', '--show-toplevel')
 const common = git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir')
 const settings = (cwd) => join(git(cwd, 'rev-parse', '--absolute-git-dir'), 'xpscapes.json')
 const valid = (name) => /^[a-z0-9][a-z0-9-]{0,62}$/.test(name)
-const playerDir = (cwd) =>
-  existsSync(join(cwd, 'apps', 'player')) ? join(cwd, 'apps', 'player') : join(cwd, 'harness')
-const siteDir = (cwd) => (existsSync(join(cwd, 'apps', 'site')) ? join(cwd, 'apps', 'site') : join(cwd, 'site'))
-const legacy = (cwd) => join(cwd, 'harness', 'live')
+const playerDir = (cwd) => join(cwd, 'apps', 'player')
+const siteDir = (cwd) => join(cwd, 'apps', 'site')
 
 function inventory() {
   const records = read(root, 'git', ['worktree', 'list', '--porcelain', '-z']).split('\0\0')
@@ -251,7 +249,6 @@ async function list(args) {
         dirty,
         locked: work.locked,
         scape: scapeName(work),
-        legacy: existsSync(legacy(path)),
         pr: prs.get(branch) ?? null,
         path,
       }
@@ -266,7 +263,6 @@ async function list(args) {
         row.port ? row.state + ' :' + row.port : row.state,
         row.state === 'missing' ? null : row.dirty ? 'Git changes' : 'Git clean',
         row.scape,
-        row.legacy && 'legacy live folder outside Git',
         row.locked && 'locked',
         row.pr,
       ]
@@ -277,18 +273,9 @@ function check(work, args) {
   requireThat(!(args.site && args.all), 'Use either --site or --all.')
   const steps = ['format:check', 'typecheck', 'lint']
   if (!args.site) {
-    const tests = [
-      'tooling/workspace/work.test.mjs',
-      'tooling/workspace/team.test.mjs',
-      'scripts/work.test.mjs',
-      'scripts/team.test.mjs',
-    ].filter((path) => existsSync(join(work.path, path)))
-    if (tests.length) run(work.path, process.execPath, ['--test', ...tests])
-    if (existsSync(join(work.path, 'apps', 'player'))) {
-      for (const step of [...steps, 'test', 'build']) run(work.path, 'pnpm', [step])
-    } else {
-      for (const step of [...steps, 'test', 'build']) run(join(work.path, 'harness'), 'pnpm', [step])
-    }
+    const tests = ['tooling/workspace/work.test.mjs', 'tooling/workspace/team.test.mjs']
+    run(work.path, process.execPath, ['--test', ...tests])
+    for (const step of [...steps, 'test', 'build']) run(work.path, 'pnpm', [step])
   }
   if (args.site || args.all) {
     const site = siteDir(work.path)
@@ -327,12 +314,15 @@ function handoff(work) {
   console.log(publication(work))
   if (git(work.path, 'status', '--porcelain', '--untracked-files=normal'))
     console.log('Uncommitted changes stay in this worktree. They are outside the shared commit.')
-  if (existsSync(legacy(work.path))) console.log('Legacy live folder outside Git', legacy(work.path))
   run(work.path, 'git', ['status', '--short', '--branch'])
 }
 async function serve(work, args) {
   requireThat(work.port, 'Run pnpm work:setup in that linked checkout first.')
   requireThat(await free(work.port), 'Port ' + work.port + ' is in use. Run pnpm work:list to check the preview.')
+  requireThat(
+    existsSync(playerDir(work.path)),
+    'This checkout has no apps/player folder. Merge main into its branch, then run pnpm work:open again.',
+  )
   const flags = ['--port', String(work.port), '--strictPort']
   flags.push('--host', args.lan ? '0.0.0.0' : 'localhost')
   if (!args['no-browser']) flags.push('--open')
@@ -340,7 +330,7 @@ async function serve(work, args) {
   run(playerDir(work.path), 'pnpm', ['exec', 'vite', ...flags])
 }
 
-async function remove(name, args) {
+async function remove(name) {
   checkName(name)
   await locked(async () => {
     const w = find(name)
@@ -377,27 +367,10 @@ async function remove(name, args) {
           'packages/plugins/node_modules/',
           'tooling/cli/node_modules/',
           'tooling/workspace/node_modules/',
-          'harness/node_modules/',
-          'harness/dist/',
-          'harness/live/',
           '.scape-live/',
-          'site/node_modules/',
-          'site/.next/',
-          'site/next-env.d.ts',
-          'site/tsconfig.tsbuildinfo',
         ].includes(file) && basename(file) !== '.DS_Store',
     )
     requireThat(!unknown.length, 'Save these ignored files outside the checkout first: ' + unknown.join(', '))
-    const dir = legacy(w.path)
-    if (existsSync(dir)) {
-      requireThat(
-        args.archive,
-        'This checkout has a legacy live folder. Save it or use --archive to keep a copy outside the checkout.',
-      )
-      const backup = join(dirname(w.path), name + '-live-' + randomUUID())
-      renameSync(dir, backup)
-      console.log('Live Scape saved at ' + backup)
-    }
     run(root, 'git', ['worktree', 'remove', w.path])
     console.log('Kept branch ' + w.branch)
   })
@@ -420,13 +393,11 @@ function delta(json) {
       const upstream = new Set(changes(ancestor, base))
       const { entry, media, author, program, unplayable, hasProgram } = classifyScapeFiles(files)
       const classes = { entry, media, author, program }
-      // Preserve docs/workspaces.md meaning of `piece` (all Scape-specific files) while exposing `program` explicitly.
-      const piece = [...entry, ...media, ...author, ...program].toSorted()
       const shared = files.filter((path) => classifyScapeFile(path) === null)
       const introduced = shared.filter((path) => own.has(path))
       const behind = shared.filter((path) => !own.has(path))
       const both = introduced.filter((path) => upstream.has(path))
-      return { branch, head, ancestor, piece, program, unplayable, hasProgram, classes, introduced, behind, both }
+      return { branch, head, ancestor, classes, unplayable, hasProgram, introduced, behind, both }
     })
   if (json) return console.log(JSON.stringify({ base, scapes: report }, null, 2))
   console.log('Fetched origin/main ' + base.slice(0, 8))
@@ -436,8 +407,8 @@ function delta(json) {
         '@' +
         row.head.slice(0, 8) +
         '  piece ' +
-        row.piece.length +
-        (row.hasProgram ? '  programs ' + row.program.length : '') +
+        Object.values(row.classes).flat().length +
+        (row.hasProgram ? '  programs ' + row.classes.program.length : '') +
         '  shared changes ' +
         row.introduced.length +
         '  updates from main ' +
@@ -458,7 +429,6 @@ async function main() {
     lan: 'boolean',
     site: 'boolean',
     all: 'boolean',
-    archive: 'boolean',
   }
   const allowed = {
     new: ['from', 'skip-install'],
@@ -470,7 +440,7 @@ async function main() {
     open: ['no-browser', 'lan'],
     check: ['site', 'all'],
     handoff: [],
-    remove: ['archive'],
+    remove: [],
   }
   requireThat(Object.hasOwn(allowed, action), usage)
   const { values, positionals } = parseArgs({
@@ -501,7 +471,7 @@ async function main() {
     case 'handoff':
       return handoff(find(task))
     case 'remove':
-      return remove(task, values)
+      return remove(task)
   }
 }
 main().catch((error) => {

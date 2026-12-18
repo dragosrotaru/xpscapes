@@ -7,7 +7,7 @@ import {
 import {
   readPublicKey,
   verifySignature,
-  XPSCAPES_APPLICATIONS,
+  XPSCAPES_APPLICATION,
 } from '../../../../../../packages/protocol/src/modules/identity/_domain/sshsig.ts'
 import { decodeRecord, recordId } from '../../../../../../packages/protocol/src/modules/release/_domain/record.ts'
 import { sameNodeOrigin } from '../../../../../../packages/protocol/src/modules/node/_domain/address.ts'
@@ -42,7 +42,7 @@ async function statement(input: unknown, nodeKey: string, kind: 'node-operator' 
   const result = await verifySignature(signature, bytes, {
     key: readPublicKey(device).blob,
     namespace: 'xpscapes-' + kind + '@1',
-    application: XPSCAPES_APPLICATIONS,
+    application: XPSCAPES_APPLICATION,
     present: true,
     verified: true,
   })

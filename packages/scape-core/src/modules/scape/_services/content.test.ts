@@ -27,6 +27,19 @@ describe('one Scape per branch', () => {
       rmSync(root, { recursive: true, force: true })
     }
   })
+  it('skips a file with an upper-case extension: it is not an entry or a media file', () => {
+    const root = mkdtempSync(join(tmpdir(), 'content-'))
+    try {
+      writeFileSync(join(root, 'pad.pal'), '42')
+      writeFileSync(join(root, 'lead.PAL'), '1')
+      writeFileSync(join(root, 'horn.WAV'), '')
+      const { texts, assets } = readContent(root)
+      expect(Object.keys(texts)).toEqual(['pad'])
+      expect(assets).toEqual([])
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
   it('compiles the picture of this checkout when present', () => {
     const { texts, files } = readContent()
     if (!texts.picture) return

@@ -17,8 +17,7 @@ interface AdversarialVector {
   id: string
   category: string
   source: string
-  validLang1: boolean
-  validLang2: boolean
+  valid: boolean
   notes: string
 }
 
@@ -34,7 +33,7 @@ interface PalCorpusV1 {
 }
 
 describe('15-branch .pal corpus test vectors (E1, archive-safe without .git)', () => {
-  it('stores all 784 pinned branch entries with verified sha256 blobs that parse under language 1', () => {
+  it('stores all 784 pinned branch entries with verified sha256 blobs that read', () => {
     const corpus = JSON.parse(readFileSync(CORPUS_PATH, 'utf8')) as PalCorpusV1
     expect(corpus.version).toBe(1)
     expect(corpus.branchCount).toBe(15)
@@ -50,11 +49,8 @@ describe('15-branch .pal corpus test vectors (E1, archive-safe without .git)', (
     for (const [digest, text] of Object.entries(corpus.blobs)) {
       const actual = createHash('sha256').update(text, 'utf8').digest('hex')
       expect(actual).toBe(digest)
-      const ast1 = parse(text, { language: 1 })
-      const ast2 = parse(text, { language: 2 })
-      expect(ast2).toEqual(ast1)
-      expect(parse(print(ast1, 1), { language: 1 })).toEqual(ast1)
-      expect(parse(print(ast2, 2), { language: 2 })).toEqual(ast2)
+      const ast = parse(text)
+      expect(parse(print(ast))).toEqual(ast)
     }
 
     const seenBranches = new Set<string>()
@@ -68,7 +64,7 @@ describe('15-branch .pal corpus test vectors (E1, archive-safe without .git)', (
     expect(seenBranches.size).toBe(15)
   })
 
-  it('includes adversarial canonicalization and parser edge cases for the Slice 2 bake-off', () => {
+  it('includes adversarial canonicalization and parser edge cases', () => {
     const corpus = JSON.parse(readFileSync(CORPUS_PATH, 'utf8')) as PalCorpusV1
     const categories = new Set(corpus.adversarial.map((v) => v.category))
     for (const needed of [
@@ -84,16 +80,11 @@ describe('15-branch .pal corpus test vectors (E1, archive-safe without .git)', (
     }
     expect(corpus.adversarial.length).toBeGreaterThanOrEqual(24)
     for (const vec of corpus.adversarial) {
-      if (!vec.validLang1) {
-        expect(() => parse(vec.source, { language: 1 })).toThrow()
+      if (!vec.valid) {
+        expect(() => parse(vec.source)).toThrow()
       } else {
-        expect(() => parse(vec.source, { language: 1 })).not.toThrow()
-      }
-      if (!vec.validLang2) {
-        expect(() => parse(vec.source, { language: 2 })).toThrow()
-      } else {
-        const ast2 = parse(vec.source, { language: 2 })
-        expect(parse(print(ast2, 2), { language: 2 })).toEqual(ast2)
+        const ast = parse(vec.source)
+        expect(parse(print(ast))).toEqual(ast)
       }
     }
   })

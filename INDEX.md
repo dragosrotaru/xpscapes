@@ -37,7 +37,7 @@ Creator and repository CLIs.
 - [docs/master-plan.md](docs/master-plan.md) — architecture and security roadmap
 - [docs/phase3-plan.md](docs/phase3-plan.md) — owner-approved Phase 3 design decisions and implementation waves (Waves 3A–3D)
 - [docs/workspaces.md](docs/workspaces.md) — branches, worktrees, checks, handoffs, and Docker sandbox
-- [docs/apps/player/harness.md](docs/apps/player/harness.md) — player language reference, layers, and art table
+- [docs/apps/player/player.md](docs/apps/player/player.md) — player language reference, layers, and art table
 - [docs/packages/scape-core/grammar.md](docs/packages/scape-core/grammar.md) — Pal language grammar
 - [docs/tooling/cli.md](docs/tooling/cli.md) — the `xpscapes` tool: keys, identity, releases, drafts of agents and the download
 - [branding/](branding/) — brand tokens, approved manifesto (`MANIFESTO.md`), and visual identity (`BRAND.md`)

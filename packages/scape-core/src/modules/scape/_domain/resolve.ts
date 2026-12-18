@@ -1,5 +1,5 @@
 import { CONSTANTS, OPS, PLACES, SIGNALS } from '../../lisp/_domain/ops.ts'
-import { isList, parse, print, type Ast, type Language } from '../../lisp/_domain/parse.ts'
+import { isList, parse, print, type Ast } from '../../lisp/_domain/parse.ts'
 import { TRACKS } from './state.ts'
 import { usage } from './capabilities.ts'
 
@@ -18,7 +18,7 @@ import { usage } from './capabilities.ts'
  * functions here use the same order, and the tests check them against the corpus of the Scapes.
  */
 
-/** The version of the rules in this file. Change it when a rule changes, so that old closures stay apart. */
+/** The version of the rules in this file. Change it when a rule changes, so that a closure under other rules has another ID. */
 export const RULES = 1
 
 /** The sound settings that each note and each step reads ([[../live/sound.ts]] `readSound`, `tempoOf`). */
@@ -261,69 +261,36 @@ export function closureOf(
 }
 
 /**
- * The form of an entry with no comments and no layout, so that only a change of meaning changes it. `fault` is
- * true for a text that does not read. Its form is then `text:` and the text, which a word can also print as:
- * the two would share an ID. Version 1 of the closure ID keeps that form, and version 2 refuses such a text.
+ * The form of an entry with no comments and no layout, so that only a change of meaning changes it. A text that
+ * does not read has no form, so a part with it has no closure ID: repair the entry first.
  */
-function formOf(text: string | undefined, language: Language): { form: string | null; fault: boolean } {
-  if (text === undefined) return { form: null, fault: false }
+function formOf(name: string, text: string | undefined): string | null {
+  if (text === undefined) return null
   try {
-    return { form: print(parse(text, { language }), language), fault: false }
+    return print(parse(text))
   } catch {
-    // A text that does not read keeps its exact bytes: it is a fault, and a fixed one must differ.
-    return { form: 'text:' + text, fault: true }
+    throw Error('The entry ' + name + ' does not read. A part with an entry that does not read has no closure ID.')
   }
 }
 
 /** An entry of a closure and its form: null for a context entry that is not here. */
 export type Form = [name: string, form: string | null]
 
-/** The parts of a closure that each version of its ID holds in the same way. */
+/** The parts of a closure that its ID holds. */
 export type ClosureForms = {
   capabilities: string[]
   entries: Form[]
   context: Form[]
-  /** The entries and context entries whose text does not read. */
-  faults: string[]
 }
 
 /**
- * The capabilities, and the form of each entry and of each context entry, in the order of the closure. Each
- * version of the closure ID ([[../../package/_domain/closure.ts]]) uses this function, so they cannot differ.
+ * The capabilities, and the form of each entry and of each context entry, in the order of the closure, for the
+ * closure ID ([[../../package/_domain/closure.ts]]). It throws on an entry or a context entry that does not read.
  */
-export function closureForms(closure: Closure, texts: Texts, language: Language): ClosureForms {
-  const faults: string[] = []
-  const form = (name: string): Form => {
-    const { form: value, fault } = formOf(texts[name], language)
-    if (fault) faults.push(name)
-    return [name, value]
-  }
+export function closureForms(closure: Closure, texts: Texts): ClosureForms {
+  const form = (name: string): Form => [name, formOf(name, texts[name])]
   // The versions of the operations that the closure uses: a new meaning of an operation is a new closure.
   const own = [...closure.entries, ...closure.context].filter((name) => texts[name] !== undefined)
-  const capabilities = usage(Object.fromEntries(own.map((name) => [name, texts[name]!])), language)
-  return { capabilities, entries: closure.entries.map(form), context: closure.context.map(form), faults }
-}
-
-/**
- * The text that the ID of a closure is the hash of: `closure1:` and the SHA-256 of these bytes. It holds the
- * version of these rules, the language, the form of each entry and of each context entry (null for one that is
- * not here), the ID of each file (null when it is not known), and the signals.
- */
-export function closureText(
-  closure: Closure,
-  texts: Texts,
-  options: { language?: Language; fileIds?: Readonly<Record<string, string>> } = {},
-): string {
-  const language = options.language ?? 1
-  const { capabilities, entries, context } = closureForms(closure, texts, language)
-  return JSON.stringify({
-    closure: 1,
-    rules: RULES,
-    language,
-    capabilities,
-    entries,
-    context,
-    files: closure.files.map((name) => [name, options.fileIds?.[name] ?? null]),
-    signals: closure.signals,
-  })
+  const capabilities = usage(Object.fromEntries(own.map((name) => [name, texts[name]!])))
+  return { capabilities, entries: closure.entries.map(form), context: closure.context.map(form) }
 }

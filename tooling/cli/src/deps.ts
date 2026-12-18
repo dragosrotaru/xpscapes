@@ -6,7 +6,7 @@
 // Signatures, key logs, releases and records.
 export {
   KEY_TYPES,
-  XPSCAPES_APPLICATIONS,
+  XPSCAPES_APPLICATION,
   fingerprint,
   hasMlDsa,
   readPublicKey,
@@ -66,7 +66,7 @@ export {
   type Reference,
   type StaticReference,
 } from '@xpscapes/scape-core/reuse'
-export { CLOSURE_ID, WRITE_VERSION, closureVersion, type ClosureVersion } from '@xpscapes/scape-core/closure'
+export { CLOSURE_ID } from '@xpscapes/scape-core/closure'
 
 // The meaning of the entries.
 export { header, type Header } from '@xpscapes/scape-core/scape/header'

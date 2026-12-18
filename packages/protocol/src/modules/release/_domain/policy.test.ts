@@ -6,44 +6,23 @@ const A = 'keylog1:' + 'a'.repeat(64)
 const B = 'keylog1:' + 'b'.repeat(64)
 const C = 'keylog1:' + '0123456789abcdef'.repeat(4)
 
-/**
- * The expected IDs come from the three copies of this rule before they were joined: `policyId` of the
- * command-line tool, `computePolicyId` of scape-core and `computePolicyId` of the node (commit a0c86c1). All three
- * gave these IDs. A change of an ID breaks each policy that a project file, a node or a release already holds.
- */
-const FIXED: readonly [Parameters<typeof policyId>[0], string][] = [
-  [{ owners: [A], threshold: 1 }, 'policy1:73a8cc76bdfa8c3e7aae3cfe56a225388d7084326bd5172e97bdd1798ddd988b'],
-  [{ owners: [A, B], threshold: 2 }, 'policy1:6199ee48dcd40ac042104526a6fbad0db18ef230310628195dc7851430624606'],
-  [
-    { owners: [B, A], threshold: 1, version: 3 },
-    'policy1:9dadb1cfdb44217e7b3e80c240a12000db58207c98c70db9640eb3740a30640d',
-  ],
+const POLICIES: readonly [Parameters<typeof policyProblem>[0], string | undefined][] = [
+  [{ owners: [A], threshold: 1 }, undefined],
+  [{ owners: [A, B], threshold: 2 }, undefined],
+  [{ owners: [B, A], threshold: 1, version: 3 }, 'A policy with a version must have a chain.'],
   [
     { owners: [A, B, C], threshold: 2, requiredSuites: ['ssh-mldsa65-ed25519@xpscapes'] },
-    'policy1:b839ad1cc572cbb02b1684b6ef101b2a544517eec9fec020ea6a579ce25d1d6f',
+    'The required suites are not at most 4 distinct key types.',
   ],
-  [
-    { owners: [C], threshold: 1, version: 1, requiredSuites: [] },
-    'policy1:219c3012d10d2e19c046d0675b8913972e8d938b7853b01cbe09c0c7d02e415d',
-  ],
+  [{ owners: [C], threshold: 1, version: 1, requiredSuites: [] }, 'A genesis policy has no version field.'],
 ]
 
 describe('the ID of an ownership policy', () => {
-  it('is the ID that the three earlier copies gave', async () => {
-    for (const [policy, id] of FIXED) expect(await policyId(policy)).toBe(id)
+  it('refuses a version with no chain, a version of 1 and an unknown suite', () => {
+    expect(POLICIES.map(([policy]) => policyProblem(policy))).toEqual(POLICIES.map(([, problem]) => problem))
   })
 
-  it('keeps these IDs, and the reader refuses a version with no chain, a version of 1 and an unknown suite', () => {
-    expect(FIXED.map(([policy]) => policyProblem(policy))).toEqual([
-      undefined,
-      undefined,
-      'A policy with a version must have a chain.',
-      'The required suites are not at most 4 distinct key types.',
-      'A genesis policy has no version field.',
-    ])
-  })
-
-  it('holds each new field in the ID: two meanings never share one ID', async () => {
+  it('holds each optional field in the ID: two meanings never share one ID', async () => {
     const chain = 'policy1:' + 'c'.repeat(64)
     const ids = await Promise.all(
       [

@@ -1,5 +1,5 @@
 import { verifyLog, type LogState, type Signed } from '@xpscapes/protocol/keylog'
-import { policyId, readOwnerPolicy } from '@xpscapes/protocol/policy'
+import { readOwnerPolicy } from '@xpscapes/protocol/policy'
 import { decodeRecord } from '@xpscapes/protocol/record'
 import { verifyRelease, type Release, type ReleaseSignature, type OwnerPolicy } from '@xpscapes/protocol/release'
 import { readIdeas } from './ideas.ts'
@@ -44,9 +44,6 @@ function signed(input: unknown): Signed {
   const s = fields(input, ['bytes', 'signatures'])
   return { bytes: bytes(s.bytes), signatures: list(s.signatures, 16).map((x) => value(x)) }
 }
-/** The ID of an ownership policy. It is the one rule of the protocol package: `policyId` of `@xpscapes/protocol/policy`. */
-export const computePolicyId = policyId
-
 /** The one reader of a policy is `readOwnerPolicy` of the protocol package. This adds the messages of this file. */
 async function readPolicy(input: unknown): Promise<OwnerPolicy> {
   try {

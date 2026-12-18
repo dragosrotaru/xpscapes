@@ -2,7 +2,7 @@
  * Unified Adversarial Security, Exploit, Crypto & Performance Stress Suite.
  * Archive-safe (zero .git or external network calls) — runs inside both `pnpm test` and Docker sandboxes.
  *
- * Exercises every threat vector across Layer 0, Lisp budgets, Unified Verify-Before-Parse Releases,
+ * Exercises every threat vector across the canonical codec, Lisp budgets, Unified Verify-Before-Parse Releases,
  * Hybrid PQ HNDL Vaults, Witnessed Checkpoints, Q5 People/Delegation/Attention, Offline Packages,
  * SVG XSS defenses, Foreign Screen Sandbox, and Constrained Model Grammars.
  */
@@ -10,22 +10,8 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { check as checkGrammar } from '@xpscapes/scape-core/grammar'
-import {
-  cInt,
-  cRecord,
-  cStr,
-  canonicalToJson,
-  decodeCanonical,
-  encodeCanonical,
-  jsonToCanonical,
-} from '@xpscapes/protocol/canonical'
+import { cStr, canonicalToJson, decodeCanonical, encodeCanonical, jsonToCanonical } from '@xpscapes/protocol/canonical'
 import { astToCanonical } from '@xpscapes/scape-core/lisp/canonical'
-import {
-  NAMESPACES as ENV_NS,
-  envelopeSigningInput,
-  packEnvelope,
-  unwrapVerifiedEnvelope,
-} from '@xpscapes/protocol/envelope'
 import { evalNumber } from '@xpscapes/scape-core/lisp/eval'
 import { parse } from '@xpscapes/scape-core/lisp/parse'
 import { choose, sharedFriends, type Offer } from '@xpscapes/protocol/people/attention'
@@ -128,7 +114,7 @@ describe('Adversarial Security, Exploit & Performance Stress Suite', () => {
     expect(performance.now() - t0).toBeLessThan(50)
   })
 
-  it('2. Rejects Layer 0 csexp1 fuzz vectors (BOM, __proto__, surrogates, -0.0, deep nesting) & XPS1 suite downgrade', async () => {
+  it('2. Rejects csexp1 fuzz vectors (BOM, __proto__, surrogates, -0.0, deep nesting)', () => {
     // Leading BOM preserved verbatim
     const bom = '\uFEFFtrusted-string'
     expect(decodeCanonical(encodeCanonical(cStr(bom)))).toEqual(cStr(bom))
@@ -153,53 +139,6 @@ describe('Adversarial Security, Exploit & Performance Stress Suite', () => {
     expect(() => decodeCanonical(enc.encode('2:sa\n'))).toThrow(/Trailing/)
     const deepCsexp = enc.encode('('.repeat(300) + '1:s' + ')'.repeat(300))
     expect(() => decodeCanonical(deepCsexp)).toThrow(/depth/i)
-
-    // XPS1 verify-before-parse: suite-list stripping downgrade + wrong namespace + unknown suite
-    const payload = encodeCanonical(cRecord('stmt@1', { x: cInt(1n) }))
-    const suites = ['ed25519@1', 'ml-dsa-87@1']
-    const signedInput = envelopeSigningInput(ENV_NS.release, suites, payload)
-    // Valid envelope with both suites verified
-    const env = packEnvelope({
-      namespace: ENV_NS.release,
-      suites,
-      payload,
-      signatures: [
-        { signer: 'alice', suite: 'ed25519@1', signature: new Uint8Array(64).fill(1) },
-        { signer: 'alice', suite: 'ml-dsa-87@1', signature: new Uint8Array(64).fill(2) },
-      ],
-    })
-    // Attacker strips ml-dsa-87@1 from header -> signedBytes changes because suite list is covered!
-    const downgraded = packEnvelope({
-      namespace: ENV_NS.release,
-      suites: ['ed25519@1'],
-      payload,
-      signatures: [{ signer: 'alice', suite: 'ed25519@1', signature: new Uint8Array(64).fill(1) }],
-    })
-    const downgradeCheck = await unwrapVerifiedEnvelope(downgraded, {
-      expectedNamespace: ENV_NS.release,
-      requiredSuites: suites,
-      verify: ({ signedBytes }) =>
-        signedBytes.length === signedInput.length && signedBytes.every((b, i) => b === signedInput[i])
-          ? 'verified'
-          : 'invalid',
-    })
-    expect(downgradeCheck.status).toBe('invalid')
-
-    // Wrong namespace replay fails before parsing
-    const wrongNs = await unwrapVerifiedEnvelope(env, {
-      expectedNamespace: ENV_NS.checkpoint,
-      requiredSuites: suites,
-      verify: () => 'verified',
-    })
-    expect(wrongNs.status).toBe('invalid')
-
-    // Unknown suite fails closed as cannot-verify
-    const unknownSuite = await unwrapVerifiedEnvelope(env, {
-      expectedNamespace: ENV_NS.release,
-      requiredSuites: suites,
-      verify: ({ suite }) => (suite === 'ml-dsa-87@1' ? 'cannot-verify' : 'verified'),
-    })
-    expect(unknownSuite.status).toBe('cannot-verify')
   })
 
   it('3. Defeats oversized release DoS, no-touch/no-UV hardware bypass, threshold-0, and PQ strip on unified verifyRelease', async () => {
@@ -285,9 +224,9 @@ describe('Adversarial Security, Exploit & Performance Stress Suite', () => {
   })
 
   it('4. Defeats Hybrid PQ Vault chunk truncation, reordering, 0-chunk blobs, single-half key attacks & plaintext leaks', () => {
-    const alice = generateVaultKeyPair('hybrid-mlkem1024-x25519@1')
-    const bob = generateVaultKeyPair('hybrid-mlkem768-x25519@1')
-    const decoys = generateVaultKeyPair('hybrid-mlkem1024-x25519@1')
+    const alice = generateVaultKeyPair()
+    const bob = generateVaultKeyPair()
+    const decoys = generateVaultKeyPair()
 
     // 4-chunk (> 200 KiB) STREAM payload
     const plain = new Uint8Array(220_000)
@@ -329,7 +268,7 @@ describe('Adversarial Security, Exploit & Performance Stress Suite', () => {
     }
 
     // Rewrap bob (768) -> aliceNew (1024) preserves exact cipher1: ID across 4 chunks & locks out bob
-    const aliceNew = generateVaultKeyPair('hybrid-mlkem1024-x25519@1')
+    const aliceNew = generateVaultKeyPair()
     const rewrapped = rewrapVaultEnvelope(sealed.keyEnvelope, bob, [aliceNew.publicKey])
     expect(rewrapped.ciphertextId).toBe(sealed.ciphertextId)
     expect(() => openVaultObject(sealed.ciphertextBlob, rewrapped.keyEnvelope, bob)).toThrow()
@@ -663,10 +602,10 @@ describe('Adversarial Security, Exploit & Performance Stress Suite', () => {
     await expect(screenFrame('public/screens/../escape/index.html', new Map(), new Set())).rejects.toThrow()
 
     // Constrained grammar rejects oversized payloads, unknown ops, extra fields, and non-finite outputs
-    expect(() => checkGrammar(' '.repeat(40_000), 'number', 2)).toThrow(/size/i)
-    expect(() => checkGrammar(JSON.stringify(['eval', 'process.exit(1)']), 'number', 2)).toThrow(/grammar/i)
-    expect(() => checkGrammar(JSON.stringify([{ layer: 'glow', evilExtra: 1 }]), 'picture', 2)).toThrow(/grammar/i)
-    expect(() => checkGrammar(JSON.stringify(['/', 1, 0]), 'number', 2)).toThrow(/finite/i)
+    expect(() => checkGrammar(' '.repeat(40_000), 'number')).toThrow(/size/i)
+    expect(() => checkGrammar(JSON.stringify(['eval', 'process.exit(1)']), 'number')).toThrow(/grammar/i)
+    expect(() => checkGrammar(JSON.stringify([{ layer: 'glow', evilExtra: 1 }]), 'picture')).toThrow(/grammar/i)
+    expect(() => checkGrammar(JSON.stringify(['/', 1, 0]), 'number')).toThrow(/finite/i)
   })
 
   it('8. Meets performance budgets across 386-blob corpus codec, 2,000-offer attention ranking, and 256 KiB PQ vault', () => {
@@ -674,7 +613,7 @@ describe('Adversarial Security, Exploit & Performance Stress Suite', () => {
     const corpus = JSON.parse(readFileSync(CORPUS_PATH, 'utf8')) as { blobs: Record<string, string> }
     const t0 = performance.now()
     for (const src of Object.values(corpus.blobs)) {
-      const bytes = encodeCanonical(astToCanonical(parse(src, { language: 1 })))
+      const bytes = encodeCanonical(astToCanonical(parse(src)))
       decodeCanonical(bytes)
     }
     expect(performance.now() - t0).toBeLessThan(500)
@@ -698,7 +637,7 @@ describe('Adversarial Security, Exploit & Performance Stress Suite', () => {
     expect(ranked.introduced.length).toBe(20)
 
     // 3. 256 KiB hybrid ML-KEM-1024 + X25519 STREAM seal + open in < 250 ms
-    const kp = generateVaultKeyPair('hybrid-mlkem1024-x25519@1')
+    const kp = generateVaultKeyPair()
     const buf = new Uint8Array(256 * 1024)
     const t2 = performance.now()
     const sealed = sealVaultObject(buf, [kp.publicKey])

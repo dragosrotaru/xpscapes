@@ -14,7 +14,7 @@ Read [INDEX.md](INDEX.md) for the repository map and [the concept](docs/concept.
 
 - `main` holds the shared architecture. Keep the starter small. Use it to exercise shared capabilities.
 - Each `origin/scape/<name>` holds one experience. Its commit fixes the player, TypeScript plugins, Lisp, media and title together. Work on the intended Scape commit in its own checkout.
-- Put the piece in `content/` and its title in `scape.pal`. Put a new operation in `packages/plugins/`. Put shared language rules in `packages/scape-core/` and protocol primitives in `packages/protocol/`. Follow the [player rules](apps/player/AGENTS.md) and [manual](docs/apps/player/harness.md).
+- Put the piece in `content/` and its title in `scape.pal`. Put a new operation in `packages/plugins/`. Put shared language rules in `packages/scape-core/` and protocol primitives in `packages/protocol/`. Follow the [player rules](apps/player/AGENTS.md) and [manual](docs/apps/player/player.md).
 - Keep creative edits on the author's branch. For a reusable change, compare with the common ancestor, extract the smallest shared capability and test it on the starter. Never bring a whole Scape into `main`.
 - [The site](apps/site/README.md) is the Vercel app. Keep public words and artwork in the [brand guide](apps/site/README.md#brand) and [Welcome](docs/welcome.md). Leave [the research](roots/AGENTS.md) in `roots/` unchanged.
 

@@ -2,7 +2,7 @@
 
 The program that plays a Scape: a live music and visuals instrument in the browser, plus the standalone single-file `.scape` viewer. The control window makes the music and controls the picture. The output window shows the picture on a TV or a projector.
 
-- [docs/apps/player/harness.md](../../docs/apps/player/harness.md): how to run it, the language of a Scape, and each layer of the picture.
+- [docs/apps/player/player.md](../../docs/apps/player/player.md): how to run it, the language of a Scape, and each layer of the picture.
 - [AGENTS.md](AGENTS.md): the rules for an agent that plays a Scape.
 - [docs/concept.md](../../docs/concept.md): the idea, the terms and the layers of XP Scapes.
 
@@ -17,4 +17,4 @@ Open the address printed by the server in Chrome and press Space. The main check
 
 ## Art files
 
-Git tracks art, sound, models and video under `content/assets/` at the root of each Scape branch. The table "Art" in [docs/apps/player/harness.md](../../docs/apps/player/harness.md) gives the source and the licence of each file.
+Git tracks art, sound, models and video under `content/assets/` at the root of each Scape branch. The table "Art" in [docs/apps/player/player.md](../../docs/apps/player/player.md) gives the source and the licence of each file.

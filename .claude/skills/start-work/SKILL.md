@@ -9,4 +9,4 @@ Check the path, branch, `git status --short --branch` and `pnpm work:list`. Leav
 
 Use `pnpm work:scape <name>` for an existing piece. For a new one use a new name and select a starting point with `--from`. Give it a title in `scape.pal`. For a local experiment use `pnpm work:new <task> --from origin/scape/<name>`.
 
-Use the owner's architecture checkout only for designated work on `main`. For public words or artwork read the [brand guide](../../../site/README.md#brand). Show the result in the assigned checkout.
+Use the owner's architecture checkout only for designated work on `main`. For public words or artwork read the [brand guide](../../../apps/site/README.md#brand). Show the result in the assigned checkout.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { LispError, parse, print, show, type Ast, type Language, type Span } from './parse.ts'
+import { LispError, parse, print, show, type Ast, type Span } from './parse.ts'
 
 /** Repeatable numbers for the tests. */
 function random(seed: number) {
@@ -33,17 +33,24 @@ function same(a: Ast, b: Ast): boolean {
   return JSON.stringify(a) === JSON.stringify(b)
 }
 
-describe('language 1 keeps its meaning', () => {
-  it('reads an exponent as a word, and ends a text at the next quote', () => {
-    expect(parse('1e-7')).toBe('1e-7')
-    expect(parse('(a 1E5 -2.5 .5)')).toEqual(['a', '1E5', -2.5, 0.5])
-    expect(parse('"a \\ b"')).toEqual({ text: 'a \\ b' })
-    expect(() => parse('"a \\"b"')).toThrow('closing quote')
+describe('the reader', () => {
+  it('reads a number with an exponent', () => {
+    expect(parse('1e-7')).toBe(1e-7)
+    expect(parse('(* -2.5E+3 .5e1)')).toEqual(['*', -2500, 5])
+    expect(parse('(a -2.5 .5)')).toEqual(['a', -2.5, 0.5])
+    expect(parse('1e')).toBe('1e')
   })
 
-  it('gives each form the same place in the source as before', () => {
+  it('reads a quote, a backslash, a new line and a tab in a text', () => {
+    expect(parse('"say \\"hi\\" \\\\ \\n\\t"')).toEqual({ text: 'say "hi" \\ \n\t' })
     const spans = new Map<string, Span>()
-    parse('(a "b c" (d 1))', spans)
+    parse('(a "x\\"y")', { spans })
+    expect(spans.get('/1')).toEqual({ start: 3, end: 9 })
+  })
+
+  it('gives the place of each form in the source', () => {
+    const spans = new Map<string, Span>()
+    parse('(a "b c" (d 1))', { spans })
     expect(Object.fromEntries(spans)).toEqual({
       '': { start: 0, end: 15 },
       '/0': { start: 1, end: 2 },
@@ -52,31 +59,12 @@ describe('language 1 keeps its meaning', () => {
       '/2/0': { start: 10, end: 11 },
       '/2/1': { start: 12, end: 13 },
     })
-    const options = new Map<string, Span>()
-    parse('(a "b c" (d 1))', { spans: options })
-    expect(options).toEqual(spans)
-  })
-})
-
-describe('language 2', () => {
-  it('reads a number with an exponent', () => {
-    expect(parse('1e-7', { language: 2 })).toBe(1e-7)
-    expect(parse('(* -2.5E+3 .5e1)', { language: 2 })).toEqual(['*', -2500, 5])
-    expect(parse('1e', { language: 2 })).toBe('1e')
   })
 
-  it('reads a quote, a backslash, a new line and a tab in a text', () => {
-    expect(parse('"say \\"hi\\" \\\\ \\n\\t"', { language: 2 })).toEqual({ text: 'say "hi" \\ \n\t' })
-    const spans = new Map<string, Span>()
-    parse('(a "x\\"y")', { language: 2, spans })
-    expect(spans.get('/1')).toEqual({ start: 3, end: 9 })
-  })
-
-  it('refuses an unknown escape, a number that is too large and an unknown language', () => {
-    expect(() => parse('"a \\q"', { language: 2 })).toThrow(LispError)
-    expect(() => parse('"a \\', { language: 2 })).toThrow(LispError)
-    expect(() => parse('1e999', { language: 2 })).toThrow('too large')
-    expect(() => parse('1', { language: 3 as Language })).toThrow('not known')
+  it('refuses an unknown escape, a text with no end and a number that is too large', () => {
+    expect(() => parse('"a \\q"')).toThrow(LispError)
+    expect(() => parse('"a \\')).toThrow(LispError)
+    expect(() => parse('1e999')).toThrow('too large')
   })
 })
 
@@ -84,37 +72,31 @@ describe('print', () => {
   it('gives each number back exactly, where show rounds it', () => {
     expect(show(0.0004)).toBe('0')
     expect(print(0.0004)).toBe('0.0004')
-    expect(print(1e-7)).toBe('0.0000001')
-    expect(print(1e-7, 2)).toBe('1e-7')
-    expect(print(1e21)).toBe('1000000000000000000000')
+    expect(print(1e-7)).toBe('1e-7')
+    expect(print(1e21)).toBe('1e+21')
     expect(print(-0)).toBe('-0')
   })
 
-  it('gives back each number in both languages', () => {
-    for (const language of [1, 2] as const) {
-      for (const value of numbers(4000)) {
-        const back = parse(print(value, language), { language })
-        if (!Object.is(back, value)) expect([language, print(value, language), back]).toEqual([language, value, value])
-      }
+  it('gives back each number', () => {
+    for (const value of numbers(4000)) {
+      const back = parse(print(value))
+      if (!Object.is(back, value)) expect([print(value), back]).toEqual([value, value])
     }
   })
 
   it('keeps a text whole: a quote cannot add an item to a record', () => {
     const record: Ast = ['idea', ':text', { text: 'it is "good" :previous "x' }, ':count', 3]
-    const text = print(record, 2)
-    expect(parse(text, { language: 2 })).toEqual(record)
-    expect(() => print(record, 1)).toThrow('Use language 2')
+    expect(parse(print(record))).toEqual(record)
   })
 
   it('refuses a form that the language cannot hold', () => {
     expect(() => print(Number.NaN)).toThrow(LispError)
-    expect(() => print(Number.POSITIVE_INFINITY, 2)).toThrow(LispError)
+    expect(() => print(Number.POSITIVE_INFINITY)).toThrow(LispError)
     expect(() => print('two words')).toThrow(LispError)
     expect(() => print('')).toThrow(LispError)
     expect(() => print('(a')).toThrow(LispError)
     expect(() => print('12')).toThrow(LispError)
-    expect(() => print('1e-7', 2)).toThrow(LispError)
-    expect(print('1e-7', 1)).toBe('1e-7')
+    expect(() => print('1e-7')).toThrow(LispError)
   })
 
   it('gives back the forms of a Scape', () => {
@@ -127,11 +109,9 @@ describe('print', () => {
       '"A text, with commas; and a semicolon."',
       '(mod -1 4)',
     ]
-    for (const language of [1, 2] as const) {
-      for (const source of sources) {
-        const form = parse(source, { language })
-        expect(same(parse(print(form, language), { language }), form)).toBe(true)
-      }
+    for (const source of sources) {
+      const form = parse(source)
+      expect(same(parse(print(form)), form)).toBe(true)
     }
   })
 })

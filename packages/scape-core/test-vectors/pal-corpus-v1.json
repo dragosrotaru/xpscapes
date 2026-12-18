@@ -5119,192 +5119,168 @@
       "id": "sci-tiny-neg-exp",
       "category": "scientific",
       "source": "1e-7",
-      "validLang1": true,
-      "validLang2": true,
-      "notes": "Lang 1 reads as symbol; Lang 2 reads as number 0.0000001."
+      "valid": true,
+      "notes": "Reads as the number 0.0000001."
     },
     {
       "id": "sci-large-pos-exp",
       "category": "scientific",
       "source": "1e+21",
-      "validLang1": true,
-      "validLang2": true,
-      "notes": "Lang 1 reads as symbol; Lang 2 reads as number 1e21."
+      "valid": true,
+      "notes": "Reads as the number 1e21."
     },
     {
       "id": "sci-signed-decimal",
       "category": "scientific",
       "source": "-2.5E-4",
-      "validLang1": true,
-      "validLang2": true,
+      "valid": true,
       "notes": "Uppercase E with negative mantissa and negative exponent."
     },
     {
       "id": "sci-in-list",
       "category": "scientific",
       "source": "(gain :floor 1e-6 :peak 2.5e1)",
-      "validLang1": true,
-      "validLang2": true,
+      "valid": true,
       "notes": "Scientific numbers inside a keyword call expression."
     },
     {
       "id": "num-zero",
       "category": "numeric-equivalence",
       "source": "0",
-      "validLang1": true,
-      "validLang2": true,
+      "valid": true,
       "notes": "Canonical zero baseline."
     },
     {
       "id": "num-neg-zero",
       "category": "numeric-equivalence",
       "source": "-0.0",
-      "validLang1": true,
-      "validLang2": true,
+      "valid": true,
       "notes": "Negative zero normalization trap in CBOR/S-exp/IEEE-754."
     },
     {
       "id": "num-leading-zero",
       "category": "numeric-equivalence",
       "source": "01",
-      "validLang1": true,
-      "validLang2": true,
+      "valid": true,
       "notes": "Leading zero integer vs 1 vs 1.0."
     },
     {
       "id": "num-trailing-zero-float",
       "category": "numeric-equivalence",
       "source": "1.0",
-      "validLang1": true,
-      "validLang2": true,
+      "valid": true,
       "notes": "Integer-valued float vs int (dCBOR collision trap)."
     },
     {
       "id": "num-high-precision",
       "category": "numeric-equivalence",
       "source": "0.123456789",
-      "validLang1": true,
-      "validLang2": true,
-      "notes": "Exceeds showNumber 3-decimal rounding in Lang 1."
+      "valid": true,
+      "notes": "Has more digits than the 3 decimals of showNumber."
     },
     {
       "id": "num-sub-thousandth",
       "category": "numeric-equivalence",
       "source": "0.0004",
-      "validLang1": true,
-      "validLang2": true,
-      "notes": "Rounds to 0 under 3-decimal printer; must round-trip losslessly in Lang 2."
+      "valid": true,
+      "notes": "Rounds to 0 in showNumber; print must give it back exactly."
     },
     {
       "id": "str-plain",
       "category": "string-escapes",
       "source": "\"hello world\"",
-      "validLang1": true,
-      "validLang2": true,
+      "valid": true,
       "notes": "Basic string literal."
     },
     {
       "id": "str-empty",
       "category": "string-escapes",
       "source": "\"\"",
-      "validLang1": true,
-      "validLang2": true,
+      "valid": true,
       "notes": "Empty string literal."
     },
     {
       "id": "str-escaped-quote",
       "category": "string-escapes",
       "source": "(note \"say \\\"hi\\\" now\")",
-      "validLang1": true,
-      "validLang2": true,
-      "notes": "Lang 1 lacks escapes and silently splits into 4 tokens (M3 quote-injection hazard); Lang 2 parses 2 tokens."
+      "valid": true,
+      "notes": "An escaped quote stays in the text, so the list has 2 items (quote-injection hazard)."
     },
     {
       "id": "str-escaped-backslash-newline",
       "category": "string-escapes",
       "source": "(note \"line1\\nline2\\\\end\")",
-      "validLang1": true,
-      "validLang2": true,
-      "notes": "Lang 1 preserves literal backslashes; Lang 2 decodes \\n and \\\\."
+      "valid": true,
+      "notes": "The reader decodes \\n and \\\\."
     },
     {
       "id": "sym-vs-str-distinct",
       "category": "symbol-vs-string",
       "source": "(pair abc \"abc\" :abc)",
-      "validLang1": true,
-      "validLang2": true,
+      "valid": true,
       "notes": "Symbol, string and keyword must NOT collide under canonical encoding (RFC 9804 trap)."
     },
     {
       "id": "sym-dot-rest",
       "category": "symbol-vs-string",
       "source": "(0 . . . 4 . . .)",
-      "validLang1": true,
-      "validLang2": true,
+      "valid": true,
       "notes": "Step pattern dots must remain symbols, never floats."
     },
     {
       "id": "unicode-nfc-vs-nfd",
       "category": "unicode",
       "source": "(title \"café\" \"café\")",
-      "validLang1": true,
-      "validLang2": true,
+      "valid": true,
       "notes": "Precomposed NFC vs decomposed NFD UTF-8 byte sequence handling."
     },
     {
       "id": "unicode-emoji-cjk",
       "category": "unicode",
       "source": "(label \"音楽 — 🎵\")",
-      "validLang1": true,
-      "validLang2": true,
+      "valid": true,
       "notes": "Multi-byte UTF-8 and surrogate-pair astral code points."
     },
     {
       "id": "comments-and-whitespace",
       "category": "comments",
       "source": "; leading comment\n(define x ; inline\n  42)\n",
-      "validLang1": true,
-      "validLang2": true,
+      "valid": true,
       "notes": "Comments and whitespace stripped by AST canonicalization but preserved in raw sha256."
     },
     {
       "id": "empty-list",
       "category": "comments",
       "source": "()",
-      "validLang1": true,
-      "validLang2": true,
+      "valid": true,
       "notes": "Empty list form."
     },
     {
       "id": "invalid-unclosed-list",
       "category": "invalid",
       "source": "(osc sine :level 0.5",
-      "validLang1": false,
-      "validLang2": false,
+      "valid": false,
       "notes": "Missing closing parenthesis must reject."
     },
     {
       "id": "invalid-extra-close",
       "category": "invalid",
       "source": "(osc sine))",
-      "validLang1": false,
-      "validLang2": false,
+      "valid": false,
       "notes": "Trailing closing parenthesis must reject."
     },
     {
       "id": "invalid-unterminated-string",
       "category": "invalid",
       "source": "(scape \"unterminated)",
-      "validLang1": false,
-      "validLang2": false,
+      "valid": false,
       "notes": "Unterminated string literal must reject."
     },
     {
       "id": "invalid-multiple-top-level",
       "category": "invalid",
       "source": "1 2",
-      "validLang1": false,
-      "validLang2": false,
+      "valid": false,
       "notes": "Multiple top-level forms must reject."
     }
   ]

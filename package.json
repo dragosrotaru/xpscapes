@@ -4,7 +4,6 @@
   "type": "module",
   "scripts": {
     "player": "pnpm --dir apps/player dev",
-    "harness": "pnpm --dir apps/player dev",
     "site": "pnpm --dir apps/site dev",
     "node": "pnpm --dir apps/node start",
     "vault": "pnpm --dir apps/vault start",

@@ -81,7 +81,7 @@ test('a borrow preview includes the source dependencies and reports effects in t
   deepEqual(part.paths.toSorted(), ['content/control/glow.pal', 'content/synth/prism.pal'])
   equal(part.reference.manifest, id)
   equal(part.reference.mode, '@static')
-  match(part.reference.closure, /^closure1:/)
+  match(part.reference.closure, /^closure2:/)
   const host = await archive(iris({ glow: 0.1, tempo: 92 }))
   const preview = await combine(source, 'synth/prism', packageFile(host.data))
   deepEqual(preview.changed, ['control/glow'])
@@ -148,10 +148,11 @@ test('a remix keeps the receiver’s ideas and the exact record that the CLI acc
   await rejects(combine(source, 'synth/prism', packageFile((await pack(files)).data)), /conflicting record/)
 })
 
-test('a saved part cannot silently switch language or omit a dependency', async () => {
+test('a saved part cannot go to a Scape of another language or omit a dependency', async () => {
   const { files } = await unpack(data)
+  files.set('scape.pal', bytes('(scape "Old" :language 1)'))
+  await rejects(combine(source, 'synth/prism', packageFile((await pack(files)).data)), /language 2 only/)
   files.set('scape.pal', bytes('(scape "Old")'))
-  await rejects(combine(source, 'synth/prism', packageFile((await pack(files)).data)), /same language/)
   files.delete('content/control/glow.pal')
   const { id: pin, data: missing } = await pack(files)
   await rejects(selection({ file: packageFile(missing), pin }, 'synth/prism'), /Missing dependencies/)
@@ -175,7 +176,7 @@ test('the worker recalculates the selected part ID from the package, independent
   const part = await selection(source, entry)
   const listed = { id: part.reference.closure, entry, language: part.language }
   equal((await examine(source, undefined, listed)).id, id)
-  await rejects(examine(source, undefined, { ...listed, id: 'closure1:' + '1'.repeat(64) }), /part ID/)
+  await rejects(examine(source, undefined, { ...listed, id: 'closure2:' + '1'.repeat(64) }), /part ID/)
   await rejects(examine(source, undefined, { ...listed, entry: 'picture' }), /part ID/)
   await rejects(examine(source, undefined, { ...listed, language: 1 }), /language/)
   await rejects(examine({ file: source.file }, undefined, listed), /Check the source package/)
@@ -218,7 +219,7 @@ test('a signed reference is optional and the browser and client read the same cr
   await rejects(selection(source, 'synth/prism', saved), /owner approval/)
   await rejects(selection(checked, 'picture', saved), /entry/)
   await rejects(selection(checked, 'synth/prism', new File([part.record.body], 'changed.json')), /record name/)
-  const altered = encodeReference({ ...part.reference, closure: 'closure1:' + '9'.repeat(64) })
+  const altered = encodeReference({ ...part.reference, closure: 'closure2:' + '9'.repeat(64) })
   await rejects(selection(checked, 'synth/prism', new File([altered], recordName(altered))), /disagrees/)
   const exact = await selection(source, 'synth/prism')
   await rejects(selection(checked, 'synth/prism', new File([exact.record.body], exact.record.name)), /checking owner/)
@@ -242,7 +243,7 @@ test('malformed credits are visible without blocking reading, and cannot silentl
   await rejects(combine(source, 'synth/prism', corrupt), /unreadable source record/)
 })
 
-test('a part ID can be unchanged while file paths, formatting or media types differ', async () => {
+test('a part ID can be unchanged while file paths or formatting differ, and changes with the media type', async () => {
   const donor = (await unpack(data)).files
   donor.set('content/bell.wav', bytes('the same sound'))
   const original = await pack(donor)
@@ -258,7 +259,7 @@ test('a part ID can be unchanged while file paths, formatting or media types dif
   files.set('content/bell.mp3', files.get('content/bell.wav'))
   files.delete('content/bell.wav')
   deepEqual(await compare(files), {
-    sameId: true,
+    sameId: false,
     changed: [],
     removed: ['content/bell.wav'],
     added: ['content/bell.mp3'],
@@ -272,7 +273,7 @@ test('a part ID can be unchanged while file paths, formatting or media types dif
     await import('../../../../../../tooling/cli/src/modules/borrow/_domain/reference.ts')
   const altered = encodeReference({
     ...(await selection(input, 'bell')).reference,
-    closure: 'closure1:' + '0'.repeat(64),
+    closure: 'closure2:' + '0'.repeat(64),
   })
   files.set('statements/' + recordName(altered), altered)
   const forged = await pack(files)
@@ -281,12 +282,10 @@ test('a part ID can be unchanged while file paths, formatting or media types dif
     /does not contain/,
   )
 })
-test('an edited part preserves the original extension and compares each linked file independently', async () => {
+test('an edited part keeps its path and compares each linked file independently', async () => {
   const result = await combine(source, 'synth/prism', source.file)
   const name = result.record.slice('statements/'.length)
   const files = (await unpack(new Uint8Array(await result.file.arrayBuffer()))).files
-  files.set('content/control/glow.PAL', files.get('content/control/glow.pal'))
-  files.delete('content/control/glow.pal')
   const prism = 'content/synth/prism.pal'
   files.set(prism, bytes('  ' + new TextDecoder().decode(files.get(prism)) + '\n'))
   const renamed = await pack(files)
@@ -294,37 +293,34 @@ test('an edited part preserves the original extension and compares each linked f
   deepEqual(await compareSource(copy, name, source.file), {
     sameId: true,
     changed: [prism],
-    removed: ['content/control/glow.pal'],
-    added: ['content/control/glow.PAL'],
+    removed: [],
+    added: [],
   })
   const view = await examine(copy)
   const glow = view.content.entries.find((e) => e.name === 'control/glow').controls[0]
   const { next, detail } = await change(copy, { kind: 'control', id: glow.id, value: 0.65, mode: 'local' })
-  equal(detail.path, 'content/control/glow.PAL')
+  equal(detail.path, 'content/control/glow.pal')
   const stored = (await unpack(new Uint8Array(await next.file.arrayBuffer()))).files
-  equal(stored.has('content/control/glow.pal'), false)
-  equal(new TextDecoder().decode(stored.get('content/control/glow.PAL')).trim(), '0.65')
+  equal(new TextDecoder().decode(stored.get('content/control/glow.pal')).trim(), '0.65')
   equal((await compareSource({ file: next.file, pin: next.id }, name, source.file)).sameId, false)
 })
 
 test('the worker verifies closure2 listed parts, decodes closure2 credits and rejects tampered IDs', async () => {
   const entry = 'synth/prism'
   const checked = await borrow(data, entry, { pin: id })
-  match(checked.ids[1], /^closure1:[0-9a-f]{64}$/)
-  match(checked.ids[2], /^closure2:[0-9a-f]{64}$/)
-  const listedV2 = { id: checked.ids[2], entry, language: checked.language }
-  equal((await examine(source, undefined, listedV2)).id, id)
-  await rejects(examine(source, undefined, { ...listedV2, id: 'closure2:' + '1'.repeat(64) }), /part ID/)
-  await rejects(examine(source, undefined, { ...listedV2, entry: 'picture' }), /part ID/)
-  await rejects(examine(source, undefined, { ...listedV2, language: 1 }), /language/)
-  await rejects(examine(source, undefined, { ...listedV2, id: 'closure3:' + '1'.repeat(64) }), /part ID/)
+  match(checked.id, /^closure2:[0-9a-f]{64}$/)
+  const listed = { id: checked.id, entry, language: checked.language }
+  equal((await examine(source, undefined, listed)).id, id)
+  await rejects(examine(source, undefined, { ...listed, id: 'closure2:' + '1'.repeat(64) }), /part ID/)
+  await rejects(examine(source, undefined, { ...listed, entry: 'picture' }), /part ID/)
+  await rejects(examine(source, undefined, { ...listed, language: 1 }), /language/)
+  await rejects(examine(source, undefined, { ...listed, id: 'closure3:' + '1'.repeat(64) }), /part ID/)
 
-  const v2Part = { ...checked, id: checked.ids[2], reference: { ...checked.reference, closure: checked.ids[2] } }
-  const remixed = await combinePart(v2Part, source.file)
+  const remixed = await combinePart(checked, source.file)
   const view = await examine(remixed)
   equal(view.sources.invalid.length, 0)
   equal(view.sources.credits.length, 1)
-  equal(view.sources.credits[0].reference.closure, checked.ids[2])
+  equal(view.sources.credits[0].reference.closure, checked.id)
   deepEqual(await compareSource(remixed, remixed.record.slice('statements/'.length), source.file), {
     sameId: true,
     changed: [],
@@ -333,53 +329,21 @@ test('the worker verifies closure2 listed parts, decodes closure2 credits and re
   })
 })
 
-test('combine preserves an existing credit across closure1 and closure2 without adding duplicates', async () => {
+test('combine keeps one credit for the same part and refuses a conflicting record', async () => {
   const checkedSource = { ...source, signed: { ...evidence, release: sample.id } }
-  const staticV1Part = await borrow(data, 'synth/prism', { pin: id })
-  const dynamicV1Part = await borrow(data, 'synth/prism', {
-    proof: JSON.stringify(sample.proof),
-    trust: JSON.stringify(sample.trust),
-  })
-
-  for (const [origin, basePart] of [
-    [source, staticV1Part],
-    [checkedSource, dynamicV1Part],
-  ]) {
-    const v2Part = { ...basePart, id: basePart.ids[2], reference: { ...basePart.reference, closure: basePart.ids[2] } }
-
-    // Existing v1 credit receiving a v2 borrow (simulating WRITE_VERSION = 2).
-    const firstV1 = await combine(origin, 'synth/prism', source.file)
-    const v1ThenV2 = await combinePart(v2Part, firstV1.file)
-    equal(v1ThenV2.record, firstV1.record)
-    equal(v1ThenV2.pin, firstV1.pin)
-    const viewV1 = await examine(v1ThenV2)
-    equal(viewV1.sources.credits.length, 1)
-    equal(viewV1.sources.credits[0].reference.closure, basePart.ids[1])
-
-    // Existing v2 credit receiving a v1 borrow (today's WRITE_VERSION = 1).
-    const firstV2 = await combinePart(v2Part, source.file)
-    const v2ThenV1 = await combine(origin, 'synth/prism', firstV2.file)
-    equal(v2ThenV1.record, firstV2.record)
-    equal(v2ThenV1.pin, firstV2.pin)
-    const viewV2 = await examine(v2ThenV1)
-    equal(viewV2.sources.credits.length, 1)
-    equal(viewV2.sources.credits[0].reference.closure, basePart.ids[2])
-  }
+  const first = await combine(source, 'synth/prism', source.file)
+  const again = await combine(source, 'synth/prism', first.file)
+  equal(again.record, first.record)
+  equal(again.pin, first.pin)
+  equal((await examine(again)).sources.credits.length, 1)
 
   // Different mode (@static vs @dynamic) is NOT deduplicated.
-  const staticHost = await combine(source, 'synth/prism', source.file)
-  const upgraded = await combine(checkedSource, 'synth/prism', staticHost.file)
+  const upgraded = await combine(checkedSource, 'synth/prism', first.file)
   equal((await examine(upgraded)).sources.credits.length, 2)
 
-  // Tampered alternate-version credit path still rejects as conflicting.
-  const v2Part = {
-    ...staticV1Part,
-    id: staticV1Part.ids[2],
-    reference: { ...staticV1Part.reference, closure: staticV1Part.ids[2] },
-  }
-  const v2Host = await combinePart(v2Part, source.file)
-  const files = (await unpack(new Uint8Array(await v2Host.file.arrayBuffer()))).files
-  files.set(v2Host.record, bytes('different record'))
+  // A changed record under the same name is a conflict.
+  const files = (await unpack(new Uint8Array(await first.file.arrayBuffer()))).files
+  files.set(first.record, bytes('different record'))
   await rejects(combine(source, 'synth/prism', packageFile((await pack(files)).data)), /conflicting record/)
 })
 
@@ -390,16 +354,16 @@ async function signedUpdate() {
   const { recordId } = await import('../../../../../../packages/protocol/src/modules/release/_domain/record.ts')
   const { encodeRelease, RELEASE_NAMESPACE } =
     await import('../../../../../../packages/protocol/src/modules/release/_domain/release.ts')
-  const { computePolicyId } = await import('../../../../../../packages/scape-core/src/modules/package/_domain/proof.ts')
+  const { policyId } = await import('../../../../../../packages/protocol/src/modules/release/_domain/policy.ts')
   const device = testKey()
   const first = await inception([device], [testKey('sk-ed25519')])
   const person = await recordId('keylog1', first.bytes)
   const owners = { owners: [person], threshold: 1 }
-  const policy = { ...owners, version: 2, chain: await computePolicyId(owners), requireSourceTree: true }
+  const policy = { ...owners, version: 2, chain: await policyId(owners), requireSourceTree: true }
   const trust = {
     project: 'Iris',
     branch: 'branch1:iris',
-    policy: { ...policy, id: await computePolicyId(policy) },
+    policy: { ...policy, id: await policyId(policy) },
     logs: [[{ bytes: base64(first.bytes), signatures: first.signatures }]],
     checkpoint: { id: 'stmt1:' + '1'.repeat(64), sequence: 1 },
   }

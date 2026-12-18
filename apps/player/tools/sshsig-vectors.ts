@@ -1,6 +1,7 @@
 /**
- * Writes the test vectors for [[../src/trust/sshsig.ts]] to harness/test-vectors/sshsig-v1.json.
- * Run: node harness/tools/sshsig-vectors.ts, then pnpm --dir harness format.
+ * Writes the test vectors for [[../../../packages/protocol/src/modules/identity/_domain/sshsig.ts]] to
+ * packages/protocol/test-vectors/sshsig-v1.json.
+ * Run from the root: node apps/player/tools/sshsig-vectors.ts, then format the file with oxfmt.
  *
  * `ssh-keygen` makes the plain and the hybrid signatures. A hardware key cannot run here, so a software key
  * makes the bytes that a FIDO2 key gives to OpenSSH, and `ssh-keygen -Y verify` checks each one. All keys
@@ -11,6 +12,7 @@ import { createHash, generateKeyPairSync, sign, type KeyObject } from 'node:cryp
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
 
 const NAMESPACE = 'xpscapes-test@1'
 const work = mkdtempSync(join(tmpdir(), 'sshsig-vectors-'))
@@ -27,14 +29,14 @@ const mpint = (b: Buffer) => {
   const body = b.subarray(i)
   return str(body[0]! & 0x80 ? Buffer.concat([Buffer.from([0]), body]) : body)
 }
-const armor = (key: Buffer, signature: Buffer, hash = 'sha512', namespace = NAMESPACE) => {
+const armor = (key: Buffer, signature: Buffer, namespace = NAMESPACE) => {
   const blob = Buffer.concat([
     Buffer.from('SSHSIG'),
     u32(1),
     str(key),
     str(namespace),
     str(''),
-    str(hash),
+    str('sha512'),
     str(signature),
   ])
   return `-----BEGIN SSH SIGNATURE-----\n${blob
@@ -42,8 +44,8 @@ const armor = (key: Buffer, signature: Buffer, hash = 'sha512', namespace = NAME
     .match(/.{1,70}/g)!
     .join('\n')}\n-----END SSH SIGNATURE-----\n`
 }
-const data = (message: Buffer, hash = 'sha512', namespace = NAMESPACE) =>
-  Buffer.concat([Buffer.from('SSHSIG'), str(namespace), str(''), str(hash), str(sha(hash, message))])
+const data = (message: Buffer, namespace = NAMESPACE) =>
+  Buffer.concat([Buffer.from('SSHSIG'), str(namespace), str(''), str('sha512'), str(sha('sha512', message))])
 
 type Vector = {
   name: string
@@ -96,7 +98,7 @@ for (const [type, file] of [
 }
 
 // Hardware keys, made in software. Each signs the 69 bytes that a FIDO2 key signs.
-function hardware(kind: 'ed' | 'p256', application = 'ssh:') {
+function hardware(kind: 'ed' | 'p256', application = XPSCAPES_APPLICATION) {
   const pair = kind === 'ed' ? generateKeyPairSync('ed25519') : generateKeyPairSync('ec', { namedCurve: 'P-256' })
   const jwk = pair.publicKey.export({ format: 'jwk' })
   const type = kind === 'ed' ? 'sk-ssh-ed25519@openssh.com' : 'sk-ecdsa-sha2-nistp256@openssh.com'
@@ -110,12 +112,12 @@ function hardware(kind: 'ed' | 'p256', application = 'ssh:') {
           str(Buffer.concat([Buffer.from([4]), raw, Buffer.from(jwk.y!, 'base64url')])),
           str(application),
         ])
-  const signWith = (key: KeyObject, flags: number, counter: number, signed: Buffer, hash = 'sha512') => {
+  const signWith = (key: KeyObject, flags: number, counter: number, signed: Buffer) => {
     const pre = Buffer.concat([
       sha('sha256', Buffer.from(application)),
       Buffer.from([flags]),
       u32(counter),
-      sha('sha256', data(signed, hash)),
+      sha('sha256', data(signed)),
     ])
     const inner =
       kind === 'ed'
@@ -124,12 +126,11 @@ function hardware(kind: 'ed' | 'p256', application = 'ssh:') {
             const rs = sign('sha256', pre, { key, dsaEncoding: 'ieee-p1363' })
             return str(Buffer.concat([mpint(rs.subarray(0, 32)), mpint(rs.subarray(32))]))
           })()
-    return armor(blob, Buffer.concat([str(type), inner, Buffer.from([flags]), u32(counter)]), hash)
+    return armor(blob, Buffer.concat([str(type), inner, Buffer.from([flags]), u32(counter)]))
   }
   return {
     publicKey: `${type} ${blob.toString('base64')} test`,
-    signWith: (flags: number, counter: number, signed = message, hash = 'sha512') =>
-      signWith(pair.privateKey, flags, counter, signed, hash),
+    signWith: (flags: number, counter: number, signed = message) => signWith(pair.privateKey, flags, counter, signed),
   }
 }
 for (const kind of ['ed', 'p256'] as const) {
@@ -141,7 +142,6 @@ for (const kind of ['ed', 'p256'] as const) {
     [0x00, 'no touch'],
   ] as const)
     add(`${label}: ${what}`, key.publicKey, key.signWith(flags, 7), { flags, counter: 7 })
-  add(`${label}: sha256 hash`, key.publicKey, key.signWith(0x05, 8, message, 'sha256'), { flags: 0x05, counter: 8 })
   const other = hardware(kind, 'ssh:elsewhere')
   add(`${label}: another application`, other.publicKey, other.signWith(0x05, 1), { flags: 0x05, counter: 1 })
 }

@@ -3,16 +3,16 @@ import { lstatSync, mkdirSync, readdirSync, rmSync, type Stats } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import type { OwnerPolicy } from '../../deps.ts'
 import { hasIdentity, loadIdentity } from '../identity/_repo/home.ts'
-import { readArgs, wholeNumber } from '../shared/args.ts'
+import { readArgs } from '../shared/args.ts'
 import type { Command, Env } from '../shared/_domain/env.ts'
 import { Failure, reason, wrongUse } from '../shared/_domain/failure.ts'
 import { jsonText, writeNew } from '../shared/_services/files.ts'
 import { report } from '../shared/_services/io.ts'
-import { GITIGNORE, STARTER, scapeText, starterFaults, titleFromName, type Language } from './_domain/starter.ts'
+import { GITIGNORE, STARTER, scapeText, starterFaults, titleFromName } from './_domain/starter.ts'
 import { findScape, readHeader, readProjectFile, writeProjectFile } from './_repo/folder.ts'
 import { PROJECT_FILE, makePolicy, newProjectId, slug, type Project } from './_schemas/project.ts'
 
-const USAGE = `xpscapes new <folder> [--title <text>] [--language 1|2] [--no-git] [--json]
+const USAGE = `xpscapes new <folder> [--title <text>] [--no-git] [--json]
 xpscapes new --here [--json]
 
 Makes a new Scape folder that plays at once: scape.pal with the title, the starter entries in content/,
@@ -89,23 +89,18 @@ function policyLines(policy: OwnerPolicy | undefined): string[] {
 }
 
 /** `new <folder>`: writes the files of a new Scape. A failure removes what this command made. */
-async function makeScape(
-  env: Env,
-  given: string,
-  options: { title?: string; language: Language; git: boolean },
-): Promise<Result> {
+async function makeScape(env: Env, given: string, options: { title?: string; git: boolean }): Promise<Result> {
   const folder = resolve(env.cwd, given)
   const title = options.title ?? titleFromName(basename(folder))
   let header: string
   try {
-    header = scapeText(title, options.language)
+    header = scapeText(title)
   } catch (error) {
     const hint = options.title === undefined ? ' Give a title with --title.' : ' Choose another title.'
     throw new Failure(`The title ${JSON.stringify(title)} cannot go into scape.pal: ${reason(error)}${hint}`)
   }
-  const faults = starterFaults(options.language)
-  if (faults.length)
-    throw new Failure(`The starter entries do not play in language ${options.language}: ${faults.join('; ')}`)
+  const faults = starterFaults()
+  if (faults.length) throw new Failure(`The starter entries do not play: ${faults.join('; ')}`)
 
   let stat: Stats | undefined
   try {
@@ -155,7 +150,6 @@ async function makeScape(
     value: {
       folder,
       title,
-      language: options.language,
       project: project.project,
       branch: project.branch,
       repo: project.repo,
@@ -182,14 +176,13 @@ async function makeScape(
 /** `new --here`: writes the project file of the Scape that holds the folder, when it has none. */
 async function adoptScape(env: Env): Promise<Result> {
   const folder = findScape(env.cwd)
-  const { title, language } = readHeader(folder)
+  const { title } = readHeader(folder)
   const present = readProjectFile(folder)
   const project = present ?? (await newProject(env, title))
   if (!present) writeProjectFile(folder, project)
   const value = {
     folder,
     title,
-    language,
     project: project.project,
     branch: project.branch,
     repo: project.repo,
@@ -217,7 +210,6 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
     USAGE,
     {
       title: { type: 'string' },
-      language: { type: 'string' },
       'no-git': { type: 'boolean' },
       here: { type: 'boolean' },
     },
@@ -226,8 +218,8 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
   if (!args) return 0
   let result: Result
   if (args.flag('here')) {
-    if (args.positionals.length || args.text('title') !== undefined || args.text('language') !== undefined)
-      throw wrongUse('Give --here alone: it uses the folder, the title and the language of the Scape here.\n' + USAGE)
+    if (args.positionals.length || args.text('title') !== undefined)
+      throw wrongUse('Give --here alone: it uses the folder and the title of the Scape here.\n' + USAGE)
     if (args.flag('no-git')) throw wrongUse('--here never runs Git, so it takes no --no-git.\n' + USAGE)
     result = await adoptScape(env)
   } else {
@@ -236,7 +228,6 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
     const title = args.text('title')
     result = await makeScape(env, given, {
       ...(title === undefined ? {} : { title }),
-      language: wholeNumber(args.text('language'), 'language', 1, 2) === 2 ? 2 : 1,
       git: !args.flag('no-git'),
     })
   }

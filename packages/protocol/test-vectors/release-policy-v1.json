@@ -3,7 +3,7 @@
   "about": "Records of the ownership policy and the release in csexp1, with their IDs. A policy ID is policy1: and the hex SHA-256 of the record. A release ID is stmt1: and the hex SHA-256 of \"xpscapes:stmt1\", a zero byte and the record. The keys of a record are in the order of their UTF-8 bytes.",
   "policies": [
     {
-      "name": "today: one owner (ID unchanged)",
+      "name": "one owner",
       "content": {
         "owners": ["keylog1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
         "threshold": 1
@@ -12,7 +12,7 @@
       "id": "policy1:73a8cc76bdfa8c3e7aae3cfe56a225388d7084326bd5172e97bdd1798ddd988b"
     },
     {
-      "name": "today: two of two (ID unchanged)",
+      "name": "two of two",
       "content": {
         "owners": [
           "keylog1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -24,7 +24,7 @@
       "id": "policy1:6199ee48dcd40ac042104526a6fbad0db18ef230310628195dc7851430624606"
     },
     {
-      "name": "today: required suites (ID unchanged)",
+      "name": "required suites",
       "content": {
         "owners": [
           "keylog1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -91,7 +91,7 @@
       "id": "policy1:5896bde7100aa27dab1cb09f01a6ba6a27d97237f1bd20cb63433b6082bb61ac"
     },
     {
-      "name": "each new field",
+      "name": "each field",
       "content": {
         "owners": [
           "keylog1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
@@ -400,7 +400,7 @@
   ],
   "releases": [
     {
-      "name": "today: no new field (ID unchanged)",
+      "name": "no optional field",
       "fields": {
         "v": 1,
         "kind": "release",
@@ -426,7 +426,7 @@
       "id": "stmt1:5dbf047ae043f6c9442651856311927195eb9cc9e04873295d85f027cc3fd307"
     },
     {
-      "name": "today: the first release",
+      "name": "the first release",
       "fields": {
         "v": 1,
         "kind": "release",
@@ -534,7 +534,7 @@
       "id": "stmt1:96486861852eac93530ef3068076b196295788a7eb69d020846851cdb4184200"
     },
     {
-      "name": "each new field and resolves",
+      "name": "each field and resolves",
       "fields": {
         "v": 1,
         "kind": "release",
@@ -665,7 +665,7 @@
         "checkpoint": null,
         "release": "tipA",
         "freshness": "unknown",
-        "note": "The reader takes the release, as on first contact today."
+        "note": "The reader takes the release, as on first contact."
       },
       {
         "name": "the same release",
@@ -765,14 +765,14 @@
     {
       "name": "version 2 reader, release under version 3",
       "reader": "version 2 with its chain",
-      "release": "each new field and resolves",
+      "release": "each field and resolves",
       "status": "cannot-verify",
       "reason": "The release is under a newer version of the ownership policy than this reader holds."
     },
     {
       "name": "version 2 reader, release under the genesis",
       "reader": "version 2 with its chain",
-      "release": "today: no new field (ID unchanged)",
+      "release": "no optional field",
       "status": "invalid",
       "reason": "The release rolls back the ownership policy version.",
       "freshness": "rollback"

@@ -10,7 +10,7 @@ const cases = [
 ] as const
 const model = appleModel()
 for (const [target, prompt, expected] of cases) {
-  const result = await generate(model, prompt, target, 2)
+  const result = await generate(model, prompt, target)
   process.stdout.write(JSON.stringify({ model: 'SystemLanguageModel.default', prompt, ...result }) + '\n')
   strictEqual(result.source, expected)
 }

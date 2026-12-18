@@ -10,8 +10,6 @@ dist
 # files of one machine
 .DS_Store
 .private
-harness/live/
-harness/shows/
 /.scape-live/
 .claude/MEMORY.md
 .claude/settings.local.json

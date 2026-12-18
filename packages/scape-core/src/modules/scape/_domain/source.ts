@@ -1,7 +1,7 @@
 import type { Contract } from './header.ts'
 import type { Media } from './media.ts'
 
-export type Snapshot = Partial<Contract> & {
+export type Snapshot = Contract & {
   title: string
   texts: Record<string, string>
   media: Record<string, Media>

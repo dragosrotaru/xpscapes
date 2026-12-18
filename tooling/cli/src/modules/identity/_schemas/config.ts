@@ -40,8 +40,8 @@ export function nodeAddress(input: unknown): string {
 }
 
 /**
- * A node of the identity file. An older tool kept a path in the address, so the message names the file and the
- * address and says what to change. The tool does not change the file itself: a path can name another node.
+ * A node of the identity file. A bad address, for example one with a path, gets a message that names the file and
+ * the address and says what to change. The tool does not change the file itself: a path can name another node.
  */
 function configNode(input: unknown): string {
   if (typeof input !== 'string' || !input.length)

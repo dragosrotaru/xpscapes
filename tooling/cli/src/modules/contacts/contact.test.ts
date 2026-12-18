@@ -77,7 +77,6 @@ describe('xpscapes contact add', () => {
       log: logToJson(you.log),
       addedAt: '2027-01-02T03:04:05.000Z',
     })
-    expect(stored().keylog).toBeUndefined()
     if (process.platform !== 'win32')
       expect(statSync(contactFile(t.env.home, you.config.person)).mode & 0o777).toBe(0o600)
     expect((await contactRecord(t.env.home, you.config.person))?.state.head).toBe(you.state.head)
@@ -90,6 +89,10 @@ describe('xpscapes contact add', () => {
     writeFileSync(bad, '{"hello":1}')
     expect(await mine('contact', 'add', bad, '--person', you.config.person, '--name', 'You')).toBe(1)
     expect(t.takeErr()).toContain('is not a key log file')
+    // A contact file holds a key log, but it is not a key log file.
+    writeFileSync(bad, JSON.stringify({ person: you.config.person, displayName: 'You', log: logToJson(you.log) }))
+    expect(await mine('contact', 'add', bad, '--person', you.config.person, '--name', 'You')).toBe(1)
+    expect(t.takeErr()).toContain('is not a key log file: It is not a list of key log entries.')
     const log = logToJson(you.log)
     const forged = [{ ...log[0]!, signatures: logToJson(me.log)[0]!.signatures }]
     writeFileSync(bad, JSON.stringify(forged))
@@ -169,15 +172,36 @@ describe('xpscapes contact add', () => {
     })
   })
 
-  it('reads a contact in the older form, and writes it in the form of the app', async () => {
-    addContact(t.env.home, you)
-    expect(await mine('contact', 'list', '--json')).toBe(0)
-    expect(JSON.parse(t.takeOut())).toMatchObject([{ person: you.config.person, name: you.config.label, entries: 1 }])
-    await theyRotate()
-    expect(await mine('contact', 'add', theirLog(), '--name', 'You')).toBe(0)
-    expect(stored()).toMatchObject({ displayName: 'You', seq: 1 })
-    expect(stored().keylog).toBeUndefined()
-    expect(stored().label).toBeUndefined()
+  it('reads the key log only in log and the name only in displayName, and refuses a file with no log', async () => {
+    const file = contactFile(t.env.home, you.config.person)
+    mkdirSync(join(t.env.home, 'contacts'), { recursive: true })
+    const log = logToJson(you.log)
+    writeFileSync(file, JSON.stringify({ person: you.config.person, label: 'Label', log }))
+    expect(await mine('contact', 'show', you.config.person, '--json')).toBe(0)
+    expect(JSON.parse(t.takeOut())).toMatchObject({ name: '', entries: 1 })
+    for (const contact of [{ person: you.config.person, displayName: 'You', keylog: log }, log]) {
+      writeFileSync(file, JSON.stringify(contact))
+      expect(await mine('contact', 'show', you.config.person)).toBe(1)
+      expect(t.takeErr()).toMatch(/It has no key log in the field log\.|It is not an object\./)
+    }
+  })
+
+  it('refuses to add over a contact file with keylog or label and no log, and writes nothing', async () => {
+    const file = contactFile(t.env.home, you.config.person)
+    mkdirSync(join(t.env.home, 'contacts'), { recursive: true })
+    const log = logToJson(you.log)
+    for (const contact of [
+      { person: you.config.person, label: 'Old\u001b[2J', keylog: log },
+      { person: you.config.person, displayName: 'You', keylog: log },
+    ]) {
+      const text = JSON.stringify(contact)
+      writeFileSync(file, text)
+      expect(await mine('contact', 'add', theirLog(), '--person', you.config.person, '--name', 'You')).toBe(1)
+      const refusal = t.takeErr()
+      expect(refusal).toContain('It has no key log in the field log.')
+      expect(refusal).not.toContain('\u001b')
+      expect(readFileSync(file, 'utf8')).toBe(text)
+    }
   })
 })
 

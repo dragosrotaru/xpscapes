@@ -37,7 +37,7 @@ export class ExpressionsService {
     readonly nextCursor: string | null
   } {
     const all = this.repo.list({
-      closure: options?.closure ?? '1',
+      closure: options?.closure ?? '2',
       repo: options?.repo,
       entry: options?.entry,
     })

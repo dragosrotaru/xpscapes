@@ -34,13 +34,13 @@ export function iris({ glow, tempo } = defaults) {
   (mist control/glow))`,
     tempo: String(tempo),
   }
-  const required = usage(texts, 2)
+  const required = usage(texts)
   const header = `(scape "Iris"
   :language 2
   :requires (${required.join('\n             ')}))`
-  const forms = new Map(Object.entries(texts).map(([key, text]) => [key, parse(text, { language: 2 })]))
+  const forms = new Map(Object.entries(texts).map(([key, text]) => [key, parse(text)]))
   const scope = { signals: {}, lookup: (key: string) => forms.get(key) }
-  const inventory = inspect(texts, {}, [], 2)
+  const inventory = inspect(texts, {}, [])
   const patch = patchOf(scope.lookup('synth/prism'), scope)
   const band = scope.lookup('band/keys')
   if (!band || !isList(band)) throw Error('Missing Iris pattern.')

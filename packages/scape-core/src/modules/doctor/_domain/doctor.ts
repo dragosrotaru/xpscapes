@@ -1,6 +1,6 @@
 /**
  * Host tool-version and cryptographic readiness checks (`docs/master-plan.md` Section 5).
- * Pure, erasable TypeScript so Node can run `harness/tools/doctor.ts` directly and unit tests stay archive-safe.
+ * Pure, erasable TypeScript so Node can run `apps/player/tools/doctor.ts` directly and unit tests stay archive-safe.
  */
 
 export type SemVer = readonly [major: number, minor: number, patch: number]
@@ -36,7 +36,7 @@ export const FLOORS = {
   rustc: [1, 80, 0] as SemVer,
 } as const
 
-export const REQUIRED_NODE_PQC = ['ml-kem-768', 'ml-kem-1024', 'ml-dsa-65', 'ml-dsa-87', 'slh-dsa-shake-192f'] as const
+export const REQUIRED_NODE_PQC = ['ml-kem-1024', 'ml-dsa-65', 'ml-dsa-87', 'slh-dsa-shake-192f'] as const
 export const REQUIRED_SSH_KEYS = ['sk-ssh-ed25519@openssh.com', 'ssh-mldsa44-ed25519'] as const
 export const HYBRID_SSH_KEY_TYPES = ['ssh-mldsa44-ed25519', 'ssh-mldsa44-ed25519@openssh.com'] as const
 
@@ -100,7 +100,7 @@ export function evaluateHost(probe: HostProbe): {
     })
   }
 
-  // 2. Native Node PQC algorithms (ML-KEM-768/1024, ML-DSA-65/87, SLH-DSA-SHAKE-192f)
+  // 2. Native Node PQC algorithms (ML-KEM-1024, ML-DSA-65/87, SLH-DSA-SHAKE-192f)
   const missingPqc = REQUIRED_NODE_PQC.filter((alg) => !probe.nodePqcAlgorithms.includes(alg))
   checks.push({
     id: 'node-pqc',
@@ -110,7 +110,7 @@ export function evaluateHost(probe: HostProbe): {
     minimum: REQUIRED_NODE_PQC.join(', '),
     detail:
       missingPqc.length === 0
-        ? 'Hybrid PQ vault (ML-KEM-1024/768) and PQ signatures (ML-DSA/SLH-DSA) ready.'
+        ? 'Hybrid PQ vault (ML-KEM-1024) and PQ signatures (ML-DSA/SLH-DSA) ready.'
         : `Missing native PQC algorithms: ${missingPqc.join(', ')}.`,
   })
 

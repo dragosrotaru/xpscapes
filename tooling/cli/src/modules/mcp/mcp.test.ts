@@ -33,7 +33,7 @@ beforeEach(() => {
   writeFileSync(join(scape, 'scape.pal'), '(scape "Night Walk")\n')
   writeFileSync(join(scape, 'content', 'tempo.pal'), '96\n')
   writeFileSync(join(scape, 'content', 'band', 'keys.pal'), '  tempo\n')
-  writeFileSync(join(scape, 'content', 'sky.PNG'), 'png')
+  writeFileSync(join(scape, 'content', 'sky.png'), 'png')
   env = { ...t.env, cwd: scape }
 })
 afterEach(() => t.cleanup())
@@ -99,7 +99,7 @@ describe('xpscapes mcp tools', () => {
     const read = await c.call('scape_read')
     expect(read.value).toEqual({
       title: 'Night Walk',
-      language: 1,
+      language: 2,
       entries: { 'band/keys': 'tempo', broken: '(', tempo: '96' },
       media: ['sky'],
       session: {},

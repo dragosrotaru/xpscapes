@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { makePolicy, policyId } from '../../scape/_schemas/project.ts'
 import { freshnessProblem } from './claim.ts'
-import { nodePolicyProblem, repoCreateBytes } from './request.ts'
+import { decodeRecord } from '../../../deps.ts'
+import { repoCreateBytes } from './request.ts'
 
 const A = 'keylog1:' + 'a'.repeat(64)
 
@@ -39,26 +40,21 @@ const request = (policy: ReturnType<typeof makePolicy>) => ({
 })
 
 describe('the policy in a request for a repository', () => {
-  it('takes a policy of today', () => {
-    const policy = makePolicy({ owners: [A], threshold: 1 })
-    expect(nodePolicyProblem(policy)).toBeUndefined()
-    expect(repoCreateBytes(request(policy)).byteLength).toBeGreaterThan(0)
-  })
-
-  it('refuses a policy with a field that a node does not read, and never drops the field', () => {
+  it('holds each field of the policy and no absent field', () => {
+    const one = makePolicy({ owners: [A], threshold: 1 })
+    expect((decodeRecord(repoCreateBytes(request(one))) as { policy: unknown }).policy).toEqual(one)
     const content = {
       owners: [A],
       threshold: 1,
       version: 2,
       chain: 'policy1:' + 'c'.repeat(64),
+      requiredSuites: ['ssh-mldsa44-ed25519'],
+      requireAttested: true,
+      requireSourceTree: true,
       forbidGuardians: false,
     }
     const policy = makePolicy(content)
     expect(policy.id).toBe(policyId(content))
-    expect(nodePolicyProblem(policy)).toBe(
-      'A node does not take an ownership policy with the field chain, forbidGuardians yet. ' +
-        'This version of the tool cannot publish under this policy.',
-    )
-    expect(() => repoCreateBytes(request(policy))).toThrow('A node does not take an ownership policy')
+    expect((decodeRecord(repoCreateBytes(request(policy))) as { policy: unknown }).policy).toEqual(policy)
   })
 })

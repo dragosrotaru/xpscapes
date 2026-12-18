@@ -2,23 +2,15 @@
   "version": "0.0.1",
   "configurations": [
     {
-      "name": "harness",
+      "name": "player",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": [
-        "--dir",
-        "harness",
-        "dev"
-      ],
+      "runtimeArgs": ["--dir", "apps/player", "dev"],
       "port": 5181
     },
     {
       "name": "site",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": [
-        "--dir",
-        "site",
-        "dev"
-      ],
+      "runtimeArgs": ["--dir", "apps/site", "dev"],
       "port": 3000
     }
   ]

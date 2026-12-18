@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { accessSync, constants, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
-import { XPSCAPES_APPLICATIONS, readPublicKey, verifySignature } from '../../../deps.ts'
+import { XPSCAPES_APPLICATION, readPublicKey, verifySignature } from '../../../deps.ts'
 import { Failure } from '../../shared/_domain/failure.ts'
 import type { Io } from '../../shared/_services/io.ts'
 import type { KeyFile } from '../_domain/keys.ts'
@@ -137,7 +137,7 @@ export async function signChecked(signer: Signer, key: KeyFile, namespace: strin
   const result = await verifySignature(signature, bytes, {
     namespace,
     key: readPublicKey(key.line).blob,
-    application: XPSCAPES_APPLICATIONS,
+    application: XPSCAPES_APPLICATION,
     present: true,
     verified: true,
   })

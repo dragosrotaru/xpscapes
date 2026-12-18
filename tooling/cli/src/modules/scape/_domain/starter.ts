@@ -6,8 +6,6 @@ import { header, inspect } from '../../../deps.ts'
  * the repository. A test fails when the two differ.
  */
 
-export type Language = 1 | 2
-
 /** The starter entries, from the path in `content/` to the exact text of the file. */
 export const STARTER: Readonly<Record<string, string>> = Object.freeze({
   'band/keys.pal': `(synth/dawn :notes (0 . . . 4 . . . 7 . . . 2 . . .) :gate 3 :hall 0.35 :level 0.45)
@@ -42,9 +40,9 @@ export function starterTexts(): Record<string, string> {
   return texts
 }
 
-/** The faults of the starter entries in a language, as `name: reason`. An empty list means that all of them play. */
-export function starterFaults(language: Language): string[] {
-  return Object.values(inspect(starterTexts(), {}, [], language).entries)
+/** The faults of the starter entries, as `name: reason`. An empty list means that all of them play. */
+export function starterFaults(): string[] {
+  return Object.values(inspect(starterTexts(), {}, []).entries)
     .filter((entry) => entry.fault !== undefined || entry.missing.length > 0)
     .map((entry) => `${entry.name}: ${entry.fault ?? 'it reads ' + entry.missing.join(', ') + ', which is not here'}`)
 }
@@ -59,8 +57,8 @@ export function titleFromName(name: string): string {
 }
 
 /**
- * The reason why a title cannot go into `scape.pal`, or nothing when it can. The header reader is the reader of
- * language 1, which has no escapes in a text.
+ * The reason why a title cannot go into `scape.pal`, or nothing when it can. The command writes the title with no
+ * escape, so a title cannot hold a double quote or a backslash.
  */
 export function titleProblem(title: string): string | undefined {
   if (!title.trim()) return 'The title is empty.'
@@ -80,14 +78,12 @@ function isControl(char: string): boolean {
 
 /**
  * The text of `scape.pal`. The header reader reads it back before the command writes it, so the file always gives
- * this title and this language.
+ * this title.
  */
-export function scapeText(title: string, language: Language): string {
+export function scapeText(title: string): string {
   const problem = titleProblem(title)
   if (problem) throw Error(problem)
-  const source = language === 1 ? `(scape "${title}")\n` : `(scape "${title}" :language 2)\n`
-  const read = header(source)
-  if (read.title !== title || read.language !== language)
-    throw Error('The header reader gives another title or language for this text.')
+  const source = `(scape "${title}" :language 2)\n`
+  if (header(source).title !== title) throw Error('The header reader gives another title for this text.')
   return source
 }

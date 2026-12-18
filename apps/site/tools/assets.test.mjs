@@ -41,15 +41,15 @@ test('Mirage travels alone and its picture, synths and rhythms share working con
   )
   const view = playback(item)
   try {
-    const { texts, title, requires, language } = view.snapshot
+    const { texts, title, requires } = view.snapshot
     equal(title, 'Mirage')
-    deepEqual(usage(texts, language, Object.values(view.snapshot.media)), requires)
-    const { entries } = inspect(texts, {}, Object.keys(view.snapshot.media), language)
+    deepEqual(usage(texts, Object.values(view.snapshot.media)), requires)
+    const { entries } = inspect(texts, {}, Object.keys(view.snapshot.media))
     for (const entry of Object.values(entries)) {
       equal(entry.fault, undefined, entry.name)
       deepEqual(entry.missing, [], entry.name)
     }
-    const forms = new Map(Object.entries(texts).map(([name, text]) => [name, parse(text, { language })]))
+    const forms = new Map(Object.entries(texts).map(([name, text]) => [name, parse(text)]))
     const lookup = (name) => forms.get(name)
     const picture = compilePicture(
       lookup('picture'),

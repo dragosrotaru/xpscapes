@@ -3,10 +3,11 @@
  * It has its own `csexp1` reader and writer, written from the grammar, and it hashes with `node:crypto`.
  *
  * It proves, for one vector: the bytes are one canonical record; the ID is the hash of the domain tag, a zero
- * byte and these bytes; the root is the entry of the vector; and each file of the record has the extension (in
- * lower case) and the SHA-256 of the file of that name in the input.
- * It does not compute the form of an entry again: the form is the printed text of the language, and the proof
- * for it is that version 1 gives the same IDs as the code before this change.
+ * byte and these bytes; the root is the entry of the vector; and each file of the record has the extension and
+ * the SHA-256 of the file of that name in the input.
+ * It does not compute the form of an entry again: the form is the printed text of the language. So it does not
+ * prove that a form is right. The relations of the vectors state which inputs must give one form, and a verifier
+ * that prints the forms itself must give the same bytes.
  */
 import { createHash } from 'node:crypto'
 
@@ -109,6 +110,8 @@ export function independentFaults(vector: CheckedVector): string[] {
   if (v?.kind !== 'int' || v.value !== 2n) faults.push('The field v is not 2.')
   for (const name of ['rules', 'language'])
     if (fields.get(name)?.kind !== 'int') faults.push(`The field ${name} is not a whole number.`)
+  const language = fields.get('language')
+  if (language?.kind === 'int' && language.value !== 2n) faults.push('The field language is not 2.')
   for (const name of ['capabilities', 'signals']) {
     const list = fields.get(name)
     if (list?.kind !== 'list' || list.items.some((item) => item.kind !== 'str'))
@@ -132,7 +135,7 @@ export function independentFaults(vector: CheckedVector): string[] {
     const dot = path.lastIndexOf('.')
     const body = 'text' in file ? Buffer.from(file.text, 'utf8') : Buffer.from(file.base64, 'base64')
     input.set(path.slice('content/'.length, dot), {
-      extension: path.slice(dot + 1).toLowerCase(),
+      extension: path.slice(dot + 1),
       digest: 'sha256:' + createHash('sha256').update(body).digest('hex'),
     })
   }

@@ -209,7 +209,7 @@ describe('live requests', () => {
       })
       vi.stubGlobal('fetch', offline)
       const env = await LiveEnv.connect(memory)
-      expect(env.language).toBe(2)
+      expect(env.version.language).toBe(2)
       expect(env.form('scene')).toBe('scene/sky')
       expect(env.form('tiny')).toBe(1e-7)
       await env.keep(edit, { tiny: '1e-7' })
@@ -604,7 +604,8 @@ describe('a Scape folder with its live folder', () => {
     const { dir, folder } = scape()
     const server = await serve(folder)
     try {
-      for (const path of ['/live/entry/%E0', '/live/entry/tempo%', '/live/file/%E0%A4%A.png']) {
+      // An extension is lower case: horn.WAV is not a media file.
+      for (const path of ['/live/entry/%E0', '/live/entry/tempo%', '/live/file/%E0%A4%A.png', '/live/file/horn.WAV']) {
         const response = await fetch(server.base + path, {
           method: path.includes('file') ? 'GET' : 'PUT',
           body: path.includes('file') ? undefined : '1',

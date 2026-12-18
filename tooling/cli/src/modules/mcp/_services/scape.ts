@@ -128,13 +128,7 @@ export function scapeTools(root: string, now?: () => Date): ScapeTools {
   function faultOf(name: string): string | null {
     try {
       const { texts, assets } = readContent(content)
-      let language: 1 | 2 = 1
-      try {
-        language = readScape(root).language
-      } catch {
-        // The fault of scape.pal is not the fault of the entry. The first language reads it.
-      }
-      return inspect(texts, {}, assets, language).entries[name]?.fault ?? null
+      return inspect(texts, {}, assets).entries[name]?.fault ?? null
     } catch {
       return null
     }
@@ -148,7 +142,7 @@ export function scapeTools(root: string, now?: () => Date): ScapeTools {
         const entries: Record<string, string> = {}
         const faults: Record<string, string> = {}
         for (const name of Object.keys(texts).toSorted()) entries[name] = texts[name]!.trim()
-        const inventory = inspect(texts, {}, assets, language)
+        const inventory = inspect(texts, {}, assets)
         for (const name of Object.keys(entries)) {
           const fault = inventory.entries[name]?.fault
           if (fault !== undefined) faults[name] = fault

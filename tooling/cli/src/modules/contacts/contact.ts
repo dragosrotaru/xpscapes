@@ -1,10 +1,11 @@
 import { resolve } from 'node:path'
 import { compareLogs, fingerprint, readPublicKey, type LogState, type Signed } from '../../deps.ts'
 import {
+  checkedLog,
   contactRecord,
+  keyLogFile,
   listContacts,
-  logsIn,
-  newestLog,
+  logField,
   saveContact,
   type Contact,
 } from '../identity/_repo/contacts.ts'
@@ -80,7 +81,7 @@ function readName(value: string | undefined): string | undefined {
 }
 
 /** The key logs that the person names: in a file, or on a node for an ID. */
-async function source(env: Env, args: Args, target: string): Promise<{ logs: Signed[][]; expected?: string }> {
+async function source(env: Env, args: Args, target: string): Promise<{ found: Signed[]; expected?: string }> {
   const person = args.text('person')
   if (person !== undefined && !PERSON.test(person))
     throw wrongUse('Give --person the ID of a person: keylog1: and 64 hex digits.')
@@ -98,7 +99,8 @@ async function source(env: Env, args: Args, target: string): Promise<{ logs: Sig
     const what = `the key log of ${target}`
     const bytes = await node.download('/api/v1/identities/' + encodeURIComponent(target), what, MAX_FILE, 30_000)
     try {
-      return { logs: logsIn(JSON.parse(text(bytes)) as unknown), expected: target }
+      // The node answers `{ log }` beside the head of the log. The tool reads only `log`.
+      return { found: logField(JSON.parse(text(bytes)) as unknown), expected: target }
     } catch (error) {
       if (error instanceof Failure) throw error
       // The message of the parser quotes the answer: a node must not write on the terminal.
@@ -109,7 +111,7 @@ async function source(env: Env, args: Args, target: string): Promise<{ logs: Sig
   const file = resolve(env.cwd, target)
   try {
     return {
-      logs: logsIn(readJson(file, MAX_FILE, 'key log file')),
+      found: keyLogFile(readJson(file, MAX_FILE, 'key log file')),
       ...(person === undefined ? {} : { expected: person }),
     }
   } catch (error) {
@@ -120,8 +122,8 @@ async function source(env: Env, args: Args, target: string): Promise<{ logs: Sig
 
 async function add(env: Env, args: Args, target: string): Promise<number> {
   const name = readName(args.text('name'))
-  const { logs, expected } = await source(env, args, target)
-  const { log, state } = await newestLog(logs, 'The key log')
+  const { found, expected } = await source(env, args, target)
+  const { log, state } = await checkedLog(found, 'The key log')
   if (expected !== undefined && state.person !== expected)
     throw new Failure(`This is the key log of ${state.person}, not of ${expected}. Nothing was changed.`)
   if (hasIdentity(env.home) && (await loadIdentity(env.home)).config.person === state.person)

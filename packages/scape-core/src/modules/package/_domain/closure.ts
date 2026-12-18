@@ -1,44 +1,18 @@
-import {
-  cInt,
-  cList,
-  cNull,
-  cRecord,
-  cStr,
-  domainSha256,
-  encodeCanonical,
-  rawBlobId,
-} from '@xpscapes/protocol/canonical'
-import type { Language } from '../../lisp/_domain/parse.ts'
-import { closureForms, closureText, RULES, type Closure, type Texts } from '../../scape/_domain/resolve.ts'
+import { cInt, cList, cNull, cRecord, cStr, domainSha256, encodeCanonical } from '@xpscapes/protocol/canonical'
+import { LANGUAGE } from '../../lisp/_domain/parse.ts'
+import { closureForms, RULES, type Closure, type Texts } from '../../scape/_domain/resolve.ts'
 
 /**
- * The ID of a borrowed part: what an entry or a media file needs to do the same thing in another Scape.
- *
- * - `closure1:` is the SHA-256 of the JSON text of [[../../scape/_domain/resolve.ts]] `closureText`. It has no
- *   root and no file extensions. Its bytes never change.
- * - `closure2:` is the SHA-256 of `xpscapes:closure2`, a zero byte and the `csexp1` record of `closureBytes`,
- *   as `stmt1:` and `keylog1:`. It adds the name of the selected entry or file (the root), and the extension
- *   of each media file in lower case. It gives no ID to a part with a text that does not read. Its bytes never
- *   change after a writer uses them.
- *
- * Both versions use the same forms, capabilities, lists and order (`closureForms`). Comments and layout change
- * neither ID. A text goes in as it is: no Unicode normalization.
+ * The ID of a borrowed part: what an entry or a media file needs to do the same thing in another Scape. It is
+ * `closure2:` and the SHA-256 of `xpscapes:closure2`, a zero byte and the `csexp1` record of `closureBytes`, as
+ * `stmt1:` and `keylog1:`. The record holds the name of the selected entry or file (the root), the forms,
+ * capabilities, lists and order of `closureForms`, and the extension of each media file. A part
+ * with a text that does not read has no ID. Comments and layout do not change the ID. A text goes in as it is:
+ * no Unicode normalization. The bytes of an ID never change after a writer uses them.
  */
 
-export type ClosureVersion = 1 | 2
-
-/** A closure ID of a version that this code knows. The group is the version. */
-export const CLOSURE_ID = /^closure([12]):[0-9a-f]{64}$/
-
-/** The version that each writer uses for a new ID. Each writer uses this constant, none writes a literal prefix. */
-export const WRITE_VERSION: ClosureVersion = 1
-
-/** The version of a closure ID, or undefined for a value that is not a closure ID of a known version. */
-export function closureVersion(id: unknown): ClosureVersion | undefined {
-  if (typeof id !== 'string') return undefined
-  const match = CLOSURE_ID.exec(id)
-  return match ? (Number(match[1]) as ClosureVersion) : undefined
-}
+/** A closure ID. */
+export const CLOSURE_ID = /^closure2:[0-9a-f]{64}$/
 
 /** A media file of a closure: the SHA-256 of its bytes (null when it is not known) and its extension. */
 export type ClosureFile = { digest: string | null; extension: string }
@@ -48,12 +22,10 @@ export type ClosureInput = {
   root: string
   closure: Closure
   texts: Texts
-  language: Language
   /** Each file of `closure.files`, by name. */
   files: Readonly<Record<string, ClosureFile>>
 }
 
-const utf8 = new TextEncoder()
 const DOMAIN = 'xpscapes:closure2'
 
 function fileOf(input: ClosureInput, name: string): ClosureFile {
@@ -62,9 +34,9 @@ function fileOf(input: ClosureInput, name: string): ClosureFile {
   return file
 }
 
-/** The extension in lower case, with no dot. Only ASCII letters change, so each language gives the same text. */
+/** The extension with no dot. An extension is lower case: a closure refuses another one. */
 function extensionOf(file: ClosureFile, name: string): string {
-  const extension = file.extension.replace(/^\./, '').replace(/[A-Z]/g, (c) => c.toLowerCase())
+  const extension = file.extension.replace(/^\./, '')
   if (!/^[a-z0-9]+$/.test(extension)) throw Error('The file ' + name + ' has no valid extension.')
   return extension
 }
@@ -77,19 +49,16 @@ function check(input: ClosureInput): void {
   for (const name of closure.files) extensionOf(fileOf(input, name), name)
 }
 
-/** The exact bytes that the version 2 ID is the hash of. A second verifier must give the same bytes. */
+/** The exact bytes that the ID is the hash of. A second verifier must give the same bytes. */
 export function closureBytes(input: ClosureInput): Uint8Array {
   check(input)
-  const { closure, language } = input
-  const { capabilities, entries, context, faults } = closureForms(closure, input.texts, language)
-  // Version 1 gives a text that does not read the form `text:` and the text, and a word can print as the same
-  // form. So this version gives no ID to a part with such a text: repair the entry first.
-  if (faults.length) throw Error('The entry ' + faults[0] + ' does not read. A part with a fault has no closure2 ID.')
+  const { closure } = input
+  const { capabilities, entries, context } = closureForms(closure, input.texts)
   return encodeCanonical(
     cRecord('closure', {
       v: cInt(2n),
       rules: cInt(BigInt(RULES)),
-      language: cInt(BigInt(language)),
+      language: cInt(BigInt(LANGUAGE)),
       root: cStr(input.root),
       capabilities: cList(capabilities.map((name) => cStr(name))),
       entries: cList(
@@ -110,22 +79,7 @@ export function closureBytes(input: ClosureInput): Uint8Array {
   )
 }
 
-/** The ID of a closure in one version. */
-export async function closureId(version: ClosureVersion, input: ClosureInput): Promise<string> {
-  if (version === 2) return 'closure2:' + (await domainSha256(DOMAIN, closureBytes(input)))
-  if (version !== 1) throw Error('The closure version ' + String(version) + ' is not known.')
-  check(input)
-  const fileIds: Record<string, string> = Object.create(null)
-  for (const name of input.closure.files) {
-    const { digest } = fileOf(input, name)
-    if (digest !== null) fileIds[name] = digest
-  }
-  const text = closureText(input.closure, input.texts, { language: input.language, fileIds })
-  return 'closure1:' + (await rawBlobId(utf8.encode(text))).slice('sha256:'.length)
-}
-
-/** The ID of a closure in each version. It throws when one version gives no ID: see `closureBytes`. */
-export async function closureIds(input: ClosureInput): Promise<{ 1: string; 2: string }> {
-  const one = await closureId(1, input)
-  return { 1: one, 2: await closureId(2, input) }
+/** The ID of a closure. It throws when the closure has no ID: see `closureBytes`. */
+export async function closureId(input: ClosureInput): Promise<string> {
+  return 'closure2:' + (await domainSha256(DOMAIN, closureBytes(input)))
 }

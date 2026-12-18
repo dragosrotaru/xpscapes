@@ -532,9 +532,9 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
       return
     }
 
-    // Shared expressions (default ?closure=1 keeps legacy 0.2.x clients safe; ?closure=2|all returns closure2: too)
+    // Shared expressions. Each ID is closure2:.
     if (req.method === 'GET' && pathname === '/api/v1/expressions') {
-      const rawClosure = url.searchParams.get('closure') ?? '1'
+      const rawClosure = url.searchParams.get('closure') ?? '2'
       if (rawClosure !== '1' && rawClosure !== '2' && rawClosure !== 'all') {
         throw new HttpError(400, 'Query parameter closure must be 1, 2, or all.')
       }

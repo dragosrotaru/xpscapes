@@ -5,7 +5,7 @@ import { isList, isText, LispError, show as write, splitArguments, type Ast } fr
 
 /**
  * Turns the picture form of the Scape into WGSL, the language of the graphics card.
- * Each layer becomes one function from a position `p` to a colour with a cover (see [[../../../plugins/visuals/lib.wgsl]]).
+ * Each layer becomes one function from a position `p` to a colour with a cover (see [[../../../../../plugins/visuals/lib.wgsl]]).
  * A number can use the music (`kick`, `bar`), the position (`x`, `y`, `r`, `a`) and the other entries of the
  * Scape. The value of an entry goes to the card in a slot, so a change of that value needs no new compile.
  */

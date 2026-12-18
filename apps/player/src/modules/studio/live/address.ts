@@ -1,5 +1,5 @@
 /** One address of a network interface, as `os.networkInterfaces()` gives it. */
-export type NetworkAddress = { address: string; family: string | number; internal: boolean }
+export type NetworkAddress = { address: string; family: string; internal: boolean }
 
 /**
  * The addresses of the remote page for the other devices of the network.
@@ -11,7 +11,7 @@ export function remoteAddresses(
 ): string[] {
   return Object.values(interfaces)
     .flatMap((list) => list ?? [])
-    .filter((item) => !item.internal && (item.family === 'IPv4' || item.family === 4))
+    .filter((item) => !item.internal && item.family === 'IPv4')
     .map((item) => `http://${item.address}:${port}/remote.html`)
     .toSorted()
 }

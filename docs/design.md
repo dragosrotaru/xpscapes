@@ -1,8 +1,8 @@
 # How one expression becomes an instrument
 
-A player asks, “Can I open the filter on this pad?” Before drawing a slider, the harness needs to know what else will change. In Aurora, one possible answer includes the bells and the mist.
+A player asks, “Can I open the filter on this pad?” Before drawing a slider, the player app needs to know what else will change. In Aurora, one possible answer includes the bells and the mist.
 
-This page explains the design choices behind [the language](apps/player/harness.md). The examples use the named Scape branches. You can try a similar edit in [Explorer](https://xpscapes.com/explore). Select **Try Iris** and follow the [steps for the filter](concept.md#try-one-change).
+This page explains the design choices behind [the language](apps/player/player.md). The examples use the named Scape branches. You can try a similar edit in [Explorer](https://xpscapes.com/explore). Select **Try Iris** and follow the [steps for the filter](concept.md#try-one-change).
 
 ## A number can have two meanings
 
@@ -60,13 +60,13 @@ The two branches each hold a copy of the word. A later edit in Inhale leaves Ebb
 
 ## Generated controls need meaning
 
-A number such as 0.4 could mean seconds, gain or a position in a recording. The operation that consumes it can supply a range, a default and a unit. The expression tells the board where the value came from. The harness knows when to apply the edit.
+A number such as 0.4 could mean seconds, gain or a position in a recording. The operation that consumes it can supply a range, a default and a unit. The expression tells the board where the value came from. The player app knows when to apply the edit.
 
 - In [the synth reader](../packages/plugins/synthesis/patch.ts), the same parameter declarations drive validation and the controls. A note takes its patch when it starts.
 - In [the rings plugin](../packages/plugins/rings.ts), a layer supplies its options and the code for the picture. The picture can follow a shared value on every frame.
 - A [Lisp word](../packages/scape-core/src/modules/lisp/_domain/words.ts) can declare its own inputs. A new word with a length in bars gets a control without a new panel in TypeScript.
 
-The board can display different controls for each piece. The harness still supplies the window, transport actions, editors and rules for known forms. A position on the screen can have a different value at every pixel. One slider cannot report a single current number for that expression. The code view keeps the source accessible.
+The board can display different controls for each piece. The player app still supplies the window, transport actions, editors and rules for known forms. A position on the screen can have a different value at every pixel. One slider cannot report a single current number for that expression. The code view keeps the source accessible.
 
 ## A performance can become editable content
 
@@ -78,7 +78,7 @@ An audition stays in one window. **Keep edit** checks the source and the expecte
 
 [Pal](../roots/README.md) made a file path a name that different tools can use. In Scapes, an editor, a player and an agent can point to the same entry. They can disagree about how to present it and still agree on the proposed change. The board and the command line both use the same inspection and edit functions.
 
-A useful design test is to remove the original piece from the example. If the idea still makes sense as a word or patch, it belongs in content. If it requires a new sound generator or drawing operation, it belongs in a plugin. If every operation needs the same rule for timing, inspection or editing, the rule belongs in the harness.
+A useful design test is to remove the original piece from the example. If the idea still makes sense as a word or patch, it belongs in content. If it requires a new sound generator or drawing operation, it belongs in a plugin. If every operation needs the same rule for timing, inspection or editing, the rule belongs in the player app.
 
 A commit of the whole branch preserves the combination that worked. Sharing a smaller part has a different purpose. It lets another artist make a different choice with the same material.
 

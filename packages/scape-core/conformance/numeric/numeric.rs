@@ -12,7 +12,7 @@ enum Form {
 
 type Test<T> = Result<T, &'static str>;
 
-fn read(tokens: &mut Peekable<SplitWhitespace>, language: u8, depth: usize) -> Test<Form> {
+fn read(tokens: &mut Peekable<SplitWhitespace>, depth: usize) -> Test<Form> {
     if depth > 32 {
         return Err("parse");
     }
@@ -23,18 +23,16 @@ fn read(tokens: &mut Peekable<SplitWhitespace>, language: u8, depth: usize) -> T
     if token == "(" {
         let mut parts = Vec::new();
         while tokens.peek() != Some(&")") {
-            parts.push(read(tokens, language, depth + 1)?);
+            parts.push(read(tokens, depth + 1)?);
         }
         tokens.next();
         return Ok(Form::List(parts));
     }
     // Rust also accepts leading +, NaN and infinity, which are symbols in Pal.
     if !token.starts_with('+')
-        && token.bytes().all(|b| {
-            b.is_ascii_digit()
-                || matches!(b, b'.' | b'-')
-                || (language == 2 && matches!(b, b'e' | b'E' | b'+'))
-        })
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_digit() || matches!(b, b'.' | b'-' | b'e' | b'E' | b'+'))
     {
         if let Ok(x) = token.parse::<f64>() {
             return if x.is_finite() {
@@ -47,7 +45,7 @@ fn read(tokens: &mut Peekable<SplitWhitespace>, language: u8, depth: usize) -> T
     Ok(Form::Word(token.to_owned()))
 }
 
-fn parse(text: &str, language: u8) -> Test<Form> {
+fn parse(text: &str) -> Test<Form> {
     let bare = text
         .lines()
         .map(|line| line.split(';').next().unwrap_or(""))
@@ -55,7 +53,7 @@ fn parse(text: &str, language: u8) -> Test<Form> {
         .join("\n");
     let source = bare.replace('(', " ( ").replace(')', " ) ");
     let mut tokens = source.split_whitespace().peekable();
-    let form = read(&mut tokens, language, 0)?;
+    let form = read(&mut tokens, 0)?;
     if tokens.next().is_some() {
         return Err("parse");
     }
@@ -152,10 +150,10 @@ fn fraction(n: u64, d: u64) -> String {
     format!("{}/{}", n / a, d / a)
 }
 
-fn run(input: &str, language: u8, bpm: u64) -> Test<()> {
+fn run(input: &str, bpm: u64) -> Test<()> {
     let forms = input
         .split('\0')
-        .map(|s| parse(s, language))
+        .map(parse)
         .collect::<Test<Vec<_>>>()?;
     let (form, deps) = forms.split_first().ok_or("parse")?;
     for step in 0..=if bpm == 0 { 0 } else { 128 } {
@@ -190,14 +188,13 @@ fn run(input: &str, language: u8, bpm: u64) -> Test<()> {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
-    let language = args.next().ok_or("language")?.parse()?;
     let bpm = args.next().ok_or("tempo")?.parse()?;
     let mut input = String::new();
     io::stdin().take(8193).read_to_string(&mut input)?;
-    if input.len() > 8192 || !matches!(language, 1 | 2) {
+    if input.len() > 8192 {
         return Err("outside fixture bounds".into());
     }
-    if let Err(stage) = run(&input, language, bpm) {
+    if let Err(stage) = run(&input, bpm) {
         println!("{stage}");
     }
     Ok(())

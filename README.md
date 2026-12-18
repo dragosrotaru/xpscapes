@@ -21,7 +21,7 @@ A [portable package](docs/apps/player/viewer.md) lets you share the files you se
 - [packages/](packages/) holds `protocol` (`@xpscapes/protocol`), `scape-core` (`@xpscapes/scape-core`), and `plugins` (`@xpscapes/plugins`).
 - [tooling/](tooling/) holds `cli` (`xpscapes`) and `workspace` (`pnpm work:*` and `git xp`).
 
-See [the concept](docs/concept.md) for the terms, [the design notes](docs/design.md) for the reasons, [the manual](docs/apps/player/harness.md) for the language, and [Contributing](CONTRIBUTING.md) for how to share work.
+See [the concept](docs/concept.md) for the terms, [the design notes](docs/design.md) for the reasons, [the manual](docs/apps/player/player.md) for the language, and [Contributing](CONTRIBUTING.md) for how to share work.
 
 ## Run
 
@@ -46,7 +46,7 @@ pnpm work:open aurora
 
 Use `pnpm work:list` for the paths and ports. Use `pnpm work:new brighter-bells --from scape/aurora` for an experiment. Run `pnpm work:handoff` to check what another person can fetch. See [Workspaces](docs/workspaces.md) for the branch rules, checks and handoffs.
 
-Use the [shared board](docs/workspaces.md#share-a-board) to give tasks to people and agents. Each review names the published commits. Docker Engine runs the harness checks in a fresh container.
+Use the [shared board](docs/workspaces.md#share-a-board) to give tasks to people and agents. Each review names the published commits. Docker Engine runs the root checks in a fresh container.
 
 ## Where it comes from
 

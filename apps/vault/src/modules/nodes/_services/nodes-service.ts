@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto'
 import { verifyLog, type LogState } from '@xpscapes/protocol/keylog'
 import { readOwnerPolicy } from '@xpscapes/protocol/policy'
 import type { OwnerPolicy, ReleaseSignature } from '@xpscapes/protocol/release'
-import { closureVersion } from '@xpscapes/scape-core/closure'
+import { CLOSURE_ID } from '@xpscapes/scape-core/closure'
 import { borrow } from '@xpscapes/scape-core/reuse'
 import { normalizeVaultNodeOrigin } from '../../../lib/node-url.ts'
 import { VaultHttpError } from '../../../lib/security.ts'
@@ -78,12 +78,9 @@ async function verifyPackageMatchesClosure(
   entry: string,
   manifest: string,
 ): Promise<boolean> {
-  const ver = closureVersion(expectedId)
-  if (ver !== 1 && ver !== 2) throw new VaultHttpError(400, `Invalid closure ID: ${expectedId}`)
-  const part = (await borrow(packageBytes, entry, { pin: manifest })) as Awaited<ReturnType<typeof borrow>> & {
-    readonly ids?: { readonly 1?: string; readonly 2?: string }
-  }
-  return (part.ids?.[ver] ?? part.id) === expectedId
+  if (!CLOSURE_ID.test(expectedId)) throw new VaultHttpError(400, `Invalid closure ID: ${expectedId}`)
+  const part = await borrow(packageBytes, entry, { pin: manifest })
+  return part.id === expectedId
 }
 
 /**
@@ -431,11 +428,8 @@ export class NodesService {
     if (id.startsWith('cipher1:') || id.startsWith('env1:')) {
       throw new VaultHttpError(400, 'Private vault IDs (cipher1:/env1:) must NEVER query public CAS lookups.')
     }
-    const ver = closureVersion(id)
-    if (ver !== 1 && ver !== 2) {
-      throw new VaultHttpError(400, 'Expression ID must be closure1:<64 hex> or closure2:<64 hex>.')
-    }
-    const prefix = ver === 2 ? 'closure2' : 'closure1'
+    if (!CLOSURE_ID.test(id)) throw new VaultHttpError(400, 'Expression ID must be closure2:<64 hex>.')
+    const prefix = 'closure2'
     const hex = id.slice(prefix.length + 1)
 
     // Layer 1: local verified cache

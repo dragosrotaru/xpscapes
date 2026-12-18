@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, readFileSync, statSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { defineConfig } from 'vite'
 import { liveServer } from './live-server.ts'
@@ -20,12 +20,6 @@ function previewAddress() {
   return { host: 'localhost', port: 5181, strictPort: true }
 }
 const address = previewAddress()
-const screens = join(import.meta.dirname, 'screens')
-const pages = existsSync(screens)
-  ? readdirSync(screens)
-      .filter((id) => /^[a-z0-9][a-z0-9_-]*$/.test(id) && existsSync(join(screens, id, 'index.html')))
-      .map((id) => 'screens/' + id + '/index.html')
-  : []
 
 // The development server reads only the player, the shared packages and the installed modules. It does not serve
 // any other file of the checkout. A page or a program reads and changes the Scape through the live server (/live),
@@ -35,9 +29,9 @@ const readable = [import.meta.dirname, join(checkout, 'packages'), join(checkout
 
 export default defineConfig({
   plugins: [liveServer()],
-  // Keep executable pages separate from private author files in content/.
+  // Keep executable pages separate from private author files in content/. A screen of a Scape is in public/screens/.
   publicDir: '../../public',
-  build: { rolldownOptions: { input: ['index.html', 'output.html', 'remote.html', ...pages] } },
+  build: { rolldownOptions: { input: ['index.html', 'output.html', 'remote.html'] } },
   // A change in content/ must not load the page again: the app reads it through the live server.
   server: { ...address, cors: false, fs: { strict: true, allow: readable }, watch: { ignored: ['**/content/**'] } },
   preview: { ...address, cors: false },

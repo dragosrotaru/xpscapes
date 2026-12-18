@@ -36,5 +36,6 @@ export function list(input: unknown, name: string, max: number): unknown[] {
 export const PERSON = /^keylog1:[0-9a-f]{64}$/
 export const STATEMENT = /^stmt1:[0-9a-f]{64}$/
 export const MANIFEST = /^sha256:[0-9a-f]{64}$/
-/** A part ID of each version that the shared code knows (`closure1:` or `closure2:`). */
+export const POLICY = /^policy1:[0-9a-f]{64}$/
+/** A part ID: `closure2:` and 64 hex digits. */
 export const CLOSURE = CLOSURE_ID

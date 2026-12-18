@@ -5,8 +5,7 @@
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { WRITE_VERSION, borrow, type ClosureVersion } from '../../deps.ts'
-import { toBase64 } from '../shared/_domain/bytes.ts'
+import { borrow } from '../../deps.ts'
 import type { packFolder } from '../package/pack.ts'
 
 /**
@@ -60,26 +59,56 @@ export async function standIn(): Promise<StandIn> {
 
 type Packed = Awaited<ReturnType<typeof packFolder>>
 
+/** A source of an expression: a release that published the part. */
+export type Source = {
+  repo: string
+  release: string
+  sequence: number
+  manifest: string
+  project: string
+  branch: string
+  entry: string
+  indexedAt: string
+}
+
 /**
- * The record of an expression in the form of the node, made with the shared reader as the node makes it. `version`
- * is the version of its ID: by default the version that the writers use.
+ * The summary of an expression (`GET /api/v1/expressions/<id>?summary=1`) in the form that apps/node sends:
+ * the record with no files. The part comes from the shared reader, as the node makes it. The node also sends
+ * the fields of the first source at the top level. The tool reads only `sources`.
  */
 export async function expressionRecord(
   packed: Packed,
   entry: string,
   fields: { repo: string; release: string; sequence: number; project: string; branch: string },
-  version: ClosureVersion = WRITE_VERSION,
 ): Promise<Record<string, unknown>> {
   const part = await borrow(packed.data, entry, { pin: packed.id })
+  const source: Source = { ...fields, manifest: packed.id, entry, indexedAt: '2026-12-17T00:00:00.000Z' }
   return {
-    id: part.ids[version],
+    id: part.id,
+    closureVersion: 2,
+    ids: { 2: part.id },
+    kind: 'expression',
     entry,
     language: part.language,
     manifest: packed.id,
-    ...fields,
+    release: fields.release,
+    sequence: fields.sequence,
+    repo: fields.repo,
+    project: fields.project,
+    branch: fields.branch,
     context: [...part.context],
     signals: [...part.signals],
-    files: Object.fromEntries([...part.files].map(([path, body]) => [path, toBase64(body)])),
-    indexedAt: '2026-12-17T00:00:00.000Z',
+    indexedAt: source.indexedAt,
+    sources: [source],
   }
+}
+
+/** The first source of a summary. */
+export function sourceOf(record: Record<string, unknown>): Source {
+  return (record.sources as Source[])[0]!
+}
+
+/** A summary whose first source has other fields. The fields at the top level stay as they are. */
+export function withSource(record: Record<string, unknown>, fields: Record<string, unknown>): Record<string, unknown> {
+  return { ...record, sources: [{ ...sourceOf(record), ...fields }] }
 }

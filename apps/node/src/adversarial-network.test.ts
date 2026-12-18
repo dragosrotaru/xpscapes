@@ -327,7 +327,7 @@ describe('full-stack adversarial network, federation failover, key rotation, wit
     // KILL NODE A COMPLETELY!
     await nodeA.stop()
 
-    // Bob now verifies release seq 1, pins checkpoint, exports portable trust.json, browses closure1: expressions,
+    // Bob now verifies release seq 1, pins checkpoint, exports portable trust.json, browses closure2: expressions,
     // AND clones Git source exclusively from Node B while Node A is dead!
     const catB = (await (await fetch(`${nodeB.url}/api/v1/catalog`)).json()) as {
       repos: { latest: { scapeUrl: string; proofUrl: string; trustUrl: string } }[]
@@ -355,14 +355,14 @@ describe('full-stack adversarial network, federation failover, key rotation, wit
     ).json()) as { checkpoint?: { sequence: number } }
     expect(exportedTrust.checkpoint?.sequence).toBe(1)
 
-    // Shared expression browser pulls closure1: words from surviving Node B.
+    // Shared expression browser pulls closure2: words from surviving Node B.
     const exprRes = await authedPost(bobVault, '/api/scapes/expressions', {
       nodeUrl: nodeB.url,
       repo: 'federated-song',
     })
     expect(exprRes.status).toBe(200)
     const exprData = (await exprRes.json()) as { expressions: { id: string; entry: string }[] }
-    expect(exprData.expressions.some((e) => e.id.startsWith('closure1:') && e.entry === 'words/swell')).toBe(true)
+    expect(exprData.expressions.some((e) => e.id.startsWith('closure2:') && e.entry === 'words/swell')).toBe(true)
 
     // Git clone from Node B's static mirror succeeds after Node A is dead.
     const cloneAfterDeath = join(workDir, 'clone-from-node-b')

@@ -27,8 +27,8 @@ const paths = entries.map((entry) => entry.path).toSorted()
 const one = (path: string) => () => tarGzip([{ path, data: new Uint8Array(0), mode: 0o644 }])
 /** The tar bytes of the entries, before gzip. */
 const raw = () => new Uint8Array(gunzipSync(tarGzip(entries)))
-/** Gzip with the header of the writer. */
-function zip(tar: Uint8Array): Uint8Array {
+/** Compressed gzip with the header of the writer. The writer never compresses. */
+function compressed(tar: Uint8Array): Uint8Array {
   const out = new Uint8Array(gzipSync(tar))
   out.fill(0, 4, 8)
   out[9] = 255
@@ -70,11 +70,6 @@ describe('tarGzip', () => {
     const tarBytes = new Uint8Array(gunzipSync(zipped))
     expect(tarBytes.length).toBeGreaterThan(2 * 65535)
     expect(Buffer.from(zipped).equals(Buffer.from(storedGzip(tarBytes)))).toBe(true)
-  })
-
-  it('reads an archive in the older form that gzip of zlib compressed', () => {
-    const back = untarGzip(zip(raw()))
-    expect(back.map((entry) => entry.path)).toEqual(paths)
   })
 
   it('gives the same bytes for the same entries in another order', () => {
@@ -128,20 +123,22 @@ describe('untarGzip', () => {
     const other = tarGzip(entries)
     other[9] = 3
     expect(() => untarGzip(other)).toThrow('gzip header')
+    // The same tar in compressed gzip data.
+    expect(() => untarGzip(compressed(raw()))).toThrow('gzip data that this tool does not write')
     // A changed byte in a header: the checksum or the field no longer agrees.
     const owner = raw()
     owner[108] = 0x31
-    expect(() => untarGzip(zip(owner))).toThrow()
+    expect(() => untarGzip(storedGzip(owner))).toThrow()
     // A symbolic link in place of a file.
     const link = raw()
     link[156] = 0x32
-    expect(() => untarGzip(zip(link))).toThrow('does not write')
+    expect(() => untarGzip(storedGzip(link))).toThrow('does not write')
     // Bytes after the end.
     const longer = new Uint8Array(raw().length + 512).fill(1)
     longer.set(raw())
-    expect(() => untarGzip(zip(longer))).toThrow('does not write')
+    expect(() => untarGzip(storedGzip(longer))).toThrow('does not write')
     // An archive that stops in the middle.
-    expect(() => untarGzip(zip(raw().subarray(0, 700)))).toThrow('ends')
+    expect(() => untarGzip(storedGzip(raw().subarray(0, 700)))).toThrow('ends')
     expect(() => untarGzip(utf8('not an archive'))).toThrow()
   })
 })

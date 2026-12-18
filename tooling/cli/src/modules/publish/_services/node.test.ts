@@ -11,41 +11,35 @@ let asked: string[]
 let custom: ((req: IncomingMessage, res: ServerResponse) => void) | undefined
 
 const MiB = 1024 * 1024
-const ID = 'closure1:' + 'a'.repeat(64)
+const ID = 'closure2:' + 'a'.repeat(64)
+/** The first source of the expression: the fields that the client gives. */
 const FIELDS = {
   entry: 'control/glow',
   manifest: 'sha256:' + 'b'.repeat(64),
+  repo: 'dawn',
   release: 'stmt1:' + 'c'.repeat(64),
   sequence: 3,
-  repo: 'dawn',
   project: 'project1:dawn',
   branch: 'branch1:main',
 }
+/** The summary of the expression in the form of the node: the fields at the top level and in `sources`. */
+const summary = (sources: unknown[] = [{ ...FIELDS, indexedAt: '2026-12-17T00:00:00.000Z' }]) => ({
+  id: ID,
+  kind: 'expression',
+  language: 2,
+  ...FIELDS,
+  context: ['control/glow', 'words/swell'],
+  signals: [],
+  indexedAt: '2026-12-17T00:00:00.000Z',
+  sources,
+})
 
-/**
- * Sends `head`, then `size` bytes of `fill`, then `tail`, with no Content-Length. It stops when the client
- * closes the connection. `sent` tells how many bytes went out.
- */
-function stream(head: string, size: number, fill: number, tail: string) {
-  const state = { sent: 0 }
+/** Answers each request with a JSON body. */
+function answer(body: unknown, headers: Record<string, string> = {}) {
   custom = (_req, res) => {
-    res.writeHead(200, { 'content-type': 'application/json' })
-    res.write(head)
-    const chunk = Buffer.alloc(MiB, fill)
-    let left = size
-    const pump = () => {
-      while (left > 0 && !res.destroyed) {
-        const part = left >= MiB ? chunk : chunk.subarray(0, left)
-        left -= part.byteLength
-        state.sent += part.byteLength
-        if (!res.write(part)) return void res.once('drain', pump)
-      }
-      if (!res.destroyed) res.end(tail)
-    }
-    res.on('close', () => (left = 0))
-    pump()
+    res.writeHead(200, { 'content-type': 'application/json', ...headers })
+    res.end(typeof body === 'string' ? body : JSON.stringify(body))
   }
-  return state
 }
 
 beforeEach(async () => {
@@ -62,20 +56,7 @@ beforeEach(async () => {
     }
     if (req.url?.startsWith('/api/v1/expressions/')) {
       res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(
-        JSON.stringify({
-          id: 'closure1:' + 'a'.repeat(64),
-          entry: 'control/glow',
-          language: 1,
-          manifest: 'sha256:' + 'b'.repeat(64),
-          release: 'stmt1:' + 'c'.repeat(64),
-          sequence: 3,
-          repo: 'dawn',
-          project: 'project1:dawn',
-          branch: 'branch1:main',
-          files: { 'content/control/glow.pal': 'KHN3ZWxsKQo=' },
-        }),
-      )
+      res.end(JSON.stringify(summary()))
       return
     }
     res.writeHead(404, { 'content-type': 'application/json' })
@@ -141,68 +122,51 @@ describe('the download of the node client', () => {
   })
 })
 
-describe('the expression record of the node client', () => {
-  it('gives only the checked fields, never the files', async () => {
-    const id = 'closure1:' + 'a'.repeat(64)
-    expect(await client().expression(id)).toEqual({
-      entry: 'control/glow',
-      manifest: 'sha256:' + 'b'.repeat(64),
-      repo: 'dawn',
-      release: 'stmt1:' + 'c'.repeat(64),
-      sequence: 3,
-      project: 'project1:dawn',
-      branch: 'branch1:main',
-    })
-    expect(asked).toEqual([`/api/v1/expressions/${encodeURIComponent(id)}`])
-  })
-
-  it('stops reading when it has the fields, before the files of a large record', async () => {
-    // The node writes the files last. Here they are 300 MiB of base64.
-    const head = JSON.stringify({ id: ID, ...FIELDS, files: { 'content/a.wav': '' } }).slice(0, -3)
-    const sent = stream(head, 300 * MiB, 0x41, '"}}')
+describe('the expression summary of the node client', () => {
+  it('asks for the summary and gives the checked fields of the first source', async () => {
     expect(await client().expression(ID)).toEqual(FIELDS)
-    expect(sent.sent).toBeLessThan(64 * MiB)
+    expect(asked).toEqual([`/api/v1/expressions/${encodeURIComponent(ID)}?summary=1`])
   })
 
-  it('skips a large field before the fields and keeps none of it', async () => {
-    // Text, nested values, escaped quotes and brackets in a field that the tool does not use.
-    const before = '{"files":{"a":["x\\"}]",{"b":[1,2,{"c":null}]},true,-1.5e3],"big":"'
-    const after = `"},"id":"${ID}",` + JSON.stringify(FIELDS).slice(1)
-    stream(before, 8 * MiB, 0x41, after)
-    expect(await client().expression(ID)).toEqual(FIELDS)
+  it('reads only the first source, never the fields at the top level', async () => {
+    const first = { ...FIELDS, repo: 'first', release: 'stmt1:' + 'd'.repeat(64), indexedAt: 'x' }
+    const second = { ...FIELDS, repo: 'second', indexedAt: 'y' }
+    answer({ ...summary([first, second]), repo: 'top', release: 'stmt1:' + 'e'.repeat(64) })
+    expect(await client().expression(ID)).toEqual({ ...FIELDS, repo: 'first', release: 'stmt1:' + 'd'.repeat(64) })
   })
 
-  it('refuses an answer that is not JSON at its first bytes, and reads no more', async () => {
-    const sent = stream('', 300 * MiB, 0, '')
+  it('refuses a summary with no sources, even with the fields at the top level', async () => {
+    for (const sources of [undefined, [], [null], 'dawn']) {
+      answer({ ...summary(), sources })
+      const error = await client()
+        .expression(ID)
+        .catch((caught: unknown) => caught)
+      expect(String(error), JSON.stringify(sources)).toContain('in a form that this tool cannot read')
+    }
+  })
+
+  it('refuses an answer that is not JSON', async () => {
+    answer('<html>hello</html>')
     const error = await client()
       .expression(ID)
       .catch((caught: unknown) => caught)
     expect(String(error)).toContain('in a form that this tool cannot read')
-    expect(sent.sent).toBeLessThan(64 * MiB)
   })
 
-  it('refuses a Content-Length over the limit before it reads the record', async () => {
-    custom = (_req, res) => {
-      res.writeHead(200, { 'content-type': 'application/json', 'content-length': String(2 ** 31) })
-      res.flushHeaders()
-    }
+  it('refuses an answer over 1 MiB', async () => {
+    answer({ ...summary(), context: ['x'.repeat(MiB)] })
     const error = await client()
       .expression(ID)
       .catch((caught: unknown) => caught)
     expect(String(error)).toContain('The answer is too large')
   })
 
-  it('refuses a field that is there twice, and a field value that is too long', async () => {
-    stream(`{"entry":"control/glow",` + JSON.stringify(FIELDS).slice(1), 0, 0, '')
-    const twice = await client()
+  it('refuses a field value that is too long', async () => {
+    answer(summary([{ ...FIELDS, project: 'p'.repeat(100_000) }]))
+    const error = await client()
       .expression(ID)
       .catch((caught: unknown) => caught)
-    expect(String(twice)).toContain('in a form that this tool cannot read')
-    stream(JSON.stringify({ ...FIELDS, project: 'p'.repeat(100_000) }), 0, 0, '')
-    const long = await client()
-      .expression(ID)
-      .catch((caught: unknown) => caught)
-    expect(String(long)).toContain('The field project')
+    expect(String(error)).toContain('The field project')
   })
 })
 
@@ -226,8 +190,8 @@ const entry = (id: string) => ({
   trustUrl: '/api/v1/repos/dawn/trust/x.trust.json',
 })
 
-/** A node with /meta and the route for one release. `single` answers for one release. */
-const modern = (single: (res: ServerResponse) => void) => {
+/** A node with the repository dawn. `single` answers for one release. */
+const withRepo = (single: (res: ServerResponse) => void) => {
   custom = (req, res) => {
     if (req.url === '/api/v1/repos/dawn/meta') {
       res.writeHead(200, { 'content-type': 'application/json' })
@@ -248,18 +212,29 @@ describe('the repository and one release, with the node client', () => {
     expect(asked).toEqual([])
   })
 
-  it('asks an older node the old routes after a 404', async () => {
+  it('reads a 404 as no repository and as no release, and asks nothing else', async () => {
     const node = client()
     expect(await node.repo('dawn')).toBeUndefined()
-    expect(asked).toEqual(['/api/v1/repos/dawn/meta', '/api/v1/repos/dawn'])
-    asked.length = 0
-    const error = await node.release('dawn', RELEASE).catch((caught: unknown) => caught)
-    expect(String(error)).toContain('The node does not list the releases of dawn: Not [2J found.')
-    expect(asked).toEqual([`/api/v1/repos/dawn/releases/${'c'.repeat(64)}`, '/api/v1/repos/dawn/releases'])
+    expect(await node.release('dawn', RELEASE)).toBeUndefined()
+    expect(asked).toEqual(['/api/v1/repos/dawn/meta', `/api/v1/repos/dawn/releases/${'c'.repeat(64)}`])
+  })
+
+  it('gives the error text of the node for another status', async () => {
+    custom = (_req, res) => {
+      res.writeHead(500, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ error: 'Disk\u001b[2J full.' }))
+    }
+    const node = client()
+    expect(String(await node.repo('dawn').catch((caught: unknown) => caught))).toContain(
+      'The node does not show the repository dawn: Disk [2J full.',
+    )
+    expect(String(await node.release('dawn', RELEASE).catch((caught: unknown) => caught))).toContain(
+      `The node does not show the release ${RELEASE} of dawn: Disk [2J full.`,
+    )
   })
 
   it('gives the record of /meta with no list, and a 404 for one release as no release', async () => {
-    modern((res) => {
+    withRepo((res) => {
       res.writeHead(404, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ error: 'Release not found.' }))
     })
@@ -280,7 +255,7 @@ describe('the repository and one release, with the node client', () => {
 
   it('gives one release, and refuses a release with another ID', async () => {
     let id = RELEASE
-    modern((res) => {
+    withRepo((res) => {
       res.writeHead(200, { 'content-type': 'application/json' })
       res.end(JSON.stringify({ ...entry(id), sequence: 4, title: 'Dawn' }))
     })

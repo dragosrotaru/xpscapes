@@ -43,7 +43,7 @@ function fixture(t) {
   mkdirSync(content, { recursive: true })
   writeFileSync(join(repo, 'scape.pal'), '(scape "Starter")')
   writeFileSync(join(content, 'picture.pal'), '(garden)')
-  writeFileSync(join(repo, '.gitignore'), 'harness/live/\nnode_modules/\n.env\n')
+  writeFileSync(join(repo, '.gitignore'), '/.scape-live/\nnode_modules/\n.env\n')
   git('init', '-q', '-b', 'main')
   git('config', 'user.email', 'test@localhost')
   git('config', 'user.name', 'Test')
@@ -69,7 +69,7 @@ test('delta separates the piece from shared edits and updates on main', (t) => {
     scapes: [row],
   } = JSON.parse(run('delta', '--json'))
   assert.equal(row.branch, 'scape/music')
-  assert.deepEqual(row.piece, ['content/tempo.pal'])
+  assert.deepEqual(row.classes, { entry: ['content/tempo.pal'], media: [], author: [], program: [] })
   assert.deepEqual(row.introduced, ['shared.ts', 'voice.ts'])
   assert.deepEqual(row.behind, ['other.ts'])
   assert.deepEqual(row.both, ['shared.ts'])
@@ -104,17 +104,9 @@ test('delta classifies entry, media, author and program files and flags executab
     author: ['author/notes.md'],
     program: ['content/embed/app.js', 'public/screens/demo/index.html'],
   })
-  assert.deepEqual(row.piece, [
-    'author/notes.md',
-    'content/audio/kick.wav',
-    'content/embed/app.js',
-    'content/tempo.pal',
-    'public/screens/demo/index.html',
-  ])
-  assert.deepEqual(row.program, ['content/embed/app.js', 'public/screens/demo/index.html'])
   assert.deepEqual(row.unplayable, [])
   assert.deepEqual(row.introduced, [])
-  assert.match(run('delta'), /programs 2/)
+  assert.match(run('delta'), /piece 5  programs 2/)
 })
 
 test('two sessions can start tasks at the same time', async (t) => {
@@ -145,7 +137,7 @@ test('a Git lock protects the worktree and its content from removal', (t) => {
   run('new', 'in-use', '--skip-install')
   const path = run('path', 'in-use')
   git('worktree', 'lock', '--reason', 'live session', path)
-  fails(/locked/, 'remove', 'in-use', '--archive')
+  fails(/locked/, 'remove', 'in-use')
   assert.equal(readFileSync(join(path, 'content/picture.pal'), 'utf8'), '(garden)')
 })
 
@@ -172,8 +164,7 @@ test('two tasks keep different ports, tracked content, branches and checkpoints'
   const changed = rows().find((row) => row.name === 'strings')
   assert.equal(changed.dirty, true)
   assert.equal(changed.scape, 'Starter')
-  assert.equal(changed.legacy, false)
-  fails(/save all changes/, 'remove', 'strings', '--archive')
+  fails(/save all changes/, 'remove', 'strings')
   call(a, 'git', ['commit', '-qam', 'Edit the picture'])
   run('remove', 'strings')
   assert.equal(existsSync(a), false)
@@ -195,7 +186,7 @@ test('preserves untracked, tracked and ignored work and rejects unsafe names', (
   const path = run('path', 'first')
   for (const file of ['notes', '.env', 'content/picture.pal']) {
     writeFileSync(join(path, file), 'keep')
-    fails(/save|Save/, 'remove', 'first', '--archive')
+    fails(/save|Save/, 'remove', 'first')
     assert.equal(readFileSync(join(path, file), 'utf8'), 'keep')
     if (file !== 'content/picture.pal') rmSync(join(path, file))
   }
@@ -220,21 +211,17 @@ test('uses the fetched main or an explicit local commit, never the caller branch
   assert.equal(readFileSync(join(run('path', 'followup'), 'content/picture.pal'), 'utf8'), '(water)')
 })
 
-test('can register an existing worktree without overwriting its legacy files', (t) => {
+test('can register an existing worktree twice and remove it only on its original branch', (t) => {
   const { home, git, call, fails, run } = fixture(t)
   const dir = join(home, 'existing')
   git('worktree', 'add', '-b', 'experiment/glow', dir)
   fails(/identify the workspace/, 'remove', 'glow')
-  mkdirSync(join(dir, 'harness/live'), { recursive: true })
-  writeFileSync(join(dir, 'harness/live/test.pal'), '42')
   const setup = () => call(dir, process.execPath, [cli, 'setup', '--skip-install'])
   setup()
   setup()
   assert.equal(run('path', 'glow'), dir)
-  assert.equal(readFileSync(join(dir, 'harness/live/test.pal'), 'utf8'), '42')
-  fails(/legacy live folder/, 'remove', 'glow')
   call(dir, 'git', ['switch', '-c', 'another'])
-  fails(/original branch/, 'remove', 'glow', '--archive')
+  fails(/original branch/, 'remove', 'glow')
 })
 
 test('a listening port is reserved even when a different service owns it', async (t) => {
@@ -246,6 +233,13 @@ test('a listening port is reserved even when a different service owns it', async
   t.after(() => server.close())
   fails(/Stop the preview/, 'remove', 'test')
   fails(/is in use/, 'open', 'test', '--no-browser')
+})
+
+test('open names the missing player folder of a checkout', (t) => {
+  const { run, rows, fails } = fixture(t)
+  run('new', 'test', '--skip-install')
+  rmSync(join(rows().find((r) => r.name === 'test').path, 'apps', 'player'), { recursive: true, force: true })
+  fails(/has no apps\/player folder/, 'open', 'test', '--no-browser')
 })
 
 test('a Scape keeps its own history and tasks inherit that branch', (t) => {
@@ -265,14 +259,19 @@ test('a Scape keeps its own history and tasks inherit that branch', (t) => {
   assert.equal(readFileSync(join(run('path', 'river'), 'content/picture.pal'), 'utf8'), '(ocean)')
 })
 
-test('archive preserves an ignored folder from an older checkout', (t) => {
-  const { run } = fixture(t)
-  run('new', 'legacy', '--skip-install')
-  const path = run('path', 'legacy')
-  mkdirSync(join(path, 'harness/live'), { recursive: true })
-  writeFileSync(join(path, 'harness/live/tune.pal'), '42')
-  const backup = run('remove', 'legacy', '--archive').match(/saved at (.*)/)[1]
-  assert.equal(readFileSync(join(backup, 'tune.pal'), 'utf8'), '42')
+test('removal takes the live folder and refuses other ignored folders', (t) => {
+  const { run, fails } = fixture(t)
+  run('new', 'tune', '--skip-install')
+  const path = run('path', 'tune')
+  mkdirSync(join(path, '.scape-live'))
+  writeFileSync(join(path, '.scape-live/tune.pal'), '42')
+  mkdirSync(join(path, 'node_modules/cache'), { recursive: true })
+  writeFileSync(join(path, 'node_modules/cache/kept'), '42')
+  writeFileSync(join(path, '.env'), 'local')
+  fails(/Save these ignored files.*\.env/, 'remove', 'tune')
+  rmSync(join(path, '.env'))
+  run('remove', 'tune')
+  assert.equal(existsSync(path), false)
 })
 
 test('handoff checks the published branch even when the local tracking ref is stale', (t) => {

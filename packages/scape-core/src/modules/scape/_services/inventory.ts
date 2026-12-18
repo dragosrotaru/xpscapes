@@ -30,7 +30,7 @@ export function isPlayableContentPath(filePath: string): boolean {
   const path = normalizePath(filePath)
   if (!path || !path.startsWith('content/')) return false
   const rel = path.slice('content/'.length)
-  const ext = extname(rel).toLowerCase()
+  const ext = extname(rel)
   if (ext !== EXTENSION && !Object.hasOwn(FILE_TYPES, ext)) return false
   const stem = rel.slice(0, rel.length - ext.length)
   return NAME.test(stem)
@@ -39,24 +39,20 @@ export function isPlayableContentPath(filePath: string): boolean {
 /**
  * Classify one repository-relative path into a Scape file class, or `null` if it belongs to shared repository code.
  *
- * Reuses `EXTENSION` and `FILE_TYPES` from `content.ts`. Any file under `public/screens/` or `harness/screens/`,
- * and any non-entry, non-media, non-allowlisted-doc file under `content/` fails closed into `'program'`.
+ * Reuses `EXTENSION` and `FILE_TYPES` from `content.ts`. An extension is lower case. Any file under
+ * `public/screens/`, and any non-entry, non-media, non-allowlisted-doc file under `content/` (also `x.PAL`), fails
+ * closed into `'program'`.
  */
 export function classifyScapeFile(filePath: string): FileClass | null {
   const path = normalizePath(filePath)
   if (!path) return null
 
   if (path === 'scape.pal') return 'entry'
-  if (
-    path.startsWith('public/screens/') ||
-    path.startsWith('harness/screens/') ||
-    path.startsWith('apps/player/screens/')
-  )
-    return 'program'
+  if (path.startsWith('public/screens/')) return 'program'
   if (path.startsWith('author/')) return 'author'
   if (!path.startsWith('content/')) return null
 
-  const ext = extname(path).toLowerCase()
+  const ext = extname(path)
   if (ext === EXTENSION) return 'entry'
   if (Object.hasOwn(FILE_TYPES, ext)) return 'media'
   const base = basename(path).toLowerCase()
@@ -95,7 +91,7 @@ export function classifyScapeFiles(paths: Iterable<string>): ScapeInventory {
   }
 }
 
-const SCAPE_ROOTS = ['content', 'author', 'public/screens', 'harness/screens', 'apps/player/screens']
+const SCAPE_ROOTS = ['content', 'author', 'public/screens']
 
 /** Walk a Scape checkout directory without following symlinks and return its 4-class inventory. */
 export function inventoryDirectory(rootDir: string): ScapeInventory {

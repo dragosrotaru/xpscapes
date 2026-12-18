@@ -1,13 +1,11 @@
-import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
+import { closureId } from '../../package/_domain/closure.ts'
 import { closure, inspect } from './inspect.ts'
-import { closureText, type Texts } from './resolve.ts'
+import { closureForms, type Texts } from './resolve.ts'
 
-const id = (texts: Texts, name: string, files: string[] = []) =>
-  'closure1:' +
-  createHash('sha256')
-    .update(closureText(closure(inspect(texts, {}, files), name, files), texts))
-    .digest('hex')
+/** The closure ID of an entry of a Scape with no media files. */
+const id = (texts: Texts, name: string) =>
+  closureId({ root: name, closure: closure(inspect(texts), name), texts, files: {} })
 
 /** The pad of Aurora, as it was found in two Scapes: the same files, and another key. */
 const aurora: Texts = {
@@ -21,17 +19,16 @@ const aurora: Texts = {
 }
 
 describe('the closure of an entry', () => {
-  it('differs when the same pad plays in two keys', () => {
+  it('differs when the same pad plays in two keys', async () => {
     const ebb = { ...aurora, key: 'e' }
-    expect(id(aurora, 'band/pad')).not.toBe(id(ebb, 'band/pad'))
-    expect(id(aurora, 'band/pad')).toBe(id({ ...aurora }, 'band/pad'))
-    expect(id(aurora, 'band/pad')).toMatch(/^closure1:[0-9a-f]{64}$/)
+    expect(await id(aurora, 'band/pad')).not.toBe(await id(ebb, 'band/pad'))
+    expect(await id(aurora, 'band/pad')).toBe(await id({ ...aurora }, 'band/pad'))
+    expect(await id(aurora, 'band/pad')).toMatch(/^closure2:[0-9a-f]{64}$/)
   })
 
-  it('binds the language and the versions of the operations that it uses', () => {
+  it('binds the versions of the operations that it uses', () => {
     const c = closure(inspect(aurora), 'band/pad')
-    expect(JSON.parse(closureText(c, aurora)).capabilities).toEqual(['voice/synth@1'])
-    expect(closureText(c, aurora, { language: 2 })).not.toBe(closureText(c, aurora))
+    expect(closureForms(c, aurora).capabilities).toEqual(['voice/synth@1'])
   })
 
   it('names the settings that the player reads by convention, and keeps them apart from the copy', () => {
@@ -52,27 +49,29 @@ describe('the closure of an entry', () => {
     expect(c.missing).toEqual([])
   })
 
-  it('stays the same for a new comment or layout, and for a change elsewhere in the Scape', () => {
-    const base = id(aurora, 'band/pad')
-    expect(id({ ...aurora, 'band/pad': '; the pad\n(synth/veil\n  :notes (0 . 3 . 5 . 3 .))' }, 'band/pad')).toBe(base)
-    expect(id({ ...aurora, 'control/other': '0.9', picture: '(mosaic)' }, 'band/pad')).toBe(base)
-    expect(id({ ...aurora, 'control/light': '0.6' }, 'band/pad')).not.toBe(base)
+  it('stays the same for a new comment or layout, and for a change elsewhere in the Scape', async () => {
+    const base = await id(aurora, 'band/pad')
+    expect(await id({ ...aurora, 'band/pad': '; the pad\n(synth/veil\n  :notes (0 . 3 . 5 . 3 .))' }, 'band/pad')).toBe(
+      base,
+    )
+    expect(await id({ ...aurora, 'control/other': '0.9', picture: '(mosaic)' }, 'band/pad')).toBe(base)
+    expect(await id({ ...aurora, 'control/light': '0.6' }, 'band/pad')).not.toBe(base)
   })
 
-  it('differs when the parts of the song differ, because a row starts again in each part', () => {
+  it('differs when the parts of the song differ, because a row starts again in each part', async () => {
     const band = { ...aurora, 'band/donk': '(donk :notes (0 3 5))' }
-    const two = id({ ...band, song: '((a 1) (b 1))' }, 'band/donk')
-    expect(two).not.toBe(id({ ...band, song: '((a 2))' }, 'band/donk'))
-    expect(two).not.toBe(id(band, 'band/donk'))
+    const two = await id({ ...band, song: '((a 1) (b 1))' }, 'band/donk')
+    expect(two).not.toBe(await id({ ...band, song: '((a 2))' }, 'band/donk'))
+    expect(two).not.toBe(await id(band, 'band/donk'))
   })
 
-  it('follows a setting that is a form, and the entries that it names', () => {
+  it('follows a setting that is a form, and the entries that it names', async () => {
     const fast = { ...aurora, tempo: '(+ 90 (* 6 control/speed))', 'control/speed': '1' }
     expect(closure(inspect(fast), 'band/pad').context).toContain('control/speed')
-    expect(id(fast, 'band/pad')).not.toBe(id({ ...fast, 'control/speed': '2' }, 'band/pad'))
+    expect(await id(fast, 'band/pad')).not.toBe(await id({ ...fast, 'control/speed': '2' }, 'band/pad'))
   })
 
-  it('gives Veil two closures in Aurora and in Inhale, where Light breathes', () => {
+  it('gives Veil two closures in Aurora and in Inhale, where Light breathes', async () => {
     const inhale = {
       ...aurora,
       'control/light': '(breath)',
@@ -80,7 +79,7 @@ describe('the closure of an entry', () => {
     }
     expect(closure(inspect(inhale), 'synth/veil').entries).toEqual(['control/light', 'synth/veil', 'words/breath'])
     expect(closure(inspect(inhale), 'synth/veil').signals).toEqual(['time'])
-    expect(id(aurora, 'synth/veil')).not.toBe(id(inhale, 'synth/veil'))
+    expect(await id(aurora, 'synth/veil')).not.toBe(await id(inhale, 'synth/veil'))
   })
 
   it('names the look, the palette by its leaf and the music for a picture', () => {

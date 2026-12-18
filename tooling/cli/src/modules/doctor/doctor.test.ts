@@ -29,6 +29,14 @@ const GOOD: ComputerProbe = {
   mlDsa: true,
 }
 
+/** One SSH string: its length in 4 bytes, then its bytes. */
+function str(value: Buffer | string): Buffer {
+  const bytes = Buffer.from(value)
+  const size = Buffer.alloc(4)
+  size.writeUInt32BE(bytes.length)
+  return Buffer.concat([size, bytes])
+}
+
 let t: TestEnv
 
 beforeEach(() => {
@@ -190,9 +198,8 @@ describe('xpscapes doctor: your identity', () => {
     const key = find('key-primary')[0]!
     expect(key.detail).toContain('is a hardware key')
     expect(key.detail).toContain('It is a device at the head of the key log.')
-    // The test hardware key has the plain application ssh:.
-    expect(key).toMatchObject({ status: 'warn' })
-    expect(key.detail).toContain('-O application=ssh:xpscapes')
+    expect(key).toMatchObject({ status: 'ok' })
+    expect(key.detail).toContain('Its application is ssh:xpscapes.')
     expect(find('software-device')[0]).toMatchObject({ status: 'ok' })
     expect(find('signing-key')).toEqual([])
     if (pq) {
@@ -220,6 +227,18 @@ describe('xpscapes doctor: your identity', () => {
     expect(find('key-backup')[0]!.detail).toContain('not a device at the head')
     expect(find('key-pq')[0]).toMatchObject({ status: 'fail' })
     expect(find('key-pq')[0]!.detail).toContain('There is no public key at')
+  })
+
+  it('fails a hardware key whose application is not ssh:xpscapes, and names the command for a right one', async () => {
+    const type = 'sk-ssh-ed25519@openssh.com'
+    const line = type + ' ' + Buffer.concat([str(type), str(Buffer.alloc(32, 7)), str('ssh:')]).toString('base64')
+    const backup = join(t.dir, 'keys', 'default-application')
+    mkdirSync(dirname(backup), { recursive: true })
+    writeFileSync(backup + '.pub', line + '\n')
+    await identity([t.hardware('primary')], { backupKeyPath: backup })
+    expect(await run(['--json'])).toBe(1)
+    expect(find('key-backup')[0]).toMatchObject({ status: 'fail' })
+    expect(find('key-backup')[0]!.detail).toContain('Make one with ssh-keygen -O application=ssh:xpscapes.')
   })
 
   it('turns a key log that does not read into a FAIL row', async () => {

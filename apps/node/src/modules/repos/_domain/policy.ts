@@ -2,7 +2,7 @@ import { keyLine, signerAt, type LogState } from '@xpscapes/protocol/keylog'
 import { policyId, readOwnerPolicy } from '@xpscapes/protocol/policy'
 import { decodeRecord, recordId } from '@xpscapes/protocol/record'
 import type { OwnerPolicy } from '@xpscapes/protocol/release'
-import { readPublicKey, verifySignature, XPSCAPES_APPLICATIONS } from '@xpscapes/protocol/sshsig'
+import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
 import { normalizeNodeOrigin } from '../../../lib/config.ts'
 import { decodeBase64Strict, HttpError } from '../../../lib/http.ts'
 import { assertHumanHardwareDevice, PERSON_ID_RE } from '../../identities/_domain/identity.ts'
@@ -288,7 +288,7 @@ export async function verifyRepoCreateProof(
   const sigCheck = await verifySignature(parsed.signer.signature, parsed.recordBytes, {
     namespace: REPO_CREATE_NAMESPACE,
     key: readPublicKey(normalizedKey).blob,
-    application: XPSCAPES_APPLICATIONS,
+    application: XPSCAPES_APPLICATION,
     present: true,
     verified: true,
   })
@@ -426,7 +426,7 @@ export async function verifyRepoBranchProof(
   const sigCheck = await verifySignature(parsed.signer.signature, parsed.recordBytes, {
     namespace: REPO_BRANCH_NAMESPACE,
     key: readPublicKey(normalizedKey).blob,
-    application: XPSCAPES_APPLICATIONS,
+    application: XPSCAPES_APPLICATION,
     present: true,
     verified: true,
   })

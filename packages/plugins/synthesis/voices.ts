@@ -1,6 +1,6 @@
 /**
  * The sounds of the band: each function makes one note of one kind of instrument at an audio time.
- * A Scape plays them through entries under `band/` ([[../../harness/src/live/band.ts]]).
+ * A Scape plays them through entries under `band/` ([[../../../apps/player/src/modules/studio/live/band.ts]]).
  */
 
 import type { Voice, VoiceSpec, Kit } from '../../scape-core/src/modules/scape/_domain/plugins.ts'

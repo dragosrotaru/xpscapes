@@ -18,8 +18,7 @@ const facts = (policy: ReturnType<typeof makePolicy>, checkpoint?: { id: string;
 })
 
 group('the record of a new release', () => {
-  // The bytes and the IDs come from the code before the new fields (HEAD 1c0754e), run on these inputs.
-  it('has the same bytes and ID as before for a policy of today, with no new field', async () => {
+  it('has these bytes and this ID for a policy with no optional field, and no absent field', async () => {
     const first = nextRelease(facts(makePolicy({ owners: [A], threshold: 1 })))
     expect(Object.keys(first)).toEqual([
       'v',
@@ -61,7 +60,7 @@ group('the lines that a person reads before they approve', () => {
     expect(lines).not.toContain('Source tree')
   })
 
-  it('shows the new fields of a release from another tool, as plain text', () => {
+  it('shows the optional fields of a release from another tool, as plain text', () => {
     const release: Release = {
       ...base,
       policyVersion: 2,

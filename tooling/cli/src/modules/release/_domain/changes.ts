@@ -34,11 +34,11 @@ export function compareFiles(before: FileHashes | undefined, after: FileHashes):
 }
 
 /**
- * The name of the entry of a package path, or undefined for a path that is not an entry. The package and the
- * player read `.PAL` as an entry too.
+ * The name of the entry of a package path, or undefined for a path that is not an entry. The extension of an
+ * entry is `.pal` in lower case.
  */
 export function entryOf(path: string): string | undefined {
-  if (!path.startsWith('content/') || !path.toLowerCase().endsWith('.pal')) return undefined
+  if (!path.startsWith('content/') || !path.endsWith('.pal')) return undefined
   return path.slice('content/'.length, -'.pal'.length) || undefined
 }
 

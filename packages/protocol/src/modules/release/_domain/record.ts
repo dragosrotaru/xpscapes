@@ -1,5 +1,5 @@
 /**
- * The bytes of a signed record, encoded in Layer 0 `csexp1` (Typed Canonical S-Expressions).
+ * The bytes of a signed record, encoded in `csexp1` (Typed Canonical S-Expressions).
  * A record is signed and hashed as these exact bytes, never as a reading of them.
  * Whole numbers only, text in Unicode form NFC, keys sorted by their UTF-8 bytes with strict canonicality.
  */
@@ -56,7 +56,7 @@ export async function hex(algorithm: 'SHA-256' | 'SHA-384', bytes: Uint8Array): 
 }
 
 /**
- * The ID of a record: domain-separated SHA-256 matching `layer0/canonical.ts` (`xpscapes:<tag>\0 || bytes`).
+ * The ID of a record: domain-separated SHA-256 from `domainSha256` (`xpscapes:<tag>\0 || bytes`).
  * Keeps statement and keylog IDs cryptographically separate from raw file `sha256:` hashes.
  */
 export async function recordId(tag: 'keylog1' | 'stmt1', bytes: Uint8Array): Promise<string> {

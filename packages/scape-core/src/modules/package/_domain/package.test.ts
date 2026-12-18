@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { mkdtempSync, symlinkSync, writeFileSync, mkdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, symlinkSync, writeFileSync, mkdirSync, rmSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pack, unpack, playback, digest } from './package.ts'
@@ -11,17 +11,30 @@ const art = new Map([
   ['content/tone.pal', bytes('1e-7')],
   ['content/bells.wav', bytes('same bytes')],
   ['content/chord.wav', bytes('same bytes')],
-  ['statements/idea.cbor', bytes('idea')],
+  ['statements/idea.json', bytes('idea')],
   ['public/screens/other/index.html', bytes('<p>Screen</p>')],
 ])
 describe('portable files', () => {
+  it('gives the same package ID for the files of a published Scape', async () => {
+    const corpus = JSON.parse(
+      readFileSync(join(import.meta.dirname, '../../../../test-vectors/pal-corpus-v1.json'), 'utf8'),
+    ) as { blobs: Record<string, string>; entries: { branch: string; path: string; sha256: string }[] }
+    const files = new Map(
+      corpus.entries
+        .filter((entry) => entry.branch === 'scape/aurora')
+        .map((entry) => [entry.path, bytes(corpus.blobs[entry.sha256]!)]),
+    )
+    expect(files.size).toBe(20)
+    // The bytes of the package format must not change: a release signs this ID.
+    expect((await pack(files)).id).toBe('sha256:dea22136b8c97506e87ca8a1cae3c39c6017789562b97ff81bb08911642167f5')
+  })
   it('stores each object once, checks an external pin and reconstructs a session', async () => {
     const { data, id } = await pack(art)
     expect(id).toMatch(/^sha256:[a-f0-9]{64}$/)
     expect((await pack(new Map([...art].toReversed()))).data).toEqual(data)
     expect(new TextDecoder().decode(data).split('same bytes')).toHaveLength(2)
     const item = await unpack(data, id)
-    expect(item.files.get('statements/idea.cbor')).toEqual(bytes('idea'))
+    expect(item.files.get('statements/idea.json')).toEqual(bytes('idea'))
     expect(item.programs.size).toBe(1)
     const view = playback(item)
     try {
@@ -70,6 +83,10 @@ describe('portable files', () => {
       'author/idea.txt',
       'public/screens/x/../other.js',
       'content//bad.pal',
+      'content/sky.PAL',
+      'content/horn.WAV',
+      'statements/idea.cbor',
+      'statements/idea.stmt',
     ])
       await expect(pack(new Map([...art, [name, bytes('no')]]))).rejects.toThrow()
     await expect(pack(new Map([['content/only.pal', bytes('1')]]))).rejects.toThrow()
@@ -77,7 +94,7 @@ describe('portable files', () => {
   it('keeps a book and its public statement independent of any player', async () => {
     const book = new Map([
       ['book.txt', bytes('Part one')],
-      ['statements/reply.cbor', bytes('the reply')],
+      ['statements/reply.json', bytes('the reply')],
     ])
     const { data, id } = await pack(book)
     const result = await unpack(data, id)

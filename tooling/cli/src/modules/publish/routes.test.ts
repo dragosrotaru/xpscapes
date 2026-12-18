@@ -1,7 +1,6 @@
 /**
- * `xpscapes publish` and the routes of a node for one repository. A node with `/meta` and the route for one
- * release never has to send the whole index of the releases. An older node has neither route: then the tool
- * reads the index as before.
+ * `xpscapes publish` and the routes of a node for one repository. The tool asks `/meta` and the route for one
+ * release, so the node never has to send the whole index of the releases.
  */
 import { createHash } from 'node:crypto'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
@@ -69,12 +68,11 @@ const writes = (node: FakeNode) => node.requests.filter((r) => r.method !== 'GET
 const whole = (r: Recorded) => r.method === 'GET' && (r.path === API || r.path === `${API}/releases`)
 const identity = () => `GET /api/v1/identities/${encodeURIComponent(me.config.person)}`
 
-/** The requests of a first publish, up to the release. `older` adds nothing here: the repository is absent. */
+/** The requests of a first publish, up to the release. */
 function created(s: Signed): string[] {
   return [
     'GET /api/v1/health',
     `GET ${API}/meta`,
-    `GET ${API}`,
     identity(),
     'POST /api/v1/identities',
     'POST /api/v1/repos',
@@ -85,12 +83,11 @@ function created(s: Signed): string[] {
 }
 
 /** The requests of the next release, up to the release. */
-function next(s: Signed, older: boolean): string[] {
+function next(s: Signed): string[] {
   return [
     'GET /api/v1/health',
     `GET ${API}/meta`,
-    ...(older ? [`GET ${API}`, `GET ${API}/releases/${hex(s.release)}`, `GET ${API}/releases`] : []),
-    ...(older ? [] : [`GET ${API}/releases/${hex(s.release)}`]),
+    `GET ${API}/releases/${hex(s.release)}`,
     identity(),
     `POST ${API}/uploads`,
     `PUT ${API}/packages/${hex(s.manifest)}.scape`,
@@ -99,12 +96,8 @@ function next(s: Signed, older: boolean): string[] {
 }
 
 /** The requests of the confirmation. */
-function confirmed(s: Signed, older: boolean): string[] {
-  return [
-    `GET ${API}/releases/${hex(s.release)}`,
-    ...(older ? [`GET ${API}/releases`] : []),
-    `GET ${API}/proofs/${hex(s.release)}.proof.json`,
-  ]
+function confirmed(s: Signed): string[] {
+  return [`GET ${API}/releases/${hex(s.release)}`, `GET ${API}/proofs/${hex(s.release)}.proof.json`]
 }
 
 /** Entries of the index after `last`, up to the sequence `upTo`. Each one is as large as a real entry. */
@@ -133,74 +126,50 @@ function more(last: Entry, upTo: number): Entry[] {
 }
 
 describe('xpscapes publish, and the index of the releases on a node', () => {
-  for (const older of [false, true]) {
-    const kind = older
-      ? 'an older node: it reads the index as before'
-      : 'a node with /meta: it never asks for the index'
-    it(`publishes, runs again and publishes the next release on ${kind}`, async () => {
-      const served = await fake({ older })
+  it('publishes, runs again and publishes the next release, and never asks for the index', async () => {
+    const served = await fake()
 
-      const first = await sign()
-      const one = await publish(first, served)
-      expect(one.code, one.err).toBe(0)
-      expect(JSON.parse(one.out)).toMatchObject({ release: first.release, state: 'created', sequence: 0 })
-      expect(calls(served)).toEqual([...created(first), ...confirmed(first, older)])
-      // The repository is absent at the first request: the node sends no index.
-      expect(served.requests.filter(whole).map((r) => [r.path, r.status])).toEqual(
-        older
-          ? [
-              [API, 404],
-              [`${API}/releases`, 200],
-            ]
-          : [[API, 404]],
-      )
-
-      const again = await publish(first, served)
-      expect(again.code, again.err).toBe(0)
-      expect(JSON.parse(again.out)).toMatchObject({ release: first.release, state: 'present' })
-      expect(writes(served)).toEqual([])
-      expect(calls(served)).toEqual(
-        older
-          ? [
-              'GET /api/v1/health',
-              `GET ${API}/meta`,
-              `GET ${API}`,
-              `GET ${API}/releases/${hex(first.release)}`,
-              `GET ${API}/releases`,
-              ...confirmed(first, true),
-            ]
-          : [
-              'GET /api/v1/health',
-              `GET ${API}/meta`,
-              `GET ${API}/releases/${hex(first.release)}`,
-              ...confirmed(first, false),
-            ],
-      )
-      if (!older) expect(served.requests.filter(whole)).toEqual([])
-
-      edit('100\n')
-      const second = await sign()
-      expect(second.sequence).toBe(1)
-      const two = await publish(second, served)
-      expect(two.code, two.err).toBe(0)
-      expect(JSON.parse(two.out)).toMatchObject({ release: second.release, state: 'created', sequence: 1 })
-      expect(calls(served)).toEqual([...next(second, older), ...confirmed(second, older)])
-      if (!older) expect(served.requests.filter(whole)).toEqual([])
-      expect(served.repos.get(NAME)?.releases.map((r) => r.id)).toEqual([first.release, second.release])
-    })
-  }
-
-  it('publishes release 3000 to a node with /meta, and an older node refuses the same large index', async () => {
-    const modern = await fake()
     const first = await sign()
-    expect((await publish(first, modern)).code).toBe(0)
+    const one = await publish(first, served)
+    expect(one.code, one.err).toBe(0)
+    expect(JSON.parse(one.out)).toMatchObject({ release: first.release, state: 'created', sequence: 0 })
+    expect(calls(served)).toEqual([...created(first), ...confirmed(first)])
+    expect(served.requests.filter(whole)).toEqual([])
 
-    // The index gets the releases 1 to 2999 directly. The list of the old routes is then larger than 1 MiB.
-    const repo = modern.repos.get(NAME)!
+    const again = await publish(first, served)
+    expect(again.code, again.err).toBe(0)
+    expect(JSON.parse(again.out)).toMatchObject({ release: first.release, state: 'present' })
+    expect(writes(served)).toEqual([])
+    expect(calls(served)).toEqual([
+      'GET /api/v1/health',
+      `GET ${API}/meta`,
+      `GET ${API}/releases/${hex(first.release)}`,
+      ...confirmed(first),
+    ])
+    expect(served.requests.filter(whole)).toEqual([])
+
+    edit('100\n')
+    const second = await sign()
+    expect(second.sequence).toBe(1)
+    const two = await publish(second, served)
+    expect(two.code, two.err).toBe(0)
+    expect(JSON.parse(two.out)).toMatchObject({ release: second.release, state: 'created', sequence: 1 })
+    expect(calls(served)).toEqual([...next(second), ...confirmed(second)])
+    expect(served.requests.filter(whole)).toEqual([])
+    expect(served.repos.get(NAME)?.releases.map((r) => r.id)).toEqual([first.release, second.release])
+  })
+
+  it('publishes release 3000, although the index is larger than an answer that the tool reads', async () => {
+    const served = await fake()
+    const first = await sign()
+    expect((await publish(first, served)).code).toBe(0)
+
+    // The index gets the releases 1 to 2999 directly. The list of the releases is then larger than 1 MiB.
+    const repo = served.repos.get(NAME)!
     repo.releases.push(...more(repo.releases[0]!, 2999))
     const last = repo.releases.at(-1)!
     expect(repo.releases).toHaveLength(3000)
-    const list = await fetch(`${modern.url}${API}/releases`)
+    const list = await fetch(`${served.url}${API}/releases`)
     expect((await list.arrayBuffer()).byteLength).toBeGreaterThan(MiB)
     const project = readProjectFile(root)!
     writeCheckpoint(t.env.home, project.project, project.branch, {
@@ -215,43 +184,28 @@ describe('xpscapes publish, and the index of the releases on a node', () => {
     const release = await sign('--allow-unlisted')
     expect(release.sequence).toBe(3000)
 
-    // An older node with the same repository: its answer holds the whole index, and the tool reads at most 1 MiB.
-    const older = await fake({ older: true })
-    for (const [person, held] of modern.identities) older.identities.set(person, held)
-    older.repos.set(NAME, repo)
-    const refused = await publish(release, older)
-    expect(refused.code).toBe(1)
-    expect(refused.err).toContain(
-      `The node at ${older.url} gives no usable answer to GET ${API}: The answer is too large.`,
-    )
-    expect(refused.err).toContain('The step "repository" failed')
-    expect(calls(older)).toEqual(['GET /api/v1/health', `GET ${API}/meta`, `GET ${API}`])
-    expect(repo.releases).toHaveLength(3000)
-
-    const done = await publish(release, modern)
+    const done = await publish(release, served)
     expect(done.code, done.err).toBe(0)
     expect(JSON.parse(done.out)).toMatchObject({ release: release.release, state: 'created', sequence: 3000 })
-    expect(calls(modern)).toEqual([...next(release, false), ...confirmed(release, false)])
-    expect(modern.requests.filter(whole)).toEqual([])
+    expect(calls(served)).toEqual([...next(release), ...confirmed(release)])
+    expect(served.requests.filter(whole)).toEqual([])
     expect(repo.releases).toHaveLength(3001)
     expect(repo.releases.at(-1)?.previous).toBe(last.id)
   })
 
-  it('refuses another manifest before any write with the message of before, on both kinds of node', async () => {
+  it('refuses another manifest before any write', async () => {
     const first = await sign()
-    for (const older of [false, true]) {
-      const served = await fake({ older })
-      expect((await publish(first, served)).code).toBe(0)
-      served.repos.get(NAME)!.releases[0]!.manifest = 'sha256:' + 'f'.repeat(64)
-      const { code, err } = await publish(first, served)
-      expect(code).toBe(1)
-      // The comparison is outside the step, as before: a new run cannot help with this node.
-      expect(err.trim()).toBe(
-        `The node lists another manifest for the release ${first.release}: sha256:${'f'.repeat(64)}. ` +
-          'Do not trust this node.',
-      )
-      expect(writes(served)).toEqual([])
-    }
+    const served = await fake()
+    expect((await publish(first, served)).code).toBe(0)
+    served.repos.get(NAME)!.releases[0]!.manifest = 'sha256:' + 'f'.repeat(64)
+    const { code, err } = await publish(first, served)
+    expect(code).toBe(1)
+    // The comparison is outside the step: a new run cannot help with this node.
+    expect(err.trim()).toBe(
+      `The node lists another manifest for the release ${first.release}: sha256:${'f'.repeat(64)}. ` +
+        'Do not trust this node.',
+    )
+    expect(writes(served)).toEqual([])
   })
 
   it('refuses a bad answer for one release with a plain message, and sends nothing more', async () => {
@@ -300,7 +254,7 @@ describe('xpscapes publish, and the index of the releases on a node', () => {
       const { code, err } = await publish(first, served)
       expect(code, err).toBe(1)
       expect(err).toContain(message)
-      // Another manifest is refused outside the step, as before: a new run cannot help with this node.
+      // Another manifest is refused outside the step: a new run cannot help with this node.
       if (message.includes('another manifest')) expect(err.trim()).toBe(message)
       else expect(err).toContain('The step "repository" failed')
       expect(err).not.toContain('\u001b')
@@ -324,7 +278,7 @@ describe('xpscapes publish, and the index of the releases on a node', () => {
     expect(readFileSync(checkpointFile(t.env.home, readProjectFile(root)!.project, 'branch1:main'), 'utf8')).toBe(saved)
   })
 
-  it('says "present" only after it reads the proof back, and stops when a node loses its new routes', async () => {
+  it('says "present" only after it reads the proof back, and stops when the node does not list the release', async () => {
     let rule: ((r: Recorded) => Reply | undefined) | undefined
     const served = await fake({ answer: (r) => rule?.(r) })
     const first = await sign()
@@ -357,7 +311,7 @@ describe('xpscapes publish, and the index of the releases on a node', () => {
     expect(calls(served).at(-1)).toBe(`GET ${API}/proofs/${hex(second.release)}.proof.json`)
     expect(readFileSync(file, 'utf8')).toBe(saved)
 
-    // The node has /meta, then loses the route for one release during the run.
+    // The node does not list the release after the upload.
     rule = (r) =>
       r.method === 'GET' && r.path.startsWith(`${API}/releases/`)
         ? { status: 404, body: { error: 'Not found.' } }
@@ -368,17 +322,6 @@ describe('xpscapes publish, and the index of the releases on a node', () => {
     expect(calls(served).filter((call) => call === `GET ${single}`)).toHaveLength(2)
     expect(served.requests.filter(whole)).toEqual([])
     expect(readFileSync(file, 'utf8')).toBe(saved)
-
-    // The same node, now an older node: the next run finds the release in the whole index.
-    rule = (r) =>
-      r.method === 'GET' && (r.path === `${API}/meta` || r.path.startsWith(`${API}/releases/`))
-        ? { status: 404, body: { error: 'Not found.' } }
-        : undefined
-    const older = await publish(second, served)
-    expect(older.code, older.err).toBe(0)
-    expect(JSON.parse(older.out)).toMatchObject({ release: second.release, state: 'present' })
-    expect(writes(served)).toEqual([])
-    expect(readFileSync(file, 'utf8')).not.toBe(saved)
   })
 
   it('stops at a 500 for /meta or for one release, and never asks for the whole index in its place', async () => {

@@ -62,7 +62,7 @@ describe('the identity configuration', () => {
   })
 })
 
-describe('an identity file from before the rule of no path', () => {
+describe('an identity file with a node address that has a path', () => {
   let home: string
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), 'xps-config-'))

@@ -18,7 +18,7 @@ export function table<T>(entries: Record<string, T>): Record<string, T> {
 
 const fract = (x: number): number => x - Math.floor(x)
 
-/** The same noise as `hash21` and `vnoise` in [[../../../plugins/visuals/lib.wgsl]], so a control and the picture agree. */
+/** The same noise as `hash21` and `vnoise` in [[../../../../../plugins/visuals/lib.wgsl]], so a control and the picture agree. */
 function hash21(x: number, y: number): number {
   let qx = fract(x * 123.34)
   let qy = fract(y * 456.21)

@@ -57,27 +57,30 @@ const accept = async (s: Signed) => {
   expect(await mine(root, 'verify', s.package, '--proof', s.proof, '--accept')).toBe(0)
   t.takeOut()
 }
+const ONE = 'policy1:' + '1'.repeat(64)
+const TWO = 'policy1:' + '2'.repeat(64)
 const sample = (n: number, id = 'a') => ({
   id: 'stmt1:' + id.repeat(64),
   sequence: n,
   manifest: 'sha256:' + 'b'.repeat(64),
   updatedAt: '2027-01-02T03:04:05.000Z',
+  policy: ONE,
 })
 
 describe('the checkpoint of a branch', () => {
   it('moves only forward', () => {
-    writeCheckpoint(t.env.home, 'project1:p', 'branch1:main', { ...sample(2), policy: 'policy1:one' })
+    writeCheckpoint(t.env.home, 'project1:p', 'branch1:main', sample(2))
     expect(() => writeCheckpoint(t.env.home, 'project1:p', 'branch1:main', sample(1))).toThrow('older')
     expect(() => writeCheckpoint(t.env.home, 'project1:p', 'branch1:main', sample(2, 'c'))).toThrow('conflict')
-    expect(() =>
-      writeCheckpoint(t.env.home, 'project1:p', 'branch1:main', { ...sample(3), policy: 'policy1:two' }),
-    ).toThrow(POLICY_CHANGED)
-    writeCheckpoint(t.env.home, 'project1:p', 'branch1:main', { ...sample(3), policy: 'policy1:one' })
+    expect(() => writeCheckpoint(t.env.home, 'project1:p', 'branch1:main', { ...sample(3), policy: TWO })).toThrow(
+      POLICY_CHANGED,
+    )
+    writeCheckpoint(t.env.home, 'project1:p', 'branch1:main', sample(3))
     expect(readCheckpoint(t.env.home, 'project1:p', 'branch1:main')).toMatchObject({
       sequence: 3,
       project: 'project1:p',
       branch: 'branch1:main',
-      policy: 'policy1:one',
+      policy: ONE,
     })
   })
 
@@ -95,6 +98,23 @@ describe('the checkpoint of a branch', () => {
     mkdirSync(join(file, '..'), { recursive: true })
     writeFileSync(file, JSON.stringify({ ...sample(9), project: 'project1:q', branch: 'branch1:main' }))
     expect(() => readCheckpoint(t.env.home, 'project1:p', 'branch1:main')).toThrow('another project')
+  })
+
+  it('refuses a file with a field missing or of the wrong form', () => {
+    const file = checkpointFile(t.env.home, 'project1:p', 'branch1:main')
+    mkdirSync(join(file, '..'), { recursive: true })
+    const whole = { ...sample(1), project: 'project1:p', branch: 'branch1:main' }
+    for (const field of ['id', 'sequence', 'manifest', 'updatedAt', 'project', 'branch', 'policy']) {
+      const { [field]: _gone, ...rest } = whole as Record<string, unknown>
+      writeFileSync(file, JSON.stringify(rest))
+      expect(() => readCheckpoint(t.env.home, 'project1:p', 'branch1:main'), field).toThrow(
+        `The field ${field} is missing.`,
+      )
+    }
+    writeFileSync(file, JSON.stringify({ ...whole, policy: '' }))
+    expect(() => readCheckpoint(t.env.home, 'project1:p', 'branch1:main')).toThrow('policy')
+    writeFileSync(file, JSON.stringify(whole))
+    expect(readCheckpoint(t.env.home, 'project1:p', 'branch1:main')).toEqual(whole)
   })
 })
 
@@ -145,16 +165,18 @@ describe('xpscapes verify, after the review', () => {
     await accept(r0)
     const project = readProjectFile(root)!
     // The stranger names the project of the reader, makes the reader a co-owner, and builds on release 0.
+    const policy = makePolicy({ owners: [you.config.person, me.config.person], threshold: 1 })
     const theirRoot = makeScape(other, 'trap', undefined, {
       project: project.project,
       branch: project.branch,
-      policy: makePolicy({ owners: [you.config.person, me.config.person], threshold: 1 }),
+      policy,
     }).root
     writeCheckpoint(other.env.home, project.project, project.branch, {
       id: r0.release,
       sequence: 0,
       manifest: r0.manifest,
       updatedAt: 'x',
+      policy: policy.id,
     })
     // The folder of the other owners holds neither the package nor the proof of release 0, so the command
     // cannot list the changes since it.
@@ -377,19 +399,16 @@ describe('the second owner, after the review', () => {
     expect(await inCopy('verify', local(r0.package), '--proof', local(r0.proof), '--accept')).toBe(0)
     const project = readProjectFile(root)!
     // The author turns 2 of 2 into "one is enough", with a correct new ID, and signs release 1 alone.
-    // The tool refuses that for the author too, so the author removes the policy from their own checkpoint.
+    // The tool refuses that for the author too, so the author writes the new policy into their own checkpoint.
     cpSync(local(r0.proof), r0.proof)
     await accept(r0)
-    writeProjectFile(root, {
-      ...project,
-      policy: makePolicy({ ...project.policy!, owners: [...project.policy!.owners], threshold: 1 }),
-    })
+    const policy = makePolicy({ ...project.policy!, owners: [...project.policy!.owners], threshold: 1 })
+    writeProjectFile(root, { ...project, policy })
     git(t, root, 'commit', '-q', '-am', 'One is enough')
     expect(await mine(root, 'sign')).toBe(1)
     expect(t.takeErr()).toContain('ownership policy')
     const file = checkpointFile(t.env.home, project.project, project.branch)
-    const { policy: _removed, ...rest } = JSON.parse(readFileSync(file, 'utf8'))
-    writeFileSync(file, JSON.stringify(rest))
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), policy: policy.id }))
     const r1 = await sign()
     expect(r1.complete).toBe(true)
     share()
@@ -600,7 +619,7 @@ describe('the second owner, after the review', () => {
     writeFileSync(join(pack, 'tree.proof.json'), jsonText(proofToJson({ bytes, signatures })))
     share()
     expect(await inCopy('sign', '--proof', local('tree.proof.json'), '--package', local('tree.scape'))).toBe(1)
-    expect(other.takeErr()).toContain('this version of the tool cannot check it. Do not approve it.')
+    expect(other.takeErr()).toContain('the tool cannot check it. Do not approve it.')
   })
 
   it('signs nothing under a policy that needs attested keys or a source tree', async () => {

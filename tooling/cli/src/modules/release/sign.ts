@@ -106,19 +106,19 @@ function checkPolicy(policy: OwnerPolicy, me: string): OwnerPolicy {
   if (policyId(policy) !== policy.id)
     throw new Failure(
       'The ownership policy in xpscapes.json was changed by hand: its ID is not the hash of its content. ' +
-        'Put the old content back. This version of the tool cannot change the owners of a project.',
+        'Put the old content back. The tool cannot change the owners of a project.',
     )
   if (!policy.owners.includes(me))
     throw new Failure('You are not an owner of this project, so you cannot approve a release.')
   // A reader refuses each release under these rules that this tool can make, so no key signs one.
   if (policy.requireAttested === true)
     throw new Failure(
-      'The ownership policy needs attested keys, and this version of the tool cannot check an attestation. ' +
+      'The ownership policy needs attested keys, and the tool cannot check an attestation. ' +
         'It cannot approve a release under this policy.',
     )
   if (policy.requireSourceTree === true)
     throw new Failure(
-      'The ownership policy needs a digest of the source tree, and this version of the tool cannot make one. ' +
+      'The ownership policy needs a digest of the source tree, and the tool cannot make one. ' +
         'It cannot approve a release under this policy.',
     )
   return policy
@@ -192,7 +192,7 @@ async function signNew(args: Args, env: Env): Promise<number> {
   if (asksOwners && (saved !== undefined || hasProof(root)))
     throw wrongUse(
       'This project has a release already. --owner and --threshold are for the time before the first release: ' +
-        'this version of the tool cannot change the owners of a project.',
+        'the tool cannot change the owners of a project.',
     )
   const made = asksOwners || !project.policy
   const policy = made ? checkPolicy(await firstPolicy(args, env, identity), me) : projectPolicy(project, me)
@@ -393,11 +393,9 @@ async function countersign(args: Args, env: Env): Promise<number> {
     )
   if (checkpoint && !acceptedFreshness(before.freshness, true))
     throw new Failure(`${FRESHNESS[before.freshness]} Do not approve it.`)
-  // This tool cannot compute the digest of a source tree yet, so it cannot check the one that the release names.
+  // The tool cannot compute the digest of a source tree, so it cannot check the one that the release names.
   if (release.sourceTree !== undefined)
-    throw new Failure(
-      'The release names a digest of the source tree, and this version of the tool cannot check it. Do not approve it.',
-    )
+    throw new Failure('The release names a digest of the source tree, and the tool cannot check it. Do not approve it.')
   const problem = claimProblem(release, { project: project.project, branch: project.branch, policy })
   if (problem) throw new Failure(`${problem} Do not approve it.`)
   const named = release.signers.find((signer) => signer.person === me)

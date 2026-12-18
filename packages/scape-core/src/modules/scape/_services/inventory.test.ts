@@ -8,11 +8,9 @@ describe('4-class Scape file inventory (D1)', () => {
   it('classifies entry, media, author, program and shared files accurately', () => {
     expect(classifyScapeFile('scape.pal')).toBe('entry')
     expect(classifyScapeFile('content/tempo.pal')).toBe('entry')
-    expect(classifyScapeFile('content/band/keys.PAL')).toBe('entry')
 
     expect(classifyScapeFile('content/audio/kick.wav')).toBe('media')
-    expect(classifyScapeFile('content/audio/drum.WAV')).toBe('media')
-    expect(classifyScapeFile('content/mesh/horse.GLB')).toBe('media')
+    expect(classifyScapeFile('content/mesh/horse.glb')).toBe('media')
     expect(classifyScapeFile('content/visual/card.svg')).toBe('media')
     expect(classifyScapeFile('content/video/loop.mp4')).toBe('media')
 
@@ -25,20 +23,22 @@ describe('4-class Scape file inventory (D1)', () => {
     expect(classifyScapeFile('public/screens/fools-court/index.html')).toBe('program')
     expect(classifyScapeFile('public/screens/last-broadcast/app.js')).toBe('program')
     expect(classifyScapeFile('public/screens/last-king/art/crown.png')).toBe('program')
-    expect(classifyScapeFile('harness/screens/sea/main.js')).toBe('program')
-    expect(classifyScapeFile('harness/screens/sea/matter.glsl')).toBe('program')
     expect(classifyScapeFile('content/tuesday/index.html')).toBe('program')
     expect(classifyScapeFile('content/tuesday/host.js')).toBe('program')
     expect(classifyScapeFile('content/tuesday/vendor/three.module.min.js')).toBe('program')
     // Fail closed on unrecognized or active extensions under content/
     expect(classifyScapeFile('content/unknown/script.wasm')).toBe('program')
     expect(classifyScapeFile('content/unknown/mystery.xyz')).toBe('program')
+    // An extension is lower case: these are not an entry or a media file.
+    expect(classifyScapeFile('content/band/keys.PAL')).toBe('program')
+    expect(classifyScapeFile('content/audio/drum.WAV')).toBe('program')
 
     // Shared architecture files outside the Scape surface return null
-    expect(classifyScapeFile('harness/src/live/env.ts')).toBeNull()
-    expect(classifyScapeFile('plugins/visual/garden.ts')).toBeNull()
-    expect(classifyScapeFile('scripts/work.mjs')).toBeNull()
-    expect(classifyScapeFile('site/app/page.tsx')).toBeNull()
+    expect(classifyScapeFile('apps/player/src/modules/studio/live/env.ts')).toBeNull()
+    expect(classifyScapeFile('apps/player/public/screens/sea/main.js')).toBeNull()
+    expect(classifyScapeFile('packages/plugins/visuals/garden.ts')).toBeNull()
+    expect(classifyScapeFile('tooling/workspace/work.mjs')).toBeNull()
+    expect(classifyScapeFile('apps/site/app/page.tsx')).toBeNull()
     expect(classifyScapeFile('../escape.pal')).toBeNull()
   })
 
@@ -47,22 +47,23 @@ describe('4-class Scape file inventory (D1)', () => {
       'content/tempo.pal',
       'scape.pal',
       'content/kick.wav',
-      'content/audio/DRUM.WAV',
+      'content/audio/DRUM.wav',
       'content/audio/drum.WAV',
       'author/notes.md',
       'public/screens/demo/app.js',
-      'harness/src/core/inspect.ts',
+      'packages/scape-core/src/modules/scape/_domain/inspect.ts',
     ])
     expect(inv).toEqual({
       entry: ['content/tempo.pal', 'scape.pal'],
-      media: ['content/audio/DRUM.WAV', 'content/audio/drum.WAV', 'content/kick.wav'],
+      media: ['content/audio/DRUM.wav', 'content/kick.wav'],
       author: ['author/notes.md'],
-      program: ['public/screens/demo/app.js'],
-      unplayable: ['content/audio/DRUM.WAV'],
+      program: ['content/audio/drum.WAV', 'public/screens/demo/app.js'],
+      unplayable: ['content/audio/DRUM.wav'],
       hasProgram: true,
     })
-    expect(isPlayableContentPath('content/audio/drum.WAV')).toBe(true)
-    expect(isPlayableContentPath('content/audio/DRUM.WAV')).toBe(false)
+    expect(isPlayableContentPath('content/audio/drum.wav')).toBe(true)
+    expect(isPlayableContentPath('content/audio/drum.WAV')).toBe(false)
+    expect(isPlayableContentPath('content/audio/DRUM.wav')).toBe(false)
 
     const clean = classifyScapeFiles(['scape.pal', 'content/tempo.pal', 'content/kick.wav', 'author/README.md'])
     expect(clean.hasProgram).toBe(false)
@@ -110,8 +111,8 @@ describe('4-class Scape file inventory (D1)', () => {
       'scape/inner-sea': [
         'scape.pal',
         'content/tempo.pal',
-        'harness/screens/sea/index.html',
-        'harness/screens/sea/main.js',
+        'public/screens/sea/index.html',
+        'public/screens/sea/main.js',
       ],
       'scape/last-broadcast': [
         'scape.pal',

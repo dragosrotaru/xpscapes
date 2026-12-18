@@ -1,11 +1,11 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { CLOSURE_ID, closureVersion, type ClosureVersion } from '@xpscapes/scape-core/closure'
+import { CLOSURE_ID } from '@xpscapes/scape-core/closure'
 import { ensureDir, readJsonOrNull, safeJoin, writeJsonAtomic } from '../../../lib/atomic-fs.ts'
 import { HttpError } from '../../../lib/http.ts'
 
 export const CLOSURE_ID_RE = CLOSURE_ID
-export type { ClosureVersion }
+export type ClosureVersion = 1 | 2
 export type ClosureFilter = '1' | '2' | 'all'
 
 export type StoredExpressionSource = {
@@ -42,17 +42,9 @@ export type StoredExpression = {
   readonly sources?: readonly StoredExpressionSource[]
 }
 
-export function parseClosureId(id: string): { prefix: 'closure1' | 'closure2'; version: ClosureVersion; hex: string } {
-  const version = closureVersion(id)
-  if (version === undefined) {
-    throw new HttpError(400, 'Expression ID must be formatted as closure1:<64 hex> or closure2:<64 hex>.')
-  }
-  const prefix = version === 2 ? 'closure2' : 'closure1'
-  return {
-    prefix,
-    version,
-    hex: id.slice(`${prefix}:`.length),
-  }
+export function parseClosureId(id: string): { prefix: 'closure2'; version: ClosureVersion; hex: string } {
+  if (!CLOSURE_ID.test(id)) throw new HttpError(400, 'Expression ID must be formatted as closure2:<64 hex>.')
+  return { prefix: 'closure2', version: 2, hex: id.slice('closure2:'.length) }
 }
 
 export function closureHexOf(id: string): string {
@@ -173,7 +165,7 @@ export class ExpressionsRepo {
   }
 
   list(filter?: { closure?: ClosureFilter; repo?: string; entry?: string }): StoredExpression[] {
-    const closure = filter?.closure ?? '1'
+    const closure = filter?.closure ?? '2'
     const byId = new Map<string, StoredExpression>()
     if (closure === '1' || closure === 'all') {
       this.readDirRecords(this.v1Dir, byId)

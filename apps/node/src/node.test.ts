@@ -447,7 +447,7 @@ describe('xpscapes-node@1 hardened node service', () => {
     expect(opened.release.id).toBe(pub0.id)
     expect(opened.project).toBe(project)
 
-    // Shared expression closure1: IDs match borrow() bit-for-bit!
+    // Shared expression IDs match borrow() bit-for-bit!
     const expectedSwell = await borrow(pkg0.data, 'words/swell', { pin: pkg0.id })
     expect(pub0.expressions).toContain(expectedSwell.id)
     const exprRes = await fetch(`${node.url}/api/v1/expressions/${encodeURIComponent(expectedSwell.id)}`)
@@ -594,7 +594,7 @@ describe('xpscapes-node@1 hardened node service', () => {
   })
 
   it('stores and retrieves batch-authorized PQ vault ciphertext and envelopes with exact digest checks', async () => {
-    const aliceVaultKeys = generateVaultKeyPair('hybrid-mlkem1024-x25519@1')
+    const aliceVaultKeys = generateVaultKeyPair()
     const secret = new TextEncoder().encode('private family scape archive — zero plaintext on node')
     const sealed = sealVaultObject(secret, [aliceVaultKeys.publicKey])
 
@@ -944,14 +944,14 @@ describe('xpscapes-node@1 hardened node service', () => {
       return pkg
     }
 
-    // Repo 1 publishes glow.pal, legacy uppercase pulse.PAL, and standalone media assets/horn.wav
+    // Repo 1 publishes glow.pal, pulse.pal, and standalone media assets/horn.wav
     await publishRepoWithFiles(
       'shared-first',
       'project1:55555555555555555555555555555555',
       new Map([
         ['scape.pal', enc.encode('(scape "Shared First" :language 2)\n')],
         ['content/glow.pal', enc.encode('0.42\n')],
-        ['content/pulse.PAL', enc.encode('(* 0.5 0.5)\n')],
+        ['content/pulse.pal', enc.encode('(* 0.5 0.5)\n')],
         ['content/assets/horn.wav', fakeWav],
       ]),
     )
@@ -989,13 +989,13 @@ describe('xpscapes-node@1 hardened node service', () => {
     }
     expect(listSecond.expressions.some((e) => e.id === glow.id && e.repo === 'shared-first')).toBe(true)
 
-    // Seed a closure2: record on disk and verify default (?closure=1) keeps legacy 0.2.x listings pure closure1:
+    // Seed a closure2: record on disk. The default listing gives closure2: IDs.
     const v2Id = 'closure2:' + 'a'.repeat(64)
     const repoDirect = new ExpressionsRepo(node.dataDir)
     repoDirect.save({
       id: v2Id,
       closureVersion: 2,
-      ids: { 1: glow.id, 2: v2Id },
+      ids: { 2: v2Id },
       kind: 'expression',
       entry: 'glow',
       language: 2,
@@ -1011,10 +1011,10 @@ describe('xpscapes-node@1 hardened node service', () => {
       indexedAt: new Date().toISOString(),
     })
 
-    const legacyDefault = (await (await fetch(`${node.url}/api/v1/expressions?summary=1`)).json()) as {
+    const listedDefault = (await (await fetch(`${node.url}/api/v1/expressions?summary=1`)).json()) as {
       expressions: Array<{ id: string }>
     }
-    expect(legacyDefault.expressions.every((e) => e.id.startsWith('closure1:'))).toBe(true)
+    expect(listedDefault.expressions.every((e) => e.id.startsWith('closure2:'))).toBe(true)
 
     const v2Only = (await (await fetch(`${node.url}/api/v1/expressions?closure=2&summary=1`)).json()) as {
       expressions: Array<{ id: string }>
@@ -1037,7 +1037,7 @@ describe('xpscapes-node@1 hardened node service', () => {
 
   it('stores verified vaultKeyBinding beside identities and rejects unsigned or tampered creationProof during federation', async () => {
     // 1. Hardware-signed xpscapes-vault-key@1 card is verified, stored, served, and updatable on POST /api/v1/identities
-    const pair1 = generateVaultKeyPair('hybrid-mlkem1024-x25519@1')
+    const pair1 = generateVaultKeyPair()
     const makeBinding = (pair: ReturnType<typeof generateVaultKeyPair>, keyOverride?: TestKey) => {
       const x25519SpkiBase64 = encodeBase64(pair.publicKey.x25519Spki)
       const mlkemSpkiBase64 = encodeBase64(pair.publicKey.mlkemSpki)
@@ -1087,7 +1087,7 @@ describe('xpscapes-node@1 hardened node service', () => {
     expect(fetchedId.vaultKeyBinding?.recordBytesBase64).toBeTruthy()
 
     // Rotating PQ vault keypair updates vaultKeyBinding cleanly even with unchanged SSH key log
-    const pair2 = generateVaultKeyPair('hybrid-mlkem1024-x25519@1')
+    const pair2 = generateVaultKeyPair()
     expect(
       (
         await fetch(`${node.url}/api/v1/identities`, {

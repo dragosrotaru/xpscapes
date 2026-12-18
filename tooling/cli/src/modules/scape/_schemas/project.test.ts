@@ -7,8 +7,8 @@ const A = 'keylog1:' + '1'.repeat(64)
 const B = 'keylog1:' + '2'.repeat(64)
 
 /**
- * The expected IDs come from `computePolicyId` of the node (apps/node, commit f4aaf44). The tool and the node
- * must compute the same ID, or the node refuses each request for a repository.
+ * The expected IDs are fixed. The tool and the node must compute the same ID, or the node refuses each request
+ * for a repository.
  */
 describe('the ID of an ownership policy', () => {
   it('is the ID that the node computes for a policy with only owners and a threshold', () => {
@@ -30,11 +30,10 @@ describe('the ID of an ownership policy', () => {
     )
   })
 
-  it('is the ID of the shared async rule of the protocol package, and it did not change when the rule moved', async () => {
+  it('is the ID of the shared async rule of the protocol package', async () => {
     const C = 'keylog1:' + 'a'.repeat(64)
     const D = 'keylog1:' + 'b'.repeat(64)
     const E = 'keylog1:' + '0123456789abcdef'.repeat(4)
-    // These IDs come from the tool before it used the shared rule (commit a0c86c1).
     const fixed: [Parameters<typeof policyId>[0], string][] = [
       [{ owners: [C], threshold: 1 }, 'policy1:73a8cc76bdfa8c3e7aae3cfe56a225388d7084326bd5172e97bdd1798ddd988b'],
       [{ owners: [C, D], threshold: 2 }, 'policy1:6199ee48dcd40ac042104526a6fbad0db18ef230310628195dc7851430624606'],
@@ -69,12 +68,11 @@ const vectors = JSON.parse(
 }
 const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString('hex')
 
-describe('makePolicy for a policy of today', () => {
-  // The bytes and the IDs come from the code before the new fields (HEAD 1c0754e), run on these inputs.
+describe('makePolicy', () => {
   const C = 'keylog1:' + 'a'.repeat(64)
   const D = 'keylog1:' + 'b'.repeat(64)
 
-  it('makes the same record bytes and the same policy as before, with no new field', () => {
+  it('makes these record bytes and this policy, with no absent field', () => {
     const one = makePolicy({ owners: [C], threshold: 1 })
     expect(one).toEqual({
       id: 'policy1:73a8cc76bdfa8c3e7aae3cfe56a225388d7084326bd5172e97bdd1798ddd988b',
@@ -114,7 +112,7 @@ describe('readPolicy with the shared rules', () => {
     }
   })
 
-  it('gives the reason of the shared rules for a new field in a form that is not canonical', () => {
+  it('gives the reason of the shared rules for an optional field in a form that is not canonical', () => {
     const cases: [Record<string, unknown>, string][] = [
       [{ version: 1 }, 'A genesis policy has no version field.'],
       [{ version: 2 }, 'A policy with a version must have a chain.'],
@@ -141,7 +139,7 @@ describe('readPolicy with the shared rules', () => {
     expect(() => readPolicy({ id: policyId(content), ...changed })).toThrow('changed by hand')
   })
 
-  it('reads a project file whose policy has each new field', () => {
+  it('reads a project file whose policy has each optional field', () => {
     const content = {
       owners: [A, B],
       threshold: 2,

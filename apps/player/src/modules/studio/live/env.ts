@@ -33,9 +33,6 @@ export class LiveEnv {
     readonly version: Contract,
     readonly unsupported: readonly string[],
   ) {}
-  get language() {
-    return this.version.language
-  }
   get viewer(): boolean {
     return this.source.mode === 'viewer'
   }
@@ -45,7 +42,7 @@ export class LiveEnv {
     if (!edit && !this.trial) return
     this.revision++
     const previous = this.trial?.name
-    this.trial = edit ? { name: edit.name, form: parse(edit.after, { language: this.language }) } : undefined
+    this.trial = edit ? { name: edit.name, form: parse(edit.after) } : undefined
     if (previous && previous !== edit?.name) for (const listener of this.listeners) listener(previous)
     if (edit) for (const listener of this.listeners) listener(edit.name)
   }
@@ -151,7 +148,7 @@ export class LiveEnv {
       if (this.texts.get(name) === text) return
       this.texts.set(name, text)
       try {
-        const form = parse(text, { language: this.language })
+        const form = parse(text)
         if (name.startsWith('words/')) readDefinition(name, form)
         this.forms.set(name, form)
         this.faults.delete(name)

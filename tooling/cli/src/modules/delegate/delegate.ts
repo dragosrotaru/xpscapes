@@ -2,6 +2,7 @@ import { basename, dirname, join, resolve } from 'node:path'
 import {
   MAX_BYTES,
   PEOPLE_NAMESPACES,
+  XPSCAPES_APPLICATION,
   commitment,
   delegatedInput,
   encodePeopleRecord,
@@ -177,7 +178,7 @@ const grant: Command = async (argv, env) => {
   const entries = identity.state.entries.map(({ entry }) => entry)
   if (entries.some((entry) => entry.devices.includes(agent.line) || entry.next.includes(rotation)))
     throw new Failure('Use a separate key for an agent.')
-  // The check of a delegated statement asks no touch of the agent key and knows only the application "ssh:".
+  // The check of a delegated statement asks no touch of the agent key, so the agent key is a plain key.
   if (agent.type !== AGENT_TYPE)
     throw new Failure(`The agent key has the type ${agent.type}. Make a plain ${AGENT_TYPE} key for the agent.`)
 
@@ -264,6 +265,7 @@ const draft: Command = async (argv, env) => {
   const own = await verifySignature(agentSignature, input, {
     namespace: DRAFT_NAMESPACE,
     key: readPublicKey(key.line).blob,
+    application: XPSCAPES_APPLICATION,
     present: false,
   })
   if (own.status !== 'valid') throw new Failure(`The signature of ${key.path} is not good: ${own.reason}`)

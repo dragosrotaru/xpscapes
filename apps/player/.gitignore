@@ -1,3 +1,1 @@
 /dist/
-# Preserve untracked edits in checkouts that used the old live folder.
-/live/

@@ -154,28 +154,12 @@ describe.runIf(existsSync(app))('xpscapes borrow <closure ID> against the real n
         [first.record, second.record].map((file: string) => file.slice('statements/'.length)).toSorted(),
       )
 
-      // The same part by its closure2 ID. The node lists it only when the request asks for version 2. The tool
-      // compares it with the closure2 ID that it calculates here, and the record holds the version of today.
-      const second2 = await fetch(`${node.origin}/api/v1/expressions?closure=2&repo=${encodeURIComponent(repo)}`)
-      expect(second2.status).toBe(200)
-      const listed2 = ((await second2.json()) as { expressions: Listed[] }).expressions.find(
-        (item) => item.entry === 'picture',
-      )
-      expect(listed2?.id).toMatch(/^closure2:[0-9a-f]{64}$/)
-      expect(expressions.every((item) => item.id.startsWith('closure1:'))).toBe(true)
-      expect(await run(['borrow', listed2!.id, '--node', node.url, '--dry-run', '--json'], host), errors()).toBe(0)
-      expect(out()).toMatchObject({
-        reference: { mode: '@static', entry: 'picture', manifest: signed.manifest, closure: id },
-        added: [],
-        changed: [],
-      })
-      // A closure2 ID that the node does not have.
-      const wrong = listed2!.id.replace(/.$/, (last) => (last === '0' ? '1' : '0'))
-      expect(await run(['borrow', wrong, '--node', node.url], host)).toBe(1)
-      expect(errors()).toContain('The node has no expression with this ID.')
-
+      // The node lists closure2: IDs.
+      expect(id).toMatch(/^closure2:[0-9a-f]{64}$/)
+      expect(expressions.every((item) => item.id.startsWith('closure2:'))).toBe(true)
       // An ID that the node does not have.
-      expect(await run(['borrow', 'closure1:' + '0'.repeat(64), '--node', node.url], host)).toBe(1)
+      const wrong = id.replace(/.$/, (last) => (last === '0' ? '1' : '0'))
+      expect(await run(['borrow', wrong, '--node', node.url], host)).toBe(1)
       expect(errors()).toContain('The node has no expression with this ID.')
     } finally {
       await node.stop()

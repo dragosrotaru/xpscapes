@@ -1,5 +1,5 @@
 import { decodeRecord, encodeRecord, hex, recordId, type Value } from '../../release/_domain/record.ts'
-import { KEY_TYPES, readPublicKey, verifySignature, XPSCAPES_APPLICATIONS, type Policy } from './sshsig.ts'
+import { KEY_TYPES, readPublicKey, verifySignature, XPSCAPES_APPLICATION, type Policy } from './sshsig.ts'
 
 /**
  * The key log of a person: a chain of signed entries that says which device keys speak for the person.
@@ -89,7 +89,7 @@ function human(key: string): Policy {
   return {
     namespace: KEYLOG_NAMESPACE,
     key: readPublicKey(key).blob,
-    application: XPSCAPES_APPLICATIONS,
+    application: XPSCAPES_APPLICATION,
     present: true,
     verified: true,
   }

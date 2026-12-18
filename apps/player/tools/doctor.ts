@@ -1,5 +1,5 @@
 /**
- * XP Scapes host preflight doctor (`node harness/tools/doctor.ts [--json] [--strict]`).
+ * XP Scapes host preflight doctor (`node apps/player/tools/doctor.ts [--json] [--strict]`).
  * Checks runtime versions, CVE tool floors (Git >= 2.56.1, OpenSSH >= 10.5, Git LFS >= 3.8.1),
  * native Node PQC algorithms, and optional Rust conformance tooling.
  */

@@ -26,19 +26,7 @@ if (values.branches) {
     const [branch, head] = line.split(' ')
     const files = execFileSync(
       'git',
-      [
-        'ls-tree',
-        '-r',
-        '-z',
-        '--name-only',
-        head!,
-        '--',
-        'scape.pal',
-        'content',
-        'author',
-        'public/screens',
-        'harness/screens',
-      ],
+      ['ls-tree', '-r', '-z', '--name-only', head!, '--', 'scape.pal', 'content', 'author', 'public/screens'],
       { cwd: ROOT, encoding: 'utf8' },
     )
       .split('\0')

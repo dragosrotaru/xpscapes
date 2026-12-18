@@ -233,7 +233,7 @@ function performanceHost(env: LiveEnv, originals: ReadonlyMap<string, Bytes>, me
       const control = controls.find((item) => item.name === name)
       if (!control || !Number.isFinite(value)) throw Error('Invalid Mirage control.')
       control.value = unit(value)
-      env.set(name, print(control.value, env.language))
+      env.set(name, print(control.value))
       if (name.startsWith('level/')) engine?.setTrim(name.slice('level/'.length), control.value)
       else {
         sound = mix()
@@ -272,13 +272,7 @@ function performanceHost(env: LiveEnv, originals: ReadonlyMap<string, Bytes>, me
         entry('story', writeScore(story, index, guided))
         entry('tempo', String(scene.tempo))
         entry('band/drops', lead(notes, scene))
-        entry(
-          'palette/dusk',
-          print(
-            palette[scene.world].map((text) => ({ text })),
-            2,
-          ),
-        )
+        entry('palette/dusk', print(palette[scene.world].map((text) => ({ text }))))
         let title = decoder.decode(originals.get('scape.pal'))
         if (!guided) {
           for (const name of ['assets/intro.mp3', 'prelude/voice.pal', 'prelude/veil.pal', 'synth/veil.pal'])

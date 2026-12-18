@@ -1,19 +1,19 @@
 import { argumentsOf, definition, wordOf, type Lookup } from '../../lisp/_domain/words.ts'
 import { LAYER_NAMES } from '../../lisp/_domain/compile.ts'
 import { LAYERS, VOICES } from '@xpscapes/plugins'
-import { isList, parse, splitArguments, print, type Language, type Ast, type Span } from '../../lisp/_domain/parse.ts'
+import { isList, parse, splitArguments, print, type Ast, type Span } from '../../lisp/_domain/parse.ts'
 import { readBlock, type Parameter } from '@xpscapes/plugins/synthesis'
 
-export function sourceOf(text: string, language: Language = 1) {
+export function sourceOf(text: string) {
   const spans = new Map<string, Span>()
-  const form = parse(text, { language, spans })
+  const form = parse(text, { spans })
   function replace(path: string, literal: string) {
     const span = spans.get(path)!
     return text.slice(0, span.start) + literal + text.slice(span.end)
   }
   function change(path: string, value: number, key?: string) {
     const span = spans.get(path)!
-    const number = print(value, language)
+    const number = print(value)
     return key !== undefined
       ? text.slice(0, span.end - 1) + (key ? ' :' + key : '') + ' ' + number + text.slice(span.end - 1)
       : replace(path, number)

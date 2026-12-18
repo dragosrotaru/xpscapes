@@ -1,7 +1,6 @@
 /**
- * `xpscapes publish` the whole way against the REAL node. The node is not on this branch yet: give its app with
- * `XPSCAPES_NODE_APP=<path of apps/node/src/app.ts>`. Without it, and without `apps/node/src/app.ts` in this
- * repository, the test does not run.
+ * `xpscapes publish` the whole way against the REAL node: `apps/node/src/app.ts` of this repository, or the app
+ * that `XPSCAPES_NODE_APP=<path>` names. When that file is not there, the test does not run.
  *
  * The node runs in this process on 127.0.0.1, on a port that the system chooses. Each client call is
  * asynchronous, so that the node can answer.

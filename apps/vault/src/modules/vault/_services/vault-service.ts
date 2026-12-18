@@ -157,7 +157,7 @@ export class LocalVaultService {
     if (this.repo.readKeystore()) {
       throw new VaultHttpError(409, 'Vault keystore is already initialized. Unlock it instead.')
     }
-    const current = generateVaultKeyPair('hybrid-mlkem1024-x25519@1')
+    const current = generateVaultKeyPair()
     let created
     try {
       created = createEncryptedKeystore({
@@ -330,7 +330,7 @@ export class LocalVaultService {
     this.assertExistingSecret(ks, input.currentSecret)
 
     const previousKeyId = state.current.publicKey.id
-    const fresh = generateVaultKeyPair('hybrid-mlkem1024-x25519@1')
+    const fresh = generateVaultKeyPair()
     const nextRetired = [state.current, ...state.retired]
     const nextKs = reencryptKeystorePayload(ks, state.masterKey, {
       current: serializeKeyPair(fresh),

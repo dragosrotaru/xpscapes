@@ -192,7 +192,7 @@ async function verify(args: Args, env: Env, json: boolean): Promise<number> {
 
   // A release under other owners never follows a release that this person accepted.
   const stored = readCheckpoint(env.home, trust.project, trust.branch)
-  if (stored?.policy !== undefined && stored.policy !== trust.policy.id) throw invalid(POLICY_CHANGED)
+  if (stored && stored.policy !== trust.policy.id) throw invalid(POLICY_CHANGED)
   const checkpoint = newer(stored, trust.checkpoint)
   const trustText = JSON.stringify(trustToJson({ ...trust, ...(checkpoint ? { checkpoint } : {}) }))
 
@@ -218,8 +218,7 @@ async function verify(args: Args, env: Env, json: boolean): Promise<number> {
       // The reader cannot tell this from a signature of a stranger, so the hint does not say that it is so.
       const hint = /newer version of the ownership policy/.test(text)
         ? // Anyone whose key log the reader holds can write a higher version, so the hint does not say that it is so.
-          ' The release says that the owners changed the ownership policy. This version of the tool cannot check ' +
-          'such a change yet.'
+          ' The release says that the owners changed the ownership policy. The tool cannot check such a change.'
         : !/head of the key log|copy of the key log/.test(text)
           ? ''
           : trustPath === undefined

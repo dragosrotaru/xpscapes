@@ -179,9 +179,7 @@ export function inspector(env: LiveEnv, signals?: Scope['signals']) {
     destinations.replaceChildren()
     rows.length = 0
     const next =
-      active && proposal
-        ? inspect({ ...texts, [proposal.name]: proposal.after }, clock, env.fileNames(), env.language)
-        : undefined
+      active && proposal ? inspect({ ...texts, [proposal.name]: proposal.after }, clock, env.fileNames()) : undefined
     for (const c of controls) {
       const trial = next?.entries[c.entry]?.controls.find((f) => f.id === c.id)
       const row = route(
@@ -258,7 +256,7 @@ export function inspector(env: LiveEnv, signals?: Scope['signals']) {
     if (!field || busy || !Number.isFinite(n)) return
     try {
       if (!proposal && !points) clock = { ...signals }
-      const plan = propose(texts, field.id, n, shared ? 'shared' : 'local', clock, env.language)
+      const plan = propose(texts, field.id, n, shared ? 'shared' : 'local', clock)
       if (points) {
         const step = Math.max(1, Math.round(((performance.now() - started) * tempo) / 15000))
         const bar = Math.min(96, step) / 16
@@ -280,9 +278,9 @@ export function inspector(env: LiveEnv, signals?: Scope['signals']) {
     if (!field) return
     try {
       if (points) {
-        const after = sourceOf(texts[field.entry]!, env.language).replace('', gesture(points))
+        const after = sourceOf(texts[field.entry]!).replace('', gesture(points))
         points = undefined
-        present(describeChange(texts, inventory, field.entry, after, clock, env.language))
+        present(describeChange(texts, inventory, field.entry, after, clock))
         output.textContent = 'Take ready · restart playback to hear it from bar zero.'
         return
       }
@@ -311,7 +309,7 @@ export function inspector(env: LiveEnv, signals?: Scope['signals']) {
     const forms = new Map(Object.keys(texts).map((name) => [name, env.form(name)]))
     saved = (name) => forms.get(name)
     clock = { ...signals }
-    inventory = inspect(texts, clock, env.fileNames(), env.language)
+    inventory = inspect(texts, clock, env.fileNames())
     const fields = controlsOf(inventory).filter(
       (c) => c.current !== undefined && (c.timing !== 'input' || c.entry.startsWith('control/')),
     )

@@ -1,10 +1,8 @@
-import type { Language } from '../../lisp/_domain/parse.ts'
 import { check, grammar, MAX_RESPONSE_BYTES, type Target } from './grammar.ts'
 
 export type Request = {
   prompt: string
   schema: ReturnType<typeof grammar>['schema']
-  language: Language
   target: Target
 }
 export type Model = { respond(request: Request): Promise<string> }
@@ -30,8 +28,8 @@ export function stream(infer: (request: Request) => AsyncIterable<Uint8Array>): 
 }
 
 /** A checked proposal. The person who receives it decides whether to write the entry. */
-export async function generate(model: Model, prompt: string, target: Target, language: Language) {
-  const { schema } = grammar(target, language)
-  const raw = await model.respond({ prompt, target, language, schema })
-  return check(raw, target, language)
+export async function generate(model: Model, prompt: string, target: Target) {
+  const { schema } = grammar(target)
+  const raw = await model.respond({ prompt, target, schema })
+  return check(raw, target)
 }

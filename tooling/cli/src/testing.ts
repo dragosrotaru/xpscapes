@@ -129,10 +129,9 @@ export function addContact(home: string, identity: Identity): void {
     file,
     jsonText({
       person: identity.config.person,
-      label: identity.config.label,
-      keylog: logToJson(identity.log),
-      mets: [],
-      discoveries: [],
+      personHex: identity.config.person.slice('keylog1:'.length),
+      displayName: identity.config.label,
+      log: logToJson(identity.log),
     }),
   )
 }

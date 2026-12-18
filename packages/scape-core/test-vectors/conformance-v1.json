@@ -1,27 +1,11 @@
 [
   {
-    "name": "y_legacy",
-    "language": 1,
-    "input": "1e-7",
-    "expected": "1e-7"
-  },
-  {
     "name": "y_exponent",
-    "language": 2,
     "input": "1e-7",
     "expected": 1e-7
   },
   {
-    "name": "y_slash",
-    "language": 1,
-    "input": "\"a\\nb\"",
-    "expected": {
-      "text": "a\\nb"
-    }
-  },
-  {
     "name": "y_escape",
-    "language": 2,
     "input": "\"a\\nb\"",
     "expected": {
       "text": "a\nb"
@@ -29,7 +13,6 @@
   },
   {
     "name": "y_quote",
-    "language": 2,
     "input": "\"say \\\"yes\\\"\"",
     "expected": {
       "text": "say \"yes\""
@@ -37,7 +20,6 @@
   },
   {
     "name": "y_text",
-    "language": 2,
     "input": "(x \"x\" \"🌀\")",
     "expected": [
       "x",
@@ -51,25 +33,21 @@
   },
   {
     "name": "n_unknown_escape",
-    "language": 2,
     "input": "\"\\r\"",
     "stage": "parse"
   },
   {
     "name": "n_overflow",
-    "language": 2,
     "input": "1e9999",
     "stage": "parse"
   },
   {
     "name": "n_extra",
-    "language": 1,
     "input": "(a) (b)",
     "stage": "parse"
   },
   {
     "name": "i_sample_rate",
-    "language": 1,
     "input": "sample-rate",
     "profiles": {
       "studio": 48000,

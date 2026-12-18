@@ -123,7 +123,7 @@ if (import.meta.main) {
   const { positionals, values } = parseArgs({ allowPositionals: true, options: { store: { type: 'string' } } })
   const [mode, input, output] = positionals
   if ((mode !== 'pack' && mode !== 'restore') || !input || !output || !values.store || positionals.length !== 3)
-    throw Error('Usage: node harness/tools/assets.ts pack|restore <input> <new-folder> --store <folder>')
+    throw Error('Usage: node apps/player/tools/assets.ts pack|restore <input> <new-folder> --store <folder>')
   const result = await transfer(mode, resolve(input), resolve(output), resolve(values.store))
   process.stdout.write(JSON.stringify(result) + '\n')
 }

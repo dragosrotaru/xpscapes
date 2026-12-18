@@ -59,7 +59,8 @@ const OPTIONAL = ['version', 'chain', 'requiredSuites', 'requireAttested', 'requ
 /**
  * Reads a policy with the shared rules of the protocol package (`policyProblem`). The ID must be the hash of the
  * content: a policy whose owners or threshold were changed by hand keeps an ID that releases name, and would pass
- * for the old policy. The tool reads each field of the shared rules, but it writes none of the new ones yet.
+ * for the old policy. The tool reads each field of the shared rules. It writes only `owners`, `threshold` and
+ * `requiredSuites`.
  */
 export function readPolicy(input: unknown): OwnerPolicy {
   const p = record(input, ['id', 'owners', 'threshold'], OPTIONAL)
@@ -70,7 +71,7 @@ export function readPolicy(input: unknown): OwnerPolicy {
     for (const suite of list(p.requiredSuites, 'requiredSuites', 4))
       if (typeof suite !== 'string' || !(KEY_TYPES as readonly string[]).includes(suite))
         throw Error('A required suite is not a known key type.')
-  // The order of the fields is the order that the tool wrote before, so a policy of today gives the same file.
+  // The fields go into the file in this order: owners, threshold, then the optional fields in the order of OPTIONAL.
   const content: Omit<OwnerPolicy, 'id'> = { owners, threshold }
   const copy = content as Record<string, unknown>
   for (const key of OPTIONAL)

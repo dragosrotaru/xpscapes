@@ -13,7 +13,7 @@ const read = (x: Ast | undefined) => (x !== undefined && isText(x) ? x.text : un
 
 /** A story is data in the Scape language. Opening it never loads a program. */
 export function readScore(text: string) {
-  const form = parse(text, { language: 2 })
+  const form = parse(text)
   if (!isList(form) || read(form[0]) !== version) throw Error('Choose an XP story.')
   const index = form[2]
   const mode = read(form[3])
@@ -32,25 +32,13 @@ export function readScore(text: string) {
 export function writeScore(story: Story, index: number, guided = false) {
   const { title, scenes } = validate(story)
   if (!Number.isInteger(index) || !scenes[index]) throw Error('Invalid opening scene.')
-  return print(
-    [
-      words(version),
-      words(title),
-      index,
-      ...(guided ? [words('guided')] : []),
-      ...scenes.map((s) => [
-        words(s.title),
-        words(s.line),
-        words(s.world),
-        s.tempo,
-        s.light,
-        s.pulse,
-        s.space,
-        s.melody,
-      ]),
-    ],
-    2,
-  )
+  return print([
+    words(version),
+    words(title),
+    index,
+    ...(guided ? [words('guided')] : []),
+    ...scenes.map((s) => [words(s.title), words(s.line), words(s.world), s.tempo, s.light, s.pulse, s.space, s.melody]),
+  ])
 }
 
 // Replace only the notes of the lead. The patch, effects and performance expressions stay intact.
@@ -60,7 +48,7 @@ export function lead(source: Ast, scene: Scene) {
   if (pos < 1) throw Error('Missing notes.')
   const next = [...source]
   next[pos + 1] = scene.melody.map((n) => (n === -1 ? '.' : n))
-  return print(next, 2)
+  return print(next)
 }
 
 export const palette = {

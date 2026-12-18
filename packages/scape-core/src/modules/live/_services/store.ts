@@ -199,7 +199,7 @@ function makeDir(path: string) {
   if (!lstatSync(path).isDirectory()) throw new Error(NOT_PLAIN)
 }
 
-/** A media file with the same folder and base name, with any letter case of the extension. */
+/** A media file with the same folder and base name. An extension is lower case. */
 function hasMedia(path: string) {
   const base = basename(path, EXTENSION)
   let items: string[]
@@ -210,11 +210,7 @@ function hasMedia(path: string) {
   }
   return items.some((item) => {
     const extension = extname(item)
-    return (
-      extension !== '' &&
-      item.slice(0, -extension.length) === base &&
-      Object.hasOwn(FILE_TYPES, extension.toLowerCase())
-    )
+    return extension !== '' && item.slice(0, -extension.length) === base && Object.hasOwn(FILE_TYPES, extension)
   })
 }
 

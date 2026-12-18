@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { dockerArgs, sandbox } from './sandbox.mjs'
+import { docker, dockerArgs, sandbox } from './sandbox.mjs'
 import { checkReview, profile } from './review.mjs'
 
 const cli = join(import.meta.dirname, 'team.mjs')
@@ -79,6 +79,20 @@ test('only a complete commit is sent to the runner and each run gets a fresh nam
     false,
   )
   assert.deepEqual(args.slice(-3), ['node', '-e', 'console.log("a; b")'])
+})
+
+test('the runner refuses a commit with no apps/player before it starts Docker', async (t) => {
+  const { dir, git } = fixture(t)
+  mkdirSync(join(dir, 'harness'))
+  writeFileSync(join(dir, 'harness/package.json'), '{}\n')
+  writeFileSync(join(dir, 'package.json'), '{}\n')
+  git('add', 'harness/package.json', 'package.json')
+  git('commit', '-qm', 'A player outside apps/')
+  const revision = git('rev-parse', 'HEAD')
+  const cwd = process.cwd()
+  process.chdir(dir)
+  t.after(() => process.chdir(cwd))
+  await assert.rejects(docker.run({ name: 'unused', revision, timeout: 1, command: [] }), /The commit has no player\./)
 })
 
 test('forged labels, ambiguous identities and option injection fail before network access', (t) => {

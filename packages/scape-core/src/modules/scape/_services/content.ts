@@ -47,7 +47,8 @@ export function readContent(root = CONTENT) {
         continue
       }
       if (!item.isFile()) continue
-      const extension = extname(path).toLowerCase()
+      // An extension is lower case: `x.PAL` and `horn.WAV` are not an entry or a media file.
+      const extension = extname(path)
       if (extension !== EXTENSION && !Object.hasOwn(FILE_TYPES, extension)) continue
       const name = relative(root, path).split(sep).join('/').slice(0, -extension.length)
       if (!NAME.test(name)) continue

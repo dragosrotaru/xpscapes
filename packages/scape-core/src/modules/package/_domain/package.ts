@@ -24,7 +24,7 @@ export function fileRole(path: string) {
     throw Error('Invalid package path.')
   if (path === 'scape.pal') return 'header'
   if (path === 'book.txt') return 'book'
-  if (/^statements\/[a-z0-9_-]+\.(cbor|stmt|json)$/.test(path)) return 'statement'
+  if (/^statements\/[a-z0-9_-]+\.json$/.test(path)) return 'statement'
   if (/^public\/screens\/[a-z0-9_-]+\/.+\.(html|css|js|png|jpg|jpeg|gif|webp|wav|mp3|woff2)$/.test(path))
     return 'program'
   if (path.startsWith('content/')) {
@@ -38,7 +38,7 @@ export function fileRole(path: string) {
 }
 function entryName(path: string) {
   const dot = path.lastIndexOf('.')
-  return { name: path.slice('content/'.length, dot), ext: path.slice(dot).toLowerCase() }
+  return { name: path.slice('content/'.length, dot), ext: path.slice(dot) }
 }
 
 function check(entries: unknown): asserts entries is Entry[] {

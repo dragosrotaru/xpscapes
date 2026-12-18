@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { keyLine } from '@xpscapes/protocol/keylog'
-import { readPublicKey, verifySignature, XPSCAPES_APPLICATIONS } from '@xpscapes/protocol/sshsig'
+import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
 import { resolveSshKeygen } from './host-bins.ts'
 
 export type SignedResult = {
@@ -37,7 +37,7 @@ export const opensshSigner: SignerAdapter = {
       const verified = await verifySignature(signature, bytes, {
         namespace,
         key: readPublicKey(pubLine).blob,
-        application: XPSCAPES_APPLICATIONS,
+        application: XPSCAPES_APPLICATION,
         present: true,
         verified: true,
       })

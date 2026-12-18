@@ -2,7 +2,7 @@
 
 To open a local package in your browser, go to [Explorer](https://xpscapes.com/explore). You can inspect parts and download your edits there.
 
-For an offline copy, build the viewer from a trusted copy of the harness. Run these commands from the project root.
+For an offline copy, build the viewer from a trusted copy of the player. Run these commands from the project root.
 
 ```sh
 pnpm --dir apps/player viewer
@@ -32,7 +32,7 @@ node apps/player/tools/package.ts verify night.scape night.proof.json my-trust.j
 Create a JSON file outside the work. List each path that you want to share. Use paths from the root of the selected checkout. For example, a small Scape can have this list.
 
 ```json
-["scape.pal", "content/picture.pal", "content/scene.pal", "content/scene/sky.pal", "statements/idea.cbor"]
+["scape.pal", "content/picture.pal", "content/scene.pal", "content/scene/sky.pal", "statements/idea.json"]
 ```
 
 ```sh
@@ -43,7 +43,7 @@ node apps/player/tools/package.ts check night.scape
 The first command prints the manifest digest. To compare the file with that value later, add it after the file name in the second command. The check lists the selected paths and the programs. The writer refuses to overwrite a file.
 
 - Review the list and the contents. An explicitly selected file can contain private text. The writer never searches Git history or adds a missing dependency.
-- Select `scape.pal` and the needed entries and media under `content/`. For a text work instead, select a UTF-8 `book.txt`. Either can include individual public records under `statements/` with a `.cbor`, `.stmt` or `.json` suffix. The viewer offers these records as downloads.
+- Select `scape.pal` and the needed entries and media under `content/`. For a text work instead, select a UTF-8 `book.txt`. Either can include individual public records under `statements/` with a `.json` suffix. The viewer offers these records as downloads.
 - A screen needs its own selection under `public/screens/<name>/`. The viewer opens it only after a click. It supports simple HTML, a local style sheet, local PNG files and one script with a digest that the host reviewed. An unsupported screen stays closed. A package cannot add a trusted script.
 - The local format accepts up to 8192 paths, 64 KiB per entry, 2 MiB of manifest data and 256 MiB total. It reads the package into memory. A screen has a separate 32 MiB limit.
 

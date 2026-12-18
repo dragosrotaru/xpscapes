@@ -9,13 +9,13 @@ export type Edit = ReturnType<typeof editEntry>
 /** The current source and spans move together. An external edit invalidates old event handlers. */
 export function editEntry(env: LiveEnv, name: string, fallback = '') {
   let text = env.text(name)
-  let source = sourceOf(text ?? fallback, env.language)
+  let source = sourceOf(text ?? fallback)
   let structural = false
   const current = () => !structural && env.text(name) === text
   function write(next: string) {
     if (!current()) return
     const trimmed = next.trim()
-    source = sourceOf(trimmed, env.language)
+    source = sourceOf(trimmed)
     text = trimmed
     env.set(name, trimmed)
   }
@@ -118,7 +118,7 @@ export function tree(edit: Edit, open: Open | undefined, value: Ast = edit.form(
     input.value = value.text
     input.addEventListener('change', () => {
       try {
-        edit.replace(path, print({ text: input.value }, edit.env.language))
+        edit.replace(path, print({ text: input.value }))
       } catch {
         input.value = value.text
       }
@@ -130,7 +130,7 @@ export function tree(edit: Edit, open: Open | undefined, value: Ast = edit.form(
     input.size = Math.max(1, value.length)
     input.addEventListener('change', () => {
       try {
-        if (parse(input.value, { language: edit.env.language }) === input.value) {
+        if (parse(input.value) === input.value) {
           edit.symbol(path, input.value)
           return
         }

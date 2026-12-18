@@ -13,7 +13,7 @@ import {
   type Release,
   type ReleaseSignature,
 } from '@xpscapes/protocol/release'
-import { readPublicKey, verifySignature, XPSCAPES_APPLICATIONS } from '@xpscapes/protocol/sshsig'
+import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
 import { MAX_BYTES, pack, unpack } from '@xpscapes/scape-core/package'
 import { openRelease } from '@xpscapes/scape-core/proof'
 import { readContent } from '@xpscapes/scape-core/scape/content'
@@ -477,7 +477,7 @@ export class ScapesPublishService {
       const sigCheck = await verifySignature(signed.signature, bytes, {
         namespace,
         key: readPublicKey(normalizedKey).blob,
-        application: XPSCAPES_APPLICATIONS,
+        application: XPSCAPES_APPLICATION,
         present: true,
         verified: true,
       })

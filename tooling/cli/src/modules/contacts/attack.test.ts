@@ -234,7 +234,7 @@ describe('a contact file that someone changed by hand', () => {
     expect(shown).toBe(shownInList && listed)
   })
 
-  it('refuses the log of another person in a file, a link in place of a file, and logs that do not agree', async () => {
+  it('refuses the log of another person in a file, and a link in place of a file', async () => {
     const stranger = testEnv()
     try {
       const them = await makeIdentity(stranger)
@@ -243,13 +243,6 @@ describe('a contact file that someone changed by hand', () => {
       expect(await mine('contact', 'show', you.config.person)).toBe(1)
       expect(await mine('contact', 'add', theirLog(), '--person', you.config.person, '--name', 'You')).toBe(1)
       t.takeErr()
-      // The log in `log` and an older form in `keylog` of another person.
-      writeFileSync(
-        file(),
-        JSON.stringify({ displayName: 'You', log: logToJson(you.log), keylog: logToJson(them.log) }),
-      )
-      expect(await mine('contact', 'show', you.config.person)).toBe(1)
-      expect(t.takeErr()).toContain('do not agree')
       // A link in place of the file.
       const elsewhere = join(t.dir, 'elsewhere.json')
       writeFileSync(elsewhere, JSON.stringify({ displayName: 'You', log: logToJson(you.log) }))

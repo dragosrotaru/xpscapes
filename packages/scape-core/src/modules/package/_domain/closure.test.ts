@@ -3,16 +3,8 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { decodeCanonical, domainSha256, readCanonicalRecord } from '@xpscapes/protocol/canonical'
 import { closure, inspect } from '../../scape/_domain/inspect.ts'
-import { closureText, type Texts } from '../../scape/_domain/resolve.ts'
-import {
-  CLOSURE_ID,
-  closureBytes,
-  closureId,
-  closureIds,
-  closureVersion,
-  WRITE_VERSION,
-  type ClosureInput,
-} from './closure.ts'
+import type { Texts } from '../../scape/_domain/resolve.ts'
+import { CLOSURE_ID, closureBytes, closureId, type ClosureInput } from './closure.ts'
 import { independentFaults } from '../../../../conformance/closure/independent.ts'
 import { pack } from './package.ts'
 import { borrow } from './reuse.ts'
@@ -22,11 +14,10 @@ type Vector = {
   name: string
   entry: string
   files: Record<string, File>
-  closure1: string
   closure2: string
   bytes: string
 }
-type Relation = { a: string; b: string; closure1: 'equal' | 'different'; closure2: 'equal' | 'different' }
+type Relation = { a: string; b: string; closure2: 'equal' | 'different' }
 
 const body = (file: File) =>
   'text' in file ? new TextEncoder().encode(file.text) : new Uint8Array(Buffer.from(file.base64, 'base64'))
@@ -44,7 +35,6 @@ function input(root: string, extension = 'wav', digest: string | null = sha): Cl
     root,
     closure: closure(inspect(texts, {}, files), root, files),
     texts,
-    language: 1,
     files: { 'assets/horn': { digest, extension } },
   }
 }
@@ -56,32 +46,22 @@ function lone(text: string): ClosureInput {
     root: 'control/light',
     closure: closure(inspect(all, {}, []), 'control/light', []),
     texts: all,
-    language: 1,
     files: {},
   }
 }
 
 describe('the closure ID', () => {
-  it('knows two versions and writes version 1 today', () => {
-    expect(WRITE_VERSION).toBe(1)
-    expect(closureVersion('closure1:' + 'a'.repeat(64))).toBe(1)
-    expect(closureVersion('closure2:' + 'a'.repeat(64))).toBe(2)
-    for (const value of ['closure3:' + 'a'.repeat(64), 'closure2:' + 'A'.repeat(64), 'closure1:', 7, undefined])
-      expect(closureVersion(value)).toBeUndefined()
-    expect(CLOSURE_ID.exec('closure2:' + 'b'.repeat(64))?.[1]).toBe('2')
+  it('has one form', () => {
+    expect(CLOSURE_ID.test('closure2:' + 'a'.repeat(64))).toBe(true)
+    for (const value of ['closure:' + 'a'.repeat(64), 'closure3:' + 'a'.repeat(64), 'closure2:' + 'A'.repeat(64)])
+      expect(CLOSURE_ID.test(value)).toBe(false)
+    expect(CLOSURE_ID.test('closure2:')).toBe(false)
   })
 
-  it('keeps version 1 as the plain SHA-256 of closureText', async () => {
-    const part = input('play/horn')
-    const text = closureText(part.closure, texts, { language: 1, fileIds: { 'assets/horn': sha } })
-    expect(await closureId(1, part)).toBe('closure1:' + createHash('sha256').update(text).digest('hex'))
-    expect(await closureId(1, input('play/horn', 'mp3'))).toBe(await closureId(1, part))
-  })
-
-  it('hashes the csexp1 record of version 2 with its own domain', async () => {
+  it('hashes the csexp1 record with its own domain', async () => {
     const part = input('play/horn')
     const bytes = closureBytes(part)
-    expect(await closureId(2, part)).toBe('closure2:' + (await domainSha256('xpscapes:closure2', bytes)))
+    expect(await closureId(part)).toBe('closure2:' + (await domainSha256('xpscapes:closure2', bytes)))
     const { fields } = readCanonicalRecord(decodeCanonical(bytes), 'closure')
     expect([...fields.keys()]).toEqual([
       'capabilities',
@@ -108,16 +88,13 @@ describe('the closure ID', () => {
         },
       ],
     })
-    expect(await closureIds(part)).toEqual({ 1: await closureId(1, part), 2: await closureId(2, part) })
   })
 
-  it('binds the root and the extension in lower case in version 2 only', async () => {
-    const wav = await closureIds(input('play/horn'))
-    expect((await closureIds(input('play/horn', '.WAV')))[2]).toBe(wav[2])
-    expect((await closureIds(input('play/horn', 'mp3')))[2]).not.toBe(wav[2])
-    const unknown = await closureIds(input('play/horn', 'wav', null))
-    expect(unknown[1]).not.toBe(wav[1])
-    expect(unknown[2]).not.toBe(wav[2])
+  it('binds the root, the extension and the digest', async () => {
+    const wav = await closureId(input('play/horn'))
+    expect(await closureId(input('play/horn', '.wav'))).toBe(wav)
+    expect(await closureId(input('play/horn', 'mp3'))).not.toBe(wav)
+    expect(await closureId(input('play/horn', 'wav', null))).not.toBe(wav)
   })
 
   it('refuses an input that does not describe one closure', async () => {
@@ -125,24 +102,19 @@ describe('the closure ID', () => {
     expect(() => closureBytes({ ...part, root: 'band/pad' })).toThrow(/root/)
     expect(() => closureBytes({ ...part, files: {} })).toThrow(/file record/)
     expect(() => closureBytes(input('play/horn', 'w.av'))).toThrow(/extension/)
+    expect(() => closureBytes(input('play/horn', 'WAV'))).toThrow(/extension/)
     expect(() => closureBytes({ ...part, texts: {} })).toThrow(/no text/)
-    await expect(closureId(1, { ...part, root: 'band/pad' })).rejects.toThrow(/root/)
-    await expect(closureId(3 as 1, part)).rejects.toThrow(/version/)
+    await expect(closureId({ ...part, root: 'band/pad' })).rejects.toThrow(/root/)
   })
 
-  it('gives no version 2 ID to a part with a text that does not read', async () => {
-    // Version 1 gives a text that does not read the form "text:" and the text. A word can print as the same
-    // form, so the empty text and the word text: share one closure1. Version 2 must not repeat that.
-    expect(await closureId(1, lone(''))).toBe(await closureId(1, lone('text:')))
-    await expect(closureId(2, lone(''))).rejects.toThrow(/does not read/)
-    await expect(closureIds(lone(''))).rejects.toThrow(/does not read/)
-    expect(await closureId(2, lone('text:'))).toMatch(/^closure2:[0-9a-f]{64}$/)
-    // A context entry with a fault stops version 2 too.
+  it('gives no ID to a part with a text that does not read', async () => {
+    await expect(closureId(lone(''))).rejects.toThrow(/does not read/)
+    expect(await closureId(lone('text:'))).toMatch(CLOSURE_ID)
+    // A context entry that does not read stops the ID too.
     const band: Texts = { 'band/pad': '(synth (osc saw) :notes (0 3 5))', tempo: '(' }
     const needs = closure(inspect(band, {}, []), 'band/pad', [])
     expect(needs.context).toContain('tempo')
-    const withContext: ClosureInput = { root: 'band/pad', closure: needs, texts: band, language: 1, files: {} }
-    expect(await closureId(1, withContext)).toMatch(/^closure1:/)
+    const withContext: ClosureInput = { root: 'band/pad', closure: needs, texts: band, files: {} }
     expect(() => closureBytes(withContext)).toThrow('The entry tempo does not read.')
   })
 })
@@ -159,7 +131,7 @@ describe('the conformance vectors', () => {
   it.each(vectors)('gives the fixed IDs and bytes for $name', async (vector) => {
     const item = await pack(new Map(Object.entries(vector.files).map(([name, file]) => [name, body(file)])))
     const part = await borrow(item.data, vector.entry, { pin: item.id })
-    expect(part.ids).toEqual({ 1: vector.closure1, 2: vector.closure2 })
+    expect(part.id).toBe(vector.closure2)
     const bytes = new Uint8Array(Buffer.from(vector.bytes, 'hex'))
     expect('closure2:' + (await domainSha256('xpscapes:closure2', bytes))).toBe(vector.closure2)
   })
@@ -184,6 +156,7 @@ describe('the conformance vectors', () => {
       Buffer.concat([Buffer.from('('), atom('k', key), value, Buffer.from(')')])
     const at = latin.indexOf('(2:kv')
     const rules = latin.indexOf('(6:krules')
+    const language = latin.indexOf('(9:klanguage')
     const changed: [string, Buffer, RegExp][] = [
       // The field v twice, at the end.
       ['v twice', Buffer.concat([bytes.subarray(0, -1), field('v', two), Buffer.from(')')]), /not after the key v/],
@@ -203,7 +176,18 @@ describe('the conformance vectors', () => {
         ]),
         /rules is not a whole number/,
       ],
+      // The language 1 in place of 2.
+      [
+        'language 1',
+        Buffer.concat([
+          bytes.subarray(0, language),
+          field('language', Buffer.concat([Buffer.from('9:i'), Buffer.from([0, 0, 0, 0, 0, 0, 0, 1])])),
+          bytes.subarray(latin.indexOf(')', language) + 1),
+        ]),
+        /language is not 2/,
+      ],
     ]
+    expect(language).toBeGreaterThan(0)
     expect(at).toBeGreaterThan(0)
     expect(rules).toBeGreaterThan(0)
     for (const [name, other, fault] of changed) {
@@ -217,11 +201,10 @@ describe('the conformance vectors', () => {
 
   it('holds each relation between two vectors', () => {
     const byName = new Map(vectors.map((vector) => [vector.name, vector]))
-    expect(relations.length).toBeGreaterThanOrEqual(8)
+    expect(relations.length).toBeGreaterThanOrEqual(6)
     for (const relation of relations) {
       const a = byName.get(relation.a)!
       const b = byName.get(relation.b)!
-      expect(a.closure1 === b.closure1, relation.a + ' ' + relation.b).toBe(relation.closure1 === 'equal')
       expect(a.closure2 === b.closure2, relation.a + ' ' + relation.b).toBe(relation.closure2 === 'equal')
     }
   })

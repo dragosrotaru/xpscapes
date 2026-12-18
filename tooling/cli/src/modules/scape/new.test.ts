@@ -83,7 +83,6 @@ describe('xpscapes new <folder>', () => {
     expect(result).toMatchObject({
       folder,
       title: 'My First Scape',
-      language: 1,
       branch: 'branch1:main',
       repo: 'my-first-scape.git',
       policy: null,
@@ -95,9 +94,9 @@ describe('xpscapes new <folder>', () => {
     )
     expect(header(readFileSync(join(folder, 'scape.pal'), 'utf8'))).toMatchObject({
       title: 'My First Scape',
-      language: 1,
+      language: 2,
     })
-    expect(readFileSync(join(folder, 'scape.pal'), 'utf8')).toBe('(scape "My First Scape")\n')
+    expect(readFileSync(join(folder, 'scape.pal'), 'utf8')).toBe('(scape "My First Scape" :language 2)\n')
     for (const [path, text] of Object.entries(STARTER))
       expect(readFileSync(join(folder, 'content', path), 'utf8')).toBe(text)
     expect(readFileSync(join(folder, '.gitignore'), 'utf8')).toBe('releases/*.scape\n.DS_Store\n.scape-live/\n')
@@ -190,15 +189,12 @@ describe('xpscapes new <folder>', () => {
     expect(await run('ok', '--title', 'x'.repeat(100), '--no-git')).toBe(0)
   })
 
-  it('writes language 2 when asked, and refuses another language', async () => {
-    expect(await run('two', '--language', '2', '--no-git', '--json')).toBe(0)
-    expect(json().language).toBe(2)
-    const source = readFileSync(join(t.dir, 'two', 'scape.pal'), 'utf8')
-    expect(source).toBe('(scape "Two" :language 2)\n')
-    expect(header(source).language).toBe(2)
+  it('makes a Scape that packs, and takes no --language', async () => {
+    expect(await run('two', '--no-git', '--json')).toBe(0)
+    expect(json()).not.toHaveProperty('language')
     expect(await start(['pack'], { ...t.env, cwd: join(t.dir, 'two') })).toBe(0)
     expect(errors()).toBe('')
-    expect(await run('three', '--language', '3')).toBe(2)
+    expect(await run('three', '--language', '2')).toBe(2)
     expect(existsSync(join(t.dir, 'three'))).toBe(false)
   })
 
@@ -284,7 +280,6 @@ describe('xpscapes new --here', () => {
     expect(result).toMatchObject({
       folder: scape,
       title: 'Old Song',
-      language: 2,
       repo: 'old-song.git',
       state: 'written',
     })

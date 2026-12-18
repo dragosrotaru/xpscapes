@@ -262,10 +262,16 @@ describe('a key file', () => {
       line: hardwareLine('ssh:xpscapes'),
     })
     expect(() => readKeyLine(hardwareLine('ssh:elsewhere'), 'the key')).toThrow('application=ssh:xpscapes')
+    // The default application of OpenSSH is not the application of the tool.
+    expect(() => readKeyLine(hardwareLine('ssh:'), 'the key')).toThrow(
+      'The tool takes only a hardware key for the application ssh:xpscapes. Make one with ssh-keygen -O application=ssh:xpscapes.',
+    )
+    // The application comes from the key file: the message shows it in plain form.
+    expect(() => readKeyLine(hardwareLine('ssh:\u001b[2J'), 'the key')).toThrow('the application ssh:?[2J.')
   })
 
   it('refuses a line whose type is not the type inside the key, and an unknown key type', () => {
-    const good = hardwareLine('ssh:')
+    const good = hardwareLine('ssh:xpscapes')
     expect(() => readKeyLine('ssh-ed25519 ' + good.split(' ')[1], 'the key')).toThrow('not a public key')
     const rsa =
       'ssh-rsa ' +

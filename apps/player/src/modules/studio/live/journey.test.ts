@@ -12,7 +12,7 @@ const texts = {
 
 describe('the journey', () => {
   it('plays a whole song, shares the current look, and leaves the source alone', async () => {
-    const source = memorySource({ title: 'Song', texts, media: {} })
+    const source = memorySource({ title: 'Song', language: 2, used: [], requires: [], texts, media: {} })
     const env = await LiveEnv.connect(source)
     const display = await LiveEnv.connect(source)
     const song = readSong(env)
@@ -36,7 +36,7 @@ describe('the journey', () => {
   it('saves a deliberate editor change even if playback changes the scene while a write waits', async () => {
     vi.useFakeTimers()
     try {
-      const source = memorySource({ title: 'Song', texts, media: {} })
+      const source = memorySource({ title: 'Song', language: 2, used: [], requires: [], texts, media: {} })
       const env = await LiveEnv.connect({ ...source, mode: 'editor' })
       followJourney(env, 'dawn')
       env.set('scene', 'scene/manual')

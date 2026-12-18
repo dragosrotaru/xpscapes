@@ -181,12 +181,15 @@ describe('entries', () => {
   it('writes nothing where a media file uses the name', () => {
     const store = open()
     mkdirSync(join(content, 'pics'))
-    writeFileSync(join(content, 'pics', 'sky.PNG'), 'png')
+    writeFileSync(join(content, 'pics', 'sky.png'), 'png')
     writeFileSync(join(content, 'pics', 'skyline.txt'), 'x')
+    // An extension is lower case: moon.PNG is not a media file.
+    writeFileSync(join(content, 'pics', 'moon.PNG'), 'png')
     expect(store.writeEntry('pics/sky', '(x)', player)).toEqual({ status: 'media' })
     expect(existsSync(file('pics/sky'))).toBe(false)
     expect(store.writeEntry('pics/skyline', '(x)', player).status).toBe('written')
-    expect(store.records().map((record) => record.name)).toEqual(['pics/skyline'])
+    expect(store.writeEntry('pics/moon', '(x)', player).status).toBe('written')
+    expect(store.records().map((record) => record.name)).toEqual(['pics/skyline', 'pics/moon'])
   })
 
   it('edits only the middle of a file when the source did not change', () => {
@@ -859,11 +862,11 @@ describe('attacks', () => {
     expect(store.records()).toHaveLength(1)
   })
 
-  it('refuses each name that is not NAME and finds media of any extension case', () => {
+  it('refuses each name that is not NAME and finds a media file of the same name', () => {
     const store = open()
     for (const name of ['Pad', '../pad', 'a//b', 'a/./b', 'a/../b', '/pad', 'pad/', 'pad.pal', 'a\\b', '', ' pad'])
       expect(() => store.writeEntry(name, 'x', player), name).toThrow('bad name')
-    writeFileSync(join(content, 'sky.PNG'), 'x')
+    writeFileSync(join(content, 'sky.png'), 'x')
     expect(store.writeEntry('sky', 'x', player)).toEqual({ status: 'media' })
     expect(existsSync(file('sky'))).toBe(false)
   })

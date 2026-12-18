@@ -9,7 +9,7 @@ describe('remoteAddresses', () => {
         { address: 'fe80::1', family: 'IPv6', internal: false },
         { address: '192.168.2.21', family: 'IPv4', internal: false },
       ],
-      utun4: [{ address: '100.64.0.7', family: 4, internal: false }],
+      utun4: [{ address: '100.64.0.7', family: 'IPv4', internal: false }],
       down: undefined,
     }
     expect(remoteAddresses(interfaces, 5181)).toEqual([

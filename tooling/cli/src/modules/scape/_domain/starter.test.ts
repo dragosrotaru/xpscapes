@@ -25,16 +25,14 @@ describe('the starter entries', () => {
     for (const path of paths) expect(STARTER[path], path).toBe(readFileSync(join(CONTENT, path), 'utf8'))
   })
 
-  it('play in language 1 and in language 2 with no fault and no missing name', () => {
-    for (const language of [1, 2] as const) {
-      const entries = Object.values(inspect(starterTexts(), {}, [], language).entries)
-      expect(entries.map((entry) => entry.name).toSorted()).toEqual(Object.keys(starterTexts()).toSorted())
-      for (const entry of entries) {
-        expect(entry.fault, `${entry.name} in language ${language}`).toBeUndefined()
-        expect(entry.missing, `${entry.name} in language ${language}`).toEqual([])
-      }
-      expect(starterFaults(language)).toEqual([])
+  it('play with no fault and no missing name', () => {
+    const entries = Object.values(inspect(starterTexts(), {}, []).entries)
+    expect(entries.map((entry) => entry.name).toSorted()).toEqual(Object.keys(starterTexts()).toSorted())
+    for (const entry of entries) {
+      expect(entry.fault, entry.name).toBeUndefined()
+      expect(entry.missing, entry.name).toEqual([])
     }
+    expect(starterFaults()).toEqual([])
   })
 })
 
@@ -46,13 +44,12 @@ describe('the title', () => {
   })
 
   it('goes into scape.pal and the header reader gives it back', () => {
-    expect(scapeText('First Light', 1)).toBe('(scape "First Light")\n')
-    expect(scapeText('First Light', 2)).toBe('(scape "First Light" :language 2)\n')
-    expect(header(scapeText('Água (Dawn); 2', 2))).toMatchObject({ title: 'Água (Dawn); 2', language: 2 })
+    expect(scapeText('First Light')).toBe('(scape "First Light" :language 2)\n')
+    expect(header(scapeText('Água (Dawn); 2'))).toMatchObject({ title: 'Água (Dawn); 2', language: 2 })
     expect(titleProblem('x'.repeat(100))).toBeUndefined()
   })
 
-  it('refuses each text that language 1 cannot hold', () => {
+  it('refuses each text that cannot go into the header with no escape', () => {
     for (const bad of [
       '',
       '   ',
@@ -65,6 +62,6 @@ describe('the title', () => {
       'x'.repeat(101),
       ' padded',
     ])
-      expect(() => scapeText(bad, 1), JSON.stringify(bad)).toThrow()
+      expect(() => scapeText(bad), JSON.stringify(bad)).toThrow()
   })
 })

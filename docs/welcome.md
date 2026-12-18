@@ -18,7 +18,7 @@ You do not need to write code to work here. A writer, a designer, a DJ and a pro
 | See who we are | The [brand bible](../branding/README.md): the name, the colours, the logo concepts |
 | Play a Scape | [Play a Scape](#play-a-scape), below |
 | Write, design or shape the brand, with no code | [CONTRIBUTING.md](../CONTRIBUTING.md): an AI agent does the technical part for you |
-| Build the harness or a Scape | [CONTRIBUTING.md](../CONTRIBUTING.md), then the [harness manual](apps/player/harness.md) |
+| Build the player or a Scape | [CONTRIBUTING.md](../CONTRIBUTING.md), then the [player manual](apps/player/player.md) |
 | Say hello, or bring an idea | [Open an issue](https://github.com/dragosrotaru/xpscapes/issues/new) |
 
 ## Three ways to participate
@@ -42,7 +42,7 @@ You do not need to write code to work here. A writer, a designer, a DJ and a pro
 
 ## Play a Scape
 
-Start with the [player guide](../README.md#run). Open First Light or choose a [Scape branch](workspaces.md#choose-the-branch). The [harness manual](apps/player/harness.md) shows how to put the picture on a TV and use a phone as a remote.
+Start with the [player guide](../README.md#run). Open First Light or choose a [Scape branch](workspaces.md#choose-the-branch). The [player manual](apps/player/player.md) shows how to put the picture on a TV and use a phone as a remote.
 
 Tell an agent “more blue, slower” while a Scape plays. The agent changes files in `content/`. The room changes with them.
 

@@ -75,7 +75,7 @@ describe('public ideas', () => {
         new Map([
           ['journal/idea.json', data],
           ['statements/credit.json', data],
-          ['statements/idea.cbor', data],
+          ['statements/idea.json', data],
         ]),
       ),
     ).toEqual([])

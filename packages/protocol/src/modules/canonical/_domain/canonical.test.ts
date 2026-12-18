@@ -15,10 +15,8 @@ import {
   decodeCanonical,
   encodeCanonical,
   jsonToCanonical,
-  keylogId,
   rawBlobId,
   readCanonicalRecord,
-  statementId,
 } from './canonical.ts'
 import { decodeRecord, encodeRecord, recordId } from '../../release/_domain/record.ts'
 
@@ -26,7 +24,7 @@ const bytes = (text: string) => Buffer.from(text, 'utf8')
 const field = (key: string, n: bigint) => cList([cKw(key), cInt(n)])
 const byBytes = (x: string, y: string) => Buffer.compare(bytes(x), bytes(y))
 
-describe('Layer 0 canonical csexp1 encoding', () => {
+describe('canonical csexp1 encoding', () => {
   it('prevents symbol/keyword/string/bytes/int/float/bool/null collisions', () => {
     const distinct = [
       encodeCanonical(cSym('abc')),
@@ -48,7 +46,7 @@ describe('Layer 0 canonical csexp1 encoding', () => {
     const nfd = encodeCanonical(cStr('cafe\u0301'))
     expect(nfc).not.toEqual(nfd)
     expect(await rawBlobId(new Uint8Array([1, 2, 3]))).toMatch(/^sha256:[0-9a-f]{64}$/)
-    expect(await statementId(encodeCanonical(cSym('hello')))).toMatch(/^stmt1:[0-9a-f]{64}$/)
+    expect(await recordId('stmt1', encodeCanonical(cSym('hello')))).toMatch(/^stmt1:[0-9a-f]{64}$/)
   })
 
   it('rejects non-canonical lengths, -0.0 bytes, NaN/Inf, trailing bytes, unknown tags and unsorted records', () => {
@@ -68,7 +66,7 @@ describe('Layer 0 canonical csexp1 encoding', () => {
     expect(() => readCanonicalRecord(unsorted, 'demo@1')).toThrow(/Non-canonical/)
   })
 
-  it('preserves leading U+FEFF BOM, handles __proto__ safely, rejects lone surrogates, and matches trust recordId', async () => {
+  it('preserves leading U+FEFF BOM, handles __proto__ safely, and rejects lone surrogates', async () => {
     const bomStr = '\uFEFFhello'
     const decodedBom = decodeCanonical(encodeCanonical(cStr(bomStr)))
     expect(decodedBom).toEqual(cStr(bomStr))
@@ -84,10 +82,6 @@ describe('Layer 0 canonical csexp1 encoding', () => {
 
     expect(() => encodeCanonical(cStr('\uD800'))).toThrow(/surrogate/i)
     expect(() => jsonToCanonical({ bad: '\uDFFF' })).toThrow(/surrogate/i)
-
-    const payload = encodeCanonical(cRecord('test@1', { x: cInt(7n) }))
-    expect(await statementId(payload)).toBe(await recordId('stmt1', payload))
-    expect(await keylogId(payload)).toBe(await recordId('keylog1', payload))
   })
 
   it('sorts the keys of a record in the order of their UTF-8 bytes, not of their UTF-16 units', () => {

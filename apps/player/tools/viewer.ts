@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { mkdirSync, writeFileSync } from 'node:fs'
 
 const root = join(import.meta.dirname, '..')
-/** Only the trusted harness builds this file. It contains no authored data. */
+/** Only the trusted player builds this file. It contains no authored data. */
 export async function viewerHtml() {
   const output = await build({
     root,

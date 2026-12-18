@@ -11,7 +11,7 @@ import { publicIdea, readIdeas } from '../../src/modules/package/_domain/ideas.t
 import { digest, pack, unpack } from '../../src/modules/package/_domain/package.ts'
 import { inspect } from '../../src/modules/scape/_domain/inspect.ts'
 import { evalNumber } from '../../src/modules/lisp/_domain/eval.ts'
-import { LispError, parse, type Language } from '../../src/modules/lisp/_domain/parse.ts'
+import { LispError, parse } from '../../src/modules/lisp/_domain/parse.ts'
 
 const corpus = JSON.parse(readFileSync(new URL('../../test-vectors/pal-corpus-v1.json', import.meta.url), 'utf8')) as {
   entries: { branch: string; path: string; sha256: string }[]
@@ -38,9 +38,9 @@ const dir = mkdtempSync(join(tmpdir(), 'scape-numeric-'))
 const reader = join(dir, 'numeric')
 
 // NUL separates the expression and optional source files. No parsed values go to Rust.
-function native(inputs: string[], language: Language, bpm = 0) {
+function native(inputs: string[], bpm = 0) {
   assert(inputs.every((text) => !text.includes('\0')))
-  return execFileSync(reader, [String(language), String(bpm)], {
+  return execFileSync(reader, [String(bpm)], {
     input: inputs.join('\0'),
     encoding: 'utf8',
     cwd: dir,
@@ -49,10 +49,10 @@ function native(inputs: string[], language: Language, bpm = 0) {
   }).trimEnd()
 }
 
-function scalar(text: string, language: Language): string | number {
+function scalar(text: string): string | number {
   let stage = 'parse'
   try {
-    const form = parse(text, { language })
+    const form = parse(text)
     stage = 'value'
     const value = evalNumber(form, { signals: {}, lookup: () => undefined })
     return Number.isFinite(value) ? value : 'value'
@@ -62,62 +62,57 @@ function scalar(text: string, language: Language): string | number {
   }
 }
 
-const cases: [Language, string, number | 'parse' | 'value'][] = [
-  [1, '1e-7', 'value'],
-  [2, '1e-7', 1e-7],
-  [2, '-2.5E-12', -2.5e-12],
-  [2, '5e-324', Number.MIN_VALUE],
-  [2, '1.7976931348623157e308', Number.MAX_VALUE],
-  [2, '-0.0', -0],
-  [2, '(- 0)', -0],
-  [1, '0.0000001', 1e-7],
-  [2, '(+ .25 1. ; comment\n -1e-1)', 1.15],
-  [2, '(mod -3 2)', 1],
-  [2, '1e309', 'parse'],
-  [2, '(+ 2', 'parse'],
-  [2, '1 2', 'parse'],
-  [2, ')', 'parse'],
-  [2, '; no form', 'parse'],
-  [2, '+19', 'value'],
-  [2, '1e-', 'value'],
-  [2, '(/ 1 0)', 'value'],
-  [2, '(/ 0 0)', 'value'],
-  [2, '(* 1e308 2)', 'value'],
-  [2, '(cos 1 2)', 'value'],
-  [2, '(+)', 'value'],
-  [2, '(unknown 1)', 'value'],
-  [2, 'missing', 'value'],
+const cases: [string, number | 'parse' | 'value'][] = [
+  ['1e-7', 1e-7],
+  ['-2.5E-12', -2.5e-12],
+  ['5e-324', Number.MIN_VALUE],
+  ['1.7976931348623157e308', Number.MAX_VALUE],
+  ['-0.0', -0],
+  ['(- 0)', -0],
+  ['0.0000001', 1e-7],
+  ['(+ .25 1. ; comment\n -1e-1)', 1.15],
+  ['(mod -3 2)', 1],
+  ['1e309', 'parse'],
+  ['(+ 2', 'parse'],
+  ['1 2', 'parse'],
+  [')', 'parse'],
+  ['; no form', 'parse'],
+  ['+19', 'value'],
+  ['1e-', 'value'],
+  ['(/ 1 0)', 'value'],
+  ['(/ 0 0)', 'value'],
+  ['(* 1e308 2)', 'value'],
+  ['(cos 1 2)', 'value'],
+  ['(+)', 'value'],
+  ['(unknown 1)', 'value'],
+  ['missing', 'value'],
 ]
 
 function trace(name: string, inputs: string[], bpm: number, anchors: Record<number, number>, tolerance = 0) {
-  // Also read old sources in language 2. The language travels separately from the source.
-  for (const language of [1, 2] as const) {
-    const [form, light, breath] = inputs.map((s) => parse(s, { language }))
-    assert(form !== undefined)
-    const lookup = (key: string) => (key === 'control/light' ? light : key === 'words/breath' ? breath : undefined)
-    const rows = native(inputs, language, bpm).split('\n')
-    assert.equal(rows.length, 129, name)
-    let maxError = 0
-    for (const [i, row] of rows.entries()) {
-      const step = BigInt(i)
-      const expectedTime = fraction(step * 60n, 4n * BigInt(bpm))
-      const [bars, seconds, value] = row.split('\t')
-      const label = `${name} language ${language}, step ${i}`
-      assert.equal(bars, fraction(step, 16n), label)
-      assert.equal(seconds, expectedTime, label)
-      const signals = { bars: i / 16, partbar: i / 16, step: i % 16, dream: 1 }
-      const expected = evalNumber(form, { signals, lookup })
-      if (i in anchors)
-        assert(Math.abs(expected - anchors[i]!) <= tolerance, label + ' differs from the expected value')
-      const actual = Number(value)
-      assert(value && Number.isFinite(actual) && Number.isFinite(expected), label)
-      const error = Math.abs(expected - actual)
-      if (tolerance) assert(error <= tolerance, label + ' error ' + error)
-      else assert.equal(actual, expected, label)
-      maxError = Math.max(maxError, error)
-    }
-    process.stdout.write(`PASS ${name} language ${language}, 129 steps at ${bpm} BPM, max error ${maxError}\n`)
+  const [form, light, breath] = inputs.map((s) => parse(s))
+  assert(form !== undefined)
+  const lookup = (key: string) => (key === 'control/light' ? light : key === 'words/breath' ? breath : undefined)
+  const rows = native(inputs, bpm).split('\n')
+  assert.equal(rows.length, 129, name)
+  let maxError = 0
+  for (const [i, row] of rows.entries()) {
+    const step = BigInt(i)
+    const expectedTime = fraction(step * 60n, 4n * BigInt(bpm))
+    const [bars, seconds, value] = row.split('\t')
+    const label = `${name}, step ${i}`
+    assert.equal(bars, fraction(step, 16n), label)
+    assert.equal(seconds, expectedTime, label)
+    const signals = { bars: i / 16, partbar: i / 16, step: i % 16, dream: 1 }
+    const expected = evalNumber(form, { signals, lookup })
+    if (i in anchors) assert(Math.abs(expected - anchors[i]!) <= tolerance, label + ' differs from the expected value')
+    const actual = Number(value)
+    assert(value && Number.isFinite(actual) && Number.isFinite(expected), label)
+    const error = Math.abs(expected - actual)
+    if (tolerance) assert(error <= tolerance, label + ' error ' + error)
+    else assert.equal(actual, expected, label)
+    maxError = Math.max(maxError, error)
   }
+  process.stdout.write(`PASS ${name}, 129 steps at ${bpm} BPM, max error ${maxError}\n`)
 }
 
 // Establish the test before the model writes the expression. Every reader uses the same idea and test bytes.
@@ -145,12 +140,12 @@ async function proposal() {
   const text = new TextEncoder()
   const bytes = text.encode(JSON.stringify(trial))
   const id = await digest(bytes)
-  const result = await generate(appleModel(), prompt, 'number', 2)
+  const result = await generate(appleModel(), prompt, 'number')
   const work = await pack(
     new Map([
       [idea.path, idea.bytes],
       ['statements/test-' + id.slice(7) + '.json', bytes],
-      ['scape.pal', text.encode('(scape "A wave" :language 2)')],
+      ['scape.pal', text.encode('(scape "A wave")')],
       ['content/' + trial.entry + '.pal', text.encode(result.source)],
     ]),
   )
@@ -169,9 +164,9 @@ async function proposal() {
 
 try {
   execFileSync('rustc', ['--edition=2021', '-Dwarnings', join(import.meta.dirname, 'numeric.rs'), '-o', reader])
-  for (const [language, text, expected] of cases) {
-    assert.equal(scalar(text, language), expected, 'TypeScript ' + text)
-    const actual = native([text], language)
+  for (const [text, expected] of cases) {
+    assert.equal(scalar(text), expected, 'TypeScript ' + text)
+    const actual = native([text])
     assert(actual.length > 0)
     assert.equal(typeof expected === 'number' ? Number(actual) : actual, expected, 'Rust ' + text)
   }

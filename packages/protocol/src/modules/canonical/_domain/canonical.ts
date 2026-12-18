@@ -1,11 +1,11 @@
 /**
- * Layer 0 Canonical Encoding (`csexp1`): Typed Canonical S-Expressions (RFC 9804 framing + 1-byte atom type tags).
+ * Canonical encoding (`csexp1`): Typed Canonical S-Expressions (RFC 9804 framing + 1-byte atom type tags).
  *
  * Grammar:
  *   List := '(' Value* ')'
  *   Atom := <decimal-byte-length> ':' <1-byte-tag> <payload-bytes>
  *
- * Atom tags (collision-free across all Layer 0 data types):
+ * Atom tags (collision-free across all data types):
  *   's' (0x73) Symbol (UTF-8)
  *   'k' (0x6b) Keyword (UTF-8, without leading ':')
  *   't' (0x74) Text string (UTF-8, exact bytes preserved)
@@ -280,13 +280,13 @@ export function readCanonicalRecord(
   return { tag, fields }
 }
 
-/** Domain-separated content IDs using WebCrypto (100% browser + Node compatible, zero node:crypto import). */
 function toHex(bytes: Uint8Array): string {
   let hex = ''
   for (let i = 0; i < bytes.length; i++) hex += bytes[i]!.toString(16).padStart(2, '0')
   return hex
 }
 
+/** A SHA-256 with a domain prefix, from WebCrypto, so a browser and Node give the same ID. */
 export async function domainSha256(prefix: string, bytes: Uint8Array): Promise<string> {
   const pre = utf8Enc.encode(prefix + '\0')
   const combined = new Uint8Array(pre.length + bytes.length)
@@ -294,14 +294,6 @@ export async function domainSha256(prefix: string, bytes: Uint8Array): Promise<s
   combined.set(bytes, pre.length)
   const digest = new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', combined))
   return toHex(digest)
-}
-
-export async function statementId(encodedBytes: Uint8Array): Promise<string> {
-  return 'stmt1:' + (await domainSha256('xpscapes:stmt1', encodedBytes))
-}
-
-export async function keylogId(encodedBytes: Uint8Array): Promise<string> {
-  return 'keylog1:' + (await domainSha256('xpscapes:keylog1', encodedBytes))
 }
 
 export async function rawBlobId(bytes: Uint8Array): Promise<string> {
