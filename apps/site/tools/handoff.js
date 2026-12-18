@@ -17,7 +17,9 @@
   }
   function select(id, item) {
     const transfer = new DataTransfer()
-    if (item != null) transfer.items.add(item)
+    if (Array.isArray(item)) {
+      for (const entry of item) transfer.items.add(entry)
+    } else if (item != null) transfer.items.add(item)
     const field = document.getElementById(id)
     field.files = transfer.files
     if (field.files.length !== transfer.files.length) throw Error('Incomplete file selection.')
@@ -30,11 +32,17 @@
         !(data.file instanceof File) ||
         (data.proof != null && !(data.proof instanceof File)) ||
         (data.trust != null && !(data.trust instanceof File)) ||
+        (data.later != null &&
+          (!Array.isArray(data.later) ||
+            data.later.length > 1024 ||
+            data.later.some((entry) => !(entry instanceof File)) ||
+            (data.later.length && (!data.trust || !data.proof)))) ||
         (data.pin != null && typeof data.pin !== 'string')
       )
         throw Error('Invalid file selection.')
       select('trust', data.trust)
       select('proof', data.proof)
+      select('later', data.later)
       document.querySelector('.verification').open = Boolean(data.trust || data.proof)
       document.getElementById('pin').value = data.pin ?? ''
       select('file', data.file)

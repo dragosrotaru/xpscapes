@@ -1,10 +1,12 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
+import { LaterProofs } from '@/modules/explore/_components/LaterProofs'
+import { checkLaterProofs } from '@/lib/later-proofs'
 import { Icon } from '@/app/Icons'
 import type { useInspection } from '@/modules/explore/_components/useInspection'
 import type { Release } from '@/modules/explore/_services/catalog'
 
-export type Selection = { file: File; proof?: File; pin?: string; trust?: File }
+export type Selection = { file: File; proof?: File; pin?: string; trust?: File; later?: readonly File[] }
 type Source = 'local' | (Selection & { listing?: Release })
 
 // The iframe has an opaque origin. Only its window can offer the one-use port.
@@ -87,6 +89,8 @@ export function Player({
   verifier?: ReturnType<typeof useInspection>
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
+  const [later, chooseLater] = useState<File[]>([])
+  const [record, chooseRecord] = useState<File>()
   const [selection, select] = useState<Source>(source)
   const [error, setError] = useState('')
   const pending = verifier?.pending
@@ -96,21 +100,26 @@ export function Player({
     modal.showModal()
     return () => modal.close()
   }, [])
-  function trust(file: File | undefined) {
+  function check() {
     verifier?.clear()
-    setError('')
-    if (!file || typeof source === 'string') return
-    if (file.size > 2 * 1024 * 1024) {
-      setError('Choose a trust file of at most 2 MiB.')
+    if (!record || typeof source === 'string') return
+    if (!record.size || record.size > 2 * 1024 * 1024) {
+      setError('Choose a nonempty trust file of at most 2 MiB.')
       return
     }
-    const { proof, listing, pin } = source
-    const checked = { file: source.file, pin, proof, trust: file }
-    if (!proof || !listing) return select(checked)
-    if (!verifier) return setError('Open the catalog again to check this release.')
-    verifier.start({ op: 'play', source: { file: source.file, pin }, evidence: { proof, trust: file, listing } }, () =>
-      select(checked),
-    )
+    try {
+      checkLaterProofs(later)
+      const { proof, listing, pin } = source
+      const checked = { file: source.file, pin, proof, trust: record, later }
+      if (!proof || !listing) return select(checked)
+      if (!verifier) return setError('Open the catalog again to check this release.')
+      verifier.start(
+        { op: 'play', source: { file: source.file, pin }, evidence: { proof, trust: record, listing, later } },
+        () => select(checked),
+      )
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Check your later proofs.')
+    }
   }
   return (
     <dialog
@@ -145,14 +154,26 @@ export function Player({
               type="file"
               accept=".json"
               onChange={(e) => {
-                const file = e.currentTarget.files?.[0]
-                e.currentTarget.value = ''
-                trust(file)
+                verifier?.clear()
+                setError('')
+                chooseRecord(e.target.files?.[0])
               }}
             />
           </label>
+          <LaterProofs
+            subject="Scape"
+            files={later}
+            choose={(files) => {
+              verifier?.clear()
+              setError('')
+              chooseLater(files)
+            }}
+          />
           {pending && <p role="status">Checking the selected release…</p>}
           {(error || failure) && <p role="alert">{error || failure}</p>}
+          <button type="button" className="text-link" onClick={check} disabled={!record || !!pending}>
+            Check and play <Icon name="next" />
+          </button>
           <p>Without a trust file you can check only that the Scape matches the catalog.</p>
           <button
             className="text-link"

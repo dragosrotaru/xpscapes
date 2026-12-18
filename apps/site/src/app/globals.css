@@ -343,9 +343,20 @@ body:has(.player[open]) {
   text-align: center;
 }
 .trust {
+  overflow: auto;
   margin: auto;
   padding: 2rem;
   width: min(660px, 100%);
+}
+.trust details {
+  margin-block: 1rem;
+}
+.trust summary {
+  cursor: pointer;
+}
+.trust button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 .trust h2 {
   margin: 1.6rem 0;

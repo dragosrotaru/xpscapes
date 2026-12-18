@@ -1,7 +1,8 @@
+import { verificationMessage } from '../../../lib/verification-message.ts'
 import { compareDrafts, type CompareDrafts } from './draft-diff.ts'
 import { run, type Request } from './inspect.ts'
 
-import { verifyRegistry, recover, type RecoveryRequest } from './recovery.ts'
+import { verifyRegistry, recover, checkServerOwners, type RecoveryRequest } from './recovery.ts'
 
 // One operation per worker, so replacing the input also stops any work for the previous package.
 self.addEventListener(
@@ -13,9 +14,11 @@ self.addEventListener(
           ? await verifyRegistry(data.files)
           : data.op === 'recover'
             ? await recover(data.search, (progress) => send({ progress }))
-            : data.op === 'draftDiff'
-              ? await compareDrafts(data)
-              : await run(data)
+            : data.op === 'serverOwners'
+              ? await checkServerOwners(data.search, (progress) => send({ progress }))
+              : data.op === 'draftDiff'
+                ? await compareDrafts(data)
+                : await run(data)
       send({ ok: true, result })
     } catch (error) {
       // JSON.parse may include part of the selected private file in a SyntaxError.
@@ -25,7 +28,7 @@ self.addEventListener(
           : error instanceof Error
             ? error.message
             : 'Cannot read the package.'
-      send({ ok: false, message })
+      send({ ok: false, message: verificationMessage(message) })
     }
   },
   { once: true },

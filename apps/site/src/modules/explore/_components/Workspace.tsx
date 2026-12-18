@@ -1,5 +1,8 @@
 'use client'
 import { useEffect, useState, useRef } from 'react'
+import { Review as OwnershipReview, VerifiedOwners, offerNotes, readyToVerify } from './OwnerReview'
+import type { OwnerReview } from '../_services/owner-review'
+import { LaterProofs } from './LaterProofs'
 import { Publish } from './Publish'
 import { SaveVersion } from './Drafts'
 import { Assistant } from './Assistant'
@@ -50,9 +53,36 @@ function Proof({
   source: Selection & { listing?: Release }
   verified: (source: Selection, view: Inspection) => void
 }) {
+  const [later, chooseLater] = useState<File[]>([])
   const [proof, chooseProof] = useState(source.proof)
   const [trust, chooseTrust] = useState<File>()
-  const { start, pending, error, clear } = useInspection()
+  const [review, showOwners] = useState<OwnerReview>()
+  const [useNode, askNode] = useState(false)
+  const from = source.listing?.reportSource
+  const { start, pending, error, clear: cancel } = useInspection()
+  function clear() {
+    cancel()
+    showOwners(undefined)
+  }
+  function check(verify: boolean) {
+    if (!trust) return
+    function checked(reading: OwnerReview) {
+      showOwners(reading)
+      if (!verify || !readyToVerify(reading) || !proof) return
+      const evidence = { proof, trust: reading.file, later }
+      start(
+        {
+          op: 'open',
+          source: { file: view.file, pin: view.id },
+          evidence: { ...evidence, listing: source.listing, notes: offerNotes(reading) },
+        },
+        (result) => verified({ file: source.file, pin: source.pin, ...evidence }, result),
+      )
+    }
+    if (verify && review) return checked(review)
+    clear()
+    start({ op: 'owners', input: { file: trust, expected: source.listing, from: useNode ? from : undefined } }, checked)
+  }
   if (view.approval) {
     const record = view.approval
     return (
@@ -64,6 +94,7 @@ function Proof({
           <bdi>{record.project}</bdi> · <bdi>{record.branch}</bdi> · Release {record.sequence}
         </p>
         <p>{FRESHNESS[record.freshness]} A newer release may exist.</p>
+        <VerifiedOwners record={record} />
         <details className={s.signed}>
           <summary>Signed release details</summary>
           <dl>
@@ -87,21 +118,19 @@ function Proof({
                 </dd>
               </>
             )}
-            {record.policyVersion !== undefined && (
-              <>
-                <dt>Ownership policy</dt>
-                <dd>Version {record.policyVersion}</dd>
-              </>
-            )}
-            {record.policyRotation && (
+            <dt>First ownership policy</dt>
+            <dd>
+              <code>{record.owners.first}</code>
+            </dd>
+            <dt>Policy that approved this release</dt>
+            <dd>
+              <code>{record.owners.applied}</code>
+            </dd>
+            {record.owners.rotation && (
               <>
                 <dt>Policy change</dt>
                 <dd>
-                  <code>{record.policyRotation}</code>
-                  <p>
-                    This ID names the record that changed the approval rules. Explorer uses the rules in your trust
-                    file.
-                  </p>
+                  <code>{record.owners.rotation}</code>
                 </dd>
               </>
             )}
@@ -129,7 +158,12 @@ function Proof({
     )
   }
   return (
-    <details className={s.disclosure}>
+    <details
+      className={s.disclosure}
+      onToggle={(event) => {
+        if (!event.currentTarget.open && pending) cancel()
+      }}
+    >
       <summary>Check owner approval</summary>
       <p>
         The file checks passed. You still need to check who approved these files. Get the proof with the Scape. Use a
@@ -168,23 +202,53 @@ function Proof({
           />
         </label>
       </div>
-      <button
-        className={s.action}
-        disabled={!proof || !trust || !!pending}
-        onClick={() => {
-          if (proof && trust)
-            start(
-              {
-                op: 'open',
-                source: { file: view.file, pin: view.id },
-                evidence: { proof, trust, listing: source.listing },
-              },
-              (result) => verified({ file: source.file, pin: source.pin, proof, trust }, result),
-            )
+      {from && (
+        <div className={s.signed}>
+          <label>
+            <input
+              type="checkbox"
+              checked={useNode}
+              onChange={(event) => {
+                clear()
+                askNode(event.target.checked)
+              }}
+            />{' '}
+            Check public ownership records from <bdi>{from.origin}</bdi>
+          </label>
+          <p>
+            The server can see which branch you ask about. Your trust file stays here. Explorer checks new records
+            against it and keeps your own choices.
+          </p>
+        </div>
+      )}
+      <LaterProofs
+        subject="Scape"
+        files={later}
+        choose={(files) => {
+          clear()
+          chooseLater(files)
         }}
-      >
-        {pending ? 'Checking…' : 'Check signature'}
-      </button>
+      />
+      <div className={s.actions}>
+        <button className={s.action} type="button" disabled={!trust || !!pending} onClick={() => check(false)}>
+          Review ownership
+        </button>
+        <button
+          className={s.action}
+          type="button"
+          disabled={!trust || !proof || !!pending || (!!review && !readyToVerify(review))}
+          onClick={() => check(true)}
+        >
+          {pending ? 'Checking…' : 'Check signature'}
+        </button>
+      </div>
+      {review && (
+        <OwnershipReview
+          review={review}
+          busy={!!pending}
+          choose={(id) => start({ op: 'choose', input: { file: review.file, expected: source.listing }, id }, download)}
+        />
+      )}
       {error && <p role="alert">Owner approval failed. {error}</p>}
     </details>
   )

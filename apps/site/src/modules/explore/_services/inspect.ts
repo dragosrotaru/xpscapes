@@ -17,7 +17,20 @@ import {
   matchesSelection,
   type CatalogSelection,
 } from '../../../../../../packages/protocol/src/modules/node/_domain/catalog.ts'
-import { MAX_PROOF, openRelease } from '../../../../../../packages/scape-core/src/modules/package/_domain/proof.ts'
+import { readLaterProofs } from '../../../lib/later-proofs.ts'
+import {
+  appliedOwners,
+  reviewOwners,
+  chooseRival,
+  trustFile,
+  type ReviewInput,
+  type OfferNotes,
+} from './owner-review.ts'
+import {
+  MAX_PROOF,
+  openRelease,
+  acceptedTrust,
+} from '../../../../../../packages/scape-core/src/modules/package/_domain/proof.ts'
 import {
   audition,
   borrow,
@@ -33,6 +46,8 @@ type Source = { file: File; pin?: string }
 type Evidence = {
   proof: File
   trust: File
+  later?: readonly File[]
+  notes?: OfferNotes
   listing?: CatalogSelection
 }
 type Item = Awaited<ReturnType<typeof unpack>>
@@ -58,13 +73,19 @@ async function check(data: Bytes, pin: string | undefined, evidence: Evidence) {
   if (evidence.proof.size > MAX_PROOF || evidence.trust.size > MAX_PROOF)
     throw Error('Each verification file must be 2 MiB or smaller.')
   const [proof, trust] = await Promise.all([evidence.proof.text(), evidence.trust.text()])
-  const opened = await openRelease(data, proof, trust, pin)
+  const opened = await openRelease(data, proof, trust, pin, { later: await readLaterProofs(evidence.later) })
   const { project, branch, release, item } = opened
   if (evidence.listing && !matchesSelection(evidence.listing, opened))
     throw Error('The signed release does not match the one you selected in the catalog.')
   return {
     item,
-    approval: { project, branch, ...release },
+    approval: {
+      project,
+      branch,
+      ...release,
+      owners: appliedOwners(opened, evidence.notes),
+      next: trustFile(await acceptedTrust(trust, opened), 'trust-next.json'),
+    },
   }
 }
 
@@ -301,7 +322,7 @@ async function creditsIn(files: Item['files']) {
   return { credits, invalid }
 }
 
-export type Origin = Source & { signed?: { proof: File; trust: File; release: string } }
+export type Origin = Source & { signed?: { proof: File; trust: File; release: string; later?: readonly File[] } }
 
 async function sourcePart(source: Origin, entry: string, saved?: File) {
   if (!source.pin) throw Error('Check the source package first.')
@@ -317,6 +338,7 @@ async function sourcePart(source: Origin, entry: string, saved?: File) {
   const part = await borrow(await bytes(source.file), entry, {
     proof: await proof.text(),
     trust: await trust.text(),
+    later: await readLaterProofs(source.signed.later),
     saved: previous,
   })
   const reference = part.reference
@@ -397,6 +419,8 @@ export async function compareSource(source: Source, name: string, original: File
 }
 
 export type Request =
+  | { op: 'owners'; input: ReviewInput }
+  | { op: 'choose'; input: ReviewInput; id: string }
   | { op: 'create'; draft: Draft }
   | { op: 'compare'; source: Source; name: string; original: File }
   | { op: 'open'; source: Source; evidence?: Evidence; part?: ListedPart }
@@ -406,6 +430,10 @@ export type Request =
   | { op: 'combine'; source: Origin; entry: string; host: File }
 export function run(request: Request) {
   switch (request.op) {
+    case 'owners':
+      return reviewOwners(request.input)
+    case 'choose':
+      return chooseRival(request.input, request.id)
     case 'create':
       return createDraft(request.draft)
     case 'compare':

@@ -122,14 +122,16 @@ export default function Tools() {
             </p>
             <p>
               For a signed CLI release, choose <strong>Owner signatures</strong> in the checker. Add the description
-              package, proof and your trust file. Confirm the owner policy ID directly with the maintainers before you
-              enter it. An old copy can still have valid signatures. Keep your last accepted release in the trust file
-              to catch older copies.
+              package, proof and your trust file. Confirm the first owner policy ID directly with the maintainers before
+              you enter it. The checker shows the first policy and the policy that approved your release. They can
+              differ if the owners changed. An old copy can still have valid signatures. Keep your last accepted release
+              in the trust file to catch older copies.
             </p>
             <p>
               If an owner retired a signing device, you may need proof that the owner kept a later release in the same
               history. In the checker, open <strong>Checking an older release</strong> and choose the proofs from the
-              next release through the one the owner kept. This does not override your saved checkpoint.
+              next release through the one the owner kept. You can choose the files in any order. The checker still
+              checks your saved release.
             </p>
           </details>
           <details id="live-mcp">

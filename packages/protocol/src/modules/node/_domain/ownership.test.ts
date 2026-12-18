@@ -64,8 +64,28 @@ describe('a node reports the ownership of a single listed branch', () => {
       report: { status: 'current', version: 2, policy: second, rotation: right, operatorChoices: [right] },
       offered: records,
       forked: evidence.forked,
+      logsLeftOut: [],
     })
     await expect(api.read('/api/v1/repos/iris/owners?branch=main')).rejects.toThrow(/route/)
+  })
+  it('keeps omitted people separate from evidence and bounds the list across all policies', () => {
+    const answer = { ...evidence, forked: [] }
+    const report = (logsLeftOut: unknown) => ownershipReport('iris.git', target, root, { ...answer, logsLeftOut })
+    const people = Array.from({ length: 65 * 16 }, (_, index) => 'keylog1:' + index.toString(16).padStart(64, '0'))
+    expect(report([]).logsLeftOut).toEqual([])
+    expect(report(people).logsLeftOut).toEqual(people)
+    expect(report([person]).offered).toEqual(records)
+    for (const bad of [
+      null,
+      person,
+      [person, person],
+      [people[1], people[0]],
+      [left],
+      [person.toUpperCase()],
+      [null],
+      [...people, person],
+    ])
+      expect(() => report(bad)).toThrow(/report/)
   })
   it('distinguishes competing records from missing evidence and does not display the server’s reason as advice', () => {
     const branch = { ...row, current: null }
@@ -73,6 +93,13 @@ describe('a node reports the ownership of a single listed branch', () => {
     const report = (extra: object) =>
       ownershipReport('iris.git', target, { ...root, branches: [{ ...branch, ...extra }] }, evidence).report
     expect(report({ conflict })).toEqual({ status: 'conflict', version: 2, ids: [left, right] })
+    expect(report({ conflict: { ...conflict, previousPolicy: first } })).toMatchObject({
+      status: 'conflict',
+      version: 2,
+      previousPolicy: first,
+    })
+    expect(() => report({ conflict: { ...conflict, previousPolicy: second } })).toThrow(/report/)
+    expect(() => report({ conflict: { ...conflict, previousPolicy: left } })).toThrow(/report/)
     expect(report({})).toEqual({ status: 'unknown' })
     expect(() => report({ conflict: { ...conflict, ids: [right, right] } })).toThrow(/report/)
   })

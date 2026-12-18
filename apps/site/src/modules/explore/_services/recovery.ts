@@ -2,10 +2,15 @@ import {
   readRegistryFile,
   type NodeRegistryEntry,
 } from '../../../../../../packages/protocol/src/modules/node/_domain/registry.ts'
-import { MAX_PROOF, openRelease } from '../../../../../../packages/scape-core/src/modules/package/_domain/proof.ts'
-import { readLaterProofs } from '../../../lib/later-proofs.ts'
+import { appliedOwners, reviewOwners, trustFile, type OfferNotes } from './owner-review.ts'
+import {
+  MAX_PROOF,
+  openRelease,
+  acceptedTrust,
+} from '../../../../../../packages/scape-core/src/modules/package/_domain/proof.ts'
+import { checkLaterProofs, readLaterProofs } from '../../../lib/later-proofs.ts'
 import { nonce, verifyChallenge } from '../_domain/liveness.ts'
-import { readCatalog, readRelease } from './catalog.ts'
+import { readCatalog, readRelease, withReportSource, type Catalog, type Release } from './catalog.ts'
 import { examine } from './inspect.ts'
 import { nodeApi } from './node-api.ts'
 
@@ -16,8 +21,13 @@ export type Search = {
   keys: string[]
   releaseId: string
   trust: File
+  notes?: OfferNotes
+  later?: readonly File[]
 }
-export type RecoveryRequest = { op: 'registry'; files: RegistryFiles } | { op: 'recover'; search: Search }
+export type RecoveryRequest =
+  | { op: 'registry'; files: RegistryFiles }
+  | { op: 'recover'; search: Search }
+  | { op: 'serverOwners'; search: Search }
 export type Attempt = { nodeKey: string; origin: string; message: string }
 export const MAX_REPLICAS = 4
 
@@ -29,13 +39,11 @@ export async function verifyRegistry({ file, proof, trust, later }: RegistryFile
   if (!file.size || file.size > 4 * 1024 * 1024) throw Error('Choose a registry package of at most 4 MiB.')
   checkSize(proof)
   checkSize(trust)
-  const { item, release, project, branch } = await openRelease(
-    new Uint8Array(await file.arrayBuffer()),
-    await proof.text(),
-    await trust.text(),
-    undefined,
-    { later: await readLaterProofs(later) },
-  )
+  const trusted = await trust.text()
+  const checked = await openRelease(new Uint8Array(await file.arrayBuffer()), await proof.text(), trusted, undefined, {
+    later: await readLaterProofs(later),
+  })
+  const { item, release, project, branch } = checked
   if (!/^registry:[a-z0-9][a-z0-9._-]*$/.test(project)) throw Error('Choose a release from a registry project.')
   const result = readRegistryFile(item.files.get('statements/nodes.json'), release.sequence, new Date())
   if (result.status !== 'active') throw Error(result.reason)
@@ -43,11 +51,29 @@ export async function verifyRegistry({ file, proof, trust, later }: RegistryFile
     node.roles.some((role) => ['mirror', 'releases', 'seed'].includes(role)),
   )
   if (!nodes.length) throw Error('No active node in this registry serves releases or mirrors.')
-  return { project, branch, id: release.id, sequence: release.sequence, expires: result.registry.expires, nodes }
+  return {
+    project,
+    branch,
+    id: release.id,
+    sequence: release.sequence,
+    expires: result.registry.expires,
+    nodes,
+    owners: appliedOwners(checked),
+    next: trustFile(await acceptedTrust(trusted, checked), 'registry-trust-next.json'),
+  }
 }
 export type Directory = Awaited<ReturnType<typeof verifyRegistry>>
 
-async function attempt(node: NodeRegistryEntry, search: Search, update: (message: string) => void) {
+type Update = (message: string) => void
+type Read<T> = (args: {
+  catalog: Catalog
+  release: Release
+  signal: AbortSignal
+  active: () => void
+  stage: (message: string, failure: string) => void
+}) => Promise<T>
+
+async function attempt<T>(node: NodeRegistryEntry, search: Search, update: Update, read: Read<T>) {
   const { originHint: origin, nodeKey } = node
   const end = Date.parse(node.expires)
   const now = Date.now()
@@ -59,7 +85,6 @@ async function attempt(node: NodeRegistryEntry, search: Search, update: (message
     if (time < Date.parse(node.since) || time >= end) throw Error('This server is outside its service dates.')
     if (signal.aborted) throw Error('The server took too long to respond.')
   }
-  const mismatch = 'The package, proof or owner records did not match. Check the release ID and your Scape trust file.'
   let stage = 'Could not verify the server key and time.'
   try {
     update('Checking the server key…')
@@ -76,20 +101,21 @@ async function attempt(node: NodeRegistryEntry, search: Search, update: (message
       throw Error(stage)
     }
     active()
-    stage = 'Could not download the package and proof.'
-    update('Downloading the package and proof…')
-    const { file, proof } = await readRelease(release, signal)
+    const result = await read({
+      catalog,
+      release,
+      signal,
+      active,
+      stage(message, failure) {
+        stage = failure
+        update(message)
+      },
+    })
     active()
-    stage = mismatch
-    update('Checking the files and owner signatures…')
-    const source = { file, pin: release.manifest, proof, trust: search.trust, listing: release }
-    // The catalog is a hint. examine checks the signed ID, project, branch, sequence and package digest.
-    const original = await examine(source, { proof, trust: search.trust, listing: release })
-    active()
-    return { source, original, origin }
+    return result
   } catch (error) {
     active()
-    if (error instanceof TypeError && stage !== mismatch) {
+    if (error instanceof TypeError && !signal.aborted) {
       throw Error('Cannot reach the server. It may be offline or may block this site.', { cause: error })
     }
     throw Error(stage, { cause: error })
@@ -97,10 +123,17 @@ async function attempt(node: NodeRegistryEntry, search: Search, update: (message
 }
 
 // Run inside a dedicated worker. Terminating it cancels all outstanding work, including signature checks.
-export async function recover(search: Search, report: (attempt: Attempt) => void) {
+async function find<T>(
+  search: Search,
+  report: (attempt: Attempt) => void,
+  read: Read<T>,
+  success: string,
+  failure: string,
+) {
   const { keys, releaseId, trust } = search
   if (!/^stmt1:[0-9a-f]{64}$/.test(releaseId)) throw Error('Enter the full release ID starting with stmt1:.')
   checkSize(trust)
+  checkLaterProofs(search.later)
   if (keys.length < 1 || keys.length > MAX_REPLICAS || new Set(keys).size !== keys.length)
     throw Error('Select between one and four different servers.')
   // Recheck the signed files on every search. A tab can remain open past expiry, or a file can change on disk.
@@ -114,14 +147,52 @@ export async function recover(search: Search, report: (attempt: Attempt) => void
   for (const node of nodes) {
     const update = (message: string) => report({ nodeKey: node.nodeKey, origin: node.originHint, message })
     try {
-      const result = await attempt(node, search, update)
-      update('Verified the server, owner signatures and package.')
+      const result = await attempt(node, search, update, read)
+      update(success)
       return result
     } catch (error) {
       update(error instanceof Error ? error.message : 'Could not verify this copy.')
     }
   }
-  throw Error('None of the selected servers supplied a verified copy. Your open Scape is unchanged.')
+  throw Error(failure)
+}
+
+// A review is a separate, explicit request. Stop on a conflict so another server cannot silently settle it.
+export function checkServerOwners(search: Search, report: (attempt: Attempt) => void) {
+  return find(
+    search,
+    report,
+    async ({ catalog, release, signal, stage }) => {
+      stage('Checking the public ownership records…', 'Could not check the records against your starting policy.')
+      const from = withReportSource(catalog, release).reportSource
+      if (!from) throw Error('No matching release.')
+      return reviewOwners({ file: search.trust, expected: release, from }, signal)
+    },
+    'Read the ownership records. Review them before you continue.',
+    'None of these servers provided ownership records for your Scape. Your file is unchanged.',
+  )
+}
+
+export function recover(search: Search, report: (attempt: Attempt) => void) {
+  return find(
+    search,
+    report,
+    async ({ catalog, release, signal, stage, active }) => {
+      stage('Downloading the package and proof…', 'Could not download the package and proof.')
+      const { file, proof } = await readRelease(release, signal)
+      active()
+      stage(
+        'Checking the files and owner signatures…',
+        'The package, proof or owner records did not match. Check the release ID and your Scape trust file.',
+      )
+      const source = { file, pin: release.manifest, proof, trust: search.trust, later: search.later, listing: release }
+      // The catalog is a hint. examine checks the signed ID, project, branch, sequence and package digest.
+      const original = await examine(source, { ...source, notes: search.notes })
+      return { source, original, origin: catalog.origin }
+    },
+    'Verified the server, owner signatures and package.',
+    'None of the selected servers supplied a verified copy. Your open Scape is unchanged.',
+  )
 }
 
 export type Recovered = Awaited<ReturnType<typeof recover>>

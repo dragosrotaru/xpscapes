@@ -318,6 +318,14 @@
   margin-top: 0.85rem;
   overflow-wrap: anywhere;
 }
+.rival {
+  border-left: 2px solid var(--acid-green);
+  padding: 0.25rem 0 0.25rem 1rem;
+  margin: 1rem 0;
+}
+.signed ul {
+  padding-left: 1.2rem;
+}
 .signed dt {
   margin-top: 0.85rem;
   color: white;

@@ -1,4 +1,5 @@
 import { MAX_LOG_ENTRIES } from '../../identity/_domain/keylog.ts'
+import { MAX_POLICY_OWNERS } from '../../release/_domain/policy.ts'
 import { MAX_CHANGES, MAX_FOLLOW, MAX_ROTATION_BYTES, MAX_VERSION } from '../../release/_domain/rotation.ts'
 import type { Catalog } from './catalog.ts'
 
@@ -24,6 +25,7 @@ function checkId(value: unknown, pattern: RegExp) {
   return value
 }
 
+const personId = (value: unknown) => checkId(value, /^keylog1:[0-9a-f]{64}$/)
 const statement = (value: unknown) => checkId(value, /^stmt1:[0-9a-f]{64}$/)
 const policy = (value: unknown) => checkId(value, /^policy1:[0-9a-f]{64}$/)
 
@@ -61,7 +63,10 @@ function describe(row: Record<string, unknown>, first: string) {
     const conflict = fields(row.conflict)
     const ids = sortedIds(conflict.ids, MAX_CHANGES)
     if (ids.length < 2) invalid()
-    return { status: 'conflict', version: version(conflict.version, 2), ids } as const
+    const step = version(conflict.version, 2)
+    const previousPolicy = conflict.previousPolicy === undefined ? undefined : policy(conflict.previousPolicy)
+    if (previousPolicy && (step === 2) !== (previousPolicy === first)) invalid()
+    return { status: 'conflict', version: step, ids, ...(previousPolicy && { previousPolicy }) } as const
   }
   if (row.conflict !== undefined) invalid()
   const current = fields(row.current)
@@ -126,12 +131,19 @@ export function ownershipReport(repo: string, target: BranchListing, metadata: u
   const forked = list(owners.forked, 64).map((value) => {
     const { person, at } = fields(value)
     if (typeof at !== 'number' || !Number.isSafeInteger(at) || at < 0 || at >= MAX_LOG_ENTRIES) invalid()
-    return { person: checkId(person, /^keylog1:[0-9a-f]{64}$/), at }
+    return { person: personId(person), at }
   })
   if (new Set(forked.map((item) => item.person)).size !== forked.length) invalid()
+  // The first policy and each proposed change may name a different set of people.
+  const logsLeftOut =
+    owners.logsLeftOut === undefined
+      ? []
+      : list(owners.logsLeftOut, (MAX_CHANGES + 1) * MAX_POLICY_OWNERS).map(personId)
+  if (logsLeftOut.some((person, i) => i > 0 && person <= logsLeftOut[i - 1]!)) invalid()
   return {
     report: describe(selected, target.policyId),
     forked,
+    logsLeftOut,
     offered: { changes: list(owners.changes, MAX_CHANGES).map(encoded), logs: list(owners.logs, 64).map(offeredLog) },
   }
 }

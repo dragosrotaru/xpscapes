@@ -52,13 +52,18 @@ export async function signedStatement(project, path, statement, branch = 'main',
   const body = encodeRelease(claim)
   const later = []
   if (retire) {
-    // Retire the signing device keeping only the next release, which links to this one.
-    const next = encodeRelease({ ...claim, sequence: 1, previous: await recordId('stmt1', body) })
+    // Ask for two later releases to test unordered browser selections and missing intermediate proofs.
+    let previous = await recordId('stmt1', body)
+    const count = retire === true ? 1 : retire
+    for (let sequence = 1; sequence <= count; sequence++) {
+      const next = encodeRelease({ ...claim, sequence, previous })
+      later.push(sign(next))
+      previous = await recordId('stmt1', next)
+    }
     const removed = await rotation(first, 1, recovery, [testKey()], [testKey('sk-ed25519')], {
-      retain: [await recordId('stmt1', next)],
+      retain: [previous],
     })
     trust.logs[0].push({ bytes: base64(removed.bytes), signatures: removed.signatures })
-    later.push(sign(next))
   }
   return {
     file: new File([data], 'description.scape'),

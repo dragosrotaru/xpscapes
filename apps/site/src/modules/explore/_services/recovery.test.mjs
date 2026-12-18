@@ -5,9 +5,10 @@ import {
   signNodeChallenge,
 } from '../../../../../node/src/modules/operator/_domain/node-identity.ts'
 import { directoryFiles, iso, jsonFile } from '../../../lib/testing/statement.mjs'
+import { fixture } from '../../../lib/testing/owners.mjs'
 import { archive, iris } from '../../docs/_domain/iris.ts'
 import sample from '../../docs/_domain/sample.json' with { type: 'json' }
-import { recover, verifyRegistry } from './recovery.ts'
+import { recover, verifyRegistry, checkServerOwners } from './recovery.ts'
 
 const machines = ['first', 'second', 'third'].map((name) => {
   const { material } = generateNodeKeyPair()
@@ -193,4 +194,123 @@ test('an old tab must recheck its registry before contacting any server', async 
     /expired/,
   )
   assert.equal(calls.length, 0)
+})
+test('an optional review checks the selected server before reading owners, with no proof, package or private upload', async (t) => {
+  const request = await search()
+  const choice = 'stmt1:' + '8'.repeat(64)
+  const calls = network(t, (origin, path) => {
+    if (origin === first.originHint) throw new TypeError('offline')
+    if (path === '/api/v1/repos/iris/meta')
+      return Response.json({
+        ...primary,
+        policy,
+        name: 'iris',
+        repoFile: repo,
+        current: { policy: policy.id, version: 1, rotation: null, follow: [choice] },
+      })
+    if (path === '/api/v1/repos/iris/owners')
+      return Response.json({
+        repo: 'iris',
+        branch,
+        changes: [],
+        logs: [],
+        forked: [{ person: policy.owners[0], at: 1 }],
+        logsLeftOut: policy.owners,
+        follow: [choice],
+        checkpoint: { id: choice },
+      })
+  })
+  const review = await checkServerOwners(request, () => {})
+  assert.equal(review.walk.status, 'valid')
+  assert.equal(review.node.origin, second.originHint)
+  assert.deepEqual(review.node.report.operatorChoices, [choice])
+  assert.deepEqual(review.node.logsLeftOut, policy.owners)
+  assert.deepEqual(JSON.parse(await review.file.text()), sample.trust)
+  assert.deepEqual(
+    calls.map((c) => c.pathname),
+    [
+      '/api/v1/challenge',
+      '/api/v1/challenge',
+      '/api/v1/catalog',
+      '/api/v1/repos/iris/meta',
+      '/api/v1/repos/iris/owners',
+    ],
+  )
+  for (const call of calls) {
+    assert.equal(call.init.credentials, 'omit')
+    assert.equal(call.init.redirect, 'error')
+    assert.equal(call.init.referrerPolicy, 'no-referrer')
+    if (call.init.body) assert.deepEqual(Object.keys(JSON.parse(call.init.body)), ['nonce'])
+  }
+  const notes = { node: review.node, forked: review.forked }
+  const result = await recover({ ...request, trust: review.file, notes }, () => {})
+  assert.equal(result.original.approval.id, sample.id)
+  assert.deepEqual(result.original.approval.owners.notes, notes)
+  assert.equal(result.source.notes, undefined)
+  const next = JSON.parse(await result.original.approval.next.text())
+  assert.deepEqual(next.follow, [])
+  assert.equal(next.logsLeftOut, undefined)
+  assert.deepEqual(next.logs, sample.trust.logs)
+  assert.equal(next.checkpoint.id, sample.id)
+})
+
+test('a wrong live server key or unrelated starting policy cannot direct the ownership check', async (t) => {
+  const request = await search()
+  const calls = network(t, (origin, path, init) => {
+    if (origin === first.originHint)
+      return Response.json(
+        signNodeChallenge(machines[1].material, { origin, nonce: JSON.parse(init.body).nonce, now: new Date() }),
+      )
+    if (path === '/api/v1/catalog')
+      return Response.json({
+        ...catalog,
+        repos: [
+          {
+            ...repository,
+            policyId: 'policy1:' + '2'.repeat(64),
+            branches: [{ ...primary, policyId: 'policy1:' + '2'.repeat(64) }],
+          },
+        ],
+      })
+  })
+  await assert.rejects(
+    checkServerOwners(request, () => {}),
+    /ownership records/,
+  )
+  assert.deepEqual(
+    calls.map((c) => c.pathname),
+    ['/api/v1/challenge', '/api/v1/challenge', '/api/v1/catalog'],
+  )
+})
+
+test('a matching report with competing signed records stops the search before the next server or a package download', async (t) => {
+  const input = await search()
+  const trust = fixture('two rivals (conflict)')
+  const local = JSON.parse(await trust.text())
+  const offered = local.changes.splice(1)
+  const row = { ...primary, project: local.project, releaseBranch: local.branch, policyId: local.policy.id }
+  const repoRow = { ...repository, ...row, branches: [row], owner: local.policy.owners[0] }
+  const release = { ...listing, project: local.project, branch: local.branch }
+  const calls = network(t, (_, path) => {
+    if (path === '/api/v1/catalog') return Response.json({ ...catalog, repos: [repoRow], releases: [release] })
+    if (path === '/api/v1/repos/iris/meta')
+      return Response.json({
+        ...row,
+        policy: local.policy,
+        name: 'iris',
+        repoFile: repo,
+        current: { version: 1, policy: row.policyId, rotation: null, follow: [] },
+      })
+    if (path === '/api/v1/repos/iris/owners')
+      return Response.json({ repo: 'iris', branch: local.branch, logs: [], changes: offered, forked: [] })
+  })
+  const review = await checkServerOwners({ ...input, trust: jsonFile(local) }, () => {})
+  assert.equal(review.walk.status, 'conflict')
+  assert.equal(review.rivals.length, 2)
+  assert.deepEqual(review.rivals.flatMap((rival) => rival.sources).toSorted(), [first.originHint, 'trust'].toSorted())
+  assert.deepEqual(
+    calls.map((c) => c.origin),
+    Array(4).fill(first.originHint),
+  )
+  assert.equal(calls.at(-1).pathname, '/api/v1/repos/iris/owners')
 })

@@ -252,7 +252,7 @@ export function Reuse({
   const [preview, show] = useState<Awaited<ReturnType<typeof combine>>>()
   const signed =
     view.approval && evidence.proof && evidence.trust
-      ? { release: view.approval.id, proof: evidence.proof, trust: evidence.trust }
+      ? { release: view.approval.id, proof: evidence.proof, trust: evidence.trust, later: evidence.later }
       : undefined
   const source = { file: view.file, pin: view.id, signed: part?.reference.mode === '@dynamic' ? signed : undefined }
   // The filename is fixed. The entry name and digest come from the core's strict package reader.

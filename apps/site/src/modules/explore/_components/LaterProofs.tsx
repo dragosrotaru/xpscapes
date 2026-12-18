@@ -14,8 +14,8 @@ export function LaterProofs({ subject, files, choose }: Props) {
       </summary>
       <p>
         If an owner removed a signing device, their key history may keep a later release signed with that device. Select
-        the proofs that link this release to the one they kept. Start with the next release. Include the kept release.
-        Leave this empty if you need no extra proofs.
+        the proofs that link this release to the one they kept. Include every release from the next one through the kept
+        release. You can select the files in any order. Leave this empty if you need no extra proofs.
       </p>
       <label>
         Choose {subject} proofs (.json)

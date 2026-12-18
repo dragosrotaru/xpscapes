@@ -50,8 +50,9 @@
         <div id="approval" hidden>
           <p>
             Get the signed description and proof with the release. Bring a current trust file with the owners’ key
-            history. Confirm the policy ID with the maintainers through a separate channel. This page has no built-in
-            list of owners.
+            history. Confirm the first policy ID with the maintainers through a separate channel. Review any choices in
+            your trust file. The first policy tells the checker where to start. Each approved change determines who can
+            sign the next releases.
           </p>
           <div class="files">
             <label>Description (.scape)<input type="file" id="description" accept=".scape" /></label>
@@ -62,16 +63,16 @@
             <summary>Checking an older release after a signing device was removed?</summary>
             <p>
               An owner can keep a later release when removing a device. Its proof can link the version you have to the
-              one the owner kept. Select the proofs between them, starting with the next release and including the kept
-              release. Leave this empty if you need no extra proofs.
+              one the owner kept. Include every proof from the next release through the one they kept. Select the files
+              in any order. Leave this empty if you need no extra proofs.
             </p>
             <label>Later release proofs (.json)<input type="file" id="later" accept=".json" multiple /></label>
-            <ol id="proof-order" aria-label="Selected proofs in order"></ol>
+            <ol id="proof-order" aria-label="Selected proofs"></ol>
             <button type="button" id="clear-later">Clear later proofs</button>
             <p>Up to 1,024 files, 2 MiB each and 32 MiB in total.</p>
           </details>
           <label
-            >Expected owner policy ID
+            >First owner policy ID
             <input
               type="text"
               id="pin"

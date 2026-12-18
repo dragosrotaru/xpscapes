@@ -1,7 +1,14 @@
 'use client'
 
 import { useEffect, useId, useRef, useState } from 'react'
-import { readCatalog, readRelease, type Catalog, type Release, type ListedPart } from '../_services/catalog'
+import {
+  readCatalog,
+  readRelease,
+  withReportSource,
+  type Catalog,
+  type Release,
+  type ListedPart,
+} from '../_services/catalog'
 import styles from './Explorer.module.css'
 import { NodePanel } from './NodePanel'
 import { Expressions } from './Expressions'
@@ -80,7 +87,8 @@ export default function Explorer({ open, inspect, recovery }: Props) {
       } else {
         const { file, proof } = await readRelease(target, controller.signal)
         controller.signal.throwIfAborted()
-        action(file, proof, target.manifest, target, part)
+        if (!catalog) throw Error('Open the catalog again.')
+        action(file, proof, target.manifest, withReportSource(catalog, target), part)
       }
     } catch (cause) {
       if (active.current !== controller) return
@@ -245,7 +253,7 @@ export default function Explorer({ open, inspect, recovery }: Props) {
                         <Field label="Release" value={release.id} />
                         <Field label="Manifest" value={release.manifest} />
                         <Field label="Commit" value={release.commit} />
-                        <Field label="Policy" value={release.policy} />
+                        <Field label="Policy listed by the server" value={release.policy} />
                         {release.id === repo.latestReleaseId && release.manifest === repo.latestManifest && (
                           <Field label="Node status" value="Listed as latest for this repository" />
                         )}

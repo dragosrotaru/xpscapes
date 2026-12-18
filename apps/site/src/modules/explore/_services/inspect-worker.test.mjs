@@ -1,3 +1,4 @@
+import { verificationMessage } from '../../../lib/verification-message.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { archive, iris } from '../../docs/_domain/iris.ts'
@@ -38,4 +39,23 @@ test('the inspection worker omits excerpts of malformed verification files from 
   const failure = messages.pop()
   assert.equal(failure.ok, false)
   assert.doesNotMatch(failure.message, /not valid JSON/)
+})
+
+test('verification messages keep the two change IDs and give browser instructions', () => {
+  const note = verificationMessage('This release is under the change X. You follow Y. Run xpscapes owners status.')
+  assert.match(note, /change X.+follow Y/)
+  assert.doesNotMatch(note, /xpscapes/)
+  assert.match(
+    verificationMessage('Run xpscapes verify --reset to go back to release 9.'),
+    /Keep your current trust file/,
+  )
+  assert.match(verificationMessage('Choose one: xpscapes owners follow <id>.'), /Check the IDs/)
+  const ids = ['1', '2', '3'].map((digit) => 'stmt1:' + digit.repeat(64))
+  const conflict = verificationMessage(ids.join(', ') + '. Choose one: xpscapes owners follow <id>.')
+  for (const id of ids) assert.ok(conflict.includes(id))
+  assert.doesNotMatch(conflict, /xpscapes/)
+  const gap = verificationMessage('Missing chain from the last accepted release.')
+  assert.match(gap, /check each one in order/)
+  assert.match(gap, /confirm the release ID with the owners/)
+  assert.equal(verificationMessage('Wrong signature.'), 'Wrong signature.')
 })

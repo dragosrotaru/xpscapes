@@ -11,13 +11,18 @@ import type {
   Request,
 } from '../_services/inspect'
 
-import type { verifyRegistry, recover, RecoveryRequest, Attempt } from '../_services/recovery'
+import type { verifyRegistry, recover, checkServerOwners, RecoveryRequest, Attempt } from '../_services/recovery'
 
 import type { compareDrafts, CompareDrafts } from '../_services/draft-diff'
 
+import type { reviewOwners, chooseRival } from '../_services/owner-review'
+
 type Operations = {
+  owners: typeof reviewOwners
+  choose: typeof chooseRival
   draftDiff: typeof compareDrafts
   registry: typeof verifyRegistry
+  serverOwners: typeof checkServerOwners
   recover: typeof recover
   create: typeof createDraft
   compare: typeof compareSource
@@ -62,7 +67,7 @@ export function useInspection() {
       clear()
       report(message)
     }
-    const recovery = request.op === 'recover'
+    const recovery = request.op === 'recover' || request.op === 'serverOwners'
     const timer = setTimeout(
       () =>
         fail(

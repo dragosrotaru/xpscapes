@@ -142,18 +142,33 @@ export function Releases() {
         </dd>
         <dt>Trust file</dt>
         <dd>
-          Ben supplies the project, branch, owners and public key logs he accepts. He also specifies how many owners
-          must sign. These are the rules his viewer uses to check the proof.
+          Ben supplies the project, release branch, first set of approval rules and the key histories he trusts. The
+          file also holds records of changes to the rules and any choices Ben made when those records disagreed.
         </dd>
       </dl>
       <p>
-        Ben can start with a copy of the trust file from a host. Before he uses it, he checks the project, branch, owner
-        IDs and rules with Jane. Otherwise, the host could give Ben its own keys and name itself as the owner.
+        Ben gets his first trust file from Jane through a channel he trusts. He confirms the project, branch, first
+        policy ID and key histories with her. A host can send a file that names itself as owner or leaves out a lost
+        key. Ben keeps his own copy and checks any new choices before using them.
       </p>
       <p className={s.compare}>
         <strong>Think of branch protection in a code review.</strong> A team can require two reviewers before a merge.
         Jane and Ben can require two owners before a release. The reader checks this rule from the signed record and the
         trust file, even offline. Two devices owned by Jane still count as one owner.
+      </p>
+      <h3>What happens when the owners change?</h3>
+      <p>
+        Suppose Jane hands Iris to Ben after release 4. The change names the exact release where Jane’s authority ends.
+        It lists the new owners and how many must sign. Ben signs to join. Jane approves the change in her key history.
+        The reader can now check release 4 using Jane’s rules and release 5 using Ben’s. This is like changing who can
+        merge into a protected Git branch while keeping earlier commits and their signatures.
+      </p>
+      <p>
+        In <a href="/explore">Explorer</a>, open a Scape, expand <strong>Check owner approval</strong>, choose your
+        trust file and select <strong>Review ownership</strong>. Compare the first policy and each change. Explorer
+        shows where each record came from. A server can supply a signed record missing from your file. If two changes
+        compete for the same version, ask the owners to confirm the record ID. You can download a new trust file with
+        your choice. Load that file to use it. A server’s choice has no effect on your file.
       </p>
       <h3>Who approved the tools?</h3>
       <p>
@@ -168,7 +183,7 @@ export function Releases() {
         download. Someone who can replace both files can also make them match.
       </p>
       <p>
-        The checker also accepts a signed description, its proof and your trust file. Confirm the owner policy ID
+        The checker also accepts a signed description, its proof and your trust file. Confirm the first owner policy ID
         through a separate channel first. The project has yet to publish these signatures for the CLI.
       </p>
       <h3>Try six checks on one signed copy</h3>
@@ -179,9 +194,10 @@ export function Releases() {
       </p>
       <ProofLab />
       <p>
-        The viewer can recognize an old copy if Ben saved the ID and number of a release he accepted. This saved pair is
-        a <strong>checkpoint</strong>. It lets the viewer compare a download with Ben’s last copy. It cannot tell him
-        whether Jane has published a newer one elsewhere.
+        After checking a release in Explorer, Ben can select <strong>Save your next trust file</strong>. The new file
+        adds a <strong>checkpoint</strong>. It records the release ID, its number and the ownership change that set its
+        rules. That last value is empty under the first policy. When Ben loads the file again, the viewer can spot an
+        older copy or a conflicting release. It cannot tell him whether a newer release exists elsewhere.
       </p>
       <h3>Check the same copy on your computer</h3>
       <p>
@@ -236,10 +252,9 @@ export function Releases() {
           used.
         </p>
         <p>
-          Each release has a number and identifies the previous release, if one exists. Add <code>--accept</code> to a
-          successful verification command to save a checkpoint. A later check can accept the same release or the one
-          immediately after it. If you find a gap or two different releases with the same number, keep your previous
-          copy. Ask the owners for the missing history.
+          Each release has a number and identifies the previous release, if one exists. With a saved checkpoint, a later
+          check can accept the same release or the one immediately after it. If you find a gap or two different releases
+          with the same number, keep your previous copy. Ask the owners for the missing history.
         </p>
         <p>
           Suppose Jane and Ben each received a different release 4. The owners can sign a release 5 that follows Jane’s
@@ -247,8 +262,8 @@ export function Releases() {
           copy in the decision. Without that reference, Explorer would reject release 5 for Ben.
         </p>
         <p>
-          Check the owners and the number of signatures required. Explorer calculates the policy ID from these rules and
-          compares it with the ID in the signed release. You choose which owners to trust.
+          Explorer starts at the first policy in your trust file and goes through each change of owners in it. It checks
+          which rules applied to the selected release, then checks the policy ID and signatures.
         </p>
         <p>
           The protocol also supports a Merkle tree. Like a Git tree, it groups many hashes under one hash. Independent
@@ -331,7 +346,9 @@ export function Hosting() {
         </li>
         <li>
           Select a release and choose <strong>Open in player</strong>. The viewer asks for{' '}
-          <a href="#releases">your trust file</a> to check the owners’ signatures.
+          <a href="#releases">your trust file</a> to check the owners’ signatures. If an owner removed a signing device
+          and kept a later release, open <strong>Later Scape proofs</strong>. Include the proofs from the next release
+          through the one they kept. You can choose the files in any order. Select <strong>Check and play</strong>.
         </li>
       </ol>
       <p>
@@ -388,12 +405,23 @@ export function Hosting() {
         </li>
         <li>
           Select up to four servers, in order. Enter the <code>stmt1:</code> release ID and choose your trust file for
-          Iris. The registry tells you which servers to try. The trust file for Iris tells you who can approve Iris.
+          Iris. The registry and the Scape have separate trust files and checkpoints. Use
+          <strong> Save your next registry trust file</strong> to keep the verified server list as your reference. If
+          you need later proofs for Iris, put them under <strong>Later Scape proofs</strong>. Keep them separate from
+          the registry proofs. The registry tells you which servers to try. The trust file for Iris tells you who can
+          approve Iris.
         </li>
         <li>
-          Choose <strong>Find verified copy</strong>. Explorer sends each selected server a fresh random number and
-          checks its signed reply against the server key in the registry. It looks up the exact release and checks the
-          package and proof. If a check fails, Explorer tries the next server you chose.
+          If the owners have changed, choose <strong>Review public ownership records</strong>. Explorer checks the first
+          available set of records against your trust file. It stops even if two owners disagree. Compare the records.
+          You can download a new file with your choice and load it as the Scape trust file. Explorer never adopts a
+          server’s choice for you.
+        </li>
+        <li>
+          Choose <strong>Find verified copy</strong>. If you reviewed public records, the button says
+          <strong> Find verified copy with reviewed records</strong>. Explorer sends each selected server a fresh random
+          number and checks its signed reply against the server key in the registry. It looks up the exact release and
+          checks the package and proof. If a check fails, Explorer tries the next server you chose.
         </li>
         <li>
           Choose <strong>Inspect verified copy</strong> to review and save the files. You can keep your current draft if

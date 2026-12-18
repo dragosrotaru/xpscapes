@@ -48,6 +48,7 @@ export function Catalog() {
   const [loading, sample] = useState(false)
   const [message, warn] = useState('')
   const selection = useRef(0)
+  const openingRecovery = useRef(false)
   const input = useRef<HTMLInputElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const { start, error, pending, clear } = useInspection()
@@ -57,6 +58,7 @@ export function Catalog() {
   }
   function cancel() {
     selection.current++
+    openingRecovery.current = false
     sample(false)
     clear()
     warn('')
@@ -96,7 +98,12 @@ export function Catalog() {
       return
     }
     if (typeof request !== 'string' && 'recovered' in request) {
-      opened(request.recovered.source, request.recovered.original)
+      openingRecovery.current = true
+      try {
+        await opened(request.recovered.source, request.recovered.original)
+      } finally {
+        if (current === selection.current) openingRecovery.current = false
+      }
       return
     }
     let source: LocalOrNode
@@ -239,11 +246,14 @@ export function Catalog() {
         recovery={
           <Recovery
             inspect={(recovered) => requestFile({ recovered })}
-            reset={() =>
-              ask((previous) =>
-                previous && typeof previous !== 'string' && 'recovered' in previous ? undefined : previous,
-              )
-            }
+            reset={() => {
+              // An IndexedDB check may still be deciding whether it is safe to replace the editor.
+              if (openingRecovery.current) cancel()
+              else
+                ask((previous) =>
+                  previous && typeof previous !== 'string' && 'recovered' in previous ? undefined : previous,
+                )
+            }}
           />
         }
         open={(file, proof, pin, listing) => play({ file, proof, pin, listing })}

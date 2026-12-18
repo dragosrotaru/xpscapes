@@ -1,7 +1,11 @@
 import { readLaterProofs } from '../../../lib/later-proofs.ts'
 import { readSoftwareFile } from '../../../../../../packages/protocol/src/modules/release/_domain/software.ts'
 import { digest } from '../../../../../../packages/scape-core/src/modules/package/_domain/package.ts'
-import { MAX_PROOF, openRelease } from '../../../../../../packages/scape-core/src/modules/package/_domain/proof.ts'
+import {
+  MAX_PROOF,
+  openRelease,
+  trustFromJson,
+} from '../../../../../../packages/scape-core/src/modules/package/_domain/proof.ts'
 
 export const PIN = /^policy1:[0-9a-f]{64}$/
 const LIMIT = 256 * 1024 * 1024
@@ -28,10 +32,9 @@ export async function verifySoftware(archive: File, { file, proof, trust, pin, l
   if (!proof.size || !trust.size || proof.size > MAX_PROOF || trust.size > MAX_PROOF)
     throw Error('Choose a proof and trust file of at most 2 MiB each.')
   const text = await trust.text()
-  // openRelease hashes the policy content, checks its ID and binds it to the signed release.
-  // Compare the very same input with the ID the person brought through an independent channel.
-  if (JSON.parse(text)?.policy?.id !== pin) throw Error('The trust file names a different owner policy.')
-  const { project, branch, item, release } = await openRelease(
+  // The independently confirmed policy starts the history. A later policy may sign the selected release.
+  if ((await trustFromJson(text)).policy.id !== pin) throw Error('The trust file names a different owner policy.')
+  const { project, branch, item, release, first, policy, rotation, warnings, need, steps } = await openRelease(
     new Uint8Array(await file.arrayBuffer()),
     await proof.text(),
     text,
@@ -58,7 +61,12 @@ export async function verifySoftware(archive: File, { file, proof, trust, pin, l
     id,
     release: release.id,
     sequence: release.sequence,
-    policy: pin,
+    first,
+    policy: policy.id,
+    policyVersion: steps.at(-1)!.version,
+    rotation,
+    warnings,
+    need,
     sourceTree: release.sourceTree,
     freshness: release.freshness,
   }

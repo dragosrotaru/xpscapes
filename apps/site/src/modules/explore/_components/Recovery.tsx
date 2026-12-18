@@ -1,6 +1,9 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
 import { MAX_REPLICAS, type Attempt, type Directory, type Recovered } from '../_services/recovery'
+import { download } from '@/modules/docs/_components/Tools'
+import type { OwnerReview } from '../_services/owner-review'
+import { Review, VerifiedOwners, offerNotes, readyToVerify } from './OwnerReview'
 import { LaterProofs } from './LaterProofs'
 import { useInspection } from './useInspection'
 import s from './Recovery.module.css'
@@ -16,7 +19,10 @@ export function Recovery({ inspect, reset }: Props) {
   const [directory, setDirectory] = useState<Directory>()
   const [keys, setKeys] = useState<string[]>([])
   const [releaseId, setId] = useState('')
+  const [scapeLater, setScapeLater] = useState<File[]>([])
   const [owners, setOwners] = useState<File>()
+  const [registryReview, setRegistryReview] = useState<OwnerReview>()
+  const [review, setReview] = useState<OwnerReview>()
   const [report, setReport] = useState<Attempt[]>([])
   const [result, setResult] = useState<Recovered>()
   useEffect(() => {
@@ -29,6 +35,10 @@ export function Recovery({ inspect, reset }: Props) {
   }, [])
 
   function resetSearch() {
+    setReview(undefined)
+    clearResult()
+  }
+  function clearResult() {
     reset()
     clear()
     setReport([])
@@ -36,10 +46,12 @@ export function Recovery({ inspect, reset }: Props) {
   }
   function resetDirectory() {
     resetSearch()
+    setRegistryReview(undefined)
     setDirectory(undefined)
     setKeys([])
     setId('')
     setOwners(undefined)
+    setScapeLater([])
   }
   const { file, proof, trust } = files
   const checked = file && proof && trust ? { file, proof, trust, later } : undefined
@@ -59,14 +71,27 @@ export function Recovery({ inspect, reset }: Props) {
     )
   }
   const validId = /^stmt1:[0-9a-f]{64}$/.test(releaseId)
-  function recover() {
-    if (!checked || !directory || !owners || !keys.length || !validId) return
-    resetSearch()
-    start(
-      { op: 'recover', search: { files: checked, registryId: directory.id, keys, releaseId, trust: owners } },
-      setResult,
-      (update) => setReport((current) => [...current.filter((row) => row.nodeKey !== update.nodeKey), update]),
-    )
+  const ready = !!checked && !!directory && !!owners && !!keys.length && validId && !pending
+  const progress = (update: Attempt) =>
+    setReport((current) => [...current.filter((row) => row.nodeKey !== update.nodeKey), update])
+  function find(op: 'recover' | 'serverOwners') {
+    if (!ready || !checked || !directory || !owners) return
+    clearResult()
+    const search = { files: checked, registryId: directory.id, keys, releaseId, trust: owners, later: scapeLater }
+    if (op === 'serverOwners') {
+      setReview(undefined)
+      start({ op, search }, setReview, progress)
+      return
+    }
+    function findCopy(local: OwnerReview) {
+      if (!readyToVerify(local)) {
+        setReview(local)
+        return
+      }
+      start({ op: 'recover', search: { ...search, trust: local.file, notes: offerNotes(local) } }, setResult, progress)
+    }
+    if (review) findCopy(review)
+    else start({ op: 'owners', input: { file: owners } }, findCopy)
   }
 
   return (
@@ -75,7 +100,10 @@ export function Recovery({ inspect, reset }: Props) {
       ref={panel}
       className={s.recovery}
       onToggle={(event) => {
-        if (!event.currentTarget.open && pending) resetSearch()
+        if (!event.currentTarget.open) {
+          if (pending) clearResult()
+          else reset()
+        }
       }}
     >
       <summary>
@@ -100,17 +128,28 @@ export function Recovery({ inspect, reset }: Props) {
             setLater(selected)
           }}
         />
-        {pending === 'registry' ? (
+        {registryReview && (
+          <Review
+            review={registryReview}
+            busy={!!pending}
+            choose={(id) => start({ op: 'choose', input: { file: registryReview.file }, id }, download)}
+          />
+        )}
+        {pending === 'registry' || (pending === 'owners' && !directory) ? (
           <button type="button" onClick={resetSearch}>
             Cancel check
           </button>
         ) : (
           <button
             type="button"
-            disabled={!checked || !!pending}
+            disabled={!checked || !!pending || !!registryReview}
             onClick={() => {
               resetDirectory()
-              if (checked) start({ op: 'registry', files: checked }, setDirectory)
+              if (checked)
+                start({ op: 'owners', input: { file: checked.trust } }, (reading) => {
+                  if (!readyToVerify(reading)) setRegistryReview(reading)
+                  else start({ op: 'registry', files: { ...checked, trust: reading.file } }, setDirectory)
+                })
             }}
           >
             {directory ? 'Check registry again' : 'Check registry'}
@@ -126,6 +165,7 @@ export function Recovery({ inspect, reset }: Props) {
               </strong>
               <span>Expires {new Date(directory.expires).toUTCString()}</span>
               <code>{directory.id}</code>
+              <VerifiedOwners record={directory} registry />
             </div>
           )}
         </div>
@@ -200,22 +240,57 @@ export function Recovery({ inspect, reset }: Props) {
               />
             </label>
           </div>
+          <LaterProofs
+            subject="Scape"
+            files={scapeLater}
+            choose={(selection) => {
+              clearResult()
+              setScapeLater(selection)
+            }}
+          />
           {releaseId && !validId && (
             <p>
               Use <code>stmt1:</code> followed by 64 digits or lowercase letters a to f.
             </p>
           )}
-          {pending === 'recover' ? (
-            <button type="button" onClick={resetSearch}>
+          <p>
+            If the owners changed, you can ask the selected servers for public records first. Explorer stops at the
+            first matching report, even if the records disagree. Each server you ask can see the branch name. Your files
+            stay on this device.
+          </p>
+          {review && (
+            <Review
+              review={review}
+              busy={!!pending}
+              choose={(id) => start({ op: 'choose', input: { file: review.file }, id }, download)}
+            />
+          )}
+          {review?.node ? (
+            <button type="button" disabled={!!pending} onClick={resetSearch}>
+              Discard public records
+            </button>
+          ) : (
+            <button type="button" disabled={!ready} onClick={() => find('serverOwners')}>
+              Review public ownership records
+            </button>
+          )}
+          {pending === 'recover' || pending === 'serverOwners' || pending === 'owners' ? (
+            <button type="button" onClick={clearResult}>
               Cancel search
             </button>
           ) : (
-            <button type="button" disabled={!validId || !owners || !keys.length || !!pending} onClick={recover}>
-              Find verified copy
+            <button
+              type="button"
+              disabled={!ready || (!!review && !readyToVerify(review))}
+              onClick={() => find('recover')}
+            >
+              {review?.node ? 'Find verified copy with reviewed records' : 'Find verified copy'}
             </button>
           )}
           <div role="status">
-            {pending === 'recover' && !report.length && <p>Rechecking registry dates…</p>}
+            {(pending === 'recover' || pending === 'serverOwners') && !report.length && (
+              <p>Rechecking registry dates…</p>
+            )}
             {report.map((row) => (
               <p key={row.nodeKey}>
                 <bdi>{row.origin}</bdi> · <code>{row.nodeKey.slice(9, 17)}</code> · {row.message}

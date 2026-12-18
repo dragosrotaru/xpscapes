@@ -1,3 +1,4 @@
+import { verificationMessage } from '../../../lib/verification-message.ts'
 import { MAX_LATER_FILES } from '../../../lib/later-proofs.ts'
 import { checkDigest, verifySoftware } from '../_services/verify.ts'
 
@@ -87,7 +88,20 @@ check.addEventListener('click', async () => {
         'Issue date': found.issued,
         'SHA-256': found.id,
         ['Release ' + found.sequence]: found.release,
-        Policy: found.policy,
+        'First policy': found.first,
+        ['Signing policy · Version ' + found.policyVersion]: found.policy,
+        'Change of owners': found.rotation ?? undefined,
+        ...Object.fromEntries(found.warnings.map((text, i) => ['Warning ' + (i + 1), verificationMessage(text)])),
+        ...Object.fromEntries(
+          found.need.map((item, i) => [
+            'Missing record ' + (i + 1),
+            item.kind === 'keylog'
+              ? 'Key history for ' + item.person + (item.after ? ' after ' + item.after : '')
+              : item.kind === 'record'
+                ? item.id
+                : 'Change for version ' + item.version,
+          ]),
+        ),
         'Source tree': found.sourceTree,
       },
     )
@@ -95,7 +109,7 @@ check.addEventListener('click', async () => {
     if (current !== revision) return
     const message =
       error instanceof Error && !(error instanceof SyntaxError) ? error.message : 'Check the proof and trust files.'
-    report('error', 'Check failed', message)
+    report('error', 'Check failed', verificationMessage(message))
   } finally {
     if (current === revision) {
       check.disabled = false

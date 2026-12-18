@@ -4,17 +4,46 @@ import { CLOSURE_ID } from '../../../../../../packages/scape-core/src/modules/pa
 import { nodeOrigin } from '../../../../../../packages/protocol/src/modules/node/_domain/address.ts'
 import {
   type Catalog,
-  type Release,
+  type Release as CatalogRelease,
   catalogFields as fields,
   catalogLabel as label,
   catalogCount as count,
 } from '../../../../../../packages/protocol/src/modules/node/_domain/catalog.ts'
 import { readNodeCatalog } from '../../../../../../packages/protocol/src/modules/node/_services/public-api.ts'
-export {
-  parseCatalog,
-  type Catalog,
-  type Release,
-} from '../../../../../../packages/protocol/src/modules/node/_domain/catalog.ts'
+export { parseCatalog, type Catalog } from '../../../../../../packages/protocol/src/modules/node/_domain/catalog.ts'
+import type { BranchListing } from '../../../../../../packages/protocol/src/modules/node/_domain/ownership.ts'
+
+export type ReportSource = { origin: string; repo: string; target: BranchListing }
+export type Release = CatalogRelease & { reportSource?: ReportSource }
+
+// The release may come from a search or expression listing. Take the route only from its exact catalog entry.
+export function withReportSource(catalog: Catalog, release: Release): Release {
+  for (const repo of catalog.repos) {
+    const entry = repo.releases.find((item) => item.proofUrl === release.proofUrl)
+    if (!entry) continue
+    if (
+      entry.id !== release.id ||
+      entry.project !== release.project ||
+      entry.branch !== release.branch ||
+      entry.sequence !== release.sequence ||
+      entry.manifest !== release.manifest ||
+      entry.gitBranch !== release.gitBranch
+    )
+      break
+    const row = repo.branches.find((item) => item.branch === entry.gitBranch)
+    if (!row) break
+    const { branch, project, releaseBranch, policyId, isPrimary } = row
+    return {
+      ...entry,
+      reportSource: {
+        origin: catalog.origin,
+        repo: repo.name,
+        target: { branch, project, releaseBranch, policyId, isPrimary },
+      },
+    }
+  }
+  throw Error('This release is missing from the current catalog.')
+}
 
 // Cap the decoded body even when Content-Length is missing or reflects compressed bytes.
 async function download(url: string, limitMiB: number, signal: AbortSignal) {

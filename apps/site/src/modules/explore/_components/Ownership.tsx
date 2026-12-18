@@ -5,7 +5,28 @@ import styles from './Explorer.module.css'
 
 type Branch = Catalog['repos'][number]['branches'][number]
 type Response = Awaited<ReturnType<ReturnType<typeof nodeApi>['ownership']>>
-type Summary = Pick<Response, 'report' | 'forked'> & { records: number; logs: number }
+type Summary = Pick<Response, 'report' | 'forked' | 'logsLeftOut'> & { records: number; logs: number }
+
+export function LogsLeftOut({ people, className }: { people: readonly string[]; className?: string }) {
+  if (!people.length) return null
+  return (
+    <div className={className}>
+      <p>
+        The node left out some key histories to keep the reply small. Ask these people for any histories you still need.
+      </p>
+      <details>
+        <summary>People whose key histories were left out ({people.length})</summary>
+        <ul>
+          {people.map((person) => (
+            <li key={person}>
+              <code>{person}</code>
+            </li>
+          ))}
+        </ul>
+      </details>
+    </div>
+  )
+}
 
 function Report({ summary }: { summary: Summary }) {
   const { report, forked, records, logs } = summary
@@ -19,6 +40,14 @@ function Report({ summary }: { summary: Summary }) {
             the owners before you choose.
           </p>
           <dl>
+            {report.previousPolicy && (
+              <>
+                <dt>Last shared policy</dt>
+                <dd>
+                  <code>{report.previousPolicy}</code>
+                </dd>
+              </>
+            )}
             <dt>Rival records</dt>
             <dd>
               {report.ids.map((id) => (
@@ -66,6 +95,7 @@ function Report({ summary }: { summary: Summary }) {
         The node sent {records} ownership {records === 1 ? 'record' : 'records'} and {logs} key{' '}
         {logs === 1 ? 'log' : 'logs'}. A key log lists the devices a person has authorized or removed.
       </p>
+      <LogsLeftOut people={summary.logsLeftOut} />
       {forked.length > 0 && (
         <>
           <p>The node has conflicting copies of these key logs. Ask each person to confirm their copy.</p>
@@ -113,10 +143,10 @@ export function Ownership({ origin, repo, branch }: { origin: string; repo: stri
     pending(true)
     const timer = setTimeout(() => controller.abort(), 15000)
     try {
-      const { report, forked, offered } = await nodeApi(origin, controller.signal).ownership(repo, branch)
+      const { report, forked, logsLeftOut, offered } = await nodeApi(origin, controller.signal).ownership(repo, branch)
       controller.signal.throwIfAborted()
       // Retain only the summary. Nothing the node sends here becomes part of the visitor's trust file.
-      show({ report, forked, records: offered.changes.length, logs: offered.logs.length })
+      show({ report, forked, logsLeftOut, records: offered.changes.length, logs: offered.logs.length })
     } catch {
       if (active.current === controller) fail(true)
     } finally {
