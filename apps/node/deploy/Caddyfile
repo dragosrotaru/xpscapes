@@ -2,7 +2,7 @@
   encode zstd gzip
 
   request_body {
-    max_size 260MB
+    max_size 260MiB
   }
 
   reverse_proxy xpscapes-node:4180 {

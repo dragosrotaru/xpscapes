@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import { inception, testKey } from '@xpscapes/protocol/testing'
 import { afterAll, describe, expect, it } from 'vitest'
 import { startVaultApp, type RunningVaultApp } from './app.ts'
+import { CheckpointsRepo } from './modules/scapes/_repo/checkpoints-repo.ts'
+import { BranchTrustRepo } from './modules/scapes/_repo/branch-trust-repo.ts'
 import { createVaultBackup, restoreVaultBackup, verifyVaultBackup } from './modules/backup/_services/backup-service.ts'
 
 const encodeB64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64')
@@ -76,6 +78,27 @@ describe('Vault Home SHA-256 verified backup & restore (encrypted keystore + zer
     expect(sealRes.status).toBe(201)
     const sealedItem = (await sealRes.json()) as { id: string }
 
+    // Seed Step 3 branch ownership state (8-field checkpoint with rotation + follow.json + logs.json)
+    const checkpointsA = new CheckpointsRepo(homeA)
+    const branchProject = 'project1:' + 'a'.repeat(64)
+    const branchName = 'branch1:main'
+    const rotId = 'stmt1:' + '2'.repeat(64)
+    const relId = 'stmt1:' + '1'.repeat(64)
+    const polId = 'policy1:' + '3'.repeat(64)
+    checkpointsA.save(branchProject, branchName, {
+      project: branchProject,
+      branch: branchName,
+      id: relId,
+      sequence: 1,
+      policy: polId,
+      rotation: rotId,
+      manifest: 'sha256:' + '4'.repeat(64),
+      updatedAt: new Date().toISOString(),
+    })
+    const branchTrustA = new BranchTrustRepo(checkpointsA, branchProject, branchName)
+    branchTrustA.prepare('follow', [rotId])()
+    branchTrustA.prepare('logs', [[{ bytes: encodeB64(aliceEntry0.bytes), signatures: aliceEntry0.signatures }]])()
+
     // Create an ephemeral cache file that MUST be excluded from backups
     mkdirSync(join(homeA, 'cache', 'expressions'), { recursive: true })
     writeFileSync(join(homeA, 'cache', 'expressions', 'scratch.tmp'), 'ephemeral')
@@ -145,6 +168,13 @@ describe('Vault Home SHA-256 verified backup & restore (encrypted keystore + zer
     expect(openRes.status).toBe(200)
     const opened = (await openRes.json()) as { plaintextText: string }
     expect(opened.plaintextText).toBe('survives device migration')
+
+    // Verify Step 3 branch ownership checkpoint (rotation), follow.json, and logs.json survived restore intact!
+    const restoredBranch = new BranchTrustRepo(new CheckpointsRepo(restoredHome), branchProject, branchName).readState()
+    expect(restoredBranch.checkpoint?.id).toBe(relId)
+    expect(restoredBranch.checkpoint?.rotation).toBe(rotId)
+    expect(restoredBranch.follow).toEqual([rotId])
+    expect(restoredBranch.logs.length).toBe(1)
   })
 
   it('exposes managed local backup create/list/verify HTTP routes without recursion and blocks traversal', async () => {
