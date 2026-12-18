@@ -4,7 +4,7 @@ import {
   type Discovery,
 } from '../../../../../../packages/protocol/src/modules/people/_domain/records.ts'
 import { matchesSelection } from '../../../../../../packages/protocol/src/modules/node/_domain/catalog.ts'
-import { openRelease } from '../../../../../../packages/scape-core/src/modules/package/_domain/proof.ts'
+import { openRelease, readTrust } from '../../../../../../packages/scape-core/src/modules/package/_domain/proof.ts'
 import { archive, defaults, iris } from './iris.ts'
 import sample from './sample.json' with { type: 'json' }
 
@@ -29,6 +29,24 @@ export async function checkExample(example: 'original' | 'edit' | 'branch' | 'ro
     if (!matchesSelection(selected, opened)) return 'different-selection'
   }
   return opened.release.freshness
+}
+
+// Use the same signed change and key histories as Explorer. No release package is checked here.
+export async function checkHandover(text: string) {
+  const { walk, changes, policy } = await readTrust(text)
+  const before = policy.owners[0]
+  if (walk.status !== 'valid' || !before || policy.owners.length !== 1) throw Error('Unexpected starting policy.')
+  const change = changes[0]
+  if (!change) {
+    const pending = walk.candidates[0]
+    if (!pending || !walk.pending.some((need) => need.kind === 'keylog' && need.person === before))
+      throw Error('Expected the earlier key history.')
+    return { before, change: pending.id, from: pending.from }
+  }
+  const after = change.owners[0]
+  if (!after || after === before || change.owners.length !== 1 || !change.approvedBy.includes(before))
+    throw Error('Expected a handover to one new owner.')
+  return { before, after, change: change.id, from: change.cut.from }
 }
 
 export type LinkFacts = { met: boolean; forward: boolean; back: boolean; exclude: boolean }

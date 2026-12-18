@@ -83,6 +83,35 @@
   gap: 8px;
   font-size: 15px;
 }
+
+.timeline {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  margin-bottom: 1rem;
+}
+.timeline > div {
+  border-top: 2px solid #897997;
+  padding-top: 0.65rem;
+  font: 0.85rem/1.5 var(--mono);
+  color: var(--soft);
+}
+.timeline > div:last-child {
+  border-color: var(--acid-green);
+}
+.timeline strong {
+  display: block;
+  font-family: var(--font-sans, sans-serif);
+  color: white;
+}
+.lab .changeIds {
+  padding: 1rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.changeIds code {
+  user-select: all;
+}
 .facts {
   grid-template-columns: 1fr 1fr;
 }

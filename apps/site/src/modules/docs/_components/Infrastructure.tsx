@@ -1,5 +1,6 @@
 import { Snippet } from './Tools'
-import { ProofLab, ExampleFiles } from './Labs'
+import { ownershipExample } from '../../../lib/ownership-example.mjs'
+import { HandoverLab, ProofLab, ExampleFiles } from './Labs'
 import s from './Guide.module.css'
 
 export function Identity() {
@@ -156,13 +157,21 @@ export function Releases() {
         Jane and Ben can require two owners before a release. The reader checks this rule from the signed record and the
         trust file, even offline. Two devices owned by Jane still count as one owner.
       </p>
-      <h3>What happens when the owners change?</h3>
+      <h3 id="handover">What happens when the owners change?</h3>
       <p>
-        Suppose Jane hands Iris to Ben after release 4. The change names the exact release where Jane’s authority ends.
-        It lists the new owners and how many must sign. Ben signs to join. Jane approves the change in her key history.
-        The reader can now check release 4 using Jane’s rules and release 5 using Ben’s. This is like changing who can
-        merge into a protected Git branch while keeping earlier commits and their signatures.
+        Suppose Jane hands a Scape to Ben after release 12. Ben signs a request to take over. Jane records her approval
+        in her key history. Their agreement names the last release Jane controls and the first one Ben can approve.
+        Think of changing who can merge into a protected Git branch. Earlier commits keep their signatures.
       </p>
+      <p>
+        Try the same request with two copies of Jane’s key history. Select <strong>Updated key history</strong>. The
+        request ID stays the same. One new entry supplies Jane’s approval. This example uses test keys to check who can
+        sign. It does not check a particular download.
+      </p>
+      <HandoverLab
+        earlier={JSON.stringify(ownershipExample('a missing anchor'))}
+        updated={JSON.stringify(ownershipExample('replace an owner'))}
+      />
       <p>
         In <a href="/explore">Explorer</a>, open a Scape, expand <strong>Check owner approval</strong>, choose your
         trust file and select <strong>Review ownership</strong>. Compare the first policy and each change. Explorer

@@ -1,7 +1,7 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { checkExample, introduction, type LinkFacts } from '../_domain/evidence'
+import { checkExample, checkHandover, introduction, type LinkFacts } from '../_domain/evidence'
 import { archive, iris } from '../_domain/iris'
 import sample from '../_domain/sample.json'
 import { download } from './Tools'
@@ -148,6 +148,93 @@ function explain(error: unknown) {
   if (reason === 'Release rollback. Keep the last accepted release.')
     return 'This copy is older than the one Ben kept. Keep release 1.'
   return 'The browser could not complete the check. Try a browser with Ed25519 support over HTTPS or on localhost.'
+}
+
+export function HandoverLab({ earlier, updated }: { earlier: string; updated: string }) {
+  const [evidence, select] = useState(earlier)
+  const [answer, show] = useState<Awaited<ReturnType<typeof checkHandover>> | 'error'>()
+
+  useEffect(() => {
+    let active = true
+    checkHandover(evidence).then(
+      (result) => {
+        if (active) show(result)
+      },
+      () => {
+        if (active) show('error')
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [evidence])
+
+  return (
+    <div className={s.lab}>
+      <div className={s.caption}>Who can approve the next release?</div>
+      <div role="group" aria-label="Jane’s key history" className={s.choices}>
+        {[
+          { label: 'Earlier key history', text: earlier },
+          { label: 'Updated key history', text: updated },
+        ].map(({ label, text }) => (
+          <button
+            key={label}
+            type="button"
+            aria-pressed={evidence === text}
+            onClick={() => {
+              if (evidence === text) return
+              show(undefined)
+              select(text)
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <div className={s.result} role="status">
+        {!answer ? (
+          'Checking the signed records…'
+        ) : answer === 'error' ? (
+          'This browser could not check the example. Try a browser with Ed25519 support over HTTPS or on localhost.'
+        ) : (
+          <>
+            <div className={s.timeline}>
+              <div>
+                Release {answer.from - 1}
+                <strong>Jane</strong>
+              </div>
+              <div>
+                Release {answer.from}
+                <strong>{answer.after ? 'Ben' : 'Handover unconfirmed'}</strong>
+              </div>
+            </div>
+            <p>
+              {answer.after
+                ? 'The new entry shows Jane approved the handover. Ben can now approve release ' +
+                  answer.from +
+                  '. Earlier releases still use Jane’s key history.'
+                : 'Ben signed the request to join. This copy of Jane’s key history has no approval for that request. A reader cannot accept Ben’s signature alone.'}
+            </p>
+          </>
+        )}
+      </div>
+      {answer && answer !== 'error' && (
+        <details className={s.changeIds}>
+          <summary>Compare the IDs</summary>
+          <p>Change request</p>
+          <code>{answer.change}</code>
+          <p>Jane’s person ID</p>
+          <code>{answer.before}</code>
+          {answer.after && (
+            <>
+              <p>Ben’s person ID</p>
+              <code>{answer.after}</code>
+            </>
+          )}
+        </details>
+      )}
+    </div>
+  )
 }
 
 export function ProofLab() {

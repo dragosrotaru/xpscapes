@@ -140,7 +140,8 @@ export function Architecture() {
         <summary>Where to find each part in the source code</summary>
         <p>
           Open the folder that contains the XP Scapes source code. The folders below belong to the project. You will not
-          find them inside a downloaded Scape.
+          find them inside a downloaded Scape. Open <code>docs/architecture.md</code> for diagrams that trace how the
+          apps publish a release, check the owners and restore a server.
         </p>
         <dl>
           <dt>
