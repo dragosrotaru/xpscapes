@@ -4,11 +4,11 @@ import { clampStep, stepSignals } from '../audio/_domain/transport.ts'
 import { wallNow, type Message } from '../../lib/bus.ts'
 import { STEPS, type Track } from '@xpscapes/scape-core/scape/state'
 
-/** 29 vec4f: the struct U in [[../../../plugins/visuals/lib.wgsl]]. The renderer writes the 8 lines of `img`. */
-export const UNIFORM_FLOATS = 116
+/** 33 vec4f: the struct U in [[../../../plugins/visuals/lib.wgsl]]. The renderer writes the 12 lines of `img`. */
+export const UNIFORM_FLOATS = 132
 export const IMAGES_AT = 80
-const CHANGE_AT = 112
-const SLOTS_AT = 48
+export const CHANGE_AT = 128
+export const SLOTS_AT = 48
 
 const BLACKOUT_FADE_SECONDS = 0.25
 const PALETTE_FADE_SECONDS = 0.8

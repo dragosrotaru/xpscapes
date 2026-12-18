@@ -15,7 +15,7 @@ struct U {
   col2: vec4f,
   col3: vec4f,
   k: array<vec4f, 8>, // the values of the show entries that the picture reads, by slot
-  img: array<vec4f, 8>, // for each image of the picture: x is width / height, y is the number of frames
+  img: array<vec4f, 12>, // for each image of the picture: x is width / height, y is the number of frames
   change: vec4f,   // x: 1 at a change of scene, then down to 0. y: the kind of change (1 melt, 2 zoom, 3 swirl)
 }
 
@@ -30,8 +30,12 @@ struct U {
 @group(0) @binding(7) var tex5: texture_2d_array<f32>;
 @group(0) @binding(8) var tex6: texture_2d_array<f32>;
 @group(0) @binding(9) var tex7: texture_2d_array<f32>;
+@group(0) @binding(10) var tex8: texture_2d_array<f32>;
+@group(0) @binding(11) var tex9: texture_2d_array<f32>;
+@group(0) @binding(12) var tex10: texture_2d_array<f32>;
+@group(0) @binding(13) var tex11: texture_2d_array<f32>;
 // The frame before this one, for trails and for the change from one scene to the next.
-@group(0) @binding(10) var lastFrame: texture_2d<f32>;
+@group(0) @binding(14) var lastFrame: texture_2d<f32>;
 
 const TAU = 6.28318530718;
 

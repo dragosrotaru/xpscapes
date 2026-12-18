@@ -136,17 +136,35 @@ describe('declarative (text ...) layer compiler (layer/text@1)', () => {
     expect(picture.wgsl).toContain('imageLayer(p, tex1, u.img[1], 0.0, 0.0, 0.0, 0.0)')
   })
 
-  it('preserves pre-allocated texture slots across compiles and enforces MAX_IMAGES', () => {
+  it('preserves pre-allocated texture slots across compiles and enforces MAX_IMAGES = 12', () => {
+    expect(MAX_IMAGES).toBe(12)
+    expect(LIB_WGSL).toContain('img: array<vec4f, 12>')
+    for (let i = 0; i < MAX_IMAGES; i++) {
+      expect(LIB_WGSL).toContain(`@group(0) @binding(${2 + i}) var tex${i}: texture_2d_array<f32>;`)
+    }
+    expect(LIB_WGSL).toContain('@group(0) @binding(14) var lastFrame: texture_2d<f32>;')
+
     const first = compilePicture(parse('(text "TITLE")'), makeScape(), [], [])
     const existingKey = first.texts[0]!.key
-    const places = ['', '', existingKey, '', '', '', '', '']
+    const places = Array.from({ length: MAX_IMAGES }, (_, i) => (i === 11 ? existingKey : ''))
     const second = compilePicture(parse('(text "TITLE")'), makeScape(), [], places)
-    expect(second.texts[0]!.index).toBe(2)
-    expect(second.wgsl).toContain('imageLayer(p, tex2, u.img[2], 0.0, 0.0, 0.0, 0.0)')
+    expect(second.texts[0]!.index).toBe(11)
+    expect(second.wgsl).toContain('imageLayer(p, tex11, u.img[11], 0.0, 0.0, 0.0, 0.0)')
 
-    // 9 distinct text layers exceeds MAX_IMAGES (8).
+    // Exactly 12 distinct text layers succeed and bind tex0..tex11.
+    const twelve = `(stack ${Array.from({ length: MAX_IMAGES }, (_, i) => `(text "CARD ${i}")`).join(' ')})`
+    const full = compilePicture(parse(twelve), makeScape(), [], [])
+    expect(full.texts).toHaveLength(12)
+    expect(full.images).toHaveLength(12)
+    expect(full.wgsl).toContain('imageLayer(p, tex0, u.img[0], 0.0, 0.0, 0.0, 0.0)')
+    expect(full.wgsl).toContain('imageLayer(p, tex11, u.img[11], 0.0, 0.0, 0.0, 0.0)')
+    expect(isBalanced(`${LIB_WGSL}\n${full.wgsl}\n${POST_WGSL}`)).toBe(true)
+
+    // 13 distinct text layers exceeds MAX_IMAGES (12).
     const tooMany = `(stack ${Array.from({ length: MAX_IMAGES + 1 }, (_, i) => `(text "CARD ${i}")`).join(' ')})`
-    expect(() => compilePicture(parse(tooMany), makeScape(), [], [])).toThrow(LispError)
+    expect(() => compilePicture(parse(tooMany), makeScape(), [], [])).toThrow(
+      /more than 12 images, models, videos, or text layers/,
+    )
   })
 
   it('rejects pixel position (x, y, r, a) directly and indirectly on all CPU-side text options', () => {

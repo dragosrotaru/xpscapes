@@ -427,7 +427,7 @@ A text game can play over the picture. A game master (a person or an agent in it
 - `:tint 1` gives the image the colours of the palette. 0 keeps its own colours.
 - `:ink 1` is for a drawing in dark ink on light paper: the paper becomes clear and the ink gets the shadow colour.
 
-Limits: one picture draws 8 images at most. A still image is made smaller when a side is longer than 1536 pixels. A GIF gives 64 frames at most, each 512 pixels at most.
+Limits: one picture draws 12 images at most. A still image is made smaller when a side is longer than 1536 pixels. A GIF gives 64 frames at most, each 512 pixels at most.
 
 ## 3D models
 
@@ -442,7 +442,7 @@ Limits:
 
 - Only the shape and the plain colours are read. Not read: texture pictures, bones, animation, and a GLB that is compressed with Draco or Meshopt.
 - A model with more than 120,000 triangles is made lighter when it loads, with less fine detail. A file with more than 4,000,000 points is refused.
-- A model and an image each use one of the 8 places of a picture. Each `(model ...)` with other numbers is one more place.
+- A model and an image each use one of the 12 places of a picture. Each `(model ...)` with other numbers is one more place.
 - Each model is drawn again on each frame, at 1024 by 1024 pixels.
 
 ### Art
@@ -524,7 +524,7 @@ The videos are from [Pexels](https://www.pexels.com/license/), under the Pexels 
 - **The fan of the windmill is a second model.** A model turns only around its up axis and tips toward us. The fan must turn around the line of sight, so the entry `windmill` draws the fan as its own model and turns that picture with `rotate`.
 - **A large model file loads in a worker.** [`mesh-worker.ts`](../../../apps/player/src/modules/visual/mesh-worker.ts) reads the file and makes it lighter off the main thread. On the main thread, a museum scan stops the picture for some seconds.
 - **A video plays only while a scene shows it.** The TV window decodes each video that the picture names and copies its frame to the graphics card on each frame of the picture. The clips of `horse-dream` are 9 to 12 seconds long, at 1280 by 720.
-- **Images, 3D models and videos share 8 places.** One picture can name 8 of them in total. A scene change needs the places of the old and of the new scene at the same time. When they do not fit, the new scene shows with no effect.
+- **Images, 3D models, videos, and text layers share 12 places.** One picture can name 12 of them in total. A scene change needs the places of the old and of the new scene at the same time. When they do not fit, the new scene shows with no effect.
 - **The journey changes only the session words.** The control window shares the active scene, transition and palette with the TV and phone through the session files in `.scape-live/session/`. The words stay until playback stops or a program clears them, also when each window closes. Automatic changes leave the files of `content/` intact. Stop playback to see the saved values. In the editor, a click on a scene button saves that scene. In a viewer, controls change only the copy in memory.
 - **The loudness of a Scape with a band was set with a meter, not by ear.** The loud parts of `horse-dream` are at -7 dB RMS with peaks at -2 dB, and the calm parts are 8 to 9 dB under them. An instrument that is louder than the others pushes the whole mix into the limiter.
 - **The Mandelbrot set turns to blocks past zoom 15.** The graphics card counts with 7 digits. The picture is clean at `:zoom 14` and is blocks at `:zoom 20`. For a long dive, let the zoom start again: `(mod (* 0.25 time) 15)`.

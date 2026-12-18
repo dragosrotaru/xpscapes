@@ -5,7 +5,7 @@ import lastStep from './post.wgsl?raw'
 
 /** The most pixels across that the canvas gets. More costs frame rate and shows no more detail on a TV. */
 const MAX_WIDTH = 2560
-/** The bindings of the library: 0 is the numbers, 1 is the sampler, 2 to 9 are the images, 10 is the last frame. */
+/** The bindings of the library: 0 is the numbers, 1 is the sampler, 2 to 13 are the images, 14 is the last frame. */
 const FIRST_IMAGE_BINDING = 2
 const LAST_FRAME_BINDING = FIRST_IMAGE_BINDING + MAX_IMAGES
 /** The picture is drawn into a frame of this format, and then copied to the screen. */

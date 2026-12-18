@@ -91,8 +91,8 @@ export type Lookup = (name: string) => Ast | undefined
 
 /** `k: array<vec4f, 8>` in the library. */
 export const MAX_SLOTS = 32
-/** `tex0` to `tex7` in the library. */
-export const MAX_IMAGES = 8
+/** `tex0` to `tex11` in the library. */
+export const MAX_IMAGES = 12
 /** Maximum characters accepted by `(text "...")` so huge strings cannot stall Canvas2D rasterization. */
 export const MAX_TEXT_LENGTH = 256
 const MAX_LAYERS = 300
