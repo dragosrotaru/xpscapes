@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { verifyLog, type LogState } from '@xpscapes/protocol/keylog'
-import { policyId } from '@xpscapes/protocol/policy'
+import { readOwnerPolicy } from '@xpscapes/protocol/policy'
 import type { OwnerPolicy, ReleaseSignature } from '@xpscapes/protocol/release'
 import { closureVersion } from '@xpscapes/scape-core/closure'
 import { borrow } from '@xpscapes/scape-core/reuse'
@@ -178,18 +178,11 @@ export class NodesService {
     readonly now?: Date
   }) {
     const state = this.repo.readState()
-    const policy = input.trust?.policy
-    if (!policy || !Array.isArray(policy.owners) || !policy.id) {
-      throw new VaultHttpError(400, 'Missing registry trust.policy.')
-    }
-    const expectedPolicyId = await policyId({
-      owners: policy.owners,
-      threshold: policy.threshold,
-      ...(policy.version !== undefined ? { version: policy.version } : {}),
-      ...(policy.requiredSuites !== undefined ? { requiredSuites: policy.requiredSuites } : {}),
-    })
-    if (policy.id !== expectedPolicyId) {
-      throw new VaultHttpError(400, `Registry trust.policy.id mismatch: expected ${expectedPolicyId}.`)
+    let policy: OwnerPolicy
+    try {
+      policy = await readOwnerPolicy(input.trust?.policy)
+    } catch (error) {
+      throw new VaultHttpError(400, error instanceof Error ? error.message : 'Invalid registry trust.policy.')
     }
     if (state.signedRegistry && state.signedRegistry.policyId !== policy.id) {
       throw new VaultHttpError(

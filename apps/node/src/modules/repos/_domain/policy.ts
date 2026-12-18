@@ -1,8 +1,8 @@
 import { keyLine, signerAt, type LogState } from '@xpscapes/protocol/keylog'
-import { policyId } from '@xpscapes/protocol/policy'
+import { policyId, readOwnerPolicy } from '@xpscapes/protocol/policy'
 import { decodeRecord, recordId } from '@xpscapes/protocol/record'
 import type { OwnerPolicy } from '@xpscapes/protocol/release'
-import { KEY_TYPES, readPublicKey, verifySignature, XPSCAPES_APPLICATIONS } from '@xpscapes/protocol/sshsig'
+import { readPublicKey, verifySignature, XPSCAPES_APPLICATIONS } from '@xpscapes/protocol/sshsig'
 import { normalizeNodeOrigin } from '../../../lib/config.ts'
 import { decodeBase64Strict, HttpError } from '../../../lib/http.ts'
 import { assertHumanHardwareDevice, PERSON_ID_RE } from '../../identities/_domain/identity.ts'
@@ -138,69 +138,11 @@ export function validateRepoName(name: string): string {
 export const computePolicyId = policyId
 
 export async function parseAndVerifyPolicy(input: unknown): Promise<OwnerPolicy> {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
-    throw new HttpError(400, 'Repository policy must be an object.')
+  try {
+    return await readOwnerPolicy(input)
+  } catch (error) {
+    throw new HttpError(400, error instanceof Error ? error.message : 'Invalid repository ownership policy.')
   }
-  const obj = input as Record<string, unknown>
-  const allowed = new Set(['id', 'owners', 'threshold', 'version', 'requiredSuites'])
-  for (const key of Object.keys(obj)) {
-    if (!allowed.has(key)) throw new HttpError(400, `Unexpected policy field: ${key}`)
-  }
-  if (typeof obj.id !== 'string' || !/^policy1:[0-9a-f]{64}$/.test(obj.id)) {
-    throw new HttpError(400, 'policy.id must be formatted as policy1:<64 hex>.')
-  }
-  if (!Array.isArray(obj.owners) || obj.owners.length === 0 || obj.owners.length > 16) {
-    throw new HttpError(400, 'policy.owners must contain 1 to 16 person IDs.')
-  }
-  const owners: string[] = []
-  for (const o of obj.owners) {
-    if (typeof o !== 'string' || !PERSON_ID_RE.test(o)) {
-      throw new HttpError(400, 'Every owner in policy.owners must be a valid keylog1:<64 hex> ID.')
-    }
-    owners.push(o)
-  }
-  if (new Set(owners).size !== owners.length) {
-    throw new HttpError(400, 'policy.owners must not contain duplicates.')
-  }
-  if (
-    typeof obj.threshold !== 'number' ||
-    !Number.isSafeInteger(obj.threshold) ||
-    obj.threshold < 1 ||
-    obj.threshold > owners.length
-  ) {
-    throw new HttpError(400, 'policy.threshold must be an integer between 1 and owners.length.')
-  }
-  let version: number | undefined
-  if (obj.version !== undefined) {
-    if (typeof obj.version !== 'number' || !Number.isSafeInteger(obj.version) || obj.version < 1) {
-      throw new HttpError(400, 'policy.version must be a positive integer.')
-    }
-    version = obj.version
-  }
-  let requiredSuites: string[] | undefined
-  if (obj.requiredSuites !== undefined) {
-    if (!Array.isArray(obj.requiredSuites) || obj.requiredSuites.length > 4) {
-      throw new HttpError(400, 'policy.requiredSuites must be an array of at most 4 key types.')
-    }
-    requiredSuites = []
-    for (const suite of obj.requiredSuites) {
-      if (typeof suite !== 'string' || !(KEY_TYPES as readonly string[]).includes(suite)) {
-        throw new HttpError(400, `Unknown key suite in policy.requiredSuites: ${String(suite)}`)
-      }
-      requiredSuites.push(suite)
-    }
-  }
-  const candidate: Omit<OwnerPolicy, 'id'> = {
-    owners,
-    threshold: obj.threshold,
-    ...(version !== undefined ? { version } : {}),
-    ...(requiredSuites !== undefined ? { requiredSuites } : {}),
-  }
-  const expectedId = await computePolicyId(candidate)
-  if (obj.id !== expectedId) {
-    throw new HttpError(400, `policy.id mismatch: expected ${expectedId}.`)
-  }
-  return { id: expectedId, ...candidate }
 }
 
 export async function decodeRepoCreateRecord(

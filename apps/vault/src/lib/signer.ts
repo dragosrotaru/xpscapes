@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { keyLine } from '@xpscapes/protocol/keylog'
 import { readPublicKey, verifySignature, XPSCAPES_APPLICATIONS } from '@xpscapes/protocol/sshsig'
+import { resolveSshKeygen } from './host-bins.ts'
 
 export type SignedResult = {
   readonly key: string
@@ -28,7 +29,7 @@ export const opensshSigner: SignerAdapter = {
       writeFileSync(msgFile, bytes, { mode: 0o600 })
       const env: NodeJS.ProcessEnv = { ...process.env, SSH_ASKPASS_REQUIRE: 'never' }
       delete env.SSH_AUTH_SOCK
-      execFileSync('ssh-keygen', ['-Y', 'sign', '-f', keyPath, '-n', namespace, msgFile], {
+      execFileSync(resolveSshKeygen(), ['-Y', 'sign', '-f', keyPath, '-n', namespace, msgFile], {
         env,
         stdio: 'inherit',
       })

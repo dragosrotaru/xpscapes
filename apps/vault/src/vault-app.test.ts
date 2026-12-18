@@ -1,4 +1,5 @@
 import { execFileSync, spawn } from 'node:child_process'
+import { createHmac } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -926,11 +927,31 @@ describe('apps/vault local companion & end-to-end node integration', () => {
       expect(metAttempt.status).toBe(403)
       expect(signCalls).toBe(0)
 
-      // 3. doctor() runs cleanly with real runtime PQC checks
+      // 3. doctor() runs cleanly with real runtime PQC checks and Finder-safe host binary discovery
       const docRes = await fetch(`${spyVault.url}/api/doctor`)
       expect(docRes.status).toBe(200)
       const doc = (await docRes.json()) as { checks: Array<{ tool: string; status: string }> }
       expect(Array.isArray(doc.checks) && doc.checks.length > 0).toBe(true)
+
+      // 4. UX-11: Per-launch HMAC readiness proof binds /api/health to Tauri's private spawned sidecar
+      const launchSecret = 'a'.repeat(64)
+      const proofVault = await startVaultApp({
+        homeDir: join(workDir, 'proof-home'),
+        host: '127.0.0.1',
+        port: 0,
+        scryptN: 1024,
+        launchSecret,
+      })
+      try {
+        const expectedProof = createHmac('sha256', launchSecret)
+          .update(`xpscapes-vault-ready@${proofVault.port}`)
+          .digest('hex')
+        expect(proofVault.launchProof).toBe(expectedProof)
+        const health = (await (await fetch(`${proofVault.url}/api/health`)).json()) as { launchProof?: string }
+        expect(health.launchProof).toBe(expectedProof)
+      } finally {
+        await proofVault.stop()
+      }
     } finally {
       await spyVault.stop()
     }

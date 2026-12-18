@@ -3,6 +3,7 @@ import { generateKeyPairSync } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { keyLine, verifyLog, type LogState } from '@xpscapes/protocol/keylog'
 import { evaluateHost } from '@xpscapes/scape-core/doctor'
+import { hasMacosFido2Support, resolveHostBinary, resolveSsh, resolveSshKeygen } from '../../../lib/host-bins.ts'
 import { normalizeVaultNodeOrigin } from '../../../lib/node-url.ts'
 import { VaultHttpError } from '../../../lib/security.ts'
 import type { SignerAdapter } from '../../../lib/signer.ts'
@@ -65,18 +66,24 @@ export class IdentityService {
   }
 
   doctor() {
-    const sshTypes = (readCmd('ssh', ['-Q', 'key']) ?? '')
+    const sshBin = resolveSsh()
+    const keygenBin = resolveSshKeygen()
+    const gitBin = resolveHostBinary('git')
+    const gitLfsBin = resolveHostBinary('git-lfs')
+    const rustcBin = resolveHostBinary('rustc')
+    const sshTypes = (readCmd(sshBin, ['-Q', 'key']) ?? '')
       .split(/\r?\n/)
       .map((s) => s.trim())
       .filter(Boolean)
     return evaluateHost({
       node: process.version,
-      git: readCmd('git', ['--version']),
-      openssh: readCmd('ssh', ['-V']),
-      gitLfs: readCmd('git-lfs', ['--version']),
-      rustc: readCmd('rustc', ['--version']),
+      git: readCmd(gitBin, ['--version']),
+      openssh: readCmd(sshBin, ['-V']),
+      gitLfs: readCmd(gitLfsBin, ['--version']),
+      rustc: readCmd(rustcBin, ['--version']),
       nodePqcAlgorithms: [...probeSupportedPqcAlgorithms()],
       sshKeyTypes: sshTypes,
+      sshFidoProvider: hasMacosFido2Support(keygenBin),
     })
   }
 

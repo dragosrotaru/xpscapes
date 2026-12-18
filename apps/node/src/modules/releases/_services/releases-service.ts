@@ -249,10 +249,10 @@ export class ReleasesService {
       if (verified.claim.sequence !== 0 || verified.claim.previous !== null) {
         throw new HttpError(409, 'Package upload requires a fresh sequence 0 proof (previous: null).')
       }
-    } else if (verified.check.freshness !== 'next') {
+    } else if (verified.check.freshness !== 'next' && verified.check.freshness !== 'resolved') {
       throw new HttpError(
         409,
-        `Package upload refused (${verified.check.freshness}): proof must be the direct next release (sequence ${verified.checkpoint.sequence + 1}).`,
+        `Package upload refused (${verified.check.freshness}): proof must be the direct next or conflict-resolving release (sequence ${verified.checkpoint.sequence + 1}).`,
       )
     }
     return verified
@@ -470,7 +470,7 @@ export class ReleasesService {
       },
     )
 
-    // Strict freshness: accept ONLY first (no checkpoint, seq 0, prev null), next, or same (idempotent 200).
+    // Strict freshness: accept ONLY first (no checkpoint, seq 0, prev null), next, resolved, or same (idempotent 200).
     if (!checkpoint) {
       if (claim.sequence !== 0 || claim.previous !== null) {
         throw new HttpError(
@@ -480,10 +480,10 @@ export class ReleasesService {
       }
     } else if (check.freshness === 'same') {
       return { status: 200, release: branchLatest! }
-    } else if (check.freshness !== 'next') {
+    } else if (check.freshness !== 'next' && check.freshness !== 'resolved') {
       throw new HttpError(
         409,
-        `Release freshness refused (${check.freshness}): expected direct successor of ${checkpoint.id} (sequence ${checkpoint.sequence + 1}).`,
+        `Release freshness refused (${check.freshness}): expected direct successor or conflict resolution of ${checkpoint.id} (sequence ${checkpoint.sequence + 1}).`,
       )
     }
 

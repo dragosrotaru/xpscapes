@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { createHmac, randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -35,6 +35,8 @@ export type VaultAppOptions = {
   readonly port?: number
   readonly signer?: SignerAdapter
   readonly scryptN?: number
+  readonly launchSecret?: string
+  readonly uiDir?: string
 }
 
 export type RunningVaultApp = {
@@ -42,17 +44,21 @@ export type RunningVaultApp = {
   readonly port: number
   readonly homeDir: string
   readonly csrfToken: string
+  readonly launchProof?: string
   stop(): Promise<void>
 }
 
-const UI_DIR = join(import.meta.dirname, '..', 'ui')
+const DEFAULT_UI_DIR = join(import.meta.dirname, '..', 'ui')
 
 export async function startVaultApp(options: VaultAppOptions = {}): Promise<RunningVaultApp> {
   const homeDir = resolveXpsHome(options.homeDir)
   const host = options.host ?? process.env.XPS_VAULT_HOST ?? '127.0.0.1'
   const port = options.port ?? Number(process.env.XPS_VAULT_PORT ?? 4191)
+  const uiDir = options.uiDir ?? process.env.XPS_VAULT_UI_DIR ?? DEFAULT_UI_DIR
+  const launchSecret = options.launchSecret ?? process.env.XPS_VAULT_LAUNCH_SECRET
   const signer = options.signer ?? opensshSigner
   const csrfToken = randomBytes(32).toString('hex')
+  let launchProof: string | undefined
 
   ensurePrivateDir(homeDir)
 
@@ -74,9 +80,9 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
     scryptN: options.scryptN,
   })
 
-  const indexTemplate = readFileSync(join(UI_DIR, 'index.html'), 'utf8')
-  const stylesCss = readFileSync(join(UI_DIR, 'styles.css'))
-  const appJs = readFileSync(join(UI_DIR, 'app.js'))
+  const indexTemplate = readFileSync(join(uiDir, 'index.html'), 'utf8')
+  const stylesCss = readFileSync(join(uiDir, 'styles.css'))
+  const appJs = readFileSync(join(uiDir, 'app.js'))
 
   const handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     applyCompanionHeaders(res)
@@ -120,7 +126,12 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
     }
 
     if (req.method === 'GET' && pathname === '/api/health') {
-      sendVaultJson(res, 200, { ok: true, app: 'xpscapes-vault@1', homeDir })
+      sendVaultJson(res, 200, {
+        ok: true,
+        app: 'xpscapes-vault@1',
+        homeDir,
+        ...(launchProof ? { launchProof } : {}),
+      })
       return
     }
 
@@ -632,11 +643,15 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
   })
 
   const bound = server.address() as AddressInfo
+  if (launchSecret && launchSecret.length > 0) {
+    launchProof = createHmac('sha256', launchSecret).update(`xpscapes-vault-ready@${bound.port}`).digest('hex')
+  }
   return {
     url: `http://${host}:${bound.port}`,
     port: bound.port,
     homeDir,
     csrfToken,
+    ...(launchProof ? { launchProof } : {}),
     stop: () =>
       new Promise<void>((resolve, reject) => {
         vaultService.lock()
