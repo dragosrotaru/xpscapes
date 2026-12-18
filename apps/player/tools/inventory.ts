@@ -2,7 +2,7 @@
 import { execFileSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
-import { ROOT } from '@xpscapes/scape-core/scape/content'
+import { ROOT, SCAPE_ROOT } from '@xpscapes/scape-core/scape/content'
 import { classifyScapeFiles, inventoryDirectory } from '@xpscapes/scape-core/scape/inventory'
 
 const { values, positionals } = parseArgs({
@@ -56,7 +56,7 @@ if (values.branches) {
     ) + '\n',
   )
 } else {
-  const [folder = ROOT] = positionals
+  const [folder = SCAPE_ROOT] = positionals
   if (positionals.length > 1) throw Error('Give at most one checkout folder.')
   const target = resolve(folder)
   const inv = inventoryDirectory(target)

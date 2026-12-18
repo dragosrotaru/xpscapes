@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
 const cli = fileURLToPath(new URL('work.mjs', import.meta.url))
-function fixture(t) {
+function fixture(t, layout = 'starter') {
   const home = realpathSync(mkdtempSync(join(tmpdir(), 'xp work test ')))
   t.after(() => rmSync(home, { recursive: true, force: true }))
   const repo = join(home, 'project')
@@ -39,11 +39,12 @@ function fixture(t) {
   const run = (...args) => call(repo, process.execPath, [cli, ...args])
   const fails = (error, ...args) => call(repo, process.execPath, [cli, ...args], error)
   const rows = () => JSON.parse(run('list', '--json'))
-  const content = join(repo, 'content')
+  const scapeDir = layout === 'starter' ? join(repo, 'examples', 'first-light') : repo
+  const content = join(scapeDir, 'content')
   mkdirSync(content, { recursive: true })
-  writeFileSync(join(repo, 'scape.pal'), '(scape "Starter")')
+  writeFileSync(join(scapeDir, 'scape.pal'), layout === 'starter' ? '(scape "First Light")' : '(scape "Starter")')
   writeFileSync(join(content, 'picture.pal'), '(garden)')
-  writeFileSync(join(repo, '.gitignore'), '/.scape-live/\nnode_modules/\n.env\n')
+  writeFileSync(join(repo, '.gitignore'), '.scape-live/\nnode_modules/\n.env\n')
   git('init', '-q', '-b', 'main')
   git('config', 'user.email', 'test@localhost')
   git('config', 'user.name', 'Test')
@@ -55,6 +56,7 @@ function fixture(t) {
 test('delta separates the piece from shared edits and updates on main', (t) => {
   const { repo, git, run } = fixture(t)
   git('switch', '-qc', 'scape/music')
+  mkdirSync(join(repo, 'content'), { recursive: true })
   for (const name of ['content/tempo.pal', 'voice.ts', 'shared.ts', 'same.ts']) writeFileSync(join(repo, name), '1')
   git('add', '.')
   git('commit', '-qm', 'Scape')
@@ -129,7 +131,7 @@ test('a linked main checkout gets its own port and cannot be removed as a task',
   assert.equal(work.branch, 'main')
   assert.ok(work.port > 5181)
   fails(/original branch/, 'remove', 'architecture')
-  assert.equal(existsSync(join(main, 'scape.pal')), true)
+  assert.equal(existsSync(join(main, 'examples/first-light/scape.pal')), true)
 })
 
 test('a Git lock protects the worktree and its content from removal', (t) => {
@@ -138,7 +140,7 @@ test('a Git lock protects the worktree and its content from removal', (t) => {
   const path = run('path', 'in-use')
   git('worktree', 'lock', '--reason', 'live session', path)
   fails(/locked/, 'remove', 'in-use')
-  assert.equal(readFileSync(join(path, 'content/picture.pal'), 'utf8'), '(garden)')
+  assert.equal(readFileSync(join(path, 'examples/first-light/content/picture.pal'), 'utf8'), '(garden)')
 })
 
 test('two tasks keep different ports, tracked content, branches and checkpoints', (t) => {
@@ -158,17 +160,17 @@ test('two tasks keep different ports, tracked content, branches and checkpoints'
   assert.equal(all[0].dirty, true)
   assert.equal(all[1].dirty, false)
   assert.equal(call(b, process.execPath, [cli, 'path', 'strings']), a)
-  writeFileSync(join(a, 'content/picture.pal'), '(oculus)')
-  assert.equal(readFileSync(join(b, 'content/picture.pal'), 'utf8'), '(garden)')
-  assert.match(run('handoff', 'strings'), /M content\/picture.pal/)
+  writeFileSync(join(a, 'examples/first-light/content/picture.pal'), '(oculus)')
+  assert.equal(readFileSync(join(b, 'examples/first-light/content/picture.pal'), 'utf8'), '(garden)')
+  assert.match(run('handoff', 'strings'), /M examples\/first-light\/content\/picture\.pal/)
   const changed = rows().find((row) => row.name === 'strings')
   assert.equal(changed.dirty, true)
-  assert.equal(changed.scape, 'Starter')
+  assert.equal(changed.scape, 'First Light')
   fails(/save all changes/, 'remove', 'strings')
   call(a, 'git', ['commit', '-qam', 'Edit the picture'])
   run('remove', 'strings')
   assert.equal(existsSync(a), false)
-  assert.equal(git('show', 'work/strings:content/picture.pal'), '(oculus)')
+  assert.equal(git('show', 'work/strings:examples/first-light/content/picture.pal'), '(oculus)')
   mkdirSync(join(b, 'node_modules'))
   writeFileSync(join(b, 'node_modules/file'), 'build')
   run('remove', 'pads')
@@ -184,11 +186,11 @@ test('preserves untracked, tracked and ignored work and rejects unsafe names', (
   run('new', 'first', '--skip-install')
   fails(/already in use/, 'new', 'first', '--skip-install')
   const path = run('path', 'first')
-  for (const file of ['notes', '.env', 'content/picture.pal']) {
+  for (const file of ['notes', '.env', 'examples/first-light/content/picture.pal']) {
     writeFileSync(join(path, file), 'keep')
     fails(/save|Save/, 'remove', 'first')
     assert.equal(readFileSync(join(path, file), 'utf8'), 'keep')
-    if (file !== 'content/picture.pal') rmSync(join(path, file))
+    if (file !== 'examples/first-light/content/picture.pal') rmSync(join(path, file))
   }
   assert.equal(git('branch', '--show-current'), 'main')
   assert.equal(run('path', 'main'), repo)
@@ -201,14 +203,17 @@ test('uses the fetched main or an explicit local commit, never the caller branch
   git('remote', 'add', 'origin', origin)
   git('switch', '-c', 'idea')
   writeFileSync(join(repo, 'experiment'), 'experimental')
-  writeFileSync(join(repo, 'content/picture.pal'), '(water)')
-  git('add', 'experiment', 'content')
+  writeFileSync(join(repo, 'examples/first-light/content/picture.pal'), '(water)')
+  git('add', 'experiment', 'examples')
   git('commit', '-qm', 'Idea')
   run('new', 'clean', '--skip-install')
   assert.equal(existsSync(join(run('path', 'clean'), 'experiment')), false)
   run('new', 'followup', '--from', 'idea', '--skip-install')
   assert.equal(readFileSync(join(run('path', 'followup'), 'experiment'), 'utf8'), 'experimental')
-  assert.equal(readFileSync(join(run('path', 'followup'), 'content/picture.pal'), 'utf8'), '(water)')
+  assert.equal(
+    readFileSync(join(run('path', 'followup'), 'examples/first-light/content/picture.pal'), 'utf8'),
+    '(water)',
+  )
 })
 
 test('can register an existing worktree twice and remove it only on its original branch', (t) => {
@@ -247,8 +252,8 @@ test('a Scape keeps its own history and tasks inherit that branch', (t) => {
   run('scape', 'river', '--skip-install')
   const path = run('path', 'river')
   assert.equal(call(path, 'git', ['branch', '--show-current']), 'scape/river')
-  writeFileSync(join(path, 'scape.pal'), '(scape "River")')
-  writeFileSync(join(path, 'content/picture.pal'), '(ocean)')
+  writeFileSync(join(path, 'examples/first-light/scape.pal'), '(scape "River")')
+  writeFileSync(join(path, 'examples/first-light/content/picture.pal'), '(ocean)')
   call(path, 'git', ['commit', '-qam', 'River'])
   call(path, process.execPath, [cli, 'new', 'tides', '--skip-install'])
   assert.equal(git('rev-parse', 'work/tides'), git('rev-parse', 'scape/river'))
@@ -256,13 +261,15 @@ test('a Scape keeps its own history and tasks inherit that branch', (t) => {
   run('remove', 'river')
   fails(/already exists/, 'scape', 'river', '--from', 'main', '--skip-install')
   run('scape', 'river', '--skip-install')
-  assert.equal(readFileSync(join(run('path', 'river'), 'content/picture.pal'), 'utf8'), '(ocean)')
+  assert.equal(readFileSync(join(run('path', 'river'), 'examples/first-light/content/picture.pal'), 'utf8'), '(ocean)')
 })
 
 test('removal takes the live folder and refuses other ignored folders', (t) => {
   const { run, fails } = fixture(t)
   run('new', 'tune', '--skip-install')
   const path = run('path', 'tune')
+  mkdirSync(join(path, 'examples/first-light/.scape-live'))
+  writeFileSync(join(path, 'examples/first-light/.scape-live/tune.pal'), '42')
   mkdirSync(join(path, '.scape-live'))
   writeFileSync(join(path, '.scape-live/tune.pal'), '42')
   mkdirSync(join(path, 'node_modules/cache'), { recursive: true })
@@ -286,7 +293,7 @@ test('handoff checks the published branch even when the local tracking ref is st
   assert.match(report(), /local only/)
   git('push', 'origin', 'scape/river')
   assert.ok(report().includes('origin/scape/river matches HEAD'))
-  writeFileSync(join(dir, 'scape.pal'), '(scape "River")')
+  writeFileSync(join(dir, 'examples/first-light/scape.pal'), '(scape "River")')
   assert.match(report(), /Uncommitted changes/)
   call(dir, 'git', ['commit', '-qam', 'Name River'])
   assert.match(report(), /Fetch and compare/)
@@ -309,4 +316,42 @@ test('a Scape from a fresh clone tracks its published branch', (t) => {
   const dir = run('path', 'river')
   assert.equal(call(dir, 'git', ['rev-parse', '--abbrev-ref', '@{upstream}']), 'origin/scape/river')
   assert.match(run('handoff', 'river'), /matches HEAD/)
+})
+
+test('supports root-layout scape branches via --from and rejects commits with no Scape', (t) => {
+  const { repo, run, rows, fails, git } = fixture(t, 'root')
+  git('switch', '-qc', 'scape/aurora')
+  writeFileSync(join(repo, 'scape.pal'), '(scape "Aurora")\n')
+  git('commit', '-qam', 'Aurora')
+  git('update-ref', 'refs/remotes/origin/scape/aurora', 'HEAD')
+  git('switch', '-q', 'main')
+
+  run('new', 'bells', '--from', 'origin/scape/aurora', '--skip-install')
+  const bellsPath = run('path', 'bells')
+  assert.equal(rows().find((row) => row.name === 'bells').scape, 'Aurora')
+  assert.match(run('handoff', 'bells'), /Scape Aurora/)
+  mkdirSync(join(bellsPath, '.scape-live'))
+  writeFileSync(join(bellsPath, '.scape-live/tune.pal'), '1')
+  run('remove', 'bells')
+  assert.equal(existsSync(bellsPath), false)
+
+  // A scape/* branch that also contains examples/first-light/ after merging main keeps its root Scape title.
+  git('switch', '-q', 'scape/aurora')
+  mkdirSync(join(repo, 'examples/first-light/content'), { recursive: true })
+  writeFileSync(join(repo, 'examples/first-light/scape.pal'), '(scape "First Light")\n')
+  writeFileSync(join(repo, 'examples/first-light/content/picture.pal'), '(garden)\n')
+  git('add', 'examples')
+  git('commit', '-qm', 'Merge starter')
+  git('switch', '-q', 'main')
+  run('scape', 'aurora', '--skip-install')
+  assert.equal(rows().find((row) => row.name === 'aurora').scape, 'Aurora')
+  run('remove', 'aurora')
+
+  // A commit with neither examples/first-light/ nor root scape.pal + content/ is rejected.
+  git('switch', '-qc', 'empty')
+  git('rm', '-qr', 'content', 'scape.pal')
+  writeFileSync(join(repo, 'README.md'), 'platform only\n')
+  git('add', 'README.md')
+  git('commit', '-qm', 'No scape')
+  fails(/content\/ and scape\.pal/, 'new', 'missing-scape', '--from', 'empty', '--skip-install')
 })

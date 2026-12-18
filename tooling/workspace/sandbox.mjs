@@ -22,6 +22,8 @@ const files = [
   'packages',
   'tooling',
   'public',
+  'examples/first-light/content',
+  'examples/first-light/scape.pal',
   'content',
   'scape.pal',
 ]

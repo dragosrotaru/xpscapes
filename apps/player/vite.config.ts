@@ -33,6 +33,11 @@ export default defineConfig({
   publicDir: '../../public',
   build: { rolldownOptions: { input: ['index.html', 'output.html', 'remote.html'] } },
   // A change in content/ must not load the page again: the app reads it through the live server.
-  server: { ...address, cors: false, fs: { strict: true, allow: readable }, watch: { ignored: ['**/content/**'] } },
+  server: {
+    ...address,
+    cors: false,
+    fs: { strict: true, allow: readable },
+    watch: { ignored: ['**/content/**', '**/.scape-live/**'] },
+  },
   preview: { ...address, cors: false },
 })

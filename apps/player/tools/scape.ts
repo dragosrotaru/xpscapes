@@ -3,7 +3,7 @@ import { parseArgs } from 'node:util'
 import { existsSync, readFileSync, copyFileSync, mkdirSync } from 'node:fs'
 import { dirname, extname, join, relative, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
-import { CONTENT, ROOT, readContent, readScape } from '@xpscapes/scape-core/scape/content'
+import { CONTENT, SCAPE_ROOT, readContent, readScape } from '@xpscapes/scape-core/scape/content'
 import { inventoryDirectory } from '@xpscapes/scape-core/scape/inventory'
 import { closure, inspect, related } from '@xpscapes/scape-core/scape/inspect'
 import { closureId } from '@xpscapes/scape-core/closure'
@@ -25,7 +25,7 @@ const { values, positionals } = parseArgs({
 if (values.inventory) {
   if (values.entry || values.control || values.value !== undefined || values.export)
     throw Error('Use --inventory by itself.')
-  const [folder = ROOT] = positionals
+  const [folder = SCAPE_ROOT] = positionals
   if (positionals.length > 1) throw Error('Give at most one checkout folder.')
   const checkout = resolve(folder)
   process.stdout.write(JSON.stringify({ root: checkout, ...inventoryDirectory(checkout) }, null, 2) + '\n')

@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { contentPath, readContent, scapeTitle } from './content.ts'
+import { contentPath, readContent, readTitle, resolveScapeRoot, scapeTitle } from './content.ts'
 import { compilePicture } from '../../lisp/_domain/compile.ts'
 import { parse } from '../../lisp/_domain/parse.ts'
 import { readSong, songNumbers } from '../../../../../../apps/player/src/modules/studio/live/song.ts'
@@ -66,5 +66,53 @@ describe('one Scape per branch', () => {
       [],
     )
     expect(picture.wgsl).toContain('fn root(')
+  })
+})
+
+describe('resolveScapeRoot', () => {
+  it('defaults to examples/first-light/ without probing root files', () => {
+    const checkout = mkdtempSync(join(tmpdir(), 'scape-default-'))
+    try {
+      mkdirSync(join(checkout, 'content'), { recursive: true })
+      writeFileSync(join(checkout, 'scape.pal'), '(scape "Root Scape")\n')
+      const starter = join(checkout, 'examples', 'first-light')
+      mkdirSync(join(starter, 'content'), { recursive: true })
+      writeFileSync(join(starter, 'scape.pal'), '(scape "First Light")\n')
+      writeFileSync(join(starter, 'content', 'tempo.pal'), '116\n')
+      const resolved = resolveScapeRoot(checkout, {})
+      expect(resolved).toBe(starter)
+      expect(readTitle(resolved)).toBe('First Light')
+      expect(readContent(join(resolved, 'content')).texts.tempo).toBe('116\n')
+    } finally {
+      rmSync(checkout, { recursive: true, force: true })
+    }
+  })
+
+  it('honors explicit XPSCAPES_SCAPE overrides (., relative, and absolute) and ignores blank values', () => {
+    const checkout = mkdtempSync(join(tmpdir(), 'scape-env-'))
+    try {
+      const starter = join(checkout, 'examples', 'first-light')
+      mkdirSync(join(checkout, 'content'), { recursive: true })
+      writeFileSync(join(checkout, 'scape.pal'), '(scape "Root Scape")\n')
+      expect(resolveScapeRoot(checkout, { XPSCAPES_SCAPE: '.' })).toBe(resolve(checkout))
+      expect(readTitle(resolveScapeRoot(checkout, { XPSCAPES_SCAPE: '.' }))).toBe('Root Scape')
+      expect(resolveScapeRoot(checkout, { XPSCAPES_SCAPE: 'apps/site/examples/mirage' })).toBe(
+        resolve(checkout, 'apps/site/examples/mirage'),
+      )
+      const abs = join(tmpdir(), 'external-scape')
+      expect(resolveScapeRoot(checkout, { XPSCAPES_SCAPE: `  ${abs}  ` })).toBe(abs)
+      expect(resolveScapeRoot(checkout, { XPSCAPES_SCAPE: '   ' })).toBe(starter)
+    } finally {
+      rmSync(checkout, { recursive: true, force: true })
+    }
+  })
+
+  it('returns examples/first-light/ even on an empty folder without guessing or falling back', () => {
+    const checkout = mkdtempSync(join(tmpdir(), 'scape-empty-'))
+    try {
+      expect(resolveScapeRoot(checkout, {})).toBe(join(checkout, 'examples', 'first-light'))
+    } finally {
+      rmSync(checkout, { recursive: true, force: true })
+    }
   })
 })

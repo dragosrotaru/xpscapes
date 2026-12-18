@@ -2,7 +2,7 @@ import { relative, sep } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { pack } from '@xpscapes/scape-core/package'
 import { openRelease } from '@xpscapes/scape-core/proof'
-import { CONTENT, ROOT, readContent } from '@xpscapes/scape-core/scape/content'
+import { CONTENT, SCAPE_ROOT, readContent } from '@xpscapes/scape-core/scape/content'
 import { readSelection } from '@xpscapes/scape-core/selection'
 import { verifyLog } from '@xpscapes/protocol/keylog'
 import { policyId } from '@xpscapes/protocol/policy'
@@ -19,9 +19,9 @@ const COMMIT = 'c'.repeat(40)
 async function starter() {
   const paths = [
     'scape.pal',
-    ...[...readContent(CONTENT).files.values()].map((path) => relative(ROOT, path).split(sep).join('/')),
+    ...[...readContent(CONTENT).files.values()].map((path) => relative(SCAPE_ROOT, path).split(sep).join('/')),
   ]
-  const files = readSelection(ROOT, paths.toSorted())
+  const files = readSelection(SCAPE_ROOT, paths.toSorted())
   return { commit: COMMIT, files, ...(await pack(files)) }
 }
 

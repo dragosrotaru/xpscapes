@@ -1,21 +1,35 @@
 import { lstatSync, readFileSync, readdirSync } from 'node:fs'
-import { extname, join, relative, sep } from 'node:path'
+import { extname, join, relative, resolve, sep } from 'node:path'
 import { EXTENSION, FILE_TYPES, NAME, mediaKind, type Media } from '../_domain/media.ts'
 import { header } from '../_domain/header.ts'
 import { isPackedPath } from '../../package/_domain/package.ts'
 
 export const ROOT = join(import.meta.dirname, '..', '..', '..', '..', '..', '..')
-export const CONTENT = join(ROOT, 'content')
-/** The live folder of this checkout: session words, the history of edits and the lock. Git ignores it. */
-export const LIVE = join(ROOT, '.scape-live')
+export const STARTER_SCAPE = join(ROOT, 'examples', 'first-light')
+
+/**
+ * Resolve the active Scape folder for a checkout:
+ * - When `XPSCAPES_SCAPE` is set, resolve it against `checkout` (for example `XPSCAPES_SCAPE=.` on a root Scape checkout).
+ * - Otherwise return `examples/first-light/` under `checkout`, the single starter location on `main`.
+ */
+export function resolveScapeRoot(checkout = ROOT, env: Record<string, string | undefined> = process.env): string {
+  const override = env.XPSCAPES_SCAPE?.trim()
+  if (override) return resolve(checkout, override)
+  return join(checkout, 'examples', 'first-light')
+}
+
+export const SCAPE_ROOT = resolveScapeRoot(ROOT)
+export const CONTENT = join(SCAPE_ROOT, 'content')
+/** The live folder of the active Scape: session words, the history of edits and the lock. Git ignores it. */
+export const LIVE = join(SCAPE_ROOT, '.scape-live')
 
 export function scapeTitle(source: string): string {
   return header(source).title
 }
-export function readScape(folder = ROOT) {
+export function readScape(folder = SCAPE_ROOT) {
   return header(readFileSync(join(folder, 'scape.pal'), 'utf8'))
 }
-export function readTitle(folder = ROOT) {
+export function readTitle(folder = SCAPE_ROOT) {
   return readScape(folder).title
 }
 

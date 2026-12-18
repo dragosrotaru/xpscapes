@@ -1,4 +1,4 @@
-import { readTitle } from '@xpscapes/scape-core/scape/content'
+import { readTitle, resolveScapeRoot } from '@xpscapes/scape-core/scape/content'
 import { classifyScapeFile, classifyScapeFiles } from '@xpscapes/scape-core/scape/inventory'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -23,8 +23,8 @@ pnpm work:remove <task>`
 function requireThat(condition, message) {
   if (!condition) throw new Error(message)
 }
-function run(cwd, command, args) {
-  const result = spawnSync(command, args, { cwd, stdio: 'inherit' })
+function run(cwd, command, args, env = process.env) {
+  const result = spawnSync(command, args, { cwd, env, stdio: 'inherit' })
   if (result.error) throw result.error
   requireThat(result.status === 0, `${command} ${args.join(' ')} stopped (${result.signal ?? result.status}).`)
 }
@@ -133,6 +133,14 @@ function resolveBase(from) {
   }
   return git(root, 'rev-parse', '--verify', '--end-of-options', ref + '^{commit}')
 }
+function hasCommittedScape(base, prefix = '') {
+  const contentPath = prefix ? `${prefix}/content` : 'content'
+  const headerPath = prefix ? `${prefix}/scape.pal` : 'scape.pal'
+  const entries = git(root, 'ls-tree', base, '--', contentPath, headerPath).split('\n').filter(Boolean)
+  const hasContent = entries.some((line) => line.includes(' tree ') && line.endsWith('\t' + contentPath))
+  const hasHeader = entries.some((line) => line.includes(' blob ') && line.endsWith('\t' + headerPath))
+  return hasContent && hasHeader
+}
 async function create(name, args, scape = false) {
   checkName(name)
   const branch = (scape ? 'scape/' : 'work/') + name
@@ -145,10 +153,9 @@ async function create(name, args, scape = false) {
   const parentRef = !scape && current.startsWith('scape/') ? current : undefined
   const ref = existing ? 'refs/heads/' + branch : remote ? 'refs/remotes/origin/' + branch : (args.from ?? parentRef)
   const base = resolveBase(ref)
-  const entry = git(root, 'ls-tree', base, '--', 'content', 'scape.pal')
   requireThat(
-    entry.includes('tree ') && entry.includes('blob ') && entry.endsWith('scape.pal'),
-    'Choose a commit with content/ and scape.pal. Use --from <branch>.',
+    hasCommittedScape(base, 'examples/first-light') || hasCommittedScape(base),
+    'Choose a commit with examples/first-light/ or root content/ and scape.pal. Use --from <branch>.',
   )
   await locked(async () => {
     requireThat(
@@ -213,10 +220,19 @@ async function status(work) {
   }
   return 'busy'
 }
+function scapeDir(work) {
+  if (process.env.XPSCAPES_SCAPE?.trim()) return resolveScapeRoot(work.path)
+  if (work.branch?.startsWith('scape/') && existsSync(join(work.path, 'scape.pal'))) return work.path
+  const starter = resolveScapeRoot(work.path, {})
+  if (existsSync(join(starter, 'scape.pal'))) return starter
+  if (existsSync(join(work.path, 'scape.pal'))) return work.path
+  return null
+}
 function scapeName(work) {
-  if (!existsSync(join(work.path, 'scape.pal'))) return null
+  const dir = scapeDir(work)
+  if (!dir) return null
   try {
-    return readTitle(work.path)
+    return readTitle(dir)
   } catch {
     return 'Invalid scape.pal'
   }
@@ -326,8 +342,11 @@ async function serve(work, args) {
   const flags = ['--port', String(work.port), '--strictPort']
   flags.push('--host', args.lan ? '0.0.0.0' : 'localhost')
   if (!args['no-browser']) flags.push('--open')
+  const dir = scapeDir(work)
+  const env =
+    !process.env.XPSCAPES_SCAPE?.trim() && dir === work.path ? { ...process.env, XPSCAPES_SCAPE: '.' } : process.env
   console.log(`${work.name}  http://localhost:${work.port}/`)
-  run(playerDir(work.path), 'pnpm', ['exec', 'vite', ...flags])
+  run(playerDir(work.path), 'pnpm', ['exec', 'vite', ...flags], env)
 }
 
 async function remove(name) {
@@ -368,6 +387,7 @@ async function remove(name) {
           'tooling/cli/node_modules/',
           'tooling/workspace/node_modules/',
           '.scape-live/',
+          'examples/first-light/.scape-live/',
         ].includes(file) && basename(file) !== '.DS_Store',
     )
     requireThat(!unknown.length, 'Save these ignored files outside the checkout first: ' + unknown.join(', '))

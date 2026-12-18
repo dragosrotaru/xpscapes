@@ -68,7 +68,12 @@ describe('live requests', () => {
 
   it('serves no file of the checkout outside the player, the shared packages and the modules', async () => {
     const checkout = join(import.meta.dirname, '..', '..', '..', '..', '..')
-    for (const path of ['content/tempo.pal', 'scape.pal', 'package.json', 'docs/concept.md'])
+    for (const path of [
+      'examples/first-light/content/tempo.pal',
+      'examples/first-light/scape.pal',
+      'package.json',
+      'docs/concept.md',
+    ])
       for (const query of ['', '?raw', '?import', '?url']) {
         const response = await fetch(origin + '/@fs' + join(checkout, path) + query)
         expect(response.status, path + query).toBe(403)
