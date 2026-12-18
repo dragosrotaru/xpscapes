@@ -3,11 +3,12 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { keyLine } from '@xpscapes/protocol/keylog'
-import { policyId } from '@xpscapes/protocol/policy'
-import { encodeRecord } from '@xpscapes/protocol/record'
+import { keyLine, verifyLog } from '@xpscapes/protocol/keylog'
+import { policyId, policyOrder } from '@xpscapes/protocol/policy'
+import { encodeRecord, recordId } from '@xpscapes/protocol/record'
 import { encodeRelease, RELEASE_NAMESPACE, type Release } from '@xpscapes/protocol/release'
-import { inception, testKey } from '@xpscapes/protocol/testing'
+import { encodeRotation, joinBytes, ROTATION_NAMESPACE, slotOf, type PolicyRotation } from '@xpscapes/protocol/rotation'
+import { inception, rotation, testKey } from '@xpscapes/protocol/testing'
 import { generateVaultKeyPair, sealVaultObject } from '@xpscapes/protocol/vault'
 import { pack } from '@xpscapes/scape-core/package'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -186,12 +187,79 @@ describe('node expressions ?summary=1 and SHA-256 verified backup/restore', () =
         })
       ).status,
     ).toBe(201)
+    const rel0Id = await recordId('stmt1', relBytes)
     expect(
       (
         await fetch(`${nodeA.url}/api/v1/repos/aurora/releases`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ proof }),
+        })
+      ).status,
+    ).toBe(201)
+
+    // Rotate aurora ownership to Bob (v2 starting at seq 1) BEFORE backup so meta/owners/ is exercised by backup/restore + peer federation!
+    const bobSk = testKey('sk-ed25519')
+    const bobEntry0 = await inception([bobSk], [testKey('sk-ed25519')], ['sk-ssh-ed25519@openssh.com'])
+    const bobChecked = await verifyLog([bobEntry0])
+    if (bobChecked.status !== 'valid') throw new Error('bad bob log')
+    const bobWire = [{ bytes: encodeB64(bobEntry0.bytes), signatures: bobEntry0.signatures }]
+    expect(
+      (
+        await fetch(`${nodeA.url}/api/v1/identities`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ log: bobWire }),
+        })
+      ).status,
+    ).toBe(201)
+
+    const rotBase: PolicyRotation = {
+      v: 1,
+      kind: 'policy-rotate',
+      project,
+      branch: releaseBranch,
+      effectiveAfter: rel0Id,
+      from: 1,
+      chain: policy.id,
+      version: 2,
+      previousRotation: null,
+      previousPolicy: policy.id,
+      next: { owners: policyOrder([bobChecked.state.person]), threshold: 1, version: 2, chain: policy.id },
+      joins: [],
+    }
+    const rotToBob: PolicyRotation = {
+      ...rotBase,
+      joins: [
+        {
+          person: bobChecked.state.person,
+          keylog: bobChecked.state.head,
+          key: bobSk.publicKey,
+          signature: bobSk.sign(joinBytes(rotBase), ROTATION_NAMESPACE),
+        },
+      ],
+    }
+    const rotBytes = encodeRotation(rotToBob)
+    const rotId = await recordId('stmt1', rotBytes)
+    const rotSlot = await slotOf(rotToBob)
+    const aliceEntry1 = await rotation(
+      entry0,
+      1,
+      aliceRec,
+      [aliceSk, { publicKey: aliceGit.pubLine, sign: aliceGit.sign }],
+      [testKey('ed25519')],
+      { suites: ['sk-ssh-ed25519@openssh.com'], anchors: [{ id: rotId, slot: rotSlot }] },
+    )
+    const aliceWire2 = [
+      { bytes: encodeB64(entry0.bytes), signatures: entry0.signatures },
+      { bytes: encodeB64(aliceEntry1.bytes), signatures: aliceEntry1.signatures },
+    ]
+    expect(
+      (
+        await fetch(`${nodeA.url}/api/v1/repos/aurora/owners`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ record: encodeB64(rotBytes), logs: [aliceWire2, bobWire] }),
         })
       ).status,
     ).toBe(201)
@@ -282,10 +350,24 @@ describe('node expressions ?summary=1 and SHA-256 verified backup/restore', () =
     // Verify lightweight repo meta route + single release lookup + expressions pagination + ?summary=1 on single expression
     const metaRes = await fetch(`${nodeRestored.url}/api/v1/repos/aurora/meta`)
     expect(metaRes.status).toBe(200)
-    const metaBody = (await metaRes.json()) as { name: string; latest?: { id: string }; releaseCount: number }
+    const metaBody = (await metaRes.json()) as {
+      name: string
+      latest?: { id: string }
+      releaseCount: number
+      current?: { version: number; rotation: string | null } | null
+    }
     expect(metaBody.name).toBe('aurora')
     expect(metaBody.releaseCount).toBe(1)
+    expect(metaBody.current?.version).toBe(2)
+    expect(metaBody.current?.rotation).toBe(rotId)
     expect('releases' in metaBody).toBe(false)
+
+    // Restored node serves Step 3 ownership rotation record & both logs from restored meta/owners/
+    const restoredOwners = (await (
+      await fetch(`${nodeRestored.url}/api/v1/repos/aurora/owners?branch=${encodeURIComponent(releaseBranch)}`)
+    ).json()) as { changes: string[]; logs: unknown[] }
+    expect(restoredOwners.changes).toEqual([encodeB64(rotBytes)])
+    expect(restoredOwners.logs.length).toBe(2)
 
     const singleRelRes = await fetch(
       `${nodeRestored.url}/api/v1/repos/aurora/releases/${encodeURIComponent(metaBody.latest!.id)}`,

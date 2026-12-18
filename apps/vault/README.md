@@ -62,4 +62,4 @@ Both actions affect the command-line client on this computer. Finish any edits t
 
 ## Native desktop shell (Tauri v2)
 
-See [desktop/README.md](desktop/README.md) for the lightweight Rust Tauri v2 desktop wrapper that verifies `/api/health`, launches this local companion daemon if needed, renders the strict-CSP UI in a native macOS/Windows/Linux window, and reaps the child daemon cleanly on exit.
+See [desktop/README.md](desktop/README.md) for the lightweight Rust Tauri v2 desktop wrapper that always spawns a private local companion daemon on an OS-assigned loopback port with a per-launch HMAC proof, verifies `/api/health` against that proof, renders the strict-CSP UI in a native macOS/Windows/Linux window, and reaps the child daemon cleanly on exit.
