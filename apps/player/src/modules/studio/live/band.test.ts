@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { parse, type Ast } from '@xpscapes/scape-core/lisp/parse'
 import type { Sound } from '@xpscapes/scape-core/scape/state'
-import { hitAt, inPart, noteOf, numberOf, readInstrument } from './band.ts'
+import { hitAt, inPart, noteOf, numberOf, readInstrument, TRACK_OF } from './band.ts'
 import type { LiveEnv } from './env.ts'
 import { readSong, sceneOfPart, songNumbers } from './song.ts'
 
@@ -127,6 +127,42 @@ describe('band', () => {
     for (const name of ['band/a', 'band/b', 'band/c', 'band/d']) expect(readInstrument(env, name)).toBeUndefined()
     expect(readInstrument(env, 'band/e')!.sound).toBe('assets/whinny')
     expect([...faults.keys()]).toEqual(['band/a', 'band/b', 'band/c', 'band/d'])
+  })
+
+  it('validates and computes notes for built-in voices rhodes, organ, rim, and tom', () => {
+    const { env, scope, faults } = show({
+      'band/keys': '(rhodes :notes (0 . 2 .) :chord (0 2 4) :gate 2 :tone 0.6 :decay 0.7 :drive 0.3)',
+      'band/organ': '(organ :notes (0 . . .) :chord (0 2 4) :gate 4 :tone 0.5 :decay 0.4 :res 0.6)',
+      'band/rim': '(rim :when (. . x .) :tone 0.7 :decay 0.25 :drive 0.2)',
+      'band/tom': '(tom :notes (0 . 4 .) :tone 0.45 :decay 0.6 :drive 0.35)',
+    })
+    const keys = readInstrument(env, 'band/keys')!
+    const organ = readInstrument(env, 'band/organ')!
+    const rim = readInstrument(env, 'band/rim')!
+    const tom = readInstrument(env, 'band/tom')!
+    expect(faults.size).toBe(0)
+
+    const rhodesNote = noteOf(keys, hitAt(keys, 0, scope())!, SOUND, 0.125, scope())
+    // rhodes base 60 + F (root 5) = 65; F minor triad [0, 3, 7].
+    expect(rhodesNote).toMatchObject({ midi: 65, chord: [0, 3, 7], gate: 2, tone: 0.6, decay: 0.7, drive: 0.3 })
+    expect(TRACK_OF.rhodes).toBe('lyre')
+
+    const organNote = noteOf(organ, hitAt(organ, 0, scope())!, SOUND, 0.125, scope())
+    // organ base 48 + F (root 5) = 53.
+    expect(organNote).toMatchObject({ midi: 53, chord: [0, 3, 7], gate: 4, tone: 0.5, decay: 0.4, res: 0.6 })
+    expect(TRACK_OF.organ).toBe('lyre')
+
+    const rimNote = noteOf(rim, hitAt(rim, 2, scope())!, SOUND, 0.125, scope())
+    expect(rimNote).toMatchObject({ tone: 0.7, decay: 0.25, drive: 0.2 })
+
+    const tomNote = noteOf(tom, hitAt(tom, 2, scope())!, SOUND, 0.125, scope())
+    // tom base 48 + F (root 5) + 4th scale degree (7 semitones, C) = 60.
+    expect(tomNote).toMatchObject({ midi: 60, tone: 0.45, decay: 0.6, drive: 0.35 })
+
+    // Unknown custom parameter on any new voice still faults cleanly.
+    const bad = show({ 'band/bad': '(rhodes :notes (0) :wobble 1)' })
+    expect(readInstrument(bad.env, 'band/bad')).toBeUndefined()
+    expect(bad.faults.get('band/bad')).toMatch(/wobble/)
   })
 })
 

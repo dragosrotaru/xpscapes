@@ -541,6 +541,208 @@ const vox: Voice = (ctx, out, time, note, kit) => {
   }
 }
 
+/**
+ * Electric piano: warm sine fundamental with a fast-decaying FM bell tine, subtle tremolo, and soft preamp saturation.
+ */
+const rhodes: Voice = (ctx, out, time, note) => {
+  const hold = Math.max(0.015, note.stepSeconds * note.gate)
+  const release = 0.14 + note.decay * 1.6
+  const end = time + hold + release
+  const peak = note.accent ? 0.92 : 0.74
+  const sum = ctx.createGain()
+  const lowpass = filter(ctx, 'lowpass', 1600 + note.tone ** 2 * 6400, 0.7)
+  const push = ctx.createGain()
+  push.gain.value = 1 + note.drive * 2.2
+  const tremolo = ctx.createGain()
+  tremolo.gain.value = 0.92
+  const lfo = ctx.createOscillator()
+  lfo.frequency.value = 4.6
+  const lfoDepth = ctx.createGain()
+  lfoDepth.gain.value = 0.08
+  lfo.connect(lfoDepth).connect(tremolo.gain)
+  lfo.start(time)
+  lfo.stop(end + 0.02)
+  const amp = ctx.createGain()
+  amp.gain.setValueAtTime(0, time)
+  amp.gain.linearRampToValueAtTime(peak, time + 0.004)
+  amp.gain.exponentialRampToValueAtTime(Math.max(0.08, peak * 0.45), time + hold)
+  amp.gain.exponentialRampToValueAtTime(0.001, end)
+  sum
+    .connect(lowpass)
+    .connect(push)
+    .connect(shaper(ctx, 0.15 + note.drive * 0.75))
+    .connect(tremolo)
+    .connect(amp)
+    .connect(out)
+  const notes = note.chord.length > 0 ? note.chord : [0]
+  const each = 0.62 / Math.sqrt(notes.length)
+  const tineDecay = 0.045 + note.decay * 0.14
+  for (const offset of notes) {
+    const f = hz(note.midi + offset)
+    const carrier = ctx.createOscillator()
+    carrier.frequency.value = f
+    const tine = ctx.createOscillator()
+    tine.frequency.value = Math.min(16000, f * 7)
+    const tineDepth = ctx.createGain()
+    tineDepth.gain.setValueAtTime(f * (0.35 + note.tone * 2.4) * (note.accent ? 1.35 : 1), time)
+    tineDepth.gain.exponentialRampToValueAtTime(Math.max(0.01, f * 0.02), time + tineDecay)
+    tine.connect(tineDepth).connect(carrier.frequency)
+    const part = ctx.createGain()
+    part.gain.value = each
+    carrier.connect(part).connect(sum)
+    // Gentle second harmonic for woody electric-piano midrange warmth.
+    const warmth = ctx.createOscillator()
+    warmth.frequency.value = Math.min(18000, f * 2)
+    const warmthAmp = ctx.createGain()
+    warmthAmp.gain.setValueAtTime(each * (0.12 + note.tone * 0.2), time)
+    warmthAmp.gain.exponentialRampToValueAtTime(0.001, time + Math.min(hold + release, 0.18 + note.decay * 0.55))
+    warmth.connect(warmthAmp).connect(sum)
+    for (const osc of [carrier, tine, warmth]) {
+      osc.start(time)
+      osc.stop(end + 0.02)
+    }
+  }
+}
+
+/**
+ * Drawbar harmonic organ: additive 1x/2x/3x/4x sine harmonics with tone-controlled brightness and stereo detune chorus.
+ */
+const organ: Voice = (ctx, out, time, note) => {
+  const hold = Math.max(0.015, note.stepSeconds * note.gate)
+  const release = 0.03 + note.decay * 0.45
+  const end = time + hold + release
+  const cutoff = 650 + note.tone ** 2 * 9500
+  const lowpass = filter(ctx, 'lowpass', cutoff, 0.7 + note.res * 7)
+  const peak = note.accent ? 0.88 : 0.72
+  const amp = ctx.createGain()
+  amp.gain.setValueAtTime(0, time)
+  amp.gain.linearRampToValueAtTime(peak, time + 0.008)
+  amp.gain.setValueAtTime(peak, time + hold)
+  amp.gain.exponentialRampToValueAtTime(0.001, end)
+  lowpass.connect(amp).connect(out)
+  const sides = [-0.55, 0.55].map((pan) => {
+    const node = ctx.createStereoPanner()
+    node.pan.value = pan
+    node.connect(lowpass)
+    return node
+  })
+  const notes = note.chord.length > 0 ? note.chord : [0]
+  const each = 0.42 / Math.sqrt(notes.length)
+  const partials = [
+    [1, 0.52, 0.0, -6, 0],
+    [1, 0.52, 0.0, 6, 1],
+    [2, 0.2, 0.2, 5, 0],
+    [2, 0.2, 0.2, -5, 1],
+    [3, 0.08, 0.26, -4, 0],
+    [4, 0.04, 0.24, 4, 1],
+  ] as const
+  notes.forEach((offset, n) => {
+    const f = hz(note.midi + offset)
+    for (const [ratio, baseLevel, brightLevel, cents, side] of partials) {
+      const osc = ctx.createOscillator()
+      osc.frequency.value = Math.min(18000, f * ratio)
+      osc.detune.value = cents + (n % 2 === 0 ? 1.5 : -1.5)
+      const part = ctx.createGain()
+      part.gain.value = each * (baseLevel + note.tone * brightLevel)
+      osc.connect(part).connect(sides[(side + n) % 2]!)
+      osc.start(time)
+      osc.stop(end + 0.02)
+    }
+  })
+}
+
+/**
+ * Rimshot / woodblock: high-Q resonant bandpass click paired with a short woody pitched knock.
+ */
+const rim: Voice = (ctx, out, time, note, kit) => {
+  const length = 0.03 + note.decay * 0.14
+  const level = note.accent ? 0.95 : 0.78
+  const bus = ctx.createGain()
+  const push = ctx.createGain()
+  push.gain.value = 1 + note.drive * 2.5
+  bus
+    .connect(push)
+    .connect(shaper(ctx, 0.15 + note.drive * 0.85))
+    .connect(out)
+  const clickLength = Math.min(0.035, 0.012 + note.decay * 0.02)
+  const click = noise(ctx, kit, time, clickLength + 0.015)
+  const clickAmp = ctx.createGain()
+  clickAmp.gain.setValueAtTime(level * 0.9, time)
+  clickAmp.gain.exponentialRampToValueAtTime(0.001, time + clickLength)
+  click
+    .connect(filter(ctx, 'bandpass', 1650 + note.tone * 2800, 7 + note.tone * 5))
+    .connect(clickAmp)
+    .connect(bus)
+  const bodyFreq = 380 + note.tone * 540
+  const body = ctx.createOscillator()
+  body.type = 'triangle'
+  body.frequency.setValueAtTime(bodyFreq * 1.35, time)
+  body.frequency.exponentialRampToValueAtTime(bodyFreq, time + 0.012)
+  const bodyAmp = ctx.createGain()
+  bodyAmp.gain.setValueAtTime(level * 0.85, time)
+  bodyAmp.gain.exponentialRampToValueAtTime(0.001, time + length)
+  body
+    .connect(filter(ctx, 'bandpass', bodyFreq * 1.15, 4.5))
+    .connect(bodyAmp)
+    .connect(bus)
+  const knock = ctx.createOscillator()
+  knock.frequency.setValueAtTime(bodyFreq * 2.42, time)
+  knock.frequency.exponentialRampToValueAtTime(bodyFreq * 2.15, time + 0.015)
+  const knockAmp = ctx.createGain()
+  knockAmp.gain.setValueAtTime(level * 0.45, time)
+  knockAmp.gain.exponentialRampToValueAtTime(0.001, time + length * 0.65)
+  knock.connect(knockAmp).connect(bus)
+  for (const osc of [body, knock]) {
+    osc.start(time)
+    osc.stop(time + length + 0.02)
+  }
+}
+
+/**
+ * Pitched tom: sine body with an exponential pitch drop, punchy stick/skin transient, and drive saturation.
+ */
+const tom: Voice = (ctx, out, time, note, kit) => {
+  const f = Math.max(36, hz(note.midi))
+  const length = 0.14 + note.decay * 0.65
+  const level = note.accent ? 0.98 : 0.82
+  const bus = ctx.createGain()
+  const push = ctx.createGain()
+  push.gain.value = 1 + note.drive * 2.8
+  bus
+    .connect(push)
+    .connect(shaper(ctx, 0.1 + note.drive * 0.9))
+    .connect(out)
+  const body = ctx.createOscillator()
+  body.frequency.setValueAtTime(Math.min(18000, f * (1.8 + note.tone * 2.2)), time)
+  body.frequency.exponentialRampToValueAtTime(Math.min(18000, f * 1.15), time + 0.028)
+  body.frequency.exponentialRampToValueAtTime(f, time + 0.09 + note.decay * 0.06)
+  const bodyAmp = ctx.createGain()
+  bodyAmp.gain.setValueAtTime(0, time)
+  bodyAmp.gain.linearRampToValueAtTime(level, time + 0.002)
+  bodyAmp.gain.exponentialRampToValueAtTime(0.001, time + length)
+  body.connect(bodyAmp).connect(bus)
+  const skin = ctx.createOscillator()
+  skin.type = 'triangle'
+  skin.frequency.setValueAtTime(Math.min(18000, f * 2.1), time)
+  skin.frequency.exponentialRampToValueAtTime(Math.min(18000, f * 1.5), time + 0.025)
+  const skinAmp = ctx.createGain()
+  skinAmp.gain.setValueAtTime(level * (0.25 + note.tone * 0.35), time)
+  skinAmp.gain.exponentialRampToValueAtTime(0.001, time + 0.045)
+  skin.connect(skinAmp).connect(bus)
+  const slap = noise(ctx, kit, time, 0.025)
+  const slapAmp = ctx.createGain()
+  slapAmp.gain.setValueAtTime(level * (0.2 + note.tone * 0.3), time)
+  slapAmp.gain.exponentialRampToValueAtTime(0.001, time + 0.018)
+  slap
+    .connect(filter(ctx, 'bandpass', 900 + note.tone * 2600, 1.4))
+    .connect(slapAmp)
+    .connect(bus)
+  for (const osc of [body, skin]) {
+    osc.start(time)
+    osc.stop(time + length + 0.02)
+  }
+}
+
 const attack = { key: 'attack', min: 0, max: 1, fallback: 0.3 }
 export const voices: Record<string, VoiceSpec> = {
   growl: {
@@ -554,6 +756,10 @@ export const voices: Record<string, VoiceSpec> = {
   bell: { play: bell, base: 72, track: 'lyre', controls: ['tone', 'decay'] },
   blip: { play: blip, base: 84, track: 'hat', controls: ['gate', 'tone', 'decay', 'drive', 'res'] },
   vox: { play: vox, base: 60, track: 'lyre', controls: ['gate', 'tone', 'decay', 'res'], parameters: [attack] },
+  rhodes: { play: rhodes, base: 60, track: 'lyre', controls: ['gate', 'tone', 'decay', 'drive'] },
+  organ: { play: organ, base: 48, track: 'lyre', controls: ['gate', 'tone', 'decay', 'res'] },
+  rim: { play: rim, controls: ['tone', 'decay', 'drive'] },
+  tom: { play: tom, base: 48, controls: ['tone', 'decay', 'drive'] },
   kick: { play: kick, controls: ['tone', 'decay', 'drive'] },
   donk: { play: donk, base: 36, controls: ['tone', 'decay', 'drive'] },
   sub: { play: sub, base: 24, controls: ['gate', 'drive'] },
