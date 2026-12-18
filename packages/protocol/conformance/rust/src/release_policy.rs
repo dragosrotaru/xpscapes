@@ -9,6 +9,7 @@
 //!
 //! Zero external dependencies (`std` only).
 
+use crate::devices::{independent, might_share, Approvals, Devices};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::codec::JsonValue;
@@ -36,6 +37,9 @@ pub const MAX_LATER: usize = 65_536;
 pub const MAX_POLICY_OWNERS: usize = 16;
 pub const MAX_POLICY_SUITES: usize = 4;
 pub const MAX_LOG_ENTRIES: usize = 128;
+pub const MAX_ENTRY_BYTES: usize = 65_536;
+pub const MAX_ENTRY_SIGNATURES: usize = 16;
+pub const MAX_ENTRY_DEVICES: usize = 16;
 pub const MAX_ANCHORS: usize = 64;
 pub const MAX_TRUSTED_LOGS: usize = 4096;
 pub const MAX_OFFERED_LOGS: usize = 4096;
@@ -1071,6 +1075,11 @@ pub fn decode_release(bytes: &[u8]) -> Result<Release, String> {
         return Err(BAD_FIELDS.into());
     }
 
+    let mut people = BTreeSet::new();
+    if !signers.iter().all(|s| people.insert(&s.person)) {
+        return Err("The release names one signer twice.".into());
+    }
+
     let release = Release {
         v,
         kind,
@@ -1374,6 +1383,31 @@ pub fn decode_keylog_entry(bytes: &[u8]) -> Result<KeylogEntry, String> {
     Ok(entry)
 }
 
+// Use canonical lines for comparisons, even if the reveal includes a comment.
+fn rotation_signers(
+    reveal: String,
+    revealed: &mut BTreeSet<String>,
+    previous: &[String],
+    devices: &[String],
+) -> Result<Vec<String>, String> {
+    if devices.contains(&reveal) {
+        return Err("The rotation key of an entry cannot be one of its device keys.".into());
+    }
+    if devices.iter().any(|device| revealed.contains(device)) {
+        return Err("A key that rotated the log cannot be a device key.".into());
+    }
+    revealed.insert(reveal.clone());
+    // Reconnecting a removed device needs a fresh proof of possession.
+    let mut signers = vec![reveal];
+    signers.extend(
+        devices
+            .iter()
+            .filter(|key| !previous.contains(key))
+            .cloned(),
+    );
+    Ok(signers)
+}
+
 /// Cryptographically verify a complete key log from inception to head (`keylog.ts` `verifyLog`).
 pub fn verify_log(log: &[SignedKeylogEntry]) -> Result<LogState, String> {
     if log.is_empty() {
@@ -1381,14 +1415,27 @@ pub fn verify_log(log: &[SignedKeylogEntry]) -> Result<LogState, String> {
     }
     let mut entries: Vec<VerifiedKeylogEntry> = Vec::with_capacity(log.len());
     let mut anchored: BTreeSet<String> = BTreeSet::new();
+    let mut revealed = BTreeSet::new();
 
     for (at, signed) in log.iter().enumerate() {
+        if signed.bytes.len() > MAX_ENTRY_BYTES {
+            return Err("An entry of the key log is too large.".into());
+        }
+        if signed.signatures.len() > MAX_ENTRY_SIGNATURES {
+            return Err("An entry has more than 16 signatures.".into());
+        }
         let entry = decode_keylog_entry(&signed.bytes)?;
         if entry.seq != at as i64 {
             return Err("The entry has the wrong number.".into());
         }
         if entry.devices.is_empty() || entry.next.is_empty() || entry.suites.is_empty() {
             return Err("An entry needs device keys, next rotation keys and suites.".into());
+        }
+        if entry.devices.len() > MAX_ENTRY_DEVICES {
+            return Err("An entry names more than 16 device keys.".into());
+        }
+        if entry.devices.iter().collect::<BTreeSet<_>>().len() != entry.devices.len() {
+            return Err("An entry names one device key twice.".into());
         }
         for suite in &entry.suites {
             if !KEY_TYPES.contains(&suite.as_str()) {
@@ -1455,7 +1502,12 @@ pub fn verify_log(log: &[SignedKeylogEntry]) -> Result<LogState, String> {
             {
                 return Err("A key that is or was a device key cannot rotate the log.".into());
             }
-            vec![reveal_str.clone()]
+            rotation_signers(
+                reveal_line,
+                &mut revealed,
+                &before.entry.devices,
+                &entry.devices,
+            )?
         };
 
         if let Some(anchors) = &entry.anchors {
@@ -2320,51 +2372,63 @@ fn check_decoded(
     let logs = reader.logs;
     let required_suites = policy.content.required_suites.as_deref().unwrap_or(&[]);
 
-    let count_approved = |covers: Option<&dyn Fn(&str) -> bool>,
-                          unknown_out: &mut Option<String>|
-     -> BTreeSet<String> {
-        let mut approved = BTreeSet::new();
-        for signer_ref in &release.signers {
-            if !policy.content.owners.contains(&signer_ref.person)
-                || approved.contains(&signer_ref.person)
-            {
-                continue;
-            }
-            let Some(log) = logs.get(&signer_ref.person) else {
-                *unknown_out = Some("The reader does not have the key log of an owner.".into());
-                continue;
-            };
-            let Some(head) = log.entries.iter().find(|e| e.id == signer_ref.keylog) else {
-                *unknown_out = Some(
-                    "The reader does not have the head of the key log that the release names."
-                        .into(),
-                );
-                continue;
-            };
-            let mut suites: BTreeSet<&str> = head.entry.suites.iter().map(String::as_str).collect();
-            for req in required_suites {
-                suites.insert(req.as_str());
-            }
-            let complete = suites.iter().all(|suite| {
-                let prefix = format!("{suite} ");
-                good.iter().any(|(person, key)| {
-                    person == &signer_ref.person
-                        && key.starts_with(&prefix)
+    let count_approved =
+        |covers: Option<&dyn Fn(&str) -> bool>, unknown_out: &mut Option<String>| -> Approvals {
+            let mut candidates = BTreeMap::new();
+            for signer_ref in &release.signers {
+                if !policy.content.owners.contains(&signer_ref.person) {
+                    continue;
+                }
+                let Some(log) = logs.get(&signer_ref.person) else {
+                    *unknown_out = Some("The reader does not have the key log of an owner.".into());
+                    continue;
+                };
+                let Some(head) = log.entries.iter().find(|e| e.id == signer_ref.keylog) else {
+                    *unknown_out = Some(
+                        "The reader does not have the head of the key log that the release names."
+                            .into(),
+                    );
+                    continue;
+                };
+                let mut devices = Devices::default();
+                for suite in head.entry.suites.iter().chain(required_suites) {
+                    devices.require(suite);
+                }
+                for (person, key) in &good {
+                    if person == &signer_ref.person
                         && matches!(
                             signer_at(log, &signer_ref.keylog, key, id, covers),
                             SignerCheck::Valid(_)
                         )
-                })
-            });
-            if complete {
-                approved.insert(signer_ref.person.clone());
+                    {
+                        devices.record(key);
+                    }
+                }
+                if devices.complete() {
+                    candidates.insert(signer_ref.person.clone(), devices);
+                }
             }
-        }
-        approved
-    };
+            independent(&candidates)
+        };
 
     let mut approved = count_approved(None, &mut unknown);
-    if (approved.len() as i64) < policy.content.threshold && !reader.later.is_empty() {
+    // Later evidence may complete another owner and make an accepted key shared.
+    let overlap = || {
+        let named: BTreeSet<_> = release
+            .signers
+            .iter()
+            .filter(|s| policy.content.owners.contains(&s.person))
+            .map(|s| s.person.as_str())
+            .collect();
+        might_share(
+            good.iter()
+                .filter(|(who, _)| named.contains(who.as_str()))
+                .map(|(who, key)| (who.as_str(), key.as_str())),
+        )
+    };
+    if !reader.later.is_empty()
+        && ((approved.people.len() as i64) < policy.content.threshold || overlap())
+    {
         let after = chain_after(
             id,
             &release.project,
@@ -2378,15 +2442,28 @@ fn check_decoded(
         }
     }
 
-    if (approved.len() as i64) < policy.content.threshold {
-        if let Some(reason) = unknown {
-            return result.cannot(reason, None);
-        }
-        return result.invalid(format!(
-            "{} of {} owners approved it.",
-            approved.len(),
-            policy.content.threshold
-        ));
+    result.warnings = approved.warnings("owners");
+    let count = approved.people.len();
+    if (count as i64) < policy.content.threshold {
+        let cannot_check = unknown.is_some();
+        let reason = unknown.unwrap_or_else(|| {
+            format!(
+                "{count} of {} owners approved it.",
+                policy.content.threshold
+            )
+        });
+        let text = result
+            .warnings
+            .iter()
+            .chain(std::iter::once(&reason))
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(" ");
+        return if cannot_check {
+            result.cannot(text, None)
+        } else {
+            result.invalid(text)
+        };
     }
     if policy.content.require_attested == Some(true) {
         return result.cannot("This reader cannot check that the keys are attested.", None);
@@ -2396,6 +2473,7 @@ fn check_decoded(
     result.status = "verified";
     result.policy = Some(policy.clone());
     result.rotation = step.rotation.clone();
+    let sharing = std::mem::take(&mut result.warnings);
     result.warnings.extend(
         steps[accepted + 1..at + 1]
             .iter()
@@ -2410,6 +2488,7 @@ fn check_decoded(
             .filter(|w| choice(w).is_some())
             .cloned(),
     );
+    result.warnings.extend(sharing);
     if reader.candidates.iter().any(|candidate| {
         candidate.version == steps.len() as i64 + 1 && candidate.from <= release.sequence
     }) {
@@ -2541,10 +2620,31 @@ mod history_tests {
     }
 
     #[test]
-    fn a_record_without_approval_can_only_be_refused_or_request_newer_evidence() {
-        let steps = [first_step()];
+    fn adding_a_device_requires_fresh_consent_and_revealed_keys_stay_separate() {
+        let mut past = BTreeSet::new();
+        let both = vec![String::from("first"), String::from("second")];
+        let one = &both[..1];
+        let rotation = |past: &mut BTreeSet<String>, before: &[String], now: &[String]| {
+            rotation_signers("recovery".to_string(), past, before, now)
+        };
+        assert_eq!(rotation(&mut past, &both, one).unwrap(), ["recovery"]);
+        assert_eq!(
+            rotation(&mut past, one, &both).unwrap(),
+            ["recovery", "second"]
+        );
+        assert_eq!(rotation(&mut past, &both, &both).unwrap(), ["recovery"]);
+        assert!(rotation(&mut past, &both, &["recovery".into()]).is_err());
+        assert_eq!(
+            rotation_signers("new".into(), &mut past, &both, &["recovery".into()])
+                .err()
+                .as_deref(),
+            Some("A key that rotated the log cannot be a device key.")
+        );
+    }
+
+    fn unsigned_release() -> Release {
         let person = keylog_id(b"original");
-        let mut release = Release {
+        Release {
             v: 1,
             kind: "release".into(),
             project: "iris".into(),
@@ -2556,7 +2656,7 @@ mod history_tests {
             manifest: format!("sha256:{}", "0".repeat(64)),
             previous: None,
             sequence: 0,
-            policy: steps[0].policy.id.clone(),
+            policy: first_step().policy.id,
             policy_version: None,
             policy_rotation: None,
             source_tree: None,
@@ -2565,7 +2665,130 @@ mod history_tests {
                 keylog: person.clone(),
                 person,
             }],
+        }
+    }
+
+    #[test]
+    fn a_later_release_can_overturn_an_initial_approval_by_a_shared_device() {
+        use crate::{codec::parse_json, sha256::from_hex};
+
+        // Start after signature verification. Reuse a real device and removal,
+        // then model a second owner who still has the same device.
+        let fixture = parse_json(include_str!("../../../test-vectors/kept-chain-v1.json")).unwrap();
+        let shared = fixture.get("device").unwrap().as_str().unwrap().to_owned();
+        let mut entries = fixture
+            .get("keylog")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| {
+                let raw = from_hex(item.get("bytes").unwrap().as_str().unwrap()).unwrap();
+                VerifiedKeylogEntry {
+                    id: keylog_id(&raw),
+                    entry: decode_keylog_entry(&raw).unwrap(),
+                }
+            });
+        let initial = entries.next().unwrap();
+        let mut removed = entries.next().unwrap();
+        let mut other = initial.clone();
+        other.entry.next.push(format!("sha384:{}", "0".repeat(96)));
+        other.id = keylog_id(&encode_keylog_entry(&other.entry).unwrap());
+
+        let mut step = first_step();
+        step.policy.content.owners = vec![initial.id.clone(), other.id.clone()];
+        step.policy.content.owners.sort();
+        step.policy.id = policy_id(&step.policy.content).unwrap();
+        let mut release = unsigned_release();
+        release.policy = step.policy.id.clone();
+        release.signers = step
+            .policy
+            .content
+            .owners
+            .iter()
+            .map(|id| ReleaseSignerRef {
+                person: id.clone(),
+                keylog: id.clone(),
+            })
+            .collect();
+        let id = statement_id(&encode_release(&release).unwrap());
+        let next = encode_release(&Release {
+            sequence: 1,
+            previous: Some(id.clone()),
+            ..release.clone()
+        })
+        .unwrap();
+        removed.entry.retain = vec![statement_id(&next)];
+        removed.id = keylog_id(&encode_keylog_entry(&removed.entry).unwrap());
+        let logs = [vec![initial, removed], vec![other]]
+            .into_iter()
+            .map(|entries| {
+                let person = entries[0].id.clone();
+                let head = entries.last().unwrap().id.clone();
+                (
+                    person.clone(),
+                    LogState {
+                        person,
+                        head,
+                        entries,
+                    },
+                )
+            })
+            .collect();
+        let steps = [step];
+        let check = |later: &[&[u8]]| {
+            let mut reader = ReleaseReader::new(&logs, &steps);
+            reader.later = later;
+            let good = release
+                .signers
+                .iter()
+                .map(|s| (s.person.clone(), shared.clone()))
+                .collect();
+            check_decoded(
+                &id,
+                &release,
+                &reader,
+                Some(CheckedSignatures {
+                    good,
+                    unknown: None,
+                }),
+            )
         };
+        let alone = check(&[]);
+        assert_eq!(alone.status, "verified");
+        assert!(alone.warnings.is_empty());
+        let both = check(&[&next]);
+        assert_eq!(both.status, "invalid");
+        assert_eq!(both.warnings.len(), 1);
+        assert!(both.warnings[0].contains("has signatures for 2 owners"));
+        assert!(!both.warnings[0].contains(&shared));
+        assert!(both
+            .reason
+            .unwrap()
+            .ends_with("It counts for none. 0 of 1 owners approved it."));
+    }
+
+    #[test]
+    fn a_person_can_name_only_one_head_once() {
+        let mut release = unsigned_release();
+        let decode = |r: &Release| decode_release(&encode_release(r).unwrap());
+        assert!(decode(&release).is_ok());
+        release.signers.push(release.signers[0].clone());
+        for head in [keylog_id(b"original"), keylog_id(b"later")] {
+            release.signers[1].keylog = head;
+            assert_eq!(
+                decode(&release).err().as_deref(),
+                Some("The release names one signer twice.")
+            );
+        }
+        release.signers[1].person = keylog_id(b"other person");
+        assert!(decode(&release).is_ok());
+    }
+
+    #[test]
+    fn a_record_without_approval_can_only_be_refused_or_request_newer_evidence() {
+        let steps = [first_step()];
+        let mut release = unsigned_release();
         let decoded = check_release_history(
             &statement_id(&encode_release(&release).unwrap()),
             &release,

@@ -755,12 +755,12 @@ fn verifies_all_release_policy_v1_vectors_byte_for_byte() {
         release_bytes_by_name.insert(name.to_owned(), encoded);
     }
 
-    // 2d. Refused releases (10 negative vectors)
+    // 2d. Refused releases, including a repeated signer
     let refused = doc
         .get("refusedReleases")
         .and_then(JsonValue::as_array)
         .unwrap();
-    assert_eq!(refused.len(), 10);
+    assert_eq!(refused.len(), 11);
     for vec in refused {
         let name = vec.get("name").and_then(JsonValue::as_str).unwrap();
         let raw = from_hex(vec.get("record").and_then(JsonValue::as_str).unwrap()).unwrap();
@@ -1339,6 +1339,127 @@ fn verifies_layer0_protocol_id_constructions() {
     );
 }
 
+fn log_entries(value: &JsonValue) -> Vec<SignedKeylogEntry> {
+    value
+        .get("entries")
+        .and_then(JsonValue::as_array)
+        .unwrap()
+        .iter()
+        .map(|e| SignedKeylogEntry {
+            bytes: from_hex(e.get("bytes").and_then(JsonValue::as_str).unwrap()).unwrap(),
+            signatures: e
+                .get("signatures")
+                .and_then(JsonValue::as_array)
+                .unwrap()
+                .iter()
+                .map(|s| s.as_str().unwrap().to_owned())
+                .collect(),
+        })
+        .collect()
+}
+
+fn log_with_device_addition() -> Vec<SignedKeylogEntry> {
+    let text = fs::read_to_string(repo_file(
+        "packages/protocol/test-vectors/policy-rotation-v1.json",
+    ))
+    .unwrap();
+    let doc = parse_json(&text).unwrap();
+    let logs = doc.get("logs").unwrap();
+    log_entries(logs.get("transfer A fork 2").unwrap())
+}
+
+#[test]
+fn keylog_limits_apply_before_decoding_or_verifying_signatures() {
+    use xpscapes_verifier::release_policy::decode_keylog_entry;
+
+    let mut log = log_with_device_addition();
+    log.truncate(1);
+    log[0].signatures.resize(17, String::new());
+    log[0].bytes.resize(65_537, 0);
+    assert_eq!(
+        verify_log(&log).err().as_deref(),
+        Some("An entry of the key log is too large.")
+    );
+    log[0].bytes.pop();
+    assert_eq!(
+        verify_log(&log).err().as_deref(),
+        Some("An entry has more than 16 signatures.")
+    );
+    // At both limits the reader reaches the decoder and rejects the trailing bytes.
+    log[0].signatures.pop();
+    let decode_error = decode_keylog_entry(&log[0].bytes).unwrap_err();
+    assert_eq!(verify_log(&log).unwrap_err(), decode_error);
+}
+
+#[test]
+fn inception_and_rotation_require_at_most_sixteen_distinct_devices() {
+    use xpscapes_verifier::release_policy::{decode_keylog_entry, encode_keylog_entry};
+
+    let entries = log_with_device_addition();
+    for at in [0, entries.len() - 1] {
+        let mut log = entries[..=at].to_vec();
+        let mut entry = decode_keylog_entry(&log[at].bytes).unwrap();
+        let device = entry.devices[0].clone();
+        entry.devices.resize(16, device.clone());
+        log[at].bytes = encode_keylog_entry(&entry).unwrap();
+        assert_eq!(
+            verify_log(&log).err().as_deref(),
+            Some("An entry names one device key twice.")
+        );
+        entry.devices.push(device);
+        log[at].bytes = encode_keylog_entry(&entry).unwrap();
+        assert_eq!(
+            verify_log(&log).err().as_deref(),
+            Some("An entry names more than 16 device keys.")
+        );
+    }
+}
+
+#[test]
+fn rotation_devices_need_their_own_proofs_and_separate_roles() {
+    use xpscapes_verifier::release_policy::{decode_keylog_entry, encode_keylog_entry};
+    use xpscapes_verifier::sshsig::key_line;
+
+    let mut with_addition = log_with_device_addition();
+    let last = with_addition.len() - 1;
+    assert!(last >= 2);
+    let mut entry = decode_keylog_entry(&with_addition[last].bytes).unwrap();
+    let before = decode_keylog_entry(&with_addition[last - 1].bytes).unwrap();
+    assert!(entry
+        .devices
+        .iter()
+        .any(|key| !before.devices.contains(key)));
+    // The two signatures can arrive in either order.
+    with_addition[last].signatures.reverse();
+    assert!(verify_log(&with_addition).is_ok());
+    with_addition[last].signatures.reverse();
+
+    // The rotation alone is insufficient even when the recovery key signed.
+    with_addition[last].signatures.truncate(1);
+    assert_eq!(
+        verify_log(&with_addition).err().as_deref(),
+        Some("The entry has the wrong number of signatures.")
+    );
+    let repeated = with_addition[last].signatures[0].clone();
+    with_addition[last].signatures.push(repeated);
+    assert_eq!(
+        verify_log(&with_addition).err().as_deref(),
+        Some("A signature of the entry is missing or bad.")
+    );
+
+    // The fixture normally commits to the same recovery key for another rotation.
+    // Change the next commitment to isolate the current-entry role check.
+    entry.next = vec![format!("sha384:{}", "0".repeat(96))];
+    entry
+        .devices
+        .push(key_line(entry.reveal.as_deref().unwrap()).unwrap());
+    with_addition[last].bytes = encode_keylog_entry(&entry).unwrap();
+    assert_eq!(
+        verify_log(&with_addition).err().as_deref(),
+        Some("The rotation key of an entry cannot be one of its device keys.")
+    );
+}
+
 #[test]
 fn conforms_to_policy_rotation_v1_vectors_and_mutations() {
     let path = repo_file("packages/protocol/test-vectors/policy-rotation-v1.json");
@@ -1347,36 +1468,21 @@ fn conforms_to_policy_rotation_v1_vectors_and_mutations() {
     let project = doc.get("project").and_then(JsonValue::as_str).unwrap();
     let branch = doc.get("branch").and_then(JsonValue::as_str).unwrap();
 
-    // 1. All 51 key logs verify cleanly
+    // 1. Verify every key log
     let logs_obj = doc.get("logs").and_then(JsonValue::as_object).unwrap();
-    assert_eq!(logs_obj.len(), 51);
+    assert_eq!(logs_obj.len(), 57);
     let mut verified_logs: BTreeMap<String, LogState> = BTreeMap::new();
     for (name, val) in logs_obj {
         let expected_person = val.get("person").and_then(JsonValue::as_str).unwrap();
-        let entries: Vec<SignedKeylogEntry> = val
-            .get("entries")
-            .and_then(JsonValue::as_array)
-            .unwrap()
-            .iter()
-            .map(|e| SignedKeylogEntry {
-                bytes: from_hex(e.get("bytes").and_then(JsonValue::as_str).unwrap()).unwrap(),
-                signatures: e
-                    .get("signatures")
-                    .and_then(JsonValue::as_array)
-                    .unwrap()
-                    .iter()
-                    .map(|s| s.as_str().unwrap().to_owned())
-                    .collect(),
-            })
-            .collect();
+        let entries = log_entries(val);
         let state = verify_log(&entries).unwrap_or_else(|e| panic!("log '{name}': {e}"));
         assert_eq!(state.person, expected_person, "log '{name}' person");
         verified_logs.insert(name.clone(), state);
     }
 
-    // 2. All 99 policy-rotate / policy-resolve records round-trip byte-for-byte with matching stmt1: & slot1:
+    // 2. All policy-rotate / policy-resolve records round-trip byte-for-byte with matching stmt1: & slot1:
     let records_obj = doc.get("records").and_then(JsonValue::as_object).unwrap();
-    assert_eq!(records_obj.len(), 99);
+    assert_eq!(records_obj.len(), 101);
     let mut record_bytes: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for (name, val) in records_obj {
         let expected_id = val.get("id").and_then(JsonValue::as_str).unwrap();
@@ -1413,7 +1519,7 @@ fn conforms_to_policy_rotation_v1_vectors_and_mutations() {
         record_bytes.insert(name.clone(), raw);
     }
 
-    // 3. Parse all policies & exercise all 41 followPolicy cases (forward + reversed input order)
+    // 3. Parse all policies & exercise all followPolicy cases (forward + reversed input order)
     let mut policies: BTreeMap<String, OwnerPolicy> = BTreeMap::new();
     for (name, v) in doc.get("policies").and_then(JsonValue::as_object).unwrap() {
         let owners = v
@@ -1463,7 +1569,7 @@ fn conforms_to_policy_rotation_v1_vectors_and_mutations() {
     }
 
     let cases = doc.get("cases").and_then(JsonValue::as_array).unwrap();
-    assert_eq!(cases.len(), 41);
+    assert_eq!(cases.len(), 43);
     let empty_names: BTreeMap<String, String> = BTreeMap::new();
     for c in cases {
         let name = c.get("name").and_then(JsonValue::as_str).unwrap();

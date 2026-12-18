@@ -13,6 +13,7 @@
 pub mod closure2;
 pub mod codec;
 pub mod csexp1;
+mod devices;
 pub mod ed25519;
 pub mod p256;
 pub mod pal;

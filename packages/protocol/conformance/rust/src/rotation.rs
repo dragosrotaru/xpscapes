@@ -3,6 +3,7 @@
 //!
 //! Matches `packages/protocol/src/modules/release/_domain/rotation.ts` (`std` only, zero crates).
 
+use crate::devices::{independent, Devices};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::csexp1::{
@@ -694,8 +695,7 @@ impl<'a> Session<'a> {
 }
 
 enum OwnerJoin {
-    Valid,
-    Invalid(String),
+    Ready(Devices, BTreeMap<String, String>),
     CannotVerify(String, Vec<Need>),
 }
 
@@ -723,57 +723,34 @@ fn check_owner_join(s: &Session<'_>, change: &PolicyRotation, person: &str) -> O
         );
     };
     let bytes = join_bytes(change).expect("join bytes encode");
-    let mut suite_set: BTreeSet<&str> = head.entry.suites.iter().map(String::as_str).collect();
-    if let Some(req) = &change.next.required_suites {
-        for r in req {
-            suite_set.insert(r.as_str());
-        }
+    let mut devices = Devices::default();
+    for suite in head
+        .entry
+        .suites
+        .iter()
+        .chain(change.next.required_suites.iter().flatten())
+    {
+        devices.require(suite);
     }
-    let mut unsupported: Option<String> = None;
-    for suite in suite_set {
-        let mut found = false;
-        let mut unchecked: Option<String> = None;
-        for join in &joins {
-            let Ok(pk) = read_public_key(&join.key) else {
-                continue;
-            };
-            if pk.key_type != suite || !head.entry.devices.contains(&join.key) {
-                continue;
-            }
-            let policy = SshSigPolicy::xpscapes(ROTATION_NAMESPACE, pk.blob);
-            match verify_signature(&join.signature, &bytes, &policy) {
-                SshSigResult::Valid { .. } => {
-                    found = true;
-                    break;
-                }
-                SshSigResult::Unsupported(reason) => {
-                    if unchecked.is_none() {
-                        unchecked = Some(reason);
-                    }
-                }
-                SshSigResult::Invalid(_) => {}
-            }
-        }
-        if found {
+    // A join is permanent at its declared head. Later removals do not undo it.
+    let mut unchecked = BTreeMap::new();
+    for join in joins {
+        if !head.entry.devices.contains(&join.key) {
             continue;
         }
-        match unchecked {
-            None => {
-                return OwnerJoin::Invalid(format!(
-                    "The new owner {person} did not sign the change with a device for each suite."
-                ));
+        let Ok(pk) = read_public_key(&join.key) else {
+            continue;
+        };
+        let policy = SshSigPolicy::xpscapes(ROTATION_NAMESPACE, pk.blob);
+        match verify_signature(&join.signature, &bytes, &policy) {
+            SshSigResult::Valid { .. } => devices.record(&join.key),
+            SshSigResult::Unsupported(reason) => {
+                unchecked.entry(pk.key_type).or_insert(reason);
             }
-            Some(reason) => {
-                if unsupported.is_none() {
-                    unsupported = Some(reason);
-                }
-            }
+            SshSigResult::Invalid(_) => {}
         }
     }
-    match unsupported {
-        None => OwnerJoin::Valid,
-        Some(reason) => OwnerJoin::CannotVerify(reason, Vec::new()),
-    }
+    OwnerJoin::Ready(devices, unchecked)
 }
 
 fn resolve_approvals(
@@ -1041,22 +1018,42 @@ fn rotation_check_inner(
         }
     }
 
-    let mut waiting_reasons = Vec::new();
-    let mut waiting_needs = Vec::new();
-    for &p in &added {
-        match check_owner_join(s, change, p) {
-            OwnerJoin::Valid => {}
-            OwnerJoin::Invalid(reason) => return RotationCheck::Invalid { reason },
-            OwnerJoin::CannotVerify(reason, n) => {
-                waiting_reasons.push(reason);
-                waiting_needs.extend(n);
+    let mut waiting = BTreeMap::new();
+    let mut candidates = BTreeMap::new();
+    let mut unsupported = BTreeMap::new();
+    for &person in &added {
+        match check_owner_join(s, change, person) {
+            OwnerJoin::Ready(devices, unchecked) => {
+                candidates.insert(person.to_owned(), devices);
+                unsupported.insert(person, unchecked);
+            }
+            OwnerJoin::CannotVerify(reason, need) => {
+                waiting.insert(person, (reason, need));
             }
         }
     }
-    if !waiting_reasons.is_empty() {
+    let approved = independent(&candidates);
+    for (person, devices) in &candidates {
+        for suite in approved.missing(devices) {
+            let Some(reason) = unsupported[person.as_str()].get(suite) else {
+                let mut reasons = approved.warnings("new owners");
+                reasons.push(format!(
+                    "The new owner {person} did not sign the change with a device for each suite."
+                ));
+                return RotationCheck::Invalid {
+                    reason: reasons.join(" "),
+                };
+            };
+            waiting
+                .entry(person.as_str())
+                .or_insert_with(|| (reason.clone(), Vec::new()));
+        }
+    }
+    if !waiting.is_empty() {
+        let (reasons, needs): (Vec<_>, Vec<_>) = waiting.into_values().unzip();
         return RotationCheck::CannotVerify {
-            reason: waiting_reasons.join(" "),
-            need: dedup_needs(waiting_needs),
+            reason: reasons.join(" "),
+            need: dedup_needs(needs.into_iter().flatten().collect()),
         };
     }
 

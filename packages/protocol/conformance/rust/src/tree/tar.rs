@@ -513,12 +513,10 @@ fn finish(
         if item.path.rsplit(|&b| b == b'/').next() == Some(b".gitattributes") {
             let reason = if item.mode == "120000" {
                 Some("attributes through a link")
+            } else if item.zeros > 0 {
+                Some("a file over 64 KiB")
             } else {
-                if item.zeros > 0 {
-                    Some("a file over 64 KiB")
-                } else {
-                    attributes(item.bytes)
-                }
+                attributes(item.bytes)
             };
             if let Some(attr) = reason {
                 return Err(fault("tar-attributes", format!("{} sets {attr}. git archive changes or leaves out files under this setting, so an archive cannot show the signed bytes. Check a Git clone with xpscapes verify --source.", show_path(&item.path, tables)?)));

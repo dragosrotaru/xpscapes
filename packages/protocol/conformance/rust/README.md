@@ -37,6 +37,16 @@ The reader uses [shared Unicode data](../../data/unicode-16.0.0.json) to compare
 
 For example, two releases can name the same policy version and follow different approvals. The reader checks the actual change ID and the first release it covers. The policy examples supply no owner approval. Even when the history fits, those examples must stop before granting approval. The signed examples exercise verification separately.
 
+## How the reader checks devices
+
+When Jane adds a phone, her recovery key and the phone both sign the same change to her key history. Removing a lost phone needs only the recovery signature. If she adds that phone back later, it must sign the new change. Recovery keys and device keys stay separate throughout the history.
+
+Each entry can hold up to 65,536 bytes, 16 different device keys and 16 signatures. Listing the same device twice invalidates the entry. The recovery signature uses one of the 16 places, so one change can add at most 15 devices.
+
+A release names each signer once. First the reader checks that each eligible signer supplied every required kind of signature. It then finds device keys that signed for more than one of those people. It sets those keys aside and checks which people still meet all the requirements. An extra signature can reveal a shared key even when its owner did not need that kind of signature. A second, independent key can still count. New owners joining a policy follow the same rule.
+
+The reader checks key use. Two different keys can belong to the same person or live on the same physical device.
+
 ## Limits
 
 Use this code only to test compatibility with the public examples. The apps use the shared TypeScript protocol. This test implementation has no production security review. For hybrid signatures it can check the Ed25519 part only. It reports the post-quantum check as unsupported. Passing these tests gives no assurance about other inputs or a particular live Scape.
