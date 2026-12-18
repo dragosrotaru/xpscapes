@@ -44,8 +44,7 @@ if (!chalRes.ok) {
 const chal = await chalRes.json()
 const spkiDer = Buffer.from(String(chal.publicKeySpkiBase64 ?? ''), 'base64')
 const derivedNodeKey =
-  'nodekey1:' +
-  createHash('sha256').update('xpscapes:nodekey1\0', 'utf8').update(spkiDer).digest('hex')
+  'nodekey1:' + createHash('sha256').update('xpscapes:nodekey1\0', 'utf8').update(spkiDer).digest('hex')
 if (derivedNodeKey !== health.nodeKey || chal.nodeKey !== health.nodeKey) {
   process.stderr.write(`FAIL: challenge nodeKey does not match /api/v1/health nodeKey\n`)
   process.exit(1)
