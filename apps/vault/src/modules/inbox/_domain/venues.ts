@@ -1,24 +1,26 @@
+import { createHash } from 'node:crypto'
 import { keyLine, signerAt, type LogState } from '@xpscapes/protocol/keylog'
 import { decodeRecord, recordId } from '@xpscapes/protocol/record'
 import { readPublicKey, verifySignature, XPSCAPES_APPLICATIONS } from '@xpscapes/protocol/sshsig'
-import { normalizeVaultNodeOrigin } from '../../../lib/node-url.ts'
 import { VaultHttpError } from '../../../lib/security.ts'
 
 export const VENUE_NAMESPACE = 'xpscapes-venue@1'
 export const VENUE_ID_RE = /^venue1:[0-9a-f]{64}$/
-export const MAX_VENUE_RECORD_BYTES = 128 * 1024
+/** VEN-9: Hard 64 KiB cap checked strictly BEFORE signature verification. */
+export const MAX_VENUE_RECORD_BYTES = 64 * 1024
 export const MAX_VENUE_ITEMS = 64
-export const MAX_VENUE_SPAN_MS = 180 * 86_400_000
+/** VEN-3: Short 30-day max issue validity so curator removals propagate promptly. */
+export const MAX_VENUE_SPAN_MS = 30 * 86_400_000
 export const MAX_VENUE_CLOCK_SKEW_MS = 15 * 60 * 1000
 
 const PERSON_ID_RE = /^keylog1:[0-9a-f]{64}$/
+const NODE_KEY_RE = /^nodekey1:[0-9a-f]{64}$/
 const STMT_ID_RE = /^stmt1:[0-9a-f]{64}$/
 const MANIFEST_RE = /^sha256:[0-9a-f]{64}$/
 const ISO_TIME_RE = /T.*(?:Z|[+-][0-9]{2}:[0-9]{2})$/
 
 /**
- * Simulation-backed Pareto-optimal Curated Venue attention constants (150-seed adversarial simulation):
- * - 0.0% Day-30 Sybil share for active readers, 87.1% honest debut discovery, 100% honest venue retention
+ * Reader-local Curated Venue display defaults (not wire fields; backed by adversarial simulation):
  * - Zero newness boost; zero global reputation score; purely local attenuate/mute.
  */
 export const VENUE_ATTENTION_DEFAULTS = {
@@ -26,7 +28,7 @@ export const VENUE_ATTENTION_DEFAULTS = {
   compactVenueSlots: 8,
   perVenueSlots: 3,
   maxVenueShare: 0.25,
-  authorDedupWindowMs: 7 * 86_400_000, // Exact 7-day Pareto knee
+  authorDedupWindowMs: 7 * 86_400_000,
 } as const
 
 export type VenueItem = {
@@ -80,6 +82,13 @@ export type SelectedVenueWork = VenueItem & {
   readonly venueId: string
   readonly venueTitle: string
   readonly curator: string
+  /** VEN-1: Venue items carry ZERO ownership trust until verified against reader's own pins/contacts. */
+  readonly ownershipConfirmed: false
+}
+
+export function deriveVenueIdFromGenesis(genesisRecordBytes: Uint8Array): string {
+  const hex = createHash('sha256').update('xpscapes:venue1\0', 'utf8').update(genesisRecordBytes).digest('hex')
+  return `venue1:${hex}`
 }
 
 function decodeBase64Bounded(raw: string, maxBytes: number): Uint8Array<ArrayBuffer> {
@@ -145,10 +154,17 @@ function parseVenueItem(raw: unknown): VenueItem {
   }
   let hints: string[] | undefined
   if (it.hints !== undefined) {
+    // VEN-8: Closed list of nodekey1 IDs only — never URLs (prevents tracking beacons & SSRF)!
     if (!Array.isArray(it.hints) || it.hints.length > 4) {
-      throw new VaultHttpError(400, 'venue item.hints must have at most 4 node URLs.')
+      throw new VaultHttpError(400, 'venue item.hints must have at most 4 nodekey1 IDs.')
     }
-    hints = it.hints.map((h) => normalizeVaultNodeOrigin(String(h)))
+    hints = []
+    for (const h of it.hints) {
+      if (typeof h !== 'string' || !NODE_KEY_RE.test(h)) {
+        throw new VaultHttpError(400, 'venue item.hints must contain nodekey1:<64 hex> IDs only (URLs forbidden).')
+      }
+      hints.push(h)
+    }
   }
   return {
     release: it.release,
@@ -192,19 +208,23 @@ export function decodeVenueRecord(bytes: Uint8Array, now = new Date()): VenueRec
     throw new VaultHttpError(400, 'venue record must contain exact required fields.')
   }
   if (r.v !== 1 || r.kind !== 'venue') throw new VaultHttpError(400, 'Expected v:1 and kind:"venue".')
-  if (typeof r.venue !== 'string' || !VENUE_ID_RE.test(r.venue)) {
-    throw new VaultHttpError(400, 'Invalid venue1 ID.')
-  }
   if (typeof r.sequence !== 'number' || !Number.isSafeInteger(r.sequence) || r.sequence < 0) {
     throw new VaultHttpError(400, 'Invalid venue sequence.')
   }
+  let venueId: string
   let previous: string | null = null
   if (r.sequence === 0) {
     if (r.previous !== null) throw new VaultHttpError(400, 'Invalid venue previous pointer.')
+    if (r.venue !== null) throw new VaultHttpError(400, 'venue sequence 0 must have venue: null.')
+    venueId = deriveVenueIdFromGenesis(bytes)
   } else {
     if (typeof r.previous !== 'string' || !STMT_ID_RE.test(r.previous)) {
       throw new VaultHttpError(400, 'Invalid venue previous pointer.')
     }
+    if (typeof r.venue !== 'string' || !VENUE_ID_RE.test(r.venue)) {
+      throw new VaultHttpError(400, 'Invalid venue1 ID.')
+    }
+    venueId = r.venue
     previous = r.previous
   }
   if (typeof r.curator !== 'string' || !PERSON_ID_RE.test(r.curator)) {
@@ -260,13 +280,13 @@ export function decodeVenueRecord(bytes: Uint8Array, now = new Date()): VenueRec
   const expiresMs = Date.parse(r.expires)
   if (issuedMs > nowMs + MAX_VENUE_CLOCK_SKEW_MS) throw new VaultHttpError(400, 'Venue issued in the future.')
   if (expiresMs <= issuedMs || expiresMs - issuedMs > MAX_VENUE_SPAN_MS || expiresMs - nowMs > MAX_VENUE_SPAN_MS) {
-    throw new VaultHttpError(400, 'Venue validity span invalid or exceeds 180 days.')
+    throw new VaultHttpError(400, 'Venue validity span invalid or exceeds 30 days.')
   }
 
   return {
     v: 1,
     kind: 'venue',
-    venue: r.venue,
+    venue: venueId,
     sequence: r.sequence,
     previous,
     curator: r.curator,
@@ -347,6 +367,15 @@ export async function verifySignedVenueStatement(
     if (record.sequence === options.previousVenue.sequence && stmtId !== options.previousVenue.id) {
       throw new VaultHttpError(409, 'Venue equivocation conflict at same sequence.')
     }
+    if (
+      record.sequence !== options.previousVenue.sequence &&
+      (record.sequence !== options.previousVenue.sequence + 1 || record.previous !== options.previousVenue.id)
+    ) {
+      throw new VaultHttpError(
+        409,
+        `Venue chain jump/fork rejected: expected sequence ${options.previousVenue.sequence + 1} linking to ${options.previousVenue.id}.`,
+      )
+    }
   }
 
   return {
@@ -360,12 +389,12 @@ export async function verifySignedVenueStatement(
 }
 
 /**
- * Pure on-device Curated Venue selector implementing the 150-seed Pareto-optimal rules:
- * - Round-robin across active, unmuted venues (strictly no popularity or newness boost)
+ * Pure on-device Curated Venue selector:
+ * - Day-rotated round-robin across active unmuted venues (SIM-7; zero newness or popularity boost)
  * - Hard per-venue cap: `Math.min(perVenueSlots, Math.max(1, Math.floor(totalSlots * maxVenueShare * attenuation)))`
- * - Permanent content deduplication on `manifest` (`shown` + already-selected)
- * - 7-day rolling author deduplication (`recentAuthors` map of `author -> lastSeenMs`)
- * - Purely local mute on venue, curator, author, or topic — zero telemetry ever leaves the device.
+ * - Permanent content deduplication on `manifest`
+ * - Per-venue author deduplication so a malicious venue can NEVER suppress honest authors in another venue or Following (VEN-5)
+ * - Every item is tagged `ownershipConfirmed: false` until verified against reader's own pins/contacts (VEN-1).
  */
 export function chooseVenues(
   venues: readonly StoredSubscribedVenue[],
@@ -399,40 +428,46 @@ export function chooseVenues(
   if (active.length === 0 || totalSlots === 0) return []
 
   const seenContent = new Set<string>([...(options.alreadySelectedContent ?? []), ...(options.shownContent ?? [])])
-  const blockedAuthors = new Set<string>(options.mutedAuthors)
+  const offset = Math.floor(nowMs / 86_400_000) % active.length
+  const rotated = [...active.slice(offset), ...active.slice(0, offset)]
+
+  const globalRecentAuthors = new Set<string>()
   for (const [author, seenAt] of options.recentAuthors ?? []) {
-    if (nowMs - seenAt < authorWindowMs) blockedAuthors.add(author)
+    if (nowMs - seenAt < authorWindowMs) globalRecentAuthors.add(author)
   }
 
   const shareCap = Math.max(1, Math.floor(totalSlots * maxVenueShare))
   const venueCaps = new Map<string, number>()
   const venueUsed = new Map<string, number>()
   const venueCursors = new Map<string, number>()
-  for (const v of active) {
+  const venueSeenAuthors = new Map<string, Set<string>>()
+  for (const v of rotated) {
     const baseCap = Math.min(perVenueSlots, shareCap)
     const cap = Math.max(1, Math.floor(baseCap * Math.min(1, v.attenuation)))
     venueCaps.set(v.record.venue, cap)
     venueUsed.set(v.record.venue, 0)
     venueCursors.set(v.record.venue, 0)
+    venueSeenAuthors.set(v.record.venue, new Set(globalRecentAuthors))
   }
 
   const selected: SelectedVenueWork[] = []
   let madeProgress = true
   while (madeProgress && selected.length < totalSlots) {
     madeProgress = false
-    for (const v of active) {
+    for (const v of rotated) {
       if (selected.length >= totalSlots) break
       const used = venueUsed.get(v.record.venue) ?? 0
       const cap = venueCaps.get(v.record.venue) ?? 0
       if (used >= cap) continue
 
+      const blockedInVenue = venueSeenAuthors.get(v.record.venue)!
       let cursor = venueCursors.get(v.record.venue) ?? 0
       let picked: VenueItem | null = null
       while (cursor < v.record.items.length) {
         const candidate = v.record.items[cursor]!
         cursor += 1
         if (seenContent.has(candidate.manifest) || seenContent.has(candidate.release)) continue
-        if (blockedAuthors.has(candidate.author)) continue
+        if (options.mutedAuthors.has(candidate.author) || blockedInVenue.has(candidate.author)) continue
         if (candidate.topic && options.mutedRoutes.has(`${v.record.venue} ${candidate.topic}`)) continue
         picked = candidate
         break
@@ -442,13 +477,14 @@ export function chooseVenues(
 
       seenContent.add(picked.manifest)
       seenContent.add(picked.release)
-      blockedAuthors.add(picked.author)
+      blockedInVenue.add(picked.author)
       venueUsed.set(v.record.venue, used + 1)
       selected.push({
         ...picked,
         venueId: v.record.venue,
         venueTitle: v.record.title,
         curator: v.record.curator,
+        ownershipConfirmed: false,
       })
       madeProgress = true
     }

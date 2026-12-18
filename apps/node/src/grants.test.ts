@@ -159,8 +159,10 @@ describe('Wave 3C-3 Friend Hosting Grants (xpscapes-host-grant@1) & serialized p
     expect(HOST_GRANT_DEFAULTS.ttlDays).toBe(90)
     expect(HOST_GRANT_DEFAULTS.readOnlyGraceDays).toBe(14)
 
+    const homelabKeyPath = join(workDir, 'homelab-node-key.pem')
     const node = await startNode({
       dataDir: join(workDir, 'homelab'),
+      nodeKeyPath: homelabKeyPath,
       host: '127.0.0.1',
       port: 0,
       requireHardware: true,
@@ -472,5 +474,103 @@ describe('Wave 3C-3 Friend Hosting Grants (xpscapes-host-grant@1) & serialized p
 
     const expiredWrite = await putVaultObject(node.url, node.origin, stranger, new Uint8Array([7, 7])).response
     expect(expiredWrite.status).toBe(403)
+
+    // 7. HG-2 anti-rollback: even if /data/grants is wiped (simulating stale backup restore), the
+    //    external key-dir pins file STILL refuses replaying friend's revoked seq=0 grant (409)!
+    const dataDir = join(workDir, 'homelab')
+    await node.stop()
+    rmSync(join(dataDir, 'grants'), { recursive: true, force: true })
+    const restarted = await startNode({
+      dataDir,
+      nodeKeyPath: homelabKeyPath,
+      host: '127.0.0.1',
+      port: 0,
+      requireHardware: true,
+      requireGrants: true,
+      pinnedOperator: operator.person,
+    })
+    cleanupNodes.push(restarted)
+
+    const postRestoreReplay = await fetch(`${restarted.url}/api/v1/grants`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(grant0Payload),
+    })
+    expect(postRestoreReplay.status).toBe(409)
+
+    // 8. HG-1 pinnedOperator: on a fresh node with XPS_NODE_OPERATOR pinned, a stranger cannot
+    //    hijack POST /api/v1/operator (403), while the pinned operator succeeds (201).
+    const pinnedNode = await startNode({
+      dataDir: join(workDir, 'pinned-homelab'),
+      host: '127.0.0.1',
+      port: 0,
+      requireHardware: true,
+      requireGrants: true,
+      pinnedOperator: operator.person,
+    })
+    cleanupNodes.push(pinnedNode)
+
+    for (const u of [operator, stranger]) {
+      const reg = await fetch(`${pinnedNode.url}/api/v1/identities`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ log: toWire(u.log) }),
+      })
+      expect(reg.status).toBe(201)
+    }
+
+    const hijackOpBytes = encodeRecord({
+      v: 1,
+      kind: 'node-operator',
+      sequence: 0,
+      previous: null,
+      nodeKey: pinnedNode.nodeKey,
+      originHint: pinnedNode.origin,
+      operator: stranger.person,
+      roles: ['git', 'releases', 'expressions', 'vault'],
+      region: 'homelab',
+      since: new Date(now).toISOString(),
+      expires: new Date(now + 180 * 86_400_000).toISOString(),
+    })
+    const hijackOpRes = await fetch(`${pinnedNode.url}/api/v1/operator`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        recordBytesBase64: encodeBase64(hijackOpBytes),
+        signer: {
+          key: stranger.sk.publicKey,
+          keylog: stranger.head,
+          signature: stranger.sk.sign(hijackOpBytes, NODE_OPERATOR_NAMESPACE),
+        },
+      }),
+    })
+    expect(hijackOpRes.status).toBe(403)
+
+    const validOpBytes = encodeRecord({
+      v: 1,
+      kind: 'node-operator',
+      sequence: 0,
+      previous: null,
+      nodeKey: pinnedNode.nodeKey,
+      originHint: pinnedNode.origin,
+      operator: operator.person,
+      roles: ['git', 'releases', 'expressions', 'vault'],
+      region: 'homelab',
+      since: new Date(now).toISOString(),
+      expires: new Date(now + 180 * 86_400_000).toISOString(),
+    })
+    const validOpRes = await fetch(`${pinnedNode.url}/api/v1/operator`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        recordBytesBase64: encodeBase64(validOpBytes),
+        signer: {
+          key: operator.sk.publicKey,
+          keylog: operator.head,
+          signature: operator.sk.sign(validOpBytes, NODE_OPERATOR_NAMESPACE),
+        },
+      }),
+    })
+    expect(validOpRes.status).toBe(201)
   })
 })

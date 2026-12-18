@@ -4,7 +4,18 @@ import { dirname, join, relative, resolve, sep } from 'node:path'
 import { ensureDir, writeJsonAtomic } from '../../../lib/atomic-fs.ts'
 
 export const BACKUP_PROTOCOL = 'xpscapes-node-backup@1'
-const PERSISTENT_DIRS = ['identities', 'meta', 'git', 'mirrors', 'releases', 'expressions', 'vault'] as const
+const PERSISTENT_DIRS = [
+  'identities',
+  'meta',
+  'git',
+  'mirrors',
+  'releases',
+  'expressions',
+  'vault',
+  'operator',
+  'grants',
+  'venues',
+] as const
 
 export type BackupFileEntry = {
   readonly path: string

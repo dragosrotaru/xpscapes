@@ -9,7 +9,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest'
 vi.setConfig({ testTimeout: 20_000 })
 
 import { startNode, type RunningNode } from '../../node/src/app.ts'
-import { deriveVenueId, VENUE_NAMESPACE } from '../../node/src/modules/venues/_domain/venue.ts'
+import { deriveVenueIdFromGenesis, VENUE_NAMESPACE } from '../../node/src/modules/venues/_domain/venue.ts'
 import { startVaultApp, type RunningVaultApp } from './app.ts'
 import { chooseVenues, VENUE_ATTENTION_DEFAULTS, type StoredSubscribedVenue } from './modules/inbox/_domain/venues.ts'
 
@@ -24,7 +24,7 @@ async function authedPost(app: RunningVaultApp, path: string, body: unknown) {
   })
 }
 
-describe('Wave 3C-2 Vault Curated Venue verification, 25% share cap, 7-day author dedup, and local mute', () => {
+describe('Wave 3C-2 Vault Curated Venue verification, 25% share cap, per-venue author dedup, and local mute', () => {
   const workDir = mkdtempSync(join(tmpdir(), 'xps-vault-venues-'))
   let node: RunningNode | null = null
   let vault: RunningVaultApp | null = null
@@ -35,15 +35,20 @@ describe('Wave 3C-2 Vault Curated Venue verification, 25% share cap, 7-day autho
     rmSync(workDir, { recursive: true, force: true })
   })
 
-  it('enforces maxVenueShare=0.25, perVenueSlots=3, permanent contentDedup, 7-day authorDedup, and local mute in chooseVenues()', () => {
+  it('enforces maxVenueShare=0.25, perVenueSlots=3, permanent contentDedup, per-venue author isolation, and local mute', () => {
     expect(VENUE_ATTENTION_DEFAULTS.totalVenueSlots).toBe(12)
     expect(VENUE_ATTENTION_DEFAULTS.perVenueSlots).toBe(3)
     expect(VENUE_ATTENTION_DEFAULTS.maxVenueShare).toBe(0.25)
     expect(VENUE_ATTENTION_DEFAULTS.authorDedupWindowMs).toBe(7 * 86_400_000)
 
     const now = new Date('2026-12-18T00:00:00.000Z')
-    const expires = '2027-02-01T00:00:00.000Z'
-    const mkVenue = (idx: number, count: number, sharedManifest?: string): StoredSubscribedVenue => ({
+    const expires = '2027-01-10T00:00:00.000Z'
+    const mkVenue = (
+      idx: number,
+      count: number,
+      sharedManifest?: string,
+      targetAuthor?: string,
+    ): StoredSubscribedVenue => ({
       id: `stmt1:${String(idx).repeat(64)}`,
       subscribedAt: now.toISOString(),
       muted: false,
@@ -72,45 +77,38 @@ describe('Wave 3C-2 Vault Curated Venue verification, 25% share cap, 7-day autho
             j === 0 && sharedManifest
               ? sharedManifest
               : `sha256:${idx.toString(16).padStart(2, '0')}${j.toString(16).padStart(62, '0')}`,
-          author: `keylog1:${idx.toString(16).padStart(2, '0')}${j.toString(16).padStart(62, '0')}`,
+          author:
+            j === 2 && targetAuthor
+              ? targetAuthor
+              : `keylog1:${idx.toString(16).padStart(2, '0')}${j.toString(16).padStart(62, '0')}`,
           title: `Work ${idx}-${j}`,
         })),
       },
     })
 
-    // Sybil flood venue with 20 items can NEVER take more than 3 slots (25% of 12)!
+    // VEN-5: A hostile venue listing targetAuthor's older work CANNOT suppress targetAuthor's new work in an honest venue!
     const sharedMan = 'sha256:' + 'e'.repeat(64)
-    const vSybil = mkVenue(1, 20, sharedMan)
-    const vHonest = mkVenue(2, 6, sharedMan) // Shares manifest with vSybil[0] -> permanent content dedup!
+    const targetAuthor = 'keylog1:' + '7'.repeat(64)
+    const vSybil = mkVenue(1, 20, sharedMan, targetAuthor)
+    const vHonest = mkVenue(2, 6, sharedMan, targetAuthor)
     const recentAuthor = vHonest.record.items[1]!.author
 
     const picked = chooseVenues([vSybil, vHonest], {
       mutedAuthors: new Set(),
       mutedRoutes: new Set(),
-      recentAuthors: new Map([[recentAuthor, now.getTime() - 3 * 86_400_000]]), // Seen 3 days ago (< 7d window -> deduped!)
+      recentAuthors: new Map([[recentAuthor, now.getTime() - 3 * 86_400_000]]),
       now,
     })
 
-    const sybilCount = picked.filter((w) => w.venueId === vSybil.record.venue).length
-    const honestCount = picked.filter((w) => w.venueId === vHonest.record.venue).length
-    expect(sybilCount).toBe(3)
-    expect(honestCount).toBe(3)
-    // Shared manifest appears AT MOST ONCE across both venues
+    expect(picked.every((w) => w.ownershipConfirmed === false)).toBe(true)
+    expect(picked.filter((w) => w.venueId === vSybil.record.venue).length).toBe(3)
+    expect(picked.filter((w) => w.venueId === vHonest.record.venue).length).toBe(3)
     expect(picked.filter((w) => w.manifest === sharedMan).length).toBe(1)
-    // Author seen 3 days ago is excluded by the 7-day rolling window
     expect(picked.some((w) => w.author === recentAuthor)).toBe(false)
+    // Honest venue's work by targetAuthor STILL appears even though Sybil venue also listed targetAuthor!
+    expect(picked.some((w) => w.venueId === vHonest.record.venue && w.author === targetAuthor)).toBe(true)
 
-    // After 8 days (> 7-day Pareto knee), that honest author is eligible again!
-    const later = new Date(now.getTime() + 8 * 86_400_000)
-    const pickedLater = chooseVenues([vHonest], {
-      mutedAuthors: new Set(),
-      mutedRoutes: new Set(),
-      recentAuthors: new Map([[recentAuthor, now.getTime()]]),
-      now: later,
-    })
-    expect(pickedLater.some((w) => w.author === recentAuthor)).toBe(true)
-
-    // Local mute eliminates Sybil venue to 0.0% immediately with zero network call!
+    // Local mute eliminates Sybil venue immediately!
     const afterMute = chooseVenues([{ ...vSybil, muted: true }, vHonest], {
       mutedAuthors: new Set(),
       mutedRoutes: new Set(),
@@ -120,7 +118,7 @@ describe('Wave 3C-2 Vault Curated Venue verification, 25% share cap, 7-day autho
     expect(afterMute.length).toBe(3)
   })
 
-  it('pulls and cryptographically verifies curated venues from apps/node into Vault inbox and supports purely local mute', async () => {
+  it('pulls and cryptographically verifies genesis-bound curated venues from apps/node into Vault inbox and supports purely local mute', async () => {
     node = await startNode({
       dataDir: join(workDir, 'node-data'),
       host: '127.0.0.1',
@@ -144,12 +142,11 @@ describe('Wave 3C-2 Vault Curated Venue verification, 25% share cap, 7-day autho
       ).status,
     ).toBe(201)
 
-    const venueId = await deriveVenueId(vc.state.person, 'night-signals')
     const now = Date.now()
     const bytes = encodeRecord({
       v: 1,
       kind: 'venue',
-      venue: venueId,
+      venue: null,
       sequence: 0,
       previous: null,
       curator: vc.state.person,
@@ -166,11 +163,13 @@ describe('Wave 3C-2 Vault Curated Venue verification, 25% share cap, 7-day autho
           title: 'Starfield Pulse',
           topic: 'sound',
           note: 'Pure calm.',
+          hints: [node.nodeKey],
         },
       ],
       issued: new Date(now).toISOString(),
-      expires: new Date(now + 45 * 86_400_000).toISOString(),
+      expires: new Date(now + 20 * 86_400_000).toISOString(),
     })
+    const venueId = deriveVenueIdFromGenesis(bytes)
     expect(
       (
         await fetch(`${node.url}/api/v1/venues`, {
@@ -188,18 +187,18 @@ describe('Wave 3C-2 Vault Curated Venue verification, 25% share cap, 7-day autho
       ).status,
     ).toBe(201)
 
-    // Pull & verify from node into Vault inbox
     const pullRes = await authedPost(vault, '/api/inbox/venues/pull-node', { nodeUrl: node.url })
     expect(pullRes.status).toBe(200)
     expect(await pullRes.json()).toEqual({ verified: 1, skipped: 0 })
 
     const inbox1 = (await (await fetch(`${vault.url}/api/inbox`)).json()) as {
-      venues: Array<{ title: string; venueTitle: string }>
+      venues: Array<{ title: string; venueTitle: string; ownershipConfirmed: boolean }>
       subscribedVenues: Array<{ venue: string; muted: boolean }>
     }
     expect(inbox1.venues.length).toBe(1)
     expect(inbox1.venues[0]!.title).toBe('Starfield Pulse')
     expect(inbox1.venues[0]!.venueTitle).toBe('Night Signals')
+    expect(inbox1.venues[0]!.ownershipConfirmed).toBe(false)
 
     // Local mute hides the venue immediately without touching apps/node!
     const muteRes = await authedPost(vault, '/api/inbox/venues/preference', { venue: venueId, muted: true })

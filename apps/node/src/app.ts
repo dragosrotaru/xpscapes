@@ -71,6 +71,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
   const operatorService = new OperatorService({
     dataDir: config.dataDir,
     keyPath: config.nodeKeyPath,
+    pinnedOperator: config.pinnedOperator,
     identities: identitiesService,
   })
   const grantsService = new GrantsService({

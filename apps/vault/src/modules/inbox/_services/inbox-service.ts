@@ -254,7 +254,8 @@ export class InboxService {
         id: repo.latest.id,
         author: repo.owner,
         route,
-        at: Date.parse(repo.latest.publishedAt) || Date.now(),
+        // SIM-7: Use reader's own receipt clock, NEVER an unsigned node-supplied timestamp!
+        at: Date.now(),
         same: repo.latest.manifest,
         title: repo.latest.title,
         repo: repo.name,

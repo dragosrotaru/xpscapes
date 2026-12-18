@@ -78,21 +78,19 @@ export class ScapesService {
       )
     }
 
-    // V1: Never let an older checkpoint inside a trust file move a newer local checkpoint backwards.
-    const rawCp = trustRaw.checkpoint as { id?: unknown; sequence?: unknown } | undefined
-    const trustCp =
-      rawCp && typeof rawCp.id === 'string' && typeof rawCp.sequence === 'number'
-        ? { id: rawCp.id, sequence: rawCp.sequence }
-        : null
+    // V1 + VEN-1: NEVER let an untrusted remote trust.json advance or weaken a stored local checkpoint!
     if (savedCheckpoint) {
-      if (trustCp && trustCp.sequence === savedCheckpoint.sequence && trustCp.id !== savedCheckpoint.id) {
+      const rawCp = trustRaw.checkpoint as { id?: unknown; sequence?: unknown } | undefined
+      if (
+        rawCp &&
+        typeof rawCp.id === 'string' &&
+        typeof rawCp.sequence === 'number' &&
+        rawCp.sequence === savedCheckpoint.sequence &&
+        rawCp.id !== savedCheckpoint.id
+      ) {
         throw new VaultHttpError(409, 'Trust file checkpoint conflicts with stored checkpoint at the same sequence.')
       }
-      const chosen =
-        trustCp && trustCp.sequence > savedCheckpoint.sequence
-          ? trustCp
-          : { id: savedCheckpoint.id, sequence: savedCheckpoint.sequence }
-      trustRaw.checkpoint = chosen
+      trustRaw.checkpoint = { id: savedCheckpoint.id, sequence: savedCheckpoint.sequence }
     }
 
     let opened

@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { basename, dirname, join, resolve, sep } from 'node:path'
 import { ensureDir, readJsonOrNull, writeBytesAtomic, writeJsonAtomic } from '../../../lib/atomic-fs.ts'
+import { HttpError } from '../../../lib/http.ts'
+import { PERSON_ID_RE } from '../../identities/_domain/identity.ts'
 import type { IdentitiesService } from '../../identities/_services/identities-service.ts'
 import {
   generateNodeKeyPair,
@@ -20,18 +22,32 @@ export type StoredOperatorStatement = {
   readonly savedAt: string
 }
 
+export type GrantHighWaterMark = {
+  readonly sequence: number
+  readonly id: string
+}
+
+type ExternalNodePins = {
+  readonly version: 1
+  readonly operator: string | null
+  readonly operatorHighWater: GrantHighWaterMark | null
+  readonly grantHighWater: Record<string, GrantHighWaterMark>
+}
+
 /**
- * Manages the node's cryptographic Ed25519 identity (`nodeKey`, stored strictly OUTSIDE `dataDir` so backups
- * never export the private key), signs fresh domain-separated liveness challenges, and stores/serves the
- * operator's monotonically chained hardware-signed `xpscapes-node-operator@1` statement.
+ * Manages the node's cryptographic Ed25519 identity (`nodeKey`) and anti-rollback pins (`pins.json`),
+ * BOTH stored strictly OUTSIDE `dataDir` so `/data` backups never leak the node private key and a `/data`
+ * restore can never roll back the pinned operator or revoked Friend Hosting Grant sequences (HG-1, HG-2, DR-11).
  */
 export class OperatorService {
   readonly keyPath: string
+  readonly pinsPath: string
   readonly material: NodeKeyMaterial
+  readonly configuredOperator: string | null
   private readonly statementFile: string
   private readonly identities: IdentitiesService
 
-  constructor(options: { dataDir: string; keyPath?: string; identities: IdentitiesService }) {
+  constructor(options: { dataDir: string; keyPath?: string; pinnedOperator?: string; identities: IdentitiesService }) {
     const absData = resolve(options.dataDir)
     const chosenKeyPath = resolve(options.keyPath ?? join(dirname(absData), `.${basename(absData)}-node-key.pem`))
     if (chosenKeyPath === absData || chosenKeyPath.startsWith(absData + sep)) {
@@ -39,7 +55,12 @@ export class OperatorService {
         `XPS_NODE_KEY_PATH (${chosenKeyPath}) must reside OUTSIDE dataDir (${absData}) so data backups never contain the node private key.`,
       )
     }
+    if (options.pinnedOperator !== undefined && !PERSON_ID_RE.test(options.pinnedOperator)) {
+      throw new Error('XPS_NODE_OPERATOR must be a valid keylog1:<64 hex> person ID.')
+    }
     this.keyPath = chosenKeyPath
+    this.pinsPath = join(dirname(chosenKeyPath), `.${basename(chosenKeyPath)}.pins.json`)
+    this.configuredOperator = options.pinnedOperator ?? null
     this.identities = options.identities
 
     const opDir = join(absData, 'operator')
@@ -63,6 +84,33 @@ export class OperatorService {
       writeBytesAtomic(this.keyPath, Buffer.from(generated.privateKeyPem, 'utf8'), 0o600)
       this.material = generated.material
     }
+
+    if (this.configuredOperator) {
+      const pins = this.readPins()
+      if (pins.operator && pins.operator !== this.configuredOperator) {
+        throw new Error(
+          `XPS_NODE_OPERATOR (${this.configuredOperator}) conflicts with externally pinned operator (${pins.operator}).`,
+        )
+      }
+      if (!pins.operator) {
+        this.savePins({ ...pins, operator: this.configuredOperator })
+      }
+    }
+  }
+
+  private readPins(): ExternalNodePins {
+    return (
+      readJsonOrNull<ExternalNodePins>(this.pinsPath) ?? {
+        version: 1,
+        operator: this.configuredOperator,
+        operatorHighWater: null,
+        grantHighWater: {},
+      }
+    )
+  }
+
+  private savePins(pins: ExternalNodePins): void {
+    writeJsonAtomic(this.pinsPath, pins, 0o600)
   }
 
   get nodeKey(): string {
@@ -71,6 +119,24 @@ export class OperatorService {
 
   get publicKeySpkiBase64(): string {
     return this.material.publicKeySpkiBase64
+  }
+
+  getPinnedOperator(): string | null {
+    return this.configuredOperator ?? this.readPins().operator ?? this.getOperatorStatement()?.record.operator ?? null
+  }
+
+  getGrantHighWater(guestPerson: string): GrantHighWaterMark | null {
+    return this.readPins().grantHighWater[guestPerson] ?? null
+  }
+
+  recordGrantHighWater(guestPerson: string, mark: GrantHighWaterMark): void {
+    const pins = this.readPins()
+    const current = pins.grantHighWater[guestPerson]
+    if (current && current.sequence >= mark.sequence) return
+    this.savePins({
+      ...pins,
+      grantHighWater: { ...pins.grantHighWater, [guestPerson]: mark },
+    })
   }
 
   challenge(nonce: string, origin: string): NodeChallengeResponse {
@@ -87,14 +153,31 @@ export class OperatorService {
   }
 
   async setOperatorStatement(raw: unknown): Promise<StoredOperatorStatement> {
+    const pins = this.readPins()
     const existing = readJsonOrNull<StoredOperatorStatement>(this.statementFile)
+    const pinnedOp = this.configuredOperator ?? pins.operator ?? existing?.record.operator ?? null
+    const highWater =
+      pins.operatorHighWater && (!existing || pins.operatorHighWater.sequence >= existing.record.sequence)
+        ? pins.operatorHighWater
+        : existing
+          ? { id: existing.id, sequence: existing.record.sequence }
+          : null
+
     const verified = await verifyNodeOperatorStatement(raw, {
       expectedNodeKey: this.nodeKey,
-      previousStatement: existing
-        ? { id: existing.id, sequence: existing.record.sequence, operator: existing.record.operator }
-        : null,
+      previousStatement:
+        pinnedOp && highWater ? { id: highWater.id, sequence: highWater.sequence, operator: pinnedOp } : null,
       verifyOperator: (person) => this.identities.verifyStored(person),
     })
+
+    // HG-1: If an operator is pinned via XPS_NODE_OPERATOR or external pins, refuse any other operator even on seq 0!
+    if (pinnedOp && verified.record.operator !== pinnedOp) {
+      throw new HttpError(
+        403,
+        `This node is pinned to operator ${pinnedOp}; refusing statement from ${verified.record.operator}.`,
+      )
+    }
+
     const stored: StoredOperatorStatement = {
       id: verified.id,
       record: verified.record,
@@ -102,6 +185,11 @@ export class OperatorService {
       savedAt: new Date().toISOString(),
     }
     writeJsonAtomic(this.statementFile, stored)
+    this.savePins({
+      ...pins,
+      operator: verified.record.operator,
+      operatorHighWater: { id: verified.id, sequence: verified.record.sequence },
+    })
     return stored
   }
 }

@@ -118,6 +118,7 @@ export class GrantsService {
     let repoBytes = 0
     for (const meta of ownedRepos) {
       repoBytes += directoryBytes(safeJoin(this.reposRepo.gitDir, meta.repoFile))
+      repoBytes += directoryBytes(safeJoin(this.reposRepo.mirrorsDir, meta.repoFile))
       repoBytes += directoryBytes(safeJoin(this.releasesRepo.packagesDir, meta.name))
       repoBytes += directoryBytes(safeJoin(this.releasesRepo.releasesDir, meta.name))
     }
@@ -157,23 +158,30 @@ export class GrantsService {
   }
 
   async register(raw: unknown, now = new Date()): Promise<GrantView> {
-    const opStmt = this.operator.getOperatorStatement()
-    if (!opStmt) {
+    const expectedOperator = this.operator.getPinnedOperator()
+    if (!expectedOperator) {
       throw new HttpError(
         409,
-        'Register a signed operator statement (POST /api/v1/operator) before issuing hosting grants.',
+        'Register a signed operator statement (POST /api/v1/operator) or set XPS_NODE_OPERATOR before issuing hosting grants.',
       )
     }
-    const expectedOperator = opStmt.record.operator
     const expectedNodeKey = this.operator.nodeKey
     const preDecoded = decodeHostGrantRecord(parseRawSignedHostGrant(raw).recordBytes)
 
     return this.withGuestLock(preDecoded.guestPerson, async () => {
       const existing = this.repo.get(preDecoded.guestPerson)
+      const extHighWater = this.operator.getGrantHighWater(preDecoded.guestPerson)
+      // HG-2: Always enforce the HIGHER of local `/data/grants` and external `/keys` high-water mark so backup restore cannot roll back a revocation!
+      const effectivePrev =
+        extHighWater && (!existing || extHighWater.sequence >= existing.record.sequence)
+          ? extHighWater
+          : existing
+            ? { id: existing.id, sequence: existing.record.sequence }
+            : null
       const verified = await verifySignedHostGrant(raw, {
         expectedOperator,
         expectedNodeKey,
-        previousGrant: existing ? { id: existing.id, sequence: existing.record.sequence } : null,
+        previousGrant: effectivePrev,
         verifyOperator: (person) => this.identities.verifyStored(person),
       })
       const stored: StoredHostGrant = {
@@ -183,6 +191,10 @@ export class GrantsService {
         savedAt: now.toISOString(),
       }
       this.repo.save(stored)
+      this.operator.recordGrantHighWater(preDecoded.guestPerson, {
+        sequence: verified.record.sequence,
+        id: verified.id,
+      })
       return this.buildView(stored, now)
     })
   }
@@ -203,7 +215,7 @@ export class GrantsService {
     objectBytes?: number
     now?: Date
   }): WriteQuotaAllowance {
-    const opPerson = this.operator.getOperatorStatement()?.record.operator
+    const opPerson = this.operator.getPinnedOperator()
     const stored = this.repo.get(options.person)
     if (!stored) {
       if (this.requireGrants && options.person !== opPerson) {

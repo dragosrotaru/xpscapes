@@ -1,16 +1,18 @@
 import { createHash } from 'node:crypto'
 import { keyLine, signerAt, type LogState } from '@xpscapes/protocol/keylog'
-import { decodeRecord, encodeRecord, recordId } from '@xpscapes/protocol/record'
+import { decodeRecord, recordId } from '@xpscapes/protocol/record'
 import { readPublicKey, verifySignature, XPSCAPES_APPLICATIONS } from '@xpscapes/protocol/sshsig'
-import { normalizeNodeOrigin } from '../../../lib/config.ts'
 import { decodeBase64Strict, HttpError } from '../../../lib/http.ts'
 import { assertHumanHardwareDevice, PERSON_ID_RE } from '../../identities/_domain/identity.ts'
+import { NODE_KEY_RE } from '../../operator/_domain/node-identity.ts'
 
 export const VENUE_NAMESPACE = 'xpscapes-venue@1'
 export const VENUE_ID_RE = /^venue1:[0-9a-f]{64}$/
-export const MAX_VENUE_RECORD_BYTES = 128 * 1024
+/** VEN-9: Hard 64 KiB cap checked strictly BEFORE signature verification. */
+export const MAX_VENUE_RECORD_BYTES = 64 * 1024
 export const MAX_VENUE_ITEMS = 64
-export const MAX_VENUE_SPAN_MS = 180 * 86_400_000
+/** VEN-3: Short 30-day max issue validity so curator removals propagate promptly. */
+export const MAX_VENUE_SPAN_MS = 30 * 86_400_000
 export const MAX_VENUE_CLOCK_SKEW_MS = 15 * 60 * 1000
 
 const STMT_ID_RE = /^stmt1:[0-9a-f]{64}$/
@@ -53,10 +55,12 @@ export type SignedVenueStatement = {
   }
 }
 
-/** Deterministic domain-separated `venue1:` ID helper (`SHA-256('xpscapes:venue1\0' || csexp1)`). */
-export function deriveVenueId(curator: string, slug: string): string {
-  const bytes = encodeRecord({ v: 1, kind: 'venue-id', curator, slug })
-  const hex = createHash('sha256').update('xpscapes:venue1\0', 'utf8').update(bytes).digest('hex')
+/**
+ * VEN-2: Cryptographically binds `venue1:` directly to the genesis issue bytes (`sequence: 0, previous: null, venue: null`),
+ * which commit to `curator`, so no other identity can ever forge or hijack the venue ID.
+ */
+export function deriveVenueIdFromGenesis(genesisRecordBytes: Uint8Array): string {
+  const hex = createHash('sha256').update('xpscapes:venue1\0', 'utf8').update(genesisRecordBytes).digest('hex')
   return `venue1:${hex}`
 }
 
@@ -115,17 +119,16 @@ function parseVenueItem(raw: unknown): VenueItem {
   }
   let hints: string[] | undefined
   if (it.hints !== undefined) {
+    // VEN-8: Hints MUST be closed `nodekey1:` IDs from the signed registry — NEVER arbitrary URLs (blocks tracking & SSRF)!
     if (!Array.isArray(it.hints) || it.hints.length > 4) {
-      throw new HttpError(400, 'venue item.hints must contain at most 4 node origin URLs.')
+      throw new HttpError(400, 'venue item.hints must contain at most 4 nodekey1 IDs.')
     }
     hints = []
     for (const h of it.hints) {
-      if (typeof h !== 'string') throw new HttpError(400, 'Each venue item hint must be a URL string.')
-      try {
-        hints.push(normalizeNodeOrigin(h))
-      } catch {
-        throw new HttpError(400, `Invalid node origin in venue item.hints: ${h}`)
+      if (typeof h !== 'string' || !NODE_KEY_RE.test(h)) {
+        throw new HttpError(400, 'Every venue item hint must be a nodekey1:<64 hex> ID (URLs are forbidden).')
       }
+      hints.push(h)
     }
   }
   return {
@@ -172,16 +175,25 @@ export function decodeVenueRecord(bytes: Uint8Array, now = new Date()): VenueRec
   if (r.v !== 1 || r.kind !== 'venue') {
     throw new HttpError(400, 'Expected v:1 and kind:"venue".')
   }
-  if (typeof r.venue !== 'string' || !VENUE_ID_RE.test(r.venue)) {
-    throw new HttpError(400, 'venue ID must be formatted as venue1:<64 hex>.')
-  }
   if (typeof r.sequence !== 'number' || !Number.isSafeInteger(r.sequence) || r.sequence < 0) {
     throw new HttpError(400, 'venue sequence must be a non-negative integer.')
   }
+  let venueId: string
+  let previous: string | null = null
   if (r.sequence === 0) {
     if (r.previous !== null) throw new HttpError(400, 'venue sequence 0 must have previous: null.')
-  } else if (typeof r.previous !== 'string' || !STMT_ID_RE.test(r.previous)) {
-    throw new HttpError(400, 'venue sequence > 0 must reference previous stmt1:<64 hex>.')
+    if (r.venue !== null)
+      throw new HttpError(400, 'venue sequence 0 must have venue: null (ID is derived from genesis bytes).')
+    venueId = deriveVenueIdFromGenesis(bytes)
+  } else {
+    if (typeof r.previous !== 'string' || !STMT_ID_RE.test(r.previous)) {
+      throw new HttpError(400, 'venue sequence > 0 must reference previous stmt1:<64 hex>.')
+    }
+    if (typeof r.venue !== 'string' || !VENUE_ID_RE.test(r.venue)) {
+      throw new HttpError(400, 'venue sequence > 0 must carry venue1:<64 hex>.')
+    }
+    venueId = r.venue
+    previous = r.previous
   }
   if (typeof r.curator !== 'string' || !PERSON_ID_RE.test(r.curator)) {
     throw new HttpError(400, 'Invalid curator person ID in venue record.')
@@ -242,15 +254,15 @@ export function decodeVenueRecord(bytes: Uint8Array, now = new Date()): VenueRec
     throw new HttpError(400, 'venue expires must be strictly after issued.')
   }
   if (expiresMs - issuedMs > MAX_VENUE_SPAN_MS || expiresMs - nowMs > MAX_VENUE_SPAN_MS) {
-    throw new HttpError(400, 'venue validity window exceeds 180 days.')
+    throw new HttpError(400, 'venue validity window exceeds 30 days.')
   }
 
   return {
     v: 1,
     kind: 'venue',
-    venue: r.venue,
+    venue: venueId,
     sequence: r.sequence,
-    previous: r.previous,
+    previous,
     curator: r.curator,
     title: r.title.trim(),
     description: r.description,

@@ -384,7 +384,7 @@ async function refreshInbox() {
         title.textContent = `${w.title ?? w.project} · via ${w.venueTitle}`
         const meta = document.createElement('div')
         meta.className = 'muted'
-        meta.textContent = `By ${w.authorName} · curated by ${w.curatorName}${w.note ? ` — ${w.note}` : ''}`
+        meta.textContent = `Claimed author: ${w.authorName} (ownership not confirmed) · curated by ${w.curatorName}${w.note ? ` — ${w.note}` : ''}`
         const muteBtn = document.createElement('button')
         muteBtn.className = 'btn warn'
         muteBtn.type = 'button'

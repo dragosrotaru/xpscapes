@@ -24,6 +24,8 @@ export type NodeConfig = {
   readonly nodeKeyPath?: string
   /** Require an active operator-signed Friend Hosting Grant (`xpscapes-host-grant@1`) for non-operator writes. */
   readonly requireGrants: boolean
+  /** Optional pinned operator `keylog1:<64 hex>` ID (blocks first-come operator takeover on fresh nodes). */
+  readonly pinnedOperator?: string
 }
 
 export const DEFAULT_MAX_JSON_BYTES = 16 * 1024 * 1024
@@ -63,5 +65,6 @@ export function resolveNodeConfig(partial: Partial<NodeConfig> = {}): NodeConfig
     tlsKeyPath: partial.tlsKeyPath ?? process.env.XPS_NODE_TLS_KEY,
     nodeKeyPath: partial.nodeKeyPath ?? process.env.XPS_NODE_KEY_PATH,
     requireGrants: partial.requireGrants ?? process.env.XPS_NODE_REQUIRE_GRANTS === '1',
+    pinnedOperator: partial.pinnedOperator ?? process.env.XPS_NODE_OPERATOR,
   }
 }

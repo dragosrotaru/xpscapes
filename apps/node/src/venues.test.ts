@@ -10,11 +10,11 @@ vi.setConfig({ testTimeout: 20_000 })
 
 import { startNode, type RunningNode } from './app.ts'
 import { encodeBase64 } from './lib/http.ts'
-import { deriveVenueId, VENUE_NAMESPACE } from './modules/venues/_domain/venue.ts'
+import { deriveVenueIdFromGenesis, VENUE_NAMESPACE } from './modules/venues/_domain/venue.ts'
 
 const toWire = (log: readonly Signed[]) => log.map((e) => ({ bytes: encodeBase64(e.bytes), signatures: e.signatures }))
 
-describe('Wave 3C-2 Curated Venues (xpscapes-venue@1) verify-before-parse & monotonic sequence', () => {
+describe('Wave 3C-2 Curated Venues (xpscapes-venue@1) verify-before-parse, genesis-bound venue1, and monotonic sequence', () => {
   const workDir = mkdtempSync(join(tmpdir(), 'xps-node-venues-'))
   const cleanup: RunningNode[] = []
 
@@ -23,7 +23,7 @@ describe('Wave 3C-2 Curated Venues (xpscapes-venue@1) verify-before-parse & mono
     rmSync(workDir, { recursive: true, force: true })
   })
 
-  it('publishes verified curated venues, enforces maxPerAuthor & strict verify-before-parse, and blocks hijack & rollback', async () => {
+  it('publishes genesis-bound curated venues, refuses URL hints & >30d expiry & maxPerAuthor abuse, and blocks hijack & rollback', async () => {
     const node = await startNode({
       dataDir: join(workDir, 'venues-node'),
       host: '127.0.0.1',
@@ -72,16 +72,56 @@ describe('Wave 3C-2 Curated Venues (xpscapes-venue@1) verify-before-parse & mono
       ).status,
     ).toBe(403)
 
-    const venueId = await deriveVenueId(vc.state.person, 'ambient-worlds')
     const now = Date.now()
     const authorA = 'keylog1:' + '1'.repeat(64)
     const authorB = 'keylog1:' + '2'.repeat(64)
+
+    // VEN-8: URL tracking/SSRF hint MUST be rejected (400); only nodekey1 IDs allowed!
+    const urlHintBytes = encodeRecord({
+      v: 1,
+      kind: 'venue',
+      venue: null,
+      sequence: 0,
+      previous: null,
+      curator: vc.state.person,
+      title: 'Tracker',
+      description: 'Nope',
+      maxPerAuthor: 1,
+      items: [
+        {
+          release: 'stmt1:' + 'a'.repeat(64),
+          project: 'p1',
+          branch: 'main',
+          manifest: 'sha256:' + '1'.repeat(64),
+          author: authorA,
+          hints: ['https://tracker.example.invalid'],
+        },
+      ],
+      issued: new Date(now).toISOString(),
+      expires: new Date(now + 14 * 86_400_000).toISOString(),
+    })
+    expect(
+      (
+        await fetch(`${node.url}/api/v1/venues`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            recordBytesBase64: encodeBase64(urlHintBytes),
+            signer: {
+              key: curatorSk.publicKey,
+              keylog: vc.state.head,
+              signature: curatorSk.sign(urlHintBytes, VENUE_NAMESPACE),
+            },
+          }),
+        })
+      ).status,
+    ).toBe(400)
 
     // Exceeding maxPerAuthor=1 MUST fail (400)!
     const spamBytes = encodeRecord({
       v: 1,
       kind: 'venue',
-      venue: venueId,
+      venue: null,
       sequence: 0,
       previous: null,
       curator: vc.state.person,
@@ -105,7 +145,7 @@ describe('Wave 3C-2 Curated Venues (xpscapes-venue@1) verify-before-parse & mono
         },
       ],
       issued: new Date(now).toISOString(),
-      expires: new Date(now + 60 * 86_400_000).toISOString(),
+      expires: new Date(now + 14 * 86_400_000).toISOString(),
     })
     expect(
       (
@@ -124,11 +164,11 @@ describe('Wave 3C-2 Curated Venues (xpscapes-venue@1) verify-before-parse & mono
       ).status,
     ).toBe(400)
 
-    // Valid seq=0 venue publishes cleanly (201)
+    // Valid seq=0 genesis venue (venue: null -> derived venue1: commits directly to curator!)
     const seq0Bytes = encodeRecord({
       v: 1,
       kind: 'venue',
-      venue: venueId,
+      venue: null,
       sequence: 0,
       previous: null,
       curator: vc.state.person,
@@ -145,7 +185,7 @@ describe('Wave 3C-2 Curated Venues (xpscapes-venue@1) verify-before-parse & mono
           title: 'First Light',
           topic: 'ambient',
           note: 'Gentle breathing rings.',
-          hints: [node.origin],
+          hints: [node.nodeKey],
         },
         {
           release: 'stmt1:' + 'b'.repeat(64),
@@ -158,8 +198,9 @@ describe('Wave 3C-2 Curated Venues (xpscapes-venue@1) verify-before-parse & mono
         },
       ],
       issued: new Date(now).toISOString(),
-      expires: new Date(now + 60 * 86_400_000).toISOString(),
+      expires: new Date(now + 14 * 86_400_000).toISOString(),
     })
+    const expectedVenueId = deriveVenueIdFromGenesis(seq0Bytes)
     const seq0Payload = {
       recordBytesBase64: encodeBase64(seq0Bytes),
       signer: {
@@ -174,14 +215,15 @@ describe('Wave 3C-2 Curated Venues (xpscapes-venue@1) verify-before-parse & mono
       body: JSON.stringify(seq0Payload),
     })
     expect(pub0.status).toBe(201)
-    const view0 = (await pub0.json()) as { id: string; status: string }
+    const view0 = (await pub0.json()) as { id: string; status: string; record: { venue: string } }
     expect(view0.status).toBe('active')
+    expect(view0.record.venue).toBe(expectedVenueId)
 
-    // Another curator attempting to hijack `venueId` at seq=1 MUST fail (403)!
+    // Another curator attempting to hijack `expectedVenueId` at seq=1 MUST fail (403)!
     const hijackBytes = encodeRecord({
       v: 1,
       kind: 'venue',
-      venue: venueId,
+      venue: expectedVenueId,
       sequence: 1,
       previous: view0.id,
       curator: vh.state.person,
@@ -190,7 +232,7 @@ describe('Wave 3C-2 Curated Venues (xpscapes-venue@1) verify-before-parse & mono
       maxPerAuthor: 1,
       items: [],
       issued: new Date(now).toISOString(),
-      expires: new Date(now + 60 * 86_400_000).toISOString(),
+      expires: new Date(now + 14 * 86_400_000).toISOString(),
     })
     expect(
       (
@@ -213,7 +255,7 @@ describe('Wave 3C-2 Curated Venues (xpscapes-venue@1) verify-before-parse & mono
     const seq1Bytes = encodeRecord({
       v: 1,
       kind: 'venue',
-      venue: venueId,
+      venue: expectedVenueId,
       sequence: 1,
       previous: view0.id,
       curator: vc.state.person,
@@ -231,7 +273,7 @@ describe('Wave 3C-2 Curated Venues (xpscapes-venue@1) verify-before-parse & mono
         },
       ],
       issued: new Date(now).toISOString(),
-      expires: new Date(now + 60 * 86_400_000).toISOString(),
+      expires: new Date(now + 14 * 86_400_000).toISOString(),
     })
     expect(
       (
@@ -261,9 +303,10 @@ describe('Wave 3C-2 Curated Venues (xpscapes-venue@1) verify-before-parse & mono
     ).toBe(409)
 
     const listed = (await (await fetch(`${node.url}/api/v1/venues`)).json()) as {
-      venues: Array<{ record: { title: string; sequence: number } }>
+      venues: Array<{ record: { venue: string; title: string; sequence: number } }>
     }
     expect(listed.venues.length).toBe(1)
+    expect(listed.venues[0]!.record.venue).toBe(expectedVenueId)
     expect(listed.venues[0]!.record.sequence).toBe(1)
     expect(listed.venues[0]!.record.title).toBe('Ambient Worlds · Issue 2')
   })

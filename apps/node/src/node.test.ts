@@ -531,6 +531,21 @@ describe('xpscapes-node@1 hardened node service', () => {
       body: JSON.stringify({ proof: rel0Proof }),
     })
     expect(rollbackRes.status).toBe(409)
+
+    // HG-7: Replaying an already-published public proof to POST /uploads OR PUT /packages must fail 409!
+    const staleUploadTicket = await fetch(`${node.url}/api/v1/repos/aurora/uploads`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ proof: rel0Proof }),
+    })
+    expect(staleUploadTicket.status).toBe(409)
+
+    const stalePut = await fetch(`${node.url}/api/v1/repos/aurora/packages/${manifestHex0}.scape`, {
+      method: 'PUT',
+      headers: { 'X-XP-Proof': encodeBase64(new TextEncoder().encode(JSON.stringify(rel0Proof))) },
+      body: pkg0.data,
+    })
+    expect(stalePut.status).toBe(409)
   })
 
   it('caps oversized git push bodies with 413', async () => {

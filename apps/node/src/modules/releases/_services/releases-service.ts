@@ -228,6 +228,36 @@ export class ReleasesService {
     return { check: finalCheck, claim, wireLogs: matchedWireLogs, target, checkpoint }
   }
 
+  private async verifyFreshUploadProof(meta: StoredRepoMeta, parsedProof: ParsedProof, expectedManifest?: string) {
+    const index = this.repo.getIndex(meta.name)
+    // HG-7: Require a FRESH next-sequence proof (blocking anyone from replaying old public /proofs/*.proof.json for unlimited uploads).
+    const verified = await this.verifyProofAgainstStoredPolicy(
+      meta,
+      parsedProof,
+      expectedManifest,
+      (resolvedTarget) => {
+        const branchReleases = index.releases.filter(
+          (r) =>
+            (r.releaseBranch ?? meta.releaseBranch) === resolvedTarget.releaseBranch &&
+            (r.project ?? meta.project) === resolvedTarget.project,
+        )
+        const latest = branchReleases.at(-1)
+        return latest ? { id: latest.id, sequence: latest.sequence } : undefined
+      },
+    )
+    if (!verified.checkpoint) {
+      if (verified.claim.sequence !== 0 || verified.claim.previous !== null) {
+        throw new HttpError(409, 'Package upload requires a fresh sequence 0 proof (previous: null).')
+      }
+    } else if (verified.check.freshness !== 'next') {
+      throw new HttpError(
+        409,
+        `Package upload refused (${verified.check.freshness}): proof must be the direct next release (sequence ${verified.checkpoint.sequence + 1}).`,
+      )
+    }
+    return verified
+  }
+
   /**
    * Authorizes a large `.scape` upload (up to 256 MiB) by verifying `{ proof }` in a JSON request body
    * (avoiding 8 KiB / 16 KiB HTTP header limits for multi-owner PQ proofs) and issuing a short-lived upload ticket.
@@ -242,7 +272,7 @@ export class ReleasesService {
       throw new HttpError(400, 'Expected JSON body { proof }.')
     }
     const parsedProof = parseWireProof((body as Record<string, unknown>).proof)
-    const { check } = await this.verifyProofAgainstStoredPolicy(meta, parsedProof)
+    const { check } = await this.verifyFreshUploadProof(meta, parsedProof)
     this.grants?.assertWriteAllowed({ person: meta.owner, surface: 'public' })
     const manifest = check.manifest!
     const manifestHex = manifest.slice('sha256:'.length)
@@ -327,7 +357,7 @@ export class ReleasesService {
         throw new HttpError(400, 'Malformed X-XP-Proof JSON header.')
       }
       const parsedProof = parseWireProof(parsedProofJson)
-      await this.verifyProofAgainstStoredPolicy(meta, parsedProof, expectedManifest)
+      await this.verifyFreshUploadProof(meta, parsedProof, expectedManifest)
     }
 
     const runStage = async (): Promise<{ manifest: string; bytes: number }> => {
@@ -512,6 +542,8 @@ export class ReleasesService {
       proof: parsedProof.wire,
       trust,
     })
+    // HG-6: Clean up any staged upload copy once release artifacts are atomically committed so disk is not doubled.
+    rmSync(this.repo.stagedPackagePath(meta.name, manifestHex), { force: true })
 
     const extractedExpressions = await this.expressions.extractRelease({
       packageBytes,

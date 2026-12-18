@@ -23,7 +23,7 @@ export class GitHttpService {
     this.maxGitPushBytes = options.maxGitPushBytes
   }
 
-  /** Smart HTTP Git backend mounted at `/git/<name>.git/*` with strict push body size & hosting grant quota caps. */
+  /** Smart HTTP Git backend mounted at `/git/<name>.git/*` with serialized per-guest quota caps on pushes (HG-5). */
   handleSmartHttp(req: IncomingMessage, res: ServerResponse, subPath: string, query: string): void {
     const repoSegment = subPath.split('/')[1] ?? ''
     if (!REPO_SEGMENT_RE.test(repoSegment) || !existsSync(join(this.reposRepo.gitDir, repoSegment))) {
@@ -32,120 +32,144 @@ export class GitHttpService {
       return
     }
 
-    let effectivePushLimit = this.maxGitPushBytes
     const isReceivePack = subPath.endsWith('/git-receive-pack') || query.includes('service=git-receive-pack')
     if (isReceivePack && this.grants) {
       const repoName = repoSegment.slice(0, -'.git'.length)
       const meta = this.reposRepo.get(repoName)
       if (meta) {
-        try {
-          const allowance = this.grants.assertWriteAllowed({ person: meta.owner, surface: 'public' })
-          effectivePushLimit = Math.min(
-            this.maxGitPushBytes,
-            allowance.remainingBytes ?? this.maxGitPushBytes,
-            allowance.maxObjectBytes ?? this.maxGitPushBytes,
-          )
-        } catch (error) {
-          if (error instanceof HttpError) {
-            res.statusCode = error.status
-            res.end(error.message)
-            return
+        req.pause()
+        void this.grants.withGuestLock(meta.owner, async () => {
+          let effectivePushLimit = this.maxGitPushBytes
+          try {
+            const allowance = this.grants!.assertWriteAllowed({ person: meta.owner, surface: 'public' })
+            effectivePushLimit = Math.min(
+              this.maxGitPushBytes,
+              allowance.remainingBytes ?? this.maxGitPushBytes,
+              allowance.maxObjectBytes ?? this.maxGitPushBytes,
+            )
+          } catch (error) {
+            if (error instanceof HttpError) {
+              if (!res.headersSent) {
+                res.statusCode = error.status
+                res.end(error.message)
+              }
+              return
+            }
+            throw error
           }
-          throw error
-        }
-      }
-    }
-
-    const declaredLength = Number(req.headers['content-length'] ?? 0)
-    if (Number.isFinite(declaredLength) && declaredLength > effectivePushLimit) {
-      res.statusCode = 413
-      res.end('git push body too large')
-      return
-    }
-
-    const child = spawn(GIT_BACKEND, [], {
-      env: {
-        PATH: process.env.PATH,
-        GIT_PROJECT_ROOT: this.reposRepo.gitDir,
-        GIT_HTTP_EXPORT_ALL: '1',
-        PATH_INFO: subPath,
-        REQUEST_METHOD: req.method ?? 'GET',
-        QUERY_STRING: query,
-        CONTENT_TYPE: req.headers['content-type'] ?? '',
-        HTTP_CONTENT_ENCODING: req.headers['content-encoding'] ?? '',
-        GIT_PROTOCOL: String(req.headers['git-protocol'] ?? ''),
-        REMOTE_ADDR: req.socket.remoteAddress ?? '',
-      },
-    })
-
-    let received = 0
-    let abortedForSize = false
-    const limit = effectivePushLimit
-    const limiter = new Transform({
-      transform(chunk: Buffer, _enc, cb) {
-        received += chunk.byteLength
-        if (received > limit) {
-          abortedForSize = true
-          child.kill()
-          cb(new Error('git push body exceeds limit'))
-          return
-        }
-        cb(null, chunk)
-      },
-    })
-
-    req.pipe(limiter).pipe(child.stdin)
-    limiter.on('error', () => {
-      if (!res.headersSent) {
-        res.statusCode = 413
-        res.end('git push body too large')
-      }
-    })
-    child.stdin.on('error', () => {
-      // Child may close stdin early on refusal or size abort.
-    })
-    child.stderr.on('data', (chunk: Buffer) => {
-      process.stderr.write(chunk)
-    })
-
-    let head = Buffer.alloc(0)
-    let started = false
-    child.stdout.on('data', (chunk: Buffer) => {
-      if (abortedForSize) return
-      if (started) {
-        res.write(chunk)
+          await this.spawnBackend(req, res, subPath, query, effectivePushLimit)
+        })
         return
       }
-      head = Buffer.concat([head, chunk])
-      const end = head.indexOf('\r\n\r\n')
-      if (end < 0) return
-      started = true
-      let status = 200
-      for (const line of head.subarray(0, end).toString('latin1').split('\r\n')) {
-        const at = line.indexOf(':')
-        if (at < 0) continue
-        const key = line.slice(0, at).trim()
-        const value = line.slice(at + 1).trim()
-        if (key.toLowerCase() === 'status') status = Number(value.split(' ')[0])
-        else res.setHeader(key, value)
-      }
-      res.writeHead(status)
-      res.write(head.subarray(end + 4))
-    })
+    }
 
-    child.stdout.on('end', () => {
-      if (abortedForSize || res.writableEnded) return
-      if (started) res.end()
-      else {
-        res.statusCode = 502
-        res.end('bad gateway')
+    void this.spawnBackend(req, res, subPath, query, this.maxGitPushBytes)
+  }
+
+  private spawnBackend(
+    req: IncomingMessage,
+    res: ServerResponse,
+    subPath: string,
+    query: string,
+    effectivePushLimit: number,
+  ): Promise<void> {
+    return new Promise<void>((resolveDone) => {
+      const finish = () => resolveDone()
+      const declaredLength = Number(req.headers['content-length'] ?? 0)
+      if (Number.isFinite(declaredLength) && declaredLength > effectivePushLimit) {
+        res.statusCode = 413
+        res.end('git push body too large')
+        finish()
+        return
       }
-    })
-    child.on('error', () => {
-      if (!res.headersSent) {
-        res.statusCode = 500
-        res.end('git backend failed to start')
-      }
+
+      const child = spawn(GIT_BACKEND, [], {
+        env: {
+          PATH: process.env.PATH,
+          GIT_PROJECT_ROOT: this.reposRepo.gitDir,
+          GIT_HTTP_EXPORT_ALL: '1',
+          PATH_INFO: subPath,
+          REQUEST_METHOD: req.method ?? 'GET',
+          QUERY_STRING: query,
+          CONTENT_TYPE: req.headers['content-type'] ?? '',
+          HTTP_CONTENT_ENCODING: req.headers['content-encoding'] ?? '',
+          GIT_PROTOCOL: String(req.headers['git-protocol'] ?? ''),
+          REMOTE_ADDR: req.socket.remoteAddress ?? '',
+        },
+      })
+
+      let received = 0
+      let abortedForSize = false
+      const limit = effectivePushLimit
+      const limiter = new Transform({
+        transform(chunk: Buffer, _enc, cb) {
+          received += chunk.byteLength
+          if (received > limit) {
+            abortedForSize = true
+            child.kill()
+            cb(new Error('git push body exceeds limit'))
+            return
+          }
+          cb(null, chunk)
+        },
+      })
+
+      req.resume()
+      req.pipe(limiter).pipe(child.stdin)
+      limiter.on('error', () => {
+        if (!res.headersSent) {
+          res.statusCode = 413
+          res.end('git push body too large')
+        }
+      })
+      child.stdin.on('error', () => {
+        // Child may close stdin early on refusal or size abort.
+      })
+      child.stderr.on('data', (chunk: Buffer) => {
+        process.stderr.write(chunk)
+      })
+
+      let head = Buffer.alloc(0)
+      let started = false
+      child.stdout.on('data', (chunk: Buffer) => {
+        if (abortedForSize) return
+        if (started) {
+          res.write(chunk)
+          return
+        }
+        head = Buffer.concat([head, chunk])
+        const end = head.indexOf('\r\n\r\n')
+        if (end < 0) return
+        started = true
+        let status = 200
+        for (const line of head.subarray(0, end).toString('latin1').split('\r\n')) {
+          const at = line.indexOf(':')
+          if (at < 0) continue
+          const key = line.slice(0, at).trim()
+          const value = line.slice(at + 1).trim()
+          if (key.toLowerCase() === 'status') status = Number(value.split(' ')[0])
+          else res.setHeader(key, value)
+        }
+        res.writeHead(status)
+        res.write(head.subarray(end + 4))
+      })
+
+      child.stdout.on('end', () => {
+        if (abortedForSize || res.writableEnded) return
+        if (started) res.end()
+        else {
+          res.statusCode = 502
+          res.end('bad gateway')
+        }
+      })
+      child.on('error', () => {
+        if (!res.headersSent) {
+          res.statusCode = 500
+          res.end('git backend failed to start')
+        }
+        finish()
+      })
+      child.on('close', finish)
     })
   }
 
