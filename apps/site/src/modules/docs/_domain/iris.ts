@@ -9,12 +9,13 @@ import { patchOf } from '../../../../../../packages/plugins/synthesis/patch.ts'
 
 export const cutoff = '(+ 300 (* 1800 control/glow))'
 export const eye = '(+ 0.1 (* 0.2 control/glow))'
-export const defaults = { glow: 0.55, tempo: 120 }
+export const defaults = { glow: 0.55, tempo: 120, showGlow: false }
+export const glowLabel = '(move 0 -0.65 (text "Glow {}" :value control/glow :digits 2 :size 0.09 :mono 1 :box 0.8))'
 
 const pathOf = (name: string) => (name === 'scape' ? 'scape.pal' : 'content/' + name + '.pal')
 
 // The lesson and the download share these files. Never package a visitor's working tree.
-export function iris({ glow, tempo } = defaults) {
+export function iris({ glow, tempo, showGlow = false } = defaults) {
   const texts: Record<string, string> = {
     'control/glow': String(glow),
     'synth/prism': `(synth
@@ -31,7 +32,7 @@ export function iris({ glow, tempo } = defaults) {
   (oculus :panels 18
     :eye ${eye})
   (rings :glow control/glow)
-  (mist control/glow))`,
+  (mist control/glow)${showGlow ? `\n  ${glowLabel}` : ''})`,
     tempo: String(tempo),
   }
   const required = usage(texts)
@@ -49,6 +50,7 @@ export function iris({ glow, tempo } = defaults) {
   return {
     glow,
     tempo,
+    showGlow,
     patch,
     degrees,
     gate: evalNumber(named.get('gate')!, scope),

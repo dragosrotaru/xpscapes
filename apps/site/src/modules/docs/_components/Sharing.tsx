@@ -312,9 +312,10 @@ export function Trouble() {
       <details>
         <summary>The studio looks different from the homepage.</summary>
         <p>
-          <code>pnpm player</code> opens the Scape on your current branch. <code>pnpm site</code> starts the website.
-          Its homepage runs Mirage with a custom editor and WebGL 2 graphics. The full player uses WebGPU. If it cannot
-          draw the picture, check whether your browser supports WebGPU and the player supports the required effects.
+          On <code>main</code>, <code>pnpm player</code> opens First Light unless you choose another Scape with{' '}
+          <code>XPSCAPES_SCAPE</code>. The command <code>pnpm site</code> starts the website. Its homepage runs Mirage
+          with a custom editor and WebGL 2 graphics. The full player uses WebGPU. If it cannot draw the picture, check
+          whether your browser supports WebGPU and the player supports the required effects.
         </p>
       </details>
       <details>

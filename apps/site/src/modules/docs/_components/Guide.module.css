@@ -368,7 +368,8 @@
   background: #c1ff0021;
   color: var(--acid-green);
 }
-.files .snippet {
+.files .snippet,
+.package .snippet {
   margin: 0;
   border: none;
   border-radius: 0;
@@ -395,6 +396,23 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 30px;
+}
+.glowLabel {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 20px 20px;
+  cursor: pointer;
+  font: 14px/1.5 var(--mono);
+  color: #e4e1f1;
+}
+.glowLabel input {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  margin: 0;
+  accent-color: var(--acid-green);
+  cursor: pointer;
 }
 .hashes {
   background: #101016;

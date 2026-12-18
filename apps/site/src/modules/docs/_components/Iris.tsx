@@ -4,16 +4,17 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 import { Icon } from '@/app/Icons'
 import { Player, type Selection } from '@/modules/player/_components/Player'
 import { Synth } from '../../../../../../packages/plugins/synthesis/synth.ts'
-import { archive, cutoff, defaults, iris, notes, type Iris } from '../_domain/iris'
+import { archive, cutoff, defaults, glowLabel, iris, notes, type Iris } from '../_domain/iris'
 import { Snippet, download } from './Tools'
 import s from './Guide.module.css'
 
-type Lesson = { piece: Iris; set: (settings: typeof defaults) => void }
+type Lesson = { piece: Iris; set: (changes: Partial<typeof defaults>) => void }
 const LessonContext = createContext<Lesson | null>(null)
 const useLesson = () => useContext(LessonContext)!
 
 export function LessonProvider({ children }: { children: ReactNode }) {
-  const [settings, set] = useState(defaults)
+  const [settings, update] = useState(defaults)
+  const set: Lesson['set'] = (changes) => update((old) => ({ ...old, ...changes }))
   const piece = useMemo(() => iris(settings), [settings])
   return <LessonContext.Provider value={{ piece, set }}>{children}</LessonContext.Provider>
 }
@@ -36,7 +37,7 @@ function Slider({ name }: { name: 'tempo' | 'glow' }) {
         step={field.step}
         aria-label={path}
         value={piece[name]}
-        onChange={(e) => set({ glow: piece.glow, tempo: piece.tempo, [name]: e.target.valueAsNumber })}
+        onChange={(e) => set({ [name]: e.target.valueAsNumber })}
       />
     </label>
   )
@@ -195,7 +196,7 @@ export function Files() {
 export function PackageLab() {
   const { piece, set } = useLesson()
   const [pack, ready] = useState<{ piece: Iris; file: File; id: string; part: string; paths: string[] }>()
-  const [failed, fail] = useState(false)
+  const [failed, fail] = useState<Iris>()
   const [player, open] = useState<Selection>()
   useEffect(() => {
     let live = true
@@ -205,7 +206,7 @@ export function PackageLab() {
           ready({ piece, file: new File([data], 'iris.scape', { type: 'application/octet-stream' }), id, part, paths })
       })
       .catch(() => {
-        if (live) fail(true)
+        if (live) fail(piece)
       })
     return () => {
       live = false
@@ -222,16 +223,21 @@ export function PackageLab() {
           <Slider name="tempo" />
           <Slider name="glow" />
         </div>
-        {failed ? (
+        <label className={s.glowLabel}>
+          <input type="checkbox" checked={piece.showGlow} onChange={(e) => set({ showGlow: e.target.checked })} />
+          Show glow in the picture
+        </label>
+        {piece.showGlow && <Snippet title="New layer in picture" code={glowLabel} />}
+        {failed === piece ? (
           <div role="alert">Open the guide over HTTPS or on localhost to build a package.</div>
         ) : (
           <div className={s.hashes}>
             <span>Package ID / all six files</span>
-            <code>{pack?.id || 'Packing…'}</code>
+            <code>{pack?.piece === piece ? pack.id : 'Packing…'}</code>
             <span>Synth ID / synth/prism and its dependencies</span>
-            <code>{pack?.part || 'Reading…'}</code>
+            <code>{pack?.piece === piece ? pack.part : 'Reading…'}</code>
             <span>Files the synth needs</span>
-            <code>{pack?.paths.join(' · ')}</code>
+            <code>{pack?.piece === piece ? pack.paths.join(' · ') : 'Reading…'}</code>
           </div>
         )}
         <div className={s.buttons}>
@@ -255,8 +261,8 @@ export function PackageLab() {
           folder. Open a terminal in that folder.
         </p>
         <p>
-          The command below uses the current package ID. If you move either slider after the download, save the file
-          again. The client checks that the ID matches the file.
+          The command below uses the current package ID. If you change Iris after the download, save the file again. The
+          client checks that the ID matches the file.
         </p>
         {pack?.piece === piece && (
           <Snippet

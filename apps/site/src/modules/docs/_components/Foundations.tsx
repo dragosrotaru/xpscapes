@@ -346,13 +346,15 @@ export function Branches() {
       </p>
       <h3>How the shared project works</h3>
       <p>
-        The XP Scapes source repository keeps the common software on <code>main</code>. It includes a small example
-        called First Light. Each <code>scape/&lt;name&gt;</code> branch holds one Scape. A commit on that branch can
-        include the harness, plugins, content and media together.
+        The XP Scapes repository keeps the shared software on <code>main</code>. Each <code>scape/&lt;name&gt;</code>{' '}
+        branch holds one Scape. A commit on that branch can include the harness, plugins, content and media together.
+        Start a branch from another Scape to reuse the whole work. You can change the program itself.
       </p>
       <p>
-        Start from another Scape to reuse the whole work. Start from the common software to make your own. A branch can
-        change the program itself.
+        On <code>main</code>, the studio opens First Light in <code>examples/first-light/</code>. Use this example to
+        try the player locally. A signed release names a commit of the entire repository. The client therefore requires{' '}
+        <code>scape.pal</code> and <code>content/</code> at the top of the repository you sign. To publish a new Scape,
+        start with <a href="#local">a project like River</a>.
       </p>
       <h3 id="source">Set up the full source folder</h3>
       <p>
@@ -364,8 +366,10 @@ export function Branches() {
       <p>Use Node.js 24.7 or later and pnpm 10.29.3. Check that you trust the code before you install or run it.</p>
       <Snippet title="Source folder / install the project dependencies" code="pnpm install --frozen-lockfile" />
       <p>
-        Use <code>pnpm player</code> to open the studio for this branch. If the folder includes <code>tooling/cli</code>
-        , run <code>pnpm xpscapes --help</code> to see the client commands.
+        Run <code>pnpm player</code> to open the studio. To choose another Scape, set <code>XPSCAPES_SCAPE</code> to the
+        folder containing its <code>scape.pal</code>. The player reads a relative path from the top of the repository.
+        For example, on a Scape branch with <code>scape.pal</code> at the top, use{' '}
+        <code>XPSCAPES_SCAPE=. pnpm player</code>.
       </p>
       <p>
         If the Tools page has no download, check for <code>tooling/cli/build.ts</code>. If you have it, run the
@@ -378,9 +382,9 @@ export function Branches() {
       <details>
         <summary>Create a Scape branch in a separate folder</summary>
         <p>
-          Choose an unused name. The example creates <code>scape/harbor</code> from the current commit (
-          <code>HEAD</code>). Git calls the extra folder a worktree. Your unsaved and uncommitted changes stay in the
-          original folder.
+          For this example, start on <code>main</code>. Choose an unused name. The commands create{' '}
+          <code>scape/harbor</code> from the current commit (<code>HEAD</code>). Git calls the extra folder a worktree.
+          Your unsaved and uncommitted changes stay in the original folder.
         </p>
         <Snippet
           title="Source folder / create and open Harbor"
@@ -389,8 +393,13 @@ cd "$(pnpm --silent work:path harbor)"
 pnpm work:open`}
         />
         <p>
-          The <code>pnpm work:*</code> and <code>git xp</code> commands help contributors manage work in the shared
-          repository. Use <code>xpscapes</code> for projects like River.
+          The studio opens First Light. The name <code>harbor</code> identifies the branch. To change the title in the
+          player, edit <code>examples/first-light/scape.pal</code> in the new folder.
+        </p>
+        <p>
+          Branching keeps the original folder layout. If you start from a Scape with <code>scape.pal</code> at the top
+          of its repository, edit that file instead. You need this layout to sign a release. Run{' '}
+          <code>pnpm xpscapes --help</code> from the source folder to see the client commands.
         </p>
       </details>
     </>

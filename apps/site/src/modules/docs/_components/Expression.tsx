@@ -104,8 +104,8 @@ export function Language() {
           requests a different version.
         </p>
         <p>
-          Pal reads <code>1e-7</code> as the number 0.0000001. In a text value, <code>{String.raw`\n`}</code>
-          starts a new line. Write <code>{String.raw`\\`}</code> for one backslash.
+          Pal reads <code>1e-7</code> as the number 0.0000001. In a text value, <code>{String.raw`\n`}</code> starts a
+          new line. Write <code>{String.raw`\\`}</code> for one backslash.
         </p>
       </details>
     </>
@@ -153,14 +153,15 @@ export function Controls() {
       <details>
         <summary>Try a control that changes with time</summary>
         <p>
-          Use the <a href="#source">full source folder</a> with an unchanged copy of First Light. In this Scape,{' '}
-          <code>control/glow</code> contains <code>(swell)</code>. The file <code>content/words/swell.pal</code> defines
-          this operation. It changes glow as the music plays.
+          From the <a href="#source">full source folder</a>, try First Light in <code>examples/first-light/</code>. Its{' '}
+          <code>control/glow</code> file contains <code>(swell)</code>. The file <code>content/words/swell.pal</code>{' '}
+          defines how glow changes as the music plays.
         </p>
         <Snippet
           title="Source folder / preview two settings in First Light"
-          code={`node apps/player/tools/scape.ts --entry control/glow --bars 2
-node apps/player/tools/scape.ts --control 'control/glow#@swell:length' --value 8 --bars 2`}
+          code={`src=examples/first-light/content
+node apps/player/tools/scape.ts "$src" --entry control/glow --bars 2
+node apps/player/tools/scape.ts "$src" --control 'control/glow#@swell:length' --value 8 --bars 2`}
         />
         <p>
           Both commands read the value at bar 2. The first gives <code>0.85</code>. The second extends the cycle to
@@ -234,14 +235,21 @@ export function Reuse() {
           Change <strong>control/glow</strong>. Both IDs change. The filter uses that value.
         </li>
         <li>
-          Select <strong>Open in player</strong> to try the result. Select <strong>Download iris.scape</strong> to keep
-          all six files.
+          Turn on <strong>Show glow in the picture</strong>. This adds a text layer to the picture and lists it in{' '}
+          <code>scape.pal</code>. The synth ID stays the same. Open <a href="#language">the file list</a> to see the new
+          expression in <code>picture</code>.
+        </li>
+        <li>
+          Select <strong>Open in player</strong>. Under <strong>Shared controls</strong>, move <strong>Glow</strong>.
+          Watch the eye, the label and the filter cutoff change together. The label rounds the value to two decimal
+          places.
         </li>
       </ol>
       <PackageLab />
       <p>
-        The download includes all six files. It has no signature. Your changes here also update the{' '}
-        <a href="#language">glow slider</a>.
+        Changes in the player last until you close it. To keep a setting, choose it here and select{' '}
+        <strong>Download iris.scape</strong>. The package contains all six files and has no signature. The glow slider
+        here also updates the <a href="#language">earlier example</a>.
       </p>
       <h3>Try the synth in another Scape</h3>
       <ol>
@@ -391,7 +399,7 @@ node apps/player/tools/space.ts worker "$out/mirage.scape" "$pin" picture`}
         <Snippet
           title="Source folder / export two files from First Light"
           code={`out=$(mktemp -d)
-node apps/player/tools/scape.ts --entry control/glow --export "$out/glow"
+node apps/player/tools/scape.ts examples/first-light/content --entry control/glow --export "$out/glow"
 echo "$out/glow"`}
         />
       </details>
