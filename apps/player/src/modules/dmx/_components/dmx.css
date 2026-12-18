@@ -1,0 +1,121 @@
+.dmx-panel {
+  display: grid;
+  gap: 8px;
+}
+
+.dmx-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dmx-head h2 {
+  flex: 1;
+  margin: 6px 0 2px;
+}
+
+.dmx-pill {
+  padding: 2px 7px;
+  border: 1px solid var(--line, #4d3528);
+  border-radius: 2px;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--dim, #b89f8d);
+}
+
+.dmx-pill.live {
+  border-color: var(--gold, #c8923a);
+  color: var(--gold-bright, #ffe6b0);
+}
+
+.dmx-pill.danger {
+  border-color: #d93829;
+  background: #3d0f0b;
+  color: #ffb8b0;
+}
+
+.dmx-monitor-wrap {
+  border: 1px solid var(--line, #4d3528);
+  background: #080407;
+  overflow: hidden;
+}
+
+.dmx-monitor {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 336 / 138;
+}
+
+.dmx-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.dmx-row > * {
+  flex: 1 1 auto;
+}
+
+.dmx-host {
+  min-width: 108px;
+  padding: 6px 8px;
+  border: 1px solid var(--line, #4d3528);
+  border-radius: 2px;
+  background: var(--panel, #190d13);
+  color: var(--text, #f5ead6);
+  font:
+    12px/1.2 ui-monospace,
+    'SF Mono',
+    Menlo,
+    monospace;
+  user-select: text;
+}
+
+.dmx-host:focus {
+  outline: none;
+  border-color: var(--gold, #c8923a);
+}
+
+.dmx-blackout {
+  border-color: #a92b21;
+  background: #3a0d0a;
+  color: #ffd5cf;
+}
+
+.dmx-blackout:hover {
+  border-color: #ef4438;
+  background: #52130e;
+}
+
+.dmx-blackout.on {
+  border-color: #ff6b61;
+  background: #c0281d;
+  color: #fff5f4;
+}
+
+.dmx-laser-btn {
+  border-color: #5e4431;
+}
+
+.dmx-laser-btn.armed {
+  border-color: #e65c2e;
+  background: #4b180a;
+  color: #ffd7c2;
+}
+
+.dmx-status {
+  min-height: 15px;
+  font-size: 11px;
+  color: var(--dim, #b89f8d);
+  letter-spacing: 0.04em;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.dmx-status.error {
+  color: #ff9d8a;
+}

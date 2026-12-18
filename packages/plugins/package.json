@@ -8,6 +8,7 @@
     ".": "./index.ts",
     "./rings": "./rings.ts",
     "./synthesis": "./synthesis/index.ts",
-    "./synthesis/patch": "./synthesis/patch.ts"
+    "./synthesis/patch": "./synthesis/patch.ts",
+    "./dmx": "./dmx/index.ts"
   }
 }
