@@ -285,7 +285,10 @@ async function loadPackageFromFolder(folderPath: string): Promise<{
   }
 }
 
-async function loadPackageFromBase64(packageBase64: string): Promise<{
+async function loadPackageFromBase64(
+  packageBase64: string,
+  repoName: string,
+): Promise<{
   packageBytes: Uint8Array<ArrayBuffer>
   manifest: string
   unpacked: Awaited<ReturnType<typeof unpack>>
@@ -298,6 +301,8 @@ async function loadPackageFromBase64(packageBase64: string): Promise<{
   } catch (error) {
     throw new VaultHttpError(400, `Invalid .scape package: ${error instanceof Error ? error.message : String(error)}`)
   }
+  // Text pages have no header. Use the public repository name in Git's subject, never a line of the page.
+  if (unpacked.book !== undefined) return { packageBytes, manifest: unpacked.id, unpacked, title: repoName }
   const scapePal = unpacked.files.get('scape.pal')
   if (!scapePal) {
     throw new VaultHttpError(400, 'Package must contain scape.pal.')
@@ -407,7 +412,7 @@ export class ScapesPublishService {
 
     // 1. Load & verify package BEFORE any signing or network I/O.
     const pkg = hasBase64
-      ? await loadPackageFromBase64(input.packageBase64!)
+      ? await loadPackageFromBase64(input.packageBase64!, repoName)
       : await loadPackageFromFolder(input.folderPath!.trim())
     const manifestHex = pkg.manifest.slice('sha256:'.length)
 

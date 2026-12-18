@@ -355,6 +355,31 @@ describe('ScapesPublishService 1-click end-to-end publish', () => {
     ])
   })
 
+  it('publishes an Explorer text page without inventing a Pal header or copying prose into the commit title', async () => {
+    const page = 'The tide comes in.\nRien ne se perd. 🌊\n'
+    const original = await pack(new Map([['book.txt', new TextEncoder().encode(page)]]))
+    const result = await device1.publishService.publish({
+      repoName: 'tide',
+      nodeUrl: node.url,
+      packageBase64: encodeB64(original.data),
+      gitSignKeyPath: aliceGitKeyPath,
+    })
+    expect(result.manifest).toBe(original.id)
+    expect(device1.checkpoints.get(result.project, result.releaseBranch)?.id).toBe(result.releaseId)
+
+    const downloaded = await fetch(result.scapeUrl)
+    expect(downloaded.status).toBe(200)
+    const bytes = new Uint8Array(await downloaded.arrayBuffer())
+    expect(bytes).toEqual(original.data)
+    expect((await unpack(bytes, original.id)).book).toBe(page)
+
+    const clone = join(workDir, 'page-clone')
+    expect((await runGit(workDir, ['clone', node.url + '/mirrors/tide.git', clone])).status).toBe(0)
+    expect((await runGit(clone, ['ls-tree', '-r', '--name-only', 'HEAD'])).stdout.trim()).toBe('book.txt')
+    expect(readFileSync(join(clone, 'book.txt'), 'utf8')).toBe(page)
+    expect((await runGit(clone, ['log', '-1', '--format=%s'])).stdout.trim()).toBe('Publish tide (seq 0)')
+  })
+
   it('refuses software primaryKeyPath before invoking signer.sign() and validates repoName, nodeUrl, and package input', async () => {
     const enc = new TextEncoder()
     const tinyPkg = await pack(

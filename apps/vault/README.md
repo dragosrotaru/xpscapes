@@ -10,6 +10,12 @@ pnpm vault
 
 Open `http://127.0.0.1:4191` (or `http://127.0.0.1:4191/#identity`).
 
+## Publish a downloaded Scape
+
+In Explorer, keep your edits, check **Package ID and file list**, then download the `.scape` file. In the companion, open **Scapes** and choose the file under **Option A**. Enter the repository name and the address of the node. Check the files and destination before you select **Publish Scape**. Publishing needs a configured signing identity and a hardware key. Compare the manifest ID in the result with the package ID in Explorer.
+
+A text page contains `book.txt`. The published file keeps the original bytes. Its Git commit uses the repository name as the title. A Pal package carries its own title in `scape.pal`. The folder option still requires a Pal project. Publishing makes the files and Git history public.
+
 ## Capabilities
 
 - **Contract 1 Shared Identity (`$XPSCAPES_HOME/identity/{config.json,keylog.json}`)**: shares the exact identity config, key log, `contacts/<hex>.json` (`displayName` + `log`), and `releases/<project>/<branch>/checkpoint.json` store with `tooling/cli` (`xpscapes`).
