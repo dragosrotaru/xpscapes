@@ -317,12 +317,39 @@ describe('the lines for a changed contact', () => {
 
 describe('a co-owner who changed their keys: the old releases', () => {
   it('accepts an old release that the owner kept, and refuses one that the owner did not keep', async () => {
-    const { copy, inRoot, pack, proof } = await setup()
+    const { copy, inRoot, inCopy, pack, proof, second } = await setup()
+    // The change of keys keeps what this computer accepted. So the owner accepts their own release first.
+    expect(await inCopy('verify', second.package, '--proof', second.proof, '--accept')).toBe(0)
+    other.takeOut()
     await theyRotate('c', ['--keep-proofs', join(copy, 'releases')])
     expect(await mine('contact', 'add', theirLog())).toBe(0)
     t.takeOut()
     expect(await inRoot('verify', pack, '--proof', proof), t.takeErr()).toBe(0)
     t.takeOut()
+  })
+
+  it('does not keep a release that the owner signed and did not accept, and says so before the key signs', async () => {
+    const { copy, inRoot, pack, proof } = await setup()
+    const key = (name: string) => join(other.dir, 'keys', name)
+    const pq = existsSync(key('pq') + '.pub') ? ['--pq', key('pq')] : []
+    const spare = other.software('spare-c')
+    const argv = ['rotate', '--with', key('paper'), '--key', other.hardware('c').path, ...pq]
+    const keep = ['--recovery', spare.path + '.pub', '--keep-proofs', join(copy, 'releases'), '--json']
+    expect(await start([...argv, ...keep], { ...other.env, cwd: other.dir }), other.io.stderr.join('\n')).toBe(0)
+    const said = other.takeErr()
+    const summary = JSON.parse(other.takeOut()) as { kept: string[]; notKept: { reason: string }[] }
+    // This computer accepted release 0 only. Release 1 is after it: the owner must accept it or name it.
+    expect(summary.kept).toEqual([])
+    expect(summary.notKept).toHaveLength(1)
+    expect(said).toContain('Releases of removed devices that you do not keep: 1')
+    expect(said).toContain('--accept')
+    expect(await mine('contact', 'add', theirLog())).toBe(0)
+    t.takeOut()
+    expect(await inRoot('verify', pack, '--proof', proof)).toBe(1)
+    const refusal = t.takeErr()
+    expect(refusal).toContain('invalid')
+    // The reader gets a hint, with no claim that it is so.
+    expect(refusal).toContain('The proof names a key that its owner removed from their key log later.')
   })
 
   it('refuses an old release of a removed key that the owner did not keep', async () => {

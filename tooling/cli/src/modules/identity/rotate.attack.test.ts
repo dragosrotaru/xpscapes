@@ -2,19 +2,30 @@
  * Attacks on `xpscapes rotate`, and the mistakes of a tired person after a theft. Each refusal must cost no
  * signature and leave the key log and the identity file as they were.
  */
-import { cpSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { KEYLOG_NAMESPACE, encodeEntry, recordId, type Signed } from '../../deps.ts'
+import {
+  KEYLOG_NAMESPACE,
+  RELEASE_NAMESPACE,
+  decodeRecord,
+  encodeEntry,
+  encodeRelease,
+  recordId,
+  type Release as ReleaseRecord,
+  type Signed,
+} from '../../deps.ts'
 import { start } from '../../main.ts'
 import { git, makeIdentity, makeScape, testEnv, type TestEnv } from '../../testing.ts'
 import { startFakeNode } from '../publish/testing.ts'
+import { proofFromJson, proofToJson, trustToJson } from '../release/_schemas/proof.ts'
+import { readProjectFile } from '../scape/_repo/folder.ts'
 import type { Env } from '../shared/_domain/env.ts'
 import { hasControl } from '../shared/_domain/plain.ts'
 import { jsonText } from '../shared/_services/files.ts'
 import { rotationEntry } from './_domain/entry.ts'
 import { readKeyFile } from './_domain/keys.ts'
-import { identityFiles, loadIdentity, type Identity } from './_repo/home.ts'
+import { checkpointFile, identityFiles, loadIdentity, writeCheckpoint, type Identity } from './_repo/home.ts'
 import { logToJson } from './_schemas/keylog.ts'
 import type { Signer } from './_services/signer.ts'
 
@@ -246,22 +257,53 @@ describe('what the change keeps', () => {
     expect(JSON.parse(t.takeOut()).kept).toEqual([r0.release])
   })
 
-  it('shows each release that it keeps before the key signs', async () => {
+  it('refuses two kept releases with one number before the key signs, and names both', async () => {
     // A thief with the stolen key signs a release and puts its proof into the folder of the person.
     const copy = join(t.dir, 'thief-copy')
     cpSync(root, copy, { recursive: true })
     edit(copy, '66\n')
     const forged = await release(copy)
     const r0 = await release(root)
-    cpSync(forged.proof, join(root, 'releases', 'zz-forged.proof.json'))
-    expect(await run(t.dir, ...replace('--keep-proofs', join(root, 'releases'), '--json'))).toBe(0)
-    expect(JSON.parse(t.takeOut()).kept.toSorted()).toEqual([r0.release, forged.release].toSorted())
+    const planted = join(root, 'releases', 'zz-forged.proof.json')
+    cpSync(forged.proof, planted)
+    const before = snapshot()
+    expect(await unsigned(...replace('--keep-proofs', join(root, 'releases')))).toBe(1)
     const said = t.takeErr()
-    // The person sees both releases, and a warning, before the key signs.
+    expect(said).toContain('Two kept releases have the same number')
+    expect(said).toMatch(/release 0 of project1:/)
     expect(said).toContain(r0.release)
     expect(said).toContain(forged.release)
-    expect(said).toMatch(/release 0 of project1:/)
-    expect(said).toContain('Two kept releases have the same number')
+    expect(said).toContain('zz-forged.proof.json')
+    expect(said).toContain('--keep <id>')
+    expect(said).not.toContain('No key may sign here')
+    expect(snapshot()).toEqual(before)
+    // A dry run is refused the same way.
+    expect(await unsigned(...replace('--keep-proofs', join(root, 'releases'), '--dry-run'))).toBe(1)
+    t.takeErr()
+    // The person names the release that they keep.
+    expect(await run(t.dir, ...replace('--keep', r0.release, '--json'))).toBe(0)
+    expect(JSON.parse(t.takeOut()).kept).toEqual([r0.release])
+  })
+
+  it('does not keep a release after the accepted one when the thief left the slot of the person free', async () => {
+    const r0 = await release(root)
+    // This computer accepted r0. The thief signs the release after r0 and puts its proof into the folder: it has
+    // a number of its own.
+    const copy = join(t.dir, 'thief-copy')
+    cpSync(root, copy, { recursive: true })
+    expect(await start(['verify', r0.package, '--proof', r0.proof, '--accept'], { ...t.env, cwd: copy })).toBe(0)
+    t.takeOut()
+    edit(copy, '66\n')
+    const forged = await release(copy)
+    expect(forged.sequence).toBe(1)
+    cpSync(forged.proof, join(root, 'releases', 'zz-forged.proof.json'))
+    expect(await run(t.dir, ...replace('--keep-proofs', join(root, 'releases'), '--json'))).toBe(0)
+    const result = JSON.parse(t.takeOut()) as { kept: string[]; notKept: { id: string }[] }
+    expect(result.kept).toEqual([r0.release])
+    expect(result.notKept.map((item) => item.id)).toEqual([forged.release])
+    const said = t.takeErr()
+    expect(said).toContain(r0.release)
+    expect(said).toMatch(new RegExp(`Do not keep  release 1 of project1:\\S+ branch1:\\S+  ${forged.release}`))
     expect(said.indexOf(forged.release)).toBeLessThan(said.indexOf('now signs the change'))
   })
 
@@ -492,4 +534,616 @@ describe('the nodes', () => {
     expect(await start(['rotate', '--send', '--offline'], env)).toBe(2)
     expect(requests).toEqual([])
   })
+})
+
+/** The lines for the person after the line that holds `id`. */
+const after = (said: string, id: string, count: number) => {
+  const lines = said.split('\n')
+  const at = lines.findIndex((line) => line.includes(id))
+  expect(at, id).toBeGreaterThanOrEqual(0)
+  return lines.slice(at, at + 1 + count)
+}
+
+/** A signature that does not verify, as from someone who can write files and holds no key. */
+const badSignature = () => [{ person: me.config.person, key: readKeyFile(key('a')).line, signature: 'not a signature' }]
+/** How many lines of `said` hold `text`. */
+const linesWith = (said: string, text: string) => said.split('\n').filter((line) => line.includes(text)).length
+
+/**
+ * A kept release keeps each release before it in its chain. These attacks use releases that the test makes with
+ * the device key `a` directly, so that a chain of thousands costs no packing.
+ */
+describe('a kept chain', () => {
+  let root: string
+  let r0: Release
+  type Made = { id: string; bytes: Uint8Array; record: ReleaseRecord; file: string }
+  let chain: Made[]
+  const folder = () => join(root, 'releases')
+
+  /** The proof of a release after `before`, signed by the device keys of the person (or with `signatures`). */
+  async function follow(
+    before: { id: string; record: ReleaseRecord },
+    name: string,
+    fields: Partial<ReleaseRecord> = {},
+    signatures?: { person: string; key: string; signature: string }[],
+    dir = folder(),
+  ): Promise<Made> {
+    const record: ReleaseRecord = {
+      ...before.record,
+      previous: before.id,
+      sequence: before.record.sequence + 1,
+      ...fields,
+    }
+    const bytes = encodeRelease(record)
+    const keys = [readKeyFile(key('a')), ...(pq.length ? [readKeyFile(pq[1]!)] : [])]
+    const signed =
+      signatures ??
+      (await Promise.all(
+        keys.map(async (k) => ({
+          person: me.config.person,
+          key: k.line,
+          signature: await t.env.signer.sign(k, RELEASE_NAMESPACE, bytes),
+        })),
+      ))
+    const file = join(dir, name)
+    writeFileSync(file, jsonText(proofToJson({ bytes, signatures: signed })))
+    return { id: await recordId('stmt1', bytes), bytes, record, file }
+  }
+  async function grow(count: number): Promise<void> {
+    for (let i = 0; i < count; i++)
+      chain.push(await follow(chain.at(-1)!, `r${String(chain.length).padStart(5, '0')}.proof.json`))
+  }
+
+  beforeEach(async () => {
+    root = makeScape(t, 'night-walk').root
+    r0 = await release(root)
+    const bytes = proofFromJson(JSON.parse(readFileSync(r0.proof, 'utf8'))).bytes
+    chain = [{ id: r0.release, bytes, record: decodeRecord(bytes) as unknown as ReleaseRecord, file: r0.proof }]
+  })
+
+  /** A reader with the new key log, a trust file of their own and no accepted release. */
+  async function reader(): Promise<{
+    check: (proof: string, ...more: string[]) => Promise<{ code: number; out: Record<string, unknown> }>
+    accepted: () => boolean
+    done: () => void
+  }> {
+    const other = testEnv()
+    const project = readProjectFile(root)!
+    const trustFile = join(other.dir, 'trust.json')
+    const log = (await loadIdentity(t.env.home)).log
+    writeFileSync(
+      trustFile,
+      jsonText(trustToJson({ project: project.project, branch: project.branch, policy: project.policy!, logs: [log] })),
+    )
+    return {
+      check: async (proof, ...more) => {
+        const code = await start(['verify', r0.package, '--proof', proof, '--trust', trustFile, '--json', ...more], {
+          ...other.env,
+          cwd: other.dir,
+        })
+        other.takeErr()
+        return { code, out: JSON.parse(other.takeOut()) as Record<string, unknown> }
+      },
+      accepted: () => existsSync(checkpointFile(other.env.home, project.project, project.branch)),
+      done: () => other.cleanup(),
+    }
+  }
+
+  it('never makes a proof with no good signature the last release of a chain', async () => {
+    await grow(3)
+    // Someone who can write into the folder, with no key, adds a release after the last one of the person.
+    const junk = await follow(chain.at(-1)!, 'zz-junk.proof.json', {}, [
+      { person: me.config.person, key: readKeyFile(key('a')).line, signature: 'not a signature' },
+    ])
+    expect(await run(t.dir, ...replace('--keep-proofs', folder(), '--json'))).toBe(0)
+    const result = JSON.parse(t.takeOut()) as { kept: string[]; chained: number }
+    t.takeErr()
+    // The last release of the person keeps the chain, not the junk.
+    expect(result).toMatchObject({ kept: [chain[3]!.id], chained: 3 })
+    // A reader without the junk verifies each release.
+    rmSync(junk.file)
+    const r = await reader()
+    try {
+      for (const made of chain) expect((await r.check(made.file)).out).toMatchObject({ status: 'verified' })
+    } finally {
+      r.done()
+    }
+  }, 120_000)
+
+  /** This computer accepts `chain[at]`, as `publish` and `verify --accept` do. */
+  const accept = (at: number) =>
+    writeCheckpoint(t.env.home, chain[0]!.record.project, chain[0]!.record.branch, {
+      id: chain[at]!.id,
+      sequence: at,
+      manifest: chain[at]!.record.manifest,
+      updatedAt: '2027-01-01T00:00:00Z',
+      policy: chain[at]!.record.policy,
+    })
+  type Result = {
+    kept: string[]
+    chained: number
+    notKept: { id: string; release: string; reason: string }[]
+    acceptedWithNoProof: { id: string; release: string }[]
+  }
+  const NO_RECORD =
+    'This computer has no record of a release of this branch that you accepted. Check that this is the last ' +
+    'release that YOU made.'
+
+  it('keeps the accepted release, and not a release of the removed device after it', async () => {
+    await grow(3)
+    accept(3)
+    // The thief signs release 4 with the stolen key and plants it.
+    const forged = await follow(chain.at(-1)!, 'zz-forged.proof.json')
+    expect(await run(t.dir, ...replace('--keep-proofs', folder(), '--json'))).toBe(0)
+    const result = JSON.parse(t.takeOut()) as Result
+    expect(result).toMatchObject({ kept: [chain[3]!.id], chained: 3 })
+    expect(result.notKept).toEqual([
+      {
+        id: forged.id,
+        release: expect.stringMatching(/^release 4 of project1:/),
+        reason: 'This release comes after release 3, the last release of this branch that this computer accepted.',
+      },
+    ])
+    const said = t.takeErr()
+    expect(said).toContain('Statements of removed devices that you keep: 4')
+    expect(said).toMatch(
+      new RegExp(`Keep  release 3 of \\S+ \\S+, and the 3 releases before it in its chain  ${chain[3]!.id}`),
+    )
+    expect(said).not.toContain(NO_RECORD)
+    expect(said).toContain('Releases of removed devices that you do not keep: 1')
+    const [line, file, reason, how] = after(said, forged.id, 3)
+    expect(line).toMatch(/Do not keep  release 4 of /)
+    expect(file).toContain('zz-forged.proof.json')
+    expect(reason).toContain('comes after release 3')
+    expect(how).toContain('xpscapes verify <package> --proof ')
+    expect(how).toContain('zz-forged.proof.json --accept')
+    expect(how).toContain(`--keep ${forged.id}`)
+    expect(said.indexOf(forged.id)).toBeLessThan(said.indexOf('now signs the change'))
+  }, 60_000)
+
+  it('keeps a release after the accepted one that the person names with --keep', async () => {
+    await grow(3)
+    accept(3)
+    const own = await follow(chain.at(-1)!, 'r00004.proof.json')
+    expect(await run(t.dir, ...replace('--keep-proofs', folder(), '--keep', own.id, '--json'))).toBe(0)
+    const result = JSON.parse(t.takeOut()) as Result
+    expect(result.kept).toEqual([chain[3]!.id, own.id].toSorted())
+    expect(result).toMatchObject({ chained: 3, notKept: [] })
+    const said = t.takeErr()
+    expect(said).toContain('Statements of removed devices that you keep: 5')
+    expect(said).not.toContain('do not keep')
+  }, 60_000)
+
+  it('does not keep a release on a side chain below the accepted release', async () => {
+    await grow(3)
+    accept(3)
+    // The proof of release 1 of the person is not in the folder. A release 1 on a side chain is.
+    rmSync(chain[1]!.file)
+    const side = await follow(chain[0]!, 'zz-side.proof.json', { commit: { algorithm: 'sha1', id: '5'.repeat(40) } })
+    expect(await unsigned(...replace('--keep-proofs', folder(), '--dry-run', '--json'))).toBe(0)
+    const result = JSON.parse(t.takeOut()) as Result
+    expect(result).toMatchObject({ kept: [chain[3]!.id], chained: 1 })
+    expect(result.notKept.map((item) => item.id).toSorted()).toEqual([chain[0]!.id, side.id].toSorted())
+    for (const item of result.notKept) expect(item.reason).toContain('it is on a side chain')
+    const said = t.takeErr()
+    expect(after(said, side.id, 3)[0]).toMatch(/Do not keep  release 1 of /)
+    expect(after(said, side.id, 3)[3]).toContain(`--keep ${side.id}`)
+  }, 60_000)
+
+  it('does not keep a release below the accepted one when the proofs between are missing', async () => {
+    await grow(3)
+    accept(3)
+    rmSync(chain[1]!.file)
+    rmSync(chain[2]!.file)
+    expect(await unsigned(...replace('--keep-proofs', folder(), '--dry-run', '--json'))).toBe(0)
+    const result = JSON.parse(t.takeOut()) as Result
+    expect(result).toMatchObject({ kept: [chain[3]!.id], chained: 0 })
+    expect(result.notKept).toEqual([
+      {
+        id: chain[0]!.id,
+        release: expect.stringMatching(/^release 0 of /),
+        reason: expect.stringContaining('a proof between them is missing'),
+      },
+    ])
+    const [, file, , how] = after(t.takeErr(), chain[0]!.id, 3)
+    expect(file).toContain(chain[0]!.file.split('/').at(-1))
+    expect(how).toContain('Add the missing proofs')
+  }, 60_000)
+
+  it('keeps the last release of a branch with no accepted release, and asks the person to check it', async () => {
+    await grow(2)
+    expect(await run(t.dir, ...replace('--keep-proofs', folder(), '--json'))).toBe(0)
+    expect(JSON.parse(t.takeOut())).toMatchObject({ kept: [chain[2]!.id], chained: 2, notKept: [] })
+    const [line, warning] = after(t.takeErr(), chain[2]!.id, 1)
+    expect(line).toContain('and the 2 releases before it in its chain')
+    expect(warning!.trim()).toBe(NO_RECORD)
+  }, 60_000)
+
+  it('keeps three accepted releases with one ID', async () => {
+    await grow(2)
+    accept(2)
+    expect(await run(t.dir, ...replace('--keep-proofs', folder(), '--json'))).toBe(0)
+    expect(JSON.parse(t.takeOut())).toMatchObject({ kept: [chain[2]!.id], chained: 2, notKept: [] })
+    const said = t.takeErr()
+    expect(said).toContain('Statements of removed devices that you keep: 3')
+    expect(said).not.toContain(NO_RECORD)
+  }, 60_000)
+
+  it('shows the same lines in a dry run, and signs nothing', async () => {
+    await grow(3)
+    accept(3)
+    const forged = await follow(chain.at(-1)!, 'zz-forged.proof.json')
+    const argv = replace('--keep-proofs', folder(), '--json')
+    const before = snapshot()
+    expect(await unsigned(...argv, '--dry-run')).toBe(0)
+    const dry = JSON.parse(t.takeOut()) as Result & { dryRun: boolean }
+    const dryLines = t.takeErr()
+    expect(snapshot()).toEqual(before)
+    expect(dry).toMatchObject({ dryRun: true, kept: [chain[3]!.id], chained: 3 })
+    expect(dry.notKept.map((item) => item.id)).toEqual([forged.id])
+    expect(await run(t.dir, ...argv)).toBe(0)
+    const real = JSON.parse(t.takeOut()) as Result
+    const realLines = t.takeErr()
+    expect(realLines.startsWith(dryLines + '\n')).toBe(true)
+    expect(realLines).toContain('now signs the change')
+    expect({ kept: real.kept, chained: real.chained, notKept: real.notKept }).toEqual({
+      kept: dry.kept,
+      chained: dry.chained,
+      notKept: dry.notKept,
+    })
+  }, 60_000)
+
+  it('refuses a kept release when another proof of the folder has its number, also one kept with --keep', async () => {
+    await grow(2)
+    // Release 3 of the person, signed by the new device c that stays. The thief signs another release 3 with a.
+    const c = t.hardware('c')
+    const own = await follow(chain.at(-1)!, 'r00003.proof.json', {}, [
+      { person: me.config.person, key: c.line, signature: 'from the device c' },
+    ])
+    const forged = await follow(chain.at(-1)!, 'zz-forged.proof.json', {
+      commit: { algorithm: 'sha1', id: '6'.repeat(40) },
+    })
+    const before = snapshot()
+    for (const more of [[], ['--keep', own.id], ['--dry-run']]) {
+      expect(await unsigned(...replace(...more, '--keep-proofs', folder()))).toBe(1)
+      const said = t.takeErr()
+      expect(said).toMatch(
+        /^(Two kept releases have the same number|A kept release has the number of another release) on one branch: release 3 of /m,
+      )
+      expect(said).toContain(own.id)
+      expect(said).toContain(forged.id)
+      expect(snapshot()).toEqual(before)
+    }
+  }, 60_000)
+
+  for (const count of [900, 3000])
+    it(`keeps ${count} releases of one device with one ID, and a reader with the folder verifies them`, async () => {
+      await grow(count - 1)
+      expect(await run(t.dir, ...replace('--keep-proofs', folder(), '--json'))).toBe(0)
+      const result = JSON.parse(t.takeOut()) as { kept: string[]; chained: number }
+      const said = t.takeErr()
+      expect(result.kept).toEqual([chain.at(-1)!.id])
+      expect(result.chained).toBe(count - 1)
+      expect(said).toContain(`Statements of removed devices that you keep: ${count}`)
+      expect(said).toContain(`and the ${count - 1} releases before it in its chain`)
+      expect(said).toContain(NO_RECORD)
+      expect(said).not.toContain('or a later one')
+      const r = await reader()
+      try {
+        for (const at of [0, 1, Math.floor(count / 2), count - 2, count - 1])
+          expect((await r.check(chain[at]!.file)).out).toMatchObject({ status: 'verified', sequence: at })
+        // A proof from the middle is gone: each release before it is refused, each one after it still verifies.
+        rmSync(chain[Math.floor(count / 2)]!.file)
+        expect((await r.check(chain[1]!.file)).out).toMatchObject({ status: 'invalid' })
+        expect((await r.check(chain[count - 2]!.file)).out).toMatchObject({ status: 'verified' })
+      } finally {
+        r.done()
+      }
+    }, 600_000)
+
+  it('refuses with a plain sentence when 900 releases on 900 branches do not fit', async () => {
+    for (let i = 1; i < 900; i++)
+      chain.push(
+        await follow(chain[0]!, `b${String(i).padStart(4, '0')}.proof.json`, {
+          branch: 'branch1:b' + String(i),
+          previous: null,
+          sequence: 0,
+        }),
+      )
+    const before = snapshot()
+    expect(await unsigned(...replace('--keep-proofs', folder()))).toBe(1)
+    const said = t.takeErr()
+    expect(said).toContain('larger than 64 KiB')
+    expect(said).toContain('Keep fewer')
+    expect(said).not.toContain('No key may sign here')
+    expect(snapshot()).toEqual(before)
+  }, 300_000)
+
+  it('verifies an old release only with the real chain: a gap or other bytes do not help', async () => {
+    await grow(3)
+    expect(await run(t.dir, ...replace('--keep-proofs', folder(), '--json'))).toBe(0)
+    expect(JSON.parse(t.takeOut())).toMatchObject({ chained: 3 })
+    t.takeErr()
+    const r = await reader()
+    try {
+      expect((await r.check(chain[0]!.file)).out).toMatchObject({ status: 'verified' })
+      // Release 2 is replaced by a proof with other bytes that claims the same place.
+      rmSync(chain[2]!.file)
+      await follow(chain[1]!, 'r00002.proof.json', { commit: { algorithm: 'sha1', id: '7'.repeat(40) } })
+      expect((await r.check(chain[0]!.file)).out).toMatchObject({ status: 'invalid' })
+      expect((await r.check(chain[1]!.file)).out).toMatchObject({ status: 'invalid' })
+      // --accept stores nothing for a release that is not verified.
+      expect(await r.check(chain[1]!.file, '--accept')).toMatchObject({ code: 1, out: { accepted: false } })
+      expect(r.accepted()).toBe(false)
+      expect((await r.check(chain[3]!.file)).out).toMatchObject({ status: 'verified' })
+    } finally {
+      r.done()
+    }
+  }, 120_000)
+
+  it('verifies an old release when someone added many longer side chains to the folder', async () => {
+    await grow(3)
+    expect(await run(t.dir, ...replace('--keep-proofs', folder(), '--json'))).toBe(0)
+    t.takeOut()
+    t.takeErr()
+    // With no key: 20 side chains after release 0, each one longer than the chain of the person.
+    for (let side = 0; side < 20; side++) {
+      let before: { id: string; record: ReleaseRecord } = chain[0]!
+      for (let step = 0; step < 5; step++)
+        before = await follow(
+          before,
+          `s${side}-${step}.proof.json`,
+          { commit: { algorithm: 'sha1', id: (side.toString(16) + step).padStart(40, 'e') } },
+          [],
+        )
+    }
+    const r = await reader()
+    try {
+      expect((await r.check(chain[0]!.file)).out).toMatchObject({ status: 'verified' })
+    } finally {
+      r.done()
+    }
+  }, 120_000)
+
+  /** A proof of the same release record with `signatures`: the same ID. */
+  const copyOf = (made: Made, name: string, signatures: { person: string; key: string; signature: string }[]) =>
+    writeFileSync(join(folder(), name), jsonText(proofToJson({ bytes: made.bytes, signatures })))
+  const dry = async (...more: string[]) => {
+    const code = await unsigned(...replace('--keep-proofs', folder(), '--dry-run', '--json', ...more))
+    const said = t.takeErr()
+    expect(code, said).toBe(0)
+    return { result: JSON.parse(t.takeOut()) as Result, said }
+  }
+
+  it('keeps the accepted release when a copy of it with no good signature comes first in the folder', async () => {
+    await grow(3)
+    // The copy has the bytes of release 3, so the same ID, and sorts before the proof of the person.
+    copyOf(chain[3]!, '0000-copy.proof.json', badSignature())
+    // With no accepted release the last release of the chain is release 3, not release 2.
+    let { result } = await dry()
+    expect(result).toMatchObject({ kept: [chain[3]!.id], chained: 3, notKept: [] })
+    accept(3)
+    ;({ result } = await dry())
+    expect(result).toMatchObject({ kept: [chain[3]!.id], chained: 3, notKept: [] })
+  }, 60_000)
+
+  it('counts and shows each release that a release named with --keep keeps through its chain', async () => {
+    await grow(3)
+    accept(3)
+    // Two releases after the accepted one. The person names the later one: it keeps the one before it.
+    const four = await follow(chain[3]!, 'zz-4.proof.json')
+    const five = await follow(four, 'zz-5.proof.json')
+    const { result, said } = await dry('--keep', five.id)
+    expect(result.kept).toEqual([chain[3]!.id, five.id].toSorted())
+    // Release 4 is kept through release 5: it is not a release that the change does not keep.
+    expect(result.notKept).toEqual([])
+    expect(said).not.toContain('Do not keep')
+    // Releases 0, 1, 2 and 4 are kept only through a later kept ID.
+    expect(result.chained).toBe(4)
+    expect(said).toContain('Statements of removed devices that you keep: 6')
+    expect(linesWith(said, five.id)).toBe(1)
+    expect(linesWith(said, chain[3]!.id)).toBe(1)
+  }, 60_000)
+
+  it('does not refuse two releases with one number after the accepted one: it keeps neither and shows both', async () => {
+    await grow(3)
+    accept(3)
+    const a = await follow(chain[3]!, 'zz-a.proof.json', { commit: { algorithm: 'sha1', id: 'a'.repeat(40) } })
+    const b = await follow(chain[3]!, 'zz-b.proof.json', { commit: { algorithm: 'sha1', id: 'b'.repeat(40) } })
+    const { result, said } = await dry()
+    expect(result).toMatchObject({ kept: [chain[3]!.id], chained: 3 })
+    expect(result.notKept.map((item) => item.id).toSorted()).toEqual([a.id, b.id].toSorted())
+    for (const item of result.notKept) expect(item.reason).toContain('comes after release 3')
+    expect(said).not.toContain('Two kept releases')
+    expect(linesWith(said, `Do not keep  release 4 of `)).toBe(2)
+  }, 60_000)
+
+  it('does not keep a forged chain after the accepted release, and names each release of it once', async () => {
+    await grow(3)
+    accept(3)
+    const four = await follow(chain[3]!, 'zz-4.proof.json')
+    const five = await follow(four, 'zz-5.proof.json')
+    // The project and branch of the accepted release, with a `previous` that is no release of the folder.
+    const loose = await follow(chain[3]!, 'zz-loose.proof.json', { previous: 'stmt1:' + '9'.repeat(64), sequence: 7 })
+    const { result, said } = await dry()
+    expect(result).toMatchObject({ kept: [chain[3]!.id], chained: 3 })
+    expect(result.notKept.map((item) => item.id).toSorted()).toEqual([four.id, five.id, loose.id].toSorted())
+    for (const item of result.notKept) expect(item.reason).toContain('comes after release 3')
+    for (const made of [four, five, loose]) {
+      expect(said.split('\n').filter((line) => line.includes('Do not keep') && line.includes(made.id))).toHaveLength(1)
+      expect(said.split('\n').filter((line) => line.includes('    Keep  ') && line.includes(made.id))).toHaveLength(0)
+      expect(after(said, made.id, 3)[3]).toContain(`--keep ${made.id}`)
+    }
+  }, 60_000)
+
+  it('refuses a forged release below the accepted one that has the number of a release that the chain keeps', async () => {
+    await grow(3)
+    accept(3)
+    const before = snapshot()
+    // A side chain that joins the chain of the person at its start, and one with a `previous` of no release.
+    const forgeries = [
+      () => follow(chain[0]!, 'zz-joins.proof.json', { commit: { algorithm: 'sha1', id: '1'.repeat(40) } }),
+      () => follow(chain[1]!, 'zz-loose.proof.json', { previous: 'stmt1:' + '8'.repeat(64) }),
+    ]
+    for (const forge of forgeries) {
+      const forged = await forge()
+      const code = await unsigned(...replace('--keep-proofs', folder()))
+      const said = t.takeErr()
+      expect(code).toBe(1)
+      expect(said).toContain('A kept release has the number of another release on one branch')
+      expect(said).toContain(forged.id)
+      // The line of the forged release has no mark. The line of the release on the accepted chain has one.
+      const lines = said.split('\n')
+      expect(lines.find((line) => line.includes(forged.id))).not.toContain('the rules of this command keep this one')
+      expect(lines.filter((line) => line.includes('(the rules of this command keep this one)'))).toHaveLength(1)
+      expect(said).not.toContain('No key may sign here')
+      rmSync(forged.file)
+    }
+    expect(snapshot()).toEqual(before)
+  }, 60_000)
+
+  it('walks back 10,000 proofs from the accepted release, and stops at a wrong number or another branch', async () => {
+    // 10,000 releases after release 0 with no good signature: only release 0 is of the removed device.
+    let top: Made = chain[0]!
+    for (let i = 1; i <= 10_000; i++) top = await follow(top, `j${String(i).padStart(5, '0')}.proof.json`, {}, [])
+    const project = chain[0]!.record.project
+    const branch = chain[0]!.record.branch
+    const acceptTop = (made: Made) =>
+      writeFileSync(
+        checkpointFile(t.env.home, project, branch),
+        jsonText({ id: made.id, sequence: made.record.sequence, manifest: made.record.manifest, updatedAt: 'x' }),
+      )
+    mkdirSync(join(checkpointFile(t.env.home, project, branch), '..'), { recursive: true })
+    acceptTop(top)
+    const started = Date.now()
+    let { result } = await dry()
+    expect(Date.now() - started).toBeLessThan(120_000)
+    expect(result).toMatchObject({ kept: [chain[0]!.id], chained: 0, notKept: [] })
+    // A release on the walk with another branch, or a number that does not go down by one, ends the walk.
+    for (const fields of [{ branch: branch + 'x' }, { sequence: 5 }]) {
+      const odd = await follow(chain[0]!, 'k-odd.proof.json', fields, [])
+      const accepted = await follow(odd, 'k-top.proof.json', { sequence: odd.record.sequence + 1, branch }, [])
+      acceptTop(accepted)
+      ;({ result } = await dry())
+      expect(result.kept).toEqual([])
+      expect(result.notKept).toEqual([
+        {
+          id: chain[0]!.id,
+          release: expect.stringMatching(/^release 0 of /),
+          reason: expect.stringContaining('side chain'),
+        },
+      ])
+    }
+  }, 600_000)
+
+  it('keeps nothing when the accepted release is not in the folder, and says why for each release', async () => {
+    await grow(2)
+    const project = chain[0]!.record.project
+    const branch = chain[0]!.record.branch
+    writeCheckpoint(t.env.home, project, branch, {
+      id: 'stmt1:' + '5'.repeat(64),
+      sequence: 1,
+      manifest: chain[1]!.record.manifest,
+      updatedAt: '2027-01-01T00:00:00Z',
+    })
+    const { result, said } = await dry()
+    expect(result).toMatchObject({ kept: [], chained: 0 })
+    const reasons = new Map(result.notKept.map((item) => [item.id, item.reason]))
+    expect(reasons.get(chain[0]!.id)).toContain('side chain')
+    expect(reasons.get(chain[1]!.id)).toContain('accepted another release 1')
+    expect(reasons.get(chain[2]!.id)).toContain('comes after release 1')
+    for (const made of chain) expect(after(said, made.id, 0)[0]).toContain('Do not keep')
+    // The accepted release itself has no proof in the paths: the person gets a line for it, with its ID.
+    const absent = 'stmt1:' + '5'.repeat(64)
+    expect(result.acceptedWithNoProof).toEqual([{ id: absent, release: expect.stringContaining('release 1 of ') }])
+    expect(said).toContain('The paths hold no proof of release 1 of ')
+    expect(said).toContain(`name it with --keep ${absent}.`)
+  }, 60_000)
+
+  it('stops and signs nothing when the checkpoint cannot be read', async () => {
+    const path = checkpointFile(t.env.home, chain[0]!.record.project, chain[0]!.record.branch)
+    mkdirSync(join(path, '..'), { recursive: true })
+    const before = snapshot()
+    for (const make of [() => writeFileSync(path, 'not json'), () => (rmSync(path), mkdirSync(path))]) {
+      make()
+      for (const more of [[], ['--dry-run']]) {
+        expect(await unsigned(...replace('--keep-proofs', folder(), ...more))).toBe(1)
+        const said = t.takeErr()
+        expect(said).toContain('Nothing was signed')
+        expect(said).not.toContain('No key may sign here')
+        expect(snapshot()).toEqual(before)
+      }
+    }
+  }, 60_000)
+
+  it('chooses for each project of one folder: the accepted release of one, the last release of the other', async () => {
+    await grow(1)
+    accept(1)
+    const project = chain[0]!.record.project
+    const other = await follow(chain[0]!, 'zz-other.proof.json', {
+      project: project.slice(0, -1) + (project.endsWith('0') ? '1' : '0'),
+      previous: null,
+      sequence: 0,
+    })
+    const { result, said } = await dry()
+    expect(result).toMatchObject({ kept: [chain[1]!.id, other.id].toSorted(), chained: 1, notKept: [] })
+    expect(after(said, other.id, 1)[1]!.trim()).toBe(NO_RECORD)
+    expect(after(said, chain[1]!.id, 1)[1]).not.toContain(NO_RECORD)
+  }, 60_000)
+
+  it('refuses --keep of a twin of the accepted release, and keeps a named forged release as kept', async () => {
+    await grow(3)
+    accept(3)
+    // Release 3 with other bytes, with no good signature: only --keep could keep it.
+    const twin = await follow(
+      chain[2]!,
+      'zz-twin.proof.json',
+      { commit: { algorithm: 'sha1', id: '2'.repeat(40) } },
+      badSignature(),
+    )
+    expect(await unsigned(...replace('--keep-proofs', folder(), '--keep', twin.id, '--dry-run'))).toBe(1)
+    expect(t.takeErr()).toContain(twin.id)
+    rmSync(twin.file)
+    const forged = await follow(chain[3]!, 'zz-forged.proof.json')
+    const { result, said } = await dry('--keep', forged.id, '--keep', forged.id)
+    expect(result).toMatchObject({ kept: [chain[3]!.id, forged.id].toSorted(), notKept: [] })
+    expect(linesWith(said, forged.id)).toBe(1)
+    expect(after(said, forged.id, 0)[0]).toMatch(/^ {4}Keep {2}release 4 of /)
+  }, 60_000)
+
+  it('keeps a statement that is not a release only with a good signature of the removed device, and says what it is', async () => {
+    const bytes = new TextEncoder().encode('not a record')
+    const a = readKeyFile(key('a'))
+    const signature = await t.env.signer.sign(a, RELEASE_NAMESPACE, bytes)
+    const id = await recordId('stmt1', bytes)
+    const write = (signatures: { person: string; key: string; signature: string }[]) =>
+      writeFileSync(join(folder(), 'note.proof.json'), jsonText(proofToJson({ bytes, signatures })))
+    // With a signature that does not verify, or of another person, it is no candidate.
+    for (const signatures of [badSignature(), [{ person: 'keylog1:' + '3'.repeat(64), key: a.line, signature }]]) {
+      write(signatures)
+      expect((await dry()).result).toMatchObject({ kept: [r0.release], notKept: [] })
+    }
+    write([{ person: me.config.person, key: a.line, signature }])
+    const { result, said } = await dry()
+    expect(result.kept).toEqual([r0.release, id].toSorted())
+    expect(after(said, id, 0)[0]).toContain('Keep  a statement that is not a release')
+  }, 60_000)
+
+  it('never prints a control character from a record or a file name in the lines before the signature', async () => {
+    await grow(1)
+    accept(1)
+    // A release on another branch with a control character, and a release after the accepted one in a file
+    // with one.
+    const odd = await follow(chain[0]!, 'zz-odd.proof.json', {
+      branch: 'branch1:\u001b[2Jx‮',
+      previous: null,
+      sequence: 0,
+    })
+    const late = await follow(chain[1]!, '\u001b]0;owned\u0007.proof.json')
+    const { result, said } = await dry()
+    expect(result.kept).toEqual([chain[1]!.id, odd.id].toSorted())
+    expect(result.notKept.map((item) => item.id)).toEqual([late.id])
+    expect(hasControl(said.replace(/\n/g, ' '))).toBe(false)
+    expect(hasControl(JSON.stringify(result))).toBe(false)
+  }, 60_000)
 })

@@ -31,6 +31,7 @@ import { report } from '../shared/_services/io.ts'
 import { FRESHNESS, acceptedFreshness, claimProblem, describe, nextRelease, suitesOf } from './_domain/release.ts'
 import { proofFromJson, proofToJson, type Proof } from './_schemas/proof.ts'
 import { listChanges, markRelease } from './_services/changes.ts'
+import { laterChains } from './_services/later.ts'
 import { sourceCommit } from './_services/source.ts'
 import { approvers, ownerLogs } from './_services/trust.ts'
 
@@ -355,8 +356,29 @@ async function countersign(args: Args, env: Env): Promise<number> {
   const saved = readCheckpoint(env.home, project.project, project.branch)
   samePolicy(saved, policy.id)
   const checkpoint = saved && { id: saved.id, sequence: saved.sequence }
-  const options = { logs: states, policy, ...(checkpoint ? { checkpoint } : {}), expected: { manifest } }
-  const before = await verifyRelease(proof.bytes, proof.signatures, { ...options, policy: { ...policy, threshold: 1 } })
+  const plainOptions = { logs: states, policy, ...(checkpoint ? { checkpoint } : {}), expected: { manifest } }
+  let options: Parameters<typeof verifyRelease>[2] = plainOptions
+  let before = await verifyRelease(proof.bytes, proof.signatures, { ...options, policy: { ...policy, threshold: 1 } })
+  // The releases after this one in the folder of the proof: a removal of a device that keeps a later release
+  // keeps this one too. Only an `invalid` answer can change, so only then the command tries each chain.
+  if (before.status === 'invalid')
+    for (const chain of await laterChains(
+      proofFile,
+      proof.bytes,
+      new Set([...states.values()].flatMap((state) => state.entries.flatMap((item) => item.entry.retain))),
+    )) {
+      const later = chain.map((item) => item.bytes)
+      const tried = await verifyRelease(proof.bytes, proof.signatures, {
+        ...plainOptions,
+        policy: { ...policy, threshold: 1 },
+        later,
+      })
+      if (tried.status === 'verified') {
+        before = tried
+        options = { ...plainOptions, later }
+        break
+      }
+    }
   // A `cannot-verify` answer is no approval: the person gets what is missing first, then approves.
   if (before.status === 'cannot-verify')
     throw new Failure(`This computer cannot check this release: ${before.reason} Do not approve it yet.`, EXIT.unknown)

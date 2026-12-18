@@ -12,15 +12,15 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { LIVE_FOLDER, hasMlDsa, openLive } from '../../deps.ts'
+import { LIVE_FOLDER, decodeRecord, encodeRelease, hasMlDsa, openLive, recordId, type Release } from '../../deps.ts'
 import { start } from '../../main.ts'
 import { addContact, git, makeIdentity, makeScape, testEnv, type TestEnv } from '../../testing.ts'
-import { checkpointFile, type Identity } from '../identity/_repo/home.ts'
+import { checkpointFile, loadIdentity, type Identity } from '../identity/_repo/home.ts'
 import { readProjectFile } from '../scape/_repo/folder.ts'
 import { policyId } from '../scape/_schemas/project.ts'
 import { hasControl } from '../shared/_domain/plain.ts'
 import { jsonText } from '../shared/_services/files.ts'
-import { trustToJson } from './_schemas/proof.ts'
+import { proofFromJson, proofToJson, trustToJson } from './_schemas/proof.ts'
 
 /** Without ML-DSA in this Node the identity of the tests has no hybrid key. */
 const mlDsa = await hasMlDsa()
@@ -251,6 +251,9 @@ describe('xpscapes sign and verify', () => {
   })
 })
 
+/** The name of a file, without its folder. */
+const name = (file: string) => file.split('/').at(-1)!
+
 describe('a release that two owners must approve', () => {
   let other: TestEnv
   let you: Identity
@@ -320,6 +323,71 @@ describe('a release that two owners must approve', () => {
     } finally {
       third.cleanup()
     }
+  })
+
+  it('approves an old release of a removed device of the author when the folder holds the releases up to a kept one', async () => {
+    const r0 = await sign('--owner', you.config.person, '--threshold', '1', '--with', you.config.person)
+    await accept(r0)
+    edit('100\n')
+    const r1 = await sign('--with', you.config.person)
+    expect(r1.sequence).toBe(1)
+    // The author removes the device a and keeps only release 1 by its ID. Release 1 names release 0.
+    const hybrid = me.hybrid as { path: string } | undefined
+    const rotate = [
+      'rotate',
+      '--with',
+      join(t.dir, 'keys', 'paper'),
+      '--key',
+      t.hardware('c').path,
+      ...(hybrid ? ['--pq', hybrid.path] : []),
+      '--recovery',
+      t.software('spare').path + '.pub',
+      '--keep',
+      r1.release,
+    ]
+    expect(await run(t.dir, ...rotate)).toBe(0)
+    t.takeErr()
+    t.takeOut()
+    addContact(other.env.home, await loadIdentity(t.env.home))
+    cpSync(root, copy, { recursive: true })
+    const proof = join(copy, 'releases', name(r0.proof))
+    const pack = join(copy, 'releases', name(r0.package))
+    // The proof of release 0 alone: nothing proves that release 1 follows it.
+    const alone = join(other.dir, 'alone')
+    mkdirSync(alone)
+    cpSync(proof, join(alone, name(r0.proof)))
+    expect(await theirs('sign', '--proof', join(alone, name(r0.proof)), '--package', pack)).toBe(1)
+    expect(other.takeErr()).toContain('No owner that you know approved this release')
+    // Someone with no key adds 20 side chains after release 0 to the folder, each one longer than the real one.
+    const first = proofFromJson(JSON.parse(readFileSync(proof, 'utf8'))).bytes
+    for (let side = 0; side < 20; side++) {
+      let before = { id: r0.release, record: decodeRecord(first) as unknown as Release }
+      for (let step = 0; step < 3; step++) {
+        const record: Release = {
+          ...before.record,
+          previous: before.id,
+          sequence: before.record.sequence + 1,
+          commit: { algorithm: 'sha1', id: (side.toString(16) + step).padStart(40, 'e') },
+        }
+        const bytes = encodeRelease(record)
+        writeFileSync(
+          join(copy, 'releases', `s${side}-${step}.proof.json`),
+          jsonText(proofToJson({ bytes, signatures: [] })),
+        )
+        before = { id: await recordId('stmt1', bytes), record }
+      }
+    }
+    // In the releases folder the proof of release 1 follows it.
+    expect(await theirs('sign', '--proof', proof, '--package', pack, '--json')).toBe(0)
+    expect(JSON.parse(other.takeOut())).toMatchObject({
+      release: r0.release,
+      changed: true,
+      complete: true,
+      approved: [me.config.person, you.config.person],
+    })
+    other.takeErr()
+    expect(await theirs('verify', pack, '--proof', proof, '--json')).toBe(0)
+    expect(JSON.parse(other.takeOut())).toMatchObject({ status: 'verified', release: r0.release })
   })
 
   it('refuses a co-owner whose key log the author does not hold', async () => {

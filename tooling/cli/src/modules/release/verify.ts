@@ -1,5 +1,15 @@
 import { resolve } from 'node:path'
-import { MAX_BYTES, MAX_PROOF, openRelease, playback, readIdeas, unpack } from '../../deps.ts'
+import {
+  MAX_BYTES,
+  MAX_PROOF,
+  keyLine,
+  openRelease,
+  playback,
+  readIdeas,
+  unpack,
+  verifyLog,
+  type Signed,
+} from '../../deps.ts'
 import {
   POLICY_CHANGED,
   hasIdentity,
@@ -17,7 +27,8 @@ import { MANIFEST } from '../shared/_domain/shape.ts'
 import { readJson, readLimited, readText } from '../shared/_services/files.ts'
 import { report } from '../shared/_services/io.ts'
 import { FRESHNESS, acceptedFreshness } from './_domain/release.ts'
-import { trustFromJson, trustToJson, type Trust } from './_schemas/proof.ts'
+import { proofFromJson, trustFromJson, trustToJson, type Trust } from './_schemas/proof.ts'
+import { laterChains, type Follower } from './_services/later.ts'
 import { ownerLogs } from './_services/trust.ts'
 
 const USAGE = `xpscapes verify <package.scape> [--pin <sha256:...>] [--json]
@@ -31,6 +42,9 @@ it names the project, the branch, the owners and the key logs that you accept. A
 name anyone as the owner. In the folder of a project that you own, you can leave --trust out: the command then
 uses xpscapes.json, your key log and the key logs of your contacts. In any other folder you must give --trust.
 
+The command also reads the other proof files in the folder of the proof. A release after this one in that folder
+can keep this one after an owner removed the device that signed it.
+
 The answer is one of: verified, invalid, cannot verify. Freshness is a separate answer: a file cannot prove that
 no newer release exists.
 
@@ -41,6 +55,57 @@ no newer release exists.
 Exit code: 0 verified or whole, 1 invalid, 3 cannot verify.`
 
 const invalid = (why: string) => new Failure('invalid: ' + why)
+
+/**
+ * True when the proof names a key that a later entry of the signer's key log removed. The signature is not
+ * checked here: the answer is for a hint only.
+ */
+async function signedByRemovedKey(proofText: string, logs: readonly Signed[][]): Promise<boolean> {
+  let signatures: { person: string; key: string }[]
+  try {
+    signatures = proofFromJson(JSON.parse(proofText)).signatures
+  } catch {
+    return false
+  }
+  for (const log of logs) {
+    const checked = await verifyLog(log)
+    if (checked.status !== 'valid') continue
+    const { person, entries } = checked.state
+    for (const signature of signatures) {
+      if (signature.person !== person) continue
+      let key: string
+      try {
+        key = keyLine(signature.key)
+      } catch {
+        continue
+      }
+      const first = entries.findIndex((item) => item.entry.devices.includes(key))
+      if (first >= 0 && entries.slice(first + 1).some((item) => !item.entry.devices.includes(key))) return true
+    }
+  }
+  return false
+}
+
+/**
+ * The chains of releases after this one in the folder of its proof, each one to a release that a key log of the
+ * trust keeps. A proof that cannot be read has none.
+ */
+async function followers(proofFile: string, proofText: string, logs: readonly Signed[][]): Promise<Follower[][]> {
+  let bytes: Uint8Array
+  try {
+    bytes = proofFromJson(JSON.parse(proofText)).bytes
+  } catch {
+    return []
+  }
+  const retained = new Set<string>()
+  for (const log of logs) {
+    const checked = await verifyLog(log)
+    // A key log that is not valid keeps nothing: the reader of scape-core refuses it again.
+    if (checked.status === 'valid')
+      for (const item of checked.state.entries) for (const id of item.entry.retain) retained.add(id)
+  }
+  return laterChains(proofFile, bytes, retained)
+}
 
 /**
  * The trust of a person for a project that they own: the project file, their key log and those of their
@@ -112,7 +177,8 @@ async function verify(args: Args, env: Env, json: boolean): Promise<number> {
     return EXIT.ok
   }
 
-  const proofText = readText(resolve(env.cwd, proofPath), MAX_PROOF, 'proof')
+  const proofFile = resolve(env.cwd, proofPath)
+  const proofText = readText(proofFile, MAX_PROOF, 'proof')
   const trustPath = args.text('trust')
   let trust: Trust
   if (trustPath === undefined) trust = await ownTrust(env)
@@ -130,11 +196,22 @@ async function verify(args: Args, env: Env, json: boolean): Promise<number> {
   const checkpoint = newer(stored, trust.checkpoint)
   const trustText = JSON.stringify(trustToJson({ ...trust, ...(checkpoint ? { checkpoint } : {}) }))
 
-  let opened: Awaited<ReturnType<typeof openRelease>>
-  try {
-    opened = await openRelease(data, proofText, trustText, pin)
-  } catch (error) {
-    const why = reason(error)
+  let opened: Awaited<ReturnType<typeof openRelease>> | undefined
+  let failure: { error: unknown } | undefined
+  // The releases after this one in the folder of the proof: a removal of a device that keeps a later release
+  // keeps this one too. Each chain is a separate try. The first answer of the longest chain is the one shown.
+  const chains = await followers(proofFile, proofText, trust.logs)
+  for (const chain of chains.length ? chains : [undefined]) {
+    try {
+      const later = chain && { later: chain.map((item) => item.text) }
+      opened = await openRelease(data, proofText, trustText, pin, later)
+      break
+    } catch (error) {
+      failure ??= { error }
+    }
+  }
+  if (!opened) {
+    const why = reason(failure?.error)
     if (why.startsWith('cannot-verify')) {
       const text = plain(why.replace(/^cannot-verify — /, ''))
       // The usual cause: an owner changed their keys, and the reader holds the key log from before the change.
@@ -157,7 +234,14 @@ async function verify(args: Args, env: Env, json: boolean): Promise<number> {
           'Get each release between them and check it with --accept first.',
         EXIT.unknown,
       )
-    throw invalid(plain(why.replace(/^invalid — /, '')))
+    // The usual cause after a change of keys: the owner kept a later release, and the reader does not hold the
+    // proofs of the releases between. The hint says what the reader can do; it does not say that it is so.
+    const kept =
+      why.endsWith('owners approved it.') && (await signedByRemovedKey(proofText, trust.logs))
+        ? ' The proof names a key that its owner removed from their key log later. If the owner kept a later ' +
+          'release, put the proofs of the releases after this one into the folder of this proof and check again.'
+        : ''
+    throw invalid(plain(why.replace(/^invalid — /, '')) + kept)
   }
   const { release, project, branch, item } = opened
   const freshness = checkpoint ? release.freshness : 'unknown'

@@ -3,6 +3,8 @@ import { join, resolve } from 'node:path'
 import {
   KEYLOG_NAMESPACE,
   MAX_PROOF,
+  RELEASE_NAMESPACE,
+  XPSCAPES_APPLICATIONS,
   decodeRecord,
   encodeEntry,
   fingerprint,
@@ -10,6 +12,7 @@ import {
   readPublicKey,
   recordId,
   verifyLog,
+  verifySignature,
   type Signed,
 } from '../../deps.ts'
 import { proofFromJson } from '../release/_schemas/proof.ts'
@@ -23,7 +26,7 @@ import { jsonText, readJson, writeWhole } from '../shared/_services/files.ts'
 import { report } from '../shared/_services/io.ts'
 import { rotationEntry } from './_domain/entry.ts'
 import { readKeyFile } from './_domain/keys.ts'
-import { identityFiles, loadIdentity, type Identity } from './_repo/home.ts'
+import { identityFiles, loadIdentity, readCheckpoint, type Identity } from './_repo/home.ts'
 import { nodeAddress, readConfig, type IdentityConfig } from './_schemas/config.ts'
 import { logFromJson, logToJson } from './_schemas/keylog.ts'
 import { isHybrid, keyNotes, readDeviceArgs, readRecoveryArgs } from './_services/key-args.ts'
@@ -44,9 +47,17 @@ device. Your ID stays the same: the command adds one entry to your key log.
                          signs now is known from now on. A key that is or was a device key is refused.
                          You can give more than one.
   --keep-proofs <path>   A proof file, or a folder with proof files (*.proof.json; the command does not read
-                         the folders in it). The command keeps each of these releases that a removed device of
-                         yours signed, and shows them before the key signs. You can give more than one.
-  --keep <id>            The ID of one statement of a removed device that you keep (stmt1:...).
+                         the folders in it). The command keeps the releases that a removed device of yours
+                         signed. You can give more than one. A proof with no good signature of that device is
+                         not kept. The entry holds one ID for each chain: a release keeps each release before
+                         it in its chain. A reader then needs the proofs of the releases between, so keep each
+                         releases folder whole. On a branch where this computer accepted a release (with
+                         publish or verify --accept), the command keeps that release and the releases before
+                         it, and no other release. Before the key signs, the command shows what it keeps and
+                         what it does not keep, and why. A kept release with the number of another release on
+                         one branch is refused.
+  --keep <id>            The ID of one statement of a removed device that you keep (stmt1:...). The command
+                         always keeps it.
   --keep-nothing         Keep no statement of the removed devices.
   --software             Accept a key file in place of a hardware key.
   --dry-run              Show the change. Sign nothing, write nothing and send nothing.
@@ -70,16 +81,51 @@ const MAX_ENTRY_BYTES = 64 * 1024
 
 const print = async (line: string) => fingerprint(readPublicKey(line).blob)
 
+/** A release of a removed device that the change keeps, with a line that describes it. */
+type Kept = {
+  line: string
+  file: string
+  /** The place of a release in its chain. A statement that is not a release has none. */
+  release?: { project: string; branch: string; sequence: number; previous: string | null }
+}
+
 /**
- * The releases in proof files that a removed device of this person signed: the ID of each one, with a line that
- * describes it. The check of each signature is not needed here: to keep a statement that is not valid changes
- * nothing. But a thief of the device can sign a release too, so the person sees each kept release.
+ * True when a removed device of this person signed the release: the signature is checked as a reader checks it.
+ * A proof with no good signature is never kept. The entry lists only the last release of a chain, so such a
+ * proof after the last release of the person would make each release of the chain depend on it.
+ */
+async function removedSigned(proof: ReturnType<typeof proofFromJson>, person: string, removed: readonly string[]) {
+  for (const signature of proof.signatures) {
+    if (signature.person !== person) continue
+    try {
+      const line = keyLine(signature.key)
+      if (!removed.includes(line)) continue
+      const policy = {
+        namespace: RELEASE_NAMESPACE,
+        key: readPublicKey(line).blob,
+        application: XPSCAPES_APPLICATIONS,
+        present: true,
+        verified: true,
+      }
+      if ((await verifySignature(signature.signature, proof.bytes, policy)).status === 'valid') return true
+    } catch {
+      // A key that cannot be read signed nothing.
+    }
+  }
+  return false
+}
+
+/**
+ * The releases in proof files that a removed device of this person signed (`kept`): the ID of each one, with a
+ * line that describes it. `seen` holds each proof of the paths, also those of other signers: a kept release must
+ * not have the number of another release. A thief of the device can sign a release too, so the person sees each
+ * kept release.
  */
 async function keptReleases(
   paths: readonly string[],
   person: string,
   removed: readonly string[],
-): Promise<Map<string, { line: string; slot?: string }>> {
+): Promise<{ kept: Map<string, Kept>; seen: Map<string, Kept> }> {
   const files: string[] = []
   for (const path of paths) {
     // The person names this path: a link to a folder is followed. A link in the folder is refused below.
@@ -97,7 +143,8 @@ async function keptReleases(
       files.push(...found)
     } else files.push(path)
   }
-  const kept = new Map<string, { line: string; slot?: string }>()
+  const kept = new Map<string, Kept>()
+  const seen = new Map<string, Kept>()
   for (const file of files) {
     let proof: ReturnType<typeof proofFromJson>
     try {
@@ -107,34 +154,230 @@ async function keptReleases(
       if (error instanceof Failure) throw new Failure(plain(error.message, 2000))
       throw new Failure(`The proof at ${plain(file)} cannot be read: ${plain(reason(error))}`)
     }
-    const mine = proof.signatures.some((signature) => {
-      if (signature.person !== person) return false
-      try {
-        return removed.includes(keyLine(signature.key))
-      } catch {
-        return false
-      }
-    })
-    if (mine) kept.set(await recordId('stmt1', proof.bytes), describeRelease(proof.bytes))
+    const id = await recordId('stmt1', proof.bytes)
+    if (kept.has(id)) continue
+    // Another file can hold the same bytes with no good signature, and come first. Each copy is checked, so
+    // that such a copy cannot take a release out of `kept`. The file of a copy with a good signature is shown.
+    const item = { ...describeRelease(proof.bytes), file }
+    if (!seen.has(id)) seen.set(id, item)
+    if (await removedSigned(proof, person, removed)) {
+      seen.set(id, item)
+      kept.set(id, item)
+    }
   }
-  return kept
+  return { kept, seen }
 }
 
-/** A line for a kept release, and its project, branch and number: two kept releases in one slot are a warning. */
-function describeRelease(bytes: Uint8Array): { line: string; slot?: string } {
+/** A line for a kept release, and its project, branch, number and the release before it. */
+function describeRelease(bytes: Uint8Array): Omit<Kept, 'file'> {
   try {
     const release = decodeRecord(bytes) as Record<string, unknown>
-    const { project, branch, sequence } = release
-    if (typeof project === 'string' && typeof branch === 'string' && Number.isSafeInteger(sequence))
+    const { project, branch, sequence, previous } = release
+    if (
+      typeof project === 'string' &&
+      typeof branch === 'string' &&
+      Number.isSafeInteger(sequence) &&
+      (previous === null || typeof previous === 'string')
+    )
       return {
         line: `release ${String(sequence)} of ${plain(project, 80)} ${plain(branch, 80)}`,
-        slot: JSON.stringify([project, branch, sequence]),
+        release: { project, branch, sequence: sequence as number, previous },
       }
   } catch {
     // Not a release record: the line says so.
   }
   return { line: 'a statement that is not a release' }
 }
+
+/**
+ * A kept release with the number of another release on one branch: one of them can be from a thief of the device.
+ * The person chooses before the key signs. A chain also needs one release at each number. `kept` holds the IDs
+ * that the entry keeps, `seen` each proof of the paths: also a release of a device that stays, or one that the
+ * person names with --keep.
+ */
+function refuseTwins(kept: ReadonlySet<string>, seen: ReadonlyMap<string, Kept>): void {
+  const slots = new Map<string, [string, Kept][]>()
+  for (const [id, item] of seen) {
+    if (!item.release) continue
+    const slot = JSON.stringify([item.release.project, item.release.branch, item.release.sequence])
+    slots.set(slot, [...(slots.get(slot) ?? []), [id, item]])
+  }
+  for (const twins of slots.values())
+    if (twins.length > 1 && twins.some(([id]) => kept.has(id)))
+      throw new Failure(
+        [
+          (twins.every(([id]) => kept.has(id))
+            ? 'Two kept releases have the same number on one branch'
+            : 'A kept release has the number of another release on one branch') +
+            `: ${twins[0]![1].line}. One of them can be from a thief of your device. Nothing was signed.`,
+          // The mark shows the choice of the rules of this command. The person decides.
+          ...twins.map(
+            ([id, item]) =>
+              `  ${id}  ${plain(item.file, 400)}${kept.has(id) ? '  (the rules of this command keep this one)' : ''}`,
+          ),
+          'Choose the release that you keep. Leave the proof of the other one out of the folder. Or name the one ' +
+            'that you keep with --keep <id>, and give no --keep-proofs for that folder.',
+        ].join('\n'),
+      )
+}
+
+/**
+ * The last release of each chain. For each kept release the walk goes to the kept release that names it as the
+ * release before (same project and branch, the next number), and on, to the last one. A reader that holds the
+ * releases between proves by hashes that the last one keeps each release before it. The walk goes through kept
+ * releases only: a release of another person or of a device that stays is never kept.
+ */
+function chainTips(kept: ReadonlyMap<string, Kept>): Map<string, string[]> {
+  const next = new Map<string, string>()
+  for (const [id, item] of kept) {
+    const r = item.release
+    if (!r?.previous) continue
+    const before = kept.get(r.previous)?.release
+    // Two releases with one number can both follow a release here. Each one still gets a tip, so `refuseTwins`
+    // refuses them both after this.
+    if (before && before.project === r.project && before.branch === r.branch && before.sequence + 1 === r.sequence)
+      next.set(r.previous, id)
+  }
+  const tips = new Map<string, string[]>()
+  for (const id of kept.keys()) {
+    let tip = id
+    // The number goes up at each step, so the walk ends.
+    for (let step = next.get(tip); step !== undefined; step = next.get(tip)) tip = step
+    tips.set(tip, [...(tips.get(tip) ?? []), id])
+  }
+  return tips
+}
+
+/**
+ * The accepted release and each release that the proofs of the paths show before it: the walk follows
+ * `previous` from the accepted ID. The ID is a hash of the bytes, so a proof with that ID is that release.
+ */
+function provablyBefore(accepted: string, seen: ReadonlyMap<string, Kept>): Set<string> {
+  const reached = new Set([accepted])
+  let at = seen.get(accepted)?.release
+  // The number goes down at each step, so the walk ends.
+  while (at?.previous) {
+    const before = seen.get(at.previous)?.release
+    if (!before || before.project !== at.project || before.branch !== at.branch) break
+    if (before.sequence + 1 !== at.sequence) break
+    reached.add(at.previous)
+    at = before
+  }
+  return reached
+}
+
+/** A release of a removed device that the change does not keep. Each text is plain. */
+type NotKept = { id: string; release: string; file: string; reason: string; how: string }
+/** A release that this computer accepted and that no proof in the paths holds. */
+type Absent = { id: string; release: string }
+
+/**
+ * The IDs that the entry keeps for the releases of `kept`, each with the releases that it keeps (`covered`).
+ *
+ * The tool cannot know who signed a release. It knows only the last release that this computer accepted for a
+ * branch (with publish or verify --accept). On such a branch it keeps the accepted release and the releases that
+ * the proofs show before it. A release after it, another release with its number, or a release that the proofs
+ * do not connect to it can be from a thief of the device: the change does not keep it. A release that the person
+ * names with --keep is always kept. On a branch with no accepted release it keeps the last release of each chain
+ * (`unknown`), and the person checks it.
+ */
+function chooseKept(
+  home: string,
+  kept: ReadonlyMap<string, Kept>,
+  seen: ReadonlyMap<string, Kept>,
+  named: ReadonlySet<string>,
+): { covered: Map<string, string[]>; unknown: Set<string>; notKept: NotKept[]; absent: Absent[] } {
+  const covered = new Map<string, string[]>()
+  const unknown = new Set<string>()
+  const notKept: NotKept[] = []
+  const absent: Absent[] = []
+  const branches = new Map<string, Map<string, Kept>>()
+  for (const [id, item] of kept) {
+    if (!item.release) {
+      covered.set(id, [id])
+      continue
+    }
+    const slot = JSON.stringify([item.release.project, item.release.branch])
+    branches.set(slot, (branches.get(slot) ?? new Map<string, Kept>()).set(id, item))
+  }
+  for (const group of branches.values()) {
+    const { project, branch } = group.values().next().value!.release!
+    let checkpoint: ReturnType<typeof readCheckpoint>
+    try {
+      checkpoint = readCheckpoint(home, project, branch)
+    } catch (error) {
+      throw new Failure(`${plain(reason(error), 2000)} Nothing was signed.`)
+    }
+    if (!checkpoint) {
+      for (const [tip, ids] of chainTips(group)) {
+        covered.set(tip, ids)
+        unknown.add(tip)
+      }
+      continue
+    }
+    // The tool cannot see who signed a release that it does not hold. The person gets a line for it.
+    if (!seen.has(checkpoint.id) && !named.has(checkpoint.id))
+      absent.push({
+        id: checkpoint.id,
+        release: `release ${checkpoint.sequence} of ${plain(project, 80)} ${plain(branch, 80)}`,
+      })
+    const before = provablyBefore(checkpoint.id, seen)
+    const chain: string[] = []
+    for (const [id, item] of group) {
+      if (before.has(id)) chain.push(id)
+      // The entry lists each ID that the person names.
+      else if (!named.has(id)) notKept.push(notKeptItem(id, item, checkpoint.sequence))
+    }
+    // Each release of `chain` is on the walk from the accepted release, so the highest one keeps the others.
+    const tip = chain.toSorted((a, b) => group.get(b)!.release!.sequence - group.get(a)!.release!.sequence)[0]
+    if (tip) covered.set(tip, chain)
+  }
+  // A named ID also keeps each release before it in its chain, also one after the accepted release. Such a
+  // release is kept: it is not in `notKept`.
+  const through = new Set<string>()
+  for (const id of named) {
+    const reach = [...provablyBefore(id, seen)].filter((item) => item !== id && kept.has(item))
+    if (!reach.length) continue
+    covered.set(id, [...new Set([...(covered.get(id) ?? [id]), ...reach])])
+    for (const item of reach) through.add(item)
+  }
+  return { covered, unknown, notKept: notKept.filter((item) => !through.has(item.id)), absent }
+}
+
+function notKeptItem(id: string, item: Kept, accepted: number): NotKept {
+  const sequence = item.release!.sequence
+  const file = plain(item.file, 400)
+  const where = `release ${accepted}, the last release of this branch that this computer accepted`
+  if (sequence > accepted)
+    return {
+      id,
+      release: item.line,
+      file,
+      reason: `This release comes after ${where}.`,
+      how: `If you made it, accept it first with xpscapes verify <package> --proof ${file} --accept, or name it with --keep ${id}.`,
+    }
+  if (sequence === accepted)
+    return {
+      id,
+      release: item.line,
+      file,
+      reason: `This computer accepted another release ${accepted} of this branch.`,
+      how: `If you made this release, name it with --keep ${id}.`,
+    }
+  return {
+    id,
+    release: item.line,
+    file,
+    reason:
+      `The proofs in the paths do not show that this release comes before ${where}: it is on a side chain, or ` +
+      'a proof between them is missing.',
+    how: `Add the missing proofs to the paths, or name it with --keep ${id}.`,
+  }
+}
+
+const NO_CHECKPOINT =
+  'This computer has no record of a release of this branch that you accepted. Check that this is the last ' +
+  'release that YOU made.'
 
 type Sent = { node: string; state: 'stored' | 'present' | 'refused' | 'failed'; reason?: string }
 
@@ -254,21 +497,24 @@ export const run: Command = async (argv, env) => {
       'A recovery key cannot be a device key, also not a device key that you remove or removed. A thief of the ' +
         'device could then change your key log. Use a separate key and keep it in a safe place.',
     )
-  const described = removed.length
+  const { kept: described, seen } = removed.length
     ? await keptReleases(
         args.texts('keep-proofs').map((path) => resolve(env.cwd, path)),
         person,
         removed,
       )
-    : new Map<string, { line: string; slot?: string }>()
-  const retain = removed.length ? [...args.texts('keep'), ...described.keys()] : []
-
+    : { kept: new Map<string, Kept>(), seen: new Map<string, Kept>() }
+  const { covered, unknown, notKept, absent } = chooseKept(env.home, described, seen, new Set(args.texts('keep')))
+  // Each release that the entry keeps, also through a later kept ID. Two releases after the accepted one with one
+  // number are not kept: each is shown below. `chainTips` gives each release of a chain with twins a tip, so twins
+  // on a branch with no accepted release are in this set.
+  refuseTwins(new Set([...[...covered.values()].flat(), ...args.texts('keep')]), seen)
   const entry = await rotationEntry(
     before,
     recoveryKey.line,
     lines,
     next.keys.map((key) => key.line),
-    retain,
+    removed.length ? [...args.texts('keep'), ...covered.keys()] : [],
   )
   const bytes = encodeEntry(entry)
   if (bytes.byteLength > MAX_ENTRY_BYTES)
@@ -276,6 +522,11 @@ export const run: Command = async (argv, env) => {
       `The new entry is larger than ${MAX_ENTRY_BYTES / 1024} KiB, the most that a node takes. It keeps ` +
         `${entry.retain.length} statements and names ${entry.next.length} next recovery keys. Keep fewer.`,
     )
+  const listed = new Set(entry.retain)
+  // The releases before a kept ID in its chain that the entry does not list.
+  const earlier = (id: string) => (covered.get(id) ?? []).filter((item) => !listed.has(item)).length
+  // A release can be before two kept IDs: it counts once.
+  const chained = new Set(entry.retain.flatMap((id) => covered.get(id) ?? []).filter((item) => !listed.has(item))).size
   // The key log must stay readable for this tool, the companion app and a node.
   try {
     logFromJson(logToJson([...identity.log, { bytes, signatures: ['-'] }]))
@@ -308,14 +559,35 @@ export const run: Command = async (argv, env) => {
   for (const line of removed) env.io.err(`  Remove  ${line.slice(0, line.indexOf(' '))}  ${await print(line)}`)
   for (const key of next.keys) env.io.err(`  Next recovery  ${key.type}  ${await print(key.line)}`)
   if (removed.length) {
-    env.io.err(`  Statements of removed devices that you keep: ${entry.retain.length}`)
-    for (const id of entry.retain) env.io.err(`    Keep  ${described.get(id)?.line ?? 'a statement'}  ${id}`)
-    const slots = [...described.values()].flatMap((item) => (item.slot === undefined ? [] : [item.slot]))
-    if (new Set(slots).size !== slots.length)
+    env.io.err(`  Statements of removed devices that you keep: ${entry.retain.length + chained}`)
+    for (const id of entry.retain) {
+      const count = earlier(id)
+      const chain = count ? `, and the ${count} releases before it in its chain` : ''
+      const item = described.get(id) ?? seen.get(id)
+      env.io.err(`    Keep  ${item?.line ?? 'a statement'}${chain}  ${id}`)
+      if (unknown.has(id)) env.io.err(`          ${NO_CHECKPOINT}`)
+    }
+    if (chained)
       env.io.err(
-        'Two kept releases have the same number on one branch. One of them can be from a thief of your device. ' +
-          'Keep only your own releases: name them with --keep <id>.',
+        '  A reader accepts a release before a kept release only with the proofs of the releases between. ' +
+          'Keep each releases folder whole.',
       )
+    if (notKept.length) {
+      env.io.err(`  Releases of removed devices that you do not keep: ${notKept.length}`)
+      for (const item of notKept) {
+        env.io.err(`    Do not keep  ${item.release}  ${item.id}`)
+        env.io.err(`          ${item.file}`)
+        env.io.err(`          ${item.reason}`)
+        env.io.err(`          ${item.how}`)
+      }
+    }
+    for (const item of absent) {
+      env.io.err(`  The paths hold no proof of ${item.release}, which this computer accepted  ${item.id}`)
+      env.io.err(
+        '          If a removed device signed it, readers refuse it after this change. Add the folder of its ' +
+          `proof to --keep-proofs, or name it with --keep ${item.id}.`,
+      )
+    }
   }
   if (next.keys.some((key) => key.line === recoveryKey.line))
     env.io.err(
@@ -330,6 +602,9 @@ export const run: Command = async (argv, env) => {
     added: added.length,
     removed: removed.length,
     kept: entry.retain,
+    chained,
+    notKept: notKept.map((item) => ({ id: item.id, release: item.release, reason: item.reason })),
+    acceptedWithNoProof: absent,
     suites: entry.suites,
   }
   if (args.flag('dry-run')) {
@@ -358,7 +633,7 @@ export const run: Command = async (argv, env) => {
   else if (!nodes.length) env.io.err(NO_NODE)
   report(env.io, args.flag('json'), { ...summary, head: result.state.head, keylog: files.keylog, sent }, [
     `Your key log has ${result.state.entries.length} entries now. Head ${result.state.head}`,
-    `Added ${added.length} device keys, removed ${removed.length}, kept ${entry.retain.length} statements.`,
+    `Added ${added.length} device keys, removed ${removed.length}, kept ${entry.retain.length + chained} statements.`,
     `Give the file ${files.keylog} to each person who checks your releases. They add it with ` +
       'xpscapes contact add.',
   ])

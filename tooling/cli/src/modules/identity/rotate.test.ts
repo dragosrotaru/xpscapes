@@ -1,8 +1,11 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { start } from '../../main.ts'
 import { git, makeIdentity, makeScape, testEnv, type TestEnv } from '../../testing.ts'
+import { trustToJson } from '../release/_schemas/proof.ts'
+import { readProjectFile } from '../scape/_repo/folder.ts'
+import { jsonText } from '../shared/_services/files.ts'
 import { identityFiles, loadIdentity, type Identity } from './_repo/home.ts'
 
 let t: TestEnv
@@ -208,4 +211,97 @@ describe('the releases of a removed device', () => {
     expect(await verify(r0)).toBe(1)
     expect(t.takeErr()).toMatch(/^invalid: /)
   })
+
+  it('keep the accepted release with one ID, and a reader with the folder verifies each release', async () => {
+    // Four releases signed by the device a. Each one is accepted, so the next one follows it.
+    const releases: Signed[] = []
+    for (let i = 0; i < 4; i++) {
+      if (i) {
+        writeFileSync(join(root, 'content', 'tempo.pal'), `${100 + i}\n`)
+        git(t, root, 'commit', '-q', '-am', 'Change ' + i)
+      }
+      const signed = await release()
+      expect(await run(root, 'verify', signed.package, '--proof', signed.proof, '--accept')).toBe(0)
+      t.takeOut()
+      releases.push(signed)
+    }
+    const ids = releases.map((item) => item.release)
+    // A copy of the computer before the change: the thief holds the device a and the old key log.
+    const thiefHome = join(t.dir, 'thief-home')
+    const thiefRoot = join(t.dir, 'thief-night-walk')
+    cpSync(t.env.home, thiefHome, { recursive: true })
+    cpSync(root, thiefRoot, { recursive: true })
+
+    const c = t.hardware('c')
+    const spare = t.software('spare')
+    const argv = ['rotate', '--with', key('paper'), '--key', c.path, ...pq, '--recovery', spare.path + '.pub']
+    const folder = join(root, 'releases')
+    // This computer accepted release 3: the entry lists it alone, and it keeps the three releases before it.
+    expect(await run(t.dir, ...argv, '--keep-proofs', folder, '--json')).toBe(0)
+    const result = JSON.parse(t.takeOut()) as { kept: string[]; chained: number; notKept: unknown[] }
+    expect(result).toMatchObject({ kept: [ids[3]], chained: 3, notKept: [] })
+    const said = t.takeErr()
+    expect(said).toContain('Statements of removed devices that you keep: 4')
+    expect(said).toMatch(
+      new RegExp(`release 3 of project1:\\S+ branch1:\\S+, and the 3 releases before it in its chain  ${ids[3]}`),
+    )
+    expect(said).toContain('Keep each releases folder whole.')
+    expect(said).not.toContain('no record of a release of this branch')
+    expect(said).not.toContain('or a later one')
+    expect(said.indexOf(ids[3]!)).toBeLessThan(said.indexOf('now signs the change'))
+
+    // The thief signs a release after the kept one with the removed key, and puts it into the folder.
+    writeFileSync(join(thiefRoot, 'content', 'tempo.pal'), '66\n')
+    git(t, thiefRoot, 'commit', '-q', '-am', 'Not from the owner')
+    expect(await start(['sign', '--json'], { ...t.env, home: thiefHome, cwd: thiefRoot })).toBe(0)
+    t.takeErr()
+    const forged = JSON.parse(t.takeOut()) as Signed & { sequence: number }
+    expect(forged.sequence).toBe(4)
+    cpSync(forged.proof, join(folder, 'zz-forged.proof.json'))
+
+    // A reader with the new key log, a trust file of their own and no accepted release.
+    const reader = testEnv()
+    try {
+      const project = readProjectFile(root)!
+      const trustFile = join(reader.dir, 'trust.json')
+      const log = (await loadIdentity(t.env.home)).log
+      writeFileSync(
+        trustFile,
+        jsonText(
+          trustToJson({ project: project.project, branch: project.branch, policy: project.policy!, logs: [log] }),
+        ),
+      )
+      const check = (signed: { package: string }, proof: string) =>
+        start(['verify', signed.package, '--proof', proof, '--trust', trustFile, '--json'], {
+          ...reader.env,
+          cwd: reader.dir,
+        })
+      // With the folder each release of the chain verifies: release 2 too.
+      for (const [i, signed] of releases.entries()) {
+        expect(await check(signed, signed.proof), reader.io.stderr.join('\n')).toBe(0)
+        expect(JSON.parse(reader.takeOut())).toMatchObject({ status: 'verified', sequence: i, release: ids[i] })
+      }
+      // The release of the thief is refused, also with the whole folder.
+      expect(await check(forged, join(folder, 'zz-forged.proof.json'))).toBe(1)
+      expect(JSON.parse(reader.takeOut())).toMatchObject({ status: 'invalid' })
+      reader.takeErr()
+      // A copy of the proof of release 2 alone in another folder: the reader cannot prove the chain.
+      const alone = join(reader.dir, 'alone')
+      mkdirSync(alone)
+      cpSync(releases[2]!.proof, join(alone, 'r2.proof.json'))
+      expect(await check(releases[2]!, join(alone, 'r2.proof.json'))).toBe(1)
+      // The reader gets the reason, and a hint about the proofs of the later releases.
+      expect(JSON.parse(reader.takeOut())).toMatchObject({
+        status: 'invalid',
+        reason: expect.stringMatching(/^0 of 1 owners approved it\. The proof names a key that its owner removed/),
+      })
+      reader.takeErr()
+      // With the proof of the kept release beside it, the chain is proved again.
+      cpSync(releases[3]!.proof, join(alone, 'r3.proof.json'))
+      expect(await check(releases[2]!, join(alone, 'r2.proof.json'))).toBe(0)
+      expect(JSON.parse(reader.takeOut())).toMatchObject({ status: 'verified', sequence: 2 })
+    } finally {
+      reader.cleanup()
+    }
+  }, 120_000)
 })

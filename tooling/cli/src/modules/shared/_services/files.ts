@@ -1,5 +1,17 @@
 import { randomBytes } from 'node:crypto'
-import { chmodSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 import { own, type Bytes } from '../_domain/bytes.ts'
 import { Failure, reason } from '../_domain/failure.ts'
@@ -10,13 +22,45 @@ export function privateDir(path: string): void {
   mkdirSync(path, { recursive: true, mode: 0o700 })
 }
 
-/** Reads a file that is at most `limit` bytes. A link or a folder in its place is refused. */
+/**
+ * Reads a file that is at most `limit` bytes. A link or a folder in its place is refused. The file is opened
+ * once with no follow of a link, checked, and read from that open file with a limit: a program that puts a link
+ * or an endless file at the path between a check and the read gets nothing more.
+ */
 export function readLimited(path: string, limit: number, what: string): Bytes {
   const stat = lstatSync(path, { throwIfNoEntry: false })
   if (!stat) throw new Failure(`There is no ${what} at ${path}.`)
   if (!stat.isFile()) throw new Failure(`The ${what} at ${path} is not a plain file.`)
   if (stat.size > limit) throw new Failure(`The ${what} at ${path} is too large.`)
-  return own(readFileSync(path))
+  let fd: number
+  try {
+    // O_NONBLOCK: an open of a FIFO returns at once, and the check below refuses it.
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT') throw new Failure(`There is no ${what} at ${path}.`)
+    if (code === 'ELOOP') throw new Failure(`The ${what} at ${path} is not a plain file.`)
+    throw error
+  }
+  try {
+    const info = fstatSync(fd)
+    if (!info.isFile()) throw new Failure(`The ${what} at ${path} is not a plain file.`)
+    if (info.size > limit) throw new Failure(`The ${what} at ${path} is too large.`)
+    // One buffer for the size that the open file has, and small steps when the file grows during the read.
+    const chunks: Buffer[] = []
+    let length = 0
+    while (length <= limit) {
+      const chunk = Buffer.alloc(Math.min(limit + 1 - length, chunks.length ? 64 * 1024 : info.size + 1))
+      const count = readSync(fd, chunk, 0, chunk.length, length)
+      if (count === 0) break
+      chunks.push(chunk.subarray(0, count))
+      length += count
+    }
+    if (length > limit) throw new Failure(`The ${what} at ${path} is too large.`)
+    return own(Buffer.concat(chunks, length))
+  } finally {
+    closeSync(fd)
+  }
 }
 
 /** Reads a text file. A file that is not UTF-8 text is refused with a plain message. */
