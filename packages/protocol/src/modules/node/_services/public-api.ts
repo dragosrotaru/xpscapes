@@ -14,37 +14,52 @@ export class NodeHttpError extends Error {
 }
 
 /** Always count decoded stream bytes. Content-Length may be absent or describe compressed data. */
-export async function readBoundedJson(
+export async function readBoundedBytes(
   response: Response,
   maxBytes: number,
   onBytes?: (n: number) => void,
-): Promise<unknown> {
+): Promise<Uint8Array<ArrayBuffer>> {
   if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw Error('Invalid response byte limit.')
   if (!response.ok || !response.body) {
     void response.body?.cancel().catch(() => {})
     throw new NodeHttpError(response.status)
   }
   const reader = response.body.getReader()
-  const decoder = new TextDecoder('utf-8', { fatal: true })
-  let total = 0,
-    text = ''
+  let total = 0
+  let bytes = new Uint8Array(0)
   try {
     if (Number(response.headers.get('content-length')) > maxBytes) throw Error('The node response is too large.')
     for (;;) {
       const { value, done } = await reader.read()
       if (done) break
-      total += value.byteLength
+      const end = total + value.byteLength
       onBytes?.(value.byteLength)
-      if (total > maxBytes) throw Error('The node response is too large.')
-      text += decoder.decode(value, { stream: true })
+      if (end > maxBytes) throw Error('The node response is too large.')
+      // Grow with actual bytes. A declared size must never cause an allocation on its own.
+      if (end > bytes.length) {
+        const next = new Uint8Array(Math.min(maxBytes, Math.max(end, 4096, bytes.length * 2)))
+        next.set(bytes)
+        bytes = next
+      }
+      bytes.set(value, total)
+      total = end
     }
-    return JSON.parse(text + decoder.decode()) as unknown
+    return bytes.subarray(0, total)
   } catch (cause) {
     void reader.cancel().catch(() => {})
     throw cause
   } finally {
     reader.releaseLock()
   }
+}
+
+export async function readBoundedJson(
+  response: Response,
+  maxBytes: number,
+  onBytes?: (n: number) => void,
+): Promise<unknown> {
+  const bytes = await readBoundedBytes(response, maxBytes, onBytes)
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as unknown
 }
 
 // Bound each explicit action, including every identity request. A venue action can read at most

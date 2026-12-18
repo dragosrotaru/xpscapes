@@ -1,3 +1,5 @@
+import { isSelection, matchesSelection, type Selection } from '../_domain/selection.ts'
+import { downloadArtifacts, MAX_LATER_BYTES } from './artifacts.ts'
 import { readVaultCatalog } from '../../../lib/node-catalog.ts'
 import { MAX_PROOF, openRelease } from '@xpscapes/scape-core/proof'
 import { header } from '@xpscapes/scape-core/scape/header'
@@ -6,44 +8,6 @@ import { VaultHttpError } from '../../../lib/security.ts'
 import type { CheckpointsRepo } from '../_repo/checkpoints-repo.ts'
 
 const MAX_LATER_PROOFS = 1024
-const LATER_FETCH_CONCURRENCY = 8
-
-async function readResponseTextBounded(res: Response, maxBytes: number, label: string): Promise<string> {
-  const lenHeader = res.headers.get('content-length')
-  if (lenHeader !== null) {
-    const declared = Number(lenHeader)
-    if (Number.isFinite(declared) && declared > maxBytes) {
-      throw new VaultHttpError(502, `Remote ${label} exceeds ${maxBytes} byte limit.`)
-    }
-  }
-  if (!res.body) {
-    const bytes = new Uint8Array(await res.arrayBuffer())
-    if (bytes.byteLength > maxBytes) {
-      throw new VaultHttpError(502, `Remote ${label} exceeds ${maxBytes} byte limit.`)
-    }
-    return new TextDecoder().decode(bytes)
-  }
-  const reader = res.body.getReader()
-  const chunks: Uint8Array[] = []
-  let total = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    total += value.byteLength
-    if (total > maxBytes) {
-      await reader.cancel()
-      throw new VaultHttpError(502, `Remote ${label} exceeds ${maxBytes} byte limit.`)
-    }
-    chunks.push(value)
-  }
-  const out = new Uint8Array(total)
-  let offset = 0
-  for (const chunk of chunks) {
-    out.set(chunk, offset)
-    offset += chunk.byteLength
-  }
-  return new TextDecoder().decode(out)
-}
 
 export class ScapesService {
   private readonly checkpoints: CheckpointsRepo
@@ -96,9 +60,14 @@ export class ScapesService {
     proofUrl: string
     trustUrl: string
     accept?: boolean
+    expected?: Selection
     laterProofUrls?: readonly string[]
     laterProofs?: readonly string[]
   }) {
+    if (input.expected !== undefined && !isSelection(input.expected))
+      throw new VaultHttpError(400, 'Invalid catalog selection.')
+    if (input.accept !== undefined && typeof input.accept !== 'boolean')
+      throw new VaultHttpError(400, 'Accept must be true or false.')
     const scapeUrl = validateRemoteArtifactUrl(input.scapeUrl)
     const proofUrl = validateRemoteArtifactUrl(input.proofUrl)
     const trustUrl = validateRemoteArtifactUrl(input.trustUrl)
@@ -131,43 +100,24 @@ export class ScapesService {
       if (input.laterProofs.length > MAX_LATER_PROOFS) {
         throw new VaultHttpError(400, `laterProofs exceeds maximum of ${MAX_LATER_PROOFS} entries.`)
       }
+      let remaining = MAX_LATER_BYTES
       later = input.laterProofs.map((raw) => {
-        if (typeof raw !== 'string' || !raw.length || raw.length > MAX_PROOF) {
+        if (typeof raw !== 'string' || !raw.length || Buffer.byteLength(raw) > MAX_PROOF) {
           throw new VaultHttpError(400, 'Every entry in laterProofs must be a non-empty proof JSON string.')
         }
+        remaining -= Buffer.byteLength(raw)
+        if (remaining < 0) throw new VaultHttpError(400, 'Later release proofs exceed 32 MiB in total.')
         return raw
       })
     }
 
-    const [scapeRes, proofRes, trustRes] = await Promise.all([fetch(scapeUrl), fetch(proofUrl), fetch(trustUrl)])
-    if (!scapeRes.ok || !proofRes.ok || !trustRes.ok) {
-      throw new VaultHttpError(502, 'Could not download release artifacts from node.')
-    }
-    const scapeBytes = new Uint8Array(await scapeRes.arrayBuffer())
-    const proofText = await readResponseTextBounded(proofRes, MAX_PROOF, 'release proof')
-    const trustRaw = JSON.parse(await readResponseTextBounded(trustRes, MAX_PROOF, 'release trust')) as Record<
-      string,
-      unknown
-    >
-
-    if (validatedLaterUrls && validatedLaterUrls.length > 0) {
-      const fetched = Array.from<string>({ length: validatedLaterUrls.length })
-      let nextIdx = 0
-      const workers = Math.min(LATER_FETCH_CONCURRENCY, validatedLaterUrls.length)
-      await Promise.all(
-        Array.from({ length: workers }, async () => {
-          while (nextIdx < validatedLaterUrls.length) {
-            const idx = nextIdx++
-            const res = await fetch(validatedLaterUrls[idx]!)
-            if (!res.ok) {
-              throw new VaultHttpError(502, 'Could not download later release proof from node.')
-            }
-            fetched[idx] = await readResponseTextBounded(res, MAX_PROOF, 'later release proof')
-          }
-        }),
-      )
-      later = fetched
-    }
+    const {
+      scapeBytes,
+      proofText,
+      trustRaw,
+      later: fetched,
+    } = await downloadArtifacts(scapeUrl, proofUrl, trustUrl, validatedLaterUrls)
+    if (fetched.length) later = fetched
 
     const project = String(trustRaw.project ?? '')
     const branch = String(trustRaw.branch ?? '')
@@ -204,13 +154,27 @@ export class ScapesService {
         scapeBytes,
         proofText,
         JSON.stringify(trustRaw),
-        undefined,
+        input.expected?.manifest,
         later?.length ? { later } : undefined,
       )
     } catch (error) {
       throw new VaultHttpError(409, error instanceof Error ? error.message : 'Release verification failed.')
     }
 
+    if (
+      input.expected &&
+      !matchesSelection(input.expected, {
+        project: opened.project,
+        branch: opened.branch,
+        id: opened.release.id,
+        sequence: opened.release.sequence,
+        manifest: opened.item.id,
+      })
+    )
+      throw new VaultHttpError(
+        409,
+        'The signed release does not match the catalog selection. The saved checkpoint did not change.',
+      )
     const scapePal = opened.item.files.get('scape.pal')
     const title = scapePal ? header(new TextDecoder().decode(scapePal)).title : opened.project
 

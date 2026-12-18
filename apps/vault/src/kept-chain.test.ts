@@ -234,6 +234,49 @@ describe('Vault ScapesService kept-chain verification and verified claim fields'
       sourceTree: sourceTree0,
     })
 
+    // Even a complete, correctly signed second release cannot replace the one selected by the reader.
+    const saved = new CheckpointsRepo(join(workDir, 'vault-http'))
+    const selected = { id: rel1Id, sequence: 1, project, branch, manifest: pkg1.id }
+    const request = (expected: unknown, accept: unknown = true) =>
+      fetch(vaultApp.url + '/api/scapes/verify-remote', {
+        method: 'POST',
+        headers: { Origin: vaultApp.url, 'X-XP-Token': vaultApp.csrfToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          scapeUrl: fixtureUrl + '/seq1.scape',
+          proofUrl: fixtureUrl + '/seq1.proof.json',
+          trustUrl: fixtureUrl + '/trust.json',
+          expected,
+          accept,
+        }),
+      })
+    for (const patch of [
+      { id: rel0Id },
+      { sequence: 0 },
+      { project: 'other' },
+      { branch: 'other' },
+      { manifest: pkg0.id },
+    ]) {
+      expect((await request({ ...selected, ...patch })).status).toBe(409)
+      expect(saved.get(project, branch)).toBeNull()
+    }
+    for (const malformed of [
+      null,
+      [],
+      { id: rel1Id },
+      { ...selected, id: 'unknown' },
+      { ...selected, sequence: -1 },
+      { ...selected, other: 'x' },
+    ]) {
+      expect((await request(malformed)).status).toBe(400)
+    }
+    expect((await request(selected, 'false')).status).toBe(400)
+    expect(saved.get(project, branch)).toBeNull()
+    expect((await request(selected)).status).toBe(200)
+    const checkpoint = saved.get(project, branch)
+    expect(checkpoint?.id).toBe(rel1Id)
+    expect((await request({ ...selected, id: rel0Id })).status).toBe(409)
+    expect(saved.get(project, branch)).toEqual(checkpoint)
+
     // 6. Strict input validation: unsafe non-loopback http URL, both options together, and >1024 cap are refused (400).
     await expect(
       service.verifyRemoteRelease({

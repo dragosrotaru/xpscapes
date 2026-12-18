@@ -24,6 +24,10 @@ Opening a catalog and pulling inbox updates both read `GET /api/v1/catalog` on t
 
 A repeat pull keeps the first local receipt time and the source you received it from. A mirror cannot move an old offer to the top of the inbox by listing it again.
 
+When you choose **Verify & Pin Checkpoint**, Vault sends the selected project, branch, sequence, release ID and manifest as `expected` to its local `POST /api/scapes/verify-remote` handler. It compares all five fields with the signed result before saving it. Only `accept: true` saves a checkpoint. A direct caller with its own file URLs can omit `expected` to verify without a catalog selection. On first use the node supplies the owner records. Check them independently before saving.
+
+Vault allows two minutes for the download. It refuses redirects. A Scape can be up to 256 MiB. A proof or owner file can be up to 2 MiB. If you supply later proofs, their combined limit is 32 MiB across up to 1,024 files.
+
 ## Security model
 
 - Listens on `127.0.0.1:4191` only (port `4190` is avoided because browsers block it as ManageSieve `ERR_UNSAFE_PORT`).

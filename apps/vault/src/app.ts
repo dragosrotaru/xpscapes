@@ -26,6 +26,7 @@ import { NodesRepo } from './modules/nodes/_repo/nodes-repo.ts'
 import { NodesService } from './modules/nodes/_services/nodes-service.ts'
 import { CheckpointsRepo } from './modules/scapes/_repo/checkpoints-repo.ts'
 import { ScapesPublishService } from './modules/scapes/_services/publish-service.ts'
+import { isSelection } from './modules/scapes/_domain/selection.ts'
 import { ScapesService } from './modules/scapes/_services/scapes-service.ts'
 import type { VaultKeyBinding } from './modules/vault/_domain/key-binding.ts'
 import { LocalVaultRepo, type SerializedVaultPublicKey } from './modules/vault/_repo/vault-repo.ts'
@@ -631,11 +632,16 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
         }
         laterProofs = body.laterProofs
       }
+      if (body.expected !== undefined && !isSelection(body.expected))
+        throw new VaultHttpError(400, 'Invalid catalog selection.')
+      if (body.accept !== undefined && typeof body.accept !== 'boolean')
+        throw new VaultHttpError(400, 'Accept must be true or false.')
       const result = await scapesService.verifyRemoteRelease({
+        expected: body.expected,
         scapeUrl: String(body.scapeUrl ?? ''),
         proofUrl: String(body.proofUrl ?? ''),
         trustUrl: String(body.trustUrl ?? ''),
-        accept: Boolean(body.accept),
+        accept: body.accept,
         ...(laterProofUrls !== undefined ? { laterProofUrls } : {}),
         ...(laterProofs !== undefined ? { laterProofs } : {}),
       })

@@ -946,6 +946,13 @@ document.getElementById('catalog-form')?.addEventListener('submit', async (e) =>
             const res = await api('/api/scapes/verify-remote', {
               method: 'POST',
               body: JSON.stringify({
+                expected: {
+                  id: repo.latest.id,
+                  manifest: repo.latest.manifest,
+                  sequence: repo.latest.sequence,
+                  project: repo.latest.project,
+                  branch: repo.latest.branch,
+                },
                 scapeUrl: repo.latest.scapeUrl,
                 proofUrl: repo.latest.proofUrl,
                 trustUrl: repo.latest.trustUrl,
@@ -979,7 +986,11 @@ document.getElementById('catalog-form')?.addEventListener('submit', async (e) =>
             showToast(err.message)
           }
         })
-        div.append(btn, verifiedDetails)
+        const note = document.createElement('p')
+        note.className = 'muted'
+        note.textContent =
+          'For a first release, Vault uses the owner records from this node. Check them independently before saving a checkpoint.'
+        div.append(note, btn, verifiedDetails)
       }
       el.append(div)
     }

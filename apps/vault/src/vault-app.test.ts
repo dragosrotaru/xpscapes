@@ -371,6 +371,13 @@ describe('apps/vault local companion & end-to-end node integration', () => {
     expect(selected.trustUrl).toBe(node.url + published.trustUrl.replace('/first-light/', '/first-light.git/'))
     expect(selected.scapeUrl).toBe(node.url + '/api/v1/repos/first-light.git/packages/' + ticket.manifestHex + '.scape')
     const verifyRes = await authedPost(bobVault, '/api/scapes/verify-remote', {
+      expected: {
+        project: selected.project,
+        branch: selected.branch,
+        sequence: selected.sequence,
+        id: selected.id,
+        manifest: selected.manifest,
+      },
       scapeUrl: selected.scapeUrl,
       proofUrl: selected.proofUrl,
       trustUrl: selected.trustUrl,
