@@ -1,0 +1,327 @@
+.root {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  flex-shrink: 0;
+}
+
+.root button.trigger {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  min-height: 54px;
+  padding: 0 26px 0 18px;
+  gap: 11px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #faf6f8;
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+  cursor: pointer;
+  overflow: visible;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    color 0.22s ease,
+    transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.2s ease;
+}
+
+.root[data-running='false'] button.trigger:disabled {
+  cursor: wait;
+  opacity: 0.58;
+}
+
+.root[data-running='false'] button.trigger:not(:disabled):hover,
+.root[data-running='false'] button.trigger:not(:disabled):focus-visible {
+  color: #ffffff;
+}
+
+.root[data-running='false'] button.trigger:not(:disabled):active {
+  transform: scale(0.985);
+}
+
+.root[data-running='false'] button.trigger:focus-visible {
+  outline: 2px solid #ff4d6a;
+  outline-offset: 5px;
+}
+
+/* Pure crimson outline + transparent obsidian glass interior (zero muddy solid fill) */
+.shell {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  pointer-events: none;
+  background: radial-gradient(
+    130% 150% at 18% 50%,
+    rgba(255, 32, 64, 0.075),
+    rgba(15, 10, 15, 0.4) 58%,
+    rgba(12, 8, 13, 0.34) 100%
+  );
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1.5px solid #ff2442;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    inset 0 -1px 0 rgba(255, 36, 66, 0.2),
+    inset 0 0 18px -10px rgba(255, 28, 60, 0.4),
+    0 0 0 1px rgba(255, 30, 60, 0.14),
+    0 0 22px -6px rgba(255, 30, 60, 0.46);
+  transform-origin: center 88%;
+  transition:
+    opacity 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.22s ease,
+    background 0.22s ease,
+    box-shadow 0.24s ease,
+    backdrop-filter 0.24s ease;
+  animation: breathe 4.2s ease-in-out infinite;
+}
+
+/* Delicate specular hairline catching the top bezel of the pill */
+.shell::before {
+  content: '';
+  position: absolute;
+  inset: 0 16% auto;
+  height: 1px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 210, 220, 0.28) 28%,
+    rgba(255, 255, 255, 0.56) 50%,
+    rgba(255, 210, 220, 0.24) 74%,
+    transparent 100%
+  );
+  opacity: 0.72;
+  transition:
+    opacity 0.24s ease,
+    transform 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Subtle crimson edge core along the lower rim, foreshadowing the active horizon trace */
+.shell::after {
+  content: '';
+  position: absolute;
+  inset: auto 18% -1px;
+  height: 1.5px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 68, 98, 0.65) 35%,
+    rgba(255, 138, 158, 0.92) 50%,
+    rgba(255, 68, 98, 0.65) 65%,
+    transparent 100%
+  );
+  opacity: 0.7;
+  transition: opacity 0.22s ease;
+}
+
+.root[data-running='false'] button.trigger:not(:disabled):hover .shell::after,
+.root[data-running='false'] button.trigger:not(:disabled):focus-visible .shell::after {
+  opacity: 1;
+}
+
+.root[data-running='false'] button.trigger:not(:disabled):hover .shell,
+.root[data-running='false'] button.trigger:not(:disabled):focus-visible .shell {
+  border-color: #ff3c59;
+  background: radial-gradient(
+    130% 150% at 22% 50%,
+    rgba(255, 36, 66, 0.13),
+    rgba(18, 10, 16, 0.44) 60%,
+    rgba(14, 9, 14, 0.36) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 0 -1px 0 rgba(255, 64, 94, 0.32),
+    inset 0 0 22px -8px rgba(255, 36, 66, 0.56),
+    0 0 0 1px rgba(255, 58, 88, 0.24),
+    0 0 30px -4px rgba(255, 36, 66, 0.68);
+  animation: none;
+}
+
+.root[data-running='false'] button.trigger:not(:disabled):hover .shell::before,
+.root[data-running='false'] button.trigger:not(:disabled):focus-visible .shell::before {
+  opacity: 1;
+  transform: translateX(6%);
+}
+
+/* Single shockwave pulse fired the instant the pill dissolves */
+.pulse {
+  position: absolute;
+  inset: -1px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 76, 104, 0.85);
+  box-shadow: 0 0 18px rgba(255, 36, 66, 0.55);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* Overrides Feature.module.css `.hero :global(.actions) svg { max-width: 18px }` cleanly */
+.root .trigger svg.stage {
+  position: absolute;
+  left: 0;
+  top: -18px;
+  width: 100%;
+  height: calc(100% + 18px);
+  max-width: none;
+  display: block;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 2;
+  transition: filter 0.24s ease;
+}
+
+.root[data-running='false'] button.trigger:not(:disabled):hover svg.stage,
+.root[data-running='false'] button.trigger:not(:disabled):focus-visible svg.stage {
+  filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.38));
+}
+
+.spacer {
+  position: relative;
+  z-index: 1;
+  width: 34px;
+  height: 1px;
+  flex: none;
+}
+
+.label {
+  position: relative;
+  z-index: 3;
+  transition:
+    opacity 0.22s ease,
+    transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    filter 0.24s ease;
+}
+
+/* Active / Animated state: button chrome vanishes completely */
+.root[data-running='true'] button.trigger,
+.root[data-running='true'] button.trigger:disabled {
+  opacity: 1;
+  cursor: default;
+  pointer-events: none;
+  outline: none;
+  transform: none;
+}
+
+.root[data-running='true'] .shell {
+  opacity: 0;
+  transform: scaleY(0.16) translateY(20px);
+  border-color: rgba(255, 36, 66, 0);
+  background: transparent;
+  backdrop-filter: blur(0px);
+  -webkit-backdrop-filter: blur(0px);
+  box-shadow: none;
+  animation: none;
+}
+
+.root[data-running='true'] .pulse {
+  animation: ignite 0.52s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.root[data-running='true'] .label {
+  opacity: 0;
+  transform: translateX(10px) scale(1.03, 0.96);
+  filter: blur(4px);
+}
+
+.root[data-running='true'] .trigger svg.stage {
+  filter: drop-shadow(0 0 8px rgba(255, 40, 74, 0.24));
+}
+
+@keyframes breathe {
+  0%,
+  100% {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.15),
+      inset 0 -1px 0 rgba(255, 36, 66, 0.18),
+      inset 0 0 16px -10px rgba(255, 28, 60, 0.34),
+      0 0 0 1px rgba(255, 30, 60, 0.12),
+      0 0 19px -6px rgba(255, 30, 60, 0.4);
+  }
+  50% {
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.2),
+      inset 0 -1px 0 rgba(255, 48, 78, 0.28),
+      inset 0 0 20px -9px rgba(255, 36, 66, 0.48),
+      0 0 0 1px rgba(255, 44, 74, 0.2),
+      0 0 26px -5px rgba(255, 36, 66, 0.58);
+  }
+}
+
+@keyframes ignite {
+  0% {
+    opacity: 0.9;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.09, 1.38);
+  }
+}
+
+@media (max-width: 1050px) {
+  .root button.trigger {
+    min-height: 48px;
+    padding: 0 20px 0 14px;
+    gap: 9px;
+    font-size: 0.92rem;
+  }
+  .spacer {
+    width: 30px;
+  }
+}
+
+@media (max-width: 560px) {
+  .root button.trigger {
+    min-height: 45px;
+    padding: 0 16px 0 12px;
+    gap: 8px;
+    font-size: 14px;
+  }
+  .spacer {
+    width: 26px;
+  }
+}
+
+@media (max-width: 385px) {
+  .root button.trigger {
+    padding: 0 14px 0 11px;
+    gap: 7px;
+    font-size: 13px;
+  }
+  .spacer {
+    width: 24px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell,
+  .root[data-running='true'] .pulse {
+    animation: none !important;
+  }
+  .root[data-running='true'] .shell {
+    transform: none;
+  }
+  .root[data-running='true'] .label {
+    transform: none;
+    filter: none;
+  }
+}
+
+:global([data-frozen='true']) .root,
+:global([data-frozen='true']) .root *,
+:global([data-frozen='true']) .root *::before,
+:global([data-frozen='true']) .root *::after,
+.root[data-frozen='true'],
+.root[data-frozen='true'] *,
+.root[data-frozen='true'] *::before,
+.root[data-frozen='true'] *::after {
+  animation-play-state: paused !important;
+}

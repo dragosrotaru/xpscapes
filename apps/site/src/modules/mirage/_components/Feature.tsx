@@ -8,6 +8,7 @@ import { importDraft, linkFor, fromLink } from '../../author/_services/transfer'
 import { loadSiteFile } from '../../../lib/site-file'
 import { offlinePage } from '../../author/_services/page'
 import { stage, type Session } from '../_services/stage'
+import { RedPill } from './RedPill'
 import styles from './Feature.module.css'
 
 type Control = Session['controls'][number]
@@ -30,21 +31,6 @@ function Fader({ control, change }: { control: Control; change: (name: string, v
       />
       <output>{amount}</output>
     </label>
-  )
-}
-
-function Rabbit({ running }: { running: boolean }) {
-  return (
-    <svg className={styles.rabbit} data-running={running} aria-hidden="true" viewBox="0 0 40 32" fill="currentColor">
-      <g className={styles.leap}>
-        <circle cx="5" cy="21" r="3.2" />
-        <path d="M6 22C6 14 14 11 21 15L26 11C28 8 34 10 35 13L38 16Q38 20 31 19L25 23C20 26 10 27 6 22Z" />
-        <path className={styles.ears} d="M29 13Q21 10 19 1Q25 1 29 11Q27 4 30 1Q34 5 31 12Z" />
-        <circle cx="32.3" cy="13.6" r="1.1" fill="#a60b25" />
-        <path className={styles.rear} d="M15 16Q23 18 16 25L7 29Q4 30 3 28L11 23Q8 20 15 16Z" />
-        <path className={styles.paw} d="M22 18L26 22L35 24Q37 26 33 27L24 26L18 22Z" />
-      </g>
-    </svg>
   )
 }
 
@@ -507,16 +493,24 @@ export function Feature({
             </div>
           )}
           <div className="actions">
-            <button
-              aria-label={entering ? 'Playing the opening dialogue' : undefined}
-              data-running={entering}
-              className={openingScene ? 'button ' + styles.pill : 'button green'}
-              disabled={!session || busy || entering}
-              onClick={finale ? () => edit('Write') : advance}
-            >
-              {openingScene ? <Rabbit running={entering} /> : <Icon name="next" size={17} />}
-              <span>{finale ? 'Write the ending' : cta}</span>
-            </button>
+            {openingScene && !finale ? (
+              <RedPill
+                label={cta ?? 'Take the red pill'}
+                running={entering}
+                disabled={!session || busy}
+                frozen={still}
+                onClick={advance}
+              />
+            ) : (
+              <button
+                className="button green"
+                disabled={!session || busy}
+                onClick={finale ? () => edit('Write') : advance}
+              >
+                <Icon name="next" size={17} />
+                <span>{finale ? 'Write the ending' : cta}</span>
+              </button>
+            )}
             <button
               className="button glass"
               ref={mixer}
