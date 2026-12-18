@@ -18,7 +18,7 @@ async function api(path, options = {}) {
   const headers = { ...(options.headers ?? {}) }
   if (method !== 'GET' && method !== 'HEAD') {
     headers['X-XP-Token'] = csrf
-    headers['Content-Type'] = 'application/json'
+    headers['Content-Type'] = options.body instanceof Blob ? 'application/octet-stream' : 'application/json'
     if (vaultSessionToken && path.startsWith('/api/vault')) {
       headers['X-XP-Vault-Session'] = vaultSessionToken
     }
@@ -1336,51 +1336,85 @@ async function refreshPublishedScapes() {
   }
 }
 
-document.getElementById('publish-scape-form')?.addEventListener('submit', async (e) => {
+const publishForm = document.getElementById('publish-scape-form')
+const packageInput = document.getElementById('publish-scape-file')
+const publishButton = publishForm.querySelector('button[type="submit"]')
+const fileReview = document.getElementById('publish-file-review')
+const fileInventory = document.getElementById('publish-file-inventory')
+const clearPackage = document.getElementById('clear-publish-file')
+let reviewedFile
+clearPackage.addEventListener('click', () => {
+  packageInput.value = ''
+  packageInput.dispatchEvent(new Event('change'))
+})
+packageInput.addEventListener('change', async () => {
+  const file = packageInput.files[0]
+  reviewedFile = undefined
+  fileInventory.textContent = ''
+  fileInventory.parentElement.open = false
+  fileInventory.parentElement.classList.add('hidden')
+  document.getElementById('publish-result-box').classList.add('hidden')
+  fileReview.textContent = ''
+  clearPackage.hidden = !file
+  publishForm.elements.folderPath.disabled = !!file
+  publishButton.disabled = !!file
+  if (!file) return
+  packageInput.disabled = true
+  clearPackage.disabled = true
+  fileReview.textContent = 'Checking the package on this device…'
+  try {
+    if (!file.size || file.size > 256 * 1024 * 1024) throw new Error('Choose a nonempty package up to 256 MiB.')
+    const { manifest, files } = await api('/api/scapes/review-package', { method: 'POST', body: file })
+    fileInventory.textContent = files
+      .map(({ path, size, role }) => path + ' · ' + role + ' · ' + size.toLocaleString() + ' B')
+      .join('\n')
+    fileInventory.parentElement.classList.remove('hidden')
+    fileReview.textContent = `Checked locally · ${files.length} ${files.length === 1 ? 'file' : 'files'} · ${file.size.toLocaleString()} bytes. Compare this ID with the package ID in Explorer before publishing.\n${manifest}`
+    reviewedFile = { file, manifest }
+    publishButton.disabled = false
+  } catch (err) {
+    fileReview.textContent = 'Cannot publish this file. ' + err.message
+  } finally {
+    packageInput.disabled = false
+    clearPackage.disabled = false
+  }
+})
+
+publishForm.addEventListener('submit', async (e) => {
   e.preventDefault()
+  if (publishButton.disabled) return
   const form = e.currentTarget
   const fd = new FormData(form)
   const repoName = String(fd.get('repoName') ?? '').trim()
   const nodeUrl = String(fd.get('nodeUrl') ?? '').trim()
   const folderPath = String(fd.get('folderPath') ?? '').trim()
-  const fileInput = document.getElementById('publish-scape-file')
-  const file = fileInput?.files?.[0]
+  const file = packageInput.files[0]
   const box = document.getElementById('publish-result-box')
+  if (!!file === !!folderPath) return showToast('Choose one package file or one folder.')
+  if (file && file !== reviewedFile?.file) return showToast('Choose the package again to check its files.')
+  const fields = [...form.elements].filter((field) => !field.disabled)
+  for (const field of fields) field.disabled = true
   try {
-    let packageBase64
-    if (file) {
-      const bytes = new Uint8Array(await file.arrayBuffer())
-      let bin = ''
-      for (let i = 0; i < bytes.length; i += 0x8000) {
-        bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-      }
-      packageBase64 = btoa(bin)
-    }
-    if (box) {
-      box.classList.remove('hidden')
-      box.textContent = 'Publishing Scape... touch your hardware key if prompted.'
-    }
-    const res = await api('/api/scapes/publish', {
-      method: 'POST',
-      body: JSON.stringify({
-        repoName,
-        nodeUrl,
-        ...(packageBase64 ? { packageBase64 } : {}),
-        ...(folderPath ? { folderPath } : {}),
-      }),
-    })
-    if (box) {
-      box.classList.remove('hidden')
-      box.textContent = `Published ${res.repo} seq ${res.sequence} (${res.releaseId}) — manifest ${res.manifest}`
-    }
+    box.classList.remove('hidden')
+    box.textContent = 'Publishing Scape… Touch your hardware key if prompted.'
+    const res = await api(
+      '/api/scapes/publish',
+      file
+        ? {
+            method: 'POST',
+            body: file,
+            headers: { 'X-XP-Manifest': reviewedFile.manifest, 'X-XP-Repo': repoName, 'X-XP-Node': nodeUrl },
+          }
+        : { method: 'POST', body: JSON.stringify({ repoName, nodeUrl, folderPath }) },
+    )
+    box.textContent = `Published ${res.repo} seq ${res.sequence} (${res.releaseId}) — manifest ${res.manifest}`
     showToast(`Published ${res.repo} (sequence ${res.sequence})!`)
     await Promise.all([refreshCheckpoints(), refreshPublishedScapes()])
   } catch (err) {
-    if (box) {
-      box.classList.remove('hidden')
-      box.textContent = `Publish failed: ${err.message}`
-    }
+    box.textContent = `Publish failed: ${err.message}`
     showToast(err.message)
+  } finally {
+    for (const field of fields) field.disabled = false
   }
 })
 
@@ -1410,7 +1444,7 @@ async function refreshBackups() {
       title.textContent = `${snap.name} · ${snap.ok ? 'SHA-256 VERIFIED' : 'INTEGRITY ERROR'}`
       const meta = document.createElement('div')
       meta.className = 'muted'
-      meta.textContent = `${snap.fileCount} files · ${snap.totalBytes} bytes · keystore ${snap.encryptedKeystoreVerified ? 'AEAD verified' : 'not initialized'}`
+      meta.textContent = `${snap.fileCount} files · ${snap.totalBytes} bytes · ${snap.encryptedKeystoreVerified ? 'encrypted key file format checked' : 'no encrypted key file'}`
       const btn = document.createElement('button')
       btn.type = 'button'
       btn.className = 'btn accent'

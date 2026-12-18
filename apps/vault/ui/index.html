@@ -98,10 +98,10 @@
       <!-- TAB 2: SCAPES -->
       <section class="panel" id="tab-scapes">
         <article class="card">
-          <h2>Publish a Scape (1-Click)</h2>
+          <h2>Publish a Scape</h2>
           <p class="muted">
-            Choose a <code>.scape</code> file or local Scape folder. Vault packs only allowlisted files, updates its
-            hidden bare Git mirror, asks you to touch your hardware key, and pins your new checkpoint.
+            Check your files and destination first. Publishing makes these files and their Git history public. You need
+            a signing identity and your hardware key.
           </p>
           <form id="publish-scape-form" class="stack">
             <div class="row">
@@ -118,6 +118,12 @@
               Option A: Pick a <code>.scape</code> Package File
               <input id="publish-scape-file" type="file" accept=".scape,application/octet-stream" />
             </label>
+            <div><button type="button" id="clear-publish-file" class="btn" hidden>Clear file</button></div>
+            <div id="publish-file-review" role="status" class="muted mono"></div>
+            <details class="hidden">
+              <summary>Files to publish</summary>
+              <pre id="publish-file-inventory" class="mono-box"></pre>
+            </details>
             <label>
               Option B: Or Enter a Local Scape Folder Path (containing <code>scape.pal</code>)
               <input name="folderPath" type="text" placeholder="~/my-scape" />
@@ -399,8 +405,9 @@
         <article class="card">
           <h2>Local Verified Home Backups</h2>
           <p class="muted">
-            Create a private SHA-256 verified snapshot of your identity log, contacts, checkpoints, inbox, and encrypted
-            PQ keystore. Never copies SSH private keys or unencrypted vault secrets.
+            Copy your identity log, contacts, checkpoints, inbox and encrypted key file. Protect the whole folder. Some
+            records can be read without a passphrase. Verification checks file hashes and the key file format. Restore a
+            copy and unlock it to test your passphrase.
           </p>
           <div class="row">
             <button type="button" id="create-backup-btn" class="btn primary">Create Verified Backup</button>

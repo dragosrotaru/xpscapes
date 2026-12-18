@@ -361,7 +361,7 @@ describe('ScapesPublishService 1-click end-to-end publish', () => {
     const result = await device1.publishService.publish({
       repoName: 'tide',
       nodeUrl: node.url,
-      packageBase64: encodeB64(original.data),
+      reviewedPackage: { bytes: original.data, expectedManifest: original.id },
       gitSignKeyPath: aliceGitKeyPath,
     })
     expect(result.manifest).toBe(original.id)

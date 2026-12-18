@@ -12,9 +12,11 @@ Open `http://127.0.0.1:4191` (or `http://127.0.0.1:4191/#identity`).
 
 ## Publish a downloaded Scape
 
-In Explorer, keep your edits, check **Package ID and file list**, then download the `.scape` file. In the companion, open **Scapes** and choose the file under **Option A**. Enter the repository name and the address of the node. Check the files and destination before you select **Publish Scape**. Publishing needs a configured signing identity and a hardware key. Compare the manifest ID in the result with the package ID in Explorer.
+In Explorer, keep your edits, check **Package ID and file list**, then download the `.scape` file. In the companion, open **Scapes** and choose the file under **Option A**. The local companion checks the package and shows its ID. Compare that ID with Explorer and open **Files to publish**. Check the files, enter the repository name and the address of the node, then select **Publish Scape**. Use **Clear file** to switch to a folder. Publishing needs a configured signing identity and a hardware key. Compare the manifest ID in the result with the package ID in Explorer.
 
 A text page contains `book.txt`. The published file keeps the original bytes. Its Git commit uses the repository name as the title. A Pal package carries its own title in `scape.pal`. The folder option still requires a Pal project. Publishing makes the files and Git history public.
+
+The file picker sends the original file to the local companion twice. The first request to `POST /api/scapes/review-package` returns only the package ID and a list of paths, roles and byte counts. The second request to `POST /api/scapes/publish` sends the same file with `X-XP-Manifest`, `X-XP-Repo` and `X-XP-Node`. The companion checks the file against that ID before it signs or contacts a node. Both requests use `application/octet-stream`, a known length up to 256 MiB and the usual local session checks. Only one binary request runs at a time. The node can set a lower limit. JSON requests for a folder or a base64 package still have a 64 MiB request limit.
 
 ## Capabilities
 

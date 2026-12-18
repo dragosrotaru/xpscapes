@@ -43,6 +43,7 @@ import {
   type TreeNode,
 } from '../_domain/publish.ts'
 import type { CheckpointsRepo, StoredCheckpoint } from '../_repo/checkpoints-repo.ts'
+import { readPublishPackage } from '../_domain/publish-package.ts'
 import { PublishedProjectsRepo, type PublishedProjectRecord } from '../_repo/published-projects-repo.ts'
 
 export type ScapesPublishServiceOptions = {
@@ -57,6 +58,7 @@ export type PublishScapeInput = {
   readonly repoName: string
   readonly nodeUrl: string
   readonly packageBase64?: string
+  readonly reviewedPackage?: { readonly bytes: Uint8Array<ArrayBuffer>; readonly expectedManifest: string }
   readonly folderPath?: string
   readonly branch?: string
   readonly gitSignKeyPath?: string
@@ -285,40 +287,6 @@ async function loadPackageFromFolder(folderPath: string): Promise<{
   }
 }
 
-async function loadPackageFromBase64(
-  packageBase64: string,
-  repoName: string,
-): Promise<{
-  packageBytes: Uint8Array<ArrayBuffer>
-  manifest: string
-  unpacked: Awaited<ReturnType<typeof unpack>>
-  title: string
-}> {
-  const packageBytes = validateBase64Strict(packageBase64, MAX_BYTES)
-  let unpacked: Awaited<ReturnType<typeof unpack>>
-  try {
-    unpacked = await unpack(packageBytes)
-  } catch (error) {
-    throw new VaultHttpError(400, `Invalid .scape package: ${error instanceof Error ? error.message : String(error)}`)
-  }
-  // Text pages have no header. Use the public repository name in Git's subject, never a line of the page.
-  if (unpacked.book !== undefined) return { packageBytes, manifest: unpacked.id, unpacked, title: repoName }
-  const scapePal = unpacked.files.get('scape.pal')
-  if (!scapePal) {
-    throw new VaultHttpError(400, 'Package must contain scape.pal.')
-  }
-  let title: string
-  try {
-    title = header(new TextDecoder('utf-8', { fatal: true }).decode(scapePal)).title
-  } catch (error) {
-    throw new VaultHttpError(
-      400,
-      `Invalid scape.pal in package: ${error instanceof Error ? error.message : String(error)}`,
-    )
-  }
-  return { packageBytes, manifest: unpacked.id, unpacked, title }
-}
-
 function parseNodeReleaseEntry(raw: unknown): NodeReleaseEntry {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new VaultHttpError(502, 'Node returned an invalid release entry.')
@@ -406,14 +374,18 @@ export class ScapesPublishService {
 
     const hasBase64 = typeof input.packageBase64 === 'string' && input.packageBase64.length > 0
     const hasFolder = typeof input.folderPath === 'string' && input.folderPath.trim().length > 0
-    if (hasBase64 === hasFolder) {
-      throw new VaultHttpError(400, 'Provide either packageBase64 or folderPath (not both).')
-    }
+    const reviewed = input.reviewedPackage
+    if ([hasBase64, hasFolder, !!reviewed].filter(Boolean).length !== 1)
+      throw new VaultHttpError(400, 'Choose exactly one package or folder.')
+    if (reviewed && !/^sha256:[0-9a-f]{64}$/.test(reviewed.expectedManifest))
+      throw new VaultHttpError(400, 'Check the package ID before publishing.')
 
-    // 1. Load & verify package BEFORE any signing or network I/O.
-    const pkg = hasBase64
-      ? await loadPackageFromBase64(input.packageBase64!, repoName)
-      : await loadPackageFromFolder(input.folderPath!.trim())
+    // Re-read the selected bytes against the reviewed manifest before any signing or network I/O.
+    const pkg = reviewed
+      ? await readPublishPackage(reviewed.bytes, repoName, reviewed.expectedManifest)
+      : hasBase64
+        ? await readPublishPackage(validateBase64Strict(input.packageBase64!, MAX_BYTES), repoName)
+        : await loadPackageFromFolder(input.folderPath!.trim())
     const manifestHex = pkg.manifest.slice('sha256:'.length)
 
     // 2. Load verified local identity + enforce hardware key (sk-*) BEFORE invoking signer.sign().

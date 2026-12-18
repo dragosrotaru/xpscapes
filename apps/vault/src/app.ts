@@ -30,6 +30,7 @@ import { InboxService } from './modules/inbox/_services/inbox-service.ts'
 import { NodesRepo } from './modules/nodes/_repo/nodes-repo.ts'
 import { NodesService } from './modules/nodes/_services/nodes-service.ts'
 import { CheckpointsRepo } from './modules/scapes/_repo/checkpoints-repo.ts'
+import { fileActions } from './modules/scapes/_actions/publish-file.ts'
 import { ScapesPublishService } from './modules/scapes/_services/publish-service.ts'
 import { isSelection } from '@xpscapes/protocol/node/catalog'
 import { ScapesService } from './modules/scapes/_services/scapes-service.ts'
@@ -102,6 +103,7 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
     scryptN: options.scryptN,
   })
 
+  const publishFile = fileActions(scapesPublishService)
   const indexTemplate = readFileSync(join(uiDir, 'index.html'), 'utf8')
   const stylesCss = readFileSync(join(uiDir, 'styles.css'))
   const qrJs = readFileSync(join(uiDir, 'qr.js'))
@@ -573,7 +575,15 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
       sendVaultJson(res, 200, { projects: scapesPublishService.listPublishedProjects() })
       return
     }
+    if (req.method === 'POST' && pathname === '/api/scapes/review-package') {
+      sendVaultJson(res, 200, await publishFile(req, 'review'))
+      return
+    }
     if (req.method === 'POST' && pathname === '/api/scapes/publish') {
+      if (req.headers['content-type'] === 'application/octet-stream') {
+        sendVaultJson(res, 201, await publishFile(req, 'publish'))
+        return
+      }
       const body = await readVaultJsonBody(req, 64 * 1024 * 1024)
       const result = await scapesPublishService.publish({
         repoName: String(body.repoName ?? ''),
