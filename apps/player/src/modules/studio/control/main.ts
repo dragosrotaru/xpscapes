@@ -8,6 +8,21 @@ import { readPatch } from '../live/synth.ts'
 import { Engine, RISE_SECONDS, type Tick } from '../../audio/engine.ts'
 import { AudioInput } from '../../audio/input.ts'
 import { BeatClock } from '../../audio/_domain/bpm.ts'
+import {
+  STEPS_PER_BAR,
+  clampStep,
+  formatBarBeat,
+  initialTransportState,
+  scrubberRange,
+  stepSignals,
+  totalStepsForBars,
+  transportPause,
+  transportPlay,
+  transportSeek,
+  transportStop,
+  transportTick,
+  type TransportState,
+} from '../../audio/_domain/transport.ts'
 import { createLiveAudioPanel } from '../../audio/_components/live-panel.ts'
 import { SampleBank } from '../../audio/samples.ts'
 import { createDmxPanel, DmxSender, type DmxPanelHandle } from '../../dmx/index.ts'
@@ -85,7 +100,9 @@ export async function start(source: ContentSource): Promise<void> {
   /** The sound files of the Scape, ready to play. It needs the sound engine, so it starts with the first Play. */
   let bank: SampleBank | null = null
   let engineStarting: Promise<Engine> | null = null
-  let playing = false
+  let transportState: TransportState = initialTransportState()
+  let playGeneration = 0
+  let scrubbing = false
   let sound = readSound(env, signals)
   let soundKey = JSON.stringify(sound)
   let queuedSlot: number | null = null
@@ -115,6 +132,15 @@ export async function start(source: ContentSource): Promise<void> {
     faultBox.classList.toggle('hidden', text === '')
   }
 
+  const isPlaying = (): boolean => transportState.status === 'playing'
+  const isPaused = (): boolean => transportState.status === 'paused'
+  const activeBpm = (): number => (liveAudioActive ? beatClock.bpm : sound.bpm)
+  const broadcastStep = (): number => (liveAudioActive ? beatClock.step : transportState.step)
+  function songTotalBars(): number | undefined {
+    const total = readSong(env).reduce((sum, part) => sum + part.bars, 0)
+    return total > 0 ? total : undefined
+  }
+
   const bus = env.viewer
     ? { send: (_message: Message) => {} }
     : openBus((message) => {
@@ -125,8 +151,10 @@ export async function start(source: ContentSource): Promise<void> {
         bus.send({ type: 'fx', ...fx })
         bus.send({
           type: 'transport',
-          playing: playing || liveAudioActive,
-          bpm: liveAudioActive ? beatClock.bpm : sound.bpm,
+          playing: isPlaying() || liveAudioActive,
+          paused: isPaused() && !liveAudioActive,
+          bpm: activeBpm(),
+          step: broadcastStep(),
         })
       })
 
@@ -147,7 +175,15 @@ export async function start(source: ContentSource): Promise<void> {
     sound = next
     soundKey = key
     engine?.setSound(sound)
-    if (tempoChanged) emit({ type: 'transport', playing, bpm: sound.bpm })
+    if (tempoChanged) {
+      emit({
+        type: 'transport',
+        playing: isPlaying() || liveAudioActive,
+        paused: isPaused() && !liveAudioActive,
+        bpm: activeBpm(),
+        step: broadcastStep(),
+      })
+    }
   }
 
   const slot = (): number => slotOf(env, signals)
@@ -157,15 +193,13 @@ export async function start(source: ContentSource): Promise<void> {
   // ------------------------------------------------------------------ transport
 
   function onTick(tick: Tick): void {
-    if (!engine || !playing) return
-    const index = tick.step % STEPS
+    if (!engine || !isPlaying()) return
     // The step clock is exact. The numbers of the last frame are a little old, so the clock words come from here.
+    const pos = stepSignals(tick.step)
+    const index = pos.step
     const scope: Record<string, number> = {
       ...signals,
-      step: index,
-      bars: tick.step / STEPS,
-      bar: index / STEPS,
-      beat: (index % 4) / 4,
+      ...pos,
     }
     // The part of the song at this exact step.
     const song = readSong(env)
@@ -304,7 +338,8 @@ export async function start(source: ContentSource): Promise<void> {
   }
 
   async function play(): Promise<void> {
-    if (playing) return
+    if (isPlaying()) return
+    const requestId = ++playGeneration
     engineStarting ??= Engine.create(sound, onTick)
     try {
       engine = await engineStarting
@@ -314,19 +349,53 @@ export async function start(source: ContentSource): Promise<void> {
       showFault(`The sound did not start: ${error instanceof Error ? error.message : String(error)}`)
       return
     }
+    if (requestId !== playGeneration || isPlaying()) return
     showFault('')
+    const startStep = transportState.step
+    transportState = transportPlay(transportState)
+    emit({
+      type: 'transport',
+      playing: true,
+      paused: false,
+      bpm: activeBpm(),
+      step: startStep,
+    })
     engine.setSynthMuted(synthMuted)
     engine.setSound(sound)
+    if (engine.currentStep() !== startStep) engine.seek(startStep)
     engine.start()
-    playing = true
-    emit({ type: 'transport', playing: true, bpm: liveAudioActive ? beatClock.bpm : sound.bpm })
     paintTransport()
   }
 
+  function pause(): void {
+    if (!isPlaying()) return
+    playGeneration += 1
+    const held = engine ? engine.currentStep() : transportState.step
+    engine?.pause()
+    transportState = transportPause({ status: 'playing', step: held })
+    if (!liveAudioActive) {
+      riseSince = null
+      dropNext = false
+      paintRise()
+    }
+    emit({
+      type: 'transport',
+      playing: liveAudioActive,
+      paused: !liveAudioActive,
+      bpm: activeBpm(),
+      step: liveAudioActive ? beatClock.step : held,
+    })
+    showPlayhead(held % STEPS)
+    paintTransport()
+    paintBand()
+    paintSlots()
+  }
+
   function stop(): void {
-    if (!playing) return
+    playGeneration += 1
+    const wasActive = transportState.status !== 'stopped' || transportState.step !== 0
     engine?.stop()
-    playing = false
+    transportState = transportStop()
     journeyPart = undefined
     env.endJourney()
     queuedSlot = null
@@ -335,14 +404,71 @@ export async function start(source: ContentSource): Promise<void> {
       dropNext = false
       paintRise()
     }
-    emit({ type: 'transport', playing: liveAudioActive, bpm: liveAudioActive ? beatClock.bpm : sound.bpm })
+    if (wasActive) {
+      emit({
+        type: 'transport',
+        playing: liveAudioActive,
+        paused: false,
+        bpm: activeBpm(),
+        step: liveAudioActive ? beatClock.step : 0,
+        seek: !liveAudioActive,
+      })
+    }
     showPlayhead(-1)
     paintTransport()
+    paintGrid()
+    paintPlayers()
+    paintBand()
     paintSlots()
   }
 
+  function seek(targetStep: number): void {
+    const totalBars = songTotalBars()
+    const next = clampStep(targetStep, totalBars)
+    transportState = transportSeek(transportState, next, totalBars)
+    if (!liveAudioActive && riseSince !== null) {
+      riseSince = null
+      dropNext = false
+      paintRise()
+    }
+    const pos = stepSignals(next)
+    const scope: Record<string, number> = { ...signals, ...pos }
+    const song = readSong(env)
+    songNumbers(song, pos.bars, scope)
+    const part = song.find((item) => (scope[item.name] ?? 0) > 0.5)?.name
+    if (part !== undefined && part !== journeyPart) {
+      journeyPart = part
+      followJourney(env, part)
+    }
+    applySound(scope)
+    emit({
+      type: 'transport',
+      playing: isPlaying() || liveAudioActive,
+      paused: isPaused() && !liveAudioActive,
+      bpm: activeBpm(),
+      step: next,
+      seek: true,
+    })
+    engine?.seek(next)
+    showPlayhead(transportState.status === 'stopped' && next === 0 ? -1 : next % STEPS)
+    paintTransport()
+    paintGrid()
+    paintPlayers()
+    paintBand()
+  }
+
+  function nudgeBars(deltaBars: number): void {
+    const totalBars = songTotalBars()
+    const totalSteps = totalStepsForBars(totalBars)
+    const baseStep =
+      totalSteps !== undefined && transportState.step >= totalSteps
+        ? transportState.step % totalSteps
+        : transportState.step
+    seek(baseStep + deltaBars * STEPS_PER_BAR)
+  }
+
   function togglePlay(): void {
-    if (playing) stop()
+    if (isPlaying()) pause()
     else void play()
   }
 
@@ -354,7 +480,7 @@ export async function start(source: ContentSource): Promise<void> {
   riseButton.dataset.midiKind = 'action'
   riseButton.dataset.midiTarget = 'rise'
   function setRise(on: boolean): void {
-    const active = (playing && engine !== null) || liveAudioActive
+    const active = (isPlaying() && engine !== null) || liveAudioActive
     if (!active || on === (riseSince !== null)) return
     if (on) {
       riseSince = performance.now()
@@ -374,13 +500,56 @@ export async function start(source: ContentSource): Promise<void> {
     riseButton.addEventListener(name, () => setRise(false))
   }
 
-  const playButton = button('', 'play', 'Start or stop the music (Space)', togglePlay)
-  function paintTransport(): void {
-    playButton.textContent = playing ? '■ Stop' : '▶ Play'
-    playButton.classList.toggle('on', playing)
+  const rewindButton = button('|<<', 'rewind', 'Stop and rewind to 001.1 (Home or 0)', stop)
+  rewindButton.setAttribute('aria-label', 'Stop and rewind to start')
+  const playButton = button('', 'play', 'Play or pause the music (Space)', togglePlay)
+  const backBarsButton = button('-4', 'transport-nudge', 'Jump back 4 bars', () => nudgeBars(-4))
+  backBarsButton.setAttribute('aria-label', 'Jump back 4 bars')
+  const forwardBarsButton = button('+4', 'transport-nudge', 'Jump forward 4 bars', () => nudgeBars(4))
+  forwardBarsButton.setAttribute('aria-label', 'Jump forward 4 bars')
+  const scrubInput = el('input', 'transport-range')
+  scrubInput.type = 'range'
+  scrubInput.min = '0'
+  scrubInput.max = '511'
+  scrubInput.step = '1'
+  scrubInput.value = '0'
+  scrubInput.title = 'Scrub bar and beat position'
+  scrubInput.setAttribute('aria-label', 'Transport position')
+  scrubInput.addEventListener('pointerdown', () => {
+    scrubbing = true
+  })
+  for (const name of ['pointerup', 'pointercancel', 'blur'] as const) {
+    scrubInput.addEventListener(name, () => {
+      scrubbing = false
+    })
+  }
+  scrubInput.addEventListener('input', () => {
+    seek(Number(scrubInput.value))
+  })
+  const readout = el('span', 'transport-readout', '001.1')
+  readout.title = 'Current bar.beat position'
+  const scrubber = el('div', 'transport-scrub', backBarsButton, scrubInput, forwardBarsButton, readout)
+
+  function paintScrubber(): void {
+    const totalBars = songTotalBars()
+    const range = scrubberRange(transportState.step, totalBars)
+    scrubInput.min = String(range.min)
+    scrubInput.max = String(range.max)
+    if (!scrubbing) scrubInput.value = String(range.value)
+    const pct = range.max > range.min ? ((range.value - range.min) / (range.max - range.min)) * 100 : 0
+    scrubInput.style.setProperty('--fill', `${pct}%`)
+    readout.textContent = formatBarBeat(range.value, totalBars)
+    readout.classList.toggle('paused', isPaused())
   }
 
-  const transport = el('div', 'transport', playButton, riseButton, controls.transport)
+  function paintTransport(): void {
+    playButton.textContent = isPlaying() ? '⏸ Pause' : '▶ Play'
+    playButton.classList.toggle('on', isPlaying())
+    playButton.classList.toggle('paused', isPaused())
+    paintScrubber()
+  }
+
+  const transport = el('div', 'transport', rewindButton, playButton, scrubber, riseButton, controls.transport)
   const slots = el('div', 'slots')
   const slotButtons = new Map<number, HTMLButtonElement>()
   function syncSlots() {
@@ -408,7 +577,7 @@ export async function start(source: ContentSource): Promise<void> {
           env.set(patternName(target, track), text ?? '()')
       }
     }
-    if (playing) queuedSlot = target === current ? null : target
+    if (isPlaying()) queuedSlot = target === current ? null : target
     else env.set('slot', String(target))
     paintSlots()
   }
@@ -683,7 +852,11 @@ export async function start(source: ContentSource): Promise<void> {
     if (playhead >= 0) for (const cell of columns[playhead]!) cell.classList.add('now')
   }
   driver.onStep = (step) => {
-    if (playing) showPlayhead(step % STEPS)
+    if (isPlaying()) {
+      transportState = transportTick(transportState, step)
+      showPlayhead(step % STEPS)
+      paintScrubber()
+    }
   }
 
   // One row for each sample player: an entry under `play/`. A new file gives a new row.
@@ -876,7 +1049,7 @@ export async function start(source: ContentSource): Promise<void> {
           // The fault shows in the code box.
         }
         cell.classList.toggle('on', on)
-        cell.classList.toggle('now', playing && step === playhead)
+        cell.classList.toggle('now', (isPlaying() || isPaused()) && step === playhead)
       })
       row.mute.classList.toggle('muted', env.number(`mute/${name}`, signals, 0) > 0.5)
       row.mute.classList.toggle('resting', !plays)
@@ -1172,7 +1345,7 @@ export async function start(source: ContentSource): Promise<void> {
     const res = beatClock.tap(wallNow())
     livePanel.syncTempo(res.bpm, beatClock.mode, beatClock.confidence)
     if (liveAudioActive) {
-      emit({ type: 'transport', playing: true, bpm: res.bpm })
+      emit({ type: 'transport', playing: true, paused: false, bpm: res.bpm, step: res.step.step })
       emit({ type: 'step', step: res.step.step, at: res.step.at })
     } else if (env.text('tempo') !== undefined && env.isPlain('tempo')) {
       env.setFast('tempo', showNumber(res.bpm))
@@ -1183,8 +1356,10 @@ export async function start(source: ContentSource): Promise<void> {
     const ev = beatClock.resyncDownbeat(wallNow())
     emit({
       type: 'transport',
-      playing: liveAudioActive || playing,
-      bpm: liveAudioActive ? beatClock.bpm : sound.bpm,
+      playing: liveAudioActive || isPlaying(),
+      paused: !liveAudioActive && isPaused(),
+      bpm: activeBpm(),
+      step: ev.step,
     })
     emit({ type: 'step', step: ev.step, at: ev.at })
   }
@@ -1194,11 +1369,17 @@ export async function start(source: ContentSource): Promise<void> {
       audioInput.stop()
       liveAudioActive = false
       beatClock.stop()
-      if (!playing) {
+      if (!isPlaying()) {
         riseSince = null
         dropNext = false
         paintRise()
-        emit({ type: 'transport', playing: false, bpm: sound.bpm })
+        emit({
+          type: 'transport',
+          playing: false,
+          paused: isPaused(),
+          bpm: sound.bpm,
+          step: transportState.step,
+        })
       }
       refreshAll()
       return
@@ -1213,7 +1394,7 @@ export async function start(source: ContentSource): Promise<void> {
     }
     liveAudioActive = true
     const startStep = beatClock.start(wallNow())
-    emit({ type: 'transport', playing: true, bpm: beatClock.bpm })
+    emit({ type: 'transport', playing: true, paused: false, bpm: beatClock.bpm, step: startStep.step })
     emit({ type: 'step', step: startStep.step, at: startStep.at })
     refreshAll()
   }
@@ -1491,8 +1672,10 @@ export async function start(source: ContentSource): Promise<void> {
     surface = surfaceOf(env, slot())
     const { clock, audio, tracks, slots: available, band, players, picture: visual } = surface
     const hasSamples = !!(players.length || (audio && env.soundNames().length))
-    if (!clock && playing) stop()
+    if (!clock && (transportState.status !== 'stopped' || transportState.step !== 0)) stop()
+    rewindButton.classList.toggle('hidden', !clock)
     playButton.classList.toggle('hidden', !clock)
+    scrubber.classList.toggle('hidden', !clock)
     riseButton.classList.toggle('hidden', !audio && !liveAudioActive)
     slots.classList.toggle('hidden', !available.length)
     samples.classList.toggle('hidden', !hasSamples)
@@ -1522,7 +1705,7 @@ export async function start(source: ContentSource): Promise<void> {
       })
     }
     help.textContent = [
-      clock ? 'Space · play or stop' : '',
+      clock ? 'Space · play or pause     Home / 0 · rewind' : '',
       surface.scenes.length ? '1–9 · scene' : '',
       visual ? 'B · blackout     S · hold for strobe' : '',
       audio || liveAudioActive ? 'R · hold for rise' : '',
@@ -1573,6 +1756,19 @@ export async function start(source: ContentSource): Promise<void> {
       return
     }
     const target = event.target
+    if (surface.clock && target === scrubInput) {
+      if (event.code === 'Space') {
+        event.preventDefault()
+        scrubInput.blur()
+        togglePlay()
+        return
+      }
+      if (event.key === 'Home' || event.key === '0') {
+        event.preventDefault()
+        stop()
+        return
+      }
+    }
     if (
       target instanceof HTMLInputElement ||
       target instanceof HTMLSelectElement ||
@@ -1585,6 +1781,9 @@ export async function start(source: ContentSource): Promise<void> {
       // A button with focus would also fire on Space. Take the focus away first.
       if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
       togglePlay()
+    } else if (surface.clock && (event.key === 'Home' || event.key === '0')) {
+      event.preventDefault()
+      stop()
     } else if (event.key.length === 1 && event.key >= '1' && event.key <= '9') {
       const name = env.names('scene')[Number(event.key) - 1]
       if (name && surface.picture) env.set('scene', name)
@@ -1616,7 +1815,8 @@ export async function start(source: ContentSource): Promise<void> {
       const wall = wallNow()
       const analysis = audioInput.sample(now)
       const clockUpdate = beatClock.update(wall, analysis.lowFlux, analysis.kickHit)
-      if (clockUpdate.bpmChanged) emit({ type: 'transport', playing: true, bpm: clockUpdate.bpm })
+      if (clockUpdate.bpmChanged)
+        emit({ type: 'transport', playing: true, paused: false, bpm: clockUpdate.bpm, step: beatClock.step })
       for (const ev of clockUpdate.steps) {
         emit({ type: 'step', step: ev.step, at: ev.at })
         if (dropNext) {
@@ -1665,6 +1865,6 @@ export async function start(source: ContentSource): Promise<void> {
       if (wasStreaming) void fetch('/live/dmx/blackout', { method: 'PUT', keepalive: true }).catch(() => {})
     }
     dmxPanel?.destroy()
-    bus.send({ type: 'transport', playing: false, bpm: sound.bpm })
+    bus.send({ type: 'transport', playing: false, paused: false, bpm: sound.bpm, step: 0 })
   })
 }

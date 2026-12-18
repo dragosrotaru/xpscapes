@@ -12,7 +12,7 @@ export type Message =
   | { type: 'hello'; frames: number; hits: number; out?: string }
   /** The two switches that are not in the Scape: they last only while a button is down or on. */
   | { type: 'fx'; strobe: boolean; blackout: boolean }
-  | { type: 'transport'; playing: boolean; bpm: number }
+  | { type: 'transport'; playing: boolean; bpm: number; step?: number; paused?: boolean; seek?: boolean }
   /** A 16th-note step that starts at `at`. `step` counts up from 0 at each start of the transport. */
   | { type: 'step'; step: number; at: number }
   /** A note that will sound at `at`. `note` is 0 to 1 for the rolls, 0 for the drums. */

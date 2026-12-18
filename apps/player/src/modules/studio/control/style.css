@@ -150,6 +150,66 @@ button.on {
   color: var(--gold-bright);
 }
 
+.play.paused {
+  border-color: var(--signal);
+  color: var(--signal);
+}
+
+.rewind {
+  min-width: 40px;
+  padding: 9px 10px;
+  font: 600 12px var(--mono);
+  letter-spacing: 0.02em;
+  text-transform: none;
+  border-color: var(--line);
+  color: var(--gold-bright);
+}
+
+.transport-scrub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 210px;
+  min-width: 180px;
+  max-width: 380px;
+}
+
+.transport-nudge {
+  padding: 5px 7px;
+  font: 11px var(--mono);
+  letter-spacing: 0.02em;
+  text-transform: none;
+  color: var(--dim);
+  white-space: nowrap;
+}
+
+.transport-nudge:hover {
+  color: var(--gold-bright);
+}
+
+.transport-range {
+  flex: 1 1 88px;
+  min-width: 64px;
+}
+
+.transport-range::-webkit-slider-runnable-track {
+  background: linear-gradient(90deg, var(--gold) var(--fill, 0%), #422b2b var(--fill, 0%));
+  border-radius: 10px;
+}
+
+.transport-readout {
+  min-width: 48px;
+  font: 600 12px var(--mono);
+  color: var(--gold-bright);
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.transport-readout.paused {
+  color: var(--signal);
+}
+
 .rise {
   min-width: 80px;
   padding: 9px 14px;
@@ -570,6 +630,10 @@ main.solo {
   text-overflow: ellipsis;
 }
 @media (max-width: 900px) {
+  .transport-scrub {
+    flex: 1 1 100%;
+    max-width: none;
+  }
   .monitor {
     grid-row: 1;
     grid-template-columns: repeat(auto-fit, minmax(min(265px, 100%), 1fr));

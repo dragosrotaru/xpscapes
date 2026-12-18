@@ -1,5 +1,6 @@
 import type { LiveEnv } from '../studio/live/env.ts'
 import { readSong, songNumbers, type Part } from '../studio/live/song.ts'
+import { clampStep, stepSignals } from '../audio/_domain/transport.ts'
 import { wallNow, type Message } from '../../lib/bus.ts'
 import { STEPS, type Track } from '@xpscapes/scape-core/scape/state'
 
@@ -118,14 +119,36 @@ export class VisualDriver {
         this.strobe = message.strobe
         this.blackoutOn = message.blackout
         break
-      case 'transport':
+      case 'transport': {
+        const wasPlaying = this.playing
         this.playing = message.playing
         this.bpm = message.bpm
+        const hasStep = message.step !== undefined && Number.isFinite(message.step)
+        const now = wallNow()
+        const stepMs = 60000 / Math.max(1, this.bpm) / 4
         if (!message.playing) {
           this.pending = []
           this.riseTarget = 0
+          this.step = hasStep ? clampStep(message.step!) : 0
+          this.writeSignals(now)
+        } else if (message.seek) {
+          this.pending = []
+          if (hasStep) {
+            this.step = clampStep(message.step!)
+            this.stepAt = now
+            this.beatAt = now - (this.step % 4) * stepMs
+            this.barAt = now - (this.step % STEPS) * stepMs
+          }
+          this.writeSignals(now)
+        } else if (!wasPlaying && hasStep) {
+          this.step = clampStep(message.step!)
+          this.stepAt = now
+          this.beatAt = now - (this.step % 4) * stepMs
+          this.barAt = now - (this.step % STEPS) * stepMs
+          this.writeSignals(now)
         }
         break
+      }
       case 'rise':
         this.riseTarget = message.level
         break
@@ -166,7 +189,7 @@ export class VisualDriver {
   }
 
   private writeSignals(now: number): void {
-    const stepMs = 60000 / this.bpm / 4
+    const stepMs = 60000 / Math.max(1, this.bpm) / 4
     const phase = (since: number, length: number): number =>
       this.playing ? Math.min(1, Math.max(0, (now - since) / length)) : 0
     const s = this.signals
@@ -185,10 +208,18 @@ export class VisualDriver {
     s.high = this.levels.high
     s.onset = this.levels.onset
     s.bpm = this.bpm
-    s.beat = phase(this.beatAt, stepMs * 4)
-    s.bar = phase(this.barAt, stepMs * STEPS)
-    s.playing = this.playing ? 1 : 0
-    s.bars = this.playing ? (this.step + phase(this.stepAt, stepMs)) / STEPS : 0
+    if (this.playing) {
+      s.beat = phase(this.beatAt, stepMs * 4)
+      s.bar = phase(this.barAt, stepMs * STEPS)
+      s.playing = 1
+      s.bars = (this.step + phase(this.stepAt, stepMs)) / STEPS
+    } else {
+      const pos = stepSignals(this.step)
+      s.beat = pos.beat
+      s.bar = pos.bar
+      s.playing = 0
+      s.bars = pos.bars
+    }
     s.time = this.sceneTime
     s.real = (now - this.startedAt) / 1000
     s.rise = this.rise
@@ -214,10 +245,11 @@ export class VisualDriver {
       if (message.at > due) {
         waiting.push(message)
       } else if (message.type === 'step') {
+        const stepMs = 60000 / Math.max(1, this.bpm) / 4
         this.step = message.step
         this.stepAt = message.at + delay
-        if (message.step % 4 === 0) this.beatAt = message.at + delay
-        if (message.step % STEPS === 0) this.barAt = message.at + delay
+        this.beatAt = this.stepAt - (message.step % 4) * stepMs
+        this.barAt = this.stepAt - (message.step % STEPS) * stepMs
         this.onStep(message.step)
       } else if (message.type === 'play') {
         this.plays.set(message.name, 1)

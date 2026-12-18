@@ -60,7 +60,7 @@ Because `(text ...)` outputs a normal layer, it composes directly with `stack`, 
 (stack
   (mosaic)
   (move 0 0.65 (text "FIRST LIGHT" :size 0.2 :weight 700 :tint 0.5))
-  (move -0.6 -0.7 (text "BPM {}" :value bpm :mono 1 :align -1 :size 0.09 :box 0.8))
+  (move -0.6 -0.7 (text "Bars {}" :value bars :mono 1 :box 0.8))
   (fade (gate bars 8) (move 0 -0.72 (text "ACT II\nTHE QUIET SEA" :size 0.08 :box 0.75))))
 ```
 

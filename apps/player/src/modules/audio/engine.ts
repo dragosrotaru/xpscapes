@@ -2,6 +2,7 @@ import { Synth, stopLines, type Patch } from '@xpscapes/plugins/synthesis'
 import { VOICES } from '@xpscapes/plugins'
 import { wallNow } from '../../lib/bus.ts'
 import { SCALES, type Sound, type Track } from '@xpscapes/scape-core/scape/state'
+import { clampStep } from './_domain/transport.ts'
 import clockCode from './clock.worklet.js?raw'
 import type { Kit, Note } from '@xpscapes/scape-core/scape/plugins'
 
@@ -40,11 +41,15 @@ const CLOCK_INTERVAL_MS = 25
 const WORKLET_WATCHDOG_MS = 250
 const RESUME_WAIT_MS = 300
 
-type Clock = {
+export type Clock = {
   setTempo(bpm: number, swing: number): void
-  start(): void
+  start(fromStep?: number): void
+  pause(): void
   stop(): void
+  seek(step: number): void
 }
+
+type WorkletTick = Tick & { epoch?: number }
 
 function createAudioContext(): AudioContext {
   const Ctor =
@@ -113,7 +118,7 @@ async function loadClockWorklet(ctx: AudioContext): Promise<boolean> {
   }
 }
 
-function timerClock(ctx: AudioContext, onTick: (tick: Tick) => void): Clock {
+export function timerClock(ctx: AudioContext, onTick: (tick: Tick) => void): Clock {
   let playing = false
   let bpm = 122
   let swing = 0
@@ -121,7 +126,7 @@ function timerClock(ctx: AudioContext, onTick: (tick: Tick) => void): Clock {
   let gridTime = 0
   let timer: ReturnType<typeof setInterval> | undefined
 
-  function stop() {
+  function halt() {
     playing = false
     if (timer !== undefined) {
       clearInterval(timer)
@@ -132,7 +137,7 @@ function timerClock(ctx: AudioContext, onTick: (tick: Tick) => void): Clock {
   function pump() {
     if (!playing) return
     if (ctx.state === 'closed') {
-      stop()
+      halt()
       return
     }
     if (ctx.state && ctx.state !== 'running') return
@@ -154,15 +159,28 @@ function timerClock(ctx: AudioContext, onTick: (tick: Tick) => void): Clock {
       bpm = nextBpm
       swing = nextSwing
     },
-    start() {
-      stop()
+    start(fromStep?: number) {
+      halt()
       playing = true
-      step = 0
+      if (fromStep !== undefined) step = clampStep(fromStep)
       gridTime = ctx.currentTime + 0.08
       pump()
       timer = setInterval(pump, CLOCK_INTERVAL_MS)
     },
-    stop,
+    pause() {
+      halt()
+    },
+    stop() {
+      halt()
+      step = 0
+    },
+    seek(targetStep: number) {
+      step = clampStep(targetStep)
+      if (playing) {
+        gridTime = ctx.currentTime + 0.02
+        pump()
+      }
+    },
   }
 }
 
@@ -177,6 +195,8 @@ function workletClock(ctx: AudioContext, onTick: (tick: Tick) => void): Clock {
   let swing = 0
   let playing = false
   let ticked = false
+  let heldStep = 0
+  let epoch = 0
   let watchdog: ReturnType<typeof setTimeout> | undefined
   let waitingState = false
   let fallback: Clock | undefined
@@ -204,7 +224,7 @@ function workletClock(ctx: AudioContext, onTick: (tick: Tick) => void): Clock {
     }
     fallback = timerClock(ctx, onTick)
     fallback.setTempo(bpm, swing)
-    fallback.start()
+    fallback.start(heldStep)
   }
 
   const armWatchdog = () => {
@@ -232,10 +252,14 @@ function workletClock(ctx: AudioContext, onTick: (tick: Tick) => void): Clock {
     else if (ctx.state === 'closed') clearWatch()
   }
 
-  const onMessage = (event: MessageEvent<Tick>) => {
+  const onMessage = (event: MessageEvent<WorkletTick>) => {
+    if (event.data.epoch !== undefined && event.data.epoch !== epoch) return
     ticked = true
     clearWatch()
-    if (!fallback && playing) onTick(event.data)
+    heldStep = event.data.step
+    if (!fallback && playing) {
+      onTick({ step: event.data.step, time: event.data.time, stepSeconds: event.data.stepSeconds })
+    }
   }
   node.port.addEventListener('message', onMessage)
   node.port.start()
@@ -247,24 +271,45 @@ function workletClock(ctx: AudioContext, onTick: (tick: Tick) => void): Clock {
       if (fallback) fallback.setTempo(bpm, swing)
       else node.port.postMessage({ type: 'tempo', bpm, swing })
     },
-    start() {
+    start(fromStep?: number) {
       playing = true
       ticked = false
+      if (fromStep !== undefined) heldStep = clampStep(fromStep)
+      epoch += 1
       clearWatch()
       if (fallback) {
         fallback.setTempo(bpm, swing)
-        fallback.start()
+        fallback.start(heldStep)
         return
       }
       node.port.postMessage({ type: 'tempo', bpm, swing })
-      node.port.postMessage({ type: 'start' })
+      node.port.postMessage({ type: 'start', step: heldStep, epoch })
       armWatchdog()
+    },
+    pause() {
+      playing = false
+      epoch += 1
+      clearWatch()
+      if (fallback) fallback.pause()
+      else node.port.postMessage({ type: 'pause' })
     },
     stop() {
       playing = false
+      heldStep = 0
+      epoch += 1
       clearWatch()
       if (fallback) fallback.stop()
       else node.port.postMessage({ type: 'stop' })
+    },
+    seek(targetStep: number) {
+      const next = clampStep(targetStep)
+      heldStep = next
+      epoch += 1
+      if (fallback) {
+        fallback.seek(next)
+        return
+      }
+      node.port.postMessage({ type: 'seek', step: next, epoch })
     },
   }
 }
@@ -381,6 +426,8 @@ export class Engine {
   private lyreSide = 1
   private synthMuted = false
   private running = false
+  private paused = false
+  private step = 0
 
   private constructor(ctx: AudioContext, sound: Sound, onTick: (tick: Tick) => void, useWorklet: boolean) {
     this.ctx = ctx
@@ -461,15 +508,21 @@ export class Engine {
       this.trackGain.set(track, gain)
     }
 
+    const handleTick = (tick: Tick): void => {
+      if (!this.running) return
+      this.step = tick.step
+      onTick(tick)
+    }
+
     let clock: Clock | undefined
     if (useWorklet) {
       try {
-        clock = workletClock(ctx, onTick)
+        clock = workletClock(ctx, handleTick)
       } catch {
         clock = undefined
       }
     }
-    this.clock = clock ?? timerClock(ctx, onTick)
+    this.clock = clock ?? timerClock(ctx, handleTick)
 
     this.setSound(sound)
   }
@@ -544,36 +597,70 @@ export class Engine {
     this.synthGate.gain.cancelScheduledValues(now)
     this.synthGate.gain.setTargetAtTime(muted ? 0 : 1, now, 0.015)
     if (muted) {
-      this.endRise(now, false)
-      for (const voice of this.playing) this.fadeOut(voice, now)
-      this.synth.stop(now)
-      stopLines(this.kit, now)
+      this.silenceVoices(now)
       this.stopPad()
     } else if (this.running) {
       this.startPad()
     }
   }
 
+  private silenceVoices(time: number): void {
+    this.endRise(time, false)
+    for (const voice of this.playing) this.fadeOut(voice, time)
+    this.synth.stop(time)
+    stopLines(this.kit, time)
+  }
+
+  currentStep(): number {
+    return this.step
+  }
+
+  isPaused(): boolean {
+    return this.paused
+  }
+
   start(): void {
     this.running = true
+    this.paused = false
     try {
       void Promise.resolve(this.ctx.resume()).catch(() => undefined)
     } catch {
       // Ignore resume errors on constrained contexts.
     }
     this.clock.setTempo(this.sound.bpm, this.sound.swing)
-    this.clock.start()
+    this.clock.start(this.step)
     this.startPad()
   }
 
+  /** Holds the current step and silences active notes/pad cleanly without resetting to 0. */
+  pause(): void {
+    if (!this.running) return
+    this.running = false
+    this.paused = true
+    this.clock.pause()
+    this.silenceVoices(this.ctx.currentTime)
+    this.stopPad(0.05)
+  }
+
+  /** Stops playback, silences active notes/pad, and resets step back to 0. */
   stop(): void {
     this.running = false
+    this.paused = false
+    this.step = 0
     this.clock.stop()
-    this.endRise(this.ctx.currentTime, false)
-    for (const voice of this.playing) this.fadeOut(voice, this.ctx.currentTime)
-    this.synth.stop(this.ctx.currentTime)
-    stopLines(this.kit, this.ctx.currentTime)
+    this.silenceVoices(this.ctx.currentTime)
     this.stopPad()
+  }
+
+  /** Jumps immediately to `step` (both while playing and while paused/stopped). */
+  seek(step: number): number {
+    const next = clampStep(step)
+    this.step = next
+    if (this.running) {
+      this.silenceVoices(this.ctx.currentTime)
+    }
+    this.clock.seek(next)
+    return next
   }
 
   /** Starts a build-up: a noise that climbs, while the low frequencies go away. */
@@ -1007,13 +1094,14 @@ export class Engine {
     this.pad = { oscillators, degrees, gain, lfo }
   }
 
-  private stopPad(): void {
+  private stopPad(release = 0.4): void {
     const pad = this.pad
     if (!pad) return
     this.pad = null
     const now = this.ctx.currentTime
     pad.gain.gain.cancelScheduledValues(now)
-    pad.gain.gain.setTargetAtTime(0, now, 0.4)
-    for (const oscillator of [...pad.oscillators, pad.lfo]) oscillator.stop(now + 2.5)
+    pad.gain.gain.setTargetAtTime(0, now, release)
+    const stopAfter = Math.max(0.25, release * 6.25)
+    for (const oscillator of [...pad.oscillators, pad.lfo]) oscillator.stop(now + stopAfter)
   }
 }
