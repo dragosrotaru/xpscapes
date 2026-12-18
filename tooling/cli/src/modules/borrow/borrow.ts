@@ -1,5 +1,5 @@
 import { resolve } from 'node:path'
-import { audition } from '../../deps.ts'
+import { WRITE_VERSION, audition } from '../../deps.ts'
 import { readArgs, type Args } from '../shared/args.ts'
 import type { Command, Env } from '../shared/_domain/env.ts'
 import { EXIT, Failure, reason, wrongUse } from '../shared/_domain/failure.ts'
@@ -12,7 +12,14 @@ import { nodeAddress } from '../identity/_schemas/config.ts'
 import { nodeClient } from '../publish/_services/node.ts'
 import { trustFromJson } from '../release/_schemas/proof.ts'
 import { plain } from '../shared/_domain/plain.ts'
-import { describeReference, latestDynamic, readReference, recordName, type Reference } from './_domain/reference.ts'
+import {
+  describeReference,
+  latestDynamic,
+  readReference,
+  recordName,
+  sameClosure,
+  type Reference,
+} from './_domain/reference.ts'
 import { applyWrites, contentName, planWrites } from './_repo/content.ts'
 import { checkRecordTarget, listRecords, writeRecord, type Listed } from './_repo/records.ts'
 import {
@@ -26,7 +33,7 @@ import {
 } from './_services/source.ts'
 
 const USAGE = `xpscapes borrow <source> <entry> [--pin <sha256:...>] [--proof <file> --trust <file>] [--replace] [--dry-run] [--json]
-xpscapes borrow <closure1:...> --node <address> [--trust <file>] [--replace] [--dry-run] [--json]
+xpscapes borrow <closure ID> --node <address> [--trust <file>] [--replace] [--dry-run] [--json]
 xpscapes borrow --list [--json]
 
 Copies one entry from another Scape into the Scape in this folder, with each entry and media file that it reads.
@@ -38,10 +45,12 @@ A .scape file needs one of two kinds of evidence:
   --proof <file> --trust <file>   The release proof of the author and your OWN trust file. The reference is
                                   dynamic: a later release of the same branch can update it.
 
-<closure1:...> is the ID of one expression: the SHA-256 of the meaning of the entry, of what it reads and of
-its context. Comments and layout are not part of the meaning. The tool gets the package from the node and
-calculates the ID again on this computer. When the node sends another expression, the tool refuses it and
-writes nothing. The reference is static.
+<closure ID> is the ID of one expression: closureN: and 64 hex digits, where N is the version, 1 or 2. It is
+the SHA-256 of the meaning of the entry, of what it reads and of its context. Comments and layout are not part
+of the meaning. Version 2 also covers the name of the entry and the extension of each media file. The tool gets
+the package from the node and calculates the ID again on this computer, in the version that you gave. When the
+node sends another expression, the tool refuses it and writes nothing. The tool writes version ${WRITE_VERSION} of
+the ID into the record. The reference is static.
   --node <address>   A node that has the expression. Without it, the tool uses the first node of your identity.
   --trust <file>     Your OWN trust file. The tool also checks the release proof from the node. The reference
                      is then dynamic.
@@ -50,6 +59,9 @@ The command shows the reference, the files to add and the files that change befo
   --dry-run   Show the changes and write nothing.
   --replace   Overwrite the files of this Scape that the borrow changes.
   --list      Show the borrow records of this Scape and check each one.`
+
+/** A text that starts like a part ID of any version. `CLOSURE` takes only a full ID of a known version. */
+const CLOSURE_LIKE = /^closure[0-9]+:/
 
 const CONTEXT_LINE =
   'The same files can behave differently here: this Scape gives another context (for example key, tempo or song).'
@@ -165,7 +177,8 @@ async function selectDynamic(source: Source, entry: string, proof: string, prepa
   // entry is the base of the chain only at the checkpoint.
   const follows = !last || !trust.checkpoint || last.sequence >= trust.checkpoint.sequence
   const part = await selectPart(source, entry, { proof, trust: trust.text }, follows ? last : undefined)
-  const update = follows || !last ? part.update : last.closure === part.reference.closure ? 'unchanged' : 'available'
+  // Compare the ID of the record with the ID of the same version.
+  const update = follows || !last ? part.update : sameClosure(last.closure, part.ids) ? 'unchanged' : 'available'
   return { part, update }
 }
 
@@ -229,8 +242,10 @@ async function fromNode(
     const part = await selectPart(source, entry, { pin: manifest })
     selected = { part, update: part.update }
   }
-  // The check that makes the node harmless: another package, entry or context gives another ID.
-  if (selected.part.id !== id || selected.part.reference.closure !== id)
+  // The check that makes the node harmless: another package, entry or context gives another ID. The ID that
+  // the person gave is compared with the ID of the same version. The record holds the ID of WRITE_VERSION.
+  const { part } = selected
+  if (!sameClosure(id, part.ids) || !sameClosure(part.reference.closure, part.ids))
     throw new Failure('The node sent another expression than the one that you asked for. Nothing was written.')
   return { ...selected, repo: source.expression.repo }
 }
@@ -266,6 +281,11 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
   const [first, second] = args.positionals
   if (first === undefined) throw wrongUse(USAGE)
 
+  if (CLOSURE_LIKE.test(first) && !CLOSURE.test(first))
+    throw wrongUse(
+      `${plain(first, 80)} is not a part ID that this tool knows. ` +
+        'Give closureN: with N = 1 or 2, and 64 lower case hex digits.',
+    )
   if (CLOSURE.test(first)) {
     if (second !== undefined) throw wrongUse('Give the closure ID alone: the node tells which entry it is.\n' + USAGE)
     if (args.text('pin') !== undefined || args.text('proof') !== undefined)
@@ -279,7 +299,7 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
     return finish(env, args, root, selected, { name: address, node: { node: address, repo: selected.repo } })
   }
   if (args.text('node') !== undefined)
-    throw wrongUse('--node goes with a closure ID: xpscapes borrow <closure1:...> --node <address>.')
+    throw wrongUse('--node goes with a closure ID: xpscapes borrow <closure ID> --node <address>.')
   if (second === undefined) throw wrongUse(USAGE)
   const root = findScape(env.cwd)
   return finish(env, args, root, await fromFiles(env, args, root, first, second), { name: first })

@@ -1,12 +1,12 @@
 /** A file-only client of the same inspection and edit functions as the board. */
 import { parseArgs } from 'node:util'
 import { existsSync, readFileSync, copyFileSync, mkdirSync } from 'node:fs'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, extname, join, relative, resolve } from 'node:path'
 import { createHash } from 'node:crypto'
 import { CONTENT, ROOT, readContent, readScape } from '@xpscapes/scape-core/scape/content'
 import { inventoryDirectory } from '@xpscapes/scape-core/scape/inventory'
 import { closure, inspect, related } from '@xpscapes/scape-core/scape/inspect'
-import { closureText } from '@xpscapes/scape-core/scape/resolve'
+import { closureId, WRITE_VERSION } from '@xpscapes/scape-core/closure'
 import { usage } from '@xpscapes/scape-core/scape/capabilities'
 import { propose } from '@xpscapes/scape-core/scape/edit'
 
@@ -52,22 +52,19 @@ let result: unknown = { ...manifest, language, detected, ...inventory }
 if (name) {
   const reads = related(inventory, name, 'reads')
   const needs = closure(inventory, name, assets)
-  const fileIds = Object.fromEntries(
-    needs.files.map((file) => [
-      file,
-      'sha256:' +
-        createHash('sha256')
-          .update(readFileSync(files.get(file)!))
-          .digest('hex'),
-    ]),
+  const records = Object.fromEntries(
+    needs.files.map((file) => {
+      const path = files.get(file)!
+      const digest = 'sha256:' + createHash('sha256').update(readFileSync(path)).digest('hex')
+      return [file, { digest, extension: extname(path) }]
+    }),
   )
-  const closureId =
-    'closure1:' +
-    createHash('sha256')
-      .update(closureText(needs, texts, { fileIds, language }))
-      .digest('hex')
+  // Both versions of the part ID. `closure` is the version that a new record holds. Version 2 gives no ID to
+  // a part with a text that does not read: this tool also shows an entry with a fault, so it prints null then.
+  const selected = { root: name, closure: needs, texts, language, files: records }
+  const closures = { 1: await closureId(1, selected), 2: await closureId(2, selected).catch(() => null) }
   // `context` and `signals` are what the receiving Scape must give: the export does not copy them.
-  const receiver = { closure: closureId, context: needs.context, signals: needs.signals }
+  const receiver = { closure: closures[WRITE_VERSION], closures, context: needs.context, signals: needs.signals }
   result = {
     language,
     version: inventory.version,

@@ -29,6 +29,7 @@
     "./proof": "./src/modules/package/_domain/proof.ts",
     "./ideas": "./src/modules/package/_domain/ideas.ts",
     "./reuse": "./src/modules/package/_domain/reuse.ts",
+    "./closure": "./src/modules/package/_domain/closure.ts",
     "./selection": "./src/modules/package/_services/selection.ts",
     "./grammar": "./src/modules/grammar/_domain/grammar.ts",
     "./grammar/model": "./src/modules/grammar/_domain/model.ts",

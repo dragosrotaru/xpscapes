@@ -217,7 +217,8 @@ async function checkNode(node: NodeClient, local: Local): Promise<string> {
       `The node at ${node.address} takes only a person with a hardware key. The head of your key log has no ` +
         'hardware key. Use a node that takes key files.',
     )
-  return health.origin
+  // The address in its one form: the request for a repository names it, and the node compares it with its own.
+  return origin
 }
 
 /**

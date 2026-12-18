@@ -35,7 +35,7 @@ export const REPO_NAME = /^[a-z0-9][a-z0-9._-]{0,62}$/
 type Answer = { status: number; body: unknown }
 
 /**
- * The fields of a shared expression (`GET /api/v1/expressions/<closure1:...>`) that the tool uses. The node
+ * The fields of a shared expression (`GET /api/v1/expressions/<closure ID>`) that the tool uses. The node
  * says them, and nothing proves them: the tool checks the bytes itself.
  */
 export type Expression = {

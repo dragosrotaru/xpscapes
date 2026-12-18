@@ -1,3 +1,4 @@
+import { CLOSURE_ID } from '../../../deps.ts'
 import { plain } from './plain.ts'
 
 /** Small checks for the fields of a JSON file. Each one throws a plain `Error` with a short reason. */
@@ -35,4 +36,5 @@ export function list(input: unknown, name: string, max: number): unknown[] {
 export const PERSON = /^keylog1:[0-9a-f]{64}$/
 export const STATEMENT = /^stmt1:[0-9a-f]{64}$/
 export const MANIFEST = /^sha256:[0-9a-f]{64}$/
-export const CLOSURE = /^closure1:[0-9a-f]{64}$/
+/** A part ID of each version that the shared code knows (`closure1:` or `closure2:`). */
+export const CLOSURE = CLOSURE_ID

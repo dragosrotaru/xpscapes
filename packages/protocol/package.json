@@ -15,6 +15,8 @@
     "./release": "./src/modules/release/_domain/release.ts",
     "./checkpoint": "./src/modules/release/_domain/checkpoint.ts",
     "./pin": "./src/modules/release/_domain/pin.ts",
+    "./policy": "./src/modules/release/_domain/policy.ts",
+    "./node/address": "./src/modules/node/_domain/address.ts",
     "./vault": "./src/modules/vault/_services/vault.ts",
     "./people/records": "./src/modules/people/_domain/records.ts",
     "./people/attention": "./src/modules/people/_domain/attention.ts"

@@ -125,7 +125,7 @@ You can also borrow one expression from a node by its ID:
 xpscapes borrow closure1:<64 hex digits> --node https://node.example.org --dry-run
 ```
 
-The ID is the SHA-256 of the meaning of the entry, of what it reads and of its context. The tool gets the package from the node and calculates the ID again on this computer. When the node sends another expression, the tool refuses it and writes nothing. So you need no trust in the node for the meaning. With `--trust <your trust file>` the tool also checks the release proof of the owners, and the reference is dynamic.
+The ID is `closure1:` or `closure2:` and 64 hex digits. It is the SHA-256 of the meaning of the entry, of what it reads and of its context. The tool gets the package from the node and calculates the ID again on this computer, in the version of the ID that you gave. When the node sends another expression, the tool refuses it and writes nothing. So you need no trust in the node for the meaning. With `--trust <your trust file>` the tool also checks the release proof of the owners, and the reference is dynamic.
 
 ## Make a release
 
@@ -183,14 +183,15 @@ You sign the grant with your hardware key. The agent signs each draft with its k
 - **The companion app and the tool share the contacts.** The file is `contacts/<64 hex digits of the ID>.json` in the private folder. It holds the key log in `log` and the name in `displayName`. The tool also reads an older form with `keylog` and `label`. It writes the form of the app, and it keeps each field that it does not know.
 - **A trust decision for a new contact is yours.** The tool never adds a person from a proof, a package or a release. For a person that you have, it takes a newer key log with no question: only the holder of the recovery key can continue a key log.
 - **What the tests prove.** The tests sign with software stand-ins that make the same bytes as a hardware token, and with real key files through the real `ssh-keygen`, including a hybrid key of OpenSSH 10.6. No test touches a hardware token. `publish` is tested against a stand-in for the node that checks each request as the node does. `publish.real.test.ts` and `rotate.real.test.ts` run the whole way against the real node (`apps/node`, or the `app.ts` that `XPSCAPES_NODE_APP` names). The second one changes the keys of a person, and shows that the node then refuses a release of the removed key and takes a signed push of the new key.
-- **A closure ID proves the meaning, not each byte.** Comments and the layout of an entry are not part of the ID. The extension of a media file is not part of it: the ID holds the name and the digest of the file. So a node can send a package with other comments, or with a media file under another extension, and the ID stays the same. The tool then writes those files. With `--trust` the owners approve the exact package, and this cannot happen.
+- **A closure ID proves the meaning, not each byte.** Comments and the layout of an entry are not part of the ID. So a node can send a package with other comments, and the ID stays the same. The tool then writes those files. With `--trust` the owners approve the exact package, and this cannot happen.
+- **A closure ID has two versions.** A `closure1` ID holds the name and the digest of each media file, but not its extension, and not the name of the selected entry. So under a `closure1` ID a node can send a media file under another extension, or the other entry of two entries that read each other. A `closure2` ID adds three things: the name of the selected entry (the root), the extension of each media file in lower case, and a domain tag (`xpscapes:closure2`) before the bytes that the hash covers. The tool reads both versions. It compares an ID only with the ID of the same version that it calculates on this computer, and it refuses a version that it does not know. It writes `closure1` IDs into new records until each reader takes `closure2`. A part with an entry that does not read has a `closure1` ID and no `closure2` ID: repair the entry first.
 - **The tool never uses the files in the expression record of a node.** It reads seven small fields of the record and stops. It reads the package itself.
 - **Limits.** A package holds at most 256 MiB. A node can take less: `publish` reads the limit of the node and refuses a larger package before it sends anything. The tool reads at most 1 MiB of one answer of a node. A node with the routes `/meta` and `/releases/<ID>` sends one release at a time, so `publish` has no limit on the number of releases of one repository. An older node sends the whole list of releases: with an older node, `publish` stops at about 1000 releases of one repository. The tool was run on macOS only.
 
 ## Larger ideas FUTURE_TASK
 
 - A new policy version that the old owners approve, to change the owners of a project.
-- A closure ID that also covers the extension of each media file. See the fact about `closure1` above.
+- Records and node listings with `closure2` IDs, after each reader takes them. See the fact about the two versions above.
 - Screens (`public/screens/`) in a package that the tool writes.
 - A lock that the tool and the companion app share for `inbox/state.json`.
 - A command that moves an identity to another computer, and one that changes only the paths of the key files.

@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
+import { encodeReference as sharedEncode, parseReference } from '../../../deps.ts'
 import {
   encodeReference,
   latestDynamic,
   readReference,
   recordName,
+  sameClosure,
   type DynamicReference,
   type StaticReference,
 } from './reference.ts'
@@ -104,6 +106,38 @@ describe('the borrow record', () => {
       const bytes = encodeReference(value)
       expect(() => readReference(recordName(bytes), bytes)).toThrow(/control character/)
     }
+  })
+
+  it('writes the bytes of the shared format, so the tool, the site and the node read one record', () => {
+    for (const reference of [still, moving]) {
+      const bytes = encodeReference(reference)
+      expect(bytes).toEqual(sharedEncode(reference))
+      expect(parseReference(bytes)).toEqual(reference)
+    }
+  })
+
+  it('reads a record of each known version of the part ID, and refuses another version with a plain message', () => {
+    for (const reference of [still, moving]) {
+      const two = { ...reference, closure: 'closure2:' + 'b'.repeat(64) }
+      const bytes = encodeReference(two)
+      expect(readReference(recordName(bytes), bytes)).toEqual(two)
+    }
+    for (const closure of ['closure3:' + 'b'.repeat(64), 'closure0:' + 'b'.repeat(64), 'closure2:' + 'B'.repeat(64)]) {
+      const bytes = encodeReference({ ...still, closure })
+      expect(() => readReference(recordName(bytes), bytes)).toThrow(/^closure does not have the right form\.$/)
+    }
+  })
+
+  it('compares a part ID with the ID of the same version', () => {
+    const ids = { 1: 'closure1:' + '1'.repeat(64), 2: 'closure2:' + '2'.repeat(64) }
+    expect(sameClosure(ids[1], ids)).toBe(true)
+    expect(sameClosure(ids[2], ids)).toBe(true)
+    // The same hex digits under the other version name another part.
+    expect(sameClosure('closure2:' + '1'.repeat(64), ids)).toBe(false)
+    expect(sameClosure('closure1:' + '2'.repeat(64), ids)).toBe(false)
+    expect(() => sameClosure('closure3:' + '1'.repeat(64), ids)).toThrow(
+      'The part ID has a version that this tool does not know.',
+    )
   })
 
   it('finds the record with the highest sequence of the same project, branch and entry', () => {

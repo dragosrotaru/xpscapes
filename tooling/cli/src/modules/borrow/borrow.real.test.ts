@@ -1,5 +1,5 @@
 /**
- * `xpscapes borrow <closure1:...>` against the REAL node. Give its app with
+ * `xpscapes borrow <closure ID>` against the REAL node. Give its app with
  * `XPSCAPES_NODE_APP=<path of apps/node/src/app.ts>`. Without it, and without `apps/node/src/app.ts` in this
  * repository, the test does not run.
  *
@@ -46,7 +46,7 @@ beforeEach(() => {
 })
 afterEach(() => t.cleanup())
 
-describe.runIf(existsSync(app))('xpscapes borrow <closure1:...> against the real node', () => {
+describe.runIf(existsSync(app))('xpscapes borrow <closure ID> against the real node', () => {
   it('copies a published expression by its ID, static and with --trust dynamic, and refuses an unknown ID', async () => {
     const env: Env = {
       ...t.env,
@@ -153,6 +153,26 @@ describe.runIf(existsSync(app))('xpscapes borrow <closure1:...> against the real
       expect(readdirSync(join(host, 'statements')).toSorted()).toEqual(
         [first.record, second.record].map((file: string) => file.slice('statements/'.length)).toSorted(),
       )
+
+      // The same part by its closure2 ID. The node lists it only when the request asks for version 2. The tool
+      // compares it with the closure2 ID that it calculates here, and the record holds the version of today.
+      const second2 = await fetch(`${node.origin}/api/v1/expressions?closure=2&repo=${encodeURIComponent(repo)}`)
+      expect(second2.status).toBe(200)
+      const listed2 = ((await second2.json()) as { expressions: Listed[] }).expressions.find(
+        (item) => item.entry === 'picture',
+      )
+      expect(listed2?.id).toMatch(/^closure2:[0-9a-f]{64}$/)
+      expect(expressions.every((item) => item.id.startsWith('closure1:'))).toBe(true)
+      expect(await run(['borrow', listed2!.id, '--node', node.url, '--dry-run', '--json'], host), errors()).toBe(0)
+      expect(out()).toMatchObject({
+        reference: { mode: '@static', entry: 'picture', manifest: signed.manifest, closure: id },
+        added: [],
+        changed: [],
+      })
+      // A closure2 ID that the node does not have.
+      const wrong = listed2!.id.replace(/.$/, (last) => (last === '0' ? '1' : '0'))
+      expect(await run(['borrow', wrong, '--node', node.url], host)).toBe(1)
+      expect(errors()).toContain('The node has no expression with this ID.')
 
       // An ID that the node does not have.
       expect(await run(['borrow', 'closure1:' + '0'.repeat(64), '--node', node.url], host)).toBe(1)

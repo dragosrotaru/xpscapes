@@ -1,11 +1,11 @@
 /**
- * A small stand-in node for the tests of `xpscapes borrow <closure1:...>`. It runs on 127.0.0.1 on a port that
+ * A small stand-in node for the tests of `xpscapes borrow <closure ID>`. It runs on 127.0.0.1 on a port that
  * the system chooses, serves the answers that a test sets for each path, and records each request. Only tests
  * import this file.
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { borrow } from '../../deps.ts'
+import { WRITE_VERSION, borrow, type ClosureVersion } from '../../deps.ts'
 import { toBase64 } from '../shared/_domain/bytes.ts'
 import type { packFolder } from '../package/pack.ts'
 
@@ -60,15 +60,19 @@ export async function standIn(): Promise<StandIn> {
 
 type Packed = Awaited<ReturnType<typeof packFolder>>
 
-/** The record of an expression in the form of the node, made with the shared reader as the node makes it. */
+/**
+ * The record of an expression in the form of the node, made with the shared reader as the node makes it. `version`
+ * is the version of its ID: by default the version that the writers use.
+ */
 export async function expressionRecord(
   packed: Packed,
   entry: string,
   fields: { repo: string; release: string; sequence: number; project: string; branch: string },
+  version: ClosureVersion = WRITE_VERSION,
 ): Promise<Record<string, unknown>> {
   const part = await borrow(packed.data, entry, { pin: packed.id })
   return {
-    id: part.id,
+    id: part.ids[version],
     entry,
     language: part.language,
     manifest: packed.id,

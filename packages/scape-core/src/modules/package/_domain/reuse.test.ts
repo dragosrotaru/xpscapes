@@ -4,7 +4,18 @@ import { recordId } from '@xpscapes/protocol/record'
 import { encodeRelease, RELEASE_NAMESPACE } from '@xpscapes/protocol/release'
 import { digest, pack, unpack } from './package.ts'
 import { computePolicyId } from './proof.ts'
-import { audition, borrow, decodeReference, encodeReference, MAX_REFERENCE } from './reuse.ts'
+import { closureVersion } from './closure.ts'
+import {
+  audition,
+  borrow,
+  compareReference,
+  decodeReference,
+  encodeReference,
+  MAX_REFERENCE,
+  parseReference,
+  REFERENCE_NAME,
+  type Reference,
+} from './reuse.ts'
 
 const b64 = (b: Uint8Array) => Buffer.from(b).toString('base64')
 const bytes = (s: string) => new TextEncoder().encode(s)
@@ -99,6 +110,27 @@ it('checks one signed successor at a time and never updates the saved copy', asy
   const original = JSON.stringify(saved)
   const now = await borrow(update.data, 'band/pad', { proof: proof(update.id, saved.release), trust, saved })
   expect(now.update).toBe('available')
+  // A saved ID is compared with the ID of its own version.
+  const second = { ...saved, closure: old.ids[2] }
+  expect((await borrow(source.data, 'band/pad', { proof: proof(source.id), trust, saved: second })).update).toBe(
+    'unchanged',
+  )
+  const next = await borrow(update.data, 'band/pad', { proof: proof(update.id, saved.release), trust, saved: second })
+  expect(next.update).toBe('available')
+  expect(next.reference.closure).toBe(next.ids[1])
+  // The record of the SAME release keeps the version of the saved ID, so its bytes and its file name stay.
+  const again = await borrow(source.data, 'band/pad', { proof: proof(source.id), trust, saved: second })
+  expect(again.reference).toEqual(second)
+  expect(again.id).toBe(again.ids[1])
+  const same = await borrow(source.data, 'band/pad', { proof: proof(source.id), trust, saved })
+  expect(same.reference).toEqual(saved)
+  await expect(
+    borrow(source.data, 'band/pad', {
+      proof: proof(source.id),
+      trust,
+      saved: { ...saved, closure: 'closure3:' + '0'.repeat(64) },
+    }),
+  ).rejects.toThrow(/saved reference/)
   expect(now.reference.closure).not.toBe(saved.closure)
   expect(JSON.stringify(saved)).toBe(original)
   await expect(
@@ -147,5 +179,103 @@ it('recognizes only exact source records with the matching file name', async () 
     const corrupt = new TextEncoder().encode(input)
     await expect(decodeReference(await filename(corrupt), corrupt)).rejects.toThrow()
   }
-  await expect(decodeReference(name, new Uint8Array(MAX_REFERENCE + 1))).rejects.toThrow(/size/)
+  await expect(decodeReference(name, new Uint8Array(MAX_REFERENCE + 1))).rejects.toThrow(/16 KiB/)
+})
+
+it('gives both versions of the part ID and writes the version of today', async () => {
+  const source = await song('d', '0.5')
+  const part = await borrow(source.data, 'band/pad', { pin: source.id })
+  expect(part.ids[1]).toMatch(/^closure1:[0-9a-f]{64}$/)
+  expect(part.ids[2]).toMatch(/^closure2:[0-9a-f]{64}$/)
+  expect(part.id).toBe(part.ids[1])
+  expect(part.reference.closure).toBe(part.ids[1])
+  // The same Scape as host: neither version sees a change of context.
+  const second = { ...part, reference: { ...part.reference, closure: part.ids[2] } }
+  expect((await audition(source.data, part)).contextChanged).toBe(false)
+  expect((await audition(source.data, second)).contextChanged).toBe(false)
+  const host = await song('e', '0.3')
+  expect((await audition(host.data, second)).contextChanged).toBe(true)
+  const unknown = { ...part, reference: { ...part.reference, closure: 'closure3:' + '0'.repeat(64) } }
+  await expect(audition(source.data, unknown)).rejects.toThrow(/version/)
+})
+
+it('compares a recorded ID of either version with the ID of the same version', async () => {
+  const source = await song('d', '0.5')
+  const part = await borrow(source.data, 'band/pad', { pin: source.id })
+  const files = (await unpack(source.data)).files
+  async function host(reference: Reference) {
+    const body = encodeReference(reference)
+    const name = await filename(body)
+    const copy = new Map(files)
+    copy.set('statements/' + name, body)
+    const item = await pack(copy)
+    return { item, name }
+  }
+  for (const closure of [part.ids[1], part.ids[2]]) {
+    const { item, name } = await host({ ...part.reference, closure })
+    const result = await compareReference(item.data, item.id, name, source.data)
+    expect(result).toEqual({ sameId: true, changed: [], added: [], removed: [] })
+  }
+  for (const closure of ['closure2:' + '0'.repeat(64), 'closure1:' + '0'.repeat(64)]) {
+    const { item, name } = await host({ ...part.reference, closure })
+    await expect(compareReference(item.data, item.id, name, source.data)).rejects.toThrow(/does not contain/)
+  }
+})
+
+it('reads a record of either version without a hash, and names the fault', () => {
+  const still = {
+    mode: '@static' as const,
+    entry: 'control/glow',
+    manifest: 'sha256:' + 'a'.repeat(64),
+    closure: 'closure2:' + 'b'.repeat(64),
+  }
+  const moving = {
+    ...still,
+    mode: '@dynamic' as const,
+    project: 'project1:dawn',
+    branch: 'branch1:main',
+    release: 'stmt1:' + 'c'.repeat(64),
+    sequence: 4,
+  }
+  for (const reference of [still, moving, { ...still, closure: 'closure1:' + 'b'.repeat(64) }]) {
+    expect(parseReference(encodeReference(reference))).toEqual(reference)
+    expect(closureVersion(parseReference(encodeReference(reference)).closure)).toBe(
+      reference.closure.startsWith('closure2:') ? 2 : 1,
+    )
+  }
+  expect(REFERENCE_NAME.test('borrow-' + 'a'.repeat(64) + '.json')).toBe(true)
+  const base = new TextDecoder().decode(encodeReference(still))
+  const cases: [string, string][] = [
+    [base + '\n', 'The record is not in its exact form: compact JSON, fields in the fixed order, no final newline.'],
+    [base.slice(0, -1) + ',"note":"x"}', 'The field note is not known.'],
+    [JSON.stringify({ ...still, closure: undefined, borrowed: true }), 'The field closure is missing.'],
+    [JSON.stringify({ borrowed: false, ...still }), 'The field borrowed must be true.'],
+    [JSON.stringify({ borrowed: true, ...still, mode: '@later' }), 'The field mode must be @static or @dynamic.'],
+    [JSON.stringify({ borrowed: true, ...still, entry: '../escape' }), 'entry does not have the right form.'],
+    [JSON.stringify({ borrowed: true, ...still, manifest: 'sha256:short' }), 'manifest does not have the right form.'],
+    [
+      JSON.stringify({ borrowed: true, ...still, closure: 'closure3:' + 'b'.repeat(64) }),
+      'closure does not have the right form.',
+    ],
+    [JSON.stringify({ borrowed: true, ...still, entry: 7 }), 'entry must be a text.'],
+    [JSON.stringify({ borrowed: true, ...moving, release: 'stmt1:nothing' }), 'release does not have the right form.'],
+    [JSON.stringify({ borrowed: true, ...moving, sequence: -1 }), 'sequence must be a whole number.'],
+    [JSON.stringify({ borrowed: true, ...moving, sequence: 1.5 }), 'sequence must be a whole number.'],
+    [JSON.stringify({ borrowed: true, ...moving, project: '' }), 'project must be a text.'],
+    [JSON.stringify({ borrowed: true, ...moving, branch: 'b'.repeat(513) }), 'branch must be a text.'],
+    [
+      JSON.stringify({ borrowed: true, ...moving, project: 'dawn\u202e' }),
+      'The field project holds a control character.',
+    ],
+    [
+      JSON.stringify({ borrowed: true, ...moving, branch: 'main\u009b2J' }),
+      'The field branch holds a control character.',
+    ],
+    [JSON.stringify({ borrowed: true, ...still, project: 'project1:dawn' }), 'The field project is not known.'],
+    ['[]', 'An object is needed.'],
+    ['{"borrowed":', 'The record is not UTF-8 JSON.'],
+  ]
+  for (const [input, message] of cases) expect(() => parseReference(bytes(input)), input).toThrow(message)
+  expect(() => parseReference(new Uint8Array([0xff]))).toThrow('The record is not UTF-8 JSON.')
+  expect(() => parseReference(new Uint8Array(MAX_REFERENCE + 1))).toThrow('The record is larger than 16 KiB.')
 })

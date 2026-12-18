@@ -677,7 +677,8 @@ describe('xpscapes publish', () => {
     const f = await fixture()
     expect(await publish(f, '--no-git', '--json'), errors()).toBe(0)
     const create = served.requests.find(is('POST', '/api/v1/repos'))!.body as { recordBytesBase64: string }
-    expect((decodeRecord(fromBase64(create.recordBytesBase64)) as { node: string }).node).toBe(served.origin)
+    // The signed request names the address in its one form, not in the form that this node gave.
+    expect((decodeRecord(fromBase64(create.recordBytesBase64)) as { node: string }).node).toBe(served.url)
     expect(output()).toMatchObject({ state: 'created', gitUrl: `${served.url}/git/${REPO}` })
   })
 

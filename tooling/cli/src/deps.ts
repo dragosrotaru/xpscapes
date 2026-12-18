@@ -37,6 +37,8 @@ export {
   type ReleaseSignature,
 } from '@xpscapes/protocol/release'
 export { decodeRecord, encodeRecord, recordId, type Value } from '@xpscapes/protocol/record'
+export { POLICY_ID_PREFIX, policyId as sharedPolicyId, policyRecord } from '@xpscapes/protocol/policy'
+export { nodeOrigin, sameNodeOrigin } from '@xpscapes/protocol/node/address'
 export {
   NAMESPACES as PEOPLE_NAMESPACES,
   NEVER_FOR_AGENTS,
@@ -52,12 +54,22 @@ export {
 export { MAX_BYTES, digest, fileRole, pack, playback, unpack } from '@xpscapes/scape-core/package'
 export { MAX_PROOF, openRelease } from '@xpscapes/scape-core/proof'
 export { readIdeas } from '@xpscapes/scape-core/ideas'
-export { audition, borrow } from '@xpscapes/scape-core/reuse'
+export {
+  MAX_REFERENCE,
+  REFERENCE_NAME,
+  audition,
+  borrow,
+  encodeReference,
+  parseReference,
+  type DynamicReference,
+  type Reference,
+  type StaticReference,
+} from '@xpscapes/scape-core/reuse'
+export { CLOSURE_ID, WRITE_VERSION, closureVersion, type ClosureVersion } from '@xpscapes/scape-core/closure'
 
 // The meaning of the entries.
 export { header, type Header } from '@xpscapes/scape-core/scape/header'
 export { closure, inspect, related } from '@xpscapes/scape-core/scape/inspect'
-export { closureText } from '@xpscapes/scape-core/scape/resolve'
 export { compatibility, playerProfile, usage } from '@xpscapes/scape-core/scape/capabilities'
 export {
   FLOORS,

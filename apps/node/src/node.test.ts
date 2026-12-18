@@ -1008,7 +1008,9 @@ describe('xpscapes-node@1 hardened node service', () => {
     const v2Only = (await (await fetch(`${node.url}/api/v1/expressions?closure=2&summary=1`)).json()) as {
       expressions: Array<{ id: string }>
     }
-    expect(v2Only.expressions.map((e) => e.id)).toEqual([v2Id])
+    // The shared closure code gives a closure2 ID for each part, so the node also indexes those records.
+    expect(v2Only.expressions.every((e) => e.id.startsWith('closure2:'))).toBe(true)
+    expect(v2Only.expressions.some((e) => e.id === v2Id)).toBe(true)
 
     const allClosures = (await (await fetch(`${node.url}/api/v1/expressions?closure=all&summary=1`)).json()) as {
       expressions: Array<{ id: string }>

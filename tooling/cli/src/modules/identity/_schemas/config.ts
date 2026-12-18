@@ -1,4 +1,6 @@
 import { isAbsolute } from 'node:path'
+import { nodeOrigin } from '../../../deps.ts'
+import { plain } from '../../shared/_domain/plain.ts'
 import { PERSON, list, matching, record, string } from '../../shared/_domain/shape.ts'
 
 /**
@@ -14,7 +16,7 @@ export type IdentityConfig = {
   backupKeyPath?: string
   /** The hybrid post-quantum key file. */
   pqKeyPath?: string
-  /** The nodes that the person publishes to, as `https://` addresses. */
+  /** The nodes that the person publishes to, as origins: `https://` and a host, with no path. */
   nodes: string[]
 }
 
@@ -24,19 +26,36 @@ function keyPath(input: unknown, name: string): string {
   return path
 }
 
+/**
+ * The origin of a node: the shared rule of the protocol package. An address with a path is refused: the origin of
+ * a node never has a path, and a node that a person names with a path never passes the origin check of publish.
+ */
 export function nodeAddress(input: unknown): string {
-  const value = string(input, 'A node', 2048)
-  let url: URL
+  const value = string(input, 'A node')
   try {
-    url = new URL(value)
-  } catch {
-    throw Error(`${value} is not an address.`)
+    return nodeOrigin(value)
+  } catch (error) {
+    throw Error(`${plain(value, 200)}: ${(error as Error).message}`, { cause: error })
   }
-  const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && local))
-    throw Error(`${value} must use https. Plain http is for this computer only.`)
-  if (url.username || url.password || url.search || url.hash) throw Error(`${value} must be a plain address.`)
-  return url.origin + url.pathname.replace(/\/+$/, '')
+}
+
+/**
+ * A node of the identity file. An older tool kept a path in the address, so the message names the file and the
+ * address and says what to change. The tool does not change the file itself: a path can name another node.
+ */
+function configNode(input: unknown): string {
+  if (typeof input !== 'string' || !input.length)
+    throw Error('The list "nodes" of identity/config.json has a value that is not a text. Change it in that file.')
+  try {
+    return nodeAddress(input)
+  } catch (error) {
+    const shared = (error as Error).cause instanceof Error ? ((error as Error).cause as Error) : (error as Error)
+    throw Error(
+      `The list "nodes" of identity/config.json has the address ${plain(input, 200)}. ${shared.message} ` +
+        'Change the address in that file.',
+      { cause: error },
+    )
+  }
 }
 
 export function readConfig(input: unknown): IdentityConfig {
@@ -47,6 +66,6 @@ export function readConfig(input: unknown): IdentityConfig {
     primaryKeyPath: keyPath(c.primaryKeyPath, 'primaryKeyPath'),
     ...(c.backupKeyPath === undefined ? {} : { backupKeyPath: keyPath(c.backupKeyPath, 'backupKeyPath') }),
     ...(c.pqKeyPath === undefined ? {} : { pqKeyPath: keyPath(c.pqKeyPath, 'pqKeyPath') }),
-    nodes: list(c.nodes, 'nodes', 16).map(nodeAddress),
+    nodes: list(c.nodes, 'nodes', 16).map(configNode),
   }
 }

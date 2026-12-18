@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { KEY_TYPES, encodeRecord, type OwnerPolicy } from '../../../deps.ts'
+import { KEY_TYPES, POLICY_ID_PREFIX, policyRecord, type OwnerPolicy } from '../../../deps.ts'
 import { sha256Hex } from '../../shared/_domain/bytes.ts'
 import { PERSON, list, matching, record, whole } from '../../shared/_domain/shape.ts'
 
@@ -42,19 +42,11 @@ export function slug(title: string): string {
  * The ID of an ownership policy: `policy1:` and the SHA-256 of its record. A release names this ID inside its
  * signed bytes, so each approval of a release is also an approval of the owners and the threshold.
  *
- * The record is `{ v: 1, kind: 'policy', owners, threshold }`. It holds `version` and `requiredSuites` only when
- * the policy has them. A node computes the ID with the same rule, so both sides get the same ID.
+ * The record is the shared rule of the protocol package (`policyRecord`), so the tool, scape-core and a node get
+ * the same ID. The async `policyId` of the protocol package gives the same text; this one is synchronous.
  */
 export function policyId(policy: Omit<OwnerPolicy, 'id'>): string {
-  const bytes = encodeRecord({
-    v: 1,
-    kind: 'policy',
-    owners: [...policy.owners],
-    threshold: policy.threshold,
-    ...(policy.version === undefined ? {} : { version: policy.version }),
-    ...(policy.requiredSuites === undefined ? {} : { requiredSuites: [...policy.requiredSuites] }),
-  })
-  return 'policy1:' + sha256Hex(bytes)
+  return POLICY_ID_PREFIX + sha256Hex(policyRecord(policy))
 }
 
 export function makePolicy(policy: Omit<OwnerPolicy, 'id'>): OwnerPolicy {

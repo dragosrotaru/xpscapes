@@ -1,5 +1,6 @@
 import { verifyLog, type LogState, type Signed } from '@xpscapes/protocol/keylog'
-import { decodeRecord, encodeRecord, hex, type Value } from '@xpscapes/protocol/record'
+import { policyId } from '@xpscapes/protocol/policy'
+import { decodeRecord } from '@xpscapes/protocol/record'
 import { verifyRelease, type Release, type ReleaseSignature, type OwnerPolicy } from '@xpscapes/protocol/release'
 import { KEY_TYPES } from '@xpscapes/protocol/sshsig'
 import { readIdeas } from './ideas.ts'
@@ -44,18 +45,8 @@ function signed(input: unknown): Signed {
   const s = fields(input, ['bytes', 'signatures'])
   return { bytes: bytes(s.bytes), signatures: list(s.signatures, 16).map((x) => value(x)) }
 }
-/** V2: Canonical policy ID — `policy1:` + SHA-256 hex of `{v:1, kind:'policy', owners, threshold, version?, requiredSuites?}`. */
-export async function computePolicyId(policy: Omit<OwnerPolicy, 'id'>): Promise<string> {
-  const recordFields: Record<string, Value> = {
-    v: 1,
-    kind: 'policy',
-    owners: [...policy.owners],
-    threshold: policy.threshold,
-  }
-  if (policy.version !== undefined) recordFields.version = policy.version
-  if (policy.requiredSuites !== undefined) recordFields.requiredSuites = [...policy.requiredSuites]
-  return 'policy1:' + (await hex('SHA-256', encodeRecord(recordFields)))
-}
+/** The ID of an ownership policy. It is the one rule of the protocol package: `policyId` of `@xpscapes/protocol/policy`. */
+export const computePolicyId = policyId
 
 async function readPolicy(input: unknown): Promise<OwnerPolicy> {
   const p = fields(input, ['id', 'owners', 'threshold'], ['version', 'requiredSuites'])

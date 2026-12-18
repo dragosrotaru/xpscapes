@@ -260,15 +260,48 @@ export function closureOf(
   }
 }
 
-/** The form of an entry with no comments and no layout, so that only a change of meaning changes it. */
-function formText(text: string | undefined, language: Language): string | null {
-  if (text === undefined) return null
+/**
+ * The form of an entry with no comments and no layout, so that only a change of meaning changes it. `fault` is
+ * true for a text that does not read. Its form is then `text:` and the text, which a word can also print as:
+ * the two would share an ID. Version 1 of the closure ID keeps that form, and version 2 refuses such a text.
+ */
+function formOf(text: string | undefined, language: Language): { form: string | null; fault: boolean } {
+  if (text === undefined) return { form: null, fault: false }
   try {
-    return print(parse(text, { language }), language)
+    return { form: print(parse(text, { language }), language), fault: false }
   } catch {
     // A text that does not read keeps its exact bytes: it is a fault, and a fixed one must differ.
-    return 'text:' + text
+    return { form: 'text:' + text, fault: true }
   }
+}
+
+/** An entry of a closure and its form: null for a context entry that is not here. */
+export type Form = [name: string, form: string | null]
+
+/** The parts of a closure that each version of its ID holds in the same way. */
+export type ClosureForms = {
+  capabilities: string[]
+  entries: Form[]
+  context: Form[]
+  /** The entries and context entries whose text does not read. */
+  faults: string[]
+}
+
+/**
+ * The capabilities, and the form of each entry and of each context entry, in the order of the closure. Each
+ * version of the closure ID ([[../../package/_domain/closure.ts]]) uses this function, so they cannot differ.
+ */
+export function closureForms(closure: Closure, texts: Texts, language: Language): ClosureForms {
+  const faults: string[] = []
+  const form = (name: string): Form => {
+    const { form: value, fault } = formOf(texts[name], language)
+    if (fault) faults.push(name)
+    return [name, value]
+  }
+  // The versions of the operations that the closure uses: a new meaning of an operation is a new closure.
+  const own = [...closure.entries, ...closure.context].filter((name) => texts[name] !== undefined)
+  const capabilities = usage(Object.fromEntries(own.map((name) => [name, texts[name]!])), language)
+  return { capabilities, entries: closure.entries.map(form), context: closure.context.map(form), faults }
 }
 
 /**
@@ -282,17 +315,14 @@ export function closureText(
   options: { language?: Language; fileIds?: Readonly<Record<string, string>> } = {},
 ): string {
   const language = options.language ?? 1
-  const form = (name: string) => [name, formText(texts[name], language)]
-  // The versions of the operations that the closure uses: a new meaning of an operation is a new closure.
-  const own = [...closure.entries, ...closure.context].filter((name) => texts[name] !== undefined)
-  const capabilities = usage(Object.fromEntries(own.map((name) => [name, texts[name]!])), language)
+  const { capabilities, entries, context } = closureForms(closure, texts, language)
   return JSON.stringify({
     closure: 1,
     rules: RULES,
     language,
     capabilities,
-    entries: closure.entries.map(form),
-    context: closure.context.map(form),
+    entries,
+    context,
     files: closure.files.map((name) => [name, options.fileIds?.[name] ?? null]),
     signals: closure.signals,
   })

@@ -33,6 +33,7 @@ import {
   verifyLog,
   verifyRelease,
   verifySignature,
+  sameNodeOrigin,
   type LogState,
   type OwnerPolicy,
 } from '../../deps.ts'
@@ -304,7 +305,10 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
     if (keys.length !== RECORD_FIELDS.length || !RECORD_FIELDS.every((key) => Object.hasOwn(record, key)))
       refuse(400, 'repo-create record must contain exact required fields.')
     if (record.v !== 1 || record.kind !== 'repo-create') refuse(400, 'Expected v:1 and kind:"repo-create".')
-    if (record.node !== node.origin)
+    // Both addresses are read with the one rule before they are compared. The real node reads the address of
+    // the record with a looser rule (it takes spaces around it, and plain http for each host). The tool signs
+    // only an address in its one form, so the strict rule here refuses nothing that the tool sends.
+    if (!sameNodeOrigin(String(record.node), node.origin))
       refuse(403, `repo-create record is bound to another node (expected ${node.origin}).`)
     const { issued, owner, branch, project, releaseBranch } = record
     if (typeof issued !== 'string' || !ISO_TIME.test(issued) || !Number.isFinite(Date.parse(issued)))
