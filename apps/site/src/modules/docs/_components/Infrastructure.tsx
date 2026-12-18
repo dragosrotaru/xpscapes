@@ -52,9 +52,9 @@ export function Identity() {
       />
       <p>
         Run <code>xpscapes init --show</code> to see your ID. The automated tests simulate a security key. We have yet
-        to test the full setup with a physical key. Never enter a PIN or upload a private key on this website. The
-        Identity page checks public logs with a FIDO2 key in the first record. It cannot check a log that uses only
-        software keys.
+        to test the full setup with a physical key. Never enter a PIN or upload a private key on this website. The{' '}
+        <a href="/identity">Identity page</a> can also check a log signed with an Ed25519 software key. The client
+        accepts this type of device key with <code>--software</code>. A program can use it without a touch or a PIN.
       </p>
       <details>
         <summary>What happens if Jane loses her device?</summary>

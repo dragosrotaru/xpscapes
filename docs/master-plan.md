@@ -1,6 +1,6 @@
 # XP Scapes Master Plan
 
-**Status: design.** Sections 1 to 7 describe what we will build. Nothing in them exists in the code unless the text says so.
+This is the original design. The [Phase 3 plan](phase3-plan.md) records later decisions. The table in section 2 describes the current key log and vault. The verification tests in section 7 are targets. They do not report test results.
 
 This document is the shared architecture and build plan for XP Scapes. Read [Concept](concept.md) first for the core model, [Design](design.md) for how expressions become controls, and [Workspaces](workspaces.md) for branch and review rules.
 
@@ -38,7 +38,7 @@ A Scape branch pins `content/`, `plugins/`, and its declared **language version*
 - **Project Root ID is NOT a Git commit ID.** Record Git object IDs with their algorithm. A conversion to a different object format changes IDs; an upgrade of Git alone leaves existing IDs intact. Releases bind to our own algorithm-tagged content hashes (Git commit IDs are locators only), and the project root is a **signed project record** that can reference the Git root in both SHA-1 and SHA-256 formats.
 - **Early, witnessable PQ archival checkpoints (authors AND readers):** Code and release signatures require long-lived integrity, and an author who disappears cannot re-sign later. Start PQ archival `checkpoint` statements and PQ co-signatures early so both authors and friends/readers can witness Merkle roots of key logs and releases they hold. Readers display three honest verification states: **`verified`**, **`invalid`**, or **`cannot verify`** (failed verification alone cannot prove forgery), and display **freshness separately**.
 - **Overlap, anti-downgrade, and local suite policy:** Use fixed suites per statement version with **zero negotiation**. During migrations, carry both old and new signatures for an overlap window and ensure the new verifier release can be verified by the old verifier. Each key log states the sequence number from which a suite becomes mandatory, and every signature covers the full list of suites on its statement so an attacker cannot strip a PQ half. Ship a signed, dated suite-status list in `main` (`accepted`, `accepted-with-checkpoint`, `retired`) that every reader can override locally (no single authority decides for everyone).
-- **Hash retirement and separate key envelopes:** When a hash retires, old IDs stay as names linked via signed mappings (dual digests protect only when created before the break). For private encrypted files, store **key envelopes as separate objects** from the encrypted payload so `rewrap` to a future KEM (`HQC`) never changes the ciphertext ID; ship hybrid PQ KEM (`X-Wing`) from day one because rewrapping cannot protect ciphertexts already copied.
+- **Hash retirement and separate key envelopes.** A signed mapping can link an old ID to a new one. A vault stores encrypted content and its key envelope separately. A new envelope can give another recipient the same content key without changing the encrypted file. Removing a recipient from the envelope cannot invalidate a copy they already hold.
 - **Honest hardware lag limit:** Shipped FIDO2 security keys sign classically (`Ed25519`/`P-256`) only; vendor post-quantum security-key betas are for testing only, not production. Once classical ECC breaks, hardware *"physical presence"* cannot be cryptographically proven until GA PQC hardware tokens ship—state this limit plainly. Meanwhile, 90-day `met` record renewals naturally migrate the trust graph onto new suites without extra ceremony.
 
 ### Threat Model and Proposed Cryptographic Profile
@@ -50,19 +50,20 @@ A Scape branch pins `content/`, `plugins/`, and its declared **language version*
   4. **Structured-lattice math concentration:** Relying on a single post-quantum mathematical family creates correlated risk. Keep algorithm agility ready across independent families (structured lattices, stateless hash-based signatures, code-based KEMs, and unstructured LWE) without hardcoding any single scheme.
 - **Current symmetric and hash baseline:** Standard 256-bit+ symmetric AEAD and 256/384-bit cryptographic hashes remain sound today; keep all digests algorithm-tagged for clean migration if assumptions change.
 
-### Proposed Algorithm-Agile Suite (For Independent Security Review)
+### What the key log and vault use today
 
-The suite choices below are **proposals for independent security review** before production lock. Every digest, key record, signature envelope, and encrypted header carries an explicit version and algorithm tag.
+The [key log](../packages/protocol/src/modules/identity/_domain/keylog.ts) records which keys can sign. The [vault](../packages/protocol/src/modules/vault/_services/vault.ts) encrypts private files. Changing a signing key does not change the keys that open a file.
 
-| Function | Primary (V1) | Upgrade / Backup Path |
+| Function | Current implementation | What to check |
 | --- | --- | --- |
-| **Private Scape / Vault KEM (HNDL)** | **X-Wing (`MLKEM768-X25519`)** or **`ML-KEM-1024 + X25519`** via HPKE (`SHA3-256` combiner) wrapping a **256-bit (32-byte) random CEK** (prefer `ML-KEM-1024` for long-lived archives; never mix PQ and classical-only recipients on one file). | Future `HQC + X25519` / `FrodoKEM` via separate-envelope `rewrap`. |
-| **Private Payload AEAD** | **`XChaCha20-Poly1305`** (256-bit key, 192-bit random nonces, 64 KiB STREAM chunks) + **32-byte key-commitment tag** binding header and CEK. | `AES-256-GCM` only where hardware acceleration and strict counter nonces apply. |
-| **Content Addressing (Files / Chunks)** | Algorithm-tagged raw file **`sha256:<hex>`** (bridges Git, S3 single-`PutObject`, Blossom, OCI, and browser WebCrypto). | Dual-tagged `sha3-384:<hex>` / `blake3:<hex>` via multihash tags. |
-| **Identity Root and KERI Pre-Rotation Digests** | **`SHA-384`** (`sha384:`, native in browser WebCrypto and Node; 192-bit Grover preimage and 128-bit collision even under idealized BHT). | `sha3-384:` via tagged algorithm agility if needed. |
-| **Daily Human Signing (2× Hardware Keys)** | Two **FIDO2 hardware keys** enrolled as equal active keys using OpenSSH **`sk-ssh-ed25519@openssh.com`** (and `sk-ecdsa-sha2-nistp256@openssh.com` for Secure Enclave; recommend patched firmware and a FIDO2 PIN set on each key). | Co-sign releases/key-log events from day one using our own versioned PQ suite (`ML-DSA-87` or OpenSSH's hybrid key type, named `ssh-mldsa44-ed25519@openssh.com` in OpenSSH 10.5 and `ssh-mldsa44-ed25519` in 10.6; Internet-Draft). We use this key type as a tool. Our format names each suite with its own identifier and keeps its own test vectors. Rotate active hardware keys when GA PQC tokens ship. |
-| **Offline Pre-Rotated Recovery Key Set** | Pre-commit by `SHA3-384` digest inside KERI `icp`/`rot` events to a **set of two independent PQ families**: **`ML-DSA-87`** AND lattice-independent **`SLH-DSA-SHAKE-192f`** (reveal whichever remains unbroken at rotation time). | Survives simultaneous classical ECC and structured-lattice breaks without changing the Person ID. |
-| **Historical Archival Integrity** | Periodic **`checkpoint` event** in the key log committing Merkle roots of prior key-log and release hashes, signed by the owner's PQ key and optional PQ witnesses. | Periodic archival renewal (RFC 4998 pattern). |
+| Vault recipients | The vault combines X25519 with ML-KEM-1024 by default. It also accepts ML-KEM-768 with X25519. XP Scapes uses its own SHA3-256 combiner. | Check the suite in the envelope. These formats have their own names, `hybrid-mlkem1024-x25519@1` and `hybrid-mlkem768-x25519@1`. |
+| Private files | A random 32-byte key encrypts the file in 64 KiB chunks with ChaCha20-Poly1305. Each chunk has a derived 12-byte nonce. | The reader checks the ciphertext ID, each authentication tag and a 32-byte commitment that binds the key, salt and ciphertext ID. |
+| File IDs | `sha256:` identifies file bytes. The vault uses `cipher1:` for encrypted bytes and `env1:` for the envelope. | Rewrapping changes the envelope. Encrypting the file again with a new key changes the ciphertext. |
+| Person ID | The [record ID](../packages/protocol/src/modules/release/_domain/record.ts) uses SHA-256 with the label `xpscapes:keylog1` and the first entry. | Compare the full `keylog1:` ID. A key change keeps this ID. |
+| Device signatures | The [client](tooling/cli.md) accepts FIDO2 Ed25519 and P-256 keys. With `--software`, it also accepts an Ed25519 key file. The optional hybrid signature combines ML-DSA-44 and Ed25519. | The [verifier](../packages/protocol/src/modules/identity/_domain/sshsig.ts) checks both halves of a hybrid signature. A valid public log alone cannot prove who used a key. |
+| Recovery | Each entry stores a SHA-384 digest of each allowed recovery public key blob. To change devices, reveal one of those keys and sign the next entry. | The [client](../tooling/cli/src/modules/identity/_domain/keys.ts) accepts Ed25519, FIDO2 Ed25519, FIDO2 P-256 and the ML-DSA-44 and Ed25519 hybrid. A current or former device key cannot authorize a rotation. |
+
+A signature check can confirm a file even if the signer used only a software key. A node can apply separate rules when a person publishes a release. The [Phase 3 plan](phase3-plan.md) describes device attestation and recovery by trusted contacts. Neither is part of the current log format.
 
 ### Mandatory Cryptographic and Key-Custody Rules
 
@@ -168,9 +169,9 @@ No slice or milestone is complete until its target tests pass reproducibly on re
 | **6** | **Public Idea Trail & Non-Scape Media** | Reconstruct a signed public idea trail offline, detect omitted statements, link a non-Scape book without a player, and keep private journals out. |
 | **7** | **Executable Sandbox & Dev-Server Wall** | 4-class inventory flags all program-bearing Scape branches; foreign programs run in opaque-origin iframes; cross-port localhost requests get `403`; `.svg` file responses carry `nosniff` + sandbox CSP. |
 | **8** | **Zero-Server Static Viewer & Clean Session** | Aurora plays from an in-memory/static source with zero `/live` requests; playing a `journey` leaves `git status` clean; extensionless media URLs load by declared MIME type; missing images show placeholders. |
-| **9** | **Private Ciphertext-Hash CAS & HNDL Vault** | Private manifests reference private blobs by ciphertext hash only; X-Wing + 256-bit CEK + `XChaCha20-Poly1305` + key-commitment tag encrypts/decrypts and supports `rewrap` via separate key-envelope objects without changing ciphertext IDs. |
+| **9** | **Private vault** | Encrypt and open a file with the hybrid recipient suites and ChaCha20-Poly1305. Reject a changed chunk or key commitment. Rewrap the content key and check that the ciphertext ID stays the same. |
 | **10** | **Idea -> Test -> Multi-Impl & Local Constrained LLM** | Typed grammar schema drives a local constrained-decoding model to emit compiling Scape entries that pass shared tests. |
-| **11** | **Hardware Key Custody, PQ Bridge & Old-Branch Publish** | Real FIDO2 hardware key `sk-ssh-ed25519` + WebCrypto verifier passes UP/UV/counter checks, rejects `flags=0x00`, passes 17-step same-OS-user agent isolation proof, rotates via pre-committed offline PQ key set + witnessable PQ checkpoint, and publishes **Aurora at its current tip** from a later `main` tool with zero new commits on the Aurora branch. |
+| **11** | **Hardware key recovery and publication from an old branch** | Check presence and verification flags on a real FIDO2 key. Reject a signature with both flags clear. Rotate with a separate recovery key and check that the person ID stays the same. Publish the current Aurora commit with a newer client without changing the Aurora branch. |
 | **12** | **Context-Complete Resolver & DoS Budgets** | `band/pad` evaluated in two different keys produces two distinct closures; 2 KB exponential DAG faults in `<10 ms`; cyclic/oversized GLB faults before large allocation. |
 | **13** | **Sovereign Mirror, Accountless Git Push & Recovery Drills** | Hardened `pre-receive` rejects unsigned and unknown-key SSH pushes while accepting authorized Ed25519 and hybrid PQ pushes; Space/Model swap, kill-primary mirror, lost-laptop, and move-server drills pass. |
 
@@ -213,8 +214,8 @@ Five non-overlapping file groups run concurrently in separate worktrees:
 
 ### Slice 3 · Identity, Hardware Custody, PQ Vaults, Packaging, and Read-Only Browser Viewer
 
-- Implement KERI pre-rotated key logs (`SHA3-384` root and next-key-set commitments), `doctor` tool-version checks, strict WebCrypto + CLI `SSHSIG` verifiers (`sk-ssh-ed25519`, `sk-ecdsa-sha2-nistp256`, plus our own versioned PQ suites alongside OpenSSH's hybrid key tool requiring both halves), PQ archival `checkpoint` events, and X-Wing / `ML-KEM-1024` + 256-bit CEK + `XChaCha20-Poly1305` private vaults with separate-envelope `rewrap`.
-- Run live enrollment with the owner's two FIDO2 hardware keys (verifying firmware, FIDO2 PIN, touch + UV flags, counter progression, and offline PQ rotation key-set commitment) and pass the 17-step same-OS-user agent isolation proof on an isolated signer origin.
+- Test the key log, the client and the private vault against the formats in section 2. Keep tests for each supported recovery key type and for both halves of a hybrid signature.
+- Test enrollment with separate signing and recovery keys. Check the signed flags on real hardware and test the isolation of the signing program from other programs on the same computer.
 - Build the explicit allowlisted `.scape` package reader/writer with bundled `statements/`, the opaque-origin iframe sandbox for `program` files, and the read-only zero-server browser viewer.
 - Pass end-to-end tests on **Aurora**, **Inhale**, **The Last Broadcast**, and a **non-Scape book**, running two-person verification with a second independent tester.
 

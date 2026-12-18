@@ -64,7 +64,7 @@ xpscapes init --show`}</pre>
           <h2>Compare the full ID.</h2>
           <p>
             Choose the public key log below. Your browser checks the signatures on this computer. It calculates the ID
-            from the first signed entry. This page requires a FIDO2 key in that entry.
+            from the first signed entry. You can check a log signed with a software key or a security key.
           </p>
           <p>
             To check your own file, compare the result with <code>xpscapes init --show</code>. To check a friend’s file,
