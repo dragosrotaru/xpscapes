@@ -7,7 +7,7 @@ import { NodePanel } from './NodePanel'
 import { Expressions } from './Expressions'
 
 type Action = (file: File, proof: File, pin: string, listing: Release, part?: ListedPart) => void
-type Props = { open: Action; inspect: Action }
+type Props = { open: Action; inspect: Action; recovery: React.ReactNode }
 type Target = 'catalog' | Release
 
 function Field({ label, value }: { label: string; value?: string }) {
@@ -38,7 +38,7 @@ function Source({ label, url }: { label: string; url: string }) {
   )
 }
 
-export default function Explorer({ open, inspect }: Props) {
+export default function Explorer({ open, inspect, recovery }: Props) {
   const inputId = useId()
   const addressInput = useRef<HTMLInputElement>(null)
   const active = useRef<AbortController | null>(null)
@@ -150,6 +150,7 @@ export default function Explorer({ open, inspect }: Props) {
           It can see your IP address and which releases you request.
         </p>
       </form>
+      {recovery}
 
       {catalog && (
         <>

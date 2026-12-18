@@ -1,11 +1,18 @@
 import { run, type Request } from './inspect.ts'
 
+import { verifyRegistry, recover, type RecoveryRequest } from './recovery.ts'
+
 // One operation per worker, so replacing the input also stops any work for the previous package.
 self.addEventListener(
   'message',
-  async ({ data }: MessageEvent<Request>) => {
+  async ({ data }: MessageEvent<Request | RecoveryRequest>) => {
     try {
-      const result = await run(data)
+      const result =
+        data.op === 'registry'
+          ? await verifyRegistry(data.files)
+          : data.op === 'recover'
+            ? await recover(data.search, (progress) => send({ progress }))
+            : await run(data)
       send({ ok: true, result })
     } catch (error) {
       send({ ok: false, message: error instanceof Error ? error.message : 'Cannot read the package.' })

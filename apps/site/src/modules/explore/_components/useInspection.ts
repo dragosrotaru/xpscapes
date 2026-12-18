@@ -2,7 +2,11 @@
 import { useState, useEffect, useRef } from 'react'
 import type { createDraft, compareSource, examine, change, combine, selection, Request } from '../_services/inspect'
 
+import type { verifyRegistry, recover, RecoveryRequest, Attempt } from '../_services/recovery'
+
 type Operations = {
+  registry: typeof verifyRegistry
+  recover: typeof recover
   create: typeof createDraft
   compare: typeof compareSource
   open: typeof examine
@@ -23,7 +27,11 @@ export function useInspection() {
     wait(undefined)
     report('')
   }
-  function start<K extends keyof Operations>(request: Request & { op: K }, done: (result: Result<K>) => void) {
+  function start<K extends keyof Operations>(
+    request: (Request | RecoveryRequest) & { op: K },
+    done: (result: Result<K>) => void,
+    onProgress?: (attempt: Attempt) => void,
+  ) {
     clear()
     const controller = new AbortController()
     active.current = controller
@@ -41,7 +49,16 @@ export function useInspection() {
       clear()
       report(message)
     }
-    const timer = setTimeout(() => fail('Inspection took too long. Try a smaller selection of files.'), 30000)
+    const recovery = request.op === 'recover'
+    const timer = setTimeout(
+      () =>
+        fail(
+          recovery
+            ? 'Recovery took too long. Try fewer servers.'
+            : 'Inspection took too long. Try a smaller selection of files.',
+        ),
+      recovery ? 210000 : 30000,
+    )
     controller.signal.addEventListener(
       'abort',
       () => {
@@ -54,6 +71,7 @@ export function useInspection() {
     worker.addEventListener('messageerror', () => fail('The browser could not read this result.'))
     worker.addEventListener('message', ({ data }) => {
       if (controller.signal.aborted) return
+      if (data.progress) return onProgress?.(data.progress)
       if (!data.ok) return fail(data.message)
       clear()
       done(data.result)

@@ -23,6 +23,8 @@ Open [Explorer](src/app/explore/page.tsx) at `/explore`. Choose a local package,
 
 **Add a media file** accepts the image, sound, model and video extensions that the player supports. It preserves the exact file bytes. The reader checks the path, extension, size and entry name. Playback support depends on the file contents and the browser. After adding the file, select its name to review a sample player or picture layer. A borrowed expression includes the media it reads.
 
+**Recover a Scape** at `/explore#recover` takes a signed registry package (up to 4 MiB), its proof and a separately checked registry trust file. The signed project ID must start with `registry:` and the package must contain `statements/nodes.json`. No public registry comes with this build. Choose up to four active servers with the `releases`, `mirror` or `seed` role. Supply the exact release ID and a trust file for the Scape. The worker checks a fresh challenge against each selected server key before reading its catalog. Each server has 45 seconds or until its entry expires, whichever comes first. Explorer checks the signed release against the local records and stops at the first verified package. A server that stores only Git history cannot supply a release package.
+
 **Check owner approval** checks the proof against a trust file from the reader. For a node release, the signed project, branch, release ID and sequence must also match the listing. An edit creates a new package without the owner's signature.
 
 **Reuse** calculates the part ID with the shared reader. A remix keeps the receiving package's content and statements. It omits custom screens and adds a source record that the client can read. A saved reference identifies the part. Keep the source package too.

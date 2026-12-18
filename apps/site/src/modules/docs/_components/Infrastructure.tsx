@@ -270,6 +270,41 @@ export function Hosting() {
         Explorer shows the ID the owners signed. To compare the source, you also need the files from the Git commit. A
         policy change ID points to the record that changed the approval rules.
       </p>
+      <h3>Recover a specific release from another server</h3>
+      <p>
+        Suppose Jane’s server stops responding. Ben saved the release ID and his trust file for Iris. A second server
+        may have a copy. Ben needs to check two things. Did he reach a server on the approved list? Did it send the
+        exact release Jane approved?
+      </p>
+      <ol>
+        <li>
+          Get a signed server list, called a <strong>registry</strong>. It comes as a <code>.scape</code> package and a
+          proof. Get a trust file for the people who maintain the list through a channel you already trust. Check their
+          key IDs with them. A stranger could send all three files with their own keys.
+        </li>
+        <li>
+          Open <a href="/explore#recover">Recover a Scape from another server</a>. Select those three files and choose{' '}
+          <strong>Check registry</strong>. The browser checks the signatures and dates on your device. If the list
+          expired, get a newer signed list.
+        </li>
+        <li>
+          Select up to four servers, in order. Enter the <code>stmt1:</code> release ID and choose your trust file for
+          Iris. The registry tells you which servers to try. The trust file for Iris tells you who can approve Iris.
+        </li>
+        <li>
+          Choose <strong>Find verified copy</strong>. Explorer sends each selected server a fresh random number and
+          checks its signed reply against the server key in the registry. It looks up the exact release and checks the
+          package and proof. If a check fails, Explorer tries the next server you chose.
+        </li>
+        <li>
+          Choose <strong>Inspect verified copy</strong> to review and save the files. You can keep your current draft if
+          you have unsaved edits. Each server you contact can see your requests. Your trust files stay on your device.
+        </li>
+      </ol>
+      <p className={s.compare}>
+        <strong>Compare this with SSH.</strong> A saved host key helps you recognize a server. It cannot tell you who
+        signed a software release on that server. Explorer checks both.
+      </p>
       <h3>What if the server disappears?</h3>
       <p>
         After a push, the node tries to update a read-only copy of the Git history. We call this copy a{' '}

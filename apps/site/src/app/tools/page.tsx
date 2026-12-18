@@ -49,6 +49,13 @@ export default function Tools() {
               .
             </p>
           </details>
+          <p>
+            Server offline? With a signed server list and the release ID, you can{' '}
+            <a className="text-link" href="/explore#recover">
+              look for a verified copy
+            </a>{' '}
+            on another server.
+          </p>
         </div>
       </section>
       <section className="row" id="cli">

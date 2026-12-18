@@ -6,12 +6,14 @@ import type { Release, ListedPart } from '../_services/catalog'
 import { Create } from './Create'
 import type { Draft, Inspection } from '../_services/inspect'
 import Explorer from './Explorer'
+import { Recovery } from './Recovery'
+import type { Recovered } from '../_services/recovery'
 import { useInspection } from './useInspection'
 import { Workspace } from './Workspace'
 import s from './Inspect.module.css'
 
 type LocalOrNode = Selection & { created?: boolean; listing?: Release; part?: ListedPart }
-type Start = LocalOrNode | 'iris' | { draft: Draft }
+type Start = LocalOrNode | 'iris' | { draft: Draft } | { recovered: Recovered }
 type Session = { key: number; start: LocalOrNode; original: Inspection }
 
 export function Catalog() {
@@ -52,6 +54,10 @@ export function Catalog() {
       start({ op: 'create', draft: request.draft }, (original) =>
         opened({ file: original.file, pin: original.id, created: true }, original),
       )
+      return
+    }
+    if (typeof request !== 'string' && 'recovered' in request) {
+      opened(request.recovered.source, request.recovered.original)
       return
     }
     let source: LocalOrNode
@@ -142,6 +148,11 @@ export function Catalog() {
         {(error || message) && <p role="alert">{error || message}</p>}
         {replace && (
           <div className={s.notice} role="alert">
+            {typeof replace !== 'string' && 'recovered' in replace && (
+              <p>
+                Recovered release <code>{replace.recovered.source.listing.id}</code>
+              </p>
+            )}
             <p>Opening another Scape will close your edited copy. Download it first if you want to keep it.</p>
             <div className={s.actions}>
               <button onClick={cancel}>Keep editing</button>
@@ -167,6 +178,16 @@ export function Catalog() {
         release or inspect its files here.
       </p>
       <Explorer
+        recovery={
+          <Recovery
+            inspect={(recovered) => requestFile({ recovered })}
+            reset={() =>
+              ask((previous) =>
+                previous && typeof previous !== 'string' && 'recovered' in previous ? undefined : previous,
+              )
+            }
+          />
+        }
         open={(file, proof, pin) => play({ file, proof, pin })}
         inspect={(file, proof, pin, listing, part) => requestFile({ file, proof, pin, listing, part })}
       />

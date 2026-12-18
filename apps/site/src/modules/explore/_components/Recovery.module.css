@@ -1,0 +1,122 @@
+.recovery {
+  border-bottom: 1px solid var(--edge);
+  scroll-margin-top: 6rem;
+}
+.recovery .step {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 1rem 0 1.75rem;
+}
+.recovery .step + .step {
+  border-top: 1px solid var(--edge);
+  padding-top: 1.75rem;
+}
+.step h3 {
+  font: 0.86rem/1.4 var(--type);
+  letter-spacing: 0.04em;
+  color: #c1ff00;
+  text-transform: uppercase;
+  margin: 0;
+}
+.fields,
+.target {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.target {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+}
+.recovery .step input {
+  display: block;
+  width: 100%;
+  margin-top: 0.5rem;
+  box-sizing: border-box;
+  font: 0.86rem/1.5 var(--type);
+  text-transform: none;
+  letter-spacing: 0;
+  color: #e9eaee;
+}
+.step input::file-selector-button {
+  background: transparent;
+  color: #c1ff00;
+  cursor: pointer;
+  padding: 0 0.8rem 0 0;
+  margin-right: 0.8rem;
+  border: 0;
+  border-right: 1px solid var(--edge);
+}
+.recovery .step button {
+  justify-self: start;
+  white-space: normal;
+  max-width: 100%;
+}
+.recovery .step button:disabled {
+  cursor: not-allowed;
+}
+.servers {
+  max-height: 24rem;
+  overflow: auto;
+  margin: 0 0 1.25rem;
+  border-block: 1px solid var(--edge);
+}
+.recovery .servers label {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 1rem 0.5rem;
+  margin: 0;
+  cursor: pointer;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.servers label + label {
+  border-top: 1px solid var(--edge);
+}
+.servers label:has(:checked) {
+  background: #c1ff000c;
+}
+.recovery .servers input {
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  min-height: unset;
+  padding: 0;
+  margin: 0;
+  accent-color: #c1ff00;
+  cursor: pointer;
+}
+.servers label > span,
+.receipt {
+  display: grid;
+  min-width: 0;
+  gap: 0.4rem;
+}
+.servers strong {
+  color: #e9eaee;
+  font-size: 0.94rem;
+}
+.receipt {
+  padding: 0.5rem 0 0.5rem 1rem;
+  border-left: 2px solid #c1ff00;
+  margin-top: 1rem;
+  color: var(--muted);
+}
+.receipt strong {
+  color: #c1ff00;
+}
+.receipt button {
+  margin-top: 0.75rem;
+}
+.recovery p.error {
+  color: #ffa6c9;
+  padding-bottom: 1.5rem;
+}
+@media (max-width: 860px) {
+  .fields,
+  .target {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.5rem;
+  }
+}
