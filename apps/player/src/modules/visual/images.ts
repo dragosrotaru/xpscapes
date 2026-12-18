@@ -111,8 +111,8 @@ export class ImageStore {
     names.forEach((name, index) => {
       // A free place keeps what it holds: a picture that fades out can still show it.
       if (name === '') return
-      // A 3D model or a video has its key in the list. [[models.ts]] or [[videos.ts]] owns that place.
-      if (name.startsWith('model ') || name.startsWith('video ')) {
+      // A 3D model, video, or text layer has its key in the list. [[models.ts]], [[videos.ts]], or [[texts.ts]] owns that place.
+      if (name.startsWith('model ') || name.startsWith('video ') || name.startsWith('text ')) {
         this.addresses[index] = undefined
         return
       }

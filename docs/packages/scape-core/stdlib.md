@@ -1,4 +1,4 @@
-# Standard Library v1 — Signals, Curves, and 2D SDFs
+# Standard Library v1 — Signals, Curves, 2D SDFs, and Dynamic Text
 
 These numeric operations run identically in JavaScript (for controls, synth parameters, and patterns) and in WGSL (for picture layers on the GPU). Every operation returns a finite number for finite inputs and guards division by zero and degenerate widths.
 
@@ -36,6 +36,33 @@ Distances are negative inside a shape, `0` on its edge, and positive outside. Co
 | `(smin a b k)` | Quadratic smooth minimum of `a` and `b` with blend width `k`. Returns `min(a, b)` when `k <= 0`. |
 | `(stroke d width)` | Smooth 0..1 outline mask around `d = 0`: `1 - smoothstep(0, max(width, 1e-4), abs(d))`. |
 | `(fill d edge)` | Smooth 0..1 interior mask: `1 - smoothstep(-e, e, d)` with `e = max(edge, 1e-4)`. |
+
+## Dynamic Text Layer (`layer/text@1`)
+
+`(text "LABEL" :value expr :digits 0 :size 0.14 :align 0 :weight 600 :mono 0 :box 0 :tint 0 :repeat 0)` draws typography cards, live numeric counters, and timed subtitles as a standard premultiplied RGBA picture layer. It uses system sans-serif and monospace font stacks with zero network requests, and only redraws or uploads to the GPU when the displayed text or quantized style changes.
+
+- **First argument**: quoted string literal (`<= 256` characters, up to 8 lines separated by `\n`). Use `""` for a pure counter, `"BPM "` to append `:value`, or `"BPM {}"` to substitute `:value` at every `{}` placeholder.
+- **CPU-side options** (must not use pixel position `x`, `y`, `r`, or `a`):
+  - `:value` — optional numeric expression evaluated per frame. Non-finite values display `--`.
+  - `:digits` — decimal places, rounded and clamped to `0..4` (default `0`).
+  - `:size` — relative text height (default `0.14`). Long lines scale down automatically to stay inside the frame.
+  - `:align` — horizontal alignment: `-1` left, `0` center, `1` right (default `0`).
+  - `:weight` — font weight `100..900` snapped to steps of `100` (default `600`).
+  - `:mono` — values above `0.5` select the monospace font stack (default `0`).
+  - `:box` — backdrop card opacity `0..1` with a rounded rectangle and border (default `0`).
+- **GPU-side options** (may use pixel position or music signals):
+  - `:tint` — blends text into the active palette `0..1` (default `0`).
+  - `:repeat` — tiles copies across the screen when above `0.5` (default `0`).
+
+Because `(text ...)` outputs a normal layer, it composes directly with `stack`, `move`, `rotate`, `zoom`, `fade`, `bright`, `hue`, `swirl`, `warp`, and `add`.
+
+```lisp
+(stack
+  (mosaic)
+  (move 0 0.65 (text "FIRST LIGHT" :size 0.2 :weight 700 :tint 0.5))
+  (move -0.6 -0.7 (text "BPM {}" :value bpm :mono 1 :align -1 :size 0.09 :box 0.8))
+  (fade (gate bars 8) (move 0 -0.72 (text "ACT II\nTHE QUIET SEA" :size 0.08 :box 0.75))))
+```
 
 ## Example
 

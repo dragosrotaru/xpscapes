@@ -158,6 +158,35 @@ const forms: Record<string, LayerForm> = {
     return `return imageLayer(p, tex${index}, u.img[${index}], 0.0, ${n.repeat}, ${n.tint}, 0.0);`
   },
   /**
+   * `(text "LABEL" :value expr :digits 0 :size 0.14 :align 0 :weight 600 :mono 0 :box 0 :tint 0 :repeat 0)`:
+   * dynamic typography, counters, and subtitle cards, 1 high with centre at (0, 0).
+   * `:value`, `:digits`, `:size`, `:align`, `:weight`, `:mono`, and `:box` cannot use pixel position.
+   * `:tint` and `:repeat` run on the GPU and may use position or signals.
+   */
+  text: (c, args, name) => {
+    count(args, name, 1)
+    const allowed = ['value', ...Object.keys(layerDefaults.text)]
+    for (const key of args.named.keys()) {
+      if (!allowed.includes(key)) {
+        throw new LispError(`"${name}" has no ":${key}". It has: ${allowed.map((k) => `:${k}`).join(' ')}.`)
+      }
+    }
+    const d = layerDefaults.text
+    const value = args.named.get('value')
+    const index = c.text(args.plain[0], name, {
+      ...(value !== undefined ? { value } : {}),
+      digits: args.named.get('digits') ?? d.digits,
+      size: args.named.get('size') ?? d.size,
+      align: args.named.get('align') ?? d.align,
+      weight: args.named.get('weight') ?? d.weight,
+      mono: args.named.get('mono') ?? d.mono,
+      box: args.named.get('box') ?? d.box,
+    })
+    const tint = c.number(args.named.get('tint') ?? d.tint)
+    const repeat = c.number(args.named.get('repeat') ?? d.repeat)
+    return `return imageLayer(p, tex${index}, u.img[${index}], 0.0, ${repeat}, ${tint}, 0.0);`
+  },
+  /**
    * `(field ...)`: a 3D world of grass hills under a sky, seen from a camera that you move.
    * `:along` and `:forward` are the place of the camera on the ground. `:eye` is its height over the grass.
    * `:turn`, `:tilt` and `:roll` point it, in radians. `:dusk` goes from day (0) to sunset (1).

@@ -39,9 +39,13 @@ export function describeField(field: Field, role: 'synth' | 'instrument' | 'laye
               : ''
   const step = /^H\d+$/.test(key)
     ? 0.01
-    : ['voices', 'octave', 'cutoff', 'down', 'tiles', 'panels', 'count', 'seed'].includes(key)
-      ? 1
-      : 0.001
+    : role === 'layer' && key === 'weight'
+      ? 100
+      : ['voices', 'octave', 'cutoff', 'down', 'tiles', 'panels', 'count', 'seed', 'digits', 'align', 'mono'].includes(
+            key,
+          )
+        ? 1
+        : 0.001
   const timing = role === 'layer' ? 'frame' : 'note'
   return { unit, step, timing }
 }
@@ -191,9 +195,21 @@ function layerRange(title: string, key: string, value: number): [number, number]
     ['zoom', 'power', 'far', 'count'].includes(key) ||
     (key === 'eye' && title !== 'oculus') ||
     ['zoom', 'kaleid', 'tile', 'pixel'].includes(title)
-  )
+  ) {
     max = 24
-  else if (['glow', 'heat', 'peaks', 'swell', 'speed'].includes(key) || title === 'bright') max = 4
+  } else if (title === 'text' && key === 'digits') {
+    min = 0
+    max = 4
+  } else if (title === 'text' && key === 'align') {
+    min = -1
+    max = 1
+  } else if (title === 'text' && key === 'weight') {
+    min = 100
+    max = 900
+  } else if (title === 'text' && key === 'size') {
+    min = 0.02
+    max = 1
+  } else if (['glow', 'heat', 'peaks', 'swell', 'speed'].includes(key) || title === 'bright') max = 4
   return [Math.min(min, value), Math.max(max, value)]
 }
 

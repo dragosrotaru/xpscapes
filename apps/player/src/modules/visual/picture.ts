@@ -4,6 +4,7 @@ import { CHANGE_SECONDS, type VisualDriver } from './driver.ts'
 import { ImageStore } from './images.ts'
 import { ModelStore } from './models.ts'
 import { Renderer } from './renderer.ts'
+import { TextStore } from './texts.ts'
 import { VideoStore } from './videos.ts'
 
 /** The entry of the Scape that holds the picture, and the one that holds the scene that shows. */
@@ -65,6 +66,7 @@ export async function runPicture(
   const store = new ImageStore(renderer, env)
   const models = new ModelStore(renderer, env)
   const videos = new VideoStore(renderer, env)
+  const texts = new TextStore(renderer, env)
   const scape: Scape = {
     lookup: env.form,
     isImage: (name) => env.image(name) !== undefined,
@@ -128,6 +130,7 @@ export async function runPicture(
     store.sync(places)
     models.sync(picture.models)
     videos.sync(picture.videos)
+    texts.sync(picture.texts)
     // The fault of a picture that is not whole stays, so the person sees which name is not here.
     if (code === wanted) return partial ? undefined : env.clear(entry)
     wanted = code
@@ -178,6 +181,7 @@ export async function runPicture(
     const [width, height] = renderer.fit()
     const numbers = driver.frame(width, height, dt)
     videos.copy(driver.signals)
+    texts.update(driver.signals)
     renderer.draw(numbers, dt, (encoder) => models.draw(encoder, driver.signals))
     requestAnimationFrame(loop)
   }

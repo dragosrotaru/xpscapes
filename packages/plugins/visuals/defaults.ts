@@ -9,6 +9,7 @@ export const layerDefaults = {
   columns: { width: 0.1, glow: 1 },
   image: { frame: 0, repeat: 0, tint: 0, ink: 0 },
   video: { tint: 0, repeat: 0 },
+  text: { digits: 0, size: 0.14, align: 0, weight: 600, mono: 0, box: 0, tint: 0, repeat: 0 },
   field: {
     along: 0,
     forward: ['*', 3, 'time'],

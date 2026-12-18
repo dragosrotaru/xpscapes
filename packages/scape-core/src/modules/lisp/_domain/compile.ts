@@ -1,7 +1,7 @@
 import { expandWord, wordOf } from './words.ts'
 import { LAYERS } from '@xpscapes/plugins'
 import { CONSTANTS, OPS, PLACES, SIGNALS } from './ops.ts'
-import { isList, isText, LispError, show as write, splitArguments, type Ast } from './parse.ts'
+import { isList, isText, LispError, print, show as write, splitArguments, type Ast } from './parse.ts'
 
 /**
  * Turns the picture form of the Scape into WGSL, the language of the graphics card.
@@ -15,12 +15,14 @@ export type Picture = {
   wgsl: string
   /** The entries that the picture reads, by slot. */
   slots: readonly string[]
-  /** The image entries that the picture draws, by texture. A model has its key here in place of a name. */
+  /** The image entries that the picture draws, by texture. A model, video, or text layer has its key here in place of a name. */
   images: readonly string[]
   /** The 3D models that the picture draws. */
   models: readonly ModelUse[]
   /** The videos that the picture plays. */
   videos: readonly VideoUse[]
+  /** The dynamic text layers that the picture renders. */
+  texts: readonly TextUse[]
   /** The names that the picture uses and that the Scape does not have. Only a compile with `missing: 'empty'` fills it. */
   missing: readonly string[]
 }
@@ -55,6 +57,22 @@ export type ModelUse = {
   light: Ast
 }
 
+/** One `(text "..." ...)` in the picture. The browser draws it onto a 2D canvas and uploads to texture `index` when changed. */
+export type TextUse = {
+  /** The text literal and its CPU-side number forms as one key. Identical uses share one texture. */
+  key: string
+  index: number
+  content: string
+  /** Optional dynamic number form evaluated on each frame. */
+  value?: Ast
+  digits: Ast
+  size: Ast
+  align: Ast
+  weight: Ast
+  mono: Ast
+  box: Ast
+}
+
 /** What the compiler must know about the Scape. */
 export type Scape = {
   /** The form of an entry, by its name. */
@@ -75,6 +93,8 @@ export type Lookup = (name: string) => Ast | undefined
 export const MAX_SLOTS = 32
 /** `tex0` to `tex7` in the library. */
 export const MAX_IMAGES = 8
+/** Maximum characters accepted by `(text "...")` so huge strings cannot stall Canvas2D rasterization. */
+export const MAX_TEXT_LENGTH = 256
 const MAX_LAYERS = 300
 const MAX_DEPTH = 24
 /**
@@ -107,6 +127,7 @@ class Compiler {
   private readonly lookup: Lookup
   readonly models: ModelUse[] = []
   readonly videos: VideoUse[] = []
+  readonly texts: TextUse[] = []
 
   private readonly scape: Scape
   private readonly slots: string[]
@@ -149,7 +170,7 @@ class Compiler {
     let index = this.images.indexOf(key)
     if (index < 0) {
       if (this.images.length >= MAX_IMAGES) {
-        throw new LispError(`The picture draws more than ${MAX_IMAGES} images and models.`)
+        throw new LispError(`The picture draws more than ${MAX_IMAGES} images, models, videos, or text layers.`)
       }
       index = this.images.push(key) - 1
     }
@@ -187,6 +208,61 @@ class Compiler {
     const key = `model ${name} ${write(forms.turn)} ${write(forms.tilt)} ${write(forms.light)}`
     const index = this.place(key)
     if (!this.models.some((use) => use.key === key)) this.models.push({ key, index, name, ...forms })
+    return index
+  }
+
+  /** The texture of one use of dynamic text. The browser rasterizes it via Canvas2D when text or style changes. */
+  text(
+    content: Ast | undefined,
+    form: string,
+    forms: { value?: Ast; digits: Ast; size: Ast; align: Ast; weight: Ast; mono: Ast; box: Ast },
+  ): number {
+    if (content === undefined || !isText(content)) {
+      throw new LispError(`The first argument of "${form}" must be a quoted text, as "FIRST LIGHT".`)
+    }
+    if (content.text.length > MAX_TEXT_LENGTH) {
+      throw new LispError(`The text of "${form}" exceeds ${MAX_TEXT_LENGTH} characters.`)
+    }
+    const entries: [string, Ast][] = [
+      ...(forms.value !== undefined ? ([['value', forms.value]] as [string, Ast][]) : []),
+      ['digits', forms.digits],
+      ['size', forms.size],
+      ['align', forms.align],
+      ['weight', forms.weight],
+      ['mono', forms.mono],
+      ['box', forms.box],
+    ]
+    for (const [word, expr] of entries) {
+      if (!this.isNumber(expr) || this.usesPlace(expr)) {
+        throw new LispError(`":${word}" of "${form}" must be a number that does not use the position.`)
+      }
+    }
+    const key = [
+      'text',
+      print(content),
+      forms.value === undefined ? 'none' : `val:${print(forms.value)}`,
+      print(forms.digits),
+      print(forms.size),
+      print(forms.align),
+      print(forms.weight),
+      print(forms.mono),
+      print(forms.box),
+    ].join(' ')
+    const index = this.place(key)
+    if (!this.texts.some((use) => use.key === key)) {
+      this.texts.push({
+        key,
+        index,
+        content: content.text,
+        ...(forms.value !== undefined ? { value: forms.value } : {}),
+        digits: forms.digits,
+        size: forms.size,
+        align: forms.align,
+        weight: forms.weight,
+        mono: forms.mono,
+        box: forms.box,
+      })
+    }
     return index
   }
 
@@ -319,7 +395,7 @@ class Compiler {
   }
 }
 
-export type LayerCompiler = Pick<Compiler, 'number' | 'layer' | 'texture' | 'model' | 'video'>
+export type LayerCompiler = Pick<Compiler, 'number' | 'layer' | 'texture' | 'model' | 'video' | 'text'>
 
 export const LAYER_NAMES: readonly string[] = Object.keys(LAYERS)
 
@@ -338,5 +414,13 @@ export function compilePicture(
   const compiler = new Compiler(scape, slots, images, options)
   const top = compiler.layer(root)
   const wgsl = [...compiler.functions, `fn root(p: vec2f) -> vec3f {\n  return ${top}(p).rgb;\n}`].join('\n\n')
-  return { wgsl, slots, images, models: compiler.models, videos: compiler.videos, missing: compiler.missing }
+  return {
+    wgsl,
+    slots,
+    images,
+    models: compiler.models,
+    videos: compiler.videos,
+    texts: compiler.texts,
+    missing: compiler.missing,
+  }
 }
