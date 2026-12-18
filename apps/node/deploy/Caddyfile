@@ -1,0 +1,11 @@
+{$XPS_NODE_DOMAIN} {
+  encode zstd gzip
+
+  request_body {
+    max_size 260MB
+  }
+
+  reverse_proxy xpscapes-node:4180 {
+    flush_interval -1
+  }
+}

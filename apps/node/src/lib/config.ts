@@ -19,6 +19,8 @@ export type NodeConfig = {
   readonly rateLimitPerMinute: number
   readonly tlsCertPath?: string
   readonly tlsKeyPath?: string
+  /** Path to the node's Ed25519 private key PEM; MUST reside outside `dataDir`. */
+  readonly nodeKeyPath?: string
 }
 
 export const DEFAULT_MAX_JSON_BYTES = 16 * 1024 * 1024
@@ -66,5 +68,6 @@ export function resolveNodeConfig(partial: Partial<NodeConfig> = {}): NodeConfig
       partial.rateLimitPerMinute ?? Number(process.env.XPS_NODE_RATE_LIMIT ?? DEFAULT_RATE_LIMIT_PER_MINUTE),
     tlsCertPath: partial.tlsCertPath ?? process.env.XPS_NODE_TLS_CERT,
     tlsKeyPath: partial.tlsKeyPath ?? process.env.XPS_NODE_TLS_KEY,
+    nodeKeyPath: partial.nodeKeyPath ?? process.env.XPS_NODE_KEY_PATH,
   }
 }

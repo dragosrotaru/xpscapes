@@ -1,0 +1,51 @@
+services:
+  xpscapes-node:
+    build:
+      context: ../../..
+      dockerfile: apps/node/Dockerfile
+    restart: unless-stopped
+    environment:
+      XPS_NODE_HOST: 0.0.0.0
+      XPS_NODE_PORT: 4180
+      XPS_NODE_DATA: /data
+      XPS_NODE_KEY_PATH: /keys/node-key.pem
+      XPS_NODE_ORIGIN: ${XPS_NODE_ORIGIN:?Set XPS_NODE_ORIGIN to https://<domain>}
+      XPS_NODE_PEERS: ${XPS_NODE_PEERS:-}
+      XPS_NODE_MIRROR_INTERVAL_SEC: ${XPS_NODE_MIRROR_INTERVAL_SEC:-300}
+      XPS_NODE_RATE_LIMIT: ${XPS_NODE_RATE_LIMIT:-120}
+    volumes:
+      - xpscapes_node_data:/data
+      - xpscapes_node_keys:/keys
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:4180/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - '80:80'
+      - '443:443'
+    environment:
+      XPS_NODE_DOMAIN: ${XPS_NODE_DOMAIN:?Set XPS_NODE_DOMAIN to your DNS hostname}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      xpscapes-node:
+        condition: service_healthy
+
+volumes:
+  xpscapes_node_data:
+  xpscapes_node_keys:
+  caddy_data:
+  caddy_config:

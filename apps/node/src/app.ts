@@ -17,6 +17,7 @@ import {
 import { GitHttpService } from './modules/git/_services/git-http.ts'
 import { IdentitiesRepo } from './modules/identities/_repo/identities-repo.ts'
 import { IdentitiesService } from './modules/identities/_services/identities-service.ts'
+import { OperatorService } from './modules/operator/_services/operator-service.ts'
 import { ReleasesRepo } from './modules/releases/_repo/releases-repo.ts'
 import { ReleasesService } from './modules/releases/_services/releases-service.ts'
 import { ReposRepo } from './modules/repos/_repo/repos-repo.ts'
@@ -29,6 +30,8 @@ export type RunningNode = {
   readonly origin: string
   readonly port: number
   readonly dataDir: string
+  readonly nodeKey: string
+  readonly publicKeySpkiBase64: string
   syncFromPeer(peerUrl: string, repoName: string): Promise<FederationSyncResult>
   syncAllFromPeer(peerUrl: string): Promise<FederationSyncAllResult>
   stop(): Promise<void>
@@ -90,6 +93,11 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     repos: reposService,
     releases: releasesService,
   })
+  const operatorService = new OperatorService({
+    dataDir: config.dataDir,
+    keyPath: config.nodeKeyPath,
+    identities: identitiesService,
+  })
   const writeLimiter = new WriteRateLimiter(config.rateLimitPerMinute)
   const startedAt = Date.now()
   const stats = { total: 0, writes: 0, rateLimited: 0, errors: 0 }
@@ -130,10 +138,14 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     }
 
     if (req.method === 'GET' && (pathname === '/api/v1/health' || pathname === '/health')) {
+      const opStmt = operatorService.getOperatorStatement()
       sendJson(res, 200, {
         ok: true,
         protocol: 'xpscapes-node@1',
         origin: resolvedOrigin,
+        nodeKey: operatorService.nodeKey,
+        publicKeySpkiBase64: operatorService.publicKeySpkiBase64,
+        operator: opStmt?.record.operator ?? null,
         capabilities: [
           'repos-meta',
           'release-single',
@@ -141,6 +153,8 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
           'expressions-multi-source',
           'repo-create-proof',
           'identity-vault-binding',
+          'node-identity-challenge',
+          'node-operator-statement',
         ],
         maxPackageBytes: config.maxPackageBytes,
         maxGitPushBytes: config.maxGitPushBytes,
@@ -149,6 +163,31 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
         maxClockSkewMs: config.maxClockSkewMs,
       })
       return
+    }
+
+    // Cryptographic node identity liveness challenge (proves live possession of `nodeKey`)
+    if (req.method === 'POST' && pathname === '/api/v1/challenge') {
+      const body = await readJsonBody(req, 4096)
+      const obj = body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : null
+      const nonce = typeof obj?.nonce === 'string' ? obj.nonce : ''
+      sendJson(res, 200, operatorService.challenge(nonce, resolvedOrigin))
+      return
+    }
+
+    // Operator statement (`xpscapes-node-operator@1`) binding this nodeKey to its human operator
+    if (pathname === '/api/v1/operator') {
+      if (req.method === 'GET') {
+        const stored = operatorService.getOperatorStatement()
+        if (!stored) throw new HttpError(404, 'No operator statement registered on this node.')
+        sendJson(res, 200, stored, 'public, max-age=60')
+        return
+      }
+      if (req.method === 'POST') {
+        const body = await readJsonBody(req, config.maxJsonBytes)
+        const stored = await operatorService.setOperatorStatement(body)
+        sendJson(res, 201, stored)
+        return
+      }
     }
 
     if (req.method === 'GET' && pathname === '/api/v1/metrics') {
@@ -451,6 +490,8 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     origin: resolvedOrigin,
     port: addr.port,
     dataDir: config.dataDir,
+    nodeKey: operatorService.nodeKey,
+    publicKeySpkiBase64: operatorService.publicKeySpkiBase64,
     syncFromPeer: (peerUrl, repoName) => federationService.syncRepoFromPeer(peerUrl, repoName),
     syncAllFromPeer: (peerUrl) => federationService.syncAllFromPeer(peerUrl),
     stop: () =>
