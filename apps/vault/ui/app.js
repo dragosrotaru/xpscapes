@@ -482,9 +482,8 @@ async function refreshVault() {
 
   if (lockStatus) {
     if (!data.initialized) {
-      lockStatus.textContent = data.hasLegacyPlaintextKey
-        ? 'Legacy plaintext vault key detected. Set a primary + independent recovery passphrase to encrypt and migrate it.'
-        : 'Not initialized yet. Create an encrypted vault keystore with a primary and an independent recovery passphrase.'
+      lockStatus.textContent =
+        'Not initialized yet. Create an encrypted vault keystore with a primary and an independent recovery passphrase.'
     } else if (isUnlocked) {
       lockStatus.textContent = `Unlocked via ${data.unlockedVia?.label ?? 'passphrase'} (${data.wraps.length} independent wraps, ${data.retiredKeyIds.length} retired key(s)).`
     } else {
@@ -609,11 +608,7 @@ document.getElementById('vault-setup-form')?.addEventListener('submit', async (e
     })
     vaultSessionToken = res.sessionToken ?? ''
     form.reset()
-    showToast(
-      res.migratedLegacyKey
-        ? 'Encrypted and migrated legacy vault keypair with 2 independent wraps.'
-        : 'Created encrypted PQ vault keystore with 2 independent wraps.',
-    )
+    showToast('Created encrypted PQ vault keystore with 2 independent wraps.')
     await refreshVault()
   } catch (err) {
     showToast(err.message)

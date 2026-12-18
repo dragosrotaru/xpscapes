@@ -51,7 +51,6 @@ type UnlockedVaultState = {
 export type VaultStatus = {
   readonly initialized: boolean
   readonly locked: boolean
-  readonly hasLegacyPlaintextKey: boolean
   readonly publicKey: SerializedVaultPublicKey | null
   readonly retiredKeyIds: readonly string[]
   readonly wraps: readonly PublicWrapSummary[]
@@ -139,7 +138,6 @@ export class LocalVaultService {
     return {
       initialized: Boolean(ks),
       locked: !this.unlocked,
-      hasLegacyPlaintextKey: this.repo.hasLegacyPlaintextKeyPair(),
       publicKey,
       retiredKeyIds: ks?.retiredKeyIds ?? [],
       wraps: ks ? summarizeWraps(ks) : [],
@@ -150,18 +148,16 @@ export class LocalVaultService {
 
   /**
    * Initializes the AEAD-encrypted PQ vault keystore with at least two independent unlock wraps
-   * (primary + recovery). Safely migrates and deletes any legacy plaintext `vault/keypair.json`.
+   * (primary + recovery).
    */
   setup(input: { primarySecret: string; recoverySecret: string; primaryLabel?: string; recoveryLabel?: string }): {
     sessionToken: string
-    migratedLegacyKey: boolean
     status: VaultStatus
   } {
     if (this.repo.readKeystore()) {
       throw new VaultHttpError(409, 'Vault keystore is already initialized. Unlock it instead.')
     }
-    const legacy = this.repo.readLegacyPlaintextKeyPair()
-    const current = legacy ?? generateVaultKeyPair('hybrid-mlkem1024-x25519@1')
+    const current = generateVaultKeyPair('hybrid-mlkem1024-x25519@1')
     let created
     try {
       created = createEncryptedKeystore({
@@ -178,9 +174,6 @@ export class LocalVaultService {
     }
 
     this.repo.saveKeystore(created.keystore)
-    if (legacy) {
-      this.repo.removeLegacyPlaintextKeyPair()
-    }
 
     this.lock()
     const sessionToken = randomBytes(32).toString('hex')
@@ -199,7 +192,6 @@ export class LocalVaultService {
     }
     return {
       sessionToken,
-      migratedLegacyKey: Boolean(legacy),
       status: this.status(),
     }
   }

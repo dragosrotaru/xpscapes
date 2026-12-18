@@ -87,10 +87,6 @@ export class LocalVaultRepo {
     return join(this.dir, 'public-key.json')
   }
 
-  private legacyKeyPairPath(): string {
-    return join(this.dir, 'keypair.json')
-  }
-
   readKeystore(): EncryptedVaultKeystore | null {
     return readJsonIfExists<EncryptedVaultKeystore>(this.keystorePath())
   }
@@ -105,23 +101,6 @@ export class LocalVaultRepo {
     if (pub) return pub
     const ks = this.readKeystore()
     return ks ? ks.publicKey : null
-  }
-
-  /** Detects an unencrypted legacy `vault/keypair.json` file left over from pre-Wave-3A runs. */
-  hasLegacyPlaintextKeyPair(): boolean {
-    return existsSync(this.legacyKeyPairPath())
-  }
-
-  readLegacyPlaintextKeyPair(): VaultKeyPair | null {
-    const raw = readJsonIfExists<KeystoreKeyPair>(this.legacyKeyPairPath())
-    if (!raw) return null
-    return deserializeKeyPair(raw)
-  }
-
-  removeLegacyPlaintextKeyPair(): void {
-    if (existsSync(this.legacyKeyPairPath())) {
-      rmSync(this.legacyKeyPairPath(), { force: true })
-    }
   }
 
   private blobPath(id: string): string {

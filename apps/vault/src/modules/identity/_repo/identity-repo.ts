@@ -41,9 +41,8 @@ function normalizeNodeList(defaultNode?: string, existing?: readonly string[]): 
 
 /**
  * Contract 1 shared `$XPSCAPES_HOME` store:
- * - Reads and writes `identity/keylog.json` and strict `identity/config.json` shared with `tooling/cli`.
- * - Falls back to legacy root `keylog.json` / `config.json` and `vault-config.json` when an identity
- *   is still being configured before `person` and an absolute `primaryKeyPath` are both present.
+ * Reads and writes `identity/keylog.json` and strict `identity/config.json` shared with `tooling/cli`,
+ * plus `vault-config.json` while a local identity is still being initialized.
  */
 export class IdentityRepo {
   readonly homeDir: string
@@ -68,19 +67,9 @@ export class IdentityRepo {
     return join(this.homeDir, 'vault-config.json')
   }
 
-  private get legacyConfigPath(): string {
-    return join(this.homeDir, 'config.json')
-  }
-
-  private get legacyKeylogPath(): string {
-    return join(this.homeDir, 'keylog.json')
-  }
-
   readConfig(): LocalIdentityConfig {
     const cli = readJsonIfExists<Partial<CliIdentityConfig>>(this.cliConfigPath)
-    const fallback =
-      readJsonIfExists<LocalIdentityConfig>(this.vaultConfigPath) ??
-      readJsonIfExists<LocalIdentityConfig>(this.legacyConfigPath)
+    const fallback = readJsonIfExists<LocalIdentityConfig>(this.vaultConfigPath)
 
     if (cli && typeof cli.person === 'string') {
       const nodes = Array.isArray(cli.nodes) ? cli.nodes.filter((n): n is string => typeof n === 'string') : []
@@ -132,9 +121,7 @@ export class IdentityRepo {
   }
 
   readKeylog(): WireLogEntry[] | null {
-    return (
-      readJsonIfExists<WireLogEntry[]>(this.cliKeylogPath) ?? readJsonIfExists<WireLogEntry[]>(this.legacyKeylogPath)
-    )
+    return readJsonIfExists<WireLogEntry[]>(this.cliKeylogPath)
   }
 
   saveKeylog(entries: readonly WireLogEntry[]): void {
