@@ -14,6 +14,7 @@ import {
   type Withdraw,
 } from '@xpscapes/protocol/people/records'
 import { decodeRecord } from '@xpscapes/protocol/record'
+import { fetchVaultNodeJson } from '../../../lib/node-fetch.ts'
 import { normalizeVaultNodeOrigin } from '../../../lib/node-url.ts'
 import { VaultHttpError } from '../../../lib/security.ts'
 import { decodeB64, encodeB64 } from '../../../lib/store.ts'
@@ -229,13 +230,13 @@ export class ContactsService {
     options?: { confirmKeyChange?: boolean; expectedPinHash?: string },
   ): Promise<StoredContact> {
     const clean = normalizeVaultNodeOrigin(nodeUrl)
-    const res = await fetch(`${clean}/api/v1/identities/${encodeURIComponent(person)}`)
-    if (!res.ok) throw new VaultHttpError(res.status, 'Could not fetch contact key log from node.')
-    const data = (await res.json()) as {
+    const { data } = await fetchVaultNodeJson<{
       log?: WireLogEntry[]
       vaultPublicKey?: SerializedVaultPublicKey
       vaultKeyBinding?: VaultKeyBinding
-    }
+    }>(`${clean}/api/v1/identities/${encodeURIComponent(person)}`, {
+      maxBytes: 2 * 1024 * 1024,
+    })
     if (!Array.isArray(data.log)) throw new VaultHttpError(502, 'Node returned malformed identity response.')
     return this.importContact({
       displayName,

@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { keyLine, verifyLog, type LogState } from '@xpscapes/protocol/keylog'
 import { evaluateHost } from '@xpscapes/scape-core/doctor'
 import { hasMacosFido2Support, resolveHostBinary, resolveSsh, resolveSshKeygen } from '../../../lib/host-bins.ts'
+import { fetchVaultNodeJson } from '../../../lib/node-fetch.ts'
 import { normalizeVaultNodeOrigin } from '../../../lib/node-url.ts'
 import { VaultHttpError } from '../../../lib/security.ts'
 import type { SignerAdapter } from '../../../lib/signer.ts'
@@ -190,14 +191,21 @@ export class IdentityService {
     const clean = normalizeVaultNodeOrigin(nodeUrl)
     const body: Record<string, unknown> = { log: loaded.wire }
     if (vaultKeyBinding) body.vaultKeyBinding = vaultKeyBinding
-    const res = await fetch(`${clean}/api/v1/identities`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+    const {
+      status,
+      ok,
+      data: payload,
+    } = await fetchVaultNodeJson<unknown>(`${clean}/api/v1/identities`, {
+      init: {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      },
+      maxBytes: 2 * 1024 * 1024,
+      allowNonOk: true,
     })
-    const payload = (await res.json()) as unknown
-    if (!res.ok) {
-      throw new VaultHttpError(res.status, `Node rejected identity registration: ${JSON.stringify(payload)}`)
+    if (!ok) {
+      throw new VaultHttpError(status, `Node rejected identity registration: ${JSON.stringify(payload)}`)
     }
     await this.updateConfig({ defaultNode: clean })
     return payload

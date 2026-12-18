@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { encodeRecord } from '@xpscapes/protocol/record'
 import {
   generateVaultKeyPair,
@@ -7,6 +7,7 @@ import {
   sealVaultObject,
   type VaultKeyPair,
 } from '@xpscapes/protocol/vault'
+import { fetchVaultNodeBytes, fetchVaultNodeJson } from '../../../lib/node-fetch.ts'
 import { normalizeVaultNodeOrigin } from '../../../lib/node-url.ts'
 import { VaultHttpError } from '../../../lib/security.ts'
 import { decodeB64, encodeB64 } from '../../../lib/store.ts'
@@ -39,6 +40,20 @@ import {
 } from '../_repo/vault-repo.ts'
 
 const VAULT_PUT_NAMESPACE = 'xpscapes-vault-put@1'
+const MAX_REMOTE_CIPHER_BYTES = 64 * 1024 * 1024
+const MAX_REMOTE_ENVELOPE_BYTES = 4 * 1024 * 1024
+
+function verifyVaultBlobDigest(expectedId: string, bytes: Uint8Array): void {
+  const match = /^(cipher1|env1):([0-9a-f]{64})$/.exec(expectedId)
+  if (!match) throw new VaultHttpError(400, 'Invalid vault blob ID.')
+  const actualHex = createHash('sha256').update(bytes).digest('hex')
+  if (actualHex !== match[2]) {
+    throw new VaultHttpError(
+      502,
+      `Node returned tampered vault blob for ${expectedId} (expected SHA-256 ${match[2]}, got ${actualHex}).`,
+    )
+  }
+}
 
 type UnlockedVaultState = {
   masterKey: Buffer
@@ -471,15 +486,19 @@ export class LocalVaultService {
     if ((!cipherBlob || !envBlob) && input.nodeUrl) {
       const clean = normalizeVaultNodeOrigin(input.nodeUrl)
       if (!cipherBlob) {
-        const res = await fetch(`${clean}/api/v1/vault/${encodeURIComponent(ciphertextId)}`)
-        if (!res.ok) throw new VaultHttpError(res.status, 'Could not fetch ciphertext blob from node.')
-        cipherBlob = new Uint8Array(await res.arrayBuffer())
+        const { bytes } = await fetchVaultNodeBytes(`${clean}/api/v1/vault/${encodeURIComponent(ciphertextId)}`, {
+          maxBytes: MAX_REMOTE_CIPHER_BYTES,
+        })
+        verifyVaultBlobDigest(ciphertextId, bytes)
+        cipherBlob = bytes
         this.repo.saveBlob(ciphertextId, cipherBlob)
       }
       if (!envBlob) {
-        const res = await fetch(`${clean}/api/v1/vault/${encodeURIComponent(envelopeId)}`)
-        if (!res.ok) throw new VaultHttpError(res.status, 'Could not fetch key envelope from node.')
-        envBlob = new Uint8Array(await res.arrayBuffer())
+        const { bytes } = await fetchVaultNodeBytes(`${clean}/api/v1/vault/${encodeURIComponent(envelopeId)}`, {
+          maxBytes: MAX_REMOTE_ENVELOPE_BYTES,
+        })
+        verifyVaultBlobDigest(envelopeId, bytes)
+        envBlob = bytes
         this.repo.saveBlob(envelopeId, envBlob)
       }
     }
@@ -625,9 +644,9 @@ export class LocalVaultService {
     if (!cipherBlob || !envBlob) throw new VaultHttpError(404, 'Encrypted blobs missing locally.')
 
     const clean = normalizeVaultNodeOrigin(input.nodeUrl)
-    const healthRes = await fetch(`${clean}/api/v1/health`)
-    if (!healthRes.ok) throw new VaultHttpError(502, 'Could not reach node /api/v1/health.')
-    const health = (await healthRes.json()) as { origin?: string }
+    const { data: health } = await fetchVaultNodeJson<{ origin?: string }>(`${clean}/api/v1/health`, {
+      maxBytes: 256 * 1024,
+    })
     if (typeof health.origin === 'string' && normalizeVaultNodeOrigin(health.origin) !== clean) {
       throw new VaultHttpError(
         502,
@@ -665,14 +684,22 @@ export class LocalVaultService {
       [item.ciphertextId, cipherBlob],
       [item.envelopeId, envBlob],
     ] as const) {
-      const putRes = await fetch(`${clean}/api/v1/vault/${encodeURIComponent(id)}`, {
-        method: 'PUT',
-        headers: { 'X-XP-Auth': authHeader },
-        body: Buffer.from(blob),
+      const {
+        ok,
+        status: uploadStatus,
+        bytes,
+      } = await fetchVaultNodeBytes(`${clean}/api/v1/vault/${encodeURIComponent(id)}`, {
+        init: {
+          method: 'PUT',
+          headers: { 'X-XP-Auth': authHeader },
+          body: Buffer.from(blob),
+        },
+        maxBytes: 64 * 1024,
+        allowNonOk: true,
       })
-      if (!putRes.ok) {
-        const errText = await putRes.text()
-        throw new VaultHttpError(putRes.status, `Node rejected vault blob ${id}: ${errText}`)
+      if (!ok) {
+        const errText = new TextDecoder().decode(bytes)
+        throw new VaultHttpError(uploadStatus, `Node rejected vault blob ${id}: ${errText}`)
       }
     }
 
