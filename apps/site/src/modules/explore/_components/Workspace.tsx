@@ -1,5 +1,6 @@
 'use client'
 import { useEffect, useState, useRef } from 'react'
+import { SaveVersion } from './Drafts'
 import { Assistant } from './Assistant'
 import { ExpressionForm, MediaForm } from './Create'
 import { Records } from './Records'
@@ -14,9 +15,11 @@ import s from './Inspect.module.css'
 
 type Props = {
   original: Inspection
-  source: Selection & { created?: boolean; listing?: Release; part?: ListedPart }
+  source: Selection & { created?: boolean; restored?: string; listing?: Release; part?: ListedPart }
   play: (value: Selection) => void
-  changed: (value: boolean) => void
+  changed: (value: boolean, id?: string) => void
+  saved: (id: string) => void
+  stored: ReadonlySet<string>
 }
 type Revision = Awaited<ReturnType<typeof change>>
 type Freshness = NonNullable<Inspection['approval']>['freshness']
@@ -352,7 +355,7 @@ function Screens({ view }: { view: Inspection }) {
   )
 }
 
-export function Workspace({ source, original, play, changed }: Props) {
+export function Workspace({ source, original, play, changed, saved, stored }: Props) {
   const [base, verify] = useState(original)
   const [evidence, saveEvidence] = useState(source)
   const [revisions, update] = useState<Inspection[]>([])
@@ -384,7 +387,7 @@ export function Workspace({ source, original, play, changed }: Props) {
     clear()
     show(undefined)
     update(history)
-    changed(!!source.created || history.length > 0)
+    changed(!!source.created || !!source.restored || history.length > 0, (history.at(-1) ?? base).id)
     move()
   }
   const current = { file: view.file, pin: view.id }
@@ -412,7 +415,20 @@ export function Workspace({ source, original, play, changed }: Props) {
   const local = !!source.created
   const approved = !!view.approval
   return (
-    <div className={s.workspace} data-workspace ref={focus} tabIndex={-1}>
+    <div
+      className={s.workspace}
+      data-workspace
+      ref={focus}
+      tabIndex={-1}
+      onInputCapture={(event) => {
+        const input = event.target
+        if (
+          (input instanceof HTMLTextAreaElement || (input instanceof HTMLInputElement && input.type === 'text')) &&
+          !input.closest('[data-save]')
+        )
+          changed(true)
+      }}
+    >
       <div className={s.top}>
         <div>
           <div className={s.kicker}>
@@ -422,7 +438,9 @@ export function Workspace({ source, original, play, changed }: Props) {
                 ? 'Edited copy · Unsigned'
                 : approved
                   ? 'Original · Approval checked'
-                  : 'Original · Owner not verified'}
+                  : source.restored
+                    ? 'Reopened draft · Owner not verified'
+                    : 'Original · Owner not verified'}
           </div>
           <h2>
             <bdi>{content?.title ?? view.file.name}</bdi>
@@ -448,10 +466,12 @@ export function Workspace({ source, original, play, changed }: Props) {
             <button
               className={s.action}
               onClick={() =>
-                download(asFile(view.file, local ? 'draft.scape' : edited ? 'copy.scape' : 'source.scape'))
+                download(
+                  asFile(view.file, local || source.restored ? 'draft.scape' : edited ? 'copy.scape' : 'source.scape'),
+                )
               }
             >
-              {local ? 'Download draft' : edited ? 'Download copy' : 'Download original'}{' '}
+              {local || source.restored ? 'Download draft' : edited ? 'Download copy' : 'Download original'}{' '}
               <Icon name="download" size={16} />
             </button>
             {edited && (
@@ -463,6 +483,16 @@ export function Workspace({ source, original, play, changed }: Props) {
           </div>
         )}
       </div>
+      {!proposal && (
+        <SaveVersion
+          key={'save-' + view.id}
+          id={view.id}
+          file={view.file}
+          title={source.restored || content?.title}
+          onSave={saved}
+          stored={stored.has(view.id)}
+        />
+      )}
       {!edited && source.part && (
         <div className={s.notice}>
           <p>
@@ -480,7 +510,7 @@ export function Workspace({ source, original, play, changed }: Props) {
           play={play}
           cancel={() => {
             show(undefined)
-            changed(local || edited)
+            changed(local || !!source.restored || edited, view.id)
             move()
           }}
         />

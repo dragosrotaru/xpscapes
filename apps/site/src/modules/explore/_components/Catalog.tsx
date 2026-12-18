@@ -3,6 +3,9 @@ import { useRef, useState } from 'react'
 import { Icon } from '@/app/Icons'
 import { Player, type Selection } from '@/modules/player/_components/Player'
 import type { Release, ListedPart } from '../_services/catalog'
+import { Drafts } from './Drafts'
+import { loadDraft, storageMessage } from '../_repo/drafts'
+import type { DraftInfo } from '../_domain/drafts'
 import { Create } from './Create'
 import type { Draft, Inspection } from '../_services/inspect'
 import Explorer from './Explorer'
@@ -12,15 +15,34 @@ import { useInspection } from './useInspection'
 import { Workspace } from './Workspace'
 import s from './Inspect.module.css'
 
-type LocalOrNode = Selection & { created?: boolean; listing?: Release; part?: ListedPart }
-type Start = LocalOrNode | 'iris' | { draft: Draft } | { recovered: Recovered }
+type LocalOrNode = Selection & { created?: boolean; restored?: string; listing?: Release; part?: ListedPart }
+type Start = LocalOrNode | { saved: DraftInfo } | 'iris' | { draft: Draft } | { recovered: Recovered }
 type Session = { key: number; start: LocalOrNode; original: Inspection }
 
 export function Catalog() {
   const [player, play] = useState<Selection>()
   const [session, setSession] = useState<Session>()
   const [creating, form] = useState(false)
-  const [dirty, changed] = useState(false)
+  const [work, mark] = useState<string>()
+  const [saved, remember] = useState(() => new Set<string>())
+  const [revision, refresh] = useState(0)
+  const edits = useRef(0)
+  const dirty = !!work && !saved.has(work)
+  function changed(modified: boolean, id?: string) {
+    edits.current++
+    mark(modified ? (id ?? 'uncommitted') : undefined)
+  }
+  function savedVersion(id: string) {
+    remember((previous) => new Set(previous).add(id))
+    refresh((n) => n + 1)
+  }
+  function removedVersion(id: string) {
+    remember((previous) => {
+      const next = new Set(previous)
+      next.delete(id)
+      return next
+    })
+  }
   const [replace, ask] = useState<Start>()
   const [loading, sample] = useState(false)
   const [message, warn] = useState('')
@@ -41,11 +63,19 @@ export function Catalog() {
   async function read(request: Start) {
     cancel()
     const current = selection.current
+    const before = edits.current
     function opened(source: LocalOrNode, original: Inspection) {
       if (current !== selection.current) return
+      // A slow file read must not replace an edit made after the visitor chose to open it.
+      if (edits.current !== before) {
+        ask(request)
+        focus()
+        return
+      }
       form(false)
+      if (source.restored) savedVersion(original.id)
       setSession({ key: current, start: source, original })
-      changed(!!source.created)
+      changed(!!source.created || !!source.restored, original.id)
       requestAnimationFrame(() =>
         panel.current?.querySelector<HTMLElement>('[data-workspace]')?.scrollIntoView({ block: 'start' }),
       )
@@ -61,7 +91,17 @@ export function Catalog() {
       return
     }
     let source: LocalOrNode
-    if (request === 'iris') {
+    if (typeof request !== 'string' && 'saved' in request) {
+      sample(true)
+      try {
+        source = await loadDraft(request.saved)
+      } catch (cause) {
+        if (current === selection.current) warn(storageMessage(cause))
+        return
+      } finally {
+        if (current === selection.current) sample(false)
+      }
+    } else if (request === 'iris') {
       sample(true)
       try {
         const { archive, iris } = await import('../../docs/_domain/iris')
@@ -127,8 +167,10 @@ export function Catalog() {
           </a>
         </div>
         <p className={s.hint}>
-          Start a Scape or open an existing one. Your edits stay in this tab. Download your copy before you close it.
+          Start a Scape or open an existing one. Save a version in this browser or download a copy before closing the
+          tab.
         </p>
+        <Drafts open={(info) => requestFile({ saved: info })} revision={revision} onRemove={removedVersion} />
         {creating && (
           <Create
             submit={(draft) => requestFile({ draft })}
@@ -153,7 +195,7 @@ export function Catalog() {
                 Recovered release <code>{replace.recovered.source.listing.id}</code>
               </p>
             )}
-            <p>Opening another Scape will close your edited copy. Download it first if you want to keep it.</p>
+            <p>Opening another Scape closes this copy. Keep your changes and save or download this version first.</p>
             <div className={s.actions}>
               <button onClick={cancel}>Keep editing</button>
               <button onClick={() => void read(replace)}>Open another Scape</button>
@@ -167,6 +209,8 @@ export function Catalog() {
             source={session.start}
             play={play}
             changed={changed}
+            saved={savedVersion}
+            stored={saved}
           />
         )}
       </div>

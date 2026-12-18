@@ -17,7 +17,7 @@ export function Create({ submit, close, busy }: { submit: (draft: Draft) => void
       }}
     >
       <h3>New Scape</h3>
-      <p>Start a package in this tab. Download it to keep it. This creates no account or Git branch.</p>
+      <p>Start a package in this tab. Save or download it to keep it. This creates no account or Git branch.</p>
       <fieldset className={s.scope}>
         <legend>What would you like to start with?</legend>
         <label>

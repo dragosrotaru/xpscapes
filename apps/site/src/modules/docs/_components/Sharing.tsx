@@ -219,7 +219,8 @@ JS`}
       </p>
       <p>
         If you like the result, select <strong>Keep change</strong>. The controls come from the expression you kept. You
-        can add another part or change a control. Choose <strong>Download draft</strong> before closing the tab.
+        can add another part or change a control. Before closing the tab, save the version in this browser or choose{' '}
+        <strong>Download draft</strong> for a separate file.
       </p>
       <h3>Use your own AI to propose an edit</h3>
       <p>

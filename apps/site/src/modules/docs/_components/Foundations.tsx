@@ -49,8 +49,15 @@ export function Overview() {
           rings and the level of the instrument.
         </p>
         <p>
-          Close the preview. Choose <strong>Keep change</strong>, then <strong>Download draft</strong>. This saves a
-          portable file. Creating a Git branch and publishing a release are separate steps.
+          Close the preview and choose <strong>Keep change</strong>. To come back later, open{' '}
+          <strong>Save on this device</strong>. Name this version and choose <strong>Save version</strong>. Open{' '}
+          <strong>Saved drafts</strong> in the same browser to find it. If you change the files and save again, both
+          versions stay available.
+        </p>
+        <p>
+          Anyone who uses this browser profile can read those drafts. Clearing site data removes them. Use{' '}
+          <strong>Download draft</strong> to keep a portable backup. Creating a Git branch and publishing a release are
+          separate steps.
         </p>
       </details>
     </>
