@@ -395,6 +395,20 @@
             <pre id="vault-opened" class="mono-box hidden"></pre>
           </article>
         </div>
+
+        <article class="card">
+          <h2>Local Verified Home Backups</h2>
+          <p class="muted">
+            Create a private SHA-256 verified snapshot of your identity log, contacts, checkpoints, inbox, and encrypted
+            PQ keystore. Never copies SSH private keys or unencrypted vault secrets.
+          </p>
+          <div class="row">
+            <button type="button" id="create-backup-btn" class="btn primary">Create Verified Backup</button>
+            <button type="button" id="refresh-backups-btn" class="btn">Refresh Snapshots</button>
+          </div>
+          <div id="backups-dir-note" class="muted mono"></div>
+          <div id="backups-list" class="list"></div>
+        </article>
       </section>
     </main>
 

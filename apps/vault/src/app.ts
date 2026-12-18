@@ -13,6 +13,11 @@ import {
 } from './lib/security.ts'
 import { opensshSigner, type SignerAdapter } from './lib/signer.ts'
 import { ensurePrivateDir, resolveXpsHome } from './lib/store.ts'
+import {
+  createManagedVaultBackup,
+  listManagedVaultBackups,
+  verifyManagedVaultBackup,
+} from './modules/backup/_services/backup-service.ts'
 import { computeMeetPinHash, computeVaultKeyBindingId, encodeMeetUri } from './modules/contacts/_domain/meet-uri.ts'
 import { ContactsRepo } from './modules/contacts/_repo/contacts-repo.ts'
 import { ContactsService } from './modules/contacts/_services/contacts-service.ts'
@@ -772,6 +777,21 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
         nodeUrl: String(body.nodeUrl ?? ''),
       })
       sendVaultJson(res, 200, synced)
+      return
+    }
+
+    // Verified local home snapshots (stored inside $XPSCAPES_HOME/backups/, excluded from recursion)
+    if (req.method === 'GET' && pathname === '/api/backup/list') {
+      sendVaultJson(res, 200, listManagedVaultBackups(homeDir))
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/backup/create') {
+      sendVaultJson(res, 201, createManagedVaultBackup(homeDir))
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/backup/verify') {
+      const body = await readVaultJsonBody(req)
+      sendVaultJson(res, 200, verifyManagedVaultBackup(homeDir, String(body.name ?? '')))
       return
     }
 

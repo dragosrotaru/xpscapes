@@ -1384,6 +1384,72 @@ document.getElementById('publish-scape-form')?.addEventListener('submit', async 
   }
 })
 
+async function refreshBackups() {
+  const listEl = document.getElementById('backups-list')
+  const dirNote = document.getElementById('backups-dir-note')
+  if (!listEl) return
+  try {
+    const data = await api('/api/backup/list')
+    if (dirNote) {
+      dirNote.textContent = `Backup folder: ${data.backupsDir} · Restore while stopped: node apps/vault/src/tools/backup.ts restore <backupDir> <targetHomeDir>`
+    }
+    listEl.replaceChildren()
+    const backups = data.backups ?? []
+    if (!backups.length) {
+      const empty = document.createElement('div')
+      empty.className = 'muted'
+      empty.textContent = 'No local backup snapshots yet.'
+      listEl.append(empty)
+      return
+    }
+    for (const snap of backups) {
+      const div = document.createElement('div')
+      div.className = 'item'
+      const title = document.createElement('div')
+      title.className = 'item-title'
+      title.textContent = `${snap.name} · ${snap.ok ? 'SHA-256 VERIFIED' : 'INTEGRITY ERROR'}`
+      const meta = document.createElement('div')
+      meta.className = 'muted'
+      meta.textContent = `${snap.fileCount} files · ${snap.totalBytes} bytes · keystore ${snap.encryptedKeystoreVerified ? 'AEAD verified' : 'not initialized'}`
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'btn accent'
+      btn.textContent = 'Verify SHA-256'
+      btn.addEventListener('click', async () => {
+        try {
+          const res = await api('/api/backup/verify', { method: 'POST', body: JSON.stringify({ name: snap.name }) })
+          showToast(
+            res.ok
+              ? `Verified ${res.name} (${res.fileCount} files, SHA-256 intact).`
+              : `Verification failed for ${res.name}: ${(res.errors ?? []).join('; ')}`,
+          )
+          await refreshBackups()
+        } catch (err) {
+          showToast(err.message)
+        }
+      })
+      div.append(title, meta, btn)
+      listEl.append(div)
+    }
+  } catch {
+    // Ignore transient load error
+  }
+}
+
+document.getElementById('create-backup-btn')?.addEventListener('click', async () => {
+  try {
+    const res = await api('/api/backup/create', { method: 'POST', body: '{}' })
+    showToast(`Created verified backup ${res.name} (${res.manifest.fileCount} files).`)
+    await refreshBackups()
+  } catch (err) {
+    showToast(err.message)
+  }
+})
+
+document.getElementById('refresh-backups-btn')?.addEventListener('click', () => {
+  void refreshBackups()
+})
+
 void Promise.all([
   refreshIdentity(),
   refreshCheckpoints(),
@@ -1392,4 +1458,5 @@ void Promise.all([
   refreshContacts(),
   refreshInbox(),
   refreshVault(),
+  refreshBackups(),
 ])

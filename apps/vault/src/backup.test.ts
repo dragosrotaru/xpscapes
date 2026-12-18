@@ -147,6 +147,77 @@ describe('Vault Home SHA-256 verified backup & restore (encrypted keystore + zer
     expect(opened.plaintextText).toBe('survives device migration')
   })
 
+  it('exposes managed local backup create/list/verify HTTP routes without recursion and blocks traversal', async () => {
+    expect(vaultA).not.toBeNull()
+    const app = vaultA!
+
+    // Initial list before any managed snapshot exists
+    const initialListRes = await fetch(`${app.url}/api/backup/list`)
+    expect(initialListRes.status).toBe(200)
+    const initialList = (await initialListRes.json()) as { backupsDir: string; backups: unknown[] }
+    expect(initialList.backups).toEqual([])
+
+    // Create first managed snapshot via HTTP API
+    const create1Res = await authedPost(app, '/api/backup/create', {})
+    expect(create1Res.status).toBe(201)
+    const snap1 = (await create1Res.json()) as {
+      name: string
+      path: string
+      manifest: { fileCount: number; files: Array<{ path: string }>; encryptedKeystoreVerified: boolean }
+      verified: { ok: boolean }
+    }
+    expect(snap1.verified.ok).toBe(true)
+    expect(snap1.manifest.encryptedKeystoreVerified).toBe(true)
+    expect(snap1.manifest.files.some((f) => f.path.startsWith('backups/'))).toBe(false)
+
+    // Create second managed snapshot — MUST NOT recursively copy snap1!
+    const create2Res = await authedPost(app, '/api/backup/create', {})
+    expect(create2Res.status).toBe(201)
+    const snap2 = (await create2Res.json()) as {
+      name: string
+      manifest: { fileCount: number; files: Array<{ path: string }> }
+    }
+    expect(snap2.name).not.toBe(snap1.name)
+    expect(snap2.manifest.fileCount).toBe(snap1.manifest.fileCount)
+    expect(snap2.manifest.files.some((f) => f.path.startsWith('backups/'))).toBe(false)
+
+    // List shows both verified snapshots
+    const listRes = await fetch(`${app.url}/api/backup/list`)
+    expect(listRes.status).toBe(200)
+    const listed = (await listRes.json()) as { backups: Array<{ name: string; ok: boolean }> }
+    expect(listed.backups.length).toBe(2)
+    expect(listed.backups.every((b) => b.ok)).toBe(true)
+
+    // Explicit verify route passes for real snapshot, 404 for unknown, 400 for path traversal
+    const verifyOkRes = await authedPost(app, '/api/backup/verify', { name: snap1.name })
+    expect(verifyOkRes.status).toBe(200)
+    expect(((await verifyOkRes.json()) as { ok: boolean }).ok).toBe(true)
+
+    const verifyMissingRes = await authedPost(app, '/api/backup/verify', { name: 'vault-backup-nonexistent' })
+    expect(verifyMissingRes.status).toBe(404)
+
+    const verifyTraversalRes = await authedPost(app, '/api/backup/verify', { name: '../vault' })
+    expect(verifyTraversalRes.status).toBe(400)
+
+    const verifyEmptyRes = await authedPost(app, '/api/backup/verify', { name: '' })
+    expect(verifyEmptyRes.status).toBe(400)
+
+    // Tampering inside a managed snapshot surfaces ok: false via both /verify and /list
+    const managedKeystore = join(snap1.path, 'home', 'vault', 'keystore.v1.json')
+    writeFileSync(managedKeystore, `${readFileSync(managedKeystore, 'utf8')} `)
+    const verifyBadRes = await authedPost(app, '/api/backup/verify', { name: snap1.name })
+    expect(verifyBadRes.status).toBe(200)
+    const verifyBad = (await verifyBadRes.json()) as { ok: boolean; errors: string[] }
+    expect(verifyBad.ok).toBe(false)
+    expect(verifyBad.errors.some((e) => e.includes('SHA-256 mismatch'))).toBe(true)
+
+    const listAfterTamper = (await (await fetch(`${app.url}/api/backup/list`)).json()) as {
+      backups: Array<{ name: string; ok: boolean }>
+    }
+    expect(listAfterTamper.backups.find((b) => b.name === snap1.name)?.ok).toBe(false)
+    expect(listAfterTamper.backups.find((b) => b.name === snap2.name)?.ok).toBe(true)
+  })
+
   it('refuses to back up raw SSH/PEM private key files accidentally placed inside $XPSCAPES_HOME', () => {
     const poisonedHome = join(workDir, 'poisoned-home')
     mkdirSync(join(poisonedHome, 'identity'), { recursive: true })

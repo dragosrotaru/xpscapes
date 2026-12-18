@@ -1,6 +1,7 @@
-import { createHash } from 'node:crypto'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import { VaultHttpError } from '../../../lib/security.ts'
 import { ensurePrivateDir, writePrivateJsonAtomic } from '../../../lib/store.ts'
 import { VAULT_KEYSTORE_FORMAT } from '../../vault/_domain/keystore.ts'
 
@@ -323,4 +324,118 @@ export function restoreVaultBackup(
   }
 
   return checked
+}
+
+const SAFE_SNAPSHOT_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
+
+export type ManagedVaultBackupSummary = {
+  readonly name: string
+  readonly path: string
+  readonly createdAt: string | null
+  readonly ok: boolean
+  readonly fileCount: number
+  readonly totalBytes: number
+  readonly encryptedKeystoreVerified: boolean
+  readonly errors: readonly string[]
+}
+
+export type ManagedVaultBackupList = {
+  readonly backupsDir: string
+  readonly backups: readonly ManagedVaultBackupSummary[]
+}
+
+export type ManagedVaultBackupCreated = {
+  readonly name: string
+  readonly path: string
+  readonly manifest: VaultBackupManifest
+  readonly verified: VaultBackupVerifyResult
+}
+
+export type ManagedVaultBackupVerifyReport = VaultBackupVerifyResult & {
+  readonly name: string
+  readonly path: string
+}
+
+export function managedBackupsRoot(homeDir: string): string {
+  return join(resolve(homeDir), 'backups')
+}
+
+function resolveManagedBackupDir(homeDir: string, name: string): { name: string; dir: string } {
+  const trimmed = name.trim()
+  if (!SAFE_SNAPSHOT_NAME_RE.test(trimmed) || trimmed.includes('..')) {
+    throw new VaultHttpError(400, 'Invalid backup snapshot name.')
+  }
+  const root = managedBackupsRoot(homeDir)
+  const dir = resolve(root, trimmed)
+  if (!dir.startsWith(`${root}${sep}`)) {
+    throw new VaultHttpError(400, 'Backup snapshot name escapes backups directory.')
+  }
+  return { name: trimmed, dir }
+}
+
+function readBackupCreatedAt(backupDir: string): string | null {
+  const manifestPath = join(backupDir, 'manifest.json')
+  if (!existsSync(manifestPath)) return null
+  try {
+    const parsed = JSON.parse(readFileSync(manifestPath, 'utf8')) as { createdAt?: unknown }
+    return typeof parsed.createdAt === 'string' ? parsed.createdAt : null
+  } catch {
+    return null
+  }
+}
+
+/** Creates a verified local snapshot inside `$XPSCAPES_HOME/backups/` (excluded from `PERSISTENT_DIRS` recursion). */
+export function createManagedVaultBackup(homeDir: string): ManagedVaultBackupCreated {
+  const backupsDir = managedBackupsRoot(homeDir)
+  ensurePrivateDir(backupsDir)
+  const stamp = new Date()
+    .toISOString()
+    .replace(/[-:]/g, '')
+    .replace(/\.\d+Z$/, '')
+    .replace('T', '-')
+  const name = `vault-backup-${stamp}-${randomBytes(4).toString('hex')}`
+  const { dir } = resolveManagedBackupDir(homeDir, name)
+  const manifest = createVaultBackup(homeDir, dir)
+  const verified = verifyVaultBackup(dir)
+  if (!verified.ok) {
+    throw new VaultHttpError(500, `Created backup failed self-verification: ${verified.errors.join('; ')}`)
+  }
+  return { name, path: dir, manifest, verified }
+}
+
+/** Lists and SHA-256 verifies all managed snapshots inside `$XPSCAPES_HOME/backups/`. */
+export function listManagedVaultBackups(homeDir: string): ManagedVaultBackupList {
+  const backupsDir = managedBackupsRoot(homeDir)
+  if (!existsSync(backupsDir)) {
+    return { backupsDir, backups: [] }
+  }
+  const backups: ManagedVaultBackupSummary[] = []
+  for (const entry of readdirSync(backupsDir, { withFileTypes: true })) {
+    if (entry.isSymbolicLink() || !entry.isDirectory()) continue
+    if (!SAFE_SNAPSHOT_NAME_RE.test(entry.name) || entry.name.includes('..')) continue
+    const dir = join(backupsDir, entry.name)
+    const verified = verifyVaultBackup(dir)
+    backups.push({
+      name: entry.name,
+      path: dir,
+      createdAt: readBackupCreatedAt(dir),
+      ...verified,
+    })
+  }
+  backups.sort((a, b) => {
+    const ka = a.createdAt ?? a.name
+    const kb = b.createdAt ?? b.name
+    return ka < kb ? 1 : ka > kb ? -1 : 0
+  })
+  return { backupsDir, backups }
+}
+
+/** Verifies one named managed snapshot inside `$XPSCAPES_HOME/backups/`. */
+export function verifyManagedVaultBackup(homeDir: string, name: string): ManagedVaultBackupVerifyReport {
+  const { name: safeName, dir } = resolveManagedBackupDir(homeDir, name)
+  if (!existsSync(dir) || lstatSync(dir).isSymbolicLink() || !statSync(dir).isDirectory()) {
+    throw new VaultHttpError(404, `Backup snapshot not found: ${safeName}`)
+  }
+  const result = verifyVaultBackup(dir)
+  return { name: safeName, path: dir, ...result }
 }
