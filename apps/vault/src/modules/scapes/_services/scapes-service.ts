@@ -1,3 +1,4 @@
+import { readVaultCatalog } from '../../../lib/node-catalog.ts'
 import { MAX_PROOF, openRelease } from '@xpscapes/scape-core/proof'
 import { header } from '@xpscapes/scape-core/scape/header'
 import { normalizeVaultNodeOrigin, validateRemoteArtifactUrl } from '../../../lib/node-url.ts'
@@ -56,10 +57,7 @@ export class ScapesService {
   }
 
   async browseNodeCatalog(nodeUrl: string): Promise<unknown> {
-    const clean = normalizeVaultNodeOrigin(nodeUrl)
-    const res = await fetch(`${clean}/api/v1/catalog`)
-    if (!res.ok) throw new VaultHttpError(res.status, 'Failed to fetch catalog from node.')
-    return res.json()
+    return readVaultCatalog(nodeUrl)
   }
 
   async browseNodeExpressions(nodeUrl: string, repo?: string): Promise<unknown> {

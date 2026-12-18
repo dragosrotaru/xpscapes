@@ -8,6 +8,7 @@ import { nodeApi, NodeHttpError } from '@xpscapes/protocol/node/public-api'
 import { compareLogs, verifyLog, type LogState } from '@xpscapes/protocol/keylog'
 import { venueStatus, MAX_VENUE_HISTORY } from '@xpscapes/protocol/people/venue'
 import { choose } from '@xpscapes/protocol/people/attention'
+import { readVaultCatalog } from '../../../lib/node-catalog.ts'
 import { normalizeVaultNodeOrigin } from '../../../lib/node-url.ts'
 import { VaultHttpError } from '../../../lib/security.ts'
 import type { ContactsRepo } from '../../contacts/_repo/contacts-repo.ts'
@@ -384,31 +385,22 @@ export class InboxService {
 
   /** Pulls latest Scape releases from a node catalog into the local inbox without reporting reads back. */
   async pullFromNode(nodeUrl: string): Promise<{ added: number; total: number }> {
-    const clean = normalizeVaultNodeOrigin(nodeUrl)
-    const res = await fetch(`${clean}/api/v1/catalog`)
-    if (!res.ok) throw new VaultHttpError(res.status, 'Could not fetch node catalog.')
-    const catalog = (await res.json()) as {
-      repos?: {
-        name: string
-        owner: string
-        latest: {
-          id: string
-          title: string
-          manifest: string
-          scapeUrl: string
-          proofUrl: string
-          trustUrl: string
-          publishedAt: string
-        } | null
-      }[]
-    }
+    const catalog = await readVaultCatalog(nodeUrl)
     const contactSet = new Set(this.contacts.listContacts().map((c) => c.person))
     const existing = new Map(this.repo.readOffers().map((o) => [o.id, o]))
     let added = 0
-    for (const repo of catalog.repos ?? []) {
+    for (const repo of catalog.repos) {
       if (!repo.latest) continue
+      // Keep the first local receipt and source, even if another node advertises the same ID.
+      const prior = existing.get(repo.latest.id)
+      if (prior) {
+        if (prior.nodeUrl && prior.author === repo.owner && (prior.route === 'follow' || prior.route === 'showcase')) {
+          existing.set(prior.id, { ...prior, route: contactSet.has(prior.author) ? 'follow' : 'showcase' })
+        }
+        continue
+      }
       const route = contactSet.has(repo.owner) ? 'follow' : 'showcase'
-      if (!existing.has(repo.latest.id)) added += 1
+      added += 1
       existing.set(repo.latest.id, {
         id: repo.latest.id,
         author: repo.owner,
@@ -418,10 +410,10 @@ export class InboxService {
         same: repo.latest.manifest,
         title: repo.latest.title,
         repo: repo.name,
-        nodeUrl: clean,
-        scapeUrl: `${clean}${repo.latest.scapeUrl}`,
-        proofUrl: `${clean}${repo.latest.proofUrl}`,
-        trustUrl: `${clean}${repo.latest.trustUrl}`,
+        nodeUrl: catalog.origin,
+        scapeUrl: repo.latest.scapeUrl,
+        proofUrl: repo.latest.proofUrl,
+        trustUrl: repo.latest.trustUrl,
       })
     }
     const merged = [...existing.values()]

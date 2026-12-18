@@ -408,7 +408,9 @@ function renderOfferList(targetId, items) {
     title.textContent = item.title ?? item.id.slice(0, 22)
     const meta = document.createElement('div')
     meta.className = 'muted'
-    meta.textContent = `By ${item.authorName} · via ${item.route}`
+    meta.textContent = item.nodeUrl
+      ? `The node lists ${item.authorName} as the author. Vault has not confirmed this.`
+      : `By ${item.authorName} · via ${item.route}`
     const muteBtn = document.createElement('button')
     muteBtn.className = 'btn warn'
     muteBtn.type = 'button'
@@ -926,10 +928,13 @@ document.getElementById('catalog-form')?.addEventListener('submit', async (e) =>
       const meta = document.createElement('div')
       meta.className = 'muted'
       meta.textContent = repo.latest
-        ? `Release #${repo.latest.sequence} · ${repo.latest.expressionCount} shared words`
+        ? `Release #${repo.latest.sequence}${repo.latest.expressionCount === undefined ? '' : ' · ' + repo.latest.expressionCount + ' shared words'} · Author unconfirmed`
         : 'No signed release yet'
       div.append(title, meta)
-      if (repo.latest) {
+      if (repo.latest && !repo.latest.trustUrl) {
+        meta.textContent += ' · This node has no valid link to the owner records.'
+      }
+      if (repo.latest?.trustUrl) {
         const btn = document.createElement('button')
         btn.className = 'btn primary'
         btn.type = 'button'
@@ -941,9 +946,9 @@ document.getElementById('catalog-form')?.addEventListener('submit', async (e) =>
             const res = await api('/api/scapes/verify-remote', {
               method: 'POST',
               body: JSON.stringify({
-                scapeUrl: `${nodeUrl}${repo.latest.scapeUrl}`,
-                proofUrl: `${nodeUrl}${repo.latest.proofUrl}`,
-                trustUrl: `${nodeUrl}${repo.latest.trustUrl}`,
+                scapeUrl: repo.latest.scapeUrl,
+                proofUrl: repo.latest.proofUrl,
+                trustUrl: repo.latest.trustUrl,
                 accept: true,
               }),
             })

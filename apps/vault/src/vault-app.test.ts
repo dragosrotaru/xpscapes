@@ -362,10 +362,18 @@ describe('apps/vault local companion & end-to-end node integration', () => {
     expect(inbox.follow[0]?.title).toBe('First Light Live')
     expect(inbox.follow[0]?.author).toBe(alicePerson)
 
+    const listing = await authedPost(bobVault, '/api/scapes/catalog', { nodeUrl: node.url })
+    expect(listing.status).toBe(200)
+    const selected = (await listing.json()).repos.find(
+      (repo: { name: string }) => repo.name === 'first-light.git',
+    ).latest
+    expect(selected.proofUrl).toBe(node.url + published.proofUrl.replace('/first-light/', '/first-light.git/'))
+    expect(selected.trustUrl).toBe(node.url + published.trustUrl.replace('/first-light/', '/first-light.git/'))
+    expect(selected.scapeUrl).toBe(node.url + '/api/v1/repos/first-light.git/packages/' + ticket.manifestHex + '.scape')
     const verifyRes = await authedPost(bobVault, '/api/scapes/verify-remote', {
-      scapeUrl: `${node.url}${published.scapeUrl}`,
-      proofUrl: `${node.url}${published.proofUrl}`,
-      trustUrl: `${node.url}${published.trustUrl}`,
+      scapeUrl: selected.scapeUrl,
+      proofUrl: selected.proofUrl,
+      trustUrl: selected.trustUrl,
       accept: true,
     })
     expect(verifyRes.status).toBe(200)

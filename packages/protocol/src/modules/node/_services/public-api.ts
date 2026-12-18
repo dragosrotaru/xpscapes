@@ -1,7 +1,8 @@
+import { parseCatalog } from '../_domain/catalog.ts'
 import { nodeOrigin } from '../_domain/address.ts'
 
 const allowed =
-  /^\/api\/v1\/(?:operator|tombstones|venues(?:\?cursor=venue1%3A[0-9a-f]{64}|\/venue1%3A[0-9a-f]{64}\/history\?cursor=(?:0|[1-9][0-9]?|1[01][0-9]|12[0-7])&limit=16)?|identities\/keylog1(?::|%3A)[0-9a-f]{64})$/
+  /^\/api\/v1\/(?:catalog|operator|tombstones|venues(?:\?cursor=venue1%3A[0-9a-f]{64}|\/venue1%3A[0-9a-f]{64}\/history\?cursor=(?:0|[1-9][0-9]?|1[01][0-9]|12[0-7])&limit=16)?|identities\/keylog1(?::|%3A)[0-9a-f]{64})$/
 const MiB = 1024 * 1024
 
 export class NodeHttpError extends Error {
@@ -85,5 +86,15 @@ export function nodeApi(address: string, signal: AbortSignal, fetchFn: typeof fe
       if (!allowed.test(path)) throw Error('Unexpected node route.')
       return request(path)
     },
+  }
+}
+
+export async function readNodeCatalog(address: string, signal: AbortSignal, fetchFn: typeof fetch) {
+  const api = nodeApi(address, signal, fetchFn)
+  try {
+    return parseCatalog(api.origin, await api.read('/api/v1/catalog'))
+  } catch (error) {
+    if (error instanceof SyntaxError) throw Error('This node returned an invalid XP SCAPES catalog.', { cause: error })
+    throw error
   }
 }

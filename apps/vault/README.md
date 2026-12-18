@@ -18,6 +18,12 @@ Open `http://127.0.0.1:4191` (or `http://127.0.0.1:4191/#identity`).
 - **Local Telemetry-Free Inbox & Pinned Scape Checkpoints (`/api/inbox`, `/api/scapes/verify-remote`, `/api/scapes/export-trust`, `/api/scapes/expressions`)**: ranks updates strictly on your device with local-only mutes, verifies detached proofs + pinned policies, and advances checkpoints monotonically forward only.
 - **Encrypted Double-Wrapped Hybrid PQ Private Vault (`/api/vault/setup`, `/api/vault/unlock`, `/api/vault/lock`, `/api/vault/rotate-key`, `/api/vault/seal`, `/api/vault/rewrap`, `/api/vault/rekey`, `/api/vault/open`, `/api/vault/sync-node`)**: encrypts the ML-KEM-1024 + X25519 private keypair on disk inside an AEAD container (`keystore.v1.json`) wrapped under at least two independent unlock secrets (primary + recovery), starts locked behind an un-leaked `X-XP-Vault-Session` token, supports PQ keypair rotation with encrypted retired keys, adds recipients via `rewrap` without altering `cipher1:`, re-encrypts with a fresh symmetric content key via `rekey` whenever removing a recipient, and syncs opaque ciphertext blobs to any `xpscapes-node@1` server under one hardware-signed `xpscapes-vault-put@1` batch record.
 
+## Catalog and inbox
+
+Opening a catalog and pulling inbox updates both read `GET /api/v1/catalog` on the selected node. Vault refuses redirects and replies over 2 MiB. It checks the repository, branch, release ID and manifest before offering download links. The node can still mislabel an author. A match with your contacts decides where to list the offer. Check the release separately before relying on that name.
+
+A repeat pull keeps the first local receipt time and the source you received it from. A mirror cannot move an old offer to the top of the inbox by listing it again.
+
 ## Security model
 
 - Listens on `127.0.0.1:4191` only (port `4190` is avoided because browsers block it as ManageSieve `ERR_UNSAFE_PORT`).

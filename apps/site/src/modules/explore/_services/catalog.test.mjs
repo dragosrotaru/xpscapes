@@ -172,6 +172,21 @@ test('requires one consistent primary and rejects missing or ambiguous branch ta
   assert.throws(() => parseCatalog(origin, { ...catalog, releases: [{ ...release, branch: primary.branch }] }))
 })
 
+test('the latest shortcut must point to a release and manifest in the same repository', () => {
+  for (const patch of [
+    { owner: 'a name' },
+    { latestReleaseId: 'stmt1:' + '1'.repeat(64) },
+    { latestManifest: undefined },
+    { latest: { ...release, sequence: 2 } },
+    { latest: { ...release, expressionCount: -1 } },
+  ])
+    assert.throws(() => parseCatalog(origin, { ...catalog, repos: [{ ...repository, ...patch }] }))
+  const latest = { ...release, proofUrl: 'https://elsewhere.example', expressionCount: 2 }
+  const view = parseCatalog(origin, { ...catalog, repos: [{ ...repository, latest }] })
+  assert.equal(view.repos[0].latest.proofUrl, release.proofUrl)
+  assert.equal(view.repos[0].latest.expressionCount, 2)
+})
+
 test('refuses ambiguous repositories, malformed fields and substituted files', () => {
   for (const bad of [
     null,
@@ -292,6 +307,7 @@ test('one ID can have several sources, each with its own catalog download and cr
     project: 'Moon',
     branches: [{ ...primary, project: 'Moon' }],
     name: 'moon.git',
+    latestReleaseId: 'stmt1:' + 'd'.repeat(64),
     gitUrl: '/git/moon.git',
     mirrorUrl: '/mirrors/moon.git',
   }
