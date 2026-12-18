@@ -352,7 +352,7 @@ export class FederationService {
         addedAt: remoteBranch.addedAt ?? br.issued,
         proof: verifiedBranch.proof,
       }
-      localMeta = this.repos.applyMirroredBranch(localMeta, spec)
+      localMeta = await this.repos.applyMirroredBranch(localMeta, spec)
       await this.syncBranchOwnersFromPeer(cleanPeer, cleanRepo, br.releaseBranch)
     }
 

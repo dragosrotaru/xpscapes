@@ -70,7 +70,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
   const identitiesService = new IdentitiesService({
     repo: identitiesRepo,
     requireHardware: config.requireHardware,
-    onUpdated: (person) => reposService?.syncOwnerSigners(person),
+    onUpdated: (person) => reposService?.syncOwnerSignersAsync(person),
   })
   const operatorService = new OperatorService({
     dataDir: config.dataDir,

@@ -133,16 +133,14 @@ export class ReposService {
         this.syncRepoAccessFiles(meta)
         continue
       }
+      // Always re-resolve and refresh access files across repos so an incoming or rival owner's key-log update
+      // that makes a branch walk valid or unresolved (conflict -> []) immediately updates xpscapes-owners/signers.
       const resolved = new Map<string, readonly string[]>()
-      let touched = allRepoOwners(meta).includes(person)
       for (const target of allRepoBranches(meta)) {
         const owners = await this.resolveBranchOwners(meta, target)
         resolved.set(target.branch, owners)
-        if (owners.includes(person)) touched = true
       }
-      if (touched) {
-        this.syncRepoAccessFiles(meta, resolved)
-      }
+      this.syncRepoAccessFiles(meta, resolved)
     }
   }
 
@@ -213,8 +211,8 @@ export class ReposService {
     }
   }
 
-  /** Applies an already cryptographically verified mirrored branch specification locally. */
-  applyMirroredBranch(meta: StoredRepoMeta, spec: StoredBranchSpec): StoredRepoMeta {
+  /** Applies an already cryptographically verified mirrored branch specification locally, preserving rotated TOP-step owners. */
+  async applyMirroredBranch(meta: StoredRepoMeta, spec: StoredBranchSpec): Promise<StoredRepoMeta> {
     const existing = allRepoBranches(meta).find((b) => b.branch === spec.branch)
     if (existing) {
       if (
@@ -234,7 +232,7 @@ export class ReposService {
       branches: [...(meta.branches ?? []), spec],
     }
     this.repo.save(updated)
-    this.syncRepoAccessFiles(updated)
+    await this.syncRepoAccessFilesAsync(updated)
     return updated
   }
 

@@ -396,6 +396,12 @@ describe('Step 3 Section 5: node /owners, L1 evidence, /keys branchFollows, TOP-
     expect(metaB.current.rotation).toBe(rot1.id)
     expect(metaB.branches.map((b) => b.branch)).toEqual(['feature'])
 
+    // Mirror Node B xpscapes-owners MUST preserve rotated TOP-step owner Bob on main (never revert to genesis Alice when mirroring branch `feature`!)
+    const mirrorOwnersFile = readFileSync(join(dataB, 'git', 'solstice.git', 'xpscapes-owners'), 'utf8')
+    expect(mirrorOwnersFile).toContain(`refs/heads/main ${bob.person}`)
+    expect(mirrorOwnersFile).toContain(`refs/heads/feature ${carol.person}`)
+    expect(mirrorOwnersFile).not.toContain(alice.person)
+
     // 5. Cut conflict (409): on `feature` branch (Carol owns it), publish seq 0 release, then try rotation with effectiveAfter: null (from: 0) -> 409!
     const featureCommit = seedBareCommit(join(dataA, 'git', 'solstice.git'), 'feature')
     const pkg = await pack(new Map([['book.txt', new TextEncoder().encode('hello')]]))
@@ -580,6 +586,32 @@ describe('Step 3 Section 5: node /owners, L1 evidence, /keys branchFollows, TOP-
     const conflictOwnersFile = readFileSync(join(dataDir, 'git', 'split.git', 'xpscapes-owners'), 'utf8')
     expect(conflictOwnersFile.trim()).toBe('')
 
+    // Incoming owner Carol rotating her key log during conflict must keep xpscapes-owners fail-closed (never resurrect genesis).
+    const carolDev2 = testKey('sk-ed25519')
+    const carolNextRot = testKey('sk-ed25519')
+    const carolEntry1 = await rotation(
+      carol.log.at(-1)!,
+      carol.log.length,
+      carol.rot,
+      [carol.dev, carolDev2],
+      [carolNextRot],
+      {
+        suites: [HW_SUITE],
+      },
+    )
+    carol.rot = carolNextRot
+    carol.log = [...carol.log, carolEntry1]
+    expect(
+      (
+        await fetch(`${nodeConflict.url}/api/v1/identities`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ log: toWireLog(carol.log) }),
+        })
+      ).status,
+    ).toBe(200)
+    expect(readFileSync(join(dataDir, 'git', 'split.git', 'xpscapes-owners'), 'utf8').trim()).toBe('')
+
     const genesisBranchWhileConflicted = await fetch(`${nodeConflict.url}/api/v1/repos/split/branches`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -616,6 +648,36 @@ describe('Step 3 Section 5: node /owners, L1 evidence, /keys branchFollows, TOP-
     }
     expect(metaAfterFollow.current.rotation).toBe(rivalY.id)
     expect(metaAfterFollow.current.follow).toEqual([rivalY.id])
+
+    // Incoming active owner Dave (not in genesis p1) rotates his key log -> xpscapes-signers refreshes immediately before HTTP returns.
+    const daveDev2 = testKey('sk-ed25519')
+    const daveNextRot = testKey('sk-ed25519')
+    const daveEntry1 = await rotation(
+      dave.log.at(-1)!,
+      dave.log.length,
+      dave.rot,
+      [dave.dev, daveDev2],
+      [daveNextRot],
+      {
+        suites: [HW_SUITE],
+      },
+    )
+    dave.rot = daveNextRot
+    dave.log = [...dave.log, daveEntry1]
+    expect(
+      (
+        await fetch(`${nodeConflict.url}/api/v1/identities`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ log: toWireLog(dave.log) }),
+        })
+      ).status,
+    ).toBe(200)
+    const signersAfterDaveRot = readFileSync(join(dataDir, 'git', 'split.git', 'xpscapes-signers'), 'utf8')
+    expect(signersAfterDaveRot).toContain(daveDev2.publicKey)
+    expect(readFileSync(join(dataDir, 'git', 'split.git', 'xpscapes-owners'), 'utf8').trim()).toBe(
+      `refs/heads/main ${dave.person}`,
+    )
 
     // Restore older `/data` backup while keeping `/keys` intact -> operator follow choice SURVIVES!
     restoreNodeBackup(preFollowBackup, dataDir, { force: true })

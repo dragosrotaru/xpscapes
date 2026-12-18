@@ -15,9 +15,13 @@ import type { IdentitiesRepo, StoredForkedEvidence } from '../_repo/identities-r
 export class IdentitiesService {
   private readonly repo: IdentitiesRepo
   private readonly requireHardware: boolean
-  private readonly onUpdated?: (person: string) => void
+  private readonly onUpdated?: (person: string) => void | Promise<void>
 
-  constructor(options: { repo: IdentitiesRepo; requireHardware: boolean; onUpdated?: (person: string) => void }) {
+  constructor(options: {
+    repo: IdentitiesRepo
+    requireHardware: boolean
+    onUpdated?: (person: string) => void | Promise<void>
+  }) {
     this.repo = options.repo
     this.requireHardware = options.requireHardware
     this.onUpdated = options.onUpdated
@@ -122,7 +126,7 @@ export class IdentitiesService {
         : {}),
     }
     this.repo.save(identity)
-    this.onUpdated?.(identity.person)
+    await this.onUpdated?.(identity.person)
     return { status: existing ? 200 : 201, identity }
   }
 
@@ -186,7 +190,7 @@ export class IdentitiesService {
         log: wire,
       }
       this.repo.save(identity)
-      this.onUpdated?.(identity.person)
+      await this.onUpdated?.(identity.person)
       return { changed: true, identity }
     }
     const relation = compareLogs(state, existing.state)
@@ -210,7 +214,7 @@ export class IdentitiesService {
       log: wire,
     }
     this.repo.save(updated)
-    this.onUpdated?.(updated.person)
+    await this.onUpdated?.(updated.person)
     return { changed: true, identity: updated }
   }
 
@@ -282,7 +286,7 @@ export class IdentitiesService {
       log: wire,
     }
     this.repo.save(replacement)
-    this.onUpdated?.(replacement.person)
+    await this.onUpdated?.(replacement.person)
     return {
       person,
       previousHead: existing?.state.head ?? null,

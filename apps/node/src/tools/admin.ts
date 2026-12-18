@@ -25,8 +25,8 @@ export async function runNodeAdminCommand(args: readonly string[], options: Node
   const identitiesService = new IdentitiesService({
     repo: identitiesRepo,
     requireHardware: false,
-    onUpdated: (person) => {
-      reposService?.syncOwnerSigners(person)
+    onUpdated: async (person) => {
+      await reposService?.syncOwnerSignersAsync(person)
     },
   })
   const operatorService = new OperatorService({
