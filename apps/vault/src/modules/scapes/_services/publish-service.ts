@@ -186,14 +186,52 @@ async function runGitChecked(
   return res.stdout
 }
 
+const PUBLISH_JSON_LIMIT = 64 * 1024
+const PUBLISH_TIMEOUT_MS = 30_000
+const UPLOAD_PUT_TIMEOUT_MS = 120_000
+
+function publishFetchInit(init: RequestInit = {}, timeoutMs = PUBLISH_TIMEOUT_MS): RequestInit {
+  return {
+    ...init,
+    signal: init.signal ?? AbortSignal.timeout(timeoutMs),
+    redirect: 'error',
+    cache: 'no-store',
+    credentials: 'omit',
+    referrerPolicy: 'no-referrer',
+  }
+}
+
 async function readNodeError(res: Response): Promise<string> {
-  try {
-    const body = (await res.json()) as { error?: unknown }
-    if (typeof body?.error === 'string' && body.error.trim()) {
-      return sanitizeMessage(body.error)
+  const reader = res.body?.getReader()
+  if (reader) {
+    const chunks: Uint8Array[] = []
+    let total = 0
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        total += value.byteLength
+        if (total > PUBLISH_JSON_LIMIT) {
+          void reader.cancel().catch(() => {})
+          return `HTTP ${res.status}`
+        }
+        chunks.push(value)
+      }
+      const merged = new Uint8Array(total)
+      let offset = 0
+      for (const chunk of chunks) {
+        merged.set(chunk, offset)
+        offset += chunk.byteLength
+      }
+      const body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(merged)) as { error?: unknown }
+      if (typeof body?.error === 'string' && body.error.trim()) {
+        return sanitizeMessage(body.error)
+      }
+    } catch {
+      // Non-JSON or truncated error body
+    } finally {
+      reader.releaseLock()
     }
-  } catch {
-    // Non-JSON error body
   }
   return `HTTP ${res.status}`
 }
@@ -464,11 +502,11 @@ export class ScapesPublishService {
     }
 
     // 3. Step 1 of xpscapes-node@1 sequence: GET /api/v1/health (verify protocol, origin, maxPackageBytes).
-    const healthRes = await fetch(`${nodeUrl}/api/v1/health`, { redirect: 'error' })
+    const healthRes = await fetch(`${nodeUrl}/api/v1/health`, publishFetchInit())
     if (!healthRes.ok) {
       throw new VaultHttpError(502, `Node health check failed (${await readNodeError(healthRes)}).`)
     }
-    const health = (await healthRes.json()) as NodeHealthResponse
+    const health = (await readBoundedJson(healthRes, PUBLISH_JSON_LIMIT)) as NodeHealthResponse
     if (health.protocol !== NODE_PROTOCOL) {
       throw new VaultHttpError(502, `Node speaks ${String(health.protocol ?? 'unknown')}, expected ${NODE_PROTOCOL}.`)
     }
@@ -497,23 +535,24 @@ export class ScapesPublishService {
     }
 
     // 4. Step 2: POST /api/v1/identities to ensure our identity key log is up-to-date on node.
-    const idRes = await fetch(`${nodeUrl}/api/v1/identities`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ log: loaded.wire }),
-      redirect: 'error',
-    })
+    const idRes = await fetch(
+      `${nodeUrl}/api/v1/identities`,
+      publishFetchInit({
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ log: loaded.wire }),
+      }),
+    )
     if (idRes.status === 409) {
       throw new VaultHttpError(409, `Node holds a newer or conflicting key log: ${await readNodeError(idRes)}`)
     }
     if (!idRes.ok) {
       throw new VaultHttpError(idRes.status, `Node rejected identity registration: ${await readNodeError(idRes)}`)
     }
+    void idRes.body?.cancel().catch(() => {})
 
     // 5. Step 3: Check GET /api/v1/repos/${repoName}/meta; create repo if absent.
-    const metaRes = await fetch(`${nodeUrl}/api/v1/repos/${encodeURIComponent(repoName)}/meta`, {
-      redirect: 'error',
-    })
+    const metaRes = await fetch(`${nodeUrl}/api/v1/repos/${encodeURIComponent(repoName)}/meta`, publishFetchInit())
     let repoExistedOnNode = false
     const targetBranch = requestedBranch
     let isPrimary = true
@@ -558,26 +597,28 @@ export class ScapesPublishService {
         policy: targetPolicy,
       })
       const createSig = await signHardware(createRecordBytes, REPO_CREATE_NAMESPACE)
-      const createRes = await fetch(`${nodeUrl}/api/v1/repos`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          recordBytesBase64: encodeB64(createRecordBytes),
-          signer: {
-            key: createSig.key,
-            keylog: head,
-            signature: createSig.signature,
-          },
+      const createRes = await fetch(
+        `${nodeUrl}/api/v1/repos`,
+        publishFetchInit({
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            recordBytesBase64: encodeB64(createRecordBytes),
+            signer: {
+              key: createSig.key,
+              keylog: head,
+              signature: createSig.signature,
+            },
+          }),
         }),
-        redirect: 'error',
-      })
+      )
       if (createRes.status !== 201) {
         throw new VaultHttpError(
           createRes.status,
           `Node rejected repository creation for ${repoName}: ${await readNodeError(createRes)}`,
         )
       }
-      const created = (await createRes.json()) as { createdAt?: string }
+      const created = (await readBoundedJson(createRes, PUBLISH_JSON_LIMIT)) as { createdAt?: string }
       this.publishedProjects.save({
         repo: repoName,
         project: targetProject,
@@ -807,16 +848,18 @@ export class ScapesPublishService {
     const expectedReleaseId = localCheck.id
 
     // 8a. POST /api/v1/repos/${repoName}/uploads
-    const uploadRes = await fetch(`${nodeUrl}/api/v1/repos/${encodeURIComponent(repoName)}/uploads`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ proof }),
-      redirect: 'error',
-    })
+    const uploadRes = await fetch(
+      `${nodeUrl}/api/v1/repos/${encodeURIComponent(repoName)}/uploads`,
+      publishFetchInit({
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ proof }),
+      }),
+    )
     if (uploadRes.status !== 201) {
       throw new VaultHttpError(uploadRes.status, `Node refused upload ticket: ${await readNodeError(uploadRes)}`)
     }
-    const ticket = (await uploadRes.json()) as {
+    const ticket = (await readBoundedJson(uploadRes, PUBLISH_JSON_LIMIT)) as {
       upload?: unknown
       manifest?: unknown
       manifestHex?: unknown
@@ -832,32 +875,39 @@ export class ScapesPublishService {
 
     // 8b. PUT /api/v1/repos/${repoName}/packages/${manifestHex}.scape?upload=${ticket}
     const putUrl = `${nodeUrl}/api/v1/repos/${encodeURIComponent(repoName)}/packages/${manifestHex}.scape?upload=${encodeURIComponent(ticket.upload)}`
-    const putRes = await fetch(putUrl, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/octet-stream' },
-      body: pkg.packageBytes,
-      redirect: 'error',
-    })
+    const putRes = await fetch(
+      putUrl,
+      publishFetchInit(
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: pkg.packageBytes,
+        },
+        UPLOAD_PUT_TIMEOUT_MS,
+      ),
+    )
     if (putRes.status !== 201) {
       throw new VaultHttpError(putRes.status, `Node rejected package upload: ${await readNodeError(putRes)}`)
     }
-    const staged = (await putRes.json()) as { manifest?: unknown; bytes?: unknown }
+    const staged = (await readBoundedJson(putRes, PUBLISH_JSON_LIMIT)) as { manifest?: unknown; bytes?: unknown }
     if (staged.manifest !== pkg.manifest || staged.bytes !== pkg.packageBytes.byteLength) {
       throw new VaultHttpError(502, 'Node returned mismatched package upload confirmation.')
     }
 
     // 8c. POST /api/v1/repos/${repoName}/releases
     authority.state.unchanged()
-    const relRes = await fetch(`${nodeUrl}/api/v1/repos/${encodeURIComponent(repoName)}/releases`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ proof }),
-      redirect: 'error',
-    })
+    const relRes = await fetch(
+      `${nodeUrl}/api/v1/repos/${encodeURIComponent(repoName)}/releases`,
+      publishFetchInit({
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ proof }),
+      }),
+    )
     if (relRes.status !== 201 && relRes.status !== 200) {
       throw new VaultHttpError(relRes.status, `Node rejected release publication: ${await readNodeError(relRes)}`)
     }
-    const storedEntry = parseNodeReleaseEntry(await relRes.json())
+    const storedEntry = parseNodeReleaseEntry(await readBoundedJson(relRes, MAX_PROOF))
     if (
       storedEntry.id !== expectedReleaseId ||
       storedEntry.manifest !== pkg.manifest ||
@@ -873,8 +923,8 @@ export class ScapesPublishService {
     const trustUrl = resolveUrlOnNode(storedEntry.trustUrl, nodeUrl)
 
     const [storedProofRes, storedTrustRes] = await Promise.all([
-      fetch(proofUrl, { redirect: 'error' }),
-      fetch(trustUrl, { redirect: 'error' }),
+      fetch(proofUrl, publishFetchInit()),
+      fetch(trustUrl, publishFetchInit()),
     ])
     if (!storedProofRes.ok || !storedTrustRes.ok) {
       throw new VaultHttpError(502, 'Could not fetch stored proof and trust artifacts from node after publish.')

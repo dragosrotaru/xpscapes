@@ -8,6 +8,10 @@ import { fetchVaultNodeBytes, fetchVaultNodeJson } from './lib/node-fetch.ts'
 import { opensshSigner } from './lib/signer.ts'
 import { IdentityRepo } from './modules/identity/_repo/identity-repo.ts'
 import { IdentityService } from './modules/identity/_services/identity-service.ts'
+import { NodesRepo } from './modules/nodes/_repo/nodes-repo.ts'
+import { NodesService } from './modules/nodes/_services/nodes-service.ts'
+import { CheckpointsRepo } from './modules/scapes/_repo/checkpoints-repo.ts'
+import { ScapesService } from './modules/scapes/_services/scapes-service.ts'
 import { LocalVaultRepo } from './modules/vault/_repo/vault-repo.ts'
 import { LocalVaultService } from './modules/vault/_services/vault-service.ts'
 
@@ -32,6 +36,18 @@ describe('Vault outbound node-fetch hardening & remote CAS digest enforcement', 
         res.statusCode = 200
         res.setHeader('Content-Type', 'application/json')
         res.end(JSON.stringify({ junk: 'a'.repeat(64 * 1024) }))
+        return
+      }
+      if (req.url?.startsWith('/api/v1/expressions') || req.url === '/api/v1/catalog') {
+        res.statusCode = 302
+        res.setHeader('Location', 'http://127.0.0.1/internal')
+        res.end()
+        return
+      }
+      if (req.url === '/api/v1/health') {
+        res.statusCode = 200
+        res.setHeader('Content-Type', 'application/json')
+        res.end(JSON.stringify({ ok: true, bloat: 'x'.repeat(128 * 1024) }))
         return
       }
       if (req.url?.startsWith('/api/v1/vault/')) {
@@ -70,5 +86,16 @@ describe('Vault outbound node-fetch hardening & remote CAS digest enforcement', 
 
     expect(existsSync(join(vaultRepo.blobsDir, 'cipher1', `${fakeCipherHex}.bin`))).toBe(false)
     expect(existsSync(join(vaultRepo.blobsDir, 'env1', `${fakeEnvHex}.bin`))).toBe(false)
+
+    // 3. ScapesService.browseNodeExpressions & NodesService MUST refuse 302 redirects and oversized JSON streams!
+    const scapes = new ScapesService(new CheckpointsRepo(homeDir))
+    await expect(scapes.browseNodeExpressions(baseUrl)).rejects.toThrow(/redirects are blocked/i)
+
+    const nodes = new NodesService({ repo: new NodesRepo(homeDir) })
+    const probed = await nodes.probeNodes(baseUrl)
+    expect(probed.results[0]?.ok).toBe(false)
+    expect(probed.results[0]?.error).toMatch(/too large/i)
+
+    await expect(nodes.browseCatalogFailover(baseUrl)).rejects.toThrow(/Catalog lookup failed/i)
   })
 })

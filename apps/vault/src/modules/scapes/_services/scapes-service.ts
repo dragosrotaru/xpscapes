@@ -4,6 +4,7 @@ import { readVaultCatalog } from '../../../lib/node-catalog.ts'
 import { MAX_PROOF, MAX_LATER_PROOFS, openRelease, type TrustReading } from '@xpscapes/scape-core/proof'
 import { header } from '@xpscapes/scape-core/scape/header'
 import { normalizeVaultNodeOrigin, validateRemoteArtifactUrl } from '../../../lib/node-url.ts'
+import { fetchVaultNodeJson } from '../../../lib/node-fetch.ts'
 import { VaultHttpError } from '../../../lib/security.ts'
 import type { CheckpointsRepo } from '../_repo/checkpoints-repo.ts'
 
@@ -55,9 +56,8 @@ export class ScapesService {
   async browseNodeExpressions(nodeUrl: string, repo?: string): Promise<unknown> {
     const clean = normalizeVaultNodeOrigin(nodeUrl)
     const qs = repo ? `?summary=1&repo=${encodeURIComponent(repo)}` : '?summary=1'
-    const res = await fetch(`${clean}/api/v1/expressions${qs}`)
-    if (!res.ok) throw new VaultHttpError(res.status, 'Failed to fetch shared expressions from node.')
-    return res.json()
+    const { data } = await fetchVaultNodeJson(`${clean}/api/v1/expressions${qs}`)
+    return data
   }
 
   /** Export the locally held checkpoint and choices only after checking the ownership path. */

@@ -1,8 +1,10 @@
 import { randomBytes } from 'node:crypto'
 import { verifyLog, type LogState } from '@xpscapes/protocol/keylog'
+import { readBoundedBytes, readBoundedJson } from '@xpscapes/protocol/node/public-api'
 import { readOwnerPolicy } from '@xpscapes/protocol/policy'
 import type { OwnerPolicy, ReleaseSignature } from '@xpscapes/protocol/release'
 import { CLOSURE_ID } from '@xpscapes/scape-core/closure'
+import { MAX_BYTES } from '@xpscapes/scape-core/package'
 import { borrow } from '@xpscapes/scape-core/reuse'
 import { normalizeVaultNodeOrigin } from '../../../lib/node-url.ts'
 import { VaultHttpError } from '../../../lib/security.ts'
@@ -42,11 +44,21 @@ function decodeBase64(raw: string, maxBytes: number): Uint8Array<ArrayBuffer> {
   return toArrayBufferView(buf)
 }
 
+const SMALL_JSON_LIMIT = 64 * 1024
+const NODE_JSON_LIMIT = 2 * 1024 * 1024
+
 async function fetchWithTimeout(url: string, init: RequestInit | undefined, timeoutMs: number): Promise<Response> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
-    return await fetch(url, { ...init, signal: controller.signal })
+    return await fetch(url, {
+      ...init,
+      signal: controller.signal,
+      redirect: 'error',
+      cache: 'no-store',
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+    })
   } finally {
     clearTimeout(timer)
   }
@@ -63,8 +75,11 @@ async function verifyLiveNodeKey(origin: string, expectedNodeKey: string, timeou
     },
     timeoutMs,
   )
-  if (!res.ok) throw new Error(`Node challenge failed (${res.status})`)
-  const body = (await res.json()) as NodeChallengeResponse
+  if (!res.ok) {
+    void res.body?.cancel().catch(() => {})
+    throw new Error(`Node challenge failed (${res.status})`)
+  }
+  const body = (await readBoundedJson(res, SMALL_JSON_LIMIT)) as NodeChallengeResponse
   verifyNodeChallengeResponse(body, {
     expectedNodeKey,
     expectedNonce: nonce,
@@ -283,6 +298,7 @@ export class NodesService {
         try {
           const healthRes = await fetchWithTimeout(`${c.origin}/api/v1/health`, undefined, this.timeoutMs)
           if (!healthRes.ok) {
+            void healthRes.body?.cancel().catch(() => {})
             return {
               origin: c.origin,
               source: c.source,
@@ -292,7 +308,7 @@ export class NodesService {
               error: `HTTP ${healthRes.status}`,
             }
           }
-          const health = (await healthRes.json()) as {
+          const health = (await readBoundedJson(healthRes, SMALL_JSON_LIMIT)) as {
             nodeKey?: string
             operator?: string | null
             capabilities?: string[]
@@ -408,8 +424,11 @@ export class NodesService {
             nodeKeyVerified = true
           }
           const res = await fetchWithTimeout(`${c.origin}/api/v1/catalog`, undefined, this.timeoutMs)
-          if (!res.ok) return { ok: false, outcome: `HTTP ${res.status}` }
-          const catalog = (await res.json()) as unknown
+          if (!res.ok) {
+            void res.body?.cancel().catch(() => {})
+            return { ok: false, outcome: `HTTP ${res.status}` }
+          }
+          const catalog = await readBoundedJson(res, NODE_JSON_LIMIT)
           return { ok: true, value: { nodeOrigin: c.origin, nodeKeyVerified, catalog } }
         } catch (err) {
           return { ok: false, outcome: err instanceof Error ? err.message : String(err) }
@@ -468,8 +487,11 @@ export class NodesService {
             undefined,
             this.timeoutMs,
           )
-          if (!exprRes.ok) return { ok: false, outcome: `lookup HTTP ${exprRes.status}` }
-          const hint = (await exprRes.json()) as {
+          if (!exprRes.ok) {
+            void exprRes.body?.cancel().catch(() => {})
+            return { ok: false, outcome: `lookup HTTP ${exprRes.status}` }
+          }
+          const hint = (await readBoundedJson(exprRes, NODE_JSON_LIMIT)) as {
             sources?: readonly { repo?: unknown; manifest?: unknown; entry?: unknown }[]
           }
           const sources = Array.isArray(hint.sources) ? hint.sources : []
@@ -494,8 +516,11 @@ export class NodesService {
               undefined,
               this.timeoutMs,
             )
-            if (!pkgRes.ok) continue
-            const pkgBytes = toArrayBufferView(new Uint8Array(await pkgRes.arrayBuffer()))
+            if (!pkgRes.ok) {
+              void pkgRes.body?.cancel().catch(() => {})
+              continue
+            }
+            const pkgBytes = toArrayBufferView(await readBoundedBytes(pkgRes, MAX_BYTES))
             const ok = await verifyPackageMatchesClosure(pkgBytes, id, src.entry, src.manifest)
             if (!ok) continue
             this.repo.writeCachedExpression(hex, { id, entry: src.entry, manifest: src.manifest }, pkgBytes)
@@ -563,10 +588,11 @@ export class NodesService {
           this.timeoutMs,
         )
         if (!res.ok) {
+          void res.body?.cancel().catch(() => {})
           attempts.push({ origin: c.origin, outcome: `HTTP ${res.status}` })
           return
         }
-        const body = (await res.json()) as {
+        const body = (await readBoundedJson(res, NODE_JSON_LIMIT)) as {
           releases?: Array<{ id?: string; sequence?: number; previous?: string | null }>
         }
         const releases = (body.releases ?? [])
