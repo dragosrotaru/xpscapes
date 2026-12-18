@@ -135,5 +135,7 @@ export function buildPreviewTrustObject(options: {
     branch: options.branch,
     policy: options.policy,
     logs: options.ownerLogs,
+    changes: [],
+    follow: [],
   }
 }

@@ -533,7 +533,7 @@ function resolveApprovals(s: Session, rid: string, slot: string, policy: PolicyC
 async function approvals(s: Session, id: string, change: PolicyRotation, before: Step, level: Level) {
   const slotOfChange = await s.slot(id, change)
   const resolveSlot = await slotHash('policy-resolve', change.project, change.branch, change.version, before.policy.id)
-  let count = 0
+  const counted: string[] = []
   const missing: string[] = []
   const burned: { owner: string; other: string }[] = []
   const need: Need[] = []
@@ -564,7 +564,7 @@ async function approvals(s: Session, id: string, change: PolicyRotation, before:
       }
     }
     if (!first) {
-      count++
+      counted.push(owner)
       continue
     }
     burned.push({ owner, other: first.id })
@@ -583,7 +583,7 @@ async function approvals(s: Session, id: string, change: PolicyRotation, before:
       need.push(...(await excuseGap(s, between.id, held, before)).need)
     }
   }
-  return { count, missing, burned, need }
+  return { count: counted.length, counted, missing, burned, need }
 }
 
 async function rotationCheck(
@@ -738,6 +738,33 @@ export async function checkResolve(bytes: Uint8Array, context: Context): Promise
   }
   const s = new Session(context)
   return resolveCheck(s, await recordId('stmt1', bytes), resolve, context.before, 'full')
+}
+
+/**
+ * The owners of the policy of `context.before` whose approval of the record counts, sorted: for a change, each
+ * owner whose anchor COUNTS (2.2 check 11: the rule L2 with its exception); for a resolve, each owner who anchors
+ * it with its slot (2.3 step 4a). A page shows them. It checks no other rule, so it never says that the record is
+ * valid: call it for a record that the walk found valid, with the step before that record. A record that does
+ * not decode gives []. Work: as check 11 of one record.
+ */
+export async function approvedBy(bytes: Uint8Array, context: Context): Promise<string[]> {
+  let decoded: PolicyRotation | PolicyResolve
+  try {
+    decoded = anyRecord(bytes)
+  } catch {
+    return []
+  }
+  const s = new Session(context)
+  const id = await recordId('stmt1', bytes)
+  if (decoded.kind === 'policy-rotate') return (await approvals(s, id, decoded, context.before, 'full')).counted
+  const { missing } = resolveApprovals(s, id, await s.slot(id, decoded), context.before.policy)
+  return sorted(new Set(context.before.policy.owners)).filter((owner) => !missing.includes(owner))
+}
+
+/** A change or a resolve, by its `kind`. It throws the reason of the refusal. */
+function anyRecord(bytes: Uint8Array): PolicyRotation | PolicyResolve {
+  const r = bytes.byteLength > MAX_RESOLVE_BYTES ? undefined : canonical(bytes)
+  return record(r) && r.kind === 'policy-resolve' ? decodeResolve(bytes) : decodeRotation(bytes)
 }
 
 function followForm(value: unknown): value is string[] {
@@ -1067,6 +1094,46 @@ export async function followPolicy(input: {
     steps,
     pending: needs(pending),
     candidates: candidates.toSorted((a, b) => compare(a.id, b.id)),
+  }
+}
+
+/** A checkpoint at or past the cut of the step after its own step (2.5 row 7), and where `verify --reset` goes. */
+export type StaleCheckpoint = {
+  /** The text of row 7. */
+  reason: string
+  /**
+   * The checkpoint after the reset: the last release before the cut of the next step, under the step of the
+   * checkpoint. `null` when that cut starts at release 0: then no release before it exists, and the reader holds
+   * no checkpoint after the reset.
+   */
+  reset: Checkpoint | null
+}
+
+/**
+ * The one rule of 2.5 row 7: the checkpoint sits on a step of the walk, and its sequence is at or past the `from`
+ * of the next step. A pick with `follow` can make such a trust, so a page and a tool find it from the walk alone,
+ * before any release. A checkpoint that is not on the walk gives nothing here: the walk answers it (2.4 step 5).
+ */
+export function staleCheckpoint(
+  steps: readonly Step[],
+  checkpoint: Checkpoint | null | undefined,
+): StaleCheckpoint | undefined {
+  if (!checkpoint) return undefined
+  const c = steps.findIndex((step) => step.rotation === checkpoint.rotation)
+  if (c < 0) return undefined
+  const cut = steps[c + 1]?.cut
+  if (!cut || checkpoint.sequence < cut.from) return undefined
+  // Choice (as the walk, 2.4 step 5): a cut with no release before it names release 'none'.
+  const last = cut.effectiveAfter ?? 'none'
+  return {
+    reason:
+      `This reader accepted release ${checkpoint.sequence} under the policy before, but the owners changed the ` +
+      `policy at release ${cut.from}. That release is not valid. Run xpscapes verify --reset to go back to ` +
+      `release ${last}.`,
+    reset:
+      cut.effectiveAfter === null
+        ? null
+        : { id: cut.effectiveAfter, sequence: cut.from - 1, rotation: steps[c]!.rotation },
   }
 }
 

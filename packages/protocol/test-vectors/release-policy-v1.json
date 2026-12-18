@@ -569,6 +569,145 @@
       "id": "stmt1:96486861852eac93530ef3068076b196295788a7eb69d020846851cdb4184200"
     },
     {
+      "name": "policyVersion before the cut",
+      "fields": {
+        "v": 1,
+        "kind": "release",
+        "project": "project1:vectors",
+        "branch": "branch1:main",
+        "commit": { "algorithm": "sha1", "id": "5532b94000000000000000000000000000000000" },
+        "manifest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "previous": null,
+        "sequence": 0,
+        "policy": "policy1:35a7856ae388d884cc98460d161e7d67d2b6cd36f588688f4d94974372456a4d",
+        "signers": [
+          {
+            "person": "keylog1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "keylog": "keylog1:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+          },
+          {
+            "person": "keylog1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "keylog": "keylog1:b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1"
+          }
+        ],
+        "policyVersion": 2,
+        "policyRotation": "stmt1:5555555555555555555555555555555555555555555555555555555555555555"
+      },
+      "record": "28363a736d6170403128373a6b6272616e636831333a746272616e6368313a6d61696e2928373a6b636f6d6d697428363a736d617040312831303a6b616c676f726974686d353a74736861312928333a6b696434313a743535333262393430303030303030303030303030303030303030303030303030303030303030303029292928353a6b6b696e64383a7472656c656173652928393a6b6d616e696665737437323a747368613235363a303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030302928373a6b706f6c69637937333a74706f6c696379313a33356137383536616533383864383834636339383436306431363165376436376432623663643336663538383638386634643934393734333732343536613464292831353a6b706f6c696379526f746174696f6e37313a7473746d74313a35353535353535353535353535353535353535353535353535353535353535353535353535353535353535353535353535353535353535353535353535353535292831343a6b706f6c69637956657273696f6e393a6900000000000000022928393a6b70726576696f7573313a7a2928383a6b70726f6a65637431373a7470726f6a656374313a766563746f72732928393a6b73657175656e6365393a6900000000000000002928383a6b7369676e6572732828363a736d6170403128373a6b6b65796c6f6737333a746b65796c6f67313a613161316131613161316131613161316131613161316131613161316131613161316131613161316131613161316131613161316131613161316131613161312928373a6b706572736f6e37333a746b65796c6f67313a61616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161292928363a736d6170403128373a6b6b65796c6f6737333a746b65796c6f67313a623162316231623162316231623162316231623162316231623162316231623162316231623162316231623162316231623162316231623162316231623162312928373a6b706572736f6e37333a746b65796c6f67313a626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262622929292928323a6b76393a6900000000000000012929",
+      "id": "stmt1:324dc51a9df6072c55065750f85f3f7ea8c6989d76213b55b31ad0d799e02349"
+    },
+    {
+      "name": "policyVersion and another rotation",
+      "fields": {
+        "v": 1,
+        "kind": "release",
+        "project": "project1:vectors",
+        "branch": "branch1:main",
+        "commit": { "algorithm": "sha1", "id": "5532b94000000000000000000000000000000000" },
+        "manifest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "previous": "stmt1:1111111111111111111111111111111111111111111111111111111111111111",
+        "sequence": 1,
+        "policy": "policy1:35a7856ae388d884cc98460d161e7d67d2b6cd36f588688f4d94974372456a4d",
+        "signers": [
+          {
+            "person": "keylog1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "keylog": "keylog1:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+          },
+          {
+            "person": "keylog1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "keylog": "keylog1:b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1"
+          }
+        ],
+        "policyVersion": 2,
+        "policyRotation": "stmt1:6666666666666666666666666666666666666666666666666666666666666666"
+      },
+      "record": "28363a736d6170403128373a6b6272616e636831333a746272616e6368313a6d61696e2928373a6b636f6d6d697428363a736d617040312831303a6b616c676f726974686d353a74736861312928333a6b696434313a743535333262393430303030303030303030303030303030303030303030303030303030303030303029292928353a6b6b696e64383a7472656c656173652928393a6b6d616e696665737437323a747368613235363a303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030302928373a6b706f6c69637937333a74706f6c696379313a33356137383536616533383864383834636339383436306431363165376436376432623663643336663538383638386634643934393734333732343536613464292831353a6b706f6c696379526f746174696f6e37313a7473746d74313a36363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636292831343a6b706f6c69637956657273696f6e393a6900000000000000022928393a6b70726576696f757337313a7473746d74313a313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131312928383a6b70726f6a65637431373a7470726f6a656374313a766563746f72732928393a6b73657175656e6365393a6900000000000000012928383a6b7369676e6572732828363a736d6170403128373a6b6b65796c6f6737333a746b65796c6f67313a613161316131613161316131613161316131613161316131613161316131613161316131613161316131613161316131613161316131613161316131613161312928373a6b706572736f6e37333a746b65796c6f67313a61616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161292928363a736d6170403128373a6b6b65796c6f6737333a746b65796c6f67313a623162316231623162316231623162316231623162316231623162316231623162316231623162316231623162316231623162316231623162316231623162312928373a6b706572736f6e37333a746b65796c6f67313a626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262622929292928323a6b76393a6900000000000000012929",
+      "id": "stmt1:cce8a7fd39b1c5e2240ad5c6e9d576392567858ca3bd00f99009eab2831298ad"
+    },
+    {
+      "name": "policyVersion after another release",
+      "fields": {
+        "v": 1,
+        "kind": "release",
+        "project": "project1:vectors",
+        "branch": "branch1:main",
+        "commit": { "algorithm": "sha1", "id": "5532b94000000000000000000000000000000000" },
+        "manifest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "previous": "stmt1:2222222222222222222222222222222222222222222222222222222222222222",
+        "sequence": 1,
+        "policy": "policy1:35a7856ae388d884cc98460d161e7d67d2b6cd36f588688f4d94974372456a4d",
+        "signers": [
+          {
+            "person": "keylog1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "keylog": "keylog1:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+          },
+          {
+            "person": "keylog1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "keylog": "keylog1:b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1"
+          }
+        ],
+        "policyVersion": 2,
+        "policyRotation": "stmt1:5555555555555555555555555555555555555555555555555555555555555555"
+      },
+      "record": "28363a736d6170403128373a6b6272616e636831333a746272616e6368313a6d61696e2928373a6b636f6d6d697428363a736d617040312831303a6b616c676f726974686d353a74736861312928333a6b696434313a743535333262393430303030303030303030303030303030303030303030303030303030303030303029292928353a6b6b696e64383a7472656c656173652928393a6b6d616e696665737437323a747368613235363a303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030302928373a6b706f6c69637937333a74706f6c696379313a33356137383536616533383864383834636339383436306431363165376436376432623663643336663538383638386634643934393734333732343536613464292831353a6b706f6c696379526f746174696f6e37313a7473746d74313a35353535353535353535353535353535353535353535353535353535353535353535353535353535353535353535353535353535353535353535353535353535292831343a6b706f6c69637956657273696f6e393a6900000000000000022928393a6b70726576696f757337313a7473746d74313a323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232322928383a6b70726f6a65637431373a7470726f6a656374313a766563746f72732928393a6b73657175656e6365393a6900000000000000012928383a6b7369676e6572732828363a736d6170403128373a6b6b65796c6f6737333a746b65796c6f67313a613161316131613161316131613161316131613161316131613161316131613161316131613161316131613161316131613161316131613161316131613161312928373a6b706572736f6e37333a746b65796c6f67313a61616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161292928363a736d6170403128373a6b6b65796c6f6737333a746b65796c6f67313a623162316231623162316231623162316231623162316231623162316231623162316231623162316231623162316231623162316231623162316231623162312928373a6b706572736f6e37333a746b65796c6f67313a626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262622929292928323a6b76393a6900000000000000012929",
+      "id": "stmt1:ea9a18c768bf063aefad816c8eb6f62d124cb23daf1391d5804552d6dfbbdeae"
+    },
+    {
+      "name": "policyRotation on a later release",
+      "fields": {
+        "v": 1,
+        "kind": "release",
+        "project": "project1:vectors",
+        "branch": "branch1:main",
+        "commit": { "algorithm": "sha1", "id": "5532b94000000000000000000000000000000000" },
+        "manifest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "previous": "stmt1:1111111111111111111111111111111111111111111111111111111111111111",
+        "sequence": 2,
+        "policy": "policy1:35a7856ae388d884cc98460d161e7d67d2b6cd36f588688f4d94974372456a4d",
+        "signers": [
+          {
+            "person": "keylog1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "keylog": "keylog1:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+          },
+          {
+            "person": "keylog1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "keylog": "keylog1:b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1"
+          }
+        ],
+        "policyVersion": 2,
+        "policyRotation": "stmt1:5555555555555555555555555555555555555555555555555555555555555555"
+      },
+      "record": "28363a736d6170403128373a6b6272616e636831333a746272616e6368313a6d61696e2928373a6b636f6d6d697428363a736d617040312831303a6b616c676f726974686d353a74736861312928333a6b696434313a743535333262393430303030303030303030303030303030303030303030303030303030303030303029292928353a6b6b696e64383a7472656c656173652928393a6b6d616e696665737437323a747368613235363a303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030302928373a6b706f6c69637937333a74706f6c696379313a33356137383536616533383864383834636339383436306431363165376436376432623663643336663538383638386634643934393734333732343536613464292831353a6b706f6c696379526f746174696f6e37313a7473746d74313a35353535353535353535353535353535353535353535353535353535353535353535353535353535353535353535353535353535353535353535353535353535292831343a6b706f6c69637956657273696f6e393a6900000000000000022928393a6b70726576696f757337313a7473746d74313a313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131312928383a6b70726f6a65637431373a7470726f6a656374313a766563746f72732928393a6b73657175656e6365393a6900000000000000022928383a6b7369676e6572732828363a736d6170403128373a6b6b65796c6f6737333a746b65796c6f67313a613161316131613161316131613161316131613161316131613161316131613161316131613161316131613161316131613161316131613161316131613161312928373a6b706572736f6e37333a746b65796c6f67313a61616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161292928363a736d6170403128373a6b6b65796c6f6737333a746b65796c6f67313a623162316231623162316231623162316231623162316231623162316231623162316231623162316231623162316231623162316231623162316231623162312928373a6b706572736f6e37333a746b65796c6f67313a626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262622929292928323a6b76393a6900000000000000012929",
+      "id": "stmt1:4c387842d596078107c199efe70f047c160ac02ddf3bfdf6e41f09c8c6e9fb13"
+    },
+    {
+      "name": "policyVersion with another policy",
+      "fields": {
+        "v": 1,
+        "kind": "release",
+        "project": "project1:vectors",
+        "branch": "branch1:main",
+        "commit": { "algorithm": "sha1", "id": "5532b94000000000000000000000000000000000" },
+        "manifest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+        "previous": "stmt1:1111111111111111111111111111111111111111111111111111111111111111",
+        "sequence": 2,
+        "policy": "policy1:73a8cc76bdfa8c3e7aae3cfe56a225388d7084326bd5172e97bdd1798ddd988b",
+        "signers": [
+          {
+            "person": "keylog1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "keylog": "keylog1:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+          },
+          {
+            "person": "keylog1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "keylog": "keylog1:b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1"
+          }
+        ],
+        "policyVersion": 2
+      },
+      "record": "28363a736d6170403128373a6b6272616e636831333a746272616e6368313a6d61696e2928373a6b636f6d6d697428363a736d617040312831303a6b616c676f726974686d353a74736861312928333a6b696434313a743535333262393430303030303030303030303030303030303030303030303030303030303030303029292928353a6b6b696e64383a7472656c656173652928393a6b6d616e696665737437323a747368613235363a303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030302928373a6b706f6c69637937333a74706f6c696379313a37336138636337366264666138633365376161653363666535366132323533383864373038343332366264353137326539376264643137393864646439383862292831343a6b706f6c69637956657273696f6e393a6900000000000000022928393a6b70726576696f757337313a7473746d74313a313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131312928383a6b70726f6a65637431373a7470726f6a656374313a766563746f72732928393a6b73657175656e6365393a6900000000000000022928383a6b7369676e6572732828363a736d6170403128373a6b6b65796c6f6737333a746b65796c6f67313a613161316131613161316131613161316131613161316131613161316131613161316131613161316131613161316131613161316131613161316131613161312928373a6b706572736f6e37333a746b65796c6f67313a61616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161292928363a736d6170403128373a6b6b65796c6f6737333a746b65796c6f67313a623162316231623162316231623162316231623162316231623162316231623162316231623162316231623162316231623162316231623162316231623162312928373a6b706572736f6e37333a746b65796c6f67313a626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262622929292928323a6b76393a6900000000000000012929",
+      "id": "stmt1:9a7f8c352b623a71f9907950323702398d0ab2b4659173b647d21aa68fd90c0d"
+    },
+    {
       "name": "each field and resolves",
       "fields": {
         "v": 1,
@@ -655,7 +794,7 @@
     }
   ],
   "freshness": {
-    "about": "verifyRelease compares a release with the checkpoint of the reader ({ id, sequence }, or null). A reader accepts same, next and resolved, and refuses jump, fork, rollback and conflict. The freshness does not change the status.",
+    "about": "verifyRelease compares a release with the checkpoint of the reader ({ id, sequence, rotation }, or null). A reader accepts same, next and resolved, and refuses jump, fork, rollback and conflict. The freshness does not change the status.",
     "records": {
       "release0": {
         "record": "28363a736d6170403128373a6b6272616e636831333a746272616e6368313a6d61696e2928373a6b636f6d6d697428363a736d617040312831303a6b616c676f726974686d353a74736861312928333a6b696434313a743535333262393430303030303030303030303030303030303030303030303030303030303030303029292928353a6b6b696e64383a7472656c656173652928393a6b6d616e696665737437323a747368613235363a303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030302928373a6b706f6c69637937333a74706f6c696379313a363139396565343864636434306163303432313034353236613666626164306462313865663233303331303632383139356463373835313433303632343630362928393a6b70726576696f7573313a7a2928383a6b70726f6a65637431373a7470726f6a656374313a766563746f72732928393a6b73657175656e6365393a6900000000000000002928383a6b7369676e6572732828363a736d6170403128373a6b6b65796c6f6737333a746b65796c6f67313a613161316131613161316131613161316131613161316131613161316131613161316131613161316131613161316131613161316131613161316131613161312928373a6b706572736f6e37333a746b65796c6f67313a61616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161292928363a736d6170403128373a6b6b65796c6f6737333a746b65796c6f67313a623162316231623162316231623162316231623162316231623162316231623162316231623162316231623162316231623162316231623162316231623162312928373a6b706572736f6e37333a746b65796c6f67313a626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262622929292928323a6b76393a6900000000000000012929",
@@ -704,113 +843,352 @@
       },
       {
         "name": "the same release",
-        "checkpoint": { "id": "stmt1:906d7e0cc14f478994b502b03b5aa12526e7abe800cf37128e2cbd923b27623f", "sequence": 1 },
+        "checkpoint": {
+          "id": "stmt1:906d7e0cc14f478994b502b03b5aa12526e7abe800cf37128e2cbd923b27623f",
+          "sequence": 1,
+          "rotation": null
+        },
         "release": "tipA",
         "freshness": "same"
       },
       {
         "name": "another release at the same sequence",
-        "checkpoint": { "id": "stmt1:906d7e0cc14f478994b502b03b5aa12526e7abe800cf37128e2cbd923b27623f", "sequence": 1 },
+        "checkpoint": {
+          "id": "stmt1:906d7e0cc14f478994b502b03b5aa12526e7abe800cf37128e2cbd923b27623f",
+          "sequence": 1,
+          "rotation": null
+        },
         "release": "tipB",
         "freshness": "conflict"
       },
       {
         "name": "a lower sequence",
-        "checkpoint": { "id": "stmt1:906d7e0cc14f478994b502b03b5aa12526e7abe800cf37128e2cbd923b27623f", "sequence": 1 },
+        "checkpoint": {
+          "id": "stmt1:906d7e0cc14f478994b502b03b5aa12526e7abe800cf37128e2cbd923b27623f",
+          "sequence": 1,
+          "rotation": null
+        },
         "release": "release0",
         "freshness": "rollback"
       },
       {
         "name": "the next release",
-        "checkpoint": { "id": "stmt1:28a7a0d38c1798678d926a651ec7dfe1bae73fe1265842cb5be124b82b450b9f", "sequence": 0 },
+        "checkpoint": {
+          "id": "stmt1:28a7a0d38c1798678d926a651ec7dfe1bae73fe1265842cb5be124b82b450b9f",
+          "sequence": 0,
+          "rotation": null
+        },
         "release": "tipA",
         "freshness": "next"
       },
       {
         "name": "the next release after tip A",
-        "checkpoint": { "id": "stmt1:906d7e0cc14f478994b502b03b5aa12526e7abe800cf37128e2cbd923b27623f", "sequence": 1 },
+        "checkpoint": {
+          "id": "stmt1:906d7e0cc14f478994b502b03b5aa12526e7abe800cf37128e2cbd923b27623f",
+          "sequence": 1,
+          "rotation": null
+        },
         "release": "nextA",
         "freshness": "next"
       },
       {
         "name": "a resolution, read on the side that it follows",
-        "checkpoint": { "id": "stmt1:906d7e0cc14f478994b502b03b5aa12526e7abe800cf37128e2cbd923b27623f", "sequence": 1 },
+        "checkpoint": {
+          "id": "stmt1:906d7e0cc14f478994b502b03b5aa12526e7abe800cf37128e2cbd923b27623f",
+          "sequence": 1,
+          "rotation": null
+        },
         "release": "resolution",
         "freshness": "next"
       },
       {
         "name": "a resolution, read on the other side",
-        "checkpoint": { "id": "stmt1:c84042e8cd8c29d1723479534c6f048990582713c9371eaf32975411bfccdd00", "sequence": 1 },
+        "checkpoint": {
+          "id": "stmt1:c84042e8cd8c29d1723479534c6f048990582713c9371eaf32975411bfccdd00",
+          "sequence": 1,
+          "rotation": null
+        },
         "release": "resolution",
         "freshness": "resolved"
       },
       {
         "name": "the next release after the other tip",
-        "checkpoint": { "id": "stmt1:c84042e8cd8c29d1723479534c6f048990582713c9371eaf32975411bfccdd00", "sequence": 1 },
+        "checkpoint": {
+          "id": "stmt1:c84042e8cd8c29d1723479534c6f048990582713c9371eaf32975411bfccdd00",
+          "sequence": 1,
+          "rotation": null
+        },
         "release": "nextA",
         "freshness": "fork"
       },
       {
         "name": "the next release on the side of the other tip",
-        "checkpoint": { "id": "stmt1:c84042e8cd8c29d1723479534c6f048990582713c9371eaf32975411bfccdd00", "sequence": 1 },
+        "checkpoint": {
+          "id": "stmt1:c84042e8cd8c29d1723479534c6f048990582713c9371eaf32975411bfccdd00",
+          "sequence": 1,
+          "rotation": null
+        },
         "release": "nextB",
         "freshness": "next"
       },
       {
         "name": "the next release on the other side, read after tip A",
-        "checkpoint": { "id": "stmt1:906d7e0cc14f478994b502b03b5aa12526e7abe800cf37128e2cbd923b27623f", "sequence": 1 },
+        "checkpoint": {
+          "id": "stmt1:906d7e0cc14f478994b502b03b5aa12526e7abe800cf37128e2cbd923b27623f",
+          "sequence": 1,
+          "rotation": null
+        },
         "release": "nextB",
         "freshness": "fork"
       },
       {
         "name": "a resolution that does not name the release that it follows",
-        "checkpoint": { "id": "stmt1:c84042e8cd8c29d1723479534c6f048990582713c9371eaf32975411bfccdd00", "sequence": 1 },
+        "checkpoint": {
+          "id": "stmt1:c84042e8cd8c29d1723479534c6f048990582713c9371eaf32975411bfccdd00",
+          "sequence": 1,
+          "rotation": null
+        },
         "release": "resolutionHalf",
         "freshness": "fork"
       },
       {
         "name": "a resolution that does not name the checkpoint",
-        "checkpoint": { "id": "stmt1:c84042e8cd8c29d1723479534c6f048990582713c9371eaf32975411bfccdd00", "sequence": 1 },
+        "checkpoint": {
+          "id": "stmt1:c84042e8cd8c29d1723479534c6f048990582713c9371eaf32975411bfccdd00",
+          "sequence": 1,
+          "rotation": null
+        },
         "release": "resolutionOther",
         "freshness": "conflict",
         "note": "invalid: A conflict resolution must name the last accepted checkpoint alongside the competing tip."
       },
       {
         "name": "a higher sequence",
-        "checkpoint": { "id": "stmt1:906d7e0cc14f478994b502b03b5aa12526e7abe800cf37128e2cbd923b27623f", "sequence": 1 },
+        "checkpoint": {
+          "id": "stmt1:906d7e0cc14f478994b502b03b5aa12526e7abe800cf37128e2cbd923b27623f",
+          "sequence": 1,
+          "rotation": null
+        },
         "release": "jump",
         "freshness": "jump"
       },
       {
         "name": "two sequences higher",
-        "checkpoint": { "id": "stmt1:28a7a0d38c1798678d926a651ec7dfe1bae73fe1265842cb5be124b82b450b9f", "sequence": 0 },
+        "checkpoint": {
+          "id": "stmt1:28a7a0d38c1798678d926a651ec7dfe1bae73fe1265842cb5be124b82b450b9f",
+          "sequence": 0,
+          "rotation": null
+        },
         "release": "nextA",
         "freshness": "jump"
       }
     ]
   },
+  "readers": {
+    "about": "The walk of a reader (followPolicy): the steps from the first policy. Each step names a policy of policies by its name, the change of owners that made it, its cut and its warnings (absent: none; a follow warning names the rivals and the pick, 2.4). A test gives each policy the owners and the threshold of its own reader.",
+    "steps": {
+      "first policy": [{ "version": 1, "policy": "two of two", "rotation": null, "cut": null }],
+      "version 2 from release 1": [
+        { "version": 1, "policy": "two of two", "rotation": null, "cut": null },
+        {
+          "version": 2,
+          "policy": "version 2 with its chain",
+          "rotation": "stmt1:5555555555555555555555555555555555555555555555555555555555555555",
+          "cut": {
+            "effectiveAfter": "stmt1:1111111111111111111111111111111111111111111111111111111111111111",
+            "from": 1
+          }
+        }
+      ],
+      "version 2 from release 1, the person chose it over a rival": [
+        { "version": 1, "policy": "two of two", "rotation": null, "cut": null },
+        {
+          "version": 2,
+          "policy": "version 2 with its chain",
+          "rotation": "stmt1:5555555555555555555555555555555555555555555555555555555555555555",
+          "cut": {
+            "effectiveAfter": "stmt1:1111111111111111111111111111111111111111111111111111111111111111",
+            "from": 1
+          },
+          "warnings": [
+            "2 changes of owners have version 2: stmt1:5555555555555555555555555555555555555555555555555555555555555555, stmt1:6666666666666666666666666666666666666666666666666666666666666666. You follow stmt1:5555555555555555555555555555555555555555555555555555555555555555 because you chose it."
+          ]
+        }
+      ],
+      "version 2 from release 1, the trust file chose it over a rival": [
+        { "version": 1, "policy": "two of two", "rotation": null, "cut": null },
+        {
+          "version": 2,
+          "policy": "version 2 with its chain",
+          "rotation": "stmt1:5555555555555555555555555555555555555555555555555555555555555555",
+          "cut": {
+            "effectiveAfter": "stmt1:1111111111111111111111111111111111111111111111111111111111111111",
+            "from": 1
+          },
+          "warnings": [
+            "2 changes of owners have version 2: stmt1:5555555555555555555555555555555555555555555555555555555555555555, stmt1:6666666666666666666666666666666666666666666666666666666666666666. You follow stmt1:5555555555555555555555555555555555555555555555555555555555555555 because your trust file chooses it."
+          ]
+        }
+      ],
+      "no step": [],
+      "a walk that starts at version 2": [
+        { "version": 1, "policy": "version 2 with its chain", "rotation": null, "cut": null }
+      ]
+    }
+  },
   "policyVersions": [
     {
-      "name": "genesis reader, release under version 2",
-      "reader": "genesis",
+      "name": "first policy reader, release under version 2 (row 8)",
+      "reader": "first policy",
       "release": "policyVersion and policyRotation",
       "status": "cannot-verify",
-      "reason": "The release is under a newer version of the ownership policy than this reader holds."
+      "reason": "The release is under version 2 of the ownership policy. This reader knows the owners only up to version 1. It needs the change of owners to version 2, with the key logs that approve it.",
+      "need": [{ "kind": "change", "version": 2 }]
     },
     {
-      "name": "version 2 reader, release under version 3",
-      "reader": "version 2 with its chain",
+      "name": "version 2 reader, release under version 3 (row 8)",
+      "reader": "version 2 from release 1",
       "release": "each field and resolves",
       "status": "cannot-verify",
-      "reason": "The release is under a newer version of the ownership policy than this reader holds."
+      "reason": "The release is under version 3 of the ownership policy. This reader knows the owners only up to version 2. It needs the change of owners to version 3, with the key logs that approve it.",
+      "need": [{ "kind": "change", "version": 3 }]
     },
     {
-      "name": "version 2 reader, release under the genesis",
-      "reader": "version 2 with its chain",
+      "name": "a reader under version 2, release under the first policy (row 9)",
+      "reader": "version 2 from release 1",
+      "checkpoint": {
+        "id": "stmt1:1c107f66af6d3698c02a73e8eb1b71f9fe9eafddeeda4a2768aa59fdd1964989",
+        "sequence": 1,
+        "rotation": "stmt1:5555555555555555555555555555555555555555555555555555555555555555"
+      },
       "release": "no optional field",
       "status": "invalid",
       "reason": "The release rolls back the ownership policy version.",
       "freshness": "rollback"
+    },
+    {
+      "name": "first contact, release under the first policy at the cut (row 10)",
+      "reader": "version 2 from release 1",
+      "release": "no optional field",
+      "status": "invalid",
+      "reason": "The owners changed the ownership policy at release 1. This release is under the policy before."
+    },
+    {
+      "name": "first contact, release under the first policy before the cut",
+      "reader": "version 2 from release 1",
+      "release": "the first release",
+      "status": "invalid",
+      "reason": "0 of 1 owners approved it."
+    },
+    {
+      "name": "the first release under version 2 names the change",
+      "reader": "version 2 from release 1",
+      "release": "policyVersion and policyRotation",
+      "status": "invalid",
+      "reason": "0 of 1 owners approved it."
+    },
+    {
+      "name": "a later release under version 2",
+      "reader": "version 2 from release 1",
+      "release": "policyVersion with no rotation",
+      "status": "invalid",
+      "reason": "0 of 1 owners approved it."
+    },
+    {
+      "name": "a release under version 2 before its cut (row 11)",
+      "reader": "version 2 from release 1",
+      "release": "policyVersion before the cut",
+      "status": "invalid",
+      "reason": "The release is under version 2, but that version starts at release 1."
+    },
+    {
+      "name": "the first release under version 2 names another change (row 12)",
+      "reader": "version 2 from release 1",
+      "release": "policyVersion and another rotation",
+      "status": "invalid",
+      "reason": "The first release under version 2 must name the change of owners stmt1:5555555555555555555555555555555555555555555555555555555555555555."
+    },
+    {
+      "name": "the first release under version 2 comes after another release (row 12)",
+      "reader": "version 2 from release 1",
+      "release": "policyVersion after another release",
+      "status": "invalid",
+      "reason": "The first release under version 2 must come right after release stmt1:1111111111111111111111111111111111111111111111111111111111111111."
+    },
+    {
+      "name": "a later release names the change (row 13)",
+      "reader": "version 2 from release 1",
+      "release": "policyRotation on a later release",
+      "status": "invalid",
+      "reason": "Only the first release under a version names the change of owners."
+    },
+    {
+      "name": "the first release under the rival that the person did not choose (row 11b)",
+      "reader": "version 2 from release 1, the person chose it over a rival",
+      "release": "policyVersion and another rotation",
+      "status": "invalid",
+      "reason": "This release is under the change stmt1:6666666666666666666666666666666666666666666666666666666666666666. You follow stmt1:5555555555555555555555555555555555555555555555555555555555555555 because you chose it. Run xpscapes owners status."
+    },
+    {
+      "name": "the first release under the rival that the trust file did not choose (row 11b)",
+      "reader": "version 2 from release 1, the trust file chose it over a rival",
+      "release": "policyVersion and another rotation",
+      "status": "invalid",
+      "reason": "This release is under the change stmt1:6666666666666666666666666666666666666666666666666666666666666666. You follow stmt1:5555555555555555555555555555555555555555555555555555555555555555 because your trust file chooses it. Run xpscapes owners status."
+    },
+    {
+      "name": "the first release under the change that the person chose",
+      "reader": "version 2 from release 1, the person chose it over a rival",
+      "release": "policyVersion and policyRotation",
+      "status": "invalid",
+      "reason": "0 of 1 owners approved it."
+    },
+    {
+      "name": "another policy under version 2 (row 14)",
+      "reader": "version 2 from release 1",
+      "release": "policyVersion with another policy",
+      "status": "invalid",
+      "reason": "The release claims another ownership policy."
+    },
+    {
+      "name": "a checkpoint under the policy before at the cut (row 7)",
+      "reader": "version 2 from release 1",
+      "checkpoint": {
+        "id": "stmt1:3333333333333333333333333333333333333333333333333333333333333333",
+        "sequence": 1,
+        "rotation": null
+      },
+      "release": "policyVersion with no rotation",
+      "status": "invalid",
+      "reason": "This reader accepted release 1 under the policy before, but the owners changed the policy at release 1. That release is not valid. Run xpscapes verify --reset to go back to release stmt1:1111111111111111111111111111111111111111111111111111111111111111.",
+      "freshness": "conflict"
+    },
+    {
+      "name": "a checkpoint under a change that is not on the walk (row 6)",
+      "reader": "version 2 from release 1",
+      "checkpoint": {
+        "id": "stmt1:3333333333333333333333333333333333333333333333333333333333333333",
+        "sequence": 1,
+        "rotation": "stmt1:8888888888888888888888888888888888888888888888888888888888888888"
+      },
+      "release": "policyVersion with no rotation",
+      "status": "cannot-verify",
+      "reason": "The change of owners of the last accepted release is not on the chain that you hold. Give the changes of owners from the first policy.",
+      "need": [{ "kind": "record", "id": "stmt1:8888888888888888888888888888888888888888888888888888888888888888" }]
+    },
+    {
+      "name": "no step (row 2)",
+      "reader": "no step",
+      "release": "no optional field",
+      "status": "invalid",
+      "reason": "The steps of the walk must start at the first policy."
+    },
+    {
+      "name": "a walk that starts at version 2 (row 2)",
+      "reader": "a walk that starts at version 2",
+      "release": "no optional field",
+      "status": "invalid",
+      "reason": "The steps of the walk must start at the first policy."
     }
   ],
   "keyOrder": {

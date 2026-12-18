@@ -5,14 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { RELEASE_NAMESPACE, encodeRelease, policyOrder } from '../../deps.ts'
 import { start } from '../../main.ts'
 import { addContact, git, makeIdentity, makeScape, testEnv, type TestEnv } from '../../testing.ts'
-import {
-  POLICY_CHANGED,
-  checkpointFile,
-  deviceKeys,
-  readCheckpoint,
-  writeCheckpoint,
-  type Identity,
-} from '../identity/_repo/home.ts'
+import { checkpointFile, deviceKeys, readCheckpoint, writeCheckpoint, type Identity } from '../identity/_repo/home.ts'
 import { signChecked } from '../identity/_services/signer.ts'
 import { readProjectFile, writeProjectFile } from '../scape/_repo/folder.ts'
 import { makePolicy } from '../scape/_schemas/project.ts'
@@ -58,13 +51,13 @@ const accept = async (s: Signed) => {
   t.takeOut()
 }
 const ONE = 'policy1:' + '1'.repeat(64)
-const TWO = 'policy1:' + '2'.repeat(64)
 const sample = (n: number, id = 'a') => ({
   id: 'stmt1:' + id.repeat(64),
   sequence: n,
   manifest: 'sha256:' + 'b'.repeat(64),
   updatedAt: '2027-01-02T03:04:05.000Z',
   policy: ONE,
+  rotation: null,
 })
 
 describe('the checkpoint of a branch', () => {
@@ -72,9 +65,6 @@ describe('the checkpoint of a branch', () => {
     writeCheckpoint(t.env.home, 'project1:p', 'branch1:main', sample(2))
     expect(() => writeCheckpoint(t.env.home, 'project1:p', 'branch1:main', sample(1))).toThrow('older')
     expect(() => writeCheckpoint(t.env.home, 'project1:p', 'branch1:main', sample(2, 'c'))).toThrow('conflict')
-    expect(() => writeCheckpoint(t.env.home, 'project1:p', 'branch1:main', { ...sample(3), policy: TWO })).toThrow(
-      POLICY_CHANGED,
-    )
     writeCheckpoint(t.env.home, 'project1:p', 'branch1:main', sample(3))
     expect(readCheckpoint(t.env.home, 'project1:p', 'branch1:main')).toMatchObject({
       sequence: 3,
@@ -104,7 +94,7 @@ describe('the checkpoint of a branch', () => {
     const file = checkpointFile(t.env.home, 'project1:p', 'branch1:main')
     mkdirSync(join(file, '..'), { recursive: true })
     const whole = { ...sample(1), project: 'project1:p', branch: 'branch1:main' }
-    for (const field of ['id', 'sequence', 'manifest', 'updatedAt', 'project', 'branch', 'policy']) {
+    for (const field of ['id', 'sequence', 'manifest', 'updatedAt', 'project', 'branch', 'policy', 'rotation']) {
       const { [field]: _gone, ...rest } = whole as Record<string, unknown>
       writeFileSync(file, JSON.stringify(rest))
       expect(() => readCheckpoint(t.env.home, 'project1:p', 'branch1:main'), field).toThrow(
@@ -134,11 +124,13 @@ describe('xpscapes verify, after the review', () => {
       trust,
       jsonText(
         trustToJson({
+          changes: [],
+          follow: [],
           project: project.project,
           branch: project.branch,
           policy: project.policy!,
           logs: [me.log],
-          checkpoint: { id: r0.release, sequence: 0 },
+          checkpoint: { id: r0.release, sequence: 0, rotation: null },
         }),
       ),
     )
@@ -177,6 +169,7 @@ describe('xpscapes verify, after the review', () => {
       manifest: r0.manifest,
       updatedAt: 'x',
       policy: policy.id,
+      rotation: null,
     })
     // The folder of the other owners holds neither the package nor the proof of release 0, so the command
     // cannot list the changes since it.
@@ -188,7 +181,9 @@ describe('xpscapes verify, after the review', () => {
     const pack = join(copy, 'releases', trap.package.split(sep).at(-1)!)
     const proof = join(copy, 'releases', trap.proof.split(sep).at(-1)!)
     expect(await mine(copy, 'verify', pack, '--proof', proof, '--accept')).toBe(1)
-    expect(t.takeErr()).toContain('ownership policy')
+    expect(t.takeErr()).toContain(
+      'does not agree with the changes of owners. Move it away, then run xpscapes verify --accept',
+    )
     expect(readCheckpoint(t.env.home, project.project, project.branch)).toMatchObject({ id: r0.release })
     // The next release of the reader still follows their own release 0.
     edit('97\n')
@@ -214,7 +209,7 @@ describe('xpscapes verify, after the review', () => {
     const trust = join(other.dir, 'trust.json')
     const project = readProjectFile(root)!
     const facts = { project: project.project, branch: project.branch, policy: project.policy! }
-    writeFileSync(trust, jsonText(trustToJson({ ...facts, logs: [me.log] })))
+    writeFileSync(trust, jsonText(trustToJson({ changes: [], follow: [], ...facts, logs: [me.log] })))
     const reader = (...argv: string[]) => theirs(other.dir, 'verify', ...argv, '--trust', trust)
     expect(await reader(r0.package, '--proof', r0.proof, '--accept')).toBe(0)
     other.takeOut()
@@ -244,10 +239,12 @@ describe('xpscapes verify, after the review', () => {
         branch: project.branch,
         policy: { ...project.policy, threshold: 1 },
         logs: [],
+        changes: [],
+        follow: [],
       }),
     )
     expect(await mine(t.dir, 'verify', signed.package, '--proof', signed.proof, '--trust', trust)).toBe(1)
-    expect(t.takeErr()).toContain('changed by hand')
+    expect(t.takeErr()).toContain('Policy ID does not match the hash of its owners')
   })
 
   it('prints one JSON value for each answer', async () => {
@@ -409,14 +406,18 @@ describe('the second owner, after the review', () => {
     writeProjectFile(root, { ...project, policy })
     git(t, root, 'commit', '-q', '-am', 'One is enough')
     expect(await mine(root, 'sign')).toBe(1)
-    expect(t.takeErr()).toContain('ownership policy')
+    expect(t.takeErr()).toContain(
+      'does not agree with the changes of owners. Move it away, then run xpscapes verify --accept',
+    )
     const file = checkpointFile(t.env.home, project.project, project.branch)
     writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, 'utf8')), policy: policy.id }))
     const r1 = await sign()
     expect(r1.complete).toBe(true)
     share()
     expect(await inCopy('verify', local(r1.package), '--proof', local(r1.proof), '--accept')).toBe(1)
-    expect(other.takeErr()).toContain('ownership policy')
+    expect(other.takeErr()).toContain(
+      'does not agree with the changes of owners. Move it away, then run xpscapes verify --accept',
+    )
     expect(readCheckpoint(other.env.home, project.project, project.branch)).toMatchObject({ id: r0.release })
   })
 
@@ -441,7 +442,7 @@ describe('the second owner, after the review', () => {
           commit: { algorithm: 'sha1' as const, id: git(t, root, 'rev-parse', 'HEAD') },
           manifest: r1b.manifest,
           checkpoint: { id: r1a.release, sequence: 1 },
-          policy,
+          fields: { policy: policy.id },
           signers: [{ person: me.config.person, keylog: me.state.head }],
         }),
         ...extra,
@@ -465,7 +466,16 @@ describe('the second owner, after the review', () => {
     const trust = join(other.dir, 'trust.json')
     writeFileSync(
       trust,
-      jsonText(trustToJson({ project: project.project, branch: project.branch, policy, logs: [me.log] })),
+      jsonText(
+        trustToJson({
+          changes: [],
+          follow: [],
+          project: project.project,
+          branch: project.branch,
+          policy,
+          logs: [me.log],
+        }),
+      ),
     )
     const reader = (...argv: string[]) => theirs(other.dir, 'verify', ...argv, '--trust', trust)
     expect(await reader(r0.package, '--proof', r0.proof, '--accept')).toBe(0)
@@ -494,6 +504,7 @@ describe('the second owner, after the review', () => {
     writeCheckpoint(other.env.home, project.project, project.branch, {
       ...sample(1, 'b'),
       policy: policy.id,
+      rotation: null,
     })
     async function byHand(name: string, sequence: number, extra: { resolves?: [string, string] }) {
       const release = {
@@ -503,7 +514,7 @@ describe('the second owner, after the review', () => {
           commit: { algorithm: 'sha1' as const, id: git(t, root, 'rev-parse', 'HEAD') },
           manifest,
           checkpoint: { id: theirs1, sequence: sequence - 1 },
-          policy,
+          fields: { policy: policy.id },
           signers: [
             { person: me.config.person, keylog: me.state.head },
             { person: you.config.person, keylog: you.state.head },
@@ -551,7 +562,7 @@ describe('the second owner, after the review', () => {
         branch: project.branch,
         commit: source,
         manifest,
-        policy,
+        fields: { policy: policy.id },
         signers: [
           { person: me.config.person, keylog: me.state.head },
           { person: you.config.person, keylog: you.state.head },
@@ -572,7 +583,8 @@ describe('the second owner, after the review', () => {
     // No approval: the reader must get the change of the policy first. Exit code 3 is cannot verify.
     expect(await inCopy('sign', '--proof', local('odd.proof.json'), '--package', local('odd.scape'))).toBe(3)
     expect(other.takeErr()).toContain(
-      'This computer cannot check this release: The release is under a newer version of the ownership policy',
+      'This computer cannot check this release: The release is under version 2 of the ownership policy. This ' +
+        'reader knows the owners only up to version 1.',
     )
 
     // Version 1 has one form, the absent field: a release that names it is not a release.
@@ -603,7 +615,7 @@ describe('the second owner, after the review', () => {
         branch: project.branch,
         commit: { algorithm: 'sha1' as const, id: git(t, root, 'rev-parse', 'HEAD') },
         manifest,
-        policy,
+        fields: { policy: policy.id },
         signers: [
           { person: me.config.person, keylog: me.state.head },
           { person: you.config.person, keylog: you.state.head },

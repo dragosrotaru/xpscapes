@@ -1,22 +1,32 @@
-import { resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import {
   MAX_BYTES,
   MAX_PROOF,
+  compareLogs,
   keyLine,
   openRelease,
   playback,
   readIdeas,
+  trustText,
   unpack,
   verifyLog,
+  verifyRelease,
+  type Need,
+  type OwnerPolicy,
   type Signed,
+  type WalkCheckpoint,
 } from '../../deps.ts'
+import { contactRecord, saveContact } from '../identity/_repo/contacts.ts'
 import {
-  POLICY_CHANGED,
+  checkpointAgrees,
   hasIdentity,
   loadIdentity,
   readCheckpoint,
+  resetCheckpoint,
+  writeBranchLogs,
   writeCheckpoint,
   type Checkpoint,
+  type Identity,
 } from '../identity/_repo/home.ts'
 import { findScape, readProjectFile } from '../scape/_repo/folder.ts'
 import { readArgs, type Args } from '../shared/args.ts'
@@ -24,23 +34,43 @@ import type { Command, Env } from '../shared/_domain/env.ts'
 import { EXIT, Failure, reason, wrongUse } from '../shared/_domain/failure.ts'
 import { plain } from '../shared/_domain/plain.ts'
 import { MANIFEST } from '../shared/_domain/shape.ts'
-import { readJson, readLimited, readText } from '../shared/_services/files.ts'
+import { readLimited, readText } from '../shared/_services/files.ts'
 import { report } from '../shared/_services/io.ts'
-import { FRESHNESS, acceptedFreshness } from './_domain/release.ts'
-import { proofFromJson, trustFromJson, trustToJson, type Trust } from './_schemas/proof.ts'
-import { laterChains, type Follower } from './_services/later.ts'
-import { ownerLogs } from './_services/trust.ts'
+import { FRESHNESS, acceptedFreshness, changedLines, needLines, pathPersons } from './_domain/release.ts'
+import { proofFromJson, trustFromJson, type Trust } from './_schemas/proof.ts'
+import { laterProofs } from './_services/later.ts'
+import { sourcesText, trustOf, type FolderTrust, type NodeOffer } from './_services/trust.ts'
+import {
+  askNode,
+  contactNamer,
+  leftOutLines,
+  manifestOf,
+  policyAt,
+  printForked,
+  readerTrust,
+  resetTarget,
+  shownNeeds,
+  walkNeeds,
+  type Reader,
+} from './_services/walk.ts'
 
 const USAGE = `xpscapes verify <package.scape> [--pin <sha256:...>] [--json]
 xpscapes verify <package.scape> --proof <file> [--trust <file>] [--pin <sha256:...>] [--accept] [--json]
+xpscapes verify --reset [--trust <file>] [--json]
 
 The first form checks that the package is whole. With --pin it also checks that the package is the one that a
 source you trust named. It cannot tell you who made the package.
 
 The second form checks the approval of the owners. The proof comes from the author. The trust file is YOURS:
-it names the project, the branch, the owners and the key logs that you accept. A trust file from a stranger can
-name anyone as the owner. In the folder of a project that you own, you can leave --trust out: the command then
-uses xpscapes.json, your key log and the key logs of your contacts. In any other folder you must give --trust.
+it names the project, the branch, the first owners and the key logs that you accept. A trust file from a
+stranger can name anyone as the owner. In the folder of a project that you own, you can leave --trust out: the
+command then uses xpscapes.json, the changes of owners in releases/, your key log and the key logs of your
+contacts. In any other folder you must give --trust.
+
+The command starts at the first owners and goes through each change of owners in releases/ (and in the trust
+file). It reads the key logs in the owners files and from a node as offered copies: a copy that does not
+continue the copy that you trust is ignored, with a warning. When something is missing and the project names a
+node, the command asks the node once for its changes of owners.
 
 The command also reads the other proof files in the folder of the proof. A release after this one in that folder
 can keep this one after an owner removed the device that signed it.
@@ -49,8 +79,10 @@ The answer is one of: verified, invalid, cannot verify. Freshness is a separate 
 no newer release exists.
 
   --accept    Remember this release as the last one that you accepted for this branch. A later check then
-              accepts only this release or the next one, under the same owners. It refuses an older release,
-              a release that skips releases and a release that follows another release.
+              accepts only this release or the next one. It also keeps the key logs of the owners for this
+              branch, and takes a newer key log of a contact.
+  --reset     Go back to an older release when a change of owners that you accepted no longer counts. It works
+              only when the check says so, and it shows the releases that stop being valid.
 
 Exit code: 0 verified or whole, 1 invalid, 3 cannot verify.`
 
@@ -60,7 +92,7 @@ const invalid = (why: string) => new Failure('invalid: ' + why)
  * True when the proof names a key that a later entry of the signer's key log removed. The signature is not
  * checked here: the answer is for a hint only.
  */
-async function signedByRemovedKey(proofText: string, logs: readonly Signed[][]): Promise<boolean> {
+async function signedByRemovedKey(proofText: string, logs: readonly (readonly Signed[])[]): Promise<boolean> {
   let signatures: { person: string; key: string }[]
   try {
     signatures = proofFromJson(JSON.parse(proofText)).signatures
@@ -87,62 +119,294 @@ async function signedByRemovedKey(proofText: string, logs: readonly Signed[][]):
 }
 
 /**
- * The chains of releases after this one in the folder of its proof, each one to a release that a key log of the
- * trust keeps. A proof that cannot be read has none.
+ * What the check reads: the first policy, the trust file (with --trust), the Scape folder whose owners files the
+ * walk reads, and the repository on a node that the project names.
  */
-async function followers(proofFile: string, proofText: string, logs: readonly Signed[][]): Promise<Follower[][]> {
-  let bytes: Uint8Array
+type Source = {
+  own: boolean
+  root: string | undefined
+  identity: Identity | undefined
+  project: string
+  branch: string
+  first: OwnerPolicy
+  trust?: Trust
+  repo: string | undefined
+}
+
+const OWN_REFUSAL = 'Give your trust file with --trust <file>. It names the owners and the key logs that you accept.'
+const NOT_YOURS = 'The project in this folder is not yours: its policy does not name you as an owner. ' + OWN_REFUSAL
+
+/** The Scape folder at or above a folder, or nothing. */
+function scapeAt(folder: string): string | undefined {
   try {
-    bytes = proofFromJson(JSON.parse(proofText)).bytes
+    return findScape(folder)
   } catch {
-    return []
+    return undefined
   }
-  const retained = new Set<string>()
-  for (const log of logs) {
-    const checked = await verifyLog(log)
-    // A key log that is not valid keeps nothing: the reader of scape-core refuses it again.
-    if (checked.status === 'valid')
-      for (const item of checked.state.entries) for (const id of item.entry.retain) retained.add(id)
-  }
-  return laterChains(proofFile, bytes, retained)
 }
 
 /**
- * The trust of a person for a project that they own: the project file, their key log and those of their
- * contacts. A folder from a stranger names the owners that the stranger chose, so it is no trust of the reader.
+ * The source of a check. With --trust: the trust file, and the Scape folder of `near` (the folder of the proof)
+ * when there is one. Without it: the Scape folder of the working folder, which must be a project of this person.
+ * A folder from a stranger names the owners that the stranger chose, so it is no trust of the reader: the owner
+ * check comes after the walk, with the owners of the top step.
  */
-async function ownTrust(env: Env): Promise<Trust> {
-  const refusal = 'Give your trust file with --trust <file>. It names the owners and the key logs that you accept.'
-  let root: string
-  try {
-    root = findScape(env.cwd)
-  } catch {
-    throw wrongUse(refusal)
-  }
-  const project = readProjectFile(root)
-  if (!project?.policy) throw wrongUse(refusal)
+async function sourceOf(env: Env, trustPath: string | undefined, near: string): Promise<Source> {
   const identity = hasIdentity(env.home) ? await loadIdentity(env.home) : undefined
-  if (!identity || !project.policy.owners.includes(identity.config.person))
-    throw wrongUse('The project in this folder is not yours: its policy does not name you as an owner. ' + refusal)
-  const { logs } = await ownerLogs(env.home, identity, project.policy)
-  return { project: project.project, branch: project.branch, policy: project.policy, logs }
+  if (trustPath !== undefined) {
+    let trust: Trust
+    try {
+      trust = await trustFromJson(readText(resolve(env.cwd, trustPath), MAX_PROOF, 'trust file'))
+    } catch (error) {
+      if (error instanceof Failure) throw error
+      // The message of the JSON parser can quote the file.
+      throw new Failure(`The trust file cannot be read: ${plain(reason(error), 300)}`)
+    }
+    const root = scapeAt(near)
+    // Choice: the owners files of a Scape folder count only when its project file names the same project and
+    // branch as the trust file. The repository on a node comes from the same file.
+    let project: ReturnType<typeof readProjectFile>
+    try {
+      project = root === undefined ? undefined : readProjectFile(root)
+    } catch {
+      project = undefined
+    }
+    const same = project !== undefined && project.project === trust.project && project.branch === trust.branch
+    return {
+      own: false,
+      root: same ? root : undefined,
+      identity,
+      project: trust.project,
+      branch: trust.branch,
+      first: trust.policy,
+      trust,
+      repo: same ? project!.repo : undefined,
+    }
+  }
+  const root = scapeAt(env.cwd)
+  if (root === undefined) throw wrongUse(OWN_REFUSAL)
+  const project = readProjectFile(root)
+  if (!project?.policy) throw wrongUse(OWN_REFUSAL)
+  if (!identity) throw wrongUse(NOT_YOURS)
+  return {
+    own: true,
+    root,
+    identity,
+    project: project.project,
+    branch: project.branch,
+    first: project.policy,
+    repo: project.repo,
+  }
 }
 
 /**
  * The checkpoint for a check: the newer one of the trust file and the private folder. An old trust file must
  * never make the reader accept an older release than one that they accepted already.
  */
-function newer(
-  stored: Checkpoint | undefined,
-  given: Trust['checkpoint'],
-): { id: string; sequence: number } | undefined {
-  const kept = stored && { id: stored.id, sequence: stored.sequence }
+function newer(stored: Checkpoint | undefined, given: Trust['checkpoint']): WalkCheckpoint | undefined {
+  const kept = stored && { id: stored.id, sequence: stored.sequence, rotation: stored.rotation }
   if (!kept || !given) return kept ?? given
   if (kept.sequence === given.sequence && kept.id !== given.id)
     throw invalid(
       `Your trust file and your private folder name two different releases ${kept.sequence} of this branch: a conflict.`,
     )
   return given.sequence > kept.sequence ? given : kept
+}
+
+/** The trust of the reader and the walk, with one answer of a node when the caller gives it. */
+function readerOf(env: Env, src: Source, checkpoint: WalkCheckpoint | undefined, node?: NodeOffer) {
+  return readerTrust(env, {
+    root: src.root,
+    identity: src.identity,
+    project: src.project,
+    branch: src.branch,
+    first: src.first,
+    ...(src.trust ? { trust: src.trust } : {}),
+    ...(node ? { node } : {}),
+    checkpoint,
+  })
+}
+
+/** A `cannot verify` refusal with its need lines, each on a line of its own. */
+function cannot(text: string, needs: readonly Need[], folder: FolderTrust): Failure {
+  const lines = needLines(shownNeeds(needs, folder), contactNamer(folder))
+  return new Failure(['cannot verify: ' + text, ...lines].join('\n'), EXIT.unknown)
+}
+
+/** The answer of a walk that is not valid, as a refusal. */
+function walkFailure(folder: FolderTrust): Failure | undefined {
+  const walk = folder.walk
+  if (walk.status === 'valid') return undefined
+  if (walk.status === 'invalid') return invalid(plain(walk.reason, 2000))
+  // A conflict stops every reader until its person chooses (L3). Choice: exit 1, as `owners status` gives.
+  // Each rival names where it came from: an owners file, a node, the trust file (T4).
+  if (walk.status === 'conflict') {
+    const rivals = walk.ids.map((id) => {
+      const where = sourcesText(folder, id)
+      return where === undefined ? `  ${id}` : `  ${id}  (${plain(where)})`
+    })
+    return new Failure(['conflict: ' + plain(walk.reason, 2000), ...rivals].join('\n'), EXIT.failed)
+  }
+  return cannot(plain(walk.reason, 2000), walk.need, folder)
+}
+
+type Opened = Awaited<ReturnType<typeof openRelease>>
+
+/** One check of the release against one trust of the reader. */
+async function check(
+  src: Source,
+  reader: Reader,
+  checkpoint: WalkCheckpoint | undefined,
+  data: Uint8Array<ArrayBuffer>,
+  proof: { file: string; text: string },
+  pin: string | undefined,
+): Promise<{ opened: Opened } | { failure: Failure }> {
+  const { folder } = reader
+  const refused = walkFailure(folder)
+  if (refused) return { failure: refused }
+  const walk = folder.walk as Extract<FolderTrust['walk'], { status: 'valid' }>
+  // The refusal of the own trust uses the owners of the TOP step: a new owner checks in their own folder.
+  if (src.own && !walk.steps.at(-1)!.policy.owners.includes(src.identity!.config.person)) throw wrongUse(NOT_YOURS)
+  // Row 7 (S4): the checkpoint sits at or past the next cut, so each release check fails. The text of the shared
+  // rule ends with the line of xpscapes verify --reset.
+  if (folder.stale) return { failure: invalid(plain(folder.stale.reason, 2000)) }
+  let trustJson: string
+  try {
+    trustJson = trustText(trustOf(folder, checkpoint))
+  } catch (error) {
+    throw new Failure(`The trust of this computer is too large for one trust file: ${plain(reason(error))}`)
+  }
+  const logs = [...folder.signed.values()]
+  // The proofs of the releases after this one in the folder of its proof, in any order: a removal of a device
+  // that keeps a later release keeps this one too. `openRelease` finds each chain to a kept release (S1).
+  // `chosenHere`: the picks of follow.json say 'because you chose it.', each other pick of the trust file says
+  // 'because your trust file chooses it.' (2.4).
+  let later: string[] = []
+  try {
+    later = await laterProofs(proof.file, proofFromJson(JSON.parse(proof.text)).bytes)
+  } catch {
+    // A proof that cannot be read has no later releases: `openRelease` refuses it with its own text.
+  }
+  let failure: unknown
+  try {
+    const opened = await openRelease(data, proof.text, trustJson, pin, { later, chosenHere: folder.chosenHere })
+    return { opened }
+  } catch (error) {
+    failure = error
+  }
+  const why = reason(failure)
+  if (why.startsWith('cannot-verify')) {
+    const text = plain(why.replace(/^cannot-verify — /, ''), 2000)
+    // The usual cause: an owner changed their keys, and the reader holds the key log from before the change.
+    // The reader cannot tell this from a signature of a stranger, so the hint does not say that it is so.
+    const next = walk.steps.at(-1)!.version + 1
+    const hint = /This reader knows the owners only up to version/.test(text)
+      ? // Anyone whose key log the reader holds can write a higher version, so the hint does not say that it is so.
+        // A change of the next version that the walk cannot verify yet (a candidate) is held: then the approvals
+        // are missing, not the change.
+        walk.candidates.some((one) => one.version === next)
+        ? ` This computer holds a change of owners to version ${next}, but it cannot count its approvals yet.`
+        : ' The release says that the owners changed the ownership policy, and this computer does not hold that change.'
+      : !/head of the key log|copy of the key log/.test(text)
+        ? ''
+        : src.trust === undefined
+          ? ' If an owner changed their keys, ask this owner for their key log and add it with xpscapes contact add.'
+          : ' If an owner changed their keys, ask this owner for their key log and put it into your trust file.'
+    return { failure: cannot(text + hint, await releaseNeeds(proof.text, src, folder, checkpoint), folder) }
+  }
+  // The reader of scape-core gives this text when the release skips releases after the checkpoint.
+  if (checkpoint && why === 'Missing chain from the last accepted release.')
+    return {
+      failure: new Failure(
+        `cannot verify: ${FRESHNESS.jump} You accepted release ${checkpoint.sequence} of this branch. ` +
+          'Get each release between them and check it with --accept first.',
+        EXIT.unknown,
+      ),
+    }
+  // The usual cause after a change of keys: the owner kept a later release, and the reader does not hold the
+  // proofs of the releases between. The hint says what the reader can do; it does not say that it is so.
+  const kept =
+    why.endsWith('owners approved it.') && (await signedByRemovedKey(proof.text, logs))
+      ? ' The proof names a key that its owner removed from their key log later. If the owner kept a later ' +
+        'release, put the proofs of the releases after this one into the folder of this proof and check again.'
+      : ''
+  return { failure: invalid(plain(why.replace(/^invalid — /, ''), 2000) + kept) }
+}
+
+/**
+ * The needs of a release that the reader cannot verify: the answer of `verifyRelease` itself (`openRelease`
+ * gives only its text). The walk is valid here. A proof that cannot be read gives the needs of the walk.
+ */
+async function releaseNeeds(
+  proofText: string,
+  src: Source,
+  folder: FolderTrust,
+  checkpoint: WalkCheckpoint | undefined,
+): Promise<Need[]> {
+  const walk = folder.walk
+  if (walk.status !== 'valid') return walkNeeds(walk)
+  try {
+    const proof = proofFromJson(JSON.parse(proofText))
+    const answer = await verifyRelease(proof.bytes, proof.signatures, {
+      logs: folder.logs,
+      steps: walk.steps,
+      ...(checkpoint ? { checkpoint } : {}),
+      expected: { project: src.project, branch: src.branch },
+      pending: walk.pending,
+      candidates: walk.candidates,
+      records: folder.records,
+    })
+    return answer.need ?? walk.pending
+  } catch {
+    return walk.pending
+  }
+}
+
+/** The first node of the identity, for the one request of `GET /owners`, when the project names a repository. */
+const nodeOf = (src: Source) => (src.repo === undefined ? undefined : src.identity?.config.nodes[0])
+
+/**
+ * `verify --accept` (section 4): the checkpoint with the policy and the change of owners of the release; each
+ * merged key log that is `ahead` of a contact goes into that contact; `logs.json` gets the merged log of each
+ * person on the accepted path. It adds no contact: it prints the command for each person who is none.
+ */
+async function accept(env: Env, src: Source, folder: FolderTrust, opened: Opened): Promise<string[]> {
+  const { release, project, branch, item } = opened
+  const lines: string[] = []
+  const me = src.identity?.config.person
+  // Choice: the persons of the path are the owners of each step up to the step of the release.
+  const persons = pathPersons(opened.steps).filter((person) => folder.signed.has(person))
+  // Each contact is read before the first write: a contact file that cannot be read stops the command, and then
+  // nothing is written.
+  const updates: Parameters<typeof saveContact>[1][] = []
+  for (const person of persons) {
+    if (person === me) continue
+    const merged = folder.logs.get(person)!
+    const held = await contactRecord(env.home, person)
+    if (!held) {
+      lines.push(`Add ${person} as a contact: xpscapes contact add ${person} --node <address> --name <name>.`)
+      continue
+    }
+    if (compareLogs(merged, held.state) !== 'ahead') continue
+    updates.push({ ...held, log: folder.signed.get(person)!, state: merged })
+    lines.push(`Updated the key log of ${held.name || person}: ${merged.entries.length} entries.`)
+  }
+  writeCheckpoint(env.home, project, branch, {
+    id: release.id,
+    sequence: release.sequence,
+    manifest: item.id,
+    updatedAt: env.now().toISOString(),
+    policy: opened.policy.id,
+    rotation: opened.rotation,
+  })
+  for (const contact of updates) saveContact(env.home, contact, env.now(), false)
+  writeBranchLogs(
+    env.home,
+    project,
+    branch,
+    persons.map((person) => folder.signed.get(person)!),
+  )
+  return lines
 }
 
 async function verify(args: Args, env: Env, json: boolean): Promise<number> {
@@ -179,69 +443,35 @@ async function verify(args: Args, env: Env, json: boolean): Promise<number> {
 
   const proofFile = resolve(env.cwd, proofPath)
   const proofText = readText(proofFile, MAX_PROOF, 'proof')
-  const trustPath = args.text('trust')
-  let trust: Trust
-  if (trustPath === undefined) trust = await ownTrust(env)
-  else
-    try {
-      trust = trustFromJson(readJson(resolve(env.cwd, trustPath), MAX_PROOF, 'trust file'))
-    } catch (error) {
-      if (error instanceof Failure) throw error
-      throw new Failure(`The trust file cannot be read: ${reason(error)}`)
-    }
+  const src = await sourceOf(env, args.text('trust'), dirname(proofFile))
+  const stored = readCheckpoint(env.home, src.project, src.branch)
+  const checkpoint = newer(stored, src.trust?.checkpoint)
 
+  const proof = { file: proofFile, text: proofText }
+  let reader = await readerOf(env, src, checkpoint)
   // A release under other owners never follows a release that this person accepted.
-  const stored = readCheckpoint(env.home, trust.project, trust.branch)
-  if (stored && stored.policy !== trust.policy.id) throw invalid(POLICY_CHANGED)
-  const checkpoint = newer(stored, trust.checkpoint)
-  const trustText = JSON.stringify(trustToJson({ ...trust, ...(checkpoint ? { checkpoint } : {}) }))
-
-  let opened: Awaited<ReturnType<typeof openRelease>> | undefined
-  let failure: { error: unknown } | undefined
-  // The releases after this one in the folder of the proof: a removal of a device that keeps a later release
-  // keeps this one too. Each chain is a separate try. The first answer of the longest chain is the one shown.
-  const chains = await followers(proofFile, proofText, trust.logs)
-  for (const chain of chains.length ? chains : [undefined]) {
-    try {
-      const later = chain && { later: chain.map((item) => item.text) }
-      opened = await openRelease(data, proofText, trustText, pin, later)
-      break
-    } catch (error) {
-      failure ??= { error }
+  try {
+    await checkpointAgrees(env.home, stored, src.first, reader.folder.records)
+  } catch (error) {
+    throw invalid(reason(error))
+  }
+  let result = await check(src, reader, checkpoint, data, proof, pin)
+  // One request to a node of the project when something is missing: its records and logs are OFFERED (2.6).
+  // A walk with needs asks too when the release verifies: a newer log can start a change at or before it (row 16).
+  const node = nodeOf(src)
+  const missing = 'failure' in result ? result.failure.exit === EXIT.unknown : walkNeeds(reader.folder.walk).length > 0
+  let offer: NodeOffer | undefined
+  if (missing && node !== undefined) {
+    offer = await askNode(env, node, src.repo!, src.branch)
+    if (offer) {
+      reader = await readerOf(env, src, checkpoint, offer)
+      result = await check(src, reader, checkpoint, data, proof, pin)
     }
   }
-  if (!opened) {
-    const why = reason(failure?.error)
-    if (why.startsWith('cannot-verify')) {
-      const text = plain(why.replace(/^cannot-verify — /, ''))
-      // The usual cause: an owner changed their keys, and the reader holds the key log from before the change.
-      // The reader cannot tell this from a signature of a stranger, so the hint does not say that it is so.
-      const hint = /newer version of the ownership policy/.test(text)
-        ? // Anyone whose key log the reader holds can write a higher version, so the hint does not say that it is so.
-          ' The release says that the owners changed the ownership policy. The tool cannot check such a change.'
-        : !/head of the key log|copy of the key log/.test(text)
-          ? ''
-          : trustPath === undefined
-            ? ' If an owner changed their keys, ask this owner for their key log and add it with xpscapes contact add.'
-            : ' If an owner changed their keys, ask this owner for their key log and put it into your trust file.'
-      throw new Failure('cannot verify: ' + text + hint, EXIT.unknown)
-    }
-    // The reader of scape-core gives this text when the release skips releases after the checkpoint.
-    if (checkpoint && why === 'Missing chain from the last accepted release.')
-      throw new Failure(
-        `cannot verify: ${FRESHNESS.jump} You accepted release ${checkpoint.sequence} of this branch. ` +
-          'Get each release between them and check it with --accept first.',
-        EXIT.unknown,
-      )
-    // The usual cause after a change of keys: the owner kept a later release, and the reader does not hold the
-    // proofs of the releases between. The hint says what the reader can do; it does not say that it is so.
-    const kept =
-      why.endsWith('owners approved it.') && (await signedByRemovedKey(proofText, trust.logs))
-        ? ' The proof names a key that its owner removed from their key log later. If the owner kept a later ' +
-          'release, put the proofs of the releases after this one into the folder of this proof and check again.'
-        : ''
-    throw invalid(plain(why.replace(/^invalid — /, '')) + kept)
-  }
+  printForked(env, reader.folder)
+  for (const line of leftOutLines(reader.folder, offer)) env.io.err(line)
+  if ('failure' in result) throw result.failure
+  const { opened } = result
   const { release, project, branch, item } = opened
   const freshness = checkpoint ? release.freshness : 'unknown'
   // The reader of scape-core refuses these answers already. This check keeps the rule if that reader changes.
@@ -255,16 +485,13 @@ async function verify(args: Args, env: Env, json: boolean): Promise<number> {
     throw invalid(FRESHNESS[freshness])
   }
   let accepted = false
+  let notes: string[] = []
   if (args.flag('accept')) {
-    writeCheckpoint(env.home, project, branch, {
-      id: release.id,
-      sequence: release.sequence,
-      manifest: item.id,
-      updatedAt: env.now().toISOString(),
-      policy: trust.policy.id,
-    })
+    notes = await accept(env, src, reader.folder, opened)
     accepted = true
   }
+  const version = opened.steps.at(-1)!.version
+  const warnings = opened.warnings.map((warning) => plain(warning, 2000))
   report(
     env.io,
     json,
@@ -278,19 +505,112 @@ async function verify(args: Args, env: Env, json: boolean): Promise<number> {
       files: item.files.size,
       freshness,
       accepted,
+      policy: opened.policy.id,
+      version,
+      rotation: opened.rotation,
+      warnings,
+      need: opened.need,
     },
     [
       `verified: release ${release.sequence} of ${plain(project)} (${plain(branch)})`,
       `Release  ${release.id}`,
       `Manifest ${item.id}`,
-      trustPath === undefined
-        ? 'The owners are those of xpscapes.json in this folder. You are one of them.'
-        : 'The owners are those of your trust file.',
+      ...changedLines(opened.steps),
+      src.trust === undefined
+        ? opened.steps.length > 1
+          ? 'The owners are those of xpscapes.json and of the changes of owners in releases/. You are one of them.'
+          : 'The owners are those of xpscapes.json in this folder. You are one of them.'
+        : opened.steps.length > 1
+          ? 'The owners are those of your trust file and of the changes of owners after it.'
+          : 'The owners are those of your trust file.',
+      ...warnings.map((warning) => 'Warning: ' + warning),
+      ...needLines(shownNeeds(opened.need, reader.folder), contactNamer(reader.folder)),
       `Freshness: ${freshness}. ${FRESHNESS[freshness]}`,
       accepted
         ? 'You accepted this release. A later check accepts only this release or the next one.'
         : 'Nothing was stored. Add --accept to remember this release.',
+      ...notes,
     ],
+  )
+  return EXIT.ok
+}
+
+/**
+ * `verify --reset` (section 4): only when the walk answers 2.4 step 5 with a `reset`, or row 7 of 2.5. It prints
+ * the releases that stop being valid, then moves the checkpoint back with the one writer of `home.ts`. It never
+ * changes `follow.json` or a trust file. No key signs.
+ */
+async function reset(args: Args, env: Env, json: boolean): Promise<number> {
+  for (const name of ['proof', 'pin'])
+    if (args.text(name) !== undefined) throw wrongUse(`--reset does not go with --${name}.`)
+  if (args.flag('accept')) throw wrongUse('--reset does not go with --accept.')
+  if (args.positionals.length) throw wrongUse('--reset takes no package: xpscapes verify --reset [--trust <file>].')
+  const src = await sourceOf(env, args.text('trust'), env.cwd)
+  const stored = readCheckpoint(env.home, src.project, src.branch)
+  if (!stored) throw new Failure('You accepted no release of this branch. There is nothing to go back from.')
+  const checkpoint = { id: stored.id, sequence: stored.sequence, rotation: stored.rotation }
+  const reader = await readerOf(env, src, checkpoint)
+  printForked(env, reader.folder)
+  const walk = reader.folder.walk
+  if (walk.status === 'valid' && src.own && !walk.steps.at(-1)!.policy.owners.includes(src.identity!.config.person))
+    throw wrongUse(NOT_YOURS)
+  const target = resetTarget(walk, checkpoint)
+  if (target === undefined)
+    throw new Failure(
+      'The changes of owners do not ask you to go back.' +
+        (walk.status === 'valid' ? '' : ' ' + plain(walk.reason, 2000)) +
+        ' Nothing changed.',
+    )
+  const lines = [
+    walk.status === 'valid'
+      ? `You accepted release ${stored.sequence} under the policy before, but the owners changed the policy at ` +
+        `release ${target === null ? 0 : target.sequence + 1}.`
+      : plain(walk.reason, 2000),
+    `These releases stop being valid here: release ${target === null ? 0 : target.sequence + 1} to release ` +
+      `${stored.sequence} (you accepted ${stored.id}).`,
+  ]
+  if (target === null) {
+    resetCheckpoint(env.home, src.project, src.branch, null)
+    lines.push('You have no accepted release of this branch now. Check the first release under the new owners.')
+  } else {
+    const manifest = await manifestOf(src.root ?? scapeAt(env.cwd), target.id)
+    if (manifest === undefined)
+      throw new Failure(
+        `The proof of release ${target.sequence} (${target.id}) is not in releases/. Put it there, then run ` +
+          'xpscapes verify --reset again. Nothing changed.',
+      )
+    const policy = await policyAt(reader.folder, target.rotation, walk.status === 'valid' ? walk.steps : [])
+    if (policy === undefined)
+      throw new Failure(
+        `You do not hold the change of owners ${target.rotation} of release ${target.sequence}. Give the changes ` +
+          'of owners from the first policy. Nothing changed.',
+      )
+    resetCheckpoint(env.home, src.project, src.branch, {
+      id: target.id,
+      sequence: target.sequence,
+      manifest,
+      updatedAt: env.now().toISOString(),
+      policy,
+      rotation: target.rotation,
+    })
+    lines.push(`Your last accepted release is release ${target.sequence} now: ${target.id}.`)
+  }
+  if (src.trust?.checkpoint && src.trust.checkpoint.sequence > (target?.sequence ?? -1))
+    lines.push(
+      `Your trust file names release ${src.trust.checkpoint.sequence} as the last accepted release. Make the trust ` +
+        'file again, or remove its field checkpoint.',
+    )
+  report(
+    env.io,
+    json,
+    {
+      status: 'reset',
+      project: src.project,
+      branch: src.branch,
+      from: { id: stored.id, sequence: stored.sequence },
+      to: target === null ? null : { id: target.id, sequence: target.sequence, rotation: target.rotation },
+    },
+    lines,
   )
   return EXIT.ok
 }
@@ -300,21 +620,31 @@ export const run: Command = async (argv, env) => {
     argv,
     env.io,
     USAGE,
-    { proof: { type: 'string' }, trust: { type: 'string' }, pin: { type: 'string' }, accept: { type: 'boolean' } },
-    { min: 1, max: 1 },
+    {
+      proof: { type: 'string' },
+      trust: { type: 'string' },
+      pin: { type: 'string' },
+      accept: { type: 'boolean' },
+      reset: { type: 'boolean' },
+    },
+    { max: 1 },
   )
   if (!args) return 0
   const json = args.flag('json')
   try {
+    if (args.flag('reset')) return await reset(args, env, json)
+    if (!args.positionals.length) throw wrongUse(USAGE)
     return await verify(args, env, json)
   } catch (error) {
     // A program that reads the result gets one JSON value for each answer, also for a refusal.
     if (json && error instanceof Failure && error.exit !== EXIT.usage) {
-      const unknown = error.exit === EXIT.unknown
-      const why = error.message.replace(/^(invalid|cannot verify): /, '')
-      env.io.out(
-        JSON.stringify({ status: unknown ? 'cannot verify' : 'invalid', reason: why, accepted: false }, null, 2),
-      )
+      const status = error.message.startsWith('conflict: ')
+        ? 'conflict'
+        : error.exit === EXIT.unknown
+          ? 'cannot verify'
+          : 'invalid'
+      const why = error.message.replace(/^(invalid|cannot verify|conflict): /, '')
+      env.io.out(JSON.stringify({ status, reason: why, accepted: false }, null, 2))
     }
     throw error
   }

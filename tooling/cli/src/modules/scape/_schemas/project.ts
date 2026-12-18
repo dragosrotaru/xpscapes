@@ -22,7 +22,10 @@ export type Project = {
   branch: string
   /** The name of the Git repository on a node. */
   repo: string
-  /** Who must approve a release. The first `xpscapes sign` writes it when it is absent. */
+  /**
+   * The FIRST policy of the project: who must approve a release before any change of owners. The first
+   * `xpscapes sign` writes it when it is absent, and it never changes. The changes of owners are in releases/.
+   */
   policy?: OwnerPolicy
 }
 
@@ -100,9 +103,16 @@ export function readPolicy(input: unknown): OwnerPolicy {
   return { id, ...content }
 }
 
+/** The text of 1.6 for a policy with a version in `xpscapes.json`. */
+export const FIRST_POLICY_ONLY =
+  'xpscapes.json holds the first policy of the project. The changes of owners are in releases/.'
+
 export function readProject(input: unknown): Project {
   const p = record(input, ['v', 'project', 'branch', 'repo'], ['policy'])
   if (p.v !== 1) throw Error('This tool reads version 1 of the project file.')
+  // A program that writes a later policy here must not change the owners: each reader walks from this policy.
+  if (p.policy !== null && typeof p.policy === 'object' && Object.hasOwn(p.policy, 'version'))
+    throw Error(FIRST_POLICY_ONLY)
   return {
     v: 1,
     project: matching(p.project, 'project', ID),

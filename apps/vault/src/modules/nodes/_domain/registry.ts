@@ -1,7 +1,13 @@
 import { createHash, createPublicKey, randomBytes, verify } from 'node:crypto'
 import type { LogState } from '@xpscapes/protocol/keylog'
 import { decodeRecord } from '@xpscapes/protocol/record'
-import { verifyRelease, type OwnerPolicy, type Release, type ReleaseSignature } from '@xpscapes/protocol/release'
+import {
+  firstSteps,
+  verifyRelease,
+  type OwnerPolicy,
+  type Release,
+  type ReleaseSignature,
+} from '@xpscapes/protocol/release'
 import {
   parseAndCheckNodeRegistry as checkRegistry,
   readRegistryFile,
@@ -164,8 +170,9 @@ export async function verifySignedNodeRegistryRelease(input: {
 }): Promise<VerifiedNodeRegistryRelease> {
   const check = await verifyRelease(input.releaseRecordBytes, input.signatures, {
     logs: input.logs,
-    policy: input.policy,
-    checkpoint: input.checkpoint,
+    // The node registry has no changes of owners: the walk is the first policy alone.
+    steps: firstSteps(input.policy),
+    checkpoint: input.checkpoint && { ...input.checkpoint, rotation: null },
   })
   if (check.status !== 'verified' || !check.id || !check.manifest) {
     throw new VaultHttpError(

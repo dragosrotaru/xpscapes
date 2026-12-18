@@ -6,7 +6,7 @@ import { CONTENT, ROOT, readContent } from '@xpscapes/scape-core/scape/content'
 import { readSelection } from '@xpscapes/scape-core/selection'
 import { verifyLog } from '@xpscapes/protocol/keylog'
 import { policyId } from '@xpscapes/protocol/policy'
-import { encodeRelease, RELEASE_NAMESPACE, verifyRelease, type Release } from '@xpscapes/protocol/release'
+import { encodeRelease, firstSteps, RELEASE_NAMESPACE, verifyRelease, type Release } from '@xpscapes/protocol/release'
 import { hasMlDsa } from '@xpscapes/protocol/sshsig'
 import { hybridKey, inception, testKey } from '@xpscapes/protocol/testing'
 
@@ -76,16 +76,23 @@ describe('a release of an untouched Scape', () => {
     ]
     const logs = new Map([[person, log.state]])
     const expected = { manifest, commit: { algorithm: 'sha1' as const, id: commit } }
-    expect(await verifyRelease(bytes, signatures, { logs, policy, expected })).toMatchObject({
+    expect(await verifyRelease(bytes, signatures, { logs, steps: firstSteps(policy), expected })).toMatchObject({
       status: 'verified',
       manifest,
     })
     // Taking away the post-quantum signature leaves the release incomplete.
-    expect((await verifyRelease(bytes, signatures.slice(0, 1), { logs, policy, expected })).status).toBe('invalid')
+    expect(
+      (await verifyRelease(bytes, signatures.slice(0, 1), { logs, steps: firstSteps(policy), expected })).status,
+    ).toBe('invalid')
     // A release for another package or another source fails.
     expect(
-      (await verifyRelease(bytes, signatures, { logs, policy, expected: { manifest: 'sha256:' + '0'.repeat(64) } }))
-        .status,
+      (
+        await verifyRelease(bytes, signatures, {
+          logs,
+          steps: firstSteps(policy),
+          expected: { manifest: 'sha256:' + '0'.repeat(64) },
+        })
+      ).status,
     ).toBe('invalid')
 
     // The offline reader checks the same package with the same proof.
@@ -95,6 +102,8 @@ describe('a release of an untouched Scape', () => {
       branch,
       policy,
       logs: [[{ bytes: Buffer.from(first.bytes).toString('base64'), signatures: first.signatures }]],
+      changes: [],
+      follow: [],
     })
     const opened = await openRelease(data, proof, trust, manifest)
     expect(opened.item.id).toBe(manifest)
@@ -126,11 +135,11 @@ describe('a release of an untouched Scape', () => {
     })
     const logs = new Map([[person, log.state]])
     const silent = [{ person, key: hardware.publicKey, signature: hardware.sign(bytes, RELEASE_NAMESPACE, 0) }]
-    expect(await verifyRelease(bytes, silent, { logs, policy })).toMatchObject({
+    expect(await verifyRelease(bytes, silent, { logs, steps: firstSteps(policy) })).toMatchObject({
       status: 'invalid',
       freshness: 'unknown',
     })
     const touched = [{ person, key: hardware.publicKey, signature: hardware.sign(bytes, RELEASE_NAMESPACE) }]
-    expect((await verifyRelease(bytes, touched, { logs, policy })).status).toBe('verified')
+    expect((await verifyRelease(bytes, touched, { logs, steps: firstSteps(policy) })).status).toBe('verified')
   })
 })

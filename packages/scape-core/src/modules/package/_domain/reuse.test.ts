@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { testKey, inception } from '@xpscapes/protocol/testing'
+import { testKey, inception, rotation } from '@xpscapes/protocol/testing'
 import { recordId } from '@xpscapes/protocol/record'
 import { policyId } from '@xpscapes/protocol/policy'
 import { encodeRelease, RELEASE_NAMESPACE } from '@xpscapes/protocol/release'
@@ -83,6 +83,8 @@ it('checks one signed successor at a time and never updates the saved copy', asy
     branch,
     policy,
     logs: [[{ bytes: b64(first.bytes), signatures: first.signatures }]],
+    changes: [],
+    follow: [],
   })
   function proof(manifest: string, previous: string | null = null) {
     const record = encodeRelease({
@@ -134,6 +136,63 @@ it('checks one signed successor at a time and never updates the saved copy', asy
     borrow(update.data, 'band/pad', { proof: proof(update.id, 'stmt1:' + '0'.repeat(64)), trust, saved }),
   ).rejects.toThrow(/successor|conflict/)
   await expect(borrow(source.data, 'synth/veil', { proof: proof(source.id), trust, saved })).rejects.toThrow(/entry/)
+})
+
+it('gives the proofs of the later releases to the reader of a release that a removed device signed', async () => {
+  const source = await song('d', '1')
+  const laptop = testKey(),
+    phone = testKey(),
+    paper = testKey()
+  const first = await inception([laptop, phone], [paper])
+  const person = await recordId('keylog1', first.bytes)
+  const project = 'project1:local',
+    branch = 'branch1:local'
+  const policyBody = { owners: [person], threshold: 1 }
+  const policy = { id: await policyId(policyBody), ...policyBody }
+  // Releases 0 and 1, signed by the phone. The owner removes the phone and keeps release 1.
+  const proofs: string[] = []
+  const ids: string[] = []
+  for (let sequence = 0; sequence < 2; sequence++) {
+    const record = encodeRelease({
+      v: 1,
+      kind: 'release',
+      project,
+      branch,
+      commit: { algorithm: 'sha1', id: 'b'.repeat(40) },
+      manifest: source.id,
+      previous: ids.at(-1) ?? null,
+      sequence,
+      policy: policy.id,
+      signers: [{ person, keylog: person }],
+    })
+    ids.push(await recordId('stmt1', record))
+    proofs.push(
+      JSON.stringify({
+        bytes: b64(record),
+        signatures: [{ person, key: phone.publicKey, signature: phone.sign(record, RELEASE_NAMESPACE) }],
+      }),
+    )
+  }
+  const removal = await rotation(first, 1, paper, [laptop], [testKey()], { retain: [ids[1]!] })
+  const entry = (e: typeof first) => ({ bytes: b64(e.bytes), signatures: e.signatures })
+  const trust = JSON.stringify({
+    project,
+    branch,
+    policy,
+    logs: [[entry(first), entry(removal)]],
+    changes: [],
+    follow: [],
+  })
+  await expect(borrow(source.data, 'band/pad', { proof: proofs[0]!, trust })).rejects.toThrow(/0 of 1 owners/)
+  const part = await borrow(source.data, 'band/pad', { proof: proofs[0]!, trust, later: [proofs[1]!] })
+  expect(part.reference).toMatchObject({ mode: '@dynamic', release: ids[0], sequence: 0 })
+  // The list goes to openRelease as it is: junk and a copy change nothing.
+  const listed = await borrow(source.data, 'band/pad', {
+    proof: proofs[0]!,
+    trust,
+    later: ['not json', proofs[1]!, proofs[0]!, proofs[1]!],
+  })
+  expect(listed.reference).toEqual(part.reference)
 })
 
 const filename = async (body: Uint8Array<ArrayBuffer>) => 'borrow-' + (await digest(body)).slice(7) + '.json'

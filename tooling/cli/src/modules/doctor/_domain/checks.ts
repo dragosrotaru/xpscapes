@@ -67,7 +67,26 @@ export type IdentityFacts =
       /** The device keys at the head of the key log, as `.pub` lines. */
       devices: string[]
       keys: KeyFact[]
+      /** The number of entries that anchor a record and that a recovery key FILE signed (not a hardware key). */
+      fileApprovals: number
     }
+
+/** The changes of owners of a Scape folder (section 4). */
+export type OwnersFacts = {
+  /** The owners files that cannot be read. */
+  problems: { file: string; reason: string }[]
+  /** The owners files whose record is not of this branch, and those that carry a log that is not offered. */
+  strangers: { file: string; belongs: boolean; reason: string }[]
+  /** The texts of 2.6 for copies of a key log that differ. Each one names the file of the copy. */
+  forked: string[]
+  walk: { status: 'valid' } | { status: 'conflict' | 'cannot-verify' | 'invalid'; reason: string }
+  /** The top step of the walk, or the last step before a conflict. */
+  top?: { version: number; owners: string[]; threshold: number }
+  /** Each open change, and the last accepted release when it is at or past the cut of the change. */
+  open: { name: string; from: number; accepted?: number }[]
+  /** The IDs of `follow.json` that no conflict of the walk uses. */
+  unused: string[]
+}
 
 export type ScapeFacts = {
   root: string
@@ -78,6 +97,8 @@ export type ScapeFacts = {
   leftOut: Read<string[]>
   project: Read<Project | undefined>
   git: RepoFact
+  /** The changes of owners, or nothing when the project has no policy yet. */
+  owners?: Read<OwnersFacts>
 }
 
 /** The Git repository of a Scape folder, as `xpscapes sign` needs it. */
@@ -93,6 +114,10 @@ export type RepoFact =
 const has = <T>(read: Read<T>): read is { value: T } => 'value' in read
 
 const HYBRID = 'ssh-mldsa44-ed25519'
+/** A key log holds at most 128 entries for all projects of the person. */
+const MAX_ENTRIES = 128
+/** `owners approve` refuses at this number of entries: two entries stay to replace a lost device. */
+const ALMOST_FULL = 126
 const keyType = (line: string) => line.slice(0, line.indexOf(' ') < 0 ? line.length : line.indexOf(' '))
 const isHardware = (type: string) => type.startsWith('sk-')
 const isHybrid = (type: string) => type.startsWith(HYBRID)
@@ -186,8 +211,12 @@ export function identityChecks(facts: IdentityFacts, scape = false): Check[] {
     identityRow(
       'keylog',
       'Key log',
-      'ok',
-      `${facts.entries} ${facts.entries === 1 ? 'entry' : 'entries'}. Each one is valid.`,
+      facts.entries >= ALMOST_FULL ? 'warn' : 'ok',
+      `${facts.entries} ${facts.entries === 1 ? 'entry' : 'entries'}. Each one is valid. ` +
+        `${MAX_ENTRIES - facts.entries} of ${MAX_ENTRIES} entries are left.` +
+        (facts.entries >= ALMOST_FULL
+          ? ` Your key log is almost full (${facts.entries} of ${MAX_ENTRIES} entries). Keep the last entries to replace a lost device.`
+          : ''),
     ),
     identityRow(
       'recovery',
@@ -196,6 +225,16 @@ export function identityChecks(facts: IdentityFacts, scape = false): Check[] {
       `The key log commits to ${facts.recovery} recovery ${facts.recovery === 1 ? 'key' : 'keys'}.`,
     ),
   ]
+  if (facts.fileApprovals)
+    rows.push(
+      identityRow(
+        'recovery-file',
+        'Recovery key',
+        'warn',
+        `${facts.fileApprovals} ${facts.fileApprovals === 1 ? 'approval' : 'approvals'} of a change of owners ` +
+          'used a recovery key file, not a hardware key. This approval used a key file: no touch proved it.',
+      ),
+    )
   let signing = 0
   for (const fact of facts.keys) {
     const subject = ROLES[fact.role]
@@ -257,6 +296,62 @@ const MAX_LISTED = 8
 function listed(paths: readonly string[]): string {
   const shown = paths.slice(0, MAX_LISTED).join(', ')
   return paths.length > MAX_LISTED ? `${shown} and ${paths.length - MAX_LISTED} more` : shown
+}
+
+/** The rows of the changes of owners of a Scape folder (section 4). */
+function ownersRows(owners: OwnersFacts): Check[] {
+  const rows: Check[] = []
+  for (const problem of owners.problems) rows.push(scapeRow('owners-file', problem.file, 'fail', problem.reason))
+  for (const one of owners.strangers)
+    rows.push(
+      scapeRow(
+        'owners-file',
+        one.file,
+        'warn',
+        one.belongs
+          ? `releases/${one.file} gives no key log of a person: ${one.reason}`
+          : `releases/${one.file} does not belong to this branch: ${one.reason} Remove it.`,
+      ),
+    )
+  for (const text of owners.forked) rows.push(scapeRow('forked', 'Key log copies', 'warn', text))
+  const walk = owners.walk
+  if (walk.status === 'valid') {
+    const top = owners.top!
+    rows.push(
+      scapeRow(
+        'owners',
+        'Changes of owners',
+        'ok',
+        top.version === 1
+          ? 'The owners never changed.'
+          : `The owners changed ${top.version - 1} ${top.version === 2 ? 'time' : 'times'}: version ${top.version}.`,
+      ),
+    )
+  } else
+    rows.push(scapeRow('owners', 'Changes of owners', walk.status === 'cannot-verify' ? 'warn' : 'fail', walk.reason))
+  for (const open of owners.open) {
+    rows.push(scapeRow('open-change', open.name, 'warn', `A change of owners is open: ${open.name}.`))
+    if (open.accepted !== undefined)
+      rows.push(
+        scapeRow(
+          'stale-cut',
+          open.name,
+          'warn',
+          `The change starts at release ${open.from}, and you accepted release ${open.accepted} already. It is ` +
+            'stale: drop it with xpscapes owners drop, then propose it again.',
+        ),
+      )
+  }
+  for (const id of owners.unused)
+    rows.push(
+      scapeRow(
+        'follow',
+        'follow.json',
+        'warn',
+        `You follow ${id}, but it is not used: no conflict of the walk has it as a rival. Remove it with xpscapes owners follow --none <version>.`,
+      ),
+    )
+  return rows
 }
 
 /** The rows of a Scape folder. A fault instead of facts means that the folder is no Scape. */
@@ -332,7 +427,11 @@ export function scapeChecks(facts: Read<ScapeFacts>, person?: string): Check[] {
       ),
     )
   else {
-    const { project, branch, policy } = scape.project.value
+    const { project, branch } = scape.project.value
+    // The owner row uses the owners of the TOP step of the walk (section 4), else the first policy.
+    const top = scape.owners && has(scape.owners) ? scape.owners.value.top : undefined
+    const policy =
+      scape.project.value.policy && top ? { ...scape.project.value.policy, ...top } : scape.project.value.policy
     if (!policy)
       rows.push(
         scapeRow(
@@ -342,7 +441,7 @@ export function scapeChecks(facts: Read<ScapeFacts>, person?: string): Check[] {
           `${project}, branch ${branch}. The first xpscapes sign writes the owners.`,
         ),
       )
-    else if (policyId(policy) !== policy.id)
+    else if (policyId(scape.project.value.policy!) !== policy.id)
       rows.push(
         scapeRow(
           'project',
@@ -371,6 +470,12 @@ export function scapeChecks(facts: Read<ScapeFacts>, person?: string): Check[] {
       )
   }
 
+  if (scape.owners)
+    rows.push(
+      ...(has(scape.owners)
+        ? ownersRows(scape.owners.value)
+        : [scapeRow('owners', 'Changes of owners', 'fail', scape.owners.fault)]),
+    )
   rows.push(repositoryRow(scape.git))
   return rows
 }

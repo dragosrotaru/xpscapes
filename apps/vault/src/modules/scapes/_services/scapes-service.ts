@@ -45,7 +45,9 @@ export class ScapesService {
       branch: options.branch,
       policy: options.policy,
       logs: options.logs,
-      ...(cp ? { checkpoint: { id: cp.id, sequence: cp.sequence } } : {}),
+      changes: [],
+      follow: [],
+      ...(cp ? { checkpoint: { id: cp.id, sequence: cp.sequence, rotation: cp.rotation } } : {}),
     }
   }
 
@@ -145,7 +147,11 @@ export class ScapesService {
       ) {
         throw new VaultHttpError(409, 'Trust file checkpoint conflicts with stored checkpoint at the same sequence.')
       }
-      trustRaw.checkpoint = { id: savedCheckpoint.id, sequence: savedCheckpoint.sequence }
+      trustRaw.checkpoint = {
+        id: savedCheckpoint.id,
+        sequence: savedCheckpoint.sequence,
+        rotation: savedCheckpoint.rotation,
+      }
     }
 
     let opened
@@ -160,6 +166,10 @@ export class ScapesService {
     } catch (error) {
       throw new VaultHttpError(409, error instanceof Error ? error.message : 'Release verification failed.')
     }
+    // The vault pins the first policy and stores no changes of owners yet: it keeps the refusal of a release
+    // under a later policy until it follows changes of owners (section 5 of the specification of step 3).
+    if (opened.rotation !== null)
+      throw new VaultHttpError(409, 'Check the ownership policy version before opening this release.')
 
     if (input.expected && !matchesSelection(input.expected, opened))
       throw new VaultHttpError(
@@ -176,6 +186,7 @@ export class ScapesService {
         policy: policyId,
         id: opened.release.id,
         sequence: opened.release.sequence,
+        rotation: opened.rotation,
         manifest: opened.item.id,
         updatedAt: new Date().toISOString(),
       })

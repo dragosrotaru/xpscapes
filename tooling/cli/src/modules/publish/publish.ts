@@ -1,13 +1,27 @@
 import { resolve } from 'node:path'
-import { MAX_BYTES, MAX_PROOF, decodeRecord, unpack, verifyRelease, type LogState, type Signed } from '../../deps.ts'
+import {
+  MAX_BYTES,
+  MAX_PROOF,
+  decodeRecord,
+  recordId,
+  unpack,
+  verifyRelease,
+  type LogState,
+  type OwnerPolicy,
+  type Signed,
+  type Step,
+} from '../../deps.ts'
 import type { KeyFile } from '../identity/_domain/keys.ts'
-import { contactLog, contactRecord } from '../identity/_repo/contacts.ts'
-import { loadIdentity, readCheckpoint, samePolicy, writeCheckpoint, type Identity } from '../identity/_repo/home.ts'
+import { loadIdentity, readCheckpoint, writeCheckpoint, type Identity } from '../identity/_repo/home.ts'
 import { nodeAddress } from '../identity/_schemas/config.ts'
 import { logToJson } from '../identity/_schemas/keylog.ts'
 import { humanKey } from '../identity/_services/human-key.ts'
 import { findSshKeygen, signChecked } from '../identity/_services/signer.ts'
+import { ownersFileToJson } from '../owners/_schemas/owners-file.ts'
+import { openFolder, walkExit, warnForked, type OwnersFolder } from '../owners/_services/folder.ts'
+import { needLines, pathPersons } from '../release/_domain/release.ts'
 import { ownRepository } from '../release/_services/source.ts'
+import { shownNeeds } from '../release/_services/walk.ts'
 import { proofFromJson, proofToJson, type Proof, type ProofJson } from '../release/_schemas/proof.ts'
 import { findScape, readProjectFile } from '../scape/_repo/folder.ts'
 import type { Project } from '../scape/_schemas/project.ts'
@@ -15,6 +29,7 @@ import { readArgs } from '../shared/args.ts'
 import { own, toBase64, type Bytes } from '../shared/_domain/bytes.ts'
 import type { Command, Env } from '../shared/_domain/env.ts'
 import { EXIT, Failure, reason, wrongUse } from '../shared/_domain/failure.ts'
+import { plain as plainText } from '../shared/_domain/plain.ts'
 import { readJson, readLimited } from '../shared/_services/files.ts'
 import { report } from '../shared/_services/io.ts'
 import { freshnessProblem, readClaim, type Claim } from './_domain/claim.ts'
@@ -65,8 +80,16 @@ type Local = {
   proof: Proof
   id: string
   claim: Claim
-  /** The key logs of the owners that this computer holds: yours and your contacts. */
-  logs: Map<string, LogState>
+  /** The merged key logs of the folder (2.6): yours, your contacts, logs.json and the owners files. */
+  logs: ReadonlyMap<string, LogState>
+  /** The steps of the walk from the first policy (2.4), and the trust of the folder. */
+  steps: Step[]
+  /** The steps from the first policy to the step of the release. */
+  path: Step[]
+  folder: OwnersFolder
+  /** The policy of the step of the release, and the change of owners that made it. */
+  policy: OwnerPolicy
+  rotation: string | null
 }
 
 /** Step 1: the release passes the same check as a reader makes, before any request. */
@@ -77,8 +100,18 @@ async function checkLocal(env: Env, packageFile: string, proofFile: string): Pro
   if (!project?.policy) throw new Failure('xpscapes.json has no ownership policy. Run xpscapes sign first.')
   const policy = project.policy
   const person = identity.config.person
-  if (!policy.owners.includes(person))
-    throw new Failure('You are not an owner in the policy of xpscapes.json. An owner of the Scape publishes it.')
+  // The walk from the first policy of xpscapes.json over the changes of owners in releases/ (section 4).
+  const folder = await openFolder({ ...env, cwd: root }, true)
+  warnForked(env, folder)
+  const walk = folder.trust.walk
+  if (walk.status !== 'valid') throw new Failure(plainText(walk.reason, 2000), walkExit(walk.status))
+  const steps = walk.steps
+  // The owner check uses the owners of the TOP step.
+  if (!steps.at(-1)!.policy.owners.includes(person))
+    throw new Failure(
+      'You are not an owner in the policy of xpscapes.json and of the changes of owners in releases/. An owner ' +
+        'of the Scape publishes it.',
+    )
   let name: string
   try {
     name = repoName(project.repo)
@@ -104,33 +137,37 @@ async function checkLocal(env: Env, packageFile: string, proofFile: string): Pro
     throw new Failure(`The proof at ${proofPath} cannot be read: ${reason(error)}`)
   }
 
-  const logs = new Map<string, LogState>()
-  for (const owner of policy.owners) {
-    const log = owner === person ? identity.state : await contactLog(env.home, owner)
-    if (log) logs.set(owner, log)
-  }
-  const saved = readCheckpoint(env.home, project.project, project.branch)
-  samePolicy(saved, policy.id)
-  const checkpoint = saved && { id: saved.id, sequence: saved.sequence }
+  const logs = folder.trust.logs
+  const saved = folder.checkpoint
+  const checkpoint = saved && { id: saved.id, sequence: saved.sequence, rotation: saved.rotation }
   const check = await verifyRelease(proof.bytes, proof.signatures, {
     logs,
-    policy,
+    steps,
     ...(checkpoint ? { checkpoint } : {}),
-    expected: { manifest },
+    expected: { manifest, project: project.project, branch: project.branch },
+    pending: walk.pending,
+    candidates: walk.candidates,
+    records: folder.trust.records,
   })
   if (check.status !== 'verified' || !check.id) {
     // The next step depends on what is missing: a key log, an approval, or a new release.
     const next =
       check.status === 'cannot-verify'
-        ? /newer version of the ownership policy|attested/.test(check.reason ?? '')
+        ? /attested/.test(check.reason ?? '')
           ? 'The tool cannot publish this release.'
-          : 'Add each owner with xpscapes contact add, then run the command again.'
+          : /This reader knows the owners only up to version/.test(check.reason ?? '')
+            ? 'Get the changes of owners into releases/, then run the command again.'
+            : 'Add each owner with xpscapes contact add, then run the command again.'
         : /^\d+ of \d+ owners approved it\.$/.test(check.reason ?? '')
           ? 'Send the package and the proof to the other owners. Each one runs: xpscapes sign --proof <file> --package <file>'
           : 'Sign the release again with xpscapes sign.'
+    const needs = needLines(shownNeeds(check.need ?? [], folder.trust), (who) => folder.trust.names.get(who))
     throw new Failure(
-      `The release does not pass the check of this computer: ${check.reason ?? check.status} ` +
-        `(freshness: ${check.freshness}). ${next}`,
+      [
+        `The release does not pass the check of this computer: ${check.reason ?? check.status} ` +
+          `(freshness: ${check.freshness}). ${next}`,
+        ...needs,
+      ].join('\n'),
       check.status === 'cannot-verify' ? EXIT.unknown : EXIT.failed,
     )
   }
@@ -145,12 +182,25 @@ async function checkLocal(env: Env, packageFile: string, proofFile: string): Pro
   }
   if (claim.project !== project.project || claim.branch !== project.branch)
     throw new Failure('The release is for another project or branch than xpscapes.json. Use the proof of this Scape.')
-  if (claim.policy !== policy.id)
-    throw new Failure('The release names another policy than xpscapes.json. Sign the release again.')
-  // A reader also compares the version of the policy. A release that fails there must never reach a node.
-  if ((decodeRecord(proof.bytes) as { policyVersion?: unknown }).policyVersion !== policy.version)
-    throw new Failure('The release names another version of the ownership policy. Sign the release again.')
-  return { identity, root, project: { ...project, policy }, name, data, manifest, proof, id: check.id, claim, logs }
+  // `verifyRelease` compared the policy and its version with the step of the release (rows 8 to 14).
+  for (const warning of check.warnings ?? []) env.io.err('Warning: ' + plainText(warning, 2000))
+  return {
+    identity,
+    root,
+    project: { ...project, policy },
+    name,
+    data,
+    manifest,
+    proof,
+    id: check.id,
+    claim,
+    logs,
+    steps,
+    path: steps.slice(0, steps.findIndex((one) => one.policy.id === check.policy!.id) + 1),
+    folder,
+    policy: check.policy!,
+    rotation: check.rotation ?? null,
+  }
 }
 
 type Source = { branch: string; sshKeygen?: string }
@@ -255,26 +305,22 @@ function findRelease(found: Entry | undefined, local: Local): Entry | undefined 
 
 /**
  * Step 5: the node holds the key log of the person at the same head. The node also needs the key log of each
- * other owner: the tool sends the log from the contacts of the person. So a node learns of a change of keys of
- * a co-owner with the first release after it.
+ * other person on the path of the release (the owners of each step): the tool sends the merged log of the
+ * folder (2.6). So a node learns of a change of keys of a co-owner with the first release after it.
  */
 async function sendIdentities(node: NodeClient, local: Local, creating: boolean, env: Env): Promise<void> {
-  const { identity, project } = local
+  const { identity, project, folder } = local
   const person = identity.config.person
-  // Read each contact before the first write: a missing one stops the command with nothing sent.
+  // Read each log before the first write: a missing one of a first owner stops the command with nothing sent.
   const others: { person: string; log: Signed[]; head: string; heads: string[] }[] = []
-  for (const owner of project.policy.owners) {
+  for (const owner of pathPersons(local.path)) {
     if (owner === person) continue
-    const contact = await contactRecord(env.home, owner)
-    if (contact)
-      others.push({
-        person: owner,
-        log: contact.log,
-        head: contact.state.head,
-        heads: contact.state.entries.map((item) => item.id),
-      })
-    // A repository that exists has a key log of each owner on the node already.
-    else if (creating)
+    const log = folder.trust.signed.get(owner)
+    const state = folder.trust.logs.get(owner)
+    if (log && state) others.push({ person: owner, log, head: state.head, heads: state.entries.map((item) => item.id) })
+    // A repository that exists has a key log of each first owner on the node already. A new node needs the
+    // key log of each owner of the first policy to make the repository.
+    else if (creating && project.policy.owners.includes(owner))
       throw new Failure(
         `The node needs the key log of the owner ${owner}, and it is not in your contacts. Add this person ` +
           'with xpscapes contact add first.',
@@ -306,6 +352,53 @@ async function sendIdentities(node: NodeClient, local: Local, creating: boolean,
     // A refusal here is no fault: the node holds a newer log of this person.
     if ((await node.register(logToJson(other.log))) === 'stored')
       env.io.err(`The node now holds the key log of ${other.person}.`)
+  }
+}
+
+/**
+ * Step 6b: each owners file of the folder that the node lacks (section 4): the changes of the path, each resolve
+ * file of this branch up to the version of the release, and each change that such a resolve drops: a reader of the
+ * node needs it to count a later approval of the same owner (2.2, the exception of L2). The node answers `GET /owners` with
+ * the records that it holds. A project with no owners file asks nothing. A refusal of the node (`cannot-verify` 422
+ * with its needs, a conflict 409, `invalid` 403) stops the command with its plain lines.
+ */
+async function sendOwners(node: NodeClient, local: Local, env: Env): Promise<void> {
+  const { folder, path } = local
+  const onPath = new Set(path.flatMap((one) => (one.rotation === null ? [] : [one.rotation])))
+  const top = path.at(-1)!.version
+  // A change that is not on the path goes only when a resolve file of the branch drops it: an open change or a
+  // rival that does not count is no record that this release needs, and a node can refuse it.
+  const dropped = new Set(
+    folder.history.entries.flatMap((entry) =>
+      entry.belongs && entry.decoded.kind === 'resolve' ? entry.decoded.record.drop : [],
+    ),
+  )
+  const files = folder.history.entries.filter(
+    (entry) =>
+      entry.belongs &&
+      entry.decoded.kind !== undefined &&
+      entry.decoded.record.version <= top &&
+      (entry.decoded.kind === 'resolve' || onPath.has(entry.id) || dropped.has(entry.id)),
+  )
+  if (!files.length) return
+  const held = await node.owners(local.name, local.project.branch)
+  const there = new Set<string>()
+  for (const bytes of held?.changes ?? []) there.add(await recordId('stmt1', bytes))
+  // The records in the order of their versions: a node checks each one against the step before it. In one
+  // version: first the resolves, then the changes that are not on the path (a resolve drops them), then the
+  // change of the path, which can count only after the resolve that drops an earlier approval of its owners.
+  const rank = (entry: (typeof files)[number]) =>
+    entry.decoded.kind
+      ? entry.decoded.record.version * 3 + (entry.decoded.kind === 'resolve' ? 0 : onPath.has(entry.id) ? 2 : 1)
+      : 0
+  const ordered = files.toSorted((a, b) => rank(a) - rank(b))
+  for (const entry of ordered) {
+    if (there.has(entry.id)) continue
+    await node.postOwners(
+      local.name,
+      ownersFileToJson({ record: entry.bytes, logs: entry.logs.map((item) => item.log) }),
+    )
+    env.io.err(`The node now holds releases/${entry.file}.`)
   }
 }
 
@@ -416,7 +509,7 @@ async function confirm(node: NodeClient, local: Local): Promise<Addresses> {
     throw new Failure(`The node serves another proof for the release ${local.id}. Do not trust this node.`)
   const check = await verifyRelease(stored.bytes, stored.signatures, {
     logs: local.logs,
-    policy: local.project.policy,
+    steps: local.steps,
     expected: { manifest: local.manifest },
   })
   if (check.status !== 'verified')
@@ -501,6 +594,8 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
     await step('identities', () => sendIdentities(node, local, found === undefined, env))
     // 6. The repository, when it is absent.
     repo = found?.repo ?? (await step('repository', () => makeRepo(node, local, origin, key, source.branch, env)))
+    // 6b. The changes of owners of the path, before the release that names them.
+    await step('owners', () => sendOwners(node, local, env))
     // 7. The source.
     if (!noGit) await step('source', () => pushSource(env, local, key, pushUrl, repo.branch, source))
     // 8. The package and the release.
@@ -517,7 +612,8 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
       sequence: claim.sequence,
       manifest: local.manifest,
       updatedAt: env.now().toISOString(),
-      policy: project.policy.id,
+      policy: local.policy.id,
+      rotation: local.rotation,
     })
 
   report(

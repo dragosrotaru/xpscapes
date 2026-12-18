@@ -1,4 +1,4 @@
-import type { OwnerPolicy, Release, ReleaseCheck } from '../../../deps.ts'
+import type { Need, OwnerPolicy, Release, ReleaseCheck, Step } from '../../../deps.ts'
 import { plain } from '../../shared/_domain/plain.ts'
 
 /** What a new release names. The owners approve exactly these facts. */
@@ -11,14 +11,15 @@ export type ReleaseFacts = {
   manifest: string
   /** The last release that the author accepted for this branch. None for the first release. */
   checkpoint?: { id: string; sequence: number }
-  policy: OwnerPolicy
+  /** The policy fields of the release: `releaseFields` of the walk gives them (2.6). */
+  fields: { policy: string; policyVersion?: number; policyRotation?: string }
   /** Each owner who will sign, with the head of their key log now. */
   signers: Release['signers']
 }
 
 /** The record of the next release: the one after the checkpoint, or the first one. */
 export function nextRelease(facts: ReleaseFacts): Release {
-  const { checkpoint, policy } = facts
+  const { checkpoint, fields } = facts
   return {
     v: 1,
     kind: 'release',
@@ -28,8 +29,9 @@ export function nextRelease(facts: ReleaseFacts): Release {
     manifest: facts.manifest,
     previous: checkpoint ? checkpoint.id : null,
     sequence: checkpoint ? checkpoint.sequence + 1 : 0,
-    policy: policy.id,
-    ...(policy.version === undefined ? {} : { policyVersion: policy.version }),
+    policy: fields.policy,
+    ...(fields.policyVersion === undefined ? {} : { policyVersion: fields.policyVersion }),
+    ...(fields.policyRotation === undefined ? {} : { policyRotation: fields.policyRotation }),
     signers: facts.signers.map(({ person, keylog }) => ({ person, keylog })),
   }
 }
@@ -105,4 +107,47 @@ export const FRESHNESS: Record<ReleaseCheck['freshness'], string> = {
 export function acceptedFreshness(freshness: ReleaseCheck['freshness'], checkpoint: boolean): boolean {
   if (!checkpoint) return freshness === 'unknown'
   return freshness === 'same' || freshness === 'next' || freshness === 'resolved'
+}
+
+/** The command after a need: where the reader gets what is missing. */
+const GET_LOG = 'Run git pull in the Scape folder, or xpscapes contact add <file>.'
+const GET_RECORD = 'Run git pull in the Scape folder.'
+
+/**
+ * One line for each need of an answer (2.5, section 4): what is missing, the name of a contact beside each key
+ * log ID, and a command at the end. `name` gives the name of a contact, or nothing. Each text of a need passes
+ * through `plain`: a need can come from a node.
+ */
+export function needLines(needs: readonly Need[], name: (person: string) => string | undefined): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const need of needs) {
+    let line: string
+    if (need.kind === 'keylog') {
+      const known = name(need.person)
+      const who = known ? `${plain(need.person)} (${plain(known, 120)})` : plain(need.person)
+      const after = need.after === undefined ? '' : `, newer than entry ${plain(need.after)}`
+      line = `Need the key log of ${who}${after}. ${GET_LOG}`
+    } else if (need.kind === 'change')
+      line = `Need the change of owners to version ${need.version}, with the key logs that approve it. ${GET_RECORD}`
+    else line = `Need the record ${plain(need.id)}. ${GET_RECORD}`
+    if (seen.has(line)) continue
+    seen.add(line)
+    out.push(line)
+  }
+  return out
+}
+
+/** One line for each change of owners on a path of steps: 'Owners changed: version 1 → 2 at release 13.' */
+export function changedLines(steps: readonly Step[]): string[] {
+  return steps
+    .slice(1)
+    .map(
+      (step, i) => `Owners changed: version ${steps[i]!.version} → ${step.version} at release ${step.cut?.from ?? 0}.`,
+    )
+}
+
+/** Each person who is an owner of a step of the path, each one once, in the order of the steps. */
+export function pathPersons(steps: readonly Step[]): string[] {
+  return [...new Set(steps.flatMap((step) => step.policy.owners))]
 }

@@ -7,12 +7,15 @@
  * - a request for a repository: exactly ten fields, its own origin, a time in the clock window, the policy ID by
  *   the rule, each owner registered, and a signature of a device at the named head;
  * - an upload ticket for one repository and one manifest, used once, and only for release 0 or the next release;
- * - a release against the PINNED policy with the last release as checkpoint: first, next or same only, and with
- *   Git, a commit that is on the branch.
+ * - a release against the walk from the PINNED first policy over the stored changes of owners (2.4, 2.5), with
+ *   the last release as checkpoint: first, next or same only, and with Git, a commit that is on the branch;
+ * - a change of owners (`POST /owners`, section 5): the walk over the stored records and the new one, the stale
+ *   check of a change on the path, and the answers 201, 200, 403, 409 and 422.
  *
  * It keeps its state in memory and records each request, so that a test can check what the client sent. With a
- * Git folder, it serves real Git at `/git/` through the shared Git service. It serves `/meta` and the route for
- * one release as the real node does. Only tests import it.
+ * Git folder, it serves real Git at `/git/` through the shared Git service. It serves `/meta` (with `current`),
+ * `GET /owners` and the route for one release as section 5 says. It keeps the first stored copy of a key log and
+ * moves it forward only with a copy that continues it. It has no operator `follow`. Only tests import it.
  */
 import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -23,9 +26,15 @@ import { promisify } from 'node:util'
 import {
   ROOT,
   XPSCAPES_APPLICATION,
+  approvedBy,
+  checkRotation,
   compareLogs,
   decodeRecord,
+  decodeResolve,
+  decodeRotation,
+  followPolicy,
   keyLine,
+  mergeLogs,
   readPublicKey,
   recordId,
   signerAt,
@@ -36,12 +45,18 @@ import {
   sameNodeOrigin,
   type LogState,
   type OwnerPolicy,
+  type PolicyResolve,
+  type PolicyRotation,
+  type Step,
+  type Walk,
 } from '../../deps.ts'
 import { logFromJson, logToJson, type SignedJson } from '../identity/_schemas/keylog.ts'
+import { ownersFileFromJson } from '../owners/_schemas/owners-file.ts'
 import { proofFromJson, proofToJson, type Proof, type ProofJson } from '../release/_schemas/proof.ts'
 import { policyId, readPolicy } from '../scape/_schemas/project.ts'
-import { fromBase64, own, type Bytes } from '../shared/_domain/bytes.ts'
+import { fromBase64, own, toBase64, type Bytes } from '../shared/_domain/bytes.ts'
 import { GIT_BRANCH, PROTOCOL, REPO_CREATE_NAMESPACE } from './_domain/request.ts'
+import { MAX_LOGS_LEFT_OUT } from './_services/node.ts'
 
 const exec = promisify(execFile)
 
@@ -88,6 +103,9 @@ export type Entry = {
   trustUrl: string
   expressions: string[]
   publishedAt: string
+  /** The policy of the step of the release, and the change of owners that made it. */
+  policy: string
+  rotation: string | null
 }
 
 export type FakeRepo = {
@@ -97,6 +115,8 @@ export type FakeRepo = {
   staged: Map<string, Bytes>
   proofs: Map<string, ProofJson>
   scapes: Map<string, Bytes>
+  /** The stored changes of owners and resolve records, by branch and by ID. */
+  owners: Map<string, Map<string, Uint8Array>>
 }
 
 export type FakeNode = {
@@ -131,9 +151,22 @@ export type FakeNodeOptions = {
   answer?: (request: Recorded, node: FakeNode) => Reply | undefined
   /** A reply to a Git request at `/git/` in place of the shared Git service. Nothing forwards the request. */
   git?: (request: Recorded, node: FakeNode) => Reply | undefined
+  /**
+   * The bound in bytes of the answer of `GET /owners` when the node serves it. The default is 2 MiB. A test makes
+   * it small to see the node leave key logs out (`logsLeftOut`). `POST /owners` keeps the bound of 2 MiB.
+   */
+  ownersAnswerBytes?: number
 }
 
 const MAX_JSON = 16 * 1024 * 1024
+/** The answer of `GET /owners` fits the limit of the CLI and of a trust file (S12). */
+const MAX_OWNERS_ANSWER = 2 * 1024 * 1024
+const MAX_OWNERS_RECORDS = 64
+const MAX_OWNERS_LOGS = 64
+const NO_FIT = 'The changes of owners of this branch do not fit a trust file.'
+const NOT_APPROVED =
+  'No owner of the policy before the change of owners approved it with its slot in a key log that the node ' +
+  'holds or that the request gives. Send the owners file after an owner approves the change.'
 const CLOCK_SKEW = 15 * 60 * 1000
 const TICKET_LIFE = 5 * 60 * 1000
 const NAME = /^(?!.*\.\.)[a-z0-9][a-z0-9._-]{0,62}$/
@@ -145,14 +178,31 @@ const RECORD_FIELDS = ['v', 'kind', 'node', 'issued', 'name', 'owner', 'branch',
 
 class Refusal extends Error {
   readonly status: number
-  constructor(status: number, message: string) {
+  /** The body of the answer in place of `{ error }`: an answer of the walk or of the release check. */
+  readonly body: Record<string, unknown> | undefined
+  constructor(status: number, message: string, body?: Record<string, unknown>) {
     super(message)
     this.status = status
+    this.body = body
   }
 }
 
 const refuse = (status: number, message: string): never => {
   throw new Refusal(status, message)
+}
+
+/** The answer of section 5 for a walk or a check that is not valid: 403, 409 or 422 with `need`. */
+function refuseAnswer(answer: { status: string; reason?: string; need?: unknown }): never {
+  const { status, reason = '' } = answer
+  if (status === 'cannot-verify') throw new Refusal(422, reason, { status, reason, need: answer.need ?? [] })
+  if (status === 'conflict')
+    throw new Refusal(409, reason, {
+      status,
+      ...('version' in answer ? { version: answer.version } : {}),
+      ...('ids' in answer ? { ids: answer.ids } : {}),
+      reason: "The node's operator must choose one change of owners.",
+    })
+  throw new Refusal(403, reason, { status, reason })
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -195,6 +245,26 @@ function pinnedPolicy(input: unknown): OwnerPolicy {
 
 function index(repo: FakeRepo) {
   return { repo: repo.meta.name, latest: repo.releases.at(-1) ?? null, releases: repo.releases }
+}
+
+/** The stored changes of owners and resolves of a branch. */
+const recordsOf = (repo: FakeRepo, branch: string) => [...(repo.owners.get(branch)?.values() ?? [])]
+
+/** A step as `/meta` shows it in `current`. The stand-in node has no operator `follow`. */
+const shown = (step: Step) => ({ policy: step.policy.id, version: step.version, rotation: step.rotation, follow: [] })
+
+/** A stored record: a change or a resolve, or nothing for junk. */
+function decodeOwnersRecord(bytes: Uint8Array): PolicyRotation | PolicyResolve | undefined {
+  try {
+    return decodeRotation(bytes)
+  } catch {
+    // Not a change.
+  }
+  try {
+    return decodeResolve(bytes)
+  } catch {
+    return undefined
+  }
 }
 
 function readProof(body: unknown): Proof {
@@ -256,6 +326,315 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
       suites: [...head.suites],
       log: held.log,
     }
+  }
+
+  /** The stored log of each person: the first stored copy, moved forward by each copy that continues it. */
+  function storedLogs(): Map<string, LogState> {
+    return new Map([...node.identities].map(([person, held]) => [person, held.state]))
+  }
+
+  /** The walk of a branch from the first policy of the repository over the stored records (2.4). */
+  function walkOf(repo: FakeRepo, branch: string, records: Uint8Array[], checkpoint?: Entry): Promise<Walk> {
+    return followPolicy({
+      first: repo.meta.policy,
+      records,
+      logs: storedLogs(),
+      project: repo.meta.project,
+      branch,
+      follow: [],
+      ...(checkpoint
+        ? { checkpoint: { id: checkpoint.id, sequence: checkpoint.sequence, rotation: checkpoint.rotation } }
+        : {}),
+    })
+  }
+
+  /**
+   * The persons of the path of a branch: the first owners and the owners of the next policy of each stored
+   * change. At a conflict both rivals count.
+   */
+  function pathPersonsOf(
+    repo: FakeRepo,
+    records: readonly Uint8Array[],
+    has: (person: string) => boolean = (person) => node.identities.has(person),
+  ): string[] {
+    const persons = new Set(repo.meta.policy.owners)
+    for (const bytes of records) {
+      const record = decodeOwnersRecord(bytes)
+      if (record?.kind === 'policy-rotate') for (const owner of record.next.owners) persons.add(owner)
+    }
+    return [...persons].toSorted().filter(has)
+  }
+
+  /** The body of `GET /owners` for these records and the logs of `logOf` (section 5). */
+  function ownersAnswer(
+    repo: FakeRepo,
+    records: readonly Uint8Array[],
+    logOf: (person: string) => SignedJson[] | undefined = (person) => node.identities.get(person)?.log,
+  ) {
+    const persons = pathPersonsOf(repo, records, (person) => logOf(person) !== undefined)
+    return {
+      repo: repo.meta.name,
+      branch: repo.meta.releaseBranch,
+      changes: records.map((bytes) => toBase64(bytes)),
+      logs: persons.map((person) => logOf(person)!),
+      forked: [],
+    }
+  }
+
+  /**
+   * The body of `GET /owners` as the node SERVES it (section 5): each record, and the key logs of the path, in
+   * the order of the persons, while the answer holds at most 64 key logs and stays within its bound. The node
+   * leaves out each key log that does not fit and names its person in `logsLeftOut`, sorted. While it decides,
+   * it counts each person after it as left out, so the final answer is never larger. Work: at most 64 texts of the
+   * answer of at most 2 MiB.
+   */
+  function servedOwners(repo: FakeRepo, records: readonly Uint8Array[]) {
+    const bound = options.ownersAnswerBytes ?? MAX_OWNERS_ANSWER
+    const persons = pathPersonsOf(repo, records)
+    const base = ownersAnswer(repo, records, () => undefined)
+    const logs: SignedJson[][] = []
+    const left: string[] = []
+    for (const [i, person] of persons.entries()) {
+      const log = node.identities.get(person)!.log
+      const trial = { ...base, logs: [...logs, log], logsLeftOut: [...left, ...persons.slice(i + 1)] }
+      if (logs.length < MAX_OWNERS_LOGS && Buffer.byteLength(JSON.stringify(trial)) <= bound) logs.push(log)
+      else left.push(person)
+    }
+    // The persons of a path are at most the 16 first owners and 16 new owners of each of 64 records.
+    if (left.length > MAX_LOGS_LEFT_OUT) throw Error('The stand-in node leaves out more key logs than a reader takes.')
+    return { ...base, logs, ...(left.length ? { logsLeftOut: left.toSorted() } : {}) }
+  }
+
+  /**
+   * The current step of a branch for `/meta` (section 5): the top step, or at a conflict the last step before
+   * it with the conflict. The steps before a conflict do not depend on a pick: one rival is picked at each stop.
+   */
+  async function currentOf(repo: FakeRepo, branch: string) {
+    const records = recordsOf(repo, branch)
+    const walk = await walkOf(repo, branch, records)
+    if (walk.status === 'valid') return shown(walk.steps.at(-1)!)
+    if (walk.status !== 'conflict')
+      return {
+        ...shown({ version: 1, policy: repo.meta.policy, rotation: null, cut: null, warnings: [] }),
+        status: walk.status,
+      }
+    let follow: string[] = []
+    let again: Walk = walk
+    for (let i = 0; i < 64 && again.status === 'conflict'; i++) {
+      const ids = again.ids
+      follow = [...follow.filter((id) => !ids.includes(id)), ids[0]!].toSorted()
+      again = await followPolicy({
+        first: repo.meta.policy,
+        records,
+        logs: storedLogs(),
+        project: repo.meta.project,
+        branch,
+        follow,
+      })
+    }
+    const before =
+      again.status === 'valid'
+        ? again.steps.filter((step) => step.version < walk.version).at(-1)!
+        : { version: 1, policy: repo.meta.policy, rotation: null, cut: null, warnings: [] }
+    return { ...shown(before), conflict: { version: walk.version, ids: walk.ids } }
+  }
+
+  /**
+   * `POST /api/v1/repos/:name/owners` (section 5, S9): one owners file, under the rule of what a node stores.
+   *
+   * The answers follow the real node (apps/node, `OwnersService.registerOwnersRecord`): a body that is not an
+   * owners file and a key log that `verifyLog` refuses get 400; a record for a project or a branch that the
+   * repository does not hold gets 404; the walk over the stored records and the new one, with the stored logs
+   * merged with the logs of the body (`mergeLogs`, L1), with no follow and no checkpoint: `invalid` 403,
+   * `cannot-verify` 422 `{ status, reason, need }`. The logs of the body are stored only with the record.
+   *
+   * Where the real node does not follow section 5 yet, this stand-in follows section 5:
+   * - A record that the node holds answers 200 before each other check (idempotent).
+   * - It stores a record that decodes for the branch when (a) the walk with it is valid or a conflict and the
+   *   record is a step, a rival, or a candidate at the version after the top whose approval needs only newer key
+   *   logs and that at least one owner of its policy before approved with its slot; (b) it is a resolve that an
+   *   owner of its policy before anchored in a log that the node holds, and that owner is an owner of the current
+   *   step of the branch; or (c) it is a change that a stored
+   *   resolve names in `drop` or `keep`, valid or not. Each other record: 422 with the reason (no one fills the
+   *   64 records of a branch).
+   * - It refuses a record after which `GET /owners` would hold more than 64 records or 64 key logs, or more than
+   *   2 MiB: 422 'The changes of owners of this branch do not fit a trust file.' (S12).
+   * - A change on the path: 409 only when the node holds a release at `from` that does not name it, or a release
+   *   at `from - 1` that is not `effectiveAfter`.
+   */
+  async function postOwners(repo: FakeRepo, body: unknown): Promise<Reply> {
+    let file: ReturnType<typeof ownersFileFromJson>
+    try {
+      file = ownersFileFromJson(body)
+    } catch (error) {
+      return refuse(400, `Invalid owners file: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    const record = decodeOwnersRecord(file.record)
+    if (!record) return refuse(400, 'The record is neither a valid change of owners nor a resolve record.')
+    if (record.project !== repo.meta.project || record.branch !== repo.meta.releaseBranch)
+      return refuse(
+        404,
+        `Repository ${repo.meta.name} has no branch configured for (${record.project}, ${record.branch}).`,
+      )
+    const branch = record.branch
+    const id = await recordId('stmt1', file.record)
+    const held = repo.owners.get(branch) ?? new Map<string, Uint8Array>()
+    const answer = (status: 200 | 201, state: string) => ({
+      status,
+      body: { status: state, id, repo: repo.meta.name, branch },
+    })
+    if (held.has(id)) return answer(200, 'stored')
+    // S12: a 65th record never fits a trust file. The walk would refuse it with its own text, so the count comes
+    // first; the size and the logs are checked before the record is stored (`keep`).
+    if (held.size >= MAX_OWNERS_RECORDS) refuse(422, NO_FIT)
+    const offered: { state: LogState; log: SignedJson[] }[] = []
+    for (const [i, log] of file.logs.entries()) {
+      const check = await verifyLog(log)
+      if (check.status !== 'valid')
+        return refuse(400, `Offered key log #${i} invalid at entry ${check.at}: ${check.reason}`)
+      offered.push({ state: check.state, log: logToJson(log) })
+    }
+    const merged = mergeLogs(
+      storedLogs(),
+      offered.map((one, i) => ({ state: one.state, source: `POST /owners #${i}` })),
+    ).logs
+    const keep = () => {
+      // The logs of the body that the merge took: a stored log moves forward only with a copy that continues it.
+      const updates = new Map<string, { state: LogState; log: SignedJson[] }>()
+      for (const [person, state] of merged) {
+        const copy = offered.find((one) => one.state.person === person && one.state.head === state.head)
+        if (copy && node.identities.get(person)?.state.head !== state.head)
+          updates.set(person, { state, log: copy.log })
+      }
+      // S12: `GET /owners` with this record must still fit a trust file and the limit of a reader.
+      const records = [...held.values(), file.record]
+      const served = ownersAnswer(
+        repo,
+        records,
+        (person) => updates.get(person)?.log ?? node.identities.get(person)?.log,
+      )
+      if (
+        records.length > MAX_OWNERS_RECORDS ||
+        served.logs.length > MAX_OWNERS_LOGS ||
+        Buffer.byteLength(JSON.stringify(served)) > MAX_OWNERS_ANSWER
+      )
+        refuse(422, NO_FIT)
+      held.set(id, file.record)
+      repo.owners.set(branch, held)
+      for (const [person, update] of updates) node.identities.set(person, { ...update, updatedAt: now().toISOString() })
+    }
+    const walk = await followPolicy({
+      first: repo.meta.policy,
+      records: [...held.values(), file.record],
+      logs: merged,
+      project: repo.meta.project,
+      branch,
+      follow: [],
+    })
+    if (walk.status === 'invalid' || walk.status === 'cannot-verify') refuseAnswer(walk)
+    // (a) A step of the path: the stale check of a release, then stored.
+    const step = walk.status === 'valid' ? walk.steps.find((one) => one.rotation === id) : undefined
+    if (step && record.kind === 'policy-rotate') {
+      const releases = repo.releases
+      const at = releases.find((entry) => entry.sequence === record.from)
+      const before = releases.find((entry) => entry.sequence === record.from - 1)
+      if ((at && at.rotation !== id) || (before && before.id !== record.effectiveAfter))
+        refuse(409, 'A release came after the release that the change names. Propose the change again.')
+      keep()
+      return answer(201, 'valid')
+    }
+    // (a) A rival of a conflict: stored and served, so that each reader stops until its person chooses.
+    if (walk.status === 'conflict' && walk.ids.includes(id)) {
+      keep()
+      return answer(201, 'conflict')
+    }
+    const stored = [...held.values()].map(decodeOwnersRecord)
+    if (record.kind === 'policy-rotate') {
+      // (a) A candidate at the version after the top whose approval needs only newer key logs, and that at least
+      // one owner of its policy before approved: an anchor with its ID and its slot that counts (2.2 check 11), in
+      // a log that the node holds or that the request gives. A proposal with no approval travels by Git, not
+      // through a node, so a stranger cannot fill the 64 records of a branch.
+      const candidate = walk.status === 'valid' && walk.candidates.some((one) => one.id === id)
+      const top = walk.status === 'valid' ? walk.steps.at(-1)! : undefined
+      const context = top && {
+        project: repo.meta.project,
+        branch,
+        before: top,
+        logs: merged,
+        changes: new Map<string, PolicyRotation>(),
+        resolves: new Map<string, PolicyResolve>(),
+      }
+      if (context)
+        for (const [one, bytes] of held) {
+          const decoded = decodeOwnersRecord(bytes)
+          if (decoded?.kind === 'policy-rotate') context.changes.set(one, decoded)
+          else if (decoded) context.resolves.set(one, decoded)
+        }
+      const check =
+        context && top.version === record.version - 1 && top.rotation === record.previousRotation
+          ? await checkRotation(file.record, context)
+          : undefined
+      const waits =
+        candidate &&
+        check?.status === 'cannot-verify' &&
+        check.need.length > 0 &&
+        check.need.every((need) => need.kind === 'keylog' && need.after !== undefined)
+      const approved = waits && context ? await approvedBy(file.record, context) : []
+      if (approved.length > 0) {
+        keep()
+        return answer(201, 'cannot-verify')
+      }
+      // (c) A change that a stored resolve names in `drop` or `keep`, valid or not: a reader counts a second
+      // approval of an owner only when it holds the change that the resolve drops (2.2).
+      if (stored.some((one) => one?.kind === 'policy-resolve' && (one.drop.includes(id) || one.keep === id))) {
+        keep()
+        return answer(201, 'stored')
+      }
+      if (waits) refuse(422, NOT_APPROVED)
+      refuse(
+        422,
+        check && check.status !== 'valid'
+          ? check.reason
+          : 'The change of owners is no step, no rival and no candidate of this branch, and no stored resolve names it.',
+      )
+    }
+    // (b) A resolve that an owner of its policy before anchored in a log that the node holds.
+    const resolve = record as PolicyResolve
+    const policyBefore: OwnerPolicy | undefined =
+      resolve.previousPolicy === repo.meta.policy.id
+        ? repo.meta.policy
+        : stored
+            .flatMap((one) => (one?.kind === 'policy-rotate' ? [one] : []))
+            .map((change) => ({ id: policyId(change.next), ...change.next }) as OwnerPolicy)
+            .find((policy) => policy.id === resolve.previousPolicy)
+    // Choice (section 5 names only the owners of the policy before): the anchor must be of an owner of the policy
+    // before who is also an owner of the current step of the branch (`/meta`). Else a removed owner fills the 64
+    // records with resolves of an older step and, by rule (c), the junk that they drop. A resolve that makes a
+    // conflict is a rival (rule a) and is stored above.
+    const current = (await currentOf(repo, branch)).policy
+    const currentOwners =
+      current === repo.meta.policy.id
+        ? repo.meta.policy.owners
+        : (stored
+            .flatMap((one) => (one?.kind === 'policy-rotate' ? [one.next] : []))
+            .find((next) => policyId(next) === current)?.owners ?? [])
+    // An anchor counts only with the slot of the resolve (2.3 step 4): `approvedBy`, the helper of rule (a).
+    const approvers = policyBefore
+      ? await approvedBy(file.record, {
+          project: repo.meta.project,
+          branch,
+          before: { version: resolve.version - 1, policy: policyBefore, rotation: null, cut: null, warnings: [] },
+          logs: merged,
+          changes: new Map<string, PolicyRotation>(),
+          resolves: new Map<string, PolicyResolve>(),
+        })
+      : []
+    const anchored = approvers.some((owner) => currentOwners.includes(owner))
+    if (anchored) {
+      keep()
+      return answer(201, 'stored')
+    }
+    return refuse(422, 'No owner of the policy before the resolve record anchored it in a key log that the node holds.')
   }
 
   async function register(body: unknown): Promise<Reply> {
@@ -368,7 +747,14 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
       policy,
       createdAt: now().toISOString(),
     }
-    node.repos.set(name, { meta, releases: [], staged: new Map(), proofs: new Map(), scapes: new Map() })
+    node.repos.set(name, {
+      meta,
+      releases: [],
+      staged: new Map(),
+      proofs: new Map(),
+      scapes: new Map(),
+      owners: new Map(),
+    })
     return { status: 201, body: described(meta) }
   }
 
@@ -380,29 +766,38 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
     }
   }
 
-  /** Checks a proof against the policy that the repository pinned at its start, never a policy of the request. */
-  async function verifyPinned(repo: FakeRepo, proof: Proof, checkpoint?: { id: string; sequence: number }) {
+  /**
+   * Checks a proof against the walk from the policy that the repository pinned at its start, over the stored
+   * changes of owners, never a policy of the request. The last release of the index is the checkpoint.
+   */
+  async function verifyPinned(repo: FakeRepo, proof: Proof) {
     const { meta } = repo
-    const logs = new Map<string, LogState>()
-    for (const owner of meta.policy.owners) {
-      const held = node.identities.get(owner)
-      if (!held) return refuse(500, `Stored identity for policy owner ${owner} is missing.`)
-      logs.set(owner, held.state)
-    }
+    const last = repo.releases.at(-1)
+    const walk = await walkOf(repo, meta.releaseBranch, recordsOf(repo, meta.releaseBranch), last)
+    if (walk.status !== 'valid') return refuseAnswer(walk)
     const check = await verifyRelease(proof.bytes, proof.signatures, {
-      logs,
-      policy: meta.policy,
-      ...(checkpoint ? { checkpoint } : {}),
+      logs: storedLogs(),
+      steps: walk.steps,
+      ...(last ? { checkpoint: { id: last.id, sequence: last.sequence, rotation: last.rotation } } : {}),
+      expected: { project: meta.project, branch: meta.releaseBranch },
+      pending: walk.pending,
+      candidates: walk.candidates,
     })
-    if (check.status !== 'verified' || !check.id || !check.manifest)
+    if (check.status === 'cannot-verify') refuseAnswer(check)
+    if (check.status !== 'verified' || !check.id || !check.manifest || !check.policy)
       return refuse(403, `Release verification failed (${check.status}): ${check.reason ?? 'incomplete proof'}`)
     const claim = decodeRecord(proof.bytes)
     if (!isObject(claim)) return refuse(400, 'Proof bytes do not contain a release record.')
-    if (claim.project !== meta.project || claim.branch !== meta.releaseBranch)
-      refuse(403, `Release project/branch mismatch: repository pins ${meta.project} / ${meta.releaseBranch}.`)
-    if (claim.policyVersion !== meta.policy.version)
-      refuse(403, 'Release policyVersion does not match the pinned repository policy.')
-    return { check: { ...check, id: check.id, manifest: check.manifest }, claim }
+    return {
+      check: {
+        ...check,
+        id: check.id,
+        manifest: check.manifest,
+        policy: check.policy,
+        rotation: check.rotation ?? null,
+      },
+      claim,
+    }
   }
 
   function repoOf(name: string): FakeRepo {
@@ -414,7 +809,7 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
   async function uploadTicket(repo: FakeRepo, body: unknown): Promise<Reply> {
     // As the real node: only a proof of release 0 for an empty branch, or of the next release, opens an upload.
     const last = repo.releases.at(-1)
-    const { check, claim } = await verifyPinned(repo, readProof(body), last && { id: last.id, sequence: last.sequence })
+    const { check, claim } = await verifyPinned(repo, readProof(body))
     if (!last) {
       if (claim.sequence !== 0 || claim.previous !== null)
         refuse(409, 'Package upload requires a fresh sequence 0 proof (previous: null).')
@@ -474,7 +869,7 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
   async function publish(repo: FakeRepo, body: unknown): Promise<Reply> {
     const proof = readProof(body)
     const last = repo.releases.at(-1)
-    const { check, claim } = await verifyPinned(repo, proof, last && { id: last.id, sequence: last.sequence })
+    const { check, claim } = await verifyPinned(repo, proof)
     if (!last) {
       if (claim.sequence !== 0 || claim.previous !== null)
         refuse(409, 'First release for a repository must have sequence 0 and previous null.')
@@ -501,6 +896,8 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
       trustUrl: `${base}/trust/${releaseHex}.trust.json`,
       expressions: [],
       publishedAt: now().toISOString(),
+      policy: check.policy.id,
+      rotation: check.rotation,
     }
     repo.scapes.set(releaseHex, data)
     repo.proofs.set(releaseHex, proofToJson(proof))
@@ -543,8 +940,21 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
     if (method === 'GET' && rest === '/meta')
       return {
         status: 200,
-        body: { ...described(repo.meta), latest: repo.releases.at(-1) ?? null, releaseCount: repo.releases.length },
+        body: {
+          ...described(repo.meta),
+          latest: repo.releases.at(-1) ?? null,
+          releaseCount: repo.releases.length,
+          current: await currentOf(repo, repo.meta.releaseBranch),
+        },
       }
+    if (method === 'POST' && rest === '/owners') return postOwners(repo, body)
+    if (method === 'GET' && rest === '/owners') {
+      // As the real node: no branch is the branch of the repository; another branch is 404.
+      const branch = new URLSearchParams(query).get('branch') ?? repo.meta.releaseBranch
+      if (branch !== repo.meta.releaseBranch && branch !== repo.meta.branch)
+        refuse(404, `Branch ${branch} not found on repository ${repo.meta.name}.`)
+      return { status: 200, body: servedOwners(repo, recordsOf(repo, repo.meta.releaseBranch)) }
+    }
     // One release, by its ID or by the 64 hex digits of its ID.
     if (method === 'GET' && single) {
       const id = decodeURIComponent(single[1]!)
@@ -567,8 +977,10 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
     if (method === 'GET' && file[1] === 'trust') {
       if (!repo.scapes.has(hex)) refuse(404, 'Release preview trust not found.')
       const { project, releaseBranch, policy } = repo.meta
-      const logs = policy.owners.map((owner) => node.identities.get(owner)?.log ?? [])
-      return { status: 200, body: { project, branch: releaseBranch, policy, logs } }
+      const records = recordsOf(repo, releaseBranch)
+      const logs = pathPersonsOf(repo, records).map((one) => node.identities.get(one)!.log)
+      const changes = records.map((bytes) => toBase64(bytes))
+      return { status: 200, body: { project, branch: releaseBranch, policy, logs, changes, follow: [] } }
     }
     return refuse(404, 'Not found.')
   }
@@ -604,7 +1016,7 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
     } catch (error) {
       reply =
         error instanceof Refusal
-          ? { status: error.status, body: { error: error.message } }
+          ? { status: error.status, body: error.body ?? { error: error.message } }
           : { status: 500, body: { error: error instanceof Error ? error.message : String(error) } }
     }
     if (reply.hang) return

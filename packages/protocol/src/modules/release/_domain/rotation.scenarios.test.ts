@@ -1,7 +1,7 @@
 /**
  * The scenarios of the model of the change of owners, with real keys, real key logs and real record bytes.
- * Each test has the name of its scenario and checks the outcome that the specification promises. A scenario that
- * also needs `verifyRelease` (2.5) checks here only the part that the walk decides.
+ * Each test has the name of its scenario and checks the outcome that the specification promises, with
+ * `verifyRelease` (2.5) where the scenario reads a release.
  */
 import { describe, expect, it } from 'vitest'
 import {
@@ -14,8 +14,9 @@ import {
 } from '../../identity/_domain/keylog.ts'
 import { testKey } from '../../identity/_domain/testing.ts'
 import { NEVER_FOR_AGENTS } from '../../people/_domain/records.ts'
-import { encodeRecord, type Value } from './record.ts'
+import { encodeRecord, recordId, type Value } from './record.ts'
 import { policyId, type PolicyContent } from './policy.ts'
+import { encodeRelease, RELEASE_NAMESPACE, verifyRelease, type Release, type ReleaseSignature } from './release.ts'
 import {
   checkResolve,
   checkRotation,
@@ -23,6 +24,7 @@ import {
   ROTATION_NAMESPACE,
   type Checkpoint,
   type PolicyRotation,
+  type Step,
   type Walk,
 } from './rotation.ts'
 import {
@@ -44,6 +46,7 @@ import {
   stmt,
   top,
   transfer,
+  type Rec,
 } from './rotation.testing.ts'
 
 /** Many keys and signatures: a generous limit for a shared computer. */
@@ -72,6 +75,54 @@ const followText = (rivals: string[], pick: string) =>
 /** Anchor items of `n` IDs that no record has. */
 const items = (n: number) => Array.from({ length: n }, (_, i) => junk(stmt('item ' + i)))
 const steps = (walk: Walk) => (walk.status === 'valid' ? walk.steps.length : 0)
+
+/** Step `i` of a valid walk (`-1`: the top step). */
+function stepAt(walk: Walk, i: number): Step {
+  if (walk.status !== 'valid') throw new Error(`The walk is ${walk.status}.`)
+  return walk.steps.at(i)!
+}
+
+/** A release of this world, signed by each device of each signer (the model's `release`). */
+async function released(sequence: number, step: Step, signers: Person[], fields: Partial<Release> = {}) {
+  const record: Release = {
+    v: 1,
+    kind: 'release',
+    project: PROJECT,
+    branch: BRANCH,
+    commit: { algorithm: 'sha1', id: 'a'.repeat(40) },
+    manifest: 'sha256:' + 'b'.repeat(64),
+    previous: relId(sequence === 0 ? null : sequence - 1),
+    sequence,
+    policy: step.policy.id,
+    signers: await Promise.all(signers.map(async (p) => ({ person: p.id, keylog: await p.head() }))),
+  }
+  if (step.version >= 2) record.policyVersion = step.version
+  if (step.cut?.from === sequence && step.rotation !== null) record.policyRotation = step.rotation
+  const bytes = encodeRelease({ ...record, ...fields })
+  const signatures: ReleaseSignature[] = []
+  for (const p of signers)
+    for (const device of p.devices)
+      signatures.push({ person: p.id, key: device.publicKey, signature: await device.sign(bytes, RELEASE_NAMESPACE) })
+  return { bytes, id: await recordId('stmt1', bytes), signatures }
+}
+
+/** `verifyRelease` of a release for one reader of this world (a valid walk), as each caller of the walk does. */
+async function check(
+  r: Awaited<ReturnType<typeof read>>,
+  release: Awaited<ReturnType<typeof released>>,
+  records: Rec[],
+  checkpoint?: Checkpoint,
+) {
+  if (r.walk.status !== 'valid') throw new Error(`The walk is ${r.walk.status}.`)
+  return verifyRelease(release.bytes, release.signatures, {
+    steps: r.walk.steps,
+    logs: r.merged.logs,
+    pending: r.walk.pending,
+    candidates: r.walk.candidates,
+    records: records.map((x) => x.bytes),
+    ...(checkpoint ? { checkpoint } : {}),
+  })
+}
 
 describe('section 6: the attacks', SLOW, () => {
   it('A1 device thief writes a change', async () => {
@@ -185,47 +236,76 @@ describe('section 6: the attacks', SLOW, () => {
     const X = await change({ before: firstStep(first), owners: [A!, B!], threshold: 1, from: 5 })
     await A!.anchor(X)
     await B!.anchor(X)
-    const { walk } = await read({ first, trusted: [A!.snap(), B!.snap()], records: [X] })
+    const r = await read({ first, trusted: [A!.snap(), B!.snap()], records: [X] })
+    const { walk } = r
     expect(top(walk)).toBe(X.id)
-    // The verified answer of verifyRelease (2.5) carries this warning: a later work package.
-    expect(walk.status === 'valid' && walk.steps[1]!.warnings).toEqual([
-      'The number of owners who must sign a release goes down from 2 to 1.',
-    ])
+    const drop = 'The number of owners who must sign a release goes down from 2 to 1.'
+    expect(walk.status === 'valid' && walk.steps[1]!.warnings).toEqual([drop])
+    // The verified answer carries the warning.
+    const rel = await released(5, stepAt(walk, 1), [A!])
+    expect(await check(r, rel, [X])).toMatchObject({ status: 'verified', warnings: [drop] })
   })
 
   it('A7 removed owner signs under the policy before after the cut', async () => {
-    const { A, B, C, first, X } = await removedRival()
-    const { walk } = await read({ first, trusted: [A.snap(), B.snap(), C.snap()], records: [X] })
-    // Row 10 of verifyRelease refuses a release of B at 14: a later work package. The walk gives the cut.
+    const { A, B, C, first, s1, X } = await removedRival()
+    const r = await read({ first, trusted: [A.snap(), B.snap(), C.snap()], records: [X] })
+    const { walk } = r
     expect(top(walk)).toBe(X.id)
     expect(walk.status === 'valid' && walk.steps[1]!.cut).toEqual({ effectiveAfter: relId(12), from: 13 })
+    // Row 10: B's release at 14 under the policy before, at first contact and with a checkpoint.
+    const rel = await released(14, s1, [B])
+    const row10 = 'The owners changed the ownership policy at release 13. This release is under the policy before.'
+    expect(await check(r, rel, [X])).toMatchObject({ status: 'invalid', reason: row10 })
+    expect(await check(r, rel, [X], at(12, null))).toMatchObject({ status: 'invalid', reason: row10 })
   })
 
   it('A8 first release skips, names another change, later release names one', async () => {
     const { A, C, first, X } = await transfer()
     await A.anchor(X)
-    const { walk } = await read({ first, trusted: [A.snap(), C.snap()], records: [X] })
-    // Rows 11 to 13 of verifyRelease: a later work package. The walk gives the step that they read.
+    const r = await read({ first, trusted: [A.snap(), C.snap()], records: [X] })
+    const { walk } = r
     expect(walk.status === 'valid' && walk.steps[1]).toMatchObject({
       version: 2,
       rotation: X.id,
       cut: { effectiveAfter: relId(12), from: 13 },
     })
+    const T = stepAt(walk, 1)
+    // Rows 11, 12 and 13.
+    expect(await check(r, await released(12, T, [C]), [X])).toMatchObject({ status: 'invalid' })
+    const other = await released(13, T, [C], { policyRotation: 'stmt1:' + 'a'.repeat(64) })
+    expect(await check(r, other, [X])).toMatchObject({ status: 'invalid' })
+    expect(await check(r, await released(13, T, [C], { previous: relId(11) }), [X])).toMatchObject({
+      status: 'invalid',
+    })
+    expect(await check(r, await released(14, T, [C], { policyRotation: X.id }), [X])).toMatchObject({
+      status: 'invalid',
+    })
+    expect(await check(r, await released(13, T, [C]), [X])).toMatchObject({ status: 'verified' })
   })
 
   it('A9 release signed only by new owners', async () => {
     const { A, C, first, X } = await transfer()
     await A.anchor(X)
-    const { walk } = await read({ first, trusted: [A.snap(), C.snap()], records: [X] })
-    // The release of C is verified by verifyRelease (2.5, a later work package) under this step.
+    const r = await read({ first, trusted: [A.snap(), C.snap()], records: [X] })
+    const { walk } = r
     expect(walk.status === 'valid' && walk.steps[1]!.policy.owners).toEqual([C.id])
+    const rel = await released(13, stepAt(walk, 1), [C])
+    expect(await check(r, rel, [X])).toMatchObject({ status: 'verified', rotation: X.id })
   })
 
   it('A10 forged high policyVersion', async () => {
-    const { A, B, C, first, X } = await removedRival()
-    const { walk } = await read({ first, trusted: [A.snap(), B.snap(), C.snap()], records: [X] })
-    // Rows 4 and 8 of verifyRelease give cannot-verify for version 99: a later work package. The top is 2.
-    expect(walk.status === 'valid' && walk.steps.at(-1)!.version).toBe(2)
+    const { A, B, C, first, s1, X } = await removedRival()
+    const E = await Person.make('E')
+    const r = await read({ first, trusted: [A.snap(), B.snap(), C.snap()], records: [X] })
+    expect(r.walk.status === 'valid' && r.walk.steps.at(-1)!.version).toBe(2)
+    // Row 8 (a good signature of B) and row 4 (E has no log here): cannot-verify, never verified (limit).
+    for (const signer of [B, E]) {
+      const rel = await released(20, s1, [signer], { policyVersion: 99, policy: 'policy1:' + '9'.repeat(64) })
+      expect(await check(r, rel, [X]), signer.label).toMatchObject({
+        status: 'cannot-verify',
+        need: [{ kind: 'change', version: 3 }],
+      })
+    }
   })
 
   it('A11 new owner withholds a join', async () => {
@@ -326,9 +406,11 @@ describe('section 6: the attacks', SLOW, () => {
   it('A16 stale change: checkpoint past the cut', async () => {
     const { A, C, first, X } = await transfer()
     await A.anchor(X)
-    const { walk } = await read({ first, trusted: [A.snap(), C.snap()], records: [X], checkpoint: at(14, null) })
-    // Row 7 of verifyRelease answers invalid with freshness conflict: a later work package. The walk reaches X.
-    expect(top(walk)).toBe(X.id)
+    const r = await read({ first, trusted: [A.snap(), C.snap()], records: [X], checkpoint: at(14, null) })
+    expect(top(r.walk)).toBe(X.id)
+    // Row 7.
+    const rel = await released(15, stepAt(r.walk, 1), [C])
+    expect(await check(r, rel, [X], at(14, null))).toMatchObject({ status: 'invalid', freshness: 'conflict' })
   })
 
   it('A17 node withholds the change', async () => {
@@ -336,24 +418,33 @@ describe('section 6: the attacks', SLOW, () => {
     await A.anchor(X)
     const r0 = await read({ first, trusted: [A.snap(), C.snap()], records: [] })
     expect(steps(r0.walk)).toBe(1)
+    // Limit: without the change the release 13 of A under the policy before verifies.
+    const v0 = await released(13, stepAt(r0.walk, 0), [A])
+    expect(await check(r0, v0, [])).toMatchObject({ status: 'verified' })
     const r1 = await read({ first, trusted: [A.snap(), C.snap()], records: [X], checkpoint: at(13, null) })
-    // Then row 7 of verifyRelease refuses the next release: a later work package.
     expect(top(r1.walk)).toBe(X.id)
+    // Then row 7 refuses the next release.
+    const v1 = await released(14, stepAt(r1.walk, 1), [C])
+    expect(await check(r1, v1, [X], at(13, null))).toMatchObject({ status: 'invalid', freshness: 'conflict' })
   })
 
   it('A18 node withholds a newer approver log', async () => {
     const { A, C, first, X } = await transfer()
     const old = A.snap()
     const head = await A.head()
+    const rel = await released(13, firstStep(first), [A])
     await A.anchor(X)
     const r = await read({ first, trusted: [old, C.snap()], records: [X] })
-    // Row 16 of verifyRelease warns with these candidates: a later work package.
     expect(r.walk).toEqual({
       status: 'valid',
       steps: [firstStep(first)],
       pending: [{ kind: 'keylog', person: A.id, after: head }],
       candidates: [{ id: X.id, version: 2, from: 13 }],
     })
+    // Row 16 warns on a release at or after the pending cut, with the need.
+    const v = await check(r, rel, [X])
+    expect(v).toMatchObject({ status: 'verified', need: [{ kind: 'keylog', person: A.id, after: head }] })
+    expect(v.warnings!.some((w) => w.includes('may start'))).toBe(true)
   })
 
   it('A19 junk records', async () => {
@@ -603,8 +694,12 @@ describe('section 6: the attacks', SLOW, () => {
       follow: [r.X.id],
       checkpoint: at(12, null),
     })
-    // verifyRelease (2.5) then refuses a release under Y and verifies one under X: a later work package.
     expect(top(b.walk)).toBe(r.X.id)
+    // After the reset no release under Y verifies, and one under X does.
+    const vy = await released(15, await stepOf(r.Y), [r.B])
+    expect((await check(b, vy, [r.X, r.Y], at(12, null))).status).not.toBe('verified')
+    const vx = await released(13, stepAt(b.walk, 1), [r.A])
+    expect(await check(b, vx, [r.X, r.Y], at(12, null))).toMatchObject({ status: 'verified', freshness: 'next' })
   })
 })
 
@@ -994,6 +1089,18 @@ describe('the findings of the reviews', SLOW, () => {
     expect(old.walk.status).toBe('conflict')
     const picked = await read({ first, trusted: trusted(), records: [X2, X3, R], follow: [X2.id] })
     expect(top(picked.walk)).toBe(X3.id)
+    // A, removed at version 3, cannot sign release 11 alone: under version 3 it is no owner, under version 2 the
+    // cut of version 3 refuses it (the model gives 'n/a' for the fresh reader, which stops at the conflict).
+    const T = stepAt(picked.walk, -1)
+    expect(await check(picked, await released(11, T, [A!]), [X2, X3, R])).toMatchObject({
+      status: 'invalid',
+      reason: '0 of 1 owners approved it.',
+    })
+    const under2 = stepAt(picked.walk, 1)
+    expect(await check(picked, await released(11, under2, [A!]), [X2, X3, R])).toMatchObject({
+      status: 'invalid',
+      reason: 'The owners changed the ownership policy at release 9. This release is under the policy before.',
+    })
   })
 
   it('F7 / attack 30 limit: thief of an OLD recovery key vs a reader whose trusted copy is older than the anchor', async () => {
@@ -1105,10 +1212,14 @@ describe('the second review: the final text', SLOW, () => {
       records: [r.X, r.Y],
       follow: [r.X.id],
     })
-    // Row 14 of verifyRelease gives the follow text for a release under Y: a later work package. The walk gives
-    // the step with the follow warning that row 14 reads.
     expect(top(w.walk)).toBe(r.X.id)
     expect(w.walk.status === 'valid' && w.walk.steps[1]!.warnings).toEqual([followText([r.X.id, r.Y.id], r.X.id)])
+    // Row 14 gives the follow text for a release under Y, not only 'another ownership policy'.
+    const rel = await released(14, await stepOf(r.Y), [r.B])
+    expect(await check(w, rel, [r.X, r.Y])).toMatchObject({
+      status: 'invalid',
+      reason: `This release is under the change ${r.Y.id}. You follow ${r.X.id} because you chose it. Run xpscapes owners status.`,
+    })
   })
 
   it('S5 checks 8-10 do not depend on the order of new owners', async () => {

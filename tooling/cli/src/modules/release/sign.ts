@@ -7,15 +7,23 @@ import {
   RELEASE_NAMESPACE,
   decodeRecord,
   encodeRelease,
+  firstSteps,
+  keptChains,
   recordId,
+  releaseFields,
+  staleCheckpoint,
   unpack,
   verifyRelease,
+  type LogState,
   type OwnerPolicy,
   type Release,
   type ReleaseSignature,
+  type Step,
+  type WalkCheckpoint,
 } from '../../deps.ts'
 import { readKeyFile, type KeyFile } from '../identity/_domain/keys.ts'
-import { deviceKeys, loadIdentity, readCheckpoint, samePolicy, type Identity } from '../identity/_repo/home.ts'
+import { checkpointAgrees, deviceKeys, loadIdentity, readCheckpoint, type Identity } from '../identity/_repo/home.ts'
+import { openChanges, openFolder, walkExit, warnForked, type OwnersFolder } from '../owners/_services/folder.ts'
 import { signChecked } from '../identity/_services/signer.ts'
 import { packFolder, packagePath, writePackage } from '../package/pack.ts'
 import { findScape, readProjectFile, writeProjectFile } from '../scape/_repo/folder.ts'
@@ -31,9 +39,9 @@ import { report } from '../shared/_services/io.ts'
 import { FRESHNESS, acceptedFreshness, claimProblem, describe, nextRelease, suitesOf } from './_domain/release.ts'
 import { proofFromJson, proofToJson, type Proof } from './_schemas/proof.ts'
 import { listChanges, markRelease } from './_services/changes.ts'
-import { laterChains } from './_services/later.ts'
+import { laterProofs } from './_services/later.ts'
 import { sourceCommit } from './_services/source.ts'
-import { approvers, ownerLogs } from './_services/trust.ts'
+import { alone, appliedStep, approvers, ownerLogs } from './_services/trust.ts'
 
 const USAGE = `xpscapes sign [folder] [--with <person>]... [--key <file>]... [--allow-dirty] [--allow-faults] [--allow-unlisted] [--json]
 xpscapes sign [folder] --proof <file> --package <file> [--key <file>]... [--json]
@@ -101,13 +109,12 @@ function chosenKeys(args: Args, env: Env, identity: Identity): KeyFile[] {
   })
 }
 
-/** A policy that was changed by hand no longer has the ID that releases name. Only an owner approves. */
+/**
+ * A policy that was changed by hand no longer has the ID that releases name. Only an owner of the policy
+ * approves: an owner of the top step for a new release, an owner of the step of the release for an approval.
+ */
 function checkPolicy(policy: OwnerPolicy, me: string): OwnerPolicy {
-  if (policyId(policy) !== policy.id)
-    throw new Failure(
-      'The ownership policy in xpscapes.json was changed by hand: its ID is not the hash of its content. ' +
-        'Put the old content back. The tool cannot change the owners of a project.',
-    )
+  if (policyId(policy) !== policy.id) throw new Failure(HAND_EDITED)
   if (!policy.owners.includes(me))
     throw new Failure('You are not an owner of this project, so you cannot approve a release.')
   // A reader refuses each release under these rules that this tool can make, so no key signs one.
@@ -124,10 +131,17 @@ function checkPolicy(policy: OwnerPolicy, me: string): OwnerPolicy {
   return policy
 }
 
-function projectPolicy(project: Project, me: string): OwnerPolicy {
+/** The policy was changed by hand: it no longer has the ID that releases name. */
+const HAND_EDITED =
+  'The ownership policy in xpscapes.json was changed by hand: its ID is not the hash of its content. ' +
+  'Put the old content back. The tool cannot change the owners of a project.'
+
+/** The first policy of `xpscapes.json`. The changes of owners in releases/ come after it. */
+function projectPolicy(project: Project): OwnerPolicy {
   if (!project.policy)
     throw new Failure('This project has no ownership policy yet. Its author makes it with the first xpscapes sign.')
-  return checkPolicy(project.policy, me)
+  if (policyId(project.policy) !== project.policy.id) throw new Failure(HAND_EDITED)
+  return project.policy
 }
 
 /**
@@ -175,6 +189,56 @@ function hasProof(root: string): boolean {
   return existsSync(folder) && readdirSync(folder).some((name) => name.endsWith('.proof.json'))
 }
 
+/**
+ * The walk of the Scape folder (section 4): `xpscapes.json` holds the first policy, `releases/owners-*.json` the
+ * changes of owners. A walk that is not valid stops the command with its answer; nothing signs.
+ */
+async function walkOf(env: Env, root: string): Promise<{ folder: OwnersFolder; steps: Step[] }> {
+  const folder = await openFolder({ ...env, cwd: root }, true)
+  warnForked(env, folder)
+  const walk = folder.trust.walk
+  if (walk.status !== 'valid') throw new Failure(plain(walk.reason, 2000), walkExit(walk.status))
+  return { folder, steps: walk.steps }
+}
+
+/**
+ * The policy fields of the next release (`releaseFields` of 2.6). A new owner who accepted no release yet gets the
+ * release to accept first: the first release under a change must come right after the release that it names.
+ */
+function fieldsOf(steps: readonly Step[], checkpoint: WalkCheckpoint | undefined) {
+  const top = steps.at(-1)!
+  // Row 7 of 2.5: the last accepted release is under a policy that a later change ended before it. The way back is
+  // verify --reset, not a resolve that drops the change in force: the text of row 7.
+  // The one rule of row 7 (S4): `staleCheckpoint` of the protocol gives its text with the line of verify --reset.
+  const stale = staleCheckpoint(steps, checkpoint)
+  if (stale) throw new Failure(stale.reason)
+  // Choice: the specification gives no text for a reader whose last accepted release is before the release that
+  // the top change names. That release exists, so the person accepts it first; the change is not stale.
+  if (top.cut && top.rotation !== (checkpoint?.rotation ?? null) && (checkpoint?.sequence ?? -1) < top.cut.from - 1)
+    throw new Failure(
+      `The owners changed the policy at release ${top.cut.from}, and you accepted ` +
+        (checkpoint ? `release ${checkpoint.sequence} of this branch last. ` : 'no release of this branch. ') +
+        `Run xpscapes verify --accept on release ${top.cut.from - 1} (${top.cut.effectiveAfter}) first.`,
+    )
+  try {
+    return releaseFields(steps, checkpoint ?? null)
+  } catch (error) {
+    throw new Failure(reason(error))
+  }
+}
+
+/**
+ * The chains of scape-core from a release to each kept release among the proof texts. More chains than scape-core
+ * takes is a plain refusal: nothing signs.
+ */
+async function keptOf(bytes: Uint8Array, texts: readonly string[], kept: readonly string[]) {
+  try {
+    return await keptChains(bytes, texts, kept)
+  } catch (error) {
+    throw new Failure(`${plain(reason(error), 300)} Move the proofs that do not belong out of the folder.`)
+  }
+}
+
 const ACCEPT_HINT = (pack: string, proof: string) =>
   `To remember it as the last release that you accepted: xpscapes verify ${pack} --proof ${proof} --accept`
 
@@ -195,8 +259,24 @@ async function signNew(args: Args, env: Env): Promise<number> {
         'the tool cannot change the owners of a project.',
     )
   const made = asksOwners || !project.policy
-  const policy = made ? checkPolicy(await firstPolicy(args, env, identity), me) : projectPolicy(project, me)
-  samePolicy(saved, policy.id)
+  let policy: OwnerPolicy
+  let steps: Step[]
+  let logs: ReadonlyMap<string, LogState>
+  let folder: OwnersFolder | undefined
+  if (made) {
+    policy = checkPolicy(await firstPolicy(args, env, identity), me)
+    await checkpointAgrees(env.home, saved, policy, [])
+    steps = firstSteps(policy)
+    logs = (await ownerLogs(env.home, identity, policy)).states
+  } else {
+    projectPolicy(project)
+    const walked = await walkOf(env, root)
+    folder = walked.folder
+    steps = walked.steps
+    // The signers are the owners of the top step.
+    policy = checkPolicy(steps.at(-1)!.policy, me)
+    logs = folder.trust.logs
+  }
 
   const packed = await packFolder(root)
   if (packed.faults.length && !args.flag('allow-faults'))
@@ -213,25 +293,25 @@ async function signNew(args: Args, env: Env): Promise<number> {
       ].join('\n'),
     )
 
-  const { states } = await ownerLogs(env.home, identity, policy)
   const signers: Release['signers'] = [{ person: me, keylog: identity.state.head }]
   for (const person of new Set(args.texts('with'))) {
     if (person === me) continue
     if (!policy.owners.includes(person)) throw new Failure(`${person} is not an owner of this project.`)
-    const state = states.get(person)
+    const state = logs.get(person)
     if (!state)
       throw new Failure(`You do not have the key log of ${person}. Add this person with xpscapes contact add first.`)
     signers.push({ person, keylog: state.head })
   }
 
-  const checkpoint = saved && { id: saved.id, sequence: saved.sequence }
+  const checkpoint = saved && { id: saved.id, sequence: saved.sequence, rotation: saved.rotation }
+  const fields = fieldsOf(steps, checkpoint)
   const release = nextRelease({
     project: project.project,
     branch: project.branch,
     commit: source.commit,
     manifest: packed.id,
     ...(checkpoint ? { checkpoint } : {}),
-    policy,
+    fields,
     signers,
   })
   const bytes = encodeRelease(release)
@@ -253,6 +333,12 @@ async function signNew(args: Args, env: Env): Promise<number> {
     )
   for (const line of describe(release, id, packed.title, policy)) env.io.err(line)
   env.io.err(`  Files     ${packed.paths.length} files, ${packed.data.byteLength} bytes`)
+  // An open change does not refuse: the release makes it stale, and its owners drop it.
+  if (folder)
+    for (const open of await openChanges(folder, steps.at(-1)!))
+      env.io.err(
+        `Warning: A change of owners is open: ${open.file ? 'releases/' + open.file : open.id}. This release makes it stale.`,
+      )
   // The list comes from the bytes of the old and the new files. The history gives only marks.
   const listed = await listChanges({ root, vars: env.vars, accepted: saved, data: packed.data, manifest: packed.id })
   if (listed.changes === null && !args.flag('allow-unlisted'))
@@ -266,12 +352,12 @@ async function signNew(args: Args, env: Env): Promise<number> {
 
   const signatures = await approve(env, identity, policy, bytes, chosen)
   const options = {
-    logs: states,
-    policy,
+    logs,
+    steps,
     ...(checkpoint ? { checkpoint } : {}),
     expected: { manifest: packed.id, commit: source.commit },
   }
-  const own = await verifyRelease(bytes, signatures, { ...options, policy: { ...policy, threshold: 1 } })
+  const own = await verifyRelease(bytes, signatures, { ...options, steps: alone(options.steps) })
   if (own.status !== 'verified' || own.freshness !== (checkpoint ? 'next' : 'unknown'))
     throw new Failure(
       `The new release does not pass its own check: ${own.reason ?? own.freshness}. Nothing was written.`,
@@ -334,7 +420,10 @@ async function countersign(args: Args, env: Env): Promise<number> {
   const root = findScape(resolve(env.cwd, args.positionals[0] ?? '.'))
   const project = readProjectFile(root)
   if (!project) throw new Failure('Run this command in your copy of the project: the folder with xpscapes.json.')
-  const policy = projectPolicy(project, me)
+  projectPolicy(project)
+  const { folder, steps } = await walkOf(env, root)
+  // An owner of the top step approves. The check below applies the step of the release.
+  checkPolicy(steps.at(-1)!.policy, me)
   const chosen = chosenKeys(args, env, identity)
 
   const proofFile = resolve(env.cwd, proofPath)
@@ -352,27 +441,23 @@ async function countersign(args: Args, env: Env): Promise<number> {
   }
 
   // Verify before parse: read the record only after a good signature of an owner that this person knows.
-  const { states } = await ownerLogs(env.home, identity, policy)
-  const saved = readCheckpoint(env.home, project.project, project.branch)
-  samePolicy(saved, policy.id)
-  const checkpoint = saved && { id: saved.id, sequence: saved.sequence }
-  const plainOptions = { logs: states, policy, ...(checkpoint ? { checkpoint } : {}), expected: { manifest } }
+  const states = folder.trust.logs
+  const saved = folder.checkpoint
+  const checkpoint = saved && { id: saved.id, sequence: saved.sequence, rotation: saved.rotation }
+  const plainOptions = { logs: states, steps, ...(checkpoint ? { checkpoint } : {}), expected: { manifest } }
   let options: Parameters<typeof verifyRelease>[2] = plainOptions
-  let before = await verifyRelease(proof.bytes, proof.signatures, { ...options, policy: { ...policy, threshold: 1 } })
+  let before = await verifyRelease(proof.bytes, proof.signatures, { ...options, steps: alone(steps) })
   // The releases after this one in the folder of the proof: a removal of a device that keeps a later release
   // keeps this one too. Only an `invalid` answer can change, so only then the command tries each chain.
+  // `keptChains` of scape-core is the one walk of the chains (S1); this command only reads the proof files.
   if (before.status === 'invalid')
-    for (const chain of await laterChains(
-      proofFile,
+    for (const chain of await keptOf(
       proof.bytes,
-      new Set([...states.values()].flatMap((state) => state.entries.flatMap((item) => item.entry.retain))),
+      await laterProofs(proofFile, proof.bytes),
+      [...states.values()].flatMap((state) => state.entries.flatMap((item) => item.entry.retain)),
     )) {
       const later = chain.map((item) => item.bytes)
-      const tried = await verifyRelease(proof.bytes, proof.signatures, {
-        ...plainOptions,
-        policy: { ...policy, threshold: 1 },
-        later,
-      })
+      const tried = await verifyRelease(proof.bytes, proof.signatures, { ...plainOptions, steps: alone(steps), later })
       if (tried.status === 'verified') {
         before = tried
         options = { ...plainOptions, later }
@@ -385,6 +470,9 @@ async function countersign(args: Args, env: Env): Promise<number> {
   if (before.status !== 'verified')
     throw new Failure(`No owner that you know approved this release of this package: ${before.reason}`, EXIT.failed)
   const release = decodeRecord(proof.bytes) as unknown as Release
+  // The policy of the step of the release: the one that the check applied.
+  // `alone` keeps the IDs and sets each threshold to 1: the step with the ID of the applied policy is the one.
+  const policy = checkPolicy(appliedStep(steps, before.policy)!.policy, me)
   if (saved && before.freshness === 'jump')
     throw new Failure(
       `${FRESHNESS.jump} You accepted release ${saved.sequence} of this branch, and this is release ` +
@@ -439,7 +527,7 @@ async function countersign(args: Args, env: Env): Promise<number> {
   for (const line of listed.lines) env.io.err(line)
 
   const mine = await approve(env, identity, policy, proof.bytes, chosen)
-  const own = await verifyRelease(proof.bytes, mine, { ...options, policy: { ...policy, threshold: 1 } })
+  const own = await verifyRelease(proof.bytes, mine, { ...options, steps: alone(options.steps) })
   if (own.status !== 'verified')
     throw new Failure(`Your approval does not pass its own check: ${own.reason}. Nothing was written.`)
   const signatures = [...proof.signatures.filter((signature) => signature.person !== me), ...mine]

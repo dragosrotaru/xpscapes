@@ -3,15 +3,15 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { KEYLOG_NAMESPACE, REQUIRED_NODE_PQC, encodeEntry, policyOrder, recordId } from '../../deps.ts'
 import { start } from '../../main.ts'
-import { git, makeScape, testEnv, type TestEnv } from '../../testing.ts'
+import { git, makeIdentity, makeScape, testEnv, type TestEnv } from '../../testing.ts'
 import { inceptionEntry } from '../identity/_domain/entry.ts'
 import type { KeyFile } from '../identity/_domain/keys.ts'
-import { identityFiles, saveIdentity } from '../identity/_repo/home.ts'
+import { identityFiles, saveIdentity, writeFollow } from '../identity/_repo/home.ts'
 import type { IdentityConfig } from '../identity/_schemas/config.ts'
 import { signChecked } from '../identity/_services/signer.ts'
 import { writeProjectFile } from '../scape/_repo/folder.ts'
 import { makePolicy, type Project } from '../scape/_schemas/project.ts'
-import { exitCode, hostChecks, summarize, type Check, type ComputerProbe } from './_domain/checks.ts'
+import { exitCode, hostChecks, identityChecks, summarize, type Check, type ComputerProbe } from './_domain/checks.ts'
 import { doctor } from './doctor.ts'
 
 /** A computer that meets each floor. */
@@ -193,7 +193,10 @@ describe('xpscapes doctor: your identity', () => {
     await run(['--json'])
     expect(find('person')[0]).toMatchObject({ status: 'ok' })
     expect(find('person')[0]!.detail).toContain(person)
-    expect(find('keylog')[0]).toMatchObject({ status: 'ok', detail: '1 entry. Each one is valid.' })
+    expect(find('keylog')[0]).toMatchObject({
+      status: 'ok',
+      detail: '1 entry. Each one is valid. 127 of 128 entries are left.',
+    })
     expect(find('recovery')[0]!.detail).toContain('1 recovery key')
     const key = find('key-primary')[0]!
     expect(key.detail).toContain('is a hardware key')
@@ -455,5 +458,62 @@ describe('xpscapes doctor: this Scape', () => {
     t.io.stdout.length = 0
     expect(await run(['--json', 'absent'])).toBe(1)
     expect(find('scape')[0]!.detail).toContain('There is no folder at')
+  })
+})
+
+describe('xpscapes doctor: the changes of owners', () => {
+  it('lists a choice in follow.json that is not used and an owners file that does not belong', async () => {
+    const me = await makeIdentity(t)
+    const policy = makePolicy({ owners: [me.config.person], threshold: 1 })
+    const { root, project } = makeScape(t, 'aurora', undefined, { policy })
+    const unused = 'stmt1:' + 'ab'.repeat(32)
+    writeFollow(t.env.home, project.project, project.branch, [unused])
+    mkdirSync(join(root, 'releases'), { recursive: true })
+    writeFileSync(
+      join(root, 'releases', 'owners-v2-0123456789ab.json'),
+      JSON.stringify({ record: Buffer.from('junk').toString('base64'), logs: [] }),
+    )
+    await run(['--json'], GOOD, root)
+    const checks = (JSON.parse(t.takeOut()) as { checks: Check[] }).checks
+    const row = (id: string) => checks.filter((check) => check.id === id)
+    expect(row('follow')).toEqual([
+      expect.objectContaining({
+        status: 'warn',
+        detail: `You follow ${unused}, but it is not used: no conflict of the walk has it as a rival. Remove it with xpscapes owners follow --none <version>.`,
+      }),
+    ])
+    expect(row('owners-file')).toEqual([
+      expect.objectContaining({
+        status: 'warn',
+        detail:
+          'releases/owners-v2-0123456789ab.json does not belong to this branch: Its record is not a change of ' +
+          'owners and not a resolve record. Remove it.',
+      }),
+    ])
+    expect(row('owners')).toEqual([expect.objectContaining({ status: 'ok', detail: 'The owners never changed.' })])
+    expect(row('project')[0]).toMatchObject({ status: 'ok' })
+  })
+
+  it('warns when the key log is almost full and when an approval used a recovery key file', () => {
+    const facts = {
+      state: 'loaded' as const,
+      person: 'keylog1:' + 'a'.repeat(64),
+      label: 'A',
+      entries: 126,
+      recovery: 1,
+      devices: [],
+      keys: [],
+      fileApprovals: 1,
+    }
+    const rows = identityChecks(facts)
+    expect(rows.find((check) => check.id === 'keylog')).toMatchObject({
+      status: 'warn',
+      detail:
+        '126 entries. Each one is valid. 2 of 128 entries are left. Your key log is almost full (126 of 128 ' +
+        'entries). Keep the last entries to replace a lost device.',
+    })
+    expect(rows.find((check) => check.id === 'recovery-file')?.detail).toContain(
+      'This approval used a key file: no touch proved it.',
+    )
   })
 })

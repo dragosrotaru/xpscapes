@@ -72,9 +72,9 @@ export type Source = {
 }
 
 /**
- * The summary of an expression (`GET /api/v1/expressions/<id>?summary=1`) in the form that apps/node sends:
- * the record with no files. The part comes from the shared reader, as the node makes it. The node also sends
- * the fields of the first source at the top level. The tool reads only `sources`.
+ * The summary of an expression (`GET /api/v1/expressions/<id>?summary=1`) in the form that apps/node sends: the
+ * stored record with no `files` (apps/node/src/app.ts drops the field), so `{ id, kind, language, context,
+ * signals, sources }`. The part comes from the shared reader, as the node makes it. The tool reads only `sources`.
  */
 export async function expressionRecord(
   packed: Packed,
@@ -85,20 +85,10 @@ export async function expressionRecord(
   const source: Source = { ...fields, manifest: packed.id, entry, indexedAt: '2026-12-17T00:00:00.000Z' }
   return {
     id: part.id,
-    closureVersion: 2,
-    ids: { 2: part.id },
     kind: 'expression',
-    entry,
     language: part.language,
-    manifest: packed.id,
-    release: fields.release,
-    sequence: fields.sequence,
-    repo: fields.repo,
-    project: fields.project,
-    branch: fields.branch,
     context: [...part.context],
     signals: [...part.signals],
-    indexedAt: source.indexedAt,
     sources: [source],
   }
 }
@@ -108,7 +98,7 @@ export function sourceOf(record: Record<string, unknown>): Source {
   return (record.sources as Source[])[0]!
 }
 
-/** A summary whose first source has other fields. The fields at the top level stay as they are. */
+/** A summary whose first source has other fields. */
 export function withSource(record: Record<string, unknown>, fields: Record<string, unknown>): Record<string, unknown> {
   return { ...record, sources: [{ ...sourceOf(record), ...fields }] }
 }

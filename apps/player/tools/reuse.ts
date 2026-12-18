@@ -11,6 +11,7 @@ const { values, positionals } = parseArgs({
     proof: { type: 'string' },
     trust: { type: 'string' },
     saved: { type: 'string' },
+    later: { type: 'string', multiple: true },
     save: { type: 'string' },
     into: { type: 'string' },
     preview: { type: 'string' },
@@ -22,12 +23,12 @@ if (
   !entry ||
   positionals.length !== 2 ||
   (values.pin !== undefined
-    ? values.proof !== undefined || values.trust !== undefined || values.saved !== undefined
+    ? values.proof !== undefined || values.trust !== undefined || values.saved !== undefined || values.later
     : !values.proof || !values.trust) ||
   (values.preview && !values.into)
 )
   throw Error(
-    'Give SOURCE.scape ENTRY with --pin DIGEST or --proof FILE --trust FILE [--saved FILE]. Use --preview FILE with --into HOST.scape.',
+    'Give SOURCE.scape ENTRY with --pin DIGEST or --proof FILE --trust FILE [--saved FILE] [--later FILE…]. Use --preview FILE with --into HOST.scape.',
   )
 
 function read(file: string, limit: number) {
@@ -45,6 +46,8 @@ const part = await borrow(
         proof: json(values.proof!),
         trust: json(values.trust!),
         saved: values.saved ? JSON.parse(json(values.saved)) : undefined,
+        // The proofs of the releases after this one in its chain, the next one first.
+        ...(values.later ? { later: values.later.map(json) } : {}),
       },
 )
 const { reference, context, signals, update } = part

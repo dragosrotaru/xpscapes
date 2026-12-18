@@ -3,9 +3,10 @@ import { start } from '../studio/control/main.ts'
 import { el, button } from '../studio/control/ui.ts'
 import { memorySource } from '@xpscapes/scape-core/scape/source'
 import { MAX_BYTES, playback, unpack } from '@xpscapes/scape-core/package'
-import { openRelease, MAX_PROOF } from '@xpscapes/scape-core/proof'
+import { acceptedTrust, openRelease, MAX_PROOF } from '@xpscapes/scape-core/proof'
 import { readIdeas } from '@xpscapes/scape-core/ideas'
 import { screenFrame } from './screen.ts'
+import { canDownload, laterFilesProblem } from './later.ts'
 
 const file = document.querySelector<HTMLInputElement>('#file')!
 const pin = document.querySelector<HTMLInputElement>('#pin')!
@@ -21,14 +22,52 @@ async function auxiliary(field: string) {
   return await f.text()
 }
 
+/**
+ * The proofs of later releases, in the order that the browser gives: `openRelease` takes them in any order. The
+ * limits are checked from the sizes before the page reads one file.
+ */
+function laterFiles(): File[] {
+  const files = [...(document.querySelector<HTMLInputElement>('#later')!.files ?? [])]
+  const problem = laterFilesProblem(files.map((f) => f.size))
+  if (problem) throw Error(problem)
+  return files
+}
+
+/** The button that saves the next trust file of the reader. */
+function saveButton(record: HTMLElement, trust: string, checked: Awaited<ReturnType<typeof openRelease>>) {
+  const save = button('Save your next trust file', '', 'Download your trust file with this release accepted', () => {
+    save.disabled = true
+    void acceptedTrust(trust, checked)
+      .then((next) => {
+        const url = URL.createObjectURL(new Blob([next + '\n'], { type: 'application/json' }))
+        const a = el('a', '', 'trust.json')
+        a.href = url
+        a.download = 'trust.json'
+        record.append(a)
+        a.click()
+        window.addEventListener('pagehide', () => URL.revokeObjectURL(url), { once: true })
+      })
+      .catch((error) => {
+        record.append(el('p', 'warning', message(error)))
+        save.disabled = false
+      })
+  })
+  return save
+}
+
 async function read(input: File) {
   if (input.size > MAX_BYTES) throw Error('Select a file under 256 MiB.')
   const expected = pin.value.trim() || undefined
-  const [proof, trust] = await Promise.all([auxiliary('proof'), auxiliary('trust')])
+  const files = laterFiles()
+  const [proof, trust, later] = await Promise.all([
+    auxiliary('proof'),
+    auxiliary('trust'),
+    Promise.all(files.map((f) => f.text())),
+  ])
   if ((proof === undefined) !== (trust === undefined))
     throw Error('Select both the release proof and your own trust file.')
   const data = new Uint8Array(await input.arrayBuffer())
-  const checked = proof === undefined ? undefined : await openRelease(data, proof, trust!, expected)
+  const checked = proof === undefined ? undefined : await openRelease(data, proof, trust!, expected, { later })
   const item = checked?.item ?? (await unpack(data, expected))
   const ideas = checked?.ideas ?? (await readIdeas(item.files))
   // `openRelease` gives only a verified release, and with a checkpoint only `same`, `next` or `resolved`.
@@ -45,8 +84,23 @@ async function read(input: File) {
     : (expected ? 'Digest matches.' : 'No external digest supplied.') + ' Author unverified.'
   const record = el('details', 'record')
   record.append(el('summary', '', summary), el('code', '', item.id))
-  if (checked)
+  if (checked) {
     record.append(el('code', '', checked.project + ' / ' + checked.branch), el('code', '', checked.release.id))
+    // The policy that the walk applied to this release, from the first policy of the trust file.
+    const version = checked.steps.at(-1)!.version
+    record.append(
+      el(
+        'p',
+        '',
+        `Owners: version ${version} of the ownership policy, ${checked.policy.threshold} of ${checked.policy.owners.length} must sign.`,
+      ),
+      el('code', '', checked.policy.id),
+    )
+    for (const warning of checked.warnings) record.append(el('p', 'warning', warning))
+    // The trust file with this release as the last accepted one. Only `acceptedTrust` writes a checkpoint. The
+    // site shows this page in a frame that cannot download: there the page shows no button.
+    if (canDownload(window)) record.append(saveButton(record, trust!, checked))
+  }
   for (const [name, body] of item.files)
     if (name.startsWith('statements/')) {
       const url = URL.createObjectURL(new Blob([body], { type: 'application/octet-stream' }))

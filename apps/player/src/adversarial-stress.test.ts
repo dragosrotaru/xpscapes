@@ -44,6 +44,7 @@ import { commitment, encodeEntry, KEYLOG_NAMESPACE, verifyLog, type LogState } f
 import { recordId } from '@xpscapes/protocol/record'
 import {
   encodeRelease,
+  firstSteps,
   MAX_RELEASE_BYTES,
   RELEASE_NAMESPACE,
   verifyRelease,
@@ -199,28 +200,38 @@ describe('Adversarial Security, Exploit & Performance Stress Suite', () => {
 
     // Oversized > 64 KiB payload refused immediately before signature check
     const huge = new Uint8Array(MAX_RELEASE_BYTES + 1)
-    expect((await verifyRelease(huge, [sigHw(), sigPq], { logs, policy })).status).toBe('invalid')
+    expect((await verifyRelease(huge, [sigHw(), sigPq], { logs, steps: firstSteps(policy) })).status).toBe('invalid')
 
     // Valid dual hardware + hybrid PQ passes
-    expect((await verifyRelease(bytes, [sigHw(), sigPq], { logs, policy })).status).toBe('verified')
+    expect((await verifyRelease(bytes, [sigHw(), sigPq], { logs, steps: firstSteps(policy) })).status).toBe('verified')
 
     // Stripping PQ signature fails
-    expect((await verifyRelease(bytes, [sigHw()], { logs, policy })).status).toBe('invalid')
+    expect((await verifyRelease(bytes, [sigHw()], { logs, steps: firstSteps(policy) })).status).toBe('invalid')
 
     // Hardware flags=0x00 (no touch) or flags=0x01 (touch without PIN/UV) fails
-    expect((await verifyRelease(bytes, [sigHw(0x00), sigPq], { logs, policy })).status).toBe('invalid')
-    expect((await verifyRelease(bytes, [sigHw(0x01), sigPq], { logs, policy })).status).toBe('invalid')
+    expect((await verifyRelease(bytes, [sigHw(0x00), sigPq], { logs, steps: firstSteps(policy) })).status).toBe(
+      'invalid',
+    )
+    expect((await verifyRelease(bytes, [sigHw(0x01), sigPq], { logs, steps: firstSteps(policy) })).status).toBe(
+      'invalid',
+    )
 
     // threshold: 0 or unknown requiredSuites refused fail-closed
-    expect((await verifyRelease(bytes, [], { logs, policy: { ...policy, threshold: 0 } })).status).toBe('invalid')
+    expect((await verifyRelease(bytes, [], { logs, steps: firstSteps({ ...policy, threshold: 0 }) })).status).toBe(
+      'invalid',
+    )
     expect(
-      (await verifyRelease(bytes, [sigHw(), sigPq], { logs, policy: { ...policy, requiredSuites: ['ssh-rsa'] } }))
-        .status,
+      (
+        await verifyRelease(bytes, [sigHw(), sigPq], {
+          logs,
+          steps: firstSteps({ ...policy, requiredSuites: ['ssh-rsa'] }),
+        })
+      ).status,
     ).toBe('invalid')
 
     // Tampered garbage bytes signed by nobody rejected before decode
     const garbage = enc.encode('NOT_CANONICAL_CSEXP_GARBAGE{{{')
-    expect((await verifyRelease(garbage, [], { logs, policy })).status).toBe('invalid')
+    expect((await verifyRelease(garbage, [], { logs, steps: firstSteps(policy) })).status).toBe('invalid')
   })
 
   it('4. Defeats Hybrid PQ Vault chunk truncation, reordering, 0-chunk blobs, single-half key attacks & plaintext leaks', () => {

@@ -21,6 +21,8 @@ export async function signedStatement(project, path, statement, branch = 'main',
     branch,
     policy: { ...owners, id: await policyId(owners) },
     logs: [[{ bytes: base64(first.bytes), signatures: first.signatures }]],
+    changes: [],
+    follow: [],
   }
   const enc = new TextEncoder()
   const { data, id } = await pack(

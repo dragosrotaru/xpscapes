@@ -1,14 +1,26 @@
 import { keyLine, signerAt, type LogState } from '../../identity/_domain/keylog.ts'
 import { decodeRecord, encodeRecord, recordId, type Value } from './record.ts'
 import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '../../identity/_domain/sshsig.ts'
-import { policyProblem } from './policy.ts'
+import { policyId, policyProblem } from './policy.ts'
+import {
+  decodeRotation,
+  MAX_CHANGES,
+  MAX_RECORDS,
+  MAX_ROTATION_BYTES,
+  staleCheckpoint,
+  type Candidate,
+  type Checkpoint,
+  type Need,
+  type Step,
+} from './rotation.ts'
 
 /**
  * A release: the version of a Scape that its owners approved. It names an exact manifest of files by its digest.
  * The Git commit is a pointer to find the source, never the thing that is trusted.
  *
- * A release is valid when enough distinct owners signed it under the ownership policy that the reader already
- * accepted. Two devices of one person are one owner. An agent key is no device, so it can never approve.
+ * A release is valid when enough distinct owners signed it under the policy of its version on the walk of the
+ * reader (`followPolicy` of [[rotation.ts]]: the steps from the first policy). Two devices of one person are one
+ * owner. An agent key is no device, so it can never approve.
  * A file cannot prove that no newer release exists, so freshness is a separate answer.
  *
  * This is the one release format of XP Scapes: one record (these fields, in the canonical bytes of
@@ -22,6 +34,11 @@ import { policyProblem } from './policy.ts'
 export const RELEASE_NAMESPACE = 'xpscapes-release@1'
 /** A release record is small. A larger one is refused before any signature check. */
 export const MAX_RELEASE_BYTES = 64 * 1024
+/**
+ * A release has at most this number of signatures: each one costs a signature check (row 1). A policy has at most
+ * 16 owners (`MAX_POLICY_OWNERS`), each with a few devices, so 64 is enough. The proof readers use the same number.
+ */
+export const MAX_RELEASE_SIGNATURES = 64
 
 export type Release = {
   v: 1
@@ -81,6 +98,21 @@ export type ReleaseCheck = {
    * `resolved`. It refuses `jump`, `fork`, `rollback` and `conflict`. With no checkpoint the answer is `unknown`.
    */
   freshness: 'unknown' | 'same' | 'next' | 'resolved' | 'jump' | 'fork' | 'rollback' | 'conflict'
+  /** With `verified`: the policy of the step of the release, and the change of owners that made it. */
+  policy?: OwnerPolicy
+  rotation?: string | null
+  /** With `verified`: what the person must see (2.5 row 16). */
+  warnings?: string[]
+  /** What the reader must get before it can give an answer, or before it trusts a `verified` answer (row 16). */
+  need?: Need[]
+}
+
+/**
+ * The steps of a walk over no records: the first policy alone. A reader that holds no change of owners gives
+ * these steps to `verifyRelease`.
+ */
+export function firstSteps(policy: OwnerPolicy): Step[] {
+  return [{ version: 1, policy, rotation: null, cut: null, warnings: [] }]
 }
 
 export function encodeRelease(release: Release): Uint8Array {
@@ -106,6 +138,9 @@ function name(value: unknown): value is string {
 
 function decodeRelease(bytes: Uint8Array): Release {
   const r = decodeRecord(bytes) as unknown as Release
+  // A record can hold null or a single value. Each such record is no release, and gets the text of the form.
+  if (typeof r !== 'object' || r === null || Array.isArray(r))
+    throw new Error('The record does not have the fields of a release.')
   const keys = Object.keys(r)
   const expectedKeys =
     10 +
@@ -209,14 +244,138 @@ export async function chainAfter(
   return after
 }
 
+const STEPS_FORM = 'The steps of the walk are not a walk from the first policy.'
+
+/**
+ * The form of the steps that `followPolicy` gives: step `i` has version `i + 1`; the first step has no change and
+ * no cut; each later step names its own change, a cut in the form of a change record (no release before it if and
+ * only if it starts at release 0) that does not start before the cut of the step before it (2.4 step 4.3), and a
+ * policy of its version on the chain of the first policy. At most MAX_CHANGES + 1 steps. The policies are checked
+ * apart (row 1).
+ */
+function walkForm(steps: readonly Step[]): boolean {
+  const first = steps[0]?.policy.id
+  const changes = new Set<string>()
+  for (let i = 0; i < steps.length; i++) {
+    const step = steps[i]!
+    if (step.version !== i + 1 || !Array.isArray(step.warnings)) return false
+    if (!step.warnings.every((w) => typeof w === 'string')) return false
+    if (i === 0) {
+      if (step.rotation !== null || step.cut !== null) return false
+      continue
+    }
+    const cut = step.cut
+    if (
+      typeof step.rotation !== 'string' ||
+      !STATEMENT_ID.test(step.rotation) ||
+      step.policy.version !== i + 1 ||
+      typeof cut !== 'object' ||
+      cut === null ||
+      !Number.isSafeInteger(cut.from) ||
+      cut.from < 0 ||
+      (cut.effectiveAfter !== null &&
+        (typeof cut.effectiveAfter !== 'string' || !STATEMENT_ID.test(cut.effectiveAfter))) ||
+      (cut.effectiveAfter === null) !== (cut.from === 0) ||
+      step.policy.chain !== first ||
+      changes.has(step.rotation)
+    )
+      return false
+    changes.add(step.rotation)
+    // The cut of the step before it: the first step counts as { effectiveAfter: null, from: 0 }.
+    const before = steps[i - 1]!.cut ?? { effectiveAfter: null, from: 0 }
+    if (cut.from < before.from || (cut.from === before.from && cut.effectiveAfter !== before.effectiveAfter))
+      return false
+  }
+  return true
+}
+
+/** The follow warning of 2.4: the rivals of one version and the pick. Each other warning gives undefined. */
+const FOLLOW =
+  /^[0-9]+ changes of owners have version [0-9]+: ((?:stmt1:[0-9a-f]{64}, )*stmt1:[0-9a-f]{64})\. You follow (stmt1:[0-9a-f]{64}) because (you chose it|your trust file chooses it)\.$/
+
+function followOf(warning: string): { rivals: string[]; pick: string; because: string } | undefined {
+  const match = FOLLOW.exec(warning)
+  return match ? { rivals: match[1]!.split(', '), pick: match[2]!, because: match[3]! } : undefined
+}
+
+/**
+ * Rows 11b and 14 with a pick: the rival of a step of `steps` whose next policy the release claims. It reads only
+ * the held records whose ID is a rival of a follow warning, so junk costs one hash each (at most MAX_RECORDS).
+ */
+async function rivalText(
+  steps: readonly Step[],
+  claimed: string,
+  records: readonly Uint8Array[] | undefined,
+): Promise<string | undefined> {
+  if (!Array.isArray(records) || records.length > MAX_RECORDS) return undefined
+  const picks = steps.flatMap((step) =>
+    step.warnings.flatMap((w) => {
+      const follow = followOf(w)
+      return follow ? [{ version: step.version, ...follow }] : []
+    }),
+  )
+  if (!picks.length) return undefined
+  for (const bytes of records) {
+    // A record above the size limit is no change: skip it before the hash.
+    if (!(bytes instanceof Uint8Array) || bytes.byteLength > MAX_ROTATION_BYTES) continue
+    const id = await recordId('stmt1', bytes)
+    const pick = picks.find((p) => p.rivals.includes(id) && p.pick !== id)
+    if (!pick) continue
+    let next
+    try {
+      const change = decodeRotation(bytes)
+      if (change.version !== pick.version) continue
+      next = change.next
+    } catch {
+      // A rival resolve, or junk: it has no next policy.
+      continue
+    }
+    if ((await policyId(next)) === claimed)
+      return `This release is under the change ${id}. You follow ${pick.pick} because ${pick.because}. Run xpscapes owners status.`
+  }
+  return undefined
+}
+
+/**
+ * Row 11b: the step `T` has a follow warning, and the release names in `policyRotation` a rival of that version
+ * that is not the pick, or claims as `policy` the next policy of such a rival. It reads a record only for the
+ * second case (see `rivalText`).
+ */
+async function chosenRival(
+  T: Step,
+  release: Release,
+  records: readonly Uint8Array[] | undefined,
+): Promise<string | undefined> {
+  const named = release.policyRotation
+  if (named !== undefined)
+    for (const warning of T.warnings) {
+      const follow = followOf(warning)
+      if (follow && follow.rivals.includes(named) && follow.pick !== named)
+        return `This release is under the change ${named}. You follow ${follow.pick} because ${follow.because}. Run xpscapes owners status.`
+    }
+  // Two rivals can make the same next policy: a release that claims the policy of `T` is under the pick.
+  if (release.policy === T.policy.id) return undefined
+  return rivalText([T], release.policy, records)
+}
+
+/**
+ * Checks a release against the walk of the reader (2.5). The rows of the table, in order:
+ *
+ * 1. size, the policy of each step, the form of the checkpoint; 2. the steps start at the first policy; 3-4. the
+ * signatures over the raw bytes; 5. the record, its freshness and what the reader expects; 6-7. the checkpoint on
+ * the walk; 8-9. the version of the release; 10-13. the cut of its step `T` (11b: a rival that the person did not
+ * choose); 14. its policy; 15. the count under
+ * `T`; 16. the answer with the warnings of the walk.
+ */
 export async function verifyRelease(
   bytes: Uint8Array,
   signatures: readonly ReleaseSignature[],
   options: {
     logs: ReadonlyMap<string, LogState>
-    policy: OwnerPolicy
-    /** The last release that this reader accepted for the branch. */
-    checkpoint?: { id: string; sequence: number }
+    /** The steps of the walk (`followPolicy`). `steps[0]` is the first policy. See also `firstSteps`. */
+    steps: readonly Step[]
+    /** The last release that this reader accepted for the branch, and the change of owners of its policy. */
+    checkpoint?: Checkpoint
     /**
      * What the reader holds or asked for: the release must name this project, this branch, this package and this
      * source. A reader that found the release through a list of another party (a venue, a node) gives the
@@ -235,15 +394,31 @@ export async function verifyRelease(
      * device signed: they never make a release valid in another way.
      */
     later?: readonly Uint8Array[]
+    /** The `pending` needs of the walk. Rows 4, 8 and 16 add them to the need of the answer. */
+    pending?: readonly Need[]
+    /** The `candidates` of the walk: changes of the next version that the reader cannot verify yet (row 16). */
+    candidates?: readonly Candidate[]
+    /** The records that the walk read. Row 14 reads them only for its text when the person chose a rival. */
+    records?: readonly Uint8Array[]
   },
 ): Promise<ReleaseCheck> {
+  // Row 1.
   if (bytes.byteLength > MAX_RELEASE_BYTES)
     return { status: 'invalid', reason: 'The release record is too large.', freshness: 'unknown' }
+  if (!Array.isArray(signatures) || signatures.length > MAX_RELEASE_SIGNATURES)
+    return { status: 'invalid', reason: 'The release has too many signatures.', freshness: 'unknown' }
   const id = await recordId('stmt1', bytes)
-  const required = options.policy.requiredSuites ?? []
-  // The ID is no field of the content. A field with the value undefined counts as absent.
-  if (policyProblem({ ...options.policy, id: undefined }) !== undefined)
-    return { status: 'invalid', reason: 'The ownership policy is not valid.', id, freshness: 'unknown' }
+  const steps: readonly Step[] = Array.isArray(options.steps) ? options.steps : []
+  // A walk has at most one step for each change, and one for the first policy.
+  if (steps.length > MAX_CHANGES + 1) return { status: 'invalid', reason: STEPS_FORM, id, freshness: 'unknown' }
+  for (const step of steps)
+    if (
+      typeof step !== 'object' ||
+      step === null ||
+      // The ID is no field of the content. A field with the value undefined counts as absent.
+      policyProblem({ ...step.policy, id: undefined }) !== undefined
+    )
+      return { status: 'invalid', reason: 'The ownership policy is not valid.', id, freshness: 'unknown' }
   // A checkpoint comes from a file of the reader. With a sequence that is no whole number, each comparison of
   // sequences is false, and a release at any sequence would count as the next one.
   const point = options.checkpoint
@@ -253,19 +428,46 @@ export async function verifyRelease(
       typeof point !== 'object' ||
       typeof point.id !== 'string' ||
       !Number.isSafeInteger(point.sequence) ||
-      point.sequence < 0)
+      point.sequence < 0 ||
+      (point.rotation !== null && (typeof point.rotation !== 'string' || !STATEMENT_ID.test(point.rotation))))
   )
     return { status: 'invalid', reason: 'The checkpoint of the reader is not valid.', id, freshness: 'unknown' }
+  // Row 2.
+  if (!steps.length || steps[0]!.policy.version !== undefined)
+    return {
+      status: 'invalid',
+      reason: 'The steps of the walk must start at the first policy.',
+      id,
+      freshness: 'unknown',
+    }
+  // Choice: the text of 2.5 does not name the form of the other steps. A caller error is invalid, never a crash.
+  if (!walkForm(steps)) return { status: 'invalid', reason: STEPS_FORM, id, freshness: 'unknown' }
+  const top = steps.at(-1)!.version
+  const pending = Array.isArray(options.pending) ? options.pending : []
+  /** Rows 4 and 8: the reader needs the change to the next version. */
+  const newer = (version: number): Omit<ReleaseCheck, 'freshness'> & { status: 'cannot-verify' } => ({
+    status: 'cannot-verify',
+    reason:
+      `The release is under version ${version} of the ownership policy. This reader knows the owners only up to ` +
+      `version ${top}. It needs the change of owners to version ${top + 1}, with the key logs that approve it.`,
+    id,
+    need: [{ kind: 'change', version: top + 1 }, ...pending],
+  })
+  // Row 3. An owner of any step: a release under a later step is signed by its owners, maybe all new.
+  const owners = new Set(steps.flatMap((step) => step.policy.owners))
   // Verify before parse: check each signature over the raw bytes, with a key that is a device of the person.
   const good: { person: string; key: string }[] = []
   let unknown: string | undefined
   // A signature that names an owner, from a key that the reader's copy of the key log of that owner does not hold.
   let newKey = false
+  // A signature that names a person whose key log the reader does not hold (row 4).
+  let stranger = false
   for (const s of signatures) {
     const log = options.logs.get(s.person)
     if (!log) {
+      stranger = true
       // Only the key log of an owner can change the answer. A signature of anyone else counts for nothing.
-      if (options.policy.owners.includes(s.person)) unknown = 'The reader does not have the key log of an owner.'
+      if (owners.has(s.person)) unknown = 'The reader does not have the key log of an owner.'
       continue
     }
     let key: string
@@ -275,7 +477,7 @@ export async function verifyRelease(
       continue
     }
     if (!log.entries.some((e) => e.entry.devices.includes(key))) {
-      if (options.policy.owners.includes(s.person)) newKey = true
+      if (owners.has(s.person)) newKey = true
       continue
     }
     const policy = {
@@ -289,16 +491,34 @@ export async function verifyRelease(
     if (result.status === 'valid') good.push({ person: s.person, key })
     if (result.status === 'unsupported') unknown = result.reason
   }
+  // Row 4.
   if (!good.length) {
     // The record is not read, so the head that it names is not known here. An owner who changed their keys signs
     // with a key that an older copy of their key log does not hold: such a reader has no answer yet.
     const reason =
       unknown ??
       (newKey ? "A signature is of a key that the reader's copy of the key log of an owner does not have." : undefined)
-    return reason
-      ? { status: 'cannot-verify', reason, id, freshness: 'unknown' }
-      : { status: 'invalid', reason: 'No signature of a device of a known person is good.', id, freshness: 'unknown' }
+    if (reason) return { status: 'cannot-verify', reason, id, freshness: 'unknown' }
+    // The one read before a good signature: it never verifies, it only chooses between invalid and cannot-verify.
+    // A new owner of a change that the reader does not hold yet is a person with no log here (rule 8). Limit: a
+    // stranger can also forge a high version this way, and gets cannot-verify with a need that never comes.
+    if (stranger) {
+      let version = 1
+      try {
+        version = decodeRelease(bytes).policyVersion ?? 1
+      } catch {
+        // Not a release: invalid.
+      }
+      if (version > top) return { ...newer(version), freshness: 'unknown' }
+    }
+    return {
+      status: 'invalid',
+      reason: 'No signature of a device of a known person is good.',
+      id,
+      freshness: 'unknown',
+    }
   }
+  // Row 5.
   let release: Release
   try {
     release = decodeRelease(bytes)
@@ -349,26 +569,93 @@ export async function verifyRelease(
       ...base,
       freshness: 'conflict',
     }
+  // Row 6: the step of the last accepted release. The walk answers first when that change is not on it (2.4 step
+  // 5), so here it is a caller error: the reader gives the changes of owners from the first policy.
+  let c = 0
+  if (point) {
+    c = steps.findIndex((step) => step.rotation === point.rotation)
+    if (c < 0)
+      return {
+        status: 'cannot-verify',
+        reason:
+          'The change of owners of the last accepted release is not on the chain that you hold. Give the changes ' +
+          'of owners from the first policy.',
+        ...base,
+        need: [{ kind: 'record', id: point.rotation! }],
+      }
+    // Row 7: the reader accepted a release at or after the cut of the next step, under the policy before.
+    const stale = staleCheckpoint(steps, point)
+    if (stale) return { status: 'invalid', reason: stale.reason, ...base, freshness: 'conflict' }
+  }
   // The genesis policy is version 1 and has no version field.
-  const releaseVersion = release.policyVersion ?? 1
-  const policyVersion = options.policy.version ?? 1
-  // No approval: the reader must get the rotation records to the newer policy first.
-  if (releaseVersion > policyVersion)
-    return {
-      status: 'cannot-verify',
-      reason: 'The release is under a newer version of the ownership policy than this reader holds.',
-      ...base,
-    }
-  if (releaseVersion < policyVersion)
+  const version = release.policyVersion ?? 1
+  // Row 8: no approval. The reader must get the change to the next version first.
+  if (version > top) return { ...newer(version), ...base }
+  // Row 9.
+  if (version < steps[c]!.version)
     return {
       status: 'invalid',
       reason: 'The release rolls back the ownership policy version.',
       ...base,
       freshness: 'rollback',
     }
-  if (release.policy !== options.policy.id)
-    return { status: 'invalid', reason: 'The release claims another ownership policy.', ...base }
-  if (options.policy.requireSourceTree === true && release.sourceTree === undefined)
+  const t = version - 1
+  const T = steps[t]!
+  // Row 10: a release under the policy before, at or after the cut of the next step. Also at first contact.
+  const after = steps[t + 1]
+  if (after && release.sequence >= after.cut!.from)
+    return {
+      status: 'invalid',
+      reason: `The owners changed the ownership policy at release ${after.cut!.from}. This release is under the policy before.`,
+      ...base,
+    }
+  // Rows 11 to 13. Under the first step (no cut) a release cannot name a change: its record has no version.
+  if (T.cut) {
+    const { effectiveAfter, from } = T.cut
+    if (release.sequence < from)
+      return {
+        status: 'invalid',
+        reason: `The release is under version ${version}, but that version starts at release ${from}.`,
+        ...base,
+      }
+    // Row 11b: the person chose another rival of this version, and the release is under a rival that they did
+    // not choose. The text names their choice, so they see that it is the cause.
+    const chosen = await chosenRival(T, release, options.records)
+    if (chosen) return { status: 'invalid', reason: chosen, ...base }
+    if (release.sequence === from) {
+      if (release.policyRotation !== T.rotation)
+        return {
+          status: 'invalid',
+          reason: `The first release under version ${version} must name the change of owners ${T.rotation}.`,
+          ...base,
+        }
+      if (release.previous !== effectiveAfter)
+        return {
+          status: 'invalid',
+          reason: `The first release under version ${version} must come right after release ${effectiveAfter}.`,
+          ...base,
+        }
+    }
+    if (release.policyRotation !== undefined && release.sequence > from)
+      return {
+        status: 'invalid',
+        reason: 'Only the first release under a version names the change of owners.',
+        ...base,
+      }
+  }
+  // Row 14.
+  if (release.policy !== T.policy.id)
+    return {
+      status: 'invalid',
+      reason:
+        (await rivalText(steps.slice(0, t + 1), release.policy, options.records)) ??
+        'The release claims another ownership policy.',
+      ...base,
+    }
+  // Row 15: as before, with the policy of the step T.
+  const policy = T.policy
+  const required = policy.requiredSuites ?? []
+  if (policy.requireSourceTree === true && release.sourceTree === undefined)
     return {
       status: 'invalid',
       reason: 'The ownership policy needs a digest of the source tree, and the release has none.',
@@ -378,7 +665,7 @@ export async function verifyRelease(
   const count = (covers?: (retained: string) => boolean): Set<string> => {
     const approved = new Set<string>()
     for (const { person, keylog } of release.signers) {
-      if (!options.policy.owners.includes(person) || approved.has(person)) continue
+      if (!policy.owners.includes(person) || approved.has(person)) continue
       const log = options.logs.get(person)
       if (!log) {
         unknown = 'The reader does not have the key log of an owner.'
@@ -407,16 +694,37 @@ export async function verifyRelease(
   let approved = count()
   // The releases after this one are read only when they can change the answer: when the count is too low with
   // the rule of each kept ID alone. So a long list costs nothing for a release that needs no kept chain.
-  if (approved.size < options.policy.threshold && options.later !== undefined) {
-    const after = await chainAfter(id, release, options.later)
-    if (after.size) approved = count((retained) => after.has(retained))
+  if (approved.size < policy.threshold && options.later !== undefined) {
+    const chain = await chainAfter(id, release, options.later)
+    if (chain.size) approved = count((retained) => chain.has(retained))
   }
-  if (approved.size >= options.policy.threshold) {
-    // This reader cannot check an attestation yet, so such a policy never gives `verified`.
-    if (options.policy.requireAttested === true)
-      return { status: 'cannot-verify', reason: 'This reader cannot check that the keys are attested.', ...base }
-    return { status: 'verified', ...base }
+  if (approved.size < policy.threshold) {
+    if (unknown) return { status: 'cannot-verify', reason: unknown, ...base }
+    return { status: 'invalid', reason: `${approved.size} of ${policy.threshold} owners approved it.`, ...base }
   }
-  if (unknown) return { status: 'cannot-verify', reason: unknown, ...base }
-  return { status: 'invalid', reason: `${approved.size} of ${options.policy.threshold} owners approved it.`, ...base }
+  // This reader cannot check an attestation yet, so such a policy never gives `verified`.
+  if (policy.requireAttested === true)
+    return { status: 'cannot-verify', reason: 'This reader cannot check that the keys are attested.', ...base }
+  // Row 16: the warnings of the steps after the checkpoint up to T, then the follow warning of each step up to T,
+  // so that a chosen path shows at each check.
+  const warnings = [
+    ...steps.slice(c + 1, t + 1).flatMap((step) => step.warnings.filter((w) => !followOf(w))),
+    ...steps.slice(0, t + 1).flatMap((step) => step.warnings.filter((w) => followOf(w))),
+  ]
+  const verified = { status: 'verified' as const, ...base, policy, rotation: T.rotation, warnings }
+  // A change of the next version that the reader cannot verify yet may start at or before this release. It does
+  // not refuse: junk must not stop honest releases. Work: each candidate once (the walk gives at most 64).
+  const candidates = Array.isArray(options.candidates) ? options.candidates : []
+  if (
+    candidates.some((k) => typeof k === 'object' && k !== null && k.version === top + 1 && k.from <= release.sequence)
+  )
+    return {
+      ...verified,
+      warnings: [
+        ...warnings,
+        'A change of owners may start at or before this release. Get the newest key logs of the owners before you trust it.',
+      ],
+      need: [...pending],
+    }
+  return verified
 }

@@ -46,7 +46,10 @@ test('checks the signed statement with an independent policy ID and reports fres
   assert.equal(checked.filename, name)
   assert.equal(checked.freshness, 'unknown')
   const trust = JSON.parse(await trusted.trust.text())
-  const withCheckpoint = (id, sequence) => ({ ...trusted, trust: jsonFile({ ...trust, checkpoint: { id, sequence } }) })
+  const withCheckpoint = (id, sequence) => ({
+    ...trusted,
+    trust: jsonFile({ ...trust, checkpoint: { id, sequence, rotation: null } }),
+  })
   assert.equal((await verifySoftware(archive, withCheckpoint(checked.release, 0))).freshness, 'same')
   await assert.rejects(verifySoftware(archive, withCheckpoint('stmt1:' + '1'.repeat(64), 0)), /conflict/i)
   await assert.rejects(verifySoftware(archive, withCheckpoint('stmt1:' + '2'.repeat(64), 2)), /rollback/i)
@@ -69,7 +72,10 @@ test('a later proof links the software to a retained release without bypassing t
   const checked = await verifySoftware(archive, selected)
   assert.equal(checked.id, artifact.sha256)
   assert.equal(checked.sequence, 0)
-  const saved = jsonFile({ ...trust, checkpoint: { id: 'stmt1:' + 'b'.repeat(64), sequence: 2 } })
+  const saved = jsonFile({
+    ...trust,
+    checkpoint: { id: 'stmt1:' + 'b'.repeat(64), sequence: 2, rotation: null },
+  })
   await assert.rejects(verifySoftware(archive, { ...selected, trust: saved }), /rollback/i)
 })
 

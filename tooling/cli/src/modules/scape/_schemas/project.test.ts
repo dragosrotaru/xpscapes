@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { policyRecord, sharedPolicyId } from '../../../deps.ts'
-import { makePolicy, policyId, readPolicy, readProject } from './project.ts'
+import { FIRST_POLICY_ONLY, makePolicy, policyId, readPolicy, readProject } from './project.ts'
 
 const A = 'keylog1:' + '1'.repeat(64)
 const B = 'keylog1:' + '2'.repeat(64)
@@ -153,12 +153,11 @@ describe('readPolicy with the shared rules', () => {
     expect(() => readPolicy({ id: policyId(content), ...changed })).toThrow('changed by hand')
   })
 
-  it('reads a project file whose policy has each optional field', () => {
+  it('reads a project file whose first policy has each optional field, and refuses a policy with a version', () => {
     const content = {
       owners: [A, B],
       threshold: 2,
-      version: 2,
-      chain: 'policy1:' + 'c'.repeat(64),
+      requiredSuites: ['ssh-mldsa44-ed25519'],
       requireAttested: true,
       requireSourceTree: true,
       forbidGuardians: false,
@@ -166,6 +165,15 @@ describe('readPolicy with the shared rules', () => {
     const policy = { id: policyId(content), ...content }
     const project = readProject({ v: 1, project: 'project1:x', branch: 'main', repo: 'x.git', policy })
     expect(project.policy).toEqual(policy)
+    // xpscapes.json holds the first policy for ever: a later policy is refused before its other fields.
+    const later = { ...content, version: 2, chain: 'policy1:' + 'c'.repeat(64) }
+    for (const versioned of [later, { ...content, version: 1 }, { id: 'x', version: 2 }])
+      expect(() =>
+        readProject({ v: 1, project: 'project1:x', branch: 'main', repo: 'x.git', policy: { id: 'x', ...versioned } }),
+      ).toThrow(FIRST_POLICY_ONLY)
+    expect(FIRST_POLICY_ONLY).toBe(
+      'xpscapes.json holds the first policy of the project. The changes of owners are in releases/.',
+    )
   })
 })
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { verifyLog } from '../../identity/_domain/keylog.ts'
 import { recordId } from './record.ts'
-import { encodeRelease, RELEASE_NAMESPACE, verifyRelease, type Release } from './release.ts'
+import { encodeRelease, firstSteps, RELEASE_NAMESPACE, verifyRelease, type Release } from './release.ts'
 import { inception, rotation, testKey } from '../../identity/_domain/testing.ts'
 
 const SUITE = ['sk-ssh-ed25519@openssh.com']
@@ -43,12 +43,12 @@ describe('drill: a person loses a laptop', () => {
     const logs = new Map([[person, after.state]])
 
     // The kept release stays valid.
-    expect((await verifyRelease(kept, keptProof, { logs, policy })).status).toBe('verified')
+    expect((await verifyRelease(kept, keptProof, { logs, steps: firstSteps(policy) })).status).toBe('verified')
 
     // The thief signs a new release with the laptop and names the old head, as if it were made before the loss.
     const forged = encodeRelease(release(1, keptId, before.state.head))
     const thief = [{ person, key: laptop.publicKey, signature: laptop.sign(forged, RELEASE_NAMESPACE) }]
-    expect((await verifyRelease(forged, thief, { logs, policy })).status).toBe('invalid')
+    expect((await verifyRelease(forged, thief, { logs, steps: firstSteps(policy) })).status).toBe('invalid')
     // The thief cannot change the log either: the laptop is no rotation key.
     const takeover = await rotation(second, 2, laptop, [laptop], [testKey('sk-ed25519')], { suites: SUITE })
     expect((await verifyLog([first, second, takeover])).status).toBe('invalid')
@@ -56,7 +56,13 @@ describe('drill: a person loses a laptop', () => {
     // The person goes on with the phone, under the new head.
     const next = encodeRelease(release(1, keptId, after.state.head))
     const proof = [{ person, key: phone.publicKey, signature: phone.sign(next, RELEASE_NAMESPACE) }]
-    expect(await verifyRelease(next, proof, { logs, policy, checkpoint: { id: keptId, sequence: 0 } })).toMatchObject({
+    expect(
+      await verifyRelease(next, proof, {
+        logs,
+        steps: firstSteps(policy),
+        checkpoint: { id: keptId, sequence: 0, rotation: null },
+      }),
+    ).toMatchObject({
       status: 'verified',
       freshness: 'next',
     })

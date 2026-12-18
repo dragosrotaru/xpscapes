@@ -1,4 +1,4 @@
-import { commitment, type Entry } from '../../../deps.ts'
+import { MAX_ANCHORS, commitment, type Anchor, type Entry } from '../../../deps.ts'
 import { Failure } from '../../shared/_domain/failure.ts'
 
 /**
@@ -74,5 +74,58 @@ export async function rotationEntry(
     reveal,
     retain: [...new Set(retain)].toSorted(),
     suites: [...new Set(devices.map((line) => line.slice(0, line.indexOf(' '))))],
+  }
+}
+
+const STATEMENT = /^stmt1:[0-9a-f]{64}$/
+const SLOT = /^slot1:[0-9a-f]{64}$/
+
+/**
+ * The next entry of a key log that only approves records: it anchors their IDs and slots (1.1), with the rotation
+ * key that the entry before committed to. The devices and the suites stay as they are, and no statement is kept.
+ *
+ * - `reveal`: the recovery key that signs this entry. The entry before holds its hash.
+ * - `anchors`: 1 to 64 items `{ id, slot }`, each ID once. The entry holds them sorted by ID.
+ * - `recovery`: the public keys of new recovery keys. Without them the entry commits the same recovery keys again
+ *   (the `next` of the entry before): the key that signs now is then known, and the log no longer hides it.
+ */
+export async function anchorEntry(
+  before: { id: string; entry: Entry },
+  reveal: string,
+  anchors: readonly Anchor[],
+  recovery?: readonly string[],
+): Promise<Entry> {
+  if (!anchors.length || anchors.length > MAX_ANCHORS)
+    throw new Failure(`One entry approves 1 to ${MAX_ANCHORS} records.`)
+  for (const item of anchors)
+    if (!STATEMENT.test(item.id) || !SLOT.test(item.slot))
+      throw new Failure('An approval needs a record ID and a slot.')
+  if (new Set(anchors.map((item) => item.id)).size !== anchors.length)
+    throw new Failure('You gave one record more than once.')
+  if (!before.entry.next.includes(await commitment(reveal)))
+    throw new Failure(
+      'This key is not a recovery key of your identity. Only a key that the last entry of your key log named can change the log.',
+    )
+  if (before.entry.devices.includes(reveal))
+    throw new Failure('A recovery key cannot be a device key. Use a separate key for each purpose.')
+  if (recovery !== undefined) {
+    if (!recovery.length) throw new Failure('Give at least one new recovery key, or none to keep the one you have.')
+    if (recovery.some((key) => before.entry.devices.includes(key)))
+      throw new Failure('A recovery key cannot be a device key. Use a separate key and keep it in a safe place.')
+  }
+  return {
+    v: 1,
+    kind: 'rotation',
+    seq: before.entry.seq + 1,
+    previous: before.id,
+    devices: [...before.entry.devices],
+    next:
+      recovery === undefined
+        ? [...before.entry.next]
+        : [...new Set(await Promise.all(recovery.map((key) => commitment(key))))],
+    reveal,
+    retain: [],
+    suites: [...before.entry.suites],
+    anchors: anchors.map(({ id, slot }) => ({ id, slot })).toSorted((a, b) => (a.id < b.id ? -1 : 1)),
   }
 }

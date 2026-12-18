@@ -3,10 +3,12 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join, sep } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { recordId } from '../../deps.ts'
+import { Person, junk, stmt } from '../../deps.testing.ts'
 import { start } from '../../main.ts'
 import { addContact, git, makeIdentity, makeScape, testEnv, type TestEnv } from '../../testing.ts'
 import { contactFile, contactRecord } from '../identity/_repo/contacts.ts'
-import { identityFiles, loadIdentity, type Identity } from '../identity/_repo/home.ts'
+import { identityFiles, loadIdentity, readBranchLogs, writeBranchLogs, type Identity } from '../identity/_repo/home.ts'
 import { logToJson } from '../identity/_schemas/keylog.ts'
 
 let t: TestEnv
@@ -361,5 +363,49 @@ describe('a co-owner with one key who changed it', () => {
       first.cleanup()
       second.cleanup()
     }
+  })
+})
+
+describe('xpscapes contact add --replace --head', () => {
+  it('replaces a copy that does not agree only with the head of the new copy, also in each logs.json', async () => {
+    // P made two logs: entry 1 differs. This reader holds the first one.
+    const p = await Person.make('P')
+    const fork = await p.fork(1, { anchors: [junk(stmt('another change'))] })
+    await p.append()
+    const held = p.snap()
+    const file = (name: string, log: typeof held) => {
+      const path = join(t.dir, name)
+      writeFileSync(path, JSON.stringify(logToJson(log)))
+      return path
+    }
+    const ours = file('ours.json', held)
+    const theirsFile = file('theirs.json', fork)
+    expect(await mine('contact', 'add', ours, '--person', p.id, '--name', 'Pat')).toBe(0)
+    const headOurs = await p.head()
+    expect(t.takeOut()).toContain(
+      `Head ${headOurs} (2 entries). Compare the head with the person on a channel that you trust.`,
+    )
+    writeBranchLogs(t.env.home, 'project1:aurora', 'branch1:main', [held])
+    const theirHead = await recordId('keylog1', fork.at(-1)!.bytes)
+
+    // Without --replace: refused. With a head that is not the head of the new copy: refused.
+    expect(await mine('contact', 'add', theirsFile, '--person', p.id)).toBe(1)
+    expect(t.takeErr()).toContain('does not agree with the one that you hold')
+    expect(await mine('contact', 'add', theirsFile, '--person', p.id, '--replace', '--head', headOurs)).toBe(1)
+    expect(t.takeErr()).toContain(`The head of this key log is ${theirHead}, not ${headOurs}.`)
+    expect(await mine('contact', 'add', theirsFile, '--replace', '--head', theirHead)).toBe(2)
+    t.takeErr()
+    expect((await contactRecord(t.env.home, p.id))!.state.head).toBe(headOurs)
+
+    expect(await mine('contact', 'add', theirsFile, '--person', p.id, '--replace', '--head', theirHead)).toBe(0)
+    const out = t.takeOut()
+    expect(out).toContain('The copies differ from entry 1:')
+    expect(out).toContain(`  yours  entry 1  ${headOurs}`)
+    expect(out).toContain(`  new    entry 1  ${theirHead}`)
+    expect(out).toContain('You replaced the key log of Pat. You trust the new copy from now on.')
+    expect(out).toContain('The new copy is also in 1 file logs.json.')
+    expect((await contactRecord(t.env.home, p.id))!.state.head).toBe(theirHead)
+    const logs = await readBranchLogs(t.env.home, 'project1:aurora', 'branch1:main')
+    expect(logs.map((item) => item.state.head)).toEqual([theirHead])
   })
 })

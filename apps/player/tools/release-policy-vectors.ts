@@ -4,14 +4,24 @@
  * packages/protocol/test-vectors/release-policy-v1.json.
  * Run from the root: node apps/player/tools/release-policy-vectors.ts, then format the file with oxfmt.
  *
- * The file has no keys and no random bytes: a run with the same code gives the same file.
+ * The file has no keys and no random bytes: a run with the same code gives the same file. The tool checks each case
+ * of a reader with `verifyRelease` and a test key that it does not write.
  */
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { cInt, cKw, cList, cSym, encodeCanonical, type CanonicalValue } from '@xpscapes/protocol/canonical'
 import { policyId, policyProblem, policyRecord, type PolicyContent } from '@xpscapes/protocol/policy'
 import { encodeRecord, recordId, type Value } from '@xpscapes/protocol/record'
-import { encodeRelease, type Release, type ReleaseCheck } from '@xpscapes/protocol/release'
+import {
+  encodeRelease,
+  RELEASE_NAMESPACE,
+  verifyRelease,
+  type Release,
+  type ReleaseCheck,
+} from '@xpscapes/protocol/release'
+import { verifyLog } from '@xpscapes/protocol/keylog'
+import type { Checkpoint, Cut, Step } from '@xpscapes/protocol/rotation'
+import { inception, testKey } from '@xpscapes/protocol/testing'
 
 const hex = (b: Uint8Array) => Buffer.from(b).toString('hex')
 const A = 'keylog1:' + 'a'.repeat(64)
@@ -120,12 +130,18 @@ const base: Release = {
 }
 const tree = 'tree1:' + '7e'.repeat(32)
 const rotation = 'stmt1:' + '5'.repeat(64)
+const under2 = { ...base, policy: policyAt(3), policyVersion: 2 }
 const releaseCases: [string, Release][] = [
   ['no optional field', base],
   ['the first release', { ...base, sequence: 0, previous: null }],
   ['sourceTree', { ...base, sourceTree: tree }],
-  ['policyVersion and policyRotation', { ...base, policy: policyAt(3), policyVersion: 2, policyRotation: rotation }],
-  ['policyVersion with no rotation', { ...base, policy: policyAt(3), policyVersion: 2, sequence: 2 }],
+  ['policyVersion and policyRotation', { ...under2, policyRotation: rotation }],
+  ['policyVersion with no rotation', { ...under2, sequence: 2 }],
+  ['policyVersion before the cut', { ...under2, sequence: 0, previous: null, policyRotation: rotation }],
+  ['policyVersion and another rotation', { ...under2, policyRotation: 'stmt1:' + '6'.repeat(64) }],
+  ['policyVersion after another release', { ...under2, previous: 'stmt1:' + '2'.repeat(64), policyRotation: rotation }],
+  ['policyRotation on a later release', { ...under2, sequence: 2, policyRotation: rotation }],
+  ['policyVersion with another policy', { ...under2, sequence: 2, policy: policyAt(0) }],
   [
     'each field and resolves',
     {
@@ -138,7 +154,7 @@ const releaseCases: [string, Release][] = [
     },
   ],
 ]
-const releases = []
+const releases: { name: string; fields: Release; record: string; id: string }[] = []
 for (const [name, fields] of releaseCases) {
   const bytes = encodeRelease(fields)
   releases.push({ name, fields, record: hex(bytes), id: await recordId('stmt1', bytes) })
@@ -188,11 +204,10 @@ const records: Record<string, Uint8Array> = {
 }
 const ids: Record<string, string> = {}
 for (const [name, bytes] of Object.entries(records)) ids[name] = await recordId('stmt1', bytes)
-type Checkpoint = { id: string; sequence: number }
 const cp = (name: string, sequence: number): Checkpoint => {
   const id = ids[name]
   if (!id) throw new Error('No record ' + name)
-  return { id, sequence }
+  return { id, sequence, rotation: null }
 }
 const freshnessCases: [string, Checkpoint | null, string, ReleaseCheck['freshness'], string?][] = [
   ['no checkpoint', null, 'tipA', 'unknown', 'The reader takes the release, as on first contact.'],
@@ -218,30 +233,246 @@ const freshnessCases: [string, Checkpoint | null, string, ReleaseCheck['freshnes
   ['two sequences higher', cp('release0', 0), 'nextA', 'jump'],
 ]
 
-const versionCases = [
+// The walk of a reader: each step names a policy of `policies` by its name. The change of version 2 starts at
+// release 1, right after release stmt1:1...1 (the `previous` of the base release).
+type StepVector = { version: number; policy: string; rotation: string | null; cut: Cut | null; warnings?: string[] }
+const firstStep: StepVector = { version: 1, policy: 'two of two', rotation: null, cut: null }
+const secondStep: StepVector = {
+  version: 2,
+  policy: 'version 2 with its chain',
+  rotation,
+  cut: { effectiveAfter: base.previous, from: 1 },
+}
+// The person chose the change `rotation` over the rival `rival` (2.4): the follow warning of the step.
+const rival = 'stmt1:' + '6'.repeat(64)
+const chose = (because: string) =>
+  `2 changes of owners have version 2: ${rotation}, ${rival}. You follow ${rotation} because ${because}.`
+const readers: Record<string, StepVector[]> = {
+  'first policy': [firstStep],
+  'version 2 from release 1': [firstStep, secondStep],
+  'version 2 from release 1, the person chose it over a rival': [
+    firstStep,
+    { ...secondStep, warnings: [chose('you chose it')] },
+  ],
+  'version 2 from release 1, the trust file chose it over a rival': [
+    firstStep,
+    { ...secondStep, warnings: [chose('your trust file chooses it')] },
+  ],
+  'no step': [],
+  'a walk that starts at version 2': [{ ...firstStep, policy: 'version 2 with its chain' }],
+}
+const newer = (version: number, top: number) =>
+  `The release is under version ${version} of the ownership policy. This reader knows the owners only up to ` +
+  `version ${top}. It needs the change of owners to version ${top + 1}, with the key logs that approve it.`
+const releaseId = (name: string) => {
+  const found = releases.find((r) => r.name === name)
+  if (!found) throw new Error('No release ' + name)
+  return found.id
+}
+/** Each reader signs with a key that the release does not name: when each row passes, no owner approves. */
+const counted = '0 of 1 owners approved it.'
+const versionCases: {
+  name: string
+  reader: string
+  checkpoint?: Checkpoint
+  release: string
+  status: ReleaseCheck['status']
+  reason: string
+  freshness?: ReleaseCheck['freshness']
+  need?: ReleaseCheck['need']
+}[] = [
   {
-    name: 'genesis reader, release under version 2',
-    reader: 'genesis',
+    name: 'first policy reader, release under version 2 (row 8)',
+    reader: 'first policy',
     release: 'policyVersion and policyRotation',
     status: 'cannot-verify',
-    reason: 'The release is under a newer version of the ownership policy than this reader holds.',
+    reason: newer(2, 1),
+    need: [{ kind: 'change', version: 2 }],
   },
   {
-    name: 'version 2 reader, release under version 3',
-    reader: 'version 2 with its chain',
+    name: 'version 2 reader, release under version 3 (row 8)',
+    reader: 'version 2 from release 1',
     release: 'each field and resolves',
     status: 'cannot-verify',
-    reason: 'The release is under a newer version of the ownership policy than this reader holds.',
+    reason: newer(3, 2),
+    need: [{ kind: 'change', version: 3 }],
   },
   {
-    name: 'version 2 reader, release under the genesis',
-    reader: 'version 2 with its chain',
+    name: 'a reader under version 2, release under the first policy (row 9)',
+    reader: 'version 2 from release 1',
+    checkpoint: { id: releaseId('policyVersion and policyRotation'), sequence: 1, rotation },
     release: 'no optional field',
     status: 'invalid',
     reason: 'The release rolls back the ownership policy version.',
     freshness: 'rollback',
   },
+  {
+    name: 'first contact, release under the first policy at the cut (row 10)',
+    reader: 'version 2 from release 1',
+    release: 'no optional field',
+    status: 'invalid',
+    reason: 'The owners changed the ownership policy at release 1. This release is under the policy before.',
+  },
+  {
+    name: 'first contact, release under the first policy before the cut',
+    reader: 'version 2 from release 1',
+    release: 'the first release',
+    status: 'invalid',
+    reason: counted,
+  },
+  {
+    name: 'the first release under version 2 names the change',
+    reader: 'version 2 from release 1',
+    release: 'policyVersion and policyRotation',
+    status: 'invalid',
+    reason: counted,
+  },
+  {
+    name: 'a later release under version 2',
+    reader: 'version 2 from release 1',
+    release: 'policyVersion with no rotation',
+    status: 'invalid',
+    reason: counted,
+  },
+  {
+    name: 'a release under version 2 before its cut (row 11)',
+    reader: 'version 2 from release 1',
+    release: 'policyVersion before the cut',
+    status: 'invalid',
+    reason: 'The release is under version 2, but that version starts at release 1.',
+  },
+  {
+    name: 'the first release under version 2 names another change (row 12)',
+    reader: 'version 2 from release 1',
+    release: 'policyVersion and another rotation',
+    status: 'invalid',
+    reason: `The first release under version 2 must name the change of owners ${rotation}.`,
+  },
+  {
+    name: 'the first release under version 2 comes after another release (row 12)',
+    reader: 'version 2 from release 1',
+    release: 'policyVersion after another release',
+    status: 'invalid',
+    reason: `The first release under version 2 must come right after release ${base.previous}.`,
+  },
+  {
+    name: 'a later release names the change (row 13)',
+    reader: 'version 2 from release 1',
+    release: 'policyRotation on a later release',
+    status: 'invalid',
+    reason: 'Only the first release under a version names the change of owners.',
+  },
+  {
+    name: 'the first release under the rival that the person did not choose (row 11b)',
+    reader: 'version 2 from release 1, the person chose it over a rival',
+    release: 'policyVersion and another rotation',
+    status: 'invalid',
+    reason: `This release is under the change ${rival}. You follow ${rotation} because you chose it. Run xpscapes owners status.`,
+  },
+  {
+    name: 'the first release under the rival that the trust file did not choose (row 11b)',
+    reader: 'version 2 from release 1, the trust file chose it over a rival',
+    release: 'policyVersion and another rotation',
+    status: 'invalid',
+    reason: `This release is under the change ${rival}. You follow ${rotation} because your trust file chooses it. Run xpscapes owners status.`,
+  },
+  {
+    name: 'the first release under the change that the person chose',
+    reader: 'version 2 from release 1, the person chose it over a rival',
+    release: 'policyVersion and policyRotation',
+    status: 'invalid',
+    reason: counted,
+  },
+  {
+    name: 'another policy under version 2 (row 14)',
+    reader: 'version 2 from release 1',
+    release: 'policyVersion with another policy',
+    status: 'invalid',
+    reason: 'The release claims another ownership policy.',
+  },
+  {
+    name: 'a checkpoint under the policy before at the cut (row 7)',
+    reader: 'version 2 from release 1',
+    checkpoint: { id: 'stmt1:' + '3'.repeat(64), sequence: 1, rotation: null },
+    release: 'policyVersion with no rotation',
+    status: 'invalid',
+    reason:
+      'This reader accepted release 1 under the policy before, but the owners changed the policy at release 1. ' +
+      `That release is not valid. Run xpscapes verify --reset to go back to release ${base.previous}.`,
+    freshness: 'conflict',
+  },
+  {
+    name: 'a checkpoint under a change that is not on the walk (row 6)',
+    reader: 'version 2 from release 1',
+    checkpoint: { id: 'stmt1:' + '3'.repeat(64), sequence: 1, rotation: 'stmt1:' + '8'.repeat(64) },
+    release: 'policyVersion with no rotation',
+    status: 'cannot-verify',
+    reason:
+      'The change of owners of the last accepted release is not on the chain that you hold. Give the changes of ' +
+      'owners from the first policy.',
+    need: [{ kind: 'record', id: 'stmt1:' + '8'.repeat(64) }],
+  },
+  {
+    name: 'no step (row 2)',
+    reader: 'no step',
+    release: 'no optional field',
+    status: 'invalid',
+    reason: 'The steps of the walk must start at the first policy.',
+  },
+  {
+    name: 'a walk that starts at version 2 (row 2)',
+    reader: 'a walk that starts at version 2',
+    release: 'no optional field',
+    status: 'invalid',
+    reason: 'The steps of the walk must start at the first policy.',
+  },
 ]
+
+// Each case gives the answer of verifyRelease. The key of the reader is not in the file.
+const device = testKey('sk-ed25519')
+const log = await verifyLog([await inception([device], [testKey('sk-ed25519')], ['sk-ssh-ed25519@openssh.com'])])
+if (log.status !== 'valid') throw new Error(log.reason)
+const reader = log.state.person
+const stepsOf = (name: string): Step[] => {
+  const list = readers[name]
+  if (!list) throw new Error('No reader ' + name)
+  return list.map(({ policy: named, warnings, ...step }) => {
+    const vector = policies.find((p) => p.name === named)
+    if (!vector) throw new Error('No policy ' + named)
+    const { version } = vector.content
+    return {
+      ...step,
+      policy: {
+        id: vector.id,
+        ...(version ? { version, chain: vector.content.chain } : {}),
+        owners: [reader],
+        threshold: 1,
+      },
+      warnings: warnings ?? [],
+    }
+  })
+}
+for (const vector of versionCases) {
+  const found = releases.find((r) => r.name === vector.release)
+  if (!found) throw new Error('No release ' + vector.release)
+  const record = encodeRelease(found.fields)
+  const result = await verifyRelease(
+    record,
+    [{ person: reader, key: device.publicKey, signature: device.sign(record, RELEASE_NAMESPACE) }],
+    {
+      logs: new Map([[reader, log.state]]),
+      steps: stepsOf(vector.reader),
+      ...(vector.checkpoint ? { checkpoint: vector.checkpoint } : {}),
+    },
+  )
+  if (
+    result.status !== vector.status ||
+    result.reason !== vector.reason ||
+    (vector.freshness !== undefined && result.freshness !== vector.freshness) ||
+    JSON.stringify(result.need) !== JSON.stringify(vector.need)
+  )
+    throw new Error(`${vector.name}: ${result.status} ${result.reason} ${result.freshness}`)
+}
 
 // Keys that mix U+E000..U+FFFF with U+10000 and above.
 const high = ''
@@ -293,7 +524,7 @@ const file = {
   refusedReleases,
   freshness: {
     about:
-      'verifyRelease compares a release with the checkpoint of the reader ({ id, sequence }, or null). A reader accepts same, next and resolved, and refuses jump, fork, rollback and conflict. The freshness does not change the status.',
+      'verifyRelease compares a release with the checkpoint of the reader ({ id, sequence, rotation }, or null). A reader accepts same, next and resolved, and refuses jump, fork, rollback and conflict. The freshness does not change the status.',
     records: Object.fromEntries(
       Object.entries(records).map(([name, bytes]) => [name, { record: hex(bytes), id: ids[name] }]),
     ),
@@ -304,6 +535,11 @@ const file = {
       freshness,
       ...(note ? { note } : {}),
     })),
+  },
+  readers: {
+    about:
+      'The walk of a reader (followPolicy): the steps from the first policy. Each step names a policy of policies by its name, the change of owners that made it, its cut and its warnings (absent: none; a follow warning names the rivals and the pick, 2.4). A test gives each policy the owners and the threshold of its own reader.',
+    steps: readers,
   },
   policyVersions: versionCases,
   keyOrder: { records: keyRecords, refused: keyRefused },

@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { cliArtifact } from '../../deps.ts'
 import { testEnv, type TestEnv } from '../../testing.ts'
 import { VERSION } from '../../version.ts'
 import { sha256Hex, text } from '../shared/_domain/bytes.ts'
@@ -68,6 +69,20 @@ describe('node tooling/cli/build.ts', () => {
     )
     expect(first.stdout).toContain(join(out, FILE))
     expect(first.stdout).toContain(sha256)
+  })
+
+  it('describes its archive as the artifact entry of a software release: cliArtifact of the index (S6)', () => {
+    // The index that the command wrote and the entry of a signed software release must never differ.
+    const index = JSON.parse(readFileSync(join(out, 'xpscapes-cli.json'), 'utf8')) as Parameters<typeof cliArtifact>[0]
+    const artifact = cliArtifact(index)
+    const archive = readFileSync(join(out, artifact.filename))
+    expect(artifact).toEqual({
+      id: 'cli',
+      platform: 'node',
+      filename: FILE,
+      sha256: 'sha256:' + sha256Hex(archive),
+      bytes: archive.byteLength,
+    })
   })
 
   it(

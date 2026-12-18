@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { nodeClient } from './node.ts'
+import { MAX_LOGS_LEFT_OUT, nodeClient } from './node.ts'
 
 /** A server on 127.0.0.1 that sends a body in chunks with no Content-Length. */
 let server: Server
@@ -265,5 +265,68 @@ describe('the repository and one release, with the node client', () => {
     const error = await node.release('dawn', RELEASE).catch((caught: unknown) => caught)
     expect(String(error)).toContain(`The node sends another release than ${RELEASE}: ${id}.`)
     expect(asked.every((path) => path === `/api/v1/repos/dawn/releases/${'c'.repeat(64)}`)).toBe(true)
+  })
+})
+
+/** An owners answer of exactly `size` bytes: no changes, no logs, and padding in a field that the client skips. */
+const ownersOfSize = (size: number, chunked: boolean) => {
+  const head = '{"changes":[],"logs":[],"pad":"'
+  const text = head + 'x'.repeat(size - head.length - 2) + '"}'
+  expect(Buffer.byteLength(text)).toBe(size)
+  custom = (_req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' })
+    if (!chunked) return void res.end(text)
+    // No Content-Length: the client counts the bytes as they come.
+    for (let i = 0; i < text.length; i += 65_536) res.write(text.slice(i, i + 65_536))
+    res.end()
+  }
+}
+
+describe('the answer of GET /owners (S12)', () => {
+  it('reads an answer of 2 MiB and refuses 2 MiB + 1 byte with a plain text', async () => {
+    for (const chunked of [false, true]) {
+      ownersOfSize(2 * MiB, chunked)
+      expect(await client().owners('dawn', 'main')).toEqual({ changes: [], logs: [], logsLeftOut: [] })
+      ownersOfSize(2 * MiB + 1, chunked)
+      const error = await client()
+        .owners('dawn', 'main')
+        .catch((caught: unknown) => caught)
+      expect(error).toBeInstanceOf(Error)
+      expect((error as Error).message).toBe(
+        `The node at ${address} gives more than 2 MiB of changes of owners for the branch main of dawn. A trust ` +
+          'file cannot hold them. Ask the operator of the node.',
+      )
+    }
+  })
+
+  it('reads the list logsLeftOut of a node that left key logs out, and refuses a list in a bad form', async () => {
+    const ids = ['1', '2', '3'].map((d) => 'keylog1:' + d.repeat(64))
+    answer({ changes: [], logs: [], forked: [], logsLeftOut: ids })
+    expect(await client().owners('dawn', 'main')).toEqual({ changes: [], logs: [], logsLeftOut: ids })
+    const bad: [unknown, string][] = [
+      [[ids[1], ids[0]], 'The list logsLeftOut is not sorted, or it holds an ID two times.'],
+      [[ids[0], ids[0]], 'The list logsLeftOut is not sorted, or it holds an ID two times.'],
+      [[ids[0], 'keylog1:junk\u001b[2J'], 'An item of the list logsLeftOut is not the ID of a key log.'],
+      [[42], 'An item of the list logsLeftOut is not the ID of a key log.'],
+      [
+        Array.from({ length: 1041 }, (_, i) => 'keylog1:' + i.toString(16).padStart(64, '0')),
+        'The field logsLeftOut is not a list of at most 1040 key log IDs.',
+      ],
+      ['keylog1:' + '1'.repeat(64), 'The field logsLeftOut is not a list of at most 1040 key log IDs.'],
+    ]
+    for (const [logsLeftOut, text] of bad) {
+      answer({ changes: [], logs: [], logsLeftOut })
+      const error = await client()
+        .owners('dawn', 'main')
+        .catch((caught: unknown) => caught)
+      expect((error as Error).message).toBe(
+        `The node gives the changes of owners in a form that this tool cannot read: ${text}`,
+      )
+    }
+    // 1,040 items (65 x 16) is the limit.
+    expect(MAX_LOGS_LEFT_OUT).toBe(1040)
+    const full = Array.from({ length: 1040 }, (_, i) => 'keylog1:' + i.toString(16).padStart(64, '0'))
+    answer({ changes: [], logs: [], logsLeftOut: full })
+    expect((await client().owners('dawn', 'main'))!.logsLeftOut).toEqual(full)
   })
 })

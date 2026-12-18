@@ -7,6 +7,7 @@ import { verifyLog, type Signed } from '@xpscapes/protocol/keylog'
 import { policyId } from '@xpscapes/protocol/policy'
 import { recordId } from '@xpscapes/protocol/record'
 import { encodeRelease, RELEASE_NAMESPACE, type Release } from '@xpscapes/protocol/release'
+import { change, firstPolicy, firstStep, Person } from '@xpscapes/protocol/rotation/testing'
 import { inception, rotation, testKey } from '@xpscapes/protocol/testing'
 import { pack } from '@xpscapes/scape-core/package'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
@@ -142,6 +143,8 @@ describe('Vault ScapesService kept-chain verification and verified claim fields'
       branch,
       policy: genesisPolicy,
       logs: [toWire([entry0, entry1])],
+      changes: [],
+      follow: [],
     })
 
     fixtures.set('/seq0.scape', { contentType: 'application/octet-stream', body: pkg0.data })
@@ -307,21 +310,14 @@ describe('Vault ScapesService kept-chain verification and verified claim fields'
     ).rejects.toMatchObject({ status: 400 })
   })
 
-  it('exposes verified policyVersion and policyRotation claim fields when present on a rotated policy release', async () => {
-    const laptop = testKey('sk-ed25519')
-    const rot1 = testKey('sk-ed25519')
-    const entry0 = await inception([laptop], [rot1], ['sk-ssh-ed25519@openssh.com'])
-    const v0 = await verifyLog([entry0])
-    if (v0.status !== 'valid') throw new Error('Invalid log')
-    const person = v0.state.person
-
-    const genesisId = await policyId({ owners: [person], threshold: 1 })
-    const v2PolicyBody = { owners: [person], threshold: 1, version: 2, chain: genesisId }
-    const v2Policy = { id: await policyId(v2PolicyBody), ...v2PolicyBody }
-    const policyRotationId = 'stmt1:' + 'e'.repeat(64)
-    const commitV2 = { algorithm: 'sha256' as const, id: 'f'.repeat(64) }
+  it('refuses a verified release under a later ownership policy: the vault does not follow changes of owners yet', async () => {
+    const A = await Person.make('A')
+    const C = await Person.make('C')
     const project = 'project1:22222222222222222222222222222222'
     const branch = 'branch1:rotated'
+    const first = await firstPolicy([A], 1)
+    const X = await change({ before: firstStep(first), owners: [A, C], threshold: 1, from: 0, project, branch })
+    await A.anchor(X)
     const pkg = await makePackage('Policy v2 Release')
 
     const relBytes = encodeRelease({
@@ -329,41 +325,46 @@ describe('Vault ScapesService kept-chain verification and verified claim fields'
       kind: 'release',
       project,
       branch,
-      commit: commitV2,
+      commit: { algorithm: 'sha256', id: 'f'.repeat(64) },
       manifest: pkg.id,
       previous: null,
       sequence: 0,
-      policy: v2Policy.id,
+      policy: await policyId(X.record.next),
       policyVersion: 2,
-      policyRotation: policyRotationId,
-      signers: [{ person, keylog: v0.state.head }],
+      policyRotation: X.id,
+      signers: [{ person: A.id, keylog: await A.head() }],
     })
+    const device = A.devices[0]!
     const proofText = JSON.stringify({
       bytes: b64(relBytes),
-      signatures: [{ person, key: laptop.publicKey, signature: laptop.sign(relBytes, RELEASE_NAMESPACE) }],
+      signatures: [{ person: A.id, key: device.publicKey, signature: await device.sign(relBytes, RELEASE_NAMESPACE) }],
     })
     const trustText = JSON.stringify({
       project,
       branch,
-      policy: v2Policy,
-      logs: [toWire([entry0])],
+      policy: first,
+      logs: [toWire(A.snap()), toWire(C.snap())],
+      changes: [b64(X.bytes)],
+      follow: [],
     })
 
     fixtures.set('/v2.scape', { contentType: 'application/octet-stream', body: pkg.data })
     fixtures.set('/v2.proof.json', { contentType: 'application/json', body: proofText })
     fixtures.set('/v2.trust.json', { contentType: 'application/json', body: trustText })
 
-    const service = new ScapesService(new CheckpointsRepo(join(workDir, 'vault-v2')))
-    const verified = await service.verifyRemoteRelease({
-      scapeUrl: `${fixtureUrl}/v2.scape`,
-      proofUrl: `${fixtureUrl}/v2.proof.json`,
-      trustUrl: `${fixtureUrl}/v2.trust.json`,
+    const checkpoints = new CheckpointsRepo(join(workDir, 'vault-v2'))
+    const service = new ScapesService(checkpoints)
+    await expect(
+      service.verifyRemoteRelease({
+        scapeUrl: `${fixtureUrl}/v2.scape`,
+        proofUrl: `${fixtureUrl}/v2.proof.json`,
+        trustUrl: `${fixtureUrl}/v2.trust.json`,
+        accept: true,
+      }),
+    ).rejects.toMatchObject({
+      status: 409,
+      message: 'Check the ownership policy version before opening this release.',
     })
-    expect(verified).toMatchObject({
-      verified: true,
-      commit: commitV2,
-      policyVersion: 2,
-      policyRotation: policyRotationId,
-    })
+    expect(checkpoints.get(project, branch)).toBeNull()
   })
 })

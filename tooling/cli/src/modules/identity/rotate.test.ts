@@ -268,7 +268,14 @@ describe('the releases of a removed device', () => {
       writeFileSync(
         trustFile,
         jsonText(
-          trustToJson({ project: project.project, branch: project.branch, policy: project.policy!, logs: [log] }),
+          trustToJson({
+            changes: [],
+            follow: [],
+            project: project.project,
+            branch: project.branch,
+            policy: project.policy!,
+            logs: [log],
+          }),
         ),
       )
       const check = (signed: { package: string }, proof: string) =>

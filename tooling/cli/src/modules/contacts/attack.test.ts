@@ -422,7 +422,14 @@ describe('verify, after a co-owner changed their keys', () => {
     const writeTrust = (logs: unknown[]) =>
       writeFileSync(
         trust,
-        JSON.stringify({ project: project.project, branch: project.branch, policy: project.policy, logs }),
+        JSON.stringify({
+          project: project.project,
+          branch: project.branch,
+          policy: project.policy,
+          logs,
+          changes: [],
+          follow: [],
+        }),
       )
     const check = (pack: string, proof: string, ...more: string[]) =>
       start(['verify', pack, '--proof', proof, ...more], { ...t.env, cwd: t.dir })
@@ -436,12 +443,15 @@ describe('verify, after a co-owner changed their keys', () => {
     expect(answer).toMatchObject({ status: 'cannot verify' })
     expect(answer.reason).toContain('changed their keys')
 
-    // No key log of the second owner: the hint about a change does not apply.
+    // No key log of the second owner: the hint about a change does not apply. The private key logs are trusted
+    // before those of a trust file (2.6), so this reader has no contact and no identity.
+    const bare = (pack: string, proof: string, ...more: string[]) =>
+      start(['verify', pack, '--proof', proof, ...more], { ...t.env, cwd: t.dir, home: join(t.dir, 'bare-home') })
     writeTrust([logToJson(me.log)])
-    expect(await check(second.package, second.proof, '--trust', trust)).toBe(3)
+    expect(await bare(second.package, second.proof, '--trust', trust)).toBe(3)
     expect(t.takeErr()).not.toContain('changed their keys')
     // A release that the reader can check: no hint.
-    expect(await check(first.package, first.proof, '--trust', trust)).toBe(0)
+    expect(await bare(first.package, first.proof, '--trust', trust)).toBe(0)
     expect(t.takeOut() + t.takeErr()).not.toContain('changed their keys')
 
     writeTrust([logToJson(me.log), logToJson((await loadIdentity(other.env.home)).log)])

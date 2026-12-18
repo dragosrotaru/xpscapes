@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   KEYLOG_NAMESPACE,
+  MAX_LATER_PROOFS,
   RELEASE_NAMESPACE,
   decodeRecord,
   encodeEntry,
@@ -613,7 +614,16 @@ describe('a kept chain', () => {
     const log = (await loadIdentity(t.env.home)).log
     writeFileSync(
       trustFile,
-      jsonText(trustToJson({ project: project.project, branch: project.branch, policy: project.policy!, logs: [log] })),
+      jsonText(
+        trustToJson({
+          changes: [],
+          follow: [],
+          project: project.project,
+          branch: project.branch,
+          policy: project.policy!,
+          logs: [log],
+        }),
+      ),
     )
     return {
       check: async (proof, ...more) => {
@@ -658,6 +668,7 @@ describe('a kept chain', () => {
       manifest: chain[at]!.record.manifest,
       updatedAt: '2027-01-01T00:00:00Z',
       policy: chain[at]!.record.policy,
+      rotation: null,
     })
   type Result = {
     kept: string[]
@@ -829,9 +840,14 @@ describe('a kept chain', () => {
       expect(said).toContain(NO_RECORD)
       expect(said).not.toContain('or a later one')
       const r = await reader()
+      // The lowest release whose kept chain fits the list of later proofs of 2.7 (at most 1024 proofs). A release
+      // before it cannot be kept by the folder: a limit of the specification (S1).
+      const reach = count - 1 - MAX_LATER_PROOFS
       try {
-        for (const at of [0, 1, Math.floor(count / 2), count - 2, count - 1])
-          expect((await r.check(chain[at]!.file)).out).toMatchObject({ status: 'verified', sequence: at })
+        for (const at of [0, 1, reach - 1, reach, Math.floor(count / 2), count - 2, count - 1].filter((i) => i >= 0))
+          expect((await r.check(chain[at]!.file)).out).toMatchObject(
+            at >= reach ? { status: 'verified', sequence: at } : { status: 'invalid' },
+          )
         // A proof from the middle is gone: each release before it is refused, each one after it still verifies.
         rmSync(chain[Math.floor(count / 2)]!.file)
         expect((await r.check(chain[1]!.file)).out).toMatchObject({ status: 'invalid' })
@@ -1019,6 +1035,7 @@ describe('a kept chain', () => {
           project,
           branch,
           policy: made.record.policy,
+          rotation: null,
         }),
       )
     mkdirSync(join(checkpointFile(t.env.home, project, branch), '..'), { recursive: true })
@@ -1054,6 +1071,7 @@ describe('a kept chain', () => {
       manifest: chain[1]!.record.manifest,
       updatedAt: '2027-01-01T00:00:00Z',
       policy: chain[1]!.record.policy,
+      rotation: null,
     })
     const { result, said } = await dry()
     expect(result).toMatchObject({ kept: [], chained: 0 })

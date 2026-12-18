@@ -1,5 +1,5 @@
 import { resolve } from 'node:path'
-import { audition } from '../../deps.ts'
+import { audition, trustText as writeTrust, type Walk } from '../../deps.ts'
 import { readArgs, type Args } from '../shared/args.ts'
 import type { Command, Env } from '../shared/_domain/env.ts'
 import { EXIT, Failure, reason, wrongUse } from '../shared/_domain/failure.ts'
@@ -7,10 +7,13 @@ import { CLOSURE, MANIFEST } from '../shared/_domain/shape.ts'
 import { report } from '../shared/_services/io.ts'
 import { packFolder } from '../package/pack.ts'
 import { findScape } from '../scape/_repo/folder.ts'
-import { hasIdentity, loadIdentity, readCheckpoint, samePolicy } from '../identity/_repo/home.ts'
+import { checkpointAgrees, hasIdentity, loadIdentity, readCheckpoint } from '../identity/_repo/home.ts'
 import { nodeAddress } from '../identity/_schemas/config.ts'
 import { nodeClient } from '../publish/_services/node.ts'
-import { trustFromJson } from '../release/_schemas/proof.ts'
+import { proofFromJson, trustFromJson } from '../release/_schemas/proof.ts'
+import { laterProofs } from '../release/_services/later.ts'
+import { trustOf } from '../release/_services/trust.ts'
+import { printForked, readerTrust } from '../release/_services/walk.ts'
 import { plain } from '../shared/_domain/plain.ts'
 import { describeReference, latestDynamic, readReference, recordName, type Reference } from './_domain/reference.ts'
 import { applyWrites, contentName, planWrites } from './_repo/content.ts'
@@ -94,7 +97,7 @@ function evidenceOf(
   return { proof, trust }
 }
 
-type Mark = { id: string; sequence: number }
+type Mark = { id: string; sequence: number; rotation: string | null }
 
 /** The later of two releases of one branch. The same sequence with another ID is a conflict. */
 function later(a: Mark | undefined, b: Mark | undefined): Mark | undefined {
@@ -107,60 +110,107 @@ function later(a: Mark | undefined, b: Mark | undefined): Mark | undefined {
 }
 
 /**
- * The trust text for the shared reader, with the last release that this person knows of the branch as the
- * checkpoint: from the trust file, from xpscapes verify --accept, or from a record of this Scape for any entry.
- * The reader then refuses an older release (rollback) and another release with the same sequence (conflict).
+ * The change of owners of the step of a release at `sequence`: the last step of a valid walk whose cut starts at
+ * or before it. A borrow record does not name the change of its release. When the guess is wrong, the reader
+ * refuses (rows 6 and 7 of 2.5): the guess never verifies more.
  */
-function withCheckpoint(
+function rotationAt(walk: Walk, sequence: number): string | null {
+  if (walk.status !== 'valid') return null
+  return walk.steps.filter((step) => (step.cut?.from ?? 0) <= sequence).at(-1)!.rotation
+}
+
+/**
+ * The trust text for the shared reader: the same trust as `xpscapes verify --trust` (section 4). The private key
+ * logs are trusted first, then those of the trust file (2.6); the walk goes from the first policy of the trust
+ * file over its changes of owners, with `follow.json` and the `follow` of the trust file. The checkpoint is the
+ * last release that this person knows of the branch: from the trust file, from xpscapes verify --accept, or from
+ * a record of this Scape for any entry. The reader then refuses an older release (rollback) and another release
+ * with the same sequence (conflict).
+ */
+async function withCheckpoint(
   env: Env,
   trustText: string,
   records: readonly Listed[],
-): { text: string; project: string; branch: string; checkpoint: Mark | undefined } {
-  let raw: Record<string, unknown>
-  let trust: ReturnType<typeof trustFromJson>
+): Promise<{ text: string; project: string; branch: string; checkpoint: Mark | undefined }> {
+  let trust: Awaited<ReturnType<typeof trustFromJson>>
   try {
-    raw = JSON.parse(trustText) as Record<string, unknown>
-    trust = trustFromJson(raw)
+    trust = await trustFromJson(trustText)
   } catch (error) {
     if (error instanceof Failure) throw error
     // A parse fault can quote the file.
     throw new Failure(`The trust file cannot be read: ${plain(reason(error))}`)
   }
   const { project, branch } = trust
+  const identity = hasIdentity(env.home) ? await loadIdentity(env.home) : undefined
+  const sources = { root: undefined, identity, project, branch, first: trust.policy, trust }
+  const free = await readerTrust(env, { ...sources, checkpoint: undefined })
   const stored = readCheckpoint(env.home, project, branch)
-  samePolicy(stored, trust.policy.id)
+  await checkpointAgrees(env.home, stored, trust.policy, free.folder.records)
   const recorded = latestDynamic(
     records.map((item) => item.reference),
     project,
     branch,
   )
   const known = later(
-    stored && { id: stored.id, sequence: stored.sequence },
-    recorded && { id: recorded.release, sequence: recorded.sequence },
+    stored && { id: stored.id, sequence: stored.sequence, rotation: stored.rotation },
+    recorded && {
+      id: recorded.release,
+      sequence: recorded.sequence,
+      rotation: stored?.id === recorded.release ? stored.rotation : rotationAt(free.folder.walk, recorded.sequence),
+    },
   )
   const checkpoint = later(trust.checkpoint, known)
-  if (!checkpoint || checkpoint === trust.checkpoint) return { text: trustText, project, branch, checkpoint }
-  // Only the checkpoint changes. The reader gets the other fields as the person wrote them.
-  const marked = { ...raw, checkpoint: { id: checkpoint.id, sequence: checkpoint.sequence } }
-  return { text: JSON.stringify(marked), project, branch, checkpoint }
+  const { folder } = await readerTrust(env, { ...sources, checkpoint })
+  printForked(env, folder)
+  const walk = folder.walk
+  if (walk.status !== 'valid')
+    throw new Failure(
+      `${walk.status === 'cannot-verify' ? 'cannot verify' : walk.status}: ${plain(walk.reason, 2000)}`,
+      walk.status === 'cannot-verify' ? EXIT.unknown : EXIT.failed,
+    )
+  let text: string
+  try {
+    text = writeTrust(trustOf(folder, checkpoint))
+  } catch (error) {
+    throw new Failure(`The trust of this computer is too large for one trust file: ${plain(reason(error))}`)
+  }
+  return { text, project, branch, checkpoint }
+}
+
+/**
+ * The proof texts of the later releases in the folder of a proof (S1): a device removal that keeps a later release
+ * keeps this one too. A proof that cannot be read has none: the shared reader refuses it with its own text.
+ */
+async function laterOf(proofPath: string, proof: string): Promise<string[]> {
+  try {
+    return await laterProofs(proofPath, proofFromJson(JSON.parse(proof)).bytes)
+  } catch {
+    return []
+  }
 }
 
 /** The trust of the person for a dynamic borrow, with the records of this Scape. It reads no proof. */
-type Prepared = { trust: ReturnType<typeof withCheckpoint>; references: Reference[] }
+type Prepared = { trust: Awaited<ReturnType<typeof withCheckpoint>>; references: Reference[] }
 
-function prepareDynamic(env: Env, root: string, trustPath: string): Prepared {
+async function prepareDynamic(env: Env, root: string, trustPath: string): Promise<Prepared> {
   const { records, faults } = listRecords(root)
   const fault = faults[0]
   if (fault)
     throw new Failure(`${plain(fault.file)} is not a valid borrow record: ${fault.reason} Run xpscapes borrow --list.`)
-  const trust = withCheckpoint(env, readEvidence(resolve(env.cwd, trustPath), 'trust file'), records)
+  const trust = await withCheckpoint(env, readEvidence(resolve(env.cwd, trustPath), 'trust file'), records)
   return { trust, references: records.map((item) => item.reference) }
 }
 
 /** The part that the shared reader selects, and how it relates to the last record of the same entry. */
 type Selected = { part: Part; update: Part['update'] }
 
-async function selectDynamic(source: Source, entry: string, proof: string, prepared: Prepared): Promise<Selected> {
+async function selectDynamic(
+  source: Source,
+  entry: string,
+  proof: string,
+  prepared: Prepared,
+  laterTexts?: readonly string[],
+): Promise<Selected> {
   const { trust, references } = prepared
   // The shared reader accepts only the release of the last record of this entry or its direct successor.
   const last = latestDynamic(references, trust.project, trust.branch, entry)
@@ -168,7 +218,8 @@ async function selectDynamic(source: Source, entry: string, proof: string, prepa
   // has no direct successor that the reader accepts, and the checkpoint keeps the chain. The record of this
   // entry is the base of the chain only at the checkpoint.
   const follows = !last || !trust.checkpoint || last.sequence >= trust.checkpoint.sequence
-  const part = await selectPart(source, entry, { proof, trust: trust.text }, follows ? last : undefined)
+  const evidence = { proof, trust: trust.text, ...(laterTexts?.length ? { later: laterTexts } : {}) }
+  const part = await selectPart(source, entry, evidence, follows ? last : undefined)
   const update = follows || !last ? part.update : last.closure === part.id ? 'unchanged' : 'available'
   return { part, update }
 }
@@ -189,8 +240,10 @@ async function fromFiles(env: Env, args: Args, root: string, sourceArg: string, 
           'or give --proof with the proof of the author and --trust with your own trust file.',
       )
     if (!('pin' in given)) {
-      const prepared = prepareDynamic(env, root, given.trust)
-      return selectDynamic(source, entry, readEvidence(resolve(env.cwd, given.proof), 'proof file'), prepared)
+      const prepared = await prepareDynamic(env, root, given.trust)
+      const proofPath = resolve(env.cwd, given.proof)
+      const proof = readEvidence(proofPath, 'proof file')
+      return selectDynamic(source, entry, proof, prepared, await laterOf(proofPath, proof))
     }
     evidence = given
   }
@@ -224,7 +277,7 @@ async function fromNode(
   trustPath?: string,
 ): Promise<Selected & { repo: string }> {
   // Read the local files first: a fault there needs no request.
-  const prepared = trustPath === undefined ? undefined : prepareDynamic(env, root, trustPath)
+  const prepared = trustPath === undefined ? undefined : await prepareDynamic(env, root, trustPath)
   const { source, proof } = await readNode(nodeClient(env.fetch, address), id, prepared !== undefined)
   const { entry, manifest } = source.expression
   let selected: Selected

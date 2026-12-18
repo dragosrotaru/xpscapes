@@ -31,11 +31,11 @@ test('the inspection worker omits excerpts of malformed verification files from 
     await receive({ data: { op: 'open', source, evidence: { ...files, [field]: malformed } } })
     const answer = messages.pop()
     assert.equal(answer.ok, false)
-    assert.match(answer.message, /invalid JSON/)
+    assert.equal(answer.message, `The ${field} file is not valid JSON.`)
     assert.doesNotMatch(JSON.stringify(answer), /private|sentinel/i)
   }
   await receive({ data: { op: 'open', source, evidence: { ...files, proof: new File(['{}'], 'proof.json') } } })
   const failure = messages.pop()
   assert.equal(failure.ok, false)
-  assert.doesNotMatch(failure.message, /invalid JSON/)
+  assert.doesNotMatch(failure.message, /not valid JSON/)
 })

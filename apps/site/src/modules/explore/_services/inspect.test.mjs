@@ -25,7 +25,7 @@ test('the source pin, package contents and signer are independent checks', async
   await rejects(examine({ ...source, pin: 'sha256:' + '1'.repeat(64) }), /mismatch/)
   await rejects(
     examine(source, { ...evidence, trust: json({ ...sample.trust, branch: 'branch1:river' }) }),
-    /another project or branch/,
+    /another branch/,
   )
   const broken = data.slice()
   broken[broken.length - 1] ^= 1
@@ -362,25 +362,43 @@ test('combine keeps one credit for the same part and refuses a conflicting recor
 
 const base64 = (value) => Buffer.from(value).toString('base64')
 async function signedUpdate() {
-  const { testKey, inception } =
-    await import('../../../../../../packages/protocol/src/modules/identity/_domain/testing.ts')
   const { recordId } = await import('../../../../../../packages/protocol/src/modules/release/_domain/record.ts')
   const { encodeRelease, RELEASE_NAMESPACE } =
     await import('../../../../../../packages/protocol/src/modules/release/_domain/release.ts')
   const { policyId } = await import('../../../../../../packages/protocol/src/modules/release/_domain/policy.ts')
-  const device = testKey()
-  const first = await inception([device], [testKey('sk-ed25519')])
-  const person = await recordId('keylog1', first.bytes)
-  const owners = { owners: [person], threshold: 1 }
-  const policy = { ...owners, version: 2, chain: await policyId(owners), requireSourceTree: true }
+  const {
+    change: changeOfOwners,
+    firstPolicy,
+    firstStep,
+    Person,
+  } = await import('../../../../../../packages/protocol/src/modules/release/_domain/rotation.testing.ts')
+  const owner = await Person.make('owner')
+  const device = owner.devices[0]
+  const person = owner.id
+  const previous = 'stmt1:' + '2'.repeat(64)
+  // The change to version 2 starts at release 2, right after `previous`. The owner approves it in the key log.
+  const first = await firstPolicy([owner], 1)
+  const rotation = await changeOfOwners({
+    before: firstStep(first),
+    owners: [owner],
+    threshold: 1,
+    extra: { requireSourceTree: true },
+    from: 2,
+    effectiveAfter: previous,
+    project: 'Iris',
+    branch: 'branch1:iris',
+  })
+  await owner.anchor(rotation)
   const trust = {
     project: 'Iris',
     branch: 'branch1:iris',
-    policy: { ...policy, id: await policyId(policy) },
-    logs: [[{ bytes: base64(first.bytes), signatures: first.signatures }]],
-    checkpoint: { id: 'stmt1:' + '1'.repeat(64), sequence: 1 },
+    policy: first,
+    logs: [owner.snap().map((entry) => ({ bytes: base64(entry.bytes), signatures: entry.signatures }))],
+    changes: [base64(rotation.bytes)],
+    follow: [],
+    checkpoint: { id: 'stmt1:' + '1'.repeat(64), sequence: 1, rotation: null },
   }
-  const previous = 'stmt1:' + '2'.repeat(64)
+  const policy = { ...rotation.record.next }
   const claim = {
     v: 1,
     kind: 'release',
@@ -390,12 +408,12 @@ async function signedUpdate() {
     manifest: id,
     sequence: 2,
     previous,
-    policy: trust.policy.id,
+    policy: await policyId(policy),
     policyVersion: policy.version,
-    policyRotation: 'stmt1:' + '3'.repeat(64),
+    policyRotation: rotation.id,
     sourceTree: 'tree1:' + '4'.repeat(64),
     resolves: [previous, trust.checkpoint.id],
-    signers: [{ person, keylog: person }],
+    signers: [{ person, keylog: await owner.head() }],
   }
   const body = encodeRelease(claim)
   const proof = {

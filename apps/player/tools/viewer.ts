@@ -47,7 +47,9 @@ export async function viewerHtml() {
 <input id="trust" type="file" accept=".json">
 <label for="proof">Release proof</label>
 <input id="proof" type="file" accept=".json">
-<p>Reload this page to clear both files.</p>
+<label for="later">Proofs of the later releases <span>(optional, in any order, for a release of a removed device)</span></label>
+<input id="later" type="file" accept=".json" multiple>
+<p>Reload this page to clear the files.</p>
 </details>
 <label class="choose">Choose file<input id="file" type="file" accept=".scape"></label>
 <p id="notice" role="alert"></p>

@@ -13,7 +13,7 @@ const facts = (policy: ReturnType<typeof makePolicy>, checkpoint?: { id: string;
   commit: { algorithm: 'sha1' as const, id: 'c'.repeat(40) },
   manifest: 'sha256:' + 'd'.repeat(64),
   ...(checkpoint ? { checkpoint } : {}),
-  policy,
+  fields: { policy: policy.id },
   signers: [{ person: A, keylog: 'keylog1:' + 'e'.repeat(64) }],
 })
 

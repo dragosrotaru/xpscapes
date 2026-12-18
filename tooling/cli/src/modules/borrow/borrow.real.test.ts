@@ -138,6 +138,8 @@ describe.runIf(existsSync(app))('xpscapes borrow <closure ID> against the real n
         trust,
         JSON.stringify(
           trustToJson({
+            changes: [],
+            follow: [],
             project: project.project,
             branch: project.branch,
             policy: project.policy!,

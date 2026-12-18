@@ -39,6 +39,7 @@ Creator and repository CLIs.
 - [docs/workspaces.md](docs/workspaces.md) — branches, worktrees, checks, handoffs, and Docker sandbox
 - [docs/apps/player/player.md](docs/apps/player/player.md) — player language reference, layers, and art table
 - [docs/packages/scape-core/grammar.md](docs/packages/scape-core/grammar.md) — Pal language grammar
+- [docs/packages/protocol/policy-change.md](docs/packages/protocol/policy-change.md) — contract for a change of owners: records, checks, the walk from the first policy, and the test vectors
 - [docs/tooling/cli.md](docs/tooling/cli.md) — the `xpscapes` tool: keys, identity, releases, drafts of agents and the download
 - [branding/](branding/) — brand tokens, approved manifesto (`MANIFESTO.md`), and visual identity (`BRAND.md`)
 - [roots/](roots/AGENTS.md) — historical Pal research archive (read-only; leave unchanged)

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { verifyLog } from '../../identity/_domain/keylog.ts'
 import { policyId } from './policy.ts'
 import { recordId } from './record.ts'
-import { chainAfter, verifyRelease, type ReleaseSignature } from './release.ts'
+import { chainAfter, firstSteps, verifyRelease, type ReleaseSignature } from './release.ts'
 
 const file = JSON.parse(
   readFileSync(join(import.meta.dirname, '../../../../test-vectors/kept-chain-v1.json'), 'utf8'),
@@ -47,7 +47,7 @@ describe('the vectors of a kept chain', async () => {
       const later = vector.later?.map((name) => bytes(release(name).record))
       const result = await verifyRelease(bytes(r.record), r.signatures, {
         logs,
-        policy: file.policy,
+        steps: firstSteps(file.policy),
         ...(later ? { later } : {}),
       })
       expect(result, vector.name).toMatchObject({ status: vector.status, id: r.id })

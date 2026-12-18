@@ -521,6 +521,7 @@ describe('apps/vault local companion & end-to-end node integration', () => {
       policy: p1,
       id: id0,
       sequence: 0,
+      rotation: null,
       manifest: m,
       updatedAt: new Date().toISOString(),
     })
@@ -530,6 +531,7 @@ describe('apps/vault local companion & end-to-end node integration', () => {
       policy: p1,
       id: id1,
       sequence: 1,
+      rotation: null,
       manifest: m,
       updatedAt: new Date().toISOString(),
     })
@@ -541,6 +543,7 @@ describe('apps/vault local companion & end-to-end node integration', () => {
         policy: p1,
         id: id0,
         sequence: 0,
+        rotation: null,
         manifest: m,
         updatedAt: new Date().toISOString(),
       }),
@@ -553,6 +556,7 @@ describe('apps/vault local companion & end-to-end node integration', () => {
         policy: p1,
         id: idConflict,
         sequence: 1,
+        rotation: null,
         manifest: m,
         updatedAt: new Date().toISOString(),
       }),
@@ -565,6 +569,7 @@ describe('apps/vault local companion & end-to-end node integration', () => {
         policy: p2,
         id: idConflict,
         sequence: 2,
+        rotation: null,
         manifest: m,
         updatedAt: new Date().toISOString(),
       }),
@@ -587,11 +592,15 @@ describe('apps/vault local companion & end-to-end node integration', () => {
     expect(() => repo.get('project1:alpha', 'branch1:main')).toThrow(/mismatch/)
     expect(repo.list()).toEqual([])
 
-    // Strict 7-field fail-closed rule: missing/empty policy, invalid prefixes, extra fields, or broken JSON -> 409
+    // Strict 8-field fail-closed rule: missing/empty policy or rotation, invalid prefixes, extra fields, or broken JSON -> 409
     const withoutPolicy = { ...raw }
     delete withoutPolicy.policy
+    const withoutRotation = { ...raw }
+    delete withoutRotation.rotation
     for (const badOnDisk of [
       JSON.stringify(withoutPolicy),
+      JSON.stringify(withoutRotation),
+      JSON.stringify({ ...raw, rotation: 'not-a-stmt' }),
       JSON.stringify({ ...raw, policy: '' }),
       JSON.stringify({ ...raw, policy: 'not-a-policy' }),
       JSON.stringify({ ...raw, id: 'not-a-stmt' }),
@@ -616,6 +625,7 @@ describe('apps/vault local companion & end-to-end node integration', () => {
           policy: p1,
           id: idConflict,
           sequence: 2,
+          rotation: null,
           manifest: m,
           updatedAt: new Date().toISOString(),
         }),
@@ -632,6 +642,7 @@ describe('apps/vault local companion & end-to-end node integration', () => {
         policy: '',
         id: id0,
         sequence: 0,
+        rotation: null,
         manifest: m,
         updatedAt: new Date().toISOString(),
       }),

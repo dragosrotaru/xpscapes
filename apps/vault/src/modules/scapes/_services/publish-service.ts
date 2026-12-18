@@ -7,6 +7,7 @@ import { policyId, readOwnerPolicy } from '@xpscapes/protocol/policy'
 import { decodeRecord } from '@xpscapes/protocol/record'
 import {
   encodeRelease,
+  firstSteps,
   RELEASE_NAMESPACE,
   verifyRelease,
   type OwnerPolicy,
@@ -789,8 +790,16 @@ export class ScapesPublishService {
     // Self-verify release proof locally before uploading to the node.
     const localCheck = await verifyRelease(releaseBytes, proof.signatures, {
       logs: ownerLogs,
-      policy: targetPolicy,
-      ...(activeCheckpoint ? { checkpoint: { id: activeCheckpoint.id, sequence: activeCheckpoint.sequence } } : {}),
+      steps: firstSteps(targetPolicy),
+      ...(activeCheckpoint
+        ? {
+            checkpoint: {
+              id: activeCheckpoint.id,
+              sequence: activeCheckpoint.sequence,
+              rotation: activeCheckpoint.rotation,
+            },
+          }
+        : {}),
       expected: {
         project: targetProject,
         branch: targetReleaseBranch,
@@ -899,7 +908,11 @@ export class ScapesPublishService {
       throw new VaultHttpError(502, 'Node served trust JSON that does not match the pinned project, branch, or policy.')
     }
     if (activeCheckpoint) {
-      trustObj.checkpoint = { id: activeCheckpoint.id, sequence: activeCheckpoint.sequence }
+      trustObj.checkpoint = {
+        id: activeCheckpoint.id,
+        sequence: activeCheckpoint.sequence,
+        rotation: activeCheckpoint.rotation,
+      }
     } else {
       delete trustObj.checkpoint
     }
@@ -929,6 +942,7 @@ export class ScapesPublishService {
       policy: targetPolicy.id,
       id: opened.release.id,
       sequence: opened.release.sequence,
+      rotation: opened.rotation,
       manifest: opened.item.id,
       updatedAt: new Date().toISOString(),
     })
@@ -1025,7 +1039,7 @@ export class ScapesPublishService {
     readonly project: string
     readonly releaseBranch: string
     readonly logs: ReadonlyMap<string, LogState>
-    readonly checkpoint?: { readonly id: string; readonly sequence: number }
+    readonly checkpoint?: { readonly id: string; readonly sequence: number; readonly rotation: string | null }
   }): Promise<{ readonly id: string; readonly sequence: number; readonly manifest: string }> {
     const proofUrl = resolveUrlOnNode(options.entry.proofUrl, options.nodeUrl)
     const res = await fetch(proofUrl, { redirect: 'error' })
@@ -1039,7 +1053,7 @@ export class ScapesPublishService {
     const proofBytes = decodeB64(rawProof.bytes)
     const check = await verifyRelease(proofBytes, rawProof.signatures, {
       logs: options.logs,
-      policy: options.policy,
+      steps: firstSteps(options.policy),
       ...(options.checkpoint ? { checkpoint: options.checkpoint } : {}),
       expected: {
         project: options.project,
@@ -1181,7 +1195,7 @@ export class ScapesPublishService {
         project: options.project,
         releaseBranch: options.releaseBranch,
         logs: ownerLogs,
-        checkpoint: { id: currentCp.id, sequence: currentCp.sequence },
+        checkpoint: { id: currentCp.id, sequence: currentCp.sequence, rotation: currentCp.rotation },
       })
       const advanced: StoredCheckpoint = {
         project: options.project,
@@ -1189,6 +1203,8 @@ export class ScapesPublishService {
         policy: options.policy.id,
         id: verified.id,
         sequence: verified.sequence,
+        // The walk is the first policy alone, so each verified release is under it.
+        rotation: null,
         manifest: verified.manifest,
         updatedAt: new Date().toISOString(),
       }

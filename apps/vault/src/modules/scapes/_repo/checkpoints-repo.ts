@@ -10,13 +10,15 @@ export type StoredCheckpoint = {
   readonly policy: string
   readonly id: string
   readonly sequence: number
+  /** The ID of the change of owners that made the policy of this release, or null under the first policy. */
+  readonly rotation: string | null
   readonly manifest: string
   readonly updatedAt: string
 }
 
 export type CheckpointListing = StoredCheckpoint
 
-const CHECKPOINT_KEYS = ['project', 'branch', 'policy', 'id', 'sequence', 'manifest', 'updatedAt'] as const
+const CHECKPOINT_KEYS = ['project', 'branch', 'policy', 'id', 'sequence', 'rotation', 'manifest', 'updatedAt'] as const
 const POLICY_RE = /^policy1:[0-9a-f]{64}$/
 const STATEMENT_RE = /^stmt1:[0-9a-f]{64}$/
 const MANIFEST_RE = /^sha256:[0-9a-f]{64}$/
@@ -34,7 +36,7 @@ function parseStrictCheckpoint(raw: unknown, status: number): StoredCheckpoint {
   if (Object.keys(obj).length !== CHECKPOINT_KEYS.length) {
     throw new VaultHttpError(status, 'Malformed checkpoint: unexpected extra fields.')
   }
-  const { project, branch, policy, id, sequence, manifest, updatedAt } = obj
+  const { project, branch, policy, id, sequence, rotation, manifest, updatedAt } = obj
   if (typeof project !== 'string' || !project.trim() || project.length > 512) {
     throw new VaultHttpError(status, 'Malformed checkpoint: project must be a non-empty string.')
   }
@@ -50,6 +52,9 @@ function parseStrictCheckpoint(raw: unknown, status: number): StoredCheckpoint {
   if (typeof sequence !== 'number' || !Number.isSafeInteger(sequence) || sequence < 0) {
     throw new VaultHttpError(status, 'Malformed checkpoint: sequence must be a non-negative safe integer.')
   }
+  if (rotation !== null && (typeof rotation !== 'string' || !STATEMENT_RE.test(rotation))) {
+    throw new VaultHttpError(status, 'Malformed checkpoint: rotation must be a valid stmt1:<64 hex> ID or null.')
+  }
   if (typeof manifest !== 'string' || !MANIFEST_RE.test(manifest)) {
     throw new VaultHttpError(status, 'Malformed checkpoint: manifest must be a valid sha256:<64 hex> ID.')
   }
@@ -61,7 +66,7 @@ function parseStrictCheckpoint(raw: unknown, status: number): StoredCheckpoint {
   ) {
     throw new VaultHttpError(status, 'Malformed checkpoint: updatedAt must be a valid ISO timestamp string.')
   }
-  return { project, branch, policy, id, sequence, manifest, updatedAt }
+  return { project, branch, policy, id, sequence, rotation, manifest, updatedAt }
 }
 
 /**
@@ -107,7 +112,7 @@ export class CheckpointsRepo {
     return checkpoint
   }
 
-  /** V1: Strictly enforce 7-field schema, policy pinning, and forward-only monotonic checkpoint advancement. */
+  /** V1: Strictly enforce 8-field schema, policy pinning, and forward-only monotonic checkpoint advancement. */
   save(project: string, branch: string, checkpoint: StoredCheckpoint): void {
     const normalized = parseStrictCheckpoint(checkpoint, 400)
     if (normalized.project !== project || normalized.branch !== branch) {

@@ -32,7 +32,7 @@ async function release(options: { keepPackage?: boolean; keepProof?: boolean } =
     ...project,
     commit: { algorithm: 'sha1', id: git(t, root, 'rev-parse', 'HEAD') },
     manifest: packed.id,
-    policy: makePolicy({ owners: [PERSON], threshold: 1 }),
+    fields: { policy: makePolicy({ owners: [PERSON], threshold: 1 }).id },
     signers: [{ person: PERSON, keylog: 'sha256:' + '0'.repeat(64) }],
   })
   const bytes = encodeRelease(record)

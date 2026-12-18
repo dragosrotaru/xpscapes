@@ -119,7 +119,13 @@ export async function unpack(data: Bytes, expected?: string) {
   if (id !== hex(data.subarray(MAGIC.length + 4, PREFIX)) || (expected !== undefined && id !== expected))
     throw Error('Manifest digest mismatch.')
   const raw = utf8.decode(manifest)
-  const entries: unknown = JSON.parse(raw)
+  let entries: unknown
+  try {
+    entries = JSON.parse(raw)
+  } catch {
+    // The message of JSON.parse holds an excerpt of the file: a person gets a plain text.
+    throw Error('The manifest of the package is not valid JSON.')
+  }
   check(entries)
   if (JSON.stringify(entries) !== raw) throw Error('Invalid manifest encoding.')
   const files = new Map<string, Bytes>(),

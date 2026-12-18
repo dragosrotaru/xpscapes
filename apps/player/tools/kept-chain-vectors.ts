@@ -15,6 +15,7 @@ import { recordId } from '@xpscapes/protocol/record'
 import {
   chainAfter,
   encodeRelease,
+  firstSteps,
   RELEASE_NAMESPACE,
   verifyRelease,
   type OwnerPolicy,
@@ -99,7 +100,7 @@ for (const [name, release, later, status] of cases) {
   const r = byName(release)
   const result = await verifyRelease(bytes(r.record), r.signatures, {
     logs: new Map([[person, log.state]]),
-    policy,
+    steps: firstSteps(policy),
     ...(later ? { later: recordsOf(later) } : {}),
   })
   if (result.status !== status) throw new Error(`${name}: ${result.status}, not ${status}`)
@@ -133,7 +134,7 @@ for (const [name, release, sequence, later, follows] of chains) {
 const file = {
   version: 1,
   about:
-    'A kept release keeps each release before it in its chain. A device signs releases 1 to 3. The owner removes the device and lists only release 3 in `retain`. A reader that gives the releases after a release (`later`) proves by hashes that release 3 follows it. Records are hex csexp1; a release ID is stmt1: and the hex SHA-256 of "xpscapes:stmt1", a zero byte and the record. The forged releases are signed by the removed device with the head before the rotation.',
+    'A kept release keeps each release before it in its chain. The reader holds the first policy alone (no change of owners). A device signs releases 1 to 3. The owner removes the device and lists only release 3 in `retain`. A reader that gives the releases after a release (`later`) proves by hashes that release 3 follows it. Records are hex csexp1; a release ID is stmt1: and the hex SHA-256 of "xpscapes:stmt1", a zero byte and the record. The forged releases are signed by the removed device with the head before the rotation.',
   person,
   device: device.publicKey,
   keylog: [first, second].map((entry) => ({ bytes: hex(entry.bytes), signatures: entry.signatures })),

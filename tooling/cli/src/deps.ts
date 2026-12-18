@@ -16,20 +16,31 @@ export {
 } from '@xpscapes/protocol/sshsig'
 export {
   KEYLOG_NAMESPACE,
+  MAX_ANCHORS,
+  MAX_LOG_ENTRIES,
+  anchorItems,
+  anchoredAt,
   commitment,
   compareLogs,
   encodeEntry,
   keyLine,
+  mergeLogs,
   signerAt,
   verifyLog,
+  type Anchor,
+  type AnchorItem,
   type Entry,
+  type Forked,
   type LogState,
+  type OfferedLog,
   type Signed,
 } from '@xpscapes/protocol/keylog'
 export {
   MAX_RELEASE_BYTES,
+  MAX_RELEASE_SIGNATURES,
   RELEASE_NAMESPACE,
   encodeRelease,
+  firstSteps,
   verifyRelease,
   type OwnerPolicy,
   type Release,
@@ -38,8 +49,44 @@ export {
 } from '@xpscapes/protocol/release'
 export { decodeRecord, encodeRecord, recordId, type Value } from '@xpscapes/protocol/record'
 export { POLICY_ID_PREFIX, policyId as sharedPolicyId, policyRecord } from '@xpscapes/protocol/policy'
-export { policyOrder, policyProblem } from '@xpscapes/protocol/policy'
+export { MAX_POLICY_OWNERS, policyOrder, policyProblem, policyStep } from '@xpscapes/protocol/policy'
+// Changes of owners: the records, the checks and the walk from the first policy.
+export {
+  MAX_CHANGES,
+  MAX_DROP,
+  MAX_FOLLOW,
+  MAX_JOINS,
+  MAX_RECORDS,
+  MAX_RESOLVE_BYTES,
+  MAX_ROTATION_BYTES,
+  MAX_VERSION,
+  ROTATION_NAMESPACE,
+  approvedBy,
+  checkResolve,
+  checkRotation,
+  decodeResolve,
+  decodeRotation,
+  encodeResolve,
+  encodeRotation,
+  followPolicy,
+  joinBytes,
+  releaseFields,
+  slotOf,
+  staleCheckpoint,
+  type Candidate,
+  type Checkpoint as WalkCheckpoint,
+  type Cut,
+  type Join,
+  type Need,
+  type PolicyResolve,
+  type PolicyRotation,
+  type StaleCheckpoint,
+  type Step,
+  type Walk,
+} from '@xpscapes/protocol/rotation'
 export { nodeOrigin, sameNodeOrigin } from '@xpscapes/protocol/node/address'
+// The artifact entry of a software release: the download of this tool names its archive in this form.
+export { cliArtifact, type SoftwareArtifact } from '@xpscapes/protocol/software'
 export {
   NAMESPACES as PEOPLE_NAMESPACES,
   NEVER_FOR_AGENTS,
@@ -53,7 +100,24 @@ export {
 
 // Packages, proofs and reuse.
 export { MAX_BYTES, digest, fileRole, pack, playback, unpack } from '@xpscapes/scape-core/package'
-export { MAX_PROOF, openRelease } from '@xpscapes/scape-core/proof'
+export {
+  MAX_CHANGE_TEXT,
+  MAX_LATER_PROOFS,
+  MAX_LATER_TOTAL,
+  MAX_OFFERED,
+  MAX_PROOF,
+  MAX_TRUST_LOGS,
+  keptChains,
+  mergeTrust,
+  openRelease,
+  trustFromJson as readTrustText,
+  trustToJson as trustText,
+  type Offered,
+  type OfferedChange,
+  type OfferedCopy,
+  type Trust as CheckedTrust,
+  type TrustFile,
+} from '@xpscapes/scape-core/proof'
 export { readIdeas } from '@xpscapes/scape-core/ideas'
 export {
   MAX_REFERENCE,

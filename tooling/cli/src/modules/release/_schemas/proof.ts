@@ -1,28 +1,46 @@
-import type { LogState, OwnerPolicy, ReleaseSignature, Signed } from '../../../deps.ts'
+import {
+  MAX_FOLLOW,
+  MAX_RELEASE_SIGNATURES,
+  readTrustText,
+  trustText,
+  type CheckedTrust,
+  type ReleaseSignature,
+  type TrustFile,
+  type WalkCheckpoint,
+} from '../../../deps.ts'
 import { fromBase64, toBase64 } from '../../shared/_domain/bytes.ts'
-import { hasControl } from '../../shared/_domain/plain.ts'
-import { PERSON, STATEMENT, list, matching, record, string, whole } from '../../shared/_domain/shape.ts'
-import { logFromJson, logToJson, type SignedJson } from '../../identity/_schemas/keylog.ts'
-import { readPolicy } from '../../scape/_schemas/project.ts'
+import { PERSON, STATEMENT, list, matching, record, string } from '../../shared/_domain/shape.ts'
+import type { SignedJson } from '../../identity/_schemas/keylog.ts'
 
 /**
  * The two JSON files beside a package, in the exact form that the viewer reads.
  *
  * - The proof: the bytes of the release record and the signatures of the owners. The author gives it.
- * - The trust file: the project, the branch, the ownership policy and the key logs that the READER accepts.
+ * - The trust file `{ project, branch, policy, logs, changes, follow, checkpoint? }`: what the READER accepts.
+ *   `policy` is the first policy of the project, `logs` the key logs that the reader trusts, `changes` the
+ *   changes of owners and the resolve records of the branch, `follow` the choices of the person at a conflict.
  *   A trust file from a stranger can name anyone as the owner.
+ *
+ * The trust file has one form for the tool, the viewer, the vault and the site: scape-core reads and writes it
+ * (`trustFromJson`, `trustToJson` of its `proof.ts`). This file only gives that form to the tool.
  */
 export type Proof = { bytes: Uint8Array; signatures: ReleaseSignature[] }
 export type ProofJson = { bytes: string; signatures: ReleaseSignature[] }
 
-export type Trust = {
+/** A trust file that scape-core read: each limit checked, each key log verified, one log for each person. */
+export type Trust = CheckedTrust
+export type { TrustFile }
+
+/** The JSON value of a trust file, as `trustToJson` writes it. */
+export type TrustJson = {
   project: string
   branch: string
-  policy: OwnerPolicy
-  logs: Signed[][]
-  checkpoint?: { id: string; sequence: number }
+  policy: Record<string, unknown>
+  logs: SignedJson[][]
+  changes: string[]
+  follow: string[]
+  checkpoint?: WalkCheckpoint
 }
-export type TrustJson = Omit<Trust, 'logs'> & { logs: SignedJson[][] }
 
 export function proofToJson(proof: Proof): ProofJson {
   return { bytes: toBase64(proof.bytes), signatures: proof.signatures.map((s) => ({ ...s })) }
@@ -32,7 +50,7 @@ export function proofFromJson(input: unknown): Proof {
   const p = record(input, ['bytes', 'signatures'])
   return {
     bytes: fromBase64(string(p.bytes, 'bytes', 262144)),
-    signatures: list(p.signatures, 'signatures', 64).map((item) => {
+    signatures: list(p.signatures, 'signatures', MAX_RELEASE_SIGNATURES).map((item) => {
       const s = record(item, ['person', 'key', 'signature'])
       return {
         person: matching(s.person, 'person', PERSON),
@@ -43,37 +61,34 @@ export function proofFromJson(input: unknown): Proof {
   }
 }
 
-export function trustToJson(trust: Trust): TrustJson {
-  return {
-    project: trust.project,
-    branch: trust.branch,
-    policy: trust.policy,
-    logs: trust.logs.map(logToJson),
-    ...(trust.checkpoint ? { checkpoint: { id: trust.checkpoint.id, sequence: trust.checkpoint.sequence } } : {}),
-  }
+/**
+ * The JSON value of a trust file. scape-core writes it and checks the form and each limit, so the tool never
+ * writes a file that a reader refuses for its form or its size. It throws the reason.
+ */
+export function trustToJson(trust: TrustFile): TrustJson {
+  return JSON.parse(trustText(trust)) as TrustJson
 }
 
-export function trustFromJson(input: unknown): Trust {
-  const t = record(input, ['project', 'branch', 'policy', 'logs'], ['checkpoint'])
-  const policy = readPolicy(t.policy)
-  let checkpoint: Trust['checkpoint']
-  if (t.checkpoint !== undefined) {
-    const c = record(t.checkpoint, ['id', 'sequence'])
-    checkpoint = { id: matching(c.id, 'checkpoint id', STATEMENT), sequence: whole(c.sequence, 'sequence', 0) }
-  }
-  const project = string(t.project, 'project', 512)
-  const branch = string(t.branch, 'branch', 512)
-  if (hasControl(project) || hasControl(branch)) throw Error('The project or the branch holds a control character.')
-  return {
-    project,
-    branch,
-    policy,
-    logs: list(t.logs, 'logs', policy.owners.length).map(logFromJson),
-    ...(checkpoint ? { checkpoint } : {}),
-  }
+/**
+ * Reads the text of a trust file with the reader of scape-core: the form and each limit, the first policy (a
+ * policy with a `version` is refused) and its ID, then each key log with `verifyLog`. It throws the reason.
+ */
+export function trustFromJson(text: string): Promise<Trust> {
+  return readTrustText(text)
 }
 
-/** The key logs of a trust file as the release reader takes them: one checked log for each person. */
-export function logsByPerson(states: readonly LogState[]): Map<string, LogState> {
-  return new Map(states.map((state) => [state.person, state]))
+/** The text of the list `follow` (1.5) with its limit: the text of scape-core. */
+export const FOLLOW_FORM = `The list follow is not valid. It holds at most ${MAX_FOLLOW} statement IDs, sorted.`
+
+/**
+ * The list `follow` of `follow.json`, in the form of the trust field: at most 16 statement IDs, sorted. The IDs
+ * are ASCII, so the order of `<` is the order of their UTF-8 bytes.
+ */
+export function followFromJson(input: unknown): string[] {
+  const valid =
+    Array.isArray(input) &&
+    input.length <= MAX_FOLLOW &&
+    input.every((id, i) => typeof id === 'string' && STATEMENT.test(id) && (i === 0 || input[i - 1] < id))
+  if (!valid) throw Error(FOLLOW_FORM)
+  return [...(input as string[])]
 }

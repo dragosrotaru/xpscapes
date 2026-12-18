@@ -140,7 +140,10 @@ function explain(error: unknown) {
   const reason = error instanceof Error ? error.message : ''
   if (reason === 'Manifest digest mismatch.')
     return 'The files have changed. The signature covers the original files. Ask for the original package.'
-  if (reason === 'This release belongs to another project or branch.')
+  if (
+    reason === 'invalid — The release is of another branch.' ||
+    reason === 'invalid — The release is of another project.'
+  )
     return 'This copy belongs to a different branch. Check the address and the branch you selected.'
   if (reason === 'Release rollback. Keep the last accepted release.')
     return 'This copy is older than the one Ben kept. Keep release 1.'

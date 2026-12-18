@@ -6,9 +6,10 @@ import { verifyLog, type LogState } from '../../identity/_domain/keylog.ts'
 import { inception, testKey } from '../../identity/_domain/testing.ts'
 import { policyId, policyProblem, policyRecord, readOwnerPolicy, type PolicyContent } from './policy.ts'
 import { decodeRecord, encodeRecord, recordId, type Value } from './record.ts'
-import { encodeRelease, RELEASE_NAMESPACE, verifyRelease, type OwnerPolicy, type Release } from './release.ts'
+import { encodeRelease, firstSteps, RELEASE_NAMESPACE, verifyRelease, type Release } from './release.ts'
+import type { Checkpoint, Cut, Step } from './rotation.ts'
 
-type Checkpoint = { id: string; sequence: number }
+type StepVector = { version: number; policy: string; rotation: string | null; cut: Cut | null; warnings?: string[] }
 const file = JSON.parse(
   readFileSync(join(import.meta.dirname, '../../../../test-vectors/release-policy-v1.json'), 'utf8'),
 ) as {
@@ -20,13 +21,16 @@ const file = JSON.parse(
     records: Record<string, { record: string; id: string }>
     cases: { name: string; checkpoint: Checkpoint | null; release: string; freshness: string }[]
   }
+  readers: { steps: Record<string, StepVector[]> }
   policyVersions: {
     name: string
     reader: string
+    checkpoint?: Checkpoint
     release: string
     status: string
     reason: string
     freshness?: string
+    need?: unknown[]
   }[]
   keyOrder: {
     records: { name: string; keysInOrder: string[]; record: string; id: string }[]
@@ -62,11 +66,8 @@ describe('the vectors of the ownership policy', () => {
   })
 })
 
-const policyOf = (name: string) => {
-  const vector = file.policies.find((v) => v.name === name)!
-  return { id: vector.id, version: vector.content.version, chain: vector.content.chain }
-}
 const releaseOf = (name: string) => file.releases.find((v) => v.name === name)!
+const ZERO = 'policy1:' + '0'.repeat(64)
 
 describe('the vectors of the release', async () => {
   const device = testKey('sk-ed25519')
@@ -74,12 +75,52 @@ describe('the vectors of the release', async () => {
   if (log.status !== 'valid') throw new Error(log.reason)
   const reader: LogState = log.state
   const logs = new Map([[reader.person, reader]])
+  /** Each policy of a step gets the reader as its only owner. */
+  const own = (step: Omit<Step, 'policy'> & { policy: { id: string; version?: number; chain?: string } }): Step => ({
+    ...step,
+    policy: { ...step.policy, owners: [reader.person], threshold: 1 },
+  })
+  /** The steps of a reader of the file: each step names a policy by its name. */
+  const stepsOf = (name: string): Step[] =>
+    file.readers.steps[name]!.map(({ policy: named, warnings, ...step }) => {
+      const vector = file.policies.find((v) => v.name === named)!
+      const { version, chain } = vector.content
+      return own({
+        ...step,
+        policy: { id: vector.id, ...(version ? { version, chain } : {}) },
+        warnings: warnings ?? [],
+      })
+    })
+  /**
+   * A walk under which the release passes each row before the count: the steps up to its version, and the step of
+   * its version starts at the release when it names a change (else at 0).
+   */
+  const walkOf = (fields: Release): Step[] => {
+    const top = fields.policyVersion ?? 1
+    const first = { id: top === 1 ? fields.policy : ZERO }
+    const steps = firstSteps(own({ version: 1, policy: first, rotation: null, cut: null, warnings: [] }).policy)
+    for (let version = 2; version <= top; version++) {
+      const named = version === top && fields.policyRotation !== undefined
+      const cut = named ? { effectiveAfter: fields.previous, from: fields.sequence } : { effectiveAfter: null, from: 0 }
+      const id = version === top ? fields.policy : ZERO
+      steps.push(
+        own({
+          version,
+          policy: { id, version, chain: ZERO },
+          rotation: named ? fields.policyRotation! : 'stmt1:' + String(version).repeat(64).slice(0, 64),
+          cut,
+          warnings: [],
+        }),
+      )
+    }
+    return steps
+  }
   /** A good signature of a person whom the record does not name: the reader reads the record, and no owner approves. */
-  const check = (record: Uint8Array, policy: Omit<OwnerPolicy, 'owners' | 'threshold'>, checkpoint?: Checkpoint) =>
+  const check = (record: Uint8Array, steps: Step[], checkpoint?: Checkpoint) =>
     verifyRelease(
       record,
       [{ person: reader.person, key: device.publicKey, signature: device.sign(record, RELEASE_NAMESPACE) }],
-      { logs, policy: { ...policy, owners: [reader.person], threshold: 1 }, checkpoint },
+      { logs, steps, ...(checkpoint ? { checkpoint } : {}) },
     )
 
   it('give the record bytes and the ID of each release, and the reader reads each one', async () => {
@@ -87,9 +128,7 @@ describe('the vectors of the release', async () => {
       const record = encodeRelease(vector.fields)
       expect(hex(record), vector.name).toBe(vector.record)
       expect(await recordId('stmt1', record), vector.name).toBe(vector.id)
-      const policy = { id: vector.fields.policy, version: vector.fields.policyVersion }
-      const chain = vector.fields.policyVersion ? { chain: 'policy1:' + '0'.repeat(64) } : {}
-      expect(await check(record, { ...policy, ...chain }), vector.name).toMatchObject({
+      expect(await check(record, walkOf(vector.fields)), vector.name).toMatchObject({
         status: 'invalid',
         reason: '0 of 1 owners approved it.',
         id: vector.id,
@@ -99,7 +138,7 @@ describe('the vectors of the release', async () => {
 
   it('refuse each release in a form that is not canonical', async () => {
     for (const vector of file.refusedReleases) {
-      const result = await check(bytes(vector.record), { id: 'policy1:' + '0'.repeat(64) })
+      const result = await check(bytes(vector.record), stepsOf('first policy'))
       expect(result, vector.name).toMatchObject({ status: 'invalid', reason: vector.reason })
     }
   })
@@ -114,22 +153,29 @@ describe('the vectors of the release', async () => {
     }
     for (const vector of file.freshness.cases) {
       const release = file.freshness.records[vector.release]!
-      const result = await check(bytes(release.record), policyOf('two of two'), vector.checkpoint ?? undefined)
+      const result = await check(bytes(release.record), stepsOf('first policy'), vector.checkpoint ?? undefined)
       expect(result.id, vector.name).toBe(release.id)
       expect(result.freshness, vector.name).toBe(vector.freshness)
     }
   })
 
-  it('compare the version of the policy before its ID', async () => {
+  it('give the answer of a reader with a walk for each row of the version and the cut', async () => {
     for (const vector of file.policyVersions) {
-      const held = vector.reader === 'genesis' ? { id: 'policy1:' + '0'.repeat(64) } : policyOf(vector.reader)
-      const result = await check(bytes(releaseOf(vector.release).record), held)
+      const result = await check(bytes(releaseOf(vector.release).record), stepsOf(vector.reader), vector.checkpoint)
       expect(result, vector.name).toMatchObject({
         status: vector.status,
         reason: vector.reason,
         ...(vector.freshness ? { freshness: vector.freshness } : {}),
       })
+      // A case with no need gives an answer with no need.
+      expect(result.need, vector.name).toEqual(vector.need)
     }
+    // Each reader of the file has a case.
+    for (const name of Object.keys(file.readers.steps))
+      expect(
+        file.policyVersions.some((vector) => vector.reader === name),
+        name,
+      ).toBe(true)
   })
 })
 

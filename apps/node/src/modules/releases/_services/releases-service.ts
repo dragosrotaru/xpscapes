@@ -4,7 +4,7 @@ import { createWriteStream, readFileSync, renameSync, rmSync } from 'node:fs'
 import type { IncomingMessage } from 'node:http'
 import type { LogState } from '@xpscapes/protocol/keylog'
 import type { OwnerPolicy } from '@xpscapes/protocol/release'
-import { verifyRelease } from '@xpscapes/protocol/release'
+import { firstSteps, verifyRelease } from '@xpscapes/protocol/release'
 import { unpack } from '@xpscapes/scape-core/package'
 import { header } from '@xpscapes/scape-core/scape/header'
 import { decodeBase64Strict, HttpError } from '../../../lib/http.ts'
@@ -178,7 +178,7 @@ export class ReleasesService {
       const { logs, wireLogs } = await this.loadPolicyOwnerLogs(policy)
       const check = await verifyRelease(parsed.recordBytes, parsed.signatures, {
         logs,
-        policy,
+        steps: firstSteps(policy),
         ...laterOption,
       })
       baseCheck = check
@@ -216,8 +216,9 @@ export class ReleasesService {
     if (checkpoint) {
       finalCheck = await verifyRelease(parsed.recordBytes, parsed.signatures, {
         logs: matchedLogs,
-        policy: target.policy,
-        checkpoint,
+        steps: firstSteps(target.policy),
+        // The node stores no changes of owners yet: each index entry is under the first policy.
+        checkpoint: { ...checkpoint, rotation: null },
         ...laterOption,
       })
       if (finalCheck.status !== 'verified' || !finalCheck.id || !finalCheck.manifest) {

@@ -329,7 +329,9 @@ describe('xpscapes borrow of a signed release', () => {
     const trust = join(t.dir, 'my-trust.json')
     writeFileSync(
       trust,
-      JSON.stringify(trustToJson({ project, branch, policy, logs: [[{ bytes, signatures: [signature] }]] })),
+      JSON.stringify(
+        trustToJson({ changes: [], follow: [], project, branch, policy, logs: [[{ bytes, signatures: [signature] }]] }),
+      ),
     )
     /** Packs the source, signs a release of it and writes the package and the proof. */
     const release = async (name: string, previous: string | null, sequence: number) => {
@@ -432,7 +434,7 @@ describe('xpscapes borrow of a signed release', () => {
     const other = join(t.dir, 'other-trust.json')
     writeFileSync(other, JSON.stringify({ ...JSON.parse(readFileSync(trust, 'utf8')), project: 'project1:other' }))
     expect(await run(first.file, 'control/glow', '--proof', first.proof, '--trust', other)).toBe(1)
-    expect(errors()).toContain('another project or branch')
+    expect(errors()).toContain('The release is of another project.')
     expect(snapshot(host)).toEqual(before)
   })
 
@@ -461,6 +463,7 @@ describe('xpscapes borrow of a signed release', () => {
       manifest: r1.manifest,
       updatedAt: '2026-12-17T00:00:00.000Z',
       policy: r1.policy,
+      rotation: null,
     })
     const before = snapshot(host)
     expect(await run(r0.file, 'other', '--proof', r0.proof, '--trust', trust)).toBe(1)
@@ -480,6 +483,7 @@ describe('xpscapes borrow of a signed release', () => {
       manifest: r0.manifest,
       updatedAt: '2026-12-17T00:00:00.000Z',
       policy: r0.policy,
+      rotation: null,
     })
     const before = snapshot(host)
     expect(await run(r0.file, 'other', '--proof', r0.proof, '--trust', trust)).toBe(1)
@@ -554,6 +558,7 @@ describe('xpscapes borrow of a signed release', () => {
         manifest: r1.manifest,
         updatedAt: '2026-12-17T00:00:00.000Z',
         policy: r1.policy,
+        rotation: null,
       })
       const before = snapshot(t.dir)
       expect(await fromNode(id, '--node', node.url, '--trust', trust)).toBe(1)

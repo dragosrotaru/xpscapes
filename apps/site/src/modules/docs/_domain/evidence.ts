@@ -17,9 +17,9 @@ export async function checkExample(example: 'original' | 'edit' | 'branch' | 'ro
     branch: example === 'branch' ? 'branch1:river' : sample.trust.branch,
     checkpoint:
       example === 'same'
-        ? { id: sample.id, sequence: 0 }
+        ? { id: sample.id, sequence: 0, rotation: null }
         : example === 'rollback'
-          ? { id: 'stmt1:' + 'a'.repeat(64), sequence: 1 }
+          ? { id: 'stmt1:' + 'a'.repeat(64), sequence: 1, rotation: null }
           : undefined,
   }
   const opened = await openRelease(data, JSON.stringify(sample.proof), JSON.stringify(trust))

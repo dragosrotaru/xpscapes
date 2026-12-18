@@ -21,7 +21,11 @@ export type DynamicReference = Selection & {
 }
 
 export type Reference = StaticReference | DynamicReference
-type Source = { pin: string } | { proof: string; trust: string; saved?: DynamicReference }
+/**
+ * Where a part comes from: a pinned package, or a signed release with the trust of the reader. `later` holds
+ * proofs of later releases of the branch, in any order, as the caller got them (see `openRelease`).
+ */
+type Source = { pin: string } | { proof: string; trust: string; saved?: DynamicReference; later?: readonly string[] }
 const text = new TextEncoder()
 
 /** The largest record file that the reader takes. */
@@ -198,7 +202,13 @@ export async function borrow(data: Bytes, entry: string, from: Source) {
     if (!from.pin) throw Error('Give the expected manifest digest.')
     item = await unpack(data, from.pin)
   } else {
-    const checked = await openRelease(data, from.proof, from.trust)
+    const checked = await openRelease(
+      data,
+      from.proof,
+      from.trust,
+      undefined,
+      from.later === undefined ? undefined : { later: from.later },
+    )
     item = checked.item
     const { project, branch, release } = checked
     link = { mode: '@dynamic', project, branch, release: release.id, sequence: release.sequence }

@@ -1,14 +1,29 @@
 import { createHash } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
-import { verifyLog, type LogState, type Signed } from '../../../deps.ts'
+import {
+  MAX_PROOF,
+  MAX_RECORDS,
+  MAX_TRUST_LOGS,
+  decodeRotation,
+  recordId,
+  verifyLog,
+  type LogState,
+  type OwnerPolicy,
+  type PolicyRotation,
+  type Signed,
+} from '../../../deps.ts'
 import { Failure, EXIT, reason } from '../../shared/_domain/failure.ts'
 import { MANIFEST, POLICY, STATEMENT, matching, record, string, whole } from '../../shared/_domain/shape.ts'
 import { jsonText, privateDir, readJson, writeWhole } from '../../shared/_services/files.ts'
 import { readKeyFile, type KeyFile } from '../_domain/keys.ts'
 import { readConfig, type IdentityConfig } from '../_schemas/config.ts'
 import { logFromJson, logToJson } from '../_schemas/keylog.ts'
+import { plain } from '../../shared/_domain/plain.ts'
+import { logsFromJson, logsToJson } from '../../owners/_schemas/owners-file.ts'
+import { followFromJson } from '../../release/_schemas/proof.ts'
+import { policyId } from '../../scape/_schemas/project.ts'
 
 /**
  * The private folder of a person (`$XPSCAPES_HOME`, or `.xpscapes` in the home folder). It never holds a key
@@ -80,9 +95,10 @@ export function deviceKeys(identity: Identity): KeyFile[] {
 /**
  * The last release that this person accepted for a branch of a project.
  *
- * The file also holds the project, the branch and the ID of the ownership policy. So a file for one project is
- * never read for another one, and a release under another policy never follows a release that the person
- * accepted. The tool and the companion app write each field, and the reader refuses a file with a field missing.
+ * The file also holds the project, the branch, the ID of the ownership policy of the release and the change of
+ * owners that made that policy (`rotation`, or null under the first policy). So a file for one project is never
+ * read for another one. The tool and the companion app write each field, and the reader refuses a file with a
+ * field missing. `checkpointAgrees` checks that `policy` is the policy of the step `rotation`.
  */
 export type Checkpoint = {
   id: string
@@ -92,11 +108,16 @@ export type Checkpoint = {
   project: string
   branch: string
   policy: string
+  rotation: string | null
 }
 
-export const POLICY_CHANGED =
-  'The ownership policy of this project is not the policy of the release that you accepted. ' +
-  'The tool cannot follow a change of owners. If you did not expect a change, do not trust this folder.'
+/**
+ * The text of 1.6 (S7) for a checkpoint whose policy is not the policy of its change of owners: a damaged private
+ * file. `verify --reset` does not apply to it: the person moves it away and accepts a release again.
+ */
+export const checkpointDisagrees = (path: string) =>
+  `The checkpoint ${path} does not agree with the changes of owners. Move it away, then run xpscapes verify ` +
+  '--accept on the last release that you trust.'
 
 /**
  * The folder name of an ID. An ID holds a colon, which is not a safe file name everywhere. An ID that is long, or
@@ -109,8 +130,13 @@ function folderName(id: string): string {
   return encodeURIComponent(id)
 }
 
+/** The private folder of a branch of a project: `releases/<project>/<branch>/`. */
+function branchFolder(home: string, project: string, branch: string): string {
+  return join(home, 'releases', folderName(project), folderName(branch))
+}
+
 export function checkpointFile(home: string, project: string, branch: string): string {
-  return join(home, 'releases', folderName(project), folderName(branch), 'checkpoint.json')
+  return join(branchFolder(home, project, branch), 'checkpoint.json')
 }
 
 export function readCheckpoint(home: string, project: string, branch: string): Checkpoint | undefined {
@@ -126,6 +152,7 @@ export function readCheckpoint(home: string, project: string, branch: string): C
       'project',
       'branch',
       'policy',
+      'rotation',
     ])
     checkpoint = {
       id: matching(c.id, 'id', STATEMENT),
@@ -135,6 +162,7 @@ export function readCheckpoint(home: string, project: string, branch: string): C
       project: string(c.project, 'project', 512),
       branch: string(c.branch, 'branch', 512),
       policy: matching(c.policy, 'policy', POLICY),
+      rotation: c.rotation === null ? null : matching(c.rotation, 'rotation', STATEMENT),
     }
   } catch (error) {
     if (error instanceof Failure) throw error
@@ -145,21 +173,48 @@ export function readCheckpoint(home: string, project: string, branch: string): C
   return checkpoint
 }
 
-/** Refuses a release under another ownership policy than the one of the accepted release. */
-export function samePolicy(stored: Checkpoint | undefined, policy: string): void {
-  if (stored && stored.policy !== policy) throw new Failure(POLICY_CHANGED)
+/**
+ * Refuses a checkpoint whose `policy` is not the policy of the step of its `rotation` (1.6): the first policy
+ * when `rotation` is null, else the next policy of that change of owners in `records` (the raw records that the
+ * reader holds). When the reader holds no change with the ID `rotation` for this project and branch, the
+ * check cannot apply here: the walk then answers that the change is not on the chain that the reader holds
+ * (2.4 step 5), and `verifyRelease` refuses to verify (row 6).
+ */
+export async function checkpointAgrees(
+  home: string,
+  stored: Checkpoint | undefined,
+  first: OwnerPolicy,
+  records: readonly Uint8Array[],
+): Promise<void> {
+  if (!stored) return
+  const disagrees = () => new Failure(checkpointDisagrees(checkpointFile(home, stored.project, stored.branch)))
+  if (stored.rotation === null) {
+    if (stored.policy !== first.id) throw disagrees()
+    return
+  }
+  // At most MAX_RECORDS records: the walk reads no more.
+  for (const bytes of records.slice(0, MAX_RECORDS)) {
+    if ((await recordId('stmt1', bytes)) !== stored.rotation) continue
+    let change: PolicyRotation
+    try {
+      change = decodeRotation(bytes)
+    } catch {
+      continue
+    }
+    if (change.project !== stored.project || change.branch !== stored.branch) continue
+    if (policyId(change.next) !== stored.policy) throw disagrees()
+    return
+  }
 }
 
+/** The form of a checkpoint without the project and the branch, which the file name gives. */
+type Accepted = Omit<Checkpoint, 'project' | 'branch'>
+
 /**
- * Stores the release that the person accepted. The checkpoint only moves forward: an older release, another
- * release with the same number and a release under another policy are refused.
+ * Stores the release that the person accepted. The checkpoint only moves forward: an older release and another
+ * release with the same number are refused. `resetCheckpoint` is the one way back.
  */
-export function writeCheckpoint(
-  home: string,
-  project: string,
-  branch: string,
-  checkpoint: Omit<Checkpoint, 'project' | 'branch'>,
-): void {
+export function writeCheckpoint(home: string, project: string, branch: string, checkpoint: Accepted): void {
   const stored = readCheckpoint(home, project, branch)
   if (stored) {
     if (checkpoint.sequence < stored.sequence)
@@ -170,8 +225,165 @@ export function writeCheckpoint(
       throw new Failure(
         `You accepted another release ${stored.sequence} of this branch already. Two releases with one number are a conflict: ask the owners.`,
       )
-    samePolicy(stored, checkpoint.policy)
   }
+  saveCheckpoint(home, project, branch, checkpoint)
+}
+
+/**
+ * Moves the checkpoint BACK, for `xpscapes verify --reset` only (section 4): to an older release (`to`), or to no
+ * release at all (`null`: the change of owners starts at release 0). The caller checks first that the walk asks
+ * for this reset. It refuses when there is no checkpoint, and a `to` that is not older than the checkpoint.
+ */
+export function resetCheckpoint(home: string, project: string, branch: string, to: Accepted | null): void {
+  const stored = readCheckpoint(home, project, branch)
+  if (!stored) throw new Failure('You accepted no release of this branch. There is nothing to go back from.')
+  if (to === null) {
+    rmSync(checkpointFile(home, project, branch), { force: true })
+    return
+  }
+  if (to.sequence >= stored.sequence)
+    throw new Failure(
+      `A reset goes back to an older release. You accepted release ${stored.sequence}, and release ${to.sequence} is not older.`,
+    )
+  saveCheckpoint(home, project, branch, to)
+}
+
+function saveCheckpoint(home: string, project: string, branch: string, checkpoint: Accepted): void {
+  const { id, sequence, manifest, updatedAt, policy, rotation } = checkpoint
   privateDir(home)
-  writeWhole(checkpointFile(home, project, branch), jsonText({ ...checkpoint, project, branch }))
+  writeWhole(
+    checkpointFile(home, project, branch),
+    jsonText({ id, sequence, manifest, updatedAt, project, branch, policy, rotation }),
+  )
+}
+
+/** `follow.json` and `logs.json` are at most 2 MiB: the logs of `logs.json` go into a trust file of that limit. */
+const MAX_BRANCH_FILE = MAX_PROOF
+
+export function followFile(home: string, project: string, branch: string): string {
+  return join(branchFolder(home, project, branch), 'follow.json')
+}
+
+/**
+ * The changes or resolves that the person chose at a conflict for this branch (L3): `{ "follow": [STMT] }`, the
+ * form of the trust field `follow`. No file gives []. Only `xpscapes owners follow` writes it.
+ */
+export function readFollow(home: string, project: string, branch: string): string[] {
+  const path = followFile(home, project, branch)
+  if (!existsSync(path)) return []
+  try {
+    return followFromJson(record(readJson(path, MAX_BRANCH_FILE, 'follow file'), ['follow']).follow)
+  } catch (error) {
+    if (error instanceof Failure) throw error
+    throw new Failure(`The follow file ${path} cannot be read: ${reason(error)}`)
+  }
+}
+
+export function writeFollow(home: string, project: string, branch: string, follow: readonly string[]): void {
+  const checked = followFromJson([...follow])
+  privateDir(home)
+  writeWhole(followFile(home, project, branch), jsonText({ follow: checked }))
+}
+
+/** `anchored.json` of a branch (1.6): what `xpscapes owners approve` anchored on this machine. */
+export function anchoredFile(home: string, project: string, branch: string): string {
+  return join(branchFolder(home, project, branch), 'anchored.json')
+}
+
+/** Writes the own key log, as `xpscapes rotate` and `xpscapes owners approve` do after the recovery key signed. */
+export function saveKeyLog(home: string, log: readonly Signed[]): void {
+  writeWhole(identityFiles(home).keylog, jsonText(logToJson(log)))
+}
+
+export function branchLogsFile(home: string, project: string, branch: string): string {
+  return join(branchFolder(home, project, branch), 'logs.json')
+}
+
+/**
+ * The key logs that this person accepted for this branch (L1): `{ "logs": [...] }`, at most 64 logs, one for
+ * each person, each one valid. `verify --accept` writes the merged log of each person on the accepted path. The
+ * logs are TRUSTED for this branch (2.6). No file gives none.
+ */
+export async function readBranchLogs(
+  home: string,
+  project: string,
+  branch: string,
+): Promise<{ log: Signed[]; state: LogState }[]> {
+  return readLogsAt(branchLogsFile(home, project, branch))
+}
+
+async function readLogsAt(path: string): Promise<{ log: Signed[]; state: LogState }[]> {
+  if (!existsSync(path)) return []
+  let logs: Signed[][]
+  try {
+    logs = logsFromJson(record(readJson(path, MAX_BRANCH_FILE, 'key logs file'), ['logs']).logs, MAX_TRUST_LOGS)
+  } catch (error) {
+    if (error instanceof Failure) throw error
+    throw new Failure(`The key logs file ${path} cannot be read: ${reason(error)}`)
+  }
+  const out: { log: Signed[]; state: LogState }[] = []
+  for (const log of logs) {
+    const result = await verifyLog(log)
+    if (result.status !== 'valid')
+      throw new Failure(`A key log in ${path} is not valid at entry ${result.at}: ${plain(result.reason)}`)
+    if (out.some((item) => item.state.person === result.state.person))
+      throw new Failure(`The key logs file ${path} holds two key logs of ${result.state.person}.`)
+    out.push({ log, state: result.state })
+  }
+  return out
+}
+
+export function writeBranchLogs(
+  home: string,
+  project: string,
+  branch: string,
+  logs: readonly (readonly Signed[])[],
+): void {
+  privateDir(home)
+  writeLogsAt(branchLogsFile(home, project, branch), logs)
+}
+
+function writeLogsAt(path: string, logs: readonly (readonly Signed[])[]): void {
+  const json = { logs: logsToJson(logs) }
+  logsFromJson(json.logs, MAX_TRUST_LOGS)
+  const text = jsonText(json)
+  if (text.length > MAX_BRANCH_FILE) throw new Failure('The key logs of this branch are larger than 2 MiB.')
+  writeWhole(path, text)
+}
+
+/** At most this number of branch folders is read for `contact add --replace`. */
+const MAX_BRANCH_FOLDERS = 4096
+
+/**
+ * Puts `log` in place of the copy of its person in each `logs.json` of the private folder that holds one
+ * (`xpscapes contact add --replace`, section 4). The caller checked the head with the person. It gives the number
+ * of files that changed. Worst case: 4 096 files of 64 logs each.
+ */
+export async function replaceBranchLogs(home: string, person: string, log: readonly Signed[]): Promise<number> {
+  const top = join(home, 'releases')
+  if (!existsSync(top)) return 0
+  const paths: string[] = []
+  for (const project of readdirSync(top, { withFileTypes: true })) {
+    if (!project.isDirectory()) continue
+    for (const branch of readdirSync(join(top, project.name), { withFileTypes: true })) {
+      if (!branch.isDirectory()) continue
+      const path = join(top, project.name, branch.name, 'logs.json')
+      if (existsSync(path)) paths.push(path)
+      if (paths.length > MAX_BRANCH_FOLDERS)
+        throw new Failure(
+          `The private folder holds more than ${MAX_BRANCH_FOLDERS} files logs.json. This is the limit.`,
+        )
+    }
+  }
+  let changed = 0
+  for (const path of paths) {
+    const held = await readLogsAt(path)
+    if (!held.some((item) => item.state.person === person)) continue
+    writeLogsAt(
+      path,
+      held.map((item) => (item.state.person === person ? log : item.log)),
+    )
+    changed++
+  }
+  return changed
 }

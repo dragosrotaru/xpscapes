@@ -1,6 +1,6 @@
 # The xpscapes tool
 
-`xpscapes` is the command-line tool for a person who makes a Scape. It works on a Scape folder that is outside this repository. It makes your identity from your keys, starts a Scape, plays it while you edit, borrows an expression, and packs, signs, verifies and publishes a release. Code: [`tooling/cli/`](../../tooling/cli/). The terms: [docs/concept.md](../concept.md).
+`xpscapes` is the command-line tool for a person who makes a Scape. It works on a Scape folder that is outside this repository. It makes your identity from your keys, starts a Scape, plays it while you edit, borrows an expression, packs, signs, verifies and publishes a release, and changes the owners of a project. Code: [`tooling/cli/`](../../tooling/cli/). The terms: [docs/concept.md](../concept.md).
 
 Each command explains its options: run `xpscapes <command> --help`. This guide gives the order of the work and the facts that the help texts do not hold.
 
@@ -74,7 +74,7 @@ xpscapes rotate --with ~/.ssh/recovery --key ~/.ssh/new_sk --pq ~/.ssh/xpscapes_
 
 From then on a reader with your new key log refuses each statement of a removed device unless the entry keeps it. This is also true for an old release. So a thief of the device cannot sign in your name with an old date. A reader with your old key log does not know of the change.
 
-A kept release also keeps each release before it in its chain: each release names the ID of the release before it, and the ID is a hash of its bytes. `verify` and `sign --proof` read the other proof files in the folder of the proof (`*.proof.json`, plain files only, at most 10,000). They give the check the chain from the release to each later release that a key log of the reader keeps. A side chain that someone adds to the folder does not hide that chain. So a reader with your `releases` folder verifies an old release after a device change with no extra option. A copy of one proof alone in another folder does not prove the chain. Then the reader refuses an old release that only a later release keeps. `verify` says that the proof names a key that its owner removed later, and that the proofs of the later releases must be in the folder of the proof.
+A kept release also keeps each release before it in its chain: each release names the ID of the release before it, and the ID is a hash of its bytes. `verify` and `sign --proof` read the other proof files in the folder of the proof (`*.proof.json`, plain files only, at most 4,096 files and 64 MiB). They give the check the proofs of the later releases of the branch in any order, at most 1,024 (the releases right after this one) and at most 32 MiB together, and the check finds the chain from the release to each later release that a key log of the reader keeps. A kept release more than 1,024 releases later does not keep the release. A side chain that someone adds to the folder does not hide that chain. The check refuses proofs that hold more than 16 chains to a kept release. So a reader with your `releases` folder verifies an old release after a device change with no extra option. A copy of one proof alone in another folder does not prove the chain. Then the reader refuses an old release that only a later release keeps. `verify` says that the proof names a key that its owner removed later, and that the proofs of the later releases must be in the folder of the proof.
 
 The command sends the new key log to each node of your identity, and to each node that you name with `--node`. A node then stops to accept the removed device at once. `--offline` sends nothing. `xpscapes rotate --send --node <address>` sends the key log that you have, and changes nothing. Give the file `identity/keylog.json` of your private folder to each person who checks your releases.
 
@@ -90,7 +90,8 @@ xpscapes contact list
 
 1. Get the ID of the person on a channel that you trust, for example in person. The ID is the hash of the first entry of the key log. So a file or a node cannot give you the key log of another person under that ID.
 2. A key log file is the file `identity/keylog.json` of the private folder of the person.
-3. When a contact changes their keys, run `xpscapes contact add` again with their new key log. The command needs no ID then. It takes only a key log that continues the one that you hold. It refuses an older key log, and it refuses a key log that does not agree with yours.
+3. When a contact changes their keys, run `xpscapes contact add` again with their new key log. The command needs no ID then. It takes only a key log that continues the one that you hold. It refuses an older key log, and it refuses a key log that does not agree with yours. To replace such a key log, see [A second copy of a key log](#a-second-copy-of-a-key-log).
+4. Each form of `contact add` prints the head of the key log (the ID of its last entry) and the number of entries. Compare the head with the person on a channel that you trust. When a new entry approves a change of owners, the command prints `Approves: <ID of the record>`.
 
 ## Start a Scape
 
@@ -105,7 +106,7 @@ xpscapes dev
 | `scape.pal`     | The title, the language and the capabilities.                                          |
 | `content/`      | The entries (`.pal`) and the media. The player reads this folder.                      |
 | `statements/`   | Public records, such as the record of a borrowed expression.                           |
-| `xpscapes.json` | The project ID, the branch ID, the repository name and the ownership policy.           |
+| `xpscapes.json` | The project ID, the branch ID, the repository name and the first ownership policy.     |
 | `releases/`     | The packages and the proofs that `pack` and `sign` write. Git ignores the packages.    |
 
 A package holds `scape.pal`, the playable files in `content/` and the records in `statements/`. Nothing else travels: no notes, no project file, no hidden file, no file behind a symbolic link.
@@ -181,9 +182,9 @@ xpscapes publish releases/<name>.scape --proof releases/<name>.proof.json --node
 The Scape folder must be the top folder of its own Git repository. A release names a commit of the whole repository, and a push sends the whole repository.
 
 1. `sign` packs the folder, names the last commit as the source, and shows what you approve. Then each key that the release needs signs one time. It compares each packed file with the commit, so it also finds a file that Git ignores. The first `sign` writes the ownership policy into `xpscapes.json`. Commit that file.
-2. `verify` gives one of three answers: verified, invalid, cannot verify. Freshness is a separate answer. After a release that you accepted, the command takes `same`, `next` and `resolved` (the next release that ends a conflict and names the release that you accepted). It refuses `jump` (the release skips releases), `fork` (the release follows another release), `rollback` and `conflict`. A release under a newer version of the ownership policy, or a policy that needs attested keys, gives cannot verify. In the folder of a project that you own, the command uses `xpscapes.json`, your key log and the key logs of your contacts. In any other folder, give your own trust file with `--trust`.
-3. `--accept` stores this release as the last one that you accepted. The next `sign` then makes the release after it. The stored release only moves forward: an older release, a second release with the same number, a release that skips releases, a release that follows another release and a release under other owners are refused.
-4. `publish` checks the release again before it sends anything. Then it asks the node for its address, its protocol and its limits. The node must give the address that you gave with `--node`. The command sends your key log, requests the repository and pushes the signed source. It presents the proof to get an upload ticket for that package. It checks the manifest ID, uploads the package with the ticket and asks the node to publish the release. When the node holds the release already, it sends nothing. The push goes to the Git branch that the node holds for the repository. At the end the command reads the release and the proof back from the node, checks the approvals of that proof, and stores the same checkpoint as `--accept`. `--dry-run` asks the node only for its address and its limits. It shows what the command would send, and sends nothing of yours.
+2. `verify` gives one of three answers: verified, invalid, cannot verify. Freshness is a separate answer. After a release that you accepted, the command takes `same`, `next` and `resolved` (the next release that ends a conflict and names the release that you accepted). It refuses `jump` (the release skips releases), `fork` (the release follows another release), `rollback` and `conflict`. A release under a version of the ownership policy that this computer does not know gives cannot verify: the computer needs the change of owners to that version first. A policy that needs attested keys also gives cannot verify. In the folder of a project that you own, the command uses `xpscapes.json`, the changes of owners in `releases/`, your key log, the key logs of your contacts and the key logs that you accepted for the branch. In any other folder, give your own trust file with `--trust`.
+3. `--accept` stores this release as the last one that you accepted. The next `sign` then makes the release after it. The stored release only moves forward: an older release, a second release with the same number, a release that skips releases and a release that follows another release are refused. After a change of owners, `verify --reset` is the one way back. See [Change the owners](#change-the-owners).
+4. `publish` checks the release again before it sends anything. Then it asks the node for its address, its protocol and its limits. The node must give the address that you gave with `--node`. The command sends your key log and the key logs of the other owners, requests the repository, sends the owners files that the node does not hold (see [After the change](#after-the-change)) and pushes the signed source. It presents the proof to get an upload ticket for that package. It checks the manifest ID, uploads the package with the ticket and asks the node to publish the release. When the node holds the release already, it sends nothing. The push goes to the Git branch that the node holds for the repository. At the end the command reads the release and the proof back from the node, checks the approvals of that proof, and stores the same checkpoint as `--accept`. `--dry-run` asks the node only for its address and its limits. It shows what the command would send, and sends nothing of yours.
 
 For a project with two owners, the author gives `--owner <person>` before the first release and `--with <person>` on each release. The second owner runs `xpscapes sign --proof <file> --package <file>` in a copy of the project and adds an approval to the same bytes. This form prints the same list of changes for the package that it gets. When the old files are not on this computer, it prints a warning and each file of the package, and it goes on. It refuses `--allow-unlisted`. Each owner adds the other one with `xpscapes contact add`. Each owner runs `xpscapes verify` with `--accept` on each complete release. An owner who skips one cannot approve the release after it.
 
@@ -207,6 +208,175 @@ Before a key signs, `sign` prints on stderr one line for each file that was adde
 - **`--json`** adds `changes`: `[{ "path": "content/tempo.pal", "change": "changed", "marks": ["label claude"] }]`. `changes` is null when the old files are not on this computer.
 - **A mark of the release.** After it writes the package and the proof, `sign` adds a `release` record to the history. When it cannot, it prints a warning that starts with `Warning: the history in .scape-live/ has no mark of this release`. The release is complete all the same.
 
+## Change the owners
+
+`xpscapes owners` adds an owner, removes an owner, or changes the threshold or the key types that a release needs. Each change of owners is for one branch. The owners of the policy before the change approve it in their key logs, with their recovery keys. Each new owner joins it with their devices. `xpscapes.json` keeps the first policy of the project for ever. Each change is a file `releases/owners-v<version>-<12 hex>.json` in the Scape folder, and Git carries it to the other owners. Each reader starts at the first policy and goes through each change in order. The rules for other programs are in [the contract of a change of owners](../packages/protocol/policy-change.md).
+
+The words in this section have one meaning each:
+
+- An **owner** is a person in the ownership policy of a version. The owners of the policy before a change are the owners who approve it.
+- To **approve** is to add one entry to your key log that names the ID of the record. Only your recovery key can sign that entry.
+- To **join** is to sign the change with your devices as a new owner. A join approves nothing.
+- A **resolve record** decides one version: it keeps one change, or it drops changes. To **drop** a change is to end it with a resolve record, or to delete its file.
+- To **follow** a change is to choose one of two changes (or two resolve records) of one version for this computer.
+- A **trusted** copy of a key log is a copy that no program and no node can change: your own key log, your contacts, the key logs that you accepted for a branch, and the key logs of your trust file. An **offered** copy comes from an owners file or from a node. The records of the owners files and of a node are offered too: the tool takes one only when it decodes for the project and the branch, and the walk checks it.
+
+### Before you start
+
+- Keep the threshold below the number of owners. When each owner must sign each release, one lost recovery key stops each later change of owners. `propose` asks for `--all-must-sign` before it makes such a policy.
+- When one owner is enough to sign (1 of n), an owner whom a change removes, and who did not approve it, can make a rival change later. Then each reader stops until its person chooses one change with `xpscapes owners follow`.
+- Your first approval for a version is final. Your approval of another change for that version counts only after a resolve record drops the first change, and the owners before and the owners after the first change approve that resolve record. `owners approve` takes such an approval only from an owner of the policy before, so a change that adds a new owner can make your first approval final for ever.
+- `approve` uses your recovery key. Without `--recovery`, the new entry names the same recovery key again. After you change to a new recovery key, destroy the old one. A person who finds the old key can make a second copy of your key log for each reader that does not have you as a contact.
+- Add each owner as a contact, and ask each owner to add you.
+- Keep your key log on one computer. Two computers that each add an entry make two copies of your key log that differ.
+- Each owner after the change needs a device of each key type that the next policy needs. `propose` refuses the change otherwise.
+- A new owner runs `xpscapes verify --accept` on the last release before their first `sign`.
+- A key log holds at most 128 entries for all your projects. Each `approve` adds one entry. One entry can approve up to 64 records. `approve` refuses when your key log holds 126 entries: keep the last entries to replace a lost device.
+- Run `xpscapes verify --accept` on the last release before you propose a change. The change starts at the release after the last release that you accepted.
+- Make no release while a change is open. A release after the start of the change makes the change stale.
+- Propose, join and approve the change of each branch in the Scape folder of that branch. One folder is one branch.
+- Make the first release under the new owners soon. That release names the change, so a reader that does not hold the change yet asks for it.
+
+### The steps
+
+```sh
+xpscapes owners propose --add keylog1:<ID of C> --dry-run
+xpscapes owners propose --add keylog1:<ID of C>
+xpscapes owners join releases/owners-v2-<12 hex>.json
+xpscapes owners approve releases/owners-v2-<12 hex>.json --with /path/to/recovery --dry-run
+xpscapes owners approve releases/owners-v2-<12 hex>.json --with /path/to/recovery
+xpscapes owners
+```
+
+1. An owner of the policy now proposes the change. `--add <ID>` adds a new owner, who must be one of your contacts. `--remove <ID>` removes an owner. `--threshold <n>` sets the number of owners who must sign each release; the default is the threshold now. `--require-suite <type>` adds a key type that each release needs, and `--no-required-suites` removes each one. `--all-must-sign` accepts a threshold that equals the number of owners. The command writes `releases/owners-v<version>-<12 hex>.json`. Nothing signs. `--dry-run` writes nothing.
+2. Commit the file and push it, or send it to the new owners. Pull before each step, so that each person adds to the newest file.
+3. Each new owner runs `xpscapes owners join <file>` in their copy of the Scape folder. Each device that the change needs signs it one time: one device for each key type of the key log of the new owner and of the next policy. `--key <path>` names a device. A hardware key asks for a touch, and a hybrid key file asks for its passphrase. The command writes the signatures and the key log of the new owner into the file. Then the new owner commits the file or sends it back.
+4. Each owner of the policy before runs `xpscapes owners approve <file> --with <recovery key>` after each new owner joined. The recovery key signs one new entry of your key log. The entry approves each record of the files that you give, so one touch approves several files. Your devices do not change. The command writes your key log, writes it also into each file, notes the record in `releases/<project>/<branch>/anchored.json` of your private folder, and sends your key log to your nodes. `--recovery <public key file>` names a new recovery key for the entry after this one. `--offline` asks no node and sends nothing.
+5. When the approvals reach the threshold of the policy before, the change is in force. `xpscapes owners` (the same as `xpscapes owners status`) shows the owners of each version, each open change, who joined, who approved, who must still approve, the copies of key logs that differ, two changes of one version, each change that you follow (`followed` or `not used`), a last accepted release that a change made stale (with the line of `xpscapes verify --reset`), and the next command. It signs and writes nothing. Its exit code is 0 when the owners are known, 1 for two changes of one version or a record that is not valid, and 3 when it needs more records or key logs.
+
+Two checks run first. Each one refuses with nothing signed and nothing written.
+
+- **The last release.** `propose` and `approve` compare the start of the change with your last accepted release, the newest proof in `releases/` and the last release on each node of your identity and of `--node`. When they differ, the command prints `Your last accepted release is <C>, the folder has <N>.` (or the node) and asks you to run `xpscapes verify --accept` on the last release. It reads the sizes of the proofs in `releases/` first: it refuses more than 4,096 proof files or more than 64 MiB of them together before it reads one, and it compares the proofs with the highest release numbers. `--offline` skips the nodes and prints a warning.
+- **Your own key log.** `approve` compares your key log with the copies on your nodes and in the owners files. A newer copy elsewhere gives `Your key log has a newer entry on <node>. Fetch it first: xpscapes rotate --fetch <node>.`
+
+A Git merge of two versions of one owners file can stop with conflict marks. Then `join` and `approve` refuse and print `Git could not merge <file>. Take the other side: git checkout --theirs <file>. Then run this command again.` Run the command again: an owner who approved already gets `You approved this change already.`, with no touch, and the command writes the file again.
+
+### The common cases
+
+A touch is one signature of a hardware key. The cases assume one hardware key, an optional hybrid key file and one hardware recovery key for each person. The end-to-end test of `xpscapes owners` counts these touches.
+
+| Case                                        | Steps                                                                                | Touches of the change | With the first release and `publish` |
+| ------------------------------------------- | ------------------------------------------------------------------------------------ | --------------------- | ------------------------------------ |
+| A, the only owner, adds B (1 of A, B)       | A `propose --add B`, B `join`, A `approve`                                           | 2                     | 4                                    |
+| A, the only owner, adds B (2 of A, B)       | A `propose --add B --all-must-sign`, B `join`, A `approve`                           | 2                     | 5                                    |
+| A and B (2 of 2) replace B with C           | A `propose --add C --remove B --all-must-sign`, C `join`, A `approve`, B `approve`   | 3                     | 6                                    |
+| A and B (1 of 2) go to 2 of 2, A alone      | A `propose --all-must-sign`, A `approve`                                             | 1                     | 4                                    |
+| A and B (2 of 2) go to 1 of 2               | A `propose --threshold 1`, A `approve`, B `approve`                                  | 2                     |                                      |
+| A, the only owner, gives the project to C   | A `propose --add C --remove A`, C `join`, A `approve`                                | 2                     | 4                                    |
+
+A change costs one touch for each approval (the threshold of the policy before) and one touch for each hardware key type of each new owner. The first release after it costs one touch for each signature and one for `publish`. In the third case: C runs `verify --accept` on the last release (no touch), A signs (1), C adds an approval with `sign --proof` (1), and `publish` signs the push (1). A choice with `owners follow` and `verify --reset` cost no touch. In the last case, a later rival change of A never counts: A approved this change first for version 2. C runs `xpscapes owners` to see that the approval of A counts before C signs a release.
+
+### What each owner sees before a key signs
+
+`join` and `approve` print the change in plain words on stderr, then the key signs. For example:
+
+```text
+Change of owners for project project1:<hex>, branch branch1:main
+  Version 1 → 2. It starts at release 13, after release 12 (stmt1:4f2a…).
+  Owners before: 2 of A, B          Owners after: 2 of A, C
+  B is no longer an owner. C is a new owner. C joined: yes.
+  Approved so far: 0 of 2.   Warning: Each owner must sign each release. One lost recovery key locks the owners for ever.
+This adds one entry to your key log. Your devices do not change. Your recovery key stays the same.
+```
+
+- A name is the name of a contact. A person who is no contact shows as an ID.
+- `joined: yes.` shows only when the joins of the new owner pass the checks of the protocol. Else the line shows `joined: no.` and the reason in one line.
+- `Approved so far` counts the owners of the policy before whose approval counts now.
+- The first warning is on the line `Approved so far`. Each other warning gets a line of its own. A warning says that fewer owners must sign each release, that the policy no longer needs a key type, that each owner must sign each release, or that removed owners can make a rival change later.
+- `join` ends with `This shows that you take part. Only the owners before can approve the change.`
+- With `--recovery`, the last line is `Your recovery key changes to the keys of --recovery.`
+
+`approve` refuses a change that is not complete: a new owner who did not join yet, a change that does not come after the last accepted release, a second approval of yours for one version, and two changes of one version in the files of one command. `propose` refuses when an open change has its approvals already, when the next policy is the same, and when the change with the joins of each new owner cannot fit in 64 KiB. It warns when an open change has fewer approvals: `This makes a rival change. If both reach the threshold, every reader stops.`
+
+### When something goes wrong
+
+#### An owner stops in the middle
+
+Drop the change:
+
+```sh
+xpscapes owners drop releases/owners-v2-<12 hex>.json
+```
+
+When no owner of the policy before approved the change and no Git commit holds its file, the command deletes the file. It reads the newest key logs of the owners from the nodes and from the owners files to know this. Else it writes a resolve record `releases/owners-v<version>-resolve-<12 hex>.json` that drops the change. Nothing signs. Then the owners of the policy before approve the resolve record with `xpscapes owners approve`. A reader also needs the approvals of the owners after the dropped change when that change is valid. An owner who approved the dropped change can approve a new change for that version only when the owners after the dropped change approved the resolve record too, also when that change was never valid. `owners approve` takes the approval of a resolve record only from an owner of the policy before, and only for the version after the last version in force: it cannot drop a change that is in force. After the resolve record has its approvals, propose the change again, and each owner can approve the new change.
+
+`drop` takes the ID of the change (`stmt1:...`) when the file is gone: it reads the IDs that you approved on this computer. `--keep <file>` keeps one change of the version and drops each other change of that version.
+
+When you approved another change for the version first, `approve` refuses: `You approved another change of owners for version <n>: <id>. Only your first approval counts. Drop it first: xpscapes owners drop <file or id>.` When a resolve record that drops it does not have its approvals yet, the text names the owners who must still approve it.
+
+#### Two changes for one version
+
+Two changes of one version can each get their approvals, for example from two owners in different folders. Then each reader stops. `xpscapes owners` and `xpscapes verify` print the two changes and exit with 1. `verify` prints `conflict:` and the text of the walk, then one line for each change with where it came from: an owners file, a node or the trust file. No release under either change verifies until then. There are two ways out:
+
+1. One resolve record keeps one change: `xpscapes owners drop <file of the other change> --keep <file of the change to keep>`. The owners of the policy before, the owners after the kept change and the owners after the dropped change approve it. `xpscapes owners approve` takes these approvals only from owners of the policy before. Commit it. This ends the stop for each reader that gets the resolve record.
+2. Each person chooses for their own computer:
+
+   ```sh
+   xpscapes owners follow stmt1:<ID of the change>
+   xpscapes owners follow --none 3
+   ```
+
+   Before it writes, `follow` prints each change: where it came from, the owners after it, who approved it, where it starts, and the release that you accepted under it. Ask the person who gave you the Scape, or an owner who approved one of the changes, on a channel that you trust. The choice goes into `releases/<project>/<branch>/follow.json` of your private folder. `--none <version>` removes each choice of that version. `--trust <file>` makes the choice for the project and the branch of a trust file, with no Scape folder. A choice never makes a change valid, and no command makes a choice for you. When you accepted a release under the other change, run `xpscapes verify --reset` after the choice.
+
+#### `verify` asks you to go back
+
+`verify` prints `Run xpscapes verify --reset` in two cases:
+
+- You accepted a release under the policy before, at or after the start of a change. The text is `This reader accepted release <n> under the policy before, but the owners changed the policy at release <from>. ...`.
+- A resolve record drops the change that you accepted, you follow another change, or the change that you accepted no longer counts.
+
+```sh
+xpscapes verify --reset
+xpscapes verify --reset --trust my-trust.json
+```
+
+The command prints the releases that stop being valid on this computer. Then it moves your last accepted release back to the release before the change. It needs the proof of that release in `releases/`. When the change starts at release 0, the command removes the last accepted release of the branch. It does not change `follow.json` or a trust file. When your trust file names a later release as the last accepted release, the command asks you to make the trust file again. No key signs. In any other case it changes nothing and prints `The changes of owners do not ask you to go back.`, the text of the walk when it has no valid answer, and `Nothing changed.`
+
+#### A second copy of a key log
+
+One person has one key log. Two copies that differ come from a recovery key that someone used twice: a thief of the key, or the person on two computers. The tool keeps the trusted copy and takes an offered copy only when it continues the trusted copy. It prints one of these warnings:
+
+- `You hold a copy of the key log of <name> (...). Another copy from <source> differs from entry <n>. You keep your copy; you need not do anything. ...` Your copy counts. If you own a project with this person, tell its owners.
+- `You got two newer copies of the key log of <name> that differ from entry <n> (...). You keep entries 0 to <n - 1>.`
+- `You got two copies of the key log of <name> that differ from entry <n>: ...` You hold no trusted copy, so the person has no key log on this computer. A check where that person counts gives cannot verify. Remove the owners file that does not belong (`xpscapes doctor` lists it), or add the person as a contact.
+
+To replace the copy of a contact, ask the person for the head of their key log on a channel that you trust. Then:
+
+```sh
+xpscapes contact add their-keylog.json --person keylog1:<their ID> --replace --head keylog1:<head entry ID>
+```
+
+The command prints both copies from the first entry that differs. It replaces the contact and the copy of the person in each `logs.json` of your private folder. This is the one way to change a trusted copy.
+
+When your own key log differs from the copy on your nodes, `approve` refuses with `Another copy of your key log differs from entry <n>, and the nodes keep that copy. ...`. Take the copy of the node:
+
+```sh
+xpscapes rotate --fetch https://node.example.org
+```
+
+The command takes the copy of the node when it continues your copy or differs from it. It lists each entry of this computer that is lost and the records that the entry approved. Approve those changes again. It signs nothing. It refuses an older copy and a copy of another person.
+
+### After the change
+
+- **`sign`** starts at the first policy in `xpscapes.json` and goes through the changes in `releases/`. The owners of the last version sign. The first release under a new version names the change of owners. When a change is open, `sign` prints `Warning: A change of owners is open: <file>. This release makes it stale.` and signs. Each person whose last accepted release comes before the release after which the last change starts gets `Run xpscapes verify --accept on release <n> (<id>) first.` A person who accepted a release under the policy before, at or after the start of a later change, gets the text of [`verify` asks you to go back](#verify-asks-you-to-go-back).
+- **`sign --proof`** checks the approval with the owners of the version of the release.
+- **`verify`** prints `Owners changed: version 1 → 2 at release 13.` for each change, and each warning of the changes. A refusal of your own folder uses the owners of the last version, so a new owner checks in their own folder. When the check needs a record or a key log, `verify` exits with 3 and prints one line for each need, with the name of a contact and a command: `Run git pull in the Scape folder, or xpscapes contact add <file>.` When the walk through the changes has needs and the project names a repository, `verify` asks the first node of your identity one time for the changes of owners of the branch, also when the release verifies. The records and the key logs of the node are offered. When the tool did not take offered records, `verify` prints `This computer did not take <n> offered records of changes of owners: a copy of a record that it holds already, no change of owners of this project and branch, or the limits of a trust file leave it out.` When it did not take offered key logs, it adds `This computer did not take <n> offered key logs: they cannot be read, or the limits of a trust file leave them out.` When you accepted a release under the policy before, at or after the start of a later change, `verify` prints `invalid:` and the text of [`verify` asks you to go back](#verify-asks-you-to-go-back), and exits with 1.
+- **`verify --trust`** starts at the first policy of the trust file. A trust file holds `project`, `branch`, `policy` (the first policy), `logs`, `changes` (the changes and resolve records of the branch, in base64), `follow` and an optional `checkpoint`. The logs of the trust file are trusted after your own key log, your contacts and `logs.json`. The command also reads the owners files of the Scape folder of the proof when its `xpscapes.json` names the same project and branch. The choices of the trust file and of `follow.json` count together. When they choose different changes, the command refuses: `Your trust file follows <Y> and this computer follows <X>. ...`.
+- **`verify --accept`** stores the release with its policy and the change of owners that made the policy. It writes `releases/<project>/<branch>/logs.json` with the key log of each owner of the versions up to the release: these copies are trusted for the branch from then on. It updates each contact whose key log is newer and prints `Updated the key log of <name>: <n> entries.` It adds no contact: for a person who is no contact it prints the `xpscapes contact add` command. `verify` without `--accept` writes nothing.
+- **`publish`** checks that you are an owner of the last version. It sends the key log of each owner of the versions up to the release, then the owners files of those versions that the node does not hold: the changes of the path, the resolve records, and each change that a resolve record drops. It sends them version by version, and in one version first the resolve records, then the changes that they drop, then the change of the path. It sends no open change and no rival that does not count. Then it pushes the source and sends the release. A node answers 201 when it stores a file and 200 when it holds it already. A refusal stops the command with the plain text of the node: 422 with the needs, 409 for a release after the start of the change, 403 for a record that is not valid. The node of this repository does not store each of these files yet, and it refuses a release under a version after the first policy: see [the node](../packages/protocol/policy-change.md#the-node).
+- **`borrow --trust`** uses the same trust as `verify --trust`, with `follow.json`. It reads no owners file and asks no node.
+- **`doctor`** checks the owners files, the copies of key logs that differ, the walk through the changes, an open change, a stale change, a choice in `follow.json` that is not used, the entries left in your key log and each approval that used a recovery key file: `This approval used a key file: no touch proved it.`
+
 ## Let an agent propose a draft
 
 ```sh
@@ -224,20 +394,20 @@ You sign the grant with your hardware key. The agent signs each draft with its k
 - **A hybrid key file does not prove that a person signed.** Only the hardware key does. The hybrid key adds a post-quantum signature to the same bytes.
 - **The two hybrid key types do not mix.** OpenSSH 10.5 writes `ssh-mldsa44-ed25519@openssh.com`. OpenSSH 10.6 writes `ssh-mldsa44-ed25519` and cannot read the older type. The tool takes the type from the `.pub` file. All owners of one policy need the same type.
 - **A release names a commit, and the commit is only a pointer.** A reader trusts the manifest digest of the package. `sign` refuses packed files that differ from the commit, so that the pointer leads to the right source.
-- **The policy ID is the hash of the owners and the threshold.** The hash also covers each optional field when the policy has it: `version`, `chain`, `requiredSuites`, `requireAttested`, `requireSourceTree` and `forbidGuardians`. The tool reads each of these fields with the shared rules of the protocol package, but it writes only `requiredSuites`. It does not sign under a policy with `requireAttested` or `requireSourceTree`. `publish` sends each field of the policy, and the node reads the policy with the same shared rules. A node computes the ID with the same rule. A release names the ID inside its signed bytes. The tool cannot change the owners of a project.
+- **The policy ID is the hash of the owners and the threshold.** The hash also covers each optional field when the policy has it: `version`, `chain`, `requiredSuites`, `requireAttested`, `requireSourceTree` and `forbidGuardians`. The tool reads each of these fields with the shared rules of the protocol package. `xpscapes.json` holds the first policy of the project for ever: the tool refuses a policy with a `version` there. A change of owners holds the next policy with its `version` and its `chain` (the ID of the first policy). The tool writes `requiredSuites`, and `requireSourceTree` only with `owners propose --require-source-tree`. It does not sign under a policy with `requireAttested` or `requireSourceTree`, so after a change with `--require-source-tree`, `sign` refuses each release. A change can never turn off `requireAttested` or `requireSourceTree`. `publish` sends each field of the first policy, and the node reads the policy with the same shared rules. A node computes the ID with the same rule. A release names the ID inside its signed bytes. To change the owners, see [Change the owners](#change-the-owners).
 - **`verify` never stores a release unless you add `--accept`.** A file cannot prove that no newer release exists.
-- **The accepted release is stored with its project, its branch and its policy.** The file is `releases/<project>/<branch>/checkpoint.json` in the private folder. The companion app reads and writes the same file. The tool refuses a file that does not have each field. An ID with an upper-case letter or more than 100 characters gets a folder named by its SHA-256 digest, because some disks ignore the case of letters.
+- **The accepted release is stored with its project, its branch, its policy and the change of owners of that policy.** The file is `releases/<project>/<branch>/checkpoint.json` in the private folder. Its field `rotation` is the ID of the change of owners that made the policy, or null under the first policy. The companion app reads and writes the same file. The tool refuses a file that does not have each field, and a file whose policy is not the policy of its change of owners: `The checkpoint <path> does not agree with the changes of owners. Move it away, then run xpscapes verify --accept on the last release that you trust.` The same folder holds `logs.json` (the key logs that you accepted for the branch, written by `verify --accept`), `follow.json` (your choices of `owners follow`) and `anchored.json` (the changes of owners that you approved on this computer). An ID with an upper-case letter or more than 100 characters gets a folder named by its SHA-256 digest, because some disks ignore the case of letters.
 - **An act of the person alone needs the hardware key.** A grant to an agent and a request to a node are such acts. When your identity has a hardware key, the tool signs them only with that key, and each reader refuses such an act from a key file.
 - **The dev server is open to each program on this computer, by design.** An AI or another tool reads and changes the Scape through it, or in the files, while the Scape plays. The server has no key and no password, and it must not get one: a person and their programs work on a Scape together. The server checks the address and the origin of each request, so a page of another site in your browser cannot write through it. A program can change the Scape that you work on. It cannot approve a release: only the keys of the owners can.
 - **The push of `publish` is strict.** Git follows no redirect, stops when the node sends no data for 60 seconds, and never asks for a user name or a password.
 - **A signed push must be quick.** The server gives a push 30 seconds between its two steps. Touch the token at once when it blinks.
 - **A standalone Scape uses the stock operations.** A package cannot hold `plugins/`. A Scape with its own operations plays only in a checkout of this repository.
 - **A request for a repository is good on one node for a short time.** The signed record names the address of the node and the time of the request. The node refuses a request from more than 15 minutes ago or for another node. Set the clock of your computer correctly.
-- **A node needs the key log of each owner.** `publish` sends your key log and the key logs of the other owners from your contacts. The node refuses a new repository when an owner has no key log on the node. When a co-owner changed their keys, the first `publish` after you took their new key log sends it to the node.
+- **A node needs the key log of each owner.** `publish` sends your key log and the key log of each other owner of the versions up to the release, from your contacts, `logs.json` and the owners files. The node refuses a new repository when an owner of the first policy has no key log on the node. When a co-owner changed their keys, the first `publish` after you took their new key log sends it to the node.
 - **A change of keys keeps only what it names.** The entry of the change lists the statements of each removed device that stay valid. One entry holds at most 64 KiB, which is about 850 statements. `rotate` lists one ID for each chain, so it keeps about 850 chains. A reader accepts a release before a kept release only with the proofs of the releases between. A key log holds at most 128 entries. The private folder does not list your releases, so you name each folder of proofs yourself.
 - **A key that was a device can never change a key log.** Each reader refuses such an entry, also when an older entry names the key as a recovery key by mistake. A stolen device stays outside for all time.
 - **A reader with an old key log of an owner gets no answer, not a refusal.** When an owner changed all their keys, the reader cannot tell their new key from the key of a stranger. `verify` answers "cannot verify" and names `xpscapes contact add`.
-- **A recovery key is used one time, unless you name it again.** The key log holds only the hash of the next recovery key. That hides the key until its first use. `rotate` says so when the key that signs stays your recovery key.
+- **A recovery key is used one time, unless you name it again.** The key log holds only the hash of the next recovery key. That hides the key until its first use. `rotate` says so when the key that signs stays your recovery key. `owners approve` names the same recovery key again unless you give `--recovery`.
 - **`rotate` cannot change the paths of your key files alone.** The identity file holds the paths. They change only with an entry of the key log.
 - **The companion app and the tool share the contacts.** The file is `contacts/<64 hex digits of the ID>.json` in the private folder. It holds the key log in `log` and the name in `displayName`. The tool reads only these two fields, and it refuses a file with no `log`. It keeps each other field when it writes the file. A key log file for `contact add` is another file: the list of entries of `identity/keylog.json`.
 - **A trust decision for a new contact is yours.** The tool never adds a person from a proof, a package or a release. For a person that you have, it takes a newer key log with no question: only the holder of the recovery key can continue a key log.
@@ -249,7 +419,8 @@ You sign the grant with your hardware key. The agent signs each draft with its k
 
 ## Larger ideas FUTURE_TASK
 
-- A new policy version that the old owners approve, to change the owners of a project.
+- A node, the companion app and the site that take the changes of owners: a node that keeps each rule of [the node](../packages/protocol/policy-change.md#the-node) and takes a release under a later version, `follow.json` in the companion app, and the changes of owners in Explorer.
+- One `owners propose` for several branches, an approval with `rotate`, and `--require-attested`.
 - Screens (`public/screens/`) in a package that the tool writes.
 - A lock that the tool and the companion app share for `inbox/state.json`.
 - A command that moves an identity to another computer, and one that changes only the paths of the key files.

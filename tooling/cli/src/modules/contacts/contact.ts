@@ -9,7 +9,7 @@ import {
   saveContact,
   type Contact,
 } from '../identity/_repo/contacts.ts'
-import { hasIdentity, loadIdentity } from '../identity/_repo/home.ts'
+import { hasIdentity, loadIdentity, replaceBranchLogs } from '../identity/_repo/home.ts'
 import { nodeAddress } from '../identity/_schemas/config.ts'
 import { nodeClient } from '../publish/_services/node.ts'
 import { readArgs, type Args } from '../shared/args.ts'
@@ -18,11 +18,12 @@ import type { Command, Env } from '../shared/_domain/env.ts'
 import { Failure, reason, wrongUse } from '../shared/_domain/failure.ts'
 import { hasControl, plain } from '../shared/_domain/plain.ts'
 import { PERSON } from '../shared/_domain/shape.ts'
-import { readJson } from '../shared/_services/files.ts'
+import { parseJson, readJson } from '../shared/_services/files.ts'
 import { report } from '../shared/_services/io.ts'
 
 const USAGE = `xpscapes contact add <key log file> --person <ID> --name <name>
 xpscapes contact add <ID> --node <address> --name <name>
+xpscapes contact add <key log file or ID> --person <ID> --replace --head <entry ID> [--node <address>]
 xpscapes contact list [--json]
 xpscapes contact show <ID> [--json]
 
@@ -35,6 +36,8 @@ its owners: yours and those of your contacts. The companion app reads and writes
          the first entry of the key log, so a file or a node cannot give you the log of another person.
          For a person that you have, the command takes only a log that continues the one that you hold. It
          refuses an older log, and it refuses a log that does not agree with yours.
+         Each form shows the head of the log and its number of entries: compare the head with the person on a
+         channel that you trust.
   list   Shows your contacts.
   show   Shows the keys of one contact.
 
@@ -42,6 +45,11 @@ its owners: yours and those of your contacts. The companion app reads and writes
   --name <name>      The name of the person in your lists.
   --node <address>   The node that holds the key log, when you give an ID in place of a file. The default is the
                      first node of your identity.
+  --replace          Replace the key log that you hold with a copy that does not agree with it. This is the one way
+                     to change a key log that you trust. It needs --person and --head.
+  --head <entry ID>  The head of the new copy, as the person told it to you on a channel that you trust. The command
+                     compares it with the head of the copy before it writes. It also replaces the copy of the person
+                     in each logs.json of your private folder.
 
 A key log file is the file identity/keylog.json of the private folder of the person.`
 
@@ -98,12 +106,19 @@ async function source(env: Env, args: Args, target: string): Promise<{ found: Si
     const node = nodeClient(env.fetch, address)
     const what = `the key log of ${target}`
     const bytes = await node.download('/api/v1/identities/' + encodeURIComponent(target), what, MAX_FILE, 30_000)
+    // The node answers `{ log }` beside the head of the log. The tool reads only `log`. A text that is not
+    // JSON gets a plain refusal: the message of the parser quotes the answer, and a node must not write on the
+    // terminal.
+    let answer: unknown
     try {
-      // The node answers `{ log }` beside the head of the log. The tool reads only `log`.
-      return { found: logField(JSON.parse(text(bytes)) as unknown), expected: target }
+      answer = parseJson(text(bytes), 'answer of the node')
+    } catch {
+      throw new Failure(`The node did not send a key log of ${target}: its answer is not valid JSON.`)
+    }
+    try {
+      return { found: logField(answer), expected: target }
     } catch (error) {
       if (error instanceof Failure) throw error
-      // The message of the parser quotes the answer: a node must not write on the terminal.
       throw new Failure(`The node did not send a key log of ${target}: ${plain(reason(error))}`)
     }
   }
@@ -120,8 +135,36 @@ async function source(env: Env, args: Args, target: string): Promise<{ found: Si
   }
 }
 
+/** The line of each form: the head and the count, to compare with the person (section 4). */
+const headLine = (state: LogState) =>
+  `Head ${state.head} (${state.entries.length} ${state.entries.length === 1 ? 'entry' : 'entries'}). ` +
+  'Compare the head with the person on a channel that you trust.'
+
+/** 'Approves: <id>' for each record that a new entry of a newer log anchors (from entry `from` on). */
+const approvesLines = (state: LogState, from: number) =>
+  state.entries.slice(from).flatMap((item) => (item.entry.anchors ?? []).map((anchor) => `Approves: ${anchor.id}`))
+
+/** The entries of two copies of a log from the first entry where they differ, side by side. */
+function differLines(old: LogState, next: LogState): string[] {
+  let at = 0
+  while (at < old.entries.length && old.entries[at]?.id === next.entries[at]?.id) at++
+  return [
+    `Your copy: ${old.entries.length} entries, head ${old.head}. The new copy: ${next.entries.length} entries, head ${next.head}.`,
+    `The copies differ from entry ${at}:`,
+    ...old.entries.slice(at).map((item, i) => `  yours  entry ${at + i}  ${item.id}`),
+    ...next.entries.slice(at).map((item, i) => `  new    entry ${at + i}  ${item.id}`),
+  ]
+}
+
 async function add(env: Env, args: Args, target: string): Promise<number> {
   const name = readName(args.text('name'))
+  const replace = args.flag('replace')
+  const head = args.text('head')
+  if (head !== undefined && !replace) throw wrongUse('--head goes with --replace.')
+  if (replace && (head === undefined || !PERSON.test(head)))
+    throw wrongUse('Give --replace the head of the new copy with --head <entry ID>: keylog1: and 64 hex digits.')
+  if (replace && args.text('person') === undefined)
+    throw wrongUse('Give --replace the ID of the person with --person <ID>.')
   const { found, expected } = await source(env, args, target)
   const { log, state } = await checkedLog(found, 'The key log')
   if (expected !== undefined && state.person !== expected)
@@ -129,6 +172,11 @@ async function add(env: Env, args: Args, target: string): Promise<number> {
   if (hasIdentity(env.home) && (await loadIdentity(env.home)).config.person === state.person)
     throw new Failure('This is your own key log. You are not a contact of yourself.')
 
+  if (replace && state.head !== head)
+    throw new Failure(
+      `The head of this key log is ${state.head}, not ${head}. Compare the head with the person on a channel ` +
+        'that you trust. Nothing was changed.',
+    )
   const old = await contactRecord(env.home, state.person)
   const json = args.flag('json')
   if (!old) {
@@ -141,16 +189,35 @@ async function add(env: Env, args: Args, target: string): Promise<number> {
     if (name === undefined) throw wrongUse('Give a name for this person with --name <name>.')
     const contact: Contact = { person: state.person, name, log, state }
     saveContact(env.home, contact, env.now())
+    // `verify --accept` adds no contact, so a person can be in logs.json only: --replace replaces that copy too.
+    const files = replace ? await replaceBranchLogs(env.home, state.person, log) : 0
     const shown = await describe(contact)
-    report(env.io, json, { ...shown, state: 'added', removed: [] }, [
+    report(env.io, json, { ...shown, state: 'added', removed: [], ...(replace ? { logsFiles: files } : {}) }, [
       `${name} is a contact now: ${state.person}`,
+      headLine(state),
       ...deviceLines(shown.devices),
+      ...(files ? [`The new copy is also in ${files} ${files === 1 ? 'file' : 'files'} logs.json.`] : []),
     ])
     return 0
   }
 
   const relation = compareLogs(state, old.state)
   const known = old.name || old.person
+  if (replace && (relation === 'behind' || relation === 'conflict')) {
+    const contact: Contact = { person: state.person, name: name ?? old.name, log, state }
+    if (!contact.name) throw wrongUse('Give a name for this person with --name <name>.')
+    const lines = differLines(old.state, state)
+    saveContact(env.home, contact, env.now(), name !== undefined)
+    const files = await replaceBranchLogs(env.home, state.person, log)
+    const shown = await describe(contact)
+    report(env.io, json, { ...shown, state: 'replaced', removed: [], logsFiles: files }, [
+      ...lines,
+      `You replaced the key log of ${contact.name}. You trust the new copy from now on.`,
+      headLine(state),
+      ...(files ? [`The new copy is also in ${files} ${files === 1 ? 'file' : 'files'} logs.json.`] : []),
+    ])
+    return 0
+  }
   if (relation === 'behind')
     throw new Failure(
       `This key log of ${known} is older than the one that you hold: ${state.entries.length} entries, and you ` +
@@ -169,6 +236,7 @@ async function add(env: Env, args: Args, target: string): Promise<number> {
     if (contact.name !== old.name) saveContact(env.home, contact, env.now())
     report(env.io, json, { ...shown, state: 'same', removed: [] }, [
       `You hold this key log of ${contact.name} already: ${state.entries.length} entries.`,
+      headLine(state),
     ])
     return 0
   }
@@ -180,6 +248,8 @@ async function add(env: Env, args: Args, target: string): Promise<number> {
   saveContact(env.home, contact, env.now(), name !== undefined)
   report(env.io, json, { ...shown, state: 'updated', removed }, [
     `${contact.name} changed their keys: the key log has ${state.entries.length} entries now, and you held ${old.state.entries.length}.`,
+    headLine(state),
+    ...approvesLines(state, old.state.entries.length),
     ...deviceLines(stayed, 'Keep  '),
     ...deviceLines(added, 'New   '),
     ...deviceLines(removed, 'Remove'),
@@ -226,7 +296,13 @@ export const run: Command = async (argv, env) => {
     argv,
     env.io,
     USAGE,
-    { person: { type: 'string' }, name: { type: 'string' }, node: { type: 'string' } },
+    {
+      person: { type: 'string' },
+      name: { type: 'string' },
+      node: { type: 'string' },
+      replace: { type: 'boolean' },
+      head: { type: 'string' },
+    },
     { min: 1, max: 2 },
   )
   if (!args) return 0

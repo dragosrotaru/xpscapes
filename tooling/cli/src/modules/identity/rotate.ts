@@ -5,6 +5,7 @@ import {
   MAX_PROOF,
   RELEASE_NAMESPACE,
   XPSCAPES_APPLICATION,
+  compareLogs,
   decodeRecord,
   encodeEntry,
   fingerprint,
@@ -13,20 +14,23 @@ import {
   recordId,
   verifyLog,
   verifySignature,
+  type LogState,
   type Signed,
 } from '../../deps.ts'
+import { logField } from './_repo/contacts.ts'
 import { proofFromJson } from '../release/_schemas/proof.ts'
 import { nodeClient } from '../publish/_services/node.ts'
 import { readArgs, type Args } from '../shared/args.ts'
 import type { Command, Env } from '../shared/_domain/env.ts'
 import { Failure, reason, wrongUse } from '../shared/_domain/failure.ts'
 import { plain } from '../shared/_domain/plain.ts'
+import { text } from '../shared/_domain/bytes.ts'
 import { STATEMENT } from '../shared/_domain/shape.ts'
-import { jsonText, readJson, writeWhole } from '../shared/_services/files.ts'
+import { jsonText, parseJson, readJson, writeWhole } from '../shared/_services/files.ts'
 import { report } from '../shared/_services/io.ts'
 import { rotationEntry } from './_domain/entry.ts'
-import { readKeyFile } from './_domain/keys.ts'
-import { identityFiles, loadIdentity, readCheckpoint, type Identity } from './_repo/home.ts'
+import { readKeyFile, type KeyFile } from './_domain/keys.ts'
+import { identityFiles, loadIdentity, readCheckpoint, saveKeyLog, type Identity } from './_repo/home.ts'
 import { nodeAddress, readConfig, type IdentityConfig } from './_schemas/config.ts'
 import { logFromJson, logToJson } from './_schemas/keylog.ts'
 import { isHybrid, keyNotes, readDeviceArgs, readRecoveryArgs } from './_services/key-args.ts'
@@ -34,6 +38,7 @@ import { signChecked } from './_services/signer.ts'
 
 const USAGE = `xpscapes rotate --with <recovery key file> --key <file> --recovery <public key file> [options]
 xpscapes rotate --send [--node <address>]
+xpscapes rotate --fetch <address>
 
 Changes the keys of your identity with a recovery key. Use it when a device is lost or stolen, or to add a new
 device. Your ID stays the same: the command adds one entry to your key log.
@@ -65,6 +70,10 @@ device. Your ID stays the same: the command adds one entry to your key log.
                          than one.
   --offline              Send the new key log to no node.
   --send                 Change nothing. Send the key log that you have to the nodes.
+  --fetch <address>      Sign nothing. Take the copy of your key log that the node stores in place of the copy
+                         on this computer, when it continues your copy, or when the two copies differ. When
+                         they differ, the entries of this computer from the first entry that differs are lost:
+                         the command lists them. Approve those changes of owners again.
 
 Name every device key that you want after the change. A device that you do not name is removed. From then on a
 reader with your new key log refuses each statement of a removed device, also an old release, unless this entry
@@ -379,13 +388,13 @@ const NO_CHECKPOINT =
   'This computer has no record of a release of this branch that you accepted. Check that this is the last ' +
   'release that YOU made.'
 
-type Sent = { node: string; state: 'stored' | 'present' | 'refused' | 'failed'; reason?: string }
+export type Sent = { node: string; state: 'stored' | 'present' | 'refused' | 'failed'; reason?: string }
 
 /**
  * Sends the key log to each node. A node that cannot be reached, or that holds another log, does not stop the
  * others: the result names each node with what it did.
  */
-async function send(env: Env, identity: Identity, nodes: readonly string[]): Promise<Sent[]> {
+export async function send(env: Env, identity: Identity, nodes: readonly string[]): Promise<Sent[]> {
   const sent: Sent[] = []
   for (const address of new Set(nodes)) {
     try {
@@ -428,6 +437,110 @@ function nodesOf(identity: Identity, args: Args): string[] {
 const NO_NODE =
   'Your identity names no node, so no node got the key log. Send it with xpscapes rotate --send --node <address>.'
 
+/** A key log answer of a node is at most this size. */
+const MAX_LOG_ANSWER = 4 * 1024 * 1024
+
+/**
+ * `rotate --fetch <node>` (section 4): the copy of the own key log that the node stores replaces the local copy
+ * when it continues the local copy (`ahead`) or differs from it (`conflict`, the case that `owners approve`
+ * refuses). In the second case the local entries from the first entry that differs are lost; the command lists
+ * them before it writes. It signs nothing: 0 touches.
+ */
+async function fetchLog(env: Env, args: Args, identity: Identity): Promise<number> {
+  for (const name of ['with', 'key', 'backup', 'pq', 'recovery', 'keep', 'keep-proofs', 'node'])
+    if (args.texts(name).length) throw wrongUse(`--fetch signs nothing: it does not go with --${name}.`)
+  for (const name of ['keep-nothing', 'software', 'dry-run', 'offline', 'send'])
+    if (args.flag(name)) throw wrongUse(`--fetch signs nothing: it does not go with --${name}.`)
+  let address: string
+  try {
+    address = nodeAddress(args.text('fetch')!)
+  } catch (error) {
+    throw wrongUse(reason(error))
+  }
+  const person = identity.config.person
+  const node = nodeClient(env.fetch, address)
+  const what = `your key log on ${address}`
+  const bytes = await node.download('/api/v1/identities/' + encodeURIComponent(person), what, MAX_LOG_ANSWER, 30_000)
+  let found: Signed[]
+  // The node answers `{ log }` beside the head of the log. The tool reads only `log`. `parseJson` never
+  // shows an excerpt of the answer: a node must not write on the terminal.
+  const answer = parseJson(text(bytes), `answer of ${address}`)
+  try {
+    found = logField(answer)
+  } catch (error) {
+    throw new Failure(`The node did not send a key log: ${plain(reason(error))}. Nothing changed.`)
+  }
+  const checked = await verifyLog(found)
+  if (checked.status !== 'valid')
+    throw new Failure(`The key log on ${address} is not valid: ${plain(checked.reason)}. Nothing changed.`)
+  const theirs = checked.state
+  const mine = identity.state
+  const relation = compareLogs(theirs, mine)
+  if (relation === 'other-person')
+    throw new Failure(`${address} sent the key log of another person. Nothing changed. Do not trust this node.`)
+  if (relation === 'same') {
+    report(env.io, args.flag('json'), { person, head: mine.head, node: address, changed: false, lost: [] }, [
+      `${address} holds the same key log as this computer. Nothing changed.`,
+    ])
+    return 0
+  }
+  if (relation === 'behind')
+    throw new Failure(
+      `${address} holds an older copy of your key log (${theirs.entries.length} entries; you have ` +
+        `${mine.entries.length}). Nothing changed. Send yours: xpscapes rotate --send --node ${address}`,
+    )
+  // `ahead` or `conflict`: the first entry where the two copies differ. For `ahead` nothing is lost.
+  let at = 0
+  while (at < mine.entries.length && mine.entries[at]!.id === theirs.entries[at]?.id) at++
+  const lost = mine.entries.slice(at).map(({ id, entry }) => ({
+    entry: entry.seq,
+    id,
+    approves: (entry.anchors ?? []).map((item) => item.id),
+  }))
+  if (lost.length) {
+    env.io.err(`Your key log on this computer differs from the copy of ${address} from entry ${at}.`)
+    env.io.err(`These ${lost.length} entries of this computer are lost:`)
+    for (const item of lost) {
+      env.io.err(`  Entry ${item.entry}  ${item.id}`)
+      for (const id of item.approves) env.io.err(`    Approves ${id}`)
+    }
+  }
+  saveKeyLog(env.home, found)
+  report(
+    env.io,
+    args.flag('json'),
+    { person, head: theirs.head, node: address, changed: true, entries: theirs.entries.length, lost },
+    [
+      `Your key log has ${theirs.entries.length} entries now, the copy of ${address}. Head ${theirs.head}`,
+      ...(lost.some((item) => item.approves.length)
+        ? ['Approve again each change of owners that a lost entry approved: xpscapes owners approve <file>.']
+        : []),
+    ],
+  )
+  return 0
+}
+
+/**
+ * The recovery key signs the bytes of a new entry; the longer log must pass the check of a reader. It writes
+ * nothing: the caller stores the log with `saveKeyLog` and sends it with `send`. `xpscapes owners approve` uses
+ * the same steps.
+ */
+export async function signEntry(
+  env: Env,
+  identity: Identity,
+  key: KeyFile,
+  bytes: Uint8Array,
+): Promise<{ log: Signed[]; state: LogState }> {
+  const signature = await signChecked(env.signer, key, KEYLOG_NAMESPACE, bytes)
+  const log: Signed[] = [...identity.log, { bytes, signatures: [signature] }]
+  const result = await verifyLog(log)
+  if (result.status !== 'valid' || result.state.person !== identity.config.person)
+    throw new Failure(
+      `The new key log does not pass its own check: ${result.status === 'valid' ? 'another person' : result.reason}. Nothing was written.`,
+    )
+  return { log, state: result.state }
+}
+
 export const run: Command = async (argv, env) => {
   const args = readArgs(argv, env.io, USAGE, {
     with: { type: 'string' },
@@ -443,10 +556,12 @@ export const run: Command = async (argv, env) => {
     node: { type: 'string', multiple: true },
     offline: { type: 'boolean' },
     send: { type: 'boolean' },
+    fetch: { type: 'string' },
   })
   if (!args) return 0
   const identity = await loadIdentity(env.home)
   const person = identity.config.person
+  if (args.text('fetch') !== undefined) return fetchLog(env, args, identity)
   if (args.flag('offline') && (args.flag('send') || args.texts('node').length))
     throw wrongUse('--offline does not go with --send or --node.')
   const nodes = nodesOf(identity, args)
@@ -615,24 +730,18 @@ export const run: Command = async (argv, env) => {
   }
   env.io.err(`The recovery key ${recoveryKey.path} now signs the change.`)
 
-  const signature = await signChecked(env.signer, recoveryKey, KEYLOG_NAMESPACE, bytes)
-  const log: Signed[] = [...identity.log, { bytes, signatures: [signature] }]
-  const result = await verifyLog(log)
-  if (result.status !== 'valid' || result.state.person !== person)
-    throw new Failure(
-      `The new key log does not pass its own check: ${result.status === 'valid' ? 'another person' : result.reason}. Nothing was written.`,
-    )
+  const { log, state } = await signEntry(env, identity, recoveryKey, bytes)
   // The identity file first, then the key log. When the process stops between the two writes, the key log is
   // still the old one: the same command with the same recovery key then finishes the change.
   const files = identityFiles(env.home)
   writeWhole(files.config, jsonText(readConfig(config)))
-  writeWhole(files.keylog, jsonText(logToJson(log)))
+  saveKeyLog(env.home, log)
   // The change is made. From here on a fault is a warning: the person can send the key log again.
-  const sent = args.flag('offline') ? [] : await send(env, { config, log, state: result.state }, nodes)
+  const sent = args.flag('offline') ? [] : await send(env, { config, log, state }, nodes)
   if (args.flag('offline')) env.io.err('No node got the key log. Send it with xpscapes rotate --send.')
   else if (!nodes.length) env.io.err(NO_NODE)
-  report(env.io, args.flag('json'), { ...summary, head: result.state.head, keylog: files.keylog, sent }, [
-    `Your key log has ${result.state.entries.length} entries now. Head ${result.state.head}`,
+  report(env.io, args.flag('json'), { ...summary, head: state.head, keylog: files.keylog, sent }, [
+    `Your key log has ${state.entries.length} entries now. Head ${state.head}`,
     `Added ${added.length} device keys, removed ${removed.length}, kept ${entry.retain.length + chained} statements.`,
     `Give the file ${files.keylog} to each person who checks your releases. They add it with ` +
       'xpscapes contact add.',
