@@ -377,22 +377,16 @@ describe('node expressions ?summary=1 and SHA-256 verified backup/restore', () =
         since: new Date(Date.now() - 60_000).toISOString(),
         expires: new Date(Date.now() + 90 * 86_400_000).toISOString(),
       })
-      expect(
-        (
-          await fetch(`${live.url}/api/v1/operator`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              recordBytesBase64: encodeB64(opStmtBytes),
-              signer: {
-                key: opSk.publicKey,
-                keylog: opHead,
-                signature: opSk.sign(opStmtBytes, NODE_OPERATOR_NAMESPACE),
-              },
-            }),
-          })
-        ).status,
-      ).toBe(201)
+      const opRes0 = await fetch(`${live.url}/api/v1/operator`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          recordBytesBase64: encodeB64(opStmtBytes),
+          signer: { key: opSk.publicKey, keylog: opHead, signature: opSk.sign(opStmtBytes, NODE_OPERATOR_NAMESPACE) },
+        }),
+      })
+      expect(opRes0.status).toBe(201)
+      const opStmt0Id = ((await opRes0.json()) as { id: string }).id
 
       // Create repo, vault ciphertext blob, and curated venue BEFORE taking backup
       const policy = { id: await policyId({ owners: [opPerson], threshold: 1 }), owners: [opPerson], threshold: 1 }
@@ -596,6 +590,37 @@ describe('node expressions ?summary=1 and SHA-256 verified backup/restore', () =
         ).status,
       ).toBe(201)
 
+      // Advance operator statement (seq 1) AFTER taking the backup -> external /keys pins record operatorHighWater seq 1!
+      const opStmt1Bytes = encodeRecord({
+        v: 1,
+        kind: 'node-operator',
+        sequence: 1,
+        previous: opStmt0Id,
+        nodeKey: live.nodeKey,
+        originHint: live.origin,
+        operator: opPerson,
+        roles: ['mirror', 'releases'],
+        region: 'test-updated',
+        since: new Date(Date.now() - 30_000).toISOString(),
+        expires: new Date(Date.now() + 90 * 86_400_000).toISOString(),
+      })
+      expect(
+        (
+          await fetch(`${live.url}/api/v1/operator`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              recordBytesBase64: encodeB64(opStmt1Bytes),
+              signer: {
+                key: opSk.publicKey,
+                keylog: opHead,
+                signature: opSk.sign(opStmt1Bytes, NODE_OPERATOR_NAMESPACE),
+              },
+            }),
+          })
+        ).status,
+      ).toBe(201)
+
       await live.stop()
       live = null
 
@@ -666,6 +691,9 @@ describe('node expressions ?summary=1 and SHA-256 verified backup/restore', () =
         }),
       })
       expect(blockedWrite.status).toBe(403)
+
+      // Anti-rollback on operator statement: restored /data holds stale seq 0 while /keys pins seq 1 -> GET /operator refuses stale seq 0 (404)!
+      expect((await fetch(`${rebooted.url}/api/v1/operator`)).status).toBe(404)
     } finally {
       await rebooted?.stop()
       await live?.stop()

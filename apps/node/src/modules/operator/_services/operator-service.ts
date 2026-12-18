@@ -201,6 +201,19 @@ export class OperatorService {
     if (stored.record.nodeKey !== this.nodeKey) {
       return null
     }
+    const pins = this.readPins()
+    const pinnedOp = this.configuredOperator ?? pins.operator
+    if (pinnedOp && stored.record.operator !== pinnedOp) {
+      return null
+    }
+    // Never serve a rolled-back operator statement from an older /data backup when external /keys pins a newer sequence.
+    if (
+      pins.operatorHighWater &&
+      (stored.record.sequence < pins.operatorHighWater.sequence ||
+        (stored.record.sequence === pins.operatorHighWater.sequence && stored.id !== pins.operatorHighWater.id))
+    ) {
+      return null
+    }
     return stored
   }
 
