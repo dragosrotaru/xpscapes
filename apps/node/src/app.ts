@@ -20,6 +20,9 @@ import { GrantsService } from './modules/grants/_services/grants-service.ts'
 import { IdentitiesRepo } from './modules/identities/_repo/identities-repo.ts'
 import { IdentitiesService } from './modules/identities/_services/identities-service.ts'
 import { OperatorService } from './modules/operator/_services/operator-service.ts'
+import { MAX_OWNERS_FILE_BYTES } from './modules/owners/_domain/owners.ts'
+import { OwnersRepo } from './modules/owners/_repo/owners-repo.ts'
+import { OwnersService } from './modules/owners/_services/owners-service.ts'
 import { ReleasesRepo } from './modules/releases/_repo/releases-repo.ts'
 import { ReleasesService } from './modules/releases/_services/releases-service.ts'
 import { allRepoBranches } from './modules/repos/_domain/policy.ts'
@@ -61,6 +64,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
   const vaultRepo = new VaultRepo(config.dataDir)
   const grantsRepo = new GrantsRepo(config.dataDir)
   const venuesRepo = new VenuesRepo(config.dataDir)
+  const ownersRepo = new OwnersRepo(config.dataDir)
 
   let reposService!: ReposService
   const identitiesService = new IdentitiesService({
@@ -90,6 +94,14 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     maxClockSkewMs: config.maxClockSkewMs,
   })
   const expressionsService = new ExpressionsService(expressionsRepo)
+  const ownersService = new OwnersService({
+    repo: ownersRepo,
+    repos: reposService,
+    releasesRepo,
+    identities: identitiesService,
+    operator: operatorService,
+  })
+  reposService.setBranchOwnersResolver((meta, target) => ownersService.resolveActiveBranchOwners(meta, target))
   const releasesService = new ReleasesService({
     repo: releasesRepo,
     repos: reposService,
@@ -128,6 +140,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     reposRepo,
     repos: reposService,
     releases: releasesService,
+    owners: ownersService,
     grants: grantsService,
     operator: operatorService,
   })
@@ -202,6 +215,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
           'host-grants',
           'curated-venues',
           'node-tombstones',
+          'policy-rotation',
         ],
         maxPackageBytes: config.maxPackageBytes,
         maxGitPushBytes: config.maxGitPushBytes,
@@ -251,6 +265,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
         let deleted = false
         if (stored.record.targetKind === 'repo') {
           deleted = reposRepo.delete(stored.record.targetId)
+          ownersRepo.deleteRepo(stored.record.targetId)
           rmSync(safeJoin(releasesRepo.packagesDir, stored.record.targetId), { recursive: true, force: true })
           rmSync(safeJoin(releasesRepo.releasesDir, stored.record.targetId), { recursive: true, force: true })
         } else if (stored.record.targetKind === 'vault') {
@@ -405,14 +420,43 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
       }
     }
 
+    // Policy-rotation & policy-resolve owners records per branch (Wave 3B-1 Step 3)
+    const repoOwnersMatch = /^\/api\/v1\/repos\/([^/]+)\/owners$/.exec(pathname)
+    if (repoOwnersMatch) {
+      const name = decodeSegment(repoOwnersMatch[1]!)
+      if (req.method === 'GET') {
+        const branch = url.searchParams.get('branch') ?? undefined
+        sendJson(res, 200, await ownersService.getOwners(name, branch), 'no-store')
+        return
+      }
+      if (req.method === 'POST') {
+        const body = await readJsonBody(req, Math.min(config.maxJsonBytes, MAX_OWNERS_FILE_BYTES))
+        const result = await ownersService.registerOwnersRecord(name, body)
+        sendJson(res, result.status, result.body)
+        return
+      }
+    }
+
     const repoMetaMatch = /^\/api\/v1\/repos\/([^/]+)\/meta$/.exec(pathname)
     if (req.method === 'GET' && repoMetaMatch) {
       const name = decodeSegment(repoMetaMatch[1]!)
       const meta = reposService.get(name)
       if (!meta) throw new HttpError(404, 'Repository not found.')
       const index = releasesService.getIndex(meta.name)
+      const allBranches = allRepoBranches(meta)
+      const rootPolicy = await ownersService.describeBranchPolicy(meta, allBranches[0]!)
+      const enrichedBranches = meta.branches
+        ? await Promise.all(
+            meta.branches.map(async (b, idx) => {
+              const described = await ownersService.describeBranchPolicy(meta, allBranches[idx + 1]!)
+              return { ...b, ...described }
+            }),
+          )
+        : undefined
       sendJson(res, 200, {
         ...meta,
+        ...(enrichedBranches ? { branches: enrichedBranches } : {}),
+        ...rootPolicy,
         gitUrl: `${resolvedOrigin}/git/${meta.repoFile}`,
         mirrorUrl: `${resolvedOrigin}/mirrors/${meta.repoFile}`,
         latest: index.latest,
@@ -584,7 +628,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
       stats.errors += 1
       if (res.writableEnded) return
       if (error instanceof HttpError) {
-        sendJson(res, error.status, { error: error.message })
+        sendJson(res, error.status, { error: error.message, ...error.details })
         return
       }
       // N5: Log unexpected errors server-side only; never leak internal paths to HTTP clients.

@@ -1,12 +1,15 @@
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { MAX_BYTES } from '@xpscapes/scape-core/package'
 import { createRepository, mirror } from '../../../../service.mjs'
 import { encodeBase64, HttpError } from '../../../lib/http.ts'
+import { fetchPeerBytes, fetchPeerJson } from '../../../lib/peer-fetch.ts'
 import type { GrantsService } from '../../grants/_services/grants-service.ts'
 import { formatAllowedSigners, type StoredIdentity, type WireSignedEntry } from '../../identities/_domain/identity.ts'
 import type { IdentitiesService } from '../../identities/_services/identities-service.ts'
 import type { OperatorService } from '../../operator/_services/operator-service.ts'
+import type { OwnersService } from '../../owners/_services/owners-service.ts'
 import { parseWireProof, validateHex64, type WireProof } from '../../releases/_domain/release-record.ts'
 import type { ReleasesService } from '../../releases/_services/releases-service.ts'
 import {
@@ -113,6 +116,7 @@ export class FederationService {
   private readonly reposRepo: ReposRepo
   private readonly repos: ReposService
   private readonly releases: ReleasesService
+  private readonly owners?: OwnersService
   private readonly grants?: GrantsService
   private readonly operator?: OperatorService
 
@@ -121,6 +125,7 @@ export class FederationService {
     reposRepo: ReposRepo
     repos: ReposService
     releases: ReleasesService
+    owners?: OwnersService
     grants?: GrantsService
     operator?: OperatorService
   }) {
@@ -128,58 +133,42 @@ export class FederationService {
     this.reposRepo = options.reposRepo
     this.repos = options.repos
     this.releases = options.releases
+    this.owners = options.owners
     this.grants = options.grants
     this.operator = options.operator
   }
 
-  private async readResponseBytesBounded(
-    res: Response,
-    maxBytes: number,
-    label: string,
-  ): Promise<Uint8Array<ArrayBuffer>> {
-    const lenHeader = res.headers.get('content-length')
-    if (lenHeader !== null) {
-      const declared = Number(lenHeader)
-      if (Number.isFinite(declared) && declared > maxBytes) {
-        throw new HttpError(502, `Peer ${label} exceeds ${maxBytes} byte limit.`)
+  private async syncBranchOwnersFromPeer(cleanPeer: string, cleanRepo: string, releaseBranch: string): Promise<void> {
+    if (!this.owners) return
+    const url = `${cleanPeer}/api/v1/repos/${encodeURIComponent(cleanRepo)}/owners?branch=${encodeURIComponent(releaseBranch)}`
+    const { ok, status, bytes } = await fetchPeerBytes(url, {
+      maxBytes: 8 * 1024 * 1024,
+      allowNonOk: true,
+    })
+    if (status === 404) return
+    if (!ok) {
+      throw new HttpError(502, `Peer ${cleanPeer} returned ${status} for owners of ${cleanRepo} (${releaseBranch}).`)
+    }
+    let body: { changes?: unknown; logs?: unknown }
+    try {
+      body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as {
+        changes?: unknown
+        logs?: unknown
       }
+    } catch {
+      throw new HttpError(502, `Peer ${cleanPeer} returned malformed JSON for owners of ${cleanRepo}.`)
     }
-    if (!res.body) {
-      const buf = new Uint8Array(await res.arrayBuffer())
-      if (buf.byteLength > maxBytes) {
-        throw new HttpError(502, `Peer ${label} exceeds ${maxBytes} byte limit.`)
-      }
-      return buf
+    const changes = Array.isArray(body.changes) ? body.changes.filter((c): c is string => typeof c === 'string') : []
+    const logs = Array.isArray(body.logs) ? body.logs : []
+    for (const record of changes) {
+      await this.owners.registerOwnersRecord(cleanRepo, { record, logs })
     }
-    const reader = res.body.getReader()
-    const chunks: Uint8Array[] = []
-    let total = 0
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      total += value.byteLength
-      if (total > maxBytes) {
-        await reader.cancel()
-        throw new HttpError(502, `Peer ${label} exceeds ${maxBytes} byte limit.`)
-      }
-      chunks.push(value)
-    }
-    const ab = new ArrayBuffer(total)
-    const out = new Uint8Array(ab)
-    let offset = 0
-    for (const chunk of chunks) {
-      out.set(chunk, offset)
-      offset += chunk.byteLength
-    }
-    return out
   }
 
   private async fetchRemoteMeta(cleanPeer: string, cleanRepo: string): Promise<RemoteRepoMeta> {
-    const metaRes = await fetch(`${cleanPeer}/api/v1/repos/${encodeURIComponent(cleanRepo)}/meta`)
-    if (!metaRes.ok) {
-      throw new HttpError(502, `Peer ${cleanPeer} returned ${metaRes.status} for repo ${cleanRepo}.`)
-    }
-    return (await metaRes.json()) as RemoteRepoMeta
+    return fetchPeerJson<RemoteRepoMeta>(`${cleanPeer}/api/v1/repos/${encodeURIComponent(cleanRepo)}/meta`, {
+      maxBytes: 2 * 1024 * 1024,
+    })
   }
 
   private async fetchRemoteReleasesAfter(
@@ -196,14 +185,12 @@ export class FederationService {
         cursor !== null
           ? `?limit=100&cursor=${encodeURIComponent(String(cursor))}${branchPart}`
           : `?limit=100${branchPart}`
-      const res = await fetch(`${cleanPeer}/api/v1/repos/${encodeURIComponent(cleanRepo)}/releases${qs}`)
-      if (!res.ok) {
-        throw new HttpError(502, `Peer ${cleanPeer} returned ${res.status} for releases of ${cleanRepo}.`)
-      }
-      const body = (await res.json()) as {
+      const body = await fetchPeerJson<{
         releases?: RemoteReleaseRow[]
         nextCursor?: number | null
-      }
+      }>(`${cleanPeer}/api/v1/repos/${encodeURIComponent(cleanRepo)}/releases${qs}`, {
+        maxBytes: 4 * 1024 * 1024,
+      })
       const items = Array.isArray(body.releases) ? body.releases : []
       collected.push(...items)
       if (typeof body.nextCursor !== 'number' || items.length === 0) {
@@ -243,11 +230,10 @@ export class FederationService {
     // 1. Independently fetch and cryptographically verify every owner's key log (and optional signed vault key card) from inception.
     const ownerIdentities: StoredIdentity[] = []
     for (const owner of policy.owners) {
-      const idRes = await fetch(`${cleanPeer}/api/v1/identities/${encodeURIComponent(owner)}`)
-      if (!idRes.ok) {
-        throw new HttpError(502, `Peer missing identity key log for policy owner ${owner}.`)
-      }
-      const idJson = (await idRes.json()) as { log?: WireSignedEntry[]; vaultKeyBinding?: unknown }
+      const idJson = await fetchPeerJson<{ log?: WireSignedEntry[]; vaultKeyBinding?: unknown }>(
+        `${cleanPeer}/api/v1/identities/${encodeURIComponent(owner)}`,
+        { maxBytes: 2 * 1024 * 1024 },
+      )
       const saved = await this.identities.register({
         log: idJson.log,
         ...(idJson.vaultKeyBinding ? { vaultKeyBinding: idJson.vaultKeyBinding } : {}),
@@ -313,8 +299,15 @@ export class FederationService {
       this.reposRepo.save(meta)
     }
 
-    // 3b. Cryptographically verify and apply any additional branches (`xpscapes-repo-branch@1`).
+    // 3a. Sync root branch ownership changes FIRST so TOP-step root owners authorize extra branches.
     let localMeta = this.repos.get(cleanRepo)!
+    await this.syncBranchOwnersFromPeer(cleanPeer, cleanRepo, localMeta.releaseBranch)
+    const rootTarget = allRepoBranches(localMeta)[0]!
+    const allowedRootOwners = this.owners
+      ? await this.owners.resolveActiveBranchOwners(localMeta, rootTarget)
+      : localMeta.policy.owners
+
+    // 3b. Cryptographically verify and apply any additional branches (`xpscapes-repo-branch@1`), then sync each branch's `/owners`.
     const seenOwnerIds = new Set(ownerIdentities.map((o) => o.person))
     for (const remoteBranch of remote.branches ?? []) {
       if (!remoteBranch || typeof remoteBranch !== 'object' || !remoteBranch.proof) {
@@ -323,11 +316,10 @@ export class FederationService {
       const branchPolicy = await parseAndVerifyPolicy(remoteBranch.policy)
       for (const owner of branchPolicy.owners) {
         if (seenOwnerIds.has(owner)) continue
-        const idRes = await fetch(`${cleanPeer}/api/v1/identities/${encodeURIComponent(owner)}`)
-        if (!idRes.ok) {
-          throw new HttpError(502, `Peer missing identity key log for branch policy owner ${owner}.`)
-        }
-        const idJson = (await idRes.json()) as { log?: WireSignedEntry[]; vaultKeyBinding?: unknown }
+        const idJson = await fetchPeerJson<{ log?: WireSignedEntry[]; vaultKeyBinding?: unknown }>(
+          `${cleanPeer}/api/v1/identities/${encodeURIComponent(owner)}`,
+          { maxBytes: 2 * 1024 * 1024 },
+        )
         const saved = await this.identities.register({
           log: idJson.log,
           ...(idJson.vaultKeyBinding ? { vaultKeyBinding: idJson.vaultKeyBinding } : {}),
@@ -337,7 +329,7 @@ export class FederationService {
       }
       const verifiedBranch = await verifyRepoBranchProof(remoteBranch.proof, {
         expectedRepo: cleanRepo,
-        allowedRootOwners: localMeta.policy.owners,
+        allowedRootOwners,
         expectedOrigin: null,
         now: new Date(),
         maxClockSkewMs: null,
@@ -361,37 +353,20 @@ export class FederationService {
         proof: verifiedBranch.proof,
       }
       localMeta = this.repos.applyMirroredBranch(localMeta, spec)
+      await this.syncBranchOwnersFromPeer(cleanPeer, cleanRepo, br.releaseBranch)
     }
 
-    // 4. Mirror Git commits for EVERY authorized branch from the peer's public dumb-HTTP mirror.
+    // 4. Mirror Git commits for EVERY authorized branch from the peer's public dumb-HTTP mirror (if initialized).
     const bareDir = this.repos.barePath(localMeta)
     const mirrorTarget = join(this.reposRepo.mirrorsDir, localMeta.repoFile)
     const peerMirrorUrl = `${cleanPeer}/mirrors/${localMeta.repoFile}`
     const branchTargets = allRepoBranches(localMeta)
-    if (branchTargets.length === 1) {
-      await runGitAsync([
-        '-C',
-        bareDir,
-        '-c',
-        'http.followRedirects=false',
-        'fetch',
-        '--quiet',
-        peerMirrorUrl,
-        `+refs/heads/${localMeta.branch}:refs/heads/${localMeta.branch}`,
-      ])
-    } else {
-      const lsOut = await runGitAsync(['-c', 'http.followRedirects=false', 'ls-remote', '--heads', peerMirrorUrl])
-      const remoteHeads = new Set(
-        lsOut
-          .split('\n')
-          .map((line) => line.trim().split(/\s+/)[1] ?? '')
-          .filter(Boolean),
-      )
-      const refspecs = branchTargets
-        .map((t) => `refs/heads/${t.branch}`)
-        .filter((ref) => remoteHeads.has(ref))
-        .map((ref) => `+${ref}:${ref}`)
-      if (refspecs.length > 0) {
+    const mirrorProbe = await fetchPeerBytes(`${peerMirrorUrl}/info/refs`, {
+      maxBytes: 1024 * 1024,
+      allowNonOk: true,
+    })
+    if (mirrorProbe.ok) {
+      if (branchTargets.length === 1) {
         await runGitAsync([
           '-C',
           bareDir,
@@ -400,12 +375,36 @@ export class FederationService {
           'fetch',
           '--quiet',
           peerMirrorUrl,
-          ...refspecs,
+          `+refs/heads/${localMeta.branch}:refs/heads/${localMeta.branch}`,
         ])
+      } else {
+        const lsOut = await runGitAsync(['-c', 'http.followRedirects=false', 'ls-remote', '--heads', peerMirrorUrl])
+        const remoteHeads = new Set(
+          lsOut
+            .split('\n')
+            .map((line) => line.trim().split(/\s+/)[1] ?? '')
+            .filter(Boolean),
+        )
+        const refspecs = branchTargets
+          .map((t) => `refs/heads/${t.branch}`)
+          .filter((ref) => remoteHeads.has(ref))
+          .map((ref) => `+${ref}:${ref}`)
+        if (refspecs.length > 0) {
+          await runGitAsync([
+            '-C',
+            bareDir,
+            '-c',
+            'http.followRedirects=false',
+            'fetch',
+            '--quiet',
+            peerMirrorUrl,
+            ...refspecs,
+          ])
+        }
       }
-    }
-    if (existsSync(bareDir)) {
-      mirror(bareDir, mirrorTarget)
+      if (existsSync(bareDir)) {
+        mirror(bareDir, mirrorTarget)
+      }
     }
 
     // 5. Paginate & cryptographically re-verify EVERY release per branch strictly via canonical artifact URLs.
@@ -443,18 +442,10 @@ export class FederationService {
             const row = pendingRows[idx]!
             const hex = validateHex64(row.releaseHex, 'releaseHex')
             const proofUrl = `${cleanPeer}/api/v1/repos/${encodeURIComponent(cleanRepo)}/proofs/${hex}.proof.json`
-            const proofRes = await fetch(proofUrl)
-            if (!proofRes.ok) {
-              throw new HttpError(502, `Peer failed to serve release ${row.id} proof.`)
-            }
-            const proofBytes = await this.readResponseBytesBounded(
-              proofRes,
-              MAX_REMOTE_PROOF_BYTES,
-              `proof for ${row.id}`,
-            )
+            const { bytes: proofBytes } = await fetchPeerBytes(proofUrl, { maxBytes: MAX_REMOTE_PROOF_BYTES })
             let rawProof: unknown
             try {
-              rawProof = JSON.parse(new TextDecoder().decode(proofBytes)) as unknown
+              rawProof = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(proofBytes)) as unknown
             } catch {
               throw new HttpError(502, `Peer returned malformed JSON proof for release ${row.id}.`)
             }
@@ -477,11 +468,7 @@ export class FederationService {
           continue
         }
         const scapeUrl = `${cleanPeer}/api/v1/repos/${encodeURIComponent(cleanRepo)}/scapes/${item.hex}.scape`
-        const scapeRes = await fetch(scapeUrl)
-        if (!scapeRes.ok) {
-          throw new HttpError(502, `Peer failed to serve release ${item.row.id} package.`)
-        }
-        const scapeBytes = new Uint8Array(await scapeRes.arrayBuffer())
+        const { bytes: scapeBytes } = await fetchPeerBytes(scapeUrl, { maxBytes: MAX_BYTES })
         const later = pending.slice(i + 1).map((p) => p.recordBytes)
         await this.releases.publish(
           cleanRepo,
@@ -508,11 +495,9 @@ export class FederationService {
   /** Discovers all repositories advertised by `peerUrl` and cryptographically mirrors each one independently. */
   async syncAllFromPeer(peerUrl: string): Promise<FederationSyncAllResult> {
     const cleanPeer = peerUrl.replace(/\/+$/, '')
-    const listRes = await fetch(`${cleanPeer}/api/v1/repos`)
-    if (!listRes.ok) {
-      throw new HttpError(502, `Peer ${cleanPeer} returned ${listRes.status} for /api/v1/repos.`)
-    }
-    const body = (await listRes.json()) as { repos?: Array<{ name?: string }> }
+    const body = await fetchPeerJson<{ repos?: Array<{ name?: string }> }>(`${cleanPeer}/api/v1/repos`, {
+      maxBytes: 4 * 1024 * 1024,
+    })
     const names = (body.repos ?? []).map((r) => (typeof r?.name === 'string' ? r.name : '')).filter(Boolean)
 
     const results: FederationSyncResult[] = []

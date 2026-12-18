@@ -200,6 +200,9 @@ export async function decodeRepoCreateRecord(
     throw new HttpError(400, 'Invalid releaseBranch ID in repo-create record.')
   }
   const policy = await parseAndVerifyPolicy(r.policy)
+  if (policy.version !== undefined) {
+    throw new HttpError(400, 'A new repository starts with the first policy of a project.')
+  }
   if (!policy.owners.includes(r.owner)) {
     throw new HttpError(400, 'Repository creator must be listed in policy.owners.')
   }
@@ -363,6 +366,9 @@ export async function decodeRepoBranchRecord(
     throw new HttpError(400, 'Invalid releaseBranch ID in repo-branch record.')
   }
   const policy = await parseAndVerifyPolicy(r.policy)
+  if (policy.version !== undefined) {
+    throw new HttpError(400, 'A new repository starts with the first policy of a project.')
+  }
   return {
     v: 1,
     kind: 'repo-branch',

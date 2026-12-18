@@ -28,12 +28,16 @@ export type GrantHighWaterMark = {
   readonly id: string
 }
 
+const STMT_ID_RE = /^stmt1:[0-9a-f]{64}$/
+const MAX_BRANCH_FOLLOW = 16
+
 type ExternalNodePins = {
   readonly version: 1
   readonly operator: string | null
   readonly operatorHighWater: GrantHighWaterMark | null
   readonly grantHighWater: Record<string, GrantHighWaterMark>
   readonly tombstones?: readonly StoredTombstone[]
+  readonly branchFollows?: Record<string, readonly string[]>
 }
 
 /**
@@ -108,6 +112,7 @@ export class OperatorService {
         operatorHighWater: null,
         grantHighWater: {},
         tombstones: [],
+        branchFollows: {},
       }
     )
   }
@@ -118,6 +123,61 @@ export class OperatorService {
 
   listTombstones(): readonly StoredTombstone[] {
     return this.readPins().tombstones ?? []
+  }
+
+  private branchFollowKey(repoName: string, releaseBranch: string): string {
+    return `${repoName}:${releaseBranch}`
+  }
+
+  /**
+   * Returns the operator's locally chosen `follow` conflict picks for `(repoName, releaseBranch)` from
+   * external `/keys` pins (NEVER writable over HTTP and never rolled back by `/data` backup restores).
+   */
+  getBranchFollow(repoName: string, releaseBranch: string): string[] {
+    const raw = this.readPins().branchFollows?.[this.branchFollowKey(repoName, releaseBranch)]
+    if (!Array.isArray(raw)) return []
+    const valid = raw.filter((id): id is string => typeof id === 'string' && STMT_ID_RE.test(id))
+    return [...new Set(valid)].toSorted().slice(0, MAX_BRANCH_FOLLOW)
+  }
+
+  /** Local operator-only writer for branch conflict `follow` picks (stored in external `/keys` pins). */
+  setBranchFollow(repoName: string, releaseBranch: string, ids: readonly string[]): string[] {
+    const cleaned = [...new Set(ids)].toSorted()
+    if (cleaned.length > MAX_BRANCH_FOLLOW) {
+      throw new HttpError(400, `A branch follow list holds at most ${MAX_BRANCH_FOLLOW} IDs.`)
+    }
+    for (const id of cleaned) {
+      if (!STMT_ID_RE.test(id)) {
+        throw new HttpError(400, `Invalid follow record ID: ${id}`)
+      }
+    }
+    const pins = this.readPins()
+    const key = this.branchFollowKey(repoName, releaseBranch)
+    const nextMap: Record<string, readonly string[]> = { ...pins.branchFollows }
+    if (cleaned.length === 0) {
+      delete nextMap[key]
+    } else {
+      nextMap[key] = cleaned
+    }
+    this.savePins({ ...pins, branchFollows: nextMap })
+    return cleaned
+  }
+
+  addBranchFollow(repoName: string, releaseBranch: string, id: string): string[] {
+    if (!STMT_ID_RE.test(id)) {
+      throw new HttpError(400, `Invalid follow record ID: ${id}`)
+    }
+    const current = this.getBranchFollow(repoName, releaseBranch)
+    return this.setBranchFollow(repoName, releaseBranch, [...current, id])
+  }
+
+  removeBranchFollow(repoName: string, releaseBranch: string, id: string): string[] {
+    const current = this.getBranchFollow(repoName, releaseBranch)
+    return this.setBranchFollow(
+      repoName,
+      releaseBranch,
+      current.filter((item) => item !== id),
+    )
   }
 
   isTombstoned(targetKind: TombstoneTargetKind, targetId: string): boolean {

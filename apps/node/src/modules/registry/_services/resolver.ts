@@ -1,7 +1,9 @@
 import { randomBytes } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { borrow } from '@xpscapes/scape-core/reuse'
+import { MAX_BYTES } from '@xpscapes/scape-core/package'
 import { ensureDir, safeJoin, writeBytesAtomic, writeJsonAtomic } from '../../../lib/atomic-fs.ts'
+import { fetchPeerBytes, fetchPeerJson } from '../../../lib/peer-fetch.ts'
 import { parseClosureId } from '../../expressions/_repo/expressions-repo.ts'
 import { verifyNodeChallengeResponse, type NodeChallengeResponse } from '../../operator/_domain/node-identity.ts'
 import type { NodeRegistryEntry } from '../_domain/registry.ts'
@@ -77,31 +79,17 @@ export function orderDistinctOperatorCandidates(candidates: readonly ResolverCan
   return ordered
 }
 
-async function fetchWithTimeout(url: string, init: RequestInit | undefined, timeoutMs: number): Promise<Response> {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeoutMs)
-  try {
-    return await fetch(url, { ...init, signal: controller.signal })
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
 async function verifyLiveNodeKey(origin: string, expectedNodeKey: string, timeoutMs: number): Promise<void> {
   const nonce = randomBytes(24).toString('hex')
-  const res = await fetchWithTimeout(
-    `${origin}/api/v1/challenge`,
-    {
+  const body = await fetchPeerJson<NodeChallengeResponse>(`${origin}/api/v1/challenge`, {
+    init: {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ nonce }),
     },
+    maxBytes: 64 * 1024,
     timeoutMs,
-  )
-  if (!res.ok) {
-    throw new Error(`Node challenge failed (${res.status})`)
-  }
-  const body = (await res.json()) as NodeChallengeResponse
+  })
   verifyNodeChallengeResponse(body, {
     expectedNodeKey,
     expectedNonce: nonce,
@@ -181,17 +169,12 @@ export class LayeredCasResolver {
         nodeKeyVerified = true
       }
 
-      const exprRes = await fetchWithTimeout(
-        `${origin}/api/v1/expressions/${encodeURIComponent(id)}?summary=1`,
-        undefined,
-        this.timeoutMs,
-      )
-      if (!exprRes.ok) {
-        return { ok: false, origin, outcome: `lookup HTTP ${exprRes.status}` }
-      }
-      const hint = (await exprRes.json()) as {
+      const hint = await fetchPeerJson<{
         sources?: readonly { repo: string; manifest: string; entry: string }[]
-      }
+      }>(`${origin}/api/v1/expressions/${encodeURIComponent(id)}?summary=1`, {
+        maxBytes: 2 * 1024 * 1024,
+        timeoutMs: this.timeoutMs,
+      })
       const hintSources = Array.isArray(hint.sources) ? hint.sources : []
 
       for (const src of hintSources) {
@@ -205,13 +188,16 @@ export class LayeredCasResolver {
           continue
         }
         const manifestHex = src.manifest.slice('sha256:'.length)
-        const pkgRes = await fetchWithTimeout(
-          `${origin}/api/v1/repos/${encodeURIComponent(src.repo)}/packages/${manifestHex}.scape`,
-          undefined,
-          this.timeoutMs,
-        )
-        if (!pkgRes.ok) continue
-        const pkgBytes = toArrayBufferView(new Uint8Array(await pkgRes.arrayBuffer()))
+        let pkgBytes: Uint8Array<ArrayBuffer>
+        try {
+          const downloaded = await fetchPeerBytes(
+            `${origin}/api/v1/repos/${encodeURIComponent(src.repo)}/packages/${manifestHex}.scape`,
+            { maxBytes: MAX_BYTES, timeoutMs: this.timeoutMs },
+          )
+          pkgBytes = downloaded.bytes
+        } catch {
+          continue
+        }
         const verified = await verifyPackageMatchesClosure(pkgBytes, id, src.entry, src.manifest)
         if (!verified) continue
         return {

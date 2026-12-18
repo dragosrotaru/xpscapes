@@ -15,10 +15,13 @@ import {
   validateRepoName,
   verifyRepoBranchProof,
   verifyRepoCreateProof,
+  type RepoBranchTarget,
   type StoredBranchSpec,
   type StoredRepoMeta,
 } from '../_domain/policy.ts'
 import type { ReposRepo } from '../_repo/repos-repo.ts'
+
+export type BranchOwnersResolver = (meta: StoredRepoMeta, target: RepoBranchTarget) => Promise<readonly string[]>
 
 export class ReposService {
   private readonly repo: ReposRepo
@@ -26,6 +29,7 @@ export class ReposService {
   private readonly grants?: GrantsService
   private readonly operator?: OperatorService
   private readonly maxClockSkewMs: number
+  private resolveBranchOwners?: BranchOwnersResolver
 
   constructor(options: {
     repo: ReposRepo
@@ -33,12 +37,18 @@ export class ReposService {
     grants?: GrantsService
     operator?: OperatorService
     maxClockSkewMs: number
+    resolveBranchOwners?: BranchOwnersResolver
   }) {
     this.repo = options.repo
     this.identities = options.identities
     this.grants = options.grants
     this.operator = options.operator
     this.maxClockSkewMs = options.maxClockSkewMs
+    this.resolveBranchOwners = options.resolveBranchOwners
+  }
+
+  setBranchOwnersResolver(resolver: BranchOwnersResolver): void {
+    this.resolveBranchOwners = resolver
   }
 
   get(name: string): StoredRepoMeta | null {
@@ -67,31 +77,72 @@ export class ReposService {
     return list
   }
 
-  /** Atomically refreshes `xpscapes-owners` and `xpscapes-signers` across all branches of `meta`. */
-  syncRepoAccessFiles(meta: StoredRepoMeta): void {
+  /** Atomically refreshes `xpscapes-owners` and `xpscapes-signers` across all branches of `meta` (supports rotated TOP-step owners). */
+  syncRepoAccessFiles(meta: StoredRepoMeta, resolvedByBranch?: ReadonlyMap<string, readonly string[]>): void {
     const bareDir = this.barePath(meta)
     if (!existsSync(bareDir)) return
+    const allOwners = new Set<string>()
+    const ownersLines: string[] = []
+    for (const target of allRepoBranches(meta)) {
+      const activeOwners = resolvedByBranch?.get(target.branch) ?? target.policy.owners
+      for (const owner of activeOwners) {
+        allOwners.add(owner)
+        ownersLines.push(`refs/heads/${target.branch} ${owner}\n`)
+      }
+    }
     const ownerIdentities: StoredIdentity[] = []
-    for (const owner of allRepoOwners(meta)) {
+    for (const owner of allOwners) {
       const stored = this.identities.get(owner)
       if (stored) ownerIdentities.push(stored)
     }
     const signersText = formatAllowedSigners(ownerIdentities)
-    const ownersLines: string[] = []
-    for (const target of allRepoBranches(meta)) {
-      for (const owner of target.policy.owners) {
-        ownersLines.push(`refs/heads/${target.branch} ${owner}\n`)
-      }
-    }
     writeBytesAtomic(join(bareDir, 'xpscapes-signers'), Buffer.from(signersText, 'utf8'), 0o644)
     writeBytesAtomic(join(bareDir, 'xpscapes-owners'), Buffer.from(ownersLines.join(''), 'utf8'), 0o644)
   }
 
-  /** Atomically refreshes xpscapes-signers for every bare repo owned by `person` (root or branch) after key rotation. */
+  /** Resolves each branch's TOP-step owners (via `OwnersService` when wired) and atomically refreshes Git push access files. */
+  async syncRepoAccessFilesAsync(meta: StoredRepoMeta): Promise<void> {
+    if (!this.resolveBranchOwners) {
+      this.syncRepoAccessFiles(meta)
+      return
+    }
+    const resolved = new Map<string, readonly string[]>()
+    for (const target of allRepoBranches(meta)) {
+      const owners = await this.resolveBranchOwners(meta, target)
+      resolved.set(target.branch, owners)
+    }
+    this.syncRepoAccessFiles(meta, resolved)
+  }
+
+  /** Atomically refreshes xpscapes-signers for every bare repo owned by `person` (first or rotated step) after key rotation. */
   syncOwnerSigners(person: string): void {
+    if (this.resolveBranchOwners) {
+      void this.syncOwnerSignersAsync(person)
+      return
+    }
     for (const meta of this.repo.list()) {
       if (!allRepoOwners(meta).includes(person)) continue
       this.syncRepoAccessFiles(meta)
+    }
+  }
+
+  async syncOwnerSignersAsync(person: string): Promise<void> {
+    for (const meta of this.repo.list()) {
+      if (!this.resolveBranchOwners) {
+        if (!allRepoOwners(meta).includes(person)) continue
+        this.syncRepoAccessFiles(meta)
+        continue
+      }
+      const resolved = new Map<string, readonly string[]>()
+      let touched = allRepoOwners(meta).includes(person)
+      for (const target of allRepoBranches(meta)) {
+        const owners = await this.resolveBranchOwners(meta, target)
+        resolved.set(target.branch, owners)
+        if (owners.includes(person)) touched = true
+      }
+      if (touched) {
+        this.syncRepoAccessFiles(meta, resolved)
+      }
     }
   }
 
@@ -118,9 +169,13 @@ export class ReposService {
       if (!meta) {
         throw new HttpError(404, `Repository ${cleanName} not found.`)
       }
+      const rootTarget = allRepoBranches(meta)[0]!
+      const allowedRootOwners = this.resolveBranchOwners
+        ? await this.resolveBranchOwners(meta, rootTarget)
+        : meta.policy.owners
       const { record, proof } = await verifyRepoBranchProof(body, {
         expectedRepo: meta.name,
-        allowedRootOwners: meta.policy.owners,
+        allowedRootOwners,
         expectedOrigin,
         now,
         maxClockSkewMs: this.maxClockSkewMs,
@@ -151,7 +206,7 @@ export class ReposService {
         branches: [...(meta.branches ?? []), branchSpec],
       }
       this.repo.save(updated)
-      this.syncRepoAccessFiles(updated)
+      await this.syncRepoAccessFilesAsync(updated)
       return { meta: updated, branch: branchSpec }
     } finally {
       rmSync(lockPath, { force: true })
