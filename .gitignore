@@ -10,13 +10,9 @@ dist
 # files of one machine
 .DS_Store
 .private
-/.scape-live/
+.scape-live/
 .claude/MEMORY.md
 .claude/settings.local.json
 
-# Private transcripts and machine logs. Reviewed research can go in Git.
-/agent-research/conversation.md
-/agent-research/context.md
-/agent-research/messaging
-/agent-research/watch.log
-/agent-research/watch.err
+# Local agent research, scratchpads, transcripts, and machine logs (never committed)
+/agent-research/
