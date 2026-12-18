@@ -6,6 +6,7 @@ import { encodeBase64, HttpError } from '../../../lib/http.ts'
 import type { GrantsService } from '../../grants/_services/grants-service.ts'
 import { formatAllowedSigners, type StoredIdentity, type WireSignedEntry } from '../../identities/_domain/identity.ts'
 import type { IdentitiesService } from '../../identities/_services/identities-service.ts'
+import type { OperatorService } from '../../operator/_services/operator-service.ts'
 import { validateHex64, type WireProof } from '../../releases/_domain/release-record.ts'
 import type { ReleasesService } from '../../releases/_services/releases-service.ts'
 import {
@@ -103,6 +104,7 @@ export class FederationService {
   private readonly repos: ReposService
   private readonly releases: ReleasesService
   private readonly grants?: GrantsService
+  private readonly operator?: OperatorService
 
   constructor(options: {
     identities: IdentitiesService
@@ -110,12 +112,14 @@ export class FederationService {
     repos: ReposService
     releases: ReleasesService
     grants?: GrantsService
+    operator?: OperatorService
   }) {
     this.identities = options.identities
     this.reposRepo = options.reposRepo
     this.repos = options.repos
     this.releases = options.releases
     this.grants = options.grants
+    this.operator = options.operator
   }
 
   private async fetchRemoteMeta(cleanPeer: string, cleanRepo: string): Promise<RemoteRepoMeta> {
@@ -168,6 +172,7 @@ export class FederationService {
   async syncRepoFromPeer(peerUrl: string, repoName: string): Promise<FederationSyncResult> {
     const cleanPeer = peerUrl.replace(/\/+$/, '')
     const cleanRepo = validateRepoName(repoName)
+    this.operator?.assertNotTombstoned('repo', cleanRepo)
     const remote = await this.fetchRemoteMeta(cleanPeer, cleanRepo)
 
     const policy = await parseAndVerifyPolicy(remote.policy)

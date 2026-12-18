@@ -751,9 +751,21 @@ describe('apps/vault local companion & end-to-end node integration', () => {
     )
     expect(bobRevokedOpen.status).toBeGreaterThanOrEqual(400)
 
+    // UX-10: Missing or wrong currentSecret MUST fail 401 on rotate-key and wrap mutations!
+    expect((await authedPost(aliceVault, '/api/vault/rotate-key', {}, aliceVaultSession)).status).toBe(401)
+    expect(
+      (await authedPost(aliceVault, '/api/vault/rotate-key', { currentSecret: 'wrong-passphrase!' }, aliceVaultSession))
+        .status,
+    ).toBe(401)
+
     // Rotating Alice's PQ vault keypair moves the old key into encrypted retired[] while keeping old items readable!
     const beforeRotate = (await (await fetch(`${aliceVault.url}/api/vault`)).json()) as { publicKey: { id: string } }
-    const rotRes = await authedPost(aliceVault, '/api/vault/rotate-key', {}, aliceVaultSession)
+    const rotRes = await authedPost(
+      aliceVault,
+      '/api/vault/rotate-key',
+      { currentSecret: 'alice-primary-secret-1!' },
+      aliceVaultSession,
+    )
     expect(rotRes.status).toBe(200)
     const rotated = (await rotRes.json()) as {
       previousKeyId: string
@@ -769,24 +781,56 @@ describe('apps/vault local companion & end-to-end node integration', () => {
       'Sealed directly to Bob via imported PQ Identity Card!',
     )
 
-    // Minimum-2-wraps guard + adding/removing a 3rd wrap cleanly
+    // Minimum-2-wraps guard + UX-10 currentSecret check + adding/removing a 3rd wrap cleanly
     const wrapsBefore = ((await (await fetch(`${aliceVault.url}/api/vault`)).json()) as { wraps: { id: string }[] })
       .wraps
     expect(wrapsBefore.length).toBe(2)
     expect(
       (await authedPost(aliceVault, '/api/vault/wraps/remove', { wrapId: wrapsBefore[0]!.id }, aliceVaultSession))
         .status,
+    ).toBe(401)
+    expect(
+      (
+        await authedPost(
+          aliceVault,
+          '/api/vault/wraps/remove',
+          { currentSecret: 'alice-primary-secret-1!', wrapId: wrapsBefore[0]!.id },
+          aliceVaultSession,
+        )
+      ).status,
     ).toBe(400)
+    expect(
+      (
+        await authedPost(
+          aliceVault,
+          '/api/vault/wraps/add',
+          { secret: 'alice-third-device-wrap-3!', kind: 'device', label: 'No Current Secret' },
+          aliceVaultSession,
+        )
+      ).status,
+    ).toBe(401)
     const addedWrap = await authedPost(
       aliceVault,
       '/api/vault/wraps/add',
-      { secret: 'alice-third-device-wrap-3!', kind: 'device', label: 'Hardware Keychain Wrap' },
+      {
+        currentSecret: 'alice-primary-secret-1!',
+        secret: 'alice-third-device-wrap-3!',
+        kind: 'device',
+        label: 'Hardware Keychain Wrap',
+      },
       aliceVaultSession,
     )
     expect(addedWrap.status).toBe(201)
     const newWrapId = ((await addedWrap.json()) as { wrap: { id: string } }).wrap.id
     expect(
-      (await authedPost(aliceVault, '/api/vault/wraps/remove', { wrapId: newWrapId }, aliceVaultSession)).status,
+      (
+        await authedPost(
+          aliceVault,
+          '/api/vault/wraps/remove',
+          { currentSecret: 'alice-primary-secret-1!', wrapId: newWrapId },
+          aliceVaultSession,
+        )
+      ).status,
     ).toBe(200)
 
     // 3. Contract 1 CLI identity/config.json strict schema round-trip + label-only contact guard

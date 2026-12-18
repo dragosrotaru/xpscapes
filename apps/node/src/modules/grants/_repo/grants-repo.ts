@@ -13,15 +13,18 @@ export type StoredHostGrant = {
 }
 
 type VaultUsageLedger = Record<string, Record<string, number>>
+type VaultOwnerRefcountIndex = Record<string, { readonly bytes: number; readonly owners: readonly string[] }>
 
 export class GrantsRepo {
   readonly dir: string
   private readonly vaultUsagePath: string
+  private readonly vaultOwnersPath: string
 
   constructor(dataDir: string) {
     this.dir = join(dataDir, 'grants')
     ensureDir(this.dir)
     this.vaultUsagePath = join(this.dir, '_vault-usage.json')
+    this.vaultOwnersPath = join(this.dir, '_vault-owners.json')
   }
 
   private personHex(person: string): string {
@@ -75,11 +78,68 @@ export class GrantsRepo {
     return Object.hasOwn(ledger[person] ?? {}, id)
   }
 
+  private readVaultOwners(): VaultOwnerRefcountIndex {
+    return readJsonOrNull<VaultOwnerRefcountIndex>(this.vaultOwnersPath) ?? {}
+  }
+
+  getVaultObjectOwners(id: string): readonly string[] {
+    return this.readVaultOwners()[id]?.owners ?? []
+  }
+
   recordVaultObject(person: string, id: string, bytes: number): void {
     const ledger = this.readVaultLedger()
     const existing = ledger[person] ?? {}
-    if (existing[id] === bytes) return
-    ledger[person] = { ...existing, [id]: bytes }
-    writeJsonAtomic(this.vaultUsagePath, ledger)
+    if (existing[id] !== bytes) {
+      ledger[person] = { ...existing, [id]: bytes }
+      writeJsonAtomic(this.vaultUsagePath, ledger)
+    }
+    // HG-8: Track multi-owner refcounts per vault object ID so deleting one guest never orphans/deletes another guest's shared blob.
+    const index = this.readVaultOwners()
+    const current = index[id]
+    if (!current || !current.owners.includes(person)) {
+      const owners = current ? [...current.owners, person].toSorted() : [person]
+      index[id] = { bytes, owners }
+      writeJsonAtomic(this.vaultOwnersPath, index)
+    }
+  }
+
+  removeVaultObjectOwner(person: string, id: string): number {
+    const ledger = this.readVaultLedger()
+    if (ledger[person] && Object.hasOwn(ledger[person], id)) {
+      const next = { ...ledger[person] }
+      delete next[id]
+      ledger[person] = next
+      writeJsonAtomic(this.vaultUsagePath, ledger)
+    }
+    const index = this.readVaultOwners()
+    const current = index[id]
+    if (!current) return 0
+    const remaining = current.owners.filter((o) => o !== person)
+    if (remaining.length === 0) {
+      delete index[id]
+    } else {
+      index[id] = { bytes: current.bytes, owners: remaining }
+    }
+    writeJsonAtomic(this.vaultOwnersPath, index)
+    return remaining.length
+  }
+
+  removeVaultObjectEverywhere(id: string): void {
+    const ledger = this.readVaultLedger()
+    let changed = false
+    for (const person of Object.keys(ledger)) {
+      if (ledger[person] && Object.hasOwn(ledger[person], id)) {
+        const next = { ...ledger[person] }
+        delete next[id]
+        ledger[person] = next
+        changed = true
+      }
+    }
+    if (changed) writeJsonAtomic(this.vaultUsagePath, ledger)
+    const index = this.readVaultOwners()
+    if (Object.hasOwn(index, id)) {
+      delete index[id]
+      writeJsonAtomic(this.vaultOwnersPath, index)
+    }
   }
 }

@@ -40,6 +40,7 @@ export class GitHttpService {
         req.pause()
         void this.grants.withGuestLock(meta.owner, async () => {
           let effectivePushLimit = this.maxGitPushBytes
+          let maxRepoBytes: number | undefined
           try {
             const allowance = this.grants!.assertWriteAllowed({ person: meta.owner, surface: 'public' })
             effectivePushLimit = Math.min(
@@ -47,6 +48,11 @@ export class GitHttpService {
               allowance.remainingBytes ?? this.maxGitPushBytes,
               allowance.maxObjectBytes ?? this.maxGitPushBytes,
             )
+            if (allowance.enforced && allowance.remainingBytes !== null) {
+              // HG-5: Bound expanded physical repo bytes inside pre-receive (allowing 64 KiB filesystem block slack).
+              const currentRepoBytes = this.grants!.measureRepoGitBytes(meta.repoFile)
+              maxRepoBytes = currentRepoBytes + allowance.remainingBytes + 65_536
+            }
           } catch (error) {
             if (error instanceof HttpError) {
               if (!res.headersSent) {
@@ -57,7 +63,7 @@ export class GitHttpService {
             }
             throw error
           }
-          await this.spawnBackend(req, res, subPath, query, effectivePushLimit)
+          await this.spawnBackend(req, res, subPath, query, effectivePushLimit, maxRepoBytes)
         })
         return
       }
@@ -72,6 +78,7 @@ export class GitHttpService {
     subPath: string,
     query: string,
     effectivePushLimit: number,
+    maxRepoBytes?: number,
   ): Promise<void> {
     return new Promise<void>((resolveDone) => {
       const finish = () => resolveDone()
@@ -95,6 +102,7 @@ export class GitHttpService {
           HTTP_CONTENT_ENCODING: req.headers['content-encoding'] ?? '',
           GIT_PROTOCOL: String(req.headers['git-protocol'] ?? ''),
           REMOTE_ADDR: req.socket.remoteAddress ?? '',
+          ...(maxRepoBytes !== undefined ? { XPS_MAX_REPO_BYTES: String(maxRepoBytes) } : {}),
         },
       })
 

@@ -6,6 +6,7 @@ import { HttpError } from '../../../lib/http.ts'
 import type { GrantsService } from '../../grants/_services/grants-service.ts'
 import { formatAllowedSigners, type StoredIdentity } from '../../identities/_domain/identity.ts'
 import type { IdentitiesService } from '../../identities/_services/identities-service.ts'
+import type { OperatorService } from '../../operator/_services/operator-service.ts'
 import {
   allRepoBranches,
   allRepoOwners,
@@ -23,26 +24,31 @@ export class ReposService {
   private readonly repo: ReposRepo
   private readonly identities: IdentitiesService
   private readonly grants?: GrantsService
+  private readonly operator?: OperatorService
   private readonly maxClockSkewMs: number
 
   constructor(options: {
     repo: ReposRepo
     identities: IdentitiesService
     grants?: GrantsService
+    operator?: OperatorService
     maxClockSkewMs: number
   }) {
     this.repo = options.repo
     this.identities = options.identities
     this.grants = options.grants
+    this.operator = options.operator
     this.maxClockSkewMs = options.maxClockSkewMs
   }
 
   get(name: string): StoredRepoMeta | null {
-    return this.repo.get(validateRepoName(name))
+    const clean = validateRepoName(name)
+    this.operator?.assertNotTombstoned('repo', clean)
+    return this.repo.get(clean)
   }
 
   list(): StoredRepoMeta[] {
-    return this.repo.list()
+    return this.repo.list().filter((m) => !this.operator?.isTombstoned('repo', m.name))
   }
 
   barePath(meta: StoredRepoMeta): string {
@@ -180,6 +186,7 @@ export class ReposService {
   async create(body: unknown, expectedOrigin: string, now = new Date()): Promise<StoredRepoMeta> {
     const rawParsed = parseRawRepoCreateProof(body)
     const preDecoded = await decodeRepoCreateRecord(rawParsed.recordBytes, expectedOrigin, now, this.maxClockSkewMs)
+    this.operator?.assertNotTombstoned('repo', preDecoded.name)
     const run = async (): Promise<StoredRepoMeta> => {
       // N1: Atomically claim the repository name on disk BEFORE any async verification or Git initialization.
       const lockPath = safeJoin(this.repo.metaDir, `${preDecoded.name}.lock`)

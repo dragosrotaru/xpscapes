@@ -37,6 +37,14 @@ while read old new ref; do
     echo "$GIT_PUSH_CERT_SIGNER is not an owner of $ref." >&2; exit 1
   fi
 done
+if [ -n "$XPS_MAX_REPO_BYTES" ]; then
+  used_kb=$(du -sk "$GIT_DIR" | awk '{print $1}')
+  used_bytes=$((used_kb * 1024))
+  if [ "$used_bytes" -gt "$XPS_MAX_REPO_BYTES" ]; then
+    echo "Push exceeds hosting grant disk quota ($used_bytes > $XPS_MAX_REPO_BYTES bytes)." >&2
+    exit 1
+  fi
+fi
 `
 
 /**
@@ -49,6 +57,8 @@ export function createRepository(root, name, { owners, signers, mirrors = [] }) 
   execFileSync('git', ['init', '--bare', '--quiet', '--initial-branch=main', dir])
   const config = (key, value) => execFileSync('git', ['-C', dir, 'config', key, value])
   config('http.receivepack', 'true')
+  // HG-5: Keep incoming Git packs packed instead of exploding thousands of loose objects onto disk.
+  config('transfer.unpackLimit', '1')
   config('receive.certNonceSeed', crypto.randomUUID())
   // Git already reports OK inside this window. SLOP is outside it.
   config('receive.certNonceSlop', '30')

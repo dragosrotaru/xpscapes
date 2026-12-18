@@ -243,14 +243,35 @@ export class LocalVaultService {
     return { locked: true }
   }
 
+  /** Verifies a caller-supplied existing unlock secret against the stored keystore before sensitive key-wrap/rotation acts (UX-10). */
+  private assertExistingSecret(
+    ks: NonNullable<ReturnType<typeof this.repo.readKeystore>>,
+    currentSecret: string,
+  ): void {
+    if (!ks) throw new VaultHttpError(500, 'Vault keystore missing on disk.')
+    if (typeof currentSecret !== 'string' || currentSecret.length === 0) {
+      throw new VaultHttpError(
+        401,
+        'Provide currentSecret (an existing vault unlock passphrase) to confirm this change.',
+      )
+    }
+    try {
+      const check = unlockEncryptedKeystore(ks, currentSecret)
+      check.masterKey.fill(0)
+    } catch {
+      throw new VaultHttpError(401, 'Invalid currentSecret: existing vault unlock passphrase did not verify.')
+    }
+  }
+
   /** Adds an additional independent unlock wrap (e.g. hardware-backed keychain secret or new recovery wrap). */
-  addWrap(input: { secret: string; kind?: WrapKind; label?: string }): {
+  addWrap(input: { currentSecret: string; secret: string; kind?: WrapKind; label?: string }): {
     wrap: PublicWrapSummary
     wraps: readonly PublicWrapSummary[]
   } {
     const state = this.requireUnlocked()
     const ks = this.repo.readKeystore()
     if (!ks) throw new VaultHttpError(500, 'Vault keystore missing on disk.')
+    this.assertExistingSecret(ks, input.currentSecret)
     const kind: WrapKind = input.kind === 'primary' || input.kind === 'recovery' ? input.kind : 'device'
     let wrap
     try {
@@ -277,10 +298,11 @@ export class LocalVaultService {
   }
 
   /** Removes a wrap while strictly enforcing at least two independent wraps remain at all times. */
-  removeWrap(input: { wrapId: string }): { wraps: readonly PublicWrapSummary[] } {
+  removeWrap(input: { currentSecret: string; wrapId: string }): { wraps: readonly PublicWrapSummary[] } {
     this.requireUnlocked()
     const ks = this.repo.readKeystore()
     if (!ks) throw new VaultHttpError(500, 'Vault keystore missing on disk.')
+    this.assertExistingSecret(ks, input.currentSecret)
     if (!ks.wraps.some((w) => w.id === input.wrapId)) {
       throw new VaultHttpError(404, `Vault wrap ${input.wrapId} not found.`)
     }
@@ -304,7 +326,7 @@ export class LocalVaultService {
    * preserving the previous keypair inside the encrypted `retired[]` array so historical items still decrypt.
    * Clears the cached hardware-signed vault key binding so a fresh card is signed for the new public key.
    */
-  rotateKeyPair(): {
+  rotateKeyPair(input: { currentSecret: string }): {
     previousKeyId: string
     publicKey: SerializedVaultPublicKey
     retiredKeyIds: readonly string[]
@@ -313,6 +335,7 @@ export class LocalVaultService {
     const state = this.requireUnlocked()
     const ks = this.repo.readKeystore()
     if (!ks) throw new VaultHttpError(500, 'Vault keystore missing on disk.')
+    this.assertExistingSecret(ks, input.currentSecret)
 
     const previousKeyId = state.current.publicKey.id
     const fresh = generateVaultKeyPair('hybrid-mlkem1024-x25519@1')

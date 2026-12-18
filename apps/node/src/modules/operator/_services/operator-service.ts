@@ -14,6 +14,7 @@ import {
   type NodeOperatorRecord,
   type SignedNodeOperatorStatement,
 } from '../_domain/node-identity.ts'
+import { verifySignedNodeTombstone, type StoredTombstone, type TombstoneTargetKind } from '../_domain/tombstone.ts'
 
 export type StoredOperatorStatement = {
   readonly id: string
@@ -32,6 +33,7 @@ type ExternalNodePins = {
   readonly operator: string | null
   readonly operatorHighWater: GrantHighWaterMark | null
   readonly grantHighWater: Record<string, GrantHighWaterMark>
+  readonly tombstones?: readonly StoredTombstone[]
 }
 
 /**
@@ -105,12 +107,62 @@ export class OperatorService {
         operator: this.configuredOperator,
         operatorHighWater: null,
         grantHighWater: {},
+        tombstones: [],
       }
     )
   }
 
   private savePins(pins: ExternalNodePins): void {
     writeJsonAtomic(this.pinsPath, pins, 0o600)
+  }
+
+  listTombstones(): readonly StoredTombstone[] {
+    return this.readPins().tombstones ?? []
+  }
+
+  isTombstoned(targetKind: TombstoneTargetKind, targetId: string): boolean {
+    return this.listTombstones().some((t) => t.record.targetKind === targetKind && t.record.targetId === targetId)
+  }
+
+  assertNotTombstoned(targetKind: TombstoneTargetKind, targetId: string): void {
+    if (this.isTombstoned(targetKind, targetId)) {
+      throw new HttpError(410, `${targetKind} ${targetId} has been removed by an operator-signed tombstone.`)
+    }
+  }
+
+  /**
+   * Verifies and persists a hardware-signed operator tombstone (`xpscapes-node-tombstone@1`) in external
+   * `/keys` pins strictly outside `/data` so restoring a `/data` backup never resurrects removed content (HG-10).
+   */
+  async registerTombstone(raw: unknown, now = new Date()): Promise<StoredTombstone> {
+    const expectedOperator = this.getPinnedOperator()
+    if (!expectedOperator) {
+      throw new HttpError(
+        409,
+        'Register a signed operator statement (POST /api/v1/operator) or set XPS_NODE_OPERATOR before issuing tombstones.',
+      )
+    }
+    const pins = this.readPins()
+    const existing = pins.tombstones ?? []
+    const last = existing.at(-1)
+    const verified = await verifySignedNodeTombstone(raw, {
+      expectedOperator,
+      expectedNodeKey: this.nodeKey,
+      previousTombstone: last ? { id: last.id, sequence: last.record.sequence } : null,
+      verifyOperator: (person) => this.identities.verifyStored(person),
+      now,
+    })
+    const stored: StoredTombstone = {
+      id: verified.id,
+      record: verified.record,
+      statement: verified.statement,
+      savedAt: now.toISOString(),
+    }
+    this.savePins({
+      ...pins,
+      tombstones: [...existing, stored],
+    })
+    return stored
   }
 
   get nodeKey(): string {

@@ -593,8 +593,10 @@ document.getElementById('vault-lock-btn')?.addEventListener('click', async () =>
 })
 
 document.getElementById('vault-rotate-key-btn')?.addEventListener('click', async () => {
+  const currentSecret = window.prompt('Enter an existing vault unlock passphrase to confirm PQ keypair rotation:')
+  if (!currentSecret) return
   try {
-    const res = await api('/api/vault/rotate-key', { method: 'POST', body: JSON.stringify({}) })
+    const res = await api('/api/vault/rotate-key', { method: 'POST', body: JSON.stringify({ currentSecret }) })
     showToast(res.note ?? `Rotated PQ vault key to ${res.publicKey?.id}.`)
     await refreshVault()
   } catch (err) {

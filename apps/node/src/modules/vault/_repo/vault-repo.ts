@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { ensureDir, safeJoin, writeBytesAtomic } from '../../../lib/atomic-fs.ts'
 import { parseVaultId } from '../_domain/vault-auth.ts'
@@ -29,6 +29,13 @@ export class VaultRepo {
 
   put(id: string, bytes: Uint8Array): void {
     writeBytesAtomic(this.pathFor(id), bytes, 0o644)
+  }
+
+  delete(id: string): boolean {
+    const file = this.pathFor(id)
+    if (!existsSync(file)) return false
+    rmSync(file, { force: true })
+    return true
   }
 
   count(): number {

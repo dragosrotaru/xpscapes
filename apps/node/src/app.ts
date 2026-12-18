@@ -1,8 +1,8 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
 import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { createServer as createHttpsServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
-import { ensureDir } from './lib/atomic-fs.ts'
+import { ensureDir, safeJoin } from './lib/atomic-fs.ts'
 import { normalizeNodeOrigin, resolveNodeConfig, type NodeConfig } from './lib/config.ts'
 import { applySecurityHeaders, HttpError, readJsonBody, sendBytes, sendJson } from './lib/http.ts'
 import { WriteRateLimiter } from './lib/rate-limit.ts'
@@ -86,6 +86,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     repo: reposRepo,
     identities: identitiesService,
     grants: grantsService,
+    operator: operatorService,
     maxClockSkewMs: config.maxClockSkewMs,
   })
   const expressionsService = new ExpressionsService(expressionsRepo)
@@ -101,6 +102,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     repo: vaultRepo,
     identities: identitiesService,
     grants: grantsService,
+    operator: operatorService,
     maxVaultBytes: config.maxVaultBytes,
     maxClockSkewMs: config.maxClockSkewMs,
   })
@@ -108,6 +110,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     repo: venuesRepo,
     identities: identitiesService,
     grants: grantsService,
+    operator: operatorService,
   })
   const gitService = new GitHttpService({
     reposRepo,
@@ -126,6 +129,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     repos: reposService,
     releases: releasesService,
     grants: grantsService,
+    operator: operatorService,
   })
   const writeLimiter = new WriteRateLimiter(config.rateLimitPerMinute)
   const startedAt = Date.now()
@@ -158,11 +162,21 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     const pathname = url.pathname
 
     if (pathname.startsWith('/git/')) {
-      gitService.handleSmartHttp(req, res, pathname.slice('/git'.length), url.search.slice(1))
+      const subPath = pathname.slice('/git'.length)
+      const seg = subPath.split('/')[1] ?? ''
+      if (seg.endsWith('.git')) {
+        operatorService.assertNotTombstoned('repo', seg.slice(0, -'.git'.length))
+      }
+      gitService.handleSmartHttp(req, res, subPath, url.search.slice(1))
       return
     }
     if (pathname.startsWith('/mirrors/')) {
-      gitService.handleStaticMirror(req, res, pathname.slice('/mirrors'.length))
+      const subPath = pathname.slice('/mirrors'.length)
+      const seg = subPath.split('/')[1] ?? ''
+      if (seg.endsWith('.git')) {
+        operatorService.assertNotTombstoned('repo', seg.slice(0, -'.git'.length))
+      }
+      gitService.handleStaticMirror(req, res, subPath)
       return
     }
 
@@ -187,6 +201,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
           'multi-branch-repos',
           'host-grants',
           'curated-venues',
+          'node-tombstones',
         ],
         maxPackageBytes: config.maxPackageBytes,
         maxGitPushBytes: config.maxGitPushBytes,
@@ -219,6 +234,32 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
         const body = await readJsonBody(req, config.maxJsonBytes)
         const stored = await operatorService.setOperatorStatement(body)
         sendJson(res, 201, stored)
+        return
+      }
+    }
+
+    // Operator-signed Tombstones (`xpscapes-node-tombstone@1`) stored in external `/keys` pins (HG-10)
+    if (pathname === '/api/v1/tombstones') {
+      if (req.method === 'GET') {
+        sendJson(res, 200, { tombstones: operatorService.listTombstones() }, 'public, max-age=30')
+        return
+      }
+      if (req.method === 'POST') {
+        const body = await readJsonBody(req, config.maxJsonBytes)
+        const stored = await operatorService.registerTombstone(body)
+        // Immediately purge tombstoned content from local /data storage.
+        let deleted = false
+        if (stored.record.targetKind === 'repo') {
+          deleted = reposRepo.delete(stored.record.targetId)
+          rmSync(safeJoin(releasesRepo.packagesDir, stored.record.targetId), { recursive: true, force: true })
+          rmSync(safeJoin(releasesRepo.releasesDir, stored.record.targetId), { recursive: true, force: true })
+        } else if (stored.record.targetKind === 'vault') {
+          deleted = vaultRepo.delete(stored.record.targetId)
+          grantsService.removeVaultObjectEverywhere(stored.record.targetId)
+        } else if (stored.record.targetKind === 'venue') {
+          deleted = venuesRepo.delete(stored.record.targetId)
+        }
+        sendJson(res, 201, { ...stored, deleted })
         return
       }
     }

@@ -7,6 +7,7 @@ import { decodeBase64Strict, HttpError, readBodyBytes } from '../../../lib/http.
 import type { GrantsService } from '../../grants/_services/grants-service.ts'
 import { assertHumanHardwareDevice } from '../../identities/_domain/identity.ts'
 import type { IdentitiesService } from '../../identities/_services/identities-service.ts'
+import type { OperatorService } from '../../operator/_services/operator-service.ts'
 import { decodeVaultPutRecord, parseVaultId, VAULT_PUT_NAMESPACE } from '../_domain/vault-auth.ts'
 import type { VaultRepo } from '../_repo/vault-repo.ts'
 
@@ -14,6 +15,7 @@ export class VaultService {
   private readonly repo: VaultRepo
   private readonly identities: IdentitiesService
   private readonly grants?: GrantsService
+  private readonly operator?: OperatorService
   private readonly maxVaultBytes: number
   private readonly maxClockSkewMs: number
 
@@ -21,18 +23,21 @@ export class VaultService {
     repo: VaultRepo
     identities: IdentitiesService
     grants?: GrantsService
+    operator?: OperatorService
     maxVaultBytes: number
     maxClockSkewMs: number
   }) {
     this.repo = options.repo
     this.identities = options.identities
     this.grants = options.grants
+    this.operator = options.operator
     this.maxVaultBytes = options.maxVaultBytes
     this.maxClockSkewMs = options.maxClockSkewMs
   }
 
   get(id: string): Uint8Array | null {
     parseVaultId(id)
+    this.operator?.assertNotTombstoned('vault', id)
     return this.repo.get(id)
   }
 
@@ -49,6 +54,7 @@ export class VaultService {
     now = new Date(),
   ): Promise<{ status: 200 | 201; id: string; bytes: number }> {
     const { hex } = parseVaultId(id)
+    this.operator?.assertNotTombstoned('vault', id)
     const rawHeader = req.headers['x-xp-auth']
     if (typeof rawHeader !== 'string' || !rawHeader.length) {
       throw new HttpError(401, 'Missing X-XP-Auth header (base64 JSON { recordBytesBase64, signer }).')
@@ -123,7 +129,9 @@ export class VaultService {
       }
 
       const existed = this.repo.exists(id)
-      if (!existed) {
+      const alreadyOwned = this.grants?.hasVaultObject(record.owner, id) ?? false
+      if (!existed || !alreadyOwned) {
+        // HG-8: Always charge each distinct guest who claims a vault blob and record multi-owner refcounts.
         this.grants?.assertWriteAllowed({
           person: record.owner,
           surface: 'vault',
@@ -131,7 +139,9 @@ export class VaultService {
           objectBytes: body.byteLength,
           now,
         })
-        this.repo.put(id, body)
+        if (!existed) {
+          this.repo.put(id, body)
+        }
         this.grants?.recordVaultObject(record.owner, id, body.byteLength)
       }
       return { status: existed ? 200 : 201, id, bytes: body.byteLength }

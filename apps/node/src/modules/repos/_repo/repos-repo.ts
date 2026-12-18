@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { ensureDir, readJsonOrNull, safeJoin, writeJsonAtomic } from '../../../lib/atomic-fs.ts'
 import { validateRepoName, type StoredRepoMeta } from '../_domain/policy.ts'
@@ -27,6 +27,16 @@ export class ReposRepo {
 
   save(meta: StoredRepoMeta): void {
     writeJsonAtomic(this.metaPath(meta.name), meta)
+  }
+
+  delete(name: string): boolean {
+    const clean = validateRepoName(name)
+    const metaFile = this.metaPath(clean)
+    const existed = existsSync(metaFile)
+    rmSync(metaFile, { force: true })
+    rmSync(safeJoin(this.gitDir, `${clean}.git`), { recursive: true, force: true })
+    rmSync(safeJoin(this.mirrorsDir, `${clean}.git`), { recursive: true, force: true })
+    return existed
   }
 
   list(): StoredRepoMeta[] {

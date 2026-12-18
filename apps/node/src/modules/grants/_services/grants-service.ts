@@ -113,6 +113,10 @@ export class GrantsService {
     return next
   }
 
+  measureRepoGitBytes(repoFile: string): number {
+    return directoryBytes(safeJoin(this.reposRepo.gitDir, repoFile))
+  }
+
   measureGuestUsage(person: string): GuestUsageSnapshot {
     const ownedRepos = this.reposRepo.list().filter((m) => m.owner === person)
     let repoBytes = 0
@@ -280,7 +284,15 @@ export class GrantsService {
     return this.repo.hasVaultObject(person, id)
   }
 
+  getVaultObjectOwners(id: string): readonly string[] {
+    return this.repo.getVaultObjectOwners(id)
+  }
+
   recordVaultObject(person: string, id: string, bytes: number): void {
     this.repo.recordVaultObject(person, id, bytes)
+  }
+
+  removeVaultObjectEverywhere(id: string): void {
+    this.repo.removeVaultObjectEverywhere(id)
   }
 }

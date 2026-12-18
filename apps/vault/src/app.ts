@@ -521,6 +521,7 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
         res,
         201,
         vaultService.addWrap({
+          currentSecret: String(body.currentSecret ?? ''),
           secret: String(body.secret ?? ''),
           kind,
           label: typeof body.label === 'string' ? body.label : undefined,
@@ -531,12 +532,20 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
     if (req.method === 'POST' && pathname === '/api/vault/wraps/remove') {
       vaultService.verifySession(vaultSessionHeader)
       const body = await readVaultJsonBody(req)
-      sendVaultJson(res, 200, vaultService.removeWrap({ wrapId: String(body.wrapId ?? '') }))
+      sendVaultJson(
+        res,
+        200,
+        vaultService.removeWrap({
+          currentSecret: String(body.currentSecret ?? ''),
+          wrapId: String(body.wrapId ?? ''),
+        }),
+      )
       return
     }
     if (req.method === 'POST' && pathname === '/api/vault/rotate-key') {
       vaultService.verifySession(vaultSessionHeader)
-      sendVaultJson(res, 200, vaultService.rotateKeyPair())
+      const body = await readVaultJsonBody(req)
+      sendVaultJson(res, 200, vaultService.rotateKeyPair({ currentSecret: String(body.currentSecret ?? '') }))
       return
     }
     if (req.method === 'POST' && pathname === '/api/vault/seal') {

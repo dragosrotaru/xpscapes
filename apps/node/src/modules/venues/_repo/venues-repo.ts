@@ -1,4 +1,4 @@
-import { readdirSync } from 'node:fs'
+import { existsSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { ensureDir, readJsonOrNull, safeJoin, writeJsonAtomic } from '../../../lib/atomic-fs.ts'
 import { HttpError } from '../../../lib/http.ts'
@@ -33,6 +33,13 @@ export class VenuesRepo {
 
   save(stored: StoredVenue): void {
     writeJsonAtomic(this.venuePath(stored.record.venue), stored)
+  }
+
+  delete(venueId: string): boolean {
+    const file = this.venuePath(venueId)
+    if (!existsSync(file)) return false
+    rmSync(file, { force: true })
+    return true
   }
 
   list(): StoredVenue[] {

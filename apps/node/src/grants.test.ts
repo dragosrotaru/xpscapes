@@ -15,6 +15,7 @@ import { startNode, type RunningNode } from './app.ts'
 import { encodeBase64 } from './lib/http.ts'
 import { HOST_GRANT_DEFAULTS, HOST_GRANT_NAMESPACE } from './modules/grants/_domain/grant.ts'
 import { NODE_OPERATOR_NAMESPACE } from './modules/operator/_domain/node-identity.ts'
+import { NODE_TOMBSTONE_NAMESPACE } from './modules/operator/_domain/tombstone.ts'
 import { computePolicyId, REPO_CREATE_NAMESPACE } from './modules/repos/_domain/policy.ts'
 import { VAULT_PUT_NAMESPACE } from './modules/vault/_domain/vault-auth.ts'
 
@@ -572,5 +573,89 @@ describe('Wave 3C-3 Friend Hosting Grants (xpscapes-host-grant@1) & serialized p
       }),
     })
     expect(validOpRes.status).toBe(201)
+
+    // 9. HG-5: Bare repositories enforce transfer.unpackLimit=1 (anti-pack-explosion).
+    const unpackLimit = execFileSync(
+      'git',
+      ['-C', join(dataDir, 'git', 'peyton-world.git'), 'config', '--get', 'transfer.unpackLimit'],
+      { encoding: 'utf8' },
+    ).trim()
+    expect(unpackLimit).toBe('1')
+
+    // 10. HG-8: Second guest uploading the exact same cipher1: blob is STILL charged quota and tracked in refcount ledger.
+    const guestBGrant = await fetch(`${pinnedNode.url}/api/v1/grants`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(
+        mkGrant(operator, {
+          sequence: 0,
+          previous: null,
+          hostNodeKey: pinnedNode.nodeKey,
+          guestPerson: stranger.person,
+          maxBytes: 2500,
+          maxRepos: 1,
+          allowPublic: true,
+          allowVault: true,
+          maxObjectBytes: 2048,
+        }),
+      ),
+    })
+    expect(guestBGrant.status).toBe(201)
+
+    // Operator uploads sharedBlob (1500B), then stranger uploads the EXACT same digest -> stranger's vaultBytes becomes 1500!
+    const sharedBlob = new Uint8Array(1500).fill(0x5a)
+    const opShared = putVaultObject(pinnedNode.url, pinnedNode.origin, operator, sharedBlob)
+    expect((await opShared.response).status).toBe(201)
+    const strangerShared = putVaultObject(pinnedNode.url, pinnedNode.origin, stranger, sharedBlob)
+    expect((await strangerShared.response).status).toBe(200)
+    const strangerView = (await (
+      await fetch(`${pinnedNode.url}/api/v1/grants/${encodeURIComponent(stranger.person)}`)
+    ).json()) as { usage: { vaultBytes: number } }
+    expect(strangerView.usage.vaultBytes).toBe(1500)
+    const ownersLedger = JSON.parse(
+      readFileSync(join(workDir, 'pinned-homelab', 'grants', '_vault-owners.json'), 'utf8'),
+    ) as Record<string, { owners: string[] }>
+    expect(ownersLedger[opShared.id]?.owners).toEqual([operator.person, stranger.person].toSorted())
+
+    // 11. HG-10: Operator-signed tombstone deletes vault blob immediately, returns 410 Gone, blocks re-upload,
+    //     and STILL returns 410 Gone even if the deleted file is restored into /data/vault!
+    const tombBytes = encodeRecord({
+      v: 1,
+      kind: 'node-tombstone',
+      sequence: 0,
+      previous: null,
+      nodeKey: pinnedNode.nodeKey,
+      operator: operator.person,
+      targetKind: 'vault',
+      targetId: opShared.id,
+      reason: 'Operator takedown test',
+      issued: new Date(now).toISOString(),
+    })
+    const tombRes = await fetch(`${pinnedNode.url}/api/v1/tombstones`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        recordBytesBase64: encodeBase64(tombBytes),
+        signer: {
+          key: operator.sk.publicKey,
+          keylog: operator.head,
+          signature: operator.sk.sign(tombBytes, NODE_TOMBSTONE_NAMESPACE),
+        },
+      }),
+    })
+    expect(tombRes.status).toBe(201)
+    expect(((await tombRes.json()) as { deleted: boolean }).deleted).toBe(true)
+
+    expect((await fetch(`${pinnedNode.url}/api/v1/vault/${encodeURIComponent(opShared.id)}`)).status).toBe(410)
+    expect((await putVaultObject(pinnedNode.url, pinnedNode.origin, operator, sharedBlob).response).status).toBe(410)
+
+    // Simulate restoring a stale /data backup containing the deleted vault file -> external /keys tombstone STILL returns 410!
+    const blobHex = opShared.id.slice('cipher1:'.length)
+    writeFileSync(join(workDir, 'pinned-homelab', 'vault', 'cipher1', `${blobHex}.bin`), sharedBlob)
+    expect((await fetch(`${pinnedNode.url}/api/v1/vault/${encodeURIComponent(opShared.id)}`)).status).toBe(410)
+    const tombList = (await (await fetch(`${pinnedNode.url}/api/v1/tombstones`)).json()) as {
+      tombstones: { record: { targetId: string } }[]
+    }
+    expect(tombList.tombstones.some((t) => t.record.targetId === opShared.id)).toBe(true)
   })
 })

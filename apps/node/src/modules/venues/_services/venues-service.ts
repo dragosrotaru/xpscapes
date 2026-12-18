@@ -1,6 +1,7 @@
 import { HttpError } from '../../../lib/http.ts'
 import type { GrantsService } from '../../grants/_services/grants-service.ts'
 import type { IdentitiesService } from '../../identities/_services/identities-service.ts'
+import type { OperatorService } from '../../operator/_services/operator-service.ts'
 import { decodeVenueRecord, isVenueActive, verifySignedVenueStatement } from '../_domain/venue.ts'
 import type { StoredVenue, VenuesRepo } from '../_repo/venues-repo.ts'
 
@@ -12,12 +13,19 @@ export class VenuesService {
   private readonly repo: VenuesRepo
   private readonly identities: IdentitiesService
   private readonly grants?: GrantsService
+  private readonly operator?: OperatorService
   private readonly venueLocks = new Map<string, Promise<unknown>>()
 
-  constructor(options: { repo: VenuesRepo; identities: IdentitiesService; grants?: GrantsService }) {
+  constructor(options: {
+    repo: VenuesRepo
+    identities: IdentitiesService
+    grants?: GrantsService
+    operator?: OperatorService
+  }) {
     this.repo = options.repo
     this.identities = options.identities
     this.grants = options.grants
+    this.operator = options.operator
   }
 
   private withVenueLock<T>(venueId: string, task: () => Promise<T>): Promise<T> {
@@ -45,11 +53,15 @@ export class VenuesService {
 
   list(options: { includeExpired?: boolean; now?: Date } = {}): VenueView[] {
     const now = options.now ?? new Date()
-    const views = this.repo.list().map((v) => this.toView(v, now))
+    const views = this.repo
+      .list()
+      .filter((v) => !this.operator?.isTombstoned('venue', v.record.venue))
+      .map((v) => this.toView(v, now))
     return options.includeExpired ? views : views.filter((v) => v.status === 'active')
   }
 
   get(venueId: string, now = new Date()): VenueView | null {
+    this.operator?.assertNotTombstoned('venue', venueId)
     const stored = this.repo.get(venueId)
     return stored ? this.toView(stored, now) : null
   }
@@ -77,6 +89,8 @@ export class VenuesService {
         throw error
       }
     }
+
+    this.operator?.assertNotTombstoned('venue', venueId)
 
     return this.withVenueLock(venueId, async () => {
       const existing = this.repo.get(venueId)
