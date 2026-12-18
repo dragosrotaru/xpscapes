@@ -135,7 +135,7 @@ async function source(env: Env, args: Args, target: string): Promise<{ found: Si
   }
 }
 
-/** The line of each form: the head and the count, to compare with the person (section 4). */
+/** The line of each form: the head and the count, to compare with the person (docs/tooling/cli.md, 'Add a contact'). */
 const headLine = (state: LogState) =>
   `Head ${state.head} (${state.entries.length} ${state.entries.length === 1 ? 'entry' : 'entries'}). ` +
   'Compare the head with the person on a channel that you trust.'

@@ -194,8 +194,9 @@ function hasProof(root: string): boolean {
 }
 
 /**
- * The walk of the Scape folder (section 4): `xpscapes.json` holds the first policy, `releases/owners-*.json` the
- * changes of owners. A walk that is not valid stops the command with its answer; nothing signs.
+ * The walk of the Scape folder (docs/tooling/cli.md, 'After the change', `sign`): `xpscapes.json` holds the first
+ * policy, `releases/owners-*.json` the changes of owners. A walk that is not valid stops the command with its answer;
+ * nothing signs.
  */
 async function walkOf(env: Env, root: string): Promise<{ folder: OwnersFolder; steps: Step[] }> {
   const folder = await openFolder({ ...env, cwd: root }, true)
@@ -206,17 +207,18 @@ async function walkOf(env: Env, root: string): Promise<{ folder: OwnersFolder; s
 }
 
 /**
- * The policy fields of the next release (`releaseFields` of 2.6). A new owner who accepted no release yet gets the
- * release to accept first: the first release under a change must come right after the release that it names.
+ * The policy fields of the next release (`releaseFields`, docs/packages/protocol/policy-change.md). A new owner who
+ * accepted no release yet gets the release to accept first: the first release under a change must come right after the
+ * release that it names.
  */
 function fieldsOf(steps: readonly Step[], checkpoint: WalkCheckpoint | undefined) {
   const top = steps.at(-1)!
-  // Row 7 of 2.5: the last accepted release is under a policy that a later change ended before it. The way back is
-  // verify --reset, not a resolve that drops the change in force: the text of row 7.
-  // The one rule of row 7 (S4): `staleCheckpoint` of the protocol gives its text with the line of verify --reset.
+  // Row 7 of `verifyRelease`: the last accepted release is under a policy that a later change ended before it. The way
+  // back is verify --reset, not a resolve that drops the change in force: the text of row 7.
+  // The one rule of row 7: `staleCheckpoint` of the protocol gives its text with the line of verify --reset.
   const stale = staleCheckpoint(steps, checkpoint)
   if (stale) throw new Failure(stale.reason)
-  // Choice: the specification gives no text for a reader whose last accepted release is before the release that
+  // Choice: the guides give no text for a reader whose last accepted release is before the release that
   // the top change names. That release exists, so the person accepts it first; the change is not stale.
   if (top.cut && top.rotation !== (checkpoint?.rotation ?? null) && (checkpoint?.sequence ?? -1) < top.cut.from - 1)
     throw new Failure(

@@ -77,7 +77,10 @@ export function trustFromJson(text: string): Promise<Trust> {
   return readTrustText(text)
 }
 
-/** The text of the list `follow` (1.5) with its limit: the text of scape-core. */
+/**
+ * The text of the list `follow` (docs/packages/protocol/policy-change.md, 'The trust file') with its limit: the text of
+ * scape-core.
+ */
 export const FOLLOW_FORM = `The list follow is not valid. It holds at most ${MAX_FOLLOW} statement IDs, sorted.`
 
 /**

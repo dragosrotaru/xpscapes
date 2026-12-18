@@ -219,8 +219,8 @@ describe('xpscapes sign and verify', () => {
     writeFileSync(trust, jsonText(trustToJson({ changes: [], follow: [], ...facts, logs: [me.log] })))
     expect(await run(t.dir, 'verify', signed.package, '--proof', signed.proof, '--trust', trust, '--json')).toBe(0)
     expect(json()).toMatchObject({ status: 'verified' })
-    // The private key logs are trusted before those of a trust file (2.6): a reader with no identity and no
-    // contact holds no key log of the owner.
+    // The private key logs are trusted before those of a trust file (policy-change.md, 'What a reader stores, and what
+    // it never does'): a reader with no identity and no contact holds no key log of the owner.
     writeFileSync(trust, jsonText(trustToJson({ changes: [], follow: [], ...facts, logs: [] })))
     const stranger = { ...t.env, cwd: t.dir, home: join(t.dir, 'stranger-home') }
     expect(await start(['verify', signed.package, '--proof', signed.proof, '--trust', trust], stranger)).toBe(3)

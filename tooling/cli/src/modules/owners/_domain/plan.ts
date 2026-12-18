@@ -4,11 +4,11 @@ import { plain } from '../../shared/_domain/plain.ts'
 
 /**
  * The pure parts of `xpscapes owners`: the plain words that a person reads before a key signs, the notes, and
- * each refusal of section 3 as data. Each text of a record, a name or a file passes through `plain()` here or in
- * the caller, so a file that anyone can write cannot write over a line of the terminal.
+ * each refusal (docs/tooling/cli.md, 'Change the owners') as data. Each text of a record, a name or a file passes
+ * through `plain()` here or in the caller, so a file that anyone can write cannot write over a line of the terminal.
  */
 
-/** A refusal: the exact text of section 3 and the exit code. Nothing is written before it. */
+/** A refusal: the exact text and the exit code. Nothing is written before it. */
 export type Refusal = { text: string; exit: number }
 
 const refusal = (text: string, exit: number = EXIT.failed): Refusal => ({ text, exit })
@@ -20,7 +20,7 @@ export const shortId = (id: string) => id.slice(0, id.indexOf(':') + 5) + '…'
 export const releaseText = (release: { id: string; sequence: number } | null | undefined) =>
   release ? `release ${release.sequence} (${release.id})` : 'none'
 
-/** The refusals of section 3, with their exact texts. A text holds only IDs, numbers and plain names. */
+/** The refusals of `xpscapes owners`, with their exact texts. A text holds only IDs, numbers and plain names. */
 export const REFUSE = {
   openAtThreshold: (version: number, file: string) =>
     refusal(
@@ -56,8 +56,9 @@ export const REFUSE = {
     refusal(`The new owner ${name} has not joined yet. Send them the file. Approve when each new owner joined.`),
   notBeforeOwner: () => refusal('You are not an owner of the policy before the change. Only those owners approve it.'),
   /**
-   * `approve` of a resolve by a person who is in no group of 2.3 step 4 and of the rule above the table of 2.2: no
-   * owner before, and no owner of the next policy of the kept change or of a change that the resolve drops.
+   * `approve` of a resolve by a person who is in no group of step 4 of `checkResolve` and of the exception of rule
+   * L2 (docs/packages/protocol/policy-change.md): no owner before, and no owner of the next policy of the kept change
+   * or of a change that the resolve drops.
    */
   notResolveOwner: () =>
     refusal(
@@ -72,7 +73,7 @@ export const REFUSE = {
   inForce: (id: string, version: number) =>
     refusal(`Change ${id} is in force for version ${version}. Propose a change for version ${version + 1}.`),
   /**
-   * The rule above the table of 2.2: a resolve excuses the first approval only when it reaches its threshold in
+   * The exception of rule L2: a resolve excuses the first approval only when it reaches its threshold in
    * each group that it needs. The last sentence names the owners who must still approve it (a choice: the table
    * gives no words for it).
    */
@@ -132,7 +133,8 @@ export function approveEnd(newRecovery: boolean): string {
 
 /** Where a change starts: the sentence of the second line of the plain words. */
 export function startText(cut: Cut): string {
-  // Choice: the layout of section 3 shows only a cut after a release; a cut at release 0 has no release before.
+  // Choice: the layout (cli.md, 'What each owner sees before a key signs') shows only a cut after a release; a cut at
+  // release 0 has no release before.
   if (cut.effectiveAfter === null) return 'It starts at release 0. No release comes before it.'
   return `It starts at release ${cut.from}, after release ${cut.from - 1} (${shortId(cut.effectiveAfter)}).`
 }
@@ -151,22 +153,22 @@ export type ChangeView = {
   before: { owners: readonly string[]; threshold: number }
   after: { owners: readonly string[]; threshold: number }
   /**
-   * For each new owner: `true` when the joins pass checks 8 to 10 of 2.2, else the reason of the check that fails
-   * (S10). 'joined: yes' shows only for `true`.
+   * For each new owner: `true` when the joins pass checks 8 to 10 of `checkRotation`, else the reason of the check
+   * that fails. 'joined: yes' shows only for `true`.
    */
   joined: (person: string) => true | string
   /** The owners of the policy before whose approval counts now. */
   approvers: readonly string[]
   /** The owner who approves now: an approver's own rival never counts (L2), so the first note leaves them out. */
   approving?: string
-  /** The warnings of `policyStep` (2.1). */
+  /** The warnings of `policyStep`. */
   warnings: readonly string[]
 }
 
 /**
- * The notes of section 3. Removed owners who did not approve and are a threshold of the policy before can make a
- * rival later. A threshold that equals the number of owners locks the owners when one recovery key is lost.
- * Choice: the second note is for two or more owners; one owner always signs each release.
+ * The notes (cli.md, 'What each owner sees before a key signs'). Removed owners who did not approve and are a threshold
+ * of the policy before can make a rival later. A threshold that equals the number of owners locks the owners when one
+ * recovery key is lost. Choice: the second note is for two or more owners; one owner always signs each release.
  */
 export function notes(view: ChangeView, name: (id: string) => string): string[] {
   const out: string[] = []
@@ -189,7 +191,8 @@ const joinedWords = (answer: true | string) => (answer === true ? 'yes.' : `no. 
 const AFTER_COLUMN = 36
 
 /**
- * The plain words of a change before a key signs (section 3), without the last line:
+ * The plain words of a change before a key signs (cli.md, 'What each owner sees before a key signs'), without
+ * the last line:
  *
  *   Change of owners for project <project>, branch <branch>
  *     Version 1 → 2. It starts at release 13, after release 12 (stmt1:4f2a…).
@@ -221,7 +224,8 @@ export function changeBlock(view: ChangeView, name: (id: string) => string): str
 
 /**
  * The role in which a person approves a resolve record: an owner of the policy before it, an owner of the next
- * policy of the change that it keeps, or of a change that it drops (2.3 step 4 and the rule above the table of 2.2).
+ * policy of the change that it keeps, or of a change that it drops (step 4 of `checkResolve`
+ * and the exception of rule L2).
  */
 export type ResolveRole = { as: 'before' } | { as: 'kept'; id: string } | { as: 'dropped'; id: string }
 

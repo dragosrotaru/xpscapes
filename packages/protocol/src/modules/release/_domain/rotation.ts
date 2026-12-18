@@ -474,7 +474,8 @@ function excuses(s: Session, owner: string, index: AnchorIndex, before: Step): P
 }
 
 /**
- * An excuse must not change when the reader gets more records or logs (attack 37). A rival that a resolve drops
+ * An excuse must not change when the reader gets more records or logs (docs/packages/protocol/policy-change.md,
+ * 'The second approval of an owner (rule L2)', rule 3). A rival that a resolve drops
  * adds the owners of its next policy to the resolve only when it is valid, and a hidden rival, or one whose
  * evidence the reader lacks, can become valid later. So a resolve excuses only when the reader holds each change
  * of its `drop` and the owners of the next policy of each one approved the resolve at its threshold, valid or
@@ -656,7 +657,7 @@ function excludedBy(s: Session, resolve: PolicyResolve): string[] {
         cid !== resolve.keep && c.version === resolve.version && c.previousPolicy === resolve.previousPolicy,
     )
     .map(([cid]) => cid)
-  // The `drop` IDs stay excluded also when the reader does not hold them (2.4 step 5 reads them).
+  // The `drop` IDs stay excluded also when the reader does not hold them (step 5 of the walk reads them).
   return sorted(new Set([...resolve.drop, ...others]))
 }
 
@@ -742,10 +743,10 @@ export async function checkResolve(bytes: Uint8Array, context: Context): Promise
 
 /**
  * The owners of the policy of `context.before` whose approval of the record counts, sorted: for a change, each
- * owner whose anchor COUNTS (2.2 check 11: the rule L2 with its exception); for a resolve, each owner who anchors
- * it with its slot (2.3 step 4a). A page shows them. It checks no other rule, so it never says that the record is
- * valid: call it for a record that the walk found valid, with the step before that record. A record that does
- * not decode gives []. Work: as check 11 of one record.
+ * owner whose anchor COUNTS (check 11 of `checkRotation`: the rule L2 with its exception); for a resolve, each
+ * owner who anchors it with its slot (step 4a of `checkResolve`). A page shows them. It checks no other rule, so it
+ * never says that the record is valid: call it for a record that the walk found valid, with the step before that
+ * record. A record that does not decode gives []. Work: as check 11 of one record.
  */
 export async function approvedBy(bytes: Uint8Array, context: Context): Promise<string[]> {
   let decoded: PolicyRotation | PolicyResolve
@@ -850,7 +851,7 @@ async function inputProblem(input: Parameters<typeof followPolicy>[0]): Promise<
     return 'The checkpoint of the reader is not valid.'
   if (!logsForm(input.logs)) return 'The key logs of the reader are not a map of each person to their key log.'
   if (!Array.isArray(input.records)) return 'The records of the reader are not a list.'
-  // Choice (R2, the text of 2.4 step 1 named no reason): a record holds its texts in the form NFC, so a reader of
+  // Step 1 of the walk names this text. The reason: a record holds its texts in the form NFC, so a reader of
   // another form, or of no name, would hold no change and answer `valid` at the first policy.
   if (!readerName(input.project) || !readerName(input.branch))
     return 'The project or the branch of the reader is not a name in the form NFC.'
@@ -866,7 +867,8 @@ async function inputProblem(input: Parameters<typeof followPolicy>[0]): Promise<
  * - `follow` holds the changes or resolves that the person of the reader chose at a conflict (L3). `trustFollow`
  *   holds the IDs of `follow` that a trust file chooses, for the text of the warning.
  *
- * The answer does not depend on the order of the records or of the logs: each list is sorted by ID.
+ * The answer does not depend on the order of the records or of the logs: each list is sorted by ID. The
+ * comments 4.1 to 4.6 in the loop name the steps of the walk in docs/packages/protocol/policy-change.md.
  *
  * Worst case (64 records, 64 steps, 64 logs of 128 entries with 64 anchors each, 16 owners): each change reaches
  * check 11 against one step only (check 5 binds it to the step of its `previousRotation`), at two levels. Check
@@ -1097,7 +1099,10 @@ export async function followPolicy(input: {
   }
 }
 
-/** A checkpoint at or past the cut of the step after its own step (2.5 row 7), and where `verify --reset` goes. */
+/**
+ * A checkpoint at or past the cut of the step after its own step (row 7 of `verifyRelease`), and where `verify --reset`
+ * goes.
+ */
 export type StaleCheckpoint = {
   /** The text of row 7. */
   reason: string
@@ -1110,9 +1115,10 @@ export type StaleCheckpoint = {
 }
 
 /**
- * The one rule of 2.5 row 7: the checkpoint sits on a step of the walk, and its sequence is at or past the `from`
- * of the next step. A pick with `follow` can make such a trust, so a page and a tool find it from the walk alone,
- * before any release. A checkpoint that is not on the walk gives nothing here: the walk answers it (2.4 step 5).
+ * The one rule of row 7 of `verifyRelease`: the checkpoint sits on a step of the walk, and its sequence is at or past
+ * the `from` of the next step. A pick with `follow` can make such a trust, so a page and a tool find it from the walk
+ * alone, before any release. A checkpoint that is not on the walk gives nothing here: the walk answers it (step 5 of
+ * the walk).
  */
 export function staleCheckpoint(
   steps: readonly Step[],
@@ -1123,7 +1129,7 @@ export function staleCheckpoint(
   if (c < 0) return undefined
   const cut = steps[c + 1]?.cut
   if (!cut || checkpoint.sequence < cut.from) return undefined
-  // Choice (as the walk, 2.4 step 5): a cut with no release before it names release 'none'.
+  // Choice (as step 5 of the walk): a cut with no release before it names release 'none'.
   const last = cut.effectiveAfter ?? 'none'
   return {
     reason:

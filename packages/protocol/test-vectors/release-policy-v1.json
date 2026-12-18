@@ -985,7 +985,7 @@
     ]
   },
   "readers": {
-    "about": "The walk of a reader (followPolicy): the steps from the first policy. Each step names a policy of policies by its name, the change of owners that made it, its cut and its warnings (absent: none; a follow warning names the rivals and the pick, 2.4). A test gives each policy the owners and the threshold of its own reader.",
+    "about": "The walk of a reader (followPolicy): the steps from the first policy. Each step names a policy of policies by its name, the change of owners that made it, its cut and its warnings (absent: none; a follow warning names the rivals and the pick, as the walk in docs/packages/protocol/policy-change.md says). A test gives each policy the owners and the threshold of its own reader.",
     "steps": {
       "first policy": [{ "version": 1, "policy": "two of two", "rotation": null, "cut": null }],
       "version 2 from release 1": [

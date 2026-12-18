@@ -72,13 +72,16 @@ export type IdentityFacts =
       fileApprovals: number
     }
 
-/** The changes of owners of a Scape folder (section 4). */
+/** The changes of owners of a Scape folder (docs/tooling/cli.md, 'After the change', `doctor`). */
 export type OwnersFacts = {
   /** The owners files that cannot be read. */
   problems: { file: string; reason: string }[]
   /** The owners files whose record is not of this branch, and those that carry a log that is not offered. */
   strangers: { file: string; belongs: boolean; reason: string }[]
-  /** The texts of 2.6 for copies of a key log that differ. Each one names the file of the copy. */
+  /**
+   * The texts of rule L1 (docs/packages/protocol/policy-change.md) for copies of a key log that differ. Each one names
+   * the file of the copy.
+   */
   forked: string[]
   walk: { status: 'valid' } | { status: 'conflict' | 'cannot-verify' | 'invalid'; reason: string }
   /** The top step of the walk, or the last step before a conflict. */
@@ -327,7 +330,7 @@ function listed(paths: readonly string[]): string {
   return paths.length > MAX_LISTED ? `${shown} and ${paths.length - MAX_LISTED} more` : shown
 }
 
-/** The rows of the changes of owners of a Scape folder (section 4). */
+/** The rows of the changes of owners of a Scape folder (cli.md, 'After the change', `doctor`). */
 function ownersRows(owners: OwnersFacts): Check[] {
   const rows: Check[] = []
   for (const problem of owners.problems) rows.push(scapeRow('owners-file', problem.file, 'fail', problem.reason))
@@ -457,7 +460,7 @@ export function scapeChecks(facts: Read<ScapeFacts>, person?: string): Check[] {
     )
   else {
     const { project, branch } = scape.project.value
-    // The owner row uses the owners of the TOP step of the walk (section 4), else the first policy.
+    // The owner row uses the owners of the TOP step of the walk, else the first policy.
     const top = scape.owners && has(scape.owners) ? scape.owners.value.top : undefined
     const policy =
       scape.project.value.policy && top ? { ...scape.project.value.policy, ...top } : scape.project.value.policy

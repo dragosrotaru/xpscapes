@@ -24,7 +24,9 @@ import { GIT_BRANCH, PROTOCOL } from '../_domain/request.ts'
  */
 
 const MAX_ANSWER = 1024 * 1024
-/** The answer of `GET /owners`: a node keeps it within the limit of a trust file (section 5, S12). */
+/**
+ * The answer of `GET /owners`: a node keeps it within the limit of a trust file (policy-change.md, 'Read a branch').
+ */
 const MAX_OWNERS_ANSWER = 2 * 1024 * 1024
 const TIMEOUT = 30_000
 const UPLOAD_TIMEOUT = 600_000
@@ -75,7 +77,8 @@ export type Repo = {
  * What a node holds for the changes of owners of a branch (`GET /api/v1/repos/<name>/owners?branch=<b>`): the
  * records of the branch and the key logs of each person on its path. A reader takes these logs as OFFERED.
  * `logsLeftOut`: the persons whose key logs the node left out because its answer was full (the bounds of a trust
- * file, section 5), sorted, each one once; [] when the node left out none.
+ * file; docs/packages/protocol/policy-change.md, 'Read a branch'), sorted, each one once; [] when the node left out
+ * none.
  */
 export type Owners = { changes: Bytes[]; logs: Signed[][]; logsLeftOut: string[] }
 
@@ -128,7 +131,10 @@ export type NodeClient = {
   publishRelease(name: string, proof: ProofJson): Promise<{ state: 'created' | 'same'; entry: Entry }>
   /** The changes of owners of a branch and the logs of its path, or nothing when the node holds no such repository or branch. */
   owners(name: string, branch: string): Promise<Owners | undefined>
-  /** Sends one owners file (1.4). `stored`: the node holds the record now, or held it already. */
+  /**
+   * Sends one owners file (policy-change.md, 'The owners file'). `stored`: the node holds the record now, or held it
+   * already.
+   */
   postOwners(name: string, file: OwnersFileJson): Promise<'stored'>
   /** The proof that the node serves at an address on its origin. */
   storedProof(url: string): Promise<Proof>
@@ -182,9 +188,9 @@ function needsOf(value: unknown): Need[] {
 }
 
 /**
- * The sentence for an answer that is not good: `what`, then its `error`, else its `reason` (the answers of 2.4 and
- * 2.5 that a node gives: `cannot-verify` 422 with `need`, `conflict` 409, `invalid` 403), else its status. Each
- * need is a plain line of its own after the sentence.
+ * The sentence for an answer that is not good: `what`, then its `error`, else its `reason` (the answers of the walk and
+ * of `verifyRelease` that a node gives: `cannot-verify` 422 with `need`, `conflict` 409, `invalid` 403), else its
+ * status. Each need is a plain line of its own after the sentence.
  */
 function refusal(what: string, answer: Answer): string {
   const body = isObject(answer.body) ? answer.body : {}

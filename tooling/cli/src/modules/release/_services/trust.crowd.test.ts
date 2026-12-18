@@ -1,7 +1,7 @@
 /**
- * Offered records never stop a reader (revision 3, T3), also in the trust builder of the CLI: a node or an owners
- * file can name any person in the next policy of a junk change, so these names must not decide how many TRUSTED
- * logs (own log, contacts) go into the trust.
+ * Offered records never stop a reader (docs/packages/protocol/policy-change.md, `mergeTrust`), also in the trust
+ * builder of the CLI: a node or an owners file can name any person in the next policy of a junk change, so these names
+ * must not decide how many TRUSTED logs (own log, contacts) go into the trust.
  */
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'

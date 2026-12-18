@@ -243,7 +243,8 @@ const secondStep: StepVector = {
   rotation,
   cut: { effectiveAfter: base.previous, from: 1 },
 }
-// The person chose the change `rotation` over the rival `rival` (2.4): the follow warning of the step.
+// The person chose the change `rotation` over the rival `rival` (the walk of
+// docs/packages/protocol/policy-change.md): the follow warning of the step.
 const rival = 'stmt1:' + '6'.repeat(64)
 const chose = (because: string) =>
   `2 changes of owners have version 2: ${rotation}, ${rival}. You follow ${rotation} because ${because}.`
@@ -538,7 +539,7 @@ const file = {
   },
   readers: {
     about:
-      'The walk of a reader (followPolicy): the steps from the first policy. Each step names a policy of policies by its name, the change of owners that made it, its cut and its warnings (absent: none; a follow warning names the rivals and the pick, 2.4). A test gives each policy the owners and the threshold of its own reader.',
+      'The walk of a reader (followPolicy): the steps from the first policy. Each step names a policy of policies by its name, the change of owners that made it, its cut and its warnings (absent: none; a follow warning names the rivals and the pick, as the walk in docs/packages/protocol/policy-change.md says). A test gives each policy the owners and the threshold of its own reader.',
     steps: readers,
   },
   policyVersions: versionCases,

@@ -70,7 +70,10 @@ An owner of the next policy of a change that a resolve record keeps or drops als
 Your first approval for a version counts, and only that one. To approve another change for that version,
 drop the first one with a resolve record first (xpscapes owners drop).`
 
-/** The reason of check 11 of 2.2: each other check of the change passed. */
+/**
+ * The reason of check 11 of `checkRotation` (docs/packages/protocol/policy-change.md): each other check of the change
+ * passed.
+ */
 const SHORT = /^\d+ of \d+ owners of the policy before approved the change in their key logs\./
 
 /** One entry with at most 64 anchors; the log keeps two entries to replace a lost device. */
@@ -85,8 +88,8 @@ async function withEntry(state: LogState, entry: Awaited<ReturnType<typeof ancho
 }
 
 /**
- * The owners of `policy` whose log anchors the resolve with its slot, and the others. The rule of 2.3 step 4: an
- * anchor counts with the slot of the record. Work: one look at each anchor of each owner.
+ * The owners of `policy` whose log anchors the resolve with its slot, and the others. The rule of step 4 of
+ * `checkResolve`: an anchor counts with the slot of the record. Work: one look at each anchor of each owner.
  */
 function anchorsOf(
   logs: ReadonlyMap<string, LogState>,
@@ -105,15 +108,15 @@ function anchorsOf(
 }
 
 /**
- * The role in which `me` approves the resolve `r` after the step `top`, or nothing. The groups of 2.3 step 4 and of
- * the rule above the table of 2.2: (a) the owners of the policy before, (b) the owners of the next policy of the
- * kept change, (c) the owners of the next policy of each change that the resolve excludes (1.3) and that the folder
- * holds, valid or not. Work: at most 64 held changes of 16 owners.
+ * The role in which `me` approves the resolve `r` after the step `top`, or nothing. The groups of step 4 of
+ * `checkResolve` and of the exception of rule L2: (a) the owners of the policy before, (b) the owners of the next
+ * policy of the kept change, (c) the owners of the next policy of each change that the resolve excludes ('The resolve
+ * record `policy-resolve`') and that the folder holds, valid or not. Work: at most 64 held changes of 16 owners.
  */
 function resolveRole(folder: OwnersFolder, top: Step, r: PolicyResolve, me: string): ResolveRole | undefined {
   if (top.policy.owners.includes(me)) return { as: 'before' }
   if (r.keep !== null && folder.changes.get(r.keep)?.next.owners.includes(me)) return { as: 'kept', id: r.keep }
-  // EXCLUDED of 1.3: with `keep`, each other held change of its version after its policy, and `drop`.
+  // EXCLUDED (the resolve record): with `keep`, each other held change of its version after its policy, and `drop`.
   const others =
     r.keep === null
       ? []
@@ -126,9 +129,9 @@ function resolveRole(folder: OwnersFolder, top: Step, r: PolicyResolve, me: stri
 }
 
 /**
- * Why the approval of this person of `change` would not count (L2), as a refusal of section 3. `logs` holds the
+ * Why the approval of this person of `change` would not count (L2), as a refusal of `approve`. `logs` holds the
  * own log with the new entry. A resolve that the person anchored after the first approval, and that drops it,
- * excuses it only when it reaches its threshold in each group that the rule above the table of 2.2 names: the
+ * excuses it only when it reaches its threshold in each group that the exception of rule L2 names: the
  * owners of the policy before, of the kept change, and of the next policy of each change that it drops (held or
  * not, valid or not). The refusal names the first group that is short, with the owners who must still approve.
  * Work: the items of the log (at most 128 x 64), and for each resolve at most 18 groups of 16 owners.
@@ -265,7 +268,7 @@ export const approve: Command = async (argv, env) => {
     if (!after) refuse(REFUSE.notAfterTop())
   }
   // A change: only the owners of the top step approve it. A resolve: also the owners that a change that it keeps
-  // or drops names (2.3 step 4 and the rule above the table of 2.2).
+  // or drops names (step 4 of `checkResolve` and the exception of rule L2).
   const roles = new Map<string, ResolveRole>()
   for (const { g, record } of fresh) {
     if (record.kind === 'policy-rotate') {

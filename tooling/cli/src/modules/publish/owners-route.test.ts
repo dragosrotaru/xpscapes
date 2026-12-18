@@ -1,5 +1,6 @@
 /**
- * The stand-in node and `POST /owners` (section 5, S9): what a node stores. A reader counts a second approval of
+ * The stand-in node and `POST /owners` (docs/packages/protocol/policy-change.md, 'Send an ownership record'): what a
+ * node stores. A reader counts a second approval of
  * an owner only when it holds the change that a resolve drops, so a node holds such a change also when it is not
  * valid; and no one can fill the 64 records of a branch with records that nobody approved.
  */
@@ -176,7 +177,7 @@ describe('POST /owners of the stand-in node (S9)', () => {
     await repository(first, [A, B2])
     const X = await change({ before: firstStep(first), owners: [A, C], threshold: 1, from: 0 })
     const R = await resolve({ before: firstStep(first), keep: null, drop: [X.id] })
-    // The ID of the resolve with the slot of the change: no approval of the resolve (2.3 step 4).
+    // The ID of the resolve with the slot of the change: no approval of the resolve (step 4 of `checkResolve`).
     await A.anchor({ id: R.id, slot: X.slot })
     expect(await post(R.bytes, [A.snap()])).toMatchObject({
       status: 422,

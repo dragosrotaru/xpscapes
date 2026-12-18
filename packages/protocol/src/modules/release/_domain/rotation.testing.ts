@@ -646,7 +646,7 @@ export class RandomWorld {
 
   /**
    * One reader: the trusted copies (each valid), the offered copies that `verifyLog` accepts (the caller drops
-   * the others, SPEC 2.6), then the walk.
+   * the others, rule L1 of docs/packages/protocol/policy-change.md), then the walk.
    */
   async read(o: RandomRead) {
     const trusted = new Map<string, LogState>()
@@ -722,7 +722,8 @@ export async function freeEvents(w: RandomWorld, events?: number, dense = false)
       const threshold = r.int(1, owners.length)
       const from = (w.nodes[base]!.step.cut?.from ?? 0) + r.int(0, 3)
       const joiners = r.chance(0.9) ? undefined : []
-      // Dense: some cuts name another release before `from` (check 4.3 compares `effectiveAfter` at one `from`).
+      // Dense: some cuts name another release before `from` (step 4.3 of the walk compares `effectiveAfter` at one
+      // `from`).
       const after = dense && from > 1 && r.chance(0.15) ? from - 2 : undefined
       // Some changes are for the branch dev: they take another slot, so they never touch a walk of main (I5).
       const branch = r.chance(0.15) ? 'dev' : BRANCH
@@ -1021,7 +1022,7 @@ export async function freeRun(seed: number, watch: RandomWatch = {}, dense = fal
       const after = await w.read({ ...reader, label: 'after follow', follow })
       if (after.walk.status === 'conflict' && after.walk.version === version) {
         // The pick must end its own conflict. A resolve conflict, then a conflict of two changes at the same
-        // version, needs a second pick of that version, which `owners follow` (SPEC 3) cannot write: counted.
+        // version, needs a second pick of that version, which `owners follow` cannot write: counted.
         if (after.walk.ids.includes(w.records[pick]!.id))
           faults.push(`I4a: after owners follow, the same conflict at version ${version}: ${after.walk.reason}`)
         else notes.push('I4a second conflict at the version')

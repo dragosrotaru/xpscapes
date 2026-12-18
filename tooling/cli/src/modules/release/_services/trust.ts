@@ -61,7 +61,8 @@ export async function ownerLogs(
 
 /**
  * The key logs of a node answer (`GET /owners`, or any answer with logs): OFFERED, with the node as the source.
- * `logsLeftOut`: the persons whose key logs the node left out because its answer was full (section 5).
+ * `logsLeftOut`: the persons whose key logs the node left out because its answer was full
+ * (docs/packages/protocol/policy-change.md, 'Read a branch').
  */
 export type NodeOffer = {
   source: string
@@ -89,7 +90,7 @@ export type TrustSources = {
    * and their records are OFFERED for that run, as those of `releases/`.
    */
   files?: readonly { source: string; record: Uint8Array; logs: readonly (readonly Signed[])[] }[]
-  /** The last accepted release, for the walk (2.4 step 5). */
+  /** The last accepted release, for the walk (step 5 of the walk). */
   checkpoint?: WalkCheckpoint | null
 }
 
@@ -124,14 +125,17 @@ export type FolderTrust = {
   follow: string[]
   /** The `follow` of the trust file. */
   trustFollow: string[]
-  /** The IDs of `follow.json`: the picks that the person of this computer chose (`chosenHere` of 2.7). */
+  /** The IDs of `follow.json`: the picks that the person of this computer chose (`chosenHere` of `openRelease`). */
   chosenHere: string[]
   walk: Walk
   /** A valid walk whose checkpoint sits at or past the next cut (row 7, `staleCheckpoint`), or null. */
   stale: StaleCheckpoint | null
 }
 
-/** The text of section 3 when the trust file and `follow.json` pick different rivals at one version. */
+/**
+ * The text (docs/tooling/cli.md, 'After the change', `verify --trust`) when the trust file and `follow.json` pick
+ * different rivals at one version.
+ */
 const twoPicks = (y: string, x: string, version: number) =>
   `Your trust file follows ${y} and this computer follows ${x}. Remove one: xpscapes owners follow --none ` +
   `${version}, or edit the trust file.`
@@ -186,7 +190,8 @@ function walkPersons(o: { project: string; branch: string; first: OwnerPolicy; m
 }
 
 /**
- * The trust of a Scape folder (2.6, section 4). ONE merge: `mergeTrust` of scape-core (S3).
+ * The trust of a Scape folder (policy-change.md, 'What a reader stores, and what it never does'; cli.md, 'After
+ * the change'). ONE merge: `mergeTrust` of scape-core.
  *
  * TRUSTED copies, in this order; the first source that holds a person gives its trusted copy, and a copy of a
  * later source is OFFERED: the own log, the contact files, `releases/<p>/<b>/logs.json`, the logs of a `--trust`
@@ -307,7 +312,7 @@ export async function folderTrust(o: TrustSources): Promise<FolderTrust> {
   const mine = readFollow(home, project, branch)
   const trustFollow = [...(o.trust?.follow ?? [])]
   const follow = [...new Set([...mine, ...trustFollow])].toSorted()
-  // The split of `openRelease` (2.7, `chosenHere`): a pick in follow.json AND in the trust file is a pick of this
+  // The split of `openRelease` (`chosenHere`): a pick in follow.json AND in the trust file is a pick of this
   // computer, so each command says 'because you chose it.' for it.
   let walk = await followPolicy({
     first,
@@ -348,7 +353,7 @@ export async function folderTrust(o: TrustSources): Promise<FolderTrust> {
 
 /**
  * The picks of the trust file that `follow.json` does not hold: the walk says 'because your trust file chooses
- * it.' for these only, as `openRelease` does with `chosenHere` (2.7). The pick of this computer wins.
+ * it.' for these only, as `openRelease` does with `chosenHere`. The pick of this computer wins.
  */
 export function byTrustOnly(folder: Pick<FolderTrust, 'trustFollow' | 'chosenHere'>): string[] {
   return folder.trustFollow.filter((id) => !folder.chosenHere.includes(id))
@@ -370,7 +375,7 @@ async function merge(o: { base: TrustFile; logs: OfferedCopy[]; changes: Offered
 }
 
 /**
- * A text of `mergeLogs` names a person by the name of a contact (2.6). `mergeTrust` knows no names, so the first
+ * A text of `mergeLogs` names a person by the name of a contact (rule L1). `mergeTrust` knows no names, so the first
  * ID of the person in the text becomes the name. Each text names the person before any head of an entry.
  */
 function named(fork: Forked, names: ReadonlyMap<string, string>): Forked {

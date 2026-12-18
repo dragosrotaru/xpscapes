@@ -13,7 +13,9 @@ export type ReleaseFacts = {
   manifest: string
   /** The last release that the author accepted for this branch. None for the first release. */
   checkpoint?: { id: string; sequence: number }
-  /** The policy fields of the release: `releaseFields` of the walk gives them (2.6). */
+  /**
+   * The policy fields of the release: `releaseFields` of the walk gives them (docs/packages/protocol/policy-change.md).
+   */
   fields: { policy: string; policyVersion?: number; policyRotation?: string }
   /** Each owner who will sign, with the head of their key log now. */
   signers: Release['signers']
@@ -125,9 +127,9 @@ const GET_LOG = 'Run git pull in the Scape folder, or xpscapes contact add <file
 const GET_RECORD = 'Run git pull in the Scape folder.'
 
 /**
- * One line for each need of an answer (2.5, section 4): what is missing, the name of a contact beside each key
- * log ID, and a command at the end. `name` gives the name of a contact, or nothing. Each text of a need passes
- * through `plain`: a need can come from a node.
+ * One line for each need of an answer (`verifyRelease`; docs/tooling/cli.md, 'After the change', `verify`): what is
+ * missing, the name of a contact beside each key log ID, and a command at the end. `name` gives the name of a contact,
+ * or nothing. Each text of a need passes through `plain`: a need can come from a node.
  */
 export function needLines(needs: readonly Need[], name: (person: string) => string | undefined): string[] {
   const seen = new Set<string>()

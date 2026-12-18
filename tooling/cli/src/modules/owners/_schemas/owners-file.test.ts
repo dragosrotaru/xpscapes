@@ -13,7 +13,7 @@ async function world() {
   return { A, C, X }
 }
 
-describe('the owners file (1.4)', () => {
+describe('the owners file', () => {
   it('has exactly the keys record and logs, and goes back and forth with no change', async () => {
     const { A, C, X } = await world()
     const json = ownersFileToJson({ record: X.bytes, logs: [A.snap(), C.snap()] })

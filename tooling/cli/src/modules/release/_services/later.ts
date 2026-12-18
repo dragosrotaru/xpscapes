@@ -40,11 +40,12 @@ function place(bytes: Uint8Array): { project: string; branch: string; sequence: 
  * same project and branch with a higher number. Each one is a plain file (no link) of at most 2 MiB. The order
  * does not matter to `openRelease`; this list has the lowest numbers first.
  *
- * Limits of section 2.7, so that `openRelease` never refuses the list: at most MAX_LATER_PROOFS texts and
- * MAX_LATER_TOTAL characters together. When the folder holds more, the list keeps the releases right after this
- * one: a kept chain starts there. A kept release more than MAX_LATER_PROOFS releases later cannot keep this one
- * (a limit). The folder itself: at most MAX_FOLDER_PROOFS files are looked at (by name) and MAX_FOLDER_BYTES are
- * read; a file past that is left out. Nothing of this list is trusted: `openRelease` checks each chain by hashes.
+ * Limits of `openRelease` (docs/packages/protocol/policy-change.md), so that `openRelease` never refuses the list: at
+ * most MAX_LATER_PROOFS texts and MAX_LATER_TOTAL characters together. When the folder holds more, the list keeps the
+ * releases right after this one: a kept chain starts there. A kept release more than MAX_LATER_PROOFS releases later
+ * cannot keep this one (a limit). The folder itself: at most MAX_FOLDER_PROOFS files are looked at (by name) and
+ * MAX_FOLDER_BYTES are read; a file past that is left out. Nothing of this list is trusted: `openRelease` checks each
+ * chain by hashes.
  */
 export async function laterProofs(proofFile: string, bytes: Uint8Array): Promise<string[]> {
   let start: ReturnType<typeof place>

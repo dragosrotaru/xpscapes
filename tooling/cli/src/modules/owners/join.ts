@@ -115,8 +115,8 @@ export const join: Command = async (argv, env) => {
     return key
   })
 
-  // The joins must fit the limit of a change before a key signs. Choice of text: the table of section 3 gives
-  // none. `joinSize` is an upper estimate of the joins of the keys that sign now.
+  // The joins must fit the limit of a change before a key signs. Choice of text: the guide (docs/tooling/cli.md,
+  // 'Change the owners') gives none. `joinSize` is an upper estimate of the joins of the keys that sign now.
   const kept = encodeRotation({
     ...change,
     joins: [...change.joins.filter((item) => item.person !== me), ...good].toSorted(byJoin),

@@ -4,14 +4,14 @@ import type { Env } from '../../shared/_domain/env.ts'
 import { reason } from '../../shared/_domain/failure.ts'
 import type { OwnersFacts, Read } from '../_domain/checks.ts'
 
-/** The follow text of a step (2.4): '... You follow <id> because ...'. */
+/** The follow text of a step (the walk, docs/packages/protocol/policy-change.md): '... You follow <id> because ...'. */
 const FOLLOWED = /You follow (stmt1:[0-9a-f]{64}) because/
 
 /**
- * The facts of the changes of owners of a Scape folder (section 4, `doctor`): the owners files that cannot be read
- * or do not belong to this branch, the copies of a key log that differ, the answer of the walk, the top step, the
- * open changes and their cut, and the IDs of `follow.json` that no conflict uses. It reads the private folder of
- * the person and changes nothing. A folder with no policy has no facts.
+ * The facts of the changes of owners of a Scape folder (docs/tooling/cli.md, 'After the change', `doctor`): the owners
+ * files that cannot be read or do not belong to this branch, the copies of a key log that differ, the answer of the
+ * walk, the top step, the open changes and their cut, and the IDs of `follow.json` that no conflict uses. It reads the
+ * private folder of the person and changes nothing. A folder with no policy has no facts.
  */
 export async function readOwnersFacts(env: Env, root: string): Promise<Read<OwnersFacts> | undefined> {
   let folder: Awaited<ReturnType<typeof openFolder>>

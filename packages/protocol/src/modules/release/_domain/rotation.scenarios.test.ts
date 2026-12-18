@@ -1,7 +1,7 @@
 /**
  * The scenarios of the model of the change of owners, with real keys, real key logs and real record bytes.
  * Each test has the name of its scenario and checks the outcome that the specification promises, with
- * `verifyRelease` (2.5) where the scenario reads a release.
+ * `verifyRelease` (docs/packages/protocol/policy-change.md) where the scenario reads a release.
  */
 import { describe, expect, it } from 'vitest'
 import {
@@ -124,7 +124,7 @@ async function check(
   })
 }
 
-describe('section 6: the attacks', SLOW, () => {
+describe('the attacks on a change of owners', SLOW, () => {
   it('A1 device thief writes a change', async () => {
     const device = testKey()
     const A = await Person.make('A', [device])
@@ -805,8 +805,8 @@ describe('LEAD.md: the three rules', SLOW, () => {
   })
 
   it('L3c owners follow command preconditions', async () => {
-    // The command `owners follow` is of the CLI (a later work package). The walk gives what it checks: the
-    // rivals of a conflict, and no conflict with one change.
+    // The command `owners follow` is of the CLI (cli.md, 'Two changes for one version'). The walk gives what it checks:
+    // the rivals of a conflict, and no conflict with one change.
     const r = await removedRival()
     const trusted = [r.A.snap(), r.B.snap(), r.C.snap(), r.D.snap()]
     const both = await read({ first: r.first, trusted, records: [r.X, r.Y] })
@@ -884,7 +884,7 @@ describe('LEAD.md: the three rules', SLOW, () => {
 })
 
 describe('the findings of the reviews', SLOW, () => {
-  it('F1 (vs A13/A14 "Takeover is not possible (2.3 step 4c)") removed owner takes over after the honest drop flow', async () => {
+  it('F1 (vs A13/A14 "Takeover is not possible (step 4c of checkResolve)") removed owner takes over after the honest drop flow', async () => {
     const [A, B, C, D] = await make('A', 'B', 'C', 'D')
     const first = await firstPolicy([A!, B!], 1)
     const s1 = firstStep(first)
@@ -908,7 +908,7 @@ describe('the findings of the reviews', SLOW, () => {
     expect(later.walk.status).toBe('conflict')
   })
 
-  it('F2 / attack 37: seller pre-anchors a hidden rival Y, then X', async () => {
+  it('F2: seller pre-anchors a hidden rival Y, then X', async () => {
     const t = await transfer()
     const D = await Person.make('D')
     const Y = await change({ before: t.s1, owners: [D], threshold: 1, from: 13 })
@@ -925,7 +925,7 @@ describe('the findings of the reviews', SLOW, () => {
     )
   })
 
-  it('F2c / attack 37: the seller drops the hidden rival Y with a resolve before X; X never counts', async () => {
+  it('F2c: the seller drops the hidden rival Y with a resolve before X; X never counts', async () => {
     // A (1 of 1) anchors Y (for D, a second identity of A), then a resolve R that drops Y, then X (for C). Without
     // Y, R needs only A, so it would excuse Y and X would count; when A shows Y later, R also needs D. The excuse
     // must not depend on a record that the reader does not hold: X never counts, at every reader, from the start.
@@ -1013,7 +1013,7 @@ describe('the findings of the reviews', SLOW, () => {
       ids: resolves.toSorted(),
       reason: resolveConflict(resolves),
     })
-    // `owners follow X` (the CLI, a later work package) refuses a change that is no rival: the walk ignores it.
+    // `owners follow X` (a command of the CLI) refuses a change that is no rival: the walk ignores it.
     expect((await go([r.X.id])).status).toBe('conflict')
     expect(top(await go([R2.id]))).toBe(r.Y.id)
     const w3 = await go([R3.id])
@@ -1070,7 +1070,7 @@ describe('the findings of the reviews', SLOW, () => {
     })
   })
 
-  it('F9 / attack 38: a removed owner drops an OLDER step of the path', async () => {
+  it('F9: a removed owner drops an OLDER step of the path', async () => {
     const [A, C] = await make('A', 'C')
     const first = await firstPolicy([A!], 1)
     const s1 = firstStep(first)
@@ -1103,7 +1103,7 @@ describe('the findings of the reviews', SLOW, () => {
     })
   })
 
-  it('F7 / attack 30 limit: thief of an OLD recovery key vs a reader whose trusted copy is older than the anchor', async () => {
+  it('F7, a limit: thief of an OLD recovery key vs a reader whose trusted copy is older than the anchor', async () => {
     const { A, C, first, X } = await transfer()
     const contact = A.snap()
     await A.anchor(X)
@@ -1172,7 +1172,7 @@ describe('the second review: the final text', SLOW, () => {
     expect(top(one.walk)).toBe(Z2.id)
   })
 
-  it('S2 attack 14 variant: the seller anchors a junk resolve that drops X to unburn a later rival Y', async () => {
+  it('S2, a variant of a reclaim after a transfer: the seller anchors a junk resolve that drops X to unburn a later rival Y', async () => {
     const t = await transfer()
     const D = await Person.make('D')
     await t.A.anchor(t.X)
@@ -1246,7 +1246,7 @@ describe('the second review: the final text', SLOW, () => {
   })
 })
 
-describe('revision 1: one branch for each change, the first policy, the place of a resolve, the texts', SLOW, () => {
+describe('one branch for each change, the first policy, the place of a resolve, the texts', SLOW, () => {
   it('R1a A approves X for main, then a rival Y for main: Y is short', async () => {
     const t = await transfer()
     const D = await Person.make('D')

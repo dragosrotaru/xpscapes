@@ -80,9 +80,12 @@ type Local = {
   proof: Proof
   id: string
   claim: Claim
-  /** The merged key logs of the folder (2.6): yours, your contacts, logs.json and the owners files. */
+  /**
+   * The merged key logs of the folder (rule L1 of docs/packages/protocol/policy-change.md): yours, your contacts,
+   * logs.json and the owners files.
+   */
   logs: ReadonlyMap<string, LogState>
-  /** The steps of the walk from the first policy (2.4), and the trust of the folder. */
+  /** The steps of the walk from the first policy, and the trust of the folder. */
   steps: Step[]
   /** The steps from the first policy to the step of the release. */
   path: Step[]
@@ -100,7 +103,8 @@ async function checkLocal(env: Env, packageFile: string, proofFile: string): Pro
   if (!project?.policy) throw new Failure('xpscapes.json has no ownership policy. Run xpscapes sign first.')
   const policy = project.policy
   const person = identity.config.person
-  // The walk from the first policy of xpscapes.json over the changes of owners in releases/ (section 4).
+  // The walk from the first policy of xpscapes.json over the changes of owners in releases/ (cli.md, 'After the
+  // change').
   const folder = await openFolder({ ...env, cwd: root }, true)
   warnForked(env, folder)
   const walk = folder.trust.walk
@@ -306,7 +310,7 @@ function findRelease(found: Entry | undefined, local: Local): Entry | undefined 
 /**
  * Step 5: the node holds the key log of the person at the same head. The node also needs the key log of each
  * other person on the path of the release (the owners of each step): the tool sends the merged log of the
- * folder (2.6). So a node learns of a change of keys of a co-owner with the first release after it.
+ * folder (rule L1). So a node learns of a change of keys of a co-owner with the first release after it.
  */
 async function sendIdentities(node: NodeClient, local: Local, creating: boolean, env: Env): Promise<void> {
   const { identity, project, folder } = local
@@ -356,11 +360,11 @@ async function sendIdentities(node: NodeClient, local: Local, creating: boolean,
 }
 
 /**
- * Step 6b: each owners file of the folder that the node lacks (section 4): the changes of the path, each resolve
- * file of this branch up to the version of the release, and each change that such a resolve drops: a reader of the
- * node needs it to count a later approval of the same owner (2.2, the exception of L2). The node answers `GET /owners` with
- * the records that it holds. A project with no owners file asks nothing. A refusal of the node (`cannot-verify` 422
- * with its needs, a conflict 409, `invalid` 403) stops the command with its plain lines.
+ * Step 6b: each owners file of the folder that the node lacks (cli.md, 'After the change', `publish`): the changes of
+ * the path, each resolve file of this branch up to the version of the release, and each change that such a resolve
+ * drops: a reader of the node needs it to count a later approval of the same owner (the exception of rule L2). The node
+ * answers `GET /owners` with the records that it holds. A project with no owners file asks nothing. A refusal of the
+ * node (`cannot-verify` 422 with its needs, a conflict 409, `invalid` 403) stops the command with its plain lines.
  */
 async function sendOwners(node: NodeClient, local: Local, env: Env): Promise<void> {
   const { folder, path } = local

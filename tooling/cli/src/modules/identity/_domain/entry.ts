@@ -81,7 +81,8 @@ const STATEMENT = /^stmt1:[0-9a-f]{64}$/
 const SLOT = /^slot1:[0-9a-f]{64}$/
 
 /**
- * The next entry of a key log that only approves records: it anchors their IDs and slots (1.1), with the rotation
+ * The next entry of a key log that only approves records: it anchors their IDs and slots
+ * (docs/packages/protocol/policy-change.md, 'The anchor in a key log entry'), with the rotation
  * key that the entry before committed to. The devices and the suites stay as they are, and no statement is kept.
  *
  * - `reveal`: the recovery key that signs this entry. The entry before holds its hash.

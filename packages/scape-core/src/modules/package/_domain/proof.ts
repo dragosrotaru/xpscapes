@@ -195,7 +195,8 @@ function followOf(input: unknown): string[] {
     Array.isArray(input) &&
     input.length <= MAX_FOLLOW &&
     input.every((id, i) => typeof id === 'string' && STATEMENT.test(id) && (i === 0 || input[i - 1] < id))
-  // The first sentence is the text of the specification (1.5). The second names the limit.
+  // The first sentence is the text of docs/packages/protocol/policy-change.md, 'The trust file'. The second names the
+  // limit.
   if (!valid) throw Error(`The list follow is not valid. It holds at most ${MAX_FOLLOW} statement IDs, sorted.`)
   return [...(input as string[])]
 }
@@ -270,7 +271,8 @@ export type Trust = TrustFile & {
 
 /**
  * Reads a trust file. It checks the form and each limit, then the first policy and its ID, then each key log
- * with `verifyLog`. Each log is TRUSTED (2.6): one for each person, any person. It throws the reason.
+ * with `verifyLog`. Each log is TRUSTED (policy-change.md, rule L1): one for each person, any person. It throws the
+ * reason.
  */
 export async function trustFromJson(text: string): Promise<Trust> {
   const form = trustForm(read(text, 'trust'))
@@ -823,7 +825,8 @@ function removedKey(signatures: readonly ReleaseSignature[], logs: ReadonlyMap<s
 
 /**
  * The walk of a trust (`followPolicy`) with its own checkpoint. `chosenHere` holds the IDs of `follow` that the
- * person of this computer chose: each other pick of the trust is one that the trust file chooses (2.4).
+ * person of this computer chose: each other pick of the trust is one that the trust file chooses (the walk,
+ * policy-change.md).
  */
 function walkOf(trust: Trust, chosenHere: readonly string[] = []): Promise<Walk> {
   const here = new Set(Array.isArray(chosenHere) ? chosenHere : [])
@@ -844,7 +847,7 @@ type Bound = { trust: string; project: string; branch: string; checkpoint: Check
 const opened = new WeakMap<object, Bound>()
 
 /**
- * Opens a release with the trust of the reader (2.7).
+ * Opens a release with the trust of the reader (policy-change.md, `openRelease`).
  *
  * The reader supplies the first policy, the logs, the changes of owners and its choices separately. The package
  * cannot choose them. Each log of the trust file is trusted: a caller that holds offered logs merges them first
@@ -859,7 +862,7 @@ const opened = new WeakMap<object, Bound>()
  * entry lists itself.
  *
  * `options.chosenHere` holds the IDs of `follow` that the person of this computer chose. The warning of each
- * other pick of the trust says 'because your trust file chooses it.' (2.4). A page gives none.
+ * other pick of the trust says 'because your trust file chooses it.' (the walk). A page gives none.
  *
  * Each field of the answer comes from verified data: the signed bytes that `verifyRelease` accepted and the steps
  * of the walk. `steps` holds the steps from the first policy to the step of the release; `need` holds the needs
@@ -997,7 +1000,7 @@ export async function acceptedTrust(trustJSON: string, answer: OpenedRelease): P
       throw Error(
         `You accepted another release ${old.sequence} of this branch already. Two releases with one number are a conflict: ask the owners.`,
       )
-    // Choice: the specification names no text. The same release under another change of owners is no step forward.
+    // Choice: the guides name no text. The same release under another change of owners is no step forward.
     if (next.sequence === old.sequence && next.rotation !== old.rotation)
       throw Error(
         `You accepted release ${old.sequence} under another change of owners. Make the trust file again from the first policy.`,
@@ -1020,7 +1023,7 @@ export type ChangeView = {
   joined: string[]
   /** The cut for this branch: the last release under the policy before, and the first under the next one. */
   cut: Cut
-  /** The owners of the policy before whose approval counts (2.2 check 11). */
+  /** The owners of the policy before whose approval counts (check 11 of `checkRotation`). */
   approvedBy: string[]
   /** Where the record comes from: 'trust' for a record of the trust itself, and the source of each offered copy. */
   sources: string[]
@@ -1033,7 +1036,7 @@ export type ResolveView = {
   version: number
   keep: string | null
   drop: string[]
-  /** The owners of the policy before who anchored it with its slot (2.3 step 4a). */
+  /** The owners of the policy before who anchored it with its slot (step 4a of `checkResolve`). */
   approvedBy: string[]
   /** Where the record comes from: 'trust' for a record of the trust itself, and the source of each offered copy. */
   sources: string[]
@@ -1063,15 +1066,15 @@ export type TrustReading = {
   /** The number of offered copies of key logs that the trust did not take (see `mergeTrust`). */
   logsIgnored: number
   /**
-   * With a `valid` walk: the checkpoint of the trust sits at or past the cut of the next step (2.5 row 7). Each
-   * release check then fails; the person goes back with `reset`. Else null.
+   * With a `valid` walk: the checkpoint of the trust sits at or past the cut of the next step (row 7 of
+   * `verifyRelease`). Each release check then fails; the person goes back with `reset`. Else null.
    */
   stale: StaleCheckpoint | null
   /** The trust that was walked, as JSON text: with the offered copies merged in. */
   trust: string
 }
 
-/** The follow warning of the walk (2.4): the rivals of one version and the pick. */
+/** The follow warning of the walk: the rivals of one version and the pick. */
 const FOLLOW =
   /^\d+ changes of owners have version (\d+): (stmt1:[0-9a-f]{64}(?:, stmt1:[0-9a-f]{64})*)\. You follow (stmt1:[0-9a-f]{64}) because/
 
@@ -1120,7 +1123,7 @@ export async function readTrust(
     [...new Set([...(own.has(id) ? ['trust'] : []), ...(offeredSources.get(id) ?? [])])].toSorted()
   const walk = await walkOf(trust, options.chosenHere)
   const { project, branch } = trust
-  // The held records of this branch, decoded: the walk ignores the others in the same way (2.4 step 2).
+  // The held records of this branch, decoded: the walk ignores the others in the same way (step 2 of the walk).
   const held = new Map<string, { bytes: Uint8Array; record: PolicyRotation | PolicyResolve }>()
   const changes = new Map<string, PolicyRotation>()
   const resolves = new Map<string, PolicyResolve>()

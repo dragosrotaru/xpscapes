@@ -1,7 +1,7 @@
 /**
- * Attacks on the release flow after a change of owners (section 4): sign, verify (--accept, --reset), publish,
- * contact add --replace. Each person has real test keys; the changes are made with the real `xpscapes owners`
- * actions. Each test proves one fault that a repair closed.
+ * Attacks on the release flow after a change of owners (docs/tooling/cli.md, 'After the change'): sign, verify
+ * (--accept, --reset), publish, contact add --replace. Each person has real test keys; the changes are made with the
+ * real `xpscapes owners` actions. Each test proves one fault that a repair closed.
  */
 import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
@@ -499,7 +499,7 @@ describe('a reader one and two changes behind', () => {
 
 describe('a checkpoint whose policy does not agree with its change of owners', () => {
   it(
-    'is refused by verify, sign and publish with the text of 1.6 (S7), and verify --reset does not repair it',
+    'is refused by verify, sign and publish with the text of a damaged checkpoint, and verify --reset does not repair it',
     async () => {
       const w = await make(['A', 'B'], ['A'], 1)
       const [A, B] = [w.who('A'), w.who('B')]
@@ -526,7 +526,7 @@ describe('a checkpoint whose policy does not agree with its change of owners', (
       const s = await run(A, 'sign')
       expect(s.code).toBe(1)
       expect(s.err).toContain(text)
-      // The walk asks for no reset here (section 4: only row 7 and 2.4 step 5).
+      // The walk asks for no reset here (only row 7 of `verifyRelease` and step 5 of the walk ask for one).
       const reset = await run(A, 'verify', '--reset')
       expect(reset.code).toBe(1)
       expect(reset.err).toContain('The changes of owners do not ask you to go back. Nothing changed.')
@@ -573,7 +573,7 @@ async function signedBy(
   }
 }
 
-describe('verify asks the node when the walk has needs (section 4)', () => {
+describe('verify asks the node when the walk has needs', () => {
   it(
     'also for a release that verifies with the warning of row 16: the node log then makes it invalid (row 10)',
     async () => {

@@ -4,9 +4,9 @@ import { record } from '../../shared/_domain/shape.ts'
 import { logToJson, signedFromJson, type SignedJson } from '../../identity/_schemas/keylog.ts'
 
 /**
- * An owners file in `releases/` of a Scape folder (1.4): one change of owners or one resolve record, with the
- * key logs that a reader needs for it: the log of each approving owner up to the anchor, the log of each new
- * owner up to the head that the joins name.
+ * An owners file in `releases/` of a Scape folder (docs/packages/protocol/policy-change.md, 'The owners file'): one
+ * change of owners or one resolve record, with the key logs that a reader needs for it: the log of each approving owner
+ * up to the anchor, the log of each new owner up to the head that the joins name.
  *
  *   { "record": "<base64 of the record bytes>", "logs": [ [ { "bytes": "<base64>", "signatures": ["..."] } ] ] }
  *

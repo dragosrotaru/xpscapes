@@ -112,8 +112,9 @@ export type Checkpoint = {
 }
 
 /**
- * The text of 1.6 (S7) for a checkpoint whose policy is not the policy of its change of owners: a damaged private
- * file. `verify --reset` does not apply to it: the person moves it away and accepts a release again.
+ * The text (docs/packages/protocol/policy-change.md, 'The checkpoint of a reader') for a checkpoint whose policy is not
+ * the policy of its change of owners: a damaged private file. `verify --reset` does not apply to it: the person moves
+ * it away and accepts a release again.
  */
 export const checkpointDisagrees = (path: string) =>
   `The checkpoint ${path} does not agree with the changes of owners. Move it away, then run xpscapes verify ` +
@@ -174,11 +175,12 @@ export function readCheckpoint(home: string, project: string, branch: string): C
 }
 
 /**
- * Refuses a checkpoint whose `policy` is not the policy of the step of its `rotation` (1.6): the first policy
+ * Refuses a checkpoint whose `policy` is not the policy of the step of its `rotation` (policy-change.md, 'The
+ * checkpoint of a reader'): the first policy
  * when `rotation` is null, else the next policy of that change of owners in `records` (the raw records that the
  * reader holds). When the reader holds no change with the ID `rotation` for this project and branch, the
  * check cannot apply here: the walk then answers that the change is not on the chain that the reader holds
- * (2.4 step 5), and `verifyRelease` refuses to verify (row 6).
+ * (step 5 of the walk), and `verifyRelease` refuses to verify (row 6).
  */
 export async function checkpointAgrees(
   home: string,
@@ -230,9 +232,10 @@ export function writeCheckpoint(home: string, project: string, branch: string, c
 }
 
 /**
- * Moves the checkpoint BACK, for `xpscapes verify --reset` only (section 4): to an older release (`to`), or to no
- * release at all (`null`: the change of owners starts at release 0). The caller checks first that the walk asks
- * for this reset. It refuses when there is no checkpoint, and a `to` that is not older than the checkpoint.
+ * Moves the checkpoint BACK, for `xpscapes verify --reset` only (docs/tooling/cli.md, '`verify` asks you to go back'):
+ * to an older release (`to`), or to no release at all (`null`: the change of owners starts at release 0). The caller
+ * checks first that the walk asks for this reset. It refuses when there is no checkpoint, and a `to` that is not older
+ * than the checkpoint.
  */
 export function resetCheckpoint(home: string, project: string, branch: string, to: Accepted | null): void {
   const stored = readCheckpoint(home, project, branch)
@@ -285,7 +288,9 @@ export function writeFollow(home: string, project: string, branch: string, follo
   writeWhole(followFile(home, project, branch), jsonText({ follow: checked }))
 }
 
-/** `anchored.json` of a branch (1.6): what `xpscapes owners approve` anchored on this machine. */
+/**
+ * `anchored.json` of a branch (cli.md, 'The steps', step 4): what `xpscapes owners approve` anchored on this machine.
+ */
 export function anchoredFile(home: string, project: string, branch: string): string {
   return join(branchFolder(home, project, branch), 'anchored.json')
 }
@@ -302,7 +307,8 @@ export function branchLogsFile(home: string, project: string, branch: string): s
 /**
  * The key logs that this person accepted for this branch (L1): `{ "logs": [...] }`, at most 64 logs, one for
  * each person, each one valid. `verify --accept` writes the merged log of each person on the accepted path. The
- * logs are TRUSTED for this branch (2.6). No file gives none.
+ * logs are TRUSTED for this branch (policy-change.md, 'What a reader stores, and what it never does'). No file gives
+ * none.
  */
 export async function readBranchLogs(
   home: string,
@@ -356,8 +362,8 @@ const MAX_BRANCH_FOLDERS = 4096
 
 /**
  * Puts `log` in place of the copy of its person in each `logs.json` of the private folder that holds one
- * (`xpscapes contact add --replace`, section 4). The caller checked the head with the person. It gives the number
- * of files that changed. Worst case: 4 096 files of 64 logs each.
+ * (`xpscapes contact add --replace`, cli.md, 'A second copy of a key log'). The caller checked the head with the
+ * person. It gives the number of files that changed. Worst case: 4 096 files of 64 logs each.
  */
 export async function replaceBranchLogs(home: string, person: string, log: readonly Signed[]): Promise<number> {
   const top = join(home, 'releases')

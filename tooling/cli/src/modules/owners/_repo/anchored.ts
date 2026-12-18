@@ -5,8 +5,8 @@ import { STATEMENT, list, matching, record, whole } from '../../shared/_domain/s
 import { jsonText, privateDir, readJson, writeWhole } from '../../shared/_services/files.ts'
 
 /**
- * `releases/<p>/<b>/anchored.json` in the private folder (1.6): each change and resolve that `xpscapes owners
- * approve` anchored on this machine.
+ * `releases/<p>/<b>/anchored.json` in the private folder (docs/tooling/cli.md, 'The steps', step 4): each change and
+ * resolve that `xpscapes owners approve` anchored on this machine.
  *
  *   { "anchored": [ { "kind": "change" | "resolve", "version": <n>, "id": "stmt1:..." } ] }
  *

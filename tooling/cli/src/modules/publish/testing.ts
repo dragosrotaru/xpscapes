@@ -7,15 +7,16 @@
  * - a request for a repository: exactly ten fields, its own origin, a time in the clock window, the policy ID by
  *   the rule, each owner registered, and a signature of a device at the named head;
  * - an upload ticket for one repository and one manifest, used once, and only for release 0 or the next release;
- * - a release against the walk from the PINNED first policy over the stored changes of owners (2.4, 2.5), with
- *   the last release as checkpoint: first, next or same only, and with Git, a commit that is on the branch;
- * - a change of owners (`POST /owners`, section 5): the walk over the stored records and the new one, the stale
- *   check of a change on the path, and the answers 201, 200, 403, 409 and 422.
+ * - a release against the walk from the PINNED first policy over the stored changes of owners (the walk and
+ *   `verifyRelease` of docs/packages/protocol/policy-change.md), with the last release as checkpoint: first, next
+ *   or same only, and with Git, a commit that is on the branch;
+ * - a change of owners (`POST /owners`, policy-change.md, 'Send an ownership record'): the walk over the stored
+ *   records and the new one, the stale check of a change on the path, and the answers 201, 200, 403, 409 and 422.
  *
  * It keeps its state in memory and records each request, so that a test can check what the client sent. With a
  * Git folder, it serves real Git at `/git/` through the shared Git service. It serves `/meta` (with `current`),
- * `GET /owners` and the route for one release as section 5 says. It keeps the first stored copy of a key log and
- * moves it forward only with a copy that continues it. It has no operator `follow`. Only tests import it.
+ * `GET /owners` and the route for one release as policy-change.md, 'The node', says. It keeps the first stored copy of
+ * a key log and moves it forward only with a copy that continues it. It has no operator `follow`. Only tests import it.
  */
 import { execFile } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -191,7 +192,7 @@ const refuse = (status: number, message: string): never => {
   throw new Refusal(status, message)
 }
 
-/** The answer of section 5 for a walk or a check that is not valid: 403, 409 or 422 with `need`. */
+/** The answer of the node ('Check a release') for a walk or a check that is not valid: 403, 409 or 422 with `need`. */
 function refuseAnswer(answer: { status: string; reason?: string; need?: unknown }): never {
   const { status, reason = '' } = answer
   if (status === 'cannot-verify') throw new Refusal(422, reason, { status, reason, need: answer.need ?? [] })
@@ -333,7 +334,7 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
     return new Map([...node.identities].map(([person, held]) => [person, held.state]))
   }
 
-  /** The walk of a branch from the first policy of the repository over the stored records (2.4). */
+  /** The walk of a branch from the first policy of the repository over the stored records (the walk). */
   function walkOf(repo: FakeRepo, branch: string, records: Uint8Array[], checkpoint?: Entry): Promise<Walk> {
     return followPolicy({
       first: repo.meta.policy,
@@ -365,7 +366,7 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
     return [...persons].toSorted().filter(has)
   }
 
-  /** The body of `GET /owners` for these records and the logs of `logOf` (section 5). */
+  /** The body of `GET /owners` for these records and the logs of `logOf` (policy-change.md, 'Read a branch'). */
   function ownersAnswer(
     repo: FakeRepo,
     records: readonly Uint8Array[],
@@ -382,7 +383,7 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
   }
 
   /**
-   * The body of `GET /owners` as the node SERVES it (section 5): each record, and the key logs of the path, in
+   * The body of `GET /owners` as the node SERVES it ('Read a branch'): each record, and the key logs of the path, in
    * the order of the persons, while the answer holds at most 64 key logs and stays within its bound. The node
    * leaves out each key log that does not fit and names its person in `logsLeftOut`, sorted. While it decides,
    * it counts each person after it as left out, so the final answer is never larger. Work: at most 64 texts of the
@@ -406,7 +407,7 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
   }
 
   /**
-   * The current step of a branch for `/meta` (section 5): the top step, or at a conflict the last step before
+   * The current step of a branch for `/meta` ('Read a branch'): the top step, or at a conflict the last step before
    * it with the conflict. The steps before a conflict do not depend on a pick: one rival is picked at each stop.
    */
   async function currentOf(repo: FakeRepo, branch: string) {
@@ -440,7 +441,8 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
   }
 
   /**
-   * `POST /api/v1/repos/:name/owners` (section 5, S9): one owners file, under the rule of what a node stores.
+   * `POST /api/v1/repos/:name/owners` ('Send an ownership record'): one owners file, under the rule of what a node
+   * stores.
    *
    * The answers follow the real node (apps/node, `OwnersService.registerOwnersRecord`): a body that is not an
    * owners file and a key log that `verifyLog` refuses get 400; a record for a project or a branch that the
@@ -448,7 +450,7 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
    * merged with the logs of the body (`mergeLogs`, L1), with no follow and no checkpoint: `invalid` 403,
    * `cannot-verify` 422 `{ status, reason, need }`. The logs of the body are stored only with the record.
    *
-   * Where the real node does not follow section 5 yet, this stand-in follows section 5:
+   * Where the real node does not follow policy-change.md, 'The node', yet, this stand-in follows it:
    * - A record that the node holds answers 200 before each other check (idempotent).
    * - It stores a record that decodes for the branch when (a) the walk with it is valid or a conflict and the
    *   record is a step, a rival, or a candidate at the version after the top whose approval needs only newer key
@@ -458,7 +460,7 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
    *   resolve names in `drop` or `keep`, valid or not. Each other record: 422 with the reason (no one fills the
    *   64 records of a branch).
    * - It refuses a record after which `GET /owners` would hold more than 64 records or 64 key logs, or more than
-   *   2 MiB: 422 'The changes of owners of this branch do not fit a trust file.' (S12).
+   *   2 MiB: 422 'The changes of owners of this branch do not fit a trust file.' ('Read a branch').
    * - A change on the path: 409 only when the node holds a release at `from` that does not name it, or a release
    *   at `from - 1` that is not `effectiveAfter`.
    */
@@ -551,9 +553,9 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
     const stored = [...held.values()].map(decodeOwnersRecord)
     if (record.kind === 'policy-rotate') {
       // (a) A candidate at the version after the top whose approval needs only newer key logs, and that at least
-      // one owner of its policy before approved: an anchor with its ID and its slot that counts (2.2 check 11), in
-      // a log that the node holds or that the request gives. A proposal with no approval travels by Git, not
-      // through a node, so a stranger cannot fill the 64 records of a branch.
+      // one owner of its policy before approved: an anchor with its ID and its slot that counts (check 11 of
+      // `checkRotation`), in a log that the node holds or that the request gives. A proposal with no approval travels
+      // by Git, not through a node, so a stranger cannot fill the 64 records of a branch.
       const candidate = walk.status === 'valid' && walk.candidates.some((one) => one.id === id)
       const top = walk.status === 'valid' ? walk.steps.at(-1)! : undefined
       const context = top && {
@@ -585,7 +587,7 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
         return answer(201, 'cannot-verify')
       }
       // (c) A change that a stored resolve names in `drop` or `keep`, valid or not: a reader counts a second
-      // approval of an owner only when it holds the change that the resolve drops (2.2).
+      // approval of an owner only when it holds the change that the resolve drops (the exception of rule L2).
       if (stored.some((one) => one?.kind === 'policy-resolve' && (one.drop.includes(id) || one.keep === id))) {
         keep()
         return answer(201, 'stored')
@@ -607,7 +609,8 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
             .flatMap((one) => (one?.kind === 'policy-rotate' ? [one] : []))
             .map((change) => ({ id: policyId(change.next), ...change.next }) as OwnerPolicy)
             .find((policy) => policy.id === resolve.previousPolicy)
-    // Choice (section 5 names only the owners of the policy before): the anchor must be of an owner of the policy
+    // The rule of policy-change.md, 'Send an ownership record' (the owners of the policy before who still own the
+    // branch): the anchor must be of an owner of the policy
     // before who is also an owner of the current step of the branch (`/meta`). Else a removed owner fills the 64
     // records with resolves of an older step and, by rule (c), the junk that they drop. A resolve that makes a
     // conflict is a rival (rule a) and is stored above.
@@ -618,7 +621,8 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
         : (stored
             .flatMap((one) => (one?.kind === 'policy-rotate' ? [one.next] : []))
             .find((next) => policyId(next) === current)?.owners ?? [])
-    // An anchor counts only with the slot of the resolve (2.3 step 4): `approvedBy`, the helper of rule (a).
+    // An anchor counts only with the slot of the resolve (step 4 of `checkResolve`): `approvedBy`, the helper of rule
+    // (a).
     const approvers = policyBefore
       ? await approvedBy(file.record, {
           project: repo.meta.project,

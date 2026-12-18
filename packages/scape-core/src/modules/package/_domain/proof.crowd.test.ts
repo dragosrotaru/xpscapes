@@ -1,7 +1,7 @@
 /**
- * Junk cannot push a real offered change out of a trust (revision 3, T3, the priority). A stranger can anchor
- * junk in their own log and can write junk resolves that name junk: neither one makes junk count before a change
- * that an owner on the path anchored.
+ * Junk cannot push a real offered change out of a trust (docs/packages/protocol/policy-change.md, `mergeTrust`, step 3
+ * 'Priority'). A stranger can anchor junk in their own log and can write junk resolves that name junk: neither one
+ * makes junk count before a change that an owner on the path anchored.
  */
 import { describe, expect, it } from 'vitest'
 import type { Signed } from '@xpscapes/protocol/keylog'

@@ -102,7 +102,7 @@ export type ReleaseCheck = {
   /** With `verified`: the policy of the step of the release, and the change of owners that made it. */
   policy?: OwnerPolicy
   rotation?: string | null
-  /** With `verified`: what the person must see (2.5 row 16). */
+  /** With `verified`: what the person must see (row 16 of `verifyRelease`, docs/packages/protocol/policy-change.md). */
   warnings?: string[]
   /** What the reader must get before it can give an answer, or before it trusts a `verified` answer (row 16). */
   need?: Need[]
@@ -249,8 +249,8 @@ const STEPS_FORM = 'The steps of the walk are not a walk from the first policy.'
 /**
  * The form of the steps that `followPolicy` gives: step `i` has version `i + 1`; the first step has no change and
  * no cut; each later step names its own change, a cut in the form of a change record (no release before it if and
- * only if it starts at release 0) that does not start before the cut of the step before it (2.4 step 4.3), and a
- * policy of its version on the chain of the first policy. At most MAX_CHANGES + 1 steps. The policies are checked
+ * only if it starts at release 0) that does not start before the cut of the step before it (step 4.3 of the walk), and
+ * a policy of its version on the chain of the first policy. At most MAX_CHANGES + 1 steps. The policies are checked
  * apart (row 1).
  */
 function walkForm(steps: readonly Step[]): boolean {
@@ -289,7 +289,10 @@ function walkForm(steps: readonly Step[]): boolean {
   return true
 }
 
-/** The follow warning of 2.4: the rivals of one version and the pick. Each other warning gives undefined. */
+/**
+ * The follow warning of the walk (policy-change.md): the rivals of one version and the pick. Each other warning gives
+ * undefined.
+ */
 const FOLLOW =
   /^[0-9]+ changes of owners have version [0-9]+: ((?:stmt1:[0-9a-f]{64}, )*stmt1:[0-9a-f]{64})\. You follow (stmt1:[0-9a-f]{64}) because (you chose it|your trust file chooses it)\.$/
 
@@ -359,7 +362,7 @@ async function chosenRival(
 }
 
 /**
- * Checks a release against the walk of the reader (2.5). The rows of the table, in order:
+ * Checks a release against the walk of the reader (policy-change.md, `verifyRelease`). The rows of the table, in order:
  *
  * 1. size, the policy of each step, the form of the checkpoint; 2. the steps start at the first policy; 3-4. the
  * signatures over the raw bytes; 5. the record, its freshness and what the reader expects; 6-7. the checkpoint on
@@ -440,7 +443,7 @@ export async function verifyRelease(
       id,
       freshness: 'unknown',
     }
-  // Choice: the text of 2.5 does not name the form of the other steps. A caller error is invalid, never a crash.
+  // Row 2: a later step that is not in the form that `followPolicy` gives. A caller error is invalid, never a crash.
   if (!walkForm(steps)) return { status: 'invalid', reason: STEPS_FORM, id, freshness: 'unknown' }
   const top = steps.at(-1)!.version
   const pending = Array.isArray(options.pending) ? options.pending : []
@@ -569,8 +572,8 @@ export async function verifyRelease(
       ...base,
       freshness: 'conflict',
     }
-  // Row 6: the step of the last accepted release. The walk answers first when that change is not on it (2.4 step
-  // 5), so here it is a caller error: the reader gives the changes of owners from the first policy.
+  // Row 6: the step of the last accepted release. The walk answers first when that change is not on it (step 5
+  // of the walk), so here it is a caller error: the reader gives the changes of owners from the first policy.
   let c = 0
   if (point) {
     c = steps.findIndex((step) => step.rotation === point.rotation)

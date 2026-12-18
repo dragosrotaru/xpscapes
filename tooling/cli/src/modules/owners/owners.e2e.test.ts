@@ -209,7 +209,7 @@ async function readerAccepts(c: Ceremony, R: Seat, from: Seat, r: Signed, change
   const here = at(R, r)
   const plainCheck = await act(c, R, 'verify', here.package, '--proof', here.proof, '--trust', R.trust)
   expect(plainCheck.code, plainCheck.err).toBe(0)
-  // Plain verify writes nothing (decision 11).
+  // Plain verify writes nothing (cli.md, 'After the change', `verify --accept`).
   expect(plainCheck.changed).toEqual([])
   const accepted = await act(c, R, 'verify', here.package, '--proof', here.proof, '--trust', R.trust, '--accept')
   expect(accepted.code, accepted.err).toBe(0)
@@ -334,7 +334,7 @@ async function transfer(c: Ceremony, A: Seat, C: Seat, r0: Signed) {
 
 const sum = (values: number[]) => values.reduce((a, b) => a + b, 0)
 
-describe('the common cases of 3.1, from the first command to a release that a reader accepts', () => {
+describe('the common cases of cli.md, from the first command to a release that a reader accepts', () => {
   it(
     'A (1 of 1) adds B, threshold 1: B 1, A 1 = 2; A sign 1, publish 1 → 4',
     async () => {
@@ -371,7 +371,7 @@ describe('the common cases of 3.1, from the first command to a release that a re
       expect(accepted.out).toContain('Owners changed: version 1 → 2 at release 1.')
       const published = await ok(c, A, 'publish', r1.package, '--proof', r1.proof, '--node', c.node.url, '--no-git')
       expect(published.changed).toEqual([])
-      // --no-git skips the signed Git push: the one touch of publish (3.1) is the push.
+      // --no-git skips the signed Git push: the one touch of publish (cli.md, 'The common cases') is the push.
       const push = 1
       expect(change + signed.touches + published.touches + push).toBe(4)
 
@@ -444,7 +444,7 @@ describe('the common cases of 3.1, from the first command to a release that a re
       expect([joined.touches, first.touches, second.touches]).toEqual([1, 1, 1])
       pull(A, B)
       pull(C, B)
-      // The new owner accepts the last release before the first sign (3.1): 0 touches.
+      // The new owner accepts the last release before the first sign (cli.md, 'Before you start'): 0 touches.
       const ready = await ok(c, C, 'verify', at(C, r0).package, '--proof', at(C, r0).proof, '--accept')
       expect(ready.touches).toBe(0)
       // The logs of A and B in the owners file are ahead of the contacts of C: --accept takes them.
@@ -537,7 +537,8 @@ describe('the common cases of 3.1, from the first command to a release that a re
       expect([status.code, status.changed]).toEqual([0, []])
       const value = JSON.parse(status.out) as { version: number; policy: { owners: string[] } }
       expect(value).toMatchObject({ version: 2, policy: { owners: [C.id] } })
-      // A new owner who signs first must accept the last release first (3.1): the refusal costs no touch.
+      // A new owner who signs first must accept the last release first (cli.md, 'Before you start'): the refusal costs
+      // no touch.
       edit(C, '90\n')
       const early = await act(c, C, 'sign')
       expect([early.code, early.changed, early.touches]).toEqual([1, [], 0])
@@ -677,7 +678,7 @@ describe('a removed owner makes a rival: each reader stops until its person choo
       expect(status.out).toContain(`You follow ${X} because you chose it.`)
       expect(status.out).not.toContain('because your trust file chooses it')
       writeFileSync(R.trust, trustBefore)
-      // The first release under the other rival is refused by row 11b (2.5): its text names the choice.
+      // The first release under the other rival is refused by row 11b of `verifyRelease`: its text names the choice.
       const refused = await check(c, R, other)
       expect([refused.code, refused.changed]).toEqual([1, []])
       expect(refused.err).toContain(
@@ -841,7 +842,7 @@ describe('a thief of a recovery key that A used makes a second copy of the log o
           'of their log on a channel that you trust and add it: xpscapes contact add ' +
           `${A.id} --node <address> --name <name>.`,
       )
-      // The forked text replaces the need line of A (2.6).
+      // The forked text replaces the need line of A (rule L1).
       expect(lost.err).not.toContain(`Need the key log of ${A.id}`)
       expect(lost.err).not.toContain('verified')
       // The folder holds X: the tool must not say that this computer does not hold the change.

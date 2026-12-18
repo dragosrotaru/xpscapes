@@ -24,14 +24,15 @@ import { MAX_OWNERS_FILE, ownersFileFromJson, ownersFileToJson, type OwnersFile 
  *
  * Git carries the files, and anyone can write one. So a reader takes each record to the walk (the walk ignores
  * junk and the records of another branch), but OFFERS the key logs of a file only when its record decodes for
- * this project and branch and its name agrees with the record (2.6). A file that cannot be read gives a problem
+ * this project and branch and its name agrees with the record (docs/packages/protocol/policy-change.md,
+ * 'The owners file'). A file that cannot be read gives a problem
  * in place of a record; the command that needs the file shows it.
  */
 
 /** The name of an owners file. */
 export const OWNERS_NAME = /^owners-v[0-9]+(-resolve)?-[0-9a-f]{12}\.json$/
 
-/** The text for a file that Git could not merge (section 3). */
+/** The text for a file that Git could not merge (docs/tooling/cli.md, 'The steps'). */
 export const conflictText = (file: string) =>
   `Git could not merge ${file}. Take the other side: git checkout --theirs ${file}. Then run this command again.`
 
@@ -112,8 +113,9 @@ async function notHere(file: string, bytes: Uint8Array, decoded: Decoded, projec
 
 /**
  * Reads each owners file of `releases/` in the order of the names. A link, a file over 2 MiB, a file with Git
- * conflict marks or a file not in the form of 1.4 gives a problem. At most `MAX_RECORDS` (256) files: the walk
- * reads no more. Worst case: 256 files of 2 MiB, and `verifyLog` of at most 32 logs of 128 entries each.
+ * conflict marks or a file not in the form of an owners file (policy-change.md, 'The owners file') gives a problem. At
+ * most `MAX_RECORDS` (256) files: the walk reads no more. Worst case: 256 files of 2 MiB, and `verifyLog` of at most 32
+ * logs of 128 entries each.
  */
 export async function readHistory(root: string, project: string, branch: string): Promise<History> {
   const folder = releasesFolder(root)

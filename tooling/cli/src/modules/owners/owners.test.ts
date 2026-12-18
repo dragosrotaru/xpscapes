@@ -107,7 +107,7 @@ async function joined(p: Who, file: string) {
 
 const idOf = (w: World, file: string) => recordId('stmt1', readOwners(w.root, file).record)
 
-describe('the common cases of 3.1, with the signatures of each key', () => {
+describe('the common cases of cli.md, with the signatures of each key', () => {
   it('A (1 of 1) adds B, threshold 1: B 1, A 1 = 2 touches', async () => {
     const w = await make(['A', 'B'], ['A'], 1)
     const [A, B] = [w.who('A'), w.who('B')]

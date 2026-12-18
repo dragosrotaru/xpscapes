@@ -43,7 +43,7 @@ const point = (policy: string, rotation: string | null): Checkpoint => ({
   branch: B,
 })
 
-describe('the checkpoint (1.6)', () => {
+describe('the checkpoint (policy-change.md, The checkpoint of a reader)', () => {
   it('has 8 fields: rotation is a statement ID or null, and it is required', () => {
     const one = 'policy1:' + '1'.repeat(64)
     writeCheckpoint(t.env.home, P, B, accepted(3, one, stmt('X')))
@@ -112,7 +112,7 @@ describe('the checkpoint (1.6)', () => {
   })
 })
 
-describe('follow.json (1.6)', () => {
+describe('follow.json', () => {
   it('is [] with no file, holds exactly { follow }, and takes at most 16 sorted statement IDs', () => {
     expect(readFollow(t.env.home, P, B)).toEqual([])
     const ids = [stmt('Y'), stmt('X')].toSorted()
@@ -133,7 +133,7 @@ describe('follow.json (1.6)', () => {
   })
 })
 
-describe('logs.json (1.6)', () => {
+describe('logs.json', () => {
   it('reads and writes the verified logs of a branch, one for each person, at most 64', async () => {
     expect(await readBranchLogs(t.env.home, P, B)).toEqual([])
     const A = await Person.make('A')

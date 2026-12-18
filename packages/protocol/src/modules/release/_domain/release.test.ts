@@ -1319,7 +1319,7 @@ const at = (sequence: number, made: string | null): Checkpoint => ({
 /** Many keys and signatures: a generous limit for a shared computer. */
 const SLOW = { timeout: 120_000 }
 
-describe('a release under the walk of the changes of owners (2.5)', SLOW, () => {
+describe('a release under the walk of the changes of owners (`verifyRelease`)', SLOW, () => {
   it('row 3: verifies a release under version 2 that only the new owners signed', async () => {
     const { A, C, first, X } = await transfer()
     await A.anchor(X)

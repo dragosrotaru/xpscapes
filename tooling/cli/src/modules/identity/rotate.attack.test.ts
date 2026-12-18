@@ -840,8 +840,8 @@ describe('a kept chain', () => {
       expect(said).toContain(NO_RECORD)
       expect(said).not.toContain('or a later one')
       const r = await reader()
-      // The lowest release whose kept chain fits the list of later proofs of 2.7 (at most 1024 proofs). A release
-      // before it cannot be kept by the folder: a limit of the specification (S1).
+      // The lowest release whose kept chain fits the list of later proofs of `openRelease` (at most 1024 proofs,
+      // docs/packages/protocol/policy-change.md). A release before it cannot be kept by the folder: a limit.
       const reach = count - 1 - MAX_LATER_PROOFS
       try {
         for (const at of [0, 1, reach - 1, reach, Math.floor(count / 2), count - 2, count - 1].filter((i) => i >= 0))

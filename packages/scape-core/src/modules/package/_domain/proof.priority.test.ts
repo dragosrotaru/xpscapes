@@ -1,5 +1,6 @@
 /**
- * Offered material never stops a reader (revision 3, T3), and a rival names where it comes from (T4). Only the
+ * Offered material never stops a reader (docs/packages/protocol/policy-change.md, `mergeTrust` and `readTrust`),
+ * and a rival names where it comes from (its `sources`). Only the
  * trust's own content can break a limit of a trust file: offered records and key logs are taken by priority, and
  * the rest is counted as ignored.
  */

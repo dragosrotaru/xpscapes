@@ -444,7 +444,8 @@ describe('verify, after a co-owner changed their keys', () => {
     expect(answer.reason).toContain('changed their keys')
 
     // No key log of the second owner: the hint about a change does not apply. The private key logs are trusted
-    // before those of a trust file (2.6), so this reader has no contact and no identity.
+    // before those of a trust file (policy-change.md, 'What a reader stores, and what it never does'), so this reader
+    // has no contact and no identity.
     const bare = (pack: string, proof: string, ...more: string[]) =>
       start(['verify', pack, '--proof', proof, ...more], { ...t.env, cwd: t.dir, home: join(t.dir, 'bare-home') })
     writeTrust([logToJson(me.log)])

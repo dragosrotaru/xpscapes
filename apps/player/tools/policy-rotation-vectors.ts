@@ -364,7 +364,7 @@ async function run(c: CaseIn) {
     records: ['transfer X'],
     want: { status: 'valid', top: 'transfer X' },
   })
-  // The six rows of mergeLogs (2.6).
+  // The six rows of mergeLogs: rule L1 of docs/packages/protocol/policy-change.md.
   await A.append()
   keepLog('transfer A longer', A.log)
   await run({

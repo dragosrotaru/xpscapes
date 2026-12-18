@@ -67,7 +67,7 @@ import {
 } from '../_repo/history.ts'
 import { MAX_OWNERS_FILE, ownersFileFromJson } from '../_schemas/owners-file.ts'
 
-/** Throws a refusal of section 3 with its exit code. */
+/** Throws a refusal of `xpscapes owners` (docs/tooling/cli.md, 'Change the owners') with its exit code. */
 export function refuse(r: Refusal): never {
   throw new Failure(r.text, r.exit)
 }
@@ -75,7 +75,7 @@ export function refuse(r: Refusal): never {
 /** The exit code of an answer of the walk that is not `valid`. */
 export const walkExit = (status: string) => (status === 'cannot-verify' ? EXIT.unknown : EXIT.failed)
 
-/** What each action of `xpscapes owners` reads (section 3): the project, the history, the trust and the walk. */
+/** What each action of `xpscapes owners` reads: the project, the history, the trust and the walk. */
 export type OwnersFolder = {
   /** The Scape folder, or nothing for `follow --trust` with no folder. */
   root: string | undefined
@@ -88,7 +88,7 @@ export type OwnersFolder = {
   identity: Identity | undefined
   history: History
   checkpoint: Checkpoint | undefined
-  /** The merged logs, the records and the walk WITH the checkpoint (2.4 step 5). */
+  /** The merged logs, the records and the walk WITH the checkpoint (step 5 of the walk). */
   trust: FolderTrust
   /** The decoded changes and resolves of this project and branch that the reader holds, by ID. */
   changes: Map<string, PolicyRotation>
@@ -129,7 +129,8 @@ function namer(identity: Identity | undefined, names: ReadonlyMap<string, string
 /**
  * Opens the Scape folder of the working folder: `xpscapes.json` (the first policy), the owners files of
  * `releases/`, the checkpoint and `follow.json` of this branch, the trusted logs and the offered logs, merged
- * (2.6), and the walk (2.4). `needIdentity`: refuse when this computer has no identity.
+ * (docs/packages/protocol/policy-change.md, rule L1), and the walk. `needIdentity`: refuse when this computer has no
+ * identity.
  */
 export async function openFolder(
   env: Env,
@@ -198,7 +199,7 @@ export async function openTrust(env: Env, trust: Trust): Promise<OwnersFolder> {
 }
 
 /**
- * Prints the texts of `mergeLogs` for copies of a key log that differ (2.6). A text holds a source and a name as
+ * Prints the texts of `mergeLogs` for copies of a key log that differ (rule L1). A text holds a source and a name as
  * the caller gave them, so it passes through `plain()`. `owners status` puts them in its report instead.
  */
 export function warnForked(env: Env, folder: OwnersFolder): void {
@@ -224,7 +225,7 @@ export function walkWith(folder: OwnersFolder, follow: readonly string[]): Promi
  * The steps of the walk before its first stop. A valid walk gives all its steps. At a conflict the steps before
  * the version of the conflict do not depend on any pick at that version or later: the walk runs again with one
  * rival picked at each conflict (at most 64 times) and keeps the steps before the first conflict. The walk runs
- * without the checkpoint: a reset (2.4 step 5) does not change the steps. Nothing for `cannot-verify` and
+ * without the checkpoint: a reset (step 5 of the walk) does not change the steps. Nothing for `cannot-verify` and
  * `invalid`.
  */
 export async function pathOf(
@@ -300,7 +301,7 @@ export function beforeOf(
   return undefined
 }
 
-/** An open change (section 3): at version top + 1 after the top step, not `invalid`, dropped by no valid resolve. */
+/** An open change: at version top + 1 after the top step, not `invalid`, dropped by no valid resolve. */
 export type OpenChange = {
   id: string
   change: PolicyRotation
@@ -312,9 +313,9 @@ export type OpenChange = {
 const WAITS_FOR_JOIN = /^The new owner keylog1:[0-9a-f]{64} did not join the change\.$/
 
 /**
- * Whether each new owner of a change JOINED (S10): `true` when the joins of the person pass checks 8 to 10 of 2.2,
- * else the reason of the check that fails, in one line (7b when the person has no join). The rules are those of
- * `checkRotation`, for one person at a time: `checkRotation` answers for the whole record only, and `owners
+ * Whether each new owner of a change JOINED: `true` when the joins of the person pass checks 8 to 10 of
+ * `checkRotation`, else the reason of the check that fails, in one line (7b when the person has no join). The rules are
+ * those of `checkRotation`, for one person at a time: `checkRotation` answers for the whole record only, and `owners
  * status` and the plain words show each new owner. Work: at most one signature check for each join.
  */
 export async function joinedOwners(
@@ -421,8 +422,9 @@ export type Given = {
 }
 
 /**
- * Reads an owners file that the person names: the Git conflict marks, the form of 1.4, a change or a resolve of
- * this project, and the branch of the folder. Each refusal comes before any touch.
+ * Reads an owners file that the person names: the Git conflict marks, the form of an owners file (policy-change.md,
+ * 'The owners file'), a change or a resolve of this project, and the branch of the folder. Each refusal comes before
+ * any touch.
  */
 export async function readGiven(env: Env, folder: OwnersFolder, arg: string): Promise<Given> {
   const path = resolve(env.cwd, arg)
@@ -465,7 +467,7 @@ export function hold(folder: OwnersFolder, given: readonly Given[]): void {
 
 /**
  * The folder again, with the owners files that the person named outside `releases/` (S10): their key logs and
- * records are OFFERED for this run and merged with the rule of 2.6 before each check. A file of `releases/` that
+ * records are OFFERED for this run and merged with rule L1 before each check. A file of `releases/` that
  * the history read is offered already. With no such file the folder stays as it is.
  */
 export async function withGiven(env: Env, folder: OwnersFolder, given: readonly Given[]): Promise<OwnersFolder> {
@@ -621,11 +623,11 @@ async function nodeTip(env: Env, node: string, repo: string, branch: string): Pr
 }
 
 /**
- * The TIP CHECK of `propose` and `approve` (section 3), before the touch: the release after which a change
- * starts (`after`, null for no release) must be the last accepted release (the checkpoint), the newest release of
- * the proofs of the folder, and the last release of the branch on each node. With --offline the nodes are not
- * asked, with a warning. `top`: the step that the change comes after. A change that starts before the cut of
- * `top` is `invalid` in the walk (2.4 step 4.3), and an approval of it would use the slot of its version (L2).
+ * The TIP CHECK of `propose` and `approve` (cli.md, 'The steps', 'The last release'), before the touch: the release
+ * after which a change starts (`after`, null for no release) must be the last accepted release (the checkpoint), the
+ * newest release of the proofs of the folder, and the last release of the branch on each node. With --offline the nodes
+ * are not asked, with a warning. `top`: the step that the change comes after. A change that starts before the cut of
+ * `top` is `invalid` in the walk (step 4.3), and an approval of it would use the slot of its version (L2).
  */
 export async function tipCheck(
   env: Env,
@@ -696,10 +698,10 @@ async function nodeLog(env: Env, node: string, person: string): Promise<LogState
 }
 
 /**
- * The OWN-HEAD CHECK of `approve` (section 3): the head that `approve` extends must be on the copy of the own log
- * that each node stores, and no newer head may exist on a node or in an owners file. `others`: the policy has
- * other owners. A copy in an owners file that differs from this computer does not stop the command: the nodes
- * keep the first copy, and the merge (2.6) shows the fork.
+ * The OWN-HEAD CHECK of `approve` (cli.md, 'The steps', 'Your own key log'): the head that `approve` extends must be on
+ * the copy of the own log that each node stores, and no newer head may exist on a node or in an owners file. `others`:
+ * the policy has other owners. A copy in an owners file that differs from this computer does not stop the command: the
+ * nodes keep the first copy, and the merge (rule L1) shows the fork.
  */
 export async function ownHeadCheck(
   env: Env,

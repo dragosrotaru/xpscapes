@@ -98,7 +98,7 @@ async function released(sequence: number, step: Step, signers: Person[]) {
   return { bytes, signatures }
 }
 
-describe('the trusted sources of a folder (2.6), in their order', () => {
+describe('the trusted sources of a folder, in their order', () => {
   it('takes the first source that holds a person: own log, contacts, logs.json, the trust file', async () => {
     const A = await Person.make('A')
     const first = await firstPolicy([A], 1)

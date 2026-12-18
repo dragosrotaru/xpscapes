@@ -1,6 +1,6 @@
 /**
- * The release flow after a change of owners (section 4, work package 7): sign, verify (and --accept, --reset),
- * publish on the stand-in node, and a second machine. The changes are made with the real `xpscapes owners`
+ * The release flow after a change of owners (docs/tooling/cli.md, 'After the change'): sign, verify (and --accept,
+ * --reset), publish on the stand-in node, and a second machine. The changes are made with the real `xpscapes owners`
  * actions, and each person has real test keys.
  */
 import { cpSync, existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
@@ -375,7 +375,7 @@ describe('sign after a change of owners', () => {
       await joined(C, x)
       await approved(A, x)
       await approved(B, x)
-      // The new owner accepts the last release before the first sign (3.1).
+      // The new owner accepts the last release before the first sign (cli.md, 'Before you start').
       await accept(C, r0)
 
       // A change of version 3 is open: sign warns and does not refuse.

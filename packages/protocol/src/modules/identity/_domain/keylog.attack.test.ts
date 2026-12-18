@@ -22,8 +22,9 @@ import { encodeRecord, recordId } from '../../release/_domain/record.ts'
 import { inception, rotation, testKey, type TestKey } from './testing.ts'
 
 /**
- * Attacks on the key log (specification 1.1 and 2.6): bad forms of an entry, anchors, the merge of trusted
- * and offered copies. Each test states the answer that the specification promises.
+ * Attacks on the key log (docs/packages/protocol/policy-change.md, 'The anchor in a key log entry', and rule L1):
+ * bad forms of an entry, anchors, the merge of trusted and offered copies. Each test states the answer that the
+ * guide promises.
  */
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -415,7 +416,7 @@ describe('attacks on the merge of copies', () => {
     ])
   })
 
-  it('attack 30: a fork BELOW the anchor that the reader relied on never removes the anchor', async () => {
+  it('a thief of an old recovery key: a fork BELOW the anchor that the reader relied on never removes the anchor', async () => {
     const { e0, a2, f4, b1 } = await world
     const person = e0.person
     // The reader trusts a2: entry 1 anchors X. The thief offers a longer fork from entry 1 (b1) and one from

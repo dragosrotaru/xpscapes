@@ -441,10 +441,10 @@ const NO_NODE =
 const MAX_LOG_ANSWER = 4 * 1024 * 1024
 
 /**
- * `rotate --fetch <node>` (section 4): the copy of the own key log that the node stores replaces the local copy
- * when it continues the local copy (`ahead`) or differs from it (`conflict`, the case that `owners approve`
- * refuses). In the second case the local entries from the first entry that differs are lost; the command lists
- * them before it writes. It signs nothing: 0 touches.
+ * `rotate --fetch <node>` (docs/tooling/cli.md, 'A second copy of a key log'): the copy of the own key log that the
+ * node stores replaces the local copy when it continues the local copy (`ahead`) or differs from it (`conflict`, the
+ * case that `owners approve` refuses). In the second case the local entries from the first entry that differs are lost;
+ * the command lists them before it writes. It signs nothing: 0 touches.
  */
 async function fetchLog(env: Env, args: Args, identity: Identity): Promise<number> {
   for (const name of ['with', 'key', 'backup', 'pq', 'recovery', 'keep', 'keep-proofs', 'node'])

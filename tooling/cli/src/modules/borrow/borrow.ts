@@ -112,7 +112,7 @@ function later(a: Mark | undefined, b: Mark | undefined): Mark | undefined {
 /**
  * The change of owners of the step of a release at `sequence`: the last step of a valid walk whose cut starts at
  * or before it. A borrow record does not name the change of its release. When the guess is wrong, the reader
- * refuses (rows 6 and 7 of 2.5): the guess never verifies more.
+ * refuses (rows 6 and 7 of `verifyRelease`): the guess never verifies more.
  */
 function rotationAt(walk: Walk, sequence: number): string | null {
   if (walk.status !== 'valid') return null
@@ -120,12 +120,13 @@ function rotationAt(walk: Walk, sequence: number): string | null {
 }
 
 /**
- * The trust text for the shared reader: the same trust as `xpscapes verify --trust` (section 4). The private key
- * logs are trusted first, then those of the trust file (2.6); the walk goes from the first policy of the trust
- * file over its changes of owners, with `follow.json` and the `follow` of the trust file. The checkpoint is the
- * last release that this person knows of the branch: from the trust file, from xpscapes verify --accept, or from
- * a record of this Scape for any entry. The reader then refuses an older release (rollback) and another release
- * with the same sequence (conflict).
+ * The trust text for the shared reader: the same trust as `xpscapes verify --trust` (docs/tooling/cli.md, 'After the
+ * change'). The private key logs are trusted first, then those of the trust file
+ * (docs/packages/protocol/policy-change.md, 'What a reader stores, and what it never does'); the walk goes from the
+ * first policy of the trust file over its changes of owners, with `follow.json` and the `follow` of the trust file. The
+ * checkpoint is the last release that this person knows of the branch: from the trust file, from xpscapes verify
+ * --accept, or from a record of this Scape for any entry. The reader then refuses an older release (rollback) and
+ * another release with the same sequence (conflict).
  */
 async function withCheckpoint(
   env: Env,

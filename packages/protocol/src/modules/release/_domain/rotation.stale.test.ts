@@ -13,7 +13,7 @@ const text = (sequence: number, from: number, last: string) =>
   `This reader accepted release ${sequence} under the policy before, but the owners changed the policy at ` +
   `release ${from}. That release is not valid. Run xpscapes verify --reset to go back to release ${last}.`
 
-describe('staleCheckpoint (2.5 row 7)', () => {
+describe('staleCheckpoint (row 7 of verifyRelease)', () => {
   it('gives the text of row 7 and the reset for a checkpoint at or past the cut of the next step', () => {
     expect(staleCheckpoint(steps, { id: id(13), sequence: 13, rotation: null })).toEqual({
       reason: text(13, 13, id(12)),

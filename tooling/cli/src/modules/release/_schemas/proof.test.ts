@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { Person, WORLD_BRANCH, WORLD_PROJECT, change, firstPolicy, firstStep, stmt } from '../../../deps.testing.ts'
 import { FOLLOW_FORM, followFromJson, trustFromJson, trustToJson } from './proof.ts'
 
-describe('the trust file of the tool: the one form of scape-core (1.5)', () => {
+describe('the trust file of the tool: the one form of scape-core', () => {
   it('writes and reads project, branch, the first policy, logs, changes, follow and a checkpoint with rotation', async () => {
     const A = await Person.make('A')
     const C = await Person.make('C')

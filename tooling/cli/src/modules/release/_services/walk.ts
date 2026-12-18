@@ -24,10 +24,10 @@ import { proofFromJson, type Trust } from '../_schemas/proof.ts'
 import { folderTrust, ignoredText, type FolderTrust, type NodeOffer } from './trust.ts'
 
 /**
- * The trust of a reader of a release after a change of owners (section 4): the owners files of a Scape folder,
- * the private files, a `--trust` file and one answer of a node, merged (2.6), and the walk from the first policy
- * (2.4). `verify`, `sign`, `publish` and `borrow` use it. It holds no walk of its own: `folderTrust` runs
- * `followPolicy`.
+ * The trust of a reader of a release after a change of owners (docs/tooling/cli.md, 'After the change'): the
+ * owners files of a Scape folder, the private files, a `--trust` file and one answer of a node, merged (rule L1 of
+ * docs/packages/protocol/policy-change.md), and the walk from the first policy. `verify`, `sign`, `publish` and
+ * `borrow` use it. It holds no walk of its own: `folderTrust` runs `followPolicy`.
  */
 
 export type ReaderSources = {
@@ -46,7 +46,7 @@ export type Reader = { history: History; folder: FolderTrust }
 
 const NO_HISTORY: History = { entries: [], problems: [] }
 
-/** Reads the owners files of the folder and runs the trust of 2.6 and the walk. */
+/** Reads the owners files of the folder and runs the trust (rule L1) and the walk. */
 export async function readerTrust(env: Env, o: ReaderSources): Promise<Reader> {
   const history = o.root === undefined ? NO_HISTORY : await readHistory(o.root, o.project, o.branch)
   const folder = await folderTrust({
@@ -71,9 +71,10 @@ const SHOWN_LEFT_OUT = 16
 
 /**
  * One line for each person whose key log a node left out of its answer of `GET /owners` because the answer was
- * full (section 5): the name of a contact, else the ID, and the command that gets the log from the person. A
- * name is a text of a file, so each line passes through `plain()`. A node can leave out up to 1,040 persons: the
- * lines name the first 16, then one line gives the number of the others, so that the terminal stays readable.
+ * full (policy-change.md, 'Read a branch'): the name of a contact, else the ID, and the command that gets the log from
+ * the person. A name is a text of a file, so each line passes through `plain()`. A node can leave out up to 1,040
+ * persons: the lines name the first 16, then one line gives the number of the others, so that the terminal stays
+ * readable.
  */
 export function leftOutLines(folder: FolderTrust, offer: NodeOffer | undefined): string[] {
   const all = offer?.logsLeftOut ?? []
@@ -92,7 +93,7 @@ export function leftOutLines(folder: FolderTrust, offer: NodeOffer | undefined):
 
 /**
  * The needs that the reader shows as need lines. A person with two offered copies of a key log and no trusted
- * copy has no log here: the `forked` text of 2.6 names the commands, and the caller shows it in place of the need
+ * copy has no log here: the `forked` text of rule L1 names the commands, and the caller shows it in place of the need
  * of that key log.
  */
 export function shownNeeds(needs: readonly Need[], folder: FolderTrust): Need[] {
@@ -130,8 +131,8 @@ export async function askNode(env: Env, address: string, repo: string, branch: s
 }
 
 /**
- * Prints the texts of the merge (2.6, S3): each copy of a key log that differs, and the number of offered records
- * that it did not take. A text holds a source and a name, so it passes through `plain()`.
+ * Prints the texts of the merge (rule L1, `mergeTrust`): each copy of a key log that differs, and the number of offered
+ * records that it did not take. A text holds a source and a name, so it passes through `plain()`.
  */
 export function printForked(env: Env, folder: FolderTrust): void {
   for (const fork of folder.forked) env.io.err(plain(fork.reason, 2000))
@@ -140,8 +141,8 @@ export function printForked(env: Env, folder: FolderTrust): void {
 }
 
 /**
- * Where `xpscapes verify --reset` goes back to: the `reset` of a walk at 2.4 step 5, or the `reset` of row 7 of
- * 2.5 on a valid walk (`staleCheckpoint` of the protocol, S4: one rule). `undefined` when the walk asks for no
+ * Where `xpscapes verify --reset` goes back to: the `reset` of a walk at step 5, or the `reset` of row 7 of
+ * `verifyRelease` on a valid walk (`staleCheckpoint` of the protocol: one rule). `undefined` when the walk asks for no
  * reset; `null` to go back to no release (a cut at release 0). This reads the steps that the walk gave; it walks
  * nothing.
  */

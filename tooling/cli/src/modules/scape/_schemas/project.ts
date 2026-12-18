@@ -103,7 +103,10 @@ export function readPolicy(input: unknown): OwnerPolicy {
   return { id, ...content }
 }
 
-/** The text of 1.6 for a policy with a version in `xpscapes.json`. */
+/**
+ * The text (policy-change.md, 'What a reader stores, and what it never does') for a policy with a version in
+ * `xpscapes.json`.
+ */
 export const FIRST_POLICY_ONLY =
   'xpscapes.json holds the first policy of the project. The changes of owners are in releases/.'
 

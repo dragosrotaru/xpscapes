@@ -1,6 +1,7 @@
 /**
  * Attacks on the records of a change of owners: their bytes, their limits, the signatures of the joins, the slot,
- * `policyStep`, `releaseFields` and the cost of a walk. Each test names the rule of the specification that it attacks.
+ * `policyStep`, `releaseFields` and the cost of a walk. Each test names the rule of
+ * docs/packages/protocol/policy-change.md that it attacks.
  */
 import { createHash, generateKeyPairSync, sign, type KeyObject } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
@@ -163,7 +164,7 @@ const refuse = (e: string, c: string) =>
   `The change of owners starts after release ${e}, but the last accepted release is ${c}. Make a resolve record ` +
   'that drops the change, then propose it again.'
 
-describe('decodeRotation: each field in each bad form (1.2)', SLOW, async () => {
+describe('decodeRotation: each field in each bad form', SLOW, async () => {
   const { X } = await transfer()
   const base = X.record as unknown as Record<string, unknown>
   const join = X.record.joins[0]!
@@ -319,7 +320,7 @@ function swapLastTwo(bytes: Uint8Array): Uint8Array {
   return new Uint8Array(Buffer.from(text.slice(0, start) + second + first + text.slice(ends[1]), 'latin1'))
 }
 
-describe('decodeResolve: each field in each bad form (1.3)', SLOW, async () => {
+describe('decodeResolve: each field in each bad form', SLOW, async () => {
   const { s1, X } = await transfer()
   const R = await resolve({ before: s1, keep: null, drop: [X.id] })
   const base = R.record as unknown as Record<string, unknown>
@@ -364,7 +365,7 @@ describe('decodeResolve: each field in each bad form (1.3)', SLOW, async () => {
   })
 })
 
-describe('the signatures of the joins (1.2, check 10)', SLOW, async () => {
+describe('the signatures of the joins (the change record, check 10 of `checkRotation`)', SLOW, async () => {
   it('takes a good join and refuses one over the record with its joins, in the release namespace or by another key', async () => {
     const device = testKey()
     const C = await Person.make('C', [device])
@@ -536,7 +537,7 @@ describe('the signatures of the joins (1.2, check 10)', SLOW, async () => {
   })
 })
 
-describe('the ID and the slot of a record (1.1, 1.2)', SLOW, async () => {
+describe('the ID and the slot of a record', SLOW, async () => {
   const { C, s1, X } = await transfer()
 
   it('gives a new ID when a join is added and keeps the slot', async () => {
@@ -592,7 +593,7 @@ describe('the ID and the slot of a record (1.1, 1.2)', SLOW, async () => {
     expect(await walk('dev')).toMatchObject({ status: 'valid', steps: [{}, { rotation: dev.id }] })
   })
 
-  it('refuses a next policy whose owners are not sorted (decision 3)', async () => {
+  it('refuses a next policy whose owners are not sorted (a policy is canonical)', async () => {
     const t = await transfer()
     const D = await Person.make('D')
     const owners = [t.C.id, D.id].toSorted().toReversed()
@@ -600,7 +601,7 @@ describe('the ID and the slot of a record (1.1, 1.2)', SLOW, async () => {
     expect(thrown(() => decodeRotation(encodeRotation(record)))).toMatch(/^The next policy is not valid\. /)
   })
 
-  it('refuses a next policy with an empty or an unsorted list of required suites (decision 3)', async () => {
+  it('refuses a next policy with an empty or an unsorted list of required suites (a policy is canonical)', async () => {
     const t = await transfer()
     for (const requiredSuites of [[], ['ssh-ed25519', 'sk-ssh-ed25519@openssh.com']]) {
       const record = { ...t.X.record, next: { ...t.X.record.next, requiredSuites } }
@@ -609,7 +610,7 @@ describe('the ID and the slot of a record (1.1, 1.2)', SLOW, async () => {
   })
 })
 
-describe('policyStep: the floors, the no-op and the warnings (2.1)', () => {
+describe('policyStep: the floors, the no-op and the warnings', () => {
   const base: PolicyContent = { owners: [owner(1), owner(2)], threshold: 2 }
   const NOOP = invalid('The change does not change the policy.')
 
@@ -686,7 +687,7 @@ describe('policyStep: the floors, the no-op and the warnings (2.1)', () => {
   })
 })
 
-describe('releaseFields: each branch of its rule (2.6)', () => {
+describe('releaseFields: each branch of its rule', () => {
   const first: Step = {
     version: 1,
     policy: { id: 'policy1:' + '1'.repeat(64), owners: ['keylog1:' + '1'.repeat(64)], threshold: 1 },
@@ -876,7 +877,7 @@ describe('the cost of the checks', { timeout: 600_000 }, () => {
     const took = performance.now() - started
     print(`A walk of 63 resolves and one change, 16 owners with 1008 dropped approvals: ${took.toFixed(0)} ms.`)
     expect(took).toBeLessThan(5_000)
-    // A resolve excuses only a dropped change that the reader holds (attack 37): no reader holds these IDs, so
+    // A resolve excuses only a dropped change that the reader holds (rule L2, rule 3): no reader holds these IDs, so
     // the first anchor of each owner in the slot counts, Y does not, and the reader needs the dropped records.
     expect(walk.status === 'valid' && walk.steps.length).toBe(1)
     const records = walk.status === 'valid' ? walk.pending.filter((need) => need.kind === 'record') : []

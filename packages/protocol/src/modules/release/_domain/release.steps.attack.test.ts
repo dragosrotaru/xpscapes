@@ -76,8 +76,8 @@ async function transferred() {
 describe('verifyRelease with the steps of a walk: attacks', SLOW, () => {
   it('refuses steps that no walk gives: a cut that goes back, one change twice, another chain, a cut out of form', async () => {
     const { C, first, X, options, T } = await transferred()
-    // A third step that C alone owns, with a cut before the cut of version 2. The walk refuses such a change (2.4
-    // step 4.3), so these steps are a caller error.
+    // A third step that C alone owns, with a cut before the cut of version 2. The walk refuses such a change (step
+    // 4.3 of the walk, docs/packages/protocol/policy-change.md), so these steps are a caller error.
     const content = { owners: [C.id], threshold: 1, version: 3, chain: first.id }
     const v3: Step = {
       version: 3,
