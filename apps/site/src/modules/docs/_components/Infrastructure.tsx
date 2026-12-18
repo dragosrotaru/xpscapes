@@ -257,6 +257,11 @@ export function Hosting() {
         your trust file. Select <strong>Check signature</strong>. You can download the original package and find its
         proof under <strong>Package ID and file list</strong>.
       </p>
+      <p>
+        After the check, open <strong>Signed release details</strong>. A source tree ID covers the source files.
+        Explorer shows the ID the owners signed. To compare the source, you also need the files from the Git commit. A
+        policy change ID points to the record that changed the approval rules.
+      </p>
       <h3>What if the server disappears?</h3>
       <p>
         After a push, the node tries to update a read-only copy of the Git history. We call this copy a{' '}

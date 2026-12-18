@@ -219,6 +219,22 @@
   margin: 5px 0;
   font-size: 0.94rem;
 }
+.signed {
+  margin-top: 0.85rem;
+  overflow-wrap: anywhere;
+}
+.signed dt {
+  margin-top: 0.85rem;
+  color: white;
+}
+.signed dd {
+  margin: 0.25rem 0;
+}
+.signed code {
+  user-select: all;
+  font-size: 0.86rem;
+}
+
 .panel .disclosure {
   border-top: 1px solid var(--rule);
   padding: 1rem var(--inset);

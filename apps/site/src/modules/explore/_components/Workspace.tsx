@@ -26,7 +26,8 @@ type Freshness = NonNullable<Inspection['approval']>['freshness']
 const FRESHNESS: Record<Freshness, string> = {
   same: 'This matches the release in your trust file.',
   next: 'This follows the release in your trust file.',
-  resolved: 'This follows the release in your trust file and ends a split between two releases.',
+  resolved:
+    'Two releases had the same number. The owners signed this update to settle the split. It names both releases, including the one in your trust file.',
   unknown: 'Your file has no previous release to compare.',
   jump: 'This skips releases after the one in your trust file.',
   fork: 'This follows a different release than the one in your trust file.',
@@ -51,14 +52,75 @@ function Proof({
   if (view.approval) {
     const record = view.approval
     return (
-      <div className={s.verified} role="status">
-        <b>
+      <div className={s.verified}>
+        <b role="status">
           <Icon name="tick" size={16} /> Owner approval verified against your trust file
         </b>
         <p>
-          {record.project} · {record.branch} · Release {record.sequence}
+          <bdi>{record.project}</bdi> · <bdi>{record.branch}</bdi> · Release {record.sequence}
         </p>
         <p>{FRESHNESS[record.freshness]} A newer release may exist.</p>
+        <details className={s.signed}>
+          <summary>Signed release details</summary>
+          <dl>
+            <dt>Release ID</dt>
+            <dd>
+              <code>{record.id}</code>
+            </dd>
+            <dt>Git commit</dt>
+            <dd>
+              <code>{record.commit.id}</code>
+            </dd>
+            {record.sourceTree && (
+              <>
+                <dt>Source tree</dt>
+                <dd>
+                  <code>{record.sourceTree}</code>
+                  <p>
+                    The owners signed this ID for the source files. Explorer checks the package. It does not fetch the
+                    Git files to compare them.
+                  </p>
+                </dd>
+              </>
+            )}
+            {record.policyVersion !== undefined && (
+              <>
+                <dt>Ownership policy</dt>
+                <dd>Version {record.policyVersion}</dd>
+              </>
+            )}
+            {record.policyRotation && (
+              <>
+                <dt>Policy change</dt>
+                <dd>
+                  <code>{record.policyRotation}</code>
+                  <p>
+                    This ID names the record that changed the approval rules. Explorer uses the rules in your trust
+                    file.
+                  </p>
+                </dd>
+              </>
+            )}
+            {record.previous && (
+              <>
+                <dt>Previous release</dt>
+                <dd>
+                  <code>{record.previous}</code>
+                </dd>
+              </>
+            )}
+            {record.resolves && (
+              <>
+                <dt>Releases named in the resolution</dt>
+                {record.resolves.map((id) => (
+                  <dd key={id}>
+                    <code>{id}</code>
+                  </dd>
+                ))}
+              </>
+            )}
+          </dl>
+        </details>
       </div>
     )
   }

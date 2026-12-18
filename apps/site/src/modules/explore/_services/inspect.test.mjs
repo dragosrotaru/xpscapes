@@ -382,3 +382,80 @@ test('combine preserves an existing credit across closure1 and closure2 without 
   files.set(v2Host.record, bytes('different record'))
   await rejects(combine(source, 'synth/prism', packageFile((await pack(files)).data)), /conflicting record/)
 })
+
+const base64 = (value) => Buffer.from(value).toString('base64')
+async function signedUpdate() {
+  const { testKey, inception } =
+    await import('../../../../../../packages/protocol/src/modules/identity/_domain/testing.ts')
+  const { recordId } = await import('../../../../../../packages/protocol/src/modules/release/_domain/record.ts')
+  const { encodeRelease, RELEASE_NAMESPACE } =
+    await import('../../../../../../packages/protocol/src/modules/release/_domain/release.ts')
+  const { computePolicyId } = await import('../../../../../../packages/scape-core/src/modules/package/_domain/proof.ts')
+  const device = testKey()
+  const first = await inception([device], [testKey('sk-ed25519')])
+  const person = await recordId('keylog1', first.bytes)
+  const owners = { owners: [person], threshold: 1 }
+  const policy = { ...owners, version: 2, chain: await computePolicyId(owners), requireSourceTree: true }
+  const trust = {
+    project: 'Iris',
+    branch: 'branch1:iris',
+    policy: { ...policy, id: await computePolicyId(policy) },
+    logs: [[{ bytes: base64(first.bytes), signatures: first.signatures }]],
+    checkpoint: { id: 'stmt1:' + '1'.repeat(64), sequence: 1 },
+  }
+  const previous = 'stmt1:' + '2'.repeat(64)
+  const claim = {
+    v: 1,
+    kind: 'release',
+    project: trust.project,
+    branch: trust.branch,
+    commit: { algorithm: 'sha1', id: 'a'.repeat(40) },
+    manifest: id,
+    sequence: 2,
+    previous,
+    policy: trust.policy.id,
+    policyVersion: policy.version,
+    policyRotation: 'stmt1:' + '3'.repeat(64),
+    sourceTree: 'tree1:' + '4'.repeat(64),
+    resolves: [previous, trust.checkpoint.id],
+    signers: [{ person, keylog: person }],
+  }
+  const body = encodeRelease(claim)
+  const proof = {
+    bytes: base64(body),
+    signatures: [{ person, key: device.publicKey, signature: device.sign(body, RELEASE_NAMESPACE) }],
+  }
+  return { trust, proof, claim, releaseId: await recordId('stmt1', body) }
+}
+
+test('shows only the signed source, policy change and both sides of a resolved split', async () => {
+  const { trust, proof, claim, releaseId } = await signedUpdate()
+  const listing = {
+    project: trust.project,
+    branch: trust.branch,
+    sequence: 2,
+    id: releaseId,
+    sourceTree: 'tree1:' + '0'.repeat(64),
+    policyRotation: 'stmt1:' + '0'.repeat(64),
+    resolves: [],
+  }
+  const view = await examine(source, { proof: json(proof), trust: json(trust), listing })
+  const record = view.approval
+  equal(record.freshness, 'resolved')
+  equal(record.previous, claim.previous)
+  equal(record.commit.id, claim.commit.id)
+  equal(record.commit.algorithm, claim.commit.algorithm)
+  equal(record.sourceTree, claim.sourceTree)
+  equal(record.policyVersion, 2)
+  equal(record.policyRotation, claim.policyRotation)
+  deepEqual(record.resolves, claim.resolves)
+  const { checkpoint, ...noCheckpoint } = trust
+  equal((await examine(source, { proof: json(proof), trust: json(noCheckpoint) })).approval.freshness, 'unknown')
+  await rejects(
+    examine(source, {
+      proof: json(proof),
+      trust: json({ ...trust, checkpoint: { ...checkpoint, id: listing.policyRotation } }),
+    }),
+    /resolution must name the last accepted checkpoint/i,
+  )
+})

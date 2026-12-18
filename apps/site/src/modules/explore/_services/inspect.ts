@@ -65,7 +65,7 @@ async function check(data: Bytes, pin: string | undefined, evidence: Evidence) {
     throw Error('The signed release does not match the one you selected in the catalog.')
   return {
     item,
-    approval: { project, branch, id: release.id, sequence: release.sequence, freshness: release.freshness },
+    approval: { project, branch, ...release },
   }
 }
 
