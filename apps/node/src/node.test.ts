@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { keyLine, verifyLog, type Signed } from '@xpscapes/protocol/keylog'
-import { policyId } from '@xpscapes/protocol/policy'
+import { policyId, policyOrder } from '@xpscapes/protocol/policy'
 import { encodeRecord, recordId } from '@xpscapes/protocol/record'
 import { encodeRelease, RELEASE_NAMESPACE, type Release } from '@xpscapes/protocol/release'
 import { inception, rotation, testKey, type TestKey } from '@xpscapes/protocol/testing'
@@ -368,7 +368,7 @@ describe('xpscapes-node@1 hardened node service', () => {
     expect((await fetch(`${node.url}/mirrors/aurora.git/xpscapes-signers`)).status).toBe(404)
 
     // 4. CLAUDE #1 REGRESSION: Attacker M tries to hijack Alice's repo with a spoofed policy {owners:[Alice,M],threshold:1}.
-    const spoofPolicyBody = { owners: [alicePerson, attackerPerson], threshold: 1 }
+    const spoofPolicyBody = { owners: policyOrder([alicePerson, attackerPerson]), threshold: 1 }
     const spoofPolicyId = await policyId(spoofPolicyBody)
     const hijackRecord: Release = {
       v: 1,

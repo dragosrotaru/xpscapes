@@ -23,7 +23,7 @@ const chain = await policyId(genesis)
 const policyCases: [string, PolicyContent][] = [
   ['one owner', { owners: [A], threshold: 1 }],
   ['two of two', genesis],
-  ['required suites', { owners: [A, B, C], threshold: 2, requiredSuites: ['ssh-mldsa44-ed25519@openssh.com'] }],
+  ['required suites', { owners: [C, A, B], threshold: 2, requiredSuites: ['ssh-mldsa44-ed25519@openssh.com'] }],
   ['version 2 with its chain', { ...genesis, version: 2, chain }],
   ['requireAttested', { ...genesis, requireAttested: true }],
   ['requireSourceTree', { ...genesis, requireSourceTree: true }],
@@ -31,11 +31,11 @@ const policyCases: [string, PolicyContent][] = [
   [
     'each field',
     {
-      owners: [B, A, C],
+      owners: [C, A, B],
       threshold: 2,
       version: 3,
       chain,
-      requiredSuites: ['ssh-mldsa44-ed25519', 'sk-ssh-ed25519@openssh.com'],
+      requiredSuites: ['sk-ssh-ed25519@openssh.com', 'ssh-mldsa44-ed25519'],
       requireAttested: true,
       requireSourceTree: true,
       forbidGuardians: false,
@@ -71,6 +71,7 @@ const refusedCases: [string, unknown][] = [
   ['the ID inside the content', { ...genesis, id: chain }],
   ['no owner', { owners: [], threshold: 1 }],
   ['repeated owner', { owners: [A, A], threshold: 1 }],
+  ['owners not sorted', { owners: [B, A], threshold: 2 }],
   ['owner that is no key log ID', { owners: ['keylog1:' + 'A'.repeat(64)], threshold: 1 }],
   [
     '17 owners',
@@ -80,6 +81,8 @@ const refusedCases: [string, unknown][] = [
   ['threshold above the owners', { ...genesis, threshold: 3 }],
   ['unknown suite', { ...genesis, requiredSuites: ['ssh-mldsa65-ed25519@xpscapes'] }],
   ['repeated suite', { ...genesis, requiredSuites: ['ssh-ed25519', 'ssh-ed25519'] }],
+  ['requiredSuites []', { ...genesis, requiredSuites: [] }],
+  ['requiredSuites not sorted', { ...genesis, requiredSuites: ['ssh-ed25519', 'sk-ssh-ed25519@openssh.com'] }],
   [
     'five suites',
     {

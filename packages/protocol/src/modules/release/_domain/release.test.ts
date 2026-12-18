@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { verifyLog, type LogState } from '../../identity/_domain/keylog.ts'
 import { decodeRecord, recordId } from './record.ts'
+import { policyOrder } from './policy.ts'
 import { encodeCanonical, jsonToCanonical } from '../../canonical/_domain/canonical.ts'
 import {
   chainAfter,
@@ -35,7 +36,7 @@ describe('a release of a branch with two owners', async () => {
     [a.person, a],
     [b.person, b],
   ])
-  const policy = { id: 'policy1:two-of-two', owners: [a.person, b.person], threshold: 2 }
+  const policy = { id: 'policy1:two-of-two', owners: policyOrder([a.person, b.person]), threshold: 2 }
   const release: Release = {
     v: 1,
     kind: 'release',
@@ -230,7 +231,7 @@ describe('a release of a branch with two owners', async () => {
     })
     expect(stale).toMatchObject({ status: 'cannot-verify', reason: expect.stringContaining('copy of the key log') })
     // With a good signature of another owner the record is read, and the named head gives the same answer.
-    const pair = { id: 'policy1:pair', owners: [a.person, after.state.person], threshold: 2 }
+    const pair = { id: 'policy1:pair', owners: policyOrder([a.person, after.state.person]), threshold: 2 }
     const both = encodeRelease({
       ...release,
       policy: pair.id,

@@ -2,7 +2,7 @@
 import { cpSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join, sep } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { RELEASE_NAMESPACE, encodeRelease } from '../../deps.ts'
+import { RELEASE_NAMESPACE, encodeRelease, policyOrder } from '../../deps.ts'
 import { start } from '../../main.ts'
 import { addContact, git, makeIdentity, makeScape, testEnv, type TestEnv } from '../../testing.ts'
 import {
@@ -303,7 +303,10 @@ describe('xpscapes sign, after the review', () => {
     git(t, root, 'commit', '-q', '-am', 'Policy')
     const signed = await sign('--owner', you.config.person, '--with', you.config.person)
     expect(signed.complete).toBe(false)
-    expect(readProjectFile(root)!.policy).toMatchObject({ owners: [me.config.person, you.config.person], threshold: 2 })
+    expect(readProjectFile(root)!.policy).toMatchObject({
+      owners: policyOrder([me.config.person, you.config.person]),
+      threshold: 2,
+    })
     expect(await mine(root, 'sign', '--owner', 'keylog1:' + 'ab'.repeat(32))).toBe(2)
     expect(t.takeErr()).toContain('has a release already')
   })

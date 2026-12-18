@@ -4,7 +4,7 @@
  */
 import { createHash, generateKeyPairSync, sign, type KeyObject } from 'node:crypto'
 import { XPSCAPES_APPLICATION } from './sshsig.ts'
-import { commitment, encodeEntry, KEYLOG_NAMESPACE, type Entry, type Signed } from './keylog.ts'
+import { commitment, encodeEntry, KEYLOG_NAMESPACE, type Anchor, type Entry, type Signed } from './keylog.ts'
 import { recordId } from '../../release/_domain/record.ts'
 
 const u32 = (n: number) => {
@@ -109,7 +109,7 @@ export async function rotation(
   reveal: TestKey,
   devices: TestKey[],
   next: TestKey[],
-  options: { retain?: string[]; signer?: TestKey; flags?: number; suites?: string[] } = {},
+  options: { retain?: string[]; signer?: TestKey; flags?: number; suites?: string[]; anchors?: Anchor[] } = {},
 ): Promise<Signed> {
   const entry: Entry = {
     v: 1,
@@ -121,6 +121,7 @@ export async function rotation(
     reveal: reveal.publicKey,
     retain: options.retain ?? [],
     suites: options.suites ?? ['ssh-ed25519'],
+    ...(options.anchors === undefined ? {} : { anchors: options.anchors }),
   }
   const bytes = encodeEntry(entry)
   return { bytes, signatures: [(options.signer ?? reveal).sign(bytes, KEYLOG_NAMESPACE, options.flags)] }

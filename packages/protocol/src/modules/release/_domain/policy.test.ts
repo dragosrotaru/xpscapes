@@ -1,24 +1,34 @@
 import { describe, expect, it } from 'vitest'
 import { decodeRecord } from './record.ts'
-import { POLICY_ID_PREFIX, policyId, policyProblem, policyRecord, readOwnerPolicy } from './policy.ts'
+import {
+  POLICY_ID_PREFIX,
+  policyId,
+  policyOrder,
+  policyProblem,
+  policyRecord,
+  policyStep,
+  readOwnerPolicy,
+} from './policy.ts'
 
 const A = 'keylog1:' + 'a'.repeat(64)
 const B = 'keylog1:' + 'b'.repeat(64)
+/** C comes before A and B in the order of a policy: '0' < 'a'. */
 const C = 'keylog1:' + '0123456789abcdef'.repeat(4)
 
 const POLICIES: readonly [Parameters<typeof policyProblem>[0], string | undefined][] = [
   [{ owners: [A], threshold: 1 }, undefined],
   [{ owners: [A, B], threshold: 2 }, undefined],
-  [{ owners: [B, A], threshold: 1, version: 3 }, 'A policy with a version must have a chain.'],
+  [{ owners: [A, B], threshold: 1, version: 3 }, 'A policy with a version must have a chain.'],
+  [{ owners: [B, A], threshold: 1 }, 'The owners are not sorted by their UTF-8 bytes.'],
   [
-    { owners: [A, B, C], threshold: 2, requiredSuites: ['ssh-mldsa65-ed25519@xpscapes'] },
+    { owners: [C, A, B], threshold: 2, requiredSuites: ['ssh-mldsa65-ed25519@xpscapes'] },
     'The required suites are not at most 4 distinct key types.',
   ],
   [{ owners: [C], threshold: 1, version: 1, requiredSuites: [] }, 'A genesis policy has no version field.'],
 ]
 
 describe('the ID of an ownership policy', () => {
-  it('refuses a version with no chain, a version of 1 and an unknown suite', () => {
+  it('refuses a version with no chain, owners that are not sorted, a version of 1 and an unknown suite', () => {
     expect(POLICIES.map(([policy]) => policyProblem(policy))).toEqual(POLICIES.map(([, problem]) => problem))
   })
 
@@ -46,13 +56,23 @@ describe('the ID of an ownership policy', () => {
     expect(await policyId(policy)).toBe(POLICY_ID_PREFIX + hex)
   })
 
-  it('keeps the order of the owners', async () => {
-    expect(await policyId({ owners: [A, B], threshold: 1 })).not.toBe(await policyId({ owners: [B, A], threshold: 1 }))
+  it('sorts with policyOrder by UTF-8 bytes, and keeps a duplicate for policyProblem to refuse', () => {
+    expect(policyOrder([B, A, C])).toEqual([C, A, B])
+    expect(policyOrder(['ssh-ed25519', 'sk-ssh-ed25519@openssh.com'])).toEqual([
+      'sk-ssh-ed25519@openssh.com',
+      'ssh-ed25519',
+    ])
+    expect(policyOrder([B, A, B])).toEqual([A, B, B])
+    // The order of the bytes, not of the UTF-16 units: U+FF61 comes before U+1F600.
+    expect(policyOrder(['\u{1F600}', '\uFF61'])).toEqual(['\uFF61', '\u{1F600}'])
+    for (const owners of [[B, A], [A, C], policyOrder([A, B, B])])
+      expect(policyProblem({ owners, threshold: 1 }), owners.join()).toBeDefined()
+    expect(policyProblem({ owners: policyOrder([B, A, C]), threshold: 1 })).toBeUndefined()
   })
 
-  it('leaves out an absent field: an empty list of suites is a different policy', async () => {
-    expect(await policyId({ owners: [A], threshold: 1, requiredSuites: [] })).not.toBe(
-      await policyId({ owners: [A], threshold: 1 }),
+  it('leaves out an absent field, and refuses an empty list of suites: one policy has one ID', async () => {
+    expect(policyProblem({ owners: [A], threshold: 1, requiredSuites: [] })).toBe(
+      'The required suites are an empty list. Absent means that no suite is required.',
     )
     expect(await policyId({ owners: [A], threshold: 1, version: undefined })).toBe(
       await policyId({ owners: [A], threshold: 1 }),
@@ -88,8 +108,7 @@ describe('the one canonical form of a policy', () => {
       base,
       { ...base, version: 2, chain },
       { ...base, version: 9007199254740991, chain },
-      { ...base, requiredSuites: [] },
-      { ...base, requiredSuites: ['ssh-ed25519', 'sk-ssh-ed25519@openssh.com', 'ssh-mldsa44-ed25519'] },
+      { ...base, requiredSuites: ['sk-ssh-ed25519@openssh.com', 'ssh-ed25519', 'ssh-mldsa44-ed25519'] },
       { ...base, requireAttested: true, requireSourceTree: true, forbidGuardians: false },
       { ...base, version: undefined },
       { owners: Array.from({ length: 16 }, (_, i) => 'keylog1:' + i.toString(16).repeat(64)), threshold: 16 },
@@ -105,6 +124,8 @@ describe('the one canonical form of a policy', () => {
       [{ ...base, guardians: [] }, /unknown field/],
       [{ owners: [], threshold: 1 }, /owners/],
       [{ owners: [A, A], threshold: 1 }, /owners/],
+      [{ owners: [B, A], threshold: 2 }, /^The owners are not sorted by their UTF-8 bytes\.$/],
+      [{ owners: [A, C], threshold: 2 }, /^The owners are not sorted/],
       [{ owners: ['keylog1:' + 'A'.repeat(64)], threshold: 1 }, /owners/],
       [{ owners: 'keylog1:' + 'a'.repeat(64), threshold: 1 }, /owners/],
       [
@@ -127,6 +148,11 @@ describe('the one canonical form of a policy', () => {
       [{ ...base, requiredSuites: ['rsa-sha2-512'] }, /suites/],
       [{ ...base, requiredSuites: ['ssh-ed25519', 'ssh-ed25519'] }, /suites/],
       [{ ...base, requiredSuites: 'ssh-ed25519' }, /suites/],
+      [{ ...base, requiredSuites: [] }, /^The required suites are an empty list\. /],
+      [
+        { ...base, requiredSuites: ['ssh-ed25519', 'sk-ssh-ed25519@openssh.com'] },
+        /^The required suites are not sorted by their UTF-8 bytes\.$/,
+      ],
       [{ ...base, requireAttested: false }, /requireAttested/],
       [{ ...base, requireAttested: 'true' }, /requireAttested/],
       [{ ...base, requireSourceTree: false }, /requireSourceTree/],
@@ -218,5 +244,57 @@ describe('attacks on the rules of a policy', () => {
         policyProblem(content),
         JSON.stringify(content, (_, v: unknown) => (typeof v === 'bigint' ? 'n' : v)),
       ).toBeDefined()
+  })
+})
+
+const invalid = (reason: string) => ({ status: 'invalid', reason })
+
+describe('a step from one policy to the next', () => {
+  const chain = 'policy1:' + 'c'.repeat(64)
+  const before = { owners: [A, B], threshold: 2, requiredSuites: ['sk-ssh-ed25519@openssh.com', 'ssh-ed25519'] }
+  const next = (fields: Record<string, unknown>) => ({ ...before, version: 2, chain, ...fields })
+
+  it('never turns a floor off', () => {
+    expect(policyStep({ ...before, requireAttested: true }, next({ owners: [C, A] }))).toEqual(
+      invalid('The change turns off requireAttested. A change can never turn it off.'),
+    )
+    expect(policyStep({ ...before, requireSourceTree: true }, next({ owners: [C, A] }))).toEqual(
+      invalid('The change turns off requireSourceTree. A change can never turn it off.'),
+    )
+    expect(policyStep(before, next({ owners: [A, C], forbidGuardians: false }))).toEqual(
+      invalid('The change allows guardians. A change can never allow them again.'),
+    )
+    // The first hit wins.
+    expect(
+      policyStep({ ...before, requireAttested: true, requireSourceTree: true }, next({ forbidGuardians: false })),
+    ).toEqual(invalid('The change turns off requireAttested. A change can never turn it off.'))
+    // A floor may go up, and a policy that allows guardians may keep them.
+    expect(policyStep(before, next({ requireAttested: true })).status).toBe('valid')
+    expect(
+      policyStep({ ...before, forbidGuardians: false }, next({ forbidGuardians: false, owners: [A], threshold: 1 }))
+        .status,
+    ).toBe('valid')
+  })
+
+  it('refuses a change that changes nothing: it compares the canonical forms', () => {
+    const reason = invalid('The change does not change the policy.')
+    expect(policyStep(before, next({}))).toEqual(reason)
+    expect(policyStep(before, next({ owners: [A, B], requiredSuites: [...before.requiredSuites] }))).toEqual(reason)
+    expect(policyStep({ owners: [A], threshold: 1 }, { owners: [A], threshold: 1, version: 2, chain })).toEqual(reason)
+    expect(
+      policyStep({ owners: [A], threshold: 1, forbidGuardians: false }, { owners: [A], threshold: 1 }).status,
+    ).toBe('valid')
+  })
+
+  it('warns when fewer owners must sign and for each suite that is no longer needed', () => {
+    expect(policyStep(before, next({ threshold: 1, requiredSuites: undefined }))).toEqual({
+      status: 'valid',
+      warnings: [
+        'The number of owners who must sign a release goes down from 2 to 1.',
+        'The policy no longer needs a signature of the type sk-ssh-ed25519@openssh.com.',
+        'The policy no longer needs a signature of the type ssh-ed25519.',
+      ],
+    })
+    expect(policyStep(before, next({ owners: [C, A, B] }))).toEqual({ status: 'valid', warnings: [] })
   })
 })

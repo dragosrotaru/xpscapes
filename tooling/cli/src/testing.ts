@@ -96,7 +96,8 @@ export function testEnv() {
     takeErr(): string {
       return io.stderr.splice(0).join('\n')
     },
-    cleanup: () => rmSync(dir, { recursive: true, force: true }),
+    // A real node of a test can still write a file for a moment after it stops. Node tries again on ENOTEMPTY.
+    cleanup: () => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
   }
 }
 

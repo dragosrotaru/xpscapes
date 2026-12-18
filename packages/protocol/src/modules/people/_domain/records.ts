@@ -56,6 +56,8 @@ export const NEVER_FOR_AGENTS = [
   'pass-on',
   'keylog',
   'checkpoint',
+  'policy-rotate',
+  'policy-resolve',
 ] as const
 
 export type Delegate = {

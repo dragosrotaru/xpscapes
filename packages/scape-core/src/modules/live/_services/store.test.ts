@@ -732,11 +732,21 @@ describe('the lock', () => {
         const { openLive } = await import(${JSON.stringify(store)})
         const [live, content] = process.argv.slice(2)
         const store = openLive({ live, content })
-        console.log('ready')
+        const pause = new Int32Array(new SharedArrayBuffer(4))
         for (let i = 0; i < 100; i++) {
           const name = ['pad', 'lead'][i % 2]
           if (i % 7 === 6) store.removeEntry(name, { via: 'tool', by: 'child' })
           else store.writeEntry(name, '(child ' + i + ')', { via: 'tool', by: 'child' })
+          if (i > 0) continue
+          // The parent writes after this first record. The child waits for one record of the parent, so the
+          // two processes surely write in turn at least one time. The other 99 writes race.
+          const mine = store.records().length
+          console.log('ready')
+          const until = Date.now() + 20000
+          while (!store.records().slice(mine).some((record) => record.by === 'player')) {
+            if (Date.now() > until) throw new Error('The parent did not write.')
+            Atomics.wait(pause, 0, 0, 5)
+          }
         }
         console.log('done')
       `),

@@ -1,3 +1,4 @@
+import { compareUtf8 } from '../../canonical/_domain/canonical.ts'
 import { KEY_TYPES } from '../../identity/_domain/sshsig.ts'
 import { encodeRecord, hex, type Value } from './record.ts'
 import type { OwnerPolicy } from './release.ts'
@@ -6,15 +7,17 @@ import type { OwnerPolicy } from './release.ts'
  * The content of an ownership policy: each field of `OwnerPolicy` except its ID.
  *
  * Each optional field has one canonical form, so that one meaning has one ID. An absent field has the meaning of
- * its default. A field that holds its default is not valid (see `policyProblem`).
+ * its default. A field that holds its default is not valid (see `policyProblem`). Each list is in `policyOrder`.
  */
 export type PolicyContent = {
+  /** Sorted with `policyOrder`. */
   readonly owners: readonly string[]
   readonly threshold: number
   /** Absent: version 1, the first policy of a project (the genesis). Present: 2 or more. */
   readonly version?: number
   /** The ID of the genesis policy. Present exactly when `version` is present. */
   readonly chain?: string
+  /** Absent: no suite is required. Present: 1 or more key types, sorted with `policyOrder`. */
   readonly requiredSuites?: readonly string[]
   /** Absent: false. Present: `true` only. */
   readonly requireAttested?: boolean
@@ -27,9 +30,21 @@ export type PolicyContent = {
 export const POLICY_ID_PREFIX = 'policy1:'
 
 /**
+ * The one order of the owners and of the required suites of a policy: ascending by UTF-8 bytes. Each writer of a
+ * policy sorts its lists with this function, and `policyProblem` refuses a list that this function changes. The
+ * owners are key log IDs and the suites are key types. Both are ASCII, so this order is also the order of the text.
+ * The function keeps a duplicate: `policyProblem` refuses it with its own reason.
+ */
+export function policyOrder(list: readonly string[]): string[] {
+  return list.toSorted(compareUtf8)
+}
+
+const inPolicyOrder = (list: readonly string[]) => policyOrder(list).every((item, i) => item === list[i])
+
+/**
  * The canonical record bytes of an ownership policy: `{ v: 1, kind: 'policy', owners, threshold }`. The record
- * holds each optional field only when the policy has it, so an empty list of suites is a different policy from a
- * policy with no list. The order of the owners is kept.
+ * holds each optional field only when the policy has it. It keeps the order of each list: `policyProblem` refuses a
+ * list that is not in `policyOrder`, so one policy has one record and one ID.
  */
 export function policyRecord(policy: PolicyContent): Uint8Array {
   const record: Record<string, Value> = {
@@ -91,6 +106,7 @@ export function policyProblem(content: unknown): string | undefined {
     if (!CONTENT_KEYS.includes(key) && p[key] !== undefined) return `The policy has an unknown field "${key}".`
   if (!distinctTexts(p.owners, MAX_POLICY_OWNERS, (owner) => OWNER.test(owner)) || !p.owners.length)
     return `The owners are not 1 to ${MAX_POLICY_OWNERS} distinct key log IDs.`
+  if (!inPolicyOrder(p.owners)) return 'The owners are not sorted by their UTF-8 bytes.'
   if (
     typeof p.threshold !== 'number' ||
     !Number.isSafeInteger(p.threshold) ||
@@ -113,6 +129,10 @@ export function policyProblem(content: unknown): string | undefined {
     !distinctTexts(p.requiredSuites, MAX_POLICY_SUITES, (suite) => (KEY_TYPES as readonly string[]).includes(suite))
   )
     return `The required suites are not at most ${MAX_POLICY_SUITES} distinct key types.`
+  if (Array.isArray(p.requiredSuites) && !p.requiredSuites.length)
+    return 'The required suites are an empty list. Absent means that no suite is required.'
+  if (Array.isArray(p.requiredSuites) && !inPolicyOrder(p.requiredSuites as string[]))
+    return 'The required suites are not sorted by their UTF-8 bytes.'
   if (p.requireAttested !== undefined && p.requireAttested !== true)
     return 'requireAttested is true or absent. Absent means false.'
   if (p.requireSourceTree !== undefined && p.requireSourceTree !== true)
@@ -120,6 +140,44 @@ export function policyProblem(content: unknown): string | undefined {
   if (p.forbidGuardians !== undefined && p.forbidGuardians !== false)
     return 'forbidGuardians is false or absent. Absent means true.'
   return undefined
+}
+
+export type PolicyStep = { status: 'valid'; warnings: string[] } | { status: 'invalid'; reason: string }
+
+const sameList = (a: readonly string[] | undefined, b: readonly string[] | undefined) =>
+  a === undefined || b === undefined ? a === b : a.length === b.length && a.every((item, i) => item === b[i])
+
+/**
+ * May a change of owners go from the policy `before` to `next`? A flag that makes the policy stricter never goes
+ * back (a floor). A change must change something. The answer warns when fewer owners must sign or when a suite
+ * is no longer needed. Version and chain are not compared here: the check of the change compares them. Both
+ * policies are in their one canonical form (`policyProblem`), so equal lists mean equal sets.
+ */
+export function policyStep(before: PolicyContent, next: PolicyContent): PolicyStep {
+  if (before.requireAttested && !next.requireAttested)
+    return { status: 'invalid', reason: 'The change turns off requireAttested. A change can never turn it off.' }
+  if (before.requireSourceTree && !next.requireSourceTree)
+    return { status: 'invalid', reason: 'The change turns off requireSourceTree. A change can never turn it off.' }
+  if (before.forbidGuardians === undefined && next.forbidGuardians === false)
+    return { status: 'invalid', reason: 'The change allows guardians. A change can never allow them again.' }
+  if (
+    sameList(before.owners, next.owners) &&
+    before.threshold === next.threshold &&
+    sameList(before.requiredSuites, next.requiredSuites) &&
+    !!before.requireAttested === !!next.requireAttested &&
+    !!before.requireSourceTree === !!next.requireSourceTree &&
+    (before.forbidGuardians ?? true) === (next.forbidGuardians ?? true)
+  )
+    return { status: 'invalid', reason: 'The change does not change the policy.' }
+  const warnings: string[] = []
+  if (next.threshold < before.threshold)
+    warnings.push(
+      `The number of owners who must sign a release goes down from ${before.threshold} to ${next.threshold}.`,
+    )
+  for (const suite of before.requiredSuites ?? [])
+    if (!next.requiredSuites?.includes(suite))
+      warnings.push(`The policy no longer needs a signature of the type ${suite}.`)
+  return { status: 'valid', warnings }
 }
 
 /**

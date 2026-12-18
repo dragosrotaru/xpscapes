@@ -9,6 +9,7 @@ import {
   decodeRecord,
   encodeEntry,
   encodeRelease,
+  policyOrder,
   recordId,
   verifyLog,
 } from '../../deps.ts'
@@ -454,7 +455,7 @@ describe('xpscapes publish', () => {
       `POST ${API}/uploads`,
     ])
     expect([...served.identities.keys()].toSorted()).toEqual([f.person, f.other].toSorted())
-    expect(served.repos.get(NAME)?.meta.policy.owners).toEqual([f.person, f.other])
+    expect(served.repos.get(NAME)?.meta.policy.owners).toEqual(policyOrder([f.person, f.other!]))
     expect(existsSync(checkpoint(f))).toBe(true)
   })
 

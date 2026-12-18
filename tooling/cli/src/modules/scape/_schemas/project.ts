@@ -1,5 +1,12 @@
 import { randomBytes } from 'node:crypto'
-import { KEY_TYPES, POLICY_ID_PREFIX, policyProblem, policyRecord, type OwnerPolicy } from '../../../deps.ts'
+import {
+  KEY_TYPES,
+  POLICY_ID_PREFIX,
+  policyOrder,
+  policyProblem,
+  policyRecord,
+  type OwnerPolicy,
+} from '../../../deps.ts'
 import { sha256Hex } from '../../shared/_domain/bytes.ts'
 import { PERSON, list, matching, record, whole } from '../../shared/_domain/shape.ts'
 
@@ -49,8 +56,17 @@ export function policyId(policy: Omit<OwnerPolicy, 'id'>): string {
   return POLICY_ID_PREFIX + sha256Hex(policyRecord(policy))
 }
 
+/**
+ * Makes a policy in its one canonical form: it sorts the owners and the required suites with `policyOrder` of the
+ * protocol package, then reads the result with the shared rules. The order of the input does not matter.
+ */
 export function makePolicy(policy: Omit<OwnerPolicy, 'id'>): OwnerPolicy {
-  return readPolicy({ ...policy, id: policyId(policy) })
+  const content = {
+    ...policy,
+    owners: policyOrder(policy.owners),
+    ...(policy.requiredSuites === undefined ? {} : { requiredSuites: policyOrder(policy.requiredSuites) }),
+  }
+  return readPolicy({ ...content, id: policyId(content) })
 }
 
 /** The optional fields of a policy. `PolicyContent` of the protocol package gives the meaning of each one. */

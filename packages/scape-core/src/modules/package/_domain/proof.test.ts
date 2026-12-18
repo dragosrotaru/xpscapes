@@ -193,7 +193,8 @@ it('keeps the accepted policy version through the file reader and refuses tamper
   // V2: swapping policy owners while reusing the old policy.id is refused before verifying the release.
   const tamperedTrust = JSON.stringify({
     ...trust,
-    policy: { ...trust.policy, owners: [...trust.policy.owners, 'keylog1:' + '0'.repeat(64)] },
+    // The new owner sorts first, so only the ID is wrong.
+    policy: { ...trust.policy, owners: ['keylog1:' + '0'.repeat(64), ...trust.policy.owners] },
   })
   await expect(openRelease(book.data, JSON.stringify(sign()), tamperedTrust)).rejects.toThrow(/Policy ID/)
 })

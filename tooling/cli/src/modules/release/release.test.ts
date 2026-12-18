@@ -12,7 +12,16 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { LIVE_FOLDER, decodeRecord, encodeRelease, hasMlDsa, openLive, recordId, type Release } from '../../deps.ts'
+import {
+  LIVE_FOLDER,
+  decodeRecord,
+  encodeRelease,
+  hasMlDsa,
+  openLive,
+  policyOrder,
+  recordId,
+  type Release,
+} from '../../deps.ts'
 import { start } from '../../main.ts'
 import { addContact, git, makeIdentity, makeScape, testEnv, type TestEnv } from '../../testing.ts'
 import { checkpointFile, loadIdentity, type Identity } from '../identity/_repo/home.ts'
@@ -239,7 +248,7 @@ describe('xpscapes sign and verify', () => {
     const stranger = 'keylog1:' + 'ab'.repeat(32)
     writeFileSync(
       file,
-      JSON.stringify({ ...project, policy: { ...project.policy, owners: [me.config.person, stranger] } }),
+      JSON.stringify({ ...project, policy: { ...project.policy, owners: policyOrder([me.config.person, stranger]) } }),
     )
     edit('99\n')
     expect(await run(root, 'sign')).toBe(1)
@@ -273,7 +282,10 @@ describe('a release that two owners must approve', () => {
   it('is complete only after both approved the same bytes', async () => {
     const signed = await sign('--owner', you.config.person, '--with', you.config.person)
     expect(signed.complete).toBe(false)
-    expect(readProjectFile(root)!.policy).toMatchObject({ owners: [me.config.person, you.config.person], threshold: 2 })
+    expect(readProjectFile(root)!.policy).toMatchObject({
+      owners: policyOrder([me.config.person, you.config.person]),
+      threshold: 2,
+    })
     expect(await run(root, 'verify', signed.package, '--proof', signed.proof)).toBe(1)
     expect(t.takeErr()).toContain('1 of 2 owners approved it')
 
@@ -285,7 +297,7 @@ describe('a release that two owners must approve', () => {
     expect(await theirs('sign', '--proof', proof, '--package', pack, '--json')).toBe(0)
     expect(JSON.parse(other.takeOut())).toMatchObject({
       complete: true,
-      approved: [me.config.person, you.config.person],
+      approved: policyOrder([me.config.person, you.config.person]),
     })
     const after = JSON.parse(readFileSync(proof, 'utf8'))
     expect(after.bytes).toBe(before.bytes)
@@ -383,7 +395,7 @@ describe('a release that two owners must approve', () => {
       release: r0.release,
       changed: true,
       complete: true,
-      approved: [me.config.person, you.config.person],
+      approved: policyOrder([me.config.person, you.config.person]),
     })
     other.takeErr()
     expect(await theirs('verify', pack, '--proof', proof, '--json')).toBe(0)

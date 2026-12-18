@@ -177,6 +177,19 @@ describe('the records of the network of people', async () => {
     }
     for (const kind of ['met', 'release', 'pass-on', 'discovery'])
       expect((await verifyDelegated(await statement(kind, 1), delegation, options)).status).toBe('invalid')
+    // A change of the owners of a project is a key act of a person, never of an agent.
+    for (const kind of ['policy-rotate', 'policy-resolve']) {
+      expect(await verifyDelegated(await statement(kind, 1), delegation, options)).toEqual({
+        status: 'invalid',
+        reason: `An agent can never sign a ${kind} statement.`,
+      })
+      const granted = encode({ ...delegate, kinds: ['draft', kind] })
+      const signedGrant = { bytes: granted, signer: sign(alice, aliceKey, granted, NAMESPACES.delegate) }
+      expect(await verifyDelegated(original, signedGrant, options)).toEqual({
+        status: 'invalid',
+        reason: 'The delegation gives a right that an agent can never have.',
+      })
+    }
     const greedy = encode({ ...delegate, kinds: ['draft', 'met'] })
     const signedGreedy = { bytes: greedy, signer: sign(alice, aliceKey, greedy, NAMESPACES.delegate) }
     expect((await verifyDelegated(original, signedGreedy, options)).status).toBe('invalid')

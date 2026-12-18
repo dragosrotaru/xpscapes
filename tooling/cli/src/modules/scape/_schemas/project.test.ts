@@ -24,9 +24,12 @@ describe('the ID of an ownership policy', () => {
     expect(() => makePolicy(policy)).toThrow('A policy with a version must have a chain.')
   })
 
-  it('leaves out an absent field: an empty list of suites is a different policy', () => {
-    expect(policyId({ owners: [A], threshold: 1, requiredSuites: [] })).not.toBe(
-      policyId({ owners: [A], threshold: 1 }),
+  it('has one form: an empty list of suites and owners that are not sorted are refused', () => {
+    expect(() => makePolicy({ owners: [A], threshold: 1, requiredSuites: [] })).toThrow(
+      'The required suites are an empty list.',
+    )
+    expect(() => readPolicy({ id: policyId({ owners: [B, A], threshold: 1 }), owners: [B, A], threshold: 1 })).toThrow(
+      'The owners are not sorted by their UTF-8 bytes.',
     )
   })
 
@@ -38,16 +41,16 @@ describe('the ID of an ownership policy', () => {
       [{ owners: [C], threshold: 1 }, 'policy1:73a8cc76bdfa8c3e7aae3cfe56a225388d7084326bd5172e97bdd1798ddd988b'],
       [{ owners: [C, D], threshold: 2 }, 'policy1:6199ee48dcd40ac042104526a6fbad0db18ef230310628195dc7851430624606'],
       [
-        { owners: [D, C], threshold: 1, version: 3 },
-        'policy1:9dadb1cfdb44217e7b3e80c240a12000db58207c98c70db9640eb3740a30640d',
+        { owners: [C, D], threshold: 1, version: 3 },
+        'policy1:fa9629b9e04428dbd568661465d6a2ab888df76b3f4181a031e9de98bc44d4ca',
       ],
       [
-        { owners: [C, D, E], threshold: 2, requiredSuites: ['ssh-mldsa65-ed25519@xpscapes'] },
-        'policy1:b839ad1cc572cbb02b1684b6ef101b2a544517eec9fec020ea6a579ce25d1d6f',
+        { owners: [E, C, D], threshold: 2, requiredSuites: ['ssh-mldsa65-ed25519@xpscapes'] },
+        'policy1:b80434eafa4c690e8b9d0b94612081672ef5e1a38c172cba3aeafbf76fd096cf',
       ],
       [
-        { owners: [E], threshold: 1, version: 1, requiredSuites: [] },
-        'policy1:219c3012d10d2e19c046d0675b8913972e8d938b7853b01cbe09c0c7d02e415d',
+        { owners: [E], threshold: 1, version: 1 },
+        'policy1:acc8c77e16098e9a627576737717a57ee878df9ac3a1edbf9200ba4b6aaab701',
       ],
     ]
     for (const [policy, id] of fixed) {
@@ -89,6 +92,17 @@ describe('makePolicy', () => {
     expect(hex(policyRecord(two))).toBe(
       '28363a736d6170403128353a6b6b696e64373a74706f6c6963792928373a6b6f776e6572732837333a746b65796c6f67313a6161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616137333a746b65796c6f67313a6262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626229292831353a6b72657175697265645375697465732833323a747373682d6d6c64736134342d65643235353139406f70656e7373682e636f6d29292831303a6b7468726573686f6c64393a6900000000000000012928323a6b76393a6900000000000000012929',
     )
+  })
+})
+
+describe('makePolicy sorts with policyOrder', () => {
+  it('writes the owners and the suites in their one order, whatever the order of the input', () => {
+    const E = 'keylog1:' + '0123456789abcdef'.repeat(4)
+    const suites = ['ssh-mldsa44-ed25519', 'sk-ssh-ed25519@openssh.com']
+    const made = makePolicy({ owners: [B, E, A], threshold: 2, requiredSuites: suites })
+    expect(made.owners).toEqual([E, A, B])
+    expect(made.requiredSuites).toEqual(['sk-ssh-ed25519@openssh.com', 'ssh-mldsa44-ed25519'])
+    expect(makePolicy({ owners: [A, E, B], threshold: 2, requiredSuites: suites.toReversed() })).toEqual(made)
   })
 })
 

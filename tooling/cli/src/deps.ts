@@ -38,7 +38,7 @@ export {
 } from '@xpscapes/protocol/release'
 export { decodeRecord, encodeRecord, recordId, type Value } from '@xpscapes/protocol/record'
 export { POLICY_ID_PREFIX, policyId as sharedPolicyId, policyRecord } from '@xpscapes/protocol/policy'
-export { policyProblem } from '@xpscapes/protocol/policy'
+export { policyOrder, policyProblem } from '@xpscapes/protocol/policy'
 export { nodeOrigin, sameNodeOrigin } from '@xpscapes/protocol/node/address'
 export {
   NAMESPACES as PEOPLE_NAMESPACES,
