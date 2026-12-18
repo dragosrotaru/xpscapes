@@ -17,6 +17,8 @@
     "./node/address": "./src/modules/node/_domain/address.ts",
     "./node/registry": "./src/modules/node/_domain/registry.ts",
     "./vault": "./src/modules/vault/_services/vault.ts",
+    "./node/public-api": "./src/modules/node/_services/public-api.ts",
+    "./people/venue-pages": "./src/modules/people/_services/venue-pages.ts",
     "./people/venue": "./src/modules/people/_domain/venue.ts",
     "./people/records": "./src/modules/people/_domain/records.ts",
     "./people/attention": "./src/modules/people/_domain/attention.ts"

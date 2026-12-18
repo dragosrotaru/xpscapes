@@ -61,7 +61,18 @@ test('requests stay on the selected node and bound both streamed and declared re
   assert.deepEqual(await api.challenge(options.nonce), answer)
   assert.equal(await api.read('/api/v1/operator'), undefined)
   for (const path of ['/api/v1/tombstones', '/api/v1/venues']) await assert.rejects(api.read(path), /too large/)
-  for (const path of ['//elsewhere', '/api/v1/venues?url=x', '/api/v1/identities/../secrets'])
+  const history = '/api/v1/venues/venue1%3A' + '1'.repeat(64) + '/history?'
+  for (const path of [
+    '//elsewhere',
+    '/api/v1/venues?url=x',
+    '/api/v1/identities/../secrets',
+    '/api/v1/venues?cursor=https://example.org',
+    history + 'cursor=-1&limit=16',
+    history + 'cursor=128&limit=16',
+    history + 'cursor=00&limit=16',
+    history + 'cursor=0&limit=17',
+    history + 'cursor=0&limit=16&url=x',
+  ])
     await assert.rejects(api.read(path), /route/)
   assert.deepEqual(
     paths,

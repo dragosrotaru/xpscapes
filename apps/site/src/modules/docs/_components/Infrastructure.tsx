@@ -409,9 +409,15 @@ curl -fsS http://127.0.0.1:4180/api/v1/catalog`}
           point to the previous issue. A missing issue breaks the chain.
         </p>
         <p>
-          A collection can have up to 128 issues. Explorer checks up to 12 collections at a time. An issue appears from
-          its publication time until it expires. An expired issue can still prove how a newer one follows it. The
-          curator signs the selection. Open a release to check who signed the work itself.
+          Explorer asks the node for a short list. It then downloads each collection’s history from the first issue, up
+          to 16 issues per request. If the curator publishes a new issue during the download, Explorer skips that
+          collection. Return to the first page and select <strong>Refresh venues</strong> to check again.
+        </p>
+        <p>
+          Each visit to a page checks up to 12 collections and 128 issues in total. Select{' '}
+          <strong>Next collections</strong> to continue. A collection can have up to 128 issues. Explorer shows the
+          latest issue from its publication time until it expires. An expired issue can still prove how a newer one
+          follows it. The curator signs the selection. Open a release to check who signed the work itself.
         </p>
       </details>
       <details>

@@ -480,7 +480,9 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
     }
     if (req.method === 'POST' && pathname === '/api/inbox/venues/pull-node') {
       const body = await readVaultJsonBody(req)
-      sendVaultJson(res, 200, await inboxService.pullVenuesFromNode(String(body.nodeUrl ?? '')))
+      if (body.cursor !== undefined && typeof body.cursor !== 'string')
+        throw new VaultHttpError(400, 'Invalid venue cursor.')
+      sendVaultJson(res, 200, await inboxService.pullVenuesFromNode(String(body.nodeUrl ?? ''), undefined, body.cursor))
       return
     }
     if (req.method === 'POST' && pathname === '/api/inbox/venues/preference') {

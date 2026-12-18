@@ -8,6 +8,7 @@ import {
 } from '../../../../../../packages/protocol/src/modules/identity/_domain/testing.ts'
 import { SK_ED25519 } from '../../../../../../packages/protocol/src/modules/identity/_domain/sshsig.ts'
 import { encodeRecord, recordId } from '../../../../../../packages/protocol/src/modules/release/_domain/record.ts'
+import { nodeApi } from '../../../../../../packages/protocol/src/modules/node/_services/public-api.ts'
 import { readVenues } from './venues.ts'
 
 const now = Date.parse('2026-12-01T00:00:00Z')
@@ -59,25 +60,51 @@ async function issue(patch = {}, device = key, flags = 5) {
 }
 const history = (...issues) => ({ ...issues.at(-1), history: issues })
 const original = await issue()
-const read = (venues, log = identity, calls = []) =>
-  readVenues(async (path) => {
+function transport(rows, log = identity, calls = []) {
+  return async (path) => {
     calls.push(path)
-    if (path === '/api/v1/venues') return { venues }
+    if (path === '/api/v1/venues')
+      return {
+        venues: rows
+          .map((row) => ({ id: row.id, venue: row.record.venue, historyCount: row.history?.length ?? 0 }))
+          .toSorted((a, b) => (a.venue < b.venue ? -1 : a.venue === b.venue ? 0 : 1)),
+        nextCursor: null,
+      }
     if (path === '/api/v1/identities/' + encodeURIComponent(person)) return log
-    throw Error('Unexpected path')
-  }, now)
+    const url = new URL(path, 'https://node.example.org')
+    const row = rows.find(
+      (entry) => url.pathname === '/api/v1/venues/' + encodeURIComponent(entry.record.venue) + '/history',
+    )
+    if (!row) throw Error('Unexpected path')
+    const cursor = Number(url.searchParams.get('cursor'))
+    const end = cursor + Number(url.searchParams.get('limit'))
+    return {
+      venue: row.record.venue,
+      tip: row.id,
+      historyCount: row.history.length,
+      history: row.history.slice(cursor, end).map(({ id, statement }) => ({ id, statement })),
+      nextCursor: end < row.history.length ? end : null,
+    }
+  }
+}
+const read = (...args) => readVenues(transport(...args), now)
 
 test('uses only signed venue fields, never follows hints or infers release ownership', async () => {
   const calls = []
   const copy = { ...original, record: { ...original.record, title: 'Changed', items: [] } }
-  const { venues, omitted } = await read([history(copy), history(original)], identity, calls)
-  assert.equal(omitted, 1)
+  const { venues, omitted } = await read([history(copy)], identity, calls)
+  assert.equal(omitted, 0)
+  await assert.rejects(read([history(copy), history(original)]), /inconsistent venue page/)
   assert.equal(venues[0].title, 'First lights')
   assert.equal(venues[0].id, original.record.venue)
   assert.equal(venues[0].curator, person)
   assert.equal(venues[0].items[0].title, 'Iris')
   assert.equal(venues[0].items[0].ownershipConfirmed, false)
-  assert.deepEqual(calls, ['/api/v1/venues', '/api/v1/identities/' + encodeURIComponent(person)])
+  assert.deepEqual(calls, [
+    '/api/v1/venues',
+    '/api/v1/venues/' + encodeURIComponent(original.record.venue) + '/history?cursor=0&limit=16',
+    '/api/v1/identities/' + encodeURIComponent(person),
+  ])
 })
 
 test('filters malformed and unbound issues before reading identity logs', async () => {
@@ -105,23 +132,10 @@ test('filters malformed and unbound issues before reading identity logs', async 
     await issue({}, testKey()),
     await issue({}, key, 1),
   ]
-  assert.deepEqual(
-    await read(
-      rows.slice(0, 9).map((r) => history(r)),
-      identity,
-      calls,
-    ),
-    { venues: [], omitted: 9 },
-  )
-  assert.deepEqual(
-    await read(
-      rows.slice(9).map((r) => history(r)),
-      identity,
-      calls,
-    ),
-    { venues: [], omitted: rows.length - 9 },
-  )
-  assert.deepEqual(calls, ['/api/v1/venues', '/api/v1/venues'])
+  for (const row of rows)
+    assert.deepEqual(await read([history(row)], identity, calls), { venues: [], omitted: 1, nextCursor: null })
+  assert.equal(calls.length, rows.length * 2)
+  assert.ok(calls.every((path) => path.startsWith('/api/v1/venues')))
 })
 
 test('checks the curator log, including later removal of a signing key', async () => {
@@ -129,7 +143,7 @@ test('checks the curator log, including later removal of a signing key', async (
   const revoked = { ...identity, seq: 1, head: await recordId('keylog1', next.bytes), log: [wire(first), wire(next)] }
   assert.equal((await read([history(original)], revoked)).omitted, 1)
   assert.equal((await read([history(original)], { ...identity, log: [{ ...wire(first), signatures: [] }] })).omitted, 1)
-  assert.equal((await read([history(await issue({}, testKey('sk-ed25519'))), history(original)])).omitted, 1)
+  assert.equal((await read([history(await issue({}, testKey('sk-ed25519')))])).omitted, 1)
 })
 
 function follow(previous, patch = {}, signer = key) {
@@ -156,7 +170,7 @@ test('keeps an expired signed parent as proof and shows the active successor', a
   assert.equal(venues[0].sequence, 1)
   assert.equal(venues[0].title, 'Second lights')
   assert.equal(venues[0].items[0].ownershipConfirmed, false)
-  assert.equal(calls.length, 2)
+  assert.equal(calls.length, 3)
   assert.equal((await read([history(genesis)])).venues.length, 0)
 })
 
@@ -171,8 +185,6 @@ test('requires signed continuity from the first issue, including the same curato
   const rogue = await follow(genesis, {}, testKey('sk-ed25519'))
   const long = await issue({ issued: date(-35 * day), expires: date(-day) })
   const invalid = [
-    original,
-    latest,
     history(latest),
     history(genesis, next),
     history(genesis, await follow(genesis, { sequence: 2 })),
@@ -184,7 +196,7 @@ test('requires signed continuity from the first issue, including the same curato
     history(genesis, await follow(genesis, { issued: date(1) })),
     history(genesis, await follow(genesis, { issued: date(-day), expires: date(0) })),
   ]
-  for (const row of invalid) assert.deepEqual(await read([row]), { venues: [], omitted: 1 })
+  for (const row of invalid) assert.deepEqual(await read([row]), { venues: [], omitted: 1, nextCursor: null })
 })
 
 test('rejects substitutions in the tip, forged ancestors, conflicting listings and oversized history', async () => {
@@ -193,13 +205,69 @@ test('rejects substitutions in the tip, forged ancestors, conflicting listings a
   const changedSigner = { ...latest.statement, signer: original.statement.signer }
   const invalid = [
     { ...row, id: original.id },
-    { ...row, statement: original.statement },
-    { ...row, statement: changedSigner },
-    { ...row, history: [] },
-    { ...row, history: Array.from({ length: 129 }, () => ({ ...latest })) },
+    history(genesis, { ...latest, statement: original.statement }),
+    history(genesis, { ...latest, statement: changedSigner }),
     history(forged, latest),
   ]
-  assert.deepEqual(await read(invalid), { venues: [], omitted: invalid.length })
+  for (const bad of invalid) assert.deepEqual(await read([bad]), { venues: [], omitted: 1, nextCursor: null })
   const fork = await follow(genesis, { title: 'A different selection' })
-  assert.deepEqual(await read([row, history(genesis, fork)]), { venues: [], omitted: 2 })
+  for (const rows of [
+    [row, history(genesis, fork)],
+    [original],
+    [latest],
+    [{ ...row, history: [] }],
+    [{ ...row, history: Array(129).fill(latest) }],
+  ]) {
+    await assert.rejects(read(rows), /inconsistent venue page/)
+  }
+})
+
+test('verifies 128 signed issues over eight bounded pages and reads the curator once', async () => {
+  const items = Array.from({ length: 46 }, (_, i) => {
+    const hex = i.toString(16).padStart(64, '0')
+    return {
+      ...item,
+      author: 'keylog1:' + hex,
+      release: 'stmt1:' + hex,
+      manifest: 'sha256:' + hex,
+      project: 'p'.repeat(256),
+      branch: 'b'.repeat(256),
+      note: 'x'.repeat(280),
+    }
+  })
+  const issues = [await issue({ items })]
+  while (issues.length < 128) issues.push(await follow(issues.at(-1), { items }))
+  const calls = []
+  const serve = transport([history(...issues)], identity, calls)
+  let bytes = 0
+  const api = nodeApi(
+    'https://node.example.org',
+    new AbortController().signal,
+    async (address, options) => {
+      assert.equal(options.redirect, 'error')
+      const url = new URL(address)
+      const body = JSON.stringify(await serve(url.pathname + url.search))
+      assert.ok(Buffer.byteLength(body) < 2 * 1024 * 1024)
+      bytes += Buffer.byteLength(body)
+      return new Response(body)
+    },
+    'venues',
+  )
+  const result = await readVenues(api.read, now)
+  assert.equal(result.omitted, 0)
+  assert.equal(result.venues[0].sequence, 127)
+  assert.equal(result.venues[0].items.length, items.length)
+  assert.ok(bytes > 8 * 1024 * 1024)
+  assert.equal(calls.filter((path) => path.includes('/history?')).length, 8)
+  assert.equal(calls.filter((path) => path.includes('/identities/')).length, 1)
+})
+
+test('cancelling a history read stops the action instead of reporting omitted collections', async () => {
+  await assert.rejects(
+    readVenues(async (path) => {
+      if (path.includes('/history?')) throw new DOMException('Stopped', 'AbortError')
+      return transport([history(original)])(path)
+    }, now),
+    { name: 'AbortError' },
+  )
 })

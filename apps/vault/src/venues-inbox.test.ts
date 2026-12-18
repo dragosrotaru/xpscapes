@@ -51,11 +51,14 @@ describe('Wave 3C-2 Vault Curated Venue verification, 25% share cap, per-venue a
     const statements = Array.from({ length: MAX_VENUE_HISTORY + 1 }, () => ({}))
     await expect(service.subscribeVenueChain({ statements })).rejects.toThrow(/128/)
     const read = vi.spyOn(service, 'subscribeVenueChain')
-    const fetchList = vi
-      .spyOn(globalThis, 'fetch')
-      .mockResolvedValue(Response.json({ venues: [{ history: statements }, { history: [] }, { statement: {} }, null] }))
+    const fetchList = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      Response.json({
+        venues: [{ id: 'stmt1:' + 'a'.repeat(64), venue: 'venue1:' + 'b'.repeat(64), historyCount: 129 }],
+        nextCursor: null,
+      }),
+    )
     try {
-      expect(await service.pullVenuesFromNode('https://node.example.org')).toEqual({ verified: 0, skipped: 4 })
+      await expect(service.pullVenuesFromNode('https://node.example.org')).rejects.toThrow(/directory/)
       expect(read).not.toHaveBeenCalled()
       expect(fetchList).toHaveBeenCalledTimes(1)
     } finally {
@@ -221,9 +224,29 @@ describe('Wave 3C-2 Vault Curated Venue verification, 25% share cap, per-venue a
       ).status,
     ).toBe(201)
 
+    const direct = new InboxService({
+      repo: new InboxRepo(join(workDir, 'direct')),
+      contacts: new ContactsRepo(join(workDir, 'direct')),
+    })
+    const statement = {
+      recordBytesBase64: encodeB64(bytes),
+      signer: { key: curatorSk.publicKey, keylog: vc.state.head, signature: curatorSk.sign(bytes, VENUE_NAMESPACE) },
+    }
+    const disconnected = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockRejectedValueOnce(Error('Offline'))
+    try {
+      await expect(direct.subscribeVenue({ statement, nodeUrl: node.url })).rejects.toThrow(
+        /Curator key log is required/,
+      )
+      await expect(direct.subscribeVenue({ statement, nodeUrl: node.url })).rejects.toThrow(/Could not read/)
+    } finally {
+      disconnected.mockRestore()
+    }
     const pullRes = await authedPost(vault, '/api/inbox/venues/pull-node', { nodeUrl: node.url })
     expect(pullRes.status).toBe(200)
-    expect(await pullRes.json()).toEqual({ verified: 1, skipped: 0 })
+    expect(await pullRes.json()).toEqual({ verified: 1, skipped: 0, nextCursor: null })
 
     const inbox1 = (await (await fetch(`${vault.url}/api/inbox`)).json()) as {
       venues: Array<{ title: string; venueTitle: string; ownershipConfirmed: boolean }>
@@ -241,13 +264,12 @@ describe('Wave 3C-2 Vault Curated Venue verification, 25% share cap, per-venue a
     expect(inbox2.venues.length).toBe(0)
     expect(inbox2.subscribedVenues[0]!.muted).toBe(true)
 
-    // Publish seq 1 update to the venue -> GET /api/v1/venues exposes complete genesis-to-tip history[],
-    // so BOTH an updating Vault AND a brand-new fresh Vault verify seq 0 -> seq 1 cleanly!
+    // The directory contains only a pointer. Both a new and returning Vault fetch the entire signed history.
     const prevList = (await (await fetch(`${node.url}/api/v1/venues`)).json()) as {
-      venues: Array<{ id: string; history: unknown[] }>
+      venues: Array<{ id: string; historyCount: number }>
     }
     const seq0Id = prevList.venues[0]!.id
-    expect(prevList.venues[0]!.history.length).toBe(1)
+    expect(prevList.venues[0]!.historyCount).toBe(1)
 
     const seq1Bytes = encodeRecord({
       v: 1,
@@ -292,16 +314,35 @@ describe('Wave 3C-2 Vault Curated Venue verification, 25% share cap, per-venue a
       ).status,
     ).toBe(201)
 
-    const updatedList = (await (await fetch(`${node.url}/api/v1/venues`)).json()) as {
-      venues: Array<{ history: Array<{ record: { sequence: number } }> }>
-    }
-    expect(updatedList.venues[0]!.history.map((h) => h.record.sequence)).toEqual([0, 1])
-
-    // Existing Vault advances 0 -> 1 cleanly (unmuting first to inspect)
+    const updatedList = await (await fetch(node.url + '/api/v1/venues')).json()
+    expect(updatedList.venues[0].historyCount).toBe(2)
     await authedPost(vault, '/api/inbox/venues/preference', { venue: venueId, muted: false })
+    const pullPath = '/api/inbox/venues/pull-node'
+    expect((await authedPost(vault, pullPath, { nodeUrl: node.url, cursor: 'bad' })).status).toBe(400)
+    const past = await authedPost(vault, pullPath, { nodeUrl: node.url, cursor: venueId })
+    expect(await past.json()).toEqual({ verified: 0, skipped: 0, nextCursor: null })
+
+    // Substituting an ancestor's ID must leave the saved collection unchanged even with valid signatures.
+    const realFetch = globalThis.fetch
+    const intercepted = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, options) => {
+      const response = await realFetch(input, options)
+      if (!String(input).endsWith('/history?cursor=0&limit=16')) return response
+      const page = await response.json()
+      page.history[0].id = 'stmt1:' + 'f'.repeat(64)
+      return Response.json(page)
+    })
+    try {
+      const bad = await authedPost(vault, pullPath, { nodeUrl: node.url })
+      expect(await bad.json()).toEqual({ verified: 0, skipped: 1, nextCursor: null })
+      const unchanged = await (await fetch(vault.url + '/api/inbox')).json()
+      expect(unchanged.venues[0].title).toBe('Starfield Pulse')
+    } finally {
+      intercepted.mockRestore()
+    }
+
     const pullUpdate = await authedPost(vault, '/api/inbox/venues/pull-node', { nodeUrl: node.url })
     expect(pullUpdate.status).toBe(200)
-    expect(await pullUpdate.json()).toEqual({ verified: 1, skipped: 0 })
+    expect(await pullUpdate.json()).toEqual({ verified: 1, skipped: 0, nextCursor: null })
     const inbox3 = (await (await fetch(`${vault.url}/api/inbox`)).json()) as { venues: Array<{ title: string }> }
     expect(inbox3.venues[0]!.title).toBe('Moonlit Drift')
 
@@ -310,7 +351,7 @@ describe('Wave 3C-2 Vault Curated Venue verification, 25% share cap, per-venue a
     try {
       const freshPull = await authedPost(freshVault, '/api/inbox/venues/pull-node', { nodeUrl: node.url })
       expect(freshPull.status).toBe(200)
-      expect(await freshPull.json()).toEqual({ verified: 1, skipped: 0 })
+      expect(await freshPull.json()).toEqual({ verified: 1, skipped: 0, nextCursor: null })
       const freshInbox = (await (await fetch(`${freshVault.url}/api/inbox`)).json()) as {
         venues: Array<{ title: string }>
       }

@@ -192,6 +192,7 @@ export async function verifySignedVenueChain(
   statements: readonly unknown[],
   options: {
     curatorState: LogState
+    expectedIds?: readonly string[]
     existingVenue?: {
       readonly id: string
       readonly venue: string
@@ -224,6 +225,8 @@ export async function verifySignedVenueChain(
       allowExpired: !isTip,
       now,
     })
+    if (options.expectedIds && (options.expectedIds.length !== statements.length || step.id !== options.expectedIds[i]))
+      throw new VaultHttpError(409, 'Venue issue does not match its advertised ID.')
     if (step.record.sequence !== i) {
       throw new VaultHttpError(
         409,

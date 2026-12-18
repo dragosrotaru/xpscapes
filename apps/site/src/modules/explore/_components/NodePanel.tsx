@@ -262,8 +262,14 @@ function Shelf({ venue, props }: { venue: Venue; props: Props }) {
 }
 
 export function NodePanel(props: Props) {
-  const { data, error, pending, reset, run } = useRead<Awaited<ReturnType<typeof readVenues>>>()
+  const { data, error, pending, reset, run } = useRead<Awaited<ReturnType<typeof readVenues>> & { first: boolean }>()
   const origin = props.catalog.origin
+  function browse(cursor?: string) {
+    void run(async (signal) => ({
+      ...(await readVenues(nodeApi(origin, signal, 'venues').read, Date.now(), cursor)),
+      first: cursor === undefined,
+    }))
+  }
   return (
     <>
       <Proof origin={origin} />
@@ -273,16 +279,18 @@ export function NodePanel(props: Props) {
           <span>Discovery</span>
         </summary>
         <p>
-          A venue is a collection of releases. Explorer checks up to 12 collections on this node. It verifies the
-          curator’s signature on every issue, starting with the first. Check each release separately to confirm the
-          author.
+          A venue is a collection of releases. Explorer checks up to 12 collections at a time. It verifies the curator’s
+          signature on every issue, starting with the first. Check each release separately to confirm the author.
         </p>
         {pending ? (
           <button onClick={reset}>Cancel</button>
         ) : (
-          <button onClick={() => void run((signal) => readVenues(nodeApi(origin, signal).read))}>
-            {data ? 'Refresh venues' : 'Browse venues'}
-          </button>
+          <>
+            <button onClick={() => browse()}>
+              {!data ? 'Browse venues' : data.first ? 'Refresh venues' : 'Back to first page'}
+            </button>
+            {data?.nextCursor && <button onClick={() => browse(data.nextCursor ?? undefined)}>Next collections</button>}
+          </>
         )}
         <div role="status">
           {pending && <p>Checking venue signatures…</p>}

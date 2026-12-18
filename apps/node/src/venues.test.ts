@@ -2,12 +2,13 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { verifyLog, type Signed } from '@xpscapes/protocol/keylog'
-import { encodeRecord } from '@xpscapes/protocol/record'
+import { encodeRecord, recordId } from '@xpscapes/protocol/record'
 import { inception, testKey } from '@xpscapes/protocol/testing'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 
 vi.setConfig({ testTimeout: 20_000 })
 
+import { VenuesRepo } from './modules/venues/_repo/venues-repo.ts'
 import { startNode, type RunningNode } from './app.ts'
 import { encodeBase64 } from './lib/http.ts'
 import { deriveVenueIdFromGenesis, VENUE_NAMESPACE } from './modules/venues/_domain/venue.ts'
@@ -212,12 +213,35 @@ describe('Wave 3C-2 Curated Venues (xpscapes-venue@1) verify-before-parse, genes
     const pub0 = await fetch(`${node.url}/api/v1/venues`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(seq0Payload),
+      body: JSON.stringify({ ...seq0Payload, recordBytesBase64: '  ' + seq0Payload.recordBytesBase64 + '\n' }),
     })
     expect(pub0.status).toBe(201)
     const view0 = (await pub0.json()) as { id: string; status: string; record: { venue: string } }
     expect(view0.status).toBe('active')
     expect(view0.record.venue).toBe(expectedVenueId)
+
+    const repo = new VenuesRepo(join(workDir, 'venues-node'))
+    const saved = repo.get(expectedVenueId)!
+    expect(saved.history).toHaveLength(1)
+    expect(saved.statement.recordBytesBase64).toBe(seq0Payload.recordBytesBase64)
+    const firstUrl = node.url + '/api/v1/venues/' + encodeURIComponent(expectedVenueId)
+    expect(await (await fetch(firstUrl + '/history')).json()).toMatchObject({
+      historyCount: 1,
+      history: [{ id: view0.id }],
+    })
+    expect(await (await fetch(firstUrl)).json()).toMatchObject({ historyCount: 1 })
+    repo.save({ ...saved, history: [] })
+    expect((await fetch(firstUrl + '/history')).status).toBe(409)
+    repo.save(saved)
+    const huge = await fetch(node.url + '/api/v1/venues', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...seq0Payload,
+        signer: { ...seq0Payload.signer, signature: seq0Payload.signer.signature + ' '.repeat(32768) },
+      }),
+    })
+    expect(huge.status).toBe(413)
 
     // Another curator attempting to hijack `expectedVenueId` at seq=1 MUST fail (403)!
     const hijackBytes = encodeRecord({
@@ -303,7 +327,7 @@ describe('Wave 3C-2 Curated Venues (xpscapes-venue@1) verify-before-parse, genes
     ).toBe(409)
 
     // A small clock difference may let the node store an issue before its publication time.
-    const scheduled = encodeRecord({
+    const upcoming = {
       v: 1,
       kind: 'venue',
       venue: null,
@@ -316,7 +340,8 @@ describe('Wave 3C-2 Curated Venues (xpscapes-venue@1) verify-before-parse, genes
       items: [],
       issued: new Date(now + 300000).toISOString(),
       expires: new Date(now + 86400000).toISOString(),
-    })
+    }
+    const scheduled = encodeRecord(upcoming)
     const queued = await fetch(node.url + '/api/v1/venues', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -331,14 +356,76 @@ describe('Wave 3C-2 Curated Venues (xpscapes-venue@1) verify-before-parse, genes
     })
     expect(queued.status).toBe(201)
     expect(await queued.json()).toMatchObject({ status: 'scheduled' })
-    const listed = (await (await fetch(`${node.url}/api/v1/venues`)).json()) as {
-      venues: Array<{ record: { venue: string; title: string; sequence: number } }>
+    const root = node.url + '/api/v1/venues'
+    const venue = encodeURIComponent(expectedVenueId)
+    const url = root + '/' + venue
+    const tip = await recordId('stmt1', seq1Bytes)
+    const hint = { id: tip, venue: expectedVenueId, historyCount: 2 }
+    expect(await (await fetch(root)).json()).toEqual({ venues: [hint], nextCursor: null })
+    expect(await (await fetch(root + '?includeExpired=1')).json()).toEqual({ venues: [hint], nextCursor: null })
+    expect(await (await fetch(root + '?cursor=' + venue)).json()).toEqual({ venues: [], nextCursor: null })
+    const detail = await (await fetch(url)).json()
+    expect(detail).toMatchObject({
+      id: tip,
+      historyCount: 2,
+      record: { sequence: 1, title: 'Ambient Worlds · Issue 2' },
+    })
+    expect(detail).not.toHaveProperty('history')
+    for (const [i, id, bytes] of [
+      [0, view0.id, seq0Bytes],
+      [1, tip, seq1Bytes],
+    ] as const) {
+      const page = await fetch(url + '/history?cursor=' + i + '&limit=1')
+      expect(page.status).toBe(200)
+      expect(await page.json()).toEqual({
+        venue: expectedVenueId,
+        tip,
+        historyCount: 2,
+        nextCursor: i === 0 ? 1 : null,
+        history: [{ id, statement: expect.objectContaining({ recordBytesBase64: encodeBase64(bytes) }) }],
+      })
     }
-    const includingExpired = await fetch(node.url + '/api/v1/venues?includeExpired=1')
-    expect((await includingExpired.json()).venues).toHaveLength(1)
-    expect(listed.venues.length).toBe(1)
-    expect(listed.venues[0]!.record.venue).toBe(expectedVenueId)
-    expect(listed.venues[0]!.record.sequence).toBe(1)
-    expect(listed.venues[0]!.record.title).toBe('Ambient Worlds · Issue 2')
+    for (const query of [
+      'cursor=-1',
+      'cursor=1.5',
+      'cursor=2',
+      'cursor=00',
+      'cursor=0&cursor=0',
+      'limit=0',
+      'limit=17',
+      'limit=1&limit=1',
+    ]) {
+      expect((await fetch(url + '/history?' + query)).status, query).toBe(400)
+    }
+    for (const query of ['limit=13', 'cursor=0', 'cursor=' + venue + '&cursor=' + venue]) {
+      expect((await fetch(root + '?' + query)).status, query).toBe(400)
+    }
+    const scheduledUrl = root + '/' + encodeURIComponent(deriveVenueIdFromGenesis(scheduled))
+    expect((await fetch(scheduledUrl + '/history')).status).toBe(404)
+    expect((await fetch(scheduledUrl)).status).toBe(404)
+
+    const another = encodeRecord({ ...upcoming, issued: new Date(now).toISOString() })
+    const added = await fetch(root, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        recordBytesBase64: encodeBase64(another),
+        signer: {
+          key: curatorSk.publicKey,
+          keylog: vc.state.head,
+          signature: curatorSk.sign(another, VENUE_NAMESPACE),
+        },
+      }),
+    })
+    expect(added.status).toBe(201)
+    const all = [
+      hint,
+      { venue: deriveVenueIdFromGenesis(another), id: await recordId('stmt1', another), historyCount: 1 },
+    ].toSorted((a, b) => (a.venue < b.venue ? -1 : 1))
+    expect(await (await fetch(root + '?limit=1')).json()).toEqual({ venues: [all[0]], nextCursor: all[0]!.venue })
+    expect(await (await fetch(root + '?limit=1&cursor=' + encodeURIComponent(all[0]!.venue))).json()).toEqual({
+      venues: [all[1]],
+      nextCursor: null,
+    })
   })
 })

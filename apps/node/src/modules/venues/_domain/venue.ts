@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { keyLine, signerAt, type LogState } from '@xpscapes/protocol/keylog'
 import { recordId } from '@xpscapes/protocol/record'
 import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
-import { decodeBase64Strict, HttpError } from '../../../lib/http.ts'
+import { decodeBase64Strict, encodeBase64, HttpError } from '../../../lib/http.ts'
 import { assertHumanHardwareDevice } from '../../identities/_domain/identity.ts'
 import {
   readVenueBody,
@@ -71,6 +71,9 @@ export async function verifySignedVenueStatement(
     throw new HttpError(400, 'Malformed signer in venue statement.')
   }
 
+  // Leave room for the signed body and JSON framing in each 16-issue page, even with escaped text.
+  if (signer.signature.length > 32768 || signer.key.length > 16384)
+    throw new HttpError(413, 'Venue signer data is too large.')
   const recordBytes = decodeBase64Strict(obj.recordBytesBase64, MAX_VENUE_RECORD_BYTES)
   let normalizedKey: string
   let keyBlob: Uint8Array
@@ -124,16 +127,11 @@ export async function verifySignedVenueStatement(
     throw new HttpError(409, 'First statement for a venue must have sequence 0 and previous: null.')
   }
 
-  return {
-    id: stmtId,
-    record,
-    statement: {
-      recordBytesBase64: obj.recordBytesBase64,
-      signer: {
-        key: normalizedKey,
-        keylog: signer.keylog,
-        signature: signer.signature,
-      },
-    },
+  const statement: SignedVenueStatement = {
+    recordBytesBase64: encodeBase64(recordBytes),
+    signer: { key: normalizedKey, keylog: signer.keylog, signature: signer.signature },
   }
+  if (Buffer.byteLength(JSON.stringify(statement)) > 120 * 1024)
+    throw new HttpError(413, 'Venue statement is too large.')
+  return { id: stmtId, record, statement }
 }

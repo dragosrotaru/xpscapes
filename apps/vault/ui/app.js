@@ -1095,17 +1095,40 @@ document.getElementById('issue-discovery-btn')?.addEventListener('click', async 
   }
 })
 
-document.getElementById('pull-venues-btn')?.addEventListener('click', async () => {
-  const form = document.getElementById('pull-inbox-form')
-  const nodeUrl = String(form?.elements.nodeUrl.value || defaultNodeUrl).trim()
+const pullVenuesButton = document.getElementById('pull-venues-btn')
+const nextVenuesButton = document.getElementById('pull-next-venues-btn')
+const inboxNode = document.getElementById('pull-inbox-form')?.elements.nodeUrl
+const selectedInboxNode = () => String(inboxNode?.value || defaultNodeUrl).trim()
+let venuePage
+function setVenuePage(nodeUrl, cursor) {
+  venuePage = cursor ? { nodeUrl, cursor } : undefined
+  nextVenuesButton?.classList.toggle('hidden', !venuePage)
+}
+inboxNode?.addEventListener('input', () => setVenuePage())
+async function pullVenues(more) {
+  const nodeUrl = selectedInboxNode()
+  if (more && venuePage?.nodeUrl !== nodeUrl) {
+    setVenuePage()
+    return
+  }
+  const cursor = more ? venuePage.cursor : undefined
+  if (!more) setVenuePage()
+  pullVenuesButton.disabled = true
+  nextVenuesButton.disabled = true
   try {
-    const res = await api('/api/inbox/venues/pull-node', { method: 'POST', body: JSON.stringify({ nodeUrl }) })
+    const res = await api('/api/inbox/venues/pull-node', { method: 'POST', body: JSON.stringify({ nodeUrl, cursor }) })
+    if (selectedInboxNode() === nodeUrl) setVenuePage(nodeUrl, res.nextCursor)
     showToast(`Verified ${res.verified} curated venue(s) locally (${res.skipped} skipped).`)
     await refreshInbox()
   } catch (err) {
     showToast(err.message)
+  } finally {
+    pullVenuesButton.disabled = false
+    nextVenuesButton.disabled = false
   }
-})
+}
+pullVenuesButton?.addEventListener('click', () => pullVenues(false))
+nextVenuesButton?.addEventListener('click', () => pullVenues(true))
 
 document.getElementById('pull-inbox-form')?.addEventListener('submit', async (e) => {
   e.preventDefault()

@@ -12,7 +12,7 @@ export type StoredVenueIssue = {
 }
 
 export type StoredVenue = StoredVenueIssue & {
-  readonly history?: readonly StoredVenueIssue[]
+  readonly history: readonly StoredVenueIssue[]
 }
 
 export class VenuesRepo {
@@ -46,13 +46,17 @@ export class VenuesRepo {
     return true
   }
 
-  list(): StoredVenue[] {
-    const out: StoredVenue[] = []
-    for (const file of readdirSync(this.dir)) {
-      if (!file.endsWith('.json')) continue
+  *scan(after: string | null = null): Generator<StoredVenue> {
+    for (const file of readdirSync(this.dir).toSorted()) {
+      if (!/^[a-f0-9]{64}\.json$/.test(file)) continue
+      const venue = 'venue1:' + file.slice(0, -5)
+      if (after !== null && venue <= after) continue
       const item = readJsonOrNull<StoredVenue>(join(this.dir, file))
-      if (item) out.push(item)
+      if (item?.record.venue === venue) yield item
     }
-    return out.toSorted((a, b) => a.record.venue.localeCompare(b.record.venue))
+  }
+
+  list(): StoredVenue[] {
+    return [...this.scan()]
   }
 }

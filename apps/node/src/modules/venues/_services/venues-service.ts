@@ -1,4 +1,5 @@
-import { venueStatus } from '@xpscapes/protocol/people/venue'
+import { VENUE_LIST_LIMIT, VENUE_PAGE_LIMIT, type VenueHint } from '@xpscapes/protocol/people/venue-pages'
+import { MAX_VENUE_HISTORY, VENUE_ID_RE, venueStatus } from '@xpscapes/protocol/people/venue'
 import { HttpError } from '../../../lib/http.ts'
 import type { GrantsService } from '../../grants/_services/grants-service.ts'
 import type { IdentitiesService } from '../../identities/_services/identities-service.ts'
@@ -8,6 +9,31 @@ import type { StoredVenue, StoredVenueIssue, VenuesRepo } from '../_repo/venues-
 
 export type VenueView = StoredVenue & {
   readonly status: ReturnType<typeof venueStatus>
+}
+
+function pageNumber(params: URLSearchParams, key: string, fallback: number, min: number, max: number) {
+  const value = params.get(key)
+  if (value === null) return fallback
+  if (
+    params.getAll(key).length !== 1 ||
+    !/^(?:0|[1-9][0-9]{0,2})$/.test(value) ||
+    Number(value) < min ||
+    Number(value) > max
+  )
+    throw new HttpError(400, 'Invalid venue ' + key + '.')
+  return Number(value)
+}
+
+function storedHistory(stored: StoredVenue): readonly StoredVenueIssue[] {
+  const chain = stored.history
+  if (
+    !Array.isArray(chain) ||
+    chain.length !== stored.record.sequence + 1 ||
+    chain.length > MAX_VENUE_HISTORY ||
+    chain.at(-1)?.id !== stored.id
+  )
+    throw new HttpError(409, 'The venue history is incomplete.')
+  return chain
 }
 
 export class VenuesService {
@@ -61,10 +87,51 @@ export class VenuesService {
     return views.filter((view) => view.status === 'active' || (options.includeExpired && view.status === 'expired'))
   }
 
+  directory(params: URLSearchParams, now = new Date()) {
+    const limit = pageNumber(params, 'limit', VENUE_LIST_LIMIT, 1, VENUE_LIST_LIMIT)
+    const after = params.get('cursor')
+    if (params.getAll('cursor').length > 1 || (after !== null && !VENUE_ID_RE.test(after)))
+      throw new HttpError(400, 'Invalid venue cursor.')
+    const includeExpired = params.get('includeExpired') === '1'
+    const venues: VenueHint[] = []
+    for (const stored of this.repo.scan(after)) {
+      if (this.operator?.isTombstoned('venue', stored.record.venue)) continue
+      const status = venueStatus(stored.record, now)
+      if (status !== 'active' && !(includeExpired && status === 'expired')) continue
+      if (venues.length === limit) return { venues, nextCursor: venues.at(-1)!.venue }
+      venues.push({ id: stored.id, venue: stored.record.venue, historyCount: stored.record.sequence + 1 })
+    }
+    return { venues, nextCursor: null }
+  }
+
+  history(venue: string, params: URLSearchParams, now = new Date()) {
+    const limit = pageNumber(params, 'limit', VENUE_PAGE_LIMIT, 1, VENUE_PAGE_LIMIT)
+    const cursor = pageNumber(params, 'cursor', 0, 0, MAX_VENUE_HISTORY - 1)
+    const view = this.get(venue, now)
+    if (!view || view.status === 'scheduled') throw new HttpError(404, 'Venue history is not available.')
+    const chain = view.history
+    if (cursor >= chain.length) throw new HttpError(400, 'The cursor is past the last issue.')
+    const history = chain.slice(cursor, cursor + limit).map(({ id, statement }) => ({ id, statement }))
+    const end = cursor + history.length
+    const page = {
+      venue,
+      tip: view.id,
+      historyCount: chain.length,
+      history,
+      nextCursor: end < chain.length ? end : null,
+    }
+    // sendJson writes indented UTF-8 with a trailing newline. Keep even oversized proofs below the client cap.
+    if (Buffer.byteLength(JSON.stringify(page, null, 2) + '\n') > 2 * 1024 * 1024)
+      throw new HttpError(413, 'Request fewer venue issues.')
+    return page
+  }
+
   get(venueId: string, now = new Date()): VenueView | null {
     this.operator?.assertNotTombstoned('venue', venueId)
     const stored = this.repo.get(venueId)
-    return stored ? this.toView(stored, now) : null
+    if (!stored) return null
+    storedHistory(stored)
+    return this.toView(stored, now)
   }
 
   async publish(raw: unknown, now = new Date()): Promise<VenueView> {
@@ -109,16 +176,7 @@ export class VenuesService {
         statement: verified.statement,
         savedAt: now.toISOString(),
       }
-      const prevHistory: readonly StoredVenueIssue[] = existing
-        ? (existing.history ?? [
-            {
-              id: existing.id,
-              record: existing.record,
-              statement: existing.statement,
-              savedAt: existing.savedAt,
-            },
-          ])
-        : []
+      const prevHistory = existing ? storedHistory(existing) : []
       const stored: StoredVenue = {
         ...issue,
         history: [...prevHistory, issue],

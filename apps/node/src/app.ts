@@ -289,23 +289,28 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     // Curated Venues (`xpscapes-venue@1`) signed data programs (zero executable code)
     if (pathname === '/api/v1/venues') {
       if (req.method === 'GET') {
-        const includeExpired = url.searchParams.get('includeExpired') === '1'
-        sendJson(res, 200, { venues: venuesService.list({ includeExpired }) }, 'public, max-age=30')
+        sendJson(res, 200, venuesService.directory(url.searchParams), 'no-store')
         return
       }
       if (req.method === 'POST') {
         const body = await readJsonBody(req, config.maxJsonBytes)
-        const view = await venuesService.publish(body)
-        sendJson(res, 201, view)
+        const { history, ...view } = await venuesService.publish(body)
+        sendJson(res, 201, { ...view, historyCount: history.length })
         return
       }
+    }
+    const venueHistory = /^\/api\/v1\/venues\/([^/]+)\/history$/.exec(pathname)
+    if (req.method === 'GET' && venueHistory) {
+      sendJson(res, 200, venuesService.history(decodeSegment(venueHistory[1]!), url.searchParams), 'no-store')
+      return
     }
     const venueMatch = /^\/api\/v1\/venues\/([^/]+)$/.exec(pathname)
     if (req.method === 'GET' && venueMatch) {
       const venueId = decodeSegment(venueMatch[1]!)
       const view = venuesService.get(venueId)
-      if (!view) throw new HttpError(404, 'Curated venue not found.')
-      sendJson(res, 200, view, 'public, max-age=30')
+      if (!view || view.status === 'scheduled') throw new HttpError(404, 'Curated venue not found.')
+      const { history, ...tip } = view
+      sendJson(res, 200, { ...tip, historyCount: history.length }, 'no-store')
       return
     }
 

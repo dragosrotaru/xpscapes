@@ -1,0 +1,89 @@
+import { nodeOrigin } from '../_domain/address.ts'
+
+const allowed =
+  /^\/api\/v1\/(?:operator|tombstones|venues(?:\?cursor=venue1%3A[0-9a-f]{64}|\/venue1%3A[0-9a-f]{64}\/history\?cursor=(?:0|[1-9][0-9]?|1[01][0-9]|12[0-7])&limit=16)?|identities\/keylog1(?::|%3A)[0-9a-f]{64})$/
+const MiB = 1024 * 1024
+
+export class NodeHttpError extends Error {
+  readonly status: number
+  constructor(status: number) {
+    super('The node returned HTTP ' + status + '.')
+    this.status = status
+  }
+}
+
+/** Always count decoded stream bytes. Content-Length may be absent or describe compressed data. */
+export async function readBoundedJson(
+  response: Response,
+  maxBytes: number,
+  onBytes?: (n: number) => void,
+): Promise<unknown> {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw Error('Invalid response byte limit.')
+  if (!response.ok || !response.body) {
+    void response.body?.cancel().catch(() => {})
+    throw new NodeHttpError(response.status)
+  }
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder('utf-8', { fatal: true })
+  let total = 0,
+    text = ''
+  try {
+    if (Number(response.headers.get('content-length')) > maxBytes) throw Error('The node response is too large.')
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      onBytes?.(value.byteLength)
+      if (total > maxBytes) throw Error('The node response is too large.')
+      text += decoder.decode(value, { stream: true })
+    }
+    return JSON.parse(text + decoder.decode()) as unknown
+  } catch (cause) {
+    void reader.cancel().catch(() => {})
+    throw cause
+  } finally {
+    reader.releaseLock()
+  }
+}
+
+// Bound each explicit action, including every identity request. A venue action can read at most
+// 128 signed issues, plus the public logs for up to 12 curators. Each response still has a 2 MiB limit.
+export function nodeApi(address: string, signal: AbortSignal, fetchFn: typeof fetch, mode?: 'venues') {
+  const origin = nodeOrigin(address)
+  let remaining = (mode === 'venues' ? 48 : 8) * MiB
+  let requests = 0
+  async function request(path: string, challenge?: string): Promise<unknown> {
+    signal.throwIfAborted()
+    if (++requests > 40 || remaining <= 0) throw Error('This node returned too many records.')
+    const response = await fetchFn(origin + path, {
+      ...(challenge === undefined
+        ? {}
+        : {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ nonce: challenge }),
+          }),
+      signal,
+      redirect: 'error',
+      cache: 'no-store',
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
+    })
+    if (path === '/api/v1/operator' && response.status === 404) {
+      void response.body?.cancel().catch(() => {})
+      return undefined
+    }
+    return readBoundedJson(response, Math.min(remaining, challenge === undefined ? 2 * MiB : 32768), (n) => {
+      remaining -= n
+      if (remaining < 0) throw Error('The node response is too large.')
+    })
+  }
+  return {
+    origin,
+    challenge: (nonce: string) => request('/api/v1/challenge', nonce),
+    async read(path: string) {
+      if (!allowed.test(path)) throw Error('Unexpected node route.')
+      return request(path)
+    },
+  }
+}

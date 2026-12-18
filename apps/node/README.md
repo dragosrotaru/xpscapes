@@ -28,6 +28,18 @@ For TLS behind a custom domain or directly in Node, set `XPS_NODE_ORIGIN=https:/
 docker compose -f apps/node/docker-compose.yml up --build
 ```
 
+## Curated venues
+
+A venue is a signed collection of releases. Upgrade the node, Explorer and Vault together. The directory used to include all signed issues. It now gives clients enough information to request them in small batches.
+
+- `GET /api/v1/venues` returns `{ venues, nextCursor }`. Each entry has a stable `venue` ID, the latest statement `id` and `historyCount`. The node sorts by venue ID. Use `?limit=12` for up to 12 entries and pass the last ID as `cursor` to continue. A null cursor ends the list.
+- `GET /api/v1/venues/:venue/history?cursor=0&limit=16` starts at the first issue. Each reply has `venue`, `tip`, `historyCount`, `history` and `nextCursor`. Each history entry has an `id` and signed `statement`. The next cursor is the index of the next issue or null. A reply contains up to 16 issues and takes at most 2 MiB.
+- `GET /api/v1/venues/:venue` and a successful `POST /api/v1/venues` return the current issue with `historyCount`.
+
+Treat the directory as a hint. Check the signed history from the first issue through the advertised latest statement. If the ID, count or venue changes between pages, discard the download and read a fresh directory. The curator signs the selection. Verify each release separately.
+
+Vault accepts `{ nodeUrl, cursor? }` at `POST /api/inbox/venues/pull-node` and returns `{ verified, skipped, nextCursor }`. It checks up to 12 collections and 128 issues per call. Pass its returned cursor to continue. Vault keeps the last verified copy if an update fails.
+
 ## Module layout
 
 - `src/lib/` — configuration, HTTP body/response helpers, atomic temp-file + rename filesystem helpers

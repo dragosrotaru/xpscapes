@@ -1,3 +1,10 @@
+import {
+  readVenueList,
+  readVenueHistory,
+  type LoadVenueData,
+  type VenueHint,
+} from '@xpscapes/protocol/people/venue-pages'
+import { nodeApi, NodeHttpError } from '@xpscapes/protocol/node/public-api'
 import { compareLogs, verifyLog, type LogState } from '@xpscapes/protocol/keylog'
 import { venueStatus, MAX_VENUE_HISTORY } from '@xpscapes/protocol/people/venue'
 import { choose } from '@xpscapes/protocol/people/attention'
@@ -115,6 +122,7 @@ export class InboxService {
     curator: string,
     explicitLog?: readonly WireLogEntry[],
     cleanNode?: string,
+    load?: LoadVenueData,
   ): Promise<LogState> {
     const curatorHex = curator.slice('keylog1:'.length)
     const storedContact = this.contacts.getContact(curatorHex)
@@ -144,21 +152,30 @@ export class InboxService {
       return checked.state
     }
 
+    const remote = async (origin: string) => {
+      const read = load ?? nodeApi(origin, AbortSignal.timeout(15000), fetch).read
+      try {
+        const result = await read('/api/v1/identities/' + encodeURIComponent(curator))
+        if (!result || typeof result !== 'object') throw Error('Invalid identity.')
+        return result as { log?: WireLogEntry[] }
+      } catch (error) {
+        if (error instanceof NodeHttpError && error.status === 404) return {}
+        throw new VaultHttpError(502, 'Could not read the curator’s public key log.')
+      }
+    }
+
     if (trustedState) {
       if (cleanNode) {
         try {
-          const idRes = await fetch(`${cleanNode}/api/v1/identities/${encodeURIComponent(curator)}`)
-          if (idRes.ok) {
-            const idJson = (await idRes.json()) as { log?: WireLogEntry[] }
-            if (Array.isArray(idJson.log) && idJson.log.length > 0) {
-              const checkedRemote = await verifyLog(decodeWireLog(idJson.log))
-              if (
-                checkedRemote.status === 'valid' &&
-                checkedRemote.state.person === curator &&
-                compareLogs(checkedRemote.state, trustedState) === 'ahead'
-              ) {
-                return checkedRemote.state
-              }
+          const idJson = await remote(cleanNode)
+          if (Array.isArray(idJson.log) && idJson.log.length > 0) {
+            const checkedRemote = await verifyLog(decodeWireLog(idJson.log))
+            if (
+              checkedRemote.status === 'valid' &&
+              checkedRemote.state.person === curator &&
+              compareLogs(checkedRemote.state, trustedState) === 'ahead'
+            ) {
+              return checkedRemote.state
             }
           }
         } catch {
@@ -169,19 +186,16 @@ export class InboxService {
     }
 
     if (cleanNode) {
-      const idRes = await fetch(`${cleanNode}/api/v1/identities/${encodeURIComponent(curator)}`)
-      if (idRes.ok) {
-        const idJson = (await idRes.json()) as { log?: WireLogEntry[] }
-        if (Array.isArray(idJson.log) && idJson.log.length > 0) {
-          const checkedRemote = await verifyLog(decodeWireLog(idJson.log))
-          if (checkedRemote.status !== 'valid') {
-            throw new VaultHttpError(403, `Curator key log invalid: ${checkedRemote.reason}`)
-          }
-          if (checkedRemote.state.person !== curator) {
-            throw new VaultHttpError(403, 'Node returned key log for a different curator.')
-          }
-          return checkedRemote.state
+      const idJson = await remote(cleanNode)
+      if (Array.isArray(idJson.log) && idJson.log.length > 0) {
+        const checkedRemote = await verifyLog(decodeWireLog(idJson.log))
+        if (checkedRemote.status !== 'valid') {
+          throw new VaultHttpError(403, `Curator key log invalid: ${checkedRemote.reason}`)
         }
+        if (checkedRemote.state.person !== curator) {
+          throw new VaultHttpError(403, 'Node returned key log for a different curator.')
+        }
+        return checkedRemote.state
       }
     }
 
@@ -241,6 +255,7 @@ export class InboxService {
    */
   async subscribeVenueChain(input: {
     readonly statements: readonly unknown[]
+    readonly remote?: { hint: VenueHint; ids: readonly string[]; load: LoadVenueData }
     readonly curatorLog?: readonly WireLogEntry[]
     readonly nodeUrl?: string
     readonly now?: Date
@@ -253,12 +268,18 @@ export class InboxService {
     const now = input.now ?? new Date()
     const cleanNode = input.nodeUrl?.trim() ? normalizeVaultNodeOrigin(input.nodeUrl.trim()) : undefined
     const genesisHint = this.peekVenueRecord(input.statements[0], now)
-    const curatorState = await this.resolveCuratorState(genesisHint.curator, input.curatorLog, cleanNode)
+    const curatorState = await this.resolveCuratorState(
+      genesisHint.curator,
+      input.curatorLog,
+      cleanNode,
+      input.remote?.load,
+    )
 
     const existingList = this.repo.readVenues()
     const existing = existingList.find((v) => v.record.venue === genesisHint.venue)
     const verifiedTip = await verifySignedVenueChain(input.statements, {
       curatorState,
+      expectedIds: input.remote?.ids,
       existingVenue: existing
         ? {
             id: existing.id,
@@ -270,44 +291,61 @@ export class InboxService {
       now,
     })
 
+    if (input.remote) {
+      const { hint } = input.remote
+      if (
+        verifiedTip.id !== hint.id ||
+        verifiedTip.record.venue !== hint.venue ||
+        verifiedTip.record.sequence + 1 !== hint.historyCount ||
+        venueStatus(verifiedTip.record, input.now ?? new Date()) !== 'active'
+      )
+        throw new VaultHttpError(409, 'Venue history does not match the selected active issue.')
+    }
+    // A different pull or a local preference edit can finish while we verify signatures.
+    const current = this.repo.readVenues()
+    const saved = current.find((v) => v.record.venue === verifiedTip.record.venue)
+    if (saved?.id !== existing?.id) throw new VaultHttpError(409, 'The local subscription changed. Try again.')
     const nextEntry: StoredSubscribedVenue = {
       id: verifiedTip.id,
       record: verifiedTip.record,
       statement: verifiedTip.statement,
-      ...(cleanNode ? { nodeUrl: cleanNode } : existing?.nodeUrl ? { nodeUrl: existing.nodeUrl } : {}),
-      subscribedAt: existing?.subscribedAt ?? now.toISOString(),
-      muted: existing?.muted ?? false,
-      attenuation: existing?.attenuation ?? 1,
+      ...(cleanNode ? { nodeUrl: cleanNode } : saved?.nodeUrl ? { nodeUrl: saved.nodeUrl } : {}),
+      subscribedAt: saved?.subscribedAt ?? now.toISOString(),
+      muted: saved?.muted ?? false,
+      attenuation: saved?.attenuation ?? 1,
     }
-    const updated = [...existingList.filter((v) => v.record.venue !== verifiedTip.record.venue), nextEntry]
+    const updated = [...current.filter((v) => v.record.venue !== verifiedTip.record.venue), nextEntry]
     this.repo.saveVenues(updated)
     return nextEntry
   }
 
   /** Pulls active curated venues from a node and cryptographically verifies each genesis-to-tip chain atomically. */
-  async pullVenuesFromNode(nodeUrl: string, now = new Date()): Promise<{ verified: number; skipped: number }> {
+  async pullVenuesFromNode(nodeUrl: string, now?: Date, after?: string) {
     const clean = normalizeVaultNodeOrigin(nodeUrl)
-    const res = await fetch(`${clean}/api/v1/venues`)
-    if (!res.ok) throw new VaultHttpError(res.status, 'Could not fetch curated venues from node.')
-    const data = (await res.json()) as { venues?: Array<{ history?: Array<{ statement?: unknown }> }> }
-    if (!Array.isArray(data?.venues)) throw new VaultHttpError(502, 'Invalid venue listing.')
+    if (after !== undefined && (typeof after !== 'string' || !/^venue1:[0-9a-f]{64}$/.test(after)))
+      throw new VaultHttpError(400, 'Invalid venue cursor.')
+    const signal = AbortSignal.timeout(30000)
+    const load = nodeApi(clean, signal, fetch, 'venues').read
+    const { hints, nextCursor } = await readVenueList(load, after).catch(() => {
+      throw new VaultHttpError(502, 'Could not read the venue directory.')
+    })
     let verified = 0
     let skipped = 0
-    for (const v of data.venues) {
-      if (!Array.isArray(v?.history) || !v.history.length || v.history.length > MAX_VENUE_HISTORY) {
-        skipped++
-        continue
-      }
+    for (const hint of hints) {
       try {
-        // The node lists oldest first. Only signed sequence numbers establish continuity.
-        const statements = v.history.map((issue) => issue.statement)
-        await this.subscribeVenueChain({ statements, nodeUrl: clean, now })
-        verified += 1
+        const history = await readVenueHistory(load, hint)
+        await this.subscribeVenueChain({
+          statements: history.map((row) => row.statement),
+          nodeUrl: clean,
+          now,
+          remote: { hint, ids: history.map((row) => row.id), load },
+        })
+        verified++
       } catch {
-        skipped += 1
+        skipped++
       }
     }
-    return { verified, skipped }
+    return { verified, skipped, nextCursor }
   }
 
   /** Purely local mute/attenuation for one venue — never transmitted to any server. */
