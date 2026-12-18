@@ -166,13 +166,17 @@ export class OwnersService {
     return { walk, follow, people }
   }
 
-  /** Resolves the active TOP-step owners for `(meta, target)` (used for Git push `xpscapes-owners` and root branch-add). */
+  /**
+   * Resolves the active TOP-step owners for `(meta, target)` (used for Git push `xpscapes-owners` and root branch-add).
+   * Fails CLOSED (`[]`) on any unresolved walk (`conflict`, `cannot-verify`, `invalid`) so a conflict or missing
+   * evidence can NEVER resurrect removed genesis owners.
+   */
   async resolveActiveBranchOwners(meta: StoredRepoMeta, target: RepoBranchTarget): Promise<readonly string[]> {
     const { walk } = await this.walkBranch(meta, target)
     if (walk.status === 'valid' && walk.steps.length > 0) {
       return walk.steps.at(-1)!.policy.owners
     }
-    return target.policy.owners
+    return []
   }
 
   /** Summarizes current policy version/rotation (or conflict) for `GET /api/v1/repos/:name/meta`. */

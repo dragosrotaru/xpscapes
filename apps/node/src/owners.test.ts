@@ -569,13 +569,33 @@ describe('Step 3 Section 5: node /owners, L1 evidence, /keys branchFollows, TOP-
     expect(conflictBody.version).toBe(2)
     expect(conflictBody.ids).toEqual([rivalX.id, rivalY.id].toSorted())
 
-    // /meta reports conflict
+    // /meta reports conflict AND access files + branch-add FAIL CLOSED (even genesis owner Alice is denied during conflict!)
     const metaBeforeFollow = (await (await fetch(`${nodeConflict.url}/api/v1/repos/split/meta`)).json()) as {
       current: null
       conflict?: { version: number; ids: string[] }
     }
     expect(metaBeforeFollow.current).toBeNull()
     expect(metaBeforeFollow.conflict?.ids).toEqual([rivalX.id, rivalY.id].toSorted())
+
+    const conflictOwnersFile = readFileSync(join(dataDir, 'git', 'split.git', 'xpscapes-owners'), 'utf8')
+    expect(conflictOwnersFile.trim()).toBe('')
+
+    const genesisBranchWhileConflicted = await fetch(`${nodeConflict.url}/api/v1/repos/split/branches`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(
+        await signRepoBranch({
+          nodeOrigin: nodeConflict.origin,
+          repo: 'split',
+          owner: alice,
+          branch: 'blocked',
+          project: 'project1:split-blocked',
+          releaseBranch: 'blocked',
+          policy: p1,
+        }),
+      ),
+    })
+    expect(genesisBranchWhileConflicted.status).toBe(403)
 
     // Take a /data backup BEFORE operator picks rivalY so we verify external /keys `branchFollows` survives `/data` restore!
     const preFollowBackup = join(workDir, 'pre-follow-backup')
