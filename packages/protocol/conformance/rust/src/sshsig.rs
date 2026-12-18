@@ -7,7 +7,7 @@
 //!   plus monotonic `counterAbove` checks.
 //! - Cryptographically verifies Ed25519 (`ssh-ed25519`), FIDO/SK Ed25519 (`sk-ssh-ed25519@openssh.com`),
 //!   FIDO/SK P-256 (`sk-ecdsa-sha2-nistp256@openssh.com`), and the classical Ed25519 half of hybrid
-//!   post-quantum signatures (`ssh-mldsa44-ed25519@openssh.com` / `ssh-mldsa44-ed25519`).
+//!   post-quantum signatures (`ssh-mldsa44-ed25519`).
 //!
 //! Zero external dependencies (`std` only).
 
@@ -20,17 +20,11 @@ use crate::sha512::{sha384_id, sha512};
 pub const ED25519: &str = "ssh-ed25519";
 pub const SK_ED25519: &str = "sk-ssh-ed25519@openssh.com";
 pub const SK_P256: &str = "sk-ecdsa-sha2-nistp256@openssh.com";
-pub const MLDSA44_ED25519: &str = "ssh-mldsa44-ed25519@openssh.com";
-pub const MLDSA44_ED25519_STD: &str = "ssh-mldsa44-ed25519";
+pub const MLDSA44_ED25519: &str = "ssh-mldsa44-ed25519";
+const OLD_HYBRID_NAME: &str = "ssh-mldsa44-ed25519@openssh.com";
 
-/// The 5 allowed key suites matching `sshsig.ts` `KEY_TYPES`.
-pub const KEY_TYPES: [&str; 5] = [
-    ED25519,
-    SK_ED25519,
-    SK_P256,
-    MLDSA44_ED25519,
-    MLDSA44_ED25519_STD,
-];
+/// The allowed key suites matching `sshsig.ts` `KEY_TYPES`.
+pub const KEY_TYPES: [&str; 4] = [ED25519, SK_ED25519, SK_P256, MLDSA44_ED25519];
 
 /// Sole hardware-key application for XP Scapes records (`ssh-keygen -O application=ssh:xpscapes`).
 pub const XPSCAPES_APPLICATION: &str = "ssh:xpscapes";
@@ -88,16 +82,21 @@ pub enum SshSigResult {
 struct SshReader<'a> {
     bytes: &'a [u8],
     at: usize,
+    what: &'static str,
 }
 
 impl<'a> SshReader<'a> {
     fn new(bytes: &'a [u8]) -> Self {
-        Self { bytes, at: 0 }
+        Self {
+            bytes,
+            at: 0,
+            what: "signature",
+        }
     }
 
     fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
         if self.bytes.len() - self.at < n {
-            return Err("The signature is cut short.".into());
+            return Err(format!("The {} is cut short.", self.what));
         }
         let slice = &self.bytes[self.at..self.at + n];
         self.at += n;
@@ -125,7 +124,7 @@ impl<'a> SshReader<'a> {
 
     fn end(&self) -> Result<(), String> {
         if self.at != self.bytes.len() {
-            return Err("The signature has bytes after its end.".into());
+            return Err(format!("The {} has bytes after its end.", self.what));
         }
         Ok(())
     }
@@ -167,6 +166,80 @@ fn decode_pem_base64(body: &str) -> Result<Vec<u8>, String> {
     decode_base64(&clean).map_err(|_| "The signature is not base64.".into())
 }
 
+const OLD_HYBRID_TEXT: &str =
+    "The key type ssh-mldsa44-ed25519@openssh.com is not allowed. Make the key again with OpenSSH 10.6 or later.";
+const POINT_FORM: &str =
+    "A P-256 key must have its point uncompressed: 65 bytes that start with 0x04.";
+
+struct KeyParts<'a> {
+    kind: &'a str,
+    key: &'a [u8],
+    application: Option<&'a str>,
+}
+
+fn edwards_point(bytes: &[u8]) -> Result<(), String> {
+    let point = bytes
+        .try_into()
+        .map_err(|_| "An Ed25519 key must have 32 bytes.")?;
+    if !ed25519::canonical_encoding(point) {
+        return Err("The Ed25519 key is not in its one canonical form.".into());
+    }
+    Ok(())
+}
+
+// Parse the same key format in a public record and inside an SSH signature.
+// Compare device identities only after ruling out alternate encodings.
+fn read_key_blob(blob: &[u8]) -> Result<KeyParts<'_>, String> {
+    let mut reader = SshReader {
+        bytes: blob,
+        at: 0,
+        what: "key",
+    };
+    let kind = reader.word()?;
+    let mut parts = KeyParts {
+        kind,
+        key: blob,
+        application: None,
+    };
+    match kind {
+        OLD_HYBRID_NAME => return Err(OLD_HYBRID_TEXT.into()),
+        ED25519 | SK_ED25519 => {
+            parts.key = reader.string()?;
+            edwards_point(parts.key)?;
+            if kind == SK_ED25519 {
+                parts.application = Some(reader.word()?);
+            }
+            reader.end()?;
+        }
+        SK_P256 => {
+            if reader.word()? != "nistp256" {
+                return Err("The key uses a curve that is not allowed.".into());
+            }
+            parts.key = reader.string()?;
+            let point: &[u8; 65] = parts.key.try_into().map_err(|_| POINT_FORM)?;
+            if point[0] != 4 {
+                return Err(POINT_FORM.into());
+            }
+            if !p256::valid_public_key(point) {
+                return Err("The P-256 point is not on the curve.".into());
+            }
+            parts.application = Some(reader.word()?);
+            reader.end()?;
+        }
+        MLDSA44_ED25519 => {
+            parts.key = reader.string()?;
+            reader.end()?;
+            if parts.key.len() != 1312 + 32 {
+                return Err("The hybrid key has the wrong size.".into());
+            }
+            edwards_point(&parts.key[1312..])?;
+        }
+        // Unknown suites never verify. The caller may still need the name.
+        _ => {}
+    }
+    Ok(parts)
+}
+
 /// Parse an OpenSSH `.pub` line (`<type> <base64> [comment]`), checking embedded blob type.
 pub fn read_public_key(line: &str) -> Result<PublicKey, String> {
     let mut parts = line.split_whitespace();
@@ -176,10 +249,11 @@ pub fn read_public_key(line: &str) -> Result<PublicKey, String> {
     let Some(data) = parts.next() else {
         return Err("A public key line has a type and a key.".into());
     };
+    if key_type == OLD_HYBRID_NAME {
+        return Err(OLD_HYBRID_TEXT.into());
+    }
     let blob = decode_pem_base64(data)?;
-    let mut reader = SshReader::new(&blob);
-    let inner_type = reader.word()?;
-    if inner_type != key_type {
+    if read_key_blob(&blob)?.kind != key_type {
         return Err("The key does not have the type of its line.".into());
     }
     Ok(PublicKey {
@@ -278,18 +352,21 @@ fn verify_inner(
     push_ssh_string(&mut data, hash_name.as_bytes());
     push_ssh_string(&mut data, &hashed);
 
-    let mut k = SshReader::new(public_key);
+    let parts = read_key_blob(public_key)?;
+    let key_type = parts.kind;
     let mut s = SshReader::new(signature);
-    let key_type = k.word()?;
-    if s.word()? != key_type {
+    let signature_type = s.word()?;
+    if signature_type == OLD_HYBRID_NAME {
+        return Err(OLD_HYBRID_TEXT.into());
+    }
+    if signature_type != key_type {
         return Ok(SshSigResult::Invalid(
             "The signature and the key have different types.".into(),
         ));
     }
 
     if key_type == ED25519 {
-        let raw_pk = k.string()?;
-        k.end()?;
+        let raw_pk = parts.key;
         let raw_sig = s.string()?;
         s.end()?;
         let pk: [u8; 32] = raw_pk
@@ -312,19 +389,8 @@ fn verify_inner(
     }
 
     if key_type == SK_ED25519 || key_type == SK_P256 {
-        let raw_key_material: &[u8] = if key_type == SK_ED25519 {
-            k.string()?
-        } else {
-            if k.word()? != "nistp256" {
-                return Ok(SshSigResult::Invalid(
-                    "The key uses a curve that is not allowed.".into(),
-                ));
-            }
-            k.string()?
-        };
-        let application = k.word()?;
-        k.end()?;
-
+        let raw_key_material = parts.key;
+        let application = parts.application.expect("checked hardware key");
         let field = s.string()?;
         let flags = s.byte()?;
         let counter = s.u32()?;
@@ -403,14 +469,13 @@ fn verify_inner(
         });
     }
 
-    if key_type == MLDSA44_ED25519 || key_type == MLDSA44_ED25519_STD {
-        let keys = k.string()?;
-        k.end()?;
+    if key_type == MLDSA44_ED25519 {
+        let keys = parts.key;
         let sigs = s.string()?;
         s.end()?;
-        if keys.len() != 1312 + 32 || sigs.len() != 2420 + 64 {
+        if sigs.len() != 2420 + 64 {
             return Ok(SshSigResult::Invalid(
-                "The hybrid key or signature has the wrong size.".into(),
+                "The hybrid signature has the wrong size.".into(),
             ));
         }
         let label = b"COMPSIG-MLDSA44-Ed25519-SHA512";
@@ -436,4 +501,97 @@ fn verify_inner(
     Ok(SshSigResult::Invalid(format!(
         "The key type {key_type} is not allowed."
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rejects_form(name: &str, fields: &[u8], reason: &str) {
+        let mut blob = Vec::new();
+        push_ssh_string(&mut blob, name.as_bytes());
+        blob.extend_from_slice(fields);
+        let line = format!("{name} {}", encode_base64(&blob));
+        assert_eq!(read_public_key(&line).err().as_deref(), Some(reason));
+        assert!(key_line(&line).is_err());
+        assert!(commitment(&line).is_err());
+
+        // A signature carries its own copy of the public key. Reject the
+        // same form even if the caller supplied matching bytes directly.
+        let mut block = b"SSHSIG".to_vec();
+        block.extend_from_slice(&1_u32.to_be_bytes());
+        let mut signature = Vec::new();
+        push_ssh_string(&mut signature, name.as_bytes());
+        for field in [
+            blob.as_slice(),
+            b"example",
+            b"",
+            b"sha512",
+            signature.as_slice(),
+        ] {
+            push_ssh_string(&mut block, field);
+        }
+        let armor = format!(
+            "-----BEGIN SSH SIGNATURE-----\n{}\n-----END SSH SIGNATURE-----",
+            encode_base64(&block)
+        );
+        let policy = SshSigPolicy::xpscapes("example", blob);
+        assert_eq!(
+            verify_signature(&armor, b"", &policy),
+            SshSigResult::Invalid(reason.into())
+        );
+    }
+
+    #[test]
+    fn reject_out_of_range_coordinates_and_extra_key_bytes() {
+        let mut point = [0_u8; 65];
+        point[0] = 4;
+        let mut fields = Vec::new();
+        push_ssh_string(&mut fields, b"nistp256");
+        push_ssh_string(&mut fields, &point);
+        push_ssh_string(&mut fields, XPSCAPES_APPLICATION.as_bytes());
+        rejects_form(SK_P256, &fields, "The P-256 point is not on the curve.");
+
+        let mut negative_zero = [0_u8; 32];
+        negative_zero[0] = 1;
+        negative_zero[31] = 0x80;
+        for y in [[0xff; 32], negative_zero] {
+            for (kind, prefix) in [(ED25519, 0), (SK_ED25519, 0), (MLDSA44_ED25519, 1312)] {
+                let mut raw = vec![0_u8; prefix];
+                raw.extend_from_slice(&y);
+                let mut fields = Vec::new();
+                push_ssh_string(&mut fields, &raw);
+                if kind == SK_ED25519 {
+                    push_ssh_string(&mut fields, XPSCAPES_APPLICATION.as_bytes());
+                }
+                rejects_form(
+                    kind,
+                    &fields,
+                    "The Ed25519 key is not in its one canonical form.",
+                );
+            }
+        }
+        let mut fields = Vec::new();
+        push_ssh_string(&mut fields, &[0; 32]);
+        fields.push(0);
+        rejects_form(ED25519, &fields, "The key has bytes after its end.");
+        fields.truncate(20);
+        rejects_form(ED25519, &fields, "The key is cut short.");
+    }
+
+    #[test]
+    fn reject_alternate_key_encodings_at_both_inputs() {
+        assert!(!KEY_TYPES.contains(&OLD_HYBRID_NAME));
+        assert!(KEY_TYPES.contains(&MLDSA44_ED25519));
+        rejects_form(OLD_HYBRID_NAME, &[], OLD_HYBRID_TEXT);
+        for (length, prefix) in [(33, 2), (65, 3), (64, 4)] {
+            let mut fields = Vec::new();
+            push_ssh_string(&mut fields, b"nistp256");
+            let mut point = vec![0; length];
+            point[0] = prefix;
+            push_ssh_string(&mut fields, &point);
+            push_ssh_string(&mut fields, XPSCAPES_APPLICATION.as_bytes());
+            rejects_form(SK_P256, &fields, POINT_FORM);
+        }
+    }
 }

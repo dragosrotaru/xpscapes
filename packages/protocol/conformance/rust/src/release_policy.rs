@@ -9,7 +9,7 @@
 //!
 //! Zero external dependencies (`std` only).
 
-use crate::devices::{independent, might_share, Approvals, Devices};
+use crate::devices::{independent_with, might_share, Approvals, Devices};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::codec::JsonValue;
@@ -39,7 +39,9 @@ pub const MAX_POLICY_SUITES: usize = 4;
 pub const MAX_LOG_ENTRIES: usize = 128;
 pub const MAX_ENTRY_BYTES: usize = 65_536;
 pub const MAX_ENTRY_SIGNATURES: usize = 16;
+pub const MAX_ENTRY_SIGNATURE_CHARS: usize = 32_768;
 pub const MAX_ENTRY_DEVICES: usize = 16;
+pub const MAX_ENTRY_NEXT: usize = 16;
 pub const MAX_ANCHORS: usize = 64;
 pub const MAX_TRUSTED_LOGS: usize = 4096;
 pub const MAX_OFFERED_LOGS: usize = 4096;
@@ -1410,6 +1412,9 @@ fn rotation_signers(
 
 /// Cryptographically verify a complete key log from inception to head (`keylog.ts` `verifyLog`).
 pub fn verify_log(log: &[SignedKeylogEntry]) -> Result<LogState, String> {
+    if log.len() > MAX_LOG_ENTRIES {
+        return Err("The key log has more than 128 entries.".into());
+    }
     if log.is_empty() {
         return Err("The log is empty.".into());
     }
@@ -1424,15 +1429,53 @@ pub fn verify_log(log: &[SignedKeylogEntry]) -> Result<LogState, String> {
         if signed.signatures.len() > MAX_ENTRY_SIGNATURES {
             return Err("An entry has more than 16 signatures.".into());
         }
+        // TypeScript counts UTF-16 code units. Stop once the limit is exceeded.
+        if signed
+            .signatures
+            .iter()
+            .any(|s| s.encode_utf16().nth(MAX_ENTRY_SIGNATURE_CHARS).is_some())
+        {
+            return Err("A signature of the entry is too long.".into());
+        }
         let entry = decode_keylog_entry(&signed.bytes)?;
         if entry.seq != at as i64 {
             return Err("The entry has the wrong number.".into());
         }
+        let rotation = if let Some(before) = entries.last() {
+            let Some(reveal) = &entry.reveal else {
+                return Err(
+                    "A later entry must be a rotation that names the entry before it.".into(),
+                );
+            };
+            if entry.kind != "rotation" || entry.previous.as_deref() != Some(before.id.as_str()) {
+                return Err(
+                    "A later entry must be a rotation that names the entry before it.".into(),
+                );
+            }
+            Some((before, reveal))
+        } else {
+            if entry.anchors.is_some() {
+                return Err(
+                    "The first entry cannot anchor a record. Only a rotation key can.".into(),
+                );
+            }
+            if entry.kind != "inception"
+                || entry.previous.is_some()
+                || entry.reveal.is_some()
+                || !entry.retain.is_empty()
+            {
+                return Err("The first entry must be an inception with nothing before it.".into());
+            }
+            None
+        };
         if entry.devices.is_empty() || entry.next.is_empty() || entry.suites.is_empty() {
             return Err("An entry needs device keys, next rotation keys and suites.".into());
         }
         if entry.devices.len() > MAX_ENTRY_DEVICES {
             return Err("An entry names more than 16 device keys.".into());
+        }
+        if entry.next.len() > MAX_ENTRY_NEXT {
+            return Err("An entry names more than 16 next rotation keys.".into());
         }
         if entry.devices.iter().collect::<BTreeSet<_>>().len() != entry.devices.len() {
             return Err("An entry names one device key twice.".into());
@@ -1447,7 +1490,7 @@ pub fn verify_log(log: &[SignedKeylogEntry]) -> Result<LogState, String> {
             }
         }
         for device in &entry.devices {
-            if key_line(device).ok().as_deref() != Some(device.as_str()) {
+            if key_line(device)? != *device {
                 return Err("A device key must be a .pub line with no comment.".into());
             }
             let comm = commitment(device)?;
@@ -1457,38 +1500,8 @@ pub fn verify_log(log: &[SignedKeylogEntry]) -> Result<LogState, String> {
         }
 
         let id = keylog_id(&signed.bytes);
-        let signers: Vec<String> = if at == 0 {
-            if entry.anchors.is_some() {
-                return Err(
-                    "The first entry cannot anchor a record. Only a rotation key can.".into(),
-                );
-            }
-            if entry.kind != "inception"
-                || entry.previous.is_some()
-                || entry.reveal.is_some()
-                || !entry.retain.is_empty()
-            {
-                return Err("The first entry must be an inception with nothing before it.".into());
-            }
-            entry.devices.clone()
-        } else {
-            let before = &entries[at - 1];
-            let Some(reveal_str) = &entry.reveal else {
-                return Err(
-                    "A later entry must be a rotation that names the entry before it.".into(),
-                );
-            };
-            if entry.kind != "rotation" || entry.previous.as_deref() != Some(before.id.as_str()) {
-                return Err(
-                    "A later entry must be a rotation that names the entry before it.".into(),
-                );
-            }
-            let Ok(reveal_line) = key_line(reveal_str) else {
-                return Err(
-                    "The rotation key was not committed in the entry before. A device key cannot change the log."
-                        .into(),
-                );
-            };
+        let signers = if let Some((before, reveal_str)) = rotation {
+            let reveal_line = key_line(reveal_str)?;
             let reveal_comm = commitment(reveal_str)?;
             if !before.entry.next.contains(&reveal_comm) {
                 return Err(
@@ -1508,6 +1521,8 @@ pub fn verify_log(log: &[SignedKeylogEntry]) -> Result<LogState, String> {
                 &before.entry.devices,
                 &entry.devices,
             )?
+        } else {
+            entry.devices.clone()
         };
 
         if let Some(anchors) = &entry.anchors {
@@ -2162,8 +2177,22 @@ pub fn verify_release(
     verify_release_with_history(bytes, signatures, reader)
 }
 
+const NO_OWNER_LOG: &str = "The reader does not have the key log of an owner.";
+const NO_NAMED_HEAD: &str =
+    "The reader does not have the head of the key log that the release names.";
+
+// Keep the same reason regardless of signature or signer order.
+fn note(unknown: &mut Option<String>, reason: &str) {
+    if unknown.as_deref().is_none_or(|previous| reason < previous) {
+        *unknown = Some(reason.to_owned());
+    }
+}
+
+#[derive(Default)]
 struct CheckedSignatures {
     good: Vec<(String, String)>,
+    // A valid signature without a matching history can never grant approval.
+    loose: Vec<(String, String)>,
     unknown: Option<String>,
 }
 
@@ -2193,40 +2222,49 @@ pub fn verify_release_with_history(
     let logs = reader.logs;
     let mut stranger = false;
     // Verify before parse: check every signature over raw bytes.
-    let mut good: Vec<(String, String)> = Vec::new();
-    let mut unknown: Option<String> = None;
+    let mut checked = CheckedSignatures::default();
     let mut new_key = false;
-
     for sig in signatures {
-        let Some(log) = logs.get(&sig.person) else {
+        let log = logs.get(&sig.person);
+        let owner = owners.contains(&sig.person);
+        if log.is_none() {
             stranger = true;
-            if owners.contains(&sig.person) {
-                unknown = Some("The reader does not have the key log of an owner.".into());
+            if !owner {
+                continue;
             }
-            continue;
-        };
+            note(&mut checked.unknown, NO_OWNER_LOG);
+        }
         let Ok(key) = key_line(&sig.key) else {
             continue;
         };
-        if !log.entries.iter().any(|e| e.entry.devices.contains(&key)) {
-            if owners.contains(&sig.person) {
-                new_key = true;
+        let known =
+            log.is_some_and(|state| state.entries.iter().any(|e| e.entry.devices.contains(&key)));
+        if !known {
+            if !owner {
+                continue;
             }
-            continue;
+            new_key |= log.is_some();
         }
         let Ok(pk) = read_public_key(&key) else {
             continue;
         };
         let sig_policy = SshSigPolicy::xpscapes(RELEASE_NAMESPACE, pk.blob);
         match verify_signature(&sig.signature, bytes, &sig_policy) {
-            SshSigResult::Valid { .. } => good.push((sig.person.clone(), key)),
-            SshSigResult::Unsupported(reason) => unknown = Some(reason),
-            SshSigResult::Invalid(_) => {}
+            SshSigResult::Valid { .. } => {
+                let list = if known {
+                    &mut checked.good
+                } else {
+                    &mut checked.loose
+                };
+                list.push((sig.person.clone(), key));
+            }
+            SshSigResult::Unsupported(reason) if known => note(&mut checked.unknown, &reason),
+            _ => {}
         }
     }
 
-    if good.is_empty() {
-        if let Some(reason) = unknown {
+    if checked.good.is_empty() {
+        if let Some(reason) = checked.unknown {
             return result.cannot(reason, None);
         }
         if new_key {
@@ -2247,12 +2285,7 @@ pub fn verify_release_with_history(
         Ok(release) => release,
         Err(reason) => return result.invalid(reason),
     };
-    check_decoded(
-        &id,
-        &release,
-        &reader,
-        Some(CheckedSignatures { good, unknown }),
-    )
+    check_decoded(&id, &release, &reader, Some(checked))
 }
 
 fn check_decoded(
@@ -2363,7 +2396,12 @@ fn check_decoded(
             "The ownership policy needs a digest of the source tree, and the release has none.",
         );
     }
-    let Some(CheckedSignatures { good, mut unknown }) = signatures else {
+    let Some(CheckedSignatures {
+        good,
+        loose,
+        mut unknown,
+    }) = signatures
+    else {
         return result.invalid(format!(
             "0 of {} owners approved it.",
             policy.content.threshold
@@ -2375,19 +2413,25 @@ fn check_decoded(
     let count_approved =
         |covers: Option<&dyn Fn(&str) -> bool>, unknown_out: &mut Option<String>| -> Approvals {
             let mut candidates = BTreeMap::new();
+            let mut uncertain = BTreeSet::new();
+            let mut unseen = |person: &str, reason: &str| {
+                note(unknown_out, reason);
+                for (who, key) in good.iter().chain(&loose) {
+                    if who == person {
+                        uncertain.insert(key.clone());
+                    }
+                }
+            };
             for signer_ref in &release.signers {
                 if !policy.content.owners.contains(&signer_ref.person) {
                     continue;
                 }
                 let Some(log) = logs.get(&signer_ref.person) else {
-                    *unknown_out = Some("The reader does not have the key log of an owner.".into());
+                    unseen(&signer_ref.person, NO_OWNER_LOG);
                     continue;
                 };
                 let Some(head) = log.entries.iter().find(|e| e.id == signer_ref.keylog) else {
-                    *unknown_out = Some(
-                        "The reader does not have the head of the key log that the release names."
-                            .into(),
-                    );
+                    unseen(&signer_ref.person, NO_NAMED_HEAD);
                     continue;
                 };
                 let mut devices = Devices::default();
@@ -2408,7 +2452,7 @@ fn check_decoded(
                     candidates.insert(signer_ref.person.clone(), devices);
                 }
             }
-            independent(&candidates)
+            independent_with(&candidates, uncertain)
         };
 
     let mut approved = count_approved(None, &mut unknown);
@@ -2720,6 +2764,8 @@ mod history_tests {
         .unwrap();
         removed.entry.retain = vec![statement_id(&next)];
         removed.id = keylog_id(&encode_keylog_entry(&removed.entry).unwrap());
+        let missing = initial.id.clone();
+        let known = other.id.clone();
         let logs = [vec![initial, removed], vec![other]]
             .into_iter()
             .map(|entries| {
@@ -2750,7 +2796,7 @@ mod history_tests {
                 &reader,
                 Some(CheckedSignatures {
                     good,
-                    unknown: None,
+                    ..CheckedSignatures::default()
                 }),
             )
         };
@@ -2766,6 +2812,50 @@ mod history_tests {
             .reason
             .unwrap()
             .ends_with("It counts for none. 0 of 1 owners approved it."));
+
+        // The first owner's history is missing. A good signature from the
+        // same device creates doubt. An unrelated entry cannot do that.
+        let mut partial = logs.clone();
+        partial.remove(&missing);
+        let reader = ReleaseReader::new(&partial, &steps);
+        let partial_check = |who: String| {
+            check_decoded(
+                &id,
+                &release,
+                &reader,
+                Some(CheckedSignatures {
+                    good: vec![(known.clone(), shared.clone())],
+                    loose: vec![(who, shared.clone())],
+                    unknown: None,
+                }),
+            )
+        };
+        assert_eq!(partial_check(keylog_id(b"stranger")).status, "verified");
+        let missing_log = partial_check(missing.clone());
+        assert_eq!(missing_log.status, "cannot-verify");
+        assert_eq!(missing_log.reason.as_deref(), Some(NO_OWNER_LOG));
+        assert!(missing_log.warnings.is_empty());
+
+        let mut ahead = release.clone();
+        ahead
+            .signers
+            .iter_mut()
+            .find(|s| s.person == missing)
+            .unwrap()
+            .keylog = keylog_id(b"later head");
+        let missing_head = check_decoded(
+            &statement_id(&encode_release(&ahead).unwrap()),
+            &ahead,
+            &ReleaseReader::new(&logs, &steps),
+            Some(CheckedSignatures {
+                good: vec![(known, shared.clone()), (missing, shared)],
+                loose: vec![],
+                unknown: Some(NO_OWNER_LOG.into()),
+            }),
+        );
+        assert_eq!(missing_head.status, "cannot-verify");
+        assert_eq!(missing_head.reason.as_deref(), Some(NO_NAMED_HEAD));
+        assert!(missing_head.warnings.is_empty());
     }
 
     #[test]

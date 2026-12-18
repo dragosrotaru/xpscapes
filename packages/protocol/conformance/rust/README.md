@@ -41,9 +41,15 @@ For example, two releases can name the same policy version and follow different 
 
 When Jane adds a phone, her recovery key and the phone both sign the same change to her key history. Removing a lost phone needs only the recovery signature. If she adds that phone back later, it must sign the new change. Recovery keys and device keys stay separate throughout the history.
 
-Each entry can hold up to 65,536 bytes, 16 different device keys and 16 signatures. Listing the same device twice invalidates the entry. The recovery signature uses one of the 16 places, so one change can add at most 15 devices.
+A key history can hold up to 128 entries. Each signature can use up to 32,768 UTF-16 code units. Each entry can hold up to 65,536 bytes, 16 different device keys, 16 commitments to possible next recovery keys and 16 signatures. Listing the same device twice invalidates the entry. The recovery signature uses one of the 16 places, so one change can add at most 15 devices.
 
 A release names each signer once. First the reader checks that each eligible signer supplied every required kind of signature. It then finds device keys that signed for more than one of those people. It sets those keys aside and checks which people still meet all the requirements. An extra signature can reveal a shared key even when its owner did not need that kind of signature. A second, independent key can still count. New owners joining a policy follow the same rule.
+
+If a named owner’s key history is missing, the reader can still check signatures against the public keys supplied with the release. Those signatures never add an approval. If a device also signed for that owner, the reader sets it aside until the missing history arrives. It reports confirmed sharing only when it can check both histories.
+
+The reader accepts one encoding for each key. P-256 hardware keys must use uncompressed points. Hybrid keys must use `ssh-mldsa44-ed25519`. A different spelling of the same key could otherwise count twice.
+
+The ownership examples include key histories that must fail. The checker compares the exact reason in each example, so an unrelated error cannot pass a refusal test.
 
 The reader checks key use. Two different keys can belong to the same person or live on the same physical device.
 

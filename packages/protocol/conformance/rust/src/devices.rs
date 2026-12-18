@@ -52,15 +52,18 @@ pub(crate) fn might_share<'a>(pairs: impl Iterator<Item = (&'a str, &'a str)>) -
 pub(crate) struct Approvals {
     pub(crate) people: BTreeSet<String>,
     shared: BTreeMap<String, Vec<String>>,
+    // These keys signed for an owner whose named history is missing.
+    // Withhold them from the count without claiming confirmed sharing.
+    uncertain: BTreeSet<String>,
 }
 
 impl Approvals {
     pub(crate) fn missing<'a>(&'a self, devices: &'a Devices) -> impl Iterator<Item = &'a String> {
         devices.required.iter().filter(|suite| {
-            !devices
-                .suites
-                .get(*suite)
-                .is_some_and(|keys| keys.iter().any(|key| !self.shared.contains_key(key)))
+            !devices.suites.get(*suite).is_some_and(|keys| {
+                keys.iter()
+                    .any(|key| !self.shared.contains_key(key) && !self.uncertain.contains(key))
+            })
         })
     }
 
@@ -91,6 +94,13 @@ impl Approvals {
 /// Incomplete signers cannot disqualify another person's device.
 /// Exclude shared devices simultaneously, then look for alternatives.
 pub(crate) fn independent(people: &BTreeMap<String, Devices>) -> Approvals {
+    independent_with(people, BTreeSet::new())
+}
+
+pub(crate) fn independent_with(
+    people: &BTreeMap<String, Devices>,
+    uncertain: BTreeSet<String>,
+) -> Approvals {
     let mut shared = BTreeMap::<String, Vec<String>>::new();
     for (person, devices) in people.iter().filter(|(_, devices)| devices.complete()) {
         for key in devices.suites.values().flatten() {
@@ -101,6 +111,7 @@ pub(crate) fn independent(people: &BTreeMap<String, Devices>) -> Approvals {
     let mut result = Approvals {
         people: BTreeSet::new(),
         shared,
+        uncertain,
     };
     result.people = people
         .iter()
@@ -123,6 +134,17 @@ mod tests {
             result.record(label);
         }
         result
+    }
+
+    #[test]
+    fn possible_sharing_blocks_only_the_key_in_question_without_a_warning() {
+        let mut people = BTreeMap::from([("one".into(), signatures(&["x"], &["x first"]))]);
+        let uncertain = BTreeSet::from(["x first".to_owned()]);
+        let missing = independent_with(&people, uncertain.clone());
+        assert!(missing.people.is_empty());
+        assert!(missing.warnings("owners").is_empty());
+        people.get_mut("one").unwrap().record("x alternate");
+        assert_eq!(independent_with(&people, uncertain).people.len(), 1);
     }
 
     #[test]

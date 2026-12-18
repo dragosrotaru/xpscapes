@@ -424,6 +424,17 @@ fn reduce_scalar_mod_l(hash: &[u8; 64]) -> [u8; 32] {
     out
 }
 
+/// Check the wire encoding separately from the signature. The sign bit
+/// cannot be set for the two encodings with x = 0.
+pub(crate) fn canonical_encoding(bytes: &[u8; 32]) -> bool {
+    let mut encoded_y = *bytes;
+    encoded_y[31] &= 0x7f;
+    let Some(y) = Fe::from_canonical_bytes(&encoded_y) else {
+        return false;
+    };
+    bytes[31] < 128 || !y.sq().eq_canonical(Fe::ONE)
+}
+
 /// Verify an RFC 8032 pure Ed25519 signature (`[S]B == R + [k]A`).
 pub fn verify(public_key: &[u8; 32], message: &[u8], signature: &[u8; 64]) -> bool {
     let r_bytes: [u8; 32] = signature[0..32].try_into().unwrap();

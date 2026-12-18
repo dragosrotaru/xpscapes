@@ -337,21 +337,14 @@ impl JacPoint {
     }
 }
 
-/// Verify an ECDSA-SHA256 signature on NIST P-256 over `message`.
-///
-/// - `public_key`: 65-byte uncompressed SEC1 point (`0x04 || x(32) || y(32)`).
-/// - `signature_rs`: 64-byte fixed-width `r(32) || s(32)` big-endian pair.
-pub fn verify_sha256(public_key: &[u8; 65], message: &[u8], signature_rs: &[u8; 64]) -> bool {
+fn checked_point(public_key: &[u8; 65], fp: &MontCtx) -> Option<(U256, U256)> {
     if public_key[0] != 0x04 {
-        return false;
+        return None;
     }
-    let fp = MontCtx::new(P256_P);
-    let fn_ctx = MontCtx::new(P256_N);
-
     let qx = U256::from_be_bytes(public_key[1..33].try_into().unwrap());
     let qy = U256::from_be_bytes(public_key[33..65].try_into().unwrap());
     if !qx.lt(P256_P) || !qy.lt(P256_P) {
-        return false;
+        return None;
     }
 
     // Validate Q lies on y^2 = x^3 - 3x + b (mod p).
@@ -363,8 +356,25 @@ pub fn verify_sha256(public_key: &[u8; 65], message: &[u8], signature_rs: &[u8; 
     let three_x = fp.add(fp.add(qx_m, qx_m), qx_m);
     let rhs = fp.add(fp.sub(x3, three_x), b_m);
     if lhs != rhs {
-        return false;
+        return None;
     }
+    Some((qx_m, qy_m))
+}
+
+pub(crate) fn valid_public_key(public_key: &[u8; 65]) -> bool {
+    checked_point(public_key, &MontCtx::new(P256_P)).is_some()
+}
+
+/// Verify an ECDSA-SHA256 signature on NIST P-256 over `message`.
+///
+/// - `public_key`: 65-byte uncompressed SEC1 point (`0x04 || x(32) || y(32)`).
+/// - `signature_rs`: 64-byte fixed-width `r(32) || s(32)` big-endian pair.
+pub fn verify_sha256(public_key: &[u8; 65], message: &[u8], signature_rs: &[u8; 64]) -> bool {
+    let fp = MontCtx::new(P256_P);
+    let Some((qx_m, qy_m)) = checked_point(public_key, &fp) else {
+        return false;
+    };
+    let fn_ctx = MontCtx::new(P256_N);
 
     let r = U256::from_be_bytes(signature_rs[0..32].try_into().unwrap());
     let s = U256::from_be_bytes(signature_rs[32..64].try_into().unwrap());

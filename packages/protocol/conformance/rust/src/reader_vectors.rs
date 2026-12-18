@@ -4,16 +4,65 @@
 use std::collections::{BTreeMap, BTreeSet};
 use xpscapes_verifier::codec::JsonValue;
 use xpscapes_verifier::release_policy::{
-    check_release_history, decode_release, OwnerPolicy, PolicyContent,
+    check_release_history, decode_release, verify_log, OwnerPolicy, PolicyContent,
+    SignedKeylogEntry,
 };
 use xpscapes_verifier::rotation::{Cut, Need, RotationCheckpoint, Step};
-use xpscapes_verifier::sha256::statement_id;
+use xpscapes_verifier::sha256::{from_hex, statement_id};
 
 fn field<'a>(value: &'a JsonValue, key: &str) -> Result<&'a str, String> {
     value
         .get(key)
         .and_then(JsonValue::as_str)
         .ok_or_else(|| format!("expected text for {key}"))
+}
+
+pub fn log_entries(value: &JsonValue, key: &str) -> Result<Vec<SignedKeylogEntry>, String> {
+    let entries = value
+        .get(key)
+        .and_then(JsonValue::as_array)
+        .ok_or("expected a signed history")?;
+    entries
+        .iter()
+        .map(|entry| {
+            let bytes = from_hex(field(entry, "bytes")?)?;
+            let signatures = entry
+                .get("signatures")
+                .and_then(JsonValue::as_array)
+                .ok_or("expected signature list")?
+                .iter()
+                .map(|v| {
+                    v.as_str()
+                        .map(str::to_owned)
+                        .ok_or("expected signature text")
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(SignedKeylogEntry { bytes, signatures })
+        })
+        .collect()
+}
+
+/// A refusal is a match only if it explains the same error as the reference reader.
+pub fn check_refused_logs(doc: &JsonValue) -> Result<usize, String> {
+    let cases = doc
+        .get("refusedLogs")
+        .and_then(JsonValue::as_array)
+        .filter(|v| !v.is_empty())
+        .ok_or("missing key history refusal cases")?;
+    for case in cases {
+        let name = field(case, "name")?;
+        let expected = field(case, "reason")?;
+        match verify_log(&log_entries(case, "log")?) {
+            Err(reason) if reason == expected => {}
+            Err(reason) => {
+                return Err(format!(
+                    "key history '{name}': refused for a different reason: {reason}"
+                ))
+            }
+            Ok(_) => return Err(format!("key history '{name}': accepted an invalid history")),
+        }
+    }
+    Ok(cases.len())
 }
 
 fn count(value: &JsonValue, key: &str) -> Result<i64, String> {

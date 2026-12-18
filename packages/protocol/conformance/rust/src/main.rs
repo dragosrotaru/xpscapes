@@ -21,7 +21,7 @@ use xpscapes_verifier::release_policy::{
     chain_after, decode_policy_record, decode_release, encode_release, evaluate_freshness,
     merge_logs, parse_policy_content_json, parse_release_json, policy_id, policy_problem_json,
     policy_record, verify_key_order_record, verify_log, verify_release, Checkpoint, LogState,
-    OfferedLog, OwnerPolicy, PolicyContent, ReleaseSignature, SignedKeylogEntry,
+    OfferedLog, OwnerPolicy, PolicyContent, ReleaseSignature,
 };
 use xpscapes_verifier::rotation::{
     check_resolve, check_rotation, decode_resolve, decode_rotation, follow_policy, slot_of_resolve,
@@ -340,22 +340,7 @@ fn verify_kept_chain_suite(root: &Path) -> Result<usize, String> {
     let project = doc.get("project").and_then(JsonValue::as_str).unwrap();
     let branch = doc.get("branch").and_then(JsonValue::as_str).unwrap();
 
-    let keylog_arr = doc.get("keylog").and_then(JsonValue::as_array).unwrap();
-    let mut signed_entries = Vec::with_capacity(keylog_arr.len());
-    for e in keylog_arr {
-        let bytes = from_hex(e.get("bytes").and_then(JsonValue::as_str).unwrap())?;
-        let sigs: Vec<String> = e
-            .get("signatures")
-            .and_then(JsonValue::as_array)
-            .unwrap()
-            .iter()
-            .map(|s| s.as_str().unwrap().to_owned())
-            .collect();
-        signed_entries.push(SignedKeylogEntry {
-            bytes,
-            signatures: sigs,
-        });
-    }
+    let signed_entries = reader_vectors::log_entries(&doc, "keylog")?;
     let log_state = verify_log(&signed_entries)?;
     if log_state.person != expected_person {
         return Err("kept-chain: keylog person ID mismatch".into());
@@ -899,7 +884,7 @@ fn parse_step_json(v: &JsonValue) -> Result<Step, String> {
     })
 }
 
-fn verify_policy_rotation_suite(root: &Path) -> Result<(usize, usize, usize), String> {
+fn verify_policy_rotation_suite(root: &Path) -> Result<(usize, usize, usize, usize), String> {
     let path = root.join("packages/protocol/test-vectors/policy-rotation-v1.json");
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let doc = parse_json(&text)?;
@@ -912,22 +897,7 @@ fn verify_policy_rotation_suite(root: &Path) -> Result<(usize, usize, usize), St
     let mut verified_logs: BTreeMap<String, LogState> = BTreeMap::new();
     for (name, val) in logs_obj {
         let expected_person = val.get("person").and_then(JsonValue::as_str).unwrap();
-        let entries_json = val.get("entries").and_then(JsonValue::as_array).unwrap();
-        let mut entries = Vec::with_capacity(entries_json.len());
-        for e in entries_json {
-            let bytes = from_hex(e.get("bytes").and_then(JsonValue::as_str).unwrap())?;
-            let sigs: Vec<String> = e
-                .get("signatures")
-                .and_then(JsonValue::as_array)
-                .unwrap()
-                .iter()
-                .map(|s| s.as_str().unwrap().to_owned())
-                .collect();
-            entries.push(SignedKeylogEntry {
-                bytes,
-                signatures: sigs,
-            });
-        }
+        let entries = reader_vectors::log_entries(val, "entries")?;
         let state = verify_log(&entries).map_err(|err| format!("log '{name}': {err}"))?;
         if state.person != expected_person {
             return Err(format!(
@@ -1210,7 +1180,13 @@ fn verify_policy_rotation_suite(root: &Path) -> Result<(usize, usize, usize), St
         }
     }
 
-    Ok((verified_logs.len(), record_bytes.len(), cases.len()))
+    let refused = reader_vectors::check_refused_logs(&doc)?;
+    Ok((
+        verified_logs.len(),
+        record_bytes.len(),
+        cases.len(),
+        refused,
+    ))
 }
 
 fn main() -> ExitCode {
@@ -1266,8 +1242,8 @@ fn main() -> ExitCode {
     }
     let elapsed_us = started.elapsed().as_micros();
     println!(
-        "PASS closure2 ({} vectors, {} relations) | pal-v2 ({} conformance, {} corpus blobs) | release-policy-v1 ({} checks) | kept-chain-v1 ({} checks) | sshsig-v1 ({} vectors) | policy-rotation-v1 ({} logs, {} records, {} cases) in {} us",
-        closure.0, closure.1, pal.0, pal.1, rp, kc, sig, pr.0, pr.1, pr.2, elapsed_us
+        "PASS closure2 ({} vectors, {} relations) | pal-v2 ({} conformance, {} corpus blobs) | release-policy-v1 ({} checks) | kept-chain-v1 ({} checks) | sshsig-v1 ({} vectors) | policy-rotation-v1 ({} logs, {} records, {} cases, {} refused logs) in {} us",
+        closure.0, closure.1, pal.0, pal.1, rp, kc, sig, pr.0, pr.1, pr.2, pr.3, elapsed_us
     );
     ExitCode::SUCCESS
 }

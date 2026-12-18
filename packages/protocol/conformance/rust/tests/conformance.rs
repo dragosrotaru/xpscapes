@@ -879,21 +879,8 @@ fn verifies_kept_chain_v1_keylog_releases_chain_after_and_all_10_cases() {
     let branch = doc.get("branch").and_then(JsonValue::as_str).unwrap();
 
     // 3a. Cryptographically verify the 2-entry key log (csexp1 + SHA-384 commitment + SK-Ed25519 SSHSIG)
-    let keylog_arr = doc.get("keylog").and_then(JsonValue::as_array).unwrap();
-    assert_eq!(keylog_arr.len(), 2);
-    let signed_entries: Vec<SignedKeylogEntry> = keylog_arr
-        .iter()
-        .map(|e| SignedKeylogEntry {
-            bytes: from_hex(e.get("bytes").and_then(JsonValue::as_str).unwrap()).unwrap(),
-            signatures: e
-                .get("signatures")
-                .and_then(JsonValue::as_array)
-                .unwrap()
-                .iter()
-                .map(|s| s.as_str().unwrap().to_owned())
-                .collect(),
-        })
-        .collect();
+    let signed_entries = reader_vectors::log_entries(&doc, "keylog").unwrap();
+    assert_eq!(signed_entries.len(), 2);
     let log_state = verify_log(&signed_entries).expect("kept-chain keylog must verify");
     assert_eq!(log_state.person, expected_person);
     assert_eq!(log_state.entries.len(), 2);
@@ -1339,25 +1326,6 @@ fn verifies_layer0_protocol_id_constructions() {
     );
 }
 
-fn log_entries(value: &JsonValue) -> Vec<SignedKeylogEntry> {
-    value
-        .get("entries")
-        .and_then(JsonValue::as_array)
-        .unwrap()
-        .iter()
-        .map(|e| SignedKeylogEntry {
-            bytes: from_hex(e.get("bytes").and_then(JsonValue::as_str).unwrap()).unwrap(),
-            signatures: e
-                .get("signatures")
-                .and_then(JsonValue::as_array)
-                .unwrap()
-                .iter()
-                .map(|s| s.as_str().unwrap().to_owned())
-                .collect(),
-        })
-        .collect()
-}
-
 fn log_with_device_addition() -> Vec<SignedKeylogEntry> {
     let text = fs::read_to_string(repo_file(
         "packages/protocol/test-vectors/policy-rotation-v1.json",
@@ -1365,12 +1333,26 @@ fn log_with_device_addition() -> Vec<SignedKeylogEntry> {
     .unwrap();
     let doc = parse_json(&text).unwrap();
     let logs = doc.get("logs").unwrap();
-    log_entries(logs.get("transfer A fork 2").unwrap())
+    reader_vectors::log_entries(logs.get("transfer A fork 2").unwrap(), "entries").unwrap()
 }
 
 #[test]
 fn keylog_limits_apply_before_decoding_or_verifying_signatures() {
     use xpscapes_verifier::release_policy::decode_keylog_entry;
+
+    let mut log = vec![
+        SignedKeylogEntry {
+            bytes: vec![],
+            signatures: vec![]
+        };
+        129
+    ];
+    assert_eq!(
+        verify_log(&log).err().as_deref(),
+        Some("The key log has more than 128 entries.")
+    );
+    log.pop();
+    assert_eq!(verify_log(&log).err(), decode_keylog_entry(&[]).err());
 
     let mut log = log_with_device_addition();
     log.truncate(1);
@@ -1387,6 +1369,13 @@ fn keylog_limits_apply_before_decoding_or_verifying_signatures() {
     );
     // At both limits the reader reaches the decoder and rejects the trailing bytes.
     log[0].signatures.pop();
+    log[0].signatures[0] = "🎵".repeat(16_384);
+    log[0].signatures[0].push('x');
+    assert_eq!(
+        verify_log(&log).err().as_deref(),
+        Some("A signature of the entry is too long.")
+    );
+    log[0].signatures[0].pop();
     let decode_error = decode_keylog_entry(&log[0].bytes).unwrap_err();
     assert_eq!(verify_log(&log).unwrap_err(), decode_error);
 }
@@ -1413,6 +1402,28 @@ fn inception_and_rotation_require_at_most_sixteen_distinct_devices() {
             Some("An entry names more than 16 device keys.")
         );
     }
+}
+
+#[test]
+fn the_next_rotation_key_limit_includes_sixteen() {
+    use xpscapes_verifier::release_policy::{decode_keylog_entry, encode_keylog_entry};
+
+    let mut log = log_with_device_addition();
+    log.truncate(1);
+    log[0].signatures.clear();
+    let mut entry = decode_keylog_entry(&log[0].bytes).unwrap();
+    entry.next = (0..16).map(|n| format!("sha384:{n:096x}")).collect();
+    log[0].bytes = encode_keylog_entry(&entry).unwrap();
+    assert_eq!(
+        verify_log(&log).err().as_deref(),
+        Some("The entry has the wrong number of signatures.")
+    );
+    entry.next.push(format!("sha384:{:096x}", 16));
+    log[0].bytes = encode_keylog_entry(&entry).unwrap();
+    assert_eq!(
+        verify_log(&log).err().as_deref(),
+        Some("An entry names more than 16 next rotation keys.")
+    );
 }
 
 #[test]
@@ -1470,11 +1481,12 @@ fn conforms_to_policy_rotation_v1_vectors_and_mutations() {
 
     // 1. Verify every key log
     let logs_obj = doc.get("logs").and_then(JsonValue::as_object).unwrap();
-    assert_eq!(logs_obj.len(), 57);
+    assert_eq!(logs_obj.len(), 60);
+    assert_eq!(reader_vectors::check_refused_logs(&doc).unwrap(), 16);
     let mut verified_logs: BTreeMap<String, LogState> = BTreeMap::new();
     for (name, val) in logs_obj {
         let expected_person = val.get("person").and_then(JsonValue::as_str).unwrap();
-        let entries = log_entries(val);
+        let entries = reader_vectors::log_entries(val, "entries").unwrap();
         let state = verify_log(&entries).unwrap_or_else(|e| panic!("log '{name}': {e}"));
         assert_eq!(state.person, expected_person, "log '{name}' person");
         verified_logs.insert(name.clone(), state);
