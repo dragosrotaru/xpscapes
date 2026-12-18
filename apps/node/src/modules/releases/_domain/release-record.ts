@@ -21,6 +21,9 @@ export type StoredReleaseEntry = {
   readonly releaseHex: string
   readonly sequence: number
   readonly previous: string | null
+  readonly branch?: string
+  readonly releaseBranch?: string
+  readonly project?: string
   readonly manifest: string
   readonly manifestHex: string
   readonly commit: { readonly algorithm: 'sha1' | 'sha256'; readonly id: string }

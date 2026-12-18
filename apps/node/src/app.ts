@@ -20,6 +20,7 @@ import { IdentitiesService } from './modules/identities/_services/identities-ser
 import { OperatorService } from './modules/operator/_services/operator-service.ts'
 import { ReleasesRepo } from './modules/releases/_repo/releases-repo.ts'
 import { ReleasesService } from './modules/releases/_services/releases-service.ts'
+import { allRepoBranches } from './modules/repos/_domain/policy.ts'
 import { ReposRepo } from './modules/repos/_repo/repos-repo.ts'
 import { ReposService } from './modules/repos/_services/repos-service.ts'
 import { VaultRepo } from './modules/vault/_repo/vault-repo.ts'
@@ -155,6 +156,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
           'identity-vault-binding',
           'node-identity-challenge',
           'node-operator-statement',
+          'multi-branch-repos',
         ],
         maxPackageBytes: config.maxPackageBytes,
         maxGitPushBytes: config.maxGitPushBytes,
@@ -252,6 +254,34 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
       })
       return
     }
+    const repoBranchesMatch = /^\/api\/v1\/repos\/([^/]+)\/branches$/.exec(pathname)
+    if (repoBranchesMatch) {
+      const name = decodeSegment(repoBranchesMatch[1]!)
+      if (req.method === 'GET') {
+        const meta = reposService.get(name)
+        if (!meta) throw new HttpError(404, 'Repository not found.')
+        sendJson(res, 200, {
+          repo: meta.name,
+          branches: allRepoBranches(meta).map((b) => ({
+            ...b,
+            latest: releasesService.getIndex(meta.name, { branch: b.releaseBranch }).latest,
+          })),
+        })
+        return
+      }
+      if (req.method === 'POST') {
+        const body = await readJsonBody(req, config.maxJsonBytes)
+        const result = await reposService.addBranch(name, body, resolvedOrigin)
+        sendJson(res, 201, {
+          ...result.meta,
+          addedBranch: result.branch,
+          gitUrl: `${resolvedOrigin}/git/${result.meta.repoFile}`,
+          mirrorUrl: `${resolvedOrigin}/mirrors/${result.meta.repoFile}`,
+        })
+        return
+      }
+    }
+
     const repoMetaMatch = /^\/api\/v1\/repos\/([^/]+)\/meta$/.exec(pathname)
     if (req.method === 'GET' && repoMetaMatch) {
       const name = decodeSegment(repoMetaMatch[1]!)
@@ -330,6 +360,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
       if (req.method === 'GET') {
         const rawLimit = url.searchParams.get('limit')
         const rawCursor = url.searchParams.get('cursor')
+        const branch = url.searchParams.get('branch') ?? undefined
         const limit = rawLimit !== null ? Number(rawLimit) : undefined
         const cursor = rawCursor !== null ? Number(rawCursor) : undefined
         if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1)) {
@@ -338,7 +369,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
         if (cursor !== undefined && (!Number.isSafeInteger(cursor) || cursor < 0)) {
           throw new HttpError(400, 'Query parameter cursor must be a non-negative integer.')
         }
-        sendJson(res, 200, releasesService.getIndex(repoName, { limit, cursor }))
+        sendJson(res, 200, releasesService.getIndex(repoName, { limit, cursor, branch }))
         return
       }
       if (req.method === 'POST') {

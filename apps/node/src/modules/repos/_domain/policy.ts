@@ -8,9 +8,25 @@ import { decodeBase64Strict, HttpError } from '../../../lib/http.ts'
 import { assertHumanHardwareDevice, PERSON_ID_RE } from '../../identities/_domain/identity.ts'
 
 export const REPO_CREATE_NAMESPACE = 'xpscapes-repo-create@1'
+export const REPO_BRANCH_NAMESPACE = 'xpscapes-repo-branch@1'
 export const REPO_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,62}$/
 const GIT_BRANCH_RE = /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$/
 const ISO_TIME_RE = /T.*(?:Z|[+-][0-9]{2}:[0-9]{2})$/
+
+export function validateGitBranchName(branch: string): string {
+  if (
+    !GIT_BRANCH_RE.test(branch) ||
+    branch.includes('..') ||
+    branch.includes('//') ||
+    branch.endsWith('/') ||
+    branch.endsWith('.') ||
+    branch.endsWith('.lock') ||
+    branch.includes('/.')
+  ) {
+    throw new HttpError(400, 'Invalid Git branch name.')
+  }
+  return branch
+}
 
 export type RepoCreateProof = {
   readonly recordBytesBase64: string
@@ -34,6 +50,38 @@ export type RepoCreateRecord = {
   readonly policy: OwnerPolicy
 }
 
+export type RepoBranchProof = RepoCreateProof
+
+export type RepoBranchRecord = {
+  readonly v: 1
+  readonly kind: 'repo-branch'
+  readonly node: string
+  readonly issued: string
+  readonly repo: string
+  readonly owner: string
+  readonly branch: string
+  readonly project: string
+  readonly releaseBranch: string
+  readonly policy: OwnerPolicy
+}
+
+export type StoredBranchSpec = {
+  readonly branch: string
+  readonly project: string
+  readonly releaseBranch: string
+  readonly policy: OwnerPolicy
+  readonly addedAt: string
+  readonly proof: RepoBranchProof
+}
+
+export type RepoBranchTarget = {
+  readonly branch: string
+  readonly project: string
+  readonly releaseBranch: string
+  readonly policy: OwnerPolicy
+  readonly isPrimary: boolean
+}
+
 export type StoredRepoMeta = {
   readonly name: string
   readonly repoFile: string
@@ -44,6 +92,39 @@ export type StoredRepoMeta = {
   readonly policy: OwnerPolicy
   readonly createdAt: string
   readonly creationProof?: RepoCreateProof
+  readonly branches?: readonly StoredBranchSpec[]
+}
+
+export function allRepoBranches(meta: StoredRepoMeta): readonly RepoBranchTarget[] {
+  const list: RepoBranchTarget[] = [
+    {
+      branch: meta.branch,
+      project: meta.project,
+      releaseBranch: meta.releaseBranch,
+      policy: meta.policy,
+      isPrimary: true,
+    },
+  ]
+  for (const extra of meta.branches ?? []) {
+    list.push({
+      branch: extra.branch,
+      project: extra.project,
+      releaseBranch: extra.releaseBranch,
+      policy: extra.policy,
+      isPrimary: false,
+    })
+  }
+  return list
+}
+
+export function allRepoOwners(meta: StoredRepoMeta): string[] {
+  const seen = new Set<string>()
+  for (const target of allRepoBranches(meta)) {
+    for (const owner of target.policy.owners) {
+      seen.add(owner)
+    }
+  }
+  return [...seen]
 }
 
 export function validateRepoName(name: string): string {
@@ -168,9 +249,10 @@ export async function decodeRepoCreateRecord(
   if (typeof r.owner !== 'string' || !PERSON_ID_RE.test(r.owner)) {
     throw new HttpError(400, 'Invalid owner person ID in repo-create record.')
   }
-  if (typeof r.branch !== 'string' || !GIT_BRANCH_RE.test(r.branch) || r.branch.includes('..')) {
+  if (typeof r.branch !== 'string') {
     throw new HttpError(400, 'Invalid Git branch name in repo-create record.')
   }
+  const branch = validateGitBranchName(r.branch)
   if (typeof r.project !== 'string' || !r.project.length || r.project.length > 256) {
     throw new HttpError(400, 'Invalid project ID in repo-create record.')
   }
@@ -188,7 +270,7 @@ export async function decodeRepoCreateRecord(
     issued: r.issued,
     name,
     owner: r.owner,
-    branch: r.branch,
+    branch,
     project: r.project,
     releaseBranch: r.releaseBranch,
     policy,
@@ -270,6 +352,144 @@ export async function verifyRepoCreateProof(
   })
   if (sigCheck.status !== 'valid') {
     throw new HttpError(403, `repo-create signature invalid: ${sigCheck.reason ?? sigCheck.status}`)
+  }
+  return {
+    record,
+    proof: {
+      recordBytesBase64: parsed.recordBytesBase64,
+      signer: {
+        key: normalizedKey,
+        keylog: parsed.signer.keylog,
+        signature: parsed.signer.signature,
+      },
+    },
+  }
+}
+
+export async function decodeRepoBranchRecord(
+  bytes: Uint8Array,
+  expectedOrigin: string | null,
+  now: Date,
+  maxClockSkewMs: number | null,
+): Promise<RepoBranchRecord> {
+  let raw: unknown
+  try {
+    raw = decodeRecord(bytes)
+  } catch (error) {
+    throw new HttpError(400, error instanceof Error ? error.message : 'Invalid repo-branch canonical record.')
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new HttpError(400, 'repo-branch record must be a canonical map.')
+  }
+  const r = raw as Record<string, unknown>
+  const expectedKeys = ['v', 'kind', 'node', 'issued', 'repo', 'owner', 'branch', 'project', 'releaseBranch', 'policy']
+  if (Object.keys(r).length !== expectedKeys.length || !expectedKeys.every((k) => Object.hasOwn(r, k))) {
+    throw new HttpError(400, 'repo-branch record must contain exact required fields.')
+  }
+  if (r.v !== 1 || r.kind !== 'repo-branch') {
+    throw new HttpError(400, 'Expected v:1 and kind:"repo-branch".')
+  }
+  if (typeof r.node !== 'string') {
+    throw new HttpError(400, 'Missing node origin in repo-branch record.')
+  }
+  let normalizedNode: string
+  try {
+    normalizedNode = normalizeNodeOrigin(r.node)
+  } catch {
+    throw new HttpError(400, 'Invalid node origin in repo-branch record.')
+  }
+  if (expectedOrigin !== null && normalizedNode !== expectedOrigin) {
+    throw new HttpError(403, `repo-branch record is bound to another node (expected ${expectedOrigin}).`)
+  }
+  if (typeof r.issued !== 'string' || !ISO_TIME_RE.test(r.issued) || !Number.isFinite(Date.parse(r.issued))) {
+    throw new HttpError(400, 'Invalid ISO-8601 issued timestamp in repo-branch record.')
+  }
+  if (maxClockSkewMs !== null && Math.abs(now.getTime() - Date.parse(r.issued)) > maxClockSkewMs) {
+    throw new HttpError(400, 'repo-branch record timestamp is outside the accepted clock skew window.')
+  }
+  if (typeof r.repo !== 'string') throw new HttpError(400, 'Missing repository name in repo-branch record.')
+  const repo = validateRepoName(r.repo)
+  if (typeof r.owner !== 'string' || !PERSON_ID_RE.test(r.owner)) {
+    throw new HttpError(400, 'Invalid owner person ID in repo-branch record.')
+  }
+  if (typeof r.branch !== 'string') {
+    throw new HttpError(400, 'Invalid Git branch name in repo-branch record.')
+  }
+  const branch = validateGitBranchName(r.branch)
+  if (typeof r.project !== 'string' || !r.project.length || r.project.length > 256) {
+    throw new HttpError(400, 'Invalid project ID in repo-branch record.')
+  }
+  if (typeof r.releaseBranch !== 'string' || !r.releaseBranch.length || r.releaseBranch.length > 256) {
+    throw new HttpError(400, 'Invalid releaseBranch ID in repo-branch record.')
+  }
+  const policy = await parseAndVerifyPolicy(r.policy)
+  return {
+    v: 1,
+    kind: 'repo-branch',
+    node: normalizedNode,
+    issued: r.issued,
+    repo,
+    owner: r.owner,
+    branch,
+    project: r.project,
+    releaseBranch: r.releaseBranch,
+    policy,
+  }
+}
+
+/**
+ * Cryptographically verifies an owner-signed `xpscapes-repo-branch@1` proof authorizing an additional
+ * branch (with its own Git ref ownership, release project/branch, and policy) inside a multi-branch repo.
+ */
+export async function verifyRepoBranchProof(
+  rawProof: unknown,
+  options: {
+    expectedRepo: string
+    allowedRootOwners: readonly string[]
+    expectedOrigin: string | null
+    now: Date
+    maxClockSkewMs: number | null
+    verifyOwner: (person: string) => Promise<{ state: LogState } | null>
+  },
+): Promise<{ record: RepoBranchRecord; proof: RepoBranchProof }> {
+  const parsed = parseRawRepoCreateProof(rawProof)
+  const record = await decodeRepoBranchRecord(
+    parsed.recordBytes,
+    options.expectedOrigin,
+    options.now,
+    options.maxClockSkewMs,
+  )
+  if (record.repo !== options.expectedRepo) {
+    throw new HttpError(403, `repo-branch record targets ${record.repo}, expected ${options.expectedRepo}.`)
+  }
+  if (!options.allowedRootOwners.includes(record.owner)) {
+    throw new HttpError(403, 'Only a root repository policy owner may add branches.')
+  }
+  const ownerVerified = await options.verifyOwner(record.owner)
+  if (!ownerVerified) {
+    throw new HttpError(403, 'Repository owner identity is not registered on this node.')
+  }
+  let normalizedKey: string
+  try {
+    normalizedKey = keyLine(parsed.signer.key)
+  } catch {
+    throw new HttpError(400, 'Invalid signer public key format.')
+  }
+  const stmtId = await recordId('stmt1', parsed.recordBytes)
+  const deviceCheck = signerAt(ownerVerified.state, parsed.signer.keylog, normalizedKey, stmtId)
+  if (deviceCheck.status !== 'valid') {
+    throw new HttpError(403, `Signer device rejected: ${deviceCheck.reason}`)
+  }
+  assertHumanHardwareDevice(ownerVerified.state, parsed.signer.keylog, normalizedKey)
+  const sigCheck = await verifySignature(parsed.signer.signature, parsed.recordBytes, {
+    namespace: REPO_BRANCH_NAMESPACE,
+    key: readPublicKey(normalizedKey).blob,
+    application: XPSCAPES_APPLICATIONS,
+    present: true,
+    verified: true,
+  })
+  if (sigCheck.status !== 'valid') {
+    throw new HttpError(403, `repo-branch signature invalid: ${sigCheck.reason ?? sigCheck.status}`)
   }
   return {
     record,

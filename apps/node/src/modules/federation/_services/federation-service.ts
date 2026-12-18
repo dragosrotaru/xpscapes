@@ -8,16 +8,20 @@ import type { IdentitiesService } from '../../identities/_services/identities-se
 import { validateHex64, type WireProof } from '../../releases/_domain/release-record.ts'
 import type { ReleasesService } from '../../releases/_services/releases-service.ts'
 import {
+  allRepoBranches,
   parseAndVerifyPolicy,
   validateRepoName,
+  verifyRepoBranchProof,
   verifyRepoCreateProof,
+  type RepoBranchProof,
   type RepoCreateProof,
+  type StoredBranchSpec,
   type StoredRepoMeta,
 } from '../../repos/_domain/policy.ts'
 import type { ReposRepo } from '../../repos/_repo/repos-repo.ts'
 import type { ReposService } from '../../repos/_services/repos-service.ts'
 
-function runGitAsync(args: string[]): Promise<void> {
+function runGitAsync(args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn('git', args, {
       env: {
@@ -27,13 +31,17 @@ function runGitAsync(args: string[]): Promise<void> {
         GIT_TERMINAL_PROMPT: '0',
       },
     })
+    let stdout = ''
     let stderr = ''
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdout += chunk.toString('utf8')
+    })
     child.stderr.on('data', (chunk: Buffer) => {
       stderr += chunk.toString('utf8')
     })
     child.on('error', reject)
     child.on('close', (code) => {
-      if (code === 0) resolve()
+      if (code === 0) resolve(stdout)
       else reject(new Error(`git ${args.join(' ')} failed (${code}): ${stderr.trim()}`))
     })
   })
@@ -61,6 +69,15 @@ type RemoteReleaseRow = {
   readonly manifestHex: string
 }
 
+type RemoteBranchSpec = {
+  branch?: string
+  project?: string
+  releaseBranch?: string
+  policy?: unknown
+  addedAt?: string
+  proof?: RepoBranchProof
+}
+
 type RemoteRepoMeta = {
   owner?: string
   branch?: string
@@ -69,6 +86,7 @@ type RemoteRepoMeta = {
   policy?: unknown
   createdAt?: string
   creationProof?: RepoCreateProof
+  branches?: readonly RemoteBranchSpec[]
 }
 
 /**
@@ -112,11 +130,16 @@ export class FederationService {
     cleanPeer: string,
     cleanRepo: string,
     afterSequence: number | null,
+    branch?: string,
   ): Promise<RemoteReleaseRow[]> {
     const collected: RemoteReleaseRow[] = []
     let cursor: number | null = afterSequence
+    const branchPart = branch ? `&branch=${encodeURIComponent(branch)}` : ''
     for (let page = 0; page < 1000; page += 1) {
-      const qs = cursor !== null ? `?limit=100&cursor=${encodeURIComponent(String(cursor))}` : '?limit=100'
+      const qs =
+        cursor !== null
+          ? `?limit=100&cursor=${encodeURIComponent(String(cursor))}${branchPart}`
+          : `?limit=100${branchPart}`
       const res = await fetch(`${cleanPeer}/api/v1/repos/${encodeURIComponent(cleanRepo)}/releases${qs}`)
       if (!res.ok) {
         throw new HttpError(502, `Peer ${cleanPeer} returned ${res.status} for releases of ${cleanRepo}.`)
@@ -232,52 +255,134 @@ export class FederationService {
       this.reposRepo.save(meta)
     }
 
-    // 4. Mirror Git commits from the peer's public dumb-HTTP mirror into our local bare repo + static mirror.
-    const localMeta = this.repos.get(cleanRepo)!
+    // 3b. Cryptographically verify and apply any additional branches (`xpscapes-repo-branch@1`).
+    let localMeta = this.repos.get(cleanRepo)!
+    const seenOwnerIds = new Set(ownerIdentities.map((o) => o.person))
+    for (const remoteBranch of remote.branches ?? []) {
+      if (!remoteBranch || typeof remoteBranch !== 'object' || !remoteBranch.proof) {
+        throw new HttpError(502, `Peer ${cleanPeer} advertised an unsigned branch on ${cleanRepo}.`)
+      }
+      const branchPolicy = await parseAndVerifyPolicy(remoteBranch.policy)
+      for (const owner of branchPolicy.owners) {
+        if (seenOwnerIds.has(owner)) continue
+        const idRes = await fetch(`${cleanPeer}/api/v1/identities/${encodeURIComponent(owner)}`)
+        if (!idRes.ok) {
+          throw new HttpError(502, `Peer missing identity key log for branch policy owner ${owner}.`)
+        }
+        const idJson = (await idRes.json()) as { log?: WireSignedEntry[]; vaultKeyBinding?: unknown }
+        const saved = await this.identities.register({
+          log: idJson.log,
+          ...(idJson.vaultKeyBinding ? { vaultKeyBinding: idJson.vaultKeyBinding } : {}),
+        })
+        ownerIdentities.push(saved.identity)
+        seenOwnerIds.add(owner)
+      }
+      const verifiedBranch = await verifyRepoBranchProof(remoteBranch.proof, {
+        expectedRepo: cleanRepo,
+        allowedRootOwners: localMeta.policy.owners,
+        expectedOrigin: null,
+        now: new Date(),
+        maxClockSkewMs: null,
+        verifyOwner: (person) => this.identities.verifyStored(person),
+      })
+      const br = verifiedBranch.record
+      if (
+        br.branch !== remoteBranch.branch ||
+        br.project !== remoteBranch.project ||
+        br.releaseBranch !== remoteBranch.releaseBranch ||
+        br.policy.id !== branchPolicy.id
+      ) {
+        throw new HttpError(502, `Peer ${cleanPeer} branch metadata conflicts with signed repo-branch proof.`)
+      }
+      const spec: StoredBranchSpec = {
+        branch: br.branch,
+        project: br.project,
+        releaseBranch: br.releaseBranch,
+        policy: br.policy,
+        addedAt: remoteBranch.addedAt ?? br.issued,
+        proof: verifiedBranch.proof,
+      }
+      localMeta = this.repos.applyMirroredBranch(localMeta, spec)
+    }
+
+    // 4. Mirror Git commits for EVERY authorized branch from the peer's public dumb-HTTP mirror.
     const bareDir = this.repos.barePath(localMeta)
     const mirrorTarget = join(this.reposRepo.mirrorsDir, localMeta.repoFile)
     const peerMirrorUrl = `${cleanPeer}/mirrors/${localMeta.repoFile}`
-    await runGitAsync([
-      '-C',
-      bareDir,
-      '-c',
-      'http.followRedirects=false',
-      'fetch',
-      '--quiet',
-      peerMirrorUrl,
-      `+refs/heads/${localMeta.branch}:refs/heads/${localMeta.branch}`,
-    ])
+    const branchTargets = allRepoBranches(localMeta)
+    if (branchTargets.length === 1) {
+      await runGitAsync([
+        '-C',
+        bareDir,
+        '-c',
+        'http.followRedirects=false',
+        'fetch',
+        '--quiet',
+        peerMirrorUrl,
+        `+refs/heads/${localMeta.branch}:refs/heads/${localMeta.branch}`,
+      ])
+    } else {
+      const lsOut = await runGitAsync(['-c', 'http.followRedirects=false', 'ls-remote', '--heads', peerMirrorUrl])
+      const remoteHeads = new Set(
+        lsOut
+          .split('\n')
+          .map((line) => line.trim().split(/\s+/)[1] ?? '')
+          .filter(Boolean),
+      )
+      const refspecs = branchTargets
+        .map((t) => `refs/heads/${t.branch}`)
+        .filter((ref) => remoteHeads.has(ref))
+        .map((ref) => `+${ref}:${ref}`)
+      if (refspecs.length > 0) {
+        await runGitAsync([
+          '-C',
+          bareDir,
+          '-c',
+          'http.followRedirects=false',
+          'fetch',
+          '--quiet',
+          peerMirrorUrl,
+          ...refspecs,
+        ])
+      }
+    }
     if (existsSync(bareDir)) {
       mirror(bareDir, mirrorTarget)
     }
 
-    // 5. Paginate & cryptographically re-verify EVERY release strictly via canonical artifact URLs.
-    const initialLocal = this.releases.getIndex(cleanRepo)
-    const startAfter = initialLocal.latest ? initialLocal.latest.sequence - 1 : null
-    const remoteReleases = await this.fetchRemoteReleasesAfter(cleanPeer, cleanRepo, startAfter)
+    // 5. Paginate & cryptographically re-verify EVERY release per branch strictly via canonical artifact URLs.
     let syncedReleases = 0
-    for (const rel of remoteReleases) {
-      const localIndex = this.releases.getIndex(cleanRepo)
-      if (localIndex.latest && rel.sequence <= localIndex.latest.sequence) {
-        if (rel.sequence === localIndex.latest.sequence && rel.id !== localIndex.latest.id) {
-          throw new HttpError(409, `Peer release conflict at sequence ${rel.sequence} for ${cleanRepo}.`)
+    for (const target of branchTargets) {
+      const branchQuery = branchTargets.length > 1 ? target.releaseBranch : undefined
+      const initialLocal = this.releases.getIndex(cleanRepo, branchQuery ? { branch: branchQuery } : undefined)
+      const startAfter = initialLocal.latest ? initialLocal.latest.sequence - 1 : null
+      const remoteReleases = await this.fetchRemoteReleasesAfter(cleanPeer, cleanRepo, startAfter, branchQuery)
+      for (const rel of remoteReleases) {
+        const localIndex = this.releases.getIndex(cleanRepo, branchQuery ? { branch: branchQuery } : undefined)
+        if (localIndex.latest && rel.sequence <= localIndex.latest.sequence) {
+          if (rel.sequence === localIndex.latest.sequence && rel.id !== localIndex.latest.id) {
+            throw new HttpError(
+              409,
+              `Peer release conflict at sequence ${rel.sequence} for ${cleanRepo} (${target.releaseBranch}).`,
+            )
+          }
+          continue
         }
-        continue
+        const hex = validateHex64(rel.releaseHex, 'releaseHex')
+        const scapeUrl = `${cleanPeer}/api/v1/repos/${encodeURIComponent(cleanRepo)}/scapes/${hex}.scape`
+        const proofUrl = `${cleanPeer}/api/v1/repos/${encodeURIComponent(cleanRepo)}/proofs/${hex}.proof.json`
+        const [scapeRes, proofRes] = await Promise.all([fetch(scapeUrl), fetch(proofUrl)])
+        if (!scapeRes.ok || !proofRes.ok) {
+          throw new HttpError(502, `Peer failed to serve release ${rel.id} artifacts.`)
+        }
+        const scapeBytes = new Uint8Array(await scapeRes.arrayBuffer())
+        const proof = (await proofRes.json()) as WireProof
+        await this.releases.publish(cleanRepo, {
+          proof,
+          packageBase64: encodeBase64(scapeBytes),
+        })
+        syncedReleases += 1
       }
-      const hex = validateHex64(rel.releaseHex, 'releaseHex')
-      const scapeUrl = `${cleanPeer}/api/v1/repos/${encodeURIComponent(cleanRepo)}/scapes/${hex}.scape`
-      const proofUrl = `${cleanPeer}/api/v1/repos/${encodeURIComponent(cleanRepo)}/proofs/${hex}.proof.json`
-      const [scapeRes, proofRes] = await Promise.all([fetch(scapeUrl), fetch(proofUrl)])
-      if (!scapeRes.ok || !proofRes.ok) {
-        throw new HttpError(502, `Peer failed to serve release ${rel.id} artifacts.`)
-      }
-      const scapeBytes = new Uint8Array(await scapeRes.arrayBuffer())
-      const proof = (await proofRes.json()) as WireProof
-      await this.releases.publish(cleanRepo, {
-        proof,
-        packageBase64: encodeBase64(scapeBytes),
-      })
-      syncedReleases += 1
     }
 
     const finalIndex = this.releases.getIndex(cleanRepo)

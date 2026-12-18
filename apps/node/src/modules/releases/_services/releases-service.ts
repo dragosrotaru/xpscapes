@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { createWriteStream, readFileSync, renameSync, rmSync } from 'node:fs'
 import type { IncomingMessage } from 'node:http'
 import type { LogState } from '@xpscapes/protocol/keylog'
+import type { OwnerPolicy } from '@xpscapes/protocol/release'
 import { verifyRelease } from '@xpscapes/protocol/release'
 import { unpack } from '@xpscapes/scape-core/package'
 import { header } from '@xpscapes/scape-core/scape/header'
@@ -10,7 +11,7 @@ import { decodeBase64Strict, HttpError } from '../../../lib/http.ts'
 import type { ExpressionsService } from '../../expressions/_services/expressions-service.ts'
 import type { WireSignedEntry } from '../../identities/_domain/identity.ts'
 import type { IdentitiesService } from '../../identities/_services/identities-service.ts'
-import type { StoredRepoMeta } from '../../repos/_domain/policy.ts'
+import { allRepoBranches, type RepoBranchTarget, type StoredRepoMeta } from '../../repos/_domain/policy.ts'
 import type { ReposService } from '../../repos/_services/repos-service.ts'
 import {
   buildPreviewTrustObject,
@@ -57,7 +58,7 @@ export class ReleasesService {
 
   getIndex(
     repoName: string,
-    pagination?: { limit?: number; cursor?: number },
+    pagination?: { limit?: number; cursor?: number; branch?: string },
   ): StoredRepoReleases & {
     readonly total: number
     readonly nextCursor: number | null
@@ -65,22 +66,35 @@ export class ReleasesService {
     const meta = this.repos.get(repoName)
     if (!meta) throw new HttpError(404, `Repository ${repoName} not found.`)
     const full = this.repo.getIndex(meta.name)
-    const total = full.releases.length
+    const branchFilter = pagination?.branch
+    const scopedReleases = branchFilter
+      ? full.releases.filter(
+          (r) => (r.releaseBranch ?? meta.releaseBranch) === branchFilter || (r.branch ?? meta.branch) === branchFilter,
+        )
+      : full.releases
+    const scopedLatest = branchFilter ? (scopedReleases.at(-1) ?? null) : full.latest
+    const total = scopedReleases.length
     if (!pagination || (pagination.limit === undefined && pagination.cursor === undefined)) {
-      return { ...full, total, nextCursor: null }
+      return {
+        repo: full.repo,
+        latest: scopedLatest,
+        releases: scopedReleases,
+        total,
+        nextCursor: null,
+      }
     }
     const limit = Math.min(200, Math.max(1, Math.floor(pagination.limit ?? 50)))
     const cursor = pagination.cursor
     const filtered =
       cursor !== undefined && Number.isSafeInteger(cursor)
-        ? full.releases.filter((r) => r.sequence > cursor)
-        : full.releases
+        ? scopedReleases.filter((r) => r.sequence > cursor)
+        : scopedReleases
     const page = filtered.slice(0, limit)
     const hasMore = filtered.length > page.length
     const nextCursor = hasMore && page.length > 0 ? page.at(-1)!.sequence : null
     return {
       repo: full.repo,
-      latest: full.latest,
+      latest: scopedLatest,
       releases: page,
       total,
       nextCursor,
@@ -117,13 +131,13 @@ export class ReleasesService {
     return this.repo.readArtifact(this.repo.releaseTrustPath(repoName, releaseHex))
   }
 
-  private async loadOwnerLogs(meta: StoredRepoMeta): Promise<{
+  private async loadPolicyOwnerLogs(policy: OwnerPolicy): Promise<{
     logs: Map<string, LogState>
     wireLogs: (readonly WireSignedEntry[])[]
   }> {
     const logs = new Map<string, LogState>()
     const wireLogs: (readonly WireSignedEntry[])[] = []
-    for (const owner of meta.policy.owners) {
+    for (const owner of policy.owners) {
       const verified = await this.identities.verifyStored(owner)
       if (!verified) {
         throw new HttpError(500, `Stored identity for policy owner ${owner} is missing.`)
@@ -138,30 +152,76 @@ export class ReleasesService {
     meta: StoredRepoMeta,
     parsed: ParsedProof,
     expectedManifest?: string,
-    checkpoint?: { id: string; sequence: number },
+    resolveCheckpoint?: (target: RepoBranchTarget) => { id: string; sequence: number } | undefined,
   ) {
-    // Strict verify-before-parse: verify signatures over raw bytes against stored policy FIRST.
-    const { logs, wireLogs } = await this.loadOwnerLogs(meta)
-    const check = await verifyRelease(parsed.recordBytes, parsed.signatures, {
-      logs,
-      policy: meta.policy,
-      checkpoint,
-      expected: expectedManifest ? { manifest: expectedManifest } : undefined,
-    })
-    if (check.status !== 'verified' || !check.id || !check.manifest) {
-      throw new HttpError(403, `Release verification failed (${check.status}): ${check.reason ?? 'incomplete proof'}`)
+    // Strict verify-before-parse: verify signatures over raw bytes against stored policies FIRST.
+    const branches = allRepoBranches(meta)
+    const uniquePolicies = new Map<string, OwnerPolicy>()
+    for (const target of branches) {
+      if (!uniquePolicies.has(target.policy.id)) {
+        uniquePolicies.set(target.policy.id, target.policy)
+      }
     }
-    const claim = decodeVerifiedRelease(parsed.recordBytes)
-    if (claim.project !== meta.project || claim.branch !== meta.releaseBranch) {
+
+    let matchedPolicy: OwnerPolicy | null = null
+    let matchedLogs: Map<string, LogState> | null = null
+    let matchedWireLogs: (readonly WireSignedEntry[])[] | null = null
+    let baseCheck: Awaited<ReturnType<typeof verifyRelease>> | null = null
+
+    for (const policy of uniquePolicies.values()) {
+      const { logs, wireLogs } = await this.loadPolicyOwnerLogs(policy)
+      const check = await verifyRelease(parsed.recordBytes, parsed.signatures, {
+        logs,
+        policy,
+        expected: expectedManifest ? { manifest: expectedManifest } : undefined,
+      })
+      baseCheck = check
+      if (check.status === 'verified' && check.id && check.manifest) {
+        matchedPolicy = policy
+        matchedLogs = logs
+        matchedWireLogs = wireLogs
+        break
+      }
+    }
+
+    if (!matchedPolicy || !matchedLogs || !matchedWireLogs || !baseCheck || baseCheck.status !== 'verified') {
       throw new HttpError(
         403,
-        `Release project/branch mismatch: repository pins ${meta.project} / ${meta.releaseBranch}.`,
+        `Release verification failed (${baseCheck?.status ?? 'invalid'}): ${baseCheck?.reason ?? 'incomplete proof'}`,
       )
     }
-    if (claim.policyVersion !== meta.policy.version) {
+
+    const claim = decodeVerifiedRelease(parsed.recordBytes)
+    const target = branches.find(
+      (b) => b.policy.id === matchedPolicy.id && b.project === claim.project && b.releaseBranch === claim.branch,
+    )
+    if (!target) {
+      throw new HttpError(
+        403,
+        `Release project/branch mismatch: ${claim.project} / ${claim.branch} is not authorized on repository ${meta.name}.`,
+      )
+    }
+    if (claim.policyVersion !== target.policy.version) {
       throw new HttpError(403, 'Release policyVersion does not match the pinned repository policy.')
     }
-    return { check, claim, wireLogs }
+
+    const checkpoint = resolveCheckpoint ? resolveCheckpoint(target) : undefined
+    let finalCheck = baseCheck
+    if (checkpoint) {
+      finalCheck = await verifyRelease(parsed.recordBytes, parsed.signatures, {
+        logs: matchedLogs,
+        policy: target.policy,
+        checkpoint,
+        expected: expectedManifest ? { manifest: expectedManifest } : undefined,
+      })
+      if (finalCheck.status !== 'verified' || !finalCheck.id || !finalCheck.manifest) {
+        throw new HttpError(
+          403,
+          `Release verification failed (${finalCheck.status}): ${finalCheck.reason ?? 'incomplete proof'}`,
+        )
+      }
+    }
+    return { check: finalCheck, claim, wireLogs: matchedWireLogs, target, checkpoint }
   }
 
   /**
@@ -194,7 +254,11 @@ export class ReleasesService {
     return { upload, manifest, manifestHex, expiresAt: new Date(expiresAt).toISOString() }
   }
 
-  private verifyCommitReachable(meta: StoredRepoMeta, commit: { algorithm: 'sha1' | 'sha256'; id: string }): void {
+  private verifyCommitReachable(
+    meta: StoredRepoMeta,
+    commit: { algorithm: 'sha1' | 'sha256'; id: string },
+    gitBranch: string,
+  ): void {
     const bareDir = this.repos.barePath(meta)
     const fmt = spawnSync('git', ['-C', bareDir, 'config', '--get', 'extensions.objectformat'], {
       encoding: 'utf8',
@@ -206,7 +270,7 @@ export class ReleasesService {
         `Release commit algorithm (${commit.algorithm}) does not match repository object format (${repoAlgorithm}).`,
       )
     }
-    const branchRef = `refs/heads/${meta.branch}`
+    const branchRef = `refs/heads/${gitBranch}`
     const reachable = spawnSync('git', ['-C', bareDir, 'merge-base', '--is-ancestor', commit.id, branchRef], {
       encoding: 'utf8',
     })
@@ -344,22 +408,33 @@ export class ReleasesService {
     const obj = body as Record<string, unknown>
     const parsedProof = parseWireProof(obj.proof)
     const index = this.repo.getIndex(meta.name)
-    const checkpoint = index.latest ? { id: index.latest.id, sequence: index.latest.sequence } : undefined
+    let branchLatest: StoredReleaseEntry | null = null
 
-    const { check, claim, wireLogs } = await this.verifyProofAgainstStoredPolicy(
+    const { check, claim, wireLogs, target, checkpoint } = await this.verifyProofAgainstStoredPolicy(
       meta,
       parsedProof,
       undefined,
-      checkpoint,
+      (resolvedTarget) => {
+        const branchReleases = index.releases.filter(
+          (r) =>
+            (r.releaseBranch ?? meta.releaseBranch) === resolvedTarget.releaseBranch &&
+            (r.project ?? meta.project) === resolvedTarget.project,
+        )
+        branchLatest = branchReleases.at(-1) ?? null
+        return branchLatest ? { id: branchLatest.id, sequence: branchLatest.sequence } : undefined
+      },
     )
 
     // Strict freshness: accept ONLY first (no checkpoint, seq 0, prev null), next, or same (idempotent 200).
     if (!checkpoint) {
       if (claim.sequence !== 0 || claim.previous !== null) {
-        throw new HttpError(409, 'First release for a repository must have sequence 0 and previous null.')
+        throw new HttpError(
+          409,
+          `First release for branch ${target.releaseBranch} must have sequence 0 and previous null.`,
+        )
       }
     } else if (check.freshness === 'same') {
-      return { status: 200, release: index.latest! }
+      return { status: 200, release: branchLatest! }
     } else if (check.freshness !== 'next') {
       throw new HttpError(
         409,
@@ -367,7 +442,7 @@ export class ReleasesService {
       )
     }
 
-    this.verifyCommitReachable(meta, claim.commit)
+    this.verifyCommitReachable(meta, claim.commit, target.branch)
 
     const manifestHex = check.manifest!.slice('sha256:'.length)
     let packageBytes: Uint8Array<ArrayBuffer>
@@ -402,9 +477,9 @@ export class ReleasesService {
     }
     const releaseHex = check.id!.slice('stmt1:'.length)
     const trust = buildPreviewTrustObject({
-      project: meta.project,
-      branch: meta.releaseBranch,
-      policy: meta.policy,
+      project: target.project,
+      branch: target.releaseBranch,
+      policy: target.policy,
       ownerLogs: wireLogs,
     })
 
@@ -422,8 +497,8 @@ export class ReleasesService {
       releaseId: check.id!,
       sequence: claim.sequence,
       repoName: meta.name,
-      project: meta.project,
-      branch: meta.releaseBranch,
+      project: target.project,
+      branch: target.releaseBranch,
     })
 
     const entry: StoredReleaseEntry = {
@@ -431,6 +506,9 @@ export class ReleasesService {
       releaseHex,
       sequence: claim.sequence,
       previous: claim.previous,
+      branch: target.branch,
+      releaseBranch: target.releaseBranch,
+      project: target.project,
       manifest: check.manifest!,
       manifestHex,
       commit: claim.commit,
@@ -443,9 +521,10 @@ export class ReleasesService {
       publishedAt: new Date().toISOString(),
     }
 
+    const nextLatest = target.isPrimary || !index.latest ? entry : index.latest
     this.repo.saveIndex({
       repo: meta.name,
-      latest: entry,
+      latest: nextLatest,
       releases: [...index.releases, entry],
     })
 

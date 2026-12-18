@@ -1,6 +1,7 @@
 import type { ExpressionsService } from '../../expressions/_services/expressions-service.ts'
 import type { IdentitiesService } from '../../identities/_services/identities-service.ts'
 import type { ReleasesService } from '../../releases/_services/releases-service.ts'
+import { allRepoBranches } from '../../repos/_domain/policy.ts'
 import type { ReposService } from '../../repos/_services/repos-service.ts'
 
 export class CatalogService {
@@ -26,18 +27,22 @@ export class CatalogService {
     const items = this.repos.list().map((meta) => {
       const relIndex = this.releases.getIndex(meta.name)
       const latest = relIndex.latest
+      const branchTargets = allRepoBranches(meta)
       for (const rel of relIndex.releases) {
+        const relProject = rel.project ?? meta.project
+        const relBranch = rel.releaseBranch ?? meta.releaseBranch
+        const target = branchTargets.find((b) => b.project === relProject && b.releaseBranch === relBranch)
         flatReleases.push({
           repo: meta.repoFile,
-          project: meta.project,
-          branch: meta.releaseBranch,
+          project: relProject,
+          branch: relBranch,
           sequence: rel.sequence,
           id: rel.id,
           manifest: rel.manifest,
           commit: rel.commit,
           title: rel.title,
           publishedAt: rel.publishedAt,
-          policy: meta.policy.id,
+          policy: target?.policy.id ?? meta.policy.id,
           packageUrl: `/api/v1/repos/${meta.repoFile}/packages/${rel.manifestHex}.scape`,
           proofUrl: `/api/v1/repos/${meta.repoFile}/proofs/${rel.releaseHex}.proof.json`,
           trustUrl: `/api/v1/repos/${meta.repoFile}/trust/${rel.releaseHex}.trust.json`,
@@ -52,6 +57,13 @@ export class CatalogService {
         project: meta.project,
         releaseBranch: meta.releaseBranch,
         policyId: meta.policy.id,
+        branches: branchTargets.map((b) => ({
+          branch: b.branch,
+          project: b.project,
+          releaseBranch: b.releaseBranch,
+          policyId: b.policy.id,
+          isPrimary: b.isPrimary,
+        })),
         gitUrl: `/git/${meta.repoFile}`,
         mirrorUrl: `/mirrors/${meta.repoFile}`,
         createdAt: meta.createdAt,
