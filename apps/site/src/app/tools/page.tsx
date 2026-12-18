@@ -101,6 +101,32 @@ export default function Tools() {
               if you have the project files.
             </p>
           )}
+          <h3>Check a CLI archive offline</h3>
+          <p>
+            Save the checker on a device you trust. Open the file in Chrome with the network off. Choose your{' '}
+            <code>.tgz</code> file and enter a SHA-256 checksum you got separately. The checker compares the bytes
+            without running the program.
+          </p>
+          <a className="button glass" href="/verify.html" download="verify.html">
+            Download offline checker <Icon name="download" size={18} />
+          </a>
+          <a className="text-link" href="/verify.html">
+            Open checker
+          </a>
+          <details>
+            <summary>What do owner signatures prove?</summary>
+            <p>
+              A checksum can tell you if a file changed. A signed release also tells you whether the owners you trust
+              approved those bytes. The current website build comes with a checksum. It has no published owner
+              signatures yet.
+            </p>
+            <p>
+              For a signed CLI release, choose <strong>Owner signatures</strong> in the checker. Add the description
+              package, proof and your trust file. Confirm the owner policy ID directly with the maintainers before you
+              enter it. An old copy can still have valid signatures. Keep your last accepted release in the trust file
+              to catch older copies.
+            </p>
+          </details>
           <details id="live-mcp">
             <summary>Edit a live Scape with your AI</summary>
             <p>

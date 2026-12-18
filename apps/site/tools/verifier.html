@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="__POLICY__" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Check a CLI download · XP Scapes</title>
+    <style>
+      __STYLE__
+    </style>
+  </head>
+  <body>
+    <main>
+      <header><strong>XP Scapes</strong> <span>Offline tools / 01</span></header>
+      <h1>Check a CLI download<span>.</span></h1>
+      <p>
+        Choose the archive before you install it. This page reads the files on your device. It never unpacks the archive
+        or connects to a server.
+      </p>
+      <noscript>Enable JavaScript to check files in this browser.</noscript>
+      <section>
+        <h2>01 / Choose the file</h2>
+        <label>CLI archive (.tgz)<input id="archive" type="file" accept=".tgz" /></label>
+      </section>
+      <section>
+        <h2>02 / Choose what to check</h2>
+        <fieldset>
+          <legend>Verification method</legend>
+          <label><input type="radio" name="method" id="bytes" checked /> File checksum</label>
+          <label><input type="radio" name="method" id="signature" /> Owner signatures</label>
+        </fieldset>
+        <div id="checksum">
+          <p>
+            A checksum is a fingerprint of the bytes. Ask someone you trust for the expected SHA-256. A match alone
+            cannot tell you who made the file.
+          </p>
+          <label
+            >Expected SHA-256
+            <input
+              type="text"
+              id="digest"
+              autocapitalize="off"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="64 hexadecimal digits"
+              maxlength="96"
+            />
+          </label>
+        </div>
+        <div id="approval" hidden>
+          <p>
+            Get the signed description and proof with the release. Bring a current trust file with the owners’ key
+            history. Confirm the policy ID with the maintainers through a separate channel. This page has no built-in
+            list of owners.
+          </p>
+          <div class="files">
+            <label>Description (.scape)<input type="file" id="description" accept=".scape" /></label>
+            <label>Proof (.json)<input type="file" id="proof" accept=".json" /></label>
+            <label>Trust file (.json)<input type="file" id="trust" accept=".json" /></label>
+          </div>
+          <label
+            >Expected owner policy ID
+            <input
+              type="text"
+              id="pin"
+              autocapitalize="off"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="policy1:…"
+              maxlength="96"
+            />
+          </label>
+        </div>
+        <button type="button" id="check">Compare checksum</button>
+      </section>
+      <section id="result" aria-live="polite" aria-atomic="true" hidden>
+        <h2 id="verdict"></h2>
+        <p id="note"></p>
+        <dl id="details"></dl>
+      </section>
+      <footer>XP Scapes / Creator CLI · Maximum archive size 256 MiB</footer>
+    </main>
+    <script>
+      __CODE__
+    </script>
+  </body>
+</html>

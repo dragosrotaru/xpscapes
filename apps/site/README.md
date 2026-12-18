@@ -17,6 +17,16 @@ Open `http://localhost:3000`. For local links from an MCP client, run `pnpm --di
 
 The guide offers three downloads for a signature check. The package contains the original Iris files. The proof contains a test signature. The trust file contains the expected owners, keys and approval rules. Use [the sample](src/modules/docs/_domain/sample.json) only for this exercise. The introduction example assumes the signatures and dates are valid. The [tests](src/modules/docs/_domain/evidence.test.mjs) cover edits, branch mismatch, rollback, mutual permission and exclusions. The MCP examples on `/tools` cover both packages and Mirage drafts.
 
+## Check the CLI offline
+
+The build creates `/verify.html` for [Tools](src/app/tools/page.tsx). Save it on a trusted device and open it in Chrome without a connection. The page loads its own styles and script. It reads the archive bytes without unpacking them. Its content security policy blocks network requests. The [build](tools/verifier.mjs) puts a hash of each inline resource in the policy.
+
+**File checksum** compares a local archive with an expected SHA-256 digest. A digest from the same website can help detect damage in transit. Check it through another trusted channel if you are concerned about the site itself.
+
+**Owner signatures** also takes an independently confirmed `policy1:` ID, a current trust file, a release proof and a description package. The checker accepts `software:xpscapes-cli` on branch `main`. It checks the release through the same `openRelease` function as Explorer. It then checks `statements/software.json` inside the signed package. The [software reader](../../packages/protocol/src/modules/release/_domain/software.ts) binds the product and sequence to that release. The archive stays separate. Its filename, size and SHA-256 must all match the signed description. The checker accepts archives up to 256 MiB, packages up to 4 MiB and proof and trust files up to 2 MiB each.
+
+The website publishes a build checksum. It does not provide a signed CLI release or a trusted owner list yet. A valid offline check says which bytes the supplied owners approved. It cannot discover newer key removals or releases. Keep a current trust file with a checkpoint.
+
 ## Explorer
 
 Open [Explorer](src/app/explore/page.tsx) at `/explore`. Choose a local package, the Iris example or a release from a node. The browser reads a selected file in a worker. Only the player runs a Scape. Choose **New Scape** to write a page or start a Pal 2 package with a title. The editor can add and change Pal entries, change numeric controls or page text, and add a public idea. It checks syntax and links in the affected entries. Use the player to check the result. Raw edits keep the existing header and feature declarations. A browser draft has no Git history until you bring it into a project. Each review uses one copy of the package. Closing the tab discards changes you did not download.
@@ -111,6 +121,6 @@ The Vercel project needs Root Directory `apps/site` and access to source files o
 
 The desktop link needs both `XPSCAPES_DESKTOP_URL` and `XPSCAPES_DESKTOP_SHA256`. Set them only for an available HTTPS release. The identity page links to the client and checks a public key log locally. It never asks for a PIN or a private key.
 
-The editor sends no page analytics. It loads no model by default. The build writes the viewer, preview frame, demo package, offline template and any CLI files under `public/`. Git ignores those generated files.
+The editor sends no page analytics. It loads no model by default. The build writes the viewer, download checker, preview frame, demo package, offline template and any CLI files under `public/`. Git ignores those generated files.
 
 Run `pnpm format:check`, `pnpm typecheck`, `pnpm lint`, `pnpm test` and `pnpm build` from this folder.

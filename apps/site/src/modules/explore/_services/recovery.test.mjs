@@ -4,34 +4,15 @@ import {
   generateNodeKeyPair,
   signNodeChallenge,
 } from '../../../../../node/src/modules/operator/_domain/node-identity.ts'
-import { testKey, inception } from '../../../../../../packages/protocol/src/modules/identity/_domain/testing.ts'
-import { recordId } from '../../../../../../packages/protocol/src/modules/release/_domain/record.ts'
-import {
-  encodeRelease,
-  RELEASE_NAMESPACE,
-} from '../../../../../../packages/protocol/src/modules/release/_domain/release.ts'
-import { policyId } from '../../../../../../packages/protocol/src/modules/release/_domain/policy.ts'
-import { pack } from '../../../../../../packages/scape-core/src/modules/package/_domain/package.ts'
+import { signedStatement, jsonFile } from '../../../lib/testing/statement.mjs'
 import { archive, iris } from '../../docs/_domain/iris.ts'
 import sample from '../../docs/_domain/sample.json' with { type: 'json' }
 import { recover, verifyRegistry } from './recovery.ts'
 
-const jsonFile = (value) => new File([JSON.stringify(value)], 'record.json')
-const base64 = (bytes) => Buffer.from(bytes).toString('base64')
 const iso = (offset) => new Date(Date.now() + offset).toISOString()
 
 async function directoryFiles(entries, overrides = {}, project = 'registry:nodes') {
-  const device = testKey()
-  const first = await inception([device], [testKey('sk-ed25519')])
-  const person = await recordId('keylog1', first.bytes)
-  const owners = { owners: [person], threshold: 1 }
-  const trust = {
-    project,
-    branch: 'main',
-    policy: { ...owners, id: await policyId(owners) },
-    logs: [[{ bytes: base64(first.bytes), signatures: first.signatures }]],
-  }
-  const registry = {
+  return signedStatement(project, 'statements/nodes.json', (person) => ({
     v: 1,
     kind: 'node-registry',
     sequence: 0,
@@ -46,31 +27,7 @@ async function directoryFiles(entries, overrides = {}, project = 'registry:nodes
       ...entry,
     })),
     ...overrides,
-  }
-  const enc = new TextEncoder()
-  const { data, id } = await pack(
-    new Map([
-      ['scape.pal', enc.encode('(scape "Directory" :language 2)\n')],
-      ['statements/nodes.json', enc.encode(JSON.stringify(registry))],
-    ]),
-  )
-  const body = encodeRelease({
-    v: 1,
-    kind: 'release',
-    project: trust.project,
-    branch: trust.branch,
-    commit: { algorithm: 'sha1', id: 'a'.repeat(40) },
-    manifest: id,
-    previous: null,
-    sequence: 0,
-    policy: trust.policy.id,
-    signers: [{ person, keylog: person }],
-  })
-  const proof = {
-    bytes: base64(body),
-    signatures: [{ person, key: device.publicKey, signature: device.sign(body, RELEASE_NAMESPACE) }],
-  }
-  return { file: new File([data], 'registry.scape'), trust: jsonFile(trust), proof: jsonFile(proof) }
+  }))
 }
 
 const machines = ['first', 'second', 'third'].map((name) => {

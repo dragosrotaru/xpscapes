@@ -1,0 +1,25 @@
+import { test } from 'node:test'
+import { strict as assert } from 'node:assert'
+import { createHash } from 'node:crypto'
+import { Script } from 'node:vm'
+import { verifierHtml } from './verifier.mjs'
+
+test('the offline checker contains exactly the allowed code and styles with no external resources', async () => {
+  const html = await verifierHtml()
+  const [script] = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1])
+  const [style] = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((match) => match[1])
+  assert.ok(new Script(script))
+  const hash = (value) => "'sha256-" + createHash('sha256').update(value).digest('base64') + "'"
+  assert.ok(
+    html.includes(
+      "default-src 'none'; script-src " +
+        hash(script) +
+        '; style-src ' +
+        hash(style) +
+        "; connect-src 'none'; form-action 'none'; base-uri 'none'",
+    ),
+  )
+  assert.equal(html.split('<script>').length, 2)
+  assert.doesNotMatch(html, /<(?:script|img|link|iframe)\b[^>]*\b(?:href|src)=/i)
+  assert.doesNotMatch(html, /__CODE__|__STYLE__|__POLICY__/)
+})

@@ -3,6 +3,7 @@ next-env.d.ts
 *.tsbuildinfo
 .vercel
 /public/viewer.html
+/public/verify.html
 /public/player.html
 /public/mirage.scape
 /public/cli/

@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { portable } from './offline.mjs'
+import { verifierHtml } from './verifier.mjs'
 import { viewerHtml } from '../../player/tools/viewer.ts'
 import { readSelection } from '../../../packages/scape-core/src/modules/package/_services/selection.ts'
 import { pack, playback, unpack } from '../../../packages/scape-core/src/modules/package/_domain/package.ts'
@@ -16,18 +17,25 @@ export async function mirage() {
 }
 
 export async function assets() {
-  const [viewer, bridge, style, demo, template] = await Promise.all([
+  const [viewer, bridge, style, demo, template, verifier] = await Promise.all([
     viewerHtml(),
     readFile(new URL('handoff.js', import.meta.url), 'utf8'),
     readFile(new URL('player.css', import.meta.url), 'utf8'),
     mirage(),
     portable(),
+    verifierHtml(),
   ])
   if (!viewer.endsWith('</body></html>') || !viewer.includes('</head>')) throw Error('Unexpected viewer markup.')
   const player = viewer
     .replace('</head>', () => '<style>' + style + '</style></head>')
     .replace(/<\/body><\/html>$/, () => '<script>' + bridge + '</script></body></html>')
-  return { 'viewer.html': viewer, 'player.html': player, 'mirage.scape': demo.data, 'story.template': template }
+  return {
+    'verify.html': verifier,
+    'viewer.html': viewer,
+    'player.html': player,
+    'mirage.scape': demo.data,
+    'story.template': template,
+  }
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

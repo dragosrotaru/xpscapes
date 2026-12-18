@@ -143,6 +143,22 @@ export function Releases() {
         Jane and Ben can require two owners before a release. The reader checks this rule from the signed record and the
         trust file, even offline. Two devices owned by Jane still count as one owner.
       </p>
+      <h3>Who approved the tools?</h3>
+      <p>
+        A program can travel with a signed description too. Think of a package manager that checks a signed list of
+        files before installing an update. The list names the program, version, file size and SHA-256 checksum. The
+        owner signatures cover the list. A separate check compares the download with that list.
+      </p>
+      <p>
+        The current CLI download includes a checksum. To check it offline, save the{' '}
+        <a href="/tools#cli">archive and checker</a> on a device you trust. Open the checker without a connection.
+        Choose the archive and enter the checksum. If you got both from the same site, this can detect a damaged
+        download. Someone who can replace both files can also make them match.
+      </p>
+      <p>
+        The checker also accepts a signed description, its proof and your trust file. Confirm the owner policy ID
+        through a separate channel first. The project has yet to publish these signatures for the CLI.
+      </p>
       <h3>Try five checks on one signed copy</h3>
       <p>
         This example uses a test signing key and a fixed copy of Iris at 120 BPM. It leaves your edits alone. Select{' '}
