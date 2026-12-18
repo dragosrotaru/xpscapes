@@ -8,6 +8,7 @@ Read [HOSTING_POLICY.md](HOSTING_POLICY.md) before you mirror other people's rep
 
 - Keep `/keys/node-key.pem` outside `/data` so data backups never contain the node private key. If `/data/operator/statement.json` already exists and `/keys/node-key.pem` is missing, the node refuses to start instead of generating an unnoticed replacement key; keep an encrypted offline backup of `/keys/node-key.pem` or rotate explicitly via a signed `replaces` operator statement.
 - Set `XPS_NODE_ORIGIN` to your exact public `https://` origin.
+- Set `XPS_NODE_OPERATOR=keylog1:<your-person-id>` on first launch so a stranger cannot claim `POST /api/v1/operator` before you do (`HG-1`).
 - Never place your personal hardware signing key or recovery key on a server.
 - For private friend hosting (homelab), set `XPS_NODE_REQUIRE_GRANTS=1` and issue offline hardware-signed Friend Hosting Grants (`xpscapes-host-grant@1`, simulation defaults: `512 MiB`, `16 repos`, `90 days`, `14-day` read-only grace).
 - **Provider Independence for `K = 3` Quorum:** Do not place two seed nodes behind the same Cloudflare proxy/CDN account when counting them as independent `K = 3` sources. Keep the GCP node direct behind Caddy TLS (Option 2) while the homelab uses Cloudflare Tunnel (Option 1).
