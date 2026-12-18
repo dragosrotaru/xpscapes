@@ -1,0 +1,14 @@
+(tom
+  :notes (. . . .  . . . .  . . 4 .  . 2 0 .
+          . . . .  . . 5 .  . . 4 .  2 . 0 0)
+  :accent (. . . .  . . . .  . . x .  . . x .
+           . . . .  . . x .  . . . .  x . x .)
+  :in (countdown hull transfer zerog)
+  :octave -1
+  :tone (+ 0.32 (* 0.42 control/thruster))
+  :decay (+ 0.36 (* 0.38 control/gravity))
+  :drive (+ 0.22 (* 0.4 control/gravity))
+  :hall 0.34
+  :echo 0.22
+  :pan 0.14
+  :level (+ 0.34 (* 0.18 control/gravity)))

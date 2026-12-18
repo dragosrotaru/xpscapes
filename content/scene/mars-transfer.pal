@@ -1,0 +1,107 @@
+(stack
+  ;; Interplanetary deep space and gravitational nebula warp
+  (shade 0.02)
+  (warp
+    (+ 0.1 (* 0.42 control/gravity))
+    (stack
+      (light
+        (*
+          (+ 0.28 (* 0.65 high) (* 0.4 hat))
+          (smoothstep 0.87 0.985 (noise (+ (* x 24) (* 0.25 time control/orbit)) (* y 24)))))
+      (bright (+ 0.35 (* 0.5 control/gravity)) (steam (+ 0.28 (* 0.45 control/thruster))))))
+  ;; Smooth smin dual-planet gravity well (Earth -> Mars)
+  (fade
+    (fill
+      (smin
+        (sd-circle (+ x 0.6) (+ y 0.14) (+ 0.18 (* 0.05 (ease low)) (* 0.05 control/gravity)))
+        (sd-circle (- x 0.6) (- y 0.16) (+ 0.15 (* 0.05 (ease bass)) (* 0.04 control/gravity)))
+        (remap control/gravity 0 1 0.14 0.58))
+      0.03)
+    (shade (+ 0.36 (* 0.42 (smoothstep -0.7 0.7 x)) (* 0.18 kick))))
+  ;; Concentric equipotential gravity-well contour shells
+  (light
+    (*
+      (+ 0.45 (* 0.65 (ease bass)) (* 0.45 control/thruster))
+      (stroke
+        (smin
+          (sd-circle (+ x 0.6) (+ y 0.14) (+ 0.18 (* 0.05 (ease low)) (* 0.05 control/gravity)))
+          (sd-circle (- x 0.6) (- y 0.16) (+ 0.15 (* 0.05 (ease bass)) (* 0.04 control/gravity)))
+          (remap control/gravity 0 1 0.14 0.58))
+        0.024)))
+  (light
+    (*
+      (+ 0.28 (* 0.42 control/gravity) (* 0.3 (ease kick)))
+      (stroke
+        (-
+          (smin
+            (sd-circle (+ x 0.6) (+ y 0.14) (+ 0.18 (* 0.05 (ease low)) (* 0.05 control/gravity)))
+            (sd-circle (- x 0.6) (- y 0.16) (+ 0.15 (* 0.05 (ease bass)) (* 0.04 control/gravity)))
+            (remap control/gravity 0 1 0.14 0.58))
+          (+ 0.14 (* 0.04 (sin (* 2 time)))))
+        0.016)))
+  (light
+    (*
+      (+ 0.2 (* 0.35 control/orbit))
+      (stroke
+        (-
+          (smin
+            (sd-circle (+ x 0.6) (+ y 0.14) (+ 0.18 (* 0.05 (ease low)) (* 0.05 control/gravity)))
+            (sd-circle (- x 0.6) (- y 0.16) (+ 0.15 (* 0.05 (ease bass)) (* 0.04 control/gravity)))
+            (remap control/gravity 0 1 0.14 0.58))
+          0.3)
+        0.014)))
+  ;; Crisp Earth and Mars planetary spheres
+  (fade (fill (sd-circle (+ x 0.6) (+ y 0.14) 0.15) 0.012) (shade (+ 0.26 (* 0.22 (ease lyre)))))
+  (light (* (+ 0.55 (* 0.5 (ease lyre))) (stroke (sd-circle (+ x 0.6) (+ y 0.14) 0.155) 0.018)))
+  (fade (fill (sd-circle (- x 0.6) (- y 0.16) 0.125) 0.012) (shade (+ 0.62 (* 0.25 (ease bass)))))
+  (light (* (+ 0.6 (* 0.55 control/thruster)) (stroke (sd-circle (- x 0.6) (- y 0.16) 0.13) 0.018)))
+  ;; Hohmann orbital transfer vector and arc
+  (light (* 0.26 (stroke (sd-seg x y -0.6 -0.14 0.6 0.16) 0.008)))
+  (light (* 0.34 (stroke (sd-ring x (+ y 0.18) 0.66 0.004) 0.012)))
+  ;; Pulsing trajectory beacon cruising Earth -> Mars
+  (light
+    (*
+      (+ 0.85 (* 0.7 (ease kick)) (* 0.45 control/thruster))
+      (fill
+        (sd-circle
+          (- x (mix -0.6 0.6 (sawtooth (* (+ 0.08 (* 0.35 control/orbit)) bars))))
+          (-
+            y
+            (+
+              (mix -0.14 0.16 (sawtooth (* (+ 0.08 (* 0.35 control/orbit)) bars)))
+              (* 0.34 (sin (* pi (sawtooth (* (+ 0.08 (* 0.35 control/orbit)) bars)))))))
+          (+ 0.024 (* 0.018 kick)))
+        0.012)))
+  (light
+    (*
+      (+ 0.5 (* 0.75 (ease kick)))
+      (- 1 (ease-out (sawtooth beat) 2))
+      (stroke
+        (sd-ring
+          (- x (mix -0.6 0.6 (sawtooth (* (+ 0.08 (* 0.35 control/orbit)) bars))))
+          (-
+            y
+            (+
+              (mix -0.14 0.16 (sawtooth (* (+ 0.08 (* 0.35 control/orbit)) bars)))
+              (* 0.34 (sin (* pi (sawtooth (* (+ 0.08 (* 0.35 control/orbit)) bars)))))))
+          (remap (ease-out (sawtooth beat) 2) 0 1 0.03 0.24)
+          0.005)
+        0.014)))
+  ;; Interplanetary transfer telemetry HUD (scaled by control/telemetry)
+  (fade
+    control/telemetry
+    (stack
+      (move -0.32 0.76 (text "HOHMANN TRANSFER · 2045" :size 0.075 :align -1 :weight 700 :mono 1 :box 0.76))
+      (move 0.32 0.76 (text "DELTA-V 3.60 KM/S" :size 0.075 :align 1 :weight 700 :mono 1 :box 0.76))
+      (move
+        0
+        0.56
+        (text "EARTH -> MARS GRAVITY WELL" :size 0.095 :align 0 :weight 800 :mono 1 :tint (+ 0.2 (* 0.6 (ease bass))) :box 0.6))
+      (move
+        -0.32
+        -0.78
+        (text "GRAVITY {}G" :value (* 1.5 control/gravity) :digits 2 :size 0.075 :align -1 :weight 600 :mono 1 :box 0.72))
+      (move
+        0.32
+        -0.78
+        (text "MARS ETA {} BARS" :value (- 16 (mod (floor bars) 16)) :digits 0 :size 0.075 :align 1 :weight 600 :mono 1 :box 0.72)))))

@@ -1,0 +1,8 @@
+(kick
+  :when (x . . .  x . . .  x . . .  x . . .
+         x . . .  x . . .  x . . .  x . x .)
+  :accent (x . . .  . . . .  x . . .  . . . .)
+  :level (+ 0.62 (* 0.16 control/gravity))
+  :tone (+ 0.25 (* 0.35 control/thruster))
+  :decay (+ 0.35 (* 0.38 control/gravity))
+  :drive (+ 0.25 (* 0.45 control/thruster)))

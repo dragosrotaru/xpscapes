@@ -1,0 +1,15 @@
+(vox
+  :notes (4 . . .  . . . .  7 . . .  . . . .
+          6 . . .  . . . .  5 . . .  . . . .)
+  :in (hull transfer zerog)
+  :octave 0
+  :gate 7
+  :attack 0.45
+  :tone (clamp (+ 0.15 (* 0.55 control/orbit) (* 0.25 (orbital-swell :length 8))) 0.05 0.95)
+  :decay 0.65
+  :res (+ 0.25 (* 0.4 control/thruster))
+  :hall 0.78
+  :echo 0.42
+  :pump 0.62
+  :pan 0.26
+  :level (+ 0.22 (* 0.14 control/orbit)))

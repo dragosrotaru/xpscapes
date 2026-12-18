@@ -1,0 +1,10 @@
+(clap
+  :when (. . . .  x . . .  . . . .  x . . .
+         . . . .  x . . .  . . . .  x . . x)
+  :accent (. . . .  x . . .  . . . .  x . . .)
+  :in (leo hull transfer zerog)
+  :tone (+ 0.4 (* 0.38 control/thruster))
+  :decay (+ 0.32 (* 0.35 control/orbit))
+  :hall 0.52
+  :echo 0.24
+  :level 0.42)

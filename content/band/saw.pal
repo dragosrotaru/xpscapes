@@ -1,0 +1,17 @@
+(saw
+  :notes (0 . . .  . . 0 .  . . . .  5 . . .
+          . . 5 .  . . . .  6 . . .  . . 4 .
+          0 . . .  . . 0 .  . . 2 .  3 . . .
+          . . 3 .  . . 4 .  5 . . .  . . 6 .)
+  :chord (0 2 4)
+  :in (leo hull transfer zerog)
+  :octave 0
+  :gate 1.8
+  :tone (clamp (+ 0.22 (* 0.58 control/thruster) (* 0.18 (orbital-swell :length 8))) 0.08 0.98)
+  :decay (+ 0.28 (* 0.42 control/orbit))
+  :res (+ 0.2 (* 0.45 control/thruster))
+  :hall 0.42
+  :echo (+ 0.22 (* 0.35 control/orbit))
+  :pump 0.72
+  :pan 0.22
+  :level (+ 0.24 (* 0.18 control/thruster)))

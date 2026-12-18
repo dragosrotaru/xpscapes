@@ -1,0 +1,11 @@
+(rim
+  :when (. . . x  . . x .  . x . .  . . x .
+         . . . x  . . x .  . . . x  . x . .)
+  :accent (. . . x  . . . .  . . . .  . . x .)
+  :tone (+ 0.45 (* 0.42 control/orbit))
+  :decay (+ 0.18 (* 0.25 control/thruster))
+  :drive (+ 0.15 (* 0.35 control/thruster))
+  :echo (+ 0.28 (* 0.32 control/orbit))
+  :hall 0.22
+  :pan -0.35
+  :level 0.32)

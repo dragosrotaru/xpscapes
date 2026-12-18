@@ -1,0 +1,5 @@
+((countdown scene/launch-pad fade orbital-dawn)
+ (leo scene/low-earth-orbit zoom starship-chrome)
+ (hull scene/starship-hull swirl starship-chrome)
+ (transfer scene/mars-transfer melt martian-acid)
+ (zerog scene/zero-g-rave zoom event-horizon))

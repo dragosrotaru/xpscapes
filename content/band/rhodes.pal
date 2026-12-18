@@ -1,0 +1,14 @@
+(rhodes
+  :notes (. . 0 .  . 2 . .  . . 4 .  . . 2 .
+          . . 5 .  . 4 . .  . . 6 .  . . 4 .)
+  :chord (0 2 4)
+  :octave 0
+  :gate (+ 1.4 (* 1.6 (- 1 control/gravity)))
+  :tone (clamp (+ 0.32 (* 0.45 control/orbit) (* 0.2 control/thruster)) 0.1 0.95)
+  :decay (+ 0.42 (* 0.35 (- 1 control/gravity)))
+  :drive (+ 0.14 (* 0.32 control/thruster))
+  :hall 0.48
+  :echo (+ 0.25 (* 0.35 control/orbit))
+  :pump 0.45
+  :pan -0.32
+  :level 0.32)

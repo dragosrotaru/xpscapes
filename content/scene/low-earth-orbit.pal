@@ -1,0 +1,83 @@
+(stack
+  ;; Deep vacuum backdrop and subtle gravitational starlight warp
+  (shade 0.025)
+  (warp
+    (* 0.18 control/gravity)
+    (stack
+      (light
+        (*
+          (+ 0.3 (* 0.7 high) (* 0.45 hat))
+          (smoothstep 0.87 0.985 (noise (+ (* x 28) (* 0.4 time control/orbit)) (* y 28)))))
+      (light
+        (*
+          (+ 0.18 (* 0.45 mid) (* 0.35 (orbital-swell :length 8)))
+          (smoothstep 0.62 0.96 (noise (* x 3.2) (+ (* y 3.2) (* 0.08 time))))))))
+  ;; Curved Earth planetary horizon and glowing atmospheric limb
+  (fade
+    (fill (sd-circle x (+ y 2.26) 2.0) 0.015)
+    (shade (+ 0.04 (* 0.12 (smoothstep -0.95 -0.25 y)) (* 0.08 bass))))
+  (fade
+    (stroke (sd-circle x (+ y 2.26) 2.02) 0.11)
+    (shade (+ 0.42 (* 0.35 (ease bass)) (* 0.2 control/thruster))))
+  (light
+    (*
+      (+ 0.55 (* 0.7 (ease lyre)) (* 0.55 control/thruster) (* 0.4 kick))
+      (stroke (sd-circle x (+ y 2.26) 2.0) 0.026)))
+  ;; Concentric orbital radar rings and expanding telemetry pulse
+  (light (* 0.24 (stroke (sd-ring x (+ y 0.02) 0.24 0.003) 0.008)))
+  (light (* 0.28 (stroke (sd-ring x (+ y 0.02) 0.46 0.004) 0.009)))
+  (light (* 0.34 (stroke (sd-ring x (+ y 0.02) 0.68 0.005) 0.01)))
+  (light
+    (*
+      (+ 0.25 (* 0.75 (ease kick)) (* 0.35 control/thruster))
+      (- 1 (ease-out (sawtooth (* 0.5 beat)) 2))
+      (stroke
+        (sd-ring x (+ y 0.02) (remap (ease-out (sawtooth (* 0.5 beat)) 2) 0 1 0.06 0.7) 0.006)
+        0.016)))
+  ;; Rotating orbital radar sweep beam driven by control/orbit
+  (light
+    (*
+      (+ 0.65 (* 0.45 control/thruster) (* 0.35 (ease kick)))
+      (stroke
+        (sd-seg
+          x
+          (+ y 0.02)
+          0
+          0
+          (* 0.68 (cos (* -2 pi (sawtooth (* (+ 0.12 (* 0.68 control/orbit)) bars)))))
+          (* 0.68 (sin (* -2 pi (sawtooth (* (+ 0.12 (* 0.68 control/orbit)) bars))))))
+        0.015)))
+  ;; Orbiting station transponder dot along mid-orbit ring
+  (light
+    (*
+      (+ 0.8 (* 0.6 (ease hat)))
+      (fill
+        (sd-circle
+          (- x (* 0.46 (cos (* 2 pi (sawtooth (* (+ 0.08 (* 0.45 control/orbit)) bars))))))
+          (- (+ y 0.02) (* 0.46 (sin (* 2 pi (sawtooth (* (+ 0.08 (* 0.45 control/orbit)) bars))))))
+          (+ 0.022 (* 0.014 kick)))
+        0.01)))
+  ;; Docking crosshair reticles around orbital center
+  (light (* 0.48 (stroke (sd-seg x (+ y 0.02) -0.14 0 -0.05 0) 0.008)))
+  (light (* 0.48 (stroke (sd-seg x (+ y 0.02) 0.05 0 0.14 0) 0.008)))
+  (light (* 0.48 (stroke (sd-seg x (+ y 0.02) 0 -0.14 0 -0.05) 0.008)))
+  (light (* 0.48 (stroke (sd-seg x (+ y 0.02) 0 0.05 0 0.14) 0.008)))
+  (fade (fill (sd-circle x (+ y 0.02) (+ 0.022 (* 0.018 kick))) 0.008) (shade 0.96))
+  ;; Orbital mission-control telemetry cards (scaled by control/telemetry)
+  (fade
+    control/telemetry
+    (stack
+      (move -0.34 0.78 (text "ALTITUDE 420 KM" :size 0.078 :align -1 :weight 700 :mono 1 :box 0.78))
+      (move 0.34 0.78 (text "VEL 7.66 KM/S" :size 0.078 :align 1 :weight 700 :mono 1 :box 0.78))
+      (move
+        0
+        0.6
+        (text "LOW EARTH ORBIT · SECTOR 01" :size 0.082 :align 0 :weight 800 :mono 1 :tint (+ 0.18 (* 0.55 (ease lyre))) :box 0.6))
+      (move
+        -0.34
+        -0.78
+        (text "BAR {}" :value (+ 1 (floor bars)) :digits 0 :size 0.08 :align -1 :weight 700 :mono 1 :box 0.75))
+      (move
+        0.34
+        -0.78
+        (text "LVL {}" :value (* 100 level) :digits 0 :size 0.08 :align 1 :weight 700 :mono 1 :box 0.75)))))

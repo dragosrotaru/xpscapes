@@ -1,0 +1,12 @@
+(bell
+  :notes (0 . . 4  . 7 . .  4 . . 2  . 0 . .
+          0 . . 5  . 7 . .  9 . . 7  . 4 . .)
+  :accent (x . . .  . . . .  x . . .  . . . .)
+  :octave 0
+  :tone (clamp (+ 0.28 (* 0.52 control/orbit)) 0.08 0.95)
+  :decay (+ 0.3 (* 0.45 (- 1 control/gravity)))
+  :hall 0.62
+  :echo (+ 0.35 (* 0.35 control/orbit))
+  :pump 0.3
+  :pan (* 0.55 (sin (* 0.5 pi bars)))
+  :level (+ 0.22 (* 0.14 control/orbit)))

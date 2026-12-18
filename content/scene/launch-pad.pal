@@ -1,0 +1,102 @@
+(stack
+  ;; Deep launch-night sky gradient and subtle orbital starfield
+  (shade (+ 0.02 (* 0.16 (smoothstep -0.9 0.95 (- y)))))
+  (light
+    (*
+      (+ 0.25 (* 0.65 high) (* 0.4 hat))
+      (smoothstep 0.87 0.985 (noise (+ (* x 26) (* 0.3 time control/orbit)) (* y 26)))
+      (smoothstep -0.3 0.7 y)))
+  ;; Pad ignition exhaust haze and thruster plasma plume
+  (bright (+ 0.55 (* 1.15 control/thruster) (* 0.6 (ease kick))) (mist (+ 0.38 (* 0.5 control/thruster))))
+  (warp
+    (+ 0.12 (* 0.35 control/thruster) (* 0.22 control/gravity))
+    (stack
+      (fade
+        (fill
+          (smin
+            (sd-circle x (+ y 0.34) (+ 0.08 (* 0.14 control/thruster) (* 0.06 kick)))
+            (sd-circle
+              (+ x (* 0.03 (sin (* 9 time))))
+              (+ y 0.54)
+              (+ 0.12 (* 0.22 control/thruster) (* 0.08 low)))
+            0.16)
+          0.08)
+        (shade (+ 0.55 (* 0.42 control/thruster))))
+      (light
+        (*
+          (+ 0.45 (* 1.15 control/thruster) (* 0.8 (ease kick)) (* 0.6 rise))
+          (fill
+            (smin
+              (sd-circle x (+ y 0.28) (+ 0.045 (* 0.06 control/thruster)))
+              (sd-circle x (+ y 0.42) (+ 0.05 (* 0.08 control/thruster) (* 0.04 kick)))
+              0.09)
+            0.045)))))
+  ;; Expanding ignition shockwave rings
+  (light
+    (*
+      (+ 0.35 (* 0.85 control/thruster) (* 0.75 (ease kick)))
+      (- 1 (ease-out (sawtooth beat) 2))
+      (stroke (sd-ring x (+ y 0.26) (remap (ease-out (sawtooth beat) 2) 0 1 0.08 1.08) 0.008) 0.022)))
+  (light
+    (*
+      (+ 0.2 (* 0.5 control/orbit) (* 0.5 (ease bass)))
+      (- 1 (ease-out (sawtooth (* 0.5 beat)) 2))
+      (stroke (sd-ring x (+ y 0.26) (remap (ease-out (sawtooth (* 0.5 beat)) 2) 0 1 0.12 1.32) 0.006) 0.018)))
+  ;; Launch gantry towers and umbilical arms
+  (fade
+    (stroke (sd-box (+ x 0.42) (+ y 0.08) 0.055 0.46) 0.012)
+    (shade (+ 0.38 (* 0.25 mid))))
+  (fade
+    (stroke (sd-box (- x 0.42) (+ y 0.08) 0.055 0.46) 0.012)
+    (shade (+ 0.38 (* 0.25 mid))))
+  (light (* 0.45 (stroke (sd-seg x y -0.36 0.14 -0.09 0.14) 0.009)))
+  (light (* 0.45 (stroke (sd-seg x y 0.36 -0.02 0.09 -0.02) 0.009)))
+  ;; Starship fuselage silhouette and stainless outline
+  (fade
+    (fill
+      (smin
+        (sd-box x (- y 0.06) 0.068 0.25)
+        (sd-circle x (- y 0.31) 0.068)
+        0.02)
+      0.008)
+    (shade (+ 0.28 (* 0.35 (smoothstep -0.07 0.07 x)) (* 0.25 kick))))
+  (light
+    (*
+      (+ 0.55 (* 0.55 (ease kick)) (* 0.35 control/thruster))
+      (stroke
+        (smin
+          (sd-box x (- y 0.06) 0.068 0.25)
+          (sd-circle x (- y 0.31) 0.068)
+          0.02)
+        0.012)))
+  (light (* 0.65 (stroke (sd-seg x y -0.068 -0.14 -0.14 -0.25) 0.012)))
+  (light (* 0.65 (stroke (sd-seg x y 0.068 -0.14 0.14 -0.25) 0.012)))
+  ;; Countdown ignition charge bar
+  (light (* (+ 0.35 (* 0.45 control/telemetry)) (stroke (sd-box x (+ y 0.62) 0.64 0.024) 0.008)))
+  (fade
+    (*
+      (fill (sd-box x (+ y 0.62) 0.63 0.016) 0.004)
+      (< x (remap (mod bars 16) 0 16 -0.63 0.63)))
+    (shade (+ 0.65 (* 0.35 (ease kick)))))
+  ;; Mission-control telemetry HUD (scaled by control/telemetry)
+  (fade
+    control/telemetry
+    (stack
+      (light (* 0.22 (stroke (sd-box x y 1.24 0.88) 0.007)))
+      (move -0.32 0.76 (text "PAD 39X · ORBITAL SOUNDCHECK" :size 0.075 :align -1 :weight 700 :mono 1 :box 0.76))
+      (move
+        0.32
+        0.76
+        (text "T-MINUS {} BARS" :value (- 16 (mod (floor bars) 16)) :digits 0 :size 0.08 :align 1 :weight 700 :mono 1 :box 0.78))
+      (move
+        0
+        0.54
+        (text "FIRST RAVE IN SPACE · 2045" :size 0.13 :align 0 :weight 800 :tint (+ 0.22 (* 0.68 (ease kick))) :box 0.42))
+      (move
+        -0.32
+        -0.78
+        (text "THRUST {}%" :value (* 100 control/thruster) :digits 0 :size 0.075 :align -1 :weight 600 :mono 1 :box 0.72))
+      (move
+        0.32
+        -0.78
+        (text "IGNITION BAR {}" :value (+ 1 (floor bars)) :digits 0 :size 0.075 :align 1 :weight 600 :mono 1 :box 0.72)))))

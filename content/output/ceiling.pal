@@ -1,0 +1,46 @@
+(stack
+  ;; Pure starfield & orbital nebula dome for overhead projection (0 text layers, 0 texture slots)
+  (shade 0.015)
+  (rotate
+    (* (+ 0.04 (* 0.22 control/orbit)) time)
+    (stack
+      ;; Deep cosmic nebula wisps warped by gravity
+      (hue
+        (* 0.03 time (+ 0.3 control/orbit))
+        (warp
+          (+ 0.15 (* 0.45 control/gravity))
+          (stack
+            (fade
+              (fill
+                (smin
+                  (sd-circle
+                    (- x (* 0.32 (cos (* 0.22 time))))
+                    (- y (* 0.28 (sin (* 0.18 time))))
+                    (+ 0.38 (* 0.14 (orbital-swell :length 8))))
+                  (sd-circle
+                    (+ x (* 0.36 (sin (* 0.17 time))))
+                    (+ y (* 0.24 (cos (* 0.21 time))))
+                    (+ 0.34 (* 0.12 (ease bass))))
+                  0.45)
+                0.32)
+              (shade (+ 0.18 (* 0.32 (orbital-swell :length 8)) (* 0.2 control/thruster))))
+            (bright (+ 0.32 (* 0.48 control/thruster)) (steam (+ 0.35 (* 0.4 control/orbit)))))))
+      ;; Multi-depth crisp starfield twinkling with hi-hats and shimmer
+      (light
+        (*
+          (+ 0.35 (* 0.65 high) (* 0.55 hat))
+          (smoothstep 0.86 0.985 (noise (* x 24) (* y 24)))))
+      (light
+        (*
+          (+ 0.28 (* 0.72 cymbala) (* 0.5 lyre))
+          (smoothstep 0.89 0.99 (noise (+ (* x 48) 13.7) (+ (* y 48) 7.3)))))))
+  ;; Overhead orbital dome rings & soft kick halo
+  (rings
+    :speed (+ 0.14 (* 0.52 control/orbit))
+    :glow (+ 0.3 (* 0.6 control/thruster)))
+  (light
+    (*
+      (+ 0.22 (* 0.6 (ease kick)) (* 0.35 control/thruster))
+      (- 1 (ease-out (sawtooth beat) 2))
+      (stroke (sd-ring x y (remap (ease-out (sawtooth beat) 2) 0 1 0.1 1.15) 0.008) 0.028)))
+  (light (* (* 0.22 (+ 0.4 control/thruster)) (stroke (sd-ring x y 0.86 0.004) 0.018))))

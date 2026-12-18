@@ -1,0 +1,9 @@
+(hat
+  :when (. . x .  . . x x  . . x .  . x x .)
+  :accent (. . x .  . . x .  . . x .  . . x .)
+  :tone (+ 0.42 (* 0.45 control/thruster))
+  :decay (+ 0.12 (* 0.32 control/orbit))
+  :echo 0.18
+  :hall 0.16
+  :pan 0.28
+  :level 0.34)

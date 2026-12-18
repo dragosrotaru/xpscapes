@@ -1,0 +1,10 @@
+(stack
+  scene
+  (light
+    (*
+      (+ (* 0.24 control/thruster (ease kick)) (* 0.45 drop) (* 0.18 rise))
+      (smoothstep 0.55 1.38 r)))
+  (light
+    (*
+      (* 0.18 control/thruster (ease bass))
+      (stroke (sd-ring x y (+ 0.92 (* 0.05 kick)) 0.01) 0.045))))

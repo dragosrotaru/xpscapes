@@ -1,0 +1,14 @@
+(pad
+  :notes (0 . . .  . . . .  . . . .  . . . .
+          5 . . .  . . . .  6 . . .  . . . .)
+  :chord (0 2 4 6)
+  :octave 0
+  :gate 14
+  :attack (+ 0.35 (* 0.35 (- 1 control/gravity)))
+  :tone (clamp (+ 0.22 (* 0.45 control/orbit) (* 0.28 (orbital-swell :length 8))) 0.08 0.95)
+  :decay (+ 0.5 (* 0.35 control/orbit))
+  :res (+ 0.15 (* 0.35 control/thruster))
+  :hall 0.72
+  :echo 0.28
+  :pump 0.6
+  :level 0.28)

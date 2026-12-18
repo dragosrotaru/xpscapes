@@ -1,0 +1,16 @@
+(acid
+  :notes (0 . 0 7  . 3 0 .  5 . 6 5  . 3 2 .
+          0 . 7 0  . 4 3 .  6 . 5 3  . 2 0 7)
+  :accent (x . . x  . . . .  x . x .  . . . .
+           x . x .  . . . .  x . . .  . . . x)
+  :slide (. . x .  . x . .  . . x .  . x . .
+          . . x .  . x . .  . . x .  . . x .)
+  :gate (+ 0.75 (* 0.45 control/gravity))
+  :tone (clamp (+ 0.18 (* 0.48 control/thruster) (* 0.28 control/orbit (orbital-swell :length 4))) 0.05 0.98)
+  :decay (+ 0.25 (* 0.45 control/orbit))
+  :res (clamp (+ 0.35 (* 0.45 control/thruster)) 0.1 0.92)
+  :echo (+ 0.18 (* 0.32 control/orbit))
+  :hall 0.16
+  :pump 0.65
+  :pan -0.18
+  :level (+ 0.3 (* 0.22 control/thruster)))

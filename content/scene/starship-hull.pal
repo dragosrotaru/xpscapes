@@ -1,0 +1,59 @@
+(stack
+  (shade 0.02)
+  ;; Geodesic stainless-steel kaleidoscope with tiled viewport panels and hull thrusters
+  (hue
+    (* 0.045 time (+ 0.3 control/orbit))
+    (kaleid
+      (+ 6 (* 6 (quant (+ 0.5 (* 0.5 (sin (* 0.25 bars (+ 0.5 control/orbit))))) 3)))
+      (rotate
+        (* (+ 0.12 (* 0.55 control/orbit)) time)
+        (tile
+          (remap (+ (* 0.55 control/gravity) (* 0.45 (ease low))) 0 1 1.45 3.1)
+          (stack
+            ;; Deep coffered spacecraft superstructure
+            (bright (+ 0.45 (* 0.55 control/thruster)) (oculus :panels 20 :eye (+ 0.14 (* 0.14 kick))))
+            ;; Stainless viewport panel frames
+            (fade
+              (fill (sd-box x y 0.66 0.42) 0.02)
+              (shade (+ 0.18 (* 0.28 mid) (* 0.22 (smoothstep -0.7 0.7 x)))))
+            (light
+              (*
+                (+ 0.35 (* 0.55 high) (* 0.45 (ease clap)))
+                (stroke (sd-box x y 0.66 0.42) 0.026)))
+            ;; Structural geodesic ribs
+            (light (* (+ 0.22 (* 0.45 mid)) (stroke (sd-seg x y -0.78 -0.78 0.78 0.78) 0.018)))
+            (light (* (+ 0.22 (* 0.45 mid)) (stroke (sd-seg x y -0.78 0.78 0.78 -0.78) 0.018)))
+            ;; Glowing hull thruster nozzles reacting to kick and control/thruster
+            (fade
+              (fill (sd-circle (- x 0.34) y (+ 0.09 (* 0.11 control/thruster) (* 0.08 kick))) 0.025)
+              (shade (+ 0.62 (* 0.35 control/thruster))))
+            (light
+              (*
+                (+ 0.4 (* 1.1 control/thruster) (* 0.95 (ease kick)))
+                (stroke (sd-ring (- x 0.34) y (+ 0.16 (* 0.08 kick)) 0.014) 0.024))))))))
+  ;; Central observation deck airlock ring anchoring the kaleidoscope
+  (rings
+    :speed (+ 0.18 (* 0.6 control/orbit))
+    :glow (+ 0.25 (* 0.6 control/thruster)))
+  (light
+    (*
+      (+ 0.35 (* 0.65 (ease kick)) (* 0.35 control/thruster))
+      (stroke (sd-ring x y (+ 0.54 (* 0.03 bass)) 0.008) 0.018)))
+  (light (* 0.26 (stroke (sd-ring x y 0.6 0.003) 0.009)))
+  ;; Hull diagnostics telemetry HUD (scaled by control/telemetry)
+  (fade
+    control/telemetry
+    (stack
+      (move -0.32 0.76 (text "STARSHIP HULL · DECK 09" :size 0.075 :align -1 :weight 700 :mono 1 :box 0.76))
+      (move
+        0.32
+        0.76
+        (text "THRUSTER {}%" :value (* 100 control/thruster) :digits 0 :size 0.075 :align 1 :weight 700 :mono 1 :box 0.76))
+      (move
+        -0.32
+        -0.78
+        (text "ORBIT {}X" :value (+ 0.5 (* 2 control/orbit)) :digits 2 :size 0.075 :align -1 :weight 600 :mono 1 :box 0.72))
+      (move
+        0.32
+        -0.78
+        (text "GRAV {}G" :value (* 1.5 control/gravity) :digits 2 :size 0.075 :align 1 :weight 600 :mono 1 :box 0.72)))))
