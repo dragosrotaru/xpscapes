@@ -1,0 +1,41 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { archive, iris } from '../../docs/_domain/iris.ts'
+import sample from '../../docs/_domain/sample.json' with { type: 'json' }
+
+test('the inspection worker omits excerpts of malformed verification files from messages', async (t) => {
+  const previous = globalThis.self
+  let receive
+  const messages = []
+  globalThis.self = {
+    addEventListener(type, handler) {
+      if (type === 'message') receive = handler
+    },
+    postMessage(message) {
+      messages.push(message)
+    },
+  }
+  t.after(() => {
+    if (previous === undefined) delete globalThis.self
+    else globalThis.self = previous
+  })
+  await import('./inspect.worker.ts')
+  const { data, id } = await archive(iris())
+  const source = { file: new File([data], 'iris.scape'), pin: id }
+  const files = {
+    proof: new File([JSON.stringify(sample.proof)], 'proof.json'),
+    trust: new File([JSON.stringify(sample.trust)], 'trust.json'),
+  }
+  const malformed = new File(['private-note-sentinel'], 'private-name.json')
+  for (const field of ['proof', 'trust']) {
+    await receive({ data: { op: 'open', source, evidence: { ...files, [field]: malformed } } })
+    const answer = messages.pop()
+    assert.equal(answer.ok, false)
+    assert.match(answer.message, /invalid JSON/)
+    assert.doesNotMatch(JSON.stringify(answer), /private|sentinel/i)
+  }
+  await receive({ data: { op: 'open', source, evidence: { ...files, proof: new File(['{}'], 'proof.json') } } })
+  const failure = messages.pop()
+  assert.equal(failure.ok, false)
+  assert.doesNotMatch(failure.message, /invalid JSON/)
+})

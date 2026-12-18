@@ -18,7 +18,14 @@ self.addEventListener(
               : await run(data)
       send({ ok: true, result })
     } catch (error) {
-      send({ ok: false, message: error instanceof Error ? error.message : 'Cannot read the package.' })
+      // JSON.parse may include part of the selected private file in a SyntaxError.
+      const message =
+        error instanceof SyntaxError
+          ? 'One of the files contains invalid JSON. Check that you selected the correct files.'
+          : error instanceof Error
+            ? error.message
+            : 'Cannot read the package.'
+      send({ ok: false, message })
     }
   },
   { once: true },
