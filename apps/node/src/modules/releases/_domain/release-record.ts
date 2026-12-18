@@ -4,6 +4,7 @@ import { decodeBase64Strict, HttpError } from '../../../lib/http.ts'
 import type { WireSignedEntry } from '../../identities/_domain/identity.ts'
 
 export const HEX64_RE = /^[0-9a-f]{64}$/
+export const MAX_WIRE_LATER = 4096
 
 export type WireProof = {
   readonly bytes: string
@@ -90,6 +91,24 @@ export function parseWireProof(input: unknown): ParsedProof {
     recordBytes,
     signatures,
   }
+}
+
+/**
+ * Strictly validates an optional wire `later` proof list (`WireProof[]`) and extracts canonical release bytes
+ * in order for `verifyRelease(..., { later })`. Bounded to `MAX_WIRE_LATER` items of at most `MAX_RELEASE_BYTES` each.
+ */
+export function parseWireLater(input: unknown): Uint8Array[] {
+  if (!Array.isArray(input)) {
+    throw new HttpError(400, 'Field later must be an array of release proofs.')
+  }
+  if (input.length > MAX_WIRE_LATER) {
+    throw new HttpError(400, `Field later exceeds maximum of ${MAX_WIRE_LATER} proofs.`)
+  }
+  const bytes: Uint8Array[] = []
+  for (const item of input) {
+    bytes.push(parseWireProof(item).recordBytes)
+  }
+  return bytes
 }
 
 export function decodeVerifiedRelease(recordBytes: Uint8Array): Release {

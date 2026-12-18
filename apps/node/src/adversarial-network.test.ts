@@ -553,4 +553,332 @@ describe('full-stack adversarial network, federation failover, key rotation, wit
     }
     expect(metrics.requests.rateLimited).toBe(2)
   })
+
+  it('federates kept-chain releases (seq 0..2) after device removal retaining only [seq 2] and strictly refuses unretained or tampered chains', async () => {
+    const srcNode = await startNode({
+      dataDir: join(workDir, 'kept-src-node'),
+      host: '127.0.0.1',
+      port: 0,
+      requireHardware: true,
+    })
+    const mirrorNode = await startNode({
+      dataDir: join(workDir, 'kept-mirror-node'),
+      host: '127.0.0.1',
+      port: 0,
+      requireHardware: true,
+    })
+    const partialNode = await startNode({
+      dataDir: join(workDir, 'kept-partial-node'),
+      host: '127.0.0.1',
+      port: 0,
+      requireHardware: true,
+    })
+
+    try {
+      const aliceLaptop = testKey('sk-ed25519')
+      const aliceDevice1 = testKey('sk-ed25519')
+      const aliceRot1 = testKey('sk-ed25519')
+      const aliceRot2 = testKey('sk-ed25519')
+      const aliceGit = makeOpenSshKey(workDir, 'alice_kept_chain_git')
+
+      const entry0 = await inception(
+        [aliceLaptop, aliceDevice1, { publicKey: aliceGit.pubLine, sign: aliceGit.sign }],
+        [aliceRot1],
+        ['sk-ssh-ed25519@openssh.com'],
+      )
+      const v0 = await verifyLog([entry0])
+      if (v0.status !== 'valid') throw new Error('Invalid inception log.')
+
+      // Register Alice's initial key log on Node A.
+      expect(
+        (
+          await fetch(`${srcNode.url}/api/v1/identities`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ log: toWire([entry0]) }),
+          })
+        ).status,
+      ).toBe(201)
+
+      const policyBody = { owners: [v0.state.person], threshold: 1 }
+      const policy = { id: await computePolicyId(policyBody), ...policyBody }
+      const project = 'project1:cccccccccccccccccccccccccccccccc'
+      const releaseBranch = 'branch1:main'
+
+      const createRepo = async (targetNode: RunningNode, name: string, keylogHead: string) => {
+        const createBytes = encodeRecord({
+          v: 1,
+          kind: 'repo-create',
+          node: targetNode.origin,
+          issued: new Date().toISOString(),
+          name,
+          owner: v0.state.person,
+          branch: 'main',
+          project,
+          releaseBranch,
+          policy,
+        })
+        const res = await fetch(`${targetNode.url}/api/v1/repos`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            recordBytesBase64: encodeBase64(createBytes),
+            signer: {
+              key: aliceLaptop.publicKey,
+              keylog: keylogHead,
+              signature: aliceLaptop.sign(createBytes, REPO_CREATE_NAMESPACE),
+            },
+          }),
+        })
+        expect(res.status).toBe(201)
+      }
+
+      // (a) Alice creates a repo on Node A and publishes seq 0, seq 1, seq 2 signed by Device 1.
+      await createRepo(srcNode, 'kept-chain-song', v0.state.head)
+
+      const src = join(workDir, 'kept-chain-src')
+      expect((await runGit(workDir, ['init', '--initial-branch=main', src])).status).toBe(0)
+      expect((await runGit(src, ['config', 'user.name', 'Alice'])).status).toBe(0)
+      expect((await runGit(src, ['config', 'user.email', 'alice@example.invalid'])).status).toBe(0)
+      expect((await runGit(src, ['config', 'gpg.format', 'ssh'])).status).toBe(0)
+      expect((await runGit(src, ['config', 'user.signingkey', aliceGit.path])).status).toBe(0)
+
+      const signWithDevice1 = (recordBytes: Uint8Array) => ({
+        bytes: encodeBase64(recordBytes),
+        signatures: [
+          {
+            person: v0.state.person,
+            key: aliceDevice1.publicKey,
+            signature: aliceDevice1.sign(recordBytes, RELEASE_NAMESPACE),
+          },
+        ],
+      })
+
+      const published: {
+        id: string
+        bytes: Uint8Array
+        proof: ReturnType<typeof signWithDevice1>
+        pkgData: Uint8Array
+        commit: string
+      }[] = []
+
+      for (const seq of [0, 1, 2]) {
+        writeFileSync(join(src, 'scape.pal'), `(scape "Kept Chain v${seq}" :language 2)\n`)
+        expect((await runGit(src, ['add', 'scape.pal'])).status).toBe(0)
+        expect((await runGit(src, ['commit', '-m', `v${seq}`])).status).toBe(0)
+        const commitId = (await runGit(src, ['rev-parse', 'HEAD'])).stdout.trim()
+        expect((await runGit(src, ['push', '--signed', `${srcNode.url}/git/kept-chain-song.git`, 'main'])).status).toBe(
+          0,
+        )
+
+        const pkg = await makePackage(`Kept Chain v${seq}`, `0.${seq + 1}5`)
+        const relBytes = encodeRelease({
+          v: 1,
+          kind: 'release',
+          project,
+          branch: releaseBranch,
+          commit: { algorithm: 'sha1', id: commitId },
+          manifest: pkg.id,
+          previous: published.at(-1)?.id ?? null,
+          sequence: seq,
+          policy: policy.id,
+          signers: [{ person: v0.state.person, keylog: v0.state.head }],
+        })
+        const relId = await recordId('stmt1', relBytes)
+        const proof = signWithDevice1(relBytes)
+
+        const pubRes = await fetch(`${srcNode.url}/api/v1/repos/kept-chain-song/releases`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ proof, packageBase64: encodeBase64(pkg.data) }),
+        })
+        expect(pubRes.status).toBe(201)
+        published.push({ id: relId, bytes: relBytes, proof, pkgData: pkg.data, commit: commitId })
+
+        // Sync partialNode right after seq 0 (before rotation) to also cover incremental seq 1..2 kept-chain sync.
+        if (seq === 0) {
+          const initialSync = await partialNode.syncFromPeer(srcNode.url, 'kept-chain-song')
+          expect(initialSync.syncedReleases).toBe(1)
+        }
+      }
+
+      const [rel0, rel1, rel2] = published as [
+        (typeof published)[number],
+        (typeof published)[number],
+        (typeof published)[number],
+      ]
+
+      // (b) Alice rotates Device 1 OFF her key log retaining ONLY [seq 2] (NOT seq 0 or seq 1!), and pushes to Node A.
+      const entry1 = await rotation(
+        entry0,
+        1,
+        aliceRot1,
+        [aliceLaptop, { publicKey: aliceGit.pubLine, sign: aliceGit.sign }],
+        [aliceRot2],
+        { retain: [rel2.id], suites: ['sk-ssh-ed25519@openssh.com'] },
+      )
+      const v1 = await verifyLog([entry0, entry1])
+      if (v1.status !== 'valid') throw new Error('Invalid rotated log.')
+      expect(v1.state.entries[1]!.entry.retain).toEqual([rel2.id])
+
+      expect(
+        (
+          await fetch(`${srcNode.url}/api/v1/identities`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ log: toWire([entry0, entry1]) }),
+          })
+        ).status,
+      ).toBe(200)
+
+      // (c) Fresh Peer Node B federates Alice's repo from Node A and SUCCEEDS syncing ALL 3 releases (seq 0, 1, 2)!
+      const synced = await mirrorNode.syncFromPeer(srcNode.url, 'kept-chain-song')
+      expect(synced.syncedIdentities).toBe(1)
+      expect(synced.syncedReleases).toBe(3)
+      expect(synced.latestReleaseId).toBe(rel2.id)
+
+      const mirrorReleases = (await (
+        await fetch(`${mirrorNode.url}/api/v1/repos/kept-chain-song/releases`)
+      ).json()) as {
+        total: number
+        releases: { id: string; sequence: number }[]
+      }
+      expect(mirrorReleases.total).toBe(3)
+      expect(mirrorReleases.releases.map((r) => ({ id: r.id, sequence: r.sequence }))).toEqual([
+        { id: rel0.id, sequence: 0 },
+        { id: rel1.id, sequence: 1 },
+        { id: rel2.id, sequence: 2 },
+      ])
+
+      // Incremental mirror that already had seq 0 before rotation also succeeds syncing seq 1..2 using seq 2 as `later`!
+      const incrementalSync = await partialNode.syncFromPeer(srcNode.url, 'kept-chain-song')
+      expect(incrementalSync.syncedReleases).toBe(2)
+      expect(incrementalSync.latestReleaseId).toBe(rel2.id)
+
+      // (d) Adversarial negative checks on Node B:
+      // (d1) Forged unretained seq 3 signed by removed Device 1 without `later` -> strictly refused (403).
+      const forgedPkg = await makePackage('Forged v3', '0.45')
+      const forgedBytes = encodeRelease({
+        v: 1,
+        kind: 'release',
+        project,
+        branch: releaseBranch,
+        commit: { algorithm: 'sha1', id: rel2.commit },
+        manifest: forgedPkg.id,
+        previous: rel2.id,
+        sequence: 3,
+        policy: policy.id,
+        signers: [{ person: v0.state.person, keylog: v0.state.head }],
+      })
+      const forgedProof = signWithDevice1(forgedBytes)
+
+      const forgedNoLaterRes = await fetch(`${mirrorNode.url}/api/v1/repos/kept-chain-song/releases`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ proof: forgedProof, packageBase64: encodeBase64(forgedPkg.data) }),
+      })
+      expect(forgedNoLaterRes.status).toBe(403)
+
+      // (d2) Forged seq 3 citing earlier retained seq 2 inside `later` -> still strictly refused (403).
+      const forgedBogusLaterRes = await fetch(`${mirrorNode.url}/api/v1/repos/kept-chain-song/releases`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          proof: forgedProof,
+          packageBase64: encodeBase64(forgedPkg.data),
+          later: [rel2.proof],
+        }),
+      })
+      expect(forgedBogusLaterRes.status).toBe(403)
+
+      // (d3) Fresh repo on Node B (with rotated keylog active) strictly rejects seq 0 without a valid intact `later` chain.
+      await createRepo(mirrorNode, 'kept-chain-check', v1.state.head)
+      expect(
+        (await runGit(src, ['push', '--signed', `${mirrorNode.url}/git/kept-chain-check.git`, 'main'])).status,
+      ).toBe(0)
+
+      // Missing `later` -> 403
+      const noLaterRes = await fetch(`${mirrorNode.url}/api/v1/repos/kept-chain-check/releases`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ proof: rel0.proof, packageBase64: encodeBase64(rel0.pkgData) }),
+      })
+      expect(noLaterRes.status).toBe(403)
+
+      // Broken `later` with gap (missing seq 1) -> 403
+      const gapLaterRes = await fetch(`${mirrorNode.url}/api/v1/repos/kept-chain-check/releases`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          proof: rel0.proof,
+          packageBase64: encodeBase64(rel0.pkgData),
+          later: [rel2.proof],
+        }),
+      })
+      expect(gapLaterRes.status).toBe(403)
+
+      // Reversed `later` order -> 403
+      const reversedLaterRes = await fetch(`${mirrorNode.url}/api/v1/repos/kept-chain-check/releases`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          proof: rel0.proof,
+          packageBase64: encodeBase64(rel0.pkgData),
+          later: [rel2.proof, rel1.proof],
+        }),
+      })
+      expect(reversedLaterRes.status).toBe(403)
+
+      // Tampered `later` intermediate record breaking the hash link to retained seq 2 -> 403
+      const tamperedPkg = await makePackage('Tampered v1', '0.49')
+      const tamperedRel1Bytes = encodeRelease({
+        v: 1,
+        kind: 'release',
+        project,
+        branch: releaseBranch,
+        commit: { algorithm: 'sha1', id: rel0.commit },
+        manifest: tamperedPkg.id,
+        previous: rel0.id,
+        sequence: 1,
+        policy: policy.id,
+        signers: [{ person: v0.state.person, keylog: v0.state.head }],
+      })
+      const tamperedLaterRes = await fetch(`${mirrorNode.url}/api/v1/repos/kept-chain-check/releases`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          proof: rel0.proof,
+          packageBase64: encodeBase64(rel0.pkgData),
+          later: [signWithDevice1(tamperedRel1Bytes), rel2.proof],
+        }),
+      })
+      expect(tamperedLaterRes.status).toBe(403)
+
+      // Malformed `later` payload -> 400
+      const malformedLaterRes = await fetch(`${mirrorNode.url}/api/v1/repos/kept-chain-check/releases`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          proof: rel0.proof,
+          packageBase64: encodeBase64(rel0.pkgData),
+          later: ['not-a-proof'],
+        }),
+      })
+      expect(malformedLaterRes.status).toBe(400)
+
+      // Valid intact `later: [seq1, seq2]` via HTTP POST succeeds -> 201!
+      const validLaterRes = await fetch(`${mirrorNode.url}/api/v1/repos/kept-chain-check/releases`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          proof: rel0.proof,
+          packageBase64: encodeBase64(rel0.pkgData),
+          later: [rel1.proof, rel2.proof],
+        }),
+      })
+      expect(validLaterRes.status).toBe(201)
+    } finally {
+      await Promise.allSettled([srcNode.stop(), mirrorNode.stop(), partialNode.stop()])
+    }
+  })
 })

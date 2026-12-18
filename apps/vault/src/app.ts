@@ -608,11 +608,27 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
     }
     if (req.method === 'POST' && pathname === '/api/scapes/verify-remote') {
       const body = await readVaultJsonBody(req)
+      let laterProofUrls: string[] | undefined
+      if (body.laterProofUrls !== undefined) {
+        if (!Array.isArray(body.laterProofUrls) || !body.laterProofUrls.every((u) => typeof u === 'string')) {
+          throw new VaultHttpError(400, 'laterProofUrls must be an array of URL strings.')
+        }
+        laterProofUrls = body.laterProofUrls
+      }
+      let laterProofs: string[] | undefined
+      if (body.laterProofs !== undefined) {
+        if (!Array.isArray(body.laterProofs) || !body.laterProofs.every((p) => typeof p === 'string')) {
+          throw new VaultHttpError(400, 'laterProofs must be an array of proof JSON strings.')
+        }
+        laterProofs = body.laterProofs
+      }
       const result = await scapesService.verifyRemoteRelease({
         scapeUrl: String(body.scapeUrl ?? ''),
         proofUrl: String(body.proofUrl ?? ''),
         trustUrl: String(body.trustUrl ?? ''),
         accept: Boolean(body.accept),
+        ...(laterProofUrls !== undefined ? { laterProofUrls } : {}),
+        ...(laterProofs !== undefined ? { laterProofs } : {}),
       })
       sendVaultJson(res, 200, result)
       return

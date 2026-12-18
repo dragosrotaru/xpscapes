@@ -17,6 +17,7 @@ import type { ReposService } from '../../repos/_services/repos-service.ts'
 import {
   buildPreviewTrustObject,
   decodeVerifiedRelease,
+  parseWireLater,
   parseWireProof,
   validateHex64,
   type ParsedProof,
@@ -157,6 +158,7 @@ export class ReleasesService {
     parsed: ParsedProof,
     expectedManifest?: string,
     resolveCheckpoint?: (target: RepoBranchTarget) => { id: string; sequence: number } | undefined,
+    options?: { later?: readonly Uint8Array[] },
   ) {
     // Strict verify-before-parse: verify signatures over raw bytes against stored policies FIRST.
     const branches = allRepoBranches(meta)
@@ -166,6 +168,9 @@ export class ReleasesService {
         uniquePolicies.set(target.policy.id, target.policy)
       }
     }
+
+    const later = options?.later
+    const laterOption = later?.length ? { later } : {}
 
     let matchedPolicy: OwnerPolicy | null = null
     let matchedLogs: Map<string, LogState> | null = null
@@ -178,6 +183,7 @@ export class ReleasesService {
         logs,
         policy,
         expected: expectedManifest ? { manifest: expectedManifest } : undefined,
+        ...laterOption,
       })
       baseCheck = check
       if (check.status === 'verified' && check.id && check.manifest) {
@@ -217,6 +223,7 @@ export class ReleasesService {
         policy: target.policy,
         checkpoint,
         expected: expectedManifest ? { manifest: expectedManifest } : undefined,
+        ...laterOption,
       })
       if (finalCheck.status !== 'verified' || !finalCheck.id || !finalCheck.manifest) {
         throw new HttpError(
@@ -228,7 +235,12 @@ export class ReleasesService {
     return { check: finalCheck, claim, wireLogs: matchedWireLogs, target, checkpoint }
   }
 
-  private async verifyFreshUploadProof(meta: StoredRepoMeta, parsedProof: ParsedProof, expectedManifest?: string) {
+  private async verifyFreshUploadProof(
+    meta: StoredRepoMeta,
+    parsedProof: ParsedProof,
+    expectedManifest?: string,
+    options?: { later?: readonly Uint8Array[] },
+  ) {
     const index = this.repo.getIndex(meta.name)
     // HG-7: Require a FRESH next-sequence proof (blocking anyone from replaying old public /proofs/*.proof.json for unlimited uploads).
     const verified = await this.verifyProofAgainstStoredPolicy(
@@ -244,6 +256,7 @@ export class ReleasesService {
         const latest = branchReleases.at(-1)
         return latest ? { id: latest.id, sequence: latest.sequence } : undefined
       },
+      options,
     )
     if (!verified.checkpoint) {
       if (verified.claim.sequence !== 0 || verified.claim.previous !== null) {
@@ -271,8 +284,15 @@ export class ReleasesService {
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       throw new HttpError(400, 'Expected JSON body { proof }.')
     }
-    const parsedProof = parseWireProof((body as Record<string, unknown>).proof)
-    const { check } = await this.verifyFreshUploadProof(meta, parsedProof)
+    const obj = body as Record<string, unknown>
+    const parsedProof = parseWireProof(obj.proof)
+    const later = obj.later !== undefined ? parseWireLater(obj.later) : undefined
+    const { check } = await this.verifyFreshUploadProof(
+      meta,
+      parsedProof,
+      undefined,
+      later?.length ? { later } : undefined,
+    )
     this.grants?.assertWriteAllowed({ person: meta.owner, surface: 'public' })
     const manifest = check.manifest!
     const manifestHex = manifest.slice('sha256:'.length)
@@ -436,22 +456,29 @@ export class ReleasesService {
     return next
   }
 
-  async publish(repoName: string, body: unknown): Promise<{ status: 200 | 201; release: StoredReleaseEntry }> {
+  async publish(
+    repoName: string,
+    body: unknown,
+    options?: { later?: readonly Uint8Array[] },
+  ): Promise<{ status: 200 | 201; release: StoredReleaseEntry }> {
     const meta = this.repos.get(repoName)
     if (!meta) throw new HttpError(404, `Repository ${repoName} not found.`)
-    const locked = () => this.withRepoLock(meta.name, () => this.publishLocked(meta, body))
+    const locked = () => this.withRepoLock(meta.name, () => this.publishLocked(meta, body, options))
     return this.grants ? this.grants.withGuestLock(meta.owner, locked) : locked()
   }
 
   private async publishLocked(
     meta: StoredRepoMeta,
     body: unknown,
+    options?: { later?: readonly Uint8Array[] },
   ): Promise<{ status: 200 | 201; release: StoredReleaseEntry }> {
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       throw new HttpError(400, 'Expected JSON body with proof (and optional packageBase64 for packages under 16 MiB).')
     }
     const obj = body as Record<string, unknown>
     const parsedProof = parseWireProof(obj.proof)
+    const bodyLater = obj.later !== undefined ? parseWireLater(obj.later) : undefined
+    const later = options?.later ?? bodyLater
     const index = this.repo.getIndex(meta.name)
     let branchLatest: StoredReleaseEntry | null = null
 
@@ -468,6 +495,7 @@ export class ReleasesService {
         branchLatest = branchReleases.at(-1) ?? null
         return branchLatest ? { id: branchLatest.id, sequence: branchLatest.sequence } : undefined
       },
+      later?.length ? { later } : undefined,
     )
 
     // Strict freshness: accept ONLY first (no checkpoint, seq 0, prev null), next, resolved, or same (idempotent 200).

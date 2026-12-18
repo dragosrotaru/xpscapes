@@ -7,7 +7,7 @@ import type { GrantsService } from '../../grants/_services/grants-service.ts'
 import { formatAllowedSigners, type StoredIdentity, type WireSignedEntry } from '../../identities/_domain/identity.ts'
 import type { IdentitiesService } from '../../identities/_services/identities-service.ts'
 import type { OperatorService } from '../../operator/_services/operator-service.ts'
-import { validateHex64, type WireProof } from '../../releases/_domain/release-record.ts'
+import { parseWireProof, validateHex64, type WireProof } from '../../releases/_domain/release-record.ts'
 import type { ReleasesService } from '../../releases/_services/releases-service.ts'
 import {
   allRepoBranches,
@@ -71,6 +71,16 @@ type RemoteReleaseRow = {
   readonly manifestHex: string
 }
 
+const MAX_REMOTE_PROOF_BYTES = 2 * 1024 * 1024
+const PROOF_FETCH_CONCURRENCY = 8
+
+type PendingRemoteRelease = {
+  readonly row: RemoteReleaseRow
+  readonly hex: string
+  readonly proof: WireProof
+  readonly recordBytes: Uint8Array<ArrayBuffer>
+}
+
 type RemoteBranchSpec = {
   branch?: string
   project?: string
@@ -120,6 +130,48 @@ export class FederationService {
     this.releases = options.releases
     this.grants = options.grants
     this.operator = options.operator
+  }
+
+  private async readResponseBytesBounded(
+    res: Response,
+    maxBytes: number,
+    label: string,
+  ): Promise<Uint8Array<ArrayBuffer>> {
+    const lenHeader = res.headers.get('content-length')
+    if (lenHeader !== null) {
+      const declared = Number(lenHeader)
+      if (Number.isFinite(declared) && declared > maxBytes) {
+        throw new HttpError(502, `Peer ${label} exceeds ${maxBytes} byte limit.`)
+      }
+    }
+    if (!res.body) {
+      const buf = new Uint8Array(await res.arrayBuffer())
+      if (buf.byteLength > maxBytes) {
+        throw new HttpError(502, `Peer ${label} exceeds ${maxBytes} byte limit.`)
+      }
+      return buf
+    }
+    const reader = res.body.getReader()
+    const chunks: Uint8Array[] = []
+    let total = 0
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel()
+        throw new HttpError(502, `Peer ${label} exceeds ${maxBytes} byte limit.`)
+      }
+      chunks.push(value)
+    }
+    const ab = new ArrayBuffer(total)
+    const out = new Uint8Array(ab)
+    let offset = 0
+    for (const chunk of chunks) {
+      out.set(chunk, offset)
+      offset += chunk.byteLength
+    }
+    return out
   }
 
   private async fetchRemoteMeta(cleanPeer: string, cleanRepo: string): Promise<RemoteRepoMeta> {
@@ -361,16 +413,20 @@ export class FederationService {
     }
 
     // 5. Paginate & cryptographically re-verify EVERY release per branch strictly via canonical artifact URLs.
+    // Prefetch pending `.proof.json` files per branch so each release passes its succeeding chain as `later`
+    // (preserving kept-chain releases signed by a device that was later removed retaining only the tip).
     let syncedReleases = 0
     for (const target of branchTargets) {
       const branchQuery = branchTargets.length > 1 ? target.releaseBranch : undefined
       const initialLocal = this.releases.getIndex(cleanRepo, branchQuery ? { branch: branchQuery } : undefined)
-      const startAfter = initialLocal.latest ? initialLocal.latest.sequence - 1 : null
+      const startAfter =
+        initialLocal.latest && initialLocal.latest.sequence > 0 ? initialLocal.latest.sequence - 1 : null
       const remoteReleases = await this.fetchRemoteReleasesAfter(cleanPeer, cleanRepo, startAfter, branchQuery)
+
+      const pendingRows: RemoteReleaseRow[] = []
       for (const rel of remoteReleases) {
-        const localIndex = this.releases.getIndex(cleanRepo, branchQuery ? { branch: branchQuery } : undefined)
-        if (localIndex.latest && rel.sequence <= localIndex.latest.sequence) {
-          if (rel.sequence === localIndex.latest.sequence && rel.id !== localIndex.latest.id) {
+        if (initialLocal.latest && rel.sequence <= initialLocal.latest.sequence) {
+          if (rel.sequence === initialLocal.latest.sequence && rel.id !== initialLocal.latest.id) {
             throw new HttpError(
               409,
               `Peer release conflict at sequence ${rel.sequence} for ${cleanRepo} (${target.releaseBranch}).`,
@@ -378,19 +434,67 @@ export class FederationService {
           }
           continue
         }
-        const hex = validateHex64(rel.releaseHex, 'releaseHex')
-        const scapeUrl = `${cleanPeer}/api/v1/repos/${encodeURIComponent(cleanRepo)}/scapes/${hex}.scape`
-        const proofUrl = `${cleanPeer}/api/v1/repos/${encodeURIComponent(cleanRepo)}/proofs/${hex}.proof.json`
-        const [scapeRes, proofRes] = await Promise.all([fetch(scapeUrl), fetch(proofUrl)])
-        if (!scapeRes.ok || !proofRes.ok) {
-          throw new HttpError(502, `Peer failed to serve release ${rel.id} artifacts.`)
+        pendingRows.push(rel)
+      }
+
+      const pending = Array.from<PendingRemoteRelease>({ length: pendingRows.length })
+      let nextIndex = 0
+      const workerCount = Math.min(PROOF_FETCH_CONCURRENCY, pendingRows.length)
+      await Promise.all(
+        Array.from({ length: workerCount }, async () => {
+          while (nextIndex < pendingRows.length) {
+            const idx = nextIndex++
+            const row = pendingRows[idx]!
+            const hex = validateHex64(row.releaseHex, 'releaseHex')
+            const proofUrl = `${cleanPeer}/api/v1/repos/${encodeURIComponent(cleanRepo)}/proofs/${hex}.proof.json`
+            const proofRes = await fetch(proofUrl)
+            if (!proofRes.ok) {
+              throw new HttpError(502, `Peer failed to serve release ${row.id} proof.`)
+            }
+            const proofBytes = await this.readResponseBytesBounded(
+              proofRes,
+              MAX_REMOTE_PROOF_BYTES,
+              `proof for ${row.id}`,
+            )
+            let rawProof: unknown
+            try {
+              rawProof = JSON.parse(new TextDecoder().decode(proofBytes)) as unknown
+            } catch {
+              throw new HttpError(502, `Peer returned malformed JSON proof for release ${row.id}.`)
+            }
+            const parsed = parseWireProof(rawProof)
+            pending[idx] = { row, hex, proof: parsed.wire, recordBytes: parsed.recordBytes }
+          }
+        }),
+      )
+
+      for (let i = 0; i < pending.length; i += 1) {
+        const item = pending[i]!
+        const localIndex = this.releases.getIndex(cleanRepo, branchQuery ? { branch: branchQuery } : undefined)
+        if (localIndex.latest && item.row.sequence <= localIndex.latest.sequence) {
+          if (item.row.sequence === localIndex.latest.sequence && item.row.id !== localIndex.latest.id) {
+            throw new HttpError(
+              409,
+              `Peer release conflict at sequence ${item.row.sequence} for ${cleanRepo} (${target.releaseBranch}).`,
+            )
+          }
+          continue
+        }
+        const scapeUrl = `${cleanPeer}/api/v1/repos/${encodeURIComponent(cleanRepo)}/scapes/${item.hex}.scape`
+        const scapeRes = await fetch(scapeUrl)
+        if (!scapeRes.ok) {
+          throw new HttpError(502, `Peer failed to serve release ${item.row.id} package.`)
         }
         const scapeBytes = new Uint8Array(await scapeRes.arrayBuffer())
-        const proof = (await proofRes.json()) as WireProof
-        await this.releases.publish(cleanRepo, {
-          proof,
-          packageBase64: encodeBase64(scapeBytes),
-        })
+        const later = pending.slice(i + 1).map((p) => p.recordBytes)
+        await this.releases.publish(
+          cleanRepo,
+          {
+            proof: item.proof,
+            packageBase64: encodeBase64(scapeBytes),
+          },
+          later.length > 0 ? { later } : undefined,
+        )
         syncedReleases += 1
       }
     }

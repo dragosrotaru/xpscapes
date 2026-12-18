@@ -1,8 +1,48 @@
-import { openRelease } from '@xpscapes/scape-core/proof'
+import { MAX_PROOF, openRelease } from '@xpscapes/scape-core/proof'
 import { header } from '@xpscapes/scape-core/scape/header'
 import { normalizeVaultNodeOrigin, validateRemoteArtifactUrl } from '../../../lib/node-url.ts'
 import { VaultHttpError } from '../../../lib/security.ts'
 import type { CheckpointsRepo } from '../_repo/checkpoints-repo.ts'
+
+const MAX_LATER_PROOFS = 1024
+const LATER_FETCH_CONCURRENCY = 8
+
+async function readResponseTextBounded(res: Response, maxBytes: number, label: string): Promise<string> {
+  const lenHeader = res.headers.get('content-length')
+  if (lenHeader !== null) {
+    const declared = Number(lenHeader)
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      throw new VaultHttpError(502, `Remote ${label} exceeds ${maxBytes} byte limit.`)
+    }
+  }
+  if (!res.body) {
+    const bytes = new Uint8Array(await res.arrayBuffer())
+    if (bytes.byteLength > maxBytes) {
+      throw new VaultHttpError(502, `Remote ${label} exceeds ${maxBytes} byte limit.`)
+    }
+    return new TextDecoder().decode(bytes)
+  }
+  const reader = res.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    total += value.byteLength
+    if (total > maxBytes) {
+      await reader.cancel()
+      throw new VaultHttpError(502, `Remote ${label} exceeds ${maxBytes} byte limit.`)
+    }
+    chunks.push(value)
+  }
+  const out = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    out.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return new TextDecoder().decode(out)
+}
 
 export class ScapesService {
   private readonly checkpoints: CheckpointsRepo
@@ -48,21 +88,88 @@ export class ScapesService {
   }
 
   /**
-   * Downloads a `.scape`, its detached `.proof.json`, and its `.trust.json`, verifies them locally
-   * against the pinned ownership policy and newer-of-(stored, trust) checkpoint using `openRelease()`,
+   * Downloads a `.scape`, its detached `.proof.json`, and its `.trust.json` (plus optional succeeding
+   * `laterProofUrls` or inline `laterProofs` for kept-chain verification after device removal), verifies them
+   * locally against the pinned ownership policy and newer-of-(stored, trust) checkpoint using `openRelease()`,
    * and only advances the local checkpoint forward when `accept: true` is explicitly passed.
    */
-  async verifyRemoteRelease(input: { scapeUrl: string; proofUrl: string; trustUrl: string; accept?: boolean }) {
+  async verifyRemoteRelease(input: {
+    scapeUrl: string
+    proofUrl: string
+    trustUrl: string
+    accept?: boolean
+    laterProofUrls?: readonly string[]
+    laterProofs?: readonly string[]
+  }) {
     const scapeUrl = validateRemoteArtifactUrl(input.scapeUrl)
     const proofUrl = validateRemoteArtifactUrl(input.proofUrl)
     const trustUrl = validateRemoteArtifactUrl(input.trustUrl)
+
+    if (input.laterProofUrls !== undefined && input.laterProofs !== undefined) {
+      throw new VaultHttpError(400, 'Provide either laterProofUrls or laterProofs, not both.')
+    }
+
+    let validatedLaterUrls: string[] | undefined
+    if (input.laterProofUrls !== undefined) {
+      if (!Array.isArray(input.laterProofUrls)) {
+        throw new VaultHttpError(400, 'laterProofUrls must be an array of URLs.')
+      }
+      if (input.laterProofUrls.length > MAX_LATER_PROOFS) {
+        throw new VaultHttpError(400, `laterProofUrls exceeds maximum of ${MAX_LATER_PROOFS} entries.`)
+      }
+      validatedLaterUrls = input.laterProofUrls.map((raw) => {
+        if (typeof raw !== 'string') {
+          throw new VaultHttpError(400, 'Every entry in laterProofUrls must be a URL string.')
+        }
+        return validateRemoteArtifactUrl(raw)
+      })
+    }
+
+    let later: string[] | undefined
+    if (input.laterProofs !== undefined) {
+      if (!Array.isArray(input.laterProofs)) {
+        throw new VaultHttpError(400, 'laterProofs must be an array of proof JSON strings.')
+      }
+      if (input.laterProofs.length > MAX_LATER_PROOFS) {
+        throw new VaultHttpError(400, `laterProofs exceeds maximum of ${MAX_LATER_PROOFS} entries.`)
+      }
+      later = input.laterProofs.map((raw) => {
+        if (typeof raw !== 'string' || !raw.length || raw.length > MAX_PROOF) {
+          throw new VaultHttpError(400, 'Every entry in laterProofs must be a non-empty proof JSON string.')
+        }
+        return raw
+      })
+    }
+
     const [scapeRes, proofRes, trustRes] = await Promise.all([fetch(scapeUrl), fetch(proofUrl), fetch(trustUrl)])
     if (!scapeRes.ok || !proofRes.ok || !trustRes.ok) {
       throw new VaultHttpError(502, 'Could not download release artifacts from node.')
     }
     const scapeBytes = new Uint8Array(await scapeRes.arrayBuffer())
-    const proofText = await proofRes.text()
-    const trustRaw = JSON.parse(await trustRes.text()) as Record<string, unknown>
+    const proofText = await readResponseTextBounded(proofRes, MAX_PROOF, 'release proof')
+    const trustRaw = JSON.parse(await readResponseTextBounded(trustRes, MAX_PROOF, 'release trust')) as Record<
+      string,
+      unknown
+    >
+
+    if (validatedLaterUrls && validatedLaterUrls.length > 0) {
+      const fetched = Array.from<string>({ length: validatedLaterUrls.length })
+      let nextIdx = 0
+      const workers = Math.min(LATER_FETCH_CONCURRENCY, validatedLaterUrls.length)
+      await Promise.all(
+        Array.from({ length: workers }, async () => {
+          while (nextIdx < validatedLaterUrls.length) {
+            const idx = nextIdx++
+            const res = await fetch(validatedLaterUrls[idx]!)
+            if (!res.ok) {
+              throw new VaultHttpError(502, 'Could not download later release proof from node.')
+            }
+            fetched[idx] = await readResponseTextBounded(res, MAX_PROOF, 'later release proof')
+          }
+        }),
+      )
+      later = fetched
+    }
 
     const project = String(trustRaw.project ?? '')
     const branch = String(trustRaw.branch ?? '')
@@ -95,7 +202,13 @@ export class ScapesService {
 
     let opened
     try {
-      opened = await openRelease(scapeBytes, proofText, JSON.stringify(trustRaw))
+      opened = await openRelease(
+        scapeBytes,
+        proofText,
+        JSON.stringify(trustRaw),
+        undefined,
+        later?.length ? { later } : undefined,
+      )
     } catch (error) {
       throw new VaultHttpError(409, error instanceof Error ? error.message : 'Release verification failed.')
     }
@@ -125,6 +238,11 @@ export class ScapesService {
       releaseId: opened.release.id,
       sequence: opened.release.sequence,
       manifest: opened.item.id,
+      commit: opened.release.commit,
+      ...(opened.release.policyVersion === undefined ? {} : { policyVersion: opened.release.policyVersion }),
+      ...(opened.release.policyRotation === undefined ? {} : { policyRotation: opened.release.policyRotation }),
+      ...(opened.release.sourceTree === undefined ? {} : { sourceTree: opened.release.sourceTree }),
+      ...(opened.release.resolves === undefined ? {} : { resolves: opened.release.resolves }),
       freshness: opened.release.freshness,
       fileCount: opened.item.files.size,
       ideaCount: opened.ideas.length,
