@@ -4,6 +4,7 @@
 //!   xpscapes-verifier [repo_root]
 
 mod reader_vectors;
+mod tree_vectors;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
@@ -1259,6 +1260,10 @@ fn main() -> ExitCode {
         }
     };
 
+    if let Err(err) = tree_vectors::run(&root) {
+        eprintln!("FAIL tree1-v1 suite: {err}");
+        return ExitCode::FAILURE;
+    }
     let elapsed_us = started.elapsed().as_micros();
     println!(
         "PASS closure2 ({} vectors, {} relations) | pal-v2 ({} conformance, {} corpus blobs) | release-policy-v1 ({} checks) | kept-chain-v1 ({} checks) | sshsig-v1 ({} vectors) | policy-rotation-v1 ({} logs, {} records, {} cases) in {} us",

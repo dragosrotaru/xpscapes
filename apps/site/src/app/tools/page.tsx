@@ -133,6 +133,14 @@ export default function Tools() {
               next release through the one the owner kept. You can choose the files in any order. The checker still
               checks your saved release.
             </p>
+            <p>
+              If the signed description includes a source tree ID, you can also{' '}
+              <a className="text-link" href="/docs#source-files">
+                compare the source files
+              </a>
+              . Use a separate uncompressed Git archive (<code>.tar</code>) for this step. The CLI download ends in{' '}
+              <code>.tgz</code>.
+            </p>
           </details>
           <details id="live-mcp">
             <summary>Edit a live Scape with your AI</summary>

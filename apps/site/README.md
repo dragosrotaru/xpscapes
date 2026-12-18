@@ -27,6 +27,14 @@ The build creates `/verify.html` for [Tools](src/app/tools/page.tsx). Save it on
 
 The website publishes a build checksum. It does not provide a signed CLI release or a trusted owner list yet. A valid offline check says which bytes the supplied owners approved. It cannot discover newer key removals or releases. Keep a current trust file with a checkpoint.
 
+## Compare source files
+
+Explorer and the offline CLI checker offer this step after verifying a release with a signed [`sourceTree`](../../docs/packages/protocol/tree1.md). In the [interactive guide](src/modules/docs/_components/SourceLab.tsx), compare a change to the tempo of Iris with a change to a file outside its package. Run the displayed Git command in the repository and choose the resulting `.tar`. Use a fresh output name. The reader compares one file at a time on the device. It never extracts links or runs code. The archive's commit comment cannot set the expected ID. The CLI download (`.tgz`) is a separate input.
+
+The source archive limit is 5 GiB. The reader allows up to 100,000 files and folders, at most 1 GiB for one file and 4 GiB of file contents in all. It reads the archive once, keeps file metadata and streams each file through SHA-256. It uses the shared `tree1` path rules and sorts entries by their original path bytes. The comparison times out after ten minutes. Changing the file or stopping the check discards the result. The browser never updates trust or installs software on the strength of this comparison.
+
+Use a clone with no `.git/info/attributes` file. Git export rules can change the contents. To check the commit directly use `xpscapes verify <package> --proof <proof> --trust <trust> --source <clone>`. A match confirms the archive holds the signed source tree. The reader does not compare each packaged file with the source or reproduce a build.
+
 ## Explorer
 
 Open [Explorer](src/app/explore/page.tsx) at `/explore`. Choose a local package, the Iris example or a release from a node. The browser reads a selected file in a worker. Only the player runs a Scape. Choose **New Scape** to write a page or start a Pal 2 package with a title. The editor can add and change Pal entries, change numeric controls or page text, and add a public idea. It checks syntax and links in the affected entries. Use the player to check the result. Raw edits keep the existing header and feature declarations. A browser draft has no Git history until you bring it into a project. Each review uses one copy of the package. Closing the tab discards edits you did not save or download.

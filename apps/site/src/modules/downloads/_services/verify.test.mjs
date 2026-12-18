@@ -42,6 +42,8 @@ test('checks the signed statement with an independent policy ID and reports fres
   })
   const checked = await verifySoftware(archive, trusted)
   assert.equal(checked.id, artifact.sha256)
+  assert.equal(checked.commit, 'a'.repeat(40))
+  assert.equal(checked.sourceTree, undefined)
   assert.equal(checked.policy, trusted.pin)
   assert.equal(checked.filename, name)
   assert.equal(checked.freshness, 'unknown')
@@ -113,4 +115,20 @@ test('rejects a different owner, policy edit, changed bytes and a different prod
   await assert.rejects(verifySoftware(archive, await evidence({ sequence: 1 })), /sequence/)
   await assert.rejects(verifySoftware(archive, await evidence({}, 'ordinary')), /different product/)
   await assert.rejects(verifySoftware(archive, await evidence({}, undefined, 'next')), /different product/)
+})
+
+test('the signed source ID and commit come only from a verified software release', async () => {
+  const expected = 'tree1:' + '6'.repeat(64)
+  const files = await signedStatement(
+    'software:xpscapes-cli',
+    'statements/software.json',
+    () => statement,
+    'main',
+    false,
+    expected,
+  )
+  const pin = JSON.parse(await files.trust.text()).policy.id
+  const checked = await verifySoftware(archive, { ...files, pin, sourceTree: 'tree1:' + '0'.repeat(64) })
+  assert.equal(checked.commit, 'a'.repeat(40))
+  assert.equal(checked.sourceTree, expected)
 })

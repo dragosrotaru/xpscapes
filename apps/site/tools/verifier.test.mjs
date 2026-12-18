@@ -11,6 +11,8 @@ test('the offline checker contains exactly the allowed code and styles with no e
   const [script] = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((match) => match[1])
   const [style] = [...html.matchAll(/<style>([\s\S]*?)<\/style>/g)].map((match) => match[1])
   assert.ok(new Script(script))
+  assert.match(html, /<section id="source-comparison" hidden>/)
+  assert.match(html, /<input type="file" id="source" accept="\.tar"/)
   assert.match(html, /<input type="file" id="later" accept="\.json" multiple/)
   assert.ok(
     html.includes(

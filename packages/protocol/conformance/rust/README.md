@@ -29,6 +29,11 @@ Both commands work offline. They use the checked-in files and write build output
 | [Retained releases](../../test-vectors/kept-chain-v1.json)              | A signed key history and later release proofs determine which releases survive the removal of a signing device.                   |
 | [Signature examples](../../test-vectors/sshsig-v1.json)                 | The reader checks the supported SSH signatures and the expected result for an unsupported signature.                              |
 | [Ownership changes](../../test-vectors/policy-rotation-v1.json)         | Key histories, decisions and changes lead to the expected ownership path or conflict, including with the inputs in reverse order. |
+| [Source trees](../../test-vectors/tree1-v1.json)                        | File names, modes, links, record bytes and IDs agree. Each rejected tree or Git archive gives the expected reason.                |
+
+A [source tree](../../../../docs/packages/protocol/tree1.md) lists the files of a Git commit. The archive reader works in memory. It never unpacks a file or follows a link. It checks the archive against the public examples. It cannot tell you who signed a release.
+
+The reader uses [shared Unicode data](../../data/unicode-16.0.0.json) to compare file names. It has its own table for Unicode normalization. To rebuild that table, use Python 3.14 with Unicode 16.0.0 and run `python3.14 -I packages/protocol/conformance/rust/tools/normalization.py` from the repository root. The checks use the saved table and need no Python installation.
 
 For example, two releases can name the same policy version and follow different approvals. The reader checks the actual change ID and the first release it covers. The policy examples supply no owner approval. Even when the history fits, those examples must stop before granting approval. The signed examples exercise verification separately.
 

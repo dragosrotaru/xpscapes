@@ -153,6 +153,9 @@ button {
   padding-inline: 1.35rem;
   margin-top: 1.5rem;
 }
+button[hidden] {
+  display: none;
+}
 button:hover {
   background: #f6f6f2;
 }
@@ -181,6 +184,10 @@ button:disabled {
 #clear-later:disabled {
   display: none;
 }
+#source-command,
+#source-result {
+  overflow-wrap: anywhere;
+}
 #result {
   border-left: 3px solid var(--acid);
   padding: 1.25rem;
@@ -190,6 +197,10 @@ button:disabled {
 #result[data-state='error'] {
   border-color: #ffa6c9;
 }
+#source-result[data-state='match'] {
+  color: var(--acid);
+}
+#source-result[data-state='error'],
 #result[data-state='error'] h2 {
   color: #ffa6c9;
 }

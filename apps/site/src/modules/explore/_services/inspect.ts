@@ -1,3 +1,4 @@
+import { compareArchive } from '../../source/_services/compare.ts'
 import { mediaEntry } from '../_domain/media.ts'
 import { NAME } from '../../../../../../packages/scape-core/src/modules/scape/_domain/media.ts'
 import type { ListedPart } from './catalog.ts'
@@ -419,6 +420,7 @@ export async function compareSource(source: Source, name: string, original: File
 }
 
 export type Request =
+  | { op: 'sourceArchive'; file: File; expected: string; commit: string }
   | { op: 'owners'; input: ReviewInput }
   | { op: 'choose'; input: ReviewInput; id: string }
   | { op: 'create'; draft: Draft }
@@ -428,8 +430,10 @@ export type Request =
   | { op: 'edit'; source: Source; edit: Edit }
   | { op: 'part'; source: Origin; entry: string; saved?: File }
   | { op: 'combine'; source: Origin; entry: string; host: File }
-export function run(request: Request) {
+export function run(request: Request, progress?: (percent: number) => void) {
   switch (request.op) {
+    case 'sourceArchive':
+      return compareArchive(request.file, request.expected, request.commit, undefined, progress)
     case 'owners':
       return reviewOwners(request.input)
     case 'choose':

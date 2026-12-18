@@ -67,6 +67,7 @@ export async function verifySoftware(archive: File, { file, proof, trust, pin, l
     rotation,
     warnings,
     need,
+    commit: release.commit.id,
     sourceTree: release.sourceTree,
     freshness: release.freshness,
   }

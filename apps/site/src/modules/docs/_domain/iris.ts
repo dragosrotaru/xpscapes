@@ -95,12 +95,13 @@ export function notes(piece: Iris) {
   )
 }
 
-export async function archive(piece: Iris) {
+export function irisFiles(piece: Iris) {
   const encoder = new TextEncoder()
-  const files = new Map(
-    Object.entries(piece.entries).map(([key, text]) => [piece.pathOf(key), encoder.encode(text + '\n')]),
-  )
-  const { id, data } = await pack(files)
+  return new Map(Object.entries(piece.entries).map(([key, text]) => [piece.pathOf(key), encoder.encode(text + '\n')]))
+}
+
+export async function archive(piece: Iris) {
+  const { id, data } = await pack(irisFiles(piece))
   const part = await borrow(data, 'synth/prism', { pin: id })
   return { data, id, part: part.id, paths: [...part.files.keys()] }
 }

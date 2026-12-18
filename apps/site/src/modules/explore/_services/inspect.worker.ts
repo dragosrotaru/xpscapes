@@ -18,7 +18,7 @@ self.addEventListener(
               ? await checkServerOwners(data.search, (progress) => send({ progress }))
               : data.op === 'draftDiff'
                 ? await compareDrafts(data)
-                : await run(data)
+                : await run(data, (progress) => send({ progress }))
       send({ ok: true, result })
     } catch (error) {
       // JSON.parse may include part of the selected private file in a SyntaxError.
@@ -28,7 +28,8 @@ self.addEventListener(
           : error instanceof Error
             ? error.message
             : 'Cannot read the package.'
-      send({ ok: false, message: verificationMessage(message) })
+      // An archive path may contain words that resemble a CLI instruction.
+      send({ ok: false, message: data.op === 'sourceArchive' ? message : verificationMessage(message) })
     }
   },
   { once: true },

@@ -96,7 +96,8 @@
   font: 0.85rem/1.5 var(--mono);
   color: var(--soft);
 }
-.timeline > div:last-child {
+.timeline > div:last-child:not([data-changed]),
+.timeline > div[data-changed='true'] {
   border-color: var(--acid-green);
 }
 .timeline strong {
@@ -154,6 +155,10 @@
   }
   .journey button:not(:last-child)::after {
     display: none;
+  }
+  .choices.variants {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .choices button {
     font-size: 14px;

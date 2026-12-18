@@ -17,7 +17,11 @@ import type { compareDrafts, CompareDrafts } from '../_services/draft-diff'
 
 import type { reviewOwners, chooseRival } from '../_services/owner-review'
 
+import { comparisonTimeout } from '../../source/_domain/report'
+import type { compareArchive } from '../../source/_services/compare'
+
 type Operations = {
+  sourceArchive: typeof compareArchive
   owners: typeof reviewOwners
   choose: typeof chooseRival
   draftDiff: typeof compareDrafts
@@ -48,7 +52,7 @@ export function useInspection() {
   function start<K extends keyof Operations>(
     request: (Request | RecoveryRequest | CompareDrafts) & { op: K },
     done: (result: Result<K>) => void,
-    onProgress?: (attempt: Attempt) => void,
+    onProgress?: (attempt: K extends 'sourceArchive' ? number : Attempt) => void,
   ) {
     clear()
     const controller = new AbortController()
@@ -71,11 +75,13 @@ export function useInspection() {
     const timer = setTimeout(
       () =>
         fail(
-          recovery
-            ? 'Recovery took too long. Try fewer servers.'
-            : 'Inspection took too long. Try a smaller selection of files.',
+          request.op === 'sourceArchive'
+            ? comparisonTimeout
+            : recovery
+              ? 'Recovery took too long. Try fewer servers.'
+              : 'Inspection took too long. Try a smaller selection of files.',
         ),
-      recovery ? 210000 : 30000,
+      request.op === 'sourceArchive' ? 600000 : recovery ? 210000 : 30000,
     )
     controller.signal.addEventListener(
       'abort',
@@ -89,7 +95,7 @@ export function useInspection() {
     worker.addEventListener('messageerror', () => fail('The browser could not read this result.'))
     worker.addEventListener('message', ({ data }) => {
       if (controller.signal.aborted) return
-      if (data.progress) return onProgress?.(data.progress)
+      if (data.progress !== undefined) return onProgress?.(data.progress)
       if (!data.ok) return fail(data.message)
       clear()
       done(data.result)

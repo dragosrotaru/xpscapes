@@ -91,7 +91,19 @@
         <p id="note"></p>
         <dl id="details"></dl>
       </section>
-      <footer>XP Scapes / Creator CLI · Maximum archive size 256 MiB</footer>
+      <section id="source-comparison" hidden>
+        <h2>Compare the source files</h2>
+        <p>
+          Optional. Run this command in a clone with no .git/info/attributes file and choose the file it creates. Choose
+          a different output name if source.tar already exists. This is a separate file from the CLI download. A match
+          tells you which files the owners approved. It cannot show how someone built the CLI.
+        </p>
+        <code id="source-command"></code>
+        <label>Git source archive (.tar)<input type="file" id="source" accept=".tar" /></label>
+        <button type="button" id="stop-source" hidden>Stop comparison</button>
+        <p id="source-result" role="status"></p>
+      </section>
+      <footer>XP Scapes / Creator CLI · CLI download up to 256 MiB · Source archive up to 5 GiB</footer>
     </main>
     <script>
       __CODE__

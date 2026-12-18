@@ -368,9 +368,11 @@
 .checkId input {
   font: 0.87rem/1.4 var(--mono);
 }
+.signed [data-match='same'],
 .checkId + [data-match='same'] {
   color: var(--acid-green);
 }
+.signed [data-match='different'],
 .checkId + [data-match='different'] {
   color: #ffacb9;
 }

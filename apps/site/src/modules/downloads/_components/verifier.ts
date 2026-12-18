@@ -1,3 +1,11 @@
+import {
+  sourceCommand,
+  progressLabel,
+  noComparison,
+  noSourceId,
+  comparisonTimeout,
+} from '../../source/_domain/report.ts'
+import { compareArchive } from '../../source/_services/compare.ts'
 import { verificationMessage } from '../../../lib/verification-message.ts'
 import { MAX_LATER_FILES } from '../../../lib/later-proofs.ts'
 import { checkDigest, verifySoftware } from '../_services/verify.ts'
@@ -10,6 +18,11 @@ let revision = 0
 
 function reset() {
   ++revision
+  approvedTree = undefined
+  stopReading()
+  source.value = ''
+  comparison.hidden = true
+  document.getElementById('source-command')!.textContent = ''
   const signed = control('signature').checked
   document.getElementById('approval')!.hidden = !signed
   document.getElementById('checksum')!.hidden = signed
@@ -80,7 +93,7 @@ check.addEventListener('click', async () => {
         : 'The release passed the checkpoint check in your trust file.'
     report(
       'match',
-      'Archive and signatures match your policy',
+      'CLI download and signatures match your policy',
       freshness + ' An offline check cannot tell you about later releases or key changes.',
       {
         Product: found.project + ' / ' + found.branch,
@@ -102,9 +115,16 @@ check.addEventListener('click', async () => {
                 : 'Change for version ' + item.version,
           ]),
         ),
-        'Source tree': found.sourceTree,
+        'Git commit': found.commit,
+        'Source tree named by the owners': found.sourceTree ?? noSourceId,
       },
     )
+    if (found.sourceTree) {
+      approvedTree = { tree: found.sourceTree, commit: found.commit }
+      document.getElementById('source-command')!.textContent = sourceCommand(found.commit)
+      sourceResult.textContent = noComparison
+      comparison.hidden = false
+    }
   } catch (error) {
     if (current !== revision) return
     const message =
@@ -140,7 +160,67 @@ removeLater.addEventListener('click', () => {
 laterInput.addEventListener('change', showSelection)
 window.addEventListener('pageshow', showSelection)
 showSelection()
-document.addEventListener('input', reset)
-document.addEventListener('change', reset)
+const source = control('source')
+const comparison = document.getElementById('source-comparison')!
+const sourceResult = document.getElementById('source-result')!
+const stop = document.querySelector<HTMLButtonElement>('#stop-source')!
+let approvedTree: { tree: string; commit: string } | undefined
+let reading: AbortController | undefined
+
+function stopReading() {
+  reading?.abort()
+  reading = undefined
+  stop.hidden = true
+  sourceResult.textContent = approvedTree ? noComparison : ''
+  delete sourceResult.dataset.state
+}
+
+stop.addEventListener('click', () => {
+  stopReading()
+  source.value = ''
+  source.focus()
+})
+source.addEventListener('change', async () => {
+  stopReading()
+  const selected = source.files?.[0]
+  if (!approvedTree || !selected) return
+  const task = new AbortController()
+  reading = task
+  stop.hidden = false
+  sourceResult.textContent = progressLabel(0)
+  const deadline = AbortSignal.timeout(600000)
+  try {
+    const verdict = await compareArchive(
+      selected,
+      approvedTree.tree,
+      approvedTree.commit,
+      AbortSignal.any([task.signal, deadline]),
+      (percent) => {
+        if (!task.signal.aborted) sourceResult.textContent = progressLabel(percent)
+      },
+    )
+    if (task.signal.aborted) return
+    sourceResult.dataset.state = verdict.matches ? 'match' : 'error'
+    sourceResult.textContent = verdict.message
+  } catch (error) {
+    if (task.signal.aborted) return
+    sourceResult.dataset.state = 'error'
+    sourceResult.textContent = deadline.aborted
+      ? comparisonTimeout
+      : error instanceof Error
+        ? error.message
+        : 'Could not read the source archive.'
+  } finally {
+    if (reading === task) {
+      reading = undefined
+      stop.hidden = true
+    }
+  }
+})
+function changed(event: Event) {
+  if (event.target !== source) reset()
+}
+document.addEventListener('input', changed)
+document.addEventListener('change', changed)
 window.addEventListener('pageshow', reset)
 reset()

@@ -2,6 +2,8 @@
 import { useEffect, useState, useRef } from 'react'
 import { Review as OwnershipReview, VerifiedOwners, offerNotes, readyToVerify } from './OwnerReview'
 import type { OwnerReview } from '../_services/owner-review'
+import { noSourceId } from '../../source/_domain/report'
+import { SourceFiles } from './SourceFiles'
 import { LaterProofs } from './LaterProofs'
 import { Publish } from './Publish'
 import { SaveVersion } from './Drafts'
@@ -106,18 +108,17 @@ function Proof({
             <dd>
               <code>{record.commit.id}</code>
             </dd>
-            {record.sourceTree && (
-              <>
-                <dt>Source tree</dt>
-                <dd>
+            <dt>Source tree named by the owners</dt>
+            <dd>
+              {record.sourceTree ? (
+                <>
                   <code>{record.sourceTree}</code>
-                  <p>
-                    The owners signed this ID for the source files. Explorer checks the package. It does not fetch the
-                    Git files to compare them.
-                  </p>
-                </dd>
-              </>
-            )}
+                  <SourceFiles key={record.id} expected={record.sourceTree} commit={record.commit.id} />
+                </>
+              ) : (
+                noSourceId
+              )}
+            </dd>
             <dt>First ownership policy</dt>
             <dd>
               <code>{record.owners.first}</code>

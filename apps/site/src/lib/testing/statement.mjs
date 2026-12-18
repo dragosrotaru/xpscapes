@@ -10,7 +10,7 @@ import { pack } from '../../../../../packages/scape-core/src/modules/package/_do
 export const jsonFile = (value) => new File([JSON.stringify(value)], 'record.json')
 const base64 = (bytes) => Buffer.from(bytes).toString('base64')
 // Generate a new test owner and an actual signed package for each test. No saved secret or published identity.
-export async function signedStatement(project, path, statement, branch = 'main', retire = false) {
+export async function signedStatement(project, path, statement, branch = 'main', retire = false, sourceTree) {
   const device = testKey()
   const recovery = testKey('sk-ed25519')
   const first = await inception([device], [recovery])
@@ -37,6 +37,7 @@ export async function signedStatement(project, path, statement, branch = 'main',
     project: trust.project,
     branch: trust.branch,
     commit: { algorithm: 'sha1', id: 'a'.repeat(40) },
+    ...(sourceTree === undefined ? {} : { sourceTree }),
     manifest: id,
     previous: null,
     sequence: 0,

@@ -1,5 +1,7 @@
 import { Snippet } from './Tools'
 import { ownershipExample } from '../../../lib/ownership-example.mjs'
+import { sourceExamples } from '../_domain/source-examples'
+import { SourceLab } from './SourceLab'
 import { HandoverLab, ProofLab, ExampleFiles } from './Labs'
 import s from './Guide.module.css'
 
@@ -193,7 +195,9 @@ export function Releases() {
       </p>
       <p>
         The checker also accepts a signed description, its proof and your trust file. Confirm the first owner policy ID
-        through a separate channel first. The project has yet to publish these signatures for the CLI.
+        through a separate channel first. The project has yet to publish these signatures for the CLI. When a signed
+        release includes a source tree ID, the offline checker can also{' '}
+        <a href="#source-files">compare your copy of the source files</a>.
       </p>
       <h3>Try six checks on one signed copy</h3>
       <p>
@@ -284,7 +288,7 @@ export function Releases() {
   )
 }
 
-export function Hosting() {
+export async function Hosting() {
   return (
     <>
       <p>
@@ -366,10 +370,71 @@ export function Hosting() {
         proof under <strong>Package ID and file list</strong>.
       </p>
       <p>
-        After the check, open <strong>Signed release details</strong>. A source tree ID covers the source files.
-        Explorer shows the ID the owners signed. To compare the source, you also need the files from the Git commit. A
+        After the check, open <strong>Signed release details</strong>. Look for the Git commit and the source tree ID. A
         policy change ID points to the record that changed the approval rules.
       </p>
+      <h3 id="source-files">Do my source files match the release?</h3>
+      <p>
+        Imagine Jane changes a line of player code and leaves Iris’s music alone. She can publish the same Scape package
+        with different player code. How can Ben check which files she approved?
+      </p>
+      <p>
+        A Git commit identifies a snapshot and its history. A source tree ID works like a checksum of the files in the
+        snapshot. It covers each path, the file contents and whether the entry is a regular file, an executable or a
+        link. Two commits can have different histories and the same source tree ID.
+      </p>
+      <p>
+        Try it with a small repository. Jane keeps her notes in <code>README.md</code> alongside Iris. She includes the
+        music and the visuals in the Scape package and leaves her notes out. Pick one change to see which IDs change.
+        This example compares files only.
+      </p>
+      <SourceLab examples={await sourceExamples()} />
+      <h4>Check the source of a signed release</h4>
+      <ol>
+        <li>
+          Check the owner signatures first. In Explorer, open <strong>Signed release details</strong>. If the owners
+          included a <code>tree1:</code> ID, look for <strong>Compare source files</strong>. You can also use{' '}
+          <strong>Compare the source files</strong> in the offline CLI checker after a successful signature check.
+        </li>
+        <li>
+          In your local copy of the Git repository, run the command the checker shows. It asks Git to put the files from
+          the signed commit in <code>source.tar</code>. Use a clone without a <code>.git/info/attributes</code> file.
+          Pick a new output name if <code>source.tar</code> already exists. Git leaves any edits in your working folder
+          out of this archive.
+        </li>
+        <li>
+          Choose that uncompressed <code>.tar</code> file. The browser reads it on your device. It compares the ID it
+          computes with the ID the owners signed. A match confirms the archive holds the approved source files. Explorer
+          checks the Scape package separately. To see whether each packaged file came from the commit, compare those
+          files with the source. For a compiled program, you would also need to reproduce the build.
+        </li>
+      </ol>
+      <p>
+        If the IDs differ, check the commit before using the files. Git export rules can omit files, change line endings
+        or remove executable bits. An extra folder around the files also changes the ID. You can stop the comparison or
+        choose another file. Neither action changes your trust file.
+      </p>
+      <details>
+        <summary>How do I compare the original Git files?</summary>
+        <p>
+          Use Git 2.44 or later and a local clone that contains the signed commit. Suppose you saved the package, proof
+          and trust file next to a folder called <code>iris-repo</code>. Replace the names with your own.
+        </p>
+        <Snippet
+          title="Check a signed source tree"
+          code="xpscapes verify iris.scape --proof iris.proof.json --trust trust.json --source iris-repo"
+        />
+        <p>
+          The command checks the signed release, then reads the files stored in the commit. It ignores edits in your
+          working directory. If you give it a folder without Git history, it compares the contents of that folder
+          instead. Even an extra hidden file changes the result.
+        </p>
+        <p>
+          A browser can check an uncompressed archive up to 5 GiB. The release can contain up to 100,000 files and
+          folders, with at most 1 GiB in one file and 4 GiB in all files together. An older release without a source
+          tree ID has no signed list to compare. You can still check the owner signatures on its package.
+        </p>
+      </details>
       <details>
         <summary>How do I check a release in the Vault companion?</summary>
         <ol>
