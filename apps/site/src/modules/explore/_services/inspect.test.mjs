@@ -4,8 +4,9 @@ import { readFileSync } from 'node:fs'
 import { archive, iris } from '../../docs/_domain/iris.ts'
 import { writtenReply } from '../../docs/_domain/writing.ts'
 import sample from '../../docs/_domain/sample.json' with { type: 'json' }
-import { compareSource, examine, change, combine, selection, packageFile } from './inspect.ts'
+import { compareSource, examine, change, combine, combinePart, selection, packageFile } from './inspect.ts'
 import { pack, unpack } from '../../../../../../packages/scape-core/src/modules/package/_domain/package.ts'
+import { borrow } from '../../../../../../packages/scape-core/src/modules/package/_domain/reuse.ts'
 const { data, id } = await archive(iris())
 const source = { file: packageFile(data, 'iris.scape'), pin: id }
 const json = (value) => new File([JSON.stringify(value)], 'test.json')
@@ -304,4 +305,80 @@ test('an edited part preserves the original extension and compares each linked f
   equal(stored.has('content/control/glow.pal'), false)
   equal(new TextDecoder().decode(stored.get('content/control/glow.PAL')).trim(), '0.65')
   equal((await compareSource({ file: next.file, pin: next.id }, name, source.file)).sameId, false)
+})
+
+test('the worker verifies closure2 listed parts, decodes closure2 credits and rejects tampered IDs', async () => {
+  const entry = 'synth/prism'
+  const checked = await borrow(data, entry, { pin: id })
+  match(checked.ids[1], /^closure1:[0-9a-f]{64}$/)
+  match(checked.ids[2], /^closure2:[0-9a-f]{64}$/)
+  const listedV2 = { id: checked.ids[2], entry, language: checked.language }
+  equal((await examine(source, undefined, listedV2)).id, id)
+  await rejects(examine(source, undefined, { ...listedV2, id: 'closure2:' + '1'.repeat(64) }), /part ID/)
+  await rejects(examine(source, undefined, { ...listedV2, entry: 'picture' }), /part ID/)
+  await rejects(examine(source, undefined, { ...listedV2, language: 1 }), /language/)
+  await rejects(examine(source, undefined, { ...listedV2, id: 'closure3:' + '1'.repeat(64) }), /part ID/)
+
+  const v2Part = { ...checked, id: checked.ids[2], reference: { ...checked.reference, closure: checked.ids[2] } }
+  const remixed = await combinePart(v2Part, source.file)
+  const view = await examine(remixed)
+  equal(view.sources.invalid.length, 0)
+  equal(view.sources.credits.length, 1)
+  equal(view.sources.credits[0].reference.closure, checked.ids[2])
+  deepEqual(await compareSource(remixed, remixed.record.slice('statements/'.length), source.file), {
+    sameId: true,
+    changed: [],
+    removed: [],
+    added: [],
+  })
+})
+
+test('combine preserves an existing credit across closure1 and closure2 without adding duplicates', async () => {
+  const checkedSource = { ...source, signed: { ...evidence, release: sample.id } }
+  const staticV1Part = await borrow(data, 'synth/prism', { pin: id })
+  const dynamicV1Part = await borrow(data, 'synth/prism', {
+    proof: JSON.stringify(sample.proof),
+    trust: JSON.stringify(sample.trust),
+  })
+
+  for (const [origin, basePart] of [
+    [source, staticV1Part],
+    [checkedSource, dynamicV1Part],
+  ]) {
+    const v2Part = { ...basePart, id: basePart.ids[2], reference: { ...basePart.reference, closure: basePart.ids[2] } }
+
+    // Existing v1 credit receiving a v2 borrow (simulating WRITE_VERSION = 2).
+    const firstV1 = await combine(origin, 'synth/prism', source.file)
+    const v1ThenV2 = await combinePart(v2Part, firstV1.file)
+    equal(v1ThenV2.record, firstV1.record)
+    equal(v1ThenV2.pin, firstV1.pin)
+    const viewV1 = await examine(v1ThenV2)
+    equal(viewV1.sources.credits.length, 1)
+    equal(viewV1.sources.credits[0].reference.closure, basePart.ids[1])
+
+    // Existing v2 credit receiving a v1 borrow (today's WRITE_VERSION = 1).
+    const firstV2 = await combinePart(v2Part, source.file)
+    const v2ThenV1 = await combine(origin, 'synth/prism', firstV2.file)
+    equal(v2ThenV1.record, firstV2.record)
+    equal(v2ThenV1.pin, firstV2.pin)
+    const viewV2 = await examine(v2ThenV1)
+    equal(viewV2.sources.credits.length, 1)
+    equal(viewV2.sources.credits[0].reference.closure, basePart.ids[2])
+  }
+
+  // Different mode (@static vs @dynamic) is NOT deduplicated.
+  const staticHost = await combine(source, 'synth/prism', source.file)
+  const upgraded = await combine(checkedSource, 'synth/prism', staticHost.file)
+  equal((await examine(upgraded)).sources.credits.length, 2)
+
+  // Tampered alternate-version credit path still rejects as conflicting.
+  const v2Part = {
+    ...staticV1Part,
+    id: staticV1Part.ids[2],
+    reference: { ...staticV1Part.reference, closure: staticV1Part.ids[2] },
+  }
+  const v2Host = await combinePart(v2Part, source.file)
+  const files = (await unpack(new Uint8Array(await v2Host.file.arrayBuffer()))).files
+  files.set(v2Host.record, bytes('different record'))
+  await rejects(combine(source, 'synth/prism', packageFile((await pack(files)).data)), /conflicting record/)
 })

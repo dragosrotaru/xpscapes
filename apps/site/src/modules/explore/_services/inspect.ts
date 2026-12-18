@@ -11,6 +11,7 @@ import {
   playback,
   unpack,
 } from '../../../../../../packages/scape-core/src/modules/package/_domain/package.ts'
+import { closureVersion } from '../../../../../../packages/scape-core/src/modules/package/_domain/closure.ts'
 import { MAX_PROOF, openRelease } from '../../../../../../packages/scape-core/src/modules/package/_domain/proof.ts'
 import {
   audition,
@@ -127,8 +128,10 @@ export async function examine(source: Source, evidence?: Evidence, part?: Listed
     : { item: await unpack(data, source.pin), approval: undefined }
   if (part) {
     if (!source.pin) throw Error('Check the source package first.')
+    const version = closureVersion(part.id)
+    if (version === undefined) throw Error('The files do not match the part ID or language in the node listing.')
     const checked = await borrow(data, part.entry, { pin: source.pin })
-    if (checked.id !== part.id || checked.language !== part.language)
+    if (checked.ids[version] !== part.id || checked.language !== part.language)
       throw Error('The files do not match the part ID or language in the node listing.')
   }
   const ideas = await readIdeas(item.files)
@@ -325,9 +328,26 @@ async function sourcePart(source: Origin, entry: string, saved?: File) {
   return part
 }
 
-async function credit(part: Awaited<ReturnType<typeof borrow>>) {
-  const body = encodeReference(part.reference)
+type BorrowedPart = Awaited<ReturnType<typeof borrow>>
+
+async function creditOf(reference: Reference) {
+  const body = encodeReference(reference)
   return { body, name: 'borrow-' + (await digest(body)).slice(7) + '.json' }
+}
+
+function credit(part: BorrowedPart) {
+  return creditOf(part.reference)
+}
+
+function sameBytes(a: Uint8Array, b: Uint8Array) {
+  return a.length === b.length && a.every((byte, index) => byte === b[index])
+}
+
+// Check the primary record first, then any other version of the same closure ID.
+// Only the closure field may vary: mode, entry, manifest and release fields must match byte-for-byte.
+function creditsFor(part: BorrowedPart) {
+  const closures = [...new Set([part.reference.closure, ...Object.values(part.ids)])]
+  return Promise.all(closures.map((closure) => creditOf({ ...part.reference, closure })))
 }
 
 export async function selection(source: Origin, entry: string, saved?: File) {
@@ -343,22 +363,32 @@ export async function selection(source: Origin, entry: string, saved?: File) {
   }
 }
 
-export async function combine(source: Origin, entry: string, host: File) {
-  const part = await sourcePart(source, entry)
+export async function combinePart(part: BorrowedPart, host: File) {
   const hostData = await bytes(host)
   const { preview, added, changed, affected, contextChanged } = await audition(hostData, part)
   const base = await unpack(hostData)
   const clean = await unpack(preview.data, preview.id)
   const files = new Map(clean.files)
-  const record = await credit(part)
-  const path = 'statements/' + record.name
+  const candidates = await creditsFor(part)
+  const primary = candidates[0]!
   // Keep the receiving work's provenance. Never import the donor's programs or unrelated statements.
   for (const [p, body] of base.files) if (p.startsWith('statements/')) files.set(p, body)
-  if (files.has(path) && (await digest(files.get(path)!)) !== (await digest(record.body)))
-    throw Error('The receiving package has a conflicting record for this part.')
+  let path = 'statements/' + primary.name
+  let matched = false
+  for (const candidate of candidates) {
+    const candidatePath = 'statements/' + candidate.name
+    const existing = files.get(candidatePath)
+    if (!existing) continue
+    if (!sameBytes(existing, candidate.body))
+      throw Error('The receiving package has a conflicting record for this part.')
+    if (!matched) {
+      path = candidatePath
+      matched = true
+    }
+  }
   if ((await creditsIn(files)).invalid.length)
     throw Error('The receiving package has an unreadable source record. Check it before you make a remix.')
-  files.set(path, record.body)
+  if (!matched) files.set(path, primary.body)
   await readIdeas(files)
   const result = await pack(files)
   return {
@@ -371,6 +401,10 @@ export async function combine(source: Origin, entry: string, host: File) {
     omitted: base.programs.size,
     record: path,
   }
+}
+
+export async function combine(source: Origin, entry: string, host: File) {
+  return combinePart(await sourcePart(source, entry), host)
 }
 
 export async function compareSource(source: Source, name: string, original: File) {

@@ -73,7 +73,7 @@ export function Expressions({ catalog, busy, active, error, inspect, cancel }: P
         <>
           <p>
             Look for a synth, a picture or another expression. You can also search for a part ID that starts with{' '}
-            <code>closure1:</code>.
+            <code>closure1:</code> or <code>closure2:</code>.
           </p>
           <div className={styles.controls}>
             {loading ? (
@@ -111,7 +111,7 @@ export function Expressions({ catalog, busy, active, error, inspect, cancel }: P
                 setQuery(e.target.value)
                 setPage(0)
               }}
-              placeholder="synth, control/glow, closure1:…"
+              placeholder="synth, control/glow, closure1:…, closure2:…"
             />
           </div>
           <p role="status">

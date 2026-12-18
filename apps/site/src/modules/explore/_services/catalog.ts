@@ -186,6 +186,8 @@ export async function readRelease(release: Release, signal: AbortSignal) {
 export type ListedPart = { id: string; entry: string; language: number }
 export type Match = ListedPart & { repo: string; release: Release }
 
+const CLOSURE_ID = /^closure[12]:[0-9a-f]{64}$/
+
 function invalidList(): never {
   throw Error('The node returned an invalid expression list.')
 }
@@ -203,7 +205,7 @@ export function parseExpressions(catalog: Catalog, input: unknown) {
     const row = fields(item)
     const id = label(row.id)
     const language = count(row.language)
-    if (!/^closure1:[a-f0-9]{64}$/.test(id) || seen.has(id) || !(language === 1 || language === 2)) return invalidList()
+    if (!CLOSURE_ID.test(id) || seen.has(id) || !(language === 1 || language === 2)) return invalidList()
     seen.add(id)
     // The legacy fields name the first release. A newer node can repeat it in sources.
     const extra = row.sources === undefined ? [] : row.sources
@@ -263,7 +265,7 @@ export async function readExpressions(catalog: Catalog, signal: AbortSignal) {
     // The cursor is an ID and cannot choose an address or add query parameters.
     if (
       typeof next !== 'string' ||
-      !/^closure1:[a-f0-9]{64}$/.test(next) ||
+      !CLOSURE_ID.test(next) ||
       next <= cursor ||
       !expressions.length ||
       expressions.length > 200 ||

@@ -19,6 +19,21 @@ type Props = {
   changed: (value: boolean) => void
 }
 type Revision = Awaited<ReturnType<typeof change>>
+type Freshness = NonNullable<Inspection['approval']>['freshness']
+
+// `openRelease` rejects `jump`, `fork`, `rollback` and `conflict` before approval reaches the UI.
+// Map every protocol freshness value explicitly so none falls through to the `unknown` message.
+const FRESHNESS: Record<Freshness, string> = {
+  same: 'This matches the release in your trust file.',
+  next: 'This follows the release in your trust file.',
+  resolved: 'This follows the release in your trust file and ends a split between two releases.',
+  unknown: 'Your file has no previous release to compare.',
+  jump: 'This skips releases after the one in your trust file.',
+  fork: 'This follows a different release than the one in your trust file.',
+  rollback: 'This release is older than the one in your trust file.',
+  conflict: 'This release has the same number as a different release in your trust file.',
+}
+
 const asFile = (file: File, name: string) => new File([file], name, { type: 'application/octet-stream' })
 
 function Proof({
@@ -43,14 +58,7 @@ function Proof({
         <p>
           {record.project} · {record.branch} · Release {record.sequence}
         </p>
-        <p>
-          {record.freshness === 'same'
-            ? 'This matches the release in your trust file.'
-            : record.freshness === 'next'
-              ? 'This follows the release in your trust file.'
-              : 'Your file has no previous release to compare.'}{' '}
-          A newer release may exist.
-        </p>
+        <p>{FRESHNESS[record.freshness]} A newer release may exist.</p>
       </div>
     )
   }

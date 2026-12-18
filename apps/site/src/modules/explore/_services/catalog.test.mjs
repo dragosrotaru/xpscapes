@@ -313,3 +313,72 @@ test('never follow a link, inconsistent cursor, or endlessly repeated page', asy
     assert.equal(count, invalid === part.id ? 2 : 1)
   }
 })
+
+test('accepts both closure1 and closure2 IDs and pagination cursors while rejecting malformed IDs', async (t) => {
+  const listing = parseCatalog(origin, catalog)
+  const partV2 = { ...part, id: 'closure2:' + '4'.repeat(64), entry: 'band/keys' }
+  const partV2Later = { ...part, id: 'closure2:' + '9'.repeat(64), entry: 'picture' }
+  const mixed = parseExpressions(listing, { expressions: [part, partV2] })
+  assert.equal(mixed.omitted, 0)
+  assert.deepEqual(
+    mixed.matches.map((m) => [m.entry, m.id]),
+    [
+      ['band/keys', partV2.id],
+      ['synth/prism', part.id],
+    ],
+  )
+  for (const badId of [
+    'closure0:' + '4'.repeat(64),
+    'closure3:' + '4'.repeat(64),
+    'closure2:' + '4'.repeat(63),
+    'closure2:' + 'A'.repeat(64),
+  ]) {
+    assert.throws(() => parseExpressions(listing, { expressions: [{ ...part, id: badId }] }), /invalid expression list/)
+  }
+  assert.throws(() => parseExpressions(listing, { expressions: [partV2, partV2] }), /invalid expression list/)
+
+  const first = origin + '/api/v1/expressions?summary=1&limit=200'
+  const pages = [
+    { expressions: [part], total: 3, nextCursor: part.id },
+    { expressions: [partV2], total: 3, nextCursor: partV2.id },
+    { expressions: [partV2Later], total: 3, nextCursor: null },
+  ]
+  const urls = []
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    urls.push(url)
+    return Response.json(pages[urls.length - 1])
+  })
+  const paged = await readExpressions(listing, new AbortController().signal)
+  assert.deepEqual(
+    paged.matches.map((m) => [m.entry, m.id]),
+    [
+      ['band/keys', partV2.id],
+      ['picture', partV2Later.id],
+      ['synth/prism', part.id],
+    ],
+  )
+  assert.deepEqual(urls, [
+    first,
+    first + '&cursor=' + encodeURIComponent(part.id),
+    first + '&cursor=' + encodeURIComponent(partV2.id),
+  ])
+
+  for (const [rows, badCursor] of [
+    [[partV2], 'closure3:' + '4'.repeat(64)],
+    [[partV2], 'closure2:' + 'A'.repeat(64)],
+    [[partV2], 'closure2:' + '4'.repeat(63)],
+    [[partV2], partV2.id + '&extra=1'],
+    [[partV2], partV2Later.id],
+  ]) {
+    t.mock.method(globalThis, 'fetch', async () => Response.json({ expressions: rows, nextCursor: badCursor }))
+    await assert.rejects(readExpressions(listing, new AbortController().signal), /invalid expression list/)
+  }
+
+  let step = 0
+  t.mock.method(globalThis, 'fetch', async () =>
+    step++ === 0
+      ? Response.json({ expressions: [partV2], nextCursor: partV2.id })
+      : Response.json({ expressions: [part], nextCursor: part.id }),
+  )
+  await assert.rejects(readExpressions(listing, new AbortController().signal), /invalid expression list/)
+})
