@@ -192,6 +192,42 @@ async function refreshContacts() {
     el.append(div)
   }
 
+  const contactNameMap = new Map((data.contacts ?? []).map((c) => [c.person, c.displayName]))
+
+  const peerSelect = document.getElementById('discovery-peer-select')
+  if (peerSelect) {
+    const prevValue = peerSelect.value
+    peerSelect.replaceChildren()
+    const placeholder = document.createElement('option')
+    placeholder.value = ''
+    placeholder.textContent = data.contacts.length ? 'Select a trusted contact...' : 'Add a contact first...'
+    peerSelect.append(placeholder)
+    for (const c of data.contacts ?? []) {
+      const opt = document.createElement('option')
+      opt.value = c.person
+      opt.textContent = `${c.displayName} (${c.person.slice(0, 18)}...)`
+      peerSelect.append(opt)
+    }
+    if (prevValue && (data.contacts ?? []).some((c) => c.person === prevValue)) {
+      peerSelect.value = prevValue
+    }
+  }
+
+  const excludeEl = document.getElementById('discovery-exclude-list')
+  if (excludeEl) {
+    excludeEl.replaceChildren()
+    for (const c of data.contacts ?? []) {
+      const label = document.createElement('label')
+      label.className = 'row'
+      const cb = document.createElement('input')
+      cb.type = 'checkbox'
+      cb.name = 'excludePerson'
+      cb.value = c.person
+      label.append(cb, document.createTextNode(` Exclude ${c.displayName}`))
+      excludeEl.append(label)
+    }
+  }
+
   const metsEl = document.getElementById('mets-list')
   if (metsEl) {
     metsEl.replaceChildren()
@@ -200,9 +236,25 @@ async function refreshContacts() {
       const div = document.createElement('div')
       div.className = 'item'
       const isWithdrawn = withdrawnSet.has(m.id)
+      const subjectLabel = contactNameMap.get(m.met.subject) ?? `${m.met.subject.slice(0, 20)}...`
       const label = document.createElement('div')
-      label.textContent = `${m.met.channel} · ${m.met.subject.slice(0, 20)}... (${isWithdrawn ? 'withdrawn' : 'active'})`
-      div.append(label)
+      label.textContent = `${m.met.channel} · ${subjectLabel} (${isWithdrawn ? 'withdrawn' : 'active'})`
+      const row = document.createElement('div')
+      row.className = 'row'
+      const copyBtn = document.createElement('button')
+      copyBtn.className = 'btn accent'
+      copyBtn.type = 'button'
+      copyBtn.textContent = 'Copy Receipt'
+      copyBtn.addEventListener('click', async () => {
+        const receipt = JSON.stringify({ kind: 'met', bytesBase64: m.bytesBase64, signer: m.signer }, null, 2)
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(receipt)
+          showToast('Copied signed meeting receipt JSON to clipboard.')
+        } else {
+          showToast('Signed meeting receipt ready.')
+        }
+      })
+      row.append(copyBtn)
       if (!isWithdrawn) {
         const wBtn = document.createElement('button')
         wBtn.className = 'btn warn'
@@ -217,9 +269,37 @@ async function refreshContacts() {
             showToast(err.message)
           }
         })
-        div.append(wBtn)
+        row.append(wBtn)
       }
+      div.append(label, row)
       metsEl.append(div)
+    }
+  }
+
+  const discEl = document.getElementById('discoveries-list')
+  if (discEl) {
+    discEl.replaceChildren()
+    for (const d of data.discoveries ?? []) {
+      const div = document.createElement('div')
+      div.className = 'item'
+      const peerLabel = contactNameMap.get(d.discovery.peer) ?? `${d.discovery.peer.slice(0, 20)}...`
+      const label = document.createElement('div')
+      label.textContent = `Mutual discovery via ${peerLabel} · expires ${String(d.discovery.expires).slice(0, 10)}`
+      const copyBtn = document.createElement('button')
+      copyBtn.className = 'btn accent'
+      copyBtn.type = 'button'
+      copyBtn.textContent = 'Copy Consent Receipt'
+      copyBtn.addEventListener('click', async () => {
+        const receipt = JSON.stringify({ kind: 'discovery', bytesBase64: d.bytesBase64, signer: d.signer }, null, 2)
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(receipt)
+          showToast('Copied signed discovery consent receipt JSON to clipboard.')
+        } else {
+          showToast('Signed discovery receipt ready.')
+        }
+      })
+      div.append(label, copyBtn)
+      discEl.append(div)
     }
   }
 
@@ -664,13 +744,49 @@ document.getElementById('import-card-form')?.addEventListener('submit', async (e
   }
 })
 
+document.getElementById('import-receipt-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const form = e.currentTarget
+  const raw = String(new FormData(form).get('receiptJson') ?? '').trim()
+  if (!raw) {
+    showToast('Paste a signed meeting, discovery, or withdrawal receipt JSON first.')
+    return
+  }
+  try {
+    const parsed = JSON.parse(raw)
+    const kind = parsed?.kind
+    const route =
+      kind === 'discovery'
+        ? '/api/contacts/discovery/import'
+        : kind === 'withdraw'
+          ? '/api/contacts/withdraw/import'
+          : '/api/contacts/met/import'
+    await api(route, {
+      method: 'POST',
+      body: JSON.stringify({ bytesBase64: parsed.bytesBase64, signer: parsed.signer }),
+    })
+    form.reset()
+    showToast(`Verified and imported friend's ${kind ?? 'met'} receipt.`)
+    await refreshContacts()
+  } catch (err) {
+    showToast(err.message)
+  }
+})
+
+function selectedExcludePersons() {
+  return [...document.querySelectorAll('#discovery-exclude-list input[name="excludePerson"]:checked')]
+    .map((input) => input.value)
+    .filter(Boolean)
+}
+
 document.getElementById('discovery-preview-form')?.addEventListener('submit', async (e) => {
   e.preventDefault()
   const peer = String(new FormData(e.currentTarget).get('peer') ?? '')
+  const exclude = selectedExcludePersons()
   try {
     const preview = await api('/api/contacts/discovery/preview', {
       method: 'POST',
-      body: JSON.stringify({ peer }),
+      body: JSON.stringify({ peer, exclude }),
     })
     const box = document.getElementById('discovery-preview-box')
     if (box) {
@@ -685,9 +801,10 @@ document.getElementById('discovery-preview-form')?.addEventListener('submit', as
 document.getElementById('issue-discovery-btn')?.addEventListener('click', async () => {
   const form = document.getElementById('discovery-preview-form')
   const peer = form?.elements.peer.value ?? ''
+  const exclude = selectedExcludePersons()
   try {
-    await api('/api/contacts/discovery', { method: 'POST', body: JSON.stringify({ peer }) })
-    showToast('Signed mutual discovery consent locally.')
+    await api('/api/contacts/discovery', { method: 'POST', body: JSON.stringify({ peer, exclude }) })
+    showToast('Signed mutual discovery consent locally. Copy its receipt to send to your contact.')
     await refreshContacts()
   } catch (err) {
     showToast(err.message)

@@ -151,6 +151,9 @@ describe('apps/vault local companion & end-to-end node integration', () => {
     expect(html).toContain('import-identity-form')
     expect(html).toContain('export-card-btn')
     expect(html).toContain('load-expressions-btn')
+    expect(html).toContain('import-receipt-form')
+    expect(html).toContain('discovery-peer-select')
+    expect(html).toContain('discoveries-list')
     expect(html).not.toMatch(/\sonclick=/i)
 
     const appJsRes = await fetch(`${aliceVault.url}/app.js`)

@@ -145,6 +145,17 @@
             <div id="contacts-list" class="list"></div>
             <h3 class="branch-live">Recorded Meetings</h3>
             <div id="mets-list" class="list"></div>
+            <form id="import-receipt-form" class="stack">
+              <label>
+                Import Friend's Signed Receipt (Meeting, Discovery Consent, or Withdrawal JSON)
+                <textarea
+                  name="receiptJson"
+                  rows="3"
+                  placeholder='{"kind":"met","bytesBase64":"...","signer":{...}}'
+                ></textarea>
+              </label>
+              <button type="submit" class="btn accent">Verify &amp; Import Receipt</button>
+            </form>
           </article>
 
           <article class="card">
@@ -152,9 +163,15 @@
             <p class="muted">See exactly who could find you through a shared contact before you touch your key.</p>
             <form id="discovery-preview-form" class="stack">
               <label>
-                Shared Contact ID (keylog1:...)
-                <input name="peer" type="text" placeholder="keylog1:..." required />
+                Shared Contact
+                <select name="peer" id="discovery-peer-select" required>
+                  <option value="">Select a trusted contact...</option>
+                </select>
               </label>
+              <div id="discovery-exclude-wrap" class="stack">
+                <div class="muted">Exclude specific people from finding you through this contact (optional):</div>
+                <div id="discovery-exclude-list" class="list"></div>
+              </div>
               <div class="row">
                 <button type="submit" class="btn accent">Preview Audience</button>
                 <button type="button" id="issue-discovery-btn" class="btn primary">Enable Mutual Discovery</button>
@@ -163,6 +180,8 @@
             <div id="discovery-preview-box" class="preview-box muted">
               Select a contact and preview who could reach you.
             </div>
+            <h3 class="branch-live">Signed Discovery Consents</h3>
+            <div id="discoveries-list" class="list"></div>
           </article>
         </div>
       </section>

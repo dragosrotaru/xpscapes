@@ -180,6 +180,7 @@ label {
 }
 
 input,
+select,
 textarea {
   width: 100%;
   background: var(--carbon);
@@ -191,7 +192,13 @@ textarea {
   font-family: inherit;
 }
 
+input[type='checkbox'] {
+  width: auto;
+  padding: 0;
+}
+
 input:focus,
+select:focus,
 textarea:focus {
   outline: 2px solid var(--electric-blue);
   outline-offset: 1px;
