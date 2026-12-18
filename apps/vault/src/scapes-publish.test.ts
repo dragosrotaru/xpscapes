@@ -1,0 +1,423 @@
+import { execFileSync, spawn } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { keyLine, verifyLog, type Signed } from '@xpscapes/protocol/keylog'
+import { inception, testKey, type TestKey } from '@xpscapes/protocol/testing'
+import { pack, unpack } from '@xpscapes/scape-core/package'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
+import { startNode, type RunningNode } from '../../node/src/app.ts'
+import { VaultHttpError } from './lib/security.ts'
+import type { SignerAdapter } from './lib/signer.ts'
+import { encodeB64 } from './lib/store.ts'
+import { IdentityRepo } from './modules/identity/_repo/identity-repo.ts'
+import { IdentityService } from './modules/identity/_services/identity-service.ts'
+import { CheckpointsRepo } from './modules/scapes/_repo/checkpoints-repo.ts'
+import { PublishedProjectsRepo } from './modules/scapes/_repo/published-projects-repo.ts'
+import { ScapesPublishService, type PublishScapeResult } from './modules/scapes/_services/publish-service.ts'
+
+vi.setConfig({ testTimeout: 30_000 })
+
+const toWire = (log: readonly Signed[]) => log.map((e) => ({ bytes: encodeB64(e.bytes), signatures: e.signatures }))
+
+function makeSigner(key: TestKey, onSign?: () => void): SignerAdapter {
+  return {
+    async sign({ bytes, namespace }) {
+      onSign?.()
+      return { key: key.publicKey, signature: key.sign(bytes, namespace) }
+    },
+  }
+}
+
+function runGit(cwd: string, args: string[]): Promise<{ status: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('git', args, {
+      cwd,
+      env: {
+        PATH: process.env.PATH,
+        HOME: cwd,
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_TERMINAL_PROMPT: '0',
+      },
+    })
+    let stdout = ''
+    let stderr = ''
+    child.stdout.on('data', (d: Buffer) => {
+      stdout += d.toString('utf8')
+    })
+    child.stderr.on('data', (d: Buffer) => {
+      stderr += d.toString('utf8')
+    })
+    child.on('error', reject)
+    child.on('close', (status) => resolve({ status, stdout, stderr }))
+  })
+}
+
+async function initVaultDevice(options: {
+  readonly homeDir: string
+  readonly log: readonly Signed[]
+  readonly displayName: string
+  readonly primaryKeyPath: string
+  readonly signer: SignerAdapter
+}) {
+  const identityRepo = new IdentityRepo(options.homeDir)
+  const identity = new IdentityService({ repo: identityRepo, signer: options.signer })
+  await identity.saveIdentity({
+    log: toWire(options.log),
+    displayName: options.displayName,
+    primaryKeyPath: options.primaryKeyPath,
+  })
+  const checkpoints = new CheckpointsRepo(options.homeDir)
+  const publishService = new ScapesPublishService({
+    homeDir: options.homeDir,
+    identity,
+    checkpoints,
+    signer: options.signer,
+  })
+  return { identity, checkpoints, publishService }
+}
+
+describe('ScapesPublishService 1-click end-to-end publish', () => {
+  const workDir = mkdtempSync(join(tmpdir(), 'xps-publish-e2e-'))
+  let node: RunningNode
+
+  let aliceSk: TestKey
+  let aliceSkKeyPath: string
+  let aliceGitKeyPath: string
+  let aliceLog: Signed[]
+  let alicePerson: string
+
+  let device1Home: string
+  let device2Home: string
+  let device1: Awaited<ReturnType<typeof initVaultDevice>>
+  let device2: Awaited<ReturnType<typeof initVaultDevice>>
+
+  let result1: PublishScapeResult
+  let result2: PublishScapeResult
+
+  beforeAll(async () => {
+    node = await startNode({
+      dataDir: join(workDir, 'node-data'),
+      host: '127.0.0.1',
+      port: 0,
+      requireHardware: true,
+    })
+
+    aliceSk = testKey('sk-ed25519')
+    aliceSkKeyPath = join(workDir, 'alice_sk_handle')
+    writeFileSync(`${aliceSkKeyPath}.pub`, `${aliceSk.publicKey}\n`, { mode: 0o600 })
+
+    aliceGitKeyPath = join(workDir, 'alice_git_ed25519')
+    execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', aliceGitKeyPath])
+    const aliceGitPub = keyLine(readFileSync(`${aliceGitKeyPath}.pub`, 'utf8'))
+    const aliceGitTestKey: TestKey = {
+      publicKey: aliceGitPub,
+      sign(msg, ns) {
+        const f = join(workDir, `msg-${Date.now()}-${Math.random().toString(16).slice(2)}`)
+        writeFileSync(f, msg)
+        execFileSync('ssh-keygen', ['-Y', 'sign', '-f', aliceGitKeyPath, '-n', ns, f])
+        const sig = readFileSync(`${f}.sig`, 'utf8')
+        rmSync(f, { force: true })
+        rmSync(`${f}.sig`, { force: true })
+        return sig
+      },
+    }
+
+    aliceLog = [await inception([aliceSk, aliceGitTestKey], [testKey('sk-ed25519')], ['sk-ssh-ed25519@openssh.com'])]
+    const checked = await verifyLog(aliceLog)
+    if (checked.status !== 'valid') throw new Error(`Invalid test log: ${checked.reason}`)
+    alicePerson = checked.state.person
+
+    device1Home = join(workDir, 'vault-device-1')
+    device2Home = join(workDir, 'vault-device-2')
+    device1 = await initVaultDevice({
+      homeDir: device1Home,
+      log: aliceLog,
+      displayName: 'Alice Studio',
+      primaryKeyPath: aliceSkKeyPath,
+      signer: makeSigner(aliceSk),
+    })
+    device2 = await initVaultDevice({
+      homeDir: device2Home,
+      log: aliceLog,
+      displayName: 'Alice Laptop',
+      primaryKeyPath: aliceSkKeyPath,
+      signer: makeSigner(aliceSk),
+    })
+  })
+
+  afterAll(async () => {
+    await node?.stop()
+    rmSync(workDir, { recursive: true, force: true })
+  })
+
+  it('Publish #1: publishes seq 0 from a local folder without leaking untracked private files or dirtying the folder', async () => {
+    const folder1 = join(workDir, 'scape-folder-1')
+    mkdirSync(join(folder1, 'content', 'words'), { recursive: true })
+    mkdirSync(join(folder1, 'statements'), { recursive: true })
+
+    const scapePal = '(scape "Horizon Pulse" :language 2)\n'
+    const swellPal =
+      '(define swell :length (bars 4) :depth (range 0 0.5 0.25 0.01) (- 0.5 (* depth (cos (* 2 pi (/ bars length))))))\n'
+    const scenePal = '(scene (rings (radius (swell))))\n'
+    const aboutJson = '{"note":"public statement"}\n'
+
+    writeFileSync(join(folder1, 'scape.pal'), scapePal)
+    writeFileSync(join(folder1, 'content', 'words', 'swell.pal'), swellPal)
+    writeFileSync(join(folder1, 'content', 'scene.pal'), scenePal)
+    writeFileSync(join(folder1, 'statements', 'about.json'), aboutJson)
+    // Untracked private files that MUST NOT enter the Git mirror or .scape package!
+    writeFileSync(join(folder1, 'secret-notes.txt'), 'TOP SECRET PRIVATE NOTES')
+    writeFileSync(join(folder1, '.env'), 'API_TOKEN=do-not-leak')
+
+    result1 = await device1.publishService.publish({
+      repoName: 'horizon',
+      nodeUrl: node.url,
+      folderPath: folder1,
+      gitSignKeyPath: aliceGitKeyPath,
+    })
+
+    expect(result1.published).toBe(true)
+    expect(result1.repo).toBe('horizon')
+    expect(result1.branch).toBe('main')
+    expect(result1.releaseBranch).toBe('branch1:main')
+    expect(result1.sequence).toBe(0)
+    expect(result1.project).toMatch(/^project1:[0-9a-f]{32}$/)
+    expect(result1.releaseId).toMatch(/^stmt1:[0-9a-f]{64}$/)
+    expect(result1.manifest).toMatch(/^sha256:[0-9a-f]{64}$/)
+    expect(result1.commit.algorithm).toBe('sha1')
+    expect(result1.commit.id).toMatch(/^[0-9a-f]{40}$/)
+    expect(result1.scapeUrl.startsWith(`${node.url}/`)).toBe(true)
+    expect(result1.proofUrl.startsWith(`${node.url}/`)).toBe(true)
+    expect(result1.trustUrl.startsWith(`${node.url}/`)).toBe(true)
+
+    // User's working folder is completely untouched (no .git created, private notes intact).
+    expect(existsSync(join(folder1, '.git'))).toBe(false)
+    expect(readFileSync(join(folder1, 'secret-notes.txt'), 'utf8')).toBe('TOP SECRET PRIVATE NOTES')
+
+    // Strict 0700 dirs / 0600 metadata file permissions and genesis canonical policy (no version field).
+    const projectsRepo = new PublishedProjectsRepo(device1Home)
+    expect(statSync(projectsRepo.dir).mode & 0o777).toBe(0o700)
+    expect(statSync(projectsRepo.pathFor('horizon')).mode & 0o777).toBe(0o600)
+    expect(statSync(join(device1Home, 'publish-repos')).mode & 0o777).toBe(0o700)
+    expect(statSync(join(device1Home, 'publish-repos', 'horizon.git')).mode & 0o777).toBe(0o700)
+
+    const savedMeta = projectsRepo.get('horizon')
+    expect(savedMeta).not.toBeNull()
+    expect(savedMeta!.project).toBe(result1.project)
+    expect(savedMeta!.branch).toBe('main')
+    expect(savedMeta!.releaseBranch).toBe('branch1:main')
+    expect(savedMeta!.nodeUrl).toBe(node.url)
+    expect(savedMeta!.policy.owners).toEqual([alicePerson])
+    expect(savedMeta!.policy.threshold).toBe(1)
+    expect(savedMeta!.policy.version).toBeUndefined()
+
+    const cp1 = device1.checkpoints.get(result1.project, result1.releaseBranch)
+    expect(cp1).not.toBeNull()
+    expect(cp1!.sequence).toBe(0)
+    expect(cp1!.id).toBe(result1.releaseId)
+    expect(cp1!.manifest).toBe(result1.manifest)
+
+    // Clone the node's dumb-HTTP mirror and verify allowlisted files exist and ZERO secret-notes.txt!
+    const clone1 = join(workDir, 'mirror-clone-1')
+    const cloned = await runGit(workDir, ['clone', `${node.url}/mirrors/horizon.git`, clone1])
+    expect(cloned.status).toBe(0)
+    expect((await runGit(clone1, ['rev-parse', 'HEAD'])).stdout.trim()).toBe(result1.commit.id)
+    expect(readFileSync(join(clone1, 'scape.pal'), 'utf8')).toBe(scapePal)
+    expect(readFileSync(join(clone1, 'content', 'words', 'swell.pal'), 'utf8')).toBe(swellPal)
+    expect(readFileSync(join(clone1, 'content', 'scene.pal'), 'utf8')).toBe(scenePal)
+    expect(readFileSync(join(clone1, 'statements', 'about.json'), 'utf8')).toBe(aboutJson)
+    expect(existsSync(join(clone1, 'secret-notes.txt'))).toBe(false)
+    expect(existsSync(join(clone1, '.env'))).toBe(false)
+
+    // Download the published .scape package and verify ZERO secret-notes.txt inside the package too!
+    const scapeRes = await fetch(result1.scapeUrl)
+    expect(scapeRes.status).toBe(200)
+    const scapeBuf = new Uint8Array(await scapeRes.arrayBuffer())
+    const unpacked = await unpack(scapeBuf, result1.manifest)
+    expect([...unpacked.files.keys()].toSorted()).toEqual([
+      'content/scene.pal',
+      'content/words/swell.pal',
+      'scape.pal',
+      'statements/about.json',
+    ])
+  })
+
+  it('Publish #2: fresh second Vault home (Device 2) fetches mirror commit, builds seq 1 with -p <commit0>, and advances checkpoint', async () => {
+    // Confirm Device 2 starts completely fresh with no prior repo, project metadata, or checkpoint.
+    expect(existsSync(join(device2Home, 'publish-repos', 'horizon.git'))).toBe(false)
+    expect(device2.publishService.listPublishedProjects()).toEqual([])
+    expect(device2.checkpoints.get(result1.project, result1.releaseBranch)).toBeNull()
+
+    const folder2 = join(workDir, 'scape-folder-2')
+    mkdirSync(join(folder2, 'content', 'words'), { recursive: true })
+    const scapePal2 = '(scape "Horizon Pulse" :language 2)\n'
+    const swellPal2 =
+      '(define swell :length (bars 8) :depth (range 0 0.5 0.42 0.01) (- 0.5 (* depth (cos (* 2 pi (/ bars length))))))\n'
+    const scenePal2 = '(scene (rings (radius (swell))))\n'
+
+    writeFileSync(join(folder2, 'scape.pal'), scapePal2)
+    writeFileSync(join(folder2, 'content', 'words', 'swell.pal'), swellPal2)
+    writeFileSync(join(folder2, 'content', 'scene.pal'), scenePal2)
+    writeFileSync(join(folder2, 'secret-notes.txt'), 'DEVICE 2 PRIVATE DRAFT')
+
+    result2 = await device2.publishService.publish({
+      repoName: 'horizon',
+      nodeUrl: node.url,
+      folderPath: folder2,
+      gitSignKeyPath: aliceGitKeyPath,
+    })
+
+    expect(result2.published).toBe(true)
+    expect(result2.repo).toBe('horizon')
+    expect(result2.project).toBe(result1.project)
+    expect(result2.branch).toBe('main')
+    expect(result2.releaseBranch).toBe(result1.releaseBranch)
+    expect(result2.sequence).toBe(1)
+    expect(result2.releaseId).not.toBe(result1.releaseId)
+    expect(result2.commit.id).not.toBe(result1.commit.id)
+
+    // Verify commit ancestry on the node mirror: HEAD === commit1 and HEAD^ === commit0!
+    const clone2 = join(workDir, 'mirror-clone-2')
+    const cloned = await runGit(workDir, ['clone', `${node.url}/mirrors/horizon.git`, clone2])
+    expect(cloned.status).toBe(0)
+    expect((await runGit(clone2, ['rev-parse', 'HEAD'])).stdout.trim()).toBe(result2.commit.id)
+    expect((await runGit(clone2, ['rev-parse', 'HEAD^'])).stdout.trim()).toBe(result1.commit.id)
+    expect(readFileSync(join(clone2, 'content', 'words', 'swell.pal'), 'utf8')).toBe(swellPal2)
+    expect(existsSync(join(clone2, 'statements', 'about.json'))).toBe(false)
+    expect(existsSync(join(clone2, 'secret-notes.txt'))).toBe(false)
+
+    // Device 2 advanced its own checkpoint to seq 1 and recorded project metadata locally.
+    const cp2 = device2.checkpoints.get(result2.project, result2.releaseBranch)
+    expect(cp2).not.toBeNull()
+    expect(cp2!.sequence).toBe(1)
+    expect(cp2!.id).toBe(result2.releaseId)
+    expect(cp2!.manifest).toBe(result2.manifest)
+    expect(new PublishedProjectsRepo(device2Home).get('horizon')?.project).toBe(result1.project)
+  })
+
+  it('Publish #3: publishes seq 2 from raw .scape packageBase64 cleanly (and catches Device 1 up across Device 2)', async () => {
+    const enc = new TextEncoder()
+    const scapePal3 = '(scape "Horizon Pulse" :language 2)\n'
+    const swellPal3 =
+      '(define swell :length (bars 16) :depth (range 0 0.5 0.48 0.01) (- 0.5 (* depth (cos (* 2 pi (/ bars length))))))\n'
+    const scenePal3 = '(scene (rings (radius (swell))))\n'
+    const packed3 = await pack(
+      new Map<string, Uint8Array<ArrayBuffer>>([
+        ['scape.pal', enc.encode(scapePal3)],
+        ['content/words/swell.pal', enc.encode(swellPal3)],
+        ['content/scene.pal', enc.encode(scenePal3)],
+      ]),
+    )
+
+    // Publish seq 2 from Device 1 (whose local checkpoint was still at seq 0 before catching up to Device 2's seq 1).
+    const result3 = await device1.publishService.publish({
+      repoName: 'horizon',
+      nodeUrl: node.url,
+      packageBase64: encodeB64(packed3.data),
+      gitSignKeyPath: aliceGitKeyPath,
+    })
+
+    expect(result3.published).toBe(true)
+    expect(result3.repo).toBe('horizon')
+    expect(result3.project).toBe(result1.project)
+    expect(result3.releaseBranch).toBe(result1.releaseBranch)
+    expect(result3.sequence).toBe(2)
+    expect(result3.manifest).toBe(packed3.id)
+
+    // Verify 3-commit linear history on the node mirror: commit2 -> commit1 -> commit0.
+    const clone3 = join(workDir, 'mirror-clone-3')
+    const cloned = await runGit(workDir, ['clone', `${node.url}/mirrors/horizon.git`, clone3])
+    expect(cloned.status).toBe(0)
+    expect((await runGit(clone3, ['rev-parse', 'HEAD'])).stdout.trim()).toBe(result3.commit.id)
+    expect((await runGit(clone3, ['rev-parse', 'HEAD^'])).stdout.trim()).toBe(result2.commit.id)
+    expect((await runGit(clone3, ['rev-parse', 'HEAD^^'])).stdout.trim()).toBe(result1.commit.id)
+    expect(readFileSync(join(clone3, 'content', 'words', 'swell.pal'), 'utf8')).toBe(swellPal3)
+
+    // Verify Device 1 checkpoint advanced cleanly to seq 2.
+    const cp3 = device1.checkpoints.get(result3.project, result3.releaseBranch)
+    expect(cp3).not.toBeNull()
+    expect(cp3!.sequence).toBe(2)
+    expect(cp3!.id).toBe(result3.releaseId)
+    expect(cp3!.manifest).toBe(packed3.id)
+
+    // Verify node release index shows unbroken seq 0 -> 1 -> 2 chain.
+    const idxRes = await fetch(`${node.url}/api/v1/repos/horizon/releases`)
+    expect(idxRes.status).toBe(200)
+    const idx = (await idxRes.json()) as {
+      releases: Array<{ id: string; sequence: number; previous: string | null }>
+    }
+    expect(idx.releases.map((r) => ({ id: r.id, sequence: r.sequence, previous: r.previous }))).toEqual([
+      { id: result1.releaseId, sequence: 0, previous: null },
+      { id: result2.releaseId, sequence: 1, previous: result1.releaseId },
+      { id: result3.releaseId, sequence: 2, previous: result2.releaseId },
+    ])
+  })
+
+  it('refuses software primaryKeyPath before invoking signer.sign() and validates repoName, nodeUrl, and package input', async () => {
+    const enc = new TextEncoder()
+    const tinyPkg = await pack(
+      new Map<string, Uint8Array<ArrayBuffer>>([['scape.pal', enc.encode('(scape "Guardrail" :language 2)\n')]]),
+    )
+    const tinyBase64 = encodeB64(tinyPkg.data)
+
+    // Software key configured as primaryKeyPath -> MUST fail 403 BEFORE signer.sign() is ever called!
+    let signCalls = 0
+    const badKeyDevice = await initVaultDevice({
+      homeDir: join(workDir, 'vault-sw-key'),
+      log: aliceLog,
+      displayName: 'Misconfigured',
+      primaryKeyPath: aliceGitKeyPath, // .pub is ssh-ed25519, NOT sk-*
+      signer: makeSigner(aliceSk, () => {
+        signCalls += 1
+      }),
+    })
+
+    await expect(
+      badKeyDevice.publishService.publish({
+        repoName: 'guardrail',
+        nodeUrl: node.url,
+        packageBase64: tinyBase64,
+        gitSignKeyPath: aliceGitKeyPath,
+      }),
+    ).rejects.toMatchObject({ status: 403 })
+    expect(signCalls).toBe(0)
+
+    // Invalid repoName -> 400
+    await expect(
+      device1.publishService.publish({
+        repoName: '../escape',
+        nodeUrl: node.url,
+        packageBase64: tinyBase64,
+      }),
+    ).rejects.toBeInstanceOf(VaultHttpError)
+
+    // Invalid non-HTTPS remote nodeUrl -> 400
+    await expect(
+      device1.publishService.publish({
+        repoName: 'guardrail',
+        nodeUrl: 'http://evil.example',
+        packageBase64: tinyBase64,
+      }),
+    ).rejects.toMatchObject({ status: 400 })
+
+    // Missing both packageBase64 and folderPath -> 400
+    await expect(
+      device1.publishService.publish({
+        repoName: 'guardrail',
+        nodeUrl: node.url,
+      }),
+    ).rejects.toMatchObject({ status: 400 })
+
+    // Passing both packageBase64 and folderPath -> 400
+    await expect(
+      device1.publishService.publish({
+        repoName: 'guardrail',
+        nodeUrl: node.url,
+        packageBase64: tinyBase64,
+        folderPath: join(workDir, 'scape-folder-1'),
+      }),
+    ).rejects.toMatchObject({ status: 400 })
+  })
+})
