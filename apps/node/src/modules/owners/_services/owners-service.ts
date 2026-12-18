@@ -52,6 +52,8 @@ function tooLarge(): never {
   throw new HttpError(422, 'The changes of owners of this branch do not fit a trust file.')
 }
 
+const jsonByteLength = (value: unknown) => Buffer.byteLength(JSON.stringify(value, null, 2) + '\n')
+
 export class OwnersService {
   private readonly repo: OwnersRepo
   private readonly repos: ReposService
@@ -281,7 +283,6 @@ export class OwnersService {
     // POST must fit the entire reply. For GET a person's history may have grown
     // independently since the branch was last written. Keep every ownership record.
     const strict = advancing !== undefined
-    const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value, null, 2) + '\n')
     const forks = this.identities.listForkedSummary(people)
     if (strict && forks.length > MAX_TRUST_LOGS) tooLarge()
     const forked = forks.slice(0, MAX_TRUST_LOGS)
@@ -289,10 +290,10 @@ export class OwnersService {
     const logs: WireLog[] = []
     const included: string[] = []
     const report = { repo, branch: target.releaseBranch, changes, logs, forked }
-    let size = bytes(report)
+    let size = jsonByteLength(report)
     // Measure one item at the same indentation as sendJson. A second item also adds a comma.
-    const emptyBytes = bytes({ logs: [] })
-    const oneBytes = bytes({ logs: [null] })
+    const emptyBytes = jsonByteLength({ logs: [] })
+    const oneBytes = jsonByteLength({ logs: [null] })
     for (const person of people) {
       const raw = advancing?.get(person) ?? this.identities.get(person)?.log
       if (!raw || skipped.has(person)) continue
@@ -301,11 +302,13 @@ export class OwnersService {
         skipped.add(person)
         continue
       }
-      const log = raw.map(({ bytes, signatures }) => ({
-        bytes: encodeBase64(Buffer.from(bytes, 'base64')),
+      const log = raw.map(({ bytes: entryBytes, signatures }) => ({
+        bytes: encodeBase64(Buffer.from(entryBytes, 'base64')),
         signatures,
       }))
-      const cost = logs.length ? bytes({ logs: [null, log] }) - oneBytes : bytes({ logs: [log] }) - emptyBytes
+      const cost = logs.length
+        ? jsonByteLength({ logs: [null, log] }) - oneBytes
+        : jsonByteLength({ logs: [log] }) - emptyBytes
       if (size + cost > MAX_OWNERS_FILE_BYTES) {
         if (strict) tooLarge()
         skipped.add(person)
@@ -322,7 +325,7 @@ export class OwnersService {
     // Leave room for the names, too. Never send a partial key history.
     for (;;) {
       const answer = { ...report, logsLeftOut: [...skipped].toSorted() }
-      if (bytes(answer) <= MAX_OWNERS_FILE_BYTES) return answer
+      if (jsonByteLength(answer) <= MAX_OWNERS_FILE_BYTES) return answer
       const last = included.pop()
       if (last === undefined) tooLarge()
       logs.pop()

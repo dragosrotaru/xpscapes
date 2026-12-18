@@ -14,7 +14,16 @@ if (!target || !/^https?:\/\/[^/\s]+$/.test(target)) {
   process.exit(2)
 }
 
-const healthRes = await fetch(`${target}/api/v1/health`)
+const fetchOpts = (extra = {}) => ({
+  ...extra,
+  signal: AbortSignal.timeout(10_000),
+  redirect: 'error',
+  cache: 'no-store',
+  credentials: 'omit',
+  referrerPolicy: 'no-referrer',
+})
+
+const healthRes = await fetch(`${target}/api/v1/health`, fetchOpts())
 if (!healthRes.ok) {
   process.stderr.write(`FAIL: GET /api/v1/health returned HTTP ${healthRes.status}\n`)
   process.exit(1)
@@ -31,11 +40,14 @@ if (expectedNodeKey && health.nodeKey !== expectedNodeKey) {
 
 // Live Ed25519 liveness challenge with fresh 128-bit random nonce + strict origin/nonce/time verification
 const nonce = randomBytes(16).toString('hex')
-const chalRes = await fetch(`${target}/api/v1/challenge`, {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ nonce }),
-})
+const chalRes = await fetch(
+  `${target}/api/v1/challenge`,
+  fetchOpts({
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ nonce }),
+  }),
+)
 if (!chalRes.ok) {
   process.stderr.write(`FAIL: POST /api/v1/challenge returned HTTP ${chalRes.status}\n`)
   process.exit(1)
@@ -47,15 +59,17 @@ const verified = verifyNodeChallengeResponse(chal, {
   expectedOrigin: target,
 })
 
-const opRes = await fetch(`${target}/api/v1/operator`)
-const tombRes = await fetch(`${target}/api/v1/tombstones`)
+const opRes = await fetch(`${target}/api/v1/operator`, fetchOpts())
+const tombRes = await fetch(`${target}/api/v1/tombstones`, fetchOpts())
 const tombCount = tombRes.ok ? ((await tombRes.json()).tombstones?.length ?? 0) : -1
+const capabilities = Array.isArray(health.capabilities) ? health.capabilities.join(', ') : 'none'
 
 process.stdout.write(
   `PASS: ${target}\n` +
     `  nodeKey:         ${verified.nodeKey}\n` +
     `  origin:          ${verified.origin}\n` +
     `  issued:          ${verified.issued}\n` +
+    `  capabilities:    ${capabilities}\n` +
     `  requireHardware: ${Boolean(health.requireHardware)}\n` +
     `  requireGrants:   ${Boolean(health.requireGrants)}\n` +
     `  operator:        ${opRes.ok ? health.operator : 'not yet registered (POST /api/v1/operator)'}\n` +

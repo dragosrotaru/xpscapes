@@ -1,0 +1,15 @@
+.git
+.github
+node_modules
+**/node_modules
+**/target
+apps/site/.next
+apps/site/out
+apps/player/dist
+agent-research
+roots
+harness/live
+.DS_Store
+*.log
+*.tgz
+*.tar.gz

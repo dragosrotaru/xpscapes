@@ -14,7 +14,9 @@ COPY apps/node/package.json apps/node/
 
 RUN pnpm install --frozen-lockfile --filter @xpscapes/node...
 
-COPY packages ./packages
+COPY packages/protocol/src ./packages/protocol/src
+COPY packages/scape-core/src ./packages/scape-core/src
+COPY packages/plugins ./packages/plugins
 COPY apps/node ./apps/node
 
 RUN mkdir -p /data /keys && chown -R node:node /data /keys /app

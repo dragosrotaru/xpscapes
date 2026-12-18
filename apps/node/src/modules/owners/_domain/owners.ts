@@ -134,11 +134,11 @@ export async function retainedEvidence(
   if (record.kind === 'policy-resolve') {
     // At a conflict the rivals share a policy immediately before the disputed step.
     // Use that policy for evidence only. Git writes remain blocked until the operator chooses.
-    async function policyOwners(id: string | undefined) {
-      if (!id) return []
-      if (id === first.id) return first.owners
+    async function policyOwners(targetPolicyId: string | undefined) {
+      if (!targetPolicyId) return []
+      if (targetPolicyId === first.id) return first.owners
       for (const change of changes.values()) {
-        if ((await policyId(change.next)) === id) return change.next.owners
+        if ((await policyId(change.next)) === targetPolicyId) return change.next.owners
       }
       return []
     }
