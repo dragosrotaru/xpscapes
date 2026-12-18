@@ -1,6 +1,17 @@
 export type DraftInfo = { id: string; name: string; size: number; savedAt: number }
 
 const idPattern = /^sha256:[a-f0-9]{64}$/
+export function vaultFilename(id: string) {
+  if (!idPattern.test(id)) throw Error('Invalid package ID.')
+  return 'scape-' + id.slice(7, 19) + '.scape'
+}
+export function checkVaultId(expected: string, pasted: string) {
+  const id = pasted.trim()
+  if (!id) return 'empty'
+  if (!idPattern.test(id)) return 'invalid'
+  return id === expected ? 'same' : 'different'
+}
+
 export function draftInfo(id: string, name: string, size: number, savedAt: number): DraftInfo {
   if (
     !idPattern.test(id) ||

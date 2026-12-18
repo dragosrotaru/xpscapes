@@ -1,10 +1,24 @@
 import test from 'node:test'
 import { deepEqual, equal, ok, rejects, throws } from 'node:assert/strict'
-import { draftCopy, draftInfo, reopenDraft, retainSaved } from './drafts.ts'
+import { draftCopy, draftInfo, reopenDraft, retainSaved, vaultFilename, checkVaultId } from './drafts.ts'
 import { storageMessage } from '../_repo/drafts.ts'
 import { createDraft, examine, packageFile } from '../_services/inspect.ts'
 import { archive, iris } from '../../docs/_domain/iris.ts'
 import sample from '../../docs/_domain/sample.json' with { type: 'json' }
+
+test('the Vault filename is only a hint and every digit of the package ID must match', () => {
+  const a = 'sha256:' + 'a'.repeat(64)
+  const b = a.slice(0, -1) + 'b'
+  equal(vaultFilename(a), 'scape-aaaaaaaaaaaa.scape')
+  equal(vaultFilename(b), vaultFilename(a))
+  equal(checkVaultId(a, ' ' + a + '\n'), 'same')
+  equal(checkVaultId(a, b), 'different')
+  equal(checkVaultId(a, ''), 'empty')
+  for (const field of [a.toUpperCase(), a.slice(0, 19), a + ' extra', 'stmt1:' + a.slice(7), vaultFilename(a)]) {
+    equal(checkVaultId(a, field), 'invalid')
+    throws(() => vaultFilename(field))
+  }
+})
 
 test('refresh discards stale save claims without trusting unrelated listings', () => {
   const ids = ['a', 'b', 'c'].map((char) => 'sha256:' + char.repeat(64))

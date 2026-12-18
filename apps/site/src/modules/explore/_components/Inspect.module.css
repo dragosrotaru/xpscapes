@@ -354,6 +354,18 @@
   background: #1e1e27;
   border-radius: 0 0 12px 12px;
 }
+.disclosure .checkId {
+  margin-top: 1rem;
+}
+.checkId input {
+  font: 0.87rem/1.4 var(--mono);
+}
+.checkId + [data-match='same'] {
+  color: var(--acid-green);
+}
+.checkId + [data-match='different'] {
+  color: #ffacb9;
+}
 .disclosure button + label {
   display: block;
   margin-top: 1rem;

@@ -256,6 +256,45 @@ export function Hosting() {
         a server that stores projects, releases, public key logs and encrypted files. This website can connect to a
         node. Running the website alone does not start one.
       </p>
+      <h3 id="publish">Publish a Scape from Explorer</h3>
+      <p>
+        You can send a <code>.scape</code> file directly to another person. To put a signed version on a node, use the
+        Vault companion. You need a <a href="#identity">signing identity</a>, your hardware key and a node where you can
+        publish. The website cannot use your key. You choose the file in Vault.
+      </p>
+      <ol>
+        <li>
+          In <a href="/explore">Explorer</a>, keep your edits. Check <strong>Package ID and file list</strong>. The
+          release makes every listed file public, including any media, ideas or screen programs in the package.
+        </li>
+        <li>
+          Open <strong>Publish with Vault</strong>. Choose <strong>Download for Vault</strong>. The name starts with{' '}
+          <code>scape-</code> and part of the ID. Keep the tab open.
+        </li>
+        <li>
+          In Vault, open <strong>Scapes</strong>. Under <strong>Option A</strong>, choose the downloaded file and open{' '}
+          <strong>Files to publish</strong>. Vault checks the package on this device.
+        </li>
+        <li>
+          Copy the full ID starting with <code>sha256:</code> from Vault. Paste it into Explorer under{' '}
+          <strong>Publish with Vault</strong>. If the IDs differ, choose the correct file in Vault. Two downloads can
+          have the same filename and different contents.
+        </li>
+        <li>
+          In Vault, enter the repository name and the node address. Use a new name for a separate project. Reusing an
+          existing repository can add a release to its history. Check both fields, then choose{' '}
+          <strong>Publish Scape</strong>. Follow the prompts on your hardware key.
+        </li>
+        <li>
+          When Vault reports success, compare the manifest ID with the original package ID. Keep the release ID starting
+          with <code>stmt1:</code>. Use it to find this release again.
+        </li>
+      </ol>
+      <p>
+        Think of the package as an archive. The package ID identifies its files. The release ID also covers the project,
+        branch, sequence and other details the owners approved. The same package can appear in two different releases.
+        The companion accepts files up to 256 MiB. A node can set a lower limit.
+      </p>
       <h3>Find a release on a node</h3>
       <ol>
         <li>

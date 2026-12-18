@@ -1,5 +1,6 @@
 'use client'
 import { useEffect, useState, useRef } from 'react'
+import { Publish } from './Publish'
 import { SaveVersion } from './Drafts'
 import { Assistant } from './Assistant'
 import { ExpressionForm, MediaForm } from './Create'
@@ -424,7 +425,7 @@ export function Workspace({ source, original, play, changed, saved, stored }: Pr
         const input = event.target
         if (
           (input instanceof HTMLTextAreaElement || (input instanceof HTMLInputElement && input.type === 'text')) &&
-          !input.closest('[data-save]')
+          !input.closest('[data-save], [data-publish]')
         )
           changed(true)
       }}
@@ -548,6 +549,7 @@ export function Workspace({ source, original, play, changed, saved, stored }: Pr
               ))}
             </ul>
           </details>
+          <Publish view={view} />
           <Records
             view={view}
             choose={(selectedEntry) => {
