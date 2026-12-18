@@ -1,0 +1,43 @@
+; NYE Live Rave 2026 — Dedicated 1280x800 ceiling projector output (/output.html?out=ceiling&maxw=1280)
+; 360-degree radially symmetric hypnotic canopy with zero HUD text and zero texture slots.
+(stack
+  (shade 0.02)
+  (hue
+    (* 0.05 (+ time (* 0.6 mid)))
+    (kaleid
+      (+ 6 (* 6 (quant (+ 0.5 (* 0.5 (sin (* 0.125 bars)))) 2)))
+      (rotate
+        (* 0.22 time)
+        (stack
+          (fade
+            (fill
+              (smin
+                (sd-circle (- x 0.34) y (remap (ease low) 0 1 0.14 (+ 0.26 (* 0.14 control/pulse))))
+                (sd-box (+ x 0.28) (- y 0.08) (+ 0.12 (* 0.08 mid)) (+ 0.14 (* 0.1 kick)))
+                0.16)
+              0.018)
+            (shade (+ 0.28 (* 0.45 mid) (* 0.22 kick))))
+          (light
+            (*
+              (+ 0.25 (* 0.75 control/beam) (* 0.5 high))
+              (stroke
+                (sd-seg
+                  x
+                  y
+                  0.12
+                  0
+                  (+ 0.72 (* 0.35 (ease-out (sawtooth beat) 2)))
+                  (* 0.28 (sin (* 0.5 time))))
+                (+ 0.008 (* 0.012 hat)))))))))
+  (light
+    (*
+      (+ 0.25 (* 0.75 (ease kick)) (* 0.4 drop))
+      (stroke (sd-ring x y (remap (ease-out (sawtooth beat) 2) 0 1 0.08 0.96) 0.012) 0.022)))
+  (light
+    (*
+      (+ 0.2 (* 0.65 mid) (* 0.35 clap))
+      (stroke (sd-ring x y (remap (ease-out (sawtooth (+ beat 0.5)) 2) 0 1 0.12 0.92) 0.008) 0.018)))
+  (rings :speed (+ 0.35 (* 0.5 control/pulse)) :glow (+ 0.35 (* 0.55 control/beam) (* 0.4 high)))
+  (fade
+    (fill (sd-circle x y (+ 0.05 (* 0.08 (ease kick)) (* 0.06 low))) 0.015)
+    (shade (+ 0.75 (* 0.25 high)))))

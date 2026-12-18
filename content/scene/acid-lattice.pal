@@ -1,0 +1,36 @@
+; Scene 3: Acid Lattice — kaleid + tile + liquid smin metaballs driven by mid, high, and kick.
+(stack
+  (shade 0.03)
+  (hue
+    (* 0.08 (+ time (* 0.8 mid)))
+    (kaleid
+      (+ 6 (* 3 (quant (+ 0.5 (* 0.5 (sin (* 0.25 bars)))) 3)))
+      (rotate
+        (* 0.24 time)
+        (tile
+          (remap (ease low) 0 1 1.6 (+ 2.8 (* 1.2 control/pulse)))
+          (stack
+            (fade
+              (fill
+                (smin
+                  (smin
+                    (sd-circle (- x 0.28) (- y (* 0.22 (sin (* 1.5 time)))) (remap (ease kick) 0 1 0.14 0.34))
+                    (sd-box (+ x 0.26) y (+ 0.16 (* 0.08 mid)) (+ 0.16 (* 0.08 bass)))
+                    0.18)
+                  (sd-circle (- x (* 0.3 (cos (* 2 time)))) (- y 0.26) (remap high 0 1 0.1 0.26))
+                  0.14)
+                0.015)
+              (shade (+ 0.32 (* 0.45 mid) (* 0.22 (square (* 2 beat))))))
+            (light
+              (*
+                (+ 0.25 (* 0.75 high) (* 0.45 control/beam))
+                (stroke (sd-ring x y (+ 0.44 (* 0.14 (ease kick))) 0.014) 0.022))))))))
+  (light
+    (*
+      (+ 0.22 (* 0.55 kick) (* 0.35 clap))
+      (stroke (sd-ring x y (remap (sawtooth (* 0.5 beat)) 0 1 0.18 0.88) 0.008) 0.016)))
+  (fade
+    control/hud
+    (stack
+      (move -0.62 0.74 (text "ACID LATTICE" :size 0.08 :align -1 :weight 700 :mono 1 :box 0.64))
+      (move 0.62 0.74 (text "MID {}" :value (* 100 mid) :digits 0 :size 0.08 :align 1 :mono 1 :box 0.64)))))

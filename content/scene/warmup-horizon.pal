@@ -1,0 +1,37 @@
+; Scene 1: Warmup Horizon — atmospheric horizon SDF, rising solar orb, subtle floor scan, and clean HUD.
+(stack
+  (shade (+ 0.04 (* 0.09 (smoothstep -0.4 0.85 y)) (* 0.06 low (noise (* 2 x) (+ (* 2 y) (* 0.2 time))))))
+  (fade
+    (- 1 (smoothstep -0.95 0.08 y))
+    (bright (+ 0.45 (* 0.55 low) (* 0.35 control/pulse)) (mist (+ 0.35 (* 0.45 low)))))
+  (fade
+    (fill
+      (smin
+        (sd-circle x (- y 0.18) (remap (ease low) 0 1 0.28 (+ 0.38 (* 0.12 control/pulse))))
+        (sd-box x (+ y 0.36) 1.85 0.04)
+        0.18)
+      0.025)
+    (shade (+ 0.38 (* 0.38 mid) (* 0.22 (ease kick)))))
+  (light
+    (*
+      (+ 0.35 (* 0.65 (ease kick)) (* 0.35 control/beam))
+      (stroke (sd-ring x (- y 0.18) (remap (ease-out (sawtooth (* 0.5 beat)) 2) 0 1 0.32 0.78) 0.008) 0.018)))
+  (light
+    (*
+      (+ 0.5 (* 0.5 control/beam) (* 0.45 low))
+      (stroke (sd-seg x y -1.75 -0.18 1.75 -0.18) (+ 0.01 (* 0.015 kick)))))
+  (light
+    (*
+      (+ 0.2 (* 0.45 high) (* 0.3 control/beam))
+      (stroke (sd-seg x y -1.6 (- -0.34 (* 0.24 (sawtooth (* 0.5 beat)))) 1.6 (- -0.34 (* 0.24 (sawtooth (* 0.5 beat))))) 0.01)))
+  (light
+    (*
+      (+ 0.16 (* 0.35 mid))
+      (stroke (sd-seg x y -1.6 (- -0.58 (* 0.28 (sawtooth (+ (* 0.5 beat) 0.5)))) 1.6 (- -0.58 (* 0.28 (sawtooth (+ (* 0.5 beat) 0.5))))) 0.009)))
+  (fade
+    control/hud
+    (stack
+      (move 0 0.72 (text "NYE LIVE RAVE 2026" :size 0.13 :weight 800 :tint (+ 0.25 (* 0.45 (ease kick)))))
+      (move -0.6 -0.74 (text "BPM {}" :value tempo :digits 0 :size 0.08 :align -1 :mono 1 :box 0.68))
+      (move 0 -0.74 (text "BAR {}" :value (+ 1 (floor bars)) :digits 0 :size 0.08 :mono 1 :box 0.68))
+      (move 0.6 -0.74 (text "LVL {}" :value (* 100 level) :digits 0 :size 0.08 :align 1 :mono 1 :box 0.68)))))

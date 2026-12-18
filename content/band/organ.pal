@@ -1,0 +1,13 @@
+; Classic club drawbar organ chord bounce
+(organ
+  :notes (. . 0 .  . . . .  . . 0 .  . . 4 .
+          . . 3 .  . . . .  . . 2 .  . . 0 .)
+  :chord (0 2 4)
+  :gate 1.8
+  :tone 0.52
+  :decay 0.38
+  :res 0.3
+  :pump 0.7
+  :hall 0.25
+  :pan 0.28
+  :level 0.4)

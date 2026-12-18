@@ -1,0 +1,8 @@
+; Crisp 16th-note driving club hi-hats with open off-beat accents
+(hat
+  :when (x x x x  x x x x  x x x x  x x x x)
+  :accent (. . x .  . . x .  . . x .  . . x x)
+  :tone 0.68
+  :decay (if (= (mod step 4) 2) 0.42 0.1)
+  :pan -0.18
+  :level 0.52)

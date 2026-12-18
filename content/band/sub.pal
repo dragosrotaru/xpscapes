@@ -1,0 +1,8 @@
+; Sidechain-pumped F Dorian sub bass rolling beneath the kick
+(sub
+  :notes (0 . . 0  . . 0 .  3 . . 0  . . 4 .)
+  :octave 0
+  :gate 1.5
+  :drive 0.25
+  :pump 0.78
+  :level 0.78)

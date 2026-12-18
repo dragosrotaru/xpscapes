@@ -1,0 +1,5 @@
+; NYE Live Rave 2026 — Main 75" TV show output
+; Renders the active scene (switch via keys 1-6 or MIDI Notes 36-41) with subtle rise/drop frame glow.
+(stack
+  scene
+  (light (* (+ (* 0.35 drop) (* 0.18 rise)) (stroke (sd-box x y 0.96 0.92) 0.014))))

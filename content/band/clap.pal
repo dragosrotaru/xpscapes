@@ -1,0 +1,9 @@
+; Punchy warehouse 2 & 4 clap with subtle hall tail
+(clap
+  :when (. . . .  x . . .  . . . .  x . . .)
+  :accent (. . . .  x . . .  . . . .  x . . .)
+  :tone 0.62
+  :decay 0.32
+  :hall 0.28
+  :pan 0.12
+  :level 0.65)

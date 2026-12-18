@@ -1,0 +1,14 @@
+; Syncopated deep-house Rhodes electric piano stabs
+(rhodes
+  :notes (0 . . .  . . 0 .  . . 2 .  . . . .
+          3 . . .  . . 3 .  . . 4 .  . . 2 .)
+  :chord (0 2 4)
+  :gate 2.5
+  :tone 0.58
+  :decay 0.62
+  :drive 0.22
+  :pump 0.6
+  :hall 0.35
+  :echo 0.28
+  :pan -0.25
+  :level 0.46)

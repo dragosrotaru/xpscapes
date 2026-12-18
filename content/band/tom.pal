@@ -1,0 +1,12 @@
+; Rolling low-mid tribal techno tom fills
+(tom
+  :notes (. . . .  . . . 2  . . 0 .  . . . .
+          . . . .  . . 4 .  . 2 . 0  . . . .)
+  :octave -1
+  :tone 0.48
+  :decay 0.52
+  :drive 0.32
+  :pump 0.45
+  :hall 0.18
+  :pan 0.3
+  :level 0.48)

@@ -1,0 +1,68 @@
+; Scene 2: Laser Tunnel — concentric sd-ring perspective depth tunnel + counter-sweeping sd-seg laser beams.
+(stack
+  (shade 0.02)
+  (bright (+ 0.25 (* 0.45 low)) (oculus :panels 24 :eye (+ 0.12 (* 0.18 (ease kick)))))
+  (light
+    (*
+      (+ 0.3 (* 0.7 (ease kick)))
+      (stroke (sd-ring x y (remap (ease-in (sawtooth (* 0.25 bars)) 1.8) 0 1 0.05 1.45) 0.01) 0.02)))
+  (light
+    (*
+      (+ 0.26 (* 0.65 low))
+      (stroke (sd-ring x y (remap (ease-in (sawtooth (+ (* 0.25 bars) 0.2)) 1.8) 0 1 0.05 1.45) 0.01) 0.018)))
+  (light
+    (*
+      (+ 0.26 (* 0.65 mid))
+      (stroke (sd-ring x y (remap (ease-in (sawtooth (+ (* 0.25 bars) 0.4)) 1.8) 0 1 0.05 1.45) 0.01) 0.018)))
+  (light
+    (*
+      (+ 0.26 (* 0.65 high))
+      (stroke (sd-ring x y (remap (ease-in (sawtooth (+ (* 0.25 bars) 0.6)) 1.8) 0 1 0.05 1.45) 0.01) 0.018)))
+  (light
+    (*
+      (+ 0.3 (* 0.7 control/pulse))
+      (stroke (sd-ring x y (remap (ease-in (sawtooth (+ (* 0.25 bars) 0.8)) 1.8) 0 1 0.05 1.45) 0.01) 0.018)))
+  (light
+    (*
+      (* (+ 0.35 (* 0.85 control/beam)) (+ 0.45 (* 0.55 high) (* 0.4 hat)))
+      (stroke
+        (sd-seg
+          x
+          y
+          (* -1.6 (cos (* 0.7 time)))
+          (* -1.6 (sin (* 0.7 time)))
+          (* 1.6 (cos (* 0.7 time)))
+          (* 1.6 (sin (* 0.7 time))))
+        (+ 0.008 (* 0.014 kick)))))
+  (light
+    (*
+      (* (+ 0.35 (* 0.85 control/beam)) (+ 0.4 (* 0.6 mid) (* 0.4 clap)))
+      (stroke
+        (sd-seg
+          x
+          y
+          (* -1.6 (cos (+ (* -0.55 time) 1.05)))
+          (* -1.6 (sin (+ (* -0.55 time) 1.05)))
+          (* 1.6 (cos (+ (* -0.55 time) 1.05)))
+          (* 1.6 (sin (+ (* -0.55 time) 1.05))))
+        (+ 0.008 (* 0.012 kick)))))
+  (light
+    (*
+      (* (+ 0.3 (* 0.8 control/beam)) (pulse-wave (* 2 beat) 0.45))
+      (stroke
+        (sd-seg
+          x
+          y
+          (* -1.5 (cos (+ (* 1.1 time) 2.1)))
+          (* -1.5 (sin (+ (* 1.1 time) 2.1)))
+          (* 1.5 (cos (+ (* 1.1 time) 2.1)))
+          (* 1.5 (sin (+ (* 1.1 time) 2.1))))
+        0.01)))
+  (fade
+    (fill (sd-circle x y (+ 0.06 (* 0.07 (ease-out kick 2)))) 0.014)
+    (shade (+ 0.8 (* 0.2 high))))
+  (fade
+    control/hud
+    (stack
+      (move -0.62 0.74 (text "LASER TUNNEL" :size 0.08 :align -1 :weight 700 :mono 1 :box 0.62))
+      (move 0.62 0.74 (text "BPM {}" :value tempo :digits 0 :size 0.08 :align 1 :mono 1 :box 0.62)))))

@@ -1,0 +1,32 @@
+; Scene 6: Afterglow Drift — deep melt trails, smooth ease orbital rings, and liquid smin orbs for late-night cooldown.
+(stack
+  (shade (+ 0.03 (* 0.07 (noise (* 1.4 x) (+ (* 1.4 y) (* 0.12 time))))))
+  (hue
+    (* 0.03 time)
+    (swirl
+      (+ 0.35 (* 0.45 (ease low)) (* 0.3 control/pulse))
+      (warp
+        (+ 0.18 (* 0.28 mid))
+        (stack
+          (fade
+            (fill
+              (smin
+                (sd-circle (- x (* 0.36 (cos (* 0.35 time)))) (- y (* 0.24 (sin (* 0.28 time)))) (remap (ease low) 0 1 0.18 0.34))
+                (sd-circle (+ x (* 0.36 (sin (* 0.31 time)))) (+ y (* 0.24 (cos (* 0.39 time)))) (remap (ease mid) 0 1 0.16 0.3))
+                0.28)
+              0.03)
+            (shade (+ 0.34 (* 0.38 mid) (* 0.18 kick))))
+          (light
+            (*
+              (+ 0.25 (* 0.55 (ease kick)) (* 0.3 control/beam))
+              (stroke (sd-ring x y (+ 0.38 (* 0.14 (ease (tri (* 0.125 bars))))) 0.01) 0.025)))
+          (light
+            (*
+              (+ 0.22 (* 0.48 high))
+              (stroke (sd-ring x y (+ 0.64 (* 0.12 (ease-out (sawtooth (* 0.25 beat)) 2))) 0.008) 0.022)))))))
+  (bright (+ 0.35 (* 0.45 mid)) (mist (+ 0.28 (* 0.35 low))))
+  (fade
+    control/hud
+    (stack
+      (move -0.62 -0.74 (text "AFTERGLOW DRIFT" :size 0.08 :align -1 :weight 600 :mono 1 :box 0.58))
+      (move 0.62 -0.74 (text "BPM {}" :value tempo :digits 0 :size 0.08 :align 1 :mono 1 :box 0.58)))))

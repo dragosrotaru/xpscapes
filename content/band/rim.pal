@@ -1,0 +1,10 @@
+; Crisp syncopated techno rimshot groove
+(rim
+  :when (. . . x  . . x .  . x . .  . . x .)
+  :accent (. . . .  . . x .  . . . .  . . x .)
+  :tone 0.66
+  :decay 0.26
+  :drive 0.22
+  :echo 0.22
+  :pan -0.32
+  :level 0.42)

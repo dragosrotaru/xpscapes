@@ -1,0 +1,36 @@
+; Scene 4: Strobe Monolith — brutalist sd-box monolith, pulse-wave strobes, VU bars, and DROP READY phrase countdown.
+(stack
+  (shade (+ 0.02 (* 0.08 (pulse-wave (* 2 beat) 0.25) control/pulse)))
+  (fade
+    (* (fill (sd-box x y 0.38 0.78) 0.008) (+ 0.75 (* 0.25 (square (* 4 beat)))))
+    (shade (+ 0.14 (* 0.25 low) (* 0.45 drop))))
+  (light
+    (*
+      (+ 0.45 (* 0.55 (ease kick)) (* 0.4 control/beam))
+      (stroke (sd-box x y (+ 0.38 (* 0.05 (ease kick))) 0.78) (+ 0.012 (* 0.012 kick)))))
+  (fade
+    (fill (sd-box (+ x 0.72) (- (+ y 0.51) (* 0.52 (ease low))) 0.09 (+ 0.04 (* 0.52 (ease low)))) 0.008)
+    (shade (+ 0.55 (* 0.4 low))))
+  (fade
+    (fill (sd-box (- x 0.72) (- (+ y 0.51) (* 0.52 (ease mid))) 0.09 (+ 0.04 (* 0.52 (ease mid)))) 0.008)
+    (shade (+ 0.62 (* 0.35 mid))))
+  (light
+    (*
+      (* (+ 0.35 (* 0.65 control/beam)) (pulse-wave (* 4 beat) (+ 0.18 (* 0.32 high))))
+      (stroke (sd-seg x y -1.45 (* 0.62 (sin (* 2 time))) 1.45 (* 0.62 (sin (* 2 time)))) 0.014)))
+  (light
+    (*
+      (+ 0.35 (* 0.5 clap) (* 0.5 drop))
+      (stroke (sd-box x (+ y 0.74) 0.64 0.032) 0.008)))
+  (fade
+    (* (fill (sd-box x (+ y 0.74) 0.62 0.022) 0.005) (< x (remap (mod bars 16) 0 16 -0.62 0.62)))
+    (shade 0.92))
+  (fade
+    control/hud
+    (stack
+      (move -0.62 0.76 (text "STROBE MONOLITH" :size 0.08 :align -1 :weight 700 :mono 1 :box 0.72))
+      (move 0.62 0.76 (text "BAR {}" :value (+ 1 (floor bars)) :digits 0 :size 0.08 :align 1 :mono 1 :box 0.72))
+      (move 0 0.14 (text "NEXT PHRASE IN {}" :value (- 16 (mod (floor bars) 16)) :digits 0 :size 0.12 :weight 700 :mono 1 :box 0.78))
+      (fade
+        (max (* (gate (mod bars 16) 12) (pulse-wave (* 2 beat) 0.5)) (gate rise 0.25))
+        (move 0 -0.14 (text "DROP READY" :size 0.17 :weight 800 :tint 0.85 :box 0.85))))))

@@ -1,0 +1,8 @@
+; Four-on-the-floor warehouse kick (128 BPM soundcheck groove; auto-mutes in Live Audio VJ Mode)
+(kick
+  :when (x . . .  x . . .  x . . .  x . . .)
+  :accent (x . . .  . . . .  x . . .  . . . .)
+  :tone 0.42
+  :decay 0.48
+  :drive (+ 0.35 (* 0.35 control/pulse))
+  :level 0.9)

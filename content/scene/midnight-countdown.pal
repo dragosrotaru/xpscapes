@@ -1,0 +1,54 @@
+; Scene 5: Midnight Countdown — multi-card NYE typography HUD (9 text layers <= 12-slot budget) + concentric SDF clockwork.
+(stack
+  (shade (+ 0.03 (* 0.08 low (exp (* -2.2 r)))))
+  (light (* (+ 0.25 (* 0.35 low)) (stroke (sd-box x y 0.95 0.88) 0.008)))
+  (light (* (+ 0.28 (* 0.42 mid)) (stroke (sd-ring x y 0.46 0.006) 0.012)))
+  (light
+    (*
+      (+ 0.35 (* 0.65 (ease kick)) (* 0.4 control/pulse))
+      (stroke (sd-ring x y (remap (ease-out (sawtooth beat) 2) 0 1 0.22 0.76) 0.009) 0.018)))
+  (light
+    (*
+      (+ 0.45 (* 0.55 control/beam))
+      (stroke
+        (sd-seg
+          x
+          y
+          0
+          0
+          (* 0.64 (cos (- (* 0.5 pi) (* 2 pi (sawtooth bar)))))
+          (* 0.64 (sin (- (* 0.5 pi) (* 2 pi (sawtooth bar))))))
+        0.012)))
+  (light
+    (*
+      (+ 0.35 (* 0.65 high))
+      (stroke
+        (sd-seg
+          x
+          y
+          0
+          0
+          (* 0.42 (cos (- (* 0.5 pi) (* 2 pi (sawtooth beat)))))
+          (* 0.42 (sin (- (* 0.5 pi) (* 2 pi (sawtooth beat))))))
+        0.01)))
+  (light (* 0.4 (stroke (sd-box x (+ y 0.52) 0.58 0.022) 0.006)))
+  (fade
+    (* (fill (sd-box x (+ y 0.52) 0.56 0.014) 0.004) (< x (remap (mod bars 16) 0 16 -0.56 0.56)))
+    (shade 0.92))
+  (fade
+    (+ 0.35 (* 0.65 control/hud))
+    (stack
+      (move 0 0.14 (text "MIDNIGHT" :size 0.22 :weight 800 :tint (+ 0.35 (* 0.55 (ease kick)))))
+      (move 0 -0.08 (text "2025 -> 2026" :size 0.09 :weight 700 :mono 1 :box 0.66))))
+  (fade
+    control/hud
+    (stack
+      (move -0.6 0.74 (text "NYE 2026 · LIVE" :size 0.08 :align -1 :weight 700 :mono 1 :box 0.72))
+      (move 0 0.74 (text "PHRASE {}" :value (- 16 (mod (floor bars) 16)) :digits 0 :size 0.08 :mono 1 :box 0.76))
+      (move 0.6 0.74 (text "BPM {}" :value tempo :digits 0 :size 0.08 :align 1 :mono 1 :box 0.72))
+      (fade
+        (max (* (gate (mod bars 16) 12) (pulse-wave (* 2 beat) 0.5)) (gate rise 0.2))
+        (move 0 -0.3 (text "HANDS UP · DROP" :size 0.1 :weight 800 :tint 0.85 :box 0.82)))
+      (move -0.6 -0.74 (text "LOW {}" :value (* 100 low) :digits 0 :size 0.08 :align -1 :mono 1 :box 0.68))
+      (move 0 -0.74 (text "MID {}" :value (* 100 mid) :digits 0 :size 0.08 :mono 1 :box 0.68))
+      (move 0.6 -0.74 (text "HIGH {}" :value (* 100 high) :digits 0 :size 0.08 :align 1 :mono 1 :box 0.68)))))
