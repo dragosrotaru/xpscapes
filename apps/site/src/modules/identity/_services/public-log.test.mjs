@@ -48,3 +48,32 @@ test('refuses missing signatures and unrelated local data', async () => {
     await assert.rejects(check(input))
   await assert.rejects(checkPublicLog('X'.repeat(2100000)))
 })
+
+test('a second file is checked against the first signed history even when both have the same public ID', async () => {
+  const next = await rotation(first, 1, backup, [testKey('sk-ed25519')], [testKey('sk-ed25519')], {
+    suites: [SK_ED25519],
+  })
+  const rival = await rotation(first, 1, backup, [testKey('sk-ed25519')], [testKey('sk-ed25519')], {
+    suites: [SK_ED25519],
+  })
+  const other = await inception([testKey()], [testKey()])
+  const before = await check([wire(first)])
+  const one = JSON.stringify([wire(first), wire(next)])
+  const two = JSON.stringify([wire(first), wire(rival)])
+  const stay = await checkPublicLog(one)
+  assert.equal((await before.compare(one)).status, 'ahead')
+  assert.equal((await stay.compare(JSON.stringify([wire(first)]))).status, 'behind')
+  assert.equal((await stay.compare(JSON.stringify([wire(other)]))).status, 'other-person')
+  const split = await stay.compare(two)
+  assert.equal(split.status, 'conflict')
+  assert.equal(split.at, 1)
+  assert.equal(split.shared, before.head)
+  assert.equal(split.person, stay.person)
+  assert.equal(split.original, stay.head)
+  assert.equal(split.alternative, (await checkPublicLog(two)).head)
+  assert.doesNotMatch(JSON.stringify(split), /signatures|ssh-ed25519|devices/)
+  assert.equal((await stay.compare(one)).status, 'same')
+  await assert.rejects(stay.compare(JSON.stringify([wire(first), { ...wire(rival), signatures: next.signatures }])))
+  await assert.rejects(stay.compare('private-note-sentinel'), (error) => !error.message.includes('sentinel'))
+  assert.equal((await stay.compare(one)).status, 'same')
+})

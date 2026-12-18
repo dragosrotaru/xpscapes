@@ -1,6 +1,6 @@
 import { CheckLog } from '@/modules/identity/_components/CheckLog'
 import { Icon } from '../Icons'
-export const metadata = { title: 'Create identity' }
+export const metadata = { title: 'Create and check an identity' }
 
 export default function Identity() {
   return (
@@ -60,7 +60,9 @@ xpscapes init --show`}</pre>
         </div>
       </section>
       <section className="row">
-        <p className="eyebrow">02 / Check your ID</p>
+        <p className="eyebrow" id="check">
+          02 / Check your ID
+        </p>
         <div>
           <h2>Compare the full ID.</h2>
           <p>
@@ -80,6 +82,11 @@ xpscapes init --show`}</pre>
               <code>XPSCAPES_HOME</code>, look in the <code>identity</code> folder there.
             </p>
           </details>
+          <p>
+            To compare two copies, start with the public key log you already know. Select the second file when prompted.
+            The ID stays the same when someone changes devices. The ID of the last entry changes with each update. Both
+            files stay on this device.
+          </p>
           <CheckLog />
         </div>
       </section>

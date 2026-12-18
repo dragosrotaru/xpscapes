@@ -32,6 +32,18 @@ export function Identity() {
         You compare a short representation of a key with a value you got another way. Here the ID identifies the first
         record in Jane’s key log. Jane can replace a device and keep her ID.
       </p>
+      <h3>Did the key history change?</h3>
+      <p>
+        Jane replaces a lost device and sends Ben an updated public key log. Ben opens his saved copy on the{' '}
+        <a href="/identity#check">Identity page</a> and selects Jane’s file as the second copy. The browser checks both
+        sets of signatures. It then compares the signed entries in order, like checking whether a Git branch can
+        fast-forward.
+      </p>
+      <p>
+        If the second copy extends the first, it includes every entry Ben saved. An older copy can omit the removal of a
+        lost key. Two copies can also share an ID and disagree about a later entry. In that case, Ben keeps his copy and
+        asks Jane to confirm the ID of the last entry through a separate channel. The site leaves both files unchanged.
+      </p>
       <h3>Set up your own signing key</h3>
       <p>
         Skip this step if you only want to play or edit a Scape. For signing, install the <a href="#local">client</a>.
