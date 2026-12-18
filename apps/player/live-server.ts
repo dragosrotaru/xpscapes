@@ -41,6 +41,12 @@ import { remoteAddresses } from './src/modules/studio/live/address.ts'
 const HERE = import.meta.dirname
 const MAX_BYTES = 64 * 1024
 const RESCAN_AFTER_MS = 25
+/**
+ * The server also reads the folders again at this pace. The watcher of the operating system can lose a change
+ * when the computer is very busy, and Node does not report that loss. So a file that a program wrote still
+ * reaches the pages and the history, a little later.
+ */
+const SWEEP_EVERY_MS = 2000
 const PING_EVERY_MS = 20_000
 const NOT_PLAIN = 'the live folder is not a plain folder'
 /** A whole number of 1 or more that is a safe integer. */
@@ -219,14 +225,19 @@ export function attach(middlewares: Middlewares, host: string | boolean | undefi
     }
   }
 
+  /** The last fault of a read of the content folder. */
+  let fault = ''
   /** Reads the folder again and tells the browser each difference. `from` is the window that made it. */
   const rescan = (from: string | null = null): void => {
     let now
     try {
       now = readAll(contentDir)
+      fault = ''
     } catch (error) {
-      // Keep the last snapshot while a file is moving or two files share a name.
-      process.stderr.write(String(error) + '\n')
+      // Keep the last snapshot while a file is moving or two files share a name. Say a fault once, not at
+      // each sweep.
+      if (String(error) !== fault) process.stderr.write(String(error) + '\n')
+      fault = String(error)
       return
     }
     // The history gets each change that the server did not make itself, before the pages see it. The store
@@ -281,6 +292,11 @@ export function attach(middlewares: Middlewares, host: string | boolean | undefi
   const ping = setInterval(() => {
     for (const listener of listeners) listener.write(': ping\n\n')
   }, PING_EVERY_MS).unref()
+  // `unref`: the sweep must not keep a build or a test run alive.
+  const sweep = setInterval(() => {
+    rescan()
+    if (!refused) rescanSession()
+  }, SWEEP_EVERY_MS).unref()
 
   middlewares.use('/live', (request, response, next) => {
     const url = new URL(request.url ?? '/', 'http://localhost')
@@ -549,6 +565,7 @@ export function attach(middlewares: Middlewares, host: string | boolean | undefi
     clearTimeout(timer)
     clearTimeout(sessionTimer)
     clearInterval(ping)
+    clearInterval(sweep)
     watcher.close()
     sessionWatcher?.close()
     for (const listener of listeners) listener.end()
