@@ -15,6 +15,11 @@ services:
       - xpscapes-node-data:/data
       - xpscapes-node-keys:/keys
     restart: unless-stopped
+    stop_grace_period: 30s
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
 
 volumes:
   xpscapes-node-data:

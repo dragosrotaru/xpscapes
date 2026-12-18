@@ -71,6 +71,7 @@ Caddy obtains and renews TLS certificates automatically and allows package uploa
 Back up only `/data` (never `/keys`):
 
 ```bash
-node apps/node/src/tools/backup.ts create --data /path/to/data --out /path/to/backup
-node apps/node/src/tools/backup.ts verify --backup /path/to/backup
+node apps/node/src/tools/backup.ts create /path/to/data /path/to/backup
+node apps/node/src/tools/backup.ts verify /path/to/backup
+node apps/node/src/tools/backup.ts restore /path/to/backup /path/to/restored-data
 ```
