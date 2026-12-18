@@ -93,8 +93,7 @@ export function Identity() {
           where to find your signing key. Share only the public log when someone needs to check a signature.
         </p>
         <p>
-          The companion can also read the older <code>~/.xpscapes/keylog.json</code> if the shared log is missing. If
-          you change the data folder with <code>XPSCAPES_HOME</code>, use the same value for both programs.
+          If you change the data folder with <code>XPSCAPES_HOME</code>, use the same value for both programs.
           <a href="/tools#companion"> Check that both show your ID</a> before you sign.
         </p>
       </details>
@@ -206,9 +205,13 @@ export function Releases() {
           copy. Ask the owners for the missing history.
         </p>
         <p>
-          Check the owner list and the number of signatures required. Older viewers, including the one at commit{' '}
-          <code>ecd14d4</code>, accepted the rule ID supplied by the trust file. The reader at <code>e68f468</code> also
-          calculates that ID from the rules and checks it. Neither check can tell you whom to trust.
+          Suppose Jane and Ben each received a different release 4. The owners can sign a release 5 that follows Jane’s
+          copy and names both copies of release 4. With Ben’s checkpoint, Explorer can see that the owners included his
+          copy in the decision. Without that reference, Explorer would reject release 5 for Ben.
+        </p>
+        <p>
+          Check the owners and the number of signatures required. Explorer calculates the policy ID from these rules and
+          compares it with the ID in the signed release. You choose which owners to trust.
         </p>
         <p>
           The protocol also supports a Merkle tree. Like a Git tree, it groups many hashes under one hash. Independent
@@ -238,6 +241,11 @@ export function Hosting() {
         <li>
           Select <strong>Connect</strong>. The server returns its catalog, a list of available projects and releases.
           The server can see your requests.
+        </li>
+        <li>
+          Open a repository and choose a Git branch. Each branch holds one Scape. The node lists a project ID and a
+          release branch ID for it. That pair identifies the Scape in signed releases, even when the Git branch has a
+          different name.
         </li>
         <li>
           Select a release and choose <strong>Open in player</strong>. The viewer asks for{' '}
@@ -345,9 +353,8 @@ curl -fsS http://127.0.0.1:4180/api/v1/catalog`}
       <details>
         <summary>What does the client send when I publish?</summary>
         <p>
-          Use the client from commit <code>8505e19</code> or a later version that supports <code>xpscapes-node@1</code>.
-          The earlier client at <code>ecd14d4</code> expected a different server response. Use Git 2.56.1 or later and
-          OpenSSH 10.5 or later.
+          Use the XP Scapes client with Git 2.56.1 or later and OpenSSH 10.5 or later. The client and the node use the{' '}
+          <code>xpscapes-node@1</code> protocol.
         </p>
         <p>
           First check which files you committed. A push sends Git history as well as the files in the release. Files you
@@ -506,9 +513,9 @@ export function Security() {
         <li>Protect your private decryption key. You need it to recover the data key from your envelope.</li>
       </ol>
       <p>
-        The companion keeps your private keys encrypted in <code>vault/keystore.v1.json</code>. If you have an older{' '}
-        <code>vault/keypair.json</code> file, setup saves its keys in the encrypted file and removes the old file.
-        Earlier backups can still contain the unencrypted keys.
+        When you set up a vault, the companion creates new keys. It encrypts the private keys and saves them in{' '}
+        <code>vault/keystore.v1.json</code>. Keep a protected backup of the keys you used for earlier messages. New keys
+        cannot open those messages.
       </p>
       <details>
         <summary>What changes when Jane adds or removes a reader?</summary>
