@@ -262,6 +262,8 @@ The options turn off the settings of your Git that change the bytes of a copy: `
 
 A verified release with `--source` prints `Source   <tree1> matches commit <id> in <dir>` or `Source   <tree1> matches the copy in <dir>`, and `--json` gives `source: { tree, form, matched: true }` (`form` is `git` or `copy`). Without `--source`, a release with a digest prints `Source tree <tree1> (named by the owners; not checked. Check it with --source <dir>.)`, and `--json` gives `sourceTree: { tree, checked: false }`.
 
+After a match, the command compares the files of the package with the files of the source tree at the paths that the tool packs, and prints `Package` lines after the `Source` line. `Package  its <n> files are the files of the source tree that the tool packs, with the same bytes` says that the package holds exactly those files. Else the lines count the files with the same bytes, then name at most 20 paths for each case: a file that the source tree does not hold, a file with other bytes, a link in the source tree, and a packed file of the source tree that the package does not hold; a warning then says that the signer used `--allow-dirty` or that the package comes from other files. `--json` gives the same result in `source.package`, and has no such key for a package that is not a Scape. A failed check prints no `Package` line. The answer, the exit code and `--accept` do not depend on these lines.
+
 The answers of the check. An answer that starts with `invalid: ` has exit code 1, and one that starts with `cannot verify: ` has exit code 3:
 
 | # | When | Exit | Text |

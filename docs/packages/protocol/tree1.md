@@ -371,6 +371,8 @@ The site shows the commit and `sourceTree` of a verified release with the label 
 4. A refusal: `This archive cannot be checked: <text>`, with the text of T1 to T20 or of an F code. For an F code it adds `A release cannot hold this path, so this archive is not the signed tree.` For F14b on a path that starts with `./` it adds `Each path starts with ./, as tar -cf x.tar . writes it. Make the archive with git archive.`
 5. A result is for display only. It stores no checkpoint and installs nothing.
 
+Only after a match (step 2), the page compares the package with the archive. It calls `packageAgainstSource(rows, entries)` of `@xpscapes/scape-core/package` with `unpack().rows` and the entries of its tar reader (the path bytes, the mode, the size and the SHA-256 of each entry). It shows the result apart from the first answer, with the words of the `Package` lines of `xpscapes verify --source` (see [Check the source with `verify --source`](../../tooling/cli.md#check-the-source-with-verify---source)). The result never changes the first answer. For a package that is not a Scape the function gives `null`, and the page shows no result.
+
 `openRelease` of scape-core passes no expected `sourceTree`. A later client that fetches the source of a release (a clone, an update of the tool, a mirror) computes the digest with the Git reader and refuses another digest.
 
 The site and the companion app show `sourceTree` with the label `Source tree (named by the owners, not checked here)`, and the site compares an uncompressed tar archive against it offline.

@@ -180,6 +180,121 @@ export async function unpack(data: Bytes, expected?: string) {
   return { id, files, programs, book, rows }
 }
 
+/** At most `LIST_PATHS` paths of a list, in the order of their bytes, and the count of the other paths. */
+export interface Bounded {
+  paths: string[]
+  more: number
+}
+
+/** The files of a package against the files of a source tree. Each path is in at most one list. */
+export interface PackageAgainstSource {
+  /** The number of rows of the package. */
+  files: number
+  /** The rows whose path is a file of the source with the same SHA-256 and size. */
+  same: number
+  /** The rows whose path the source does not hold. */
+  absent: Bounded
+  /** The rows whose path is a file of the source with other bytes or another size. */
+  differs: Bounded
+  /** The paths where the source holds a link: at the path of a row, or at a packed path that is no row. */
+  link: Bounded
+  /** The files of the source at a packed path that is no row. */
+  omitted: Bounded
+}
+
+const LIST_PATHS = 20
+const MAX_SOURCE_ENTRIES = 100_000
+const FILE_MODES = new Set(['100644', '100755'])
+const LINK_MODE = '120000'
+
+/** A list that keeps its first `LIST_PATHS` paths in byte order and counts the rest. */
+class BoundedList {
+  private readonly kept: string[] = []
+  private count = 0
+
+  add(path: string): void {
+    this.count++
+    const kept = this.kept
+    // The paths are ASCII, so the order of the strings is the order of the bytes.
+    if (kept.length === LIST_PATHS && path >= kept[LIST_PATHS - 1]!) return
+    let at = kept.length
+    while (at > 0 && kept[at - 1]! > path) at--
+    kept.splice(at, 0, path)
+    if (kept.length > LIST_PATHS) kept.pop()
+  }
+
+  result(): Bounded {
+    return { paths: [...this.kept], more: this.count - this.kept.length }
+  }
+}
+
+/** The path of a source entry as a string, or null when it holds a byte above 0x7f (never a packed path). */
+function asciiPath(bytes: Uint8Array): string | null {
+  let text = ''
+  for (const byte of bytes) {
+    if (byte > 0x7f) return null
+    text += String.fromCharCode(byte)
+  }
+  return text
+}
+
+/**
+ * The files of a package against the entries of a source tree (the guide docs/tooling/cli.md, 'Check the source with
+ * `verify --source`'). `rows` are `unpack().rows`. `source` holds the entries of a tree as the readers of
+ * `@xpscapes/protocol/tree` give them (mode `100644`, `100755` or `120000`). It gives null when the package is not a
+ * Scape (no row `scape.pal`).
+ *
+ * The work is about linear: one pass over the rows (at most 8 192, the package limit) and one pass over the source (at
+ * most 100 000 entries, checked while it is read) with a map, and each list keeps at most 20 paths (at most 20 steps
+ * for each path that it gets). A source path with a byte above 0x7f is never a packed path, and no row has one: it is
+ * in no list. When the source names one path twice, the last entry counts (a reader never gives a path twice).
+ */
+export function packageAgainstSource(
+  rows: readonly (readonly [string, string, number])[],
+  source: Iterable<{ path: Uint8Array; mode: string; size: number; sha256: Uint8Array }>,
+): PackageAgainstSource | null {
+  if (rows.length > MAX_FILES) throw new RangeError('The package has more rows than a package can hold.')
+  if (!rows.some((row) => row[0] === 'scape.pal')) return null
+  const entries = new Map<string, { mode: string; size: number; sha256: Uint8Array }>()
+  let read = 0
+  for (const entry of source) {
+    read++
+    if (read > MAX_SOURCE_ENTRIES) throw new RangeError('The source has more entries than a source tree can hold.')
+    const path = asciiPath(entry.path)
+    if (path !== null) entries.set(path, entry)
+  }
+  const absent = new BoundedList()
+  const differs = new BoundedList()
+  const link = new BoundedList()
+  const omitted = new BoundedList()
+  const rowPaths = new Set<string>()
+  let same = 0
+  for (const [path, id, size] of rows) {
+    // `unpack` never gives one path twice. Two rows with one path would put the path into two answers.
+    if (rowPaths.has(path)) throw new RangeError('The package has two rows with one path.')
+    rowPaths.add(path)
+    const entry = entries.get(path)
+    if (entry === undefined) absent.add(path)
+    else if (entry.mode === LINK_MODE) link.add(path)
+    // Choice where the text does not decide: an entry of another mode is never `same`; it counts as other bytes.
+    else if (FILE_MODES.has(entry.mode) && entry.size === size && hex(entry.sha256) === id) same++
+    else differs.add(path)
+  }
+  for (const [path, entry] of entries) {
+    if (rowPaths.has(path) || !isPackedPath(path)) continue
+    if (entry.mode === LINK_MODE) link.add(path)
+    else if (FILE_MODES.has(entry.mode)) omitted.add(path)
+  }
+  return {
+    files: rows.length,
+    same,
+    absent: absent.result(),
+    differs: differs.result(),
+    link: link.result(),
+    omitted: omitted.result(),
+  }
+}
+
 export function playback(item: Awaited<ReturnType<typeof unpack>>) {
   const file = item.files.get('scape.pal')
   if (!file) throw Error('This is a document.')

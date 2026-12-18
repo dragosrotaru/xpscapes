@@ -69,7 +69,18 @@ const bytes = (text: string) => Buffer.from(text)
 
 describe('readCopy', { timeout: 120000 }, () => {
   it('gives the ID of the example of the guide for a copy, and for the extract of git archive', async () => {
-    expect(await readCopy(example('example'))).toEqual({ tree: EXAMPLE_ID, entries: 4, fileBytes: 31 })
+    const read = await readCopy(example('example'))
+    expect(read).toMatchObject({ tree: EXAMPLE_ID, entries: 4, fileBytes: 31 })
+    // The entries that it computed, in the order of the record: the ID of the guide comes from them.
+    expect(
+      read.files.map((e) => [Buffer.from(e.path).toString(), e.mode, e.size, Buffer.from(e.sha256).toString('hex')]),
+    ).toEqual([
+      ['README.md', '100644', 3, sha256('hi\n').toString('hex')],
+      ['link', '120000', 9, sha256('README.md').toString('hex')],
+      ['run.sh', '100755', 10, sha256('#!/bin/sh\n').toString('hex')],
+      ['same.txt', '100644', 9, sha256('README.md').toString('hex')],
+    ])
+    expect(await treeId(read.files)).toBe(EXAMPLE_ID)
 
     const repo = folder('repo')
     const env = { PATH: process.env.PATH ?? '', HOME: repo, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null' }

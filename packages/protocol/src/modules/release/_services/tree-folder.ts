@@ -202,11 +202,13 @@ function isAttributes(path: Buffer): boolean {
 }
 
 /**
- * The `tree1` ID of a copy of a Git tree in `dir`. It throws `TreeFault` for a fault of tree1.md, 'The rules of the
- * paths' (the CLI shows it as V17), and `CopyReadFault` for V11-V14. An empty folder at the top is F17 (the empty
- * tree), as in the Git form.
+ * The `tree1` ID of a copy of a Git tree in `dir`, and `files`: the entries that it computed, in the order of the
+ * record. It throws `TreeFault` for a fault of tree1.md, 'The rules of the paths' (the CLI shows it as V17), and
+ * `CopyReadFault` for V11-V14. An empty folder at the top is F17 (the empty tree), as in the Git form.
  */
-export async function readCopy(dir: string): Promise<{ tree: string; entries: number; fileBytes: number }> {
+export async function readCopy(
+  dir: string,
+): Promise<{ tree: string; entries: number; fileBytes: number; files: readonly TreeEntry[] }> {
   const root = realpathSync.native(dir, { encoding: 'buffer' })
   const top = await lstat(root, { bigint: true })
   if (!top.isDirectory()) throw new TypeError('There is no folder at the path that was given.')
@@ -235,5 +237,5 @@ export async function readCopy(dir: string): Promise<{ tree: string; entries: nu
     else await readStable(walk, item, (bytes) => sha.update(bytes))
     entries.push({ path: item.path, mode: item.mode, size: item.size, sha256: sha.digest() })
   }
-  return { tree: await treeId(entries), entries: entries.length, fileBytes: walk.fileBytes }
+  return { tree: await treeId(entries), entries: entries.length, fileBytes: walk.fileBytes, files: entries }
 }

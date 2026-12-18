@@ -121,7 +121,18 @@ export {
 } from '@xpscapes/protocol/people/records'
 
 // Packages, proofs and reuse.
-export { MAX_BYTES, digest, fileRole, isPackedPath, pack, playback, unpack } from '@xpscapes/scape-core/package'
+export {
+  MAX_BYTES,
+  digest,
+  fileRole,
+  isPackedPath,
+  pack,
+  packageAgainstSource,
+  playback,
+  unpack,
+  type Bounded,
+  type PackageAgainstSource,
+} from '@xpscapes/scape-core/package'
 export {
   MAX_CHANGE_TEXT,
   MAX_LATER_PROOFS,

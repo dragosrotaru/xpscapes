@@ -214,16 +214,19 @@ describe('verify --source on a real signed release', () => {
     async () => {
       const b = await bench()
       const tree = b.signed.release.sourceTree
+      // The package of the bench holds the packed files of its commit (verify-package.test.ts tests the other cases).
+      const empty = { paths: [], more: 0 }
+      const clean = { files: 3, same: 3, absent: empty, differs: empty, link: empty, omitted: empty }
       const viaGit = await verify(b, b.signed, '--source', b.root, '--json')
       expect(viaGit.code, viaGit.err).toBe(0)
       const fromGit = JSON.parse(viaGit.out) as Record<string, unknown>
       expect(fromGit.status).toBe('verified')
-      expect(fromGit.source).toEqual({ tree, form: 'git', matched: true })
+      expect(fromGit.source).toEqual({ tree, form: 'git', matched: true, package: clean })
       expect(fromGit.sourceTree).toBeUndefined()
 
       const copy = archive(b)
       const viaCopy = JSON.parse((await verify(b, b.signed, '--source', copy, '--json')).out) as Record<string, unknown>
-      expect(viaCopy.source).toEqual({ tree, form: 'copy', matched: true })
+      expect(viaCopy.source).toEqual({ tree, form: 'copy', matched: true, package: clean })
 
       const none = await verify(b, b.signed, '--json')
       expect(none.code, none.err).toBe(0)

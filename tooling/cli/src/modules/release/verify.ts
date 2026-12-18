@@ -9,6 +9,7 @@ import {
   compareLogs,
   keyLine,
   openRelease,
+  packageAgainstSource,
   playback,
   readCopy,
   readIdeas,
@@ -18,8 +19,10 @@ import {
   unpack,
   verifyLog,
   verifyRelease,
+  type CommitWalk,
   type Need,
   type OwnerPolicy,
+  type PackageAgainstSource,
   type Signed,
   type WalkCheckpoint,
 } from '../../deps.ts'
@@ -254,13 +257,27 @@ function copySourceFailure(error: unknown, dir: SourceDir): Error {
   }
 }
 
+/** The entries of the walk of a commit, as the readers of a copy and of a tar give them. */
+function* walkEntries(walk: CommitWalk) {
+  for (let i = 0; i < walk.count; i++)
+    yield { path: walk.path(i), mode: walk.mode(i), size: walk.size(i), sha256: walk.sha256(i) }
+}
+
+/** The result of `verify --source`: the digest that matched, its line, and the package against the source tree. */
+type SourceMatch = { tree: string; line: string; package: PackageAgainstSource | null }
+
 /**
  * `verify --source` (cli.md, 'Check the source with `verify --source`'): the `tree1` digest of the commit of the
  * release in a clone (G0-G5 on its objects, never its files), or of a copy of that commit, against the digest that the
  * owners signed. It runs after the release is verified and before `--accept` writes. It gives the answer of a match, or
- * throws V1 or V3 to V19.
+ * throws V1 or V3 to V19. Only after a match it compares the files of the package (`rows`) with the files of the source
+ * tree; that comparison never changes the answer.
  */
-async function checkSource(dir: SourceDir, release: Opened['release']): Promise<{ tree: string; line: string }> {
+async function checkSource(
+  dir: SourceDir,
+  release: Opened['release'],
+  rows: Opened['item']['rows'],
+): Promise<SourceMatch> {
   const want = release.sourceTree
   if (want === undefined)
     throw unknown(
@@ -269,25 +286,31 @@ async function checkSource(dir: SourceDir, release: Opened['release']): Promise<
   const { commit } = release
   const id = plain(commit.id)
   if (dir.form === 'git') {
-    let got: string
+    let read: Awaited<ReturnType<typeof readWorkTree>>
     try {
-      got = (await readWorkTree(dir.path, commit.id, { algorithm: commit.algorithm })).tree
+      read = await readWorkTree(dir.path, commit.id, { algorithm: commit.algorithm })
     } catch (error) {
       throw gitSourceFailure(error, dir, commit)
     }
+    const got = read.tree
     if (got !== want)
       throw invalid(
         `Commit ${id} in ${dir.shown} gives ${got}, and the release names ${plain(want)}. The owners signed a digest ` +
           "that is not this commit's tree.",
       )
-    return { tree: got, line: `Source   ${got} matches commit ${id} in ${dir.shown}` }
+    return {
+      tree: got,
+      line: `Source   ${got} matches commit ${id} in ${dir.shown}`,
+      package: packageAgainstSource(rows, walkEntries(read.walk)),
+    }
   }
-  let got: string
+  let read: Awaited<ReturnType<typeof readCopy>>
   try {
-    got = (await readCopy(dir.path)).tree
+    read = await readCopy(dir.path)
   } catch (error) {
     throw copySourceFailure(error, dir)
   }
+  const got = read.tree
   if (got !== want)
     throw invalid(
       `The copy in ${dir.shown} gives ${got}, and the release names ${plain(want)}. The release holds only the ` +
@@ -297,7 +320,40 @@ async function checkSource(dir: SourceDir, release: Opened['release']): Promise<
         'or check a Git clone with --source.' +
         bareHint(dir),
     )
-  return { tree: got, line: `Source   ${got} matches the copy in ${dir.shown}` }
+  return {
+    tree: got,
+    line: `Source   ${got} matches the copy in ${dir.shown}`,
+    package: packageAgainstSource(rows, read.files),
+  }
+}
+
+/**
+ * The `Package` lines of `verify --source`: the files of the package against the files of the source tree. The word
+ * after `Package` starts in the column of the other lines of the answer.
+ */
+export function packageLines(against: PackageAgainstSource): string[] {
+  const lists = [
+    ['not in the source tree', against.absent],
+    ['other bytes than in the source tree', against.differs],
+    ['a link in the source tree', against.link],
+    ['in the source tree and not in the package', against.omitted],
+  ] as const
+  if (against.same === against.files && lists.every(([, list]) => list.paths.length === 0 && list.more === 0))
+    return [
+      `Package  its ${against.files} files are the files of the source tree that the tool packs, with the same bytes`,
+    ]
+  return [
+    `Package  ${against.same} of its ${against.files} files are in the source tree with the same bytes`,
+    ...lists
+      .filter(([, list]) => list.paths.length > 0)
+      .map(
+        ([label, list]) =>
+          `  ${label}: ${list.paths.map((path) => plain(path, 2000)).join(', ')}` +
+          (list.more > 0 ? ` and ${list.more} more` : ''),
+      ),
+    'Warning: the package was not made from the source tree as it is. Its signer used --allow-dirty, or the package ' +
+      'comes from other files.',
+  ]
 }
 
 /**
@@ -492,7 +548,7 @@ async function check(
   // The proofs of the releases after this one in the folder of its proof, in any order: a removal of a device
   // that keeps a later release keeps this one too. `openRelease` finds each chain to a kept release (S1).
   // `chosenHere`: the picks of follow.json say 'because you chose it.', each other pick of the trust file says
-  // 'because your trust file chooses it.' (2.4).
+  // 'because your trust file chooses it.' (the walk, docs/packages/protocol/policy-change.md).
   let later: string[] = []
   try {
     later = await laterProofs(proof.file, proofFromJson(JSON.parse(proof.text)).bytes)
@@ -578,9 +634,9 @@ async function releaseNeeds(
 const nodeOf = (src: Source) => (src.repo === undefined ? undefined : src.identity?.config.nodes[0])
 
 /**
- * `verify --accept` (section 4): the checkpoint with the policy and the change of owners of the release; each
- * merged key log that is `ahead` of a contact goes into that contact; `logs.json` gets the merged log of each
- * person on the accepted path. It adds no contact: it prints the command for each person who is none.
+ * `verify --accept` (docs/tooling/cli.md, 'After the change'): the checkpoint with the policy and the change of owners
+ * of the release; each merged key log that is `ahead` of a contact goes into that contact; `logs.json` gets the merged
+ * log of each person on the accepted path. It adds no contact: it prints the command for each person who is none.
  */
 async function accept(env: Env, src: Source, folder: FolderTrust, opened: Opened): Promise<string[]> {
   const { release, project, branch, item } = opened
@@ -672,7 +728,7 @@ async function verify(args: Args, env: Env, json: boolean): Promise<number> {
     throw invalid(reason(error))
   }
   let result = await check(src, reader, checkpoint, data, proof, pin)
-  // One request to a node of the project when something is missing: its records and logs are OFFERED (2.6).
+  // One request to a node of the project when something is missing: its records and logs are OFFERED (rule L1).
   // A walk with needs asks too when the release verifies: a newer log can start a change at or before it (row 16).
   const node = nodeOf(src)
   const missing = 'failure' in result ? result.failure.exit === EXIT.unknown : walkNeeds(reader.folder.walk).length > 0
@@ -701,7 +757,7 @@ async function verify(args: Args, env: Env, json: boolean): Promise<number> {
     throw invalid(FRESHNESS[freshness])
   }
   // The source check runs after the release is verified and fresh, and before --accept writes anything.
-  const matched = source === undefined ? undefined : await checkSource(source, release)
+  const matched = source === undefined ? undefined : await checkSource(source, release, item.rows)
   let accepted = false
   let notes: string[] = []
   if (args.flag('accept')) {
@@ -730,7 +786,14 @@ async function verify(args: Args, env: Env, json: boolean): Promise<number> {
       need: opened.need,
       // Choice where the text does not decide: a release with no digest and no --source gives neither key.
       ...(matched !== undefined
-        ? { source: { tree: matched.tree, form: source!.form, matched: true } }
+        ? {
+            source: {
+              tree: matched.tree,
+              form: source!.form,
+              matched: true,
+              ...(matched.package === null ? {} : { package: matched.package }),
+            },
+          }
         : release.sourceTree !== undefined
           ? { sourceTree: { tree: release.sourceTree, checked: false } }
           : {}),
@@ -740,7 +803,7 @@ async function verify(args: Args, env: Env, json: boolean): Promise<number> {
       `Release  ${release.id}`,
       `Manifest ${item.id}`,
       ...(matched !== undefined
-        ? [matched.line]
+        ? [matched.line, ...(matched.package === null ? [] : packageLines(matched.package))]
         : release.sourceTree !== undefined
           ? [
               `Source tree ${plain(release.sourceTree)} (named by the owners; not checked. Check it with --source ` +
@@ -768,7 +831,8 @@ async function verify(args: Args, env: Env, json: boolean): Promise<number> {
 }
 
 /**
- * `verify --reset` (section 4): only when the walk answers 2.4 step 5 with a `reset`, or row 7 of 2.5. It prints
+ * `verify --reset` (cli.md, '`verify` asks you to go back'): only when the walk answers step 5 with a `reset`, or
+ * row 7 of `verifyRelease`. It prints
  * the releases that stop being valid, then moves the checkpoint back with the one writer of `home.ts`. It never
  * changes `follow.json` or a trust file. No key signs.
  */
