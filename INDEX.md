@@ -14,6 +14,7 @@ User-facing apps and deployable services.
 Shared pnpm workspace packages. Each package organizes code into `src/modules/<feature>/` with `_domain/`, `_schemas/`, `_services/`, `_repo/`, `_actions/`, `_components/`, and `_constants/` buckets plus `src/lib/`.
 
 - [packages/protocol](packages/protocol/package.json) (`@xpscapes/protocol`) — pure zero-dependency protocol core: `csexp1` canonical encoding, SSHSIG hardware-key verification, key logs, release proofs, checkpoints, people/discovery records, and hybrid ML-KEM-1024 + X25519 vault envelopes
+  - [Offline compatibility tests in Rust](packages/protocol/conformance/rust/README.md) independently check the public examples. Rust is optional.
 - [packages/scape-core](packages/scape-core/package.json) (`@xpscapes/scape-core`) — Pal Lisp parser/evaluator/runtime, Scape header/content/inventory model, `.scape` archive packaging, `borrow()` shared-expression reuse, grammar, conformance suites, and environment `doctor`
 - [packages/plugins](packages/plugins/README.md) (`@xpscapes/plugins`) — built-in WGSL visual layers (`rings`, `visuals`) and audio synthesis voices (`synthesis`)
 

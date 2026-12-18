@@ -1,0 +1,2603 @@
+//! Pure-Rust verifier for XP Scapes ownership policies (`policy1:`), releases (`stmt1:`),
+//! key logs (`keylog1:`), freshness/conflict-resolution rules, and kept-chain hash walks (`chain_after`).
+//!
+//! Matches:
+//! - `packages/protocol/src/modules/release/_domain/policy.ts`
+//! - `packages/protocol/src/modules/release/_domain/release.ts`
+//! - `packages/protocol/src/modules/release/_domain/record.ts`
+//! - `packages/protocol/src/modules/identity/_domain/keylog.ts`
+//!
+//! Zero external dependencies (`std` only).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::codec::JsonValue;
+use crate::csexp1::{
+    c_record, decode_canonical, encode_canonical, read_canonical_record, CanonicalError,
+    CanonicalValue,
+};
+use crate::rotation::{
+    decode_rotation, Candidate, Need, RotationCheckpoint, Step, MAX_CHANGES, MAX_RECORDS,
+    MAX_ROTATION_BYTES,
+};
+use crate::sha256::{
+    is_lower_hex, is_valid_keylog_id, is_valid_policy_id, is_valid_sha256_id, is_valid_slot_id,
+    is_valid_stmt_id, is_valid_tree_id, keylog_id, policy_id_from_bytes, statement_id,
+};
+use crate::sshsig::{
+    commitment, key_line, read_public_key, verify_signature, SshSigPolicy, SshSigResult, KEY_TYPES,
+};
+
+pub const RELEASE_NAMESPACE: &str = "xpscapes-release@1";
+pub const KEYLOG_NAMESPACE: &str = "xpscapes-keylog@1";
+pub const MAX_RELEASE_BYTES: usize = 64 * 1024;
+pub const MAX_RELEASE_SIGNATURES: usize = 64;
+pub const MAX_LATER: usize = 65_536;
+pub const MAX_POLICY_OWNERS: usize = 16;
+pub const MAX_POLICY_SUITES: usize = 4;
+pub const MAX_LOG_ENTRIES: usize = 128;
+pub const MAX_ANCHORS: usize = 64;
+pub const MAX_TRUSTED_LOGS: usize = 4096;
+pub const MAX_OFFERED_LOGS: usize = 4096;
+const MAX_SAFE_INT: i64 = (1i64 << 53) - 1;
+
+fn strictly_ascending_utf8(list: &[String]) -> bool {
+    list.windows(2).all(|w| w[0].as_bytes() < w[1].as_bytes())
+}
+
+const POLICY_CONTENT_KEYS: [&str; 8] = [
+    "owners",
+    "threshold",
+    "version",
+    "chain",
+    "requiredSuites",
+    "requireAttested",
+    "requireSourceTree",
+    "forbidGuardians",
+];
+
+fn is_safe_int(n: i64) -> bool {
+    (-MAX_SAFE_INT..=MAX_SAFE_INT).contains(&n)
+}
+
+fn json_safe_i64(val: &JsonValue) -> Option<i64> {
+    match val {
+        JsonValue::Number(f)
+            if f.is_finite() && f.fract() == 0.0 && f.abs() <= MAX_SAFE_INT as f64 =>
+        {
+            Some(*f as i64)
+        }
+        _ => None,
+    }
+}
+
+fn is_valid_name(value: &str) -> bool {
+    if value.is_empty() || value.encode_utf16().count() > 512 {
+        return false;
+    }
+    value.chars().all(|c| {
+        let code = c as u32;
+        code >= 0x20 && !(0x7f..=0x9f).contains(&code)
+    })
+}
+
+/// Canonical content of an ownership policy (without its `id`), matching `policy.ts` `PolicyContent`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PolicyContent {
+    pub owners: Vec<String>,
+    pub threshold: i64,
+    pub version: Option<i64>,
+    pub chain: Option<String>,
+    pub required_suites: Option<Vec<String>>,
+    pub require_attested: Option<bool>,
+    pub require_source_tree: Option<bool>,
+    pub forbid_guardians: Option<bool>,
+}
+
+/// Ownership policy together with its `policy1:` ID, matching `release.ts` `OwnerPolicy`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnerPolicy {
+    pub id: String,
+    pub content: PolicyContent,
+}
+
+fn distinct_json_texts(
+    val: &JsonValue,
+    max: usize,
+    predicate: impl Fn(&str) -> bool,
+) -> Option<Vec<String>> {
+    let arr = val.as_array()?;
+    if arr.len() > max {
+        return None;
+    }
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::with_capacity(arr.len());
+    for item in arr {
+        let s = item.as_str()?;
+        if !predicate(s) || !seen.insert(s) {
+            return None;
+        }
+        out.push(s.to_owned());
+    }
+    Some(out)
+}
+
+/// Validate a JSON policy content object, returning `Some(reason)` on failure (matching `policy.ts` `policyProblem`).
+pub fn policy_problem_json(content: &JsonValue) -> Option<String> {
+    let Some(entries) = content.as_object() else {
+        return Some("The policy is not an object.".into());
+    };
+    let mut seen_keys = BTreeSet::new();
+    for (key, _) in entries {
+        if !POLICY_CONTENT_KEYS.contains(&key.as_str()) {
+            return Some(format!("The policy has an unknown field \"{key}\"."));
+        }
+        if !seen_keys.insert(key.as_str()) {
+            return Some(format!("The policy has a duplicate field \"{key}\"."));
+        }
+    }
+
+    let owners = content
+        .get("owners")
+        .and_then(|v| distinct_json_texts(v, MAX_POLICY_OWNERS, is_valid_keylog_id));
+    let Some(owners) = owners.filter(|o| !o.is_empty()) else {
+        return Some(format!(
+            "The owners are not 1 to {MAX_POLICY_OWNERS} distinct key log IDs."
+        ));
+    };
+    if !strictly_ascending_utf8(&owners) {
+        return Some("The owners are not sorted by their UTF-8 bytes.".into());
+    }
+
+    let threshold = content.get("threshold").and_then(json_safe_i64);
+    if !matches!(threshold, Some(t) if t >= 1 && t <= owners.len() as i64) {
+        return Some("The threshold is not a whole number from 1 to the number of owners.".into());
+    }
+
+    let version_val = content.get("version");
+    if let Some(v) = version_val {
+        let Some(ver) = json_safe_i64(v).filter(|&n| n >= 1) else {
+            return Some("The version is not a whole number of 2 or more.".into());
+        };
+        if ver == 1 {
+            return Some("A genesis policy has no version field.".into());
+        }
+    }
+
+    let chain_val = content.get("chain");
+    if let Some(c) = chain_val {
+        if !c.as_str().is_some_and(is_valid_policy_id) {
+            return Some("The chain is not the ID of a policy.".into());
+        }
+    }
+    if version_val.is_none() && chain_val.is_some() {
+        return Some("A policy with a chain must have a version.".into());
+    }
+    if version_val.is_some() && chain_val.is_none() {
+        return Some("A policy with a version must have a chain.".into());
+    }
+
+    if let Some(suites) = content.get("requiredSuites") {
+        let Some(parsed) =
+            distinct_json_texts(suites, MAX_POLICY_SUITES, |s| KEY_TYPES.contains(&s))
+        else {
+            return Some(format!(
+                "The required suites are not at most {MAX_POLICY_SUITES} distinct key types."
+            ));
+        };
+        if parsed.is_empty() {
+            return Some(
+                "The required suites are an empty list. Absent means that no suite is required."
+                    .into(),
+            );
+        }
+        if !strictly_ascending_utf8(&parsed) {
+            return Some("The required suites are not sorted by their UTF-8 bytes.".into());
+        }
+    }
+
+    if let Some(v) = content.get("requireAttested") {
+        if *v != JsonValue::Bool(true) {
+            return Some("requireAttested is true or absent. Absent means false.".into());
+        }
+    }
+    if let Some(v) = content.get("requireSourceTree") {
+        if *v != JsonValue::Bool(true) {
+            return Some("requireSourceTree is true or absent. Absent means false.".into());
+        }
+    }
+    if let Some(v) = content.get("forbidGuardians") {
+        if *v != JsonValue::Bool(false) {
+            return Some("forbidGuardians is false or absent. Absent means true.".into());
+        }
+    }
+
+    None
+}
+
+/// Validate a typed `PolicyContent`, returning `Some(reason)` if invalid.
+pub fn policy_problem(policy: &PolicyContent) -> Option<String> {
+    if policy.owners.is_empty() || policy.owners.len() > MAX_POLICY_OWNERS {
+        return Some(format!(
+            "The owners are not 1 to {MAX_POLICY_OWNERS} distinct key log IDs."
+        ));
+    }
+    let mut seen_owners = BTreeSet::new();
+    for owner in &policy.owners {
+        if !is_valid_keylog_id(owner) || !seen_owners.insert(owner.as_str()) {
+            return Some(format!(
+                "The owners are not 1 to {MAX_POLICY_OWNERS} distinct key log IDs."
+            ));
+        }
+    }
+    if !strictly_ascending_utf8(&policy.owners) {
+        return Some("The owners are not sorted by their UTF-8 bytes.".into());
+    }
+    if policy.threshold < 1 || policy.threshold > policy.owners.len() as i64 {
+        return Some("The threshold is not a whole number from 1 to the number of owners.".into());
+    }
+    if let Some(ver) = policy.version {
+        if !is_safe_int(ver) || ver < 1 {
+            return Some("The version is not a whole number of 2 or more.".into());
+        }
+        if ver == 1 {
+            return Some("A genesis policy has no version field.".into());
+        }
+    }
+    if let Some(chain) = &policy.chain {
+        if !is_valid_policy_id(chain) {
+            return Some("The chain is not the ID of a policy.".into());
+        }
+    }
+    if policy.version.is_none() && policy.chain.is_some() {
+        return Some("A policy with a chain must have a version.".into());
+    }
+    if policy.version.is_some() && policy.chain.is_none() {
+        return Some("A policy with a version must have a chain.".into());
+    }
+    if let Some(suites) = &policy.required_suites {
+        if suites.len() > MAX_POLICY_SUITES {
+            return Some(format!(
+                "The required suites are not at most {MAX_POLICY_SUITES} distinct key types."
+            ));
+        }
+        let mut seen = BTreeSet::new();
+        for s in suites {
+            if !KEY_TYPES.contains(&s.as_str()) || !seen.insert(s.as_str()) {
+                return Some(format!(
+                    "The required suites are not at most {MAX_POLICY_SUITES} distinct key types."
+                ));
+            }
+        }
+        if suites.is_empty() {
+            return Some(
+                "The required suites are an empty list. Absent means that no suite is required."
+                    .into(),
+            );
+        }
+        if !strictly_ascending_utf8(suites) {
+            return Some("The required suites are not sorted by their UTF-8 bytes.".into());
+        }
+    }
+    if matches!(policy.require_attested, Some(false)) {
+        return Some("requireAttested is true or absent. Absent means false.".into());
+    }
+    if matches!(policy.require_source_tree, Some(false)) {
+        return Some("requireSourceTree is true or absent. Absent means false.".into());
+    }
+    if matches!(policy.forbid_guardians, Some(true)) {
+        return Some("forbidGuardians is false or absent. Absent means true.".into());
+    }
+    None
+}
+
+/// Validates a policy transition (`policy.ts` `policyStep`): floors never turn off, change must not be a no-op,
+/// warns on lowered threshold or removed required suite.
+pub fn policy_step(before: &PolicyContent, next: &PolicyContent) -> Result<Vec<String>, String> {
+    if before.require_attested == Some(true) && next.require_attested != Some(true) {
+        return Err("The change turns off requireAttested. A change can never turn it off.".into());
+    }
+    if before.require_source_tree == Some(true) && next.require_source_tree != Some(true) {
+        return Err(
+            "The change turns off requireSourceTree. A change can never turn it off.".into(),
+        );
+    }
+    if before.forbid_guardians.is_none() && next.forbid_guardians == Some(false) {
+        return Err("The change allows guardians. A change can never allow them again.".into());
+    }
+    if before.owners == next.owners
+        && before.threshold == next.threshold
+        && before.required_suites == next.required_suites
+        && (before.require_attested == Some(true)) == (next.require_attested == Some(true))
+        && (before.require_source_tree == Some(true)) == (next.require_source_tree == Some(true))
+        && before.forbid_guardians.unwrap_or(true) == next.forbid_guardians.unwrap_or(true)
+    {
+        return Err("The change does not change the policy.".into());
+    }
+    let mut warnings = Vec::new();
+    if next.threshold < before.threshold {
+        warnings.push(format!(
+            "The number of owners who must sign a release goes down from {} to {}.",
+            before.threshold, next.threshold
+        ));
+    }
+    if let Some(before_suites) = &before.required_suites {
+        let next_suites = next.required_suites.as_deref().unwrap_or(&[]);
+        for suite in before_suites {
+            if !next_suites.contains(suite) {
+                warnings.push(format!(
+                    "The policy no longer needs a signature of the type {suite}."
+                ));
+            }
+        }
+    }
+    Ok(warnings)
+}
+
+/// Convert `PolicyContent` to canonical `map@1` without `v`/`kind` (for embedding inside `policy-rotate.next`).
+pub fn policy_content_to_canonical(
+    policy: &PolicyContent,
+) -> Result<CanonicalValue, CanonicalError> {
+    let mut fields: Vec<(&str, CanonicalValue)> = vec![
+        (
+            "owners",
+            CanonicalValue::List(
+                policy
+                    .owners
+                    .iter()
+                    .map(|o| CanonicalValue::Str(o.clone()))
+                    .collect(),
+            ),
+        ),
+        ("threshold", CanonicalValue::Int(policy.threshold)),
+    ];
+    if let Some(version) = policy.version {
+        fields.push(("version", CanonicalValue::Int(version)));
+    }
+    if let Some(chain) = &policy.chain {
+        fields.push(("chain", CanonicalValue::Str(chain.clone())));
+    }
+    if let Some(suites) = &policy.required_suites {
+        fields.push((
+            "requiredSuites",
+            CanonicalValue::List(
+                suites
+                    .iter()
+                    .map(|s| CanonicalValue::Str(s.clone()))
+                    .collect(),
+            ),
+        ));
+    }
+    if let Some(val) = policy.require_attested {
+        fields.push(("requireAttested", CanonicalValue::Bool(val)));
+    }
+    if let Some(val) = policy.require_source_tree {
+        fields.push(("requireSourceTree", CanonicalValue::Bool(val)));
+    }
+    if let Some(val) = policy.forbid_guardians {
+        fields.push(("forbidGuardians", CanonicalValue::Bool(val)));
+    }
+    c_record("map@1", fields)
+}
+
+/// Decode `PolicyContent` from a canonical `map@1` value (without `v`/`kind`), validating via `policy_problem`.
+pub fn policy_content_from_canonical(value: &CanonicalValue) -> Result<PolicyContent, String> {
+    let rec =
+        read_canonical_record(value, Some("map@1")).map_err(|_| "The policy is not an object.")?;
+    for &k in &rec.keys {
+        if !POLICY_CONTENT_KEYS.contains(&k) {
+            return Err(format!("The policy has an unknown field \"{k}\"."));
+        }
+    }
+    let read_str_list = |key: &str| -> Result<Option<Vec<String>>, String> {
+        let Some(v) = rec.fields.get(key) else {
+            return Ok(None);
+        };
+        let CanonicalValue::List(items) = v else {
+            return Err(format!("Policy field {key} must be a list."));
+        };
+        let mut out = Vec::with_capacity(items.len());
+        for item in items {
+            let CanonicalValue::Str(s) = item else {
+                return Err(format!("Policy field {key} must contain strings."));
+            };
+            out.push(s.clone());
+        }
+        Ok(Some(out))
+    };
+    let owners = read_str_list("owners")?.ok_or_else(|| {
+        format!("The owners are not 1 to {MAX_POLICY_OWNERS} distinct key log IDs.")
+    })?;
+    let threshold = match rec.fields.get("threshold") {
+        Some(CanonicalValue::Int(n)) => *n,
+        _ => {
+            return Err(
+                "The threshold is not a whole number from 1 to the number of owners.".into(),
+            )
+        }
+    };
+    let version = match rec.fields.get("version") {
+        None => None,
+        Some(CanonicalValue::Int(n)) => Some(*n),
+        _ => return Err("The version is not a whole number of 2 or more.".into()),
+    };
+    let chain = match rec.fields.get("chain") {
+        None => None,
+        Some(CanonicalValue::Str(s)) => Some(s.clone()),
+        _ => return Err("The chain is not the ID of a policy.".into()),
+    };
+    let required_suites = match rec.fields.get("requiredSuites") {
+        None => None,
+        Some(CanonicalValue::List(items)) => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                let CanonicalValue::Str(s) = item else {
+                    return Err(format!(
+                        "The required suites are not at most {MAX_POLICY_SUITES} distinct key types."
+                    ));
+                };
+                out.push(s.clone());
+            }
+            Some(out)
+        }
+        _ => {
+            return Err(format!(
+                "The required suites are not at most {MAX_POLICY_SUITES} distinct key types."
+            ))
+        }
+    };
+    let require_attested = match rec.fields.get("requireAttested") {
+        None => None,
+        Some(CanonicalValue::Bool(b)) => Some(*b),
+        _ => return Err("requireAttested is true or absent. Absent means false.".into()),
+    };
+    let require_source_tree = match rec.fields.get("requireSourceTree") {
+        None => None,
+        Some(CanonicalValue::Bool(b)) => Some(*b),
+        _ => return Err("requireSourceTree is true or absent. Absent means false.".into()),
+    };
+    let forbid_guardians = match rec.fields.get("forbidGuardians") {
+        None => None,
+        Some(CanonicalValue::Bool(b)) => Some(*b),
+        _ => return Err("forbidGuardians is false or absent. Absent means true.".into()),
+    };
+    let content = PolicyContent {
+        owners,
+        threshold,
+        version,
+        chain,
+        required_suites,
+        require_attested,
+        require_source_tree,
+        forbid_guardians,
+    };
+    if let Some(problem) = policy_problem(&content) {
+        return Err(problem);
+    }
+    Ok(content)
+}
+
+/// Parse a validated `PolicyContent` from a `JsonValue`.
+pub fn parse_policy_content_json(content: &JsonValue) -> Result<PolicyContent, String> {
+    if let Some(problem) = policy_problem_json(content) {
+        return Err(problem);
+    }
+    let owners = content
+        .get("owners")
+        .and_then(JsonValue::as_array)
+        .unwrap()
+        .iter()
+        .map(|v| v.as_str().unwrap().to_owned())
+        .collect();
+    let threshold = json_safe_i64(content.get("threshold").unwrap()).unwrap();
+    let version = content.get("version").and_then(json_safe_i64);
+    let chain = content
+        .get("chain")
+        .and_then(JsonValue::as_str)
+        .map(str::to_owned);
+    let required_suites = content.get("requiredSuites").map(|v| {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s.as_str().unwrap().to_owned())
+            .collect()
+    });
+    let require_attested = content.get("requireAttested").and_then(JsonValue::as_bool);
+    let require_source_tree = content
+        .get("requireSourceTree")
+        .and_then(JsonValue::as_bool);
+    let forbid_guardians = content.get("forbidGuardians").and_then(JsonValue::as_bool);
+
+    Ok(PolicyContent {
+        owners,
+        threshold,
+        version,
+        chain,
+        required_suites,
+        require_attested,
+        require_source_tree,
+        forbid_guardians,
+    })
+}
+
+/// Canonical `csexp1` bytes of an ownership policy (`map@1` with UTF-8 sorted keys).
+pub fn policy_record(policy: &PolicyContent) -> Result<Vec<u8>, CanonicalError> {
+    let mut fields: Vec<(&str, CanonicalValue)> = vec![
+        ("v", CanonicalValue::Int(1)),
+        ("kind", CanonicalValue::Str("policy".into())),
+        (
+            "owners",
+            CanonicalValue::List(
+                policy
+                    .owners
+                    .iter()
+                    .map(|o| CanonicalValue::Str(o.clone()))
+                    .collect(),
+            ),
+        ),
+        ("threshold", CanonicalValue::Int(policy.threshold)),
+    ];
+    if let Some(version) = policy.version {
+        fields.push(("version", CanonicalValue::Int(version)));
+    }
+    if let Some(chain) = &policy.chain {
+        fields.push(("chain", CanonicalValue::Str(chain.clone())));
+    }
+    if let Some(suites) = &policy.required_suites {
+        fields.push((
+            "requiredSuites",
+            CanonicalValue::List(
+                suites
+                    .iter()
+                    .map(|s| CanonicalValue::Str(s.clone()))
+                    .collect(),
+            ),
+        ));
+    }
+    if let Some(val) = policy.require_attested {
+        fields.push(("requireAttested", CanonicalValue::Bool(val)));
+    }
+    if let Some(val) = policy.require_source_tree {
+        fields.push(("requireSourceTree", CanonicalValue::Bool(val)));
+    }
+    if let Some(val) = policy.forbid_guardians {
+        fields.push(("forbidGuardians", CanonicalValue::Bool(val)));
+    }
+    let rec = c_record("map@1", fields)?;
+    encode_canonical(&rec)
+}
+
+/// Ownership policy ID: `policy1:` + raw lowercase hex SHA-256 of `policy_record(policy)`.
+pub fn policy_id(policy: &PolicyContent) -> Result<String, CanonicalError> {
+    Ok(policy_id_from_bytes(&policy_record(policy)?))
+}
+
+/// Decode and validate a canonical `csexp1` ownership policy record, enforcing exact round-trip.
+pub fn decode_policy_record(bytes: &[u8]) -> Result<PolicyContent, String> {
+    let value = decode_canonical(bytes).map_err(|e| e.to_string())?;
+    let rec = read_canonical_record(&value, Some("map@1")).map_err(|e| e.to_string())?;
+
+    for &k in &rec.keys {
+        if k != "v" && k != "kind" && !POLICY_CONTENT_KEYS.contains(&k) {
+            return Err(format!("The policy has an unknown field \"{k}\"."));
+        }
+    }
+    if !matches!(rec.fields.get("v"), Some(CanonicalValue::Int(1))) {
+        return Err("Policy record v must be 1.".into());
+    }
+    if !matches!(rec.fields.get("kind"), Some(CanonicalValue::Str(s)) if s == "policy") {
+        return Err("Policy record kind must be \"policy\".".into());
+    }
+
+    let extract_str_list = |key: &str| -> Result<Option<Vec<String>>, String> {
+        let Some(v) = rec.fields.get(key) else {
+            return Ok(None);
+        };
+        let CanonicalValue::List(items) = v else {
+            return Err(format!("Policy field {key} must be a list."));
+        };
+        let mut out = Vec::with_capacity(items.len());
+        for item in items {
+            let CanonicalValue::Str(s) = item else {
+                return Err(format!("Policy field {key} must contain strings."));
+            };
+            out.push(s.clone());
+        }
+        Ok(Some(out))
+    };
+
+    let owners = extract_str_list("owners")?.ok_or("Policy record missing owners.")?;
+    let threshold = match rec.fields.get("threshold") {
+        Some(CanonicalValue::Int(n)) => *n,
+        _ => return Err("Policy record threshold must be an integer.".into()),
+    };
+    let version = match rec.fields.get("version") {
+        None => None,
+        Some(CanonicalValue::Int(n)) => Some(*n),
+        _ => return Err("Policy record version must be an integer.".into()),
+    };
+    let chain = match rec.fields.get("chain") {
+        None => None,
+        Some(CanonicalValue::Str(s)) => Some(s.clone()),
+        _ => return Err("Policy record chain must be a string.".into()),
+    };
+    let required_suites = extract_str_list("requiredSuites")?;
+    let require_attested = match rec.fields.get("requireAttested") {
+        None => None,
+        Some(CanonicalValue::Bool(b)) => Some(*b),
+        _ => return Err("Policy record requireAttested must be a bool.".into()),
+    };
+    let require_source_tree = match rec.fields.get("requireSourceTree") {
+        None => None,
+        Some(CanonicalValue::Bool(b)) => Some(*b),
+        _ => return Err("Policy record requireSourceTree must be a bool.".into()),
+    };
+    let forbid_guardians = match rec.fields.get("forbidGuardians") {
+        None => None,
+        Some(CanonicalValue::Bool(b)) => Some(*b),
+        _ => return Err("Policy record forbidGuardians must be a bool.".into()),
+    };
+
+    let content = PolicyContent {
+        owners,
+        threshold,
+        version,
+        chain,
+        required_suites,
+        require_attested,
+        require_source_tree,
+        forbid_guardians,
+    };
+    if let Some(problem) = policy_problem(&content) {
+        return Err(problem);
+    }
+    let reencoded = policy_record(&content).map_err(|e| e.to_string())?;
+    if reencoded != bytes {
+        return Err("The record is not in its canonical form.".into());
+    }
+    Ok(content)
+}
+
+/// Source commit pointer inside a release record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseCommit {
+    pub algorithm: String,
+    pub id: String,
+}
+
+/// Owner + keylog head entry inside a release record.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseSignerRef {
+    pub person: String,
+    pub keylog: String,
+}
+
+/// Release record matching `release.ts` `Release`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Release {
+    pub v: i64,
+    pub kind: String,
+    pub project: String,
+    pub branch: String,
+    pub commit: ReleaseCommit,
+    pub manifest: String,
+    pub previous: Option<String>,
+    pub sequence: i64,
+    pub policy: String,
+    pub policy_version: Option<i64>,
+    pub policy_rotation: Option<String>,
+    pub source_tree: Option<String>,
+    pub resolves: Option<[String; 2]>,
+    pub signers: Vec<ReleaseSignerRef>,
+}
+
+/// One detached SSHSIG signature of a release.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseSignature {
+    pub person: String,
+    pub key: String,
+    pub signature: String,
+}
+
+/// Reader checkpoint `{ id, sequence }`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Checkpoint {
+    pub id: String,
+    pub sequence: i64,
+}
+
+/// Freshness state matching `release.ts` `ReleaseCheck['freshness']`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Freshness {
+    Unknown,
+    Same,
+    Next,
+    Resolved,
+    Jump,
+    Fork,
+    Rollback,
+    Conflict,
+}
+
+impl Freshness {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unknown => "unknown",
+            Self::Same => "same",
+            Self::Next => "next",
+            Self::Resolved => "resolved",
+            Self::Jump => "jump",
+            Self::Fork => "fork",
+            Self::Rollback => "rollback",
+            Self::Conflict => "conflict",
+        }
+    }
+}
+
+/// Parse a `Release` struct from JSON `fields` in `release-policy-v1.json`.
+pub fn parse_release_json(val: &JsonValue) -> Result<Release, String> {
+    let v = val
+        .get("v")
+        .and_then(json_safe_i64)
+        .ok_or("Release JSON missing integer 'v'")?;
+    let kind = val
+        .get("kind")
+        .and_then(JsonValue::as_str)
+        .ok_or("Release JSON missing 'kind'")?
+        .to_owned();
+    let project = val
+        .get("project")
+        .and_then(JsonValue::as_str)
+        .ok_or("Release JSON missing 'project'")?
+        .to_owned();
+    let branch = val
+        .get("branch")
+        .and_then(JsonValue::as_str)
+        .ok_or("Release JSON missing 'branch'")?
+        .to_owned();
+    let commit_obj = val.get("commit").ok_or("Release JSON missing 'commit'")?;
+    let commit = ReleaseCommit {
+        algorithm: commit_obj
+            .get("algorithm")
+            .and_then(JsonValue::as_str)
+            .ok_or("Release commit missing 'algorithm'")?
+            .to_owned(),
+        id: commit_obj
+            .get("id")
+            .and_then(JsonValue::as_str)
+            .ok_or("Release commit missing 'id'")?
+            .to_owned(),
+    };
+    let manifest = val
+        .get("manifest")
+        .and_then(JsonValue::as_str)
+        .ok_or("Release JSON missing 'manifest'")?
+        .to_owned();
+    let previous = match val.get("previous") {
+        Some(JsonValue::Null) => None,
+        Some(JsonValue::String(s)) => Some(s.clone()),
+        _ => return Err("Release JSON 'previous' must be string or null".into()),
+    };
+    let sequence = val
+        .get("sequence")
+        .and_then(json_safe_i64)
+        .ok_or("Release JSON missing integer 'sequence'")?;
+    let policy = val
+        .get("policy")
+        .and_then(JsonValue::as_str)
+        .ok_or("Release JSON missing 'policy'")?
+        .to_owned();
+    let policy_version = match val.get("policyVersion") {
+        None => None,
+        Some(v) => Some(json_safe_i64(v).ok_or("Release JSON 'policyVersion' must be int")?),
+    };
+    let policy_rotation = match val.get("policyRotation") {
+        None => None,
+        Some(v) => Some(
+            v.as_str()
+                .ok_or("Release JSON 'policyRotation' must be string")?
+                .to_owned(),
+        ),
+    };
+    let source_tree = match val.get("sourceTree") {
+        None => None,
+        Some(v) => Some(
+            v.as_str()
+                .ok_or("Release JSON 'sourceTree' must be string")?
+                .to_owned(),
+        ),
+    };
+    let resolves = match val.get("resolves") {
+        None => None,
+        Some(v) => {
+            let arr = v
+                .as_array()
+                .ok_or("Release JSON 'resolves' must be an array")?;
+            if arr.len() != 2 {
+                return Err("Release JSON 'resolves' must have 2 elements".into());
+            }
+            Some([
+                arr[0]
+                    .as_str()
+                    .ok_or("resolves[0] must be string")?
+                    .to_owned(),
+                arr[1]
+                    .as_str()
+                    .ok_or("resolves[1] must be string")?
+                    .to_owned(),
+            ])
+        }
+    };
+    let signers_arr = val
+        .get("signers")
+        .and_then(JsonValue::as_array)
+        .ok_or("Release JSON missing 'signers'")?;
+    let mut signers = Vec::with_capacity(signers_arr.len());
+    for s in signers_arr {
+        signers.push(ReleaseSignerRef {
+            person: s
+                .get("person")
+                .and_then(JsonValue::as_str)
+                .ok_or("Signer missing 'person'")?
+                .to_owned(),
+            keylog: s
+                .get("keylog")
+                .and_then(JsonValue::as_str)
+                .ok_or("Signer missing 'keylog'")?
+                .to_owned(),
+        });
+    }
+
+    Ok(Release {
+        v,
+        kind,
+        project,
+        branch,
+        commit,
+        manifest,
+        previous,
+        sequence,
+        policy,
+        policy_version,
+        policy_rotation,
+        source_tree,
+        resolves,
+        signers,
+    })
+}
+
+/// Encode a `Release` into canonical `csexp1` bytes (`map@1` with UTF-8 sorted keys).
+pub fn encode_release(release: &Release) -> Result<Vec<u8>, CanonicalError> {
+    let commit_val = c_record(
+        "map@1",
+        [
+            (
+                "algorithm",
+                CanonicalValue::Str(release.commit.algorithm.clone()),
+            ),
+            ("id", CanonicalValue::Str(release.commit.id.clone())),
+        ],
+    )?;
+
+    let mut signer_vals = Vec::with_capacity(release.signers.len());
+    for s in &release.signers {
+        signer_vals.push(c_record(
+            "map@1",
+            [
+                ("person", CanonicalValue::Str(s.person.clone())),
+                ("keylog", CanonicalValue::Str(s.keylog.clone())),
+            ],
+        )?);
+    }
+
+    let mut fields: Vec<(&str, CanonicalValue)> = vec![
+        ("v", CanonicalValue::Int(release.v)),
+        ("kind", CanonicalValue::Str(release.kind.clone())),
+        ("project", CanonicalValue::Str(release.project.clone())),
+        ("branch", CanonicalValue::Str(release.branch.clone())),
+        ("commit", commit_val),
+        ("manifest", CanonicalValue::Str(release.manifest.clone())),
+        (
+            "previous",
+            match &release.previous {
+                Some(p) => CanonicalValue::Str(p.clone()),
+                None => CanonicalValue::Null,
+            },
+        ),
+        ("sequence", CanonicalValue::Int(release.sequence)),
+        ("policy", CanonicalValue::Str(release.policy.clone())),
+        ("signers", CanonicalValue::List(signer_vals)),
+    ];
+    if let Some(pv) = release.policy_version {
+        fields.push(("policyVersion", CanonicalValue::Int(pv)));
+    }
+    if let Some(pr) = &release.policy_rotation {
+        fields.push(("policyRotation", CanonicalValue::Str(pr.clone())));
+    }
+    if let Some(st) = &release.source_tree {
+        fields.push(("sourceTree", CanonicalValue::Str(st.clone())));
+    }
+    if let Some([a, b]) = &release.resolves {
+        fields.push((
+            "resolves",
+            CanonicalValue::List(vec![
+                CanonicalValue::Str(a.clone()),
+                CanonicalValue::Str(b.clone()),
+            ]),
+        ));
+    }
+
+    let rec = c_record("map@1", fields)?;
+    encode_canonical(&rec)
+}
+
+/// Decode and strictly validate a canonical `csexp1` release record (exact parity with `release.ts` `decodeRelease`).
+pub fn decode_release(bytes: &[u8]) -> Result<Release, String> {
+    const BAD_FIELDS: &str = "The record does not have the fields of a release.";
+
+    let value = decode_canonical(bytes).map_err(|e| e.to_string())?;
+    let rec = read_canonical_record(&value, Some("map@1")).map_err(|e| e.to_string())?;
+
+    let v = match rec.fields.get("v") {
+        Some(CanonicalValue::Int(1)) => 1,
+        _ => return Err(BAD_FIELDS.into()),
+    };
+    let kind = match rec.fields.get("kind") {
+        Some(CanonicalValue::Str(s)) if s == "release" => s.clone(),
+        _ => return Err(BAD_FIELDS.into()),
+    };
+    let project = match rec.fields.get("project") {
+        Some(CanonicalValue::Str(s)) if is_valid_name(s) => s.clone(),
+        _ => return Err(BAD_FIELDS.into()),
+    };
+    let branch = match rec.fields.get("branch") {
+        Some(CanonicalValue::Str(s)) if is_valid_name(s) => s.clone(),
+        _ => return Err(BAD_FIELDS.into()),
+    };
+
+    let commit = match rec.fields.get("commit") {
+        Some(cval) => {
+            let crec = read_canonical_record(cval, Some("map@1")).map_err(|_| BAD_FIELDS)?;
+            if crec.keys.len() != 2 {
+                return Err(BAD_FIELDS.into());
+            }
+            let alg = match crec.fields.get("algorithm") {
+                Some(CanonicalValue::Str(s)) => s.as_str(),
+                _ => return Err(BAD_FIELDS.into()),
+            };
+            let id = match crec.fields.get("id") {
+                Some(CanonicalValue::Str(s)) => s.as_str(),
+                _ => return Err(BAD_FIELDS.into()),
+            };
+            let valid = (alg == "sha1" && is_lower_hex(id, 40))
+                || (alg == "sha256" && is_lower_hex(id, 64));
+            if !valid {
+                return Err(BAD_FIELDS.into());
+            }
+            ReleaseCommit {
+                algorithm: alg.to_owned(),
+                id: id.to_owned(),
+            }
+        }
+        None => return Err(BAD_FIELDS.into()),
+    };
+
+    let manifest = match rec.fields.get("manifest") {
+        Some(CanonicalValue::Str(s)) if is_valid_sha256_id(s) => s.clone(),
+        _ => return Err(BAD_FIELDS.into()),
+    };
+
+    let sequence = match rec.fields.get("sequence") {
+        Some(CanonicalValue::Int(n)) if *n >= 0 && is_safe_int(*n) => *n,
+        _ => return Err(BAD_FIELDS.into()),
+    };
+
+    let previous = match rec.fields.get("previous") {
+        Some(CanonicalValue::Null) => None,
+        Some(CanonicalValue::Str(s)) if is_valid_stmt_id(s) => Some(s.clone()),
+        _ => return Err(BAD_FIELDS.into()),
+    };
+    if (sequence == 0) != previous.is_none() {
+        return Err(BAD_FIELDS.into());
+    }
+
+    let policy = match rec.fields.get("policy") {
+        Some(CanonicalValue::Str(s)) if is_valid_name(s) => s.clone(),
+        _ => return Err(BAD_FIELDS.into()),
+    };
+
+    let policy_version = match rec.fields.get("policyVersion") {
+        None => None,
+        Some(CanonicalValue::Int(n)) if *n >= 2 && is_safe_int(*n) => Some(*n),
+        _ => return Err(BAD_FIELDS.into()),
+    };
+
+    let policy_rotation = match rec.fields.get("policyRotation") {
+        None => None,
+        Some(CanonicalValue::Str(s)) if policy_version.is_some() && is_valid_stmt_id(s) => {
+            Some(s.clone())
+        }
+        _ => return Err(BAD_FIELDS.into()),
+    };
+
+    let source_tree = match rec.fields.get("sourceTree") {
+        None => None,
+        Some(CanonicalValue::Str(s)) if is_valid_tree_id(s) => Some(s.clone()),
+        _ => return Err(BAD_FIELDS.into()),
+    };
+
+    let resolves = match rec.fields.get("resolves") {
+        None => None,
+        Some(CanonicalValue::List(items)) if items.len() == 2 => match (&items[0], &items[1]) {
+            (CanonicalValue::Str(a), CanonicalValue::Str(b))
+                if is_valid_stmt_id(a) && is_valid_stmt_id(b) && a != b =>
+            {
+                Some([a.clone(), b.clone()])
+            }
+            _ => return Err(BAD_FIELDS.into()),
+        },
+        _ => return Err(BAD_FIELDS.into()),
+    };
+
+    let signers = match rec.fields.get("signers") {
+        Some(CanonicalValue::List(items)) if !items.is_empty() => {
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                let srec = read_canonical_record(item, Some("map@1")).map_err(|_| BAD_FIELDS)?;
+                if srec.keys.len() != 2 {
+                    return Err(BAD_FIELDS.into());
+                }
+                let person = match srec.fields.get("person") {
+                    Some(CanonicalValue::Str(s)) if is_valid_keylog_id(s) => s.clone(),
+                    _ => return Err(BAD_FIELDS.into()),
+                };
+                let keylog = match srec.fields.get("keylog") {
+                    Some(CanonicalValue::Str(s)) if is_valid_keylog_id(s) => s.clone(),
+                    _ => return Err(BAD_FIELDS.into()),
+                };
+                out.push(ReleaseSignerRef { person, keylog });
+            }
+            out
+        }
+        _ => return Err(BAD_FIELDS.into()),
+    };
+
+    let expected_keys = 10
+        + usize::from(policy_version.is_some())
+        + usize::from(policy_rotation.is_some())
+        + usize::from(source_tree.is_some())
+        + usize::from(resolves.is_some());
+    if rec.keys.len() != expected_keys {
+        return Err(BAD_FIELDS.into());
+    }
+
+    let release = Release {
+        v,
+        kind,
+        project,
+        branch,
+        commit,
+        manifest,
+        previous,
+        sequence,
+        policy,
+        policy_version,
+        policy_rotation,
+        source_tree,
+        resolves,
+        signers,
+    };
+
+    let reencoded = encode_release(&release).map_err(|e| e.to_string())?;
+    if reencoded != bytes {
+        return Err("The record is not in its canonical form.".into());
+    }
+
+    Ok(release)
+}
+
+/// Pure-Rust implementation of `release.ts` `chainAfter`.
+///
+/// Walks `later` in order (up to `MAX_LATER = 65_536`), returning the set of `stmt1:` IDs
+/// that provably follow `id` on `(project, branch)` starting at `start_sequence`.
+/// Stops immediately at the first record that exceeds `MAX_RELEASE_BYTES`, fails `decode_release`,
+/// or breaks `previous == before`, `sequence == prev_seq + 1`, `project`, or `branch`.
+pub fn chain_after(
+    id: &str,
+    project: &str,
+    branch: &str,
+    start_sequence: i64,
+    later: &[&[u8]],
+) -> BTreeSet<String> {
+    let mut after = BTreeSet::new();
+    let mut before = id.to_owned();
+    let mut sequence = start_sequence;
+
+    for &bytes in later.iter().take(MAX_LATER) {
+        if bytes.len() > MAX_RELEASE_BYTES {
+            break;
+        }
+        let Ok(next) = decode_release(bytes) else {
+            break;
+        };
+        if next.previous.as_deref() != Some(before.as_str())
+            || next.sequence != sequence + 1
+            || next.project != project
+            || next.branch != branch
+        {
+            break;
+        }
+        before = statement_id(bytes);
+        sequence = next.sequence;
+        after.insert(before.clone());
+    }
+
+    after
+}
+
+fn release_freshness(id: &str, release: &Release, checkpoint: Option<&Checkpoint>) -> Freshness {
+    let Some(cp) = checkpoint else {
+        return Freshness::Unknown;
+    };
+    if release.sequence == cp.sequence {
+        if id == cp.id {
+            Freshness::Same
+        } else {
+            Freshness::Conflict
+        }
+    } else if release.sequence < cp.sequence {
+        Freshness::Rollback
+    } else if release.sequence > cp.sequence.saturating_add(1) {
+        Freshness::Jump
+    } else if release.previous.as_deref() == Some(cp.id.as_str()) {
+        Freshness::Next
+    } else {
+        match (&release.resolves, &release.previous) {
+            (Some([a, b]), Some(prev))
+                if (a == &cp.id || b == &cp.id) && (a == prev || b == prev) =>
+            {
+                Freshness::Resolved
+            }
+            _ => Freshness::Fork,
+        }
+    }
+}
+
+fn resolution_problem(release: &Release, checkpoint: Option<&Checkpoint>) -> Option<&'static str> {
+    let cp = checkpoint?;
+    let [a, b] = release.resolves.as_ref()?;
+    if release.sequence <= cp.sequence.saturating_add(1) && a != &cp.id && b != &cp.id {
+        return Some("A conflict resolution must name the last accepted checkpoint alongside the competing tip.");
+    }
+    None
+}
+
+/// Compute freshness and apply the resolution checkpoint guard.
+pub fn evaluate_freshness(
+    id: &str,
+    release: &Release,
+    checkpoint: Option<&Checkpoint>,
+) -> (Freshness, Option<&'static str>) {
+    if let Some(reason) = resolution_problem(release, checkpoint) {
+        return (Freshness::Conflict, Some(reason));
+    }
+    (release_freshness(id, release, checkpoint), None)
+}
+
+/// One approval anchor inside a key log rotation entry (`keylog.ts` `Anchor`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Anchor {
+    pub id: String,
+    pub slot: String,
+}
+
+/// Key log entry matching `keylog.ts` `Entry`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeylogEntry {
+    pub v: i64,
+    pub kind: String,
+    pub seq: i64,
+    pub previous: Option<String>,
+    pub devices: Vec<String>,
+    pub next: Vec<String>,
+    pub reveal: Option<String>,
+    pub retain: Vec<String>,
+    pub suites: Vec<String>,
+    pub anchors: Option<Vec<Anchor>>,
+}
+
+/// Raw signed key log entry.
+#[derive(Debug, Clone)]
+pub struct SignedKeylogEntry {
+    pub bytes: Vec<u8>,
+    pub signatures: Vec<String>,
+}
+
+/// Verified key log entry with its `keylog1:` ID.
+#[derive(Debug, Clone)]
+pub struct VerifiedKeylogEntry {
+    pub id: String,
+    pub entry: KeylogEntry,
+}
+
+/// Verified key log state matching `keylog.ts` `LogState`.
+#[derive(Debug, Clone)]
+pub struct LogState {
+    pub person: String,
+    pub head: String,
+    pub entries: Vec<VerifiedKeylogEntry>,
+}
+
+/// Encode a `KeylogEntry` into canonical `csexp1` bytes (`map@1`).
+/// An entry with `anchors: None` omits the `anchors` field (9 fields), keeping exact byte compatibility.
+pub fn encode_keylog_entry(entry: &KeylogEntry) -> Result<Vec<u8>, CanonicalError> {
+    let list_of = |xs: &[String]| {
+        CanonicalValue::List(xs.iter().map(|s| CanonicalValue::Str(s.clone())).collect())
+    };
+    let mut fields: Vec<(&str, CanonicalValue)> = vec![
+        ("v", CanonicalValue::Int(entry.v)),
+        ("kind", CanonicalValue::Str(entry.kind.clone())),
+        ("seq", CanonicalValue::Int(entry.seq)),
+        (
+            "previous",
+            match &entry.previous {
+                Some(p) => CanonicalValue::Str(p.clone()),
+                None => CanonicalValue::Null,
+            },
+        ),
+        ("devices", list_of(&entry.devices)),
+        ("next", list_of(&entry.next)),
+        (
+            "reveal",
+            match &entry.reveal {
+                Some(r) => CanonicalValue::Str(r.clone()),
+                None => CanonicalValue::Null,
+            },
+        ),
+        ("retain", list_of(&entry.retain)),
+        ("suites", list_of(&entry.suites)),
+    ];
+    if let Some(anchors) = &entry.anchors {
+        let mut items = Vec::with_capacity(anchors.len());
+        for a in anchors {
+            items.push(c_record(
+                "map@1",
+                [
+                    ("id", CanonicalValue::Str(a.id.clone())),
+                    ("slot", CanonicalValue::Str(a.slot.clone())),
+                ],
+            )?);
+        }
+        fields.push(("anchors", CanonicalValue::List(items)));
+    }
+    let rec = c_record("map@1", fields)?;
+    encode_canonical(&rec)
+}
+
+/// Decode and validate a canonical `csexp1` key log entry (`keylog.ts` `decodeEntry`).
+pub fn decode_keylog_entry(bytes: &[u8]) -> Result<KeylogEntry, String> {
+    const BAD_ENTRY: &str = "The entry does not have the fields of a key log entry.";
+    let value = decode_canonical(bytes).map_err(|e| e.to_string())?;
+    let rec = read_canonical_record(&value, Some("map@1")).map_err(|e| e.to_string())?;
+
+    let v = match rec.fields.get("v") {
+        Some(CanonicalValue::Int(1)) => 1,
+        _ => return Err(BAD_ENTRY.into()),
+    };
+    let kind = match rec.fields.get("kind") {
+        Some(CanonicalValue::Str(s)) if s == "inception" || s == "rotation" => s.clone(),
+        _ => return Err(BAD_ENTRY.into()),
+    };
+    let seq = match rec.fields.get("seq") {
+        Some(CanonicalValue::Int(n)) if is_safe_int(*n) => *n,
+        _ => return Err(BAD_ENTRY.into()),
+    };
+    let previous = match rec.fields.get("previous") {
+        Some(CanonicalValue::Null) => None,
+        Some(CanonicalValue::Str(s)) => Some(s.clone()),
+        _ => return Err(BAD_ENTRY.into()),
+    };
+    let reveal = match rec.fields.get("reveal") {
+        Some(CanonicalValue::Null) => None,
+        Some(CanonicalValue::Str(s)) => Some(s.clone()),
+        _ => return Err(BAD_ENTRY.into()),
+    };
+    let read_list = |key: &str| -> Result<Vec<String>, String> {
+        let Some(CanonicalValue::List(items)) = rec.fields.get(key) else {
+            return Err(BAD_ENTRY.into());
+        };
+        let mut out = Vec::with_capacity(items.len());
+        for item in items {
+            let CanonicalValue::Str(s) = item else {
+                return Err(BAD_ENTRY.into());
+            };
+            out.push(s.clone());
+        }
+        Ok(out)
+    };
+
+    let retain = read_list("retain")?;
+    if !retain.iter().all(|id| is_valid_stmt_id(id)) || !strictly_ascending_utf8(&retain) {
+        return Err(BAD_ENTRY.into());
+    }
+
+    let anchors = match rec.fields.get("anchors") {
+        None => None,
+        Some(CanonicalValue::List(items)) if !items.is_empty() && items.len() <= MAX_ANCHORS => {
+            let mut out = Vec::with_capacity(items.len());
+            let mut ids = Vec::with_capacity(items.len());
+            for item in items {
+                let arec = read_canonical_record(item, Some("map@1")).map_err(|_| BAD_ENTRY)?;
+                if arec.keys.len() != 2 {
+                    return Err(BAD_ENTRY.into());
+                }
+                let id = match arec.fields.get("id") {
+                    Some(CanonicalValue::Str(s)) if is_valid_stmt_id(s) => s.clone(),
+                    _ => return Err(BAD_ENTRY.into()),
+                };
+                let slot = match arec.fields.get("slot") {
+                    Some(CanonicalValue::Str(s)) if is_valid_slot_id(s) => s.clone(),
+                    _ => return Err(BAD_ENTRY.into()),
+                };
+                ids.push(id.clone());
+                out.push(Anchor { id, slot });
+            }
+            if !strictly_ascending_utf8(&ids) {
+                return Err(BAD_ENTRY.into());
+            }
+            Some(out)
+        }
+        _ => return Err(BAD_ENTRY.into()),
+    };
+
+    let expected_keys = if anchors.is_some() { 10 } else { 9 };
+    if rec.keys.len() != expected_keys {
+        return Err(BAD_ENTRY.into());
+    }
+
+    let entry = KeylogEntry {
+        v,
+        kind,
+        seq,
+        previous,
+        devices: read_list("devices")?,
+        next: read_list("next")?,
+        reveal,
+        retain,
+        suites: read_list("suites")?,
+        anchors,
+    };
+    let reencoded = encode_keylog_entry(&entry).map_err(|e| e.to_string())?;
+    if reencoded != bytes {
+        return Err("The record is not in its canonical form.".into());
+    }
+    Ok(entry)
+}
+
+/// Cryptographically verify a complete key log from inception to head (`keylog.ts` `verifyLog`).
+pub fn verify_log(log: &[SignedKeylogEntry]) -> Result<LogState, String> {
+    if log.is_empty() {
+        return Err("The log is empty.".into());
+    }
+    let mut entries: Vec<VerifiedKeylogEntry> = Vec::with_capacity(log.len());
+    let mut anchored: BTreeSet<String> = BTreeSet::new();
+
+    for (at, signed) in log.iter().enumerate() {
+        let entry = decode_keylog_entry(&signed.bytes)?;
+        if entry.seq != at as i64 {
+            return Err("The entry has the wrong number.".into());
+        }
+        if entry.devices.is_empty() || entry.next.is_empty() || entry.suites.is_empty() {
+            return Err("An entry needs device keys, next rotation keys and suites.".into());
+        }
+        for suite in &entry.suites {
+            if !KEY_TYPES.contains(&suite.as_str()) {
+                return Err(format!("The suite {suite} is not known."));
+            }
+            let prefix = format!("{suite} ");
+            if !entry.devices.iter().any(|d| d.starts_with(&prefix)) {
+                return Err(format!("No device can sign the suite {suite}."));
+            }
+        }
+        for device in &entry.devices {
+            if key_line(device).ok().as_deref() != Some(device.as_str()) {
+                return Err("A device key must be a .pub line with no comment.".into());
+            }
+            let comm = commitment(device)?;
+            if entry.next.contains(&comm) {
+                return Err("A device key is also a next rotation key.".into());
+            }
+        }
+
+        let id = keylog_id(&signed.bytes);
+        let signers: Vec<String> = if at == 0 {
+            if entry.anchors.is_some() {
+                return Err(
+                    "The first entry cannot anchor a record. Only a rotation key can.".into(),
+                );
+            }
+            if entry.kind != "inception"
+                || entry.previous.is_some()
+                || entry.reveal.is_some()
+                || !entry.retain.is_empty()
+            {
+                return Err("The first entry must be an inception with nothing before it.".into());
+            }
+            entry.devices.clone()
+        } else {
+            let before = &entries[at - 1];
+            let Some(reveal_str) = &entry.reveal else {
+                return Err(
+                    "A later entry must be a rotation that names the entry before it.".into(),
+                );
+            };
+            if entry.kind != "rotation" || entry.previous.as_deref() != Some(before.id.as_str()) {
+                return Err(
+                    "A later entry must be a rotation that names the entry before it.".into(),
+                );
+            }
+            let Ok(reveal_line) = key_line(reveal_str) else {
+                return Err(
+                    "The rotation key was not committed in the entry before. A device key cannot change the log."
+                        .into(),
+                );
+            };
+            let reveal_comm = commitment(reveal_str)?;
+            if !before.entry.next.contains(&reveal_comm) {
+                return Err(
+                    "The rotation key was not committed in the entry before. A device key cannot change the log."
+                        .into(),
+                );
+            }
+            if entries
+                .iter()
+                .any(|earlier| earlier.entry.devices.contains(&reveal_line))
+            {
+                return Err("A key that is or was a device key cannot rotate the log.".into());
+            }
+            vec![reveal_str.clone()]
+        };
+
+        if let Some(anchors) = &entry.anchors {
+            for item in anchors {
+                if !anchored.insert(item.id.clone()) {
+                    return Err("The key log anchors one record twice.".into());
+                }
+            }
+        }
+
+        if signed.signatures.len() != signers.len() {
+            return Err("The entry has the wrong number of signatures.".into());
+        }
+        for signer in &signers {
+            let pk = read_public_key(signer)?;
+            let policy = SshSigPolicy::xpscapes(KEYLOG_NAMESPACE, pk.blob);
+            let mut found = false;
+            for sig in &signed.signatures {
+                match verify_signature(sig, &signed.bytes, &policy) {
+                    SshSigResult::Valid { .. } => found = true,
+                    SshSigResult::Unsupported(reason) => return Err(reason),
+                    SshSigResult::Invalid(_) => {}
+                }
+            }
+            if !found {
+                return Err("A signature of the entry is missing or bad.".into());
+            }
+        }
+        entries.push(VerifiedKeylogEntry { id, entry });
+    }
+
+    let person = entries[0].id.clone();
+    let head = entries.last().unwrap().id.clone();
+    Ok(LogState {
+        person,
+        head,
+        entries,
+    })
+}
+
+/// Signer authorization check matching `keylog.ts` `signerAt`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SignerCheck {
+    Valid(usize),
+    Invalid(&'static str),
+    CannotVerify(&'static str),
+}
+
+pub fn signer_at(
+    state: &LogState,
+    head: &str,
+    device: &str,
+    statement: &str,
+    covers: Option<&dyn Fn(&str) -> bool>,
+) -> SignerCheck {
+    let Some(at) = state.entries.iter().position(|e| e.id == head) else {
+        return SignerCheck::CannotVerify(
+            "The statement names a head that this copy of the log does not have.",
+        );
+    };
+    let Ok(key) = key_line(device) else {
+        return SignerCheck::Invalid("The key was not a device at that head.");
+    };
+    if !state.entries[at].entry.devices.contains(&key) {
+        return SignerCheck::Invalid("The key was not a device at that head.");
+    }
+    for later in &state.entries[at + 1..] {
+        if !later.entry.devices.contains(&key) {
+            let kept = later.entry.retain.iter().any(|r| r == statement)
+                || covers.is_some_and(|f| later.entry.retain.iter().any(|r| f(r)));
+            return if kept {
+                SignerCheck::Valid(at)
+            } else {
+                SignerCheck::Invalid(
+                    "A later entry removed the key and did not keep this statement.",
+                )
+            };
+        }
+    }
+    SignerCheck::Valid(at)
+}
+
+/// Relationship between two verified key logs (`keylog.ts` `compareLogs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LogRelation {
+    Same,
+    Ahead,
+    Behind,
+    Conflict,
+    OtherPerson,
+}
+
+pub fn compare_logs(a: &LogState, b: &LogState) -> LogRelation {
+    if a.person != b.person {
+        return LogRelation::OtherPerson;
+    }
+    let shared = a.entries.len().min(b.entries.len());
+    for i in 0..shared {
+        if a.entries[i].id != b.entries[i].id {
+            return LogRelation::Conflict;
+        }
+    }
+    if a.entries.len() == b.entries.len() {
+        LogRelation::Same
+    } else if a.entries.len() > b.entries.len() {
+        LogRelation::Ahead
+    } else {
+        LogRelation::Behind
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct OfferedLog {
+    pub state: LogState,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForkedLog {
+    pub person: String,
+    pub at: usize,
+    pub kept: bool,
+    pub sources: Vec<String>,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct MergeLogsResult {
+    pub logs: BTreeMap<String, LogState>,
+    pub forked: Vec<ForkedLog>,
+}
+
+fn first_difference(a: &LogState, b: &LogState) -> usize {
+    let shared = a.entries.len().min(b.entries.len());
+    for i in 0..shared {
+        if a.entries[i].id != b.entries[i].id {
+            return i;
+        }
+    }
+    shared
+}
+
+fn prefix_log(state: &LogState, len: usize) -> LogState {
+    let entries = state.entries[..len].to_vec();
+    let head = entries.last().unwrap().id.clone();
+    LogState {
+        person: state.person.clone(),
+        head,
+        entries,
+    }
+}
+
+fn check_copy(state: &LogState) -> Result<(), String> {
+    if state.entries.is_empty() || state.entries.len() > MAX_LOG_ENTRIES {
+        return Err(format!(
+            "A copy of a key log must have 1 to {MAX_LOG_ENTRIES} entries."
+        ));
+    }
+    if state.person != state.entries[0].id || state.head != state.entries.last().unwrap().id {
+        return Err(
+            "A copy of a key log must name its first entry as the person and its last entry as the head."
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+/// Pure-Rust implementation of `keylog.ts` `mergeLogs` (first-seen trusted logs win on fork).
+pub fn merge_logs(
+    trusted: &BTreeMap<String, LogState>,
+    offered: &[OfferedLog],
+    names: &BTreeMap<String, String>,
+) -> Result<MergeLogsResult, String> {
+    if trusted.len() > MAX_TRUSTED_LOGS {
+        return Err(format!(
+            "The reader holds more than {MAX_TRUSTED_LOGS} key logs."
+        ));
+    }
+    if offered.len() > MAX_OFFERED_LOGS {
+        return Err(format!(
+            "The reader got more than {MAX_OFFERED_LOGS} copies of key logs. This is the limit."
+        ));
+    }
+    for (person, state) in trusted {
+        check_copy(state)?;
+        if &state.person != person {
+            return Err(format!(
+                "The trusted copy for {person} is the key log of another person."
+            ));
+        }
+    }
+
+    struct CopyItem {
+        state: LogState,
+        sources: Vec<String>,
+    }
+
+    let mut by_person: BTreeMap<String, BTreeMap<String, CopyItem>> = BTreeMap::new();
+    for item in offered {
+        check_copy(&item.state)?;
+        let heads = by_person.entry(item.state.person.clone()).or_default();
+        let entry = heads
+            .entry(item.state.head.clone())
+            .or_insert_with(|| CopyItem {
+                state: item.state.clone(),
+                sources: Vec::new(),
+            });
+        entry.sources.push(item.source.clone());
+    }
+
+    let mut all_people: BTreeSet<String> = trusted.keys().cloned().collect();
+    for person in by_person.keys() {
+        all_people.insert(person.clone());
+    }
+
+    let mut logs: BTreeMap<String, LogState> = BTreeMap::new();
+    let mut forked: Vec<ForkedLog> = Vec::new();
+
+    let sources_of = |items: &[&CopyItem]| -> Vec<String> {
+        let set: BTreeSet<String> = items
+            .iter()
+            .flat_map(|c| c.sources.iter().cloned())
+            .collect();
+        set.into_iter().collect()
+    };
+
+    let find_divergence = |copies: &[&CopyItem]| -> (Option<usize>, usize, Vec<usize>) {
+        // copies are already sorted ascending by head ID (from BTreeMap iteration)
+        let mut longest_idx = 0usize;
+        for (idx, c) in copies.iter().enumerate() {
+            if c.state.entries.len() > copies[longest_idx].state.entries.len() {
+                longest_idx = idx;
+            }
+        }
+        let longest = copies[longest_idx];
+        let mut at: Option<usize> = None;
+        for c in copies {
+            let n = first_difference(&c.state, &longest.state);
+            if n < c.state.entries.len() {
+                at = Some(match at {
+                    Some(prev) => prev.min(n),
+                    None => n,
+                });
+            }
+        }
+        match at {
+            None => (None, longest_idx, Vec::new()),
+            Some(div_at) => {
+                let differ = copies
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, c)| c.state.entries.len() > div_at)
+                    .map(|(i, _)| i)
+                    .collect();
+                (Some(div_at), longest_idx, differ)
+            }
+        }
+    };
+
+    for person in all_people {
+        let display_name = names
+            .get(&person)
+            .cloned()
+            .unwrap_or_else(|| person.clone());
+        let copies_vec: Vec<&CopyItem> = by_person
+            .get(&person)
+            .map(|m| m.values().collect())
+            .unwrap_or_default();
+
+        if let Some(mine) = trusted.get(&person) {
+            let conflicts: Vec<&CopyItem> = copies_vec
+                .iter()
+                .copied()
+                .filter(|c| compare_logs(&c.state, mine) == LogRelation::Conflict)
+                .collect();
+            let ahead: Vec<&CopyItem> = copies_vec
+                .iter()
+                .copied()
+                .filter(|c| compare_logs(&c.state, mine) == LogRelation::Ahead)
+                .collect();
+
+            if !conflicts.is_empty() {
+                let at = conflicts
+                    .iter()
+                    .map(|c| first_difference(&c.state, mine))
+                    .min()
+                    .unwrap();
+                let sources = sources_of(&conflicts);
+                forked.push(ForkedLog {
+                    person: person.clone(),
+                    at,
+                    kept: true,
+                    reason: format!(
+                        "You hold a copy of the key log of {} ({} entries, head {}). Another copy from {} differs from entry {}. You keep your copy; you need not do anything. If you own a project with this person, tell its owners: a recovery key leaked, or the person made two logs.",
+                        display_name,
+                        mine.entries.len(),
+                        mine.head,
+                        sources.join(", "),
+                        at
+                    ),
+                    sources,
+                });
+            }
+
+            if ahead.is_empty() {
+                logs.insert(person, mine.clone());
+                continue;
+            }
+            let (div_at, longest_idx, differ_idxs) = find_divergence(&ahead);
+            match div_at {
+                None => {
+                    logs.insert(person, ahead[longest_idx].state.clone());
+                }
+                Some(at) => {
+                    let differ_items: Vec<&CopyItem> =
+                        differ_idxs.into_iter().map(|i| ahead[i]).collect();
+                    let sources = sources_of(&differ_items);
+                    logs.insert(person.clone(), prefix_log(&ahead[longest_idx].state, at));
+                    forked.push(ForkedLog {
+                        person,
+                        at,
+                        kept: true,
+                        reason: format!(
+                            "You got two newer copies of the key log of {} that differ from entry {} ({}). You keep entries 0 to {}.",
+                            display_name,
+                            at,
+                            sources.join(", "),
+                            at - 1
+                        ),
+                        sources,
+                    });
+                }
+            }
+            continue;
+        }
+
+        let (div_at, longest_idx, differ_idxs) = find_divergence(&copies_vec);
+        match div_at {
+            None => {
+                logs.insert(person, copies_vec[longest_idx].state.clone());
+            }
+            Some(at) => {
+                let differ_items: Vec<&CopyItem> =
+                    differ_idxs.into_iter().map(|i| copies_vec[i]).collect();
+                let mut heads = Vec::new();
+                for copy in &differ_items {
+                    let uniq_sources: BTreeSet<&str> =
+                        copy.sources.iter().map(String::as_str).collect();
+                    for source in uniq_sources {
+                        heads.push(format!("head {} from {}", copy.state.head, source));
+                    }
+                }
+                let sources = sources_of(&differ_items);
+                forked.push(ForkedLog {
+                    person: person.clone(),
+                    at,
+                    kept: false,
+                    reason: format!(
+                        "You got two copies of the key log of {} that differ from entry {}: {}. Remove the owners file that does not belong (xpscapes doctor lists it), or ask the person for the head of their log on a channel that you trust and add it: xpscapes contact add {} --node <address> --name <name>.",
+                        display_name,
+                        at,
+                        heads.join(", "),
+                        person
+                    ),
+                    sources,
+                });
+            }
+        }
+    }
+
+    Ok(MergeLogsResult { logs, forked })
+}
+
+/// Full release verification result matching `release.ts` `ReleaseCheck`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseCheck {
+    pub status: &'static str,
+    pub reason: Option<String>,
+    pub id: Option<String>,
+    pub manifest: Option<String>,
+    pub freshness: Freshness,
+    pub policy: Option<OwnerPolicy>,
+    pub rotation: Option<String>,
+    pub warnings: Vec<String>,
+    pub need: Option<Vec<Need>>,
+}
+
+impl ReleaseCheck {
+    fn initial(id: Option<&str>) -> Self {
+        Self {
+            status: "invalid",
+            reason: None,
+            id: id.map(str::to_owned),
+            manifest: None,
+            freshness: Freshness::Unknown,
+            policy: None,
+            rotation: None,
+            warnings: Vec::new(),
+            need: None,
+        }
+    }
+
+    fn invalid(mut self, reason: impl Into<String>) -> Self {
+        self.reason = Some(reason.into());
+        self
+    }
+
+    fn cannot(mut self, reason: impl Into<String>, need: Option<Vec<Need>>) -> Self {
+        self.status = "cannot-verify";
+        self.reason = Some(reason.into());
+        self.need = need;
+        self
+    }
+
+    fn newer(self, version: i64, reader: &ReleaseReader<'_>) -> Self {
+        let top = reader.steps.len() as i64;
+        let next = top + 1;
+        let mut need = vec![Need::Change { version: next }];
+        need.extend_from_slice(reader.pending);
+        self.cannot(format!(
+            "The release is under version {version} of the ownership policy. This reader knows the owners only up to version {top}. It needs the change of owners to version {next}, with the key logs that approve it."
+        ), Some(need))
+    }
+}
+
+/// Values the caller intended to retrieve, checked separately from the signed claim.
+#[derive(Default)]
+pub struct ExpectedRelease<'a> {
+    pub project: Option<&'a str>,
+    pub branch: Option<&'a str>,
+    pub manifest: Option<&'a str>,
+    pub commit: Option<&'a ReleaseCommit>,
+    pub source_tree: Option<&'a str>,
+}
+
+/// Give this reader the steps, pending needs and candidates of a valid ownership walk.
+pub struct ReleaseReader<'a> {
+    pub logs: &'a BTreeMap<String, LogState>,
+    pub steps: &'a [Step],
+    pub checkpoint: Option<&'a RotationCheckpoint>,
+    pub expected: Option<&'a ExpectedRelease<'a>>,
+    pub later: &'a [&'a [u8]],
+    pub pending: &'a [Need],
+    pub candidates: &'a [Candidate],
+    pub records: &'a [&'a [u8]],
+}
+
+impl<'a> ReleaseReader<'a> {
+    pub fn new(logs: &'a BTreeMap<String, LogState>, steps: &'a [Step]) -> Self {
+        Self {
+            logs,
+            steps,
+            checkpoint: None,
+            expected: None,
+            later: &[],
+            pending: &[],
+            candidates: &[],
+            records: &[],
+        }
+    }
+
+    // Rows 1–2. An owner policy on its own cannot replace the path from the first policy.
+    fn problem(&self) -> Option<&'static str> {
+        const FORM: &str = "The steps of the walk are not a walk from the first policy.";
+        if self.steps.len() > MAX_CHANGES + 1 {
+            return Some(FORM);
+        }
+        if self
+            .steps
+            .iter()
+            .any(|s| policy_problem(&s.policy.content).is_some())
+        {
+            return Some("The ownership policy is not valid.");
+        }
+        if self.checkpoint.is_some_and(|cp| {
+            !is_safe_int(cp.sequence)
+                || cp.sequence < 0
+                || cp.rotation.as_deref().is_some_and(|r| !is_valid_stmt_id(r))
+        }) {
+            return Some("The checkpoint of the reader is not valid.");
+        }
+        let Some(first) = self
+            .steps
+            .first()
+            .filter(|s| s.policy.content.version.is_none())
+        else {
+            return Some("The steps of the walk must start at the first policy.");
+        };
+        if first.version != 1 || first.rotation.is_some() || first.cut.is_some() {
+            return Some(FORM);
+        }
+        let mut rotations = BTreeSet::new();
+        let mut previous = (0, None);
+        for (index, step) in self.steps.iter().enumerate().skip(1) {
+            let (Some(rotation), Some(cut)) = (&step.rotation, &step.cut) else {
+                return Some(FORM);
+            };
+            let after = cut.effective_after.as_deref();
+            if step.version != index as i64 + 1
+                || step.policy.content.version != Some(step.version)
+                || step.policy.content.chain.as_ref() != Some(&first.policy.id)
+                || !is_valid_stmt_id(rotation)
+                || !rotations.insert(rotation)
+                || !is_safe_int(cut.from)
+                || after.is_some_and(|id| !is_valid_stmt_id(id))
+                || (cut.from == 0) != after.is_none()
+                || cut.from < previous.0
+                || (cut.from == previous.0 && after != previous.1)
+            {
+                return Some(FORM);
+            }
+            previous = (cut.from, after);
+        }
+        None
+    }
+}
+
+// The ownership walk records a choice in a precisely formatted warning. Only that
+// form can supply a rival explanation. The warning itself never grants approval.
+struct Choice<'a> {
+    rivals: &'a str,
+    pick: &'a str,
+    because: &'a str,
+}
+
+fn choice(warning: &str) -> Option<Choice<'_>> {
+    let (count, rest) = warning.split_once(" changes of owners have version ")?;
+    let (version, rest) = rest.split_once(": ")?;
+    let (rivals, rest) = rest.split_once(". You follow ")?;
+    let (pick, because) = rest.strip_suffix('.')?.split_once(" because ")?;
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    if !digits(count)
+        || !digits(version)
+        || !is_valid_stmt_id(pick)
+        || !rivals.split(", ").all(is_valid_stmt_id)
+        || !matches!(because, "you chose it" | "your trust file chooses it")
+    {
+        return None;
+    }
+    Some(Choice {
+        rivals,
+        pick,
+        because,
+    })
+}
+
+impl Choice<'_> {
+    fn other(&self, id: &str) -> bool {
+        self.pick != id && self.rivals.split(", ").any(|item| item == id)
+    }
+
+    fn explanation(&self, id: &str) -> String {
+        format!("This release is under the change {id}. You follow {} because {}. Run xpscapes owners status.", self.pick, self.because)
+    }
+}
+
+/// A later release need not name the change again. Match the ID of its next
+/// policy against held rival records, bounded by the walk's input limits.
+fn rival_text(steps: &[Step], claimed: &str, records: &[&[u8]]) -> Option<String> {
+    if records.len() > MAX_RECORDS {
+        return None;
+    }
+    let picks: Vec<_> = steps
+        .iter()
+        .flat_map(|step| {
+            step.warnings
+                .iter()
+                .filter_map(move |w| choice(w).map(|c| (step.version, c)))
+        })
+        .collect();
+    if picks.is_empty() {
+        return None;
+    }
+    for &bytes in records {
+        if bytes.len() > MAX_ROTATION_BYTES {
+            continue;
+        }
+        let id = statement_id(bytes);
+        let Some((version, pick)) = picks.iter().find(|(_, pick)| pick.other(&id)) else {
+            continue;
+        };
+        let Ok(change) = decode_rotation(bytes) else {
+            continue;
+        };
+        if change.version == *version && policy_id(&change.next).ok().as_deref() == Some(claimed) {
+            return Some(pick.explanation(&id));
+        }
+    }
+    None
+}
+
+fn expected_problem(expected: &ExpectedRelease<'_>, release: &Release) -> Option<&'static str> {
+    if expected.project.is_some_and(|p| p != release.project) {
+        Some("The release is of another project.")
+    } else if expected.branch.is_some_and(|b| b != release.branch) {
+        Some("The release is of another branch.")
+    } else if expected.manifest.is_some_and(|m| m != release.manifest) {
+        Some("The release names another package.")
+    } else if expected.commit.is_some_and(|c| c != &release.commit) {
+        Some("The release names another source commit.")
+    } else if expected
+        .source_tree
+        .is_some_and(|s| Some(s) != release.source_tree.as_deref())
+    {
+        Some("The release names another source tree.")
+    } else {
+        None
+    }
+}
+
+/// Evaluate the ownership rules of a decoded release without authenticating its
+/// signatures. This diagnostic counts zero approvals and can never return verified.
+pub fn check_release_history(
+    id: &str,
+    release: &Release,
+    steps: &[Step],
+    checkpoint: Option<&RotationCheckpoint>,
+) -> ReleaseCheck {
+    let logs = BTreeMap::new();
+    let mut reader = ReleaseReader::new(&logs, steps);
+    reader.checkpoint = checkpoint;
+    if let Some(reason) = reader.problem() {
+        return ReleaseCheck::initial(Some(id)).invalid(reason);
+    }
+    check_decoded(id, release, &reader, None)
+}
+
+/// Check a release under the first policy when no ownership changes have occurred.
+pub fn verify_release(
+    bytes: &[u8],
+    signatures: &[ReleaseSignature],
+    logs: &BTreeMap<String, LogState>,
+    policy: &OwnerPolicy,
+    checkpoint: Option<&Checkpoint>,
+    later: Option<&[&[u8]]>,
+) -> ReleaseCheck {
+    let steps = [Step {
+        version: 1,
+        policy: policy.clone(),
+        rotation: None,
+        cut: None,
+        warnings: Vec::new(),
+    }];
+    let point = checkpoint.map(|cp| RotationCheckpoint {
+        id: cp.id.clone(),
+        sequence: cp.sequence,
+        rotation: None,
+    });
+    let mut reader = ReleaseReader::new(logs, &steps);
+    reader.checkpoint = point.as_ref();
+    reader.later = later.unwrap_or_default();
+    verify_release_with_history(bytes, signatures, reader)
+}
+
+struct CheckedSignatures {
+    good: Vec<(String, String)>,
+    unknown: Option<String>,
+}
+
+/// Verify signatures over the original bytes, then check the release against the
+/// ownership step applicable to its sequence. The reader supplies verified logs.
+pub fn verify_release_with_history(
+    bytes: &[u8],
+    signatures: &[ReleaseSignature],
+    reader: ReleaseReader<'_>,
+) -> ReleaseCheck {
+    if bytes.len() > MAX_RELEASE_BYTES {
+        return ReleaseCheck::initial(None).invalid("The release record is too large.");
+    }
+    if signatures.len() > MAX_RELEASE_SIGNATURES {
+        return ReleaseCheck::initial(None).invalid("The release has too many signatures.");
+    }
+    let id = statement_id(bytes);
+    let result = ReleaseCheck::initial(Some(&id));
+    if let Some(reason) = reader.problem() {
+        return result.invalid(reason);
+    }
+    let owners: BTreeSet<_> = reader
+        .steps
+        .iter()
+        .flat_map(|step| &step.policy.content.owners)
+        .collect();
+    let logs = reader.logs;
+    let mut stranger = false;
+    // Verify before parse: check every signature over raw bytes.
+    let mut good: Vec<(String, String)> = Vec::new();
+    let mut unknown: Option<String> = None;
+    let mut new_key = false;
+
+    for sig in signatures {
+        let Some(log) = logs.get(&sig.person) else {
+            stranger = true;
+            if owners.contains(&sig.person) {
+                unknown = Some("The reader does not have the key log of an owner.".into());
+            }
+            continue;
+        };
+        let Ok(key) = key_line(&sig.key) else {
+            continue;
+        };
+        if !log.entries.iter().any(|e| e.entry.devices.contains(&key)) {
+            if owners.contains(&sig.person) {
+                new_key = true;
+            }
+            continue;
+        }
+        let Ok(pk) = read_public_key(&key) else {
+            continue;
+        };
+        let sig_policy = SshSigPolicy::xpscapes(RELEASE_NAMESPACE, pk.blob);
+        match verify_signature(&sig.signature, bytes, &sig_policy) {
+            SshSigResult::Valid { .. } => good.push((sig.person.clone(), key)),
+            SshSigResult::Unsupported(reason) => unknown = Some(reason),
+            SshSigResult::Invalid(_) => {}
+        }
+    }
+
+    if good.is_empty() {
+        if let Some(reason) = unknown {
+            return result.cannot(reason, None);
+        }
+        if new_key {
+            return result.cannot("A signature is of a key that the reader's copy of the key log of an owner does not have.", None);
+        }
+        // Row 4: this one unauthenticated read can only request the next change.
+        if stranger {
+            if let Ok(release) = decode_release(bytes) {
+                let version = release.policy_version.unwrap_or(1);
+                if version > reader.steps.len() as i64 {
+                    return result.newer(version, &reader);
+                }
+            }
+        }
+        return result.invalid("No signature of a device of a known person is good.");
+    }
+    let release = match decode_release(bytes) {
+        Ok(release) => release,
+        Err(reason) => return result.invalid(reason),
+    };
+    check_decoded(
+        &id,
+        &release,
+        &reader,
+        Some(CheckedSignatures { good, unknown }),
+    )
+}
+
+fn check_decoded(
+    id: &str,
+    release: &Release,
+    reader: &ReleaseReader<'_>,
+    signatures: Option<CheckedSignatures>,
+) -> ReleaseCheck {
+    // Row 5. Compare expected fields before applying the resolution guard.
+    let checkpoint = reader.checkpoint.map(|cp| Checkpoint {
+        id: cp.id.clone(),
+        sequence: cp.sequence,
+    });
+    let mut result = ReleaseCheck::initial(Some(id));
+    result.manifest = Some(release.manifest.clone());
+    result.freshness = release_freshness(id, release, checkpoint.as_ref());
+    if let Some(reason) = reader.expected.and_then(|e| expected_problem(e, release)) {
+        return result.invalid(reason);
+    }
+    if let Some(reason) = resolution_problem(release, checkpoint.as_ref()) {
+        result.freshness = Freshness::Conflict;
+        return result.invalid(reason);
+    }
+    // Rows 6–7. The checkpoint fixes the lower bound of the acceptable policy versions.
+    let steps = reader.steps;
+    let mut accepted = 0;
+    if let Some(point) = reader.checkpoint {
+        let Some(index) = steps.iter().position(|s| s.rotation == point.rotation) else {
+            let need = point
+                .rotation
+                .iter()
+                .map(|id| Need::Record { id: id.clone() })
+                .collect();
+            return result.cannot("The change of owners of the last accepted release is not on the chain that you hold. Give the changes of owners from the first policy.", Some(need));
+        };
+        accepted = index;
+        if let Some(stale) = crate::rotation::stale_checkpoint(steps, Some(point)) {
+            result.freshness = Freshness::Conflict;
+            return result.invalid(stale.reason);
+        }
+    }
+
+    // Rows 8–10. On first contact an older step may still cover this release.
+    let version = release.policy_version.unwrap_or(1);
+    if version > steps.len() as i64 {
+        return result.newer(version, reader);
+    }
+    if version < steps[accepted].version {
+        result.freshness = Freshness::Rollback;
+        return result.invalid("The release rolls back the ownership policy version.");
+    }
+    let at = (version - 1) as usize;
+    let step = &steps[at];
+    if let Some(cut) = steps.get(at + 1).and_then(|s| s.cut.as_ref()) {
+        if release.sequence >= cut.from {
+            return result.invalid(format!("The owners changed the ownership policy at release {}. This release is under the policy before.",cut.from));
+        }
+    }
+
+    // Rows 11–14. Only the first release under a change names it.
+    let policy = &step.policy;
+    if let Some(cut) = &step.cut {
+        let from = cut.from;
+        if release.sequence < from {
+            return result.invalid(format!("The release is under version {version}, but that version starts at release {from}."));
+        }
+        if let Some(named) = &release.policy_rotation {
+            if let Some(pick) = step
+                .warnings
+                .iter()
+                .filter_map(|w| choice(w))
+                .find(|p| p.other(named))
+            {
+                return result.invalid(pick.explanation(named));
+            }
+        }
+        if release.policy != policy.id {
+            if let Some(text) =
+                rival_text(std::slice::from_ref(step), &release.policy, reader.records)
+            {
+                return result.invalid(text);
+            }
+        }
+        if release.sequence == from {
+            if release.policy_rotation != step.rotation {
+                let rotation = step.rotation.as_deref().unwrap_or("null");
+                return result.invalid(format!("The first release under version {version} must name the change of owners {rotation}."));
+            }
+            if release.previous != cut.effective_after {
+                let after = cut.effective_after.as_deref().unwrap_or("null");
+                return result.invalid(format!("The first release under version {version} must come right after release {after}."));
+            }
+        } else if release.policy_rotation.is_some() {
+            return result
+                .invalid("Only the first release under a version names the change of owners.");
+        }
+    }
+    if release.policy != policy.id {
+        return result.invalid(
+            rival_text(&steps[..=at], &release.policy, reader.records)
+                .unwrap_or_else(|| "The release claims another ownership policy.".to_owned()),
+        );
+    }
+
+    // Row 15. Count the owners of this step only, never the union of the walk.
+    if policy.content.require_source_tree == Some(true) && release.source_tree.is_none() {
+        return result.invalid(
+            "The ownership policy needs a digest of the source tree, and the release has none.",
+        );
+    }
+    let Some(CheckedSignatures { good, mut unknown }) = signatures else {
+        return result.invalid(format!(
+            "0 of {} owners approved it.",
+            policy.content.threshold
+        ));
+    };
+    let logs = reader.logs;
+    let required_suites = policy.content.required_suites.as_deref().unwrap_or(&[]);
+
+    let count_approved = |covers: Option<&dyn Fn(&str) -> bool>,
+                          unknown_out: &mut Option<String>|
+     -> BTreeSet<String> {
+        let mut approved = BTreeSet::new();
+        for signer_ref in &release.signers {
+            if !policy.content.owners.contains(&signer_ref.person)
+                || approved.contains(&signer_ref.person)
+            {
+                continue;
+            }
+            let Some(log) = logs.get(&signer_ref.person) else {
+                *unknown_out = Some("The reader does not have the key log of an owner.".into());
+                continue;
+            };
+            let Some(head) = log.entries.iter().find(|e| e.id == signer_ref.keylog) else {
+                *unknown_out = Some(
+                    "The reader does not have the head of the key log that the release names."
+                        .into(),
+                );
+                continue;
+            };
+            let mut suites: BTreeSet<&str> = head.entry.suites.iter().map(String::as_str).collect();
+            for req in required_suites {
+                suites.insert(req.as_str());
+            }
+            let complete = suites.iter().all(|suite| {
+                let prefix = format!("{suite} ");
+                good.iter().any(|(person, key)| {
+                    person == &signer_ref.person
+                        && key.starts_with(&prefix)
+                        && matches!(
+                            signer_at(log, &signer_ref.keylog, key, id, covers),
+                            SignerCheck::Valid(_)
+                        )
+                })
+            });
+            if complete {
+                approved.insert(signer_ref.person.clone());
+            }
+        }
+        approved
+    };
+
+    let mut approved = count_approved(None, &mut unknown);
+    if (approved.len() as i64) < policy.content.threshold && !reader.later.is_empty() {
+        let after = chain_after(
+            id,
+            &release.project,
+            &release.branch,
+            release.sequence,
+            reader.later,
+        );
+        if !after.is_empty() {
+            let covers = |retained: &str| after.contains(retained);
+            approved = count_approved(Some(&covers), &mut unknown);
+        }
+    }
+
+    if (approved.len() as i64) < policy.content.threshold {
+        if let Some(reason) = unknown {
+            return result.cannot(reason, None);
+        }
+        return result.invalid(format!(
+            "{} of {} owners approved it.",
+            approved.len(),
+            policy.content.threshold
+        ));
+    }
+    if policy.content.require_attested == Some(true) {
+        return result.cannot("This reader cannot check that the keys are attested.", None);
+    }
+
+    // Row 16. Repeat the choice on every check, even at the same checkpoint.
+    result.status = "verified";
+    result.policy = Some(policy.clone());
+    result.rotation = step.rotation.clone();
+    result.warnings.extend(
+        steps[accepted + 1..at + 1]
+            .iter()
+            .flat_map(|s| &s.warnings)
+            .filter(|w| choice(w).is_none())
+            .cloned(),
+    );
+    result.warnings.extend(
+        steps[..=at]
+            .iter()
+            .flat_map(|s| &s.warnings)
+            .filter(|w| choice(w).is_some())
+            .cloned(),
+    );
+    if reader.candidates.iter().any(|candidate| {
+        candidate.version == steps.len() as i64 + 1 && candidate.from <= release.sequence
+    }) {
+        result.warnings.push("A change of owners may start at or before this release. Get the newest key logs of the owners before you trust it.".into());
+        result.need = Some(reader.pending.to_vec());
+    }
+    result
+}
+
+/// Recursively validate that every `map@1` node in a decoded `CanonicalValue` has
+/// strictly UTF-8-sorted unique keys, matching `canonicalToJson` / `decodeRecord`.
+pub fn validate_canonical_maps(value: &CanonicalValue) -> Result<(), CanonicalError> {
+    if let CanonicalValue::List(items) = value {
+        if let Some(CanonicalValue::Sym(tag)) = items.first() {
+            if tag == "map@1" {
+                let rec = read_canonical_record(value, Some("map@1"))?;
+                for v in rec.fields.values() {
+                    validate_canonical_maps(v)?;
+                }
+                return Ok(());
+            }
+        }
+        for item in items {
+            validate_canonical_maps(item)?;
+        }
+    }
+    Ok(())
+}
+
+/// Decode a `map@1` `csexp1` record, validate strict UTF-8 key ordering recursively,
+/// verify byte-for-byte canonical round-trip, and return `(top_level_keys, stmt1_id)`.
+pub fn verify_key_order_record(bytes: &[u8]) -> Result<(Vec<String>, String), String> {
+    let value = decode_canonical(bytes).map_err(|e| e.to_string())?;
+    let rec = read_canonical_record(&value, Some("map@1")).map_err(|e| e.to_string())?;
+    validate_canonical_maps(&value).map_err(|e| e.to_string())?;
+    let reencoded = encode_canonical(&value).map_err(|e| e.to_string())?;
+    if reencoded != bytes {
+        return Err("The record is not in its canonical form.".into());
+    }
+    let keys = rec.keys.into_iter().map(str::to_owned).collect();
+    Ok((keys, statement_id(bytes)))
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+    use crate::rotation::Cut;
+
+    fn first_step() -> Step {
+        let content = PolicyContent {
+            owners: vec![keylog_id(b"original")],
+            threshold: 1,
+            version: None,
+            chain: None,
+            required_suites: None,
+            require_attested: None,
+            require_source_tree: None,
+            forbid_guardians: None,
+        };
+        Step {
+            version: 1,
+            policy: OwnerPolicy {
+                id: policy_id(&content).unwrap(),
+                content,
+            },
+            rotation: None,
+            cut: None,
+            warnings: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn rejects_an_excess_signature_before_reading_the_record_or_walk() {
+        let logs = BTreeMap::new();
+        let signatures = vec![
+            ReleaseSignature {
+                person: String::new(),
+                key: String::new(),
+                signature: String::new(),
+            };
+            65
+        ];
+        let check =
+            |n| verify_release_with_history(b"", &signatures[..n], ReleaseReader::new(&logs, &[]));
+        assert!(check(64).id.is_some());
+        let answer = check(65);
+        assert_eq!(answer.status, "invalid");
+        assert_eq!(
+            answer.reason.as_deref(),
+            Some("The release has too many signatures.")
+        );
+        assert_eq!(answer.id, None);
+        assert_eq!(answer.freshness, Freshness::Unknown);
+    }
+
+    #[test]
+    fn checks_the_chain_and_the_checkpoint_before_reading_signatures() {
+        let logs = BTreeMap::new();
+        let first = first_step();
+        let mut next = first.clone();
+        next.version = 2;
+        next.policy.content.version = Some(2);
+        next.policy.content.chain = Some(first.policy.id.clone());
+        next.policy.id = policy_id(&next.policy.content).unwrap();
+        next.rotation = Some(statement_id(b"change"));
+        next.cut = Some(Cut {
+            from: 0,
+            effective_after: None,
+        });
+        let mut steps = vec![first, next];
+        assert!(ReleaseReader::new(&logs, &steps).problem().is_none());
+        let bad = RotationCheckpoint {
+            id: statement_id(b"bad"),
+            sequence: -1,
+            rotation: None,
+        };
+        let mut reader = ReleaseReader::new(&logs, &steps);
+        reader.checkpoint = Some(&bad);
+        assert_eq!(
+            reader.problem(),
+            Some("The checkpoint of the reader is not valid.")
+        );
+        steps[1].cut.as_mut().unwrap().from = 1;
+        assert!(ReleaseReader::new(&logs, &steps).problem().is_some());
+        steps[1].cut.as_mut().unwrap().effective_after = Some(statement_id(b"previous"));
+        assert!(ReleaseReader::new(&logs, &steps).problem().is_none());
+        steps[1].policy.content.chain = Some(policy_id_from_bytes(b"other"));
+        assert!(ReleaseReader::new(&logs, &steps).problem().is_some());
+    }
+
+    #[test]
+    fn a_record_without_approval_can_only_be_refused_or_request_newer_evidence() {
+        let steps = [first_step()];
+        let person = keylog_id(b"original");
+        let mut release = Release {
+            v: 1,
+            kind: "release".into(),
+            project: "iris".into(),
+            branch: "main".into(),
+            commit: ReleaseCommit {
+                algorithm: "sha1".into(),
+                id: "0".repeat(40),
+            },
+            manifest: format!("sha256:{}", "0".repeat(64)),
+            previous: None,
+            sequence: 0,
+            policy: steps[0].policy.id.clone(),
+            policy_version: None,
+            policy_rotation: None,
+            source_tree: None,
+            resolves: None,
+            signers: vec![ReleaseSignerRef {
+                keylog: person.clone(),
+                person,
+            }],
+        };
+        let decoded = check_release_history(
+            &statement_id(&encode_release(&release).unwrap()),
+            &release,
+            &steps,
+            None,
+        );
+        assert_eq!(decoded.status, "invalid");
+        assert_eq!(
+            decoded.reason.as_deref(),
+            Some("0 of 1 owners approved it.")
+        );
+        assert!(decoded.policy.is_none());
+
+        release.policy_version = Some(3);
+        let bytes = encode_release(&release).unwrap();
+        let logs = BTreeMap::new();
+        let pending = [Need::Record {
+            id: statement_id(b"needed"),
+        }];
+        let mut reader = ReleaseReader::new(&logs, &steps);
+        reader.pending = &pending;
+        let stranger = ReleaseSignature {
+            person: keylog_id(b"new"),
+            key: String::new(),
+            signature: String::new(),
+        };
+        let answer = verify_release_with_history(&bytes, &[stranger], reader);
+        assert_eq!(answer.status, "cannot-verify");
+        assert_eq!(
+            answer.need,
+            Some(vec![Need::Change { version: 2 }, pending[0].clone()])
+        );
+        assert!(answer.manifest.is_none());
+    }
+}
