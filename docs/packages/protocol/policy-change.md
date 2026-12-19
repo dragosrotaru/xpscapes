@@ -371,15 +371,37 @@ The work:
 - [`policy-rotation-v1.json`](../../../packages/protocol/test-vectors/policy-rotation-v1.json) holds the key logs, records and first policies of each case, and for each case the input of a reader (`trusted`, `offered`, `records`, `follow`, `checkpoint`) and the answers of `mergeLogs`, `followPolicy` and, in some cases, `checkRotation` or `checkResolve`. Entries and records are csexp1 in hex. The cases cover L1, L2, L3, refusals of the change and the resolve, the first policy checks, the limit of 64 records, and a device key that two new owners share (with and without own second devices). Its key logs add devices with the signature of each added key; two of them are at the limits of an entry (16 device keys and 16 signatures, 16 next rotation keys). `refusedLogs` lists key logs that `verifyLog` refuses, each with `name`, `about`, `log` (its entries, in the form of `logs`) and the exact `reason`: an added device with no signature, the signature of the rotation key twice, the reveal as a device, an earlier reveal as a device, a device twice, each limit of an entry one above its edge (and the edges of the bytes and of the size of a signature, where the next check speaks), a log of 129 entries, the hybrid type name of OpenSSH 10.5, and one P-256 key with its point compressed. [`rotation-vectors.test.ts`](../../../packages/protocol/src/modules/release/_domain/rotation-vectors.test.ts) reads it.
 - [`release-policy-v1.json`](../../../packages/protocol/test-vectors/release-policy-v1.json) holds the reader walks (`readers.steps`) and cases for rows 2 and 6 to 14 of `verifyRelease`, row 11b included (`policyVersions`). `refusedReleases` gives each refused record with its reason, also a release that names one signer twice.
 - [`tree1-v1.json`](../../../packages/protocol/test-vectors/tree1-v1.json) holds the trees, listings and tar archives of `tree1`, the digest that `sourceTree` names, with their IDs or refusals. Its tool is [`tree1-vectors.ts`](../../../apps/player/tools/tree1-vectors.ts). See [the test vectors of tree1](tree1.md#test-vectors-and-the-second-reader).
+- [`release-signed-v1.json`](../../../packages/protocol/test-vectors/release-signed-v1.json) holds signed releases of several owners: the count of row 15 of `verifyRelease`. See [Signed releases of several owners](#signed-releases-of-several-owners).
+
+### Signed releases of several owners
+
+The file `release-signed-v1.json` holds:
+
+- `logs`: key logs by a label. Each has its key log ID (`person`) and its entries, each with `bytes` (csexp1 in hex) and `signatures`. Two labels can be two copies of the key log of one person: an older head and a newer head.
+- `policies`: each policy by a label, with its `id`, its `record` (csexp1 in hex) and its fields.
+- `cases`: each case has `name`, `about`, `logs` (the labels of the key logs that the reader holds), `steps` (the walk: the first policy alone), `record` (the release, csexp1 in hex), `id`, `signatures` (`person`, `key`, `signature`), sometimes `options` (`expected`), and `check`.
+
+`check` is the whole answer of `verifyRelease`: `status`, the exact `reason` when the answer is not `verified`, `id`, `manifest`, `freshness`, and with `verified` also `policy`, `rotation` and `warnings`. A field that the answer does not have is not in `check`.
+
+A reader uses the file alone. For each case:
+
+1. Verify each key log that `logs` names with `verifyLog`. Key the states by `person`.
+2. Call `verifyRelease` with the bytes of `record`, `signatures`, and the options `logs`, `steps` and the fields of `options`.
+3. Compare the answer with `check`, field by field. The warnings and the sentences in a reason must be in the same order.
+
+Each signature text has the form that `ssh-keygen` writes: the two marker lines, base64 lines of 70 characters, LF, and a final LF. Each key is an Ed25519 key, plain (`ssh-ed25519`) or hardware (`sk-ssh-ed25519@openssh.com`).
+
+The cases cover the threshold (1 of 1, 2 of 2, 2 of 3, 3 of 3, each below its threshold), the required suites of a policy and the suites of the named head, attested keys and a source tree (each also with a short count), [one device key, one person](#one-device-key-one-person) (two and three holders of one key, own second keys, two shared keys, a shared plain key under a policy that requires the plain suite, a holder who is no owner, an owner that the record does not name, a missing key log or head of a holder, a bad signature of a holder with no log, a holder who is not complete, the signers in another order), the signers and the key logs (a signer named twice, also with two heads, an older and a newer head, a key of a later head, a removed device, a missing key log or head of an owner who does not sign, two reasons to wait), bad signatures (another namespace, other bytes, a key that is not in the log, one signature twice, one changed byte) and what the reader expects (another package, project or branch, and two or three of them at once). Each answer that is not `verified` has the exact reason of the reader. When the reader lacks the key log of one owner and the named head of another, the answer has the reason that comes first in the order of the code units of the texts. With no good signature, a missing key log of an owner gives its reason before a key that the log of an owner does not have. When the reader expects more than one other value, the reason names the first in this order: project, branch, package. [`release-signed.test.ts`](../../../packages/protocol/src/modules/release/_domain/release-signed.test.ts) reads the file.
 
 Make the files again with their tools, never by hand. Run from the root, then format the file with oxfmt:
 
 ```sh
 node apps/player/tools/policy-rotation-vectors.ts
 node apps/player/tools/release-policy-vectors.ts
+node apps/player/tools/release-signed-vectors.ts
 ```
 
-Two runs of each tool give the same file. [`policy-rotation-vectors.ts`](../../../apps/player/tools/policy-rotation-vectors.ts) and [`kept-chain-vectors.ts`](../../../apps/player/tools/kept-chain-vectors.ts) make each Ed25519 key from a fixed seed (an Ed25519 signature has no random part). The one P-256 key comes from a fixed scalar and signs with a nonce from HMAC-SHA-256 of the scalar and the signed bytes, because WebCrypto and `node:crypto` sign ECDSA only with a fresh random nonce. Each tool checks each answer against the outcome of the specification before it writes. A second implementation reads the file and must give the same answers.
+Two runs of each tool give the same file. [`policy-rotation-vectors.ts`](../../../apps/player/tools/policy-rotation-vectors.ts), [`kept-chain-vectors.ts`](../../../apps/player/tools/kept-chain-vectors.ts) and [`release-signed-vectors.ts`](../../../apps/player/tools/release-signed-vectors.ts) make each Ed25519 key from a fixed seed (an Ed25519 signature has no random part). The one P-256 key comes from a fixed scalar and signs with a nonce from HMAC-SHA-256 of the scalar and the signed bytes, because WebCrypto and `node:crypto` sign ECDSA only with a fresh random nonce. Each tool checks each answer against the outcome of the specification before it writes. A second implementation reads the file and must give the same answers.
 
 ## What a reader stores, and what it never does
 
