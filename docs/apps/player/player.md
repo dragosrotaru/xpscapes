@@ -13,9 +13,9 @@ pnpm install
 pnpm player
 ```
 
-1. Open the address that the player prints in Google Chrome. The default is `http://localhost:5181`. Each worktree can use a different port. The visuals use WebGPU, so a browser with no WebGPU does not show the picture.
+1. Open the address that the player prints in any modern browser (Chrome, Safari, Firefox, or Edge). The default is `http://localhost:5181`. Each worktree can use a different port. The visuals prefer WebGPU and fall back automatically to WebGL 2 when WebGPU is unavailable.
 2. Set AirPlay to "Use As Separate Display", not to mirror. The TV must be a second screen.
-3. Click "Open TV window", then click in that window for full screen. Chrome asks one time for the permission to manage windows on all displays. With it, the window opens on the TV.
+3. Click "Open TV window", then click in that window for full screen. Chrome asks one time for the permission to manage windows on all displays. With it, the window opens on the TV. You can also expand the control window or offline viewer directly with the **Full screen** button, by pressing **F**, or by double-clicking the canvas.
 4. Press Space.
 
 The sound comes out of the control window, through the sound output of the Mac.

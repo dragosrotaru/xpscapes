@@ -1,6 +1,6 @@
 # Quickstart
 
-Go from a fresh clone to live music, WebGPU visuals, multi-branch playback, AI editing, and a signed `.scape` package in five minutes.
+Go from a fresh clone to live music, WebGPU/WebGL 2 visuals, multi-branch playback, AI editing, and a signed `.scape` package in five minutes.
 
 ## Prerequisites
 
@@ -8,8 +8,8 @@ Install these tools before you start:
 
 - **Node.js 24+** (`24.7` or later for standalone CLI tarballs and native ML-DSA-44 WebCrypto verification)
 - **pnpm 10** (`pnpm@10.29.3` is declared in [`package.json`](../package.json))
-- **Google Chrome** (for WebGPU rendering and Web Audio)
-- **Git 2.44+** (required by `xpscapes sign`, `xpscapes verify --source`, and `xpscapes doctor`)
+- **Any modern browser** with WebGPU or WebGL 2 and Web Audio (Chrome, Safari, Firefox, or Edge; the player uses WebGPU first and falls back to WebGL 2 automatically)
+- **Git 2.56.1+** (checked by `xpscapes doctor`, `xpscapes sign`, and `xpscapes verify --source`)
 - **Optional for release signing:** OpenSSH `10.6+` (for FIDO2 hardware keys and standardized `ssh-mldsa44-ed25519` hybrid post-quantum keys) and a FIDO2 security key such as a **YubiKey 5C NFC**
 
 ## 1. Boot the starter Scape in 60 seconds
@@ -23,8 +23,8 @@ pnpm install
 pnpm player
 ```
 
-1. Open `http://localhost:5181` in Google Chrome.
-2. Press **Space** to start playback.
+1. Open `http://localhost:5181` in your browser.
+2. Press **Space** to start playback. Press **F** or double-click the canvas for full screen.
 
 You are now playing **First Light** from [`examples/first-light/`](../examples/first-light/). Its single shared word `words/swell` drives `control/glow`, which moves the upper oscillator of `synth/dawn`, the `(rings ...)` glow, and the `(mist ...)` layer together.
 
@@ -34,15 +34,15 @@ Each published Scape lives on its own Git branch (`origin/scape/<name>`) with it
 
 ```sh
 git fetch origin
+pnpm work:scape inhale
 pnpm work:scape nye-live-rave
-pnpm work:scape raveinspace2045
-pnpm work:open nye-live-rave
+pnpm work:open inhale
 ```
 
 - `pnpm work:open <name>` launches the player on that worktree's assigned port and sets `XPSCAPES_SCAPE=.` automatically for root-layout branches.
-- Run `pnpm work:open raveinspace2045` to switch to the second worktree, or keep both open side by side.
+- Run `pnpm work:open nye-live-rave` to switch to the second worktree, or keep both open side by side.
 - Run `pnpm work:list` to see every local worktree path and port.
-- Run `pnpm work:new my-remix --from scape/nye-live-rave` to start a personal branch from any published Scape.
+- Run `pnpm work:new my-remix --from scape/inhale` to start a personal branch from any published Scape.
 
 See [Workspaces](workspaces.md) for the full worktree, check, and handoff workflow.
 
@@ -98,19 +98,20 @@ The MCP server exposes nine scoped tools (`scape_read`, `scape_entry_read`, `sca
 
 ## 4. Create, pack, sign, and verify a standalone `.scape`
 
-Publishable Scapes live in their own Git repository with `scape.pal` and `content/` at the top folder. Inside this monorepo, run the creator CLI via `pnpm xpscapes <command>` (or install the standalone tarball globally with `node tooling/cli/build.ts --out ../downloads` and run `xpscapes <command>` directly).
+Publishable Scapes live in their own Git repository with `scape.pal` and `content/` at the top folder. Build and install the standalone `xpscapes` binary (`node tooling/cli/build.ts --out ../downloads`) or run the source CLI directly from any Scape folder via `node /path/to/xpscapes/tooling/cli/src/bin.ts <command>` (note: `pnpm --dir /path/to/xpscapes xpscapes ...` changes the working directory to the monorepo root, so use the installed `xpscapes` binary or `node .../bin.ts` once you `cd ../my-scape`).
 
-### Create a new Scape and run `doctor`
+### Create a new Scape and make the first commit
 
 ```sh
 pnpm xpscapes new ../my-scape
 cd ../my-scape
-xpscapes doctor
+git add -A
+git commit -m "First release"
 ```
 
-`xpscapes new` creates `scape.pal`, `content/`, `xpscapes.json`, and `.gitignore`, and runs `git init -b main` (without making an initial commit). `xpscapes doctor` checks Node, Git 2.44+, OpenSSH FIDO2 support, your identity, and the current folder.
+`xpscapes new` creates `scape.pal`, `content/`, `xpscapes.json`, and `.gitignore`, and runs `git init -b main` without making an initial commit.
 
-### Initialize your signing identity once
+### Initialize your signing identity once and run `doctor`
 
 Create a FIDO2 hardware device key (with PIN and touch required) and an offline recovery key, plus an optional hybrid post-quantum key:
 
@@ -120,16 +121,17 @@ ssh-keygen -t mldsa44-ed25519 -f ~/.ssh/xpscapes_pq
 ssh-keygen -t ed25519 -f /offline-storage/xpscapes_recovery
 ```
 
-Register your identity locally (give only the `.pub` file of the recovery key):
+Register your identity locally (give only the `.pub` file of the recovery key) and run `xpscapes doctor`:
 
 ```sh
 xpscapes init --key ~/.ssh/xpscapes_sk --pq ~/.ssh/xpscapes_pq --recovery /offline-storage/xpscapes_recovery.pub
 xpscapes init --show
+xpscapes doctor
 ```
 
-> If you do not have a hardware token yet, you can test locally with a software Ed25519 key by passing `--software` to `xpscapes init`. Production nodes enforce FIDO2 hardware keys (`sk-*`) by default.
+> If you do not have a hardware token yet, you can test locally with a software Ed25519 key by passing `--software` to `xpscapes init`. Production nodes enforce FIDO2 hardware keys (`sk-*`) by default. `xpscapes doctor` checks Node, Git 2.56.1+, OpenSSH 10.6+ FIDO2/PQ support, your identity, and the committed Scape in the current folder.
 
-### Pack, commit, sign, and verify
+### Pack, sign, and verify
 
 Pack a portable single-file `.scape` archive at any time:
 
@@ -137,27 +139,25 @@ Pack a portable single-file `.scape` archive at any time:
 xpscapes pack
 ```
 
-To create a cryptographically signed release bound to a Git commit and its `tree1:` source digest, commit your files first and run `sign` and `verify --source` (replace `<digest>` with the 12-hex-digit digest suffix that `sign` prints):
+To create a cryptographically signed release bound to `HEAD` and its `tree1:` source digest, run `sign` and `verify --source` (replace `<digest>` with the 12-hex-digit digest suffix that `sign` prints):
 
 ```sh
-git add -A
-git commit -m "First release"
 xpscapes sign
-xpscapes verify releases/my-scape-<digest>.scape --proof releases/my-scape-<digest>.proof.json --source . --accept
+xpscapes verify releases/my-scape-<digest>.scape --proof releases/my-scape-r0-<digest>.proof.json --source . --accept
 ```
 
-- `xpscapes sign` packs `scape.pal`, `content/`, and `statements/`, computes the deterministic `tree1:` digest directly from the Git objects of `HEAD`, asks your key(s) to sign the canonical `csexp1` release record, and writes `releases/<name>-<digest>.scape` and `releases/<name>-<digest>.proof.json`.
+- `xpscapes sign` packs `scape.pal`, `content/`, and `statements/`, computes the deterministic `tree1:` digest directly from the Git objects of `HEAD`, asks your key(s) to sign the canonical `csexp1` release record, and writes `releases/<name>-<digest>.scape` and `releases/<name>-r<seq>-<digest>.proof.json` (for example `r0` for the first release). On the first release it also writes the ownership policy to `xpscapes.json` — commit `xpscapes.json` before your next release.
 - `xpscapes verify --source .` verifies every signature over raw bytes before parsing, checks ownership policy and freshness, confirms the `.scape` manifest digest matches the signed release, and proves the Git source tree equals `sourceTree`. Passing `--accept` stores the release as your local checkpoint.
 
 ### Share your Scape
 
 You have two ways to distribute a verified release:
 
-- **Direct file sharing in Explorer:** send the `.scape` file (plus `.proof.json` and your trust file) to anyone. They can open and verify it offline at [xpscapes.com/explore](https://xpscapes.com/explore).
+- **Direct file sharing in Explorer or Vault:** send the `.scape` file (plus `.proof.json` and your trust file) to anyone. They can open and verify it offline at [xpscapes.com/explore](https://xpscapes.com/explore) or inside the isolated **Play** tab of the local Vault companion app.
 - **Self-hosted Node:** publish directly to your own or a friend's XP Scapes Node (`pnpm node` starts a local node at `http://127.0.0.1:4180`):
 
 ```sh
-xpscapes publish releases/my-scape-<digest>.scape --proof releases/my-scape-<digest>.proof.json --node https://node.example.org
+xpscapes publish releases/my-scape-<digest>.scape --proof releases/my-scape-r0-<digest>.proof.json --node https://node.example.org
 ```
 
 ## Where to go next

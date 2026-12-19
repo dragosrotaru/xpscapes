@@ -8,7 +8,7 @@ For an offline copy, build the viewer from a trusted copy of the player. Run the
 pnpm --dir apps/player viewer
 ```
 
-Open `apps/player/dist/viewer.html` in Chrome. Choose a `.scape` file. To check a particular release, paste its expected manifest digest before you select the file. Get that digest from a trusted source. A digest inside the package checks for damage. It cannot identify the author or tell you if a release is current.
+Open `apps/player/dist/viewer.html` in any modern browser (WebGPU or WebGL 2), or play verified Scapes in one click inside the isolated **Play** tab of the local Vault companion app. Choose a `.scape` file. Press **F**, click **Full screen**, or double-click the canvas to fill the display. To check a particular release, paste its expected manifest digest before you select the file. Get that digest from a trusted source. A digest inside the package checks for damage. It cannot identify the author or tell you if a release is current.
 
 The viewer keeps controls in memory. **Open another file** ends the session. The viewer includes its own clock and model worker. It needs no local server. Build it again after `pnpm build`, which replaces `dist/`.
 
