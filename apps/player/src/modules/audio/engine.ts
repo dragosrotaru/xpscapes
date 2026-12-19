@@ -94,28 +94,111 @@ async function settleWithin(pending: Promise<void>, ms: number): Promise<void> {
   }
 }
 
-async function loadClockWorklet(ctx: AudioContext): Promise<boolean> {
-  if (!ctx.audioWorklet || typeof ctx.audioWorklet.addModule !== 'function' || typeof AudioWorkletNode === 'undefined')
-    return false
-  // A document opened from disk can have an opaque origin. Try data: first, then blob: for mobile Safari/WebKit.
-  const dataUrl = 'data:text/javascript;charset=utf-8,' + encodeURIComponent(clockCode)
-  try {
-    await ctx.audioWorklet.addModule(dataUrl)
-    return true
-  } catch {
-    // Fall through to Blob URL.
+export const CLOCK_WORKLET_STATIC_URL = '/clock.worklet.js'
+
+export type LocationLike = { protocol?: string; origin?: string }
+export type ClockWorkletCandidate = 'static' | 'blob' | 'data'
+export type ClockWorkletHost = { addModule(moduleURL: string): Promise<void> }
+export type LoadClockWorkletOptions = {
+  location?: LocationLike | null
+  staticUrl?: string | null
+  createObjectURL?: (blob: Blob) => string
+  revokeObjectURL?: (url: string) => void
+}
+
+function defaultLocation(): LocationLike | null {
+  return typeof globalThis.location === 'object' && globalThis.location !== null ? globalThis.location : null
+}
+
+function isSameOriginHttp(locationLike: LocationLike | null | undefined): boolean {
+  if (!locationLike) return false
+  const { protocol, origin } = locationLike
+  if (protocol !== undefined && protocol !== 'http:' && protocol !== 'https:') return false
+  if (typeof origin !== 'string' || origin === 'null') return false
+  return /^https?:\/\/.+/.test(origin)
+}
+
+/**
+ * Decides the ordered AudioWorklet module loading strategy for the active document origin.
+ * Non-opaque http(s) origins try the same-origin static script first (most reliable on iOS WKWebView / in-app browsers),
+ * then fall back to blob: (preferred on Safari/WebKit) and data: URLs.
+ */
+export function resolveClockWorkletCandidates(
+  locationLike: LocationLike | null | undefined = defaultLocation(),
+  options?: { staticUrl?: string | null },
+): ClockWorkletCandidate[] {
+  const staticUrl = options?.staticUrl === undefined ? CLOCK_WORKLET_STATIC_URL : options.staticUrl
+  const candidates: ClockWorkletCandidate[] = []
+  if (staticUrl !== null && staticUrl.length > 0 && isSameOriginHttp(locationLike)) {
+    candidates.push('static')
   }
-  if (typeof Blob === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function')
-    return false
-  const blobUrl = URL.createObjectURL(new Blob([clockCode], { type: 'text/javascript' }))
-  try {
-    await ctx.audioWorklet.addModule(blobUrl)
-    return true
-  } catch {
-    return false
-  } finally {
-    URL.revokeObjectURL(blobUrl)
+  candidates.push('blob', 'data')
+  return candidates
+}
+
+/** Loads the step-clock AudioWorklet via static -> blob: -> data: fallback, returning false so Engine can use timerClock. */
+export async function loadClockWorklet(
+  worklet: ClockWorkletHost | null | undefined,
+  source: string = clockCode,
+  options?: LoadClockWorkletOptions,
+): Promise<boolean> {
+  if (!worklet || typeof worklet.addModule !== 'function') return false
+  const staticUrl = options?.staticUrl === undefined ? CLOCK_WORKLET_STATIC_URL : options.staticUrl
+  const locationLike = options && 'location' in options ? options.location : defaultLocation()
+  const candidates = resolveClockWorkletCandidates(locationLike, { staticUrl })
+
+  for (const candidate of candidates) {
+    if (candidate === 'static') {
+      try {
+        await worklet.addModule(staticUrl!)
+        return true
+      } catch {
+        // Fall through when the static worklet file is absent or blocked.
+      }
+      continue
+    }
+
+    if (candidate === 'blob') {
+      const createObjectURL =
+        options?.createObjectURL ??
+        (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function'
+          ? (blob: Blob) => URL.createObjectURL(blob)
+          : undefined)
+      const revokeObjectURL =
+        options?.revokeObjectURL ??
+        (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function'
+          ? (url: string) => URL.revokeObjectURL(url)
+          : undefined)
+      if (typeof Blob === 'undefined' || !createObjectURL) continue
+      let blobUrl: string | undefined
+      try {
+        blobUrl = createObjectURL(new Blob([source], { type: 'text/javascript' }))
+        await worklet.addModule(blobUrl)
+        return true
+      } catch {
+        // Fall through to data: URL.
+      } finally {
+        if (blobUrl !== undefined && revokeObjectURL) {
+          try {
+            revokeObjectURL(blobUrl)
+          } catch {
+            // Ignore revoke failures on constrained or mocked URL implementations.
+          }
+        }
+      }
+      continue
+    }
+
+    try {
+      const dataUrl = 'data:text/javascript;charset=utf-8,' + encodeURIComponent(source)
+      await worklet.addModule(dataUrl)
+      return true
+    } catch {
+      // Fall through so Engine uses timerClock.
+    }
   }
+
+  return false
 }
 
 export function timerClock(ctx: AudioContext, onTick: (tick: Tick) => void): Clock {
@@ -532,7 +615,8 @@ export class Engine {
     const ctx = createAudioContext()
     // Unlock inside the synchronous user gesture before awaiting worklet loading.
     const resuming = primeContext(ctx)
-    const hasWorklet = await loadClockWorklet(ctx)
+    const hasWorklet =
+      typeof AudioWorkletNode !== 'undefined' ? await loadClockWorklet(ctx.audioWorklet, clockCode) : false
     await settleWithin(resuming, RESUME_WAIT_MS)
     if (ctx.state !== 'running' && ctx.state !== 'closed') {
       try {

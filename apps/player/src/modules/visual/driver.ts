@@ -44,6 +44,11 @@ function hexToLinear(hex: string): [number, number, number] {
   return [channel(1), channel(3), channel(5)]
 }
 
+export type VisualDriverOptions = {
+  /** Clock source in milliseconds. Defaults to `wallNow`; inject a virtual clock for deterministic frame rendering. */
+  now?: () => number
+}
+
 /**
  * Turns the messages from the control window and the entries of the Scape into the numbers that the picture reads.
  * The control window (for its preview) and the TV window each have one.
@@ -96,16 +101,22 @@ export class VisualDriver {
   private paletteKey = ''
   private readonly paletteTarget = new Float32Array(16)
   private sceneTime = 0
-  private readonly startedAt = wallNow()
+  private readonly now: () => number
+  private readonly startedAt: number
   private readonly uniforms = new Float32Array(UNIFORM_FLOATS)
 
-  constructor(private readonly env: LiveEnv) {
+  constructor(
+    private readonly env: LiveEnv,
+    options?: VisualDriverOptions,
+  ) {
+    this.now = options?.now ?? wallNow
+    this.startedAt = this.now()
     this.signals.energy = 0
     this.signals.onset = 0
     this.signals.bpm = 120
     this.readPalette()
     this.colors.set(this.paletteTarget)
-    this.writeSignals(wallNow())
+    this.writeSignals(this.startedAt)
   }
 
   /** Read-only snapshot of the 4 smoothed linear-RGB RGBA palette colors (16 floats). */
@@ -124,7 +135,7 @@ export class VisualDriver {
         this.playing = message.playing
         this.bpm = message.bpm
         const hasStep = message.step !== undefined && Number.isFinite(message.step)
-        const now = wallNow()
+        const now = this.now()
         const stepMs = 60000 / Math.max(1, this.bpm) / 4
         if (!message.playing) {
           this.pending = []
@@ -233,7 +244,7 @@ export class VisualDriver {
 
   /** Moves the state forward by `dt` seconds and returns the numbers for one frame. */
   frame(width: number, height: number, dt: number): Float32Array {
-    const now = wallNow()
+    const now = this.now()
     const env = this.env
     const s = this.signals
     this.frames += 1
