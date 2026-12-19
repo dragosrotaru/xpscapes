@@ -15,6 +15,7 @@ import {
   scanBundleImports,
   SHEBANG,
   VAULT_DIR,
+  VIEWER_FILENAME,
   type DaemonManifest,
 } from '../build-daemon.ts'
 
@@ -137,12 +138,19 @@ describe('apps/vault self-contained Tauri daemon bundler & CSP hardening', () =>
     // --no-node-binary skips staging the host Node binary.
     expect(existsSync(join(outDir, 'binaries'))).toBe(false)
 
-    // Verify all static Vault UI assets were copied identically.
+    // Verify all static Vault UI assets were copied identically, plus generated offline viewer.html.
     for (const file of REQUIRED_UI_FILES) {
       const copiedPath = join(uiDir, file)
       expect(existsSync(copiedPath)).toBe(true)
       expect(readFileSync(copiedPath)).toEqual(readFileSync(join(VAULT_DIR, 'ui', file)))
     }
+    const viewerPath = join(uiDir, VIEWER_FILENAME)
+    expect(existsSync(viewerPath)).toBe(true)
+    const viewerHtml = readFileSync(viewerPath, 'utf8')
+    expect(viewerHtml).toContain('<!doctype html>')
+    expect(viewerHtml).toContain('XP Scapes')
+    expect(viewerHtml).toContain('Open a Scape')
+    expect(viewerHtml).toContain("default-src 'none'")
 
     // Verify daemon-manifest.json metadata and SHA-256 digest.
     expect(existsSync(manifestPath)).toBe(true)
@@ -152,7 +160,7 @@ describe('apps/vault self-contained Tauri daemon bundler & CSP hardening', () =>
     expect(manifest.targetTriple).toBe(detectTargetTriple())
     expect(manifest.daemonSha256).toBe(expectedSha)
     expect(manifest.nodeSha256).toBeNull()
-    expect(manifest.uiFiles).toEqual([...REQUIRED_UI_FILES].toSorted())
+    expect(manifest.uiFiles).toEqual([...REQUIRED_UI_FILES, VIEWER_FILENAME].toSorted())
   })
 
   it('spawns standalone outside the repo, emits valid launchProof readiness JSON, and serves /api/health and Vault UI', async () => {
@@ -205,6 +213,9 @@ describe('apps/vault self-contained Tauri daemon bundler & CSP hardening', () =>
       expect(uiRes.headers.get('content-type')).toContain('text/html')
       const csp = uiRes.headers.get('content-security-policy') ?? ''
       expect(csp).toContain("connect-src 'self'")
+      expect(csp).toContain("frame-src 'self'")
+      expect(csp).toContain("frame-ancestors 'none'")
+      expect(uiRes.headers.get('x-frame-options')).toBe('DENY')
       expect(csp).not.toContain('4191')
 
       const html = await uiRes.text()
@@ -216,6 +227,15 @@ describe('apps/vault self-contained Tauri daemon bundler & CSP hardening', () =>
         const assetRes = await fetch(`${origin}${asset}`)
         expect(assetRes.status).toBe(200)
       }
+
+      const viewerRes = await fetch(`${origin}/viewer.html`)
+      expect(viewerRes.status).toBe(200)
+      expect(viewerRes.headers.get('content-type')).toContain('text/html')
+      expect(viewerRes.headers.get('x-frame-options')).toBe('SAMEORIGIN')
+      const viewerCsp = viewerRes.headers.get('content-security-policy') ?? ''
+      expect(viewerCsp).toContain("default-src 'none'")
+      expect(viewerCsp).toContain("frame-ancestors 'self'")
+      expect(await viewerRes.text()).toContain('Open a Scape')
     } finally {
       await stopChild(child)
     }
@@ -243,6 +263,10 @@ describe('apps/vault self-contained Tauri daemon bundler & CSP hardening', () =>
       const uiRes = await fetch(`http://127.0.0.1:${ready.port}/`)
       expect(uiRes.status).toBe(200)
       expect(await uiRes.text()).toContain('XP SCAPES')
+      const viewerRes = await fetch(`http://127.0.0.1:${ready.port}/viewer.html`)
+      expect(viewerRes.status).toBe(200)
+      expect(viewerRes.headers.get('x-frame-options')).toBe('SAMEORIGIN')
+      expect(await viewerRes.text()).toContain('Open a Scape')
     } finally {
       await stopChild(child)
     }

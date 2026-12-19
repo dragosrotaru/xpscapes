@@ -226,7 +226,7 @@ body {
   border: 1px solid var(--border-soft);
 }
 
-/* 5-Tab Navigation */
+/* Tab Navigation */
 .tabs {
   display: flex;
   gap: 6px;
@@ -518,6 +518,12 @@ textarea:focus {
     background-color 0.12s ease;
 }
 
+a.btn {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
 .btn:hover:not(:disabled) {
   border-color: var(--muted);
 }
@@ -804,6 +810,37 @@ textarea:focus {
   padding: 10px 12px;
   font-size: 0.88rem;
   color: var(--soft-white);
+}
+
+/* Offline Play tab */
+.player-header {
+  gap: 14px;
+  align-items: flex-start;
+}
+
+.player-header p {
+  margin: 0;
+}
+
+.player-card .warning-box {
+  margin-top: 16px;
+}
+
+.player-stage {
+  margin-top: 16px;
+}
+
+.player-stage:empty {
+  margin-top: 0;
+}
+
+.player-frame {
+  display: block;
+  width: 100%;
+  min-height: 76vh;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #090608;
 }
 
 .hidden {

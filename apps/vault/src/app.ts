@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { normalizeVaultNodeOrigin } from './lib/node-url.ts'
 import {
   applyCompanionHeaders,
+  applyOfflineViewerHeaders,
   readVaultJsonBody,
   sendVaultJson,
   VaultHttpError,
@@ -60,6 +61,9 @@ export type RunningVaultApp = {
   stop(): Promise<void>
 }
 
+const MISSING_VIEWER_MESSAGE =
+  'Offline player bundle is not present in this checkout. Run pnpm --dir apps/player viewer or pnpm --dir apps/vault build:daemon.'
+
 function resolveDefaultUiDir(): string {
   const bundledUi = join(import.meta.dirname, 'ui')
   if (existsSync(join(bundledUi, 'index.html'))) {
@@ -68,12 +72,26 @@ function resolveDefaultUiDir(): string {
   return join(import.meta.dirname, '..', 'ui')
 }
 
+function readOfflineViewerHtml(uiDir: string, allowWorkspaceFallback: boolean): Buffer | null {
+  const candidates = [
+    join(uiDir, 'viewer.html'),
+    ...(allowWorkspaceFallback ? [join(import.meta.dirname, '..', '..', 'player', 'dist', 'viewer.html')] : []),
+  ]
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) {
+      return readFileSync(candidate)
+    }
+  }
+  return null
+}
+
 export async function startVaultApp(options: VaultAppOptions = {}): Promise<RunningVaultApp> {
   const homeDir = resolveXpsHome(options.homeDir)
   const host = options.host ?? process.env.XPS_VAULT_HOST ?? '127.0.0.1'
   const port = options.port ?? Number(process.env.XPS_VAULT_PORT ?? 4191)
   const envUiDir = process.env.XPS_VAULT_UI_DIR?.trim() || undefined
   const uiDir = options.uiDir ?? envUiDir ?? resolveDefaultUiDir()
+  const allowViewerWorkspaceFallback = options.uiDir === undefined && envUiDir === undefined
   const launchSecret = options.launchSecret ?? process.env.XPS_VAULT_LAUNCH_SECRET
   const signer = options.signer ?? opensshSigner
   const csrfToken = randomBytes(32).toString('hex')
@@ -158,6 +176,26 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
         'Cache-Control': 'no-store',
       })
       res.end(appJs)
+      return
+    }
+    if ((req.method === 'GET' || req.method === 'HEAD') && pathname === '/viewer.html') {
+      const viewerHtml = readOfflineViewerHtml(uiDir, allowViewerWorkspaceFallback)
+      if (!viewerHtml) {
+        const missing = Buffer.from(`${MISSING_VIEWER_MESSAGE}\n`, 'utf8')
+        res.writeHead(404, {
+          'Content-Type': 'text/plain; charset=utf-8',
+          'Content-Length': missing.byteLength,
+          'Cache-Control': 'no-store',
+        })
+        res.end(req.method === 'HEAD' ? undefined : missing)
+        return
+      }
+      applyOfflineViewerHeaders(res)
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Content-Length': viewerHtml.byteLength,
+      })
+      res.end(req.method === 'HEAD' ? undefined : viewerHtml)
       return
     }
 

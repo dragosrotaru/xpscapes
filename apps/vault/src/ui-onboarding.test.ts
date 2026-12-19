@@ -176,10 +176,10 @@ async function runWithApiState(state: {
     return el
   }
 
-  const tabs = ['identity', 'scapes', 'people', 'inbox', 'vault'].map(
+  const tabs = ['identity', 'scapes', 'play', 'people', 'inbox', 'vault'].map(
     (name, i) => new MockElement('button', '', i === 0 ? ['tab', 'active'] : ['tab'], { tab: name }),
   )
-  const panels = ['identity', 'scapes', 'people', 'inbox', 'vault'].map((name, i) =>
+  const panels = ['identity', 'scapes', 'play', 'people', 'inbox', 'vault'].map((name, i) =>
     reg(new MockElement('section', `tab-${name}`, i === 0 ? ['panel', 'active'] : ['panel'])),
   )
 
@@ -331,7 +331,7 @@ async function runWithApiState(state: {
   }
 }
 
-describe('apps/vault consumer UX, 5-tab navigation, and 3-step onboarding', () => {
+describe('apps/vault consumer UX, 6-tab navigation, and 3-step onboarding', () => {
   it('keeps REQUIRED_UI_FILES exact with no extra assets inside apps/vault/ui/', () => {
     const files = readdirSync(UI_DIR)
       .filter((name) => name !== '.DS_Store')
@@ -339,9 +339,9 @@ describe('apps/vault consumer UX, 5-tab navigation, and 3-step onboarding', () =
     expect(files).toEqual(['app.js', 'index.html', 'qr.js', 'styles.css'])
   })
 
-  it('uses plain 5-tab navigation while preserving exact data-tab and panel IDs', () => {
+  it('uses plain 6-tab navigation while preserving exact data-tab and panel IDs', () => {
     const tabMatches = [...html.matchAll(/<button\b[^>]*class="[^"]*\btab\b[^"]*"[^>]*>([\s\S]*?)<\/button>/gi)]
-    expect(tabMatches).toHaveLength(5)
+    expect(tabMatches).toHaveLength(6)
 
     const tabs = tabMatches.map((m) => {
       const dataTab = /data-tab="([^"]+)"/.exec(m[0])?.[1] ?? ''
@@ -352,12 +352,13 @@ describe('apps/vault consumer UX, 5-tab navigation, and 3-step onboarding', () =
     expect(tabs).toEqual([
       { dataTab: 'identity', label: 'Identity' },
       { dataTab: 'scapes', label: 'My Scapes' },
+      { dataTab: 'play', label: 'Play' },
       { dataTab: 'people', label: 'Friends' },
       { dataTab: 'inbox', label: 'Inbox' },
       { dataTab: 'vault', label: 'Backup' },
     ])
 
-    for (const tab of ['identity', 'scapes', 'people', 'inbox', 'vault']) {
+    for (const tab of ['identity', 'scapes', 'play', 'people', 'inbox', 'vault']) {
       expect(html).toContain(`id="tab-${tab}"`)
     }
   })
@@ -509,6 +510,11 @@ describe('apps/vault consumer UX, 5-tab navigation, and 3-step onboarding', () =
       'failover-catalog-btn',
       'check-repo-form',
       'nodes-probe-list',
+      'tab-play',
+      'play-reload-btn',
+      'play-open-tab-link',
+      'play-unavailable-notice',
+      'play-stage',
       'tab-people',
       'import-meet-uri-form',
       'fetch-contact-form',

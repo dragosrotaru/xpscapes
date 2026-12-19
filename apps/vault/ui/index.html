@@ -96,6 +96,9 @@
       <button class="tab" role="tab" aria-selected="false" aria-controls="tab-scapes" data-tab="scapes" type="button">
         My Scapes
       </button>
+      <button class="tab" role="tab" aria-selected="false" aria-controls="tab-play" data-tab="play" type="button">
+        Play
+      </button>
       <button class="tab" role="tab" aria-selected="false" aria-controls="tab-people" data-tab="people" type="button">
         Friends
       </button>
@@ -303,7 +306,30 @@
         </article>
       </section>
 
-      <!-- TAB 3: FRIENDS -->
+      <!-- TAB 3: PLAY -->
+      <section class="panel" id="tab-play" role="tabpanel">
+        <article class="card player-card">
+          <div class="row between player-header">
+            <div>
+              <h2>Play a Scape</h2>
+              <p class="muted">
+                Open any <code>.scape</code> file offline inside a locked sandbox. Press <strong>F</strong> or
+                double-click the canvas for full screen.
+              </p>
+            </div>
+            <div class="row">
+              <button type="button" id="play-reload-btn" class="btn">Reload player</button>
+              <a id="play-open-tab-link" class="btn accent" href="/viewer.html" target="_blank" rel="noopener">
+                Open in browser tab
+              </a>
+            </div>
+          </div>
+          <div id="play-unavailable-notice" class="warning-box hidden" role="alert"></div>
+          <div id="play-stage" class="player-stage"></div>
+        </article>
+      </section>
+
+      <!-- TAB 4: FRIENDS -->
       <section class="panel" id="tab-people" role="tabpanel">
         <div class="grid-two">
           <article class="card">
@@ -427,7 +453,7 @@
         </div>
       </section>
 
-      <!-- TAB 4: INBOX -->
+      <!-- TAB 5: INBOX -->
       <section class="panel" id="tab-inbox" role="tabpanel">
         <article class="card">
           <div class="row between inbox-header">
@@ -482,7 +508,7 @@
         </article>
       </section>
 
-      <!-- TAB 5: BACKUP -->
+      <!-- TAB 6: BACKUP -->
       <section class="panel" id="tab-vault" role="tabpanel">
         <article class="card" id="vault-lock-card">
           <div class="row between">

@@ -73,6 +73,65 @@ async function api(path, options = {}) {
   return data
 }
 
+let playViewerMounted = false
+let playViewerCheckId = 0
+
+function createOfflinePlayerFrame() {
+  const frame = document.createElement('iframe')
+  frame.setAttribute('id', 'vault-player-frame')
+  frame.setAttribute('class', 'player-frame')
+  frame.setAttribute('title', 'Offline XP Scapes Player')
+  // Keep the offline viewer in an opaque sandboxed origin so a playing Scape cannot touch Vault DOM or /api/*.
+  frame.setAttribute('sandbox', 'allow-scripts')
+  frame.setAttribute('allow', 'fullscreen')
+  frame.setAttribute('src', '/viewer.html')
+  return frame
+}
+
+async function ensurePlayViewer(forceReload = false) {
+  const stage = document.getElementById('play-stage')
+  const notice = document.getElementById('play-unavailable-notice')
+  if (!stage) return
+  if (playViewerMounted && !forceReload) return
+
+  const checkId = ++playViewerCheckId
+  if (forceReload) {
+    playViewerMounted = false
+    stage.replaceChildren()
+  }
+
+  try {
+    const res = await fetch('/viewer.html', { method: 'HEAD' })
+    if (checkId !== playViewerCheckId) return
+    if (!res.ok) {
+      playViewerMounted = false
+      stage.replaceChildren()
+      if (notice) {
+        notice.textContent =
+          res.status === 404
+            ? 'Offline player bundle is not present in this checkout. Run pnpm --dir apps/player viewer or pnpm --dir apps/vault build:daemon, then choose Reload player.'
+            : `Offline player could not be loaded (HTTP ${res.status}).`
+        notice.classList.remove('hidden')
+      }
+      return
+    }
+    if (notice) {
+      notice.textContent = ''
+      notice.classList.add('hidden')
+    }
+    stage.replaceChildren(createOfflinePlayerFrame())
+    playViewerMounted = true
+  } catch {
+    if (checkId !== playViewerCheckId) return
+    playViewerMounted = false
+    stage.replaceChildren()
+    if (notice) {
+      notice.textContent = 'Could not reach the local offline player. Choose Reload player to try again.'
+      notice.classList.remove('hidden')
+    }
+  }
+}
+
 function activateTab(name) {
   for (const btn of document.querySelectorAll('.tab')) {
     const isActive = btn.dataset.tab === name
@@ -82,7 +141,14 @@ function activateTab(name) {
   for (const panel of document.querySelectorAll('.panel')) {
     panel.classList.toggle('active', panel.id === `tab-${name}`)
   }
+  if (name === 'play') {
+    void ensurePlayViewer()
+  }
 }
+
+document.getElementById('play-reload-btn')?.addEventListener('click', () => {
+  void ensurePlayViewer(true)
+})
 
 for (const btn of document.querySelectorAll('.tab')) {
   btn.addEventListener('click', () => {
@@ -94,7 +160,7 @@ for (const btn of document.querySelectorAll('.tab')) {
 
 function syncHashTab() {
   const h = window.location.hash.replace(/^#/, '')
-  if (['identity', 'scapes', 'people', 'inbox', 'vault'].includes(h)) activateTab(h)
+  if (['identity', 'scapes', 'play', 'people', 'inbox', 'vault'].includes(h)) activateTab(h)
 }
 window.addEventListener('hashchange', syncHashTab)
 syncHashTab()

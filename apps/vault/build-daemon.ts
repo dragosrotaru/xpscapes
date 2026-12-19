@@ -25,7 +25,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, posix, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { build as viteBuild, type Logger } from 'vite'
 
@@ -35,6 +35,7 @@ export const DEFAULT_OUT_DIR = join(VAULT_DIR, 'desktop', 'src-tauri')
 export const DAEMON_FILENAME = 'vault-daemon.mjs'
 export const MANIFEST_FILENAME = 'daemon-manifest.json'
 export const REQUIRED_UI_FILES = ['index.html', 'app.js', 'qr.js', 'styles.css'] as const
+export const VIEWER_FILENAME = 'viewer.html'
 export const SHEBANG = '#!/usr/bin/env node'
 
 const MAX_BUNDLE_BYTES = 32 * 1024 * 1024
@@ -235,9 +236,29 @@ function copyUiDir(srcDir: string, destDir: string): string[] {
   return copied
 }
 
+async function stageOfflineViewer(uiDir: string): Promise<boolean> {
+  const viewerBuilderPath = join(VAULT_DIR, '..', 'player', 'tools', 'viewer.ts')
+  if (!existsSync(viewerBuilderPath)) {
+    return false
+  }
+  const mod = (await import(pathToFileURL(viewerBuilderPath).href)) as {
+    readonly viewerHtml?: () => Promise<string>
+  }
+  if (typeof mod.viewerHtml !== 'function') {
+    throw new Error(`Expected viewerHtml() export in ${viewerBuilderPath}.`)
+  }
+  const html = await mod.viewerHtml()
+  if (!html.includes('<!doctype html>')) {
+    throw new Error('Generated offline viewer.html is empty or malformed.')
+  }
+  writeFileSync(join(uiDir, VIEWER_FILENAME), html, 'utf8')
+  return true
+}
+
 /**
  * Bundles `apps/vault/src/server.ts` into `<outDir>/resources/vault-daemon.mjs`, copies
- * `apps/vault/ui/` into `<outDir>/resources/ui/`, optionally copies the host Node 24+ binary
+ * `apps/vault/ui/` into `<outDir>/resources/ui/` (and stages `viewer.html` when
+ * `apps/player/tools/viewer.ts` is present), optionally copies the host Node 24+ binary
  * into `<outDir>/binaries/xpscapes-node-<triple>`, and writes `<outDir>/resources/daemon-manifest.json`.
  */
 export async function buildVaultDaemon(options: BuildVaultDaemonOptions = {}): Promise<BuildVaultDaemonResult> {
@@ -305,6 +326,12 @@ export async function buildVaultDaemon(options: BuildVaultDaemonOptions = {}): P
 
     const uiDir = join(resourcesDir, 'ui')
     const uiFiles = copyUiDir(join(VAULT_DIR, 'ui'), uiDir)
+    if (await stageOfflineViewer(uiDir)) {
+      if (!uiFiles.includes(VIEWER_FILENAME)) {
+        uiFiles.push(VIEWER_FILENAME)
+        uiFiles.sort()
+      }
+    }
 
     let nodeBinaryPath: string | null = null
     let nodeSha256: string | null = null

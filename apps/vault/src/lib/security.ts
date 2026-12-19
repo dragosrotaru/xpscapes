@@ -15,9 +15,25 @@ const CSP = [
   "style-src 'self'",
   "img-src 'self' data:",
   "connect-src 'self'",
+  "frame-src 'self'",
   "frame-ancestors 'none'",
   "base-uri 'none'",
   "form-action 'self'",
+].join('; ')
+
+const OFFLINE_VIEWER_CSP = [
+  "default-src 'none'",
+  "script-src 'unsafe-inline' blob: data:",
+  "style-src 'unsafe-inline'",
+  'img-src data: blob:',
+  'media-src data: blob:',
+  'font-src data:',
+  'connect-src blob:',
+  'worker-src blob:',
+  'frame-src about:',
+  "form-action 'none'",
+  "base-uri 'none'",
+  "frame-ancestors 'self'",
 ].join('; ')
 
 /** Hardened companion headers: NO CORS, strict CSP, no framing, no sniffing. */
@@ -28,6 +44,16 @@ export function applyCompanionHeaders(res: ServerResponse): void {
   res.setHeader('Referrer-Policy', 'no-referrer')
   res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin')
+}
+
+/** Strict zero-network offline CSP for the sandboxed `/viewer.html` Scape player. */
+export function applyOfflineViewerHeaders(res: ServerResponse): void {
+  res.setHeader('Content-Security-Policy', OFFLINE_VIEWER_CSP)
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN')
+  res.setHeader('X-Content-Type-Options', 'nosniff')
+  res.setHeader('Referrer-Policy', 'no-referrer')
+  res.setHeader('Cross-Origin-Resource-Policy', 'same-origin')
+  res.setHeader('Cache-Control', 'no-store')
 }
 
 /**
