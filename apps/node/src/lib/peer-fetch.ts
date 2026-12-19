@@ -1,4 +1,4 @@
-import { readBoundedBytes } from '@xpscapes/protocol/node/public-api'
+import { BodyTooLarge, readBoundedBody } from '@xpscapes/protocol/node/public-api'
 import { HttpError } from './http.ts'
 
 export const DEFAULT_PEER_TIMEOUT_MS = 30_000
@@ -8,7 +8,8 @@ export const DEFAULT_PEER_JSON_LIMIT = 4 * 1024 * 1024
  * Hardened outbound HTTP reader for peer nodes & resolvers:
  * - Blocks all HTTP redirects (`redirect: 'error'`) to prevent SSRF redirect hopping.
  * - Enforces an `AbortSignal.timeout` deadline.
- * - Enforces a streaming hard byte cap (`readBoundedBytes`) so hostile peers cannot trigger OOM.
+ * - Reads every response (both 2xx and `allowNonOk` error bodies) through the shared protocol
+ *   `readBoundedBody` core so oversized `Content-Length` headers and streams are refused and cancelled.
  */
 export async function fetchPeerBytes(
   url: string,
@@ -38,41 +39,21 @@ export async function fetchPeerBytes(
     throw new HttpError(502, `Peer request to ${url} failed with HTTP ${response.status}.`)
   }
 
-  // `readBoundedBytes` throws on !response.ok; for allowNonOk error payloads, bound manually.
-  if (!response.ok) {
-    const reader = response.body?.getReader()
-    if (!reader) {
-      return { status: response.status, ok: false, bytes: new Uint8Array(new ArrayBuffer(0)) }
+  let bytes: Uint8Array<ArrayBuffer>
+  try {
+    bytes = await readBoundedBody(response, options.maxBytes)
+  } catch (error) {
+    if (error instanceof BodyTooLarge) {
+      const kind = response.ok ? 'response' : 'error response'
+      throw new HttpError(502, `Peer ${kind} from ${url} exceeded ${options.maxBytes} bytes.`)
     }
-    const chunks: Uint8Array[] = []
-    let total = 0
-    try {
-      for (;;) {
-        const { done, value } = await reader.read()
-        if (done) break
-        total += value.byteLength
-        if (total > options.maxBytes) {
-          await reader.cancel().catch(() => {})
-          throw new HttpError(502, `Peer error response from ${url} exceeded ${options.maxBytes} bytes.`)
-        }
-        chunks.push(value)
-      }
-    } finally {
-      reader.releaseLock()
-    }
-    const out = new Uint8Array(new ArrayBuffer(total))
-    let offset = 0
-    for (const chunk of chunks) {
-      out.set(chunk, offset)
-      offset += chunk.byteLength
-    }
-    return { status: response.status, ok: false, bytes: out }
+    throw new HttpError(
+      502,
+      `Peer response from ${url} failed to read: ${error instanceof Error ? error.message : String(error)}`,
+    )
   }
 
-  const raw = await readBoundedBytes(response, options.maxBytes)
-  const owned = new Uint8Array(new ArrayBuffer(raw.byteLength))
-  owned.set(raw)
-  return { status: response.status, ok: true, bytes: owned }
+  return { status: response.status, ok: response.ok, bytes }
 }
 
 export async function fetchPeerJson<T = unknown>(

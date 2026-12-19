@@ -1,4 +1,4 @@
-import { readBoundedBytes } from '@xpscapes/protocol/node/public-api'
+import { BodyTooLarge, readBoundedBody } from '@xpscapes/protocol/node/public-api'
 import { VaultHttpError } from './security.ts'
 
 export const DEFAULT_VAULT_NODE_TIMEOUT_MS = 30_000
@@ -8,7 +8,8 @@ export const DEFAULT_VAULT_NODE_JSON_LIMIT = 2 * 1024 * 1024
  * Hardened outbound HTTP reader for Vault companion requests to `xpscapes-node@1` servers:
  * - Blocks ALL HTTP redirects (`redirect: 'error'`) so hostile nodes cannot redirect `X-XP-Auth` or SSRF to internal hosts.
  * - Enforces an `AbortSignal.timeout` deadline.
- * - Enforces a streaming hard byte cap (`readBoundedBytes` or manual bounded stream on non-2xx) to prevent OOM.
+ * - Reads every response (both 2xx and `allowNonOk` error bodies) through the shared protocol
+ *   `readBoundedBody` core so oversized `Content-Length` headers and streams are refused and cancelled.
  */
 export async function fetchVaultNodeBytes(
   url: string,
@@ -41,55 +42,29 @@ export async function fetchVaultNodeBytes(
     )
   }
 
-  if (!response.ok) {
-    if (!options.allowNonOk) {
-      await response.body?.cancel().catch(() => {})
-      throw new VaultHttpError(
-        response.status >= 400 && response.status < 600 ? response.status : 502,
-        `Node returned HTTP ${response.status}.`,
-      )
-    }
-    const reader = response.body?.getReader()
-    if (!reader) {
-      return { status: response.status, ok: false, bytes: new Uint8Array(new ArrayBuffer(0)) }
-    }
-    const chunks: Uint8Array[] = []
-    let total = 0
-    try {
-      for (;;) {
-        const { done, value } = await reader.read()
-        if (done) break
-        total += value.byteLength
-        if (total > options.maxBytes) {
-          await reader.cancel().catch(() => {})
-          throw new VaultHttpError(502, `Node error response exceeded ${options.maxBytes} bytes.`)
-        }
-        chunks.push(value)
-      }
-    } finally {
-      reader.releaseLock()
-    }
-    const out = new Uint8Array(new ArrayBuffer(total))
-    let offset = 0
-    for (const chunk of chunks) {
-      out.set(chunk, offset)
-      offset += chunk.byteLength
-    }
-    return { status: response.status, ok: false, bytes: out }
+  if (!response.ok && !options.allowNonOk) {
+    await response.body?.cancel().catch(() => {})
+    throw new VaultHttpError(
+      response.status >= 400 && response.status < 600 ? response.status : 502,
+      `Node returned HTTP ${response.status}.`,
+    )
   }
 
-  let raw: Uint8Array
+  let bytes: Uint8Array<ArrayBuffer>
   try {
-    raw = await readBoundedBytes(response, options.maxBytes)
+    bytes = await readBoundedBody(response, options.maxBytes)
   } catch (error) {
+    if (error instanceof BodyTooLarge) {
+      const kind = response.ok ? 'response' : 'error response'
+      throw new VaultHttpError(502, `Node ${kind} exceeded size limit (${options.maxBytes} bytes): ${error.message}`)
+    }
     throw new VaultHttpError(
       502,
       `Node response exceeded size limit or failed to read: ${error instanceof Error ? error.message : String(error)}`,
     )
   }
-  const owned = new Uint8Array(new ArrayBuffer(raw.byteLength))
-  owned.set(raw)
-  return { status: response.status, ok: true, bytes: owned }
+
+  return { status: response.status, ok: response.ok, bytes }
 }
 
 export async function fetchVaultNodeJson<T = unknown>(
