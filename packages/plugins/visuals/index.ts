@@ -30,14 +30,27 @@ function options(
   )
 }
 
+const vec2 = (c: LayerCompiler, ...args: string[]): string =>
+  `${c.target === 'glsl' ? 'vec2' : 'vec2f'}(${args.join(', ')})`
+const vec3 = (c: LayerCompiler, ...args: string[]): string =>
+  `${c.target === 'glsl' ? 'vec3' : 'vec3f'}(${args.join(', ')})`
+const vec4 = (c: LayerCompiler, ...args: string[]): string =>
+  `${c.target === 'glsl' ? 'vec4' : 'vec4f'}(${args.join(', ')})`
+const decl = (c: LayerCompiler, glslType: string, wgslKind: 'let' | 'var', name: string, expr: string): string =>
+  c.target === 'glsl' ? `${glslType} ${name} = ${expr};` : `${wgslKind} ${name} = ${expr};`
+
 /** A scene: it covers the whole screen. */
 function scene(call: string, defaults: Record<string, Ast>): LayerForm {
   return (c, args, name) => {
     count(args, name, 0)
     const n = options(c, args, name, defaults)
-    return `return vec4f(${call}(p, ${Object.keys(defaults)
-      .map((key) => n[key])
-      .join(', ')}), 1.0);`
+    return `return ${vec4(
+      c,
+      `${call}(p, ${Object.keys(defaults)
+        .map((key) => n[key])
+        .join(', ')})`,
+      '1.0',
+    )};`
   }
 }
 
@@ -66,7 +79,7 @@ const forms: Record<string, LayerForm> = {
     count(args, name, 1, 99)
     const [first, ...rest] = args.plain.map((item) => c.layer(item))
     const lines = rest.map((layer) => `sum = over(sum, ${layer}(p));`)
-    return [`var sum = ${first}(p);`, ...lines, 'return sum;'].join('\n  ')
+    return [decl(c, 'vec4', 'var', 'sum', `${first}(p)`), ...lines, 'return sum;'].join('\n  ')
   },
   mosaic: scene('mosaic', layerDefaults.mosaic),
   caldarium: scene('caldarium', layerDefaults.caldarium),
@@ -90,24 +103,24 @@ const forms: Record<string, LayerForm> = {
   shade: (c, args, name) => {
     count(args, name, 1, 2)
     const cover = `clamp(${c.number(args.plain[1] ?? 1)}, 0.0, 1.0)`
-    return `let cover = ${cover};\n  return vec4f(pal(${c.number(args.plain[0]!)}) * cover, cover);`
+    return `${decl(c, 'float', 'let', 'cover', cover)}\n  return ${vec4(c, `pal(${c.number(args.plain[0]!)}) * cover`, 'cover')};`
   },
   /** `(rgb red green blue)` or with a cover as the 4th number. */
   rgb: (c, args, name) => {
     count(args, name, 3, 4)
     const [red, green, blue] = args.plain.slice(0, 3).map((item) => c.number(item))
     const cover = `clamp(${c.number(args.plain[3] ?? 1)}, 0.0, 1.0)`
-    return `let cover = ${cover};\n  return vec4f(vec3f(${red}, ${green}, ${blue}) * cover, cover);`
+    return `${decl(c, 'float', 'let', 'cover', cover)}\n  return ${vec4(c, `${vec3(c, red!, green!, blue!)} * cover`, 'cover')};`
   },
   /** `(light value)`: adds the highlight colour, and covers nothing. */
   light: (c, args, name) => {
     count(args, name, 1)
-    return `return vec4f(u.col3.rgb * max(${c.number(args.plain[0]!)}, 0.0), 0.0);`
+    return `return ${vec4(c, `u.col3.rgb * max(${c.number(args.plain[0]!)}, 0.0)`, '0.0')};`
   },
   /** `(add layer)`: the layer adds its light to the layers below it, and covers nothing. */
   add: (c, args, name) => {
     count(args, name, 1)
-    return `return vec4f(${c.layer(args.plain[0]!)}(p).rgb, 0.0);`
+    return `return ${vec4(c, `${c.layer(args.plain[0]!)}(p).rgb`, '0.0')};`
   },
   /** `(fade amount layer)`: 0 is gone, 1 is whole. The amount can use the position, so it is also a mask. */
   fade: (c, args, name) => {
@@ -117,7 +130,7 @@ const forms: Record<string, LayerForm> = {
   /** `(bright amount layer)` */
   bright: (c, args, name) => {
     count(args, name, 2)
-    return `let below = ${c.layer(args.plain[1]!)}(p);\n  return vec4f(below.rgb * max(${c.number(args.plain[0]!)}, 0.0), below.a);`
+    return `${decl(c, 'vec4', 'let', 'below', `${c.layer(args.plain[1]!)}(p)`)}\n  return ${vec4(c, `below.rgb * max(${c.number(args.plain[0]!)}, 0.0)`, 'below.a')};`
   },
   /** `(blend amount a b)`: 0 is layer a, 1 is layer b. */
   blend: (c, args, name) => {
@@ -210,9 +223,9 @@ const forms: Record<string, LayerForm> = {
     args.named.delete('herd')
     const n = options(c, args, name, layerDefaults.field)
     const index = herd === undefined ? -1 : c.texture(herd, name)
-    const horses = index < 0 ? 'tex0, vec4f(1.0), 0.0' : `tex${index}, u.img[${index}], ${n.count}`
-    const look = `vec3f(${n.turn}, ${n.tilt}, ${n.roll})`
-    return `return fieldLayer(p, vec2f(${n.along}, ${n.forward}), ${n.eye}, ${look}, ${n.dusk}, ${horses}, ${n.gallop});`
+    const horses = index < 0 ? `tex0, ${vec4(c, '1.0')}, 0.0` : `tex${index}, u.img[${index}], ${n.count}`
+    const look = vec3(c, n.turn!, n.tilt!, n.roll!)
+    return `return fieldLayer(p, ${vec2(c, n.along!, n.forward!)}, ${n.eye}, ${look}, ${n.dusk}, ${horses}, ${n.gallop});`
   },
   /**
    * `(ocean ...)`: a 3D beach. The sea is on the far side of the line of the shore, the sand on the near side.
@@ -223,8 +236,8 @@ const forms: Record<string, LayerForm> = {
   ocean: (c, args, name) => {
     count(args, name, 0)
     const n = options(c, args, name, layerDefaults.ocean)
-    const look = `vec3f(${n.turn}, ${n.tilt}, ${n.roll})`
-    return `return oceanLayer(p, vec3f(${n.along}, ${n.eye}, ${n.out}), ${look}, ${n.dusk}, ${n.swell});`
+    const look = vec3(c, n.turn!, n.tilt!, n.roll!)
+    return `return oceanLayer(p, ${vec3(c, n.along!, n.eye!, n.out!)}, ${look}, ${n.dusk}, ${n.swell});`
   },
   /**
    * `(land ...)`: a 3D land that the numbers make, with no file. `:seed` picks the land: each whole number is
@@ -236,9 +249,9 @@ const forms: Record<string, LayerForm> = {
   land: (c, args, name) => {
     count(args, name, 0)
     const n = options(c, args, name, layerDefaults.land)
-    const look = `vec3f(${n.turn}, ${n.tilt}, ${n.roll})`
-    const shape = `vec4f(${n.seed}, ${n.peaks}, ${n.rough}, ${n.water})`
-    return `return landLayer(p, vec2f(${n.along}, ${n.forward}), ${n.eye}, ${look}, ${n.dusk}, ${shape}, vec2f(${n.snow}, ${n.green}));`
+    const look = vec3(c, n.turn!, n.tilt!, n.roll!)
+    const shape = vec4(c, n.seed!, n.peaks!, n.rough!, n.water!)
+    return `return landLayer(p, ${vec2(c, n.along!, n.forward!)}, ${n.eye}, ${look}, ${n.dusk}, ${shape}, ${vec2(c, n.snow!, n.green!)});`
   },
   /**
    * `(mandel ...)`: the Mandelbrot set, in the colours of the palette. `:x` and `:y` are the place that the
@@ -248,7 +261,7 @@ const forms: Record<string, LayerForm> = {
   mandel: (c, args, name) => {
     count(args, name, 0)
     const n = options(c, args, name, layerDefaults.mandel)
-    return `return fractalLayer(p, vec2f(${n.x}, ${n.y}), ${n.zoom}, ${n.turn}, vec2f(0.0), 0.0, ${n.shift});`
+    return `return fractalLayer(p, ${vec2(c, n.x!, n.y!)}, ${n.zoom}, ${n.turn}, ${vec2(c, '0.0')}, 0.0, ${n.shift});`
   },
   /**
    * `(julia ...)`: a Julia set. `:cx` and `:cy` are the number that gives the set its form: a slow change
@@ -257,7 +270,7 @@ const forms: Record<string, LayerForm> = {
   julia: (c, args, name) => {
     count(args, name, 0)
     const n = options(c, args, name, layerDefaults.julia)
-    return `return fractalLayer(p, vec2f(${n.x}, ${n.y}), ${n.zoom}, ${n.turn}, vec2f(${n.cx}, ${n.cy}), 1.0, ${n.shift});`
+    return `return fractalLayer(p, ${vec2(c, n.x!, n.y!)}, ${n.zoom}, ${n.turn}, ${vec2(c, n.cx!, n.cy!)}, 1.0, ${n.shift});`
   },
   /**
    * `(bulb ...)`: a Mandelbulb, the 3D form of the Mandelbrot set. `:power` gives its form (8 is the usual
@@ -267,7 +280,7 @@ const forms: Record<string, LayerForm> = {
   bulb: (c, args, name) => {
     count(args, name, 0)
     const n = options(c, args, name, layerDefaults.bulb)
-    return `return bulbLayer(p, ${n.power}, vec2f(${n.turn}, ${n.tilt}), ${n.far}, ${n.shift});`
+    return `return bulbLayer(p, ${n.power}, ${vec2(c, n.turn!, n.tilt!)}, ${n.far}, ${n.shift});`
   },
   /**
    * `(sponge ...)`: a flight through a Menger sponge with no end. `:forward` is the place of the camera along
@@ -277,7 +290,7 @@ const forms: Record<string, LayerForm> = {
   sponge: (c, args, name) => {
     count(args, name, 0)
     const n = options(c, args, name, layerDefaults.sponge)
-    return `return spongeLayer(p, ${n.forward}, vec3f(${n.turn}, ${n.tilt}, ${n.roll}), ${n.twist}, ${n.shift});`
+    return `return spongeLayer(p, ${n.forward}, ${vec3(c, n.turn!, n.tilt!, n.roll!)}, ${n.twist}, ${n.shift});`
   },
   /** `(particles :count 48 :speed 0.6 :size 0.025 :spread 1.0 :drift 0.4 :glow 0.8 :seed 0)`: hash-seeded particle swarm. */
   particles: rgbaLayer('particlesLayer', layerDefaults.particles),
@@ -292,15 +305,21 @@ const forms: Record<string, LayerForm> = {
     count(args, name, 2)
     const amount = `clamp(${c.number(args.plain[0]!)}, 0.0, 1.0)`
     return [
-      `let below = ${c.layer(args.plain[1]!)}(p);`,
-      'let light = dot(below.rgb, vec3f(0.2126, 0.7152, 0.0722)) / max(below.a, 0.001);',
-      `return vec4f(mix(below.rgb, pal(light) * below.a, ${amount}), below.a);`,
+      decl(c, 'vec4', 'let', 'below', `${c.layer(args.plain[1]!)}(p)`),
+      decl(
+        c,
+        'float',
+        'let',
+        'light',
+        `dot(below.rgb, ${vec3(c, '0.2126', '0.7152', '0.0722')}) / max(below.a, 0.001)`,
+      ),
+      `return ${vec4(c, `mix(below.rgb, pal(light) * below.a, ${amount})`, 'below.a')};`,
     ].join('\n  ')
   },
   /** `(hue amount layer)`: turns each colour around the colour wheel. 1 is one full turn. */
   hue: (c, args, name) => {
     count(args, name, 2)
-    return `let below = ${c.layer(args.plain[1]!)}(p);\n  return vec4f(hueTurn(below.rgb, ${c.number(args.plain[0]!)}), below.a);`
+    return `${decl(c, 'vec4', 'let', 'below', `${c.layer(args.plain[1]!)}(p)`)}\n  return ${vec4(c, `hueTurn(below.rgb, ${c.number(args.plain[0]!)})`, 'below.a')};`
   },
   zoom: place((amount) => `p / max(${amount}, 0.001)`),
   rotate: place((amount) => `rot(${amount}) * p`),
@@ -312,12 +331,12 @@ const forms: Record<string, LayerForm> = {
   /** `(move dx dy layer)` */
   move: (c, args, name) => {
     count(args, name, 3)
-    return `return ${c.layer(args.plain[2]!)}(p - vec2f(${c.number(args.plain[0]!)}, ${c.number(args.plain[1]!)}));`
+    return `return ${c.layer(args.plain[2]!)}(p - ${vec2(c, c.number(args.plain[0]!), c.number(args.plain[1]!))});`
   },
   /** `(mirror layer)`: the right half is the left half in a mirror. */
   mirror: (c, args, name) => {
     count(args, name, 1)
-    return `return ${c.layer(args.plain[0]!)}(vec2f(abs(p.x), p.y));`
+    return `return ${c.layer(args.plain[0]!)}(${vec2(c, 'abs(p.x)', 'p.y')});`
   },
 }
 

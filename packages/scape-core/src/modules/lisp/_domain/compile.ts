@@ -1,14 +1,17 @@
 import { expandWord, wordOf } from './words.ts'
 import { LAYERS } from '@xpscapes/plugins'
-import { CONSTANTS, OPS, PLACES, SIGNALS } from './ops.ts'
+import { CONSTANTS, GLSL_PLACES, OPS, PLACES, SIGNALS } from './ops.ts'
 import { isList, isText, LispError, print, show as write, splitArguments, type Ast } from './parse.ts'
 
 /**
- * Turns the picture form of the Scape into WGSL, the language of the graphics card.
- * Each layer becomes one function from a position `p` to a colour with a cover (see [[../../../../../plugins/visuals/lib.wgsl]]).
+ * Turns the picture form of the Scape into WGSL (WebGPU) or GLSL ES 3.00 (WebGL 2), the languages of the graphics card.
+ * Each layer becomes one function from a position `p` to a colour with a cover (see [[../../../../../plugins/visuals/lib.wgsl]]
+ * and [[../../../../../plugins/visuals/lib.glsl]]).
  * A number can use the music (`kick`, `bar`), the position (`x`, `y`, `r`, `a`) and the other entries of the
  * Scape. The value of an entry goes to the card in a slot, so a change of that value needs no new compile.
  */
+
+export type ShaderTarget = 'wgsl' | 'glsl'
 
 export type Picture = {
   /** The layer functions and `root`. It goes between the library and the last step. */
@@ -25,6 +28,11 @@ export type Picture = {
   texts: readonly TextUse[]
   /** The names that the picture uses and that the Scape does not have. Only a compile with `missing: 'empty'` fills it. */
   missing: readonly string[]
+}
+
+export type GlslPicture = Omit<Picture, 'wgsl'> & {
+  /** The GLSL ES 3.00 layer functions and `root`. It goes between `lib.glsl` and `post.glsl`. */
+  glsl: string
 }
 
 export type CompileOptions = {
@@ -119,6 +127,125 @@ function float(value: number): string {
   return /[.e]/.test(text) ? text : `${text}.0`
 }
 
+const WGSL_ONLY_TOKEN = /\b(?:let|var|vec[234][fiu]|mat2x2f|f32|i32|u32|atan2|select)\b/
+
+const WGSL_TYPE_TO_GLSL: Record<string, string> = {
+  f32: 'float',
+  i32: 'int',
+  u32: 'uint',
+  bool: 'bool',
+  vec2f: 'vec2',
+  vec3f: 'vec3',
+  vec4f: 'vec4',
+  vec2i: 'ivec2',
+  vec3i: 'ivec3',
+  vec4i: 'ivec4',
+  vec2u: 'uvec2',
+  vec3u: 'uvec3',
+  vec4u: 'uvec4',
+  mat2x2f: 'mat2',
+  vec2: 'vec2',
+  vec3: 'vec3',
+  vec4: 'vec4',
+  ivec2: 'ivec2',
+  ivec3: 'ivec3',
+  ivec4: 'ivec4',
+  mat2: 'mat2',
+}
+
+function inferGlslType(rawExpr: string): string {
+  const expr = rawExpr.trim()
+  if (
+    /^(?:dot|length|distance|sin|cos|tan|asin|acos|atan|pow|exp|exp2|log|log2|sqrt|inversesqrt|abs|sign|floor|trunc|ceil|fract|mod|pmod|wgslMod|min|max|clamp|step|smoothstep|smoothstepSafe|hash21|vnoise|fbm|caustic|steamField|mistField|mosaicDesign|hill|seaHeight|landHeight|remapVal|easeIn|easeOut|quantVal|sdCircle|sdBox|sdRing|sdSeg|sminVal|sdfStroke|sdfFill)\s*\(/.test(
+      expr,
+    )
+  ) {
+    return 'float'
+  }
+  if (/^(?:vec4|layer\d+|over|column|[a-z]+Layer|textureLod|texture)\s*\(/.test(expr)) return 'vec4'
+  if (
+    /^(?:vec3|pal|loopPal|mosaic|hall|caldarium|garden|oculus|hueTurn|rayDirection|sunDirection|airColor|worldSky|slopeNoise)\s*\(/.test(
+      expr,
+    )
+  ) {
+    return 'vec3'
+  }
+  if (/^(?:vec2|hash22|kaleid|swirl|warpBy|tileBy|pixelBy|bulbDistance|spongeDistance)\s*\(/.test(expr)) return 'vec2'
+  if (/^[A-Za-z_][A-Za-z0-9_.]*\.(?:rgba|xyzw)\b/.test(expr)) return 'vec4'
+  if (/^[A-Za-z_][A-Za-z0-9_.]*\.(?:rgb|xyz)\b/.test(expr)) return 'vec3'
+  if (/^[A-Za-z_][A-Za-z0-9_.]*\.(?:xy|xz|yz)\b/.test(expr)) return 'vec2'
+  if (/^(?:int\s*\(|-?\d+$)/.test(expr)) return 'int'
+  if (/^uint\s*\(/.test(expr)) return 'uint'
+  if (/^(?:true|false|bool\s*\()/.test(expr)) return 'bool'
+  return 'float'
+}
+
+/** Splits a balanced `select(f, t, cond)` call into GLSL `((cond) ? (t) : (f))`. */
+function rewriteSelectCalls(source: string): string {
+  let out = source
+  while (true) {
+    const match = /\bselect\s*\(/.exec(out)
+    if (!match) return out
+    const start = match.index
+    const open = start + match[0].length - 1
+    let depth = 1
+    let partStart = open + 1
+    const parts: string[] = []
+    let end = -1
+    for (let i = open + 1; i < out.length; i++) {
+      const ch = out[i]
+      if (ch === '(') depth++
+      else if (ch === ')') {
+        depth--
+        if (depth === 0) {
+          parts.push(out.slice(partStart, i).trim())
+          end = i
+          break
+        }
+      } else if (ch === ',' && depth === 1) {
+        parts.push(out.slice(partStart, i).trim())
+        partStart = i + 1
+      }
+    }
+    if (end < 0 || parts.length !== 3) return out
+    const replacement = `((${parts[2]}) ? (${parts[1]}) : (${parts[0]}))`
+    out = out.slice(0, start) + replacement + out.slice(end + 1)
+  }
+}
+
+/**
+ * Translates WGSL-only layer plugin bodies (for external plugins such as `rings` that do not branch on `c.target`)
+ * into valid GLSL ES 3.00. Built-in target-aware layers pass through untouched.
+ */
+function wgslBodyToGlsl(body: string): string {
+  if (!WGSL_ONLY_TOKEN.test(body)) return body
+  let out = rewriteSelectCalls(body)
+  out = out
+    .replace(/\bvec2f\b/g, 'vec2')
+    .replace(/\bvec3f\b/g, 'vec3')
+    .replace(/\bvec4f\b/g, 'vec4')
+    .replace(/\bvec2i\b/g, 'ivec2')
+    .replace(/\bvec3i\b/g, 'ivec3')
+    .replace(/\bvec4i\b/g, 'ivec4')
+    .replace(/\bvec2u\b/g, 'uvec2')
+    .replace(/\bvec3u\b/g, 'uvec3')
+    .replace(/\bvec4u\b/g, 'uvec4')
+    .replace(/\bmat2x2f\b/g, 'mat2')
+    .replace(/\bf32\s*\(/g, 'float(')
+    .replace(/\bi32\s*\(/g, 'int(')
+    .replace(/\bu32\s*\(/g, 'uint(')
+    .replace(/\batan2\s*\(/g, 'atan(')
+    .replace(
+      /\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([A-Za-z0-9_]+)\b/g,
+      (_m, name: string, wgslType: string) => `${WGSL_TYPE_TO_GLSL[wgslType] ?? wgslType} ${name}`,
+    )
+    .replace(
+      /\b(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*([^;]+);/g,
+      (_m, name: string, expr: string) => `${inferGlslType(expr)} ${name} = ${expr};`,
+    )
+  return out
+}
+
 class Compiler {
   readonly functions: string[] = []
   /** The entries that are open now, to find an entry that names itself. */
@@ -128,6 +255,7 @@ class Compiler {
   readonly models: ModelUse[] = []
   readonly videos: VideoUse[] = []
   readonly texts: TextUse[] = []
+  readonly target: ShaderTarget
 
   private readonly scape: Scape
   private readonly slots: string[]
@@ -137,12 +265,19 @@ class Compiler {
   private steps = 0
   /** What `usesPlace` found for an entry, by its name: the least depth with the answer yes, the most with no. */
   private readonly places = new Map<string, { yes?: number; no?: number }>()
-  constructor(scape: Scape, slots: string[], images: string[], options: CompileOptions = {}) {
+  constructor(
+    scape: Scape,
+    slots: string[],
+    images: string[],
+    options: CompileOptions = {},
+    target: ShaderTarget = 'wgsl',
+  ) {
     this.scape = scape
     this.slots = slots
     this.images = images
     this.lookup = scape.lookup
     this.tolerant = options.missing === 'empty'
+    this.target = target
   }
 
   private step(): void {
@@ -152,7 +287,7 @@ class Compiler {
   /** A layer that draws nothing, in the place of a thing that is not here. */
   private empty(what: string): string {
     if (!this.missing.includes(what)) this.missing.push(what)
-    return this.emit('return vec4f(0.0);')
+    return this.emit(this.target === 'glsl' ? 'return vec4(0.0);' : 'return vec4f(0.0);')
   }
 
   /** The texture of an image entry. An image keeps its texture from one picture to the next. */
@@ -269,7 +404,11 @@ class Compiler {
   private emit(body: string): string {
     if (this.functions.length >= MAX_LAYERS) throw new LispError('The picture has too many layers.')
     const name = `layer${this.functions.length}`
-    this.functions.push(`fn ${name}(p: vec2f) -> vec4f {\n  ${body}\n}`)
+    if (this.target === 'glsl') {
+      this.functions.push(`vec4 ${name}(vec2 p) {\n  ${body}\n}`)
+    } else {
+      this.functions.push(`fn ${name}(p: vec2f) -> vec4f {\n  ${body}\n}`)
+    }
     return name
   }
 
@@ -290,13 +429,14 @@ class Compiler {
     )
   }
 
-  /** WGSL for a number, in a function that has the position `p`. */
+  /** Shader expression for a number, in a function that has the position `p`. */
   number(ast: Ast): string {
     this.step()
     if (typeof ast === 'number') return float(ast)
     if (isText(ast)) throw new LispError(`The text "${ast.text}" is not a number.`)
     if (typeof ast === 'string') {
-      const word = SIGNALS[ast] ?? PLACES[ast]
+      const places = this.target === 'glsl' ? GLSL_PLACES : PLACES
+      const word = SIGNALS[ast] ?? places[ast]
       if (word) return word
       const constant = CONSTANTS[ast]
       if (constant !== undefined) return float(constant)
@@ -311,7 +451,8 @@ class Compiler {
     if (!op) throw new LispError(`"${typeof head === 'string' ? head : '(...)'}" is not a number function.`)
     if (rest.length < op.min || rest.length > op.max)
       throw new LispError(`"${head}" has the wrong number of arguments.`)
-    return op.wgsl(...rest.map((item) => this.number(item)))
+    const args = rest.map((item) => this.number(item))
+    return this.target === 'glsl' ? op.glsl(...args) : op.wgsl(...args)
   }
 
   /** The value of another entry. The browser sends it on each frame, so it can follow the music. */
@@ -379,7 +520,10 @@ class Compiler {
       }
     }
     // A number where a layer must be: a shade of the palette.
-    if (this.isNumber(ast)) return this.emit(`return vec4f(pal(${this.number(ast)}), 1.0);`)
+    if (this.isNumber(ast)) {
+      const vec = this.target === 'glsl' ? 'vec4' : 'vec4f'
+      return this.emit(`return ${vec}(pal(${this.number(ast)}), 1.0);`)
+    }
     if (!isList(ast) || typeof ast[0] !== 'string')
       throw new LispError('A layer must be a list that starts with a name.')
     const form = LAYERS[ast[0]]
@@ -391,11 +535,11 @@ class Compiler {
       if (this.tolerant && error instanceof Missing) return this.empty(error.what)
       throw error
     }
-    return this.emit(body)
+    return this.emit(this.target === 'glsl' ? wgslBodyToGlsl(body) : body)
   }
 }
 
-export type LayerCompiler = Pick<Compiler, 'number' | 'layer' | 'texture' | 'model' | 'video' | 'text'>
+export type LayerCompiler = Pick<Compiler, 'target' | 'number' | 'layer' | 'texture' | 'model' | 'video' | 'text'>
 
 export const LAYER_NAMES: readonly string[] = Object.keys(LAYERS)
 
@@ -411,11 +555,36 @@ export function compilePicture(
   images: string[],
   options: CompileOptions = {},
 ): Picture {
-  const compiler = new Compiler(scape, slots, images, options)
+  const compiler = new Compiler(scape, slots, images, options, 'wgsl')
   const top = compiler.layer(root)
   const wgsl = [...compiler.functions, `fn root(p: vec2f) -> vec3f {\n  return ${top}(p).rgb;\n}`].join('\n\n')
   return {
     wgsl,
+    slots,
+    images,
+    models: compiler.models,
+    videos: compiler.videos,
+    texts: compiler.texts,
+    missing: compiler.missing,
+  }
+}
+
+/**
+ * Compiles the picture into GLSL ES 3.00 (`#version 300 es`) for WebGL 2 fallback playback.
+ * Shares 100% of AST validation, slot allocation, media extraction, and fault handling with `compilePicture`.
+ */
+export function compilePictureGlsl(
+  root: Ast,
+  scape: Scape,
+  slots: string[],
+  images: string[],
+  options: CompileOptions = {},
+): GlslPicture {
+  const compiler = new Compiler(scape, slots, images, options, 'glsl')
+  const top = compiler.layer(root)
+  const glsl = [...compiler.functions, `vec3 root(vec2 p) {\n  return ${top}(p).rgb;\n}`].join('\n\n')
+  return {
+    glsl,
     slots,
     images,
     models: compiler.models,

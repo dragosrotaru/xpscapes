@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { LAYERS, VOICES } from '../index.ts'
 import { check as checkGrammar } from '../../scape-core/src/modules/grammar/_domain/grammar.ts'
-import { compilePicture, type Scape } from '../../scape-core/src/modules/lisp/_domain/compile.ts'
+import { compilePicture, compilePictureGlsl, type Scape } from '../../scape-core/src/modules/lisp/_domain/compile.ts'
 import { CONSTANTS, OPS, PLACES, SIGNALS } from '../../scape-core/src/modules/lisp/_domain/ops.ts'
 import { LispError, parse } from '../../scape-core/src/modules/lisp/_domain/parse.ts'
 import { playerProfile, usage } from '../../scape-core/src/modules/scape/_domain/capabilities.ts'
@@ -12,6 +12,7 @@ import { layerDefaults } from './defaults.ts'
 import { layers } from './index.ts'
 
 const LIB_WGSL = readFileSync(join(import.meta.dirname, 'lib.wgsl'), 'utf8')
+const LIB_GLSL = readFileSync(join(import.meta.dirname, 'lib.glsl'), 'utf8')
 const POST_WGSL = readFileSync(join(import.meta.dirname, '../../../apps/player/src/modules/visual/post.wgsl'), 'utf8')
 
 const EMPTY_SCAPE: Scape = {
@@ -186,6 +187,58 @@ describe('procedural GPU visual layers (particles, stars, ribbons, grid)', () =>
     ])
     for (const ident of declared) {
       expect(reserved.has(ident)).toBe(false)
+    }
+  })
+
+  it('keeps lib.glsl in strict GLSL ES 3.00 parity with lib.wgsl and compiles procedural layers cleanly', () => {
+    expect(LIB_GLSL.startsWith('#version 300 es\n')).toBe(true)
+    expect(LIB_GLSL).toContain('precision highp float;')
+    expect(LIB_GLSL).toContain('precision highp sampler2DArray;')
+    expect(isBalanced(LIB_GLSL)).toBe(true)
+
+    // UBO field order and names match WGSL struct U identically.
+    const uboMatch = LIB_GLSL.match(/layout\(std140\)\s+uniform\s+U\s*\{([\s\S]*?)\}\s*u;/)
+    expect(uboMatch).not.toBeNull()
+    const fields = uboMatch![1]!
+      .split('\n')
+      .map((line) => line.replace(/\/\/.*$/, '').trim())
+      .filter(Boolean)
+      .map((line) => line.replace(/^vec4\s+/, '').replace(/(?:\[\d+\])?;$/, ''))
+    expect(fields).toEqual([
+      'res_time',
+      'beat',
+      'hits',
+      'tones',
+      'levels',
+      'trail',
+      'look',
+      'fx',
+      'col0',
+      'col1',
+      'col2',
+      'col3',
+      'k',
+      'img',
+      'change',
+    ])
+
+    // Zero WGSL-only tokens or trailing commas in lib.glsl.
+    const stripped = LIB_GLSL.split('\n')
+      .map((line) => line.replace(/\/\/.*$/, ''))
+      .join('\n')
+    expect(stripped).not.toMatch(/\b(?:vec[234][fiu]|mat2x2f|fn|let|var|select|atan2|textureSample(?:Level)?)\b/)
+    expect(stripped).not.toMatch(/\b(?:f32|i32|u32)\s*\(/)
+    expect(stripped).not.toContain('->')
+    expect(stripped).not.toMatch(/,\s*\)/)
+    expect(stripped).not.toMatch(/\b(?:fwidth|dFdx|dFdy)\b/)
+
+    // Procedural layers compile identically to GLSL ES 3.00.
+    for (const name of PROCEDURAL_LAYERS) {
+      const pic = compilePictureGlsl(parse(`(${name})`), EMPTY_SCAPE, [], [])
+      expect(pic.missing).toEqual([])
+      expect(pic.glsl).toContain(`${name}Layer(p,`)
+      expect(pic.glsl).toContain('vec3 root(vec2 p)')
+      expect(isBalanced(`${LIB_GLSL}\n${pic.glsl}`)).toBe(true)
     }
   })
 })
