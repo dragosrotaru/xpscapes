@@ -35,10 +35,37 @@ const ENV: NodeJS.ProcessEnv = {
 let made = 0
 const fresh = (name: string) => join(base, String(++made) + '-' + name)
 
+// A synchronous Git call has a time limit: a Git that stops ends the test, not the whole run of the tests.
+const GIT_LIMIT_MS = 120000
+// An input larger than this goes to Git from a file, not through a pipe. A synchronous write of many MiB into the
+// pipe of Git once waited without end, with Git idle.
+const PIPE_INPUT_MAX = 64 * 1024
+
 function git(cwd: string, args: readonly string[], input?: string): string {
-  const result = spawnSync('git', args, { cwd, env: ENV, input })
-  if (result.status !== 0) throw new Error('git ' + args.join(' ') + ': ' + String(result.stderr))
-  return result.stdout.toString('latin1').trim()
+  const file = input !== undefined && Buffer.byteLength(input) > PIPE_INPUT_MAX ? fresh('git-input') : undefined
+  let fd: number | undefined
+  try {
+    if (file) {
+      writeFileSync(file, input!)
+      fd = openSync(file, 'r')
+    }
+    const result = spawnSync('git', args, {
+      cwd,
+      env: ENV,
+      timeout: GIT_LIMIT_MS,
+      killSignal: 'SIGKILL',
+      ...(fd === undefined ? { input } : { stdio: [fd, 'pipe', 'pipe'] }),
+    })
+    if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT')
+      throw new Error(
+        'git ' + args[0] + ': no answer in ' + String(GIT_LIMIT_MS / 1000) + ' s (the time limit ended it)',
+      )
+    if (result.status !== 0) throw new Error('git ' + args.join(' ') + ': ' + String(result.stderr))
+    return result.stdout.toString('latin1').trim()
+  } finally {
+    if (fd !== undefined) closeSync(fd)
+    if (file) rmSync(file, { force: true })
+  }
 }
 
 /** A repository with one commit whose `.git/config` is a FIFO: each Git call in it waits for a writer. */

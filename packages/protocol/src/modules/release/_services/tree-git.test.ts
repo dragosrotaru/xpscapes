@@ -48,10 +48,46 @@ const ENV: NodeJS.ProcessEnv = {
 let made = 0
 const fresh = (name: string) => join(base, String(++made) + '-' + name)
 
-function git(cwd: string, args: readonly string[], input?: string | Buffer, env: NodeJS.ProcessEnv = ENV): string {
-  const result = spawnSync('git', args, { cwd, env, input, maxBuffer: 64 * 1024 * 1024 })
-  if (result.status !== 0) throw new Error('git ' + args.join(' ') + ': ' + String(result.stderr))
-  return result.stdout.toString('latin1').trim()
+// A synchronous Git call has a time limit: a Git that stops ends the test, not the whole run of the tests.
+const GIT_LIMIT_MS = 120000
+// An input larger than this goes to Git from a file, not through a pipe. A synchronous write of many MiB into the
+// pipe of Git once waited without end, with Git idle.
+const PIPE_INPUT_MAX = 64 * 1024
+// The same limit for a direct call of Git that reads its output without the helper.
+const LIMIT = { timeout: GIT_LIMIT_MS, killSignal: 'SIGKILL' } as const
+let inputs = 0
+
+function git(
+  cwd: string,
+  args: readonly string[],
+  input?: string | Buffer,
+  env: NodeJS.ProcessEnv = ENV,
+  limitMs: number = GIT_LIMIT_MS,
+): string {
+  const size = typeof input === 'string' ? Buffer.byteLength(input) : (input?.length ?? 0)
+  const file = size > PIPE_INPUT_MAX ? join(base, 'git-input-' + String(++inputs)) : undefined
+  let fd: number | undefined
+  try {
+    if (file) {
+      writeFileSync(file, input!)
+      fd = openSync(file, 'r')
+    }
+    const result = spawnSync('git', args, {
+      cwd,
+      env,
+      maxBuffer: 64 * 1024 * 1024,
+      timeout: limitMs,
+      killSignal: 'SIGKILL',
+      ...(fd === undefined ? { input } : { stdio: [fd, 'pipe', 'pipe'] }),
+    })
+    if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT')
+      throw new Error('git ' + args[0] + ': no answer in ' + String(limitMs / 1000) + ' s (the time limit ended it)')
+    if (result.status !== 0) throw new Error('git ' + args.join(' ') + ': ' + String(result.stderr))
+    return result.stdout.toString('latin1').trim()
+  } finally {
+    if (fd !== undefined) closeSync(fd)
+    if (file) rmSync(file, { force: true })
+  }
 }
 
 function init(name: string, format: 'sha1' | 'sha256' = 'sha1'): string {
@@ -212,7 +248,7 @@ describe('readWorkTree and readBareRepository', { timeout: 120000 }, () => {
       for (let i = 0; i < walk.count; i++) {
         // The raw bytes that Git stores for the entry: the content of a file, the target of a link.
         const id = Buffer.from(walk.id(i)).toString('hex')
-        const stored = spawnSync('git', ['cat-file', 'blob', id], { cwd: repo, env: ENV }).stdout
+        const stored = spawnSync('git', ['cat-file', 'blob', id], { cwd: repo, env: ENV, ...LIMIT }).stdout
         expect(stored.toString()).toBe(bytes[i])
         expect(Buffer.from(walk.sha256(i)).toString('hex')).toBe(createHash('sha256').update(stored).digest('hex'))
       }
@@ -314,7 +350,7 @@ describe('readWorkTree and readBareRepository', { timeout: 120000 }, () => {
       repo,
       inner,
       'tree',
-      Buffer.from(spawnSync('git', ['cat-file', 'tree', other], { cwd: repo, env: ENV }).stdout),
+      Buffer.from(spawnSync('git', ['cat-file', 'tree', other], { cwd: repo, env: ENV, ...LIMIT }).stdout),
     )
     expect((await refused(readWorkTree(repo, 'HEAD'), 'changed')).detail).toBe('d')
 
@@ -322,7 +358,9 @@ describe('readWorkTree and readBareRepository', { timeout: 120000 }, () => {
     git(base, ['init', '-q', '-b', 'main', third])
     const real = commit(third, exampleTree(third))
     const elsewhere = tree(third, [['100644', 'z', blob(third, 'z\n')]])
-    const body = spawnSync('git', ['cat-file', 'commit', real], { cwd: third, env: ENV }).stdout.toString('latin1')
+    const body = spawnSync('git', ['cat-file', 'commit', real], { cwd: third, env: ENV, ...LIMIT }).stdout.toString(
+      'latin1',
+    )
     forge(third, real, 'commit', Buffer.from(body.replace(/^tree [0-9a-f]+/, 'tree ' + elsewhere), 'latin1'))
     expect((await refused(readWorkTree(third, real), 'changed')).detail).toBe('commit ' + real)
     expect(id).toMatch(/^[0-9a-f]{40}$/)
@@ -513,7 +551,7 @@ describe('readWorkTree and readBareRepository', { timeout: 120000 }, () => {
     markerScript(bin, 'git-remote-xmarker', marker)
     git(partial, ['config', 'remote.origin.url', 'xmarker::nowhere'])
     // The helper runs when Git fetches without the options of the reader.
-    spawnSync('git', ['fetch', 'origin'], { cwd: partial, env: { ...ENV, PATH: bin + ':' + PATH } })
+    spawnSync('git', ['fetch', 'origin'], { cwd: partial, env: { ...ENV, PATH: bin + ':' + PATH }, ...LIMIT })
     expect(existsSync(marker)).toBe(true)
     rmSync(marker)
     await withEnv({ PATH: bin + ':' + PATH }, async () => {
@@ -679,7 +717,8 @@ describe('readWorkTree and readBareRepository', { timeout: 120000 }, () => {
       const name = 'a-file-with-a-long-name-for-the-memory-test-' + String(i).padStart(6, '0') + '-of-the-scape.txt'
       lines.push('M 100644 :' + (i + 1) + ' ' + folder + '/' + name)
     }
-    git(repo, ['fast-import', '--quiet'], lines.join('\n') + '\n')
+    // About 10 MiB of input for 100 000 objects: the limit of the test itself, not the 120 s of one call.
+    git(repo, ['fast-import', '--quiet'], lines.join('\n') + '\n', ENV, 600000)
     const { result, growth } = await rssGrowth(() => readWorkTree(repo, 'HEAD'))
     expect(result.entries).toBe(count)
     expect(growth).toBeLessThan(256 * MiB)
@@ -692,7 +731,7 @@ describe('readWorkTree and readBareRepository', { timeout: 120000 }, () => {
     const chunk = Buffer.alloc(MiB, 0x61)
     for (let i = 0; i < 300; i++) writeSync(fd, chunk)
     closeSync(fd)
-    const big = git(repo, ['hash-object', '-w', file])
+    const big = git(repo, ['hash-object', '-w', file], undefined, ENV, 300000)
     rmSync(file)
     commit(repo, tree(repo, [['100644', 'big.bin', big]]))
     const { result, growth } = await rssGrowth(() => readWorkTree(repo, 'HEAD'))

@@ -57,10 +57,46 @@ const ENV: NodeJS.ProcessEnv = {
 let made = 0
 const fresh = (name: string) => join(base, String(++made) + '-' + name)
 
-function git(cwd: string, args: readonly string[], input?: string | Buffer, env: NodeJS.ProcessEnv = ENV): string {
-  const result = spawnSync('git', args, { cwd, env, input, maxBuffer: 64 * MiB })
-  if (result.status !== 0) throw new Error('git ' + args.join(' ') + ': ' + String(result.stderr))
-  return result.stdout.toString('latin1').trim()
+// A synchronous Git call has a time limit: a Git that stops ends the test, not the whole run of the tests.
+const GIT_LIMIT_MS = 120000
+// An input larger than this goes to Git from a file, not through a pipe. A synchronous write of 8 MiB into the pipe
+// of Git once waited without end, with Git idle.
+const PIPE_INPUT_MAX = 64 * 1024
+// The same limit for a direct call of Git that reads its output without the helper.
+const LIMIT = { timeout: GIT_LIMIT_MS, killSignal: 'SIGKILL' } as const
+let inputs = 0
+
+function git(
+  cwd: string,
+  args: readonly string[],
+  input?: string | Buffer,
+  env: NodeJS.ProcessEnv = ENV,
+  limitMs: number = GIT_LIMIT_MS,
+): string {
+  const size = typeof input === 'string' ? Buffer.byteLength(input) : (input?.length ?? 0)
+  const file = size > PIPE_INPUT_MAX ? join(base, 'git-input-' + String(++inputs)) : undefined
+  let fd: number | undefined
+  try {
+    if (file) {
+      writeFileSync(file, input!)
+      fd = openSync(file, 'r')
+    }
+    const result = spawnSync('git', args, {
+      cwd,
+      env,
+      maxBuffer: 64 * MiB,
+      timeout: limitMs,
+      killSignal: 'SIGKILL',
+      ...(fd === undefined ? { input } : { stdio: [fd, 'pipe', 'pipe'] }),
+    })
+    if ((result.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT')
+      throw new Error('git ' + args[0] + ': no answer in ' + String(limitMs / 1000) + ' s (the time limit ended it)')
+    if (result.status !== 0) throw new Error('git ' + args.join(' ') + ': ' + String(result.stderr))
+    return result.stdout.toString('latin1').trim()
+  } finally {
+    if (fd !== undefined) closeSync(fd)
+    if (file) rmSync(file, { force: true })
+  }
 }
 
 function init(name: string, format: 'sha1' | 'sha256' = 'sha1'): string {
@@ -442,7 +478,7 @@ describe('attacks on the Git reader', { timeout: 180000 }, () => {
     expect((await readWorkTree(repo, id)).tree).toBe(good)
 
     swapInPack(repo, sa, sb)
-    const shown = spawnSync('git', ['cat-file', 'tree', sa], { cwd: repo, env: ENV }).stdout
+    const shown = spawnSync('git', ['cat-file', 'tree', sa], { cwd: repo, env: ENV, ...LIMIT }).stdout
     expect(shown.includes(Buffer.from(b, 'hex'))).toBe(true)
     expect((await refused(readWorkTree(repo, id), 'changed')).detail).toBe('sa')
     swapInPack(repo, sa, sb)
