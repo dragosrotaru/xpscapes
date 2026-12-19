@@ -71,7 +71,7 @@ describe('node tooling/cli/build.ts', () => {
     expect(first.stdout).toContain(sha256)
   })
 
-  it('describes its archive as the artifact entry of a software release: cliArtifact of the index (S6)', () => {
+  it('describes its archive as the artifact entry of a software release: cliArtifact of the index', () => {
     // The index that the command wrote and the entry of a signed software release must never differ.
     const index = JSON.parse(readFileSync(join(out, 'xpscapes-cli.json'), 'utf8')) as Parameters<typeof cliArtifact>[0]
     const artifact = cliArtifact(index)

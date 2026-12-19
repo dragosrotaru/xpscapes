@@ -49,7 +49,7 @@ async function world() {
   return { A, C, first, s1, Z, junk }
 }
 
-describe('junk cannot crowd out an anchored offered change (T3)', () => {
+describe('junk cannot crowd out an anchored offered change (the priority of mergeTrust)', () => {
   it(
     'takes Z when a stranger anchors 64 junk changes in their own log',
     async () => {

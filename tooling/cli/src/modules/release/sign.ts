@@ -10,7 +10,6 @@ import {
   decodeRecord,
   encodeRelease,
   firstSteps,
-  keptChains,
   readWorkTree,
   recordId,
   releaseFields,
@@ -42,7 +41,7 @@ import { report } from '../shared/_services/io.ts'
 import { FRESHNESS, acceptedFreshness, claimProblem, describe, nextRelease, suitesOf } from './_domain/release.ts'
 import { proofFromJson, proofToJson, type Proof } from './_schemas/proof.ts'
 import { listChanges, markRelease } from './_services/changes.ts'
-import { laterProofs } from './_services/later.ts'
+import { laterProofs, withLater } from './_services/later.ts'
 import { SourceFailure, dirtyText, readSource, readerText, topProblem } from './_services/source.ts'
 import { alone, appliedStep, approvers, ownerLogs } from './_services/trust.ts'
 
@@ -230,18 +229,6 @@ function fieldsOf(steps: readonly Step[], checkpoint: WalkCheckpoint | undefined
     return releaseFields(steps, checkpoint ?? null)
   } catch (error) {
     throw new Failure(reason(error))
-  }
-}
-
-/**
- * The chains of scape-core from a release to each kept release among the proof texts. More chains than scape-core
- * takes is a plain refusal: nothing signs.
- */
-async function keptOf(bytes: Uint8Array, texts: readonly string[], kept: readonly string[]) {
-  try {
-    return await keptChains(bytes, texts, kept)
-  } catch (error) {
-    throw new Failure(`${plain(reason(error), 300)} Move the proofs that do not belong out of the folder.`)
   }
 }
 
@@ -493,25 +480,18 @@ async function countersign(args: Args, env: Env): Promise<number> {
   const saved = folder.checkpoint
   const checkpoint = saved && { id: saved.id, sequence: saved.sequence, rotation: saved.rotation }
   const plainOptions = { logs: states, steps, ...(checkpoint ? { checkpoint } : {}), expected: { manifest } }
-  let options: Parameters<typeof verifyRelease>[2] = plainOptions
-  let before = await verifyRelease(proof.bytes, proof.signatures, { ...options, steps: alone(steps) })
   // The releases after this one in the folder of the proof: a removal of a device that keeps a later release
-  // keeps this one too. Only an `invalid` answer can change, so only then the command tries each chain.
-  // `keptChains` of scape-core is the one walk of the chains (S1); this command only reads the proof files.
-  if (before.status === 'invalid')
-    for (const chain of await keptOf(
-      proof.bytes,
-      await laterProofs(proofFile, proof.bytes),
-      [...states.values()].flatMap((state) => state.entries.flatMap((item) => item.entry.retain)),
-    )) {
-      const later = chain.map((item) => item.bytes)
-      const tried = await verifyRelease(proof.bytes, proof.signatures, { ...plainOptions, steps: alone(steps), later })
-      if (tried.status === 'verified') {
-        before = tried
-        options = { ...plainOptions, later }
-        break
-      }
-    }
+  // keeps this one too, and a later release can make a second owner of a shared device key complete. The rule of
+  // `openRelease` decides which check gives the answer; this command only reads the proof files.
+  const texts = await laterProofs(proofFile, proof.bytes)
+  const { answer: before, later } = await withLater(proof.bytes, proof.signatures, states, texts, (chain) =>
+    verifyRelease(proof.bytes, proof.signatures, {
+      ...plainOptions,
+      steps: alone(steps),
+      ...(chain ? { later: chain } : {}),
+    }),
+  )
+  const options: Parameters<typeof verifyRelease>[2] = later ? { ...plainOptions, later } : plainOptions
   // A `cannot-verify` answer is no approval: the person gets what is missing first, then approves.
   if (before.status === 'cannot-verify')
     throw new Failure(`This computer cannot check this release: ${before.reason} Do not approve it yet.`, EXIT.unknown)
@@ -578,7 +558,19 @@ async function countersign(args: Args, env: Env): Promise<number> {
     throw new Failure(`Your approval does not pass its own check: ${own.reason}. Nothing was written.`)
   const signatures = [...proof.signatures.filter((signature) => signature.person !== me), ...mine]
   const approved = await approvers(proof.bytes, signatures, options)
-  const complete = approved.length >= policy.threshold
+  // The whole approval is the answer of `openRelease` for the new proof in its folder. Each owner checked alone
+  // cannot see a device key that two complete owners share: then the key counts for none, and the new proof
+  // would approve less than the count says.
+  const whole = (
+    await withLater(proof.bytes, signatures, states, texts, (chain) =>
+      verifyRelease(proof.bytes, signatures, { ...plainOptions, ...(chain ? { later: chain } : {}) }),
+    )
+  ).answer
+  const complete = whole.status === 'verified'
+  if (!complete && approved.length >= policy.threshold)
+    throw new Failure(
+      `Your approval does not pass its own check: ${(whole.reason ?? whole.status).replace(/\.$/, '')}. Nothing was written.`,
+    )
   // The new file holds each approval of the old one and yours: nothing is lost by the replacement.
   writeWhole(proofFile, jsonText(proofToJson({ bytes: proof.bytes, signatures })), 0o644)
   report(

@@ -20,6 +20,7 @@ import { findSshKeygen, signChecked } from '../identity/_services/signer.ts'
 import { ownersFileToJson } from '../owners/_schemas/owners-file.ts'
 import { openFolder, walkExit, warnForked, type OwnersFolder } from '../owners/_services/folder.ts'
 import { needLines, pathPersons } from '../release/_domain/release.ts'
+import { laterProofs, withLater } from '../release/_services/later.ts'
 import { ownRepository } from '../release/_services/source.ts'
 import { shownNeeds } from '../release/_services/walk.ts'
 import { proofFromJson, proofToJson, type Proof, type ProofJson } from '../release/_schemas/proof.ts'
@@ -85,6 +86,8 @@ type Local = {
    * logs.json and the owners files.
    */
   logs: ReadonlyMap<string, LogState>
+  /** The proof texts of the later releases in the folder of the proof (`laterProofs`). */
+  later: string[]
   /** The steps of the walk from the first policy, and the trust of the folder. */
   steps: Step[]
   /** The steps from the first policy to the step of the release. */
@@ -144,15 +147,21 @@ async function checkLocal(env: Env, packageFile: string, proofFile: string): Pro
   const logs = folder.trust.logs
   const saved = folder.checkpoint
   const checkpoint = saved && { id: saved.id, sequence: saved.sequence, rotation: saved.rotation }
-  const check = await verifyRelease(proof.bytes, proof.signatures, {
-    logs,
-    steps,
-    ...(checkpoint ? { checkpoint } : {}),
-    expected: { manifest, project: project.project, branch: project.branch },
-    pending: walk.pending,
-    candidates: walk.candidates,
-    records: folder.trust.records,
-  })
+  // The proofs of the later releases in the folder of the proof: the rule of `openRelease` decides which check
+  // gives the answer, so the local check gives the answer of `xpscapes verify` for the same folder.
+  const later = await laterProofs(proofPath, proof.bytes)
+  const { answer: check } = await withLater(proof.bytes, proof.signatures, logs, later, (chain) =>
+    verifyRelease(proof.bytes, proof.signatures, {
+      logs,
+      steps,
+      ...(checkpoint ? { checkpoint } : {}),
+      expected: { manifest, project: project.project, branch: project.branch },
+      pending: walk.pending,
+      candidates: walk.candidates,
+      records: folder.trust.records,
+      ...(chain ? { later: chain } : {}),
+    }),
+  )
   if (check.status !== 'verified' || !check.id) {
     // The next step depends on what is missing: a key log, an approval, or a new release.
     const next =
@@ -199,6 +208,7 @@ async function checkLocal(env: Env, packageFile: string, proofFile: string): Pro
     id: check.id,
     claim,
     logs,
+    later,
     steps,
     path: steps.slice(0, steps.findIndex((one) => one.policy.id === check.policy!.id) + 1),
     folder,
@@ -511,11 +521,14 @@ async function confirm(node: NodeClient, local: Local): Promise<Addresses> {
   const stored = await node.storedProof(addresses.proofUrl)
   if (toBase64(stored.bytes) !== toBase64(local.proof.bytes))
     throw new Failure(`The node serves another proof for the release ${local.id}. Do not trust this node.`)
-  const check = await verifyRelease(stored.bytes, stored.signatures, {
-    logs: local.logs,
-    steps: local.steps,
-    expected: { manifest: local.manifest },
-  })
+  const { answer: check } = await withLater(stored.bytes, stored.signatures, local.logs, local.later, (chain) =>
+    verifyRelease(stored.bytes, stored.signatures, {
+      logs: local.logs,
+      steps: local.steps,
+      expected: { manifest: local.manifest },
+      ...(chain ? { later: chain } : {}),
+    }),
+  )
   if (check.status !== 'verified')
     throw new Failure(
       `The node serves a proof for the release ${local.id} that does not pass the check of this computer: ` +

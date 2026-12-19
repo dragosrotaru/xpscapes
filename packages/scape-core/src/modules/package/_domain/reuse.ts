@@ -133,7 +133,8 @@ export function parseReference(bytes: Uint8Array): Reference {
   if (bytes.byteLength > MAX_REFERENCE) throw Error('The record is larger than 16 KiB.')
   let value: unknown
   try {
-    value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+    // The record has one exact form: the decoder keeps a byte-order mark, and JSON refuses it.
+    value = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes))
   } catch {
     throw Error('The record is not UTF-8 JSON.')
   }

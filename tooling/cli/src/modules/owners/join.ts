@@ -60,7 +60,7 @@ export const join: Command = async (argv, env) => {
   const identity = opened.identity!
   const me = identity.config.person
   const given = await readGiven(env, opened, args.positionals[0]!)
-  // A file outside releases/ OFFERS its key logs and its record for this run (S10).
+  // A file outside releases/ OFFERS its key logs and its record for this run.
   const folder = await withGiven(env, opened, [given])
   warnForked(env, folder)
   if (given.decoded.kind !== 'change') refuse(REFUSE.notNewOwner())

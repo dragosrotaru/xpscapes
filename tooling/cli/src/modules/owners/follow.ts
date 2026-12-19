@@ -80,7 +80,7 @@ export const follow: Command = async (argv, env) => {
   if (version === undefined) refuse(REFUSE.noConflict())
   const trustPicks = folder.trust.trustFollow
   const all = [...new Set([...mine, ...trustPicks])]
-  // The walk without a pick at this version. One version can hold two picks (R6): one that ends a conflict of
+  // The walk without a pick at this version. One version can hold two picks: one that ends a conflict of
   // resolves, then one that ends a conflict of changes. A pick that answers an earlier stop of this version comes
   // back, one at a time, until the walk stops at the conflict of `id`. At most 16 picks.
   const picks = all.filter((pick) => versionOf(folder, pick) === version)

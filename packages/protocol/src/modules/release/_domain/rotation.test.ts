@@ -110,7 +110,7 @@ describe('the record of a change of owners', SLOW, async () => {
       { ...base, branch: 'x'.repeat(513) },
       { ...base, branch: [BRANCH] },
       { ...noCut, branch: BRANCH },
-      // A list `branches` in place of `branch` and the cut (R1), with 10 keys or with 12.
+      // A list `branches` in place of `branch` and the cut, with 10 keys or with 12: a change is for ONE branch.
       { ...without(noCut, 'branch'), branches: [{ branch: BRANCH, effectiveAfter: base.effectiveAfter, from: 13 }] },
       { ...without(base, 'branch'), branches: [BRANCH] },
       { ...base, effectiveAfter: null },
@@ -845,7 +845,7 @@ describe('followPolicy: the walk from the first policy', SLOW, async () => {
     ).toBe(X.id)
   })
 
-  it('refuses a key log that is not in the form of a verified log, never with a crash (R2)', async () => {
+  it('refuses a key log that is not in the form of a verified log, never with a crash (step 1 of the walk)', async () => {
     const { A, C, first, X } = await transfer()
     await A.anchor(X)
     const a = await A.state()
@@ -886,7 +886,7 @@ describe('followPolicy: the walk from the first policy', SLOW, async () => {
         expect(await walk(edit, person), `edit ${i} of ${person}`).toEqual({ status: 'invalid', reason })
   })
 
-  it('refuses a project or a branch that is not a name in the form NFC (R2)', async () => {
+  it('refuses a project or a branch that is not a name in the form NFC (step 1 of the walk)', async () => {
     const { A, C, first, X } = await transfer()
     await A.anchor(X)
     const logs = await logsOf(A, C)

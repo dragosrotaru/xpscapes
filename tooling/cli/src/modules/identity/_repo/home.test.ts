@@ -81,7 +81,7 @@ describe('the checkpoint (policy-change.md, The checkpoint of a reader)', () => 
     await checkpointAgrees(home, undefined, first, [])
     await checkpointAgrees(home, point(first.id, null), first, [])
     await expect(checkpointAgrees(home, point(next, null), first, [])).rejects.toThrow(text)
-    // S7: a damaged private file. The text names the file, and verify --reset does not apply to it.
+    // A damaged private file. The text names the file, and verify --reset does not apply to it.
     expect(text).toBe(
       `The checkpoint ${checkpointFile(home, P, B)} does not agree with the changes of owners. Move it away, ` +
         'then run xpscapes verify --accept on the last release that you trust.',

@@ -202,7 +202,7 @@ export const approve: Command = async (argv, env) => {
     const g = await readGiven(env, opened, arg)
     if (!given.some((item) => item.id === g.id)) given.push(g)
   }
-  // A file outside releases/ OFFERS its key logs and its record for this run (S10).
+  // A file outside releases/ OFFERS its key logs and its record for this run.
   const folder = await withGiven(env, opened, given)
   warnForked(env, folder)
   hold(folder, given)

@@ -3,7 +3,10 @@ import { FILE_TYPES, NAME, mediaKind, svgImage, type Media } from '../../scape/_
 import type { Snapshot } from '../../scape/_domain/source.ts'
 
 const codec = new TextEncoder()
+/** For the texts that a person wrote (`scape.pal`, the `.pal` files, `book.txt`): it removes a byte-order mark. */
 const utf8 = new TextDecoder('utf-8', { fatal: true })
+/** For the manifest, which has one exact form: it keeps a byte-order mark, so JSON refuses it. */
+const exact = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 const MAGIC = codec.encode('XPSCAPE1')
 const PREFIX = MAGIC.length + 4 + 32
 export const MAX_BYTES = 256 * 1024 * 1024
@@ -146,7 +149,7 @@ export async function unpack(data: Bytes, expected?: string) {
   const id = await digest(manifest)
   if (id !== hex(data.subarray(MAGIC.length + 4, PREFIX)) || (expected !== undefined && id !== expected))
     throw Error('Manifest digest mismatch.')
-  const raw = utf8.decode(manifest)
+  const raw = exact.decode(manifest)
   let entries: unknown
   try {
     entries = JSON.parse(raw)

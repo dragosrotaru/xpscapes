@@ -5,9 +5,15 @@ import {
   MAX_LATER_TOTAL,
   MAX_PROOF,
   MAX_RELEASE_BYTES,
+  checkWithLater,
   decodeRecord,
   recordId,
+  type LogState,
+  type ReleaseCheck,
+  type ReleaseSignature,
 } from '../../../deps.ts'
+import { Failure, reason } from '../../shared/_domain/failure.ts'
+import { plain } from '../../shared/_domain/plain.ts'
 import { readText } from '../../shared/_services/files.ts'
 import { proofFromJson } from '../_schemas/proof.ts'
 
@@ -96,4 +102,35 @@ export async function laterProofs(proofFile: string, bytes: Uint8Array): Promise
     texts.push(item.text)
   }
   return texts
+}
+
+/**
+ * The check of a release with the proofs of the later releases in the folder of its proof: the one rule of
+ * scape-core (`checkWithLater`) decides which check gives the answer, and `later` is the chain of that answer.
+ * Each command that checks a release in a folder (`sign --proof`, `publish`) uses it, so that it gives the answer
+ * of `openRelease`. More chains than scape-core takes is a plain refusal: nothing signs.
+ */
+export async function withLater(
+  bytes: Uint8Array,
+  signatures: readonly ReleaseSignature[],
+  logs: ReadonlyMap<string, LogState>,
+  texts: readonly string[],
+  check: (later?: Uint8Array[]) => Promise<ReleaseCheck>,
+): Promise<{ answer: ReleaseCheck; later?: Uint8Array[] }> {
+  // Only a limit of the chains gets the text about the folder: an error of a check goes on as it is.
+  let failed: { error: unknown } | undefined
+  try {
+    const { answer, chain } = await checkWithLater(bytes, signatures, logs, texts, async (kept) => {
+      try {
+        return await check(kept?.map((item) => item.bytes))
+      } catch (error) {
+        failed = { error }
+        throw error
+      }
+    })
+    return chain ? { answer, later: chain.map((item) => item.bytes) } : { answer }
+  } catch (error) {
+    if (failed) throw failed.error
+    throw new Failure(`${plain(reason(error), 300)} Move the proofs that do not belong out of the folder.`)
+  }
 }

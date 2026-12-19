@@ -29,7 +29,7 @@ function addContact(person: Person, log: readonly Signed[]): void {
   )
 }
 
-describe('junk changes that name many contacts (T3)', () => {
+describe('junk changes that name many contacts', () => {
   it('does not stop the reader when a node names 80 contacts in the next policies of junk changes', async () => {
     const A = await Person.make('A')
     const first = await firstPolicy([A], 1)

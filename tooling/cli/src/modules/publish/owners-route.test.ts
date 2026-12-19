@@ -77,7 +77,7 @@ const cost = (r: Rec) => toBase64(r.bytes).length + 3
 
 const stored = () => [...(node.repos.get('aurora')!.owners.get(B)?.keys() ?? [])].toSorted()
 
-describe('POST /owners of the stand-in node (S9)', () => {
+describe('POST /owners of the stand-in node', () => {
   it('stores a step and an approved candidate that needs only newer key logs, and answers 200 for a held record', async () => {
     const A = await Person.make('A')
     const C = await Person.make('C')
@@ -92,7 +92,7 @@ describe('POST /owners of the stand-in node (S9)', () => {
     })
     // Idempotent: a record that the node holds answers 200 before each other check.
     expect(await post(X.bytes, [])).toMatchObject({ status: 200, body: { id: X.id } })
-    // A change after X (2 of 2) that no owner approved yet: a proposal travels by Git, not through a node (T1).
+    // A change after X (2 of 2) that no owner approved yet: a proposal travels by Git, not through a node.
     const W = await change({ before: await stepOf(X), owners: [A, C, D], threshold: 1, from: 0 })
     expect(await post(W.bytes, [D.snap()])).toMatchObject({ status: 422, body: { error: NOT_APPROVED } })
     // A approves it: a candidate whose second approval needs only a newer key log of C.
@@ -104,7 +104,7 @@ describe('POST /owners of the stand-in node (S9)', () => {
     expect(stored()).toEqual([X.id, W.id].toSorted())
   })
 
-  it('stores none of 100 junk changes of a stranger, and stores a change that one owner approved with its slot (T1)', async () => {
+  it('stores none of 100 junk changes of a stranger, and stores a change that one owner approved with its slot', async () => {
     const A = await Person.make('A')
     const B2 = await Person.make('B')
     const S = await Person.make('S')
@@ -252,7 +252,7 @@ describe('POST /owners of the stand-in node (S9)', () => {
     expect(await own.json()).toMatchObject({ repo: 'aurora', branch: B, changes: [], forked: [] })
   })
 
-  it('refuses a record after which GET /owners holds more than 64 records, and answers 200 for a held one (T2)', async () => {
+  it('refuses a record after which GET /owners holds more than 64 records, and answers 200 for a held one', async () => {
     const A = await Person.make('A')
     const C = await Person.make('C')
     const first = await firstPolicy([A], 1)
@@ -277,7 +277,7 @@ describe('POST /owners of the stand-in node (S9)', () => {
     expect(await post(held.get(one!)!, [])).toMatchObject({ status: 200, body: { id: one } })
   })
 
-  it('refuses a record after which GET /owners is larger than 2 MiB (T2)', async () => {
+  it('refuses a record after which GET /owners is larger than 2 MiB', async () => {
     const A = await Person.make('A')
     const first = await firstPolicy([A], 1)
     await repository(first, [A])

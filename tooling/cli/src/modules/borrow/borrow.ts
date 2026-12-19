@@ -179,7 +179,7 @@ async function withCheckpoint(
 }
 
 /**
- * The proof texts of the later releases in the folder of a proof (S1): a device removal that keeps a later release
+ * The proof texts of the later releases in the folder of a proof: a device removal that keeps a later release
  * keeps this one too. A proof that cannot be read has none: the shared reader refuses it with its own text.
  */
 async function laterOf(proofPath: string, proof: string): Promise<string[]> {

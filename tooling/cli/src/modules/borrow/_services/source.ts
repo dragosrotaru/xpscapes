@@ -16,7 +16,7 @@ export type Part = Awaited<ReturnType<typeof borrow>>
 /** How the person vouches for a package file: a pin, or a proof of the author with their own trust file. */
 /**
  * How the person trusts a source: a pin, or a proof with the trust of the reader. `later` holds the proof texts of
- * the later releases of the branch in the folder of the proof, in any order (S1): scape-core finds each chain.
+ * the later releases of the branch in the folder of the proof, in any order: scape-core finds each chain.
  */
 export type Evidence = { pin: string } | { proof: string; trust: string; later?: readonly string[] }
 

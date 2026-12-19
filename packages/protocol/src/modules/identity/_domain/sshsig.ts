@@ -59,6 +59,9 @@ const OLD_HYBRID = 'ssh-mldsa44-ed25519@openssh.com'
 const OLD_HYBRID_TEXT = `The key type ${OLD_HYBRID} is not allowed. Make the key again with OpenSSH 10.6 or later.`
 
 const text = new TextEncoder()
+// `ignoreBOM` keeps a byte-order mark at the start as a character. A decoder that removes it reads a field with the
+// mark and the field without it as one text, so the exact text checks of a key and a signature pass for both.
+const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 class Reader {
   // Plain fields: Node runs the tools with type stripping, which cannot read a parameter property.
@@ -86,7 +89,7 @@ class Reader {
     return this.take(this.u32())
   }
   word(): string {
-    return new TextDecoder('utf-8', { fatal: true }).decode(this.string())
+    return utf8.decode(this.string())
   }
   byte(): number {
     return this.take(1)[0]!
@@ -270,7 +273,7 @@ export async function verifySignature(armored: string, message: Uint8Array, poli
     const block = /-----BEGIN SSH SIGNATURE-----([\s\S]*?)-----END SSH SIGNATURE-----/.exec(armored)
     if (!block) return invalid('There is no signature block.')
     const r = new Reader(base64(block[1]!))
-    if (new TextDecoder().decode(r.take(6)) !== 'SSHSIG') return invalid('The block is not an SSH signature.')
+    if (!same(r.take(6), text.encode('SSHSIG'))) return invalid('The block is not an SSH signature.')
     if (r.u32() !== 1) return invalid('The signature has a version that is not known.')
     const publicKey = r.string()
     const namespace = r.word()

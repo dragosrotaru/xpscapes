@@ -86,7 +86,7 @@ export type TrustSources = {
   /** An answer of a node. Its logs are OFFERED; its changes go to the walk. */
   node?: NodeOffer
   /**
-   * Owners files that the person names outside `releases/` (`owners approve` and `join`, S10): their key logs
+   * Owners files that the person names outside `releases/` (`owners approve` and `join`): their key logs
    * and their records are OFFERED for that run, as those of `releases/`.
    */
   files?: readonly { source: string; record: Uint8Array; logs: readonly (readonly Signed[])[] }[]
@@ -117,7 +117,7 @@ export type FolderTrust = {
   /** The number of offered copies of key logs that the merge ignored. */
   logsIgnored: number
   /**
-   * Where each record of this project and branch comes from, by ID (T4): 'the trust file' for a record of a
+   * Where each record of this project and branch comes from, by ID: 'the trust file' for a record of a
    * `--trust` file, and the source of each offered copy (an owners file, a node), sorted, each one once.
    */
   sources: Map<string, string[]>
@@ -140,7 +140,7 @@ const twoPicks = (y: string, x: string, version: number) =>
   `Your trust file follows ${y} and this computer follows ${x}. Remove one: xpscapes owners follow --none ` +
   `${version}, or edit the trust file.`
 
-/** Where a record comes from (T4): its sources, or nothing when this computer holds no copy of it. */
+/** Where a record comes from: its sources, or nothing when this computer holds no copy of it. */
 export function sourcesText(folder: Pick<FolderTrust, 'sources'>, id: string): string | undefined {
   const sources = folder.sources.get(id)
   return sources?.length ? sources.join(', ') : undefined
@@ -273,7 +273,7 @@ export async function folderTrust(o: TrustSources): Promise<FolderTrust> {
   }
   const who = { project, branch, first, ...(identity ? { me: identity.config.person } : {}) }
   const persons = walkPersons(who, [...own, ...offeredRecords.map((item) => item.bytes)])
-  // T3: offered records can name any person, so they must not decide how many trusted logs the trust holds. The
+  // Offered records can name any person, so they must not decide how many trusted logs the trust holds. The
   // trusted logs of the persons that the trust's own records name are its own content. A trusted log of a person
   // that only an offered record names goes in while the trust holds fewer than 64 logs and stays within 2 MiB
   // (by person ID); else it is offered, and the priority of `mergeTrust` decides.

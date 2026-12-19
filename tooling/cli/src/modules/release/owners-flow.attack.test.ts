@@ -229,7 +229,8 @@ describe('sign after a late release that the reader accepted (row 7)', () => {
           `That release is not valid. Run xpscapes verify --reset to go back to release ${r0.release}.`,
       )
       expect(r.err).not.toContain('Make a resolve record')
-      // S4: one rule. owners status and verify show the same text, with the line of verify --reset.
+      // Row 7 of verifyRelease, one rule (`staleCheckpoint`): owners status and verify show the same text, with the
+      // line of verify --reset.
       const row7 =
         'This reader accepted release 1 under the policy before, but the owners changed the policy at release 1. ' +
         `That release is not valid. Run xpscapes verify --reset to go back to release ${r0.release}.`
@@ -306,7 +307,7 @@ type RealNode = {
   }): Promise<{ url: string; origin: string; stop(): Promise<void> }>
 }
 
-describe.runIf(existsSync(app))('publish after a change of owners to the real node (S11)', () => {
+describe.runIf(existsSync(app))('publish after a change of owners to the real node', () => {
   it(
     'sends the owners file, the node stores it and serves it with the logs, and a reader gets the change from it',
     async () => {
@@ -515,7 +516,7 @@ describe('a checkpoint whose policy does not agree with its change of owners', (
       const stored = readCheckpoint(A.t.env.home, w.project.project, w.project.branch)!
       const path = checkpointFile(A.t.env.home, w.project.project, w.project.branch)
       writeFileSync(path, jsonText({ ...stored, policy: w.first.id }))
-      // S7: a damaged private file. The text names the file and the way out; verify --reset does not apply.
+      // A damaged private file. The text names the file and the way out; verify --reset does not apply.
       const text =
         `The checkpoint ${path} does not agree with the changes of owners. Move it away, then run xpscapes ` +
         'verify --accept on the last release that you trust.'

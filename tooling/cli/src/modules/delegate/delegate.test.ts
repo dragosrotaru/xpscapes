@@ -364,7 +364,7 @@ describe('xpscapes delegate', () => {
     expect(await draft(pkg.file, delegation, 2)).toBe(1)
     expect(t.io.stderr).toHaveLength(3)
     for (const line of t.io.stderr) expect(line).toContain('?[1A??[2KStatus: valid is not known.')
-    // A file that is not JSON: the parser quotes the start of the text, so the refusal names the file only (S5).
+    // A file that is not JSON: the parser quotes the start of the text, so the refusal names the file only.
     writeFileSync(path, trick)
     expect(await run(['delegate', 'check', path])).toBe(1)
     expect(stderr()).toContain(`The draft file at ${path} is not valid JSON.`)

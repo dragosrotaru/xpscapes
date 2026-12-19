@@ -824,6 +824,39 @@ function removedKey(signatures: readonly ReleaseSignature[], logs: ReadonlyMap<s
 }
 
 /**
+ * The one rule for the proofs of later releases (step 4 of `openRelease` in docs/packages/protocol/policy-change.md):
+ * which check of a release gives the answer. `check` runs `verifyRelease` on the release, with the record bytes of a
+ * chain of later releases or with none.
+ *
+ * - With no `later`, or when no later entry of a key log removed a key of a signature, the plain check runs alone:
+ *   a later release cannot change the answer then.
+ * - Else each chain of `keptChains` to a release that a trusted key log keeps is a separate check, in that order,
+ *   and the first one that verifies gives the answer. When none verifies, the first chain gives the answer. Only
+ *   with no chain the plain check gives it. A later release can also take an approval away (one device key counts
+ *   for one person), so a plain check that verifies never replaces the answer of a chain.
+ *
+ * `chain` is the chain of the answer (undefined for the plain check). The limits of `keptChains` throw.
+ */
+export async function checkWithLater(
+  release: Uint8Array,
+  signatures: readonly ReleaseSignature[],
+  logs: ReadonlyMap<string, LogState>,
+  later: readonly string[] | undefined,
+  check: (chain?: readonly LaterRelease[]) => Promise<ReleaseCheck>,
+): Promise<{ answer: ReleaseCheck; chain?: readonly LaterRelease[] }> {
+  if (later !== undefined && removedKey(signatures, logs)) {
+    let first: { answer: ReleaseCheck; chain: readonly LaterRelease[] } | undefined
+    for (const chain of await keptChains(release, later, keptIds(logs))) {
+      const answer = await check(chain)
+      if (answer.status === 'verified') return { answer, chain }
+      first ??= { answer, chain }
+    }
+    if (first) return first
+  }
+  return { answer: await check() }
+}
+
+/**
  * The walk of a trust (`followPolicy`) with its own checkpoint. `chosenHere` holds the IDs of `follow` that the
  * person of this computer chose: each other pick of the trust is one that the trust file chooses (the walk,
  * policy-change.md).
@@ -855,11 +888,8 @@ const opened = new WeakMap<object, Bound>()
  * not `valid` throws '<status> — <reason>'. Then `verifyRelease` checks the release against the steps.
  *
  * `options.later` holds the proof JSON texts of later releases of the branch, in ANY order (see `keptChains`). A
- * device removal that keeps one of them also keeps this release. When no key of a signature was removed, they
- * cannot change the answer, and the plain check runs alone. Else each chain to a kept release is a separate
- * check, in the order of `keptChains`, and the first one that verifies gives the answer (else the first chain;
- * with no chain the plain check). With no `later` a removed device keeps only the releases that the removing
- * entry lists itself.
+ * device removal that keeps one of them also keeps this release. `checkWithLater` decides which check gives the
+ * answer. With no `later` a removed device keeps only the releases that the removing entry lists itself.
  *
  * `options.chosenHere` holds the IDs of `follow` that the person of this computer chose. The warning of each
  * other pick of the trust says 'because your trust file chooses it.' (the walk). A page gives none.
@@ -895,20 +925,7 @@ export async function openRelease(
       records: trust.changes,
       ...(chain === undefined ? {} : { later: chain.map((item) => item.bytes) }),
     })
-  let release: ReleaseCheck | undefined
-  if (later !== undefined && removedKey(signatures, trust.keylogs)) {
-    let first: ReleaseCheck | undefined
-    for (const chain of await keptChains(record, later, keptIds(trust.keylogs))) {
-      const tried = await check(chain)
-      first ??= tried
-      if (tried.status === 'verified') {
-        release = tried
-        break
-      }
-    }
-    release ??= first
-  }
-  release ??= await check()
+  const release = (await checkWithLater(record, signatures, trust.keylogs, later, check)).answer
   if (
     release.status !== 'verified' ||
     !release.manifest ||

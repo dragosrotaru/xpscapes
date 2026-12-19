@@ -36,7 +36,7 @@ const BURNED =
  */
 export async function rivalLines(folder: OwnersFolder, id: string, path: readonly Step[]): Promise<string[]> {
   const name = folder.name
-  // The owners file of the folder, else where the record came from (a node, a trust file: T4), else the ID.
+  // The owners file of the folder, else where the record came from (a node, a trust file), else the ID.
   const where = folder.files.has(id) ? fileOrId(folder, id) : (sourcesText(folder.trust, id) ?? id)
   const lines = [`  ${id}  (${plain(where)})`]
   const change = folder.changes.get(id)
@@ -98,7 +98,7 @@ export const status: Command = async (argv, env) => {
       const { change, check } = item
       const where = plain(fileOrId(folder, item.id))
       const added = change.next.owners.filter((owner) => !top.policy.owners.includes(owner))
-      // 'joined: yes' only when the joins of the person pass checks 8 to 10 (S10).
+      // 'joined: yes' only when the joins of the person pass checks 8 to 10 of `checkRotation`.
       const joinState = await joinedOwners(change, top.policy, folder.trust.logs)
       const joined = added.filter((owner) => joinState.get(owner) === true)
       const approvers = await approvedBy(item.bytes, contextOf(folder, top))
@@ -151,8 +151,8 @@ export const status: Command = async (argv, env) => {
     }
     next ||= 'Next: no change of owners is open. An owner can propose one: xpscapes owners propose.'
   }
-  // Row 7 (S4): the last accepted release is at or past the cut of the next step. Each release check fails until
-  // the person goes back. The text of `staleCheckpoint` ends with the line of xpscapes verify --reset.
+  // Row 7 of `verifyRelease`: the last accepted release is at or past the cut of the next step. Each release check
+  // fails until the person goes back. The text of `staleCheckpoint` ends with the line of xpscapes verify --reset.
   const stale = folder.trust.stale
   if (stale) {
     lines.push(`  ${plain(stale.reason, 2000)}`)

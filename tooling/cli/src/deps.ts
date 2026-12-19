@@ -142,6 +142,7 @@ export {
   MAX_OFFERED,
   MAX_PROOF,
   MAX_TRUST_LOGS,
+  checkWithLater,
   keptChains,
   mergeTrust,
   openRelease,

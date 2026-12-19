@@ -40,7 +40,7 @@ describe('random worlds of changes of owners', { timeout: 600_000 }, () => {
     }
   })
 
-  it('free worlds: I1, I3, I4a and I5 hold', async () => {
+  it('free worlds: each invariant of freeRun holds', async () => {
     const { faults, notes } = await runAll((seed) => freeRun(seed))
     expect(faults).toEqual([])
     // The worlds reach a valid walk, a conflict, a pick and a change for the branch dev.
@@ -50,7 +50,7 @@ describe('random worlds of changes of owners', { timeout: 600_000 }, () => {
     expect(notes.get('I5 tried')).toBeGreaterThan(0)
   })
 
-  it('dense worlds with checkpoints: I1, I3, I4a and I5 hold', async () => {
+  it('dense worlds with checkpoints: each invariant of freeRun holds', async () => {
     const { faults, notes } = await runAll((seed) => freeRun(seed, {}, true))
     expect(faults).toEqual([])
     expect(notes.get('A conflict')).toBeGreaterThan(0)
@@ -58,7 +58,7 @@ describe('random worlds of changes of owners', { timeout: 600_000 }, () => {
     expect(notes.get('I5 tried')).toBeGreaterThan(0)
   })
 
-  it('honest histories: an adversary below the threshold of the top step never moves a reader (I2)', async () => {
+  it('honest histories: an adversary below the threshold of the top step never moves a reader (the invariant of honestRun)', async () => {
     const { faults, notes } = await runAll(honestRun)
     expect(faults).toEqual([])
     expect(notes.get('B valid')).toBeGreaterThan(0)

@@ -667,7 +667,7 @@ describe('a removed owner makes a rival: each reader stops until its person choo
       expect(verified.out).toContain(
         `Warning: 2 changes of owners have version 2: ${ids}. You follow ${X} because you chose it.`,
       )
-      // T5: the trust file of R picks X too. The pick of this computer wins: one text in each command.
+      // The trust file of R picks X too. The pick of this computer wins: one text in each command.
       const trustBefore = readFileSync(R.trust, 'utf8')
       writeFileSync(R.trust, JSON.stringify({ ...JSON.parse(trustBefore), follow: [X] }))
       const both = await check(c, R, r1)

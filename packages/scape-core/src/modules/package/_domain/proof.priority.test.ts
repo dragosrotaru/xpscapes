@@ -55,7 +55,7 @@ const shuffled = <T>(list: readonly T[], seed: number): T[] => rng(seed).shuffle
 const shape = (walk: Awaited<ReturnType<typeof readTrust>>['walk']) =>
   walk.status === 'valid' ? { status: walk.status, steps: walk.steps } : walk
 
-describe('offered material never stops a reader (T3)', () => {
+describe('offered material never stops a reader', () => {
   it(
     'takes 200 strangers and 100 junk changes of the branch without a throw, with the right counts',
     async () => {
@@ -193,7 +193,7 @@ describe('offered material never stops a reader (T3)', () => {
   })
 })
 
-describe('a rival names where it comes from (T4)', () => {
+describe('a rival names where it comes from (its sources)', () => {
   it('gives trust for a record of the trust, and the source of each offered copy, sorted and distinct', async () => {
     const r = await removedRival()
     const persons = [r.A, r.B, r.C, r.D]

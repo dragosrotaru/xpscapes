@@ -466,7 +466,7 @@ export function hold(folder: OwnersFolder, given: readonly Given[]): void {
 }
 
 /**
- * The folder again, with the owners files that the person named outside `releases/` (S10): their key logs and
+ * The folder again, with the owners files that the person named outside `releases/`: their key logs and
  * records are OFFERED for this run and merged with rule L1 before each check. A file of `releases/` that
  * the history read is offered already. With no such file the folder stays as it is.
  */

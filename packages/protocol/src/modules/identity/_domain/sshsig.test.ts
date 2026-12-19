@@ -330,3 +330,107 @@ describe('one form of each key, refused at the door in each other form', () => {
     expect(MLDSA44_ED25519).toBe('ssh-mldsa44-ed25519')
   })
 })
+
+/** The signature block of `armored` with its outer fields changed by `change`. */
+const outer = (armored: string, change: (f: Uint8Array[]) => Uint8Array[]) => {
+  const all = bytes(armored.replace(/-----[A-Z ]+-----/g, '').replace(/\s+/g, ''))
+  const out = cat(all.subarray(0, 10), ...change(fields(all.subarray(10))).map((f) => str(f)))
+  return `-----BEGIN SSH SIGNATURE-----\n${b64(out)}\n-----END SSH SIGNATURE-----\n`
+}
+
+describe('a byte-order mark at the start of a text field', () => {
+  // The three bytes EF BB BF. A decoder that removes them gives two byte strings one meaning.
+  const BOM = Uint8Array.of(0xef, 0xbb, 0xbf)
+  const marked = (field: Uint8Array) => cat(BOM, field)
+
+  it('reads a key type with the mark as another type', async () => {
+    for (const name of ['ed25519: good', 'sk-ed25519: touch and PIN', 'sk-p256: touch and PIN']) {
+      const v = vector(name)
+      const { type, blob } = readPublicKey(v.publicKey)
+      const [first, ...rest] = fields(blob)
+      const other = cat(str(marked(first!)), ...rest.map((f) => str(f)))
+      expect(readKeyBlob(other).type).toBe('﻿' + type)
+      expect(() => readPublicKey(line(type, other))).toThrow('The key does not have the type of its line.')
+      const signature = reblock(
+        v.signature,
+        () => other,
+        (s) => s,
+      )
+      expect(await verifySignature(signature, bytes(v.message), { ...policy(v), key: other })).toEqual({
+        status: 'invalid',
+        reason: 'The signature and the key have different types.',
+      })
+    }
+  })
+
+  it('refuses the curve field of a P-256 key with the mark', async () => {
+    const v = vector('sk-p256: touch and PIN')
+    const [type, curve, point, application] = fields(readPublicKey(v.publicKey).blob)
+    const other = cat(str(type!), str(marked(curve!)), str(point!), str(application!))
+    expect(() => readKeyBlob(other)).toThrow('The key uses a curve that is not allowed.')
+    expect(() => readPublicKey(line(SK_P256, other))).toThrow('The key uses a curve that is not allowed.')
+    const signature = reblock(
+      v.signature,
+      () => other,
+      (s) => s,
+    )
+    expect(await verifySignature(signature, bytes(v.message), { ...policy(v), key: other })).toEqual({
+      status: 'invalid',
+      reason: 'The key uses a curve that is not allowed.',
+    })
+  })
+
+  it('reads the application of a hardware key with the mark as another application', async () => {
+    for (const name of ['sk-ed25519: touch and PIN', 'sk-p256: touch and PIN']) {
+      const v = vector(name)
+      const parts = fields(readPublicKey(v.publicKey).blob)
+      const other = cat(...parts.slice(0, -1).map((f) => str(f)), str(marked(parts.at(-1)!)))
+      expect(readKeyBlob(other).application).toBe('﻿' + XPSCAPES_APPLICATION)
+      const signature = reblock(
+        v.signature,
+        () => other,
+        (s) => s,
+      )
+      expect(await verifySignature(signature, bytes(v.message), { ...policy(v), key: other })).toEqual({
+        status: 'invalid',
+        reason: `The key belongs to another application (﻿${XPSCAPES_APPLICATION}).`,
+      })
+    }
+  })
+
+  it('refuses the namespace, the hash name and the signature type of a signature with the mark', async () => {
+    const v = vector('ed25519: good')
+    const namespace = outer(v.signature, ([k, n, r, h, s]) => [k!, marked(n!), r!, h!, s!])
+    expect(await verifySignature(namespace, bytes(v.message), policy(v))).toEqual({
+      status: 'invalid',
+      reason: 'The signature is for another purpose.',
+    })
+    const hash = outer(v.signature, ([k, n, r, h, s]) => [k!, n!, r!, marked(h!), s!])
+    expect(await verifySignature(hash, bytes(v.message), policy(v))).toEqual({
+      status: 'invalid',
+      reason: 'The signature uses a hash that is not allowed.',
+    })
+    const signatureType = reblock(
+      v.signature,
+      (k) => k,
+      (s) => {
+        const [type, ...rest] = fields(s)
+        return cat(str(marked(type!)), ...rest.map((f) => str(f)))
+      },
+    )
+    expect(await verifySignature(signatureType, bytes(v.message), policy(v))).toEqual({
+      status: 'invalid',
+      reason: 'The signature and the key have different types.',
+    })
+    expect(
+      await verifySignature(
+        outer(v.signature, (f) => f),
+        bytes(v.message),
+        policy(v),
+      ),
+    ).toEqual({
+      status: 'valid',
+      type: ED25519,
+    })
+  })
+})

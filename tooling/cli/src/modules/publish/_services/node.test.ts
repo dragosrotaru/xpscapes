@@ -429,7 +429,7 @@ const ownersOfSize = (size: number, chunked: boolean) => {
   }
 }
 
-describe('the answer of GET /owners (S12)', () => {
+describe('the answer of GET /owners', () => {
   it('reads an answer of 2 MiB and refuses 2 MiB + 1 byte with a plain text', async () => {
     for (const chunked of [false, true]) {
       ownersOfSize(2 * MiB, chunked)

@@ -259,7 +259,7 @@ const onBatch = (body: string) =>
   'case " $* " in *" cat-file --batch "*) ' + body + ' ;; esac\nexec "' + REAL_GIT + '" "$@"\n'
 
 describe('attacks on the Git reader', { timeout: 180000 }, () => {
-  it('R1: refuses a tree that lists one folder name two or three times, at the top and deep (F15)', async () => {
+  it('refuses a tree that lists one folder name two or three times, at the top and deep (F15)', async () => {
     const repo = init('dup-folder')
     const bx = blob(repo, 'x\n')
     const by = blob(repo, 'y\n')
@@ -319,7 +319,7 @@ describe('attacks on the Git reader', { timeout: 180000 }, () => {
     expect(good).toMatch(/^tree1:/)
   })
 
-  it('R1: a folder before a file of the same name and an unsorted tree are F15; Git order passes', async () => {
+  it('a folder before a file of the same name and an unsorted tree are F15; Git order passes', async () => {
     const repo = init('git-order')
     const file = blob(repo, 'x\n')
     const sub = tree(repo, [['100644', 'x', file]])
@@ -379,7 +379,7 @@ describe('attacks on the Git reader', { timeout: 180000 }, () => {
     expect(paths).toEqual(['a-b', 'a.txt', 'a/x', 'a0', 'b.c', 'b/c/d'])
   })
 
-  it('R2: a mode field of 1 MiB shows cut to 6 bytes in the F3 text', async () => {
+  it('a mode field of 1 MiB shows cut to 6 bytes in the F3 text', async () => {
     const repo = init('long-mode')
     const file = blob(repo, 'x\n')
     commit(repo, tree(repo, [['1'.repeat(MiB), 'f', file]]))

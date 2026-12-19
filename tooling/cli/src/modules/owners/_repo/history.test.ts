@@ -108,7 +108,7 @@ describe('readHistory and writeOwnersFile', () => {
     symlinkSync(join(t.dir, 'elsewhere.json'), join(root, 'releases', 'owners-v3-cccccccccccc.json'))
     writeFileSync(join(root, 'releases', 'owners-v4-dddddddddddd.json'), ' '.repeat(2 * 1024 * 1024 + 1))
     writeFileSync(join(root, 'releases', 'owners-v5-eeeeeeeeeeee.json'), JSON.stringify({ record: 'AAAA' }))
-    // A text that is not JSON: the problem names the file, never a word of it (S5).
+    // A text that is not JSON: the problem names the file, never a word of it.
     writeFileSync(join(root, 'releases', 'owners-v6-ffffffffffff.json'), '{"secret word": nope')
     // Not an owners file name: never read.
     writeFileSync(join(root, 'releases', 'owners-v2.json'), 'junk')

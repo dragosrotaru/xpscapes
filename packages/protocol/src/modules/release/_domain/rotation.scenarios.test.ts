@@ -1146,8 +1146,8 @@ describe('the findings of the reviews', SLOW, () => {
   })
 })
 
-describe('the second review: the final text', SLOW, () => {
-  it('S1 OPS-8: burned approver, resolve below threshold, then at threshold, then resolve + change in one entry', async () => {
+describe('a burned approval, a reclaim, the exception of rule L2, row 14, the joins', SLOW, () => {
+  it('burned approver, resolve below threshold, then at threshold, then resolve + change in one entry', async () => {
     const [A, B, C, D] = await make('A', 'B', 'C', 'D')
     const first = await firstPolicy([A!, B!, C!], 2)
     const s1 = firstStep(first)
@@ -1181,7 +1181,7 @@ describe('the second review: the final text', SLOW, () => {
     expect(top(one.walk)).toBe(Z2.id)
   })
 
-  it('S2, a variant of a reclaim after a transfer: the seller anchors a junk resolve that drops X to unburn a later rival Y', async () => {
+  it('a variant of a reclaim after a transfer: the seller anchors a junk resolve that drops X to unburn a later rival Y', async () => {
     const t = await transfer()
     const D = await Person.make('D')
     await t.A.anchor(t.X)
@@ -1193,7 +1193,7 @@ describe('the second review: the final text', SLOW, () => {
     expect(top(r.walk)).toBe(t.X.id)
   })
 
-  it('S3 L2 exception with a resolve record that the reader lacks', async () => {
+  it('the exception of rule L2 with a resolve record that the reader lacks', async () => {
     const [A, B, C] = await make('A', 'B', 'C')
     const first = await firstPolicy([A!, B!], 2)
     const s1 = firstStep(first)
@@ -1213,7 +1213,7 @@ describe('the second review: the final text', SLOW, () => {
     expect(top(holds.walk)).toBe(X.id)
   })
 
-  it('S4 row 14 at a follow', async () => {
+  it('row 14 of verifyRelease at a follow', async () => {
     const r = await removedRival()
     const w = await read({
       first: r.first,
@@ -1231,7 +1231,7 @@ describe('the second review: the final text', SLOW, () => {
     })
   })
 
-  it('S5 checks 8-10 do not depend on the order of new owners', async () => {
+  it('checks 8 to 10 of checkRotation do not depend on the order of new owners', async () => {
     const [A, N1, N2] = await make('A', 'N1', 'N2')
     const first = await firstPolicy([A!], 1)
     const s1 = firstStep(first)
@@ -1256,7 +1256,7 @@ describe('the second review: the final text', SLOW, () => {
 })
 
 describe('one branch for each change, the first policy, the place of a resolve, the texts', SLOW, () => {
-  it('R1a A approves X for main, then a rival Y for main: Y is short', async () => {
+  it('A approves X for main, then a rival Y for main: Y is short', async () => {
     const t = await transfer()
     const D = await Person.make('D')
     await t.A.anchor(t.X)
@@ -1272,7 +1272,7 @@ describe('one branch for each change, the first policy, the place of a resolve, 
     })
   })
 
-  it('R1b a change for dev does not touch the slot of main', async () => {
+  it('a change for dev does not touch the slot of main', async () => {
     const t = await transfer()
     const D = await Person.make('D')
     const dev = await change({ before: t.s1, owners: [D], threshold: 1, from: 4, branch: 'dev' })
@@ -1287,7 +1287,7 @@ describe('one branch for each change, the first policy, the place of a resolve, 
     expect(top(other.walk)).toBe(dev.id)
   })
 
-  it('R2a a first policy with threshold 0', async () => {
+  it('a first policy with threshold 0', async () => {
     const { A, C, first, X } = await transfer()
     await A.anchor(X)
     const content: PolicyContent = { owners: first.owners, threshold: 0 }
@@ -1305,7 +1305,7 @@ describe('one branch for each change, the first policy, the place of a resolve, 
     })
   })
 
-  it('R2b a first policy with a wrong ID', async () => {
+  it('a first policy with a wrong ID', async () => {
     const { A, C, first, X } = await transfer()
     await A.anchor(X)
     const other = await firstPolicy([C], 1)
@@ -1320,7 +1320,7 @@ describe('one branch for each change, the first policy, the place of a resolve, 
     expect(walk).toEqual({ status: 'invalid', reason: 'The first policy does not have the ID of its content.' })
   })
 
-  it('R3a a resolve of another version against a step', async () => {
+  it('a resolve of another version against a step', async () => {
     const r = await removedRival()
     const R = await resolve({ before: r.s1, keep: null, drop: [r.Y.id] })
     for (const p of [r.A, r.B, r.D]) await p.anchor(R)
@@ -1331,7 +1331,7 @@ describe('one branch for each change, the first policy, the place of a resolve, 
     })
   })
 
-  it('R3b a resolve of another place is no excuse for an earlier approval (L2)', async () => {
+  it('a resolve of another place is no excuse for an earlier approval (L2)', async () => {
     // {A, B} 2 of 2. A approves W (short). A resolve of version 3 drops W; A and B approve it. Then both approve
     // X for version 2. The resolve is not for the place of W, so A's approval of W still comes first.
     const [A, B, C, D] = await make('A', 'B', 'C', 'D')
@@ -1355,7 +1355,7 @@ describe('one branch for each change, the first policy, the place of a resolve, 
     })
   })
 
-  it('R4a the text of check 11 when no newer key log can help', async () => {
+  it('the text of check 11 of checkRotation when no newer key log can help', async () => {
     const t = await transfer()
     const D = await Person.make('D')
     const Y = await change({ before: t.s1, owners: [D], threshold: 1, from: 13 })
@@ -1370,7 +1370,7 @@ describe('one branch for each change, the first policy, the place of a resolve, 
     })
   })
 
-  it('R4b the text of check 11 when a newer key log can still help', async () => {
+  it('the text of check 11 of checkRotation when a newer key log can still help', async () => {
     const [A, B, C] = await make('A', 'B', 'C')
     const first = await firstPolicy([A!, B!], 2)
     const s1 = firstStep(first)

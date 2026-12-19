@@ -160,7 +160,7 @@ export type FakeNodeOptions = {
 }
 
 const MAX_JSON = 16 * 1024 * 1024
-/** The answer of `GET /owners` fits the limit of the CLI and of a trust file (S12). */
+/** The answer of `GET /owners` fits the limit of the CLI and of a trust file. */
 const MAX_OWNERS_ANSWER = 2 * 1024 * 1024
 const MAX_OWNERS_RECORDS = 64
 const MAX_OWNERS_LOGS = 64
@@ -486,7 +486,7 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
       body: { status: state, id, repo: repo.meta.name, branch },
     })
     if (held.has(id)) return answer(200, 'stored')
-    // S12: a 65th record never fits a trust file. The walk would refuse it with its own text, so the count comes
+    // A 65th record never fits a trust file. The walk would refuse it with its own text, so the count comes
     // first; the size and the logs are checked before the record is stored (`keep`).
     if (held.size >= MAX_OWNERS_RECORDS) refuse(422, NO_FIT)
     const offered: { state: LogState; log: SignedJson[] }[] = []
@@ -508,7 +508,7 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
         if (copy && node.identities.get(person)?.state.head !== state.head)
           updates.set(person, { state, log: copy.log })
       }
-      // S12: `GET /owners` with this record must still fit a trust file and the limit of a reader.
+      // `GET /owners` with this record must still fit a trust file and the limit of a reader.
       const records = [...held.values(), file.record]
       const served = ownersAnswer(
         repo,

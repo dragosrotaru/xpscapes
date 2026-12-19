@@ -507,7 +507,7 @@ function walkFailure(folder: FolderTrust): Failure | undefined {
   if (walk.status === 'valid') return undefined
   if (walk.status === 'invalid') return invalid(plain(walk.reason, 2000))
   // A conflict stops every reader until its person chooses (L3). Choice: exit 1, as `owners status` gives.
-  // Each rival names where it came from: an owners file, a node, the trust file (T4).
+  // Each rival names where it came from: an owners file, a node, the trust file.
   if (walk.status === 'conflict') {
     const rivals = walk.ids.map((id) => {
       const where = sourcesText(folder, id)
@@ -535,8 +535,8 @@ async function check(
   const walk = folder.walk as Extract<FolderTrust['walk'], { status: 'valid' }>
   // The refusal of the own trust uses the owners of the TOP step: a new owner checks in their own folder.
   if (src.own && !walk.steps.at(-1)!.policy.owners.includes(src.identity!.config.person)) throw wrongUse(NOT_YOURS)
-  // Row 7 (S4): the checkpoint sits at or past the next cut, so each release check fails. The text of the shared
-  // rule ends with the line of xpscapes verify --reset.
+  // Row 7 of verifyRelease (`staleCheckpoint`): the checkpoint sits at or past the next cut, so each release check
+  // fails. The text of the shared rule ends with the line of xpscapes verify --reset.
   if (folder.stale) return { failure: invalid(plain(folder.stale.reason, 2000)) }
   let trustJson: string
   try {
@@ -546,7 +546,7 @@ async function check(
   }
   const logs = [...folder.signed.values()]
   // The proofs of the releases after this one in the folder of its proof, in any order: a removal of a device
-  // that keeps a later release keeps this one too. `openRelease` finds each chain to a kept release (S1).
+  // that keeps a later release keeps this one too. `openRelease` finds each chain to a kept release.
   // `chosenHere`: the picks of follow.json say 'because you chose it.', each other pick of the trust file says
   // 'because your trust file chooses it.' (the walk, docs/packages/protocol/policy-change.md).
   let later: string[] = []

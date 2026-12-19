@@ -272,7 +272,7 @@ describe('follow', () => {
   })
 })
 
-describe('one text for one pick (T5) and the sources of a record (T4)', () => {
+describe('one text for one pick and the sources of a record', () => {
   it('says "because you chose it." for an ID in follow.json and in the trust file, in the walk of each command', async () => {
     const { A, B: Bp, C, D, first, X, Y } = await removedRival()
     const trust = await trustFile(first, [A.snap(), Bp.snap(), C.snap(), D.snap()], [X.bytes, Y.bytes], [X.id])
@@ -322,7 +322,7 @@ describe('one text for one pick (T5) and the sources of a record (T4)', () => {
   })
 })
 
-describe('one merge: mergeTrust of scape-core (S3)', () => {
+describe('one merge: mergeTrust of scape-core', () => {
   it('offers the records of the owners files and of a node, and counts each one that it ignores', async () => {
     const A = await Person.make('A')
     const C = await Person.make('C')
@@ -421,7 +421,7 @@ describe('one merge: mergeTrust of scape-core (S3)', () => {
     expect(folder.forked).toHaveLength(1)
     expect(folder.forked[0]!.reason).toContain('You hold a copy of the key log of A (')
     expect(folder.forked[0]!.reason).not.toContain(A.id)
-    // 65 records of this branch: the trust takes 64 and ignores one (T3). 257 records: a limit before work.
+    // 65 records of this branch: the trust takes 64 and ignores one. 257 records: a limit before work.
     const many = []
     for (let i = 0; i < 257; i++)
       many.push(
@@ -451,7 +451,7 @@ describe('one merge: mergeTrust of scape-core (S3)', () => {
     )
   })
 
-  it('offers the key logs and the record of an owners file outside releases/ (S10)', async () => {
+  it('offers the key logs and the record of an owners file outside releases/', async () => {
     const A = await Person.make('A')
     const C = await Person.make('C')
     const first = await firstPolicy([A], 1)
@@ -471,7 +471,7 @@ describe('one merge: mergeTrust of scape-core (S3)', () => {
     expect(folder.walk.steps.map((s) => s.rotation)).toEqual([null, X.id])
   })
 
-  it('gives the stale answer of the shared rule (row 7, S4) and its reset', async () => {
+  it('gives the stale answer of the shared rule (row 7 of verifyRelease) and its reset', async () => {
     const A = await Person.make('A')
     const C = await Person.make('C')
     const first = await firstPolicy([A], 1)

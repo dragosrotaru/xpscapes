@@ -451,7 +451,7 @@ describe('the tip check', () => {
   })
 })
 
-describe('the limits of the tip check (S10)', () => {
+describe('the limits of the tip check', () => {
   it('reads the sizes first: more than 4096 proof files or 64 MiB together is a plain refusal', async () => {
     const w = await make(['A', 'B'], ['A'], 1)
     const [A, B] = [w.who('A'), w.who('B')]
@@ -506,7 +506,7 @@ describe('the limits of the tip check (S10)', () => {
   })
 })
 
-describe('an owners file outside releases/ (S10)', () => {
+describe('an owners file outside releases/', () => {
   it('offers its key logs for the run: approve counts the join of a new owner whose log only the file holds', async () => {
     const w = await make(['A', 'B'], ['A'], 1)
     const [A, B] = [w.who('A'), w.who('B')]
@@ -897,7 +897,7 @@ describe('xpscapes owners status', () => {
     )
   })
 
-  it('says joined: yes only when the joins pass checks 8 to 10, else joined: no with the reason (S10)', async () => {
+  it('says joined: yes only when the joins pass checks 8 to 10 of checkRotation, else joined: no with the reason', async () => {
     const w = await make(['A', 'B'], ['A'], 1)
     const [A, B] = [w.who('A'), w.who('B')]
     const x = await propose(w, A, '--add', B.id)
@@ -1013,7 +1013,7 @@ async function twoConflicts() {
 }
 
 describe('xpscapes owners follow', () => {
-  it('keeps the pick of the other conflict of one version (R6), changes a pick, and removes each pick of a version', async () => {
+  it('keeps the pick of the other conflict of one version, changes a pick, and removes each pick of a version', async () => {
     const { t, root, X, Y, W, R1, R2, exec, follow } = await twoConflicts()
     const first = await exec('owners', 'status')
     expect(first.code).toBe(1)

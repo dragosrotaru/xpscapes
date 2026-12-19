@@ -941,12 +941,13 @@ export function step5(walk: Walk): 'off-chain' | 'dropped' | 'unpicked' | 'no-lo
 }
 
 /**
- * One world of the free generator and the invariants of the model on the real code:
+ * One world of the free generator and its invariants on the real code. A fault or a note about an invariant starts
+ * with its name in this list (`I4` alone for both I4a and I4b):
  * - I1: each step of a valid walk has anchors of a threshold of the owners of the step before.
  * - I3: the answer (also each text) does not depend on the order of the trusted copies, the offered copies and
  *   the records.
  * - I4a: at a conflict, `owners follow` of a rival is accepted, and the walk with that pick has no conflict at
- *   that version. I4b (counted only, the specification allows it): later records make a conflict again there.
+ *   that version. I4b (counted only, not a fault): later records make a conflict again there.
  * - I5: the changes for the branch dev change nothing for a reader of main, also when the owners anchored them.
  */
 export async function freeRun(seed: number, watch: RandomWatch = {}, dense = false) {
