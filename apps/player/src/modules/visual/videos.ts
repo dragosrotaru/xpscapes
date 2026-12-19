@@ -1,7 +1,7 @@
 import type { VideoUse } from '@xpscapes/scape-core/lisp/compile'
 import { evalNumber, type Scope } from '@xpscapes/scape-core/lisp/eval'
 import type { LiveEnv } from '../studio/live/env.ts'
-import type { Renderer } from './renderer.ts'
+import type { VisualRenderer } from './backend.ts'
 
 /**
  * Plays the video files of the Scape, for the layer `(video name)`.
@@ -16,7 +16,7 @@ type Player = {
   use: VideoUse
   address: string | undefined
   element: HTMLVideoElement | null
-  texture: GPUTexture | null
+  ready: boolean
   speed: number
 }
 
@@ -25,7 +25,7 @@ export class VideoStore {
   private readonly players = new Map<number, Player>()
 
   constructor(
-    private readonly renderer: Renderer,
+    private readonly renderer: VisualRenderer,
     private readonly env: LiveEnv,
   ) {}
 
@@ -35,7 +35,7 @@ export class VideoStore {
     player.element?.load()
     player.element = null
     // The renderer owns the texture and destroys it when another picture takes the place.
-    player.texture = null
+    player.ready = false
   }
 
   private open(index: number, player: Player, address: string): void {
@@ -48,18 +48,21 @@ export class VideoStore {
     player.element = element
     element.addEventListener('loadeddata', () => {
       if (player.element !== element) return
-      const texture = this.renderer.device.createTexture({
-        size: [element.videoWidth, element.videoHeight, 1],
-        format: 'rgba8unorm-srgb',
-        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
-      })
-      player.texture = texture
-      this.renderer.setImage(index, { texture, aspect: element.videoWidth / element.videoHeight, frames: 1 })
+      if (element.videoWidth <= 0 || element.videoHeight <= 0) return
+      this.renderer.allocateTextureArray(
+        index,
+        element.videoWidth,
+        element.videoHeight,
+        1,
+        element.videoWidth / element.videoHeight,
+      )
+      player.ready = true
       this.env.clear(player.use.name)
     })
     element.addEventListener('error', () => {
-      if (player.element === element)
+      if (player.element === element) {
         this.env.fault(player.use.name, new Error('The browser cannot play this video file.'))
+      }
     })
     // A video with no sound can start with no click of the user.
     void element.play().catch(() => {})
@@ -75,7 +78,7 @@ export class VideoStore {
     for (const use of uses) {
       let player = this.players.get(use.index)
       if (!player) {
-        player = { key: use.key, use, address: undefined, element: null, texture: null, speed: 1 }
+        player = { key: use.key, use, address: undefined, element: null, ready: false, speed: 1 }
         this.players.set(use.index, player)
       }
       const address = this.env.media(use.name, 'video')?.url
@@ -88,9 +91,10 @@ export class VideoStore {
 
   /** Sends the frame that each video shows now to the graphics card, and sets the speed of each video. */
   copy(signals: Scope['signals']): void {
-    for (const player of this.players.values()) {
-      const { element, texture } = player
-      if (!element || !texture || element.readyState < 2) continue
+    for (const [index, player] of this.players) {
+      const { element } = player
+      if (!element || !player.ready || element.readyState < 2) continue
+      if (element.videoWidth <= 0 || element.videoHeight <= 0) continue
       let speed = 1
       try {
         speed = evalNumber(player.use.speed, { signals, lookup: this.env.form })
@@ -103,11 +107,7 @@ export class VideoStore {
         element.playbackRate = speed
       }
       if (element.paused) void element.play().catch(() => {})
-      this.renderer.device.queue.copyExternalImageToTexture(
-        { source: element },
-        { texture, premultipliedAlpha: true },
-        [element.videoWidth, element.videoHeight],
-      )
+      this.renderer.updateTextureFrame(index, 0, element, element.videoWidth, element.videoHeight)
     }
   }
 }

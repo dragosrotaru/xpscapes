@@ -1,10 +1,19 @@
 import { MAX_IMAGES } from '@xpscapes/scape-core/lisp/compile'
-import { IMAGES_AT, UNIFORM_FLOATS } from './driver.ts'
 import library from '../../../../../packages/plugins/visuals/lib.wgsl?raw'
+import {
+  resolveMaxWidth,
+  type RendererOptions,
+  type TextureSource,
+  type VisualRenderer,
+  type WebGpuVisualRenderer,
+} from './backend.ts'
+import { IMAGES_AT, UNIFORM_FLOATS } from './driver.ts'
 import lastStep from './post.wgsl?raw'
+import { WebGl2Renderer } from './webgl2-renderer.ts'
 
-/** The most pixels across that the canvas gets. More costs frame rate and shows no more detail on a TV. */
-const MAX_WIDTH = 2560
+export type { RendererBackend, RendererOptions, TextureSource, VisualRenderer } from './backend.ts'
+export { WebGl2Renderer } from './webgl2-renderer.ts'
+
 /** The bindings of the library: 0 is the numbers, 1 is the sampler, 2 to 13 are the images, 14 is the last frame. */
 const FIRST_IMAGE_BINDING = 2
 const LAST_FRAME_BINDING = FIRST_IMAGE_BINDING + MAX_IMAGES
@@ -24,17 +33,15 @@ fn fs(@builtin(position) at: vec4f) -> @location(0) vec4f {
 }
 `
 
-export type RendererOptions = {
-  /** Caps the canvas pixel width so dual outputs (TV + ceiling projector) hold 60 fps on laptop GPUs. */
-  maxWidth?: number
-}
-
 /**
- * Draws the picture. It can hold two pictures at one time: the one that shows, and a new one that fades in.
+ * Draws the picture on WebGPU. It can hold two pictures at one time: the one that shows, and a new one that fades in.
  * So a change of the Scape never gives a black frame.
  * It also keeps the frame before this one, and gives it to the picture: trails and melts read it.
  */
-export class Renderer {
+export class WebGpuRenderer implements WebGpuVisualRenderer {
+  readonly target = 'wgsl' as const
+  readonly backend = 'webgpu' as const
+
   private current: GPURenderPipeline | null = null
   private next: GPURenderPipeline | null = null
   private mix = 0
@@ -64,8 +71,10 @@ export class Renderer {
   ) {}
 
   /** Throws an Error with a message for the user when the browser has no WebGPU. */
-  static async create(canvas: HTMLCanvasElement, options?: RendererOptions): Promise<Renderer> {
-    if (!navigator.gpu) throw new Error('This browser has no WebGPU. Use Google Chrome.')
+  static async create(canvas: HTMLCanvasElement, options?: RendererOptions): Promise<WebGpuRenderer> {
+    if (typeof navigator === 'undefined' || !navigator.gpu) {
+      throw new Error('This browser has no WebGPU. Use Google Chrome.')
+    }
     const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })
     if (!adapter) throw new Error('WebGPU found no graphics adapter.')
     const device = await adapter.requestDevice()
@@ -102,12 +111,17 @@ export class Renderer {
       vertex: { module, entryPoint: 'vs' },
       fragment: { module, entryPoint: 'fs', targets: [{ format }] },
     })
-    const rawMaxWidth = options?.maxWidth
-    const maxWidth =
-      rawMaxWidth !== undefined && Number.isFinite(rawMaxWidth)
-        ? Math.max(160, Math.min(MAX_WIDTH, Math.round(rawMaxWidth)))
-        : MAX_WIDTH
-    return new Renderer(canvas, device, context, uniformBuffer, layout, sampler, noImage, copy, maxWidth)
+    return new WebGpuRenderer(
+      canvas,
+      device,
+      context,
+      uniformBuffer,
+      layout,
+      sampler,
+      noImage,
+      copy,
+      resolveMaxWidth(options),
+    )
   }
 
   /** Makes the two frames for the size of the canvas, and the bindings that go with them. */
@@ -156,6 +170,67 @@ export class Renderer {
     this.bind()
   }
 
+  allocateTextureArray(index: number, width: number, height: number, frames: number, aspect: number): void {
+    const w = Math.max(1, Math.round(width))
+    const h = Math.max(1, Math.round(height))
+    const count = Math.max(1, Math.round(frames))
+    const texture = this.device.createTexture({
+      size: [w, h, count],
+      // The file holds display colours. This format gives the picture the light values that its mathematics needs.
+      format: 'rgba8unorm-srgb',
+      // The copy from a canvas needs the last flag.
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+    })
+    this.setImage(index, { texture, aspect, frames: count })
+  }
+
+  updateTextureFrame(index: number, frame: number, source: TextureSource, width?: number, height?: number): void {
+    let texture = this.textures[index]
+    if (!texture) return
+    const w = Math.round(width ?? texture.width)
+    const h = Math.round(height ?? texture.height)
+    if (w <= 0 || h <= 0) return
+    if (w !== texture.width || h !== texture.height) {
+      this.allocateTextureArray(index, w, h, Math.max(1, texture.depthOrArrayLayers), w / h)
+      texture = this.textures[index]
+      if (!texture) return
+    }
+    this.device.queue.copyExternalImageToTexture(
+      { source },
+      { texture, origin: [0, 0, frame], premultipliedAlpha: true },
+      [w, h],
+    )
+  }
+
+  uploadTextureArray(
+    index: number,
+    width: number,
+    height: number,
+    sources: readonly TextureSource[],
+    aspect: number,
+  ): void {
+    const w = Math.max(1, Math.round(width))
+    const h = Math.max(1, Math.round(height))
+    const frames = Math.max(1, sources.length)
+    const texture = this.device.createTexture({
+      size: [w, h, frames],
+      format: 'rgba8unorm-srgb',
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+    })
+    for (let frame = 0; frame < sources.length; frame++) {
+      this.device.queue.copyExternalImageToTexture(
+        { source: sources[frame]! },
+        { texture, origin: [0, 0, frame], premultipliedAlpha: true },
+        [w, h],
+      )
+    }
+    this.setImage(index, { texture, aspect, frames })
+  }
+
+  clearTexture(index: number): void {
+    this.setImage(index, null)
+  }
+
   /** Resolves with the reason when the graphics device stops (for example, the display went away). */
   get lost(): Promise<string> {
     return this.device.lost.then((info) => info.message || info.reason)
@@ -194,7 +269,8 @@ export class Renderer {
   /** Makes the canvas as sharp as its place on the screen, and returns its size in pixels. */
   fit(): [number, number] {
     const { canvas } = this
-    const ratio = Math.min(window.devicePixelRatio || 1, this.maxWidth / Math.max(1, canvas.clientWidth))
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1
+    const ratio = Math.min(dpr, this.maxWidth / Math.max(1, canvas.clientWidth))
     const width = Math.max(1, Math.round(canvas.clientWidth * ratio))
     const height = Math.max(1, Math.round(canvas.clientHeight * ratio))
     if (canvas.width !== width || canvas.height !== height) {
@@ -206,7 +282,7 @@ export class Renderer {
   }
 
   /** `before` can add its own drawing to the same batch, before the picture: the 3D models use it. */
-  draw(uniforms: Float32Array, dt: number, before?: (encoder: GPUCommandEncoder) => void): void {
+  draw(uniforms: Float32Array, dt: number, before?: (context: unknown) => void): void {
     if (this.frames.length < 2) return
     if (this.next) {
       this.mix += dt / this.fadeSeconds
@@ -246,3 +322,25 @@ export class Renderer {
     this.device.queue.submit([encoder.finish()])
   }
 }
+
+/**
+ * Creates a visual renderer for `canvas`: prefers WebGPU and seamlessly falls back to WebGL 2
+ * whenever WebGPU is unavailable or adapter/device creation fails.
+ */
+export async function createRenderer(canvas: HTMLCanvasElement, options?: RendererOptions): Promise<VisualRenderer> {
+  try {
+    return await WebGpuRenderer.create(canvas, options)
+  } catch {
+    // WebGPU unavailable or adapter/device creation failed: fall back to WebGL 2.
+  }
+  try {
+    return WebGl2Renderer.create(canvas, options)
+  } catch {
+    throw new Error('This browser supports neither WebGPU nor WebGL 2.')
+  }
+}
+
+export type Renderer = VisualRenderer
+export const Renderer = {
+  create: createRenderer,
+} as const

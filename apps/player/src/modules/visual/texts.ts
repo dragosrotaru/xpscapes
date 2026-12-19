@@ -2,7 +2,7 @@ import type { TextUse } from '@xpscapes/scape-core/lisp/compile'
 import { evalNumber, type Scope } from '@xpscapes/scape-core/lisp/eval'
 import type { Ast } from '@xpscapes/scape-core/lisp/parse'
 import type { LiveEnv } from '../studio/live/env.ts'
-import type { Renderer } from './renderer.ts'
+import type { VisualRenderer } from './backend.ts'
 import {
   drawTextCanvas,
   formatTextLayer,
@@ -23,7 +23,6 @@ type TextEntry = {
   use: TextUse
   canvas: OffscreenCanvas | HTMLCanvasElement
   ctx: TextCanvas2D
-  texture: GPUTexture
   signature: string | null
 }
 
@@ -46,31 +45,28 @@ export class TextStore {
   private readonly entries = new Map<number, TextEntry>()
 
   constructor(
-    private readonly renderer: Renderer,
+    private readonly renderer: VisualRenderer,
     private readonly env: LiveEnv,
   ) {}
 
   private make(use: TextUse): TextEntry {
     const { canvas, ctx } = makeCanvas(TEXT_CANVAS_WIDTH, TEXT_CANVAS_HEIGHT)
-    const texture = this.renderer.device.createTexture({
-      size: [TEXT_CANVAS_WIDTH, TEXT_CANVAS_HEIGHT, 1],
-      format: 'rgba8unorm-srgb',
-      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
-    })
-    // The renderer owns `texture` from here and destroys it when another picture replaces this slot.
-    this.renderer.setImage(use.index, {
-      texture,
-      aspect: TEXT_CANVAS_WIDTH / TEXT_CANVAS_HEIGHT,
-      frames: 1,
-    })
-    return { key: use.key, use, canvas, ctx, texture, signature: null }
+    // The renderer owns the allocated texture and destroys it when another picture replaces this slot.
+    this.renderer.allocateTextureArray(
+      use.index,
+      TEXT_CANVAS_WIDTH,
+      TEXT_CANVAS_HEIGHT,
+      1,
+      TEXT_CANVAS_WIDTH / TEXT_CANVAS_HEIGHT,
+    )
+    return { key: use.key, use, canvas, ctx, signature: null }
   }
 
   /** `uses` is the list of text layers from the compiler. Creates textures for new uses and keeps unchanged ones. */
   sync(uses: readonly TextUse[]): void {
     for (const [index, entry] of this.entries) {
       if (uses.some((use) => use.index === index && use.key === entry.key)) continue
-      // Keep the old GPUTexture owned by the renderer so a crossfade out still shows the previous text.
+      // Keep the old texture owned by the renderer so a crossfade out still shows the previous text.
       this.entries.delete(index)
     }
     for (const use of uses) {
@@ -110,11 +106,7 @@ export class TextStore {
       if (signature === entry.signature) continue
       entry.signature = signature
       drawTextCanvas(entry.ctx, TEXT_CANVAS_WIDTH, TEXT_CANVAS_HEIGHT, rendered, style)
-      this.renderer.device.queue.copyExternalImageToTexture(
-        { source: entry.canvas },
-        { texture: entry.texture, origin: [0, 0, 0], premultipliedAlpha: true },
-        [TEXT_CANVAS_WIDTH, TEXT_CANVAS_HEIGHT],
-      )
+      this.renderer.updateTextureFrame(use.index, 0, entry.canvas, TEXT_CANVAS_WIDTH, TEXT_CANVAS_HEIGHT)
     }
   }
 }

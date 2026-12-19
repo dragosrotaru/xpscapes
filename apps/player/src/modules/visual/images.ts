@@ -1,6 +1,6 @@
 import { svgImage, SVG_PREFIX } from '@xpscapes/scape-core/scape/media'
 import type { LiveEnv } from '../studio/live/env.ts'
-import type { Renderer } from './renderer.ts'
+import type { TextureSource, VisualRenderer } from './backend.ts'
 
 /**
  * Loads the image files of the Scape into the graphics card, for the layer `(image name)`.
@@ -13,81 +13,90 @@ const MAX_FRAME = 512
 /** The most frames that a GIF gives. Each frame uses graphics memory. */
 const MAX_FRAMES = 64
 
-type Loaded = { texture: GPUTexture; aspect: number; frames: number }
+type LoadedImage = {
+  width: number
+  height: number
+  sources: TextureSource[]
+  aspect: number
+}
 
 function fitted(width: number, height: number, longest: number): [number, number] {
   const scale = Math.min(1, longest / Math.max(width, height))
   return [Math.max(1, Math.round(width * scale)), Math.max(1, Math.round(height * scale))]
 }
 
-function makeTexture(device: GPUDevice, width: number, height: number, frames: number): GPUTexture {
-  return device.createTexture({
-    size: [width, height, frames],
-    // The file holds display colours. This format gives the picture the light values that its mathematics needs.
-    format: 'rgba8unorm-srgb',
-    // The copy from a canvas needs the last flag.
-    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
-  })
+function makeCanvas(
+  width: number,
+  height: number,
+): {
+  canvas: OffscreenCanvas | HTMLCanvasElement
+  ctx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D
+} {
+  if (typeof OffscreenCanvas !== 'undefined') {
+    const canvas = new OffscreenCanvas(width, height)
+    const ctx = canvas.getContext('2d')
+    if (ctx) return { canvas, ctx }
+  }
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('Canvas 2D context is unavailable for image decoding.')
+  return { canvas, ctx }
 }
 
-function copyFrame(device: GPUDevice, texture: GPUTexture, frame: number, source: OffscreenCanvas): void {
-  device.queue.copyExternalImageToTexture({ source }, { texture, origin: [0, 0, frame], premultipliedAlpha: true }, [
-    source.width,
-    source.height,
-  ])
-}
-
-async function loadStill(device: GPUDevice, address: string): Promise<Loaded> {
+async function loadStill(address: string): Promise<LoadedImage> {
   // An <img> reads each type, also SVG, which `createImageBitmap` refuses.
   const element = new Image()
   element.src = address
   await element.decode()
   // An SVG with no size of its own gives 0: draw it as a square.
   const [width, height] = fitted(element.naturalWidth || MAX_STILL, element.naturalHeight || MAX_STILL, MAX_STILL)
-  const canvas = new OffscreenCanvas(width, height)
-  canvas.getContext('2d')!.drawImage(element, 0, 0, width, height)
-  const texture = makeTexture(device, width, height, 1)
-  copyFrame(device, texture, 0, canvas)
-  return { texture, aspect: width / height, frames: 1 }
+  const { canvas, ctx } = makeCanvas(width, height)
+  ctx.drawImage(element, 0, 0, width, height)
+  return { width, height, sources: [canvas], aspect: width / height }
 }
 
-async function loadFrames(device: GPUDevice, blob: Blob): Promise<Loaded> {
+async function loadFrames(blob: Blob, isCurrent: () => boolean): Promise<LoadedImage | null> {
   const decoder = new ImageDecoder({ data: blob.stream(), type: blob.type })
-  await decoder.tracks.ready
-  await decoder.completed
-  const frames = Math.min(decoder.tracks.selectedTrack?.frameCount ?? 1, MAX_FRAMES)
-  let texture: GPUTexture | null = null
-  let canvas: OffscreenCanvas | null = null
-  for (let frame = 0; frame < frames; frame++) {
-    const { image } = await decoder.decode({ frameIndex: frame })
-    if (!texture || !canvas) {
-      const [width, height] = fitted(image.displayWidth, image.displayHeight, MAX_FRAME)
-      canvas = new OffscreenCanvas(width, height)
-      texture = makeTexture(device, width, height, frames)
+  try {
+    await decoder.tracks.ready
+    await decoder.completed
+    const frames = Math.min(decoder.tracks.selectedTrack?.frameCount ?? 1, MAX_FRAMES)
+    let width = 0
+    let height = 0
+    const sources: TextureSource[] = []
+    for (let frame = 0; frame < frames; frame++) {
+      if (!isCurrent()) return null
+      const { image } = await decoder.decode({ frameIndex: frame })
+      if (width === 0 || height === 0) {
+        ;[width, height] = fitted(image.displayWidth, image.displayHeight, MAX_FRAME)
+      }
+      const { canvas, ctx } = makeCanvas(width, height)
+      ctx.clearRect(0, 0, width, height)
+      ctx.drawImage(image, 0, 0, width, height)
+      image.close()
+      sources.push(canvas)
     }
-    const context = canvas.getContext('2d')!
-    context.clearRect(0, 0, canvas.width, canvas.height)
-    context.drawImage(image, 0, 0, canvas.width, canvas.height)
-    image.close()
-    copyFrame(device, texture, frame, canvas)
+    if (sources.length === 0 || width === 0 || height === 0) throw new Error('The file has no frame.')
+    return { width, height, sources, aspect: width / height }
+  } finally {
+    decoder.close()
   }
-  decoder.close()
-  if (!texture || !canvas) throw new Error('The file has no frame.')
-  return { texture, aspect: canvas.width / canvas.height, frames }
 }
 
-async function load(device: GPUDevice, address: string, mime: string): Promise<Loaded> {
-  if (mime === 'image/svg+xml' && address.startsWith(SVG_PREFIX)) return loadStill(device, address)
+async function load(address: string, mime: string, isCurrent: () => boolean): Promise<LoadedImage | null> {
+  if (mime === 'image/svg+xml' && address.startsWith(SVG_PREFIX)) return loadStill(address)
   const response = await fetch(address)
   if (!response.ok) throw new Error(`The file did not load (${response.status}).`)
   const raw = await response.blob()
   const blob = raw.type === mime ? raw : raw.slice(0, raw.size, mime)
-  const moves = blob.type === 'image/gif' && 'ImageDecoder' in window
-  if (moves) return loadFrames(device, blob)
-  if (mime === 'image/svg+xml') return loadStill(device, svgImage(new Uint8Array(await blob.arrayBuffer())))
+  const moves = blob.type === 'image/gif' && typeof ImageDecoder !== 'undefined'
+  if (moves) return loadFrames(blob, isCurrent)
+  if (mime === 'image/svg+xml') return loadStill(svgImage(new Uint8Array(await blob.arrayBuffer())))
   const url = URL.createObjectURL(blob)
   try {
-    return await loadStill(device, url)
+    return await loadStill(url)
   } finally {
     URL.revokeObjectURL(url)
   }
@@ -99,7 +108,7 @@ export class ImageStore {
   private readonly addresses: (string | undefined)[] = []
 
   constructor(
-    private readonly renderer: Renderer,
+    private readonly renderer: VisualRenderer,
     private readonly env: LiveEnv,
   ) {}
 
@@ -120,12 +129,12 @@ export class ImageStore {
       const address = file && file.mime + ' ' + file.url
       if (this.addresses[index] === address) return
       this.addresses[index] = address
-      if (!file) return this.renderer.setImage(index, null)
-      load(this.renderer.device, file.url, file.mime).then(
+      if (!file) return this.renderer.clearTexture(index)
+      load(file.url, file.mime, () => this.addresses[index] === address).then(
         (loaded) => {
           // The file changed again while this one loaded: this one is old.
-          if (this.addresses[index] !== address) return loaded.texture.destroy()
-          this.renderer.setImage(index, loaded)
+          if (!loaded || this.addresses[index] !== address) return
+          this.renderer.uploadTextureArray(index, loaded.width, loaded.height, loaded.sources, loaded.aspect)
           this.env.clear(name)
         },
         (error: unknown) => {

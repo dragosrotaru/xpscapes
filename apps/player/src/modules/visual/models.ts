@@ -1,11 +1,11 @@
 import type { ModelUse } from '@xpscapes/scape-core/lisp/compile'
 import { evalNumber, type Scope } from '@xpscapes/scape-core/lisp/eval'
-import type { LiveEnv } from '../studio/live/env.ts'
 import { modelFormat } from '@xpscapes/scape-core/scape/media'
+import type { LiveEnv } from '../studio/live/env.ts'
+import type { VisualRenderer, WebGl2VisualRenderer, WebGpuVisualRenderer } from './backend.ts'
 import type { Mesh } from './mesh-files.ts'
 import MeshWorker from './mesh-worker.ts?worker&inline'
 import type { MeshReply, MeshRequest } from './mesh-worker.ts'
-import type { Renderer } from './renderer.ts'
 
 /**
  * Draws the 3D models of the Scape. Each use of `(model name ...)` in the picture gets a small picture of its
@@ -22,7 +22,7 @@ const CAMERA_AT = 0.53 / Math.tan(VIEW_ANGLE / 2)
 /** 9 numbers for each vertex: position, normal, colour. */
 const VERTEX_BYTES = 36
 
-const SHADER = /* wgsl */ `
+const WGSL_SHADER = /* wgsl */ `
 struct Model {
   toScreen: mat4x4f,
   turn: mat4x4f,
@@ -59,12 +59,57 @@ fn fs(corner: Corner, @builtin(front_facing) front: bool) -> @location(0) vec4f 
 }
 `
 
-type Buffers = { vertices: GPUBuffer; indices: GPUBuffer; count: number }
-type Instance = {
+const GLSL_VERTEX_SHADER = `#version 300 es
+precision highp float;
+
+layout(location = 0) in vec3 aPosition;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec3 aColor;
+
+uniform mat4 uToScreen;
+uniform mat4 uTurn;
+
+out vec3 vNormal;
+out vec3 vColor;
+
+void main() {
+  vec4 clip = uToScreen * vec4(aPosition, 1.0);
+  // Flip clip-space Y so FBO row 0 (uv.y = 0) holds the top of the model, matching WebGPU & imageLayer's 0.5 - p.y.
+  gl_Position = vec4(clip.x, -clip.y, clip.z, clip.w);
+  vNormal = (uTurn * vec4(aNormal, 0.0)).xyz;
+  vColor = aColor;
+}
+`
+
+const GLSL_FRAGMENT_SHADER = `#version 300 es
+precision highp float;
+
+uniform vec4 uLight;
+
+in vec3 vNormal;
+in vec3 vColor;
+
+out vec4 outColor;
+
+void main() {
+  vec3 normal = normalize(vNormal);
+  // A scan can have faces that look the wrong way. Light the two sides the same.
+  if (!gl_FrontFacing) {
+    normal = -normal;
+  }
+  float key = max(dot(normal, normalize(uLight.xyz)), 0.0);
+  // The camera looks along -z, so a face that turns away from +z is at the edge: it gets a rim of light.
+  float rim = pow(1.0 - clamp(normal.z, 0.0, 1.0), 3.0);
+  outColor = vec4(vColor * (0.1 + 0.95 * key) + vec3(0.22) * rim, 1.0);
+}
+`
+
+type WebGpuBuffers = { vertices: GPUBuffer; indices: GPUBuffer; count: number }
+type WebGpuInstance = {
   key: string
   use: ModelUse
   address: string | undefined
-  buffers: Buffers | null
+  buffers: WebGpuBuffers | null
   colour: GPUTexture
   many: GPUTexture
   depth: GPUTexture
@@ -72,16 +117,36 @@ type Instance = {
   bindGroup: GPUBindGroup
 }
 
+type WebGl2Buffers = { vao: WebGLVertexArrayObject; vertices: WebGLBuffer; indices: WebGLBuffer; count: number }
+type WebGl2Instance = {
+  key: string
+  use: ModelUse
+  address: string | undefined
+  buffers: WebGl2Buffers | null
+  fbo: WebGLFramebuffer
+  depth: WebGLRenderbuffer
+}
+type WebGl2ProgramHandle = {
+  program: WebGLProgram
+  toScreen: WebGLUniformLocation | null
+  turn: WebGLUniformLocation | null
+  light: WebGLUniformLocation | null
+}
+
 /** Column-major 4x4: what the camera sees of a model that is turned by `turn` (around up) and `tilt`. */
-function matrices(turn: number, tilt: number): { toScreen: Float32Array; rotation: Float32Array } {
+function matrices(
+  turn: number,
+  tilt: number,
+  depthZeroToOne: boolean,
+): { toScreen: Float32Array; rotation: Float32Array } {
   const [ct, st, cx, sx] = [Math.cos(turn), Math.sin(turn), Math.cos(tilt), Math.sin(tilt)]
   // First the turn around the y axis, then the tilt around the x axis.
   const rotation = new Float32Array([ct, sx * st, -cx * st, 0, 0, cx, sx, 0, st, -sx * ct, cx * ct, 0, 0, 0, 0, 1])
   const f = 1 / Math.tan(VIEW_ANGLE / 2)
   const [near, far] = [CAMERA_AT - 0.6, CAMERA_AT + 0.6]
-  // Perspective for a depth of 0 to 1, with the camera at z = CAMERA_AT that looks at the centre.
-  const a = far / (near - far)
-  const b = (near * far) / (near - far)
+  // Perspective for depth [0, 1] (WebGPU) or [-1, 1] (WebGL 2), with the camera at z = CAMERA_AT looking at the centre.
+  const a = depthZeroToOne ? far / (near - far) : (far + near) / (near - far)
+  const b = depthZeroToOne ? (near * far) / (near - far) : (2 * near * far) / (near - far)
   const toScreen = new Float32Array(16)
   for (let column = 0; column < 4; column++) {
     const [x, y, z, w] = [
@@ -113,51 +178,116 @@ function readInWorker(request: MeshRequest): Promise<Mesh> {
   })
 }
 
+function buildWebGl2Program(gl: WebGL2RenderingContext): WebGl2ProgramHandle {
+  const vs = gl.createShader(gl.VERTEX_SHADER)
+  const fs = gl.createShader(gl.FRAGMENT_SHADER)
+  const program = gl.createProgram()
+  if (!vs || !fs || !program) {
+    if (vs) gl.deleteShader(vs)
+    if (fs) gl.deleteShader(fs)
+    if (program) gl.deleteProgram(program)
+    throw new Error('WebGL 2 could not allocate 3D model shader.')
+  }
+  gl.shaderSource(vs, GLSL_VERTEX_SHADER)
+  gl.compileShader(vs)
+  if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) {
+    const log = gl.getShaderInfoLog(vs) || 'WebGL 2 3D vertex shader failed to compile.'
+    gl.deleteShader(vs)
+    gl.deleteShader(fs)
+    gl.deleteProgram(program)
+    throw new Error(log)
+  }
+  gl.shaderSource(fs, GLSL_FRAGMENT_SHADER)
+  gl.compileShader(fs)
+  if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) {
+    const log = gl.getShaderInfoLog(fs) || 'WebGL 2 3D fragment shader failed to compile.'
+    gl.deleteShader(vs)
+    gl.deleteShader(fs)
+    gl.deleteProgram(program)
+    throw new Error(log)
+  }
+  gl.attachShader(program, vs)
+  gl.attachShader(program, fs)
+  gl.linkProgram(program)
+  gl.detachShader(program, vs)
+  gl.detachShader(program, fs)
+  gl.deleteShader(vs)
+  gl.deleteShader(fs)
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+    const log = gl.getProgramInfoLog(program) || 'WebGL 2 3D shader program failed to link.'
+    gl.deleteProgram(program)
+    throw new Error(log)
+  }
+  return {
+    program,
+    toScreen: gl.getUniformLocation(program, 'uToScreen'),
+    turn: gl.getUniformLocation(program, 'uTurn'),
+    light: gl.getUniformLocation(program, 'uLight'),
+  }
+}
+
 export class ModelStore {
-  private readonly device: GPUDevice
-  private readonly pipeline: GPURenderPipeline
-  /** The meshes on the graphics card, by the address of their file. Two uses of one model share one. */
-  private readonly meshes = new Map<string, Promise<Buffers>>()
-  /** For each texture place of the picture that holds a model. */
-  private readonly instances = new Map<number, Instance>()
+  private readonly gpu: {
+    renderer: WebGpuVisualRenderer
+    pipeline: GPURenderPipeline
+    meshes: Map<string, Promise<WebGpuBuffers>>
+    instances: Map<number, WebGpuInstance>
+  } | null = null
+
+  private readonly gl2: {
+    renderer: WebGl2VisualRenderer
+    program: WebGl2ProgramHandle | null
+    meshes: Map<string, Promise<WebGl2Buffers>>
+    instances: Map<number, WebGl2Instance>
+  } | null = null
 
   constructor(
-    private readonly renderer: Renderer,
+    renderer: VisualRenderer,
     private readonly env: LiveEnv,
   ) {
-    this.device = renderer.device
-    const module = this.device.createShaderModule({ code: SHADER })
-    this.pipeline = this.device.createRenderPipeline({
-      layout: 'auto',
-      vertex: {
-        module,
-        entryPoint: 'vs',
-        buffers: [
-          {
-            arrayStride: VERTEX_BYTES,
-            attributes: [
-              { shaderLocation: 0, offset: 0, format: 'float32x3' },
-              { shaderLocation: 1, offset: 12, format: 'float32x3' },
-              { shaderLocation: 2, offset: 24, format: 'float32x3' },
-            ],
-          },
-        ],
-      },
-      fragment: { module, entryPoint: 'fs', targets: [{ format: 'rgba8unorm-srgb' }] },
-      primitive: { cullMode: 'none' },
-      depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
-      multisample: { count: SAMPLES },
-    })
+    if (renderer.target === 'wgsl') {
+      const { device } = renderer
+      const module = device.createShaderModule({ code: WGSL_SHADER })
+      const pipeline = device.createRenderPipeline({
+        layout: 'auto',
+        vertex: {
+          module,
+          entryPoint: 'vs',
+          buffers: [
+            {
+              arrayStride: VERTEX_BYTES,
+              attributes: [
+                { shaderLocation: 0, offset: 0, format: 'float32x3' },
+                { shaderLocation: 1, offset: 12, format: 'float32x3' },
+                { shaderLocation: 2, offset: 24, format: 'float32x3' },
+              ],
+            },
+          ],
+        },
+        fragment: { module, entryPoint: 'fs', targets: [{ format: 'rgba8unorm-srgb' }] },
+        primitive: { cullMode: 'none' },
+        depthStencil: { format: 'depth24plus', depthWriteEnabled: true, depthCompare: 'less' },
+        multisample: { count: SAMPLES },
+      })
+      this.gpu = { renderer, pipeline, meshes: new Map(), instances: new Map() }
+    } else {
+      this.gl2 = { renderer, program: null, meshes: new Map(), instances: new Map() }
+    }
   }
 
-  private async load(address: string, mime: string): Promise<Buffers> {
+  private async fetchMesh(address: string, mime: string): Promise<Mesh> {
     const response = await fetch(address)
     if (!response.ok) throw new Error(`The file did not load (${response.status}).`)
     const kind = modelFormat(mime)
-    const mesh = await readInWorker({ buffer: await response.arrayBuffer(), kind })
+    return readInWorker({ buffer: await response.arrayBuffer(), kind })
+  }
+
+  private async loadWebGpu(address: string, mime: string): Promise<WebGpuBuffers> {
+    const { device } = this.gpu!.renderer
+    const mesh = await this.fetchMesh(address, mime)
     const make = (data: Float32Array | Uint32Array, usage: number): GPUBuffer => {
-      const buffer = this.device.createBuffer({ size: data.byteLength, usage: usage | GPUBufferUsage.COPY_DST })
-      this.device.queue.writeBuffer(buffer, 0, data.buffer, data.byteOffset, data.byteLength)
+      const buffer = device.createBuffer({ size: data.byteLength, usage: usage | GPUBufferUsage.COPY_DST })
+      device.queue.writeBuffer(buffer, 0, data.buffer, data.byteOffset, data.byteLength)
       return buffer
     }
     return {
@@ -167,8 +297,37 @@ export class ModelStore {
     }
   }
 
-  private make(index: number, use: ModelUse): Instance {
-    const { device } = this
+  private async loadWebGl2(address: string, mime: string): Promise<WebGl2Buffers> {
+    const { gl } = this.gl2!.renderer
+    const mesh = await this.fetchMesh(address, mime)
+    const vao = gl.createVertexArray()
+    const vertices = gl.createBuffer()
+    const indices = gl.createBuffer()
+    if (!vao || !vertices || !indices) {
+      if (vao) gl.deleteVertexArray(vao)
+      if (vertices) gl.deleteBuffer(vertices)
+      if (indices) gl.deleteBuffer(indices)
+      throw new Error('WebGL 2 could not allocate 3D mesh buffers.')
+    }
+    gl.bindVertexArray(vao)
+    gl.bindBuffer(gl.ARRAY_BUFFER, vertices)
+    gl.bufferData(gl.ARRAY_BUFFER, mesh.vertices, gl.STATIC_DRAW)
+    gl.enableVertexAttribArray(0)
+    gl.vertexAttribPointer(0, 3, gl.FLOAT, false, VERTEX_BYTES, 0)
+    gl.enableVertexAttribArray(1)
+    gl.vertexAttribPointer(1, 3, gl.FLOAT, false, VERTEX_BYTES, 12)
+    gl.enableVertexAttribArray(2)
+    gl.vertexAttribPointer(2, 3, gl.FLOAT, false, VERTEX_BYTES, 24)
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, indices)
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, mesh.indices, gl.STATIC_DRAW)
+    gl.bindVertexArray(null)
+    gl.bindBuffer(gl.ARRAY_BUFFER, null)
+    return { vao, vertices, indices, count: mesh.indices.length }
+  }
+
+  private makeWebGpu(index: number, use: ModelUse): WebGpuInstance {
+    const gpu = this.gpu!
+    const { device } = gpu.renderer
     const colour = device.createTexture({
       size: [SIZE, SIZE, 1],
       format: 'rgba8unorm-srgb',
@@ -182,7 +341,7 @@ export class ModelStore {
         usage: GPUTextureUsage.RENDER_ATTACHMENT,
       })
     const numbers = device.createBuffer({ size: 144, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST })
-    const instance: Instance = {
+    const instance: WebGpuInstance = {
       key: use.key,
       use,
       address: undefined,
@@ -192,13 +351,54 @@ export class ModelStore {
       depth: part('depth24plus'),
       numbers,
       bindGroup: device.createBindGroup({
-        layout: this.pipeline.getBindGroupLayout(0),
+        layout: gpu.pipeline.getBindGroupLayout(0),
         entries: [{ binding: 0, resource: { buffer: numbers } }],
       }),
     }
     // The renderer owns `colour` from here: it destroys it when another picture takes the place.
-    this.renderer.setImage(index, { texture: colour, aspect: 1, frames: 1 })
+    gpu.renderer.setImage(index, { texture: colour, aspect: 1, frames: 1 })
     return instance
+  }
+
+  private makeWebGl2(index: number, use: ModelUse): WebGl2Instance {
+    const gl2 = this.gl2!
+    const { gl } = gl2.renderer
+    if (!gl2.program) gl2.program = buildWebGl2Program(gl)
+    const colour = gl.createTexture()
+    const depth = gl.createRenderbuffer()
+    const fbo = gl.createFramebuffer()
+    if (!colour || !depth || !fbo) {
+      if (colour) gl.deleteTexture(colour)
+      if (depth) gl.deleteRenderbuffer(depth)
+      if (fbo) gl.deleteFramebuffer(fbo)
+      throw new Error('WebGL 2 could not allocate 3D model render target.')
+    }
+
+    gl.activeTexture(gl.TEXTURE0)
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, colour)
+    gl.texStorage3D(gl.TEXTURE_2D_ARRAY, 1, gl.SRGB8_ALPHA8, SIZE, SIZE, 1)
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
+    gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, null)
+
+    gl.bindRenderbuffer(gl.RENDERBUFFER, depth)
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, SIZE, SIZE)
+    gl.bindRenderbuffer(gl.RENDERBUFFER, null)
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo)
+    gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, colour, 0, 0)
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth)
+    gl.viewport(0, 0, SIZE, SIZE)
+    gl.clearColor(0, 0, 0, 0)
+    gl.clearDepth(1)
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+
+    // The renderer owns `colour` from here: it destroys it when another picture takes the place.
+    gl2.renderer.setTexture(index, { texture: colour, width: SIZE, height: SIZE, frames: 1, aspect: 1 })
+    return { key: use.key, use, address: undefined, buffers: null, fbo, depth }
   }
 
   /**
@@ -206,18 +406,27 @@ export class ModelStore {
    * model whose file is new or changed. A file with a fault draws nothing and goes in the faults of the Scape.
    */
   sync(uses: readonly ModelUse[]): void {
-    for (const [index, instance] of this.instances) {
+    if (this.gpu) {
+      this.syncWebGpu(uses)
+    } else if (this.gl2) {
+      this.syncWebGl2(uses)
+    }
+  }
+
+  private syncWebGpu(uses: readonly ModelUse[]): void {
+    const gpu = this.gpu!
+    for (const [index, instance] of gpu.instances) {
       if (uses.some((use) => use.index === index && use.key === instance.key)) continue
       instance.many.destroy()
       instance.depth.destroy()
       instance.numbers.destroy()
-      this.instances.delete(index)
+      gpu.instances.delete(index)
     }
     for (const use of uses) {
-      let instance = this.instances.get(use.index)
+      let instance = gpu.instances.get(use.index)
       if (!instance) {
-        instance = this.make(use.index, use)
-        this.instances.set(use.index, instance)
+        instance = this.makeWebGpu(use.index, use)
+        gpu.instances.set(use.index, instance)
       }
       const file = this.env.media(use.name, 'model')
       const address = file && file.mime + ' ' + file.url
@@ -225,10 +434,10 @@ export class ModelStore {
       instance.address = address
       instance.buffers = null
       if (!file || !address) continue
-      let mesh = this.meshes.get(address)
+      let mesh = gpu.meshes.get(address)
       if (!mesh) {
-        mesh = this.load(file.url, file.mime)
-        this.meshes.set(address, mesh)
+        mesh = this.loadWebGpu(file.url, file.mime)
+        gpu.meshes.set(address, mesh)
       }
       const target = instance
       mesh.then(
@@ -238,31 +447,86 @@ export class ModelStore {
           this.env.clear(use.name)
         },
         (error: unknown) => {
-          this.meshes.delete(address)
+          gpu.meshes.delete(address)
           if (target.address === address) this.env.fault(use.name, error)
         },
       )
     }
   }
 
-  /** Draws each model into its small picture, with the turn that its numbers give now. */
-  draw(encoder: GPUCommandEncoder, signals: Scope['signals']): void {
-    for (const instance of this.instances.values()) {
-      const value = (form: ModelUse['turn']): number => {
-        try {
-          return evalNumber(form, { signals, lookup: this.env.form })
-        } catch {
-          // The compiler checked the form. A fault here is an entry that changed and is about to compile again.
-          return 0
-        }
+  private syncWebGl2(uses: readonly ModelUse[]): void {
+    const gl2 = this.gl2!
+    const { gl } = gl2.renderer
+    for (const [index, instance] of gl2.instances) {
+      if (uses.some((use) => use.index === index && use.key === instance.key)) continue
+      gl.deleteFramebuffer(instance.fbo)
+      gl.deleteRenderbuffer(instance.depth)
+      gl2.instances.delete(index)
+    }
+    for (const use of uses) {
+      let instance = gl2.instances.get(use.index)
+      if (!instance) {
+        instance = this.makeWebGl2(use.index, use)
+        gl2.instances.set(use.index, instance)
       }
-      const { toScreen, rotation } = matrices(value(instance.use.turn), value(instance.use.tilt))
-      const light = value(instance.use.light)
+      const file = this.env.media(use.name, 'model')
+      const address = file && file.mime + ' ' + file.url
+      if (instance.address === address) continue
+      instance.address = address
+      instance.buffers = null
+      if (!file || !address) continue
+      let mesh = gl2.meshes.get(address)
+      if (!mesh) {
+        mesh = this.loadWebGl2(file.url, file.mime)
+        gl2.meshes.set(address, mesh)
+      }
+      const target = instance
+      mesh.then(
+        (buffers) => {
+          if (target.address !== address) return
+          target.buffers = buffers
+          this.env.clear(use.name)
+        },
+        (error: unknown) => {
+          gl2.meshes.delete(address)
+          if (target.address === address) this.env.fault(use.name, error)
+        },
+      )
+    }
+  }
+
+  private evalForm(form: ModelUse['turn'], signals: Scope['signals']): number {
+    try {
+      return evalNumber(form, { signals, lookup: this.env.form })
+    } catch {
+      // The compiler checked the form. A fault here is an entry that changed and is about to compile again.
+      return 0
+    }
+  }
+
+  /** Draws each model into its small picture, with the turn that its numbers give now. */
+  draw(context: unknown, signals: Scope['signals']): void {
+    if (this.gpu) {
+      this.drawWebGpu(context as GPUCommandEncoder, signals)
+    } else if (this.gl2) {
+      this.drawWebGl2(signals)
+    }
+  }
+
+  private drawWebGpu(encoder: GPUCommandEncoder, signals: Scope['signals']): void {
+    const gpu = this.gpu!
+    for (const instance of gpu.instances.values()) {
+      const { toScreen, rotation } = matrices(
+        this.evalForm(instance.use.turn, signals),
+        this.evalForm(instance.use.tilt, signals),
+        true,
+      )
+      const light = this.evalForm(instance.use.light, signals)
       const numbers = new Float32Array(36)
       numbers.set(toScreen, 0)
       numbers.set(rotation, 16)
       numbers.set([Math.sin(light), 0.55, Math.cos(light), 0], 32)
-      this.device.queue.writeBuffer(instance.numbers, 0, numbers)
+      gpu.renderer.device.queue.writeBuffer(instance.numbers, 0, numbers)
       const pass = encoder.beginRenderPass({
         colorAttachments: [
           {
@@ -281,7 +545,7 @@ export class ModelStore {
         },
       })
       if (instance.buffers) {
-        pass.setPipeline(this.pipeline)
+        pass.setPipeline(gpu.pipeline)
         pass.setBindGroup(0, instance.bindGroup)
         pass.setVertexBuffer(0, instance.buffers.vertices)
         pass.setIndexBuffer(instance.buffers.indices, 'uint32')
@@ -289,5 +553,45 @@ export class ModelStore {
       }
       pass.end()
     }
+  }
+
+  private drawWebGl2(signals: Scope['signals']): void {
+    const gl2 = this.gl2!
+    if (gl2.instances.size === 0) return
+    const { gl } = gl2.renderer
+    gl.disable(gl.BLEND)
+    gl.disable(gl.CULL_FACE)
+    gl.enable(gl.DEPTH_TEST)
+    gl.depthFunc(gl.LESS)
+    gl.depthMask(true)
+    // Clip-space Y is negated in GLSL_VERTEX_SHADER so FBO row 0 is the top; swap front-face winding to match WebGPU.
+    gl.frontFace(gl.CW)
+
+    for (const instance of gl2.instances.values()) {
+      const { toScreen, rotation } = matrices(
+        this.evalForm(instance.use.turn, signals),
+        this.evalForm(instance.use.tilt, signals),
+        false,
+      )
+      const light = this.evalForm(instance.use.light, signals)
+      gl.bindFramebuffer(gl.FRAMEBUFFER, instance.fbo)
+      gl.viewport(0, 0, SIZE, SIZE)
+      gl.clearColor(0, 0, 0, 0)
+      gl.clearDepth(1)
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+      if (instance.buffers && gl2.program) {
+        gl.useProgram(gl2.program.program)
+        if (gl2.program.toScreen !== null) gl.uniformMatrix4fv(gl2.program.toScreen, false, toScreen)
+        if (gl2.program.turn !== null) gl.uniformMatrix4fv(gl2.program.turn, false, rotation)
+        if (gl2.program.light !== null) gl.uniform4f(gl2.program.light, Math.sin(light), 0.55, Math.cos(light), 0)
+        gl.bindVertexArray(instance.buffers.vao)
+        gl.drawElements(gl.TRIANGLES, instance.buffers.count, gl.UNSIGNED_INT, 0)
+      }
+    }
+
+    gl.bindVertexArray(null)
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null)
+    gl.disable(gl.DEPTH_TEST)
+    gl.frontFace(gl.CCW)
   }
 }

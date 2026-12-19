@@ -1,9 +1,19 @@
-import { compilePicture, MAX_IMAGES, MAX_SLOTS, type Picture, type Scape } from '@xpscapes/scape-core/lisp/compile'
+import {
+  compilePicture,
+  compilePictureGlsl,
+  MAX_IMAGES,
+  MAX_SLOTS,
+  type CompileOptions,
+  type Picture,
+  type Scape,
+} from '@xpscapes/scape-core/lisp/compile'
+import type { Ast } from '@xpscapes/scape-core/lisp/parse'
 import type { LiveEnv } from '../studio/live/env.ts'
+import type { VisualRenderer } from './backend.ts'
 import { CHANGE_SECONDS, type VisualDriver } from './driver.ts'
 import { ImageStore } from './images.ts'
 import { ModelStore } from './models.ts'
-import { Renderer } from './renderer.ts'
+import { createRenderer } from './renderer.ts'
 import { TextStore } from './texts.ts'
 import { VideoStore } from './videos.ts'
 
@@ -13,6 +23,14 @@ const SCENE = 'scene'
 const SCENE_FADE_SECONDS = CHANGE_SECONDS * 0.7
 const EDIT_FADE_SECONDS = 0.35
 const FALLBACK = ['mosaic'] as const
+
+type CompiledPicture = {
+  code: string
+  images: readonly string[]
+  models: Picture['models']
+  videos: Picture['videos']
+  texts: Picture['texts']
+}
 
 /**
  * Gives each image and model that a picture needs one of the texture places.
@@ -56,9 +74,9 @@ export async function runPicture(
   onFault: (message: string) => void,
   options?: PictureOptions,
 ): Promise<void> {
-  let renderer: Renderer
+  let renderer: VisualRenderer
   try {
-    renderer = await Renderer.create(canvas, { maxWidth: options?.maxWidth })
+    renderer = await createRenderer(canvas, { maxWidth: options?.maxWidth })
   } catch (error) {
     onFault(error instanceof Error ? error.message : String(error))
     return
@@ -76,6 +94,20 @@ export async function runPicture(
     isWord: (name) => typeof driver.signals[name] === 'number',
   }
 
+  const compile = (
+    root: Ast,
+    usedSlots: string[],
+    usedImages: string[],
+    compileOptions?: CompileOptions,
+  ): CompiledPicture => {
+    if (renderer.target === 'glsl') {
+      const built = compilePictureGlsl(root, scape, usedSlots, usedImages, compileOptions)
+      return { code: built.glsl, images: built.images, models: built.models, videos: built.videos, texts: built.texts }
+    }
+    const built = compilePicture(root, scape, usedSlots, usedImages, compileOptions)
+    return { code: built.wgsl, images: built.images, models: built.models, videos: built.videos, texts: built.texts }
+  }
+
   // An entry keeps its slot and an image keeps its texture place from one picture to the next, so the two
   // pictures of a fade read the same numbers and the same images.
   let slots: string[] = []
@@ -91,7 +123,7 @@ export async function runPicture(
   const build = (): void => {
     const entry = rootName()
     const root = env.form(entry)
-    let picture: Picture
+    let picture: CompiledPicture
     let clash = false
     // True when the picture shows with nothing in the place of a file or an entry that is not here.
     let partial = false
@@ -100,9 +132,9 @@ export async function runPicture(
       if (root === undefined) return
       if (slots.length >= MAX_SLOTS) slots = []
       // The first compile tells which images and models the picture needs. The second gives each one its place.
-      const needed = compilePicture(root, scape, slots, []).images
+      const needed = compile(root, slots, []).images
       const next = arrange(places, needed, shown)
-      picture = compilePicture(root, scape, slots, next.places)
+      picture = compile(root, slots, next.places)
       places = next.places
       clash = next.clash
     } catch (error) {
@@ -112,19 +144,19 @@ export async function runPicture(
       if (wanted !== '') return
       try {
         if (root === undefined) throw error
-        const needed = compilePicture(root, scape, slots, [], { missing: 'empty' }).images
+        const needed = compile(root, slots, [], { missing: 'empty' }).images
         const next = arrange(places, needed, shown)
-        picture = compilePicture(root, scape, slots, next.places, { missing: 'empty' })
+        picture = compile(root, slots, next.places, { missing: 'empty' })
         places = next.places
         clash = next.clash
         partial = true
       } catch {
-        wanted = compilePicture(FALLBACK, scape, slots, []).wgsl
-        void renderer.load(wanted, 0)
+        wanted = compile(FALLBACK, slots, []).code
+        void renderer.load(wanted, 0).catch(() => {})
         return
       }
     }
-    const code = picture.wgsl
+    const { code } = picture
     driver.slots = slots
     // A file can change with no change of the picture code, so look at the images and the models on each build.
     store.sync(places)
@@ -182,7 +214,7 @@ export async function runPicture(
     const numbers = driver.frame(width, height, dt)
     videos.copy(driver.signals)
     texts.update(driver.signals)
-    renderer.draw(numbers, dt, (encoder) => models.draw(encoder, driver.signals))
+    renderer.draw(numbers, dt, (context) => models.draw(context, driver.signals))
     requestAnimationFrame(loop)
   }
   requestAnimationFrame(loop)

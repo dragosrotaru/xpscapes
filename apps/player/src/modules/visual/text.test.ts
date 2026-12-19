@@ -261,17 +261,15 @@ describe('TextStore GPU upload deduplication', () => {
       }
     }
     vi.stubGlobal('OffscreenCanvas', FakeOffscreenCanvas)
-    vi.stubGlobal('GPUTextureUsage', { TEXTURE_BINDING: 1, COPY_DST: 2, RENDER_ATTACHMENT: 4 })
 
     try {
-      const uploads = vi.fn()
-      const setImage = vi.fn()
+      const allocateTextureArray = vi.fn()
+      const updateTextureFrame = vi.fn()
       const renderer = {
-        device: {
-          createTexture: vi.fn(() => ({ label: 'tex' })),
-          queue: { copyExternalImageToTexture: uploads },
-        },
-        setImage,
+        target: 'wgsl',
+        backend: 'webgpu',
+        allocateTextureArray,
+        updateTextureFrame,
       } as unknown as Renderer
       const env = { form: () => undefined } as unknown as LiveEnv
 
@@ -301,27 +299,41 @@ describe('TextStore GPU upload deduplication', () => {
       }
 
       store.sync([staticUse, counterUse])
-      expect(setImage).toHaveBeenCalledTimes(2)
+      expect(allocateTextureArray).toHaveBeenCalledTimes(2)
+      expect(allocateTextureArray).toHaveBeenCalledWith(
+        0,
+        TEXT_CANVAS_WIDTH,
+        TEXT_CANVAS_HEIGHT,
+        1,
+        TEXT_CANVAS_WIDTH / TEXT_CANVAS_HEIGHT,
+      )
+      expect(allocateTextureArray).toHaveBeenCalledWith(
+        1,
+        TEXT_CANVAS_WIDTH,
+        TEXT_CANVAS_HEIGHT,
+        1,
+        TEXT_CANVAS_WIDTH / TEXT_CANVAS_HEIGHT,
+      )
 
       // Frame 1: both layers draw and upload once.
       store.update({ bpm: 120.1 })
-      expect(uploads).toHaveBeenCalledTimes(2)
+      expect(updateTextureFrame).toHaveBeenCalledTimes(2)
 
       // Frames 2..4: static card unchanged and 120.1..120.4 all round to "BPM 120" -> ZERO uploads!
       store.update({ bpm: 120.2 })
       store.update({ bpm: 120.4 })
       store.update({ bpm: 120.49 })
-      expect(uploads).toHaveBeenCalledTimes(2)
+      expect(updateTextureFrame).toHaveBeenCalledTimes(2)
 
       // Frame 5: counter ticks to "BPM 121" -> only counter uploads (+1), static card still untouched!
       store.update({ bpm: 120.6 })
-      expect(uploads).toHaveBeenCalledTimes(3)
+      expect(updateTextureFrame).toHaveBeenCalledTimes(3)
 
       // Re-syncing identical uses keeps existing textures and signatures (no recreate, no extra uploads).
       store.sync([staticUse, counterUse])
-      expect(setImage).toHaveBeenCalledTimes(2)
+      expect(allocateTextureArray).toHaveBeenCalledTimes(2)
       store.update({ bpm: 121.0 })
-      expect(uploads).toHaveBeenCalledTimes(3)
+      expect(updateTextureFrame).toHaveBeenCalledTimes(3)
     } finally {
       vi.unstubAllGlobals()
     }
