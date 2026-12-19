@@ -145,11 +145,22 @@ function name(value: unknown): value is string {
   return true
 }
 
-function decodeRelease(bytes: Uint8Array): Release {
+/** A release record is larger than `MAX_RELEASE_BYTES`. */
+export const RELEASE_SIZE_TEXT = 'The release record is too large.'
+/** The record does not have the fields of a release. */
+export const RELEASE_FORM_TEXT = 'The record does not have the fields of a release.'
+/** The signers of a release name one person two times. */
+export const RELEASE_SIGNER_TWICE_TEXT = 'The release names one signer twice.'
+
+/**
+ * The one form check of the bytes of a release record (row 5 of `verifyRelease`; the size is row 1). It throws the
+ * text of the refusal: the text of the canonical record form for bytes that are no canonical record, else
+ * `RELEASE_FORM_TEXT` or `RELEASE_SIGNER_TWICE_TEXT`. Every reader of a release uses it, so each gives the same text.
+ */
+export function decodeRelease(bytes: Uint8Array): Release {
   const r = decodeRecord(bytes) as unknown as Release
   // A record can hold null or a single value. Each such record is no release, and gets the text of the form.
-  if (typeof r !== 'object' || r === null || Array.isArray(r))
-    throw new Error('The record does not have the fields of a release.')
+  if (typeof r !== 'object' || r === null || Array.isArray(r)) throw new Error(RELEASE_FORM_TEXT)
   const keys = Object.keys(r)
   const expectedKeys =
     10 +
@@ -208,10 +219,9 @@ function decodeRelease(bytes: Uint8Array): Release {
     !validSigners ||
     keys.length !== expectedKeys
   )
-    throw new Error('The record does not have the fields of a release.')
+    throw new Error(RELEASE_FORM_TEXT)
   // One person, one declared head. Work: one set of the signers (the record is at most MAX_RELEASE_BYTES).
-  if (new Set(r.signers.map((s) => s.person)).size !== r.signers.length)
-    throw new Error('The release names one signer twice.')
+  if (new Set(r.signers.map((s) => s.person)).size !== r.signers.length) throw new Error(RELEASE_SIGNER_TWICE_TEXT)
   return r
 }
 
@@ -422,7 +432,7 @@ export async function verifyRelease(
 ): Promise<ReleaseCheck> {
   // Row 1.
   if (bytes.byteLength > MAX_RELEASE_BYTES)
-    return { status: 'invalid', reason: 'The release record is too large.', freshness: 'unknown' }
+    return { status: 'invalid', reason: RELEASE_SIZE_TEXT, freshness: 'unknown' }
   if (!Array.isArray(signatures) || signatures.length > MAX_RELEASE_SIGNATURES)
     return { status: 'invalid', reason: 'The release has too many signatures.', freshness: 'unknown' }
   const id = await recordId('stmt1', bytes)

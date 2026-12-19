@@ -1,11 +1,14 @@
 # Scopes: the records and their forms
 
-This page is the contract for each program that reads or writes the records of a scope: a second implementation of the protocol, the node, the companion app and the site. It gives the records, the form rules of each record in their order, the exact refusal texts, the root file, the slot, the needs, the limits and the test vectors. This page does not describe the walk of a scope or the check of a release under a scope yet.
+This page is the contract for each program that reads or writes the records of a scope: a second implementation of the protocol, the node, the companion app and the site. It gives the records, the form rules of each record in their order, the exact refusal texts, the root file, the slot, the heads that a holder keeps, the needs, the limits and the test vectors. This page does not describe the rows of the walk of a scope or of the check of a release under a scope yet. The shared cases of the walk and the check test them.
 
 The code is the reference:
 
 - [`scope-records.ts`](../../../packages/protocol/src/modules/release/_domain/scope-records.ts) (`@xpscapes/protocol/scope`): the types, `decodeGrant`, `decodeRevoke`, `decodeHead`, `loadBootstrap`, the encoders, `scopeSlot`, `readerOf`, `needKey`, `SCOPE_LIMITS` and `HEAD_NAMESPACE`.
-- [`scope.ts`](../../../packages/protocol/src/modules/release/_domain/scope.ts) (`@xpscapes/protocol/scope`): `roleOf`, the checkpoint and its guard, `folderName`, `parseScopeTime` and `effectiveRegistryDeadline`. It also gives each name of `scope-records.ts`.
+- [`scope-walk.ts`](../../../packages/protocol/src/modules/release/_domain/scope-walk.ts) (`@xpscapes/protocol/scope`): the walk of a scope, `followScope`.
+- [`scope-heads.ts`](../../../packages/protocol/src/modules/release/_domain/scope-heads.ts) (`@xpscapes/protocol/scope`): the count, the rank and the keep of the heads.
+- [`scope-check.ts`](../../../packages/protocol/src/modules/release/_domain/scope-check.ts) (`@xpscapes/protocol/scope`): the check of a release under a scope, `verifyScoped`.
+- [`scope.ts`](../../../packages/protocol/src/modules/release/_domain/scope.ts) (`@xpscapes/protocol/scope`): `roleOf`, the checkpoint and its guard, `folderName`, `parseScopeTime` and `effectiveRegistryDeadline`. It also gives each name of `scope-records.ts`, `scope-walk.ts`, `scope-heads.ts` and `scope-check.ts`.
 - [A change of owners](policy-change.md): the key log, the anchors, the first policy and the walk of owners. This page uses them.
 
 Each function is pure: no clock, no I/O.
@@ -139,6 +142,74 @@ The form allows these files: a signer with no item; two items of one person (two
 
 A head with an end date that is not a time gets the text of a head, not the text of the end date of a grant.
 
+## The heads that count and the heads that a holder keeps
+
+`scope-heads.ts` holds one set of functions for each holder of heads: a node, a reader, the creator tool and the companion app. So each holder decides in the same way. The functions are pure. A time comes in as an argument.
+
+### The pool
+
+Files with the same head bytes are copies of one head. `poolHeads(files, root)` drops each file that is not a head in exact form, and each head of another root. Then it pools the signature items of the copies of one head: each distinct item (the same person, key and signature text) one time. The limit of 16 items is the limit of one file. A pool can have more items.
+
+### The count
+
+`countedSigners(head, signatures, logs, headSigners)` counts the pool as one list. `headSigners` are the head signers of the TOP step of the root walk of the holder. With no head signers, nothing counts.
+
+1. An item takes part when its person is a head signer of that step and is in `signers` of the head.
+2. With the key log of the person, the item is good when its key is a device of the NEWEST entry of the log, and its signature is good. A later removal of the device voids the item.
+3. With no key log of the person, the item takes part with its key when its signature is good under that key. The person is in `missing`. It never counts.
+4. One device key, one person: a key with items for two or more persons (rules 2 and 3) counts for none of them.
+5. A person counts when one good item has a key that counts. The SET of the head is the sorted persons who count.
+6. For each counted person, the holder keeps ONE item: the item with the smallest key text, then the smallest signature text, as UTF-8 bytes. The kept items are in ascending order of the person.
+
+A head is not a human act: a head signer can be an always-on computer. So a signature of a hardware key counts for a head with or without its touch flag and its PIN flag. The namespace, the key and the signature still decide. A signature of a release still needs both flags.
+
+A head counts at a holder when its set reaches the threshold of the head signers, and `now < expires ≤ now + 30 days + 15 minutes` (`headLive`).
+
+### The owners of a delegate
+
+A head signer who is an owner of the delegate of a scope, or an allowed owner in the bounds of its live grant, does not count for that scope (`delegateTeam`, `coversScope`). Only the check of that scope uses this rule. It decides only if the head COVERS the scope. It does not change the count, the set, the rank or the keep of a head.
+
+### The rank
+
+`headRank(holder)` gives the rank of a head at a holder. A holder FOLLOWS a set of scopes. A reader (the creator tool, the companion app, the site) follows the one scope that it reads. A node follows every scope of the root. The holder gives its walks: the steps of the root walk, the walk of each scope that it follows, and the raw walk of owners of the delegate of each segment. `holderOf(input, places)` builds them: a reader gives its one scope as `places`, a node gives every place that its heads list (`headPlaces`). The root part comes first:
+
+1. `rootTop` is not on the root walk (`null` is version 1, always on it): UNMET (2).
+2. `rootTop` is on the walk below the top: STALE (0). The holder does not read the scopes of the head.
+3. `rootTop` is the top: the listed scopes that the holder follows decide. Such a scope is unmet when its walk is not valid, when `tip` is not on the chain, when the raw walk of the delegate of the segment of `tip` is not valid (also when `delegateTop` is `null`), or when `delegateTop` is not a step of that raw walk. One unmet scope makes the head UNMET. Else the head is CURRENT (1) when each of these scopes names the chain tip and the top of the raw walk of its delegate. Else it is STALE.
+
+A listed scope that the holder does not follow plays no part. The reason: a reader of one scope holds no records of the other scopes. If their items counted, each head of a root with two scopes would be unmet at each reader. Then the later end would decide, and two old heads with a long life would push out a newer head that names a revoke. So the rank at a reader reads the same parts of a head as the last live row of its check: the root part and the item of its scope. A scope that the head does not list plays no part. A head that lists fewer scopes, or none of the scopes that the holder follows, can be current.
+
+A node follows each scope that its heads list. When it holds no record of a listed scope, its walk of that scope has no chain: the `tip` of the item is not on the chain, so the head is unmet.
+
+### The keep
+
+`holdHeads(files, holder, logs, now)` keeps the heads that count now, in the order of service:
+
+1. Heads with the same set form one set. Inside a set the order is: the rank (unmet, current, stale), then the later `expires`, then the smaller ID. Each set keeps its first 2 heads.
+2. The sets are in the order of their first head, with the same three keys.
+3. Round one takes the first head of each set. Round two takes the second head of each set, in the same order of the sets. The holder stops at 16 heads.
+
+Each kept file holds the kept items of its head.
+
+### An offer
+
+`takeOfferedHeads` first drops each offered file that is not a head of the root in exact form. If more than 16 heads remain, it refuses the whole offer: `The offer of <source> is over a limit. It is ignored.` The holder then keeps what it held. Else the holder keeps its heads and the offered heads together, by `holdHeads`.
+
+### The head post of a node
+
+`nodeTakeHead` decides a post to a node after the node took the records of the post and merged its logs. It pools the posted items with the stored copy of the same bytes. A head with no stored copy must count by itself. The node checked the signature of each stored item when it stored it. So it checks only the posted items that are not in its store: at most 16 signature checks for a post. The key of a stored item must still be a device of the newest entry of the log. The answers, in this order:
+
+| Result | Status | When |
+| --- | --- | --- |
+| `form` | 400 | The head is not in exact form. |
+| `root` | 422 | The head is of another root. |
+| `short` | 403 | The pool does not reach the threshold of the head signers of the top step. |
+| `time` | 422 | The head ended, or ends more than 30 days and 15 minutes after the time of the node. |
+| `unmet` | 422 | The walks of the node do not meet the head. |
+| `taken` | 200 | The node took the head. `kept` tells if the store keeps it. |
+
+After a taken post the store is `holdHeads` of the stored heads and the post. So the node counts each stored head again with the logs of now, and it keeps only the kept items. A refused post does not change the store.
+
 ## The root file `RootBootstrap`
 
 The root file is one canonical record of exactly 5 keys: `{ v: 1, project, branch, first, logs }`. Each app builds in the same bytes.
@@ -235,3 +306,57 @@ How a reader runs a row:
 4. For a good row, compare `id`, `slot` or `chain`. Also encode the decoded record again: the bytes must be the same.
 
 The lists hold good forms (the smallest, the largest and each optional part) and one refused row for each way that a form can be wrong. Rows whose name ends in "first" have two faults and show which text comes first. In `grants`, `revokes` and `heads`, two rows show the size limit: a record of 65,536 bytes gets the text of its other fault, and the same fault in 65,537 bytes gets the text of the fields. A row tests the form only: whether the signatures of a head count is a matter of the walk.
+
+## The shared cases of the walk and the check
+
+[`scope-walk-v1.json`](../../../packages/protocol/test-vectors/scope-walk-v1.json) holds cases of the walk of a scope (`followScope`) and of the check of a release under it (`verifyScoped`). Each case gives what one reader holds, with real records, real key logs and real signatures, and three answers: the walk, the heads that a holder keeps, and the check. Each reader of scopes runs each case and compares each answer.
+
+Each case is defined one time, in [`scope.cases.ts`](../../../packages/protocol/src/modules/release/_domain/scope.cases.ts) (`@xpscapes/protocol/scope/cases`). A case has a name, the rule that it checks, a function that builds the world with the kit of tests, and the assertions of the rule. Two programs run the same list: the test of the rules ([`scope.cases.test.ts`](../../../packages/protocol/src/modules/release/_domain/scope.cases.test.ts)) and the tool [`scope-walk-vectors.ts`](../../../apps/player/tools/scope-walk-vectors.ts), which writes the file. So a case of the file and the test of its rule cannot drift apart. More cases come in more files (`scope.cases.<part>.ts`, one writer for each file), and `SCOPE_CASES` adds their lists.
+
+The tool checks each answer with the assertions of its case before it writes the file. Each key comes from a fixed seed text, each time comes from a day number, and an Ed25519 signature has no random part. So two runs give the same bytes. Run it from the root: `node apps/player/tools/scope-walk-vectors.ts`. With `test`, it makes the file again in memory and compares it with the file on disk. [`scope-walk-vectors.test.ts`](../../../packages/protocol/src/modules/release/_domain/scope-walk-vectors.test.ts) is the reference run: it uses only the bytes of the file and the public functions of the package, in the steps below.
+
+### The form of the file
+
+The file has exactly 4 keys: `version` (`1`), `about` (the steps of a run in plain words), `people` and `cases`.
+
+`people` holds each copy of a key log one time. The key of a copy is its label: its person, one space, and the ID of its newest entry. So two copies of one log have two labels, and one copy has the same label in each case. A copy is `{ person, entries }`, and each entry is `{ bytes, signatures }`: the hex of the entry bytes and its signature texts. The entries start at the first entry.
+
+Each case has these keys:
+
+| Key | Form |
+| --- | --- |
+| `name` | A plain sentence that says the rule. Each name is in the list one time. |
+| `about` | The rule that the case checks. When the answer is a need, it names the item whose fetch ends it. |
+| `pin` | The hex of the bytes of the root file, or `null`: a build of the program with no root. |
+| `project`, `branch` | The scope that the reader reads. |
+| `logs` | The labels of the copies of key logs that the reader holds, in order. |
+| `records` | The hex of each record that the reader holds, in order: grants, revokes, changes of owners, resolves and junk. |
+| `heads` | The head files that the reader holds, in order: `{ bytes, signatures }`, with the bytes in hex. |
+| `follow` | The list `follow` of the reader. |
+| `release` | The release that the reader checks: `{ record, signatures }`, with the record in hex. |
+| `held` | The hex of the other releases that the reader holds, in any order. |
+| `later` | The hex of an ordered chain of later releases, for the rule of a kept release. It is empty when there is none. |
+| `checkpoint` | The checkpoint of the reader as the reader gives it: `null` or `{ id, sequence, rotation, segment }`. In a case of the form of a checkpoint it can be any other JSON value. |
+| `now` | The time of the reader: `YYYY-MM-DDTHH:MM:SSZ`. |
+| `expected` | What the reader expects of the release. Only a case that has it has this key. |
+| `holder` | `"node"`, or no key. See below. |
+| `walk` | The answer of the walk. |
+| `keptHeads` | The head files that the holder keeps after the walk, in the order of service: `{ bytes, signatures }`, with the kept items. |
+| `check` | The answer of the check, exactly. |
+
+`holder` tells which holder keeps the heads of `keptHeads`:
+
+- No key `holder`: a reader of the scope of the case. It follows that one scope.
+- `"holder": "node"`: a node. It follows each scope that the heads of the case list.
+
+### How a reader runs a case
+
+1. The pin. Decode the hex of `pin` and load it with `loadBootstrap`. The pin of the walk is its `{ project, branch, first }`. Do not add the logs of the root file. With `pin: null` the pin of the walk is `null`.
+2. The logs. For each label of `logs`, in that order, take the copy `people[label]`. Verify its entries as one key log with `verifyLog`. Merge the verified copies with `mergeLogs` and no trusted copy. The reader holds these logs and no other.
+3. The walk. Call `followScope({ pin, records, heads, logs, project, branch, follow })`. Give the bytes of `records` and the files of `heads` in the order of the file.
+4. Compare the walk with `walk`. A valid walk gives `status`, `chain`, `kept` (the IDs in ascending order), `ended`, `dropped` and `pending`. `dropped` holds each record ID that a change of the root voided, with the ID of the last change that left the scope out. A walk that is not valid gives `status`, `code` and `reason`, and also `need` for `cannot-verify` and `ids` for `conflict`.
+5. The kept heads. Find the places that the holder follows. A reader gives `[{ project, branch }]`. A node gives `headPlaces` of the heads of the root among `heads` (`poolHeads` with the root of the pin). Build the walks of the holder with `holderOf({ pin, records, logs, follow }, places)`. Then keep the heads with `holdHeads(heads, holder, logs, now)`. Compare the files, in order, with `keptHeads`. With `pin: null`, `keptHeads` is empty. The holder builds its own walks, so a case with a walk that is not valid has a list too.
+6. The check. Call `verifyScoped(release.record, release.signatures, walk, { checkpoint, now, held, later })` with the walk of step 3. Give `checkpoint` as the value of the case, `now` as a time, and the bytes of `held` and `later` in the order of the file. Give `expected` only when the case has it.
+7. Compare the whole answer with `check`. The answer has exactly the keys of its status. A verified answer has `status`, `freshness`, `checkpoint`, `usableUntil`, `policy` (the full policy object) and `warnings`. An invalid answer has `status`, `code` and `reason`, and `reset` only when the answer has one. A `cannot-verify` answer has `status`, `code`, `reason` and `need`, and `reset` and `expiry` only when the answer has them. A conflict has `status`, `code`, `reason` and `ids`. A `reset` that the answer does not have is absent, and a `reset` of `null` is `null`. Each time is a text `YYYY-MM-DDTHH:MM:SSZ`.
+
+The `about` of the file also names the cases whose `cannot-verify` answer has a `reset`. Only the row of the walk of owners of the delegate can give such an answer.

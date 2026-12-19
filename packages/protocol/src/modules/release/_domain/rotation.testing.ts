@@ -78,10 +78,13 @@ export class Person {
     this.devices = devices
   }
 
-  /** A person whose first entry lists `devices` (one plain Ed25519 key when none is given). */
-  static async make(label: string, devices: Signer[] = [testKey()]): Promise<Person> {
+  /**
+   * A person whose first entry lists `devices` (one plain Ed25519 key when none is given). The rotation key is
+   * random, or comes from `seed`: then two calls with the same devices and the same seed make the same key log.
+   */
+  static async make(label: string, devices: Signer[] = [testKey()], seed?: string): Promise<Person> {
     const p = new Person(label, devices)
-    const recovery = testKey('sk-ed25519')
+    const recovery = testKey('sk-ed25519', seed)
     const entry: Entry = {
       v: 1,
       kind: 'inception',

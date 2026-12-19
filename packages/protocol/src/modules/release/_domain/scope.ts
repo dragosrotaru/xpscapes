@@ -5,7 +5,9 @@
  * place names, in `carryDelegations`, the scope chains that go on. The form of each item uses `roleOf`, and the
  * reader of scopes uses the same function.
  *
- * The records of a scope and their forms are in `scope-records.ts`; this module gives them too.
+ * The records of a scope and their forms are in `scope-records.ts`, the walk of a scope (`followScope`) is in
+ * `scope-walk.ts`, the count, the rank and the keep of the heads are in `scope-heads.ts`, and the check of a
+ * release under a scope (`verifyScoped`) is in `scope-check.ts`; this module gives them too.
  *
  * This file also holds the forms that every app shares: the checkpoint of a reader, its guard, the name of a folder
  * for an ID, and the one deadline of a registry.
@@ -18,11 +20,14 @@ import { isScopeTime } from './scope-records.ts'
 
 export { roleOf, type Role } from './role.ts'
 export * from './scope-records.ts'
+export * from './scope-walk.ts'
+export * from './scope-heads.ts'
+export * from './scope-check.ts'
 
 /**
  * The last release that a reader accepted for one place: exactly 4 keys. `rotation` is the change of owners of its
  * policy (null: the first policy). `segment` is null on a plain place; on a scope it is the ID of the grant that
- * covers the release.
+ * opened the segment of the release.
  */
 export interface ScopeCheckpoint {
   id: string
