@@ -67,11 +67,26 @@ export async function contact(into: Who, of: Who): Promise<void> {
 }
 
 /** Persons who know each other, and one Scape folder with the first policy of `owners` at `threshold`. */
-export async function world(labels: string[], owners: string[], threshold: number) {
+export async function world(
+  labels: string[],
+  owners: string[],
+  threshold: number,
+  /** The head signers of the first policy, by label. */
+  headSigners?: { owners: string[]; threshold: number },
+) {
   const people = new Map<string, Who>()
   for (const label of labels) people.set(label, await person(label))
   for (const a of people.values()) for (const b of people.values()) if (a !== b) await contact(a, b)
-  const first: OwnerPolicy = makePolicy({ owners: owners.map((label) => people.get(label)!.id), threshold })
+  const first: OwnerPolicy = makePolicy({
+    owners: owners.map((label) => people.get(label)!.id),
+    threshold,
+    ...(headSigners && {
+      headSigners: {
+        owners: headSigners.owners.map((label) => people.get(label)!.id),
+        threshold: headSigners.threshold,
+      },
+    }),
+  })
   const host = people.get(labels[0]!)!
   const { root, project } = makeScape(host.t, 'aurora', undefined, { policy: first })
   for (const p of people.values()) p.t.env.cwd = root

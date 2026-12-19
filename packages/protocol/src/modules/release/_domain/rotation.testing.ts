@@ -28,6 +28,7 @@ import {
   joinBytes,
   ROTATION_NAMESPACE,
   slotOf,
+  type Carry,
   type Checkpoint,
   type Join,
   type PolicyResolve,
@@ -252,6 +253,7 @@ export async function change(o: {
   previousPolicy?: string
   previousRotation?: string | null
   version?: number
+  carryDelegations?: Carry[]
   tamper?: (join: Join, bytes: Uint8Array) => Join
 }): Promise<Rec<PolicyRotation>> {
   const chain = o.before.policy.chain ?? o.before.policy.id
@@ -270,6 +272,7 @@ export async function change(o: {
     previousPolicy: o.previousPolicy ?? o.before.policy.id,
     next: { owners: ids(o.owners), threshold: o.threshold, version, chain, ...o.extra },
     joins: [],
+    carryDelegations: o.carryDelegations ?? [],
   }
   const bytes = joinBytes(record)
   const joiners = o.joiners ?? o.owners.filter((p) => !o.before.policy.owners.includes(p.id))

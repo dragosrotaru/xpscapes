@@ -357,6 +357,7 @@ const rotation = (person: string, key: string, signature: string) =>
     previousPolicy: chain,
     next: { owners: [person], threshold: 1, version: 2, chain },
     joins: [{ person, keylog: person, key, signature }],
+    carryDelegations: [],
   } as unknown as Value)
 
 describe('records that hold a signature text in another spelling', () => {

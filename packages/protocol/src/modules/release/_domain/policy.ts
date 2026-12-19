@@ -25,6 +25,17 @@ export type PolicyContent = {
   readonly requireSourceTree?: boolean
   /** Absent: true. Present: `false` only. */
   readonly forbidGuardians?: boolean
+  /**
+   * Absent: no person signs heads. Present: the persons who sign the heads of the scopes of this root place, and
+   * how many of them must sign. No owner of the same policy is a head signer.
+   */
+  readonly headSigners?: HeadSigners
+}
+
+/** The head signers of a policy: 1 to 16 key log IDs, sorted with `policyOrder`, and a threshold of 1 to their number. */
+export type HeadSigners = {
+  readonly owners: readonly string[]
+  readonly threshold: number
 }
 
 export const POLICY_ID_PREFIX = 'policy1:'
@@ -59,6 +70,8 @@ export function policyRecord(policy: PolicyContent): Uint8Array {
   if (policy.requireAttested !== undefined) record.requireAttested = policy.requireAttested
   if (policy.requireSourceTree !== undefined) record.requireSourceTree = policy.requireSourceTree
   if (policy.forbidGuardians !== undefined) record.forbidGuardians = policy.forbidGuardians
+  if (policy.headSigners !== undefined)
+    record.headSigners = { owners: [...policy.headSigners.owners], threshold: policy.headSigners.threshold }
   return encodeRecord(record)
 }
 
@@ -79,11 +92,26 @@ const CONTENT_KEYS: readonly string[] = [
   'requireAttested',
   'requireSourceTree',
   'forbidGuardians',
+  'headSigners',
 ]
 const OWNER = /^keylog1:[0-9a-f]{64}$/
 const POLICY = /^policy1:[0-9a-f]{64}$/
 export const MAX_POLICY_OWNERS = 16
 export const MAX_POLICY_SUITES = 4
+/** A policy names at most this number of head signers. */
+export const MAX_HEAD_SIGNERS = 16
+
+/** The refusal of a policy that names one of its owners as a head signer. */
+export const HEAD_SIGNER_IS_OWNER = 'headSigners: an owner cannot sign heads'
+/** The refusal of a `headSigners` value that is not an object with exactly `owners` and `threshold`. */
+export const HEAD_SIGNERS_FORM = 'headSigners is not an object with exactly the fields owners and threshold.'
+/** The refusal of a list of head signers that is not 1 to 16 distinct key log IDs. */
+export const HEAD_SIGNERS_LIST = `The head signers are not 1 to ${MAX_HEAD_SIGNERS} distinct key log IDs.`
+/** The refusal of a list of head signers that is not in `policyOrder`. */
+export const HEAD_SIGNERS_ORDER = 'The head signers are not sorted by their UTF-8 bytes.'
+/** The refusal of a threshold of head signers that is out of bounds. */
+export const HEAD_SIGNERS_THRESHOLD =
+  'The threshold of the head signers is not a whole number from 1 to the number of head signers.'
 
 function distinctTexts(value: unknown, max: number, test: (text: string) => boolean): value is string[] {
   if (!Array.isArray(value) || value.length > max) return false
@@ -139,6 +167,27 @@ export function policyProblem(content: unknown): string | undefined {
     return 'requireSourceTree is true or absent. Absent means false.'
   if (p.forbidGuardians !== undefined && p.forbidGuardians !== false)
     return 'forbidGuardians is false or absent. Absent means true.'
+  if (p.headSigners !== undefined) return headSignersProblem(p.headSigners, p.owners)
+  return undefined
+}
+
+/** The checks of `headSigners`: its form, then that no owner of the same policy is a head signer. */
+function headSignersProblem(value: unknown, owners: readonly string[]): string | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return HEAD_SIGNERS_FORM
+  const h = value as Record<string, unknown>
+  const keys = Object.keys(h)
+  if (keys.length !== 2 || !keys.includes('owners') || !keys.includes('threshold')) return HEAD_SIGNERS_FORM
+  if (!distinctTexts(h.owners, MAX_HEAD_SIGNERS, (signer) => OWNER.test(signer)) || !h.owners.length)
+    return HEAD_SIGNERS_LIST
+  if (!inPolicyOrder(h.owners)) return HEAD_SIGNERS_ORDER
+  if (
+    typeof h.threshold !== 'number' ||
+    !Number.isSafeInteger(h.threshold) ||
+    h.threshold < 1 ||
+    h.threshold > h.owners.length
+  )
+    return HEAD_SIGNERS_THRESHOLD
+  if (h.owners.some((signer) => owners.includes(signer))) return HEAD_SIGNER_IS_OWNER
   return undefined
 }
 
@@ -146,6 +195,8 @@ export type PolicyStep = { status: 'valid'; warnings: string[] } | { status: 'in
 
 const sameList = (a: readonly string[] | undefined, b: readonly string[] | undefined) =>
   a === undefined || b === undefined ? a === b : a.length === b.length && a.every((item, i) => item === b[i])
+const sameHeadSigners = (a: HeadSigners | undefined, b: HeadSigners | undefined) =>
+  a === undefined || b === undefined ? a === b : a.threshold === b.threshold && sameList(a.owners, b.owners)
 
 /**
  * May a change of owners go from the policy `before` to `next`? A flag that makes the policy stricter never goes
@@ -166,7 +217,8 @@ export function policyStep(before: PolicyContent, next: PolicyContent): PolicySt
     sameList(before.requiredSuites, next.requiredSuites) &&
     !!before.requireAttested === !!next.requireAttested &&
     !!before.requireSourceTree === !!next.requireSourceTree &&
-    (before.forbidGuardians ?? true) === (next.forbidGuardians ?? true)
+    (before.forbidGuardians ?? true) === (next.forbidGuardians ?? true) &&
+    sameHeadSigners(before.headSigners, next.headSigners)
   )
     return { status: 'invalid', reason: 'The change does not change the policy.' }
   const warnings: string[] = []
@@ -192,6 +244,12 @@ export async function readOwnerPolicy(input: unknown): Promise<OwnerPolicy> {
   // Each list is read once into a new list, so a getter cannot give the checks, the hash and the result other owners.
   for (const key of ['owners', 'requiredSuites'])
     if (Array.isArray(rest[key])) rest[key] = Array.from(rest[key] as unknown[])
+  const signers = rest.headSigners
+  if (typeof signers === 'object' && signers !== null && !Array.isArray(signers)) {
+    const copy: Record<string, unknown> = { ...signers }
+    if (Array.isArray(copy.owners)) copy.owners = Array.from(copy.owners as unknown[])
+    rest.headSigners = copy
+  }
   const problem = policyProblem(rest)
   if (problem) throw new Error(problem)
   if (typeof id !== 'string') throw new Error('The policy has no ID.')
@@ -204,5 +262,7 @@ export async function readOwnerPolicy(input: unknown): Promise<OwnerPolicy> {
   if (policy.requireAttested !== undefined) read.requireAttested = policy.requireAttested
   if (policy.requireSourceTree !== undefined) read.requireSourceTree = policy.requireSourceTree
   if (policy.forbidGuardians !== undefined) read.forbidGuardians = policy.forbidGuardians
+  if (policy.headSigners !== undefined)
+    read.headSigners = { owners: [...policy.headSigners.owners], threshold: policy.headSigners.threshold }
   return read
 }

@@ -147,7 +147,7 @@ A thief of a device cannot approve: a device key never writes an entry alone. A 
 
 ### The change record `policy-rotate`
 
-At most 65,536 bytes (`MAX_ROTATION_BYTES`). Exactly 12 keys:
+At most 65,536 bytes (`MAX_ROTATION_BYTES`). Exactly 13 keys:
 
 | Field              | Rule                                                                                                                                                   |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -163,10 +163,13 @@ At most 65,536 bytes (`MAX_ROTATION_BYTES`). Exactly 12 keys:
 | `previousPolicy`   | POLICY: the policy before. It equals `chain` if and only if `version` is 2.                                                                            |
 | `next`             | the content of the next policy, with no `id`. `policyProblem(next)` gives nothing, `next.version` is `version` and `next.chain` is `chain`.            |
 | `joins`            | 0 to 64 items `{ person: PERSON, keylog: PERSON, key, signature }`, each with exactly these 4 keys, sorted by `person`, then `key`. `key` is a `.pub` line and `signature` is an armored SSHSIG, each at most 32,768 characters. Each join of one person names one `keylog` (head). |
+| `carryDelegations` | 0 to 64 items `{ project, branch, tip }` (`MAX_CARRY`), each with exactly these 3 keys. `project` is a role project: `software:<name>` or `registry:<name>`. `branch` is a name. `tip` is STMT. The items are strictly ascending by `project`, then `branch`, compared as UTF-8 bytes, so one place is in the list one time. `[]` when no scope goes on. |
+
+Every change has the key `carryDelegations`, also a change of a project with no scope. A change of a root place names in it each scope chain that goes on after the change: the scope (`project` and `branch`) and the last grant or revoke of the chain (`tip`). The walk of owners checks only the form of the list. The reader of scopes uses the list. The role of a project is `roleOf(project)` of [`scope.ts`](../../../packages/protocol/src/modules/release/_domain/scope.ts) (`@xpscapes/protocol/scope`): the prefix `software:` or `registry:` and a name of 1 to 64 characters. The first character of the name is `a-z` or `0-9`. The other characters are `a-z`, `0-9`, `.`, `_` or `-`. The form check and the reader of scopes use this one function.
 
 The join bytes are the record with `joins: []`. A new owner signs them with SSHSIG, namespace `xpscapes-policy-rotate@1` (`ROTATION_NAMESPACE`), application `ssh:xpscapes`, with presence and verification. The record with `joins: []` is the proposal. A change is for ONE branch: a project with several branches makes one change for each branch, and one approving entry can anchor each of them.
 
-Decode refusals: `The change of owners is too large.`, `The record does not have the fields of a change of owners.`, `The next policy is not valid. <reason>`.
+Decode refusals: `The change of owners is too large.`, `The record does not have the fields of a change of owners.`, `The next policy is not valid. <reason>`. A fault in `carryDelegations` gives the same text as each other fault of the form: `The record does not have the fields of a change of owners.`
 
 ### The resolve record `policy-resolve`
 
@@ -213,7 +216,9 @@ A reader stores the last accepted release of a branch with 8 fields: `id`, `sequ
 
 ## The slot
 
-`slotOf(record)` is `slot1:` and the SHA-256 hex of `encodeRecord({ kind, project, branch, version, after })`: the kind, the project, the ONE branch, the version and the record before. For a change, `after` is `previousRotation` (the change before). For a resolve, `after` is `previousPolicy`. An anchor item counts for a record only when its `slot` is `slotOf(record)`. So each reader sees from one key log alone which approval an owner gave first for one place of one branch. A change for another branch has another slot, so it never touches an approval for this branch.
+`slotOf(record)` is `slot1:` and the SHA-256 hex of `encodeRecord({ kind, project, branch, chain, version, after })`: the kind, the project, the ONE branch, the chain (the ID of the first policy), the version and the record before. For a change, `after` is `previousRotation` (the change before). For a resolve, `after` is `previousPolicy`. An anchor item counts for a record only when its `slot` is `slotOf(record)`. So each reader sees from one key log alone which approval an owner gave first for one place of one branch. A change for another branch has another slot, so it never touches an approval for this branch.
+
+The slot holds the chain. One branch can have two first policies: for example an old team and a new team. A person can be an owner in both chains. Her approval of a change in one chain does not use up her approval in the other chain, because the two changes have two slots.
 
 ## The checks in order
 
@@ -226,9 +231,21 @@ Each `invalid`, the first hit wins:
 1. `before.requireAttested` and not `next.requireAttested`: `The change turns off requireAttested. A change can never turn it off.`
 2. The same for `requireSourceTree`.
 3. `before.forbidGuardians` absent and `next.forbidGuardians === false`: `The change allows guardians. A change can never allow them again.`
-4. The same owners, threshold, `requiredSuites` and flags: `The change does not change the policy.`
+4. The same owners, threshold, `requiredSuites`, flags and `headSigners`: `The change does not change the policy.` A change of only `headSigners` is a change.
 
 A policy is canonical: `policyProblem` refuses owners or suites that are not sorted and `requiredSuites: []`. Warnings: `The number of owners who must sign a release goes down from <a> to <b>.` and, for each suite that goes, `The policy no longer needs a signature of the type <s>.`
+
+### The head signers of a policy
+
+A policy can have the optional field `headSigners`: `{ owners, threshold }`, with exactly these 2 keys. `owners` is 1 to 16 PERSON (`MAX_HEAD_SIGNERS`), sorted. `threshold` is a whole number from 1 to the number of head signers. The field names the persons who sign the heads of the scopes of a root place. The walk of owners checks only the form of the field. An owner of the same policy is never a head signer. `policyProblem` gives these texts:
+
+- not an object with exactly `owners` and `threshold`: `headSigners is not an object with exactly the fields owners and threshold.`
+- not 1 to 16 distinct key log IDs: `The head signers are not 1 to 16 distinct key log IDs.`
+- not sorted: `The head signers are not sorted by their UTF-8 bytes.`
+- a threshold out of bounds: `The threshold of the head signers is not a whole number from 1 to the number of head signers.`
+- an owner of the same policy as a head signer: `headSigners: an owner cannot sign heads`
+
+`policyRecord` writes `headSigners` into the record of the policy. So the head signers are part of the policy ID: two policies that differ only in `headSigners` have two IDs. A policy with no `headSigners` has the same record and the same ID as before this field existed. Each reader and writer of a policy keeps the field: `readOwnerPolicy`, the type `OwnerPolicy`, the policy reader of the creator tool and the trust file of scape-core.
 
 ### `checkRotation(bytes, { project, branch, before, logs, changes, resolves })`
 
@@ -286,7 +303,7 @@ The answer is `valid { steps, pending, candidates }`, `conflict { version, ids, 
    - a `logs` map whose key is not the person of its log, or a log that is not in the form of a state of `verifyLog`: `The key logs of the reader are not a map of each person to their key log.`
    - records that are not a list: `The records of the reader are not a list.`
    - a project or branch that is not a name in the form NFC: `The project or the branch of the reader is not a name in the form NFC.`
-2. More than 256 records (`MAX_RECORDS`, junk included): `cannot-verify` `The reader got more than 256 records of changes of owners. This is the limit. Remove the owners files that do not belong.` Else ignore each record that does not decode and each record of another project or branch. Junk never stops a reader.
+2. More than 256 records (`MAX_RECORDS`, junk included): `cannot-verify` `The reader got more than 256 records of changes of owners. This is the limit. Remove the owners files that do not belong.` Else ignore each record that does not decode, each record of another project or branch, and each record whose `chain` is not the ID of the first policy. Junk never stops a reader. The records of another chain of the same branch are junk for this walk: they do not use its limit of 64.
 3. More than 64 records remain: `cannot-verify` `The reader got more than 64 changes of owners for branch <b>. This is the limit. Remove the owners files that do not belong.`
 4. Start with the first step. For each next version `v`:
    1. Check each resolve of version `v` after the policy of the step. The valid ones give `drop` and `keep`. Two different keeps, a kept ID in `drop`, or a dropped change that has a valid change after it (CONTESTED) make rivals: the valid resolves and the CONTESTED changes. When exactly one rival is in `follow`, use it: a chosen resolve alone, or for a chosen contested change the valid resolves that do not drop it, and add the `follow` warning of 4.5 to the step. Else `conflict` `Resolve records decide version <v> in different ways, or drop a change after which another change comes: <IDs>. No record can end this conflict. Choose one: xpscapes owners follow <id>.`
@@ -414,7 +431,7 @@ The work:
 
 `mergeTrust` answers `{ trust, forked, changesAdded, changesIgnored, logsIgnored }`. `trust` is the trust file text with the logs and records that it took: a reader that accepts a release under it trusts them from then on.
 
-`readTrust` gives the walk of a trust as data, with no release. It merges `offered` first, as `mergeTrust` does. It throws only for a trust that does not have the form, for a breach of the limits of `offered` before work, and for a first policy that is not `first`: `The trust file starts at the first policy <id>. You expect the first policy <first>.` The answer holds `walk`; `changes`, a view of the change of each step; `rivals`, each rival at a conflict, or with a valid walk each rival of a pick (`chosen` for the pick); `forked`; the three counts; `stale`, the answer of `staleCheckpoint` for a valid walk, else `null`; and `trust`, the merged trust text. Each view of a change or a resolve has `sources`: `trust` for a record of the trust itself, and the source of each offered copy of the record, sorted, each one time. In a source, each control character and each direction mark becomes `?`, and a source has at most 300 characters (then `…`).
+`readTrust` gives the walk of a trust as data, with no release. It merges `offered` first, as `mergeTrust` does. It throws only for a trust that does not have the form, for a breach of the limits of `offered` before work, and for a first policy that is not `first`: `The trust file starts at the first policy <id>. You expect the first policy <first>.` The answer holds `walk`; `changes`, a view of the change of each step; `rivals`, each rival at a conflict, or with a valid walk each rival of a pick (`chosen` for the pick); `forked`; the three counts; `stale`, the answer of `staleCheckpoint` for a valid walk, else `null`; and `trust`, the merged trust text. Each view of a change also has `carryDelegations`, the list of its record (`[]` when none), and `headSigners`, the head signers of its next policy (absent when that policy names none). A view holds only the records of the chain of the trust: a record of another chain is in no view and counts for no approval. Each view of a change or a resolve has `sources`: `trust` for a record of the trust itself, and the source of each offered copy of the record, sorted, each one time. In a source, each control character and each direction mark becomes `?`, and a source has at most 300 characters (then `…`).
 
 ## The three rules in plain words
 
@@ -424,8 +441,8 @@ The work:
 
 ## Test vectors
 
-- [`policy-rotation-v1.json`](../../../packages/protocol/test-vectors/policy-rotation-v1.json) holds the key logs, records and first policies of each case, and for each case the input of a reader (`trusted`, `offered`, `records`, `follow`, `checkpoint`) and the answers of `mergeLogs`, `followPolicy` and, in some cases, `checkRotation` or `checkResolve`. Entries and records are csexp1 in hex. The cases cover L1, L2, L3, refusals of the change and the resolve, the first policy checks, the limit of 64 records, and a device key that two new owners share (with and without own second devices). Its key logs add devices with the signature of each added key; two of them are at the limits of an entry (16 device keys and 16 signatures, 16 next rotation keys). `refusedLogs` lists key logs that `verifyLog` refuses, each with `name`, `about`, `log` (its entries, in the form of `logs`) and the exact `reason`: an added device with no signature, the signature of the rotation key twice, the reveal as a device, an earlier reveal as a device, a device twice, each limit of an entry one above its edge (and the edges of the bytes and of the size of a signature, where the next check speaks), a log of 129 entries, the hybrid type name of OpenSSH 10.5, and one P-256 key with its point compressed. [`rotation-vectors.test.ts`](../../../packages/protocol/src/modules/release/_domain/rotation-vectors.test.ts) reads it.
-- [`release-policy-v1.json`](../../../packages/protocol/test-vectors/release-policy-v1.json) holds the reader walks (`readers.steps`) and cases for rows 2 and 6 to 14 of `verifyRelease`, row 11b included (`policyVersions`). `refusedReleases` gives each refused record with its reason, also a release that names one signer twice.
+- [`policy-rotation-v1.json`](../../../packages/protocol/test-vectors/policy-rotation-v1.json) holds the key logs, records and first policies of each case, and for each case the input of a reader (`trusted`, `offered`, `records`, `follow`, `checkpoint`) and the answers of `mergeLogs`, `followPolicy` and, in some cases, `checkRotation` or `checkResolve`. Entries and records are csexp1 in hex. The cases cover L1, L2, L3, refusals of the change and the resolve, the first policy checks, the limit of 64 records, a change with `carryDelegations`, two chains of one branch (each slot holds its chain, and 64 records of the other chain do not use the limit of the walk), and a device key that two new owners share (with and without own second devices). Its key logs add devices with the signature of each added key; two of them are at the limits of an entry (16 device keys and 16 signatures, 16 next rotation keys). `refusedLogs` lists key logs that `verifyLog` refuses, each with `name`, `about`, `log` (its entries, in the form of `logs`) and the exact `reason`: an added device with no signature, the signature of the rotation key twice, the reveal as a device, an earlier reveal as a device, a device twice, each limit of an entry one above its edge (and the edges of the bytes and of the size of a signature, where the next check speaks), a log of 129 entries, the hybrid type name of OpenSSH 10.5, and one P-256 key with its point compressed. [`rotation-vectors.test.ts`](../../../packages/protocol/src/modules/release/_domain/rotation-vectors.test.ts) reads it.
+- [`release-policy-v1.json`](../../../packages/protocol/test-vectors/release-policy-v1.json) holds the reader walks (`readers.steps`) and cases for rows 2 and 6 to 14 of `verifyRelease`, row 11b included (`policyVersions`). `refusedReleases` gives each refused record with its reason, also a release that names one signer twice. `policies` holds two policies that differ from `two of two` only in `headSigners`, each with its own ID; `policyProblems` holds the refusals of `headSigners`.
 - [`tree1-v1.json`](../../../packages/protocol/test-vectors/tree1-v1.json) holds the trees, listings and tar archives of `tree1`, the digest that `sourceTree` names, with their IDs or refusals. Its tool is [`tree1-vectors.ts`](../../../apps/player/tools/tree1-vectors.ts). See [the test vectors of tree1](tree1.md#test-vectors-and-the-second-reader).
 - [`release-signed-v1.json`](../../../packages/protocol/test-vectors/release-signed-v1.json) holds signed releases of several owners: the count of row 15 of `verifyRelease`. See [Signed releases of several owners](#signed-releases-of-several-owners).
 
@@ -531,13 +548,15 @@ The numbers, as the code has them:
 | anchor items in one entry (`MAX_ANCHORS`)                    | 64                                                     |
 | signatures of one entry (trust file, owners file)            | 16                                                     |
 | owners of one policy, required suites of one policy          | 16, 4                                                  |
+| head signers of one policy (`MAX_HEAD_SIGNERS`)              | 16                                                     |
+| items of `carryDelegations` of one change (`MAX_CARRY`)      | 64                                                     |
 | one change, one resolve record (`MAX_ROTATION_BYTES`)        | 65,536 bytes each                                      |
 | joins of one change; the key and the signature of one join   | 64; 32,768 characters each                             |
 | version of a policy in a change                              | 2 to 65,536                                            |
 | `drop` of one resolve record                                 | 1 to 16 IDs                                            |
 | `follow` (`MAX_FOLLOW`)                                      | 16 IDs                                                 |
 | records that a walk reads, junk included (`MAX_RECORDS`)     | 256                                                    |
-| changes and resolves of one branch after the junk (`MAX_CHANGES`) | 64                                                |
+| changes and resolves of one branch and one chain after the junk (`MAX_CHANGES`) | 64                                  |
 | steps of a walk                                              | 65: the first policy and 64 changes                    |
 | one release record; signatures of one release                | 65,536 bytes; 64                                       |
 | signatures of one proof file (`openRelease`)                 | 64                                                     |

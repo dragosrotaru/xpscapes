@@ -40,8 +40,13 @@ afterEach(async () => {
   done = []
 })
 
-async function make(labels: string[], owners: string[], threshold: number) {
-  const w = await world(labels, owners, threshold)
+async function make(
+  labels: string[],
+  owners: string[],
+  threshold: number,
+  headSigners?: { owners: string[]; threshold: number },
+) {
+  const w = await world(labels, owners, threshold, headSigners)
   done.push(w.cleanup)
   return w
 }
@@ -268,6 +273,30 @@ async function conflict() {
   B.touches()
   return { w, A, B, x, y, X: await idOf(w, x), Y: await idOf(w, y) }
 }
+
+describe('the head signers in a change', () => {
+  it('keeps the head signers of the policy before and writes an empty list carryDelegations', async () => {
+    const w = await make(['A', 'B', 'H'], ['A'], 1, { owners: ['H'], threshold: 1 })
+    const [A, B, H] = [w.who('A'), w.who('B'), w.who('H')]
+    expect(w.first.headSigners).toEqual({ owners: [H.id], threshold: 1 })
+    const file = await propose(w, A, '--add', B.id)
+    const decoded = readOwners(w.root, file).decoded
+    if (decoded.kind !== 'change') throw Error('The file holds no change.')
+    expect(decoded.record.next.headSigners).toEqual({ owners: [H.id], threshold: 1 })
+    expect(decoded.record.carryDelegations).toEqual([])
+  })
+
+  it('refuses a change that makes a head signer an owner', async () => {
+    const w = await make(['A', 'H'], ['A'], 1, { owners: ['H'], threshold: 1 })
+    const [A, H] = [w.who('A'), w.who('H')]
+    await refused(
+      w,
+      A,
+      ['owners', 'propose', '--add', H.id],
+      'The next policy is not valid: headSigners: an owner cannot sign heads',
+    )
+  })
+})
 
 describe('the refusals of propose: each one signs nothing and writes nothing', () => {
   it('refuses a person who is no owner, a person who is no contact, the same policy and a missing device', async () => {

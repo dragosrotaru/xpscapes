@@ -581,6 +581,7 @@ it('stops at a conflict, shows both rivals, and opens a release under the change
     threshold: 1,
     joined: [r.C.id],
     cut: { effectiveAfter: relId(12), from: 13 },
+    carryDelegations: [],
     approvedBy: [r.A.id],
     sources: ['trust'],
     chosen: false,

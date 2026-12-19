@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "about": "Records of the ownership policy and the release in csexp1, with their IDs. A policy ID is policy1: and the hex SHA-256 of the record. A release ID is stmt1: and the hex SHA-256 of \"xpscapes:stmt1\", a zero byte and the record. The keys of a record are in the order of their UTF-8 bytes. A reader refuses each record of refusedReleases with its reason; a release whose signers name one person twice gives \"The release names one signer twice.\", after the checks of the form.",
+  "about": "Records of the ownership policy and the release in csexp1, with their IDs. A policy ID is policy1: and the hex SHA-256 of the record. A release ID is stmt1: and the hex SHA-256 of \"xpscapes:stmt1\", a zero byte and the record. The keys of a record are in the order of their UTF-8 bytes. A policy record holds an optional field only when the policy has it; `headSigners` is { owners, threshold }: 1 to 16 key log IDs sorted by their UTF-8 bytes, none of them an owner of the same policy (\"headSigners: an owner cannot sign heads\"), and a threshold of 1 to their number. A reader refuses each record of refusedReleases with its reason; a release whose signers name one person twice gives \"The release names one signer twice.\", after the checks of the form.",
   "policies": [
     {
       "name": "one owner",
@@ -108,6 +108,41 @@
       },
       "record": "28363a736d6170403128363a6b636861696e37333a74706f6c696379313a36313939656534386463643430616330343231303435323661366662616430646231386566323330333130363238313935646337383531343330363234363036292831363a6b666f72626964477561726469616e73313a302928353a6b6b696e64373a74706f6c6963792928373a6b6f776e6572732837333a746b65796c6f67313a3031323334353637383961626364656630313233343536373839616263646566303132333435363738396162636465663031323334353637383961626364656637333a746b65796c6f67313a6161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616137333a746b65796c6f67313a6262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626229292831363a6b726571756972654174746573746564313a31292831383a6b72657175697265536f7572636554726565313a31292831353a6b72657175697265645375697465732832373a74736b2d7373682d65643235353139406f70656e7373682e636f6d32303a747373682d6d6c64736134342d6564323535313929292831303a6b7468726573686f6c64393a6900000000000000022928323a6b76393a6900000000000000012928383a6b76657273696f6e393a6900000000000000032929",
       "id": "policy1:ffd39f3bf2cdcabbedd661e8436572f7ea48159236c24158cb11b4b96b40edcd"
+    },
+    {
+      "name": "two of two, one head signer",
+      "content": {
+        "owners": [
+          "keylog1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "keylog1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ],
+        "threshold": 2,
+        "headSigners": {
+          "owners": ["keylog1:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"],
+          "threshold": 1
+        }
+      },
+      "record": "28363a736d617040312831323a6b686561645369676e65727328363a736d6170403128373a6b6f776e6572732837333a746b65796c6f67313a6363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636329292831303a6b7468726573686f6c64393a69000000000000000129292928353a6b6b696e64373a74706f6c6963792928373a6b6f776e6572732837333a746b65796c6f67313a6161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616137333a746b65796c6f67313a6262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626229292831303a6b7468726573686f6c64393a6900000000000000022928323a6b76393a6900000000000000012929",
+      "id": "policy1:1e03b6ec53bd502f8d31853d237a406fb707c524003909f8af8ee3b1c582f113"
+    },
+    {
+      "name": "two of two, two head signers, both sign",
+      "content": {
+        "owners": [
+          "keylog1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "keylog1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ],
+        "threshold": 2,
+        "headSigners": {
+          "owners": [
+            "keylog1:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "keylog1:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+          ],
+          "threshold": 2
+        }
+      },
+      "record": "28363a736d617040312831323a6b686561645369676e65727328363a736d6170403128373a6b6f776e6572732837333a746b65796c6f67313a6363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636363636337333a746b65796c6f67313a6464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646429292831303a6b7468726573686f6c64393a69000000000000000229292928353a6b6b696e64373a74706f6c6963792928373a6b6f776e6572732837333a746b65796c6f67313a6161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616137333a746b65796c6f67313a6262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626229292831303a6b7468726573686f6c64393a6900000000000000022928323a6b76393a6900000000000000012929",
+      "id": "policy1:4d69ae12594e330ef2edb4c3a08e56af94596d18ccc391fc1438056db54798c4"
     }
   ],
   "policyProblems": [
@@ -425,6 +460,175 @@
         "requiredSuites": ["ssh-mldsa44-ed25519@openssh.com"]
       },
       "reason": "The required suites are not at most 4 distinct key types."
+    },
+    {
+      "name": "an owner as head signer",
+      "content": {
+        "owners": [
+          "keylog1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "keylog1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ],
+        "threshold": 2,
+        "headSigners": {
+          "owners": ["keylog1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+          "threshold": 1
+        }
+      },
+      "reason": "headSigners: an owner cannot sign heads"
+    },
+    {
+      "name": "head signers as a list",
+      "content": {
+        "owners": [
+          "keylog1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "keylog1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ],
+        "threshold": 2,
+        "headSigners": ["keylog1:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"]
+      },
+      "reason": "headSigners is not an object with exactly the fields owners and threshold."
+    },
+    {
+      "name": "head signers with an unknown field",
+      "content": {
+        "owners": [
+          "keylog1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "keylog1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ],
+        "threshold": 2,
+        "headSigners": {
+          "owners": ["keylog1:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"],
+          "threshold": 1,
+          "keylog": "keylog1:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        }
+      },
+      "reason": "headSigners is not an object with exactly the fields owners and threshold."
+    },
+    {
+      "name": "head signers with no threshold",
+      "content": {
+        "owners": [
+          "keylog1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "keylog1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ],
+        "threshold": 2,
+        "headSigners": { "owners": ["keylog1:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"] }
+      },
+      "reason": "headSigners is not an object with exactly the fields owners and threshold."
+    },
+    {
+      "name": "no head signer",
+      "content": {
+        "owners": [
+          "keylog1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "keylog1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ],
+        "threshold": 2,
+        "headSigners": { "owners": [], "threshold": 1 }
+      },
+      "reason": "The head signers are not 1 to 16 distinct key log IDs."
+    },
+    {
+      "name": "repeated head signer",
+      "content": {
+        "owners": [
+          "keylog1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "keylog1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ],
+        "threshold": 2,
+        "headSigners": {
+          "owners": [
+            "keylog1:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "keylog1:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          ],
+          "threshold": 1
+        }
+      },
+      "reason": "The head signers are not 1 to 16 distinct key log IDs."
+    },
+    {
+      "name": "17 head signers",
+      "content": {
+        "owners": [
+          "keylog1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "keylog1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ],
+        "threshold": 2,
+        "headSigners": {
+          "owners": [
+            "keylog1:f000000000000000000000000000000000000000000000000000000000000000",
+            "keylog1:f000000000000000000000000000000000000000000000000000000000000001",
+            "keylog1:f000000000000000000000000000000000000000000000000000000000000002",
+            "keylog1:f000000000000000000000000000000000000000000000000000000000000003",
+            "keylog1:f000000000000000000000000000000000000000000000000000000000000004",
+            "keylog1:f000000000000000000000000000000000000000000000000000000000000005",
+            "keylog1:f000000000000000000000000000000000000000000000000000000000000006",
+            "keylog1:f000000000000000000000000000000000000000000000000000000000000007",
+            "keylog1:f000000000000000000000000000000000000000000000000000000000000008",
+            "keylog1:f000000000000000000000000000000000000000000000000000000000000009",
+            "keylog1:f00000000000000000000000000000000000000000000000000000000000000a",
+            "keylog1:f00000000000000000000000000000000000000000000000000000000000000b",
+            "keylog1:f00000000000000000000000000000000000000000000000000000000000000c",
+            "keylog1:f00000000000000000000000000000000000000000000000000000000000000d",
+            "keylog1:f00000000000000000000000000000000000000000000000000000000000000e",
+            "keylog1:f00000000000000000000000000000000000000000000000000000000000000f",
+            "keylog1:f000000000000000000000000000000000000000000000000000000000000010"
+          ],
+          "threshold": 1
+        }
+      },
+      "reason": "The head signers are not 1 to 16 distinct key log IDs."
+    },
+    {
+      "name": "head signers not sorted",
+      "content": {
+        "owners": [
+          "keylog1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "keylog1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ],
+        "threshold": 2,
+        "headSigners": {
+          "owners": [
+            "keylog1:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+            "keylog1:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+          ],
+          "threshold": 1
+        }
+      },
+      "reason": "The head signers are not sorted by their UTF-8 bytes."
+    },
+    {
+      "name": "head threshold 0",
+      "content": {
+        "owners": [
+          "keylog1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "keylog1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ],
+        "threshold": 2,
+        "headSigners": {
+          "owners": ["keylog1:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"],
+          "threshold": 0
+        }
+      },
+      "reason": "The threshold of the head signers is not a whole number from 1 to the number of head signers."
+    },
+    {
+      "name": "head threshold above the head signers",
+      "content": {
+        "owners": [
+          "keylog1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "keylog1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ],
+        "threshold": 2,
+        "headSigners": {
+          "owners": [
+            "keylog1:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "keylog1:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+          ],
+          "threshold": 3
+        }
+      },
+      "reason": "The threshold of the head signers is not a whole number from 1 to the number of head signers."
     }
   ],
   "releases": [

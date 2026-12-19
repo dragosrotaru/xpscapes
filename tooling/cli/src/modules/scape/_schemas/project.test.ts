@@ -121,7 +121,12 @@ describe('readPolicy with the shared rules', () => {
     for (const vector of vectors.policyProblems) {
       // A content with an `id` is a rule of the content alone: readPolicy reads `id` as the ID of the policy.
       if (Object.hasOwn(vector.content, 'id')) continue
-      const input = { id: policyId(vector.content as Parameters<typeof policyId>[0]), ...vector.content }
+      // A refused content can have no record (head signers that are no object): any ID will do then.
+      let id = 'policy1:' + '0'.repeat(64)
+      try {
+        id = policyId(vector.content as Parameters<typeof policyId>[0])
+      } catch {}
+      const input = { id, ...vector.content }
       expect(() => readPolicy(input), vector.name).toThrow()
     }
   })
@@ -135,6 +140,8 @@ describe('readPolicy with the shared rules', () => {
       [{ requireSourceTree: false }, 'requireSourceTree is true or absent. Absent means false.'],
       [{ forbidGuardians: true }, 'forbidGuardians is false or absent. Absent means true.'],
       [{ requiredSuites: ['ssh-ed25519', 'ssh-ed25519'] }, 'The required suites are not at most 4 distinct key types.'],
+      [{ headSigners: { owners: [A], threshold: 1 } }, 'headSigners: an owner cannot sign heads'],
+      [{ headSigners: { owners: [], threshold: 1 } }, 'The head signers are not 1 to 16 distinct key log IDs.'],
     ]
     for (const [extra, reason] of cases) {
       const content = { owners: [A, B], threshold: 2, ...extra }
@@ -177,11 +184,67 @@ describe('readPolicy with the shared rules', () => {
   })
 })
 
+describe('the head signers of a policy in the tool', () => {
+  const H = 'keylog1:' + '3'.repeat(64)
+  const K = 'keylog1:' + '4'.repeat(64)
+
+  it('reads and writes them, so they are part of the ID', () => {
+    const content = { owners: [A, B], threshold: 2, headSigners: { owners: [H, K], threshold: 1 } }
+    const policy = readPolicy({ id: policyId(content), ...content })
+    expect(policy).toEqual({ id: policyId(content), ...content })
+    expect(policy.id).not.toBe(policyId({ owners: [A, B], threshold: 2 }))
+    expect(() => readPolicy({ id: policyId({ owners: [A, B], threshold: 2 }), ...content })).toThrow('changed by hand')
+  })
+
+  it('keeps the list of head signers that it checked and hashed, also when a getter changes it', () => {
+    let reads = 0
+    const owners: string[] = []
+    // The getter gives H at the first read, then A, an owner.
+    Object.defineProperty(owners, 0, { get: () => (reads++ < 1 ? H : A), enumerable: true, configurable: true })
+    const content = { owners: [A, B], threshold: 2, headSigners: { owners: [H], threshold: 1 } }
+    const policy = readPolicy({
+      id: policyId(content),
+      owners: [A, B],
+      threshold: 2,
+      headSigners: { owners, threshold: 1 },
+    })
+    expect(policy).toEqual({ id: policyId(content), ...content })
+  })
+
+  it('sorts them in makePolicy', () => {
+    const made = makePolicy({ owners: [A], threshold: 1, headSigners: { owners: [K, H], threshold: 2 } })
+    expect(made.headSigners).toEqual({ owners: [H, K], threshold: 2 })
+  })
+})
+
 describe('readPolicy against the one reader of the protocol package', () => {
   it('takes and refuses exactly what readOwnerPolicy takes and refuses, with the same ID', async () => {
     const { readOwnerPolicy } = await import('@xpscapes/protocol/policy')
     const chain = 'policy1:' + 'c'.repeat(64)
-    const values: unknown[] = [null, true, false, 0, 1, 2, 3, -1, 1.5, '', 'x', chain, [], [A], [A, A], {}]
+    const H = 'keylog1:' + '3'.repeat(64)
+    const values: unknown[] = [
+      null,
+      true,
+      false,
+      0,
+      1,
+      2,
+      3,
+      -1,
+      1.5,
+      '',
+      'x',
+      chain,
+      [],
+      [A],
+      [A, A],
+      {},
+      // Head signers: a good value, an owner, a threshold above the list, an unknown field.
+      { owners: [H], threshold: 1 },
+      { owners: [A], threshold: 1 },
+      { owners: [H], threshold: 2 },
+      { owners: [H], threshold: 1, extra: 1 },
+    ]
     const fields = [
       'owners',
       'threshold',
@@ -191,6 +254,7 @@ describe('readPolicy against the one reader of the protocol package', () => {
       'requireAttested',
       'requireSourceTree',
       'forbidGuardians',
+      'headSigners',
       'guardians',
     ]
     const bases: Record<string, unknown>[] = [

@@ -194,8 +194,9 @@ describe('the slot of a record', SLOW, async () => {
   const { s1, X, C } = await transfer()
   const D = await Person.make('D')
 
-  it('is the hash of the kind, project, branch, version and the record before', async () => {
-    const value = { kind: 'policy-rotate', project: PROJECT, branch: BRANCH, version: 2, after: null }
+  it('is the hash of the kind, project, branch, chain, version and the record before', async () => {
+    const chain = s1.policy.id
+    const value = { kind: 'policy-rotate', project: PROJECT, branch: BRANCH, chain, version: 2, after: null }
     expect(X.slot).toBe('slot1:' + (await hex('SHA-256', encodeRecord(value))))
     expect(X.slot).toBe(await slotOf(decodeRotation(joinBytes(X.record))))
     const R = await resolve({ before: s1, keep: null, drop: [X.id] })
@@ -203,6 +204,7 @@ describe('the slot of a record', SLOW, async () => {
       kind: 'policy-resolve',
       project: PROJECT,
       branch: BRANCH,
+      chain,
       version: 2,
       after: s1.policy.id,
     }

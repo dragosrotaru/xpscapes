@@ -19,6 +19,7 @@
     "./policy": "./src/modules/release/_domain/policy.ts",
     "./rotation": "./src/modules/release/_domain/rotation.ts",
     "./rotation/testing": "./src/modules/release/_domain/rotation.testing.ts",
+    "./scope": "./src/modules/release/_domain/scope.ts",
     "./node/catalog": "./src/modules/node/_domain/catalog.ts",
     "./node/address": "./src/modules/node/_domain/address.ts",
     "./node/registry": "./src/modules/node/_domain/registry.ts",

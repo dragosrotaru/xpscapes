@@ -282,9 +282,9 @@ describe('decodeRotation: each field in each bad form', SLOW, async () => {
     }
     const s1 = firstStep(await firstPolicy([A], 1))
     const R = await resolve({ before: s1, keep: null, drop: [X.id] })
-    // The release has 10 fields; a change has 12.
+    // The release has 10 fields; a change has 13.
     expect(Object.keys(decodeRecord(encodeRelease(release)) as object)).toHaveLength(10)
-    expect(Object.keys(decodeRecord(X.bytes) as object)).toHaveLength(12)
+    expect(Object.keys(decodeRecord(X.bytes) as object)).toHaveLength(13)
     const others = [encodeRelease(release), A.log[0]!.bytes, R.bytes]
     for (const bytes of others) expect(thrown(() => decodeRotation(bytes))).toBe(ROTATION_FORM)
     for (const bytes of [encodeRelease(release), A.log[0]!.bytes, X.bytes])
@@ -575,6 +575,7 @@ describe('the ID and the slot of a record', SLOW, async () => {
       kind: 'policy-resolve',
       project: PROJECT,
       branch: BRANCH,
+      chain: X.record.chain,
       version: 2,
       previousPolicy: null,
     } as unknown as PolicyResolve

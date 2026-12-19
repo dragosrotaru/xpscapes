@@ -142,6 +142,8 @@ export const propose: Command = async (argv, env) => {
     ...(top.policy.requireAttested ? { requireAttested: true } : {}),
     ...(top.policy.requireSourceTree || args.flag('require-source-tree') ? { requireSourceTree: true } : {}),
     ...(top.policy.forbidGuardians === false ? { forbidGuardians: false } : {}),
+    // The head signers of the policy before stay: a change of owners never drops them by accident.
+    ...(top.policy.headSigners ? { headSigners: top.policy.headSigners } : {}),
   }
   const problem = policyProblem(next)
   if (problem !== undefined) throw new Failure(`The next policy is not valid: ${problem}`)
@@ -176,6 +178,8 @@ export const propose: Command = async (argv, env) => {
     previousPolicy: top.policy.id,
     next,
     joins: [],
+    // The scope chains that go on. The tool fills this list when it writes changes of a root place with scopes.
+    carryDelegations: [],
   }
   const bytes = encodeRotation(record)
   try {

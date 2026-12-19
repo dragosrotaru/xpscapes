@@ -27,6 +27,9 @@ const hex = (b: Uint8Array) => Buffer.from(b).toString('hex')
 const A = 'keylog1:' + 'a'.repeat(64)
 const B = 'keylog1:' + 'b'.repeat(64)
 const C = 'keylog1:' + '0123456789abcdef'.repeat(4)
+/** Head signers: key logs that own nothing in these policies. */
+const H = 'keylog1:' + 'c'.repeat(64)
+const K = 'keylog1:' + 'd'.repeat(64)
 
 const genesis: PolicyContent = { owners: [A, B], threshold: 2 }
 const chain = await policyId(genesis)
@@ -51,11 +54,22 @@ const policyCases: [string, PolicyContent][] = [
       forbidGuardians: false,
     },
   ],
+  // The head signers are part of the record and of the ID: these two differ from 'two of two' only in them.
+  ['two of two, one head signer', { ...genesis, headSigners: { owners: [H], threshold: 1 } }],
+  ['two of two, two head signers, both sign', { ...genesis, headSigners: { owners: [H, K], threshold: 2 } }],
 ]
 const policies: { name: string; content: PolicyContent; record: string; id: string }[] = []
 for (const [name, content] of policyCases) {
   if (policyProblem(content)) throw new Error(name + ': the policy is refused')
   policies.push({ name, content, record: hex(policyRecord(content)), id: await policyId(content) })
+}
+// Two policies that differ only in their head signers have two IDs; a policy with none keeps its record.
+{
+  const plain = policies.find((p) => p.name === 'two of two')!
+  const headed = policies.filter((p) => p.name.startsWith('two of two, '))
+  if (new Set([plain.id, ...headed.map((p) => p.id)]).size !== 3) throw new Error('The head signers are not in the ID.')
+  if (plain.record !== hex(encodeRecord({ v: 1, kind: 'policy', owners: [A, B], threshold: 2 })))
+    throw new Error('A policy with no head signers changed its record.')
 }
 const policyAt = (i: number) => {
   const policy = policies[i]
@@ -95,6 +109,25 @@ const refusedCases: [string, unknown][] = [
   ['requiredSuites not sorted', { ...genesis, requiredSuites: ['ssh-ed25519', 'sk-ssh-ed25519@openssh.com'] }],
   // The protocol knows one name of the hybrid type: the name of OpenSSH 10.5 is not a key type.
   ['the hybrid type name of OpenSSH 10.5', { ...genesis, requiredSuites: ['ssh-mldsa44-ed25519@openssh.com'] }],
+  ['an owner as head signer', { ...genesis, headSigners: { owners: [A], threshold: 1 } }],
+  ['head signers as a list', { ...genesis, headSigners: [H] }],
+  ['head signers with an unknown field', { ...genesis, headSigners: { owners: [H], threshold: 1, keylog: H } }],
+  ['head signers with no threshold', { ...genesis, headSigners: { owners: [H] } }],
+  ['no head signer', { ...genesis, headSigners: { owners: [], threshold: 1 } }],
+  ['repeated head signer', { ...genesis, headSigners: { owners: [H, H], threshold: 1 } }],
+  [
+    '17 head signers',
+    {
+      ...genesis,
+      headSigners: {
+        owners: Array.from({ length: 17 }, (_, i) => 'keylog1:f' + i.toString(16).padStart(63, '0')),
+        threshold: 1,
+      },
+    },
+  ],
+  ['head signers not sorted', { ...genesis, headSigners: { owners: [K, H], threshold: 1 } }],
+  ['head threshold 0', { ...genesis, headSigners: { owners: [H], threshold: 0 } }],
+  ['head threshold above the head signers', { ...genesis, headSigners: { owners: [H, K], threshold: 3 } }],
 ]
 const policyProblems = refusedCases.map(([name, content]) => {
   const reason = policyProblem(content)
@@ -520,7 +553,7 @@ const keyRefused = [
 const file = {
   version: 1,
   about:
-    'Records of the ownership policy and the release in csexp1, with their IDs. A policy ID is policy1: and the hex SHA-256 of the record. A release ID is stmt1: and the hex SHA-256 of "xpscapes:stmt1", a zero byte and the record. The keys of a record are in the order of their UTF-8 bytes. A reader refuses each record of refusedReleases with its reason; a release whose signers name one person twice gives "The release names one signer twice.", after the checks of the form.',
+    'Records of the ownership policy and the release in csexp1, with their IDs. A policy ID is policy1: and the hex SHA-256 of the record. A release ID is stmt1: and the hex SHA-256 of "xpscapes:stmt1", a zero byte and the record. The keys of a record are in the order of their UTF-8 bytes. A policy record holds an optional field only when the policy has it; `headSigners` is { owners, threshold }: 1 to 16 key log IDs sorted by their UTF-8 bytes, none of them an owner of the same policy ("headSigners: an owner cannot sign heads"), and a threshold of 1 to their number. A reader refuses each record of refusedReleases with its reason; a release whose signers name one person twice gives "The release names one signer twice.", after the checks of the form.',
   policies,
   policyProblems,
   releases,

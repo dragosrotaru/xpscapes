@@ -9,7 +9,7 @@ import {
   type OfferedLog,
   type Signed,
 } from '@xpscapes/protocol/keylog'
-import { policyId, readOwnerPolicy } from '@xpscapes/protocol/policy'
+import { policyId, readOwnerPolicy, type HeadSigners } from '@xpscapes/protocol/policy'
 import { decodeRecord, recordId } from '@xpscapes/protocol/record'
 import {
   MAX_RELEASE_BYTES,
@@ -29,6 +29,7 @@ import {
   MAX_FOLLOW,
   MAX_RECORDS,
   staleCheckpoint,
+  type Carry,
   type Checkpoint,
   type Cut,
   type Need,
@@ -301,6 +302,7 @@ function policyJson(policy: OwnerPolicy): Record<string, unknown> {
     'requireAttested',
     'requireSourceTree',
     'forbidGuardians',
+    'headSigners',
   ] as const)
     if (policy[key] !== undefined) out[key] = policy[key]
   // A field that is not known stays, so that the reader refuses it with its own text.
@@ -1040,6 +1042,10 @@ export type ChangeView = {
   joined: string[]
   /** The cut for this branch: the last release under the policy before, and the first under the next one. */
   cut: Cut
+  /** The scope chains that go on after the change, as the record names them. `[]` when none. */
+  carryDelegations: Carry[]
+  /** The head signers of the next policy. Absent when the next policy names none. */
+  headSigners?: HeadSigners
   /** The owners of the policy before whose approval counts (check 11 of `checkRotation`). */
   approvedBy: string[]
   /** Where the record comes from: 'trust' for a record of the trust itself, and the source of each offered copy. */
@@ -1140,7 +1146,8 @@ export async function readTrust(
     [...new Set([...(own.has(id) ? ['trust'] : []), ...(offeredSources.get(id) ?? [])])].toSorted()
   const walk = await walkOf(trust, options.chosenHere)
   const { project, branch } = trust
-  // The held records of this branch, decoded: the walk ignores the others in the same way (step 2 of the walk).
+  // The held records of this branch and chain, decoded: the walk ignores the others in the same way (step 2 of the
+  // walk), before it counts them.
   const held = new Map<string, { bytes: Uint8Array; record: PolicyRotation | PolicyResolve }>()
   const changes = new Map<string, PolicyRotation>()
   const resolves = new Map<string, PolicyResolve>()
@@ -1155,7 +1162,8 @@ export async function readTrust(
         continue
       }
     }
-    if (record.project !== project || record.branch !== branch) continue
+    // A record of another chain is not held, so it is never in a view and never counts for an approval.
+    if (record.project !== project || record.branch !== branch || record.chain !== trust.policy.id) continue
     const id = await recordId('stmt1', raw)
     held.set(id, { bytes: raw, record })
     if (record.kind === 'policy-rotate') changes.set(id, record)
@@ -1185,6 +1193,15 @@ export async function readTrust(
       ...(record.next.requiredSuites ? { requiredSuites: [...record.next.requiredSuites] } : {}),
       joined: [...new Set(record.joins.map((join) => join.person))],
       cut: { effectiveAfter: record.effectiveAfter, from: record.from },
+      carryDelegations: record.carryDelegations.map((item) => ({ ...item })),
+      ...(record.next.headSigners
+        ? {
+            headSigners: {
+              owners: [...record.next.headSigners.owners],
+              threshold: record.next.headSigners.threshold,
+            },
+          }
+        : {}),
       approvedBy: approved,
       sources: sourcesOf(id),
     }

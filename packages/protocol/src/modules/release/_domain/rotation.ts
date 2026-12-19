@@ -9,6 +9,7 @@ import {
 import { decodeRecord, encodeRecord, hex, recordId, type Value } from './record.ts'
 import { policyId, policyProblem, policyStep, type PolicyContent } from './policy.ts'
 import type { OwnerPolicy } from './release.ts'
+import { roleOf } from './scope.ts'
 import { sharedKeys, sharedText } from './shared.ts'
 
 /**
@@ -17,7 +18,7 @@ import { sharedKeys, sharedText } from './shared.ts'
  * - A change of owners (`policy-rotate`) is for one branch. It names the policy before it, the next policy and a
  *   cut: the last release under the policy before (`effectiveAfter`) and the sequence of the first release under
  *   the next policy (`from`). Each new owner joins it: a signature of the join bytes with a device of each suite.
- *   Each branch has its own changes.
+ *   Each branch has its own changes. It also names the scope chains that go on (`carryDelegations`).
  * - Each approving owner of the policy before ANCHORS the ID of the record and its SLOT in an entry of their key
  *   log. Only the rotation key of the person signs such an entry, so a thief of a device cannot approve.
  * - The first approval of an owner in a slot counts, read from the log alone (L2). So an owner cannot make a
@@ -44,6 +45,8 @@ export const MAX_VERSION = 65_536
 export const MAX_DROP = 16
 /** A walk takes at most this number of changes and resolves for one branch, after it ignores the junk. */
 export const MAX_CHANGES = 64
+/** A change carries at most this number of scope chains (`carryDelegations`). */
+export const MAX_CARRY = 64
 /** A list `follow` holds at most this number of IDs. */
 export const MAX_FOLLOW = 16
 /**
@@ -53,6 +56,13 @@ export const MAX_FOLLOW = 16
 export const MAX_RECORDS = 256
 
 export type Cut = { effectiveAfter: string | null; from: number }
+
+/**
+ * One scope chain that goes on after a change of owners of a root place: the role project and the branch of the
+ * scope, and the last grant or revoke of the chain (`tip`). The reader of scopes uses this list; the walk of
+ * owners only checks its form.
+ */
+export type Carry = { project: string; branch: string; tip: string }
 
 /** A new owner takes part: a device of the head `keylog` signed the join bytes. */
 export type Join = { person: string; keylog: string; key: string; signature: string }
@@ -73,6 +83,8 @@ export type PolicyRotation = {
   previousPolicy: string
   next: PolicyContent
   joins: Join[]
+  /** The scope chains that go on: sorted by project, then branch, as UTF-8 bytes. `[]` when none. */
+  carryDelegations: Carry[]
 }
 
 export type PolicyResolve = {
@@ -189,6 +201,27 @@ function joinsForm(value: unknown): value is Join[] {
   return true
 }
 
+/**
+ * The form of `carryDelegations`: 0 to 64 items of exactly `{ project, branch, tip }`. The project is a role
+ * project (`roleOf`), the branch has the name rule of a release and the tip is a statement ID. The items are
+ * strictly ascending by project, then by branch, as UTF-8 bytes, so each place is in the list one time.
+ */
+function carryForm(value: unknown): value is Carry[] {
+  if (!Array.isArray(value) || value.length > MAX_CARRY) return false
+  for (let i = 0; i < value.length; i++) {
+    const item: unknown = value[i]
+    if (!record(item) || Object.keys(item).length !== 3) return false
+    const { project, branch, tip } = item
+    if (typeof project !== 'string' || roleOf(project) === null || !name(branch) || !statement(tip)) return false
+    if (i > 0) {
+      const before = value[i - 1] as Carry
+      const order = compare(before.project, project) || compare(before.branch, branch)
+      if (order >= 0) return false
+    }
+  }
+  return true
+}
+
 /** Reads the record bytes, or nothing when they are not canonical: the size check comes before. */
 function canonical(bytes: Uint8Array): unknown {
   try {
@@ -198,11 +231,11 @@ function canonical(bytes: Uint8Array): unknown {
   }
 }
 
-/** The fields of a change: exactly 12. It throws the reason of the refusal. */
+/** The fields of a change: exactly 13. It throws the reason of the refusal. */
 function rotationFields(r: unknown): PolicyRotation {
   if (
     !record(r) ||
-    Object.keys(r).length !== 12 ||
+    Object.keys(r).length !== 13 ||
     r.v !== 1 ||
     r.kind !== 'policy-rotate' ||
     !name(r.project) ||
@@ -222,7 +255,8 @@ function rotationFields(r: unknown): PolicyRotation {
     !POLICY.test(r.previousPolicy) ||
     (r.previousPolicy === r.chain) !== (r.version === 2) ||
     !record(r.next) ||
-    !joinsForm(r.joins)
+    !joinsForm(r.joins) ||
+    !carryForm(r.carryDelegations)
   )
     throw new Error(ROTATION_FORM)
   const problem = policyProblem(r.next)
@@ -260,7 +294,7 @@ function resolveFields(r: unknown): PolicyResolve {
 
 /**
  * Reads a change of owners. It checks the size first, then the canonical bytes, then each field. A change has
- * exactly 12 fields. It throws with the reason of the refusal.
+ * exactly 13 fields. It throws with the reason of the refusal.
  */
 export function decodeRotation(bytes: Uint8Array): PolicyRotation {
   if (!(bytes instanceof Uint8Array)) throw new Error(ROTATION_FORM)
@@ -296,20 +330,29 @@ export function joinBytes(change: PolicyRotation): Uint8Array {
   return encodeRecord({ ...change, joins: [] } as unknown as Value)
 }
 
-/** `slot1:` and the hex SHA-256 of `{ kind, project, branch, version, after }`. */
-async function slotHash(kind: string, project: string, branch: string, version: number, after: string | null) {
-  return 'slot1:' + (await hex('SHA-256', encodeRecord({ kind, project, branch, version, after })))
+/** `slot1:` and the hex SHA-256 of `{ kind, project, branch, chain, version, after }`. */
+async function slotHash(
+  kind: string,
+  project: string,
+  branch: string,
+  chain: string,
+  version: number,
+  after: string | null,
+) {
+  return 'slot1:' + (await hex('SHA-256', encodeRecord({ kind, project, branch, chain, version, after })))
 }
 
 /**
- * The slot of a record: the place that it takes. A change gives its branch and the change before it; a resolve
- * gives its branch and the policy before it. An anchor item counts for a record only with this slot, so every
- * reader sees from the log alone which approval an owner made first for one place of one branch.
+ * The slot of a record: the place that it takes. A change gives its branch, its chain and the change before it; a
+ * resolve gives its branch, its chain and the policy before it. An anchor item counts for a record only with this
+ * slot, so every reader sees from the log alone which approval an owner made first for one place of one branch.
+ * The chain is in the slot, so two chains of one branch (two first policies) never share a slot: an approval in
+ * one chain never uses up an approval in the other.
  */
 export function slotOf(change: PolicyRotation | PolicyResolve): Promise<string> {
   return change.kind === 'policy-rotate'
-    ? slotHash(change.kind, change.project, change.branch, change.version, change.previousRotation)
-    : slotHash(change.kind, change.project, change.branch, change.version, change.previousPolicy)
+    ? slotHash(change.kind, change.project, change.branch, change.chain, change.version, change.previousRotation)
+    : slotHash(change.kind, change.project, change.branch, change.chain, change.version, change.previousPolicy)
 }
 
 const chainOf = (step: Step) => step.policy.chain ?? step.policy.id
@@ -588,7 +631,14 @@ function resolveApprovals(s: Session, rid: string, slot: string, policy: PolicyC
  */
 async function approvals(s: Session, id: string, change: PolicyRotation, before: Step, level: Level) {
   const slotOfChange = await s.slot(id, change)
-  const resolveSlot = await slotHash('policy-resolve', change.project, change.branch, change.version, before.policy.id)
+  const resolveSlot = await slotHash(
+    'policy-resolve',
+    change.project,
+    change.branch,
+    change.chain,
+    change.version,
+    before.policy.id,
+  )
   const counted: string[] = []
   const missing: string[] = []
   const burned: { owner: string; other: string }[] = []
@@ -911,8 +961,9 @@ async function inputProblem(input: Parameters<typeof followPolicy>[0]): Promise<
 /**
  * The walk from the first policy of a project, through each change of owners of one branch.
  *
- * - `records` holds the raw bytes of changes and resolves, junk included: a record that does not decode, or of
- *   another project or branch, is ignored before the count.
+ * - `records` holds the raw bytes of changes and resolves, junk included: a record that does not decode, of
+ *   another project or branch, or of another chain (its `chain` is not the ID of `first`), is ignored before the
+ *   count.
  * - `logs` holds the VERIFIED key logs, one for each person, already merged by the caller (`mergeLogs`).
  * - `follow` holds the changes or resolves that the person of the reader chose at a conflict (L3). `trustFollow`
  *   holds the IDs of `follow` that a trust file chooses, for the text of the warning.
@@ -949,7 +1000,8 @@ export async function followPolicy(input: {
         'Remove the owners files that do not belong.',
       [],
     )
-  // Step 2: junk from a node or a program never stops a reader.
+  // Step 2: junk from a node or a program never stops a reader. A record of another chain is junk here: the
+  // records of an old first policy of this branch never use the limit of the walk of a new one.
   const changes = new Map<string, PolicyRotation>()
   const resolves = new Map<string, PolicyResolve>()
   // Each record is decoded once: the decoder is the cost of junk (about 10 ms for 64 KiB of small items).
@@ -960,10 +1012,11 @@ export async function followPolicy(input: {
     try {
       if (r.kind === 'policy-rotate') {
         const change = rotationFields(r)
-        if (change.project === project && change.branch === branch) changes.set(await recordId('stmt1', bytes), change)
+        if (change.project === project && change.branch === branch && change.chain === first.id)
+          changes.set(await recordId('stmt1', bytes), change)
       } else if (r.kind === 'policy-resolve') {
         const resolve = resolveFields(r)
-        if (resolve.project === project && resolve.branch === branch)
+        if (resolve.project === project && resolve.branch === branch && resolve.chain === first.id)
           resolves.set(await recordId('stmt1', bytes), resolve)
       }
     } catch {

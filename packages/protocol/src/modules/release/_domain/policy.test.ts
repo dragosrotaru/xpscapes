@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { decodeRecord } from './record.ts'
 import {
+  HEAD_SIGNER_IS_OWNER,
+  HEAD_SIGNERS_FORM,
+  HEAD_SIGNERS_LIST,
+  HEAD_SIGNERS_ORDER,
+  HEAD_SIGNERS_THRESHOLD,
+  MAX_HEAD_SIGNERS,
   POLICY_ID_PREFIX,
   policyId,
   policyOrder,
@@ -296,5 +302,118 @@ describe('a step from one policy to the next', () => {
       ],
     })
     expect(policyStep(before, next({ owners: [C, A, B] }))).toEqual({ status: 'valid', warnings: [] })
+  })
+})
+
+/** `n` distinct key log IDs in the order of a policy, each after A and B. */
+const many = (n: number) => Array.from({ length: n }, (_, i) => 'keylog1:f' + i.toString(16).padStart(63, '0'))
+
+describe('the head signers of a policy', () => {
+  /** Key log IDs after A and B in the order of a policy: 'c' to 'f'. */
+  const D = 'keylog1:' + 'd'.repeat(64)
+  const E = 'keylog1:' + 'e'.repeat(64)
+  const root = { owners: [A, B], threshold: 1 }
+  const signers = (owners: string[], threshold = 1) => ({ ...root, headSigners: { owners, threshold } })
+
+  it('accepts 1 to 16 sorted key log IDs and a threshold of 1 to their number', () => {
+    for (const policy of [
+      signers([D]),
+      signers([D, E], 2),
+      signers([C, D]),
+      signers(many(MAX_HEAD_SIGNERS), MAX_HEAD_SIGNERS),
+      { ...signers([D]), version: 2, chain: 'policy1:' + '0'.repeat(64) },
+    ])
+      expect(policyProblem(policy)).toBeUndefined()
+  })
+
+  it('refuses an owner of the same policy as a head signer', () => {
+    expect(HEAD_SIGNER_IS_OWNER).toBe('headSigners: an owner cannot sign heads')
+    expect(policyProblem(signers([A]))).toBe(HEAD_SIGNER_IS_OWNER)
+    expect(policyProblem(signers([B, D]))).toBe(HEAD_SIGNER_IS_OWNER)
+    expect(policyProblem({ owners: [C], threshold: 1, headSigners: { owners: [C, D], threshold: 1 } })).toBe(
+      HEAD_SIGNER_IS_OWNER,
+    )
+  })
+
+  it('refuses each other form with a reason', () => {
+    const cases: [unknown, string][] = [
+      [null, HEAD_SIGNERS_FORM],
+      [[D], HEAD_SIGNERS_FORM],
+      ['keylog', HEAD_SIGNERS_FORM],
+      [{ owners: [D] }, HEAD_SIGNERS_FORM],
+      [{ threshold: 1 }, HEAD_SIGNERS_FORM],
+      [{ owners: [D], threshold: 1, extra: 1 }, HEAD_SIGNERS_FORM],
+      [{ owners: [D], signers: 1 }, HEAD_SIGNERS_FORM],
+      [{ owners: [], threshold: 1 }, HEAD_SIGNERS_LIST],
+      [{ owners: [D, D], threshold: 1 }, HEAD_SIGNERS_LIST],
+      [{ owners: ['keylog1:' + 'D'.repeat(64)], threshold: 1 }, HEAD_SIGNERS_LIST],
+      [{ owners: ['policy1:' + 'd'.repeat(64)], threshold: 1 }, HEAD_SIGNERS_LIST],
+      [{ owners: many(MAX_HEAD_SIGNERS + 1), threshold: 1 }, HEAD_SIGNERS_LIST],
+      [{ owners: D, threshold: 1 }, HEAD_SIGNERS_LIST],
+      [{ owners: [E, D], threshold: 1 }, HEAD_SIGNERS_ORDER],
+      [{ owners: [D], threshold: 0 }, HEAD_SIGNERS_THRESHOLD],
+      [{ owners: [D], threshold: 2 }, HEAD_SIGNERS_THRESHOLD],
+      [{ owners: [D, E], threshold: 1.5 }, HEAD_SIGNERS_THRESHOLD],
+      [{ owners: [D], threshold: '1' }, HEAD_SIGNERS_THRESHOLD],
+    ]
+    for (const [headSigners, reason] of cases)
+      expect(policyProblem({ ...root, headSigners }), JSON.stringify(headSigners)).toBe(reason)
+  })
+
+  it('is in the record and in the ID: two policies that differ only in head signers have two IDs', async () => {
+    const plain = await policyId(root)
+    const one = await policyId(signers([D]))
+    const two = await policyId(signers([D, E]))
+    const both = await policyId(signers([D, E], 2))
+    expect(new Set([plain, one, two, both]).size).toBe(4)
+    expect(decodeRecord(policyRecord(signers([D, E], 2)))).toEqual({
+      v: 1,
+      kind: 'policy',
+      owners: [A, B],
+      threshold: 1,
+      headSigners: { owners: [D, E], threshold: 2 },
+    })
+    // A policy with no head signers keeps its record: no key headSigners.
+    expect(decodeRecord(policyRecord(root))).toEqual({ v: 1, kind: 'policy', owners: [A, B], threshold: 1 })
+  })
+
+  it('is read by readOwnerPolicy, which keeps the list that it checked and hashed', async () => {
+    const content = signers([D, E], 2)
+    const id = await policyId(content)
+    expect(await readOwnerPolicy({ id, ...content })).toEqual({ id, ...content })
+    await expect(readOwnerPolicy({ id: await policyId(root), ...content })).rejects.toThrow(
+      'The ID of the policy is not the ID of its content.',
+    )
+    await expect(readOwnerPolicy({ id, ...signers([A]) })).rejects.toThrow(HEAD_SIGNER_IS_OWNER)
+    let reads = 0
+    const owners: string[] = []
+    // The getter gives D to each check and to the hash, and then A, an owner.
+    Object.defineProperty(owners, 0, { get: () => (reads++ < 3 ? D : A), enumerable: true, configurable: true })
+    const single = signers([D])
+    const read = await readOwnerPolicy({ id: await policyId(single), ...root, headSigners: { owners, threshold: 1 } })
+    expect(read).toEqual({ id: await policyId(single), ...single })
+    expect(await policyId(read)).toBe(read.id)
+  })
+
+  it('refuses a list that has the fields owners and threshold', () => {
+    const list = Object.assign([], { owners: [D], threshold: 1 })
+    expect(Object.keys(list)).toEqual(['owners', 'threshold'])
+    expect(policyProblem({ ...root, headSigners: list })).toBe(HEAD_SIGNERS_FORM)
+  })
+
+  it('counts a change of only the head signers as a change', () => {
+    const chain = 'policy1:' + '0'.repeat(64)
+    const at = (extra: object) => ({ ...root, version: 2, chain, ...extra })
+    expect(policyStep(root, at({ headSigners: { owners: [D], threshold: 1 } }))).toEqual({
+      status: 'valid',
+      warnings: [],
+    })
+    expect(policyStep(signers([D]), at({})).status).toBe('valid')
+    expect(policyStep(signers([D]), at({ headSigners: { owners: [E], threshold: 1 } })).status).toBe('valid')
+    expect(policyStep(signers([D, E]), at({ headSigners: { owners: [D, E], threshold: 2 } })).status).toBe('valid')
+    expect(policyStep(signers([D, E], 2), at({ headSigners: { owners: [D, E], threshold: 2 } }))).toEqual({
+      status: 'invalid',
+      reason: 'The change does not change the policy.',
+    })
   })
 })

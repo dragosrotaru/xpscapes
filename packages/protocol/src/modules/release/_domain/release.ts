@@ -86,6 +86,8 @@ export type OwnerPolicy = {
   requireAttested?: boolean
   requireSourceTree?: boolean
   forbidGuardians?: boolean
+  /** The persons who sign the heads of the scopes of this root place, and how many of them must sign. */
+  headSigners?: { readonly owners: readonly string[]; readonly threshold: number }
 }
 
 /** One signature of one owner: an SSHSIG of the release bytes made by a device key of the owner. */

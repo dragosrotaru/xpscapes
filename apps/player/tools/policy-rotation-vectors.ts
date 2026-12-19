@@ -45,6 +45,7 @@ import {
   joinBytes,
   ROTATION_NAMESPACE,
   slotOf,
+  type Carry,
   type Checkpoint,
   type Join,
   type PolicyResolve,
@@ -190,6 +191,7 @@ async function change(o: {
   joiners?: Person[]
   extra?: Partial<PolicyContent>
   previousPolicy?: string
+  carryDelegations?: Carry[]
 }): Promise<Rec> {
   const chain = o.before.policy.chain ?? o.before.policy.id
   const version = o.before.version + 1
@@ -206,6 +208,7 @@ async function change(o: {
     previousPolicy: o.previousPolicy ?? o.before.policy.id,
     next: { owners: idsOf(o.owners), threshold: o.threshold, version, chain, ...o.extra },
     joins: [],
+    carryDelegations: o.carryDelegations ?? [],
   }
   const bytes = joinBytes(record)
   const joins: Join[] = []
@@ -937,6 +940,83 @@ async function run(c: CaseIn) {
   })
 }
 
+/** A list carryDelegations as one text, the same for each order of the keys of an item. */
+const carryText = (list: Carry[]) => list.map((c) => [c.project, c.branch, c.tip].join(' ')).join(', ')
+
+// A change of a root place carries two scope chains: the walk of owners reads only the form of the list.
+{
+  const [A, C] = (await persons(2)) as [Person, Person]
+  const s1 = firstStep(keepPolicy('carry', await firstPolicy([A], 1)))
+  const carryDelegations: Carry[] = [
+    { project: 'registry:xpscapes', branch: 'main', tip: await stmt('registry grant') },
+    { project: 'software:xpscapes-cli', branch: 'main', tip: await stmt('software grant') },
+  ]
+  const X = keepRecord('carry X', await change({ before: s1, owners: [C], threshold: 1, from: 13, carryDelegations }))
+  if (carryText(decodeRotation(X.bytes).carryDelegations) !== carryText(carryDelegations))
+    throw new Error('The change does not keep its list carryDelegations.')
+  await A.anchor(X)
+  keepLog('carry A', A.log)
+  keepLog('carry C', C.log)
+  await run({
+    name: 'a change that carries scope chains',
+    policy: 'carry',
+    trusted: ['carry A', 'carry C'],
+    records: ['carry X'],
+    want: { status: 'valid', top: 'carry X' },
+  })
+}
+
+// Two chains of one branch: A owns two first policies of main (the second also needs attested devices). X1 and X2
+// take the same place in their chains (version 2 after no change), but each slot holds its chain. A approves both in
+// one entry: each counts in its own chain. Then 64 changes of the second chain do not use the limit of a walk of the
+// first chain: the walk ignores them before it counts.
+{
+  const [A, C, D] = (await persons(3)) as [Person, Person, Person]
+  const one = firstStep(keepPolicy('chain one', await firstPolicy([A], 1)))
+  const two = firstStep(keepPolicy('chain two', await firstPolicy([A], 1, { requireAttested: true })))
+  const X1 = keepRecord('chain one X', await change({ before: one, owners: [C], threshold: 1, from: 13 }))
+  const X2 = keepRecord(
+    'chain two X',
+    await change({ before: two, owners: [D], threshold: 1, from: 13, extra: { requireAttested: true } }),
+  )
+  if (X1.slot === X2.slot) throw new Error('The slot of a change names its chain.')
+  await A.anchor(X1, X2)
+  keepLog('chain A', A.log)
+  keepLog('chain C', C.log)
+  keepLog('chain D', D.log)
+  await run({
+    name: 'a slot with another chain: the first chain',
+    policy: 'chain one',
+    trusted: ['chain A', 'chain C', 'chain D'],
+    records: ['chain one X', 'chain two X'],
+    check: { kind: 'rotation', record: 'chain one X', before: one, held: ['chain one X', 'chain two X'] },
+    want: { status: 'valid', top: 'chain one X', check: 'valid' },
+  })
+  await run({
+    name: 'a slot with another chain: the second chain',
+    policy: 'chain two',
+    trusted: ['chain A', 'chain C', 'chain D'],
+    records: ['chain one X', 'chain two X'],
+    want: { status: 'valid', top: 'chain two X' },
+  })
+  const names: string[] = []
+  for (let i = 0; i < 64; i++) {
+    const name = `chain two ${i}`
+    keepRecord(
+      name,
+      await change({ before: two, owners: [D], threshold: 1, from: 14 + i, extra: { requireAttested: true } }),
+    )
+    names.push(name)
+  }
+  await run({
+    name: '64 records of another chain do not count',
+    policy: 'chain one',
+    trusted: ['chain A', 'chain C', 'chain D'],
+    records: ['chain one X', 'chain two X', ...names],
+    want: { status: 'valid', top: 'chain one X' },
+  })
+}
+
 // One device key, one person (docs/packages/protocol/policy-change.md, "One device key, one person"). C and D each
 // add one device key K to their key logs, and K signs each of those entries (the proof of possession). A key with
 // good joins for two complete new owners counts for none of them.
@@ -1392,7 +1472,7 @@ const logsOut = Object.fromEntries(
 const file = {
   version: 1,
   about:
-    'A project changes its owners. Each case gives a reader: the key logs that it trusts (`trusted`), the copies that it gets with their sources (`offered`), the records of changes and resolves, `follow` and a checkpoint. A reader verifies each log, merges the copies (`mergeLogs`), then walks from the first policy (`followPolicy`); some cases also check one record against the step before it (`check`). Entries and records are hex csexp1; an ID is the prefix and the hex SHA-256 of "xpscapes:<prefix>", a zero byte and the bytes. A release ID `relId(n)` is the stmt1 ID of the text "release-<n>". Anchors approve a record with its ID and slot. Each log of `logs` is valid. Each log of `refusedLogs` (name, about, log as the entries of `logs`, reason) is refused by `verifyLog` with exactly `reason`. A log of more than 128 entries is refused before any entry is read: "The key log has more than 128 entries." Else the entries are read in order, and the checks of an entry run in this order; the reason is that of the first check that fails: (1) at most 65,536 bytes: "An entry of the key log is too large."; (2) at most 16 signatures: "An entry has more than 16 signatures.", then each signature at most 32,768 characters: "A signature of the entry is too long."; (3) the fields of an entry: "The entry does not have the fields of a key log entry."; (4) seq is the number of the entry: "The entry has the wrong number."; the first entry anchors nothing: "The first entry cannot anchor a record. Only a rotation key can.", and is an inception with nothing before it: "The first entry must be an inception with nothing before it."; a later entry is a rotation that names the entry before it and reveals a key: "A later entry must be a rotation that names the entry before it."; (5) devices, next and suites are not empty: "An entry needs device keys, next rotation keys and suites."; (6) at most 16 devices: "An entry names more than 16 device keys.", then at most 16 next keys: "An entry names more than 16 next rotation keys."; (7) no device text twice: "An entry names one device key twice."; (8) each suite is a known key type: "The suite <suite> is not known.", and a device has it: "No device can sign the suite <suite>."; (9) for each device in order: the key is read (else the text of the key reader), the device is its key line: "A device key must be a .pub line with no comment.", and its commitment is not in next: "A device key is also a next rotation key."; for a rotation: (10) the reveal is read (else the text of the key reader), it is its key line: "A rotation key must be a .pub line with no comment.", and the entry before commits to it: "The rotation key was not committed in the entry before. A device key cannot change the log."; (11) it was never a device: "A key that is or was a device key cannot rotate the log."; (12) it is not a device of the entry: "The rotation key of an entry cannot be one of its device keys."; (13) no earlier reveal is a device of the entry: "A key that rotated the log cannot be a device key."; then (14) no ID anchored in two entries: "The key log anchors one record twice."; (15) the number of signatures is the number of signers: "The entry has the wrong number of signatures."; (16) each signer has a good signature among them: "A signature of the entry is missing or bad.". The signers of the first entry are its devices; the signers of a rotation are the reveal, then each device that is not a device of the entry before. A signature is an armored SSHSIG of the entry bytes in the namespace xpscapes-keylog@1 with the hash sha512; a hardware key has the application ssh:xpscapes and its flags show the touch (0x01) and the PIN (0x04). The commitment of a key is sha384: and the hex SHA-384 of its key blob. The known key types are ' +
+    'A project changes its owners. Each case gives a reader: the key logs that it trusts (`trusted`), the copies that it gets with their sources (`offered`), the records of changes and resolves, `follow` and a checkpoint. A reader verifies each log, merges the copies (`mergeLogs`), then walks from the first policy (`followPolicy`); some cases also check one record against the step before it (`check`). Entries and records are hex csexp1; an ID is the prefix and the hex SHA-256 of "xpscapes:<prefix>", a zero byte and the bytes. A release ID `relId(n)` is the stmt1 ID of the text "release-<n>". Anchors approve a record with its ID and slot. The slot of a record is "slot1:" and the hex SHA-256 of the csexp1 bytes of { kind, project, branch, chain, version, after }: `after` is `previousRotation` for a change and `previousPolicy` for a resolve, so two chains of one branch never share a slot. A change has exactly 13 fields; `carryDelegations` holds 0 to 64 items of exactly { project, branch, tip }: `project` is software:<name> or registry:<name> (name: 1 to 64 of a-z, 0-9, ".", "_", "-", the first a-z or 0-9), `branch` follows the name rule of a release, `tip` is a stmt1 ID, and the items are strictly ascending by project, then branch, as UTF-8 bytes; any other form gives "The record does not have the fields of a change of owners.". A walk ignores each record whose `chain` is not the ID of its first policy, before it counts its limit of 64 records. Each log of `logs` is valid. Each log of `refusedLogs` (name, about, log as the entries of `logs`, reason) is refused by `verifyLog` with exactly `reason`. A log of more than 128 entries is refused before any entry is read: "The key log has more than 128 entries." Else the entries are read in order, and the checks of an entry run in this order; the reason is that of the first check that fails: (1) at most 65,536 bytes: "An entry of the key log is too large."; (2) at most 16 signatures: "An entry has more than 16 signatures.", then each signature at most 32,768 characters: "A signature of the entry is too long."; (3) the fields of an entry: "The entry does not have the fields of a key log entry."; (4) seq is the number of the entry: "The entry has the wrong number."; the first entry anchors nothing: "The first entry cannot anchor a record. Only a rotation key can.", and is an inception with nothing before it: "The first entry must be an inception with nothing before it."; a later entry is a rotation that names the entry before it and reveals a key: "A later entry must be a rotation that names the entry before it."; (5) devices, next and suites are not empty: "An entry needs device keys, next rotation keys and suites."; (6) at most 16 devices: "An entry names more than 16 device keys.", then at most 16 next keys: "An entry names more than 16 next rotation keys."; (7) no device text twice: "An entry names one device key twice."; (8) each suite is a known key type: "The suite <suite> is not known.", and a device has it: "No device can sign the suite <suite>."; (9) for each device in order: the key is read (else the text of the key reader), the device is its key line: "A device key must be a .pub line with no comment.", and its commitment is not in next: "A device key is also a next rotation key."; for a rotation: (10) the reveal is read (else the text of the key reader), it is its key line: "A rotation key must be a .pub line with no comment.", and the entry before commits to it: "The rotation key was not committed in the entry before. A device key cannot change the log."; (11) it was never a device: "A key that is or was a device key cannot rotate the log."; (12) it is not a device of the entry: "The rotation key of an entry cannot be one of its device keys."; (13) no earlier reveal is a device of the entry: "A key that rotated the log cannot be a device key."; then (14) no ID anchored in two entries: "The key log anchors one record twice."; (15) the number of signatures is the number of signers: "The entry has the wrong number of signatures."; (16) each signer has a good signature among them: "A signature of the entry is missing or bad.". The signers of the first entry are its devices; the signers of a rotation are the reveal, then each device that is not a device of the entry before. A signature is an armored SSHSIG of the entry bytes in the namespace xpscapes-keylog@1 with the hash sha512; a hardware key has the application ssh:xpscapes and its flags show the touch (0x01) and the PIN (0x04). The commitment of a key is sha384: and the hex SHA-384 of its key blob. The known key types are ' +
     KEY_TYPES.map((type) => `"${type}"`).join(', ') +
     '. The key reader refuses a key in another form with its own text: the hybrid type name ssh-mldsa44-ed25519@openssh.com: "The key type ssh-mldsa44-ed25519@openssh.com is not allowed. Make the key again with OpenSSH 10.6 or later."; a P-256 point that is not uncompressed: "A P-256 key must have its point uncompressed: 65 bytes that start with 0x04."; an Ed25519 point of small order: "The Ed25519 key is a point of small order. Any person can sign for it.". A key line is the type, one space and the base64 of the key blob with padding. A key log entry after the first one is signed by the rotation key that it reveals and by each device key that it adds (a key that is not a device of the entry before it). An entry never lists as a device the rotation key that it reveals or one that an earlier entry revealed, and it names a device key once. A log has at most 128 entries; an entry at most 65,536 bytes, 16 signatures of at most 32,768 characters each, 16 device keys and 16 next rotation keys. Each key has one form: a key in another form (the hybrid type name ssh-mldsa44-ed25519@openssh.com, a compressed P-256 point) is refused where it is read, and a device or a reveal is its key line, so two keys are the same key when their lines are equal. One device key counts for one person: in check 10, a key with good joins for two or more new owners who each have a good join for each suite counts for none of them, and each new owner then needs another key for each suite. The reason starts with one sentence for each such key, in the order of the fingerprints: "The device key <SHA256 fingerprint> has signatures for <n> new owners (<IDs, sorted, joined by ", ">). It counts for none."',
   project: PROJECT,

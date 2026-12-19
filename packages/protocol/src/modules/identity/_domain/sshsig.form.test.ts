@@ -590,6 +590,7 @@ describe('records that hold signature texts', () => {
       previousPolicy: chain,
       next: { owners: [person], threshold: 1, version: 2, chain },
       joins: [{ person, keylog: person, key, signature }],
+      carryDelegations: [],
     } as unknown as Value)
 
   it('decodes a change of owners only when each join is in the one form', () => {

@@ -68,12 +68,35 @@ export function makePolicy(policy: Omit<OwnerPolicy, 'id'>): OwnerPolicy {
     ...policy,
     owners: policyOrder(policy.owners),
     ...(policy.requiredSuites === undefined ? {} : { requiredSuites: policyOrder(policy.requiredSuites) }),
+    ...(policy.headSigners === undefined
+      ? {}
+      : { headSigners: { ...policy.headSigners, owners: policyOrder(policy.headSigners.owners) } }),
   }
   return readPolicy({ ...content, id: policyId(content) })
 }
 
 /** The optional fields of a policy. `PolicyContent` of the protocol package gives the meaning of each one. */
-const OPTIONAL = ['version', 'chain', 'requiredSuites', 'requireAttested', 'requireSourceTree', 'forbidGuardians']
+const OPTIONAL = [
+  'version',
+  'chain',
+  'requiredSuites',
+  'requireAttested',
+  'requireSourceTree',
+  'forbidGuardians',
+  'headSigners',
+]
+
+/**
+ * A copy of one value of a policy, read one time: a list gives a new list, and an object (the head signers) gives a
+ * new object whose list `owners` is a new list. So a getter cannot give the checks and the ID other values.
+ */
+function copied(value: unknown): unknown {
+  if (Array.isArray(value)) return Array.from(value as unknown[])
+  if (typeof value !== 'object' || value === null) return value
+  const copy: Record<string, unknown> = { ...value }
+  if (Array.isArray(copy.owners)) copy.owners = Array.from(copy.owners as unknown[])
+  return copy
+}
 
 /**
  * Reads a policy with the shared rules of the protocol package (`policyProblem`). The ID must be the hash of the
@@ -93,8 +116,7 @@ export function readPolicy(input: unknown): OwnerPolicy {
   // The fields go into the file in this order: owners, threshold, then the optional fields in the order of OPTIONAL.
   const content: Omit<OwnerPolicy, 'id'> = { owners, threshold }
   const copy = content as Record<string, unknown>
-  for (const key of OPTIONAL)
-    if (p[key] !== undefined) copy[key] = Array.isArray(p[key]) ? Array.from(p[key] as unknown[]) : p[key]
+  for (const key of OPTIONAL) if (p[key] !== undefined) copy[key] = copied(p[key])
   const problem = policyProblem(content)
   if (problem) throw Error(`The ownership policy is not valid: ${problem}`)
   const id = matching(p.id, 'policy id', ID)
