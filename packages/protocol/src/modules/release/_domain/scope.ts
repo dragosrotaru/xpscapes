@@ -5,6 +5,8 @@
  * place names, in `carryDelegations`, the scope chains that go on. The form of each item uses `roleOf`, and the
  * reader of scopes uses the same function.
  *
+ * The records of a scope and their forms are in `scope-records.ts`; this module gives them too.
+ *
  * This file also holds the forms that every app shares: the checkpoint of a reader, its guard, the name of a folder
  * for an ID, and the one deadline of a registry.
  *
@@ -12,15 +14,10 @@
  */
 import { parseIsoMs } from '../../../lib/iso.ts'
 import { sha256Hex } from '../../../lib/sha256.ts'
+import { isScopeTime } from './scope-records.ts'
 
 export { roleOf, type Role } from './role.ts'
-
-/** The root place of a scope and its chain: the ID of the first policy of the root. */
-export interface RootRef {
-  project: string
-  branch: string
-  chain: string
-}
+export * from './scope-records.ts'
 
 /**
  * The last release that a reader accepted for one place: exactly 4 keys. `rotation` is the change of owners of its
@@ -114,16 +111,10 @@ export function folderName(id: string): string {
 /** The refusal of a time that is not in the one form. */
 export const SCOPE_TIME_FORM = 'The time is not in the form YYYY-MM-DDTHH:MM:SSZ.'
 
-const SCOPE_TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/
-
 /** A time of a scope: exactly `YYYY-MM-DDTHH:MM:SSZ`, a real date and time, as UTC milliseconds. */
 export function parseScopeTime(text: string): number {
-  if (typeof text !== 'string' || !SCOPE_TIME.test(text)) throw new Error(SCOPE_TIME_FORM)
-  const ms = Date.parse(text)
-  // Date.parse moves a day or an hour that does not exist to another time; the text must come back the same.
-  if (!Number.isFinite(ms) || new Date(ms).toISOString() !== text.slice(0, -1) + '.000Z')
-    throw new Error(SCOPE_TIME_FORM)
-  return ms
+  if (!isScopeTime(text)) throw new Error(SCOPE_TIME_FORM)
+  return Date.parse(text)
 }
 
 /**

@@ -52,6 +52,7 @@ Creator and repository CLIs.
 - [docs/packages/scape-core/grammar.md](docs/packages/scape-core/grammar.md) — Pal language grammar
 - [docs/packages/scape-core/stdlib.md](docs/packages/scape-core/stdlib.md) — Standard Library v1 signal, curve, gate, and 2D SDF operations
 - [docs/packages/protocol/policy-change.md](docs/packages/protocol/policy-change.md) — contract for a change of owners: records, checks, the walk from the first policy, and the test vectors
+- [docs/packages/protocol/scope.md](docs/packages/protocol/scope.md) — contract for the records of a scope: grant, revoke, head and root file, their form rules and refusal texts, the slot, the needs, the limits, and the test vectors
 - [docs/packages/protocol/tree1.md](docs/packages/protocol/tree1.md) — contract for `tree1`, the source tree digest of a release: record, path rules, fold key and Unicode data, Git, copy and tar forms, and the test vectors
 - [docs/specs/pal-ebnf.md](docs/specs/pal-ebnf.md) — formal ISO-14977 EBNF and ABNF specification for Pal Lisp v2, `.scape` containers, and `csexp1` canonical encoding
 - [docs/specs/implementing-a-node-and-harness.md](docs/specs/implementing-a-node-and-harness.md) — clean-room polyglot implementation blueprint for verifiers, XP Scapes Nodes (`xpscapes-node@1`), and harnesses/players

@@ -58,6 +58,9 @@ export const NEVER_FOR_AGENTS = [
   'checkpoint',
   'policy-rotate',
   'policy-resolve',
+  'scope-grant',
+  'scope-revoke',
+  'scope-head',
 ] as const
 
 export type Delegate = {

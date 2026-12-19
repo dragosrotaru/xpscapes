@@ -302,7 +302,18 @@ describe('the vector file scope-v1.json', () => {
   }
 
   it('has exactly the names that the other readers use', () => {
-    expect(Object.keys(file)).toEqual(['version', 'about', 'folders', 'roles', 'checkpointMoves', 'deadlines'])
+    expect(Object.keys(file)).toEqual([
+      'version',
+      'about',
+      'folders',
+      'roles',
+      'checkpointMoves',
+      'deadlines',
+      'grants',
+      'revokes',
+      'heads',
+      'bootstraps',
+    ])
     expect(file.version).toBe(1)
     for (const c of file.checkpointMoves) {
       expect(Object.keys(c)).toEqual(['name', 'stored', 'next', 'refusal'])

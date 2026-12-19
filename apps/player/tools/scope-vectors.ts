@@ -3,8 +3,9 @@
  * packages/protocol/test-vectors/scope-v1.json.
  * Run from the root: node apps/player/tools/scope-vectors.ts, then format the file with oxfmt.
  *
- * The file has no keys, no clock and no random bytes: a run with the same code gives the same file. Each answer
- * comes from the functions of the protocol package; the tool also checks each answer that this file expects.
+ * The file has no clock and no random bytes: a run with the same code gives the same file. The keys of the heads
+ * and of the root files come from fixed seed texts ([[scope-record-rows.ts]]). Each answer comes from the functions
+ * of the protocol package; the tool also checks each answer that this file expects.
  */
 import { createHash } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
@@ -20,6 +21,7 @@ import {
   roleOf,
   type ScopeCheckpoint,
 } from '@xpscapes/protocol/scope'
+import { recordRows } from './scope-record-rows.ts'
 
 const stmt = (c: string) => 'stmt1:' + c.repeat(64)
 /** The folder of an ID that is not safe, from the hash of Node (not from the code under test). */
@@ -236,17 +238,24 @@ const deadlines = deadlineCases.map(([name, usableUntil, registry, entry, want])
   }
 })
 
+const { grants, revokes, heads, bootstraps } = await recordRows()
+
 const file = {
   version: 1,
   about:
-    'The forms that every app shares for the places of a project. folders: folderName(id) is encodeURIComponent(id) when id matches ^[a-z0-9][a-z0-9:._/-]{0,99}$, does not start with "sha256-", does not end with ".", is no Windows device name (con, prn, aux, nul, com0 to com9, lpt0 to lpt9, also with an extension), and that encoded name has at most 100 characters; else "sha256-" and the hex SHA-256 of the UTF-8 bytes of id. An id that is not valid Unicode text is refused. roles: roleOf(project) is "software" or "registry" for software:<name> or registry:<name> (name: 1 to 64 of a-z, 0-9, ".", "_", "-", the first a-z or 0-9), else null. checkpointMoves: a checkpoint is exactly { id, sequence, rotation, segment } (segment null on a plain place); checkpointMoves(stored, next) gives null when the checkpoint of an accepted release may replace the stored one (always when stored is null), else the first refusal of this order: (1) one of the two has segment null and the other has not; (2) next.sequence < stored.sequence; (3) the same sequence and any other key differs; (4) the same segment, stored.rotation set and next.rotation null. A reset does not pass through it. deadlines: effectiveRegistryDeadline(usableUntil, registry, entry) is the minimum, as UTC milliseconds, of usableUntil (exactly YYYY-MM-DDTHH:MM:SSZ; null: no end from the scope), registry.expires and entry.expires (when entry is not null), with no tolerance.',
+    'The forms that every app shares for the places of a project. folders: folderName(id) is encodeURIComponent(id) when id matches ^[a-z0-9][a-z0-9:._/-]{0,99}$, does not start with "sha256-", does not end with ".", is no Windows device name (con, prn, aux, nul, com0 to com9, lpt0 to lpt9, also with an extension), and that encoded name has at most 100 characters; else "sha256-" and the hex SHA-256 of the UTF-8 bytes of id. An id that is not valid Unicode text is refused. roles: roleOf(project) is "software" or "registry" for software:<name> or registry:<name> (name: 1 to 64 of a-z, 0-9, ".", "_", "-", the first a-z or 0-9), else null. checkpointMoves: a checkpoint is exactly { id, sequence, rotation, segment } (segment null on a plain place); checkpointMoves(stored, next) gives null when the checkpoint of an accepted release may replace the stored one (always when stored is null), else the first refusal of this order: (1) one of the two has segment null and the other has not; (2) next.sequence < stored.sequence; (3) the same sequence and any other key differs; (4) the same segment, stored.rotation set and next.rotation null. A reset does not pass through it. deadlines: effectiveRegistryDeadline(usableUntil, registry, entry) is the minimum, as UTC milliseconds, of usableUntil (exactly YYYY-MM-DDTHH:MM:SSZ; null: no end from the scope), registry.expires and entry.expires (when entry is not null), with no tolerance. grants, revokes, heads and bootstraps: the forms of the records of a scope (docs/packages/protocol/scope.md). Each row has name, bytes (the hex of the canonical record bytes; a head also has signatures, the list of { person, key, signature } of its file) and refusal: the exact text of decodeGrant, decodeRevoke, decodeHead or loadBootstrap, or null when the form is good. A good grant or revoke also has id (stmt1: and the hex SHA-256 of "xpscapes:stmt1", a zero byte and the bytes) and slot (scopeSlot); a good head has id; a good root file has chain (the policy ID of its first policy). A row tests the form only: the signatures of a head are not verified.',
   folders,
   roles,
   checkpointMoves: moves,
   deadlines,
+  grants,
+  revokes,
+  heads,
+  bootstraps,
 }
 const out = join(import.meta.dirname, '..', '..', '..', 'packages', 'protocol', 'test-vectors', 'scope-v1.json')
 writeFileSync(out, JSON.stringify(file) + '\n')
 process.stdout.write(
-  `${folders.length} folders, ${roles.length} roles, ${moves.length} checkpoint moves, ${deadlines.length} deadlines, written to ${out}\n`,
+  `${folders.length} folders, ${roles.length} roles, ${moves.length} checkpoint moves, ${deadlines.length} deadlines, ` +
+    `${grants.length} grants, ${revokes.length} revokes, ${heads.length} heads, ${bootstraps.length} root files, written to ${out}\n`,
 )
