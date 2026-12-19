@@ -8,6 +8,7 @@ User-facing apps and deployable services.
 - [apps/player](apps/player/README.md) — live music and visuals studio, TV output, phone remote, and standalone single-file `.scape` viewer
 - [apps/vault](apps/vault/README.md) — local-first identity, social discovery, inbox, and hybrid post-quantum vault daemon (`127.0.0.1:4191`) with Web UI and Tauri desktop shell
 - [apps/node](apps/node/README.md) — self-hostable multi-user accountless Git host, dumb-HTTP static mirror, `.scape` publisher, shared-expression store, and ciphertext-only vault store (`xpscapes-node@1`)
+  - [Adversarial network simulations](apps/node/tools/simulations/) — deterministic Node ESM stress tests (`discovery-sybil.mjs`, `network-resilience.mjs`, `upgrade-rollout.mjs`) and `node --test` regression suite (`simulations.test.mjs`)
 
 ## `packages/`
 
@@ -43,6 +44,7 @@ Creator and repository CLIs.
 - [docs/crypto-agility.md](docs/crypto-agility.md) — post-quantum crypto-agility audit, shared-root protocol upgrades, and legacy-base Scape branch analysis
 - [docs/design.md](docs/design.md) — how a Lisp expression becomes a control
 - [docs/master-plan.md](docs/master-plan.md) — architecture and security roadmap
+- [docs/network-simulations.md](docs/network-simulations.md) — unified empirical report for social discovery, Curated Venues, Friend Hosting Grants, Multi-Node Failover, and post-quantum/protocol upgrade rollouts
 - [docs/phase3-plan.md](docs/phase3-plan.md) — owner-approved Phase 3 design decisions and implementation waves (Waves 3A–3D)
 - [docs/workspaces.md](docs/workspaces.md) — branches, worktrees, checks, handoffs, and Docker sandbox
 - [docs/apps/player/player.md](docs/apps/player/player.md) — player language reference, layers, and art table
