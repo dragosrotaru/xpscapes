@@ -17,10 +17,11 @@ export async function mirage() {
 }
 
 export async function assets() {
-  const [viewer, bridge, style, demo, template, verifier] = await Promise.all([
+  const [viewer, bridge, style, worklet, demo, template, verifier] = await Promise.all([
     viewerHtml(),
     readFile(new URL('handoff.js', import.meta.url), 'utf8'),
     readFile(new URL('player.css', import.meta.url), 'utf8'),
+    readFile(new URL('../../player/src/modules/audio/clock.worklet.js', import.meta.url), 'utf8'),
     mirage(),
     portable(),
     verifierHtml(),
@@ -34,6 +35,7 @@ export async function assets() {
     'noble-license.txt': nobleLicense,
     'viewer.html': viewer,
     'player.html': player,
+    'clock.worklet.js': worklet,
     'mirage.scape': demo.data,
     'story.template': template,
   }

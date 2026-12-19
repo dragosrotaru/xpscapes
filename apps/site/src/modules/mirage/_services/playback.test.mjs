@@ -388,7 +388,14 @@ test('Engine.create unlocks AudioContext synchronously before addModule and fall
         if (workletMode !== 'missing') {
           this.audioWorklet = {
             addModule: async (url) => {
-              events.push(url.startsWith('data:') ? 'addModule:data' : 'addModule:blob')
+              events.push(
+                url.startsWith('data:')
+                  ? 'addModule:data'
+                  : url.startsWith('blob:')
+                    ? 'addModule:blob'
+                    : 'addModule:static',
+              )
+              if (workletMode === 'data' && url.startsWith('blob:')) throw Error('blob URL blocked')
               if (workletMode === 'blob' && url.startsWith('data:')) throw Error('data URL blocked on WebKit')
               if (workletMode === 'fail') throw Error('worklet unavailable')
             },
@@ -489,14 +496,27 @@ test('Engine.create unlocks AudioContext synchronously before addModule and fall
     }
   }
 
-  // 1. Synchronous unlock before await + data: -> blob: worklet fallback + bounded wait on hung resume().
-  const blobRun = installFakeAudio({ workletMode: 'blob', hangResume: true, initialState: 'suspended' })
+  // 1. Synchronous unlock before await + blob: -> data: worklet fallback + bounded wait on hung resume().
+  const fallbackRun = installFakeAudio({ workletMode: 'data', hangResume: true, initialState: 'suspended' })
   const pending = Engine.create(sound, noop)
   // Before the microtask turn yields, construct, unlock pulse, and resume() must already have run synchronously.
-  deepEqual(blobRun.events.slice(0, 3), ['construct', 'pulse:start', 'resume'])
-  const blobEngine = await pending
-  ok(blobRun.events.includes('addModule:data'))
-  ok(blobRun.events.includes('addModule:blob'))
+  deepEqual(fallbackRun.events.slice(0, 3), ['construct', 'pulse:start', 'resume'])
+  const fallbackEngine = await pending
+  deepEqual(
+    fallbackRun.events.filter((event) => event.startsWith('addModule:')),
+    ['addModule:blob', 'addModule:data'],
+  )
+  deepEqual(fallbackRun.revoked, ['blob:mock-clock'])
+  fallbackEngine.stop()
+  await fallbackEngine.ctx.close()
+
+  // 1b. WebKit path: blob: succeeds directly without touching blocked data: URLs.
+  const blobRun = installFakeAudio({ workletMode: 'blob', initialState: 'running' })
+  const blobEngine = await Engine.create(sound, noop)
+  deepEqual(
+    blobRun.events.filter((event) => event.startsWith('addModule:')),
+    ['addModule:blob'],
+  )
   deepEqual(blobRun.revoked, ['blob:mock-clock'])
   blobEngine.stop()
   await blobEngine.ctx.close()

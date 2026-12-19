@@ -31,6 +31,8 @@ test('the download is the trusted viewer and the embed preserves its scripts and
   match(bridge, /new MessageChannel/)
   match(bridge, /location\.origin/)
   equal(player.split('<style>')[0], viewer.split('<style>')[0])
+  ok(new Script(files['clock.worklet.js']))
+  match(files['clock.worklet.js'], /registerProcessor/)
   deepEqual(files['mirage.scape'], (await mirage()).data)
   for (const name of ['mirage.scape', 'story.template']) {
     const size = Buffer.byteLength(files[name])

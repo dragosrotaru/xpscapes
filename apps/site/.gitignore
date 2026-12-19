@@ -6,6 +6,7 @@ next-env.d.ts
 /public/verify.html
 /public/noble-license.txt
 /public/player.html
+/public/clock.worklet.js
 /public/mirage.scape
 /public/cli/
 
