@@ -1,6 +1,6 @@
 # XP Scapes
 
-[Welcome to XP SCAPES](docs/welcome.md) · [5-minute quickstart](docs/quickstart.md) · [Repository map](INDEX.md) · [How to contribute](CONTRIBUTING.md)
+[Welcome to XP SCAPES](docs/welcome.md) · [Manifesto](docs/manifesto.md) · [5-minute quickstart](docs/quickstart.md) · [Repository map](INDEX.md) · [How to contribute](CONTRIBUTING.md)
 
 A Scape can be a story, an instrument, a game or a living piece of software. You decide the form. [Try an edit in your browser](https://xpscapes.com/explore) or start with the [interactive guide](https://xpscapes.com/docs).
 
@@ -21,7 +21,7 @@ A [portable package](docs/apps/player/viewer.md) lets you share the files you se
 - [packages/](packages/) holds `protocol` (`@xpscapes/protocol`), `scape-core` (`@xpscapes/scape-core`), and `plugins` (`@xpscapes/plugins`).
 - [tooling/](tooling/) holds `cli` (`xpscapes`) and `workspace` (`pnpm work:*` and `git xp`).
 
-See [the concept](docs/concept.md) for the terms, [the design notes](docs/design.md) for the reasons, [the manual](docs/apps/player/player.md) for the language, and [Contributing](CONTRIBUTING.md) for how to share work.
+See [the concept](docs/concept.md) for the terms, [the design notes](docs/design.md) for the reasons, [the manual](docs/apps/player/player.md) for the language, [the formal Pal EBNF](docs/specs/pal-ebnf.md), [the adversarial network simulations](docs/network-simulations.md), and [Contributing](CONTRIBUTING.md) for how to share work.
 
 ## Run
 
@@ -40,9 +40,15 @@ From the repository root, open a branch in its own folder. This leaves the curre
 
 ```bash
 git fetch origin
-pnpm work:scape aurora
-pnpm work:open aurora
+pnpm work:scape raveinspace2045
+pnpm work:open raveinspace2045
 ```
+
+Flagship showcase branches covering all three XP SCAPES pillars:
+
+- **XP / WORLDS:** `scape/raveinspace2045` (`pnpm work:scape raveinspace2045`)
+- **XP / LIVE:** `scape/nye-live-rave` (`pnpm work:scape nye-live-rave`)
+- **XP / SIGNAL:** `scape/signal-ark` (`pnpm work:scape signal-ark`)
 
 Use `pnpm work:list` for the paths and ports. Use `pnpm work:new brighter-bells --from scape/aurora` for an experiment. Run `pnpm work:handoff` to check what another person can fetch. See [Workspaces](docs/workspaces.md) for the branch rules, checks and handoffs.
 

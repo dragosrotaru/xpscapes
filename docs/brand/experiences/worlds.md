@@ -2,6 +2,10 @@
 
 Interactive worlds, cinematic RPGs and digital exploration.
 
+## Showcase branch
+
+- `scape/raveinspace2045` — 96-bar, 5-act automated sci-fi audiovisual voyage with live orbit, gravity, thruster, and telemetry remix controls (`pnpm work:scape raveinspace2045`).
+
 ## First playable format
 
 A two-player cinematic RPG displayed on a television or browser. A shared audiovisual environment evolves as each player makes decisions. The AI acts as game master and audiovisual director using the capabilities of the existing system.

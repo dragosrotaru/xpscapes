@@ -14,7 +14,8 @@ You do not need to write code to work here. A writer, a designer, a DJ and a pro
 
 | You want to | Start here |
 | --- | --- |
-| Read the idea | The [manifesto](brand/thesis.md), then the [concept](concept.md) |
+| Read the idea | The [public manifesto](manifesto.md), the [brand thesis](brand/thesis.md), then the [concept](concept.md) |
+| Start in 5 minutes | The [5-minute quickstart](quickstart.md) |
 | See who we are | The [brand bible](brand/README.md): the name, the colours, the logo concepts |
 | Play a Scape | [Play a Scape](#play-a-scape), below |
 | Write, design or shape the brand, with no code | [CONTRIBUTING.md](../CONTRIBUTING.md): an AI agent does the technical part for you |
@@ -25,9 +26,9 @@ You do not need to write code to work here. A writer, a designer, a DJ and a pro
 
 | | | |
 | --- | --- | --- |
-| <img src="assets/worlds.svg" width="14" height="14" alt=""> **XP / WORLDS** | Interactive browser-based experiences, cinematic RPGs and explorable environments. | [More](brand/experiences/worlds.md) |
-| <img src="assets/live.svg" width="14" height="14" alt=""> **XP / LIVE** | Immersive parties, DJ sets, raves and physical installations. | [More](brand/experiences/live.md) |
-| <img src="assets/signal.svg" width="14" height="14" alt=""> **XP / SIGNAL** | Online content, audiovisual broadcasts and experimental digital media. | [More](brand/experiences/signal.md) |
+| <img src="assets/worlds.svg" width="14" height="14" alt=""> **XP / WORLDS** | Interactive browser-based experiences, cinematic RPGs and explorable environments. Flagship branch: `scape/raveinspace2045`. | [More](brand/experiences/worlds.md) |
+| <img src="assets/live.svg" width="14" height="14" alt=""> **XP / LIVE** | Immersive parties, DJ sets, raves and physical installations (Audio Feed In, Web MIDI, 2-universe DMX). Flagship branch: `scape/nye-live-rave`. | [More](brand/experiences/live.md) |
+| <img src="assets/signal.svg" width="14" height="14" alt=""> **XP / SIGNAL** | Online content, audiovisual broadcasts and experimental digital media. Flagship branch: `scape/signal-ark`. | [More](brand/experiences/signal.md) |
 
 ## Find the files
 
