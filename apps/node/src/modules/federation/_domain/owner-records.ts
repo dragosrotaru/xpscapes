@@ -39,7 +39,12 @@ export async function ownerFiles(repo: string, target: RepoBranchTarget, body: u
   const records = new Map<string, { parsed: PolicyRotation | PolicyResolve; id: string; slot: string }>()
   for (const record of changes) {
     const { recordBase64, recordBytes, parsed } = parseOwnersFileBody({ record, logs: [] })
-    if (parsed.project !== target.project || parsed.branch !== target.releaseBranch) invalid()
+    if (
+      parsed.project !== target.project ||
+      parsed.branch !== target.releaseBranch ||
+      parsed.chain !== target.policy.id
+    )
+      invalid()
     const id = await recordId('stmt1', recordBytes)
     if (parsed.kind === 'policy-resolve') resolves.set(id, parsed)
     else {

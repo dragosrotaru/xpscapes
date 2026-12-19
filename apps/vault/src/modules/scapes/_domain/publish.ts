@@ -129,6 +129,12 @@ export function encodeRepoCreateRecord(input: {
   if (input.policy.requireAttested !== undefined) policyValue.requireAttested = input.policy.requireAttested
   if (input.policy.requireSourceTree !== undefined) policyValue.requireSourceTree = input.policy.requireSourceTree
   if (input.policy.forbidGuardians !== undefined) policyValue.forbidGuardians = input.policy.forbidGuardians
+  if (input.policy.headSigners !== undefined) {
+    policyValue.headSigners = {
+      owners: [...input.policy.headSigners.owners],
+      threshold: input.policy.headSigners.threshold,
+    }
+  }
 
   return encodeRecord({
     v: 1,

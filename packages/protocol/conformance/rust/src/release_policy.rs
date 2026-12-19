@@ -15,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::codec::JsonValue;
 use crate::csexp1::{
     c_record, decode_canonical, encode_canonical, read_canonical_record, CanonicalError,
-    CanonicalValue,
+    CanonicalRecord, CanonicalValue,
 };
 use crate::rotation::{
     decode_rotation, Candidate, Need, RotationCheckpoint, Step, MAX_CHANGES, MAX_RECORDS,
@@ -51,7 +51,7 @@ fn strictly_ascending_utf8(list: &[String]) -> bool {
     list.windows(2).all(|w| w[0].as_bytes() < w[1].as_bytes())
 }
 
-const POLICY_CONTENT_KEYS: [&str; 8] = [
+const POLICY_CONTENT_KEYS: [&str; 9] = [
     "owners",
     "threshold",
     "version",
@@ -60,6 +60,7 @@ const POLICY_CONTENT_KEYS: [&str; 8] = [
     "requireAttested",
     "requireSourceTree",
     "forbidGuardians",
+    "headSigners",
 ];
 
 fn is_safe_int(n: i64) -> bool {
@@ -77,14 +78,18 @@ fn json_safe_i64(val: &JsonValue) -> Option<i64> {
     }
 }
 
-fn is_valid_name(value: &str) -> bool {
-    if value.is_empty() || value.encode_utf16().count() > 512 {
-        return false;
-    }
-    value.chars().all(|c| {
-        let code = c as u32;
-        code >= 0x20 && !(0x7f..=0x9f).contains(&code)
-    })
+pub(crate) fn is_valid_name(value: &str) -> bool {
+    !value.is_empty()
+        && value.encode_utf16().count() <= 512
+        && !value.chars().any(char::is_control)
+        && crate::tree::is_nfc(value)
+}
+
+/// People who sign the current list of delegations. They cannot own this policy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeadSigners {
+    pub owners: Vec<String>,
+    pub threshold: i64,
 }
 
 /// Canonical content of an ownership policy (without its `id`), matching `policy.ts` `PolicyContent`.
@@ -98,6 +103,7 @@ pub struct PolicyContent {
     pub require_attested: Option<bool>,
     pub require_source_tree: Option<bool>,
     pub forbid_guardians: Option<bool>,
+    pub head_signers: Option<HeadSigners>,
 }
 
 /// Ownership policy together with its `policy1:` ID, matching `release.ts` `OwnerPolicy`.
@@ -128,18 +134,88 @@ fn distinct_json_texts(
     Some(out)
 }
 
+const HEAD_FORM: &str =
+    "headSigners is not an object with exactly the fields owners and threshold.";
+const HEAD_OWNERS: &str = "The head signers are not 1 to 16 distinct key log IDs.";
+const HEAD_ORDER: &str = "The head signers are not sorted by their UTF-8 bytes.";
+const HEAD_THRESHOLD: &str =
+    "The threshold of the head signers is not a whole number from 1 to the number of head signers.";
+
+impl HeadSigners {
+    fn check_list(owners: &[String]) -> Result<(), &'static str> {
+        if !(1..=MAX_POLICY_OWNERS).contains(&owners.len())
+            || !owners.iter().all(|owner| is_valid_keylog_id(owner))
+            || owners.iter().collect::<BTreeSet<_>>().len() != owners.len()
+        {
+            return Err(HEAD_OWNERS);
+        }
+        if !strictly_ascending_utf8(owners) {
+            return Err(HEAD_ORDER);
+        }
+        Ok(())
+    }
+
+    fn problem(&self, policy_owners: &[String]) -> Option<String> {
+        match Self::check_list(&self.owners) {
+            Err(reason) => Some(reason.into()),
+            Ok(()) => self.threshold_or_overlap_problem(policy_owners),
+        }
+    }
+
+    fn threshold_or_overlap_problem(&self, policy_owners: &[String]) -> Option<String> {
+        if self.threshold < 1 || self.threshold > self.owners.len() as i64 {
+            return Some(HEAD_THRESHOLD.into());
+        }
+        if self
+            .owners
+            .iter()
+            .any(|owner| policy_owners.contains(owner))
+        {
+            return Some("headSigners: an owner cannot sign heads".into());
+        }
+        None
+    }
+}
+
+/// Check the exact fields, then the signer list, before reading the threshold.
+/// The policy validator checks the threshold range and overlap with owners.
+pub fn parse_head_signers_json(value: &JsonValue) -> Result<HeadSigners, String> {
+    let fields = value.as_object().ok_or(HEAD_FORM)?;
+    if fields.len() != 2 {
+        return Err(HEAD_FORM.into());
+    }
+    let threshold = value.get("threshold").ok_or(HEAD_FORM)?;
+    let owners = value
+        .get("owners")
+        .ok_or(HEAD_FORM)?
+        .as_array()
+        .filter(|owners| owners.len() <= MAX_POLICY_OWNERS)
+        .ok_or(HEAD_OWNERS)?
+        .iter()
+        .map(|owner| owner.as_str().map(str::to_owned).ok_or(HEAD_OWNERS))
+        .collect::<Result<Vec<_>, _>>()?;
+    HeadSigners::check_list(&owners)?;
+    let threshold = json_safe_i64(threshold).ok_or(HEAD_THRESHOLD)?;
+    Ok(HeadSigners { owners, threshold })
+}
+
 /// Validate a JSON policy content object, returning `Some(reason)` on failure (matching `policy.ts` `policyProblem`).
 pub fn policy_problem_json(content: &JsonValue) -> Option<String> {
+    parse_policy_content_json(content).err()
+}
+
+/// Parse and validate a JSON policy without discarding optional fields.
+pub fn parse_policy_content_json(content: &JsonValue) -> Result<PolicyContent, String> {
     let Some(entries) = content.as_object() else {
-        return Some("The policy is not an object.".into());
+        return Err("The policy is not an object.".into());
     };
     let mut seen_keys = BTreeSet::new();
     for (key, _) in entries {
         if !POLICY_CONTENT_KEYS.contains(&key.as_str()) {
-            return Some(format!("The policy has an unknown field \"{key}\"."));
+            return Err(format!("The policy has an unknown field \"{key}\"."));
         }
         if !seen_keys.insert(key.as_str()) {
-            return Some(format!("The policy has a duplicate field \"{key}\"."));
+            return Err(format!("The policy has a duplicate field \"{key}\"."));
         }
     }
 
@@ -147,78 +223,104 @@ pub fn policy_problem_json(content: &JsonValue) -> Option<String> {
         .get("owners")
         .and_then(|v| distinct_json_texts(v, MAX_POLICY_OWNERS, is_valid_keylog_id));
     let Some(owners) = owners.filter(|o| !o.is_empty()) else {
-        return Some(format!(
+        return Err(format!(
             "The owners are not 1 to {MAX_POLICY_OWNERS} distinct key log IDs."
         ));
     };
     if !strictly_ascending_utf8(&owners) {
-        return Some("The owners are not sorted by their UTF-8 bytes.".into());
+        return Err("The owners are not sorted by their UTF-8 bytes.".into());
     }
 
-    let threshold = content.get("threshold").and_then(json_safe_i64);
-    if !matches!(threshold, Some(t) if t >= 1 && t <= owners.len() as i64) {
-        return Some("The threshold is not a whole number from 1 to the number of owners.".into());
-    }
+    let threshold = content
+        .get("threshold")
+        .and_then(json_safe_i64)
+        .filter(|&t| t >= 1 && t <= owners.len() as i64)
+        .ok_or("The threshold is not a whole number from 1 to the number of owners.")?;
 
     let version_val = content.get("version");
     if let Some(v) = version_val {
         let Some(ver) = json_safe_i64(v).filter(|&n| n >= 1) else {
-            return Some("The version is not a whole number of 2 or more.".into());
+            return Err("The version is not a whole number of 2 or more.".into());
         };
         if ver == 1 {
-            return Some("A genesis policy has no version field.".into());
+            return Err("A genesis policy has no version field.".into());
         }
     }
 
     let chain_val = content.get("chain");
     if let Some(c) = chain_val {
         if !c.as_str().is_some_and(is_valid_policy_id) {
-            return Some("The chain is not the ID of a policy.".into());
+            return Err("The chain is not the ID of a policy.".into());
         }
     }
     if version_val.is_none() && chain_val.is_some() {
-        return Some("A policy with a chain must have a version.".into());
+        return Err("A policy with a chain must have a version.".into());
     }
     if version_val.is_some() && chain_val.is_none() {
-        return Some("A policy with a version must have a chain.".into());
+        return Err("A policy with a version must have a chain.".into());
     }
 
-    if let Some(suites) = content.get("requiredSuites") {
+    let required_suites = if let Some(suites) = content.get("requiredSuites") {
         let Some(parsed) =
             distinct_json_texts(suites, MAX_POLICY_SUITES, |s| KEY_TYPES.contains(&s))
         else {
-            return Some(format!(
+            return Err(format!(
                 "The required suites are not at most {MAX_POLICY_SUITES} distinct key types."
             ));
         };
         if parsed.is_empty() {
-            return Some(
+            return Err(
                 "The required suites are an empty list. Absent means that no suite is required."
                     .into(),
             );
         }
         if !strictly_ascending_utf8(&parsed) {
-            return Some("The required suites are not sorted by their UTF-8 bytes.".into());
+            return Err("The required suites are not sorted by their UTF-8 bytes.".into());
         }
-    }
+        Some(parsed)
+    } else {
+        None
+    };
 
     if let Some(v) = content.get("requireAttested") {
         if *v != JsonValue::Bool(true) {
-            return Some("requireAttested is true or absent. Absent means false.".into());
+            return Err("requireAttested is true or absent. Absent means false.".into());
         }
     }
     if let Some(v) = content.get("requireSourceTree") {
         if *v != JsonValue::Bool(true) {
-            return Some("requireSourceTree is true or absent. Absent means false.".into());
+            return Err("requireSourceTree is true or absent. Absent means false.".into());
         }
     }
     if let Some(v) = content.get("forbidGuardians") {
         if *v != JsonValue::Bool(false) {
-            return Some("forbidGuardians is false or absent. Absent means true.".into());
+            return Err("forbidGuardians is false or absent. Absent means true.".into());
         }
     }
 
-    None
+    let head_signers = content
+        .get("headSigners")
+        .map(parse_head_signers_json)
+        .transpose()?;
+    if let Some(problem) = head_signers
+        .as_ref()
+        .and_then(|heads| heads.threshold_or_overlap_problem(&owners))
+    {
+        return Err(problem);
+    }
+    Ok(PolicyContent {
+        owners,
+        threshold,
+        version: version_val.and_then(json_safe_i64),
+        chain: chain_val.and_then(JsonValue::as_str).map(str::to_owned),
+        required_suites,
+        require_attested: content.get("requireAttested").and_then(JsonValue::as_bool),
+        require_source_tree: content
+            .get("requireSourceTree")
+            .and_then(JsonValue::as_bool),
+        forbid_guardians: content.get("forbidGuardians").and_then(JsonValue::as_bool),
+        head_signers,
+    })
 }
 
 /// Validate a typed `PolicyContent`, returning `Some(reason)` if invalid.
@@ -294,7 +396,10 @@ pub fn policy_problem(policy: &PolicyContent) -> Option<String> {
     if matches!(policy.forbid_guardians, Some(true)) {
         return Some("forbidGuardians is false or absent. Absent means true.".into());
     }
-    None
+    policy
+        .head_signers
+        .as_ref()
+        .and_then(|heads| heads.problem(&policy.owners))
 }
 
 /// Validates a policy transition (`policy.ts` `policyStep`): floors never turn off, change must not be a no-op,
@@ -313,6 +418,7 @@ pub fn policy_step(before: &PolicyContent, next: &PolicyContent) -> Result<Vec<S
     }
     if before.owners == next.owners
         && before.threshold == next.threshold
+        && before.head_signers == next.head_signers
         && before.required_suites == next.required_suites
         && (before.require_attested == Some(true)) == (next.require_attested == Some(true))
         && (before.require_source_tree == Some(true)) == (next.require_source_tree == Some(true))
@@ -344,19 +450,32 @@ pub fn policy_step(before: &PolicyContent, next: &PolicyContent) -> Result<Vec<S
 pub fn policy_content_to_canonical(
     policy: &PolicyContent,
 ) -> Result<CanonicalValue, CanonicalError> {
-    let mut fields: Vec<(&str, CanonicalValue)> = vec![
-        (
-            "owners",
-            CanonicalValue::List(
-                policy
-                    .owners
-                    .iter()
-                    .map(|o| CanonicalValue::Str(o.clone()))
-                    .collect(),
-            ),
-        ),
+    c_record("map@1", policy_fields(policy)?)
+}
+
+// An embedded policy and a standalone policy must commit to the same fields.
+fn policy_fields(
+    policy: &PolicyContent,
+) -> Result<Vec<(&'static str, CanonicalValue)>, CanonicalError> {
+    let people = |owners: &[String]| {
+        CanonicalValue::List(owners.iter().cloned().map(CanonicalValue::Str).collect())
+    };
+    let mut fields = vec![
+        ("owners", people(&policy.owners)),
         ("threshold", CanonicalValue::Int(policy.threshold)),
     ];
+    if let Some(heads) = &policy.head_signers {
+        fields.push((
+            "headSigners",
+            c_record(
+                "map@1",
+                [
+                    ("owners", people(&heads.owners)),
+                    ("threshold", CanonicalValue::Int(heads.threshold)),
+                ],
+            )?,
+        ));
+    }
     if let Some(version) = policy.version {
         fields.push(("version", CanonicalValue::Int(version)));
     }
@@ -383,10 +502,10 @@ pub fn policy_content_to_canonical(
     if let Some(val) = policy.forbid_guardians {
         fields.push(("forbidGuardians", CanonicalValue::Bool(val)));
     }
-    c_record("map@1", fields)
+    Ok(fields)
 }
 
-/// Decode `PolicyContent` from a canonical `map@1` value (without `v`/`kind`), validating via `policy_problem`.
+/// Decode `PolicyContent` from a canonical `map@1` value (without `v`/`kind`).
 pub fn policy_content_from_canonical(value: &CanonicalValue) -> Result<PolicyContent, String> {
     let rec =
         read_canonical_record(value, Some("map@1")).map_err(|_| "The policy is not an object.")?;
@@ -395,180 +514,60 @@ pub fn policy_content_from_canonical(value: &CanonicalValue) -> Result<PolicyCon
             return Err(format!("The policy has an unknown field \"{k}\"."));
         }
     }
-    let read_str_list = |key: &str| -> Result<Option<Vec<String>>, String> {
-        let Some(v) = rec.fields.get(key) else {
-            return Ok(None);
-        };
-        let CanonicalValue::List(items) = v else {
-            return Err(format!("Policy field {key} must be a list."));
-        };
-        let mut out = Vec::with_capacity(items.len());
-        for item in items {
-            let CanonicalValue::Str(s) = item else {
-                return Err(format!("Policy field {key} must contain strings."));
-            };
-            out.push(s.clone());
-        }
-        Ok(Some(out))
-    };
-    let owners = read_str_list("owners")?.ok_or_else(|| {
-        format!("The owners are not 1 to {MAX_POLICY_OWNERS} distinct key log IDs.")
-    })?;
-    let threshold = match rec.fields.get("threshold") {
-        Some(CanonicalValue::Int(n)) => *n,
-        _ => {
-            return Err(
-                "The threshold is not a whole number from 1 to the number of owners.".into(),
-            )
-        }
-    };
-    let version = match rec.fields.get("version") {
-        None => None,
-        Some(CanonicalValue::Int(n)) => Some(*n),
-        _ => return Err("The version is not a whole number of 2 or more.".into()),
-    };
-    let chain = match rec.fields.get("chain") {
-        None => None,
-        Some(CanonicalValue::Str(s)) => Some(s.clone()),
-        _ => return Err("The chain is not the ID of a policy.".into()),
-    };
-    let required_suites = match rec.fields.get("requiredSuites") {
-        None => None,
-        Some(CanonicalValue::List(items)) => {
-            let mut out = Vec::with_capacity(items.len());
-            for item in items {
-                let CanonicalValue::Str(s) = item else {
-                    return Err(format!(
-                        "The required suites are not at most {MAX_POLICY_SUITES} distinct key types."
-                    ));
-                };
-                out.push(s.clone());
-            }
-            Some(out)
-        }
-        _ => {
-            return Err(format!(
-                "The required suites are not at most {MAX_POLICY_SUITES} distinct key types."
-            ))
-        }
-    };
-    let require_attested = match rec.fields.get("requireAttested") {
-        None => None,
-        Some(CanonicalValue::Bool(b)) => Some(*b),
-        _ => return Err("requireAttested is true or absent. Absent means false.".into()),
-    };
-    let require_source_tree = match rec.fields.get("requireSourceTree") {
-        None => None,
-        Some(CanonicalValue::Bool(b)) => Some(*b),
-        _ => return Err("requireSourceTree is true or absent. Absent means false.".into()),
-    };
-    let forbid_guardians = match rec.fields.get("forbidGuardians") {
-        None => None,
-        Some(CanonicalValue::Bool(b)) => Some(*b),
-        _ => return Err("forbidGuardians is false or absent. Absent means true.".into()),
-    };
-    let content = PolicyContent {
-        owners,
-        threshold,
-        version,
-        chain,
-        required_suites,
-        require_attested,
-        require_source_tree,
-        forbid_guardians,
-    };
-    if let Some(problem) = policy_problem(&content) {
-        return Err(problem);
-    }
-    Ok(content)
+    policy_from_fields(&rec)
 }
 
-/// Parse a validated `PolicyContent` from a `JsonValue`.
-pub fn parse_policy_content_json(content: &JsonValue) -> Result<PolicyContent, String> {
-    if let Some(problem) = policy_problem_json(content) {
-        return Err(problem);
+// Both policy formats use the same validation order. Convert only the types
+// a policy can carry. No field accepts null, so a wrong type stays present
+// and fails at its own check. A canonical float never counts as an integer.
+fn policy_from_fields(rec: &CanonicalRecord<'_>) -> Result<PolicyContent, String> {
+    fn field(value: &CanonicalValue) -> JsonValue {
+        match value {
+            CanonicalValue::Str(text) => JsonValue::String(text.clone()),
+            CanonicalValue::Bool(flag) => JsonValue::Bool(*flag),
+            CanonicalValue::Int(n) if is_safe_int(*n) => JsonValue::Number(*n as f64),
+            CanonicalValue::List(items)
+                if items.len() <= MAX_POLICY_OWNERS.max(MAX_POLICY_SUITES) =>
+            {
+                JsonValue::Array(
+                    items
+                        .iter()
+                        .map(|v| match v {
+                            CanonicalValue::Str(s) => JsonValue::String(s.clone()),
+                            _ => JsonValue::Null,
+                        })
+                        .collect(),
+                )
+            }
+            _ => JsonValue::Null,
+        }
     }
-    let owners = content
-        .get("owners")
-        .and_then(JsonValue::as_array)
-        .unwrap()
-        .iter()
-        .map(|v| v.as_str().unwrap().to_owned())
-        .collect();
-    let threshold = json_safe_i64(content.get("threshold").unwrap()).unwrap();
-    let version = content.get("version").and_then(json_safe_i64);
-    let chain = content
-        .get("chain")
-        .and_then(JsonValue::as_str)
-        .map(str::to_owned);
-    let required_suites = content.get("requiredSuites").map(|v| {
-        v.as_array()
-            .unwrap()
-            .iter()
-            .map(|s| s.as_str().unwrap().to_owned())
-            .collect()
-    });
-    let require_attested = content.get("requireAttested").and_then(JsonValue::as_bool);
-    let require_source_tree = content
-        .get("requireSourceTree")
-        .and_then(JsonValue::as_bool);
-    let forbid_guardians = content.get("forbidGuardians").and_then(JsonValue::as_bool);
-
-    Ok(PolicyContent {
-        owners,
-        threshold,
-        version,
-        chain,
-        required_suites,
-        require_attested,
-        require_source_tree,
-        forbid_guardians,
-    })
+    let mut fields = Vec::new();
+    for (&key, &value) in &rec.fields {
+        let parsed = match key {
+            "v" | "kind" => continue, // Checked on the outer record only.
+            "headSigners" => match read_canonical_record(value, Some("map@1")) {
+                Ok(heads) if heads.keys == ["owners", "threshold"] => JsonValue::Object(
+                    heads
+                        .fields
+                        .into_iter()
+                        .map(|(k, v)| (k.to_owned(), field(v)))
+                        .collect(),
+                ),
+                _ => JsonValue::Null,
+            },
+            _ => field(value),
+        };
+        fields.push((key.to_owned(), parsed));
+    }
+    parse_policy_content_json(&JsonValue::Object(fields))
 }
 
 /// Canonical `csexp1` bytes of an ownership policy (`map@1` with UTF-8 sorted keys).
 pub fn policy_record(policy: &PolicyContent) -> Result<Vec<u8>, CanonicalError> {
-    let mut fields: Vec<(&str, CanonicalValue)> = vec![
-        ("v", CanonicalValue::Int(1)),
-        ("kind", CanonicalValue::Str("policy".into())),
-        (
-            "owners",
-            CanonicalValue::List(
-                policy
-                    .owners
-                    .iter()
-                    .map(|o| CanonicalValue::Str(o.clone()))
-                    .collect(),
-            ),
-        ),
-        ("threshold", CanonicalValue::Int(policy.threshold)),
-    ];
-    if let Some(version) = policy.version {
-        fields.push(("version", CanonicalValue::Int(version)));
-    }
-    if let Some(chain) = &policy.chain {
-        fields.push(("chain", CanonicalValue::Str(chain.clone())));
-    }
-    if let Some(suites) = &policy.required_suites {
-        fields.push((
-            "requiredSuites",
-            CanonicalValue::List(
-                suites
-                    .iter()
-                    .map(|s| CanonicalValue::Str(s.clone()))
-                    .collect(),
-            ),
-        ));
-    }
-    if let Some(val) = policy.require_attested {
-        fields.push(("requireAttested", CanonicalValue::Bool(val)));
-    }
-    if let Some(val) = policy.require_source_tree {
-        fields.push(("requireSourceTree", CanonicalValue::Bool(val)));
-    }
-    if let Some(val) = policy.forbid_guardians {
-        fields.push(("forbidGuardians", CanonicalValue::Bool(val)));
-    }
+    let mut fields = policy_fields(policy)?;
+    fields.push(("v", CanonicalValue::Int(1)));
+    fields.push(("kind", CanonicalValue::Str("policy".into())));
     let rec = c_record("map@1", fields)?;
     encode_canonical(&rec)
 }
@@ -595,68 +594,7 @@ pub fn decode_policy_record(bytes: &[u8]) -> Result<PolicyContent, String> {
         return Err("Policy record kind must be \"policy\".".into());
     }
 
-    let extract_str_list = |key: &str| -> Result<Option<Vec<String>>, String> {
-        let Some(v) = rec.fields.get(key) else {
-            return Ok(None);
-        };
-        let CanonicalValue::List(items) = v else {
-            return Err(format!("Policy field {key} must be a list."));
-        };
-        let mut out = Vec::with_capacity(items.len());
-        for item in items {
-            let CanonicalValue::Str(s) = item else {
-                return Err(format!("Policy field {key} must contain strings."));
-            };
-            out.push(s.clone());
-        }
-        Ok(Some(out))
-    };
-
-    let owners = extract_str_list("owners")?.ok_or("Policy record missing owners.")?;
-    let threshold = match rec.fields.get("threshold") {
-        Some(CanonicalValue::Int(n)) => *n,
-        _ => return Err("Policy record threshold must be an integer.".into()),
-    };
-    let version = match rec.fields.get("version") {
-        None => None,
-        Some(CanonicalValue::Int(n)) => Some(*n),
-        _ => return Err("Policy record version must be an integer.".into()),
-    };
-    let chain = match rec.fields.get("chain") {
-        None => None,
-        Some(CanonicalValue::Str(s)) => Some(s.clone()),
-        _ => return Err("Policy record chain must be a string.".into()),
-    };
-    let required_suites = extract_str_list("requiredSuites")?;
-    let require_attested = match rec.fields.get("requireAttested") {
-        None => None,
-        Some(CanonicalValue::Bool(b)) => Some(*b),
-        _ => return Err("Policy record requireAttested must be a bool.".into()),
-    };
-    let require_source_tree = match rec.fields.get("requireSourceTree") {
-        None => None,
-        Some(CanonicalValue::Bool(b)) => Some(*b),
-        _ => return Err("Policy record requireSourceTree must be a bool.".into()),
-    };
-    let forbid_guardians = match rec.fields.get("forbidGuardians") {
-        None => None,
-        Some(CanonicalValue::Bool(b)) => Some(*b),
-        _ => return Err("Policy record forbidGuardians must be a bool.".into()),
-    };
-
-    let content = PolicyContent {
-        owners,
-        threshold,
-        version,
-        chain,
-        required_suites,
-        require_attested,
-        require_source_tree,
-        forbid_guardians,
-    };
-    if let Some(problem) = policy_problem(&content) {
-        return Err(problem);
-    }
+    let content = policy_from_fields(&rec)?;
     let reencoded = policy_record(&content).map_err(|e| e.to_string())?;
     if reencoded != bytes {
         return Err("The record is not in its canonical form.".into());
@@ -2594,6 +2532,7 @@ mod history_tests {
             require_attested: None,
             require_source_tree: None,
             forbid_guardians: None,
+            head_signers: None,
         };
         Step {
             version: 1,
@@ -2604,6 +2543,168 @@ mod history_tests {
             rotation: None,
             cut: None,
             warnings: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn head_signers_change_the_policy_id_and_count_as_a_step() {
+        let plain = first_step().policy.content;
+        let legacy = c_record(
+            "map@1",
+            [
+                ("v", CanonicalValue::Int(1)),
+                ("kind", CanonicalValue::Str("policy".into())),
+                (
+                    "owners",
+                    CanonicalValue::List(vec![CanonicalValue::Str(plain.owners[0].clone())]),
+                ),
+                ("threshold", CanonicalValue::Int(1)),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            policy_record(&plain).unwrap(),
+            encode_canonical(&legacy).unwrap()
+        );
+
+        let mut owners = vec![keylog_id(b"first head"), keylog_id(b"second head")];
+        owners.sort();
+        let mut one = plain.clone();
+        one.head_signers = Some(HeadSigners {
+            owners,
+            threshold: 1,
+        });
+        let mut both = one.clone();
+        both.head_signers.as_mut().unwrap().threshold = 2;
+        for policy in [&plain, &one, &both] {
+            let embedded = policy_content_to_canonical(policy).unwrap();
+            assert_eq!(&policy_content_from_canonical(&embedded).unwrap(), policy);
+            assert_eq!(
+                &decode_policy_record(&policy_record(policy).unwrap()).unwrap(),
+                policy
+            );
+            assert!(policy_step(policy, policy).is_err());
+        }
+        for (before, after) in [(&plain, &one), (&one, &both), (&both, &plain)] {
+            assert_ne!(policy_id(before).unwrap(), policy_id(after).unwrap());
+            assert!(policy_step(before, after).unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn head_signers_are_bounded_ordered_and_separate_from_owners() {
+        let mut policy = first_step().policy.content;
+        let mut ids: Vec<_> = (0..=MAX_POLICY_OWNERS)
+            .map(|i| keylog_id(&[i as u8]))
+            .collect();
+        ids.sort();
+        let valid = ids[..MAX_POLICY_OWNERS].to_vec();
+        policy.head_signers = Some(HeadSigners {
+            owners: valid.clone(),
+            threshold: MAX_POLICY_OWNERS as i64,
+        });
+        assert_eq!(policy_problem(&policy), None);
+
+        for (owners, threshold) in [
+            (vec![], 1),
+            (ids, 1),
+            (vec!["invalid".into()], 1),
+            (vec![valid[0].clone(), valid[0].clone()], 1),
+            (vec![valid[1].clone(), valid[0].clone()], 1),
+            (valid.clone(), 0),
+            (valid, MAX_POLICY_OWNERS as i64 + 1),
+            (policy.owners.clone(), 1),
+        ] {
+            policy.head_signers = Some(HeadSigners { owners, threshold });
+            assert!(policy_problem(&policy).is_some());
+            assert!(decode_policy_record(&policy_record(&policy).unwrap()).is_err());
+        }
+        assert_eq!(
+            policy_problem(&policy).as_deref(),
+            Some("headSigners: an owner cannot sign heads")
+        );
+    }
+
+    #[test]
+    fn canonical_policy_reports_the_first_invalid_field_in_reader_order() {
+        use CanonicalValue::{Int, List, Null, Num, Str};
+        let owner = keylog_id(b"original");
+        let signer = keylog_id(b"other");
+        let policy = |threshold, signers, count| {
+            let heads = c_record("map@1", [("owners", signers), ("threshold", count)]).unwrap();
+            let next = c_record(
+                "map@1",
+                [
+                    ("owners", List(vec![Str(owner.clone())])),
+                    ("threshold", threshold),
+                    ("headSigners", heads),
+                ],
+            )
+            .unwrap();
+            policy_content_from_canonical(&next).unwrap_err()
+        };
+        assert_eq!(
+            policy(Int(0), List(vec![]), Null),
+            "The threshold is not a whole number from 1 to the number of owners."
+        );
+        assert_eq!(policy(Int(1), List(vec![]), Null), HEAD_OWNERS);
+        assert_eq!(
+            policy(Int(1), List(vec![Str(signer)]), Num(1.0)),
+            HEAD_THRESHOLD
+        );
+    }
+
+    #[test]
+    fn json_head_signers_must_have_exactly_two_fields() {
+        let owner = keylog_id(b"original");
+        let signer = keylog_id(b"head");
+        let list = |id: &str| JsonValue::Array(vec![JsonValue::String(id.into())]);
+        let content = |heads: JsonValue| {
+            JsonValue::Object(vec![
+                ("owners".into(), list(&owner)),
+                ("threshold".into(), JsonValue::Number(1.0)),
+                ("headSigners".into(), heads),
+            ])
+        };
+        let heads = |id: &str, threshold: f64| {
+            vec![
+                ("owners".into(), list(id)),
+                ("threshold".into(), JsonValue::Number(threshold)),
+            ]
+        };
+        let valid = content(JsonValue::Object(heads(&signer, 1.0)));
+        let parsed = parse_policy_content_json(&valid).unwrap();
+        assert_eq!(
+            parsed.head_signers.unwrap().owners,
+            std::slice::from_ref(&signer)
+        );
+        let overlap = content(JsonValue::Object(heads(&owner, 1.0)));
+        assert_eq!(
+            policy_problem_json(&overlap).as_deref(),
+            Some("headSigners: an owner cannot sign heads")
+        );
+        // When several fields are wrong, report form, list, order, and
+        // threshold in the same order as the shared reader.
+        for (second, reason) in [("extra", HEAD_FORM), ("threshold", HEAD_OWNERS)] {
+            let broken = JsonValue::Object(vec![
+                ("owners".into(), JsonValue::Array(Vec::new())),
+                (second.into(), JsonValue::Null),
+            ]);
+            assert_eq!(
+                policy_problem_json(&content(broken)).as_deref(),
+                Some(reason)
+            );
+        }
+        let mut extra = heads(&signer, 1.0);
+        extra.push(("extra".into(), JsonValue::Null));
+        for invalid in [
+            JsonValue::Null,
+            JsonValue::Object(extra),
+            JsonValue::Object(vec![("owners".into(), list(&signer))]),
+            JsonValue::Object(heads(&signer, 1.5)),
+            JsonValue::Object(heads(&signer, 0.0)),
+        ] {
+            assert!(parse_policy_content_json(&content(invalid)).is_err());
         }
     }
 

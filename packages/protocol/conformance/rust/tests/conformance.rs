@@ -29,7 +29,7 @@ use xpscapes_verifier::release_policy::{
     chain_after, decode_policy_record, decode_release, encode_release, evaluate_freshness,
     merge_logs, parse_policy_content_json, parse_release_json, policy_id, policy_problem_json,
     policy_record, verify_key_order_record, verify_log, verify_release, Checkpoint, LogState,
-    OfferedLog, OwnerPolicy, PolicyContent, ReleaseSignature, SignedKeylogEntry,
+    OfferedLog, OwnerPolicy, ReleaseSignature, SignedKeylogEntry,
 };
 use xpscapes_verifier::rotation::{
     decode_resolve, decode_rotation, encode_resolve, encode_rotation, follow_policy,
@@ -685,9 +685,9 @@ fn verifies_all_release_policy_v1_vectors_byte_for_byte() {
     .unwrap();
     let doc = parse_json(&text).unwrap();
 
-    // 2a. Valid policies (8 vectors)
+    // 2a. Valid policies (10 vectors)
     let policies = doc.get("policies").and_then(JsonValue::as_array).unwrap();
-    assert_eq!(policies.len(), 8);
+    assert_eq!(policies.len(), 10);
     let mut policies_by_name: BTreeMap<String, OwnerPolicy> = BTreeMap::new();
     for vec in policies {
         let name = vec.get("name").and_then(JsonValue::as_str).unwrap();
@@ -717,12 +717,12 @@ fn verifies_all_release_policy_v1_vectors_byte_for_byte() {
         );
     }
 
-    // 2b. Negative policyProblems (26 vectors, including sorted owners and nonempty suites)
+    // 2b. Negative policyProblems (36 vectors, including head signers, sorted owners and nonempty suites)
     let problems = doc
         .get("policyProblems")
         .and_then(JsonValue::as_array)
         .unwrap();
-    assert_eq!(problems.len(), 26);
+    assert_eq!(problems.len(), 36);
     for vec in problems {
         let name = vec.get("name").and_then(JsonValue::as_str).unwrap();
         let content_json = vec.get("content").unwrap();
@@ -768,7 +768,7 @@ fn verifies_all_release_policy_v1_vectors_byte_for_byte() {
         assert_eq!(err, expected_reason, "refusedRelease '{name}'");
     }
 
-    // 2e. Freshness records (8) and cases (15)
+    // 2e. Freshness records (9) and cases (15)
     let freshness = doc.get("freshness").unwrap();
     let f_records = freshness
         .get("records")
@@ -1488,7 +1488,7 @@ fn conforms_to_policy_rotation_v1_vectors_and_mutations() {
 
     // 1. Verify every key log
     let logs_obj = doc.get("logs").and_then(JsonValue::as_object).unwrap();
-    assert_eq!(logs_obj.len(), 60);
+    assert_eq!(logs_obj.len(), 65);
     assert_eq!(reader_vectors::check_refused_logs(&doc).unwrap(), 18);
     let mut verified_logs: BTreeMap<String, LogState> = BTreeMap::new();
     for (name, val) in logs_obj {
@@ -1501,7 +1501,7 @@ fn conforms_to_policy_rotation_v1_vectors_and_mutations() {
 
     // 2. All policy-rotate / policy-resolve records round-trip byte-for-byte with matching stmt1: & slot1:
     let records_obj = doc.get("records").and_then(JsonValue::as_object).unwrap();
-    assert_eq!(records_obj.len(), 101);
+    assert_eq!(records_obj.len(), 168);
     let mut record_bytes: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for (name, val) in records_obj {
         let expected_id = val.get("id").and_then(JsonValue::as_str).unwrap();
@@ -1552,54 +1552,11 @@ fn conforms_to_policy_rotation_v1_vectors_and_mutations() {
     // 3. Parse all policies & exercise all followPolicy cases (forward + reversed input order)
     let mut policies: BTreeMap<String, OwnerPolicy> = BTreeMap::new();
     for (name, v) in doc.get("policies").and_then(JsonValue::as_object).unwrap() {
-        let owners = v
-            .get("owners")
-            .and_then(JsonValue::as_array)
-            .map(|a| {
-                a.iter()
-                    .filter_map(|x| x.as_str().map(str::to_owned))
-                    .collect()
-            })
-            .unwrap_or_default();
-        policies.insert(
-            name.clone(),
-            OwnerPolicy {
-                id: v
-                    .get("id")
-                    .and_then(JsonValue::as_str)
-                    .unwrap_or("")
-                    .to_owned(),
-                content: PolicyContent {
-                    owners,
-                    threshold: v
-                        .get("threshold")
-                        .and_then(JsonValue::as_f64)
-                        .unwrap_or(-1.0) as i64,
-                    version: v
-                        .get("version")
-                        .and_then(JsonValue::as_f64)
-                        .map(|n| n as i64),
-                    chain: v
-                        .get("chain")
-                        .and_then(JsonValue::as_str)
-                        .map(str::to_owned),
-                    required_suites: v.get("requiredSuites").and_then(JsonValue::as_array).map(
-                        |a| {
-                            a.iter()
-                                .filter_map(|x| x.as_str().map(str::to_owned))
-                                .collect()
-                        },
-                    ),
-                    require_attested: v.get("requireAttested").and_then(JsonValue::as_bool),
-                    require_source_tree: v.get("requireSourceTree").and_then(JsonValue::as_bool),
-                    forbid_guardians: v.get("forbidGuardians").and_then(JsonValue::as_bool),
-                },
-            },
-        );
+        policies.insert(name.clone(), reader_vectors::rotation_policy(v).unwrap());
     }
 
     let cases = doc.get("cases").and_then(JsonValue::as_array).unwrap();
-    assert_eq!(cases.len(), 43);
+    assert_eq!(cases.len(), 47);
     let empty_names: BTreeMap<String, String> = BTreeMap::new();
     for c in cases {
         let name = c.get("name").and_then(JsonValue::as_str).unwrap();

@@ -139,8 +139,12 @@ export class OwnersService {
         throw new HttpError(500, 'A stored ownership record is unreadable.')
       }
       const { recordBytes: bytes, parsed } = file
-      if (parsed.project !== target.project || parsed.branch !== target.releaseBranch)
-        throw new HttpError(500, 'A stored ownership record belongs to another project or branch.')
+      if (
+        parsed.project !== target.project ||
+        parsed.branch !== target.releaseBranch ||
+        parsed.chain !== target.policy.id
+      )
+        throw new HttpError(500, 'A stored ownership record belongs to another project, branch, or policy chain.')
       rawBytes.push(bytes)
       const id = await recordId('stmt1', bytes)
       encoded.set(id, file.recordBase64)
@@ -369,6 +373,9 @@ export class OwnersService {
           404,
           `Repository ${meta.name} has no branch configured for (${parsed.project}, ${parsed.branch}).`,
         )
+      if (parsed.chain !== target.policy.id) {
+        throw new HttpError(422, 'The ownership record belongs to another policy chain.')
+      }
       const identity = { id, repo: meta.name, branch: target.releaseBranch }
       const { rawBytes, changes, resolves, encoded } = await this.loadStoredRecords(meta.name, target)
       // A retry is a read, even if newer signatures, releases or a resolution have since arrived.

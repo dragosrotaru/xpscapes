@@ -83,6 +83,52 @@ test('a prior checkpoint blocks a choice on the other path', async () => {
   await rejects(chooseRival({ file: unselected }, prior.follow[0]), /last accepted/)
 })
 
+test('a choice keeps the publishing list and grants from the selected change only', async () => {
+  const [jane, ben, pat, mike] = await Promise.all(['Jane', 'Ben', 'Pat', 'Mike'].map((label) => Person.make(label)))
+  const owners = [jane, ben]
+  const prior = { owners: [pat.id], threshold: 1 }
+  const next = { owners: [mike.id], threshold: 1 }
+  const policy = await firstPolicy(owners, 1, { headSigners: prior })
+  const base = { before: firstStep(policy), owners, threshold: 1, from: 13 }
+  const carryDelegations = [
+    { project: 'registry:nodes', branch: 'main', tip: 'stmt1:' + '1'.repeat(64) },
+    { project: 'software:xpscapes-cli', branch: 'main', tip: 'stmt1:' + '2'.repeat(64) },
+  ]
+  const keep = await propose({ ...base, extra: { headSigners: next }, carryDelegations })
+  const end = await propose(base)
+  await jane.anchor(keep)
+  await ben.anchor(end)
+  const file = trustFile(
+    trustToJson({
+      project: PROJECT,
+      branch: BRANCH,
+      policy,
+      logs: owners.map((person) => person.snap()),
+      changes: [keep.bytes, end.bytes],
+      follow: [],
+    }),
+  )
+  // The worker sends records to Explorer by structured clone.
+  const review = structuredClone(await reviewOwners({ file }))
+  equal(review.walk.status, 'conflict')
+  deepEqual(review.policy.headSigners, prior)
+  for (const { id, signers, histories } of [
+    { id: keep.id, signers: next, histories: carryDelegations },
+    { id: end.id, signers: undefined, histories: [] },
+  ]) {
+    const rival = review.rivals.find((item) => item.id === id)
+    deepEqual(rival.headSigners, signers)
+    deepEqual(rival.carryDelegations, histories)
+    const chosen = await chooseRival({ file }, id)
+    const checked = structuredClone(await reviewOwners({ file: chosen }))
+    equal(checked.walk.status, 'valid')
+    equal(checked.changes.length, 1)
+    deepEqual(checked.changes[0].headSigners, signers)
+    deepEqual(checked.changes[0].carryDelegations, histories)
+  }
+  equal((await reviewOwners({ file })).walk.status, 'conflict')
+})
+
 test('a choice between decisions can reveal two remaining changes at the same version', async () => {
   const people = await Promise.all(['Jane', 'Ben', 'Mike'].map((label) => Person.make(label)))
   const policy = await firstPolicy(people, 1)

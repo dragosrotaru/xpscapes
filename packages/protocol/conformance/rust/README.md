@@ -38,6 +38,14 @@ The reader uses [shared Unicode data](../../data/unicode-16.0.0.json) to compare
 
 For example, two releases can name the same policy version and follow different approvals. The reader checks the actual change ID and the first release it covers. The policy examples supply no owner approval. Even when the history fits, those examples must stop before granting approval. The signed examples exercise verification separately.
 
+## What changes when publishing permissions change
+
+A project can keep the same owners and change who signs its list of publishing permissions. The policy calls those people `headSigners`. This group has its own list of people and its own minimum number of signatures. An owner cannot be in both groups in one policy. Changing either the list or the minimum changes the policy ID. A policy without this field keeps its original ID.
+
+A change of owners must include `carryDelegations`. Each entry names a project, a branch and the last permission record the owners want to keep. An empty list keeps none. The reader checks the list and the owners’ approval of the change. A record ID alone cannot tell you whether someone can publish today.
+
+Two histories can use the same project, branch and version number. The first policy ID identifies which history an approval belongs to. The reader accepts at most 256 input records. It counts only changes and decisions for the selected history toward the limit of 64.
+
 ## How the reader checks signature text
 
 A change of owners includes the signatures of the people who join. The change ID covers those exact bytes. Even an extra line break would change the ID. Before accepting the record, the reader checks the line breaks, the base64 text and the fields of the signature. It never rewrites a signature it receives.

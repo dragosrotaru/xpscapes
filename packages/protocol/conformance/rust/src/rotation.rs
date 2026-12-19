@@ -11,8 +11,9 @@ use crate::csexp1::{
     CanonicalValue,
 };
 use crate::release_policy::{
-    policy_content_from_canonical, policy_content_to_canonical, policy_id, policy_problem,
-    policy_step, LogState, OwnerPolicy, PolicyContent, MAX_ANCHORS, MAX_LOG_ENTRIES,
+    is_valid_name, policy_content_from_canonical, policy_content_to_canonical, policy_id,
+    policy_problem, policy_step, LogState, OwnerPolicy, PolicyContent, MAX_ANCHORS,
+    MAX_LOG_ENTRIES,
 };
 use crate::sha256::{
     is_valid_keylog_id, is_valid_policy_id, is_valid_stmt_id, slot_id_from_bytes, statement_id,
@@ -25,6 +26,7 @@ pub const ROTATION_NAMESPACE: &str = "xpscapes-policy-rotate@1";
 pub const MAX_ROTATION_BYTES: usize = 65_536;
 pub const MAX_RESOLVE_BYTES: usize = 65_536;
 pub const MAX_JOINS: usize = 64;
+pub const MAX_CARRIES: usize = 64;
 pub const MAX_JOIN_TEXT: usize = 32_768;
 pub const MAX_VERSION: i64 = 65_536;
 pub const MAX_DROP: usize = 16;
@@ -51,6 +53,13 @@ pub struct Join {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CarryDelegation {
+    pub project: String,
+    pub branch: String,
+    pub tip: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PolicyRotation {
     pub v: i64,
     pub kind: String,
@@ -64,6 +73,7 @@ pub struct PolicyRotation {
     pub previous_policy: String,
     pub next: PolicyContent,
     pub joins: Vec<Join>,
+    pub carry_delegations: Vec<CarryDelegation>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,7 +131,7 @@ pub enum RotationCheck {
     Valid {
         id: String,
         record: Box<PolicyRotation>,
-        step: Step,
+        step: Box<Step>,
     },
     Invalid {
         reason: String,
@@ -175,16 +185,6 @@ fn is_safe_int(n: i64) -> bool {
     (-MAX_SAFE_INT..=MAX_SAFE_INT).contains(&n)
 }
 
-fn is_valid_name(value: &str) -> bool {
-    if value.is_empty() || value.encode_utf16().count() > 512 {
-        return false;
-    }
-    value.chars().all(|c| {
-        let code = c as u32;
-        code >= 0x20 && !(0x7f..=0x9f).contains(&code)
-    })
-}
-
 fn strictly_ascending(list: &[String]) -> bool {
     list.windows(2).all(|w| w[0].as_bytes() < w[1].as_bytes())
 }
@@ -234,6 +234,17 @@ fn step_key(step: &Step) -> &str {
 }
 
 pub fn encode_rotation(change: &PolicyRotation) -> Result<Vec<u8>, CanonicalError> {
+    let mut carries = Vec::with_capacity(change.carry_delegations.len());
+    for carry in &change.carry_delegations {
+        carries.push(c_record(
+            "map@1",
+            [
+                ("project", CanonicalValue::Str(carry.project.clone())),
+                ("branch", CanonicalValue::Str(carry.branch.clone())),
+                ("tip", CanonicalValue::Str(carry.tip.clone())),
+            ],
+        )?);
+    }
     let mut join_vals = Vec::with_capacity(change.joins.len());
     for j in &change.joins {
         join_vals.push(c_record(
@@ -276,6 +287,7 @@ pub fn encode_rotation(change: &PolicyRotation) -> Result<Vec<u8>, CanonicalErro
             ),
             ("next", policy_content_to_canonical(&change.next)?),
             ("joins", CanonicalValue::List(join_vals)),
+            ("carryDelegations", CanonicalValue::List(carries)),
         ],
     )?;
     encode_canonical(&rec)
@@ -327,6 +339,7 @@ pub fn slot_hash(
     kind: &str,
     project: &str,
     branch: &str,
+    chain: &str,
     version: i64,
     after: Option<&str>,
 ) -> String {
@@ -336,6 +349,7 @@ pub fn slot_hash(
             ("kind", CanonicalValue::Str(kind.to_owned())),
             ("project", CanonicalValue::Str(project.to_owned())),
             ("branch", CanonicalValue::Str(branch.to_owned())),
+            ("chain", CanonicalValue::Str(chain.to_owned())),
             ("version", CanonicalValue::Int(version)),
             (
                 "after",
@@ -356,6 +370,7 @@ pub fn slot_of_rotation(change: &PolicyRotation) -> String {
         &change.kind,
         &change.project,
         &change.branch,
+        &change.chain,
         change.version,
         change.previous_rotation.as_deref(),
     )
@@ -366,14 +381,74 @@ pub fn slot_of_resolve(resolve: &PolicyResolve) -> String {
         &resolve.kind,
         &resolve.project,
         &resolve.branch,
+        &resolve.chain,
         resolve.version,
         Some(&resolve.previous_policy),
     )
 }
 
+fn valid_scope_project(project: &str) -> bool {
+    let Some(name) = project
+        .strip_prefix("software:")
+        .or_else(|| project.strip_prefix("registry:"))
+    else {
+        return false;
+    };
+    let alnum = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+    name.len() <= 64
+        && name.bytes().next().is_some_and(alnum)
+        && name
+            .bytes()
+            .all(|b| alnum(b) || matches!(b, b'.' | b'_' | b'-'))
+}
+
+fn parse_carries(value: &CanonicalValue) -> Result<Vec<CarryDelegation>, String> {
+    let CanonicalValue::List(items) = value else {
+        return Err(ROTATION_FORM.into());
+    };
+    if items.len() > MAX_CARRIES {
+        return Err(ROTATION_FORM.into());
+    }
+    let mut carries: Vec<CarryDelegation> = Vec::with_capacity(items.len());
+    for item in items {
+        let rec = read_canonical_record(item, Some("map@1")).map_err(|_| ROTATION_FORM)?;
+        if rec.keys.len() != 3 {
+            return Err(ROTATION_FORM.into());
+        }
+        let (
+            Some(CanonicalValue::Str(project)),
+            Some(CanonicalValue::Str(branch)),
+            Some(CanonicalValue::Str(tip)),
+        ) = (
+            rec.fields.get("project"),
+            rec.fields.get("branch"),
+            rec.fields.get("tip"),
+        )
+        else {
+            return Err(ROTATION_FORM.into());
+        };
+        // One tip per place. The tip itself is never a tie breaker.
+        if !valid_scope_project(project)
+            || !is_valid_name(branch)
+            || !is_valid_stmt_id(tip)
+            || carries
+                .last()
+                .is_some_and(|last| (&last.project, &last.branch) >= (project, branch))
+        {
+            return Err(ROTATION_FORM.into());
+        }
+        carries.push(CarryDelegation {
+            project: project.clone(),
+            branch: branch.clone(),
+            tip: tip.clone(),
+        });
+    }
+    Ok(carries)
+}
+
 fn parse_rotation_from_value(value: &CanonicalValue) -> Result<PolicyRotation, String> {
     let rec = read_canonical_record(value, Some("map@1")).map_err(|_| ROTATION_FORM)?;
-    if rec.keys.len() != 12 {
+    if rec.keys.len() != 13 {
         return Err(ROTATION_FORM.into());
     }
     let v = match rec.fields.get("v") {
@@ -428,6 +503,8 @@ fn parse_rotation_from_value(value: &CanonicalValue) -> Result<PolicyRotation, S
         return Err(ROTATION_FORM.into());
     }
 
+    let carry_delegations =
+        parse_carries(rec.fields.get("carryDelegations").ok_or(ROTATION_FORM)?)?;
     let joins = match rec.fields.get("joins") {
         Some(CanonicalValue::List(items)) if items.len() <= MAX_JOINS => {
             let mut out = Vec::with_capacity(items.len());
@@ -507,6 +584,7 @@ fn parse_rotation_from_value(value: &CanonicalValue) -> Result<PolicyRotation, S
         previous_policy,
         next,
         joins,
+        carry_delegations,
     })
 }
 
@@ -839,6 +917,7 @@ fn check_approvals(
         "policy-resolve",
         &change.project,
         &change.branch,
+        &change.chain,
         change.version,
         Some(&before.policy.id),
     );
@@ -1091,7 +1170,7 @@ fn rotation_check_inner(
     RotationCheck::Valid {
         id: id.to_owned(),
         record: Box::new(change.clone()),
-        step,
+        step: Box::new(step),
     }
 }
 
@@ -1344,9 +1423,10 @@ pub fn follow_policy(input: FollowInput<'_>) -> Walk {
         match rec.fields.get("kind") {
             Some(CanonicalValue::Str(k)) if k == "policy-rotate" => {
                 if let Ok(change) = parse_rotation_from_value(&val) {
-                    if encode_rotation(&change).ok().as_deref() == Some(bytes)
-                        && change.project == input.project
+                    if change.project == input.project
                         && change.branch == input.branch
+                        && change.chain == input.first.id
+                        && encode_rotation(&change).ok().as_deref() == Some(bytes)
                     {
                         changes.insert(statement_id(bytes), change);
                     }
@@ -1354,9 +1434,10 @@ pub fn follow_policy(input: FollowInput<'_>) -> Walk {
             }
             Some(CanonicalValue::Str(k)) if k == "policy-resolve" => {
                 if let Ok(resolve) = parse_resolve_from_value(&val) {
-                    if encode_resolve(&resolve).ok().as_deref() == Some(bytes)
-                        && resolve.project == input.project
+                    if resolve.project == input.project
                         && resolve.branch == input.branch
+                        && resolve.chain == input.first.id
+                        && encode_resolve(&resolve).ok().as_deref() == Some(bytes)
                     {
                         resolves.insert(statement_id(bytes), resolve);
                     }
@@ -1541,7 +1622,7 @@ pub fn follow_policy(input: FollowInput<'_>) -> Walk {
                     {
                         continue;
                     }
-                    found.push((cid.clone(), step));
+                    found.push((cid.clone(), *step));
                 }
                 RotationCheck::CannotVerify { need, .. } => {
                     waiting.extend(need);
@@ -1726,4 +1807,198 @@ pub fn stale_checkpoint(
             rotation: steps[c].rotation.clone(),
         }),
     })
+}
+
+#[cfg(test)]
+mod delegation_tests {
+    use super::*;
+    use crate::sha256::keylog_id;
+
+    fn owners(person: &[u8]) -> OwnerPolicy {
+        let content = PolicyContent {
+            owners: vec![keylog_id(person)],
+            threshold: 1,
+            head_signers: None,
+            version: None,
+            chain: None,
+            required_suites: None,
+            require_attested: None,
+            require_source_tree: None,
+            forbid_guardians: None,
+        };
+        OwnerPolicy {
+            id: policy_id(&content).unwrap(),
+            content,
+        }
+    }
+
+    fn change(first: &OwnerPolicy) -> PolicyRotation {
+        let next = PolicyContent {
+            version: Some(2),
+            chain: Some(first.id.clone()),
+            ..owners(b"second").content
+        };
+        PolicyRotation {
+            v: 1,
+            kind: "policy-rotate".into(),
+            project: "demo".into(),
+            branch: "main".into(),
+            chain: first.id.clone(),
+            version: 2,
+            previous_policy: first.id.clone(),
+            previous_rotation: None,
+            effective_after: None,
+            from: 0,
+            joins: vec![],
+            next,
+            carry_delegations: vec![],
+        }
+    }
+
+    fn resolve(change: &PolicyRotation) -> PolicyResolve {
+        PolicyResolve {
+            v: 1,
+            kind: "policy-resolve".into(),
+            project: change.project.clone(),
+            branch: change.branch.clone(),
+            chain: change.chain.clone(),
+            version: 2,
+            previous_policy: change.previous_policy.clone(),
+            keep: None,
+            drop: vec![statement_id(&encode_rotation(change).unwrap())],
+        }
+    }
+
+    fn carry(project: &str, branch: &str) -> CarryDelegation {
+        CarryDelegation {
+            project: project.into(),
+            branch: branch.into(),
+            tip: statement_id(b"grant"),
+        }
+    }
+
+    #[test]
+    fn carries_are_required_and_covered_by_joins() {
+        let mut ch = change(&owners(b"first"));
+        let empty = join_bytes(&ch).unwrap();
+        let encoded = decode_canonical(&empty).unwrap();
+        let fields = read_canonical_record(&encoded, Some("map@1"))
+            .unwrap()
+            .fields;
+        assert_eq!(fields.len(), 13);
+        let old = c_record(
+            "map@1",
+            fields
+                .into_iter()
+                .filter(|(k, _)| *k != "carryDelegations")
+                .map(|(k, v)| (k, v.clone())),
+        )
+        .unwrap();
+        assert_eq!(
+            decode_rotation(&encode_canonical(&old).unwrap()).unwrap_err(),
+            ROTATION_FORM
+        );
+
+        ch.carry_delegations = (0..MAX_CARRIES)
+            .map(|i| carry("software:xp-cli", &format!("release/{i:02}")))
+            .collect();
+        let filled = join_bytes(&ch).unwrap();
+        assert_ne!(empty, filled);
+        assert_eq!(decode_rotation(&filled).unwrap(), ch);
+        ch.carry_delegations[0].tip = statement_id(b"later");
+        assert_ne!(join_bytes(&ch).unwrap(), filled);
+        ch.carry_delegations
+            .push(carry("software:xp-cli", "release/99"));
+        assert_eq!(
+            decode_rotation(&encode_rotation(&ch).unwrap()).unwrap_err(),
+            ROTATION_FORM
+        );
+    }
+
+    #[test]
+    fn carries_use_one_tip_per_place_in_byte_order() {
+        let mut ch = change(&owners(b"first"));
+        let a = carry("registry:docs", "z");
+        let b = carry("software:xp-cli", "a");
+        let c = carry("software:xp-cli", "é");
+        ch.carry_delegations = vec![a.clone(), b.clone(), c.clone()];
+        assert_eq!(decode_rotation(&encode_rotation(&ch).unwrap()).unwrap(), ch);
+        let other_tip = CarryDelegation {
+            tip: statement_id(b"other"),
+            ..b.clone()
+        };
+        for invalid in [
+            vec![b.clone(), a],
+            vec![c, b.clone()],
+            vec![b.clone(), other_tip],
+            vec![carry("demo", "main")],
+            vec![carry("registry:.hidden", "main")],
+            vec![carry("software:Upper", "main")],
+            vec![carry(&format!("software:{}", "x".repeat(65)), "main")],
+            vec![carry("software:xp-cli", "")],
+            vec![carry("software:xp-cli", "e\u{301}")],
+            vec![carry("software:xp-cli", "a\n")],
+            vec![carry("software:xp-cli", &"x".repeat(513))],
+            vec![CarryDelegation {
+                tip: ch.chain.clone(),
+                ..b
+            }],
+        ] {
+            ch.carry_delegations = invalid;
+            assert_eq!(
+                decode_rotation(&encode_rotation(&ch).unwrap()).unwrap_err(),
+                ROTATION_FORM
+            );
+        }
+    }
+
+    #[test]
+    fn approval_slots_and_change_limits_belong_to_one_chain() {
+        let first = owners(b"first");
+        let local = change(&first);
+        let old = change(&owners(b"other"));
+        assert_ne!(slot_of_rotation(&local), slot_of_rotation(&old));
+        let mut alternate = resolve(&local);
+        alternate.chain = old.chain.clone();
+        assert_ne!(
+            slot_of_resolve(&resolve(&local)),
+            slot_of_resolve(&alternate)
+        );
+
+        let walk = |bytes: &[Vec<u8>]| {
+            let records: Vec<&[u8]> = bytes.iter().map(Vec::as_slice).collect();
+            follow_policy(FollowInput {
+                first: &first,
+                records: &records,
+                logs: &BTreeMap::new(),
+                project: &local.project,
+                branch: &local.branch,
+                follow: &[],
+                trust_follow: None,
+                checkpoint: None,
+            })
+        };
+        let baseline = walk(&[]);
+        assert!(matches!(baseline, Walk::Valid { .. }));
+        let mut rotations = Vec::new();
+        let mut resolves = Vec::new();
+        for i in 0..=MAX_CHANGES {
+            let mut record = old.clone();
+            record
+                .carry_delegations
+                .push(carry("registry:docs", &i.to_string()));
+            let r = encode_rotation(&record).unwrap();
+            let s = encode_resolve(&resolve(&record)).unwrap();
+            assert!(decode_rotation(&r).is_ok() && decode_resolve(&s).is_ok());
+            rotations.push(r);
+            resolves.push(s);
+        }
+        assert_eq!(walk(&rotations), baseline);
+        assert_eq!(walk(&resolves), baseline);
+        // The total input limit still applies across chains.
+        assert!(matches!(
+            walk(&vec![rotations[0].clone(); MAX_RECORDS + 1]),
+            Walk::CannotVerify { .. }
+        ));
+    }
 }

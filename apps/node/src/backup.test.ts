@@ -230,6 +230,7 @@ describe('node expressions ?summary=1 and SHA-256 verified backup/restore', () =
       previousPolicy: policy.id,
       next: { owners: policyOrder([bobChecked.state.person]), threshold: 1, version: 2, chain: policy.id },
       joins: [],
+      carryDelegations: [],
     }
     const rotToBob: PolicyRotation = {
       ...rotBase,

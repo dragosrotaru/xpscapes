@@ -584,6 +584,18 @@ fn policy_content_to_json(c: &PolicyContent) -> Vec<(String, JsonValue)> {
         ),
         ("threshold".into(), JsonValue::Number(c.threshold as f64)),
     ];
+    if let Some(head) = &c.head_signers {
+        fields.push((
+            "headSigners".into(),
+            JsonValue::Object(vec![
+                (
+                    "owners".into(),
+                    JsonValue::Array(head.owners.iter().cloned().map(JsonValue::String).collect()),
+                ),
+                ("threshold".into(), JsonValue::Number(head.threshold as f64)),
+            ]),
+        ));
+    }
     if let Some(v) = c.version {
         fields.push(("version".into(), JsonValue::Number(v as f64)));
     }
@@ -787,6 +799,21 @@ fn rotation_record_to_json(r: &PolicyRotation) -> JsonValue {
             JsonValue::Object(policy_content_to_json(&r.next)),
         ),
         (
+            "carryDelegations".into(),
+            JsonValue::Array(
+                r.carry_delegations
+                    .iter()
+                    .map(|c| {
+                        JsonValue::Object(vec![
+                            ("project".into(), JsonValue::String(c.project.clone())),
+                            ("branch".into(), JsonValue::String(c.branch.clone())),
+                            ("tip".into(), JsonValue::String(c.tip.clone())),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
+        (
             "joins".into(),
             JsonValue::Array(
                 r.joins
@@ -805,62 +832,9 @@ fn rotation_record_to_json(r: &PolicyRotation) -> JsonValue {
     ])
 }
 
-fn parse_owner_policy_json(v: &JsonValue) -> Result<OwnerPolicy, String> {
-    let id = v
-        .get("id")
-        .and_then(JsonValue::as_str)
-        .unwrap_or("")
-        .to_owned();
-    let owners = v
-        .get("owners")
-        .and_then(JsonValue::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|x| x.as_str().map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default();
-    let threshold = v
-        .get("threshold")
-        .and_then(JsonValue::as_f64)
-        .unwrap_or(-1.0) as i64;
-    let version = v
-        .get("version")
-        .and_then(JsonValue::as_f64)
-        .map(|n| n as i64);
-    let chain = v
-        .get("chain")
-        .and_then(JsonValue::as_str)
-        .map(str::to_owned);
-    let required_suites = v
-        .get("requiredSuites")
-        .and_then(JsonValue::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|x| x.as_str().map(str::to_owned))
-                .collect()
-        });
-    let require_attested = v.get("requireAttested").and_then(JsonValue::as_bool);
-    let require_source_tree = v.get("requireSourceTree").and_then(JsonValue::as_bool);
-    let forbid_guardians = v.get("forbidGuardians").and_then(JsonValue::as_bool);
-    Ok(OwnerPolicy {
-        id,
-        content: PolicyContent {
-            owners,
-            threshold,
-            version,
-            chain,
-            required_suites,
-            require_attested,
-            require_source_tree,
-            forbid_guardians,
-        },
-    })
-}
-
 fn parse_step_json(v: &JsonValue) -> Result<Step, String> {
     let version = v.get("version").and_then(JsonValue::as_f64).unwrap() as i64;
-    let policy = parse_owner_policy_json(v.get("policy").unwrap())?;
+    let policy = reader_vectors::rotation_policy(v.get("policy").unwrap())?;
     let rotation = v
         .get("rotation")
         .and_then(JsonValue::as_str)
@@ -950,7 +924,7 @@ fn verify_policy_rotation_suite(root: &Path) -> Result<(usize, usize, usize, usi
     let policies_obj = doc.get("policies").and_then(JsonValue::as_object).unwrap();
     let mut policies: BTreeMap<String, OwnerPolicy> = BTreeMap::new();
     for (name, val) in policies_obj {
-        policies.insert(name.clone(), parse_owner_policy_json(val)?);
+        policies.insert(name.clone(), reader_vectors::rotation_policy(val)?);
     }
 
     // 4. Verify every case (forward & reversed order of offered logs and records!)

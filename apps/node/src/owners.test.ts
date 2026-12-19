@@ -83,6 +83,7 @@ async function buildSignedRotation(options: {
     previousPolicy: options.previousPolicy,
     next: options.next,
     joins: [],
+    carryDelegations: [],
   }
   const jBytes = joinBytes(base)
   const joins = options.newOwnerSigners

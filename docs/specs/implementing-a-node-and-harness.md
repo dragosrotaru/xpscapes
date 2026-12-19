@@ -91,15 +91,17 @@ Limits: `MAX_POLICY_OWNERS = 16`, `MAX_POLICY_SUITES = 4`, `MAX_ROTATION_BYTES =
 1. **Canonical policy (`PolicyContent`):**
    - `owners`: `1..16` distinct `keylog1:` IDs sorted ascending by UTF-8 bytes; `1 <= threshold <= owners.length`.
    - Genesis policy (`version 1`) MUST omit `version` and `chain`. Version `>= 2` MUST include both `version` and `chain` (genesis `policy1:` ID).
+   - Optional `headSigners`: `{ owners, threshold }` (`1..16` distinct `keylog1:` IDs sorted ascending by UTF-8 bytes, `1 <= threshold <= owners.length`, disjoint from `owners`); omitted when absent so policies without `headSigners` keep their exact `policy1:` ID, included in `policyRecord` and `policyId` when present.
    - Default-omission canonicality: omit `requiredSuites` when empty (otherwise `1..4` distinct sorted `KEY_TYPES`), omit `requireAttested` when false (`true` only), omit `requireSourceTree` when false (`true` only), omit `forbidGuardians` when true (`false` only).
-   - Monotonic security floors (`policyStep`): a rotation MUST change at least one field and MUST NEVER turn off `requireAttested`, turn off `requireSourceTree`, or re-enable guardians (`forbidGuardians: false`).
-2. **Change (`policy-rotate`, 12 fields) and Resolve (`policy-resolve`, 9 fields):**
+   - Monotonic security floors (`policyStep`): a rotation MUST change at least one field (including changing only `headSigners`) and MUST NEVER turn off `requireAttested`, turn off `requireSourceTree`, or re-enable guardians (`forbidGuardians: false`).
+2. **Change (`policy-rotate`, 13 fields) and Resolve (`policy-resolve`, 9 fields):**
+   - Every `policy-rotate` carries `carryDelegations` (`0..64` items of `{ project, branch, tip }` with role-prefixed `project`, valid release `branch`, `stmt1:` `tip`, strictly ascending by UTF-8 bytes of `(project, branch)`; `[]` when none; 12-field records are refused).
    - Every added owner in `next.owners \ before.owners` MUST provide valid `xpscapes-policy-rotate@1` join signatures over `joinBytes(change)` (`{ ...change, joins: [] }`) for every suite in `head.suites ∪ next.requiredSuites`, sorted ascending by `(person, key)`.
-   - Existing owners in `before.owners` approve by anchoring `{ id, slot: slotOf(change) }` in their key log via their offline rotation key.
+   - Existing owners in `before.owners` approve by anchoring `{ id, slot: slotOf(change) }` in their key log via their offline rotation key, where `slotOf` hashes `{ kind, project, branch, chain, version, after }`.
    - **Rule L2 (first-approval-wins per slot):** An owner's anchor of `id` in slot `S` counts only if no earlier anchor of another ID in slot `S` exists in their key log, unless excused by a valid, stable `policy-resolve` anchored at entry `m` (`other.at < m <= item.at`) that drops the earlier ID (checked one level deep with `plain` mode — zero recursion — and requiring every dropped change to be held with threshold approval from its `next` policy so new records cannot flip an excuse).
    - A `policy-resolve` requires threshold anchor approvals in its slot from `before.policy`, the `keep` change's `next` policy (when `keep !== null`), and every excluded valid change's `next` policy.
 3. **`followPolicy` walk:**
-   - Validate inputs (genesis policy ID, NFC `project`/`branch`, `<= 256` total records, `<= 64` decoded branch changes+resolves; discard undecodable junk).
+   - Validate inputs (genesis policy ID, NFC `project`/`branch`, `<= 256` total records; keep only decoded records matching `(project, branch, chain)` of the first policy BEFORE counting the `<= 64` branch change+resolve limit; discard undecodable junk and foreign-chain records).
    - Iterate from step 1 (`version = 1`): collect valid resolves for `v = cur.version + 1` (detecting disagreeing resolves or contested resolves dropping a change that already has a valid child), apply user L3 `follow` picks if needed, filter non-dropped valid rotations whose cut satisfies `cut.from >= before.from` (and equal `effectiveAfter` if `cut.from === before.from`).
    - Multiple valid changes at version `v` yield `status: "conflict"` unless exactly one is named in `follow`.
    - After the loop, verify any caller `checkpoint.rotation` remains on `steps` (else return `cannot-verify` with `reset` target) and check `staleCheckpoint` (`checkpoint.sequence >= nextStep.cut.from`).

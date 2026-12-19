@@ -10,6 +10,10 @@ use crate::sha256::{domain_sha256, sha256};
 use std::collections::HashMap;
 use unicode::Tables;
 
+pub(crate) fn is_nfc(value: &str) -> bool {
+    value.is_ascii() || normalize::nfc(value) == value
+}
+
 pub const MAX_ENTRIES: usize = 100_000;
 pub const MAX_PATH: usize = 1024;
 const ENTRIES_TEXT: &str = "The tree has more than 100000 entries (files and folders).";
@@ -135,7 +139,7 @@ fn checked_path<'a>(path: &'a [u8], tables: Option<&Tables>) -> Result<(&'a str,
                 "holds a code point that Unicode 16.0 does not assign.",
             );
         }
-        if normalize::nfc(name) != name {
+        if !is_nfc(name) {
             return problem("nfc", "is not in the Unicode form NFC.");
         }
         data.fold_key(name)

@@ -3,9 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use xpscapes_verifier::codec::{decode_base64, JsonValue};
 use xpscapes_verifier::release_policy::{
-    check_release_history, decode_release, parse_policy_content_json, policy_id, policy_record,
-    verify_log, verify_release_with_history, ExpectedRelease, OwnerPolicy, PolicyContent,
-    ReleaseReader, ReleaseSignature, SignedKeylogEntry,
+    check_release_history, decode_release, parse_head_signers_json, parse_policy_content_json,
+    policy_id, policy_record, verify_log, verify_release_with_history, ExpectedRelease,
+    OwnerPolicy, PolicyContent, ReleaseReader, ReleaseSignature, SignedKeylogEntry,
 };
 use xpscapes_verifier::rotation::{Cut, Need, RotationCheckpoint, Step};
 use xpscapes_verifier::sha256::{from_hex, statement_id};
@@ -102,6 +102,7 @@ fn step_of(value: &JsonValue, policies: &BTreeMap<String, OwnerPolicy>) -> Resul
             require_attested: None,
             require_source_tree: None,
             forbid_guardians: None,
+            head_signers: template.content.head_signers.clone(),
         },
     };
     step_with_policy(value, policy)
@@ -294,6 +295,57 @@ pub fn check_signature_forms(doc: &JsonValue) -> Result<usize, String> {
         return Err("expected refusals for each of the four approved signature examples".into());
     }
     Ok(refused.len() + later.len())
+}
+
+// Some walk fixtures deliberately use an invalid threshold. Parse their
+// fields here and leave policy validity and ID checks to follow_policy.
+pub fn rotation_policy(row: &JsonValue) -> Result<OwnerPolicy, String> {
+    let strings = |name: &str| -> Result<Vec<String>, String> {
+        row.get(name)
+            .and_then(JsonValue::as_array)
+            .ok_or_else(|| format!("expected a list for {name}"))?
+            .iter()
+            .map(|x| {
+                x.as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| format!("expected text in {name}"))
+            })
+            .collect()
+    };
+    let flag = |name: &str| {
+        row.get(name)
+            .map(|v| {
+                v.as_bool()
+                    .ok_or_else(|| format!("expected a boolean for {name}"))
+            })
+            .transpose()
+    };
+    Ok(OwnerPolicy {
+        id: field(row, "id")?.to_owned(),
+        content: PolicyContent {
+            owners: strings("owners")?,
+            threshold: count(row, "threshold")?,
+            head_signers: row
+                .get("headSigners")
+                .map(parse_head_signers_json)
+                .transpose()?,
+            version: row
+                .get("version")
+                .map(|_| count(row, "version"))
+                .transpose()?,
+            chain: row
+                .get("chain")
+                .map(|_| field(row, "chain").map(str::to_owned))
+                .transpose()?,
+            required_suites: row
+                .get("requiredSuites")
+                .map(|_| strings("requiredSuites"))
+                .transpose()?,
+            require_attested: flag("requireAttested")?,
+            require_source_tree: flag("requireSourceTree")?,
+            forbid_guardians: flag("forbidGuardians")?,
+        },
+    })
 }
 
 fn signed_policy(row: &JsonValue) -> Result<OwnerPolicy, String> {

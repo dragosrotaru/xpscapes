@@ -67,7 +67,23 @@ function Cut({ cut }: { cut: NonNullable<Applied['path'][number]['cut']> }) {
   )
 }
 
-function Decision({ item }: { item: Choice }) {
+function PublishingList({ signers }: { signers: OwnerReview['policy']['headSigners'] }) {
+  if (!signers) return <p>This policy names no one to sign the publishing list.</p>
+  return (
+    <>
+      <p>
+        The owners decide who can publish. A separate group signs a list of the latest permissions for each project and
+        branch.{' '}
+        {signers.owners.length === 1
+          ? 'The person below must sign that list.'
+          : `At least ${signers.threshold} of the ${signers.owners.length} people below must sign that list.`}
+      </p>
+      <Ids ids={signers.owners} />
+    </>
+  )
+}
+
+function Decision({ item, showPublishing }: { item: Choice; showPublishing: boolean }) {
   return (
     <>
       <p>
@@ -91,9 +107,33 @@ function Decision({ item }: { item: Choice }) {
       {item.kind === 'change' ? (
         <>
           <p>
-            The new rules require {item.threshold} of {item.owners.length} owners to sign.
+            {item.owners.length === 1
+              ? 'Under the new policy, the owner below must sign each release.'
+              : `Under the new policy, at least ${item.threshold} of these ${item.owners.length} owners must sign each release.`}
           </p>
           <Ids ids={item.owners} />
+          {showPublishing && (
+            <>
+              <PublishingList signers={item.headSigners} />
+              {item.carryDelegations.length ? (
+                <>
+                  <p>
+                    This change keeps the following publishing records. Each ID points to the last grant or withdrawal
+                    the owners kept for that branch. Check the grant separately before you rely on it.
+                  </p>
+                  <ul>
+                    {item.carryDelegations.map(({ project, branch, tip }) => (
+                      <li key={JSON.stringify([project, branch])}>
+                        <bdi>{project}</bdi> · <bdi>{branch}</bdi> · <code>{tip}</code>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              ) : (
+                <p>This change keeps no publishing histories.</p>
+              )}
+            </>
+          )}
           <Cut cut={item.cut} />
           <p>
             New policy <code>{item.policy}</code>
@@ -128,7 +168,11 @@ function Decision({ item }: { item: Choice }) {
       )}
       {!!item.approvedBy.length && (
         <>
-          <p>Approved by</p>
+          <p>
+            {item.kind === 'change'
+              ? 'Owners who approved this change under the previous policy'
+              : 'Owners who approved this decision under the previous policy'}
+          </p>
           <Ids ids={item.approvedBy} />
         </>
       )}
@@ -205,6 +249,12 @@ function OfferNotes({ review }: { review: Notes }) {
 
 export function Review({ review, choose, busy }: { review: OwnerReview; choose: (id: string) => void; busy: boolean }) {
   const { walk, rivals, changes, policy } = review
+  // Show an empty list too when a competing choice or an earlier policy named signers.
+  const showPublishing =
+    !!policy.headSigners ||
+    [...changes, ...rivals].some(
+      (item) => item.kind === 'change' && (!!item.headSigners || item.carryDelegations.length > 0),
+    )
   return (
     <div className={s.signed}>
       <p>
@@ -216,10 +266,14 @@ export function Review({ review, choose, busy }: { review: OwnerReview; choose: 
       </p>
       <details>
         <summary>
-          First policy · {policy.threshold} of {policy.owners.length} owners must sign
+          First policy ·{' '}
+          {policy.owners.length === 1
+            ? 'One owner must sign'
+            : `${policy.threshold} of ${policy.owners.length} owners must sign`}
         </summary>
         <code>{review.first}</code>
         <Ids ids={policy.owners} />
+        {showPublishing && <PublishingList signers={policy.headSigners} />}
       </details>
       <OfferNotes review={review} />
       {review.stale && (
@@ -243,7 +297,7 @@ export function Review({ review, choose, busy }: { review: OwnerReview; choose: 
           <summary>
             Version {item.version} · From release {item.cut.from}
           </summary>
-          <Decision item={item} />
+          <Decision item={item} showPublishing={showPublishing} />
         </details>
       ))}
       {walk.status === 'valid' && (
@@ -295,7 +349,7 @@ export function Review({ review, choose, busy }: { review: OwnerReview; choose: 
             {item.kind === 'change' ? 'Change' : 'Decision'} {i + 1} · Version {item.version}
             {item.chosen ? ' · Your choice' : ''}
           </strong>
-          <Decision item={item} />
+          <Decision item={item} showPublishing={showPublishing} />
           {walk.status === 'conflict' && (
             <button className={s.action} type="button" disabled={busy} onClick={() => choose(item.id)}>
               Download trust file with choice {i + 1}

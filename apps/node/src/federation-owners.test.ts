@@ -223,6 +223,7 @@ it('routes only relevant logs per record in version, resolve, dropped change, re
     effectiveAfter: null,
     from: 0,
     joins: [],
+    carryDelegations: [],
     next: { version: 2, chain, threshold: 1, owners: policyOrder(people.slice(16, 32).map((p) => p.id)) },
   }
   const dropped: PolicyRotation = { ...current, next: { ...current.next, owners: [people[32]!.id] } }
@@ -252,6 +253,18 @@ it('routes only relevant logs per record in version, resolve, dropped change, re
   for (const invalid of [{ repo: 'other' }, { branch: 'other' }, { logs: Array(65) }, { changes: Array(65) }]) {
     await expect(ownerFiles(repo, target, { ...answer, ...invalid })).rejects.toMatchObject({ status: 502 })
   }
+  const foreignChain = 'policy1:' + 'f'.repeat(64)
+  const foreignRecord = encodeBase64(
+    encodeRotation({
+      ...current,
+      chain: foreignChain,
+      previousPolicy: foreignChain,
+      next: { ...current.next, chain: foreignChain },
+    }),
+  )
+  await expect(ownerFiles(repo, target, { ...answer, changes: [foreignRecord] })).rejects.toMatchObject({
+    status: 502,
+  })
 })
 
 it('refreshes a known new owner after an idempotent reply without adopting peer choices', async () => {
@@ -271,6 +284,7 @@ it('refreshes a known new owner after an idempotent reply without adopting peer 
     effectiveAfter: null,
     from: 0,
     joins: [],
+    carryDelegations: [],
     next: { owners: [member.id], threshold: 1, version: 2, chain },
   }
   const record = encodeBase64(encodeRotation(change))

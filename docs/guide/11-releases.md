@@ -36,6 +36,10 @@ Try the same request with two copies of Jane’s key history. Select **Updated k
 
 In [Explorer](/explore), open a Scape, expand **Check owner approval**, choose your trust file and select **Review ownership**. Compare the first policy and each change. Explorer shows where each record came from. A server can supply a signed record missing from your file. If two changes compete for the same version, ask the owners to confirm the record ID. You can download a new trust file with your choice. Load that file to use it. A server’s choice has no effect on your file.
 
+The owners can stay the same while publishing permissions change. Think of a team that manages a package registry. The owners decide who can publish each tool. A separate group can sign the list of those decisions. The policy names that group in `headSigners` and says how many people must sign.
+
+When you compare two changes in Explorer, check who signs the list. Also check which records each change keeps in `carryDelegations`. Each entry names a project, a branch and the ID of the last permission record to keep. That record could give someone permission or take it away. Explorer shows what the owners chose to keep. You still need to check the release itself.
+
 ### Who approved the tools?
 
 A program can travel with a signed description too. Think of a package manager that checks a signed list of files before installing an update. The list names the program, version, file size and SHA-256 checksum. The owner signatures cover the list. A separate check compares the download with that list.

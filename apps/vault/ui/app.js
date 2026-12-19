@@ -1351,6 +1351,13 @@ function releaseActions(parent, latest, meta) {
       line('Policy ' + item.policy)
       if (item.cut.effectiveAfter) line('Last release under the earlier rules ' + item.cut.effectiveAfter)
       for (const person of item.owners) line('Owner ' + person)
+      if (item.headSigners) {
+        line('Head signers: ' + item.headSigners.threshold + ' of ' + item.headSigners.owners.length)
+        for (const person of item.headSigners.owners) line('Head signer ' + person)
+      }
+      for (const carried of item.carryDelegations ?? []) {
+        line('Carries grant ' + carried.project + ' ' + carried.branch + ' (' + carried.tip + ')')
+      }
     } else {
       if (item.keep) line('Keep ' + item.keep)
       for (const dropped of item.drop) line('Set aside ' + dropped)
