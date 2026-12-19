@@ -35,7 +35,12 @@
     "./grammar/model": "./src/modules/grammar/_domain/model.ts",
     "./grammar/apple": "./src/modules/grammar/_domain/apple.ts",
     "./space": "./src/modules/space/_services/space.ts",
-    "./doctor": "./src/modules/doctor/_domain/doctor.ts"
+    "./doctor": "./src/modules/doctor/_domain/doctor.ts",
+    "./ai/monitor": "./src/modules/ai/_domain/action-monitor.ts",
+    "./ai/qa": "./src/modules/ai/_domain/qa-sweep.ts",
+    "./ai/prompt": "./src/modules/ai/_domain/prompt-prefix.ts",
+    "./ai/helium": "./src/modules/ai/_services/helium-client.ts",
+    "./ai/variants": "./src/modules/ai/_services/variants.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
