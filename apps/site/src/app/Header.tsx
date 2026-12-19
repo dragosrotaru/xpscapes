@@ -6,6 +6,7 @@ import { Icon, Star } from './Icons'
 const links = [
   ['/', 'Discover'],
   ['/explore', 'Explorer'],
+  ['/sandbox', 'Sandbox'],
   ['/manifesto', 'Manifesto'],
   ['/docs', 'Docs'],
   ['/tools', 'Tools'],
