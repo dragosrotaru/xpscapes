@@ -25,7 +25,37 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "shortDescription": "Local-first XP SCAPES identity, contacts, and encrypted vault desktop app",
+    "longDescription": "XP SCAPES Vault runs a private local companion daemon on loopback with hardware-backed FIDO2/SSH signing, contact discovery, and hybrid post-quantum local vault encryption.",
+    "category": "Utility",
     "resources": ["resources/**/*"],
-    "externalBin": ["binaries/xpscapes-node"]
+    "externalBin": ["binaries/xpscapes-node"],
+    "macOS": {
+      "entitlements": "entitlements.plist",
+      "minimumSystemVersion": "13.0",
+      "hardenedRuntime": true
+    },
+    "windows": {
+      "digestAlgorithm": "sha256",
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["English"],
+        "displayLanguageSelector": false
+      },
+      "wix": {
+        "language": ["en-US"]
+      }
+    }
   }
 }

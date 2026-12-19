@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Required by V8 (bundled Node 24 sidecar) and WKWebView JS engine under Hardened Runtime. -->
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
+  <!-- Required for V8 executable code pages in the bundled Node 24 sidecar under Hardened Runtime. -->
+  <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+  <true/>
+  <!-- Required for loopback (127.0.0.1) companion daemon traffic and outbound HTTPS node sync. -->
+  <key>com.apple.security.network.client</key>
+  <true/>
+  <!--
+    Intentionally omitted for least privilege:
+    - Library validation stays enabled: vault-daemon.mjs imports only node:* built-ins (no third-party
+      native addons), and binaries/xpscapes-node is re-signed with the release Developer ID team.
+    - Debugger attachment, dyld environment injection, and broad filesystem access remain disabled.
+  -->
+</dict>
+</plist>
