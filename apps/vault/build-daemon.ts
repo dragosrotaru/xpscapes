@@ -28,6 +28,7 @@ import { join, posix, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { build as viteBuild, type Logger } from 'vite'
+import { injectViewerHandoff } from './src/lib/viewer-handoff.ts'
 
 export const VAULT_DIR = import.meta.dirname
 export const REPO_ROOT = resolve(VAULT_DIR, '..', '..')
@@ -248,10 +249,10 @@ async function stageOfflineViewer(uiDir: string): Promise<boolean> {
     throw new Error(`Expected viewerHtml() export in ${viewerBuilderPath}.`)
   }
   const html = await mod.viewerHtml()
-  if (!html.includes('<!doctype html>')) {
+  if (!html.includes('<!doctype html>') || !html.endsWith('</body></html>')) {
     throw new Error('Generated offline viewer.html is empty or malformed.')
   }
-  writeFileSync(join(uiDir, VIEWER_FILENAME), html, 'utf8')
+  writeFileSync(join(uiDir, VIEWER_FILENAME), injectViewerHandoff(html), 'utf8')
   return true
 }
 

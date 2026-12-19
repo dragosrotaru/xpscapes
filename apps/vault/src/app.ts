@@ -15,6 +15,7 @@ import {
 } from './lib/security.ts'
 import { opensshSigner, type SignerAdapter } from './lib/signer.ts'
 import { ensurePrivateDir, resolveXpsHome } from './lib/store.ts'
+import { injectViewerHandoff } from './lib/viewer-handoff.ts'
 import {
   createManagedVaultBackup,
   listManagedVaultBackups,
@@ -79,7 +80,8 @@ function readOfflineViewerHtml(uiDir: string, allowWorkspaceFallback: boolean): 
   ]
   for (const candidate of candidates) {
     if (existsSync(candidate)) {
-      return readFileSync(candidate)
+      const raw = readFileSync(candidate, 'utf8')
+      return Buffer.from(injectViewerHandoff(raw), 'utf8')
     }
   }
   return null
@@ -617,7 +619,29 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
       return
     }
     if (req.method === 'GET' && pathname === '/api/scapes/published') {
-      sendVaultJson(res, 200, { projects: scapesPublishService.listPublishedProjects() })
+      const projects = scapesPublishService.listPublishedProjects().map((project) => {
+        try {
+          const checkpoint = checkpointsRepo.get(project.project, project.releaseBranch)
+          if (checkpoint && checkpoint.id.startsWith('stmt1:') && checkpoint.manifest.startsWith('sha256:')) {
+            const origin = normalizeVaultNodeOrigin(project.nodeUrl)
+            const repoSlug = encodeURIComponent(project.repo)
+            const releaseHex = checkpoint.id.slice('stmt1:'.length)
+            return {
+              ...project,
+              sequence: checkpoint.sequence,
+              releaseId: checkpoint.id,
+              manifest: checkpoint.manifest,
+              scapeUrl: `${origin}/api/v1/repos/${repoSlug}/scapes/${releaseHex}.scape`,
+              proofUrl: `${origin}/api/v1/repos/${repoSlug}/proofs/${releaseHex}.proof.json`,
+              trustUrl: `${origin}/api/v1/repos/${repoSlug}/trust/${releaseHex}.trust.json`,
+            }
+          }
+        } catch {
+          // Leave project unplayable if its saved checkpoint or nodeUrl cannot be resolved safely.
+        }
+        return project
+      })
+      sendVaultJson(res, 200, { projects })
       return
     }
     if (req.method === 'POST' && pathname === '/api/scapes/review-package') {
@@ -722,6 +746,40 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
           : pathname === '/api/scapes/follow'
             ? await scapesService.follow(input, typeof body.choice === 'string' ? body.choice : '')
             : await scapesService.verifyRemoteRelease(input)
+      sendVaultJson(res, 200, result)
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/scapes/play-package') {
+      const body = await readVaultJsonBody(req)
+      let laterProofUrls: string[] | undefined
+      if (body.laterProofUrls !== undefined) {
+        if (!Array.isArray(body.laterProofUrls) || !body.laterProofUrls.every((u) => typeof u === 'string')) {
+          throw new VaultHttpError(400, 'laterProofUrls must be an array of URL strings.')
+        }
+        laterProofUrls = body.laterProofUrls
+      }
+      let laterProofs: string[] | undefined
+      if (body.laterProofs !== undefined) {
+        if (!Array.isArray(body.laterProofs) || !body.laterProofs.every((p) => typeof p === 'string')) {
+          throw new VaultHttpError(400, 'laterProofs must be an array of proof JSON strings.')
+        }
+        laterProofs = body.laterProofs
+      }
+      if (body.expected !== undefined && !isSelection(body.expected)) {
+        throw new VaultHttpError(400, 'Invalid catalog selection.')
+      }
+      if (body.first !== undefined && typeof body.first !== 'string') {
+        throw new VaultHttpError(400, 'Invalid first policy.')
+      }
+      const result = await scapesService.fetchVerifiedForPlay({
+        first: body.first,
+        expected: body.expected,
+        scapeUrl: String(body.scapeUrl ?? ''),
+        proofUrl: String(body.proofUrl ?? ''),
+        trustUrl: String(body.trustUrl ?? ''),
+        ...(laterProofUrls !== undefined ? { laterProofUrls } : {}),
+        ...(laterProofs !== undefined ? { laterProofs } : {}),
+      })
       sendVaultJson(res, 200, result)
       return
     }

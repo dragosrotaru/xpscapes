@@ -6,6 +6,7 @@ import vm from 'node:vm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { REQUIRED_UI_FILES } from '../build-daemon.ts'
 import { startVaultApp, type RunningVaultApp } from './app.ts'
+import { injectViewerHandoff } from './lib/viewer-handoff.ts'
 
 const UI_DIR = join(import.meta.dirname, '..', 'ui')
 const EXPECTED_OFFLINE_VIEWER_CSP = [
@@ -319,7 +320,7 @@ describe('apps/vault offline Play tab and isolated /viewer.html route', () => {
     expect(res.headers.get('cross-origin-resource-policy')).toBe('same-origin')
     expect(res.headers.get('cache-control')).toBe('no-store')
     expect(res.headers.get('access-control-allow-origin')).toBeNull()
-    expect(await res.text()).toBe(mockViewerHtml)
+    expect(await res.text()).toBe(injectViewerHandoff(mockViewerHtml))
 
     const headRes = await fetch(`${appWithViewer.url}/viewer.html`, {
       method: 'HEAD',
@@ -370,7 +371,7 @@ describe('apps/vault offline Play tab and isolated /viewer.html route', () => {
       const recovered = await fetch(`${appWithoutViewer.url}/viewer.html`)
       expect(recovered.status).toBe(200)
       expect(recovered.headers.get('content-security-policy')).toBe(EXPECTED_OFFLINE_VIEWER_CSP)
-      expect(await recovered.text()).toBe(mockViewerHtml)
+      expect(await recovered.text()).toBe(injectViewerHandoff(mockViewerHtml))
     } finally {
       rmSync(join(bareUiDir, 'viewer.html'), { force: true })
     }

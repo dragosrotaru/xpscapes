@@ -826,6 +826,21 @@ a.btn {
   margin-top: 16px;
 }
 
+.play-status {
+  margin-top: 14px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: var(--ok-bg);
+  border: 1px solid var(--ok-border);
+  color: var(--soft-white);
+  font-size: 0.88rem;
+}
+
+.play-status.is-error {
+  background: rgba(255, 22, 143, 0.12);
+  border-color: var(--hot-pink);
+}
+
 .player-stage {
   margin-top: 16px;
 }

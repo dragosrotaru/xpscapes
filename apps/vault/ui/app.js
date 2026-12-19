@@ -73,8 +73,126 @@ async function api(path, options = {}) {
   return data
 }
 
+const PLAY_HANDOFF_TIMEOUT_MS = 30000
 let playViewerMounted = false
+let playViewerLoading = false
 let playViewerCheckId = 0
+let playHandoffRequestSeq = 0
+let activePlayHandoff = null
+
+function setPlayStatus(message, isError = false) {
+  const statusEl = document.getElementById('play-handoff-status')
+  if (!statusEl) return
+  if (!message) {
+    statusEl.textContent = ''
+    statusEl.classList.add('hidden')
+    statusEl.classList.remove('is-error')
+    return
+  }
+  statusEl.textContent = message
+  statusEl.classList.remove('hidden')
+  statusEl.classList.toggle('is-error', Boolean(isError))
+}
+
+function cancelActivePlayHandoff(reason) {
+  const current = activePlayHandoff
+  if (!current) return
+  activePlayHandoff = null
+  if (current.timer) {
+    clearTimeout(current.timer)
+    current.timer = null
+  }
+  if (current.port) {
+    try {
+      current.port.close()
+    } catch {
+      // Ignore close error on already-closed port
+    }
+    current.port = null
+  }
+  if (!current.settled) {
+    current.settled = true
+    if (reason) current.reject(new Error(reason))
+    else current.resolve({ cancelled: true })
+  }
+}
+
+function base64ToUint8Array(base64) {
+  const binary = atob(base64)
+  const bytes = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i)
+  }
+  return bytes
+}
+
+window.addEventListener('message', (event) => {
+  if (event.origin !== 'null' || event.data?.type !== 'xpscapes:ready') return
+  const port = event.ports?.[0]
+  if (!port) return
+
+  const handoff = activePlayHandoff
+  const frame = handoff?.frame ?? document.getElementById('vault-player-frame')
+  if (!frame || event.source !== frame.contentWindow) {
+    try {
+      port.close()
+    } catch {
+      // Ignore
+    }
+    return
+  }
+
+  // Manual Play tab open or viewer reload: close the unused port so manual file picking works identically.
+  if (!handoff || handoff.settled || handoff.port) {
+    try {
+      port.close()
+    } catch {
+      // Ignore
+    }
+    return
+  }
+
+  handoff.port = port
+  port.addEventListener(
+    'message',
+    (msgEvent) => {
+      if (activePlayHandoff !== handoff || handoff.settled) return
+      const msg = msgEvent.data
+      if (msg?.type === 'xpscapes:opened' || msg?.type === 'xpscapes:error') {
+        handoff.settled = true
+        if (handoff.timer) {
+          clearTimeout(handoff.timer)
+          handoff.timer = null
+        }
+        try {
+          port.close()
+        } catch {
+          // Ignore
+        }
+        handoff.port = null
+        activePlayHandoff = null
+        if (msg.type === 'xpscapes:opened') {
+          handoff.resolve({ opened: true })
+        } else {
+          handoff.reject(
+            new Error(
+              typeof msg.message === 'string' && msg.message
+                ? msg.message
+                : 'The offline player could not open this Scape.',
+            ),
+          )
+        }
+      }
+    },
+    { once: true },
+  )
+  port.start()
+  try {
+    port.postMessage({ type: 'xpscapes:open', ...handoff.selection })
+  } catch {
+    cancelActivePlayHandoff('Could not hand off the verified Scape to the isolated player.')
+  }
+})
 
 function createOfflinePlayerFrame() {
   const frame = document.createElement('iframe')
@@ -88,23 +206,32 @@ function createOfflinePlayerFrame() {
   return frame
 }
 
-async function ensurePlayViewer(forceReload = false) {
+async function ensurePlayViewer(forceReload = false, handoffSelection = null) {
   const stage = document.getElementById('play-stage')
   const notice = document.getElementById('play-unavailable-notice')
-  if (!stage) return
-  if (playViewerMounted && !forceReload) return
+  if (!stage) {
+    if (handoffSelection) throw new Error('Play stage is not available.')
+    return
+  }
+  const shouldReload = forceReload || Boolean(handoffSelection)
+  if ((playViewerMounted || playViewerLoading) && !shouldReload) return
 
   const checkId = ++playViewerCheckId
-  if (forceReload) {
+  playViewerLoading = true
+  if (shouldReload) {
+    cancelActivePlayHandoff()
     playViewerMounted = false
     stage.replaceChildren()
   }
 
+  let handoffPromise = null
+  let unavailableError = null
   try {
     const res = await fetch('/viewer.html', { method: 'HEAD' })
-    if (checkId !== playViewerCheckId) return
+    if (checkId !== playViewerCheckId) return { cancelled: true }
     if (!res.ok) {
       playViewerMounted = false
+      playViewerLoading = false
       stage.replaceChildren()
       if (notice) {
         notice.textContent =
@@ -113,26 +240,135 @@ async function ensurePlayViewer(forceReload = false) {
             : `Offline player could not be loaded (HTTP ${res.status}).`
         notice.classList.remove('hidden')
       }
-      return
+      if (handoffSelection) {
+        unavailableError = new Error(
+          res.status === 404
+            ? 'Offline player bundle is not present in this checkout.'
+            : `Offline player could not be loaded (HTTP ${res.status}).`,
+        )
+      }
+    } else {
+      if (notice) {
+        notice.textContent = ''
+        notice.classList.add('hidden')
+      }
+      const frame = createOfflinePlayerFrame()
+      if (handoffSelection) {
+        handoffPromise = new Promise((resolve, reject) => {
+          const handoff = {
+            frame,
+            selection: handoffSelection,
+            port: null,
+            timer: null,
+            settled: false,
+            resolve,
+            reject,
+          }
+          handoff.timer = setTimeout(() => {
+            if (activePlayHandoff !== handoff || handoff.settled) return
+            cancelActivePlayHandoff('Timed out waiting for the isolated player to open this Scape.')
+          }, PLAY_HANDOFF_TIMEOUT_MS)
+          activePlayHandoff = handoff
+        })
+      }
+      stage.replaceChildren(frame)
+      playViewerMounted = true
+      playViewerLoading = false
     }
-    if (notice) {
-      notice.textContent = ''
-      notice.classList.add('hidden')
-    }
-    stage.replaceChildren(createOfflinePlayerFrame())
-    playViewerMounted = true
-  } catch {
-    if (checkId !== playViewerCheckId) return
+  } catch (err) {
+    if (checkId !== playViewerCheckId) return { cancelled: true }
     playViewerMounted = false
+    playViewerLoading = false
     stage.replaceChildren()
     if (notice) {
       notice.textContent = 'Could not reach the local offline player. Choose Reload player to try again.'
       notice.classList.remove('hidden')
     }
+    if (handoffSelection) throw err
+    return
+  }
+
+  if (unavailableError) throw unavailableError
+  if (handoffPromise) {
+    return await handoffPromise
   }
 }
 
-function activateTab(name) {
+async function playRemoteScape(options, triggerButton) {
+  const label = options.title || 'Scape'
+  const requestId = ++playHandoffRequestSeq
+  if (triggerButton) triggerButton.disabled = true
+  showToast(`Verifying & opening "${label}"...`)
+  try {
+    const body = {
+      scapeUrl: options.scapeUrl,
+      proofUrl: options.proofUrl,
+      trustUrl: options.trustUrl,
+      ...(options.first ? { first: options.first } : {}),
+      ...(options.expected ? { expected: options.expected } : {}),
+      ...(options.laterProofUrls ? { laterProofUrls: options.laterProofUrls } : {}),
+      ...(options.laterProofs ? { laterProofs: options.laterProofs } : {}),
+    }
+    const verified = await api('/api/scapes/play-package', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    })
+    if (requestId !== playHandoffRequestSeq) return
+
+    const scapeBytes = base64ToUint8Array(verified.packageBase64)
+    const file = new File([scapeBytes], verified.fileName, { type: 'application/octet-stream' })
+    const proof = new File([verified.proofJson], 'proof.json', { type: 'application/json' })
+    const trust = new File([verified.trustJson], 'trust.json', { type: 'application/json' })
+    const later =
+      Array.isArray(verified.laterProofsJson) && verified.laterProofsJson.length
+        ? verified.laterProofsJson.map(
+            (entry, idx) => new File([entry], `later-${idx + 1}.proof.json`, { type: 'application/json' }),
+          )
+        : undefined
+    const title = verified.title || label
+
+    setPlayStatus(`Opening "${title}" in the isolated player...`)
+    activateTab('play', { skipAutoMount: true })
+    if (window.location.hash !== '#play') {
+      window.location.hash = 'play'
+    }
+
+    const outcome = await ensurePlayViewer(true, {
+      file,
+      proof,
+      trust,
+      pin: verified.manifest,
+      ...(later ? { later } : {}),
+    })
+    if (requestId !== playHandoffRequestSeq || outcome?.cancelled) return
+
+    setPlayStatus(`Playing "${title}" · Verified in isolated player`)
+    showToast(`Playing "${title}" in the isolated player.`)
+  } catch (err) {
+    if (requestId !== playHandoffRequestSeq) return
+    const msg = err instanceof Error ? err.message : String(err)
+    if (document.getElementById('tab-play')?.classList.contains('active')) {
+      setPlayStatus(`Could not open "${label}": ${msg}`, true)
+    }
+    showToast(`Could not play "${label}": ${msg}`)
+  } finally {
+    if (triggerButton) triggerButton.disabled = false
+  }
+}
+
+function createPlayButton(options) {
+  const btn = document.createElement('button')
+  btn.className = 'btn primary'
+  btn.type = 'button'
+  btn.dataset.action = 'play-scape'
+  btn.textContent = 'Play'
+  btn.addEventListener('click', () => {
+    void playRemoteScape(options, btn)
+  })
+  return btn
+}
+
+function activateTab(name, options = {}) {
   for (const btn of document.querySelectorAll('.tab')) {
     const isActive = btn.dataset.tab === name
     btn.classList.toggle('active', isActive)
@@ -141,12 +377,14 @@ function activateTab(name) {
   for (const panel of document.querySelectorAll('.panel')) {
     panel.classList.toggle('active', panel.id === `tab-${name}`)
   }
-  if (name === 'play') {
+  if (name === 'play' && !options.skipAutoMount) {
     void ensurePlayViewer()
   }
 }
 
 document.getElementById('play-reload-btn')?.addEventListener('click', () => {
+  cancelActivePlayHandoff()
+  setPlayStatus('')
   void ensurePlayViewer(true)
 })
 
@@ -793,6 +1031,16 @@ function renderOfferList(targetId, items) {
       : `By ${item.authorName} · via ${item.route}`
     const btnRow = document.createElement('div')
     btnRow.className = 'row'
+    if (item.scapeUrl && item.proofUrl && item.trustUrl) {
+      btnRow.append(
+        createPlayButton({
+          title: item.title ?? item.repo ?? item.id.slice(0, 22),
+          scapeUrl: item.scapeUrl,
+          proofUrl: item.proofUrl,
+          trustUrl: item.trustUrl,
+        }),
+      )
+    }
     const muteBtn = document.createElement('button')
     muteBtn.className = 'btn warn'
     muteBtn.type = 'button'
@@ -1326,17 +1574,28 @@ document.getElementById('import-identity-form')?.addEventListener('submit', asyn
 function releaseActions(parent, latest, meta) {
   const { id, manifest, sequence, project, branch, scapeUrl, proofUrl, trustUrl } = latest
   const request = { expected: { id, manifest, sequence, project, branch }, scapeUrl, proofUrl, trustUrl }
+  const actionRow = document.createElement('div')
+  actionRow.className = 'row'
+  if (scapeUrl && proofUrl && trustUrl) {
+    actionRow.append(
+      createPlayButton({
+        title: latest.title ?? latest.project,
+        ...request,
+      }),
+    )
+  }
   const button = document.createElement('button')
-  button.className = 'btn primary'
+  button.className = 'btn accent'
   button.type = 'button'
   button.textContent = 'Check signatures'
+  actionRow.append(button)
   const note = document.createElement('p')
   note.className = 'muted'
   note.textContent = 'The node can see which release and branch you check. Your saved records stay here.'
   const panel = document.createElement('div')
   panel.className = 'owner-review'
   panel.setAttribute('role', 'status')
-  parent.append(note, button, panel)
+  parent.append(note, actionRow, panel)
 
   function line(text, style = '') {
     const p = document.createElement('p')
@@ -1959,8 +2218,36 @@ async function refreshPublishedScapes() {
       title.textContent = `${p.repo} (${p.branch})`
       const meta = document.createElement('div')
       meta.className = 'muted'
-      meta.textContent = `Home Server: ${p.nodeUrl}`
+      meta.textContent =
+        typeof p.sequence === 'number'
+          ? `Version #${p.sequence} · Home Server: ${p.nodeUrl}`
+          : `Home Server: ${p.nodeUrl}`
       div.append(title, meta)
+      if (p.scapeUrl && p.proofUrl && p.trustUrl) {
+        const btnRow = document.createElement('div')
+        btnRow.className = 'row'
+        const expected =
+          p.releaseId && p.manifest && typeof p.sequence === 'number' && p.project && p.releaseBranch
+            ? {
+                id: p.releaseId,
+                manifest: p.manifest,
+                sequence: p.sequence,
+                project: p.project,
+                branch: p.releaseBranch,
+              }
+            : undefined
+        btnRow.append(
+          createPlayButton({
+            title: p.title ?? p.repo,
+            scapeUrl: p.scapeUrl,
+            proofUrl: p.proofUrl,
+            trustUrl: p.trustUrl,
+            ...(typeof p.policy?.id === 'string' ? { first: p.policy.id } : {}),
+            ...(expected ? { expected } : {}),
+          }),
+        )
+        div.append(btnRow)
+      }
       el.append(div)
     }
   } catch {

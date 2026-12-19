@@ -6,6 +6,7 @@ import { header } from '@xpscapes/scape-core/scape/header'
 import { normalizeVaultNodeOrigin, validateRemoteArtifactUrl } from '../../../lib/node-url.ts'
 import { fetchVaultNodeJson } from '../../../lib/node-fetch.ts'
 import { VaultHttpError } from '../../../lib/security.ts'
+import { encodeB64 } from '../../../lib/store.ts'
 import type { CheckpointsRepo } from '../_repo/checkpoints-repo.ts'
 
 import { readResetTrust, resetPreview } from './checkpoint-reset.ts'
@@ -21,6 +22,23 @@ type RemoteInput = {
   expected?: CatalogSelection
   laterProofUrls?: readonly string[]
   laterProofs?: readonly string[]
+}
+
+const SAFE_PLAY_FILENAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}\.scape$/
+
+function sanitizePlayFileStem(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^[-_]+|[-_]+$/g, '')
+    .slice(0, 64)
+    .replace(/[-_]+$/g, '')
+}
+
+function safePlayFileName(title: string, project: string): string {
+  const stem = sanitizePlayFileStem(title) || sanitizePlayFileStem(project) || 'scape'
+  const candidate = `${stem}.scape`
+  return SAFE_PLAY_FILENAME_RE.test(candidate) ? candidate : 'scape.scape'
 }
 
 function refuse(error: unknown, reading?: TrustReading, logsLeftOut?: string[]): never {
@@ -267,6 +285,85 @@ export class ScapesService {
       freshness: opened.release.freshness,
       fileCount: opened.item.files.size,
       ideaCount: opened.ideas.length,
+    }
+  }
+
+  /**
+   * Downloads and cryptographically verifies a remote release end-to-end (`prepare()` + `openRelease()`)
+   * without mutating local checkpoints, returning verified package bytes, proof, and trust for isolated
+   * sandboxed playback.
+   */
+  async fetchVerifiedForPlay(input: Omit<RemoteInput, 'accept'>) {
+    const { state, scapeBytes, proofText, later, node } = await this.prepare({
+      first: input.first,
+      expected: input.expected,
+      scapeUrl: input.scapeUrl,
+      proofUrl: input.proofUrl,
+      trustUrl: input.trustUrl,
+      ...(input.laterProofUrls !== undefined ? { laterProofUrls: input.laterProofUrls } : {}),
+      ...(input.laterProofs !== undefined ? { laterProofs: input.laterProofs } : {}),
+    })
+    const { reading, follow } = state
+    let opened
+    try {
+      state.validate()
+      opened = await openRelease(scapeBytes, proofText, reading.trust, input.expected?.manifest, {
+        later,
+        chosenHere: follow,
+      })
+    } catch (error) {
+      refuse(error, reading, node?.logsLeftOut)
+    }
+
+    if (input.expected && !matchesSelection(input.expected, opened)) {
+      throw new VaultHttpError(
+        409,
+        'The signed release does not match the catalog selection. Refusing to open an unverified package.',
+      )
+    }
+
+    const scapePal = opened.item.files.get('scape.pal')
+    const title = scapePal ? header(new TextDecoder().decode(scapePal)).title : opened.project
+
+    return {
+      fileName: safePlayFileName(title, opened.project),
+      title,
+      manifest: opened.item.id,
+      packageBase64: encodeB64(scapeBytes),
+      proofJson: proofText,
+      trustJson: reading.trust,
+      ...(later?.length ? { laterProofsJson: later } : {}),
+      verification: {
+        verified: true as const,
+        title,
+        project: opened.project,
+        branch: opened.branch,
+        first: opened.first,
+        firstOwners: reading.policy.owners,
+        policy: opened.policy.id,
+        rotation: opened.rotation,
+        owners: opened.policy.owners,
+        threshold: opened.policy.threshold,
+        changes: reading.changes.slice(0, opened.steps.length - 1),
+        warnings: opened.warnings,
+        need: opened.need,
+        forked: reading.forked,
+        changesIgnored: reading.changesIgnored,
+        logsIgnored: reading.logsIgnored,
+        nodeForks: node?.forked ?? [],
+        logsLeftOut: node?.logsLeftOut ?? [],
+        releaseId: opened.release.id,
+        sequence: opened.release.sequence,
+        manifest: opened.item.id,
+        commit: opened.release.commit,
+        ...(opened.release.policyVersion === undefined ? {} : { policyVersion: opened.release.policyVersion }),
+        ...(opened.release.policyRotation === undefined ? {} : { policyRotation: opened.release.policyRotation }),
+        ...(opened.release.sourceTree === undefined ? {} : { sourceTree: opened.release.sourceTree }),
+        ...(opened.release.resolves === undefined ? {} : { resolves: opened.release.resolves }),
+        freshness: opened.release.freshness,
+        fileCount: opened.item.files.size,
+        ideaCount: opened.ideas.length,
+      },
     }
   }
 }
