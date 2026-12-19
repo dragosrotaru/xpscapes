@@ -26,6 +26,7 @@ Both commands work offline. They use the checked-in files and write build output
 | [Pal corpus](../../../scape-core/test-vectors/pal-corpus-v1.json)       | The reader handles expressions from existing Scapes.                                                                              |
 | [Package records](../../../scape-core/conformance/closure/vectors.json) | File roles, package bytes, IDs and relationships between packages agree.                                                          |
 | [Release policies](../../test-vectors/release-policy-v1.json)           | Policy and release bytes, IDs, rejection reasons, missing evidence and the effect of saved releases agree.                        |
+| [Signed releases](../../test-vectors/release-signed-v1.json)            | The same evidence must give the same decision, policy, change ID, reason and warnings in the same order.                          |
 | [Retained releases](../../test-vectors/kept-chain-v1.json)              | A signed key history and later release proofs determine which releases survive the removal of a signing device.                   |
 | [Signature examples](../../test-vectors/sshsig-v1.json)                 | The reader checks the supported SSH signatures and the expected result for an unsupported signature.                              |
 | [Ownership changes](../../test-vectors/policy-rotation-v1.json)         | Key histories, decisions and changes lead to the expected ownership path or conflict, including with the inputs in reverse order. |
@@ -36,6 +37,12 @@ A [source tree](../../../../docs/packages/protocol/tree1.md) lists the files of 
 The reader uses [shared Unicode data](../../data/unicode-16.0.0.json) to compare file names. It has its own table for Unicode normalization. To rebuild that table, use Python 3.14 with Unicode 16.0.0 and run `python3.14 -I packages/protocol/conformance/rust/tools/normalization.py` from the repository root. The checks use the saved table and need no Python installation.
 
 For example, two releases can name the same policy version and follow different approvals. The reader checks the actual change ID and the first release it covers. The policy examples supply no owner approval. Even when the history fits, those examples must stop before granting approval. The signed examples exercise verification separately.
+
+## How the reader checks signature text
+
+A change of owners includes the signatures of the people who join. The change ID covers those exact bytes. Even an extra line break would change the ID. Before accepting the record, the reader checks the line breaks, the base64 text and the fields of the signature. It never rewrites a signature it receives.
+
+The signature examples include files that must fail the format check. The reader checks the reason for each refusal. For an accepted format it still has to verify the signature against the message, the intended purpose and the expected public key.
 
 ## How the reader checks devices
 
@@ -56,5 +63,7 @@ The reader checks key use. Two different keys can belong to the same person or l
 ## Limits
 
 Use this code only to test compatibility with the public examples. The apps use the shared TypeScript protocol. This test implementation has no production security review. For hybrid signatures it can check the Ed25519 part only. It reports the post-quantum check as unsupported. Passing these tests gives no assurance about other inputs or a particular live Scape.
+
+The Rust reader compares a release with a saved checkpoint in the ownership history. A signed archive checkpoint is a different record. Only the [TypeScript reader](../../src/modules/release/_domain/checkpoint.ts) checks its author and witnesses.
 
 When a test fails, compare the named example with [the ownership rules](../../../../docs/packages/protocol/policy-change.md) and the TypeScript tests. Preserve the failing case while investigating. An intended format change needs a matching example and an independent check of its expected result.

@@ -146,24 +146,150 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-/// Convert big-endian SSH `mpint` to fixed-width unsigned integer bytes (for ECDSA r, s).
-fn fixed_mpint(mpint: &[u8], size: usize) -> Result<Vec<u8>, String> {
-    let mut start = 0usize;
-    while mpint.len() - start > size && mpint[start] == 0 {
-        start += 1;
+const BEGIN: &str = "-----BEGIN SSH SIGNATURE-----\n";
+const END: &str = "-----END SSH SIGNATURE-----\n";
+pub const SIGNATURE_FORM: &str = "The signature is not in the form that ssh-keygen writes.";
+
+/// Encode an SSHSIG blob with the line breaks used by OpenSSH.
+pub fn armor_signature(blob: &[u8]) -> String {
+    let encoded = encode_base64(blob);
+    let mut text = String::from(BEGIN);
+    for line in encoded.as_bytes().chunks(70) {
+        text.push_str(std::str::from_utf8(line).expect("Base64 is ASCII"));
+        text.push('\n');
     }
-    let body = &mpint[start..];
-    if body.len() > size {
-        return Err("A number of the signature is too large.".into());
+    text.push_str(END);
+    text
+}
+
+fn read_armor(text: &str) -> Option<Vec<u8>> {
+    let body = text.strip_prefix(BEGIN)?.strip_suffix(END)?;
+    let blob = decode_base64(&body.replace('\n', "")).ok()?;
+    (armor_signature(&blob) == text).then_some(blob)
+}
+
+// RFC 4251 section 5. A positive mpint needs a zero prefix only for a high bit.
+fn positive_mpint(bytes: &[u8]) -> Result<[u8; 32], String> {
+    let magnitude = match bytes {
+        [0, next, ..] if *next >= 0x80 => &bytes[1..],
+        [1..=127, ..] => bytes,
+        _ => return Err(SIGNATURE_FORM.into()),
+    };
+    let mut fixed = [0; 32];
+    let start = fixed
+        .len()
+        .checked_sub(magnitude.len())
+        .ok_or(SIGNATURE_FORM)?;
+    fixed[start..].copy_from_slice(magnitude);
+    Ok(fixed)
+}
+
+fn read_pair(bytes: &[u8]) -> Result<[u8; 64], String> {
+    let mut pair = SshReader::new(bytes);
+    let r = positive_mpint(pair.string()?)?;
+    let s = positive_mpint(pair.string()?)?;
+    pair.end()?;
+    if !p256::canonical_pair(&r, &s) {
+        return Err(SIGNATURE_FORM.into());
     }
-    let mut out = vec![0u8; size];
-    out[size - body.len()..].copy_from_slice(body);
+    let mut out = [0; 64];
+    out[..32].copy_from_slice(&r);
+    out[32..].copy_from_slice(&s);
     Ok(out)
 }
 
-fn decode_pem_base64(body: &str) -> Result<Vec<u8>, String> {
-    let clean: String = body.chars().filter(|c| !c.is_whitespace()).collect();
-    decode_base64(&clean).map_err(|_| "The signature is not base64.".into())
+fn read_ed_signature(bytes: &[u8]) -> Result<[u8; 64], String> {
+    let signature: [u8; 64] = bytes.try_into().map_err(|_| SIGNATURE_FORM)?;
+    if !ed25519::scalar_is_canonical(signature[32..].try_into().unwrap()) {
+        return Err(SIGNATURE_FORM.into());
+    }
+    Ok(signature)
+}
+
+enum Body {
+    Ed25519([u8; 64]),
+    Hardware {
+        signature: [u8; 64],
+        flags: u8,
+        counter: u32,
+    },
+    Hybrid {
+        ed: [u8; 64],
+    },
+    Other,
+}
+
+struct Envelope<'a> {
+    public_key: &'a [u8],
+    namespace: &'a [u8],
+    reserved: &'a [u8],
+    hash_name: &'a [u8],
+    signature_type: &'a [u8],
+    body: Body,
+}
+
+// A join is part of a record ID. Check its entire representation before
+// computing that ID, even when the owner's key history is unavailable.
+fn parse_envelope(blob: &[u8]) -> Result<Envelope<'_>, String> {
+    let mut r = SshReader::new(blob);
+    if r.take(6)? != b"SSHSIG" || r.u32()? != 1 {
+        return Err(SIGNATURE_FORM.into());
+    }
+    let public_key = r.string()?;
+    let namespace = r.string()?;
+    let reserved = r.string()?;
+    let hash_name = r.string()?;
+    let mut s = SshReader::new(r.string()?);
+    r.end()?;
+
+    // Compare the original bytes. An unfamiliar name gets a policy error
+    // even if a text decoder would reject it.
+    let signature_type = s.string()?;
+    let body = match signature_type {
+        name if name == ED25519.as_bytes() => Body::Ed25519(read_ed_signature(s.string()?)?),
+        name if name == SK_ED25519.as_bytes() || name == SK_P256.as_bytes() => {
+            let field = s.string()?;
+            let signature = if name == SK_P256.as_bytes() {
+                read_pair(field)?
+            } else {
+                read_ed_signature(field)?
+            };
+            Body::Hardware {
+                signature,
+                flags: s.byte()?,
+                counter: s.u32()?,
+            }
+        }
+        name if name == MLDSA44_ED25519.as_bytes() => {
+            let both = s.string()?;
+            let ed = read_ed_signature(both.get(2420..).ok_or(SIGNATURE_FORM)?)?;
+            Body::Hybrid { ed }
+        }
+        // Validate the wire form even though the key policy excludes software P-256.
+        b"ecdsa-sha2-nistp256" => {
+            read_pair(s.string()?)?;
+            s.end()?;
+            Body::Other
+        }
+        // The key and suite checks below give the reason for an unknown type.
+        _ => Body::Other,
+    };
+    if !matches!(body, Body::Other) {
+        s.end()?;
+    }
+    Ok(Envelope {
+        public_key,
+        namespace,
+        reserved,
+        hash_name,
+        signature_type,
+        body,
+    })
+}
+
+/// Check representation only. This does not check a key, a message or an approval.
+pub fn signature_form(text: &str) -> bool {
+    read_armor(text).is_some_and(|blob| parse_envelope(&blob).is_ok())
 }
 
 const OLD_HYBRID_TEXT: &str =
@@ -257,7 +383,7 @@ pub fn read_public_key(line: &str) -> Result<PublicKey, String> {
     if key_type == OLD_HYBRID_NAME {
         return Err(OLD_HYBRID_TEXT.into());
     }
-    let blob = decode_pem_base64(data)?;
+    let blob = decode_base64(data).map_err(|_| "The key is not base64.")?;
     if read_key_blob(&blob)?.kind != key_type {
         return Err("The key does not have the type of its line.".into());
     }
@@ -297,42 +423,22 @@ fn verify_inner(
     message: &[u8],
     policy: &SshSigPolicy,
 ) -> Result<SshSigResult, String> {
-    const BEGIN: &str = "-----BEGIN SSH SIGNATURE-----";
-    const END: &str = "-----END SSH SIGNATURE-----";
-
-    let Some(start) = armored.find(BEGIN) else {
-        return Ok(SshSigResult::Invalid("There is no signature block.".into()));
-    };
-    let after_begin = &armored[start + BEGIN.len()..];
-    let Some(end) = after_begin.find(END) else {
-        return Ok(SshSigResult::Invalid("There is no signature block.".into()));
-    };
-    let raw = decode_pem_base64(&after_begin[..end])?;
-
-    let mut r = SshReader::new(&raw);
-    if r.take(6)? != b"SSHSIG" {
-        return Ok(SshSigResult::Invalid(
-            "The block is not an SSH signature.".into(),
-        ));
-    }
-    if r.u32()? != 1 {
-        return Ok(SshSigResult::Invalid(
-            "The signature has a version that is not known.".into(),
-        ));
-    }
-    let public_key = r.string()?;
-    let namespace = r.word()?;
-    let reserved = r.string()?;
-    let hash_name = r.word()?;
-    let signature = r.string()?;
-    r.end()?;
+    let raw = read_armor(armored).ok_or(SIGNATURE_FORM)?;
+    let Envelope {
+        public_key,
+        namespace,
+        reserved,
+        hash_name,
+        signature_type,
+        body,
+    } = parse_envelope(&raw).map_err(|_| SIGNATURE_FORM)?;
 
     if !ct_eq(public_key, &policy.key) {
         return Ok(SshSigResult::Invalid(
             "The signature is from another key.".into(),
         ));
     }
-    if namespace != policy.namespace || namespace.is_empty() {
+    if namespace != policy.namespace.as_bytes() || namespace.is_empty() {
         return Ok(SshSigResult::Invalid(
             "The signature is for another purpose.".into(),
         ));
@@ -343,7 +449,7 @@ fn verify_inner(
         ));
     }
     // Only `sha512` is permitted.
-    if hash_name != "sha512" {
+    if hash_name != b"sha512" {
         return Ok(SshSigResult::Invalid(
             "The signature uses a hash that is not allowed.".into(),
         ));
@@ -352,34 +458,24 @@ fn verify_inner(
     let hashed = sha512(message);
     let mut data = Vec::with_capacity(6 + 16 + namespace.len() + hash_name.len() + hashed.len());
     data.extend_from_slice(b"SSHSIG");
-    push_ssh_string(&mut data, namespace.as_bytes());
+    push_ssh_string(&mut data, namespace);
     push_ssh_string(&mut data, reserved);
-    push_ssh_string(&mut data, hash_name.as_bytes());
+    push_ssh_string(&mut data, hash_name);
     push_ssh_string(&mut data, &hashed);
 
     let parts = read_key_blob(public_key)?;
     let key_type = parts.kind;
-    let mut s = SshReader::new(signature);
-    let signature_type = s.word()?;
-    if signature_type == OLD_HYBRID_NAME {
+    if signature_type == OLD_HYBRID_NAME.as_bytes() {
         return Err(OLD_HYBRID_TEXT.into());
     }
-    if signature_type != key_type {
+    if signature_type != key_type.as_bytes() {
         return Ok(SshSigResult::Invalid(
             "The signature and the key have different types.".into(),
         ));
     }
 
-    if key_type == ED25519 {
-        let raw_pk = parts.key;
-        let raw_sig = s.string()?;
-        s.end()?;
-        let pk: [u8; 32] = raw_pk
-            .try_into()
-            .map_err(|_| "Ed25519 public key must be 32 bytes.".to_owned())?;
-        let sig: [u8; 64] = raw_sig
-            .try_into()
-            .map_err(|_| "Ed25519 signature must be 64 bytes.".to_owned())?;
+    if let Body::Ed25519(sig) = body {
+        let pk: [u8; 32] = parts.key.try_into().expect("checked Ed25519 key");
         return if ed25519::verify(&pk, &data, &sig) {
             Ok(SshSigResult::Valid {
                 key_type: key_type.to_owned(),
@@ -393,23 +489,14 @@ fn verify_inner(
         };
     }
 
-    if key_type == SK_ED25519 || key_type == SK_P256 {
+    if let Body::Hardware {
+        signature,
+        flags,
+        counter,
+    } = body
+    {
         let raw_key_material = parts.key;
         let application = parts.application.expect("checked hardware key");
-        let field = s.string()?;
-        let flags = s.byte()?;
-        let counter = s.u32()?;
-        s.end()?;
-
-        let sig_bytes: Vec<u8> = if key_type == SK_P256 {
-            let mut rs = SshReader::new(field);
-            let mut pair = fixed_mpint(rs.string()?, 32)?;
-            pair.extend_from_slice(&fixed_mpint(rs.string()?, 32)?);
-            rs.end()?;
-            pair
-        } else {
-            field.to_vec()
-        };
 
         if policy.application.is_empty() {
             return Ok(SshSigResult::Invalid(
@@ -433,18 +520,12 @@ fn verify_inner(
             let pk: [u8; 32] = raw_key_material
                 .try_into()
                 .map_err(|_| "SK-Ed25519 public key must be 32 bytes.".to_owned())?;
-            let sig: [u8; 64] = sig_bytes
-                .try_into()
-                .map_err(|_| "SK-Ed25519 signature must be 64 bytes.".to_owned())?;
-            ed25519::verify(&pk, &signed, &sig)
+            ed25519::verify(&pk, &signed, &signature)
         } else {
             let pk: [u8; 65] = raw_key_material
                 .try_into()
                 .map_err(|_| "SK-P256 public key must be 65 bytes.".to_owned())?;
-            let sig: [u8; 64] = sig_bytes
-                .try_into()
-                .map_err(|_| "SK-P256 signature must be 64 bytes.".to_owned())?;
-            p256::verify_sha256(&pk, &signed, &sig)
+            p256::verify_sha256(&pk, &signed, &signature)
         };
 
         if !good {
@@ -474,15 +555,8 @@ fn verify_inner(
         });
     }
 
-    if key_type == MLDSA44_ED25519 {
+    if let Body::Hybrid { ed: ed_sig } = body {
         let keys = parts.key;
-        let sigs = s.string()?;
-        s.end()?;
-        if sigs.len() != 2420 + 64 {
-            return Ok(SshSigResult::Invalid(
-                "The hybrid signature has the wrong size.".into(),
-            ));
-        }
         let label = b"COMPSIG-MLDSA44-Ed25519-SHA512";
         let data_hash = sha512(&data);
         let mut signed = Vec::with_capacity(32 + label.len() + 1 + 64);
@@ -492,7 +566,6 @@ fn verify_inner(
         signed.extend_from_slice(&data_hash);
 
         let ed_pk: [u8; 32] = keys[1312..].try_into().unwrap();
-        let ed_sig: [u8; 64] = sigs[2420..].try_into().unwrap();
         if !ed25519::verify(&ed_pk, &signed, &ed_sig) {
             return Ok(SshSigResult::Invalid(
                 "The classical half of the signature does not match the message.".into(),
@@ -512,6 +585,15 @@ fn verify_inner(
 mod tests {
     use super::*;
 
+    #[test]
+    fn bad_key_text_names_the_key() {
+        let line = format!("{ED25519} !");
+        assert_eq!(
+            read_public_key(&line).err().as_deref(),
+            Some("The key is not base64.")
+        );
+    }
+
     fn rejects_form(name: &str, fields: &[u8], reason: &str) {
         let mut blob = Vec::new();
         push_ssh_string(&mut blob, name.as_bytes());
@@ -526,7 +608,10 @@ mod tests {
         let mut block = b"SSHSIG".to_vec();
         block.extend_from_slice(&1_u32.to_be_bytes());
         let mut signature = Vec::new();
-        push_ssh_string(&mut signature, name.as_bytes());
+        // Keep the envelope well formed to reach the separate key check.
+        // The reader checks the key before comparing the two suite names.
+        push_ssh_string(&mut signature, ED25519.as_bytes());
+        push_ssh_string(&mut signature, &[0; 64]);
         for field in [
             blob.as_slice(),
             b"example",
@@ -536,10 +621,8 @@ mod tests {
         ] {
             push_ssh_string(&mut block, field);
         }
-        let armor = format!(
-            "-----BEGIN SSH SIGNATURE-----\n{}\n-----END SSH SIGNATURE-----",
-            encode_base64(&block)
-        );
+        let armor = armor_signature(&block);
+        assert!(signature_form(&armor));
         let policy = SshSigPolicy::xpscapes("example", blob);
         assert_eq!(
             verify_signature(&armor, b"", &policy),

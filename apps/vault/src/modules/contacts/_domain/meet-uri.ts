@@ -3,7 +3,7 @@ import { deflateRawSync, inflateRawSync } from 'node:zlib'
 import { keyLine } from '@xpscapes/protocol/keylog'
 import { NAMESPACES, type Signature } from '@xpscapes/protocol/people/records'
 import { decodeRecord, encodeRecord } from '@xpscapes/protocol/record'
-import { readPublicKey } from '@xpscapes/protocol/sshsig'
+import { armorSignature, readPublicKey, signatureBlob, signatureForm } from '@xpscapes/protocol/sshsig'
 import { normalizeVaultNodeOrigin } from '../../../lib/node-url.ts'
 import { VaultHttpError } from '../../../lib/security.ts'
 import type { VaultKeyBinding } from '../../vault/_domain/key-binding.ts'
@@ -39,7 +39,7 @@ for (let i = 0; i < BASE32_ALPHABET.length; i++) {
   BASE32_LOOKUP[BASE32_ALPHABET.charCodeAt(i)] = i
 }
 
-const utf8Decoder = new TextDecoder('utf-8', { fatal: true })
+const utf8Decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 export type MeetPinInput = {
   readonly person: string
@@ -395,7 +395,7 @@ function parseRawSshsig(raw: Uint8Array): { key: string; namespace: string } {
   if (reserved.length !== 0) {
     throw new VaultHttpError(400, 'SSHSIG reserved field must be empty.')
   }
-  if (hashName !== 'sha256' && hashName !== 'sha512') {
+  if (hashName !== 'sha512') {
     throw new VaultHttpError(400, 'Unsupported SSHSIG hash algorithm in compact receipt.')
   }
   if (sigBlob.length === 0) {
@@ -413,24 +413,15 @@ function parseRawSshsig(raw: Uint8Array): { key: string; namespace: string } {
   return { key: reconstructedKey, namespace }
 }
 
-function stripSshsigPem(armored: string): Buffer {
-  if (typeof armored !== 'string') {
-    throw new VaultHttpError(400, 'Receipt signer.signature must be an armored SSHSIG string.')
+function decodeCanonicalReceiptSignature(armored: string): Buffer {
+  if (typeof armored !== 'string' || !signatureForm(armored)) {
+    throw new VaultHttpError(400, 'Receipt signer.signature is not in canonical ssh-keygen SSHSIG form.')
   }
-  const match = /^\s*-----BEGIN SSH SIGNATURE-----([\s\S]*?)-----END SSH SIGNATURE-----\s*$/.exec(armored)
-  if (!match) {
-    throw new VaultHttpError(400, 'Missing SSHSIG PEM armor in receipt signature.')
+  const blob = signatureBlob(armored)
+  if (!blob) {
+    throw new VaultHttpError(400, 'Receipt signer.signature is not in canonical ssh-keygen SSHSIG form.')
   }
-  return decodeStrictBase64(match[1]!, 'SSHSIG signature')
-}
-
-function armorSshsigPem(raw: Uint8Array): string {
-  const b64 = Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength).toString('base64')
-  const lines: string[] = []
-  for (let i = 0; i < b64.length; i += 70) {
-    lines.push(b64.slice(i, i + 70))
-  }
-  return `-----BEGIN SSH SIGNATURE-----\n${lines.join('\n')}\n-----END SSH SIGNATURE-----\n`
+  return Buffer.from(blob.buffer, blob.byteOffset, blob.byteLength)
 }
 
 function decodeAndValidateReceiptRecord(csexpBytes: Uint8Array, expectedKind: ReceiptKind): Record<string, unknown> {
@@ -470,7 +461,7 @@ export function encodeReceiptUri(input: CompactReceiptInput): string {
   }
   decodeAndValidateReceiptRecord(csexpBytes, input.kind)
 
-  const rawSshsig = stripSshsigPem(input.signer.signature)
+  const rawSshsig = decodeCanonicalReceiptSignature(input.signer.signature)
   const { key: embeddedKey, namespace } = parseRawSshsig(rawSshsig)
   if (namespace !== NAMESPACES[input.kind]) {
     throw new VaultHttpError(400, `Receipt SSHSIG namespace mismatch: expected ${NAMESPACES[input.kind]}.`)
@@ -566,13 +557,18 @@ export function parseReceiptUri(raw: string): ParsedReceiptUri {
     throw new VaultHttpError(400, `Compact receipt SSHSIG namespace mismatch for "${kind}".`)
   }
 
+  const armoredSignature = armorSignature(rawSshsig)
+  if (!signatureForm(armoredSignature)) {
+    throw new VaultHttpError(400, 'Compact receipt SSHSIG blob is not in canonical ssh-keygen form.')
+  }
+
   return {
     kind,
     bytesBase64: Buffer.from(csexpBytes).toString('base64'),
     signer: {
       key,
       keylog: keylogHead,
-      signature: armorSshsigPem(rawSshsig),
+      signature: armoredSignature,
     },
     record,
   }

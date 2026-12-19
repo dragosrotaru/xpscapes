@@ -17,7 +17,9 @@ use crate::release_policy::{
 use crate::sha256::{
     is_valid_keylog_id, is_valid_policy_id, is_valid_stmt_id, slot_id_from_bytes, statement_id,
 };
-use crate::sshsig::{key_line, read_public_key, verify_signature, SshSigPolicy, SshSigResult};
+use crate::sshsig::{
+    key_line, read_public_key, signature_form, verify_signature, SshSigPolicy, SshSigResult,
+};
 
 pub const ROTATION_NAMESPACE: &str = "xpscapes-policy-rotate@1";
 pub const MAX_ROTATION_BYTES: usize = 65_536;
@@ -185,20 +187,6 @@ fn is_valid_name(value: &str) -> bool {
 
 fn strictly_ascending(list: &[String]) -> bool {
     list.windows(2).all(|w| w[0].as_bytes() < w[1].as_bytes())
-}
-
-fn is_valid_armor(sig: &str) -> bool {
-    let Some(rest) = sig.strip_prefix("-----BEGIN SSH SIGNATURE-----\n") else {
-        return false;
-    };
-    let rest = rest.strip_suffix('\n').unwrap_or(rest);
-    let Some(body) = rest.strip_suffix("-----END SSH SIGNATURE-----") else {
-        return false;
-    };
-    !body.is_empty()
-        && body
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=' | b'\n'))
 }
 
 fn is_valid_key_form(key: &str) -> bool {
@@ -463,7 +451,7 @@ fn parse_rotation_from_value(value: &CanonicalValue) -> Result<PolicyRotation, S
                 };
                 let signature = match jrec.fields.get("signature") {
                     Some(CanonicalValue::Str(s))
-                        if s.len() <= MAX_JOIN_TEXT && is_valid_armor(s) =>
+                        if s.len() <= MAX_JOIN_TEXT && signature_form(s) =>
                     {
                         s.clone()
                     }

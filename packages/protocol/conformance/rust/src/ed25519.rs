@@ -355,7 +355,7 @@ fn base_point(d: Fe, sqrt_m1: Fe) -> ExtPoint {
 }
 
 /// Check if 32-byte little-endian unsigned scalar is strictly `< L`.
-fn scalar_is_canonical(s: &[u8; 32]) -> bool {
+pub(crate) fn scalar_is_canonical(s: &[u8; 32]) -> bool {
     let w = [
         u64::from_le_bytes(s[0..8].try_into().unwrap()),
         u64::from_le_bytes(s[8..16].try_into().unwrap()),

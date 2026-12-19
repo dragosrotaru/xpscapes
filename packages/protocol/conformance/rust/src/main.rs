@@ -456,7 +456,7 @@ fn verify_kept_chain_suite(root: &Path) -> Result<usize, String> {
     Ok(checks)
 }
 
-fn verify_sshsig_suite(root: &Path) -> Result<usize, String> {
+fn verify_sshsig_suite(root: &Path) -> Result<(usize, usize), String> {
     let path = root.join("packages/protocol/test-vectors/sshsig-v1.json");
     let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let doc = parse_json(&text)?;
@@ -533,7 +533,14 @@ fn verify_sshsig_suite(root: &Path) -> Result<usize, String> {
         }
     }
 
-    Ok(vectors.len())
+    Ok((vectors.len(), reader_vectors::check_signature_forms(&doc)?))
+}
+
+fn verify_signed_releases(root: &Path) -> Result<usize, String> {
+    let text =
+        fs::read_to_string(root.join("packages/protocol/test-vectors/release-signed-v1.json"))
+            .map_err(|e| e.to_string())?;
+    reader_vectors::check_signed_releases(&parse_json(&text)?)
 }
 
 fn json_eq_unordered(a: &JsonValue, b: &JsonValue) -> bool {
@@ -1221,6 +1228,13 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let signed = match verify_signed_releases(&root) {
+        Ok(count) => count,
+        Err(err) => {
+            eprintln!("FAIL release-signed-v1 suite: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
     let sig = match verify_sshsig_suite(&root) {
         Ok(count) => count,
         Err(err) => {
@@ -1242,8 +1256,8 @@ fn main() -> ExitCode {
     }
     let elapsed_us = started.elapsed().as_micros();
     println!(
-        "PASS closure2 ({} vectors, {} relations) | pal-v2 ({} conformance, {} corpus blobs) | release-policy-v1 ({} checks) | kept-chain-v1 ({} checks) | sshsig-v1 ({} vectors) | policy-rotation-v1 ({} logs, {} records, {} cases, {} refused logs) in {} us",
-        closure.0, closure.1, pal.0, pal.1, rp, kc, sig, pr.0, pr.1, pr.2, pr.3, elapsed_us
+        "PASS closure2 ({} vectors, {} relations) | pal-v2 ({} conformance, {} corpus blobs) | release-policy-v1 ({} checks) | kept-chain-v1 ({} checks) | release-signed-v1 ({} checks) | sshsig-v1 ({} vectors, {} refusal checks) | policy-rotation-v1 ({} logs, {} records, {} cases, {} refused logs) in {} us",
+        closure.0, closure.1, pal.0, pal.1, rp, kc, signed, sig.0, sig.1, pr.0, pr.1, pr.2, pr.3, elapsed_us
     );
     ExitCode::SUCCESS
 }

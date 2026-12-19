@@ -14,27 +14,31 @@ All verification functions MUST be pure (zero network I/O, zero implicit wall-cl
 
 ### A.1 SSHSIG Signature Verification (`sshsig.ts`)
 
-1. Extract the base64 body between `-----BEGIN SSH SIGNATURE-----` and `-----END SSH SIGNATURE-----` and parse SSH wire strings (`uint32 BE` length + bytes):
-   - `magic` (`6` bytes) MUST equal ASCII `"SSHSIG"`.
-   - `version` (`uint32 BE`) MUST equal `1`.
-   - `publicKey`, `namespace`, `reserved`, `hashName`, `signature` — exact end-of-buffer (zero trailing bytes).
-2. Policy checks before cryptography:
+1. Enforce the single canonical **one-form** signature test (`signatureForm`) FIRST before inspecting key, namespace, or message; reject every non-canonical spelling with the single error `"The signature is not in the form that ssh-keygen writes."`:
+   - Exact OpenSSH `ssh-keygen -Y sign` armor byte-for-byte (`armorSignature(blob)` round-trip): `-----BEGIN SSH SIGNATURE-----\n`, standard RFC 4648 base64 (`=` padding, zero unused bits) wrapped at strictly `70` characters per line (last line `1..70`, no empty lines, LF only), `-----END SSH SIGNATURE-----\n` (single trailing LF, no surrounding text or second block).
+   - Binary SSHSIG blob parses SSH wire strings (`uint32 BE` length + bytes) with zero trailing bytes: `magic` (`6` bytes) = ASCII `"SSHSIG"`, `version` (`uint32 BE`) = `1`, `publicKey`, `namespace`, `reserved`, `hashName`, `signature`.
+   - Inside the signature blob, compare all names (`namespace`, `hashName`, signature type) as **raw byte strings** (never UTF-8 decode).
+   - Signature payload format per type:
+     - `ssh-ed25519`: exact `64`-byte signature with explicit `S < L` scalar check.
+     - `sk-ssh-ed25519@openssh.com`: exact `64`-byte signature (`S < L`), `1`-byte `flags`, `uint32 BE` `counter`.
+     - `sk-ecdsa-sha2-nistp256@openssh.com` (and `ecdsa-sha2-nistp256`): two minimal positive RFC 4251 SSH `mpint` values (`1 <= r <= n - 1`, low-S `1 <= s <= (n - 1) / 2`, zero trailing bytes), followed by `flags` and `counter` for `sk-`. Local signers normalize freshly captured signatures once via `canonicalSignature`; verifiers never repair incoming signatures.
+     - `ssh-mldsa44-ed25519`: exact `2420 + 64 = 2484` bytes (`mldsa44_sig || ed25519_sig`) with explicit `S < L` on the Ed25519 half.
+2. Policy checks before cryptography (raw byte comparisons):
    - `publicKey` MUST equal caller's expected `policy.key` byte-for-byte in constant time. Never trust the embedded key.
-   - `namespace` MUST equal `policy.namespace` and be non-empty.
+   - `namespace` MUST equal `UTF8(policy.namespace)` and be non-empty.
    - `reserved` MUST be empty (`0` bytes).
-   - `hashName` MUST equal `"sha512"`.
+   - `hashName` MUST equal ASCII `"sha512"`.
 3. Construct signed preimage:
    `data = "SSHSIG" || sshString(namespace) || sshString(reserved) || sshString("sha512") || sshString(SHA-512(message))`.
-4. Parse `publicKey` and `signature`; their leading key-type strings MUST match:
-   - **`ssh-ed25519`:** `32`-byte Ed25519 pubkey, `64`-byte signature over `data`.
+4. Parse `publicKey` through the single canonical key door (`readKeyBlob`); leading key-type bytes MUST match the signature type:
+   - **`ssh-ed25519`:** canonical `32`-byte non-small-order Ed25519 pubkey, `64`-byte signature over `data`.
    - **`sk-ssh-ed25519@openssh.com` / `sk-ecdsa-sha2-nistp256@openssh.com`:**
-     - For P-256, `curve` MUST equal `"nistp256"`, pubkey MUST be a **65-byte uncompressed SEC1 point** starting with `0x04` (`0x04 || X(32) || Y(32)`), and signature field decodes two SSH `mpint` values normalized to 32-byte big-endian `r || s`.
+     - For P-256, `curve` MUST equal `"nistp256"`, pubkey MUST be a **65-byte uncompressed on-curve SEC1 point** starting with `0x04` (`0x04 || X(32) || Y(32)`), and signature field decodes minimal positive low-S `(r, s)` into `32`-byte big-endian `r || s`.
      - Trailing pubkey string `application` MUST equal `policy.application` (`"ssh:xpscapes"` for all XP Scapes human acts).
-     - Signature trails with `flags` (`1` byte) and `counter` (`uint32 BE`).
      - Hardware signed bytes: `SHA-256(UTF8(application)) || flags || counter_be32 || SHA-256(data)`.
      - After signature math succeeds, enforce `flags & 0x01` (`PRESENT`, unless `policy.present === false`), `flags & 0x04` (`VERIFIED`, when `policy.verified === true`), and `counter > policy.counterAbove` (when set).
-   - **`ssh-mldsa44-ed25519` and `ssh-mldsa44-ed25519@openssh.com`:**
-     - Pubkey payload MUST be `1312 + 32 = 1344` bytes (`mldsa44_pk || ed25519_pk`).
+   - **`ssh-mldsa44-ed25519` (only — obsolete `@openssh.com` is refused):**
+     - Pubkey payload MUST be `1312 + 32 = 1344` bytes (`mldsa44_pk || canonical_ed25519_pk`).
      - Signature payload MUST be `2420 + 64 = 2484` bytes (`mldsa44_sig || ed25519_sig`).
      - Composite preimage: `"CompositeAlgorithmSignatures2025" || "COMPSIG-MLDSA44-Ed25519-SHA512" || 0x00 || SHA-512(data)`.
      - Verify **both** Ed25519 over the composite preimage AND ML-DSA-44 (with context `"COMPSIG-MLDSA44-Ed25519-SHA512"`) over the composite preimage. If a runtime lacks ML-DSA-44 support, it MUST return `unsupported` / `cannot-verify` — NEVER `valid`.

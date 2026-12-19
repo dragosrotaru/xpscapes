@@ -5,6 +5,7 @@
 //! - `packages/scape-core/test-vectors/pal-corpus-v1.json` (386 real Scape `.pal` blobs across 15 branches)
 //! - `packages/protocol/test-vectors/release-policy-v1.json` (policies, policyProblems, releases, refusedReleases, freshness, policyVersions, UTF-8 keyOrder)
 //! - `packages/protocol/test-vectors/policy-rotation-v1.json` (ownership changes and conflicts)
+//! - `packages/protocol/test-vectors/release-signed-v1.json` (multi-owner approvals and reader decisions)
 //! - `packages/protocol/test-vectors/kept-chain-v1.json` (keylog + SHA-384 commitment + SK-Ed25519 SSHSIG + kept-chain cases + `chain_after`)
 //! - `packages/protocol/test-vectors/sshsig-v1.json` (`sha512`-only, `ssh:xpscapes` application, UP/UV/counter, Ed25519 + SK-Ed25519 + SK-P256 + hybrid Ed25519 half)
 
@@ -19,9 +20,7 @@ use xpscapes_verifier::closure2::{
     independent_faults, verify_closure2_bytes, ClosureFileEntry, ClosureRecord,
     ConformanceRelation, ConformanceVector, VectorFile,
 };
-use xpscapes_verifier::codec::{
-    decode_base64, encode_base64, parse_conformance_suite, parse_json, JsonValue,
-};
+use xpscapes_verifier::codec::{decode_base64, parse_conformance_suite, parse_json, JsonValue};
 use xpscapes_verifier::csexp1::{
     c_record, decode_canonical, encode_canonical, read_canonical_record, CanonicalValue,
 };
@@ -40,7 +39,7 @@ use xpscapes_verifier::sha256::{
     closure2_id, domain_sha256, from_hex, keylog_id, raw_blob_id, statement_id, to_hex,
 };
 use xpscapes_verifier::sshsig::{
-    fingerprint, read_public_key, verify_signature, SshSigPolicy, SshSigResult,
+    armor_signature, fingerprint, read_public_key, verify_signature, SshSigPolicy, SshSigResult,
     XPSCAPES_APPLICATION,
 };
 
@@ -1022,6 +1021,20 @@ fn verifies_kept_chain_v1_keylog_releases_chain_after_and_all_10_cases() {
 }
 
 // ============================================================================
+// 3b. Signed releases (`packages/protocol/test-vectors/release-signed-v1.json`)
+// ============================================================================
+
+#[test]
+fn signed_releases_match_the_shared_reader() {
+    let text = fs::read_to_string(repo_file(
+        "packages/protocol/test-vectors/release-signed-v1.json",
+    ))
+    .unwrap();
+    let doc = parse_json(&text).unwrap();
+    reader_vectors::check_signed_releases(&doc).unwrap();
+}
+
+// ============================================================================
 // 4. SSHSIG v1 (`packages/protocol/test-vectors/sshsig-v1.json`)
 // ============================================================================
 
@@ -1032,6 +1045,7 @@ fn verifies_all_sshsig_v1_vectors_and_policy_enforcement() {
     let doc = parse_json(&text).unwrap();
     let vectors = doc.get("vectors").and_then(JsonValue::as_array).unwrap();
     assert_eq!(vectors.len(), 10);
+    reader_vectors::check_signature_forms(&doc).unwrap();
 
     let find = |name: &str| -> &JsonValue {
         vectors
@@ -1213,7 +1227,7 @@ fn verifies_all_sshsig_v1_vectors_and_policy_enforcement() {
     let pk = read_public_key(ed_vec.get("publicKey").and_then(JsonValue::as_str).unwrap()).unwrap();
     let msg = decode_base64(ed_vec.get("message").and_then(JsonValue::as_str).unwrap()).unwrap();
     let sha256_res = verify_signature(
-        &rearmor(&sha256_sig),
+        &armor_signature(&sha256_sig),
         &msg,
         &SshSigPolicy::xpscapes("xpscapes-test@1", pk.blob),
     );
@@ -1243,7 +1257,7 @@ fn verifies_all_sshsig_v1_vectors_and_policy_enforcement() {
         decode_base64(sk_touch.get("message").and_then(JsonValue::as_str).unwrap()).unwrap();
     assert!(matches!(
         verify_signature(
-            &rearmor(&lied_blob),
+            &armor_signature(&lied_blob),
             &sk_msg,
             &SshSigPolicy::xpscapes("xpscapes-test@1", sk_pk.blob)
         ),
@@ -1271,7 +1285,7 @@ fn verifies_all_sshsig_v1_vectors_and_policy_enforcement() {
         decode_base64(hyb_vec.get("message").and_then(JsonValue::as_str).unwrap()).unwrap();
     assert_eq!(
         verify_signature(
-            &rearmor(&damaged),
+            &armor_signature(&damaged),
             &hyb_msg,
             &SshSigPolicy::xpscapes("xpscapes-test@1", hyb_pk.blob)
         ),
@@ -1295,13 +1309,6 @@ fn strip_armor(armored: &str) -> Vec<u8> {
         .filter(|l| !l.starts_with("-----"))
         .collect();
     decode_base64(&body).unwrap()
-}
-
-fn rearmor(raw: &[u8]) -> String {
-    format!(
-        "-----BEGIN SSH SIGNATURE-----\n{}\n-----END SSH SIGNATURE-----\n",
-        encode_base64(raw)
-    )
 }
 
 #[test]
@@ -1508,6 +1515,17 @@ fn conforms_to_policy_rotation_v1_vectors_and_mutations() {
                     raw,
                     "record '{name}' rotation round-trip"
                 );
+                // Join signatures are inside the record. Check their format at
+                // decode time, before looking up any owner's public history.
+                let mut changed = rot.clone();
+                if let Some(join) = changed.joins.first_mut() {
+                    assert_eq!(join.signature.pop(), Some('\n'));
+                    let bytes = encode_rotation(&changed).unwrap();
+                    assert!(
+                        decode_rotation(&bytes).is_err(),
+                        "record '{name}' join format"
+                    );
+                }
                 slot_of_rotation(&rot)
             }
             Err(_) => {

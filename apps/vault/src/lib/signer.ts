@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { keyLine } from '@xpscapes/protocol/keylog'
-import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
+import { canonicalSignature, readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
 import { resolveSshKeygen } from './host-bins.ts'
 
 export type SignedResult = {
@@ -16,8 +16,18 @@ export type SignerAdapter = {
 }
 
 /**
+ * Normalizes a freshly captured local `ssh-keygen -Y sign` output into the single canonical
+ * protocol wire form (LF-only 70-column armor, minimal positive low-S P-256 `mpint`).
+ * Never call on a signature received from another person.
+ */
+export function normalizeLocalSignature(rawArmored: string): string {
+  return canonicalSignature(rawArmored)
+}
+
+/**
  * Default OpenSSH hardware signer: never holds private keys or PINs, blocks SSH_AUTH_SOCK & askpass,
- * and verifies every resulting signature (UP+UV) before returning it.
+ * normalizes the freshly captured signature into canonical wire form, and verifies it (UP+UV)
+ * before returning it.
  */
 export const opensshSigner: SignerAdapter = {
   async sign({ keyPath, bytes, namespace }): Promise<SignedResult> {
@@ -33,7 +43,7 @@ export const opensshSigner: SignerAdapter = {
         env,
         stdio: 'inherit',
       })
-      const signature = readFileSync(`${msgFile}.sig`, 'utf8')
+      const signature = normalizeLocalSignature(readFileSync(`${msgFile}.sig`, 'utf8'))
       const verified = await verifySignature(signature, bytes, {
         namespace,
         key: readPublicKey(pubLine).blob,

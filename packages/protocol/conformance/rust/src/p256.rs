@@ -365,6 +365,14 @@ pub(crate) fn valid_public_key(public_key: &[u8; 65]) -> bool {
     checked_point(public_key, &MontCtx::new(P256_P)).is_some()
 }
 
+/// XP Scapes requires the low-S representation in an SSH signature.
+/// The general ECDSA verifier below continues to accept the full standard range.
+pub(crate) fn canonical_pair(r: &[u8; 32], s: &[u8; 32]) -> bool {
+    let r = U256::from_be_bytes(r);
+    let s = U256::from_be_bytes(s);
+    !r.is_zero() && r.lt(P256_N) && !s.is_zero() && s.lt(P256_N) && s.lt(P256_N.sbb(s).0)
+}
+
 /// Verify an ECDSA-SHA256 signature on NIST P-256 over `message`.
 ///
 /// - `public_key`: 65-byte uncompressed SEC1 point (`0x04 || x(32) || y(32)`).

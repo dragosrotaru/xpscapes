@@ -2,6 +2,17 @@ import { test } from 'node:test'
 import { deepEqual, equal, rejects } from 'node:assert/strict'
 import { ownershipExample, vectors } from '../../../lib/ownership-example.mjs'
 import { checkExample, checkHandover, introduction } from './evidence.ts'
+import { signatureForm } from '../../../../../../packages/protocol/src/modules/identity/_domain/sshsig.ts'
+import sample from './sample.json' with { type: 'json' }
+
+test('the public Iris downloads already use the shared signature format', () => {
+  const history = sample.trust.logs.flatMap((entries) => entries.flatMap((entry) => entry.signatures))
+  const release = sample.proof.signatures.map((item) => item.signature)
+  for (const signatures of [history, release]) {
+    equal(signatures.length > 0, true)
+    for (const text of signatures) equal(signatureForm(text), true)
+  }
+})
 
 test('the guide verifies the original Iris, detects changes and respects the reader checkpoint', async () => {
   equal(await checkExample('original'), 'unknown')
