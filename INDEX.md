@@ -16,6 +16,7 @@ Shared pnpm workspace packages. Each package organizes code into `src/modules/<f
 
 - [packages/protocol](packages/protocol/package.json) (`@xpscapes/protocol`) — pure zero-dependency protocol core: `csexp1` canonical encoding, SSHSIG hardware-key verification, key logs, release proofs, checkpoints, people/discovery records, and hybrid ML-KEM-1024 + X25519 vault envelopes
   - [Offline compatibility tests in Rust](packages/protocol/conformance/rust/README.md) independently check the public examples. Rust is optional.
+  - [Lean 4 formal verification suite](packages/protocol/formal/XpScapes.lean) — zero-dependency Lean 4 (`v4.23.0`) mechanized safety proofs for checkpoints, key logs, policy handovers, and scoped delegation ([guide](docs/formal-verification.md))
 - [packages/scape-core](packages/scape-core/package.json) (`@xpscapes/scape-core`) — Pal Lisp parser/evaluator/runtime, Scape header/content/inventory model, `.scape` archive packaging, `borrow()` shared-expression reuse, grammar, conformance suites, and environment `doctor`
 - [packages/plugins](packages/plugins/README.md) (`@xpscapes/plugins`) — built-in WGSL visual layers (`rings`, `visuals`) and audio synthesis voices (`synthesis`)
 
@@ -43,6 +44,7 @@ Creator and repository CLIs.
 - [docs/capabilities-delta.md](docs/capabilities-delta.md) — audit of all 15 `origin/scape/*` branches and top shared platform capabilities
 - [docs/crypto-agility.md](docs/crypto-agility.md) — post-quantum crypto-agility audit, shared-root protocol upgrades, and legacy-base Scape branch analysis
 - [docs/design.md](docs/design.md) — how a Lisp expression becomes a control
+- [docs/formal-verification.md](docs/formal-verification.md) — Lean 4 formal verification guide mapping every mechanized protocol theorem to its TypeScript and Rust implementations
 - [docs/master-plan.md](docs/master-plan.md) — architecture and security roadmap
 - [docs/network-simulations.md](docs/network-simulations.md) — unified empirical report for social discovery, Curated Venues, Friend Hosting Grants, Multi-Node Failover, and post-quantum/protocol upgrade rollouts
 - [docs/phase3-plan.md](docs/phase3-plan.md) — owner-approved Phase 3 design decisions and implementation waves (Waves 3A–3D)

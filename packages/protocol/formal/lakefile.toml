@@ -1,0 +1,6 @@
+name = "XpScapes"
+version = "0.1.0"
+defaultTargets = ["XpScapes"]
+
+[[lean_lib]]
+name = "XpScapes"
