@@ -33,6 +33,7 @@ export async function person(label: string, options: { hybrid?: boolean } = {}) 
       counts.set(name, (counts.get(name) ?? 0) + 1)
       return inner.sign(key, namespace, bytes)
     },
+    holds: (key) => inner.holds(key),
   }
   return {
     label,

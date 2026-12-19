@@ -435,6 +435,23 @@ pub(crate) fn canonical_encoding(bytes: &[u8; 32]) -> bool {
     bytes[31] < 128 || !y.sq().eq_canonical(Fe::ONE)
 }
 
+// Use the same public encoding rule as edwardsPoint in sshsig.ts.
+// The sign bit selects between points with the same y coordinate.
+const ORDER_EIGHT_Y: [u8; 32] = [
+    0x26, 0xe8, 0x95, 0x8f, 0xc2, 0xb2, 0x27, 0xb0, 0x45, 0xc3, 0xf4, 0x89, 0xf2, 0xef, 0x98, 0xf0,
+    0xd5, 0xdf, 0xac, 0x05, 0xd3, 0xc6, 0x33, 0x39, 0xb1, 0x38, 0x02, 0x88, 0x6d, 0x53, 0xfc, 0x05,
+];
+
+pub(crate) fn small_order(bytes: &[u8; 32]) -> bool {
+    let mut encoded_y = *bytes;
+    encoded_y[31] &= 0x7f;
+    let Some(y) = Fe::from_canonical_bytes(&encoded_y) else {
+        return false; // The key reader checks canonical encoding first.
+    };
+    let y8 = Fe::from_canonical_bytes(&ORDER_EIGHT_Y).expect("canonical coordinate");
+    y.is_zero() || y.sq().eq_canonical(Fe::ONE) || y.eq_canonical(y8) || y.eq_canonical(y8.neg())
+}
+
 /// Verify an RFC 8032 pure Ed25519 signature (`[S]B == R + [k]A`).
 pub fn verify(public_key: &[u8; 32], message: &[u8], signature: &[u8; 64]) -> bool {
     let r_bytes: [u8; 32] = signature[0..32].try_into().unwrap();
@@ -532,5 +549,27 @@ mod tests {
         .try_into()
         .unwrap();
         assert!(verify(&pk3, &[0xaf, 0x82], &sig3));
+    }
+}
+
+#[cfg(test)]
+mod encoding_tests {
+    use super::*;
+
+    #[test]
+    fn refuse_all_eight_small_order_encodings() {
+        let y8 = Fe::from_canonical_bytes(&ORDER_EIGHT_Y).unwrap();
+        let mut rejected = 0;
+        for y in [Fe::ZERO, Fe::ONE, Fe::ONE.neg(), y8, y8.neg()] {
+            for sign in [0, 0x80] {
+                let mut encoded = y.to_bytes();
+                encoded[31] |= sign;
+                if canonical_encoding(&encoded) {
+                    assert!(small_order(&encoded));
+                    rejected += 1;
+                }
+            }
+        }
+        assert_eq!(rejected, 8);
     }
 }

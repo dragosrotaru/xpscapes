@@ -1,7 +1,20 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { fingerprint, hasMlDsa, readPublicKey, verifySignature, XPSCAPES_APPLICATION, type Policy } from './sshsig.ts'
+import {
+  ED25519,
+  fingerprint,
+  hasMlDsa,
+  KEY_TYPES,
+  MLDSA44_ED25519,
+  readKeyBlob,
+  readPublicKey,
+  SK_ED25519,
+  SK_P256,
+  verifySignature,
+  XPSCAPES_APPLICATION,
+  type Policy,
+} from './sshsig.ts'
 
 type Vector = {
   name: string
@@ -114,5 +127,206 @@ describe('SSHSIG with WebCrypto only', () => {
     expect(await fingerprint(readPublicKey(vector('ed25519: good').publicKey).blob)).toMatch(
       /^SHA256:[A-Za-z0-9+/]{43}$/,
     )
+  })
+})
+
+const u32 = (n: number) => Uint8Array.of(n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255)
+const cat = (...parts: Uint8Array[]) => Uint8Array.from(parts.flatMap((p) => [...p]))
+const str = (b: Uint8Array | string) => {
+  const bytesOf = typeof b === 'string' ? new TextEncoder().encode(b) : b
+  return cat(u32(bytesOf.length), bytesOf)
+}
+const b64 = (b: Uint8Array) => btoa(String.fromCharCode(...b))
+const line = (type: string, blob: Uint8Array) => `${type} ${b64(blob)}`
+/** The fields of an SSH blob. */
+const fields = (blob: Uint8Array) => {
+  const out: Uint8Array[] = []
+  for (let at = 0; at < blob.length;) {
+    const n = new DataView(blob.buffer, blob.byteOffset + at).getUint32(0)
+    out.push(blob.subarray(at + 4, at + 4 + n))
+    at += 4 + n
+  }
+  return out
+}
+
+/** The signature block of `armored` with its key and signature fields changed. */
+const reblock = (armored: string, key: (k: Uint8Array) => Uint8Array, sig: (s: Uint8Array) => Uint8Array) => {
+  const all = bytes(armored.replace(/-----[A-Z ]+-----/g, '').replace(/\s+/g, ''))
+  const [k, namespace, reserved, hash, s] = fields(all.subarray(10))
+  const out = cat(all.subarray(0, 10), str(key(k!)), str(namespace!), str(reserved!), str(hash!), str(sig(s!)))
+  return `-----BEGIN SSH SIGNATURE-----\n${b64(out)}\n-----END SSH SIGNATURE-----\n`
+}
+const renameBlob = (blob: Uint8Array, name: string) => cat(str(name), blob.subarray(4 + fields(blob)[0]!.length))
+
+describe('one form of each key, refused at the door in each other form', () => {
+  const DOOR =
+    'The key type ssh-mldsa44-ed25519@openssh.com is not allowed. Make the key again with OpenSSH 10.6 or later.'
+  const P256_TEXT = 'A P-256 key must have its point uncompressed: 65 bytes that start with 0x04.'
+  const ED_TEXT = 'The Ed25519 key is not in its one canonical form.'
+  const SMALL_TEXT = 'The Ed25519 key is a point of small order. Any person can sign for it.'
+  it('refuses the name of OpenSSH 10.5 for the hybrid type in a key line, a key blob and a signature', async () => {
+    const v = vector('mldsa44-ed25519: good')
+    const old = 'ssh-mldsa44-ed25519@openssh.com'
+    const blob = readPublicKey(v.publicKey).blob
+    const oldBlob = renameBlob(blob, old)
+    expect(() => readPublicKey(line(old, oldBlob))).toThrow(DOOR)
+    expect(() => readPublicKey(line(old, blob))).toThrow(DOOR)
+    expect(() => readKeyBlob(oldBlob)).toThrow(DOOR)
+    // The name is not in the signed bytes: the renamed signature would check. The door refuses it.
+    const renamed = reblock(
+      v.signature,
+      () => oldBlob,
+      (s) => renameBlob(s, old),
+    )
+    expect(await verifySignature(renamed, bytes(v.message), { ...policy(v), key: oldBlob })).toEqual({
+      status: 'invalid',
+      reason: DOOR,
+    })
+    // The key of the one name with a signature type of the other name.
+    const half = reblock(
+      v.signature,
+      (k) => k,
+      (s) => renameBlob(s, old),
+    )
+    expect(await verifySignature(half, bytes(v.message), policy(v))).toEqual({ status: 'invalid', reason: DOOR })
+    expect((await verifySignature(v.signature, bytes(v.message), policy(v))).status).toBe(
+      (await hasMlDsa()) ? 'valid' : 'unsupported',
+    )
+  })
+
+  it('refuses a P-256 point that is compressed, hybrid, at infinity or not on the curve', async () => {
+    const v = vector('sk-p256: touch and PIN')
+    const blob = readPublicKey(v.publicKey).blob
+    const [type, curve, point, application] = fields(blob)
+    const withPoint = (q: Uint8Array) => cat(str(type!), str(curve!), str(q), str(application!))
+    const x = point!.subarray(1, 33)
+    const y = point!.subarray(33)
+    const compressed = cat(Uint8Array.of(2 + (y[31]! & 1)), x)
+    for (const q of [
+      compressed,
+      cat(Uint8Array.of(6 + (y[31]! & 1)), x, y),
+      Uint8Array.of(0),
+      point!.subarray(0, 64),
+    ]) {
+      expect(() => readPublicKey(line(SK_P256, withPoint(q)))).toThrow(P256_TEXT)
+      const signature = reblock(
+        v.signature,
+        () => withPoint(q),
+        (s) => s,
+      )
+      expect(await verifySignature(signature, bytes(v.message), { ...policy(v), key: withPoint(q) })).toEqual({
+        status: 'invalid',
+        reason: P256_TEXT,
+      })
+    }
+    const off = point!.slice()
+    off[64] = off[64]! ^ 1
+    const p = Uint8Array.from({ length: 32 }, (_, i) => (i < 4 ? 0xff : i < 7 ? 0 : i === 7 ? 1 : i < 20 ? 0 : 0xff))
+    for (const q of [off, cat(Uint8Array.of(4), p, y)])
+      expect(() => readPublicKey(line(SK_P256, withPoint(q)))).toThrow('The P-256 point is not on the curve.')
+    const otherCurve = cat(str(type!), str('nistp384'), str(point!), str(application!))
+    expect(() => readPublicKey(line(SK_P256, otherCurve))).toThrow('The key uses a curve that is not allowed.')
+    expect(readKeyBlob(blob)).toEqual({ type: SK_P256, key: point, application: XPSCAPES_APPLICATION })
+  })
+
+  it('refuses an Ed25519 point that is not canonical, in a plain, a hardware and a hybrid key', () => {
+    // y = p + 1 names the point y = 1. y = 1 and y = -1 have x = 0, so a sign bit makes a second encoding.
+    const pPlus1 = Uint8Array.from({ length: 32 }, (_, i) => (i === 0 ? 0xee : i === 31 ? 0x7f : 0xff))
+    const one = Uint8Array.from({ length: 32 }, (_, i) => (i === 0 ? 1 : 0))
+    const oneSigned = one.slice()
+    oneSigned[31] = 0x80
+    const minusOneSigned = Uint8Array.from({ length: 32 }, (_, i) => (i === 0 ? 0xec : 0xff))
+    const all = Uint8Array.from({ length: 32 }, () => 0xff)
+    for (const point of [pPlus1, oneSigned, minusOneSigned, all]) {
+      expect(() => readPublicKey(line(ED25519, cat(str(ED25519), str(point))))).toThrow(ED_TEXT)
+      expect(() =>
+        readPublicKey(line(SK_ED25519, cat(str(SK_ED25519), str(point), str(XPSCAPES_APPLICATION)))),
+      ).toThrow(ED_TEXT)
+      const hybrid = readPublicKey(vector('mldsa44-ed25519: good').publicKey).blob
+      const keys = fields(hybrid)[1]!.slice()
+      keys.set(point, 1312)
+      expect(() => readPublicKey(line(MLDSA44_ED25519, cat(str(MLDSA44_ED25519), str(keys))))).toThrow(ED_TEXT)
+    }
+    // The canonical encodings of these points are points of small order: the next test refuses them.
+    for (const point of [one, Uint8Array.from({ length: 32 }, (_, i) => (i === 0 ? 0xec : i === 31 ? 0x7f : 0xff))])
+      expect(() => readPublicKey(line(ED25519, cat(str(ED25519), str(point))))).toThrow(SMALL_TEXT)
+    expect(() => readPublicKey(line(ED25519, cat(str(ED25519), str(one.subarray(1)))))).toThrow(
+      'An Ed25519 key must have 32 bytes.',
+    )
+  })
+
+  it('refuses each Ed25519 point of small order, in a plain, a hardware and a hybrid key', async () => {
+    // The 8 points of small order, in their canonical encodings.
+    const small = [
+      '0100000000000000000000000000000000000000000000000000000000000000',
+      'ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f',
+      '0000000000000000000000000000000000000000000000000000000000000000',
+      '0000000000000000000000000000000000000000000000000000000000000080',
+      '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc05',
+      '26e8958fc2b227b045c3f489f2ef98f0d5dfac05d3c63339b13802886d53fc85',
+      'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a',
+      'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac03fa',
+    ].map((h) => Uint8Array.from(h.match(/../g)!, (b) => parseInt(b, 16)))
+    const hybrid = readPublicKey(vector('mldsa44-ed25519: good').publicKey).blob
+    for (const point of small) {
+      expect(() => readPublicKey(line(ED25519, cat(str(ED25519), str(point))))).toThrow(SMALL_TEXT)
+      expect(() =>
+        readPublicKey(line(SK_ED25519, cat(str(SK_ED25519), str(point), str(XPSCAPES_APPLICATION)))),
+      ).toThrow(SMALL_TEXT)
+      const keys = fields(hybrid)[1]!.slice()
+      keys.set(point, 1312)
+      expect(() => readPublicKey(line(MLDSA44_ED25519, cat(str(MLDSA44_ED25519), str(keys))))).toThrow(SMALL_TEXT)
+    }
+    // Why: with the identity point as key, the signature R = identity, S = 0 checks for each message, so any person
+    // could sign for the key. The door refuses the key before any signature.
+    const identity = small[0]!
+    const message = new TextEncoder().encode('any message')
+    const key = await crypto.subtle.importKey('raw', identity as Uint8Array<ArrayBuffer>, 'Ed25519', false, ['verify'])
+    const forged = cat(identity, new Uint8Array(32))
+    expect(await crypto.subtle.verify('Ed25519', key, forged as Uint8Array<ArrayBuffer>, message)).toBe(true)
+    const blob = cat(str(ED25519), str(identity))
+    const signature = `-----BEGIN SSH SIGNATURE-----\n${b64(
+      cat(
+        new TextEncoder().encode('SSHSIG'),
+        Uint8Array.of(0, 0, 0, 1),
+        str(blob),
+        str('n'),
+        str(''),
+        str('sha512'),
+        str(cat(str(ED25519), str(forged))),
+      ),
+    )}\n-----END SSH SIGNATURE-----\n`
+    expect(
+      await verifySignature(signature, message, { namespace: 'n', key: blob, application: XPSCAPES_APPLICATION }),
+    ).toEqual({
+      status: 'invalid',
+      reason: SMALL_TEXT,
+    })
+  })
+
+  it('refuses bytes after the last field and a field that is cut short, for each key type', () => {
+    for (const name of [
+      'ed25519: good',
+      'sk-ed25519: touch and PIN',
+      'sk-p256: touch and PIN',
+      'mldsa44-ed25519: good',
+    ]) {
+      const { type, blob } = readPublicKey(vector(name).publicKey)
+      expect(() => readPublicKey(line(type, cat(blob, Uint8Array.of(0))))).toThrow('The key has bytes after its end.')
+      expect(() => readPublicKey(line(type, blob.subarray(0, blob.length - 1)))).toThrow('The key is cut short.')
+    }
+    const hybrid = readPublicKey(vector('mldsa44-ed25519: good').publicKey).blob
+    expect(() => readKeyBlob(cat(str(MLDSA44_ED25519), str(fields(hybrid)[1]!.subarray(1))))).toThrow(
+      'The hybrid key has the wrong size.',
+    )
+  })
+
+  it('gives one key line for each spelling of a line: a comment, spaces and padding never make a second key', () => {
+    const v = vector('ed25519: good')
+    const [type, data] = v.publicKey.split(' ') as [string, string]
+    expect(readPublicKey(`  ${type}\t${data}  comment `).blob).toEqual(readPublicKey(v.publicKey).blob)
+    expect(() => readPublicKey(`${type.toUpperCase()} ${data}`)).toThrow('The key does not have the type of its line.')
+    expect(KEY_TYPES).toEqual([ED25519, SK_ED25519, SK_P256, MLDSA44_ED25519])
+    expect(MLDSA44_ED25519).toBe('ssh-mldsa44-ed25519')
   })
 })

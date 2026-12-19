@@ -75,14 +75,14 @@ describe('xpscapes sign and verify', () => {
     expect(project.policy).toMatchObject({
       owners: [me.config.person],
       threshold: 1,
-      ...(me.hybrid ? { requiredSuites: ['ssh-mldsa44-ed25519@openssh.com'] } : {}),
+      ...(me.hybrid ? { requiredSuites: ['ssh-mldsa44-ed25519'] } : {}),
     })
     expect(project.policy!.id).toBe(policyId(project.policy!))
     const proof = JSON.parse(readFileSync(signed.proof, 'utf8'))
     expect(Object.keys(proof)).toEqual(['bytes', 'signatures'])
     expect(proof.signatures.map((s: { key: string }) => s.key.split(' ')[0])).toEqual([
       'sk-ssh-ed25519@openssh.com',
-      ...(me.hybrid ? ['ssh-mldsa44-ed25519@openssh.com'] : []),
+      ...(me.hybrid ? ['ssh-mldsa44-ed25519'] : []),
     ])
     expect(await run(root, 'verify', signed.package, '--proof', signed.proof, '--json')).toBe(0)
     expect(json()).toMatchObject({
@@ -520,7 +520,7 @@ describe('the list of changes before a key signs', () => {
     const project = readFileSync(join(root, 'xpscapes.json'), 'utf8')
     let calls = 0
     const signer = t.env.signer
-    t.env.signer = { sign: (...argv) => (calls++, signer.sign(...argv)) }
+    t.env.signer = { sign: (...argv) => (calls++, signer.sign(...argv)), holds: (key) => signer.holds(key) }
     expect(await run(root, 'sign', '--json')).toBe(1)
     expect(t.takeErr()).toContain('are not on this computer')
     expect(t.takeOut()).toBe('')

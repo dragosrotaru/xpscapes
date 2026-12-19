@@ -46,6 +46,7 @@ import {
   stmt,
   top,
   transfer,
+  verified,
   type Rec,
 } from './rotation.testing.ts'
 
@@ -539,8 +540,16 @@ describe('the attacks on a change of owners', SLOW, () => {
     for (let i = 1; i < 128; i++) await A!.append()
     expect(mergeLogs(new Map([[A!.id, await A!.state()]]), []).logs.get(A!.id)!.entries).toHaveLength(128)
     await A!.append()
-    // verifyLog has no limit of length: the reader refuses a copy of 129 entries when it merges the copies.
-    const long = await A!.state()
+    // verifyLog refuses a log of 129 entries before any work. `mergeLogs` keeps its own limit and text for a state
+    // that a caller gives.
+    expect(await verifyLog(A!.log)).toEqual({
+      status: 'invalid',
+      at: 128,
+      reason: 'The key log has more than 128 entries.',
+    })
+    const state = await verified(A!.log.slice(0, 128))
+    const extra = { id: 'keylog1:' + 'f'.repeat(64), entry: state.entries[0]!.entry }
+    const long = { ...state, head: extra.id, entries: [...state.entries, extra] }
     expect(long.entries).toHaveLength(129)
     expect(() => mergeLogs(new Map([[A!.id, long]]), [])).toThrow('A copy of a key log must have 1 to 128 entries.')
     expect(() => mergeLogs(new Map(), [{ state: long, source: 'file' }])).toThrow(

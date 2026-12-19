@@ -33,7 +33,7 @@ const chain = await policyId(genesis)
 const policyCases: [string, PolicyContent][] = [
   ['one owner', { owners: [A], threshold: 1 }],
   ['two of two', genesis],
-  ['required suites', { owners: [C, A, B], threshold: 2, requiredSuites: ['ssh-mldsa44-ed25519@openssh.com'] }],
+  ['required suites', { owners: [C, A, B], threshold: 2, requiredSuites: ['ssh-mldsa44-ed25519'] }],
   ['version 2 with its chain', { ...genesis, version: 2, chain }],
   ['requireAttested', { ...genesis, requireAttested: true }],
   ['requireSourceTree', { ...genesis, requireSourceTree: true }],
@@ -93,19 +93,8 @@ const refusedCases: [string, unknown][] = [
   ['repeated suite', { ...genesis, requiredSuites: ['ssh-ed25519', 'ssh-ed25519'] }],
   ['requiredSuites []', { ...genesis, requiredSuites: [] }],
   ['requiredSuites not sorted', { ...genesis, requiredSuites: ['ssh-ed25519', 'sk-ssh-ed25519@openssh.com'] }],
-  [
-    'five suites',
-    {
-      ...genesis,
-      requiredSuites: [
-        'ssh-ed25519',
-        'sk-ssh-ed25519@openssh.com',
-        'sk-ecdsa-sha2-nistp256@openssh.com',
-        'ssh-mldsa44-ed25519@openssh.com',
-        'ssh-mldsa44-ed25519',
-      ],
-    },
-  ],
+  // The protocol knows one name of the hybrid type: the name of OpenSSH 10.5 is not a key type.
+  ['the hybrid type name of OpenSSH 10.5', { ...genesis, requiredSuites: ['ssh-mldsa44-ed25519@openssh.com'] }],
 ]
 const policyProblems = refusedCases.map(([name, content]) => {
   const reason = policyProblem(content)
@@ -160,9 +149,10 @@ for (const [name, fields] of releaseCases) {
   releases.push({ name, fields, record: hex(bytes), id: await recordId('stmt1', bytes) })
 }
 
-// The type refuses these on purpose: each is a record that a reader must refuse as a release.
+// The type refuses these on purpose: each is a record that a reader must refuse as a release. The reason is the
+// text of the form unless the case gives its own.
 const baseRecord: { readonly [key: string]: Value } = { ...base, signers: base.signers.map((s) => ({ ...s })) }
-const refusedRelease: [string, Value][] = [
+const refusedRelease: [string, Value, string?][] = [
   ['policyVersion 1', { ...baseRecord, policyVersion: 1 }],
   ['policyVersion 0', { ...baseRecord, policyVersion: 0 }],
   ['policyRotation with no policyVersion', { ...baseRecord, policyRotation: rotation }],
@@ -176,11 +166,23 @@ const refusedRelease: [string, Value][] = [
   ['sourceTree too short', { ...baseRecord, sourceTree: 'tree1:' + '7e'.repeat(31) }],
   ['sourceTree null', { ...baseRecord, sourceTree: null }],
   ['unknown field', { ...baseRecord, tree }],
+  // One person, one declared head: each item has the form of a signer, and the person is named twice.
+  [
+    'one signer twice',
+    {
+      ...baseRecord,
+      signers: [
+        { person: A, keylog: 'keylog1:' + 'a1'.repeat(32) },
+        { person: A, keylog: 'keylog1:' + 'a2'.repeat(32) },
+      ],
+    },
+    'The release names one signer twice.',
+  ],
 ]
-const refusedReleases = refusedRelease.map(([name, fields]) => ({
+const refusedReleases = refusedRelease.map(([name, fields, reason]) => ({
   name,
   record: hex(encodeRecord(fields)),
-  reason: 'The record does not have the fields of a release.',
+  reason: reason ?? 'The record does not have the fields of a release.',
 }))
 
 // Freshness: a chain 0 <- 1, and a fork at 1 (tip A, tip B).
@@ -518,7 +520,7 @@ const keyRefused = [
 const file = {
   version: 1,
   about:
-    'Records of the ownership policy and the release in csexp1, with their IDs. A policy ID is policy1: and the hex SHA-256 of the record. A release ID is stmt1: and the hex SHA-256 of "xpscapes:stmt1", a zero byte and the record. The keys of a record are in the order of their UTF-8 bytes.',
+    'Records of the ownership policy and the release in csexp1, with their IDs. A policy ID is policy1: and the hex SHA-256 of the record. A release ID is stmt1: and the hex SHA-256 of "xpscapes:stmt1", a zero byte and the record. The keys of a record are in the order of their UTF-8 bytes. A reader refuses each record of refusedReleases with its reason; a release whose signers name one person twice gives "The release names one signer twice.", after the checks of the form.',
   policies,
   policyProblems,
   releases,

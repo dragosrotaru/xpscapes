@@ -1385,7 +1385,7 @@ pub fn decode_keylog_entry(bytes: &[u8]) -> Result<KeylogEntry, String> {
     Ok(entry)
 }
 
-// Use canonical lines for comparisons, even if the reveal includes a comment.
+// All entry keys have passed the same canonical line check.
 fn rotation_signers(
     reveal: String,
     revealed: &mut BTreeSet<String>,
@@ -1502,6 +1502,9 @@ pub fn verify_log(log: &[SignedKeylogEntry]) -> Result<LogState, String> {
         let id = keylog_id(&signed.bytes);
         let signers = if let Some((before, reveal_str)) = rotation {
             let reveal_line = key_line(reveal_str)?;
+            if reveal_line != *reveal_str {
+                return Err("A rotation key must be a .pub line with no comment.".into());
+            }
             let reveal_comm = commitment(reveal_str)?;
             if !before.entry.next.contains(&reveal_comm) {
                 return Err(

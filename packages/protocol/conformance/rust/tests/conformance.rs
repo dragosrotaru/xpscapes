@@ -1482,7 +1482,7 @@ fn conforms_to_policy_rotation_v1_vectors_and_mutations() {
     // 1. Verify every key log
     let logs_obj = doc.get("logs").and_then(JsonValue::as_object).unwrap();
     assert_eq!(logs_obj.len(), 60);
-    assert_eq!(reader_vectors::check_refused_logs(&doc).unwrap(), 16);
+    assert_eq!(reader_vectors::check_refused_logs(&doc).unwrap(), 18);
     let mut verified_logs: BTreeMap<String, LogState> = BTreeMap::new();
     for (name, val) in logs_obj {
         let expected_person = val.get("person").and_then(JsonValue::as_str).unwrap();

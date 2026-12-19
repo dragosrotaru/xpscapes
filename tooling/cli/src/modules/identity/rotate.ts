@@ -44,7 +44,7 @@ Changes the keys of your identity with a recovery key. Use it when a device is l
 device. Your ID stays the same: the command adds one entry to your key log.
 
   --with <file>          The recovery key that signs the change: one that the last entry of your key log named.
-                         Only this key signs. A device key can never change the log.
+                         A device key can never change the log.
   --key <file>           Your hardware key after the change.
   --backup <file>        A second hardware key after the change.
   --pq <file>            The hybrid post-quantum key file after the change.
@@ -75,10 +75,12 @@ device. Your ID stays the same: the command adds one entry to your key log.
                          they differ, the entries of this computer from the first entry that differs are lost:
                          the command lists them. Approve those changes of owners again.
 
-Name every device key that you want after the change. A device that you do not name is removed. From then on a
-reader with your new key log refuses each statement of a removed device, also an old release, unless this entry
-keeps it. So a thief of the device cannot sign in your name with an old date. A reader with your old key log does
-not know of the change.
+Name every device key that you want after the change. A device that you do not name is removed. Each device that
+the change adds signs the entry once, before the recovery key, as at init: a hardware key asks for its PIN and a
+touch. So an added device must be present: its public key alone cannot add it. A change that only removes devices
+needs the recovery key alone. From then on a reader with your new key log refuses each statement of a removed
+device, also an old release, unless this entry keeps it. So a thief of the device cannot sign in your name with an
+old date. A reader with your old key log does not know of the change.
 
 After the change the command sends the new key log to each node of your identity and to each --node, so that a
 node stops accepting the removed device at once. --offline sends it to no node. Give your key log (the file
@@ -521,18 +523,24 @@ async function fetchLog(env: Env, args: Args, identity: Identity): Promise<numbe
 }
 
 /**
- * The recovery key signs the bytes of a new entry; the longer log must pass the check of a reader. It writes
- * nothing: the caller stores the log with `saveKeyLog` and sends it with `send`. `xpscapes owners approve` uses
- * the same steps.
+ * The recovery key signs the bytes of a new entry, then each device key that the entry adds (`added`, in the order
+ * of the devices of the entry): a reader needs the proof that the person holds each new device. The longer log
+ * must pass the check of a reader. It writes nothing: the caller stores the log with `saveKeyLog` and sends it with
+ * `send`. `xpscapes owners approve` uses the same steps, with no added device.
  */
 export async function signEntry(
   env: Env,
   identity: Identity,
   key: KeyFile,
   bytes: Uint8Array,
+  added: readonly KeyFile[],
 ): Promise<{ log: Signed[]; state: LogState }> {
-  const signature = await signChecked(env.signer, key, KEYLOG_NAMESPACE, bytes)
-  const log: Signed[] = [...identity.log, { bytes, signatures: [signature] }]
+  // The added devices sign first and the recovery key last: a person uses the recovery key least, so a device that
+  // fails must not cost its touch. The stored order stays [recovery key, added devices in the order of the entry].
+  const devices: string[] = []
+  for (const device of added) devices.push(await signChecked(env.signer, device, KEYLOG_NAMESPACE, bytes))
+  const signatures = [await signChecked(env.signer, key, KEYLOG_NAMESPACE, bytes), ...devices]
+  const log: Signed[] = [...identity.log, { bytes, signatures }]
   const result = await verifyLog(log)
   if (result.status !== 'valid' || result.state.person !== identity.config.person)
     throw new Failure(
@@ -612,6 +620,30 @@ export const run: Command = async (argv, env) => {
       'A recovery key cannot be a device key, also not a device key that you remove or removed. A thief of the ' +
         'device could then change your key log. Use a separate key and keep it in a safe place.',
     )
+  // The other direction: a key that changed the log is known. A reader refuses it as a device key.
+  const revealed = new Set(
+    identity.state.entries.flatMap((item) => (item.entry.reveal === null ? [] : [keyLine(item.entry.reveal)])),
+  )
+  if (lines.some((line) => revealed.has(line)))
+    throw new Failure(
+      'A key that changed your key log before cannot be a device key. Its public part is known. Use another key ' +
+        'for the device. Nothing was signed.',
+    )
+  // Each added device signs the entry. A device that this computer cannot sign with is refused before any key signs.
+  const addedKeys = devices.filter((key) => added.includes(key.line))
+  for (const key of addedKeys)
+    if (!env.signer.holds(key))
+      throw new Failure(
+        `The device key ${plain(key.path)} is not on this computer: only its public part is here. A device that ` +
+          'the change adds must be present and sign the entry once. Give the file that ssh-keygen made for the ' +
+          'key, not only its .pub file. Nothing was signed.',
+      )
+  // The recovery key signs last, so a recovery key that cannot sign would cost the touch of each added device.
+  if (!env.signer.holds(recoveryKey))
+    throw new Failure(
+      `The recovery key ${plain(recoveryKey.path)} is not on this computer: only its public part is here. It signs ` +
+        'the change. Give the file that ssh-keygen made for the key, not only its .pub file. Nothing was signed.',
+    )
   const { kept: described, seen } = removed.length
     ? await keptReleases(
         args.texts('keep-proofs').map((path) => resolve(env.cwd, path)),
@@ -669,7 +701,7 @@ export const run: Command = async (argv, env) => {
   env.io.err(`You change the keys of ${person}. This is entry ${entry.seq} of your key log.`)
   for (const key of devices)
     env.io.err(
-      `  ${added.includes(key.line) ? 'Add   ' : 'Keep  '}  ${key.type}  ${await print(key.line)}  ${key.path}`,
+      `  ${added.includes(key.line) ? 'Add   ' : 'Keep  '}  ${key.type}  ${await print(key.line)}  ${plain(key.path)}`,
     )
   for (const line of removed) env.io.err(`  Remove  ${line.slice(0, line.indexOf(' '))}  ${await print(line)}`)
   for (const key of next.keys) env.io.err(`  Next recovery  ${key.type}  ${await print(key.line)}`)
@@ -728,9 +760,15 @@ export const run: Command = async (argv, env) => {
     ])
     return 0
   }
-  env.io.err(`The recovery key ${recoveryKey.path} now signs the change.`)
+  // A key that the signer refuses before it asks it is refused here, before the first key signs.
+  for (const item of [recoveryKey, ...addedKeys]) {
+    const refusal = env.signer.refusal?.(item)
+    if (refusal !== undefined) throw new Failure(`${plain(item.path)}: ${refusal} Nothing was signed.`)
+  }
+  if (addedKeys.length) env.io.err('Each added device now signs the entry once.')
+  env.io.err(`${addedKeys.length ? 'Then the' : 'The'} recovery key ${plain(recoveryKey.path)} signs the change.`)
 
-  const { log, state } = await signEntry(env, identity, recoveryKey, bytes)
+  const { log, state } = await signEntry(env, identity, recoveryKey, bytes, addedKeys)
   // The identity file first, then the key log. When the process stops between the two writes, the key log is
   // still the old one: the same command with the same recovery key then finishes the change.
   const files = identityFiles(env.home)

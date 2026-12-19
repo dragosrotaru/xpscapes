@@ -394,7 +394,7 @@ export const approve: Command = async (argv, env) => {
   }
 
   env.io.err(`The recovery key ${key.path} now signs the entry.`)
-  const signed = await signEntry(env, identity, key, bytes)
+  const signed = await signEntry(env, identity, key, bytes, [])
   saveKeyLog(env.home, signed.log)
   // The approval is made. From here on the command writes what other people read.
   remember()

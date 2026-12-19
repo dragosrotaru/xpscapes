@@ -119,7 +119,10 @@ export class Person {
     return verified(this.log)
   }
 
-  /** A new entry after entry `at - 1` of the log, signed by `signer` (by default the key that entry committed). */
+  /**
+   * A new entry after entry `at - 1` of the log, signed by `signer` (by default the key that entry committed) and
+   * by each device that it adds.
+   */
   async entryAfter(
     at: number,
     options: {
@@ -148,8 +151,14 @@ export class Person {
     }
     if (options.anchors !== undefined)
       entry.anchors = options.anchors.map(({ id, slot }) => ({ id, slot })).toSorted((a, b) => (a.id < b.id ? -1 : 1))
-    const bytes = encodeEntry(options.edit ? options.edit(entry) : entry)
-    return { bytes, signatures: [(options.signer ?? reveal).sign(bytes, KEYLOG_NAMESPACE)] }
+    const final = options.edit ? options.edit(entry) : entry
+    const bytes = encodeEntry(final)
+    // Each device that the entry adds signs after the rotation key, in the order of the devices of the entry.
+    const held = (decodeRecord(before.bytes) as unknown as Entry).devices
+    const added = devices.filter((d) => final.devices.includes(d.publicKey) && !held.includes(d.publicKey))
+    const signatures = [(options.signer ?? reveal).sign(bytes, KEYLOG_NAMESPACE)]
+    for (const device of added) signatures.push(await device.sign(bytes, KEYLOG_NAMESPACE))
+    return { bytes, signatures }
   }
 
   async append(options: { anchors?: (Rec | Anchor)[]; devices?: Signer[]; next?: TestKey } = {}): Promise<void> {

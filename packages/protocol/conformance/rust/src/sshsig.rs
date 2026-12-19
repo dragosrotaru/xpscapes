@@ -184,6 +184,11 @@ fn edwards_point(bytes: &[u8]) -> Result<(), String> {
     if !ed25519::canonical_encoding(point) {
         return Err("The Ed25519 key is not in its one canonical form.".into());
     }
+    if ed25519::small_order(point) {
+        return Err(
+            "The Ed25519 key is a point of small order. Any person can sign for it.".into(),
+        );
+    }
     Ok(())
 }
 
@@ -572,7 +577,7 @@ mod tests {
             }
         }
         let mut fields = Vec::new();
-        push_ssh_string(&mut fields, &[0; 32]);
+        push_ssh_string(&mut fields, &[2; 32]);
         fields.push(0);
         rejects_form(ED25519, &fields, "The key has bytes after its end.");
         fields.truncate(20);

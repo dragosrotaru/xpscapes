@@ -1,9 +1,10 @@
 import { spawn } from 'node:child_process'
-import { accessSync, constants, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { accessSync, constants, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { XPSCAPES_APPLICATION, readPublicKey, verifySignature } from '../../../deps.ts'
 import { Failure } from '../../shared/_domain/failure.ts'
+import { plain } from '../../shared/_domain/plain.ts'
 import type { Io } from '../../shared/_services/io.ts'
 import type { KeyFile } from '../_domain/keys.ts'
 
@@ -15,7 +16,19 @@ import type { KeyFile } from '../_domain/keys.ts'
  */
 export interface Signer {
   sign(key: KeyFile, namespace: string, bytes: Uint8Array): Promise<string>
+  /**
+   * True when this signer can reach the private part of the key: the key file, or the handle of a key inside a
+   * hardware token. A command asks it before the first key signs. A public key alone cannot sign.
+   */
+  holds(key: KeyFile): boolean
+  /**
+   * The refusal that `sign` will give for this key before it asks the key, or nothing. A command asks it before the
+   * first key signs, so that such a refusal costs no signature of another key.
+   */
+  refusal?(key: KeyFile): string | undefined
 }
+
+const NO_TERMINAL = 'A hardware key signs only for a person at a terminal. Run this command yourself in a terminal.'
 
 type Vars = Readonly<Record<string, string | undefined>>
 
@@ -41,7 +54,7 @@ export function findSshKeygen(vars: Vars): string {
   throw new Failure(
     chosen
       ? `XPSCAPES_SSH_KEYGEN names ${chosen}, and no program is there.`
-      : 'ssh-keygen is not installed. Install OpenSSH 10.5 or later and run xpscapes doctor.',
+      : 'ssh-keygen is not installed. Install OpenSSH 10.6 or later and run xpscapes doctor.',
   )
 }
 
@@ -78,10 +91,7 @@ export function sshKeygenSigner(options: { vars: Vars; terminal: boolean; io: Io
   let program: string | undefined
   return {
     async sign(key, namespace, bytes) {
-      if (key.hardware && !options.terminal)
-        throw new Failure(
-          'A hardware key signs only for a person at a terminal. Run this command yourself in a terminal.',
-        )
+      if (key.hardware && !options.terminal) throw new Failure(NO_TERMINAL)
       program ??= findSshKeygen(options.vars)
       const dir = mkdtempSync(join(scratchBase(options.vars), 'xpscapes-sign-'))
       // The exit code after a signal: 128 and the number of the signal.
@@ -90,7 +100,7 @@ export function sshKeygenSigner(options: { vars: Vars; terminal: boolean; io: Io
       try {
         const message = join(dir, 'message')
         writeFileSync(message, bytes, { flag: 'wx', mode: 0o600 })
-        if (key.hardware) options.io.err(`Sign with ${key.path}: give the PIN, then touch the key.`)
+        if (key.hardware) options.io.err(`Sign with ${plain(key.path)}: give the PIN, then touch the key.`)
         const failure = await new Promise<string | undefined>((resolve) => {
           const child = spawn(program!, ['-Y', 'sign', '-f', key.path, '-n', namespace, message], {
             env: signingVars(options.vars),
@@ -116,7 +126,7 @@ export function sshKeygenSigner(options: { vars: Vars; terminal: boolean; io: Io
             resolve(code === 0 ? undefined : last || `ssh-keygen stopped with code ${code}.`)
           })
         })
-        if (failure !== undefined) throw new Failure(`The key ${key.path} did not sign: ${failure}`)
+        if (failure !== undefined) throw new Failure(`The key ${plain(key.path)} did not sign: ${plain(failure)}`)
         return readFileSync(message + '.sig', 'utf8')
       } finally {
         if (stop) for (const signal of STOP_SIGNALS) process.off(signal, stop)
@@ -125,6 +135,11 @@ export function sshKeygenSigner(options: { vars: Vars; terminal: boolean; io: Io
         if (stopped !== undefined) process.exit(stopped)
       }
     },
+    holds(key) {
+      // ssh-keygen signs with the file at this path. The tool gives it no agent, so the file must be here.
+      return statSync(key.path, { throwIfNoEntry: false })?.isFile() ?? false
+    },
+    refusal: (key) => (key.hardware && !options.terminal ? NO_TERMINAL : undefined),
   }
 }
 
@@ -143,9 +158,11 @@ export async function signChecked(signer: Signer, key: KeyFile, namespace: strin
   })
   if (result.status === 'valid') return signature
   if (result.status === 'unsupported')
-    throw new Failure(`This Node cannot check the signature of ${key.path}: ${result.reason} Use Node 24.7 or later.`)
+    throw new Failure(
+      `This Node cannot check the signature of ${plain(key.path)}: ${result.reason} Use Node 24.7 or later.`,
+    )
   const hint = /PIN/.test(result.reason)
     ? ' Make the hardware key again with -O verify-required, so that it asks for the PIN.'
     : ''
-  throw new Failure(`The signature of ${key.path} is not good: ${result.reason}${hint}`)
+  throw new Failure(`The signature of ${plain(key.path)} is not good: ${result.reason}${hint}`)
 }

@@ -5,7 +5,7 @@
  */
 import { createHash, generateKeyPairSync, sign, type KeyObject } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
-import { type LogState } from '../../identity/_domain/keylog.ts'
+import { verifyLog, type Entry, type LogState } from '../../identity/_domain/keylog.ts'
 import { hybridKey, testKey } from '../../identity/_domain/testing.ts'
 import { decodeRecord, encodeRecord, recordId, type Value } from './record.ts'
 import { policyStep, type PolicyContent } from './policy.ts'
@@ -112,7 +112,9 @@ function appKey(application: string): Signer {
 
 /** A `.pub` line of exactly `length` characters that `keyLine` keeps as it is (not a real key). */
 function longKey(length: number): string {
-  const type = 'ssh-ed25519'
+  // A key type that the protocol does not know: `readPublicKey` reads only its type, so its blob can have any
+  // length. Each known type has one form of a fixed size or an application text, and no such line has this length.
+  const type = 'ssh-unknown'
   const chars = length - type.length - 1
   if (chars % 4) throw new Error('A base64 text with no padding has a length of a multiple of 4.')
   const blob = Buffer.alloc((chars / 4) * 3, 1)
@@ -412,10 +414,28 @@ describe('the signatures of the joins (the change record, check 10 of `checkRota
     const C = await Person.make('C')
     const plain = appKey('ssh:')
     await C.setDevices([plain])
+    // The key cannot sign the entry that adds it: a key log signature needs the application ssh:xpscapes.
+    expect(await verifyLog(C.log)).toEqual({
+      status: 'invalid',
+      at: 1,
+      reason: 'A signature of the entry is missing or bad.',
+    })
+    // A reader that holds such a log without a check of it still refuses the join.
     const wrongApp = await joined(C, async (r) => [
       await joinOf(C, plain, await plain.sign(joinBytes(r), ROTATION_NAMESPACE)),
     ])
-    expect(await wrongApp.check()).toEqual({ status: 'invalid', reason: reasonOf(C) })
+    const entries = await Promise.all(
+      C.log.map(async ({ bytes }) => ({
+        id: await recordId('keylog1', bytes),
+        entry: decodeRecord(bytes) as unknown as Entry,
+      })),
+    )
+    const unchecked: LogState = { person: C.id, head: entries.at(-1)!.id, entries }
+    const logs = new Map([...(await logsOf(wrongApp.A)), [C.id, unchecked]])
+    expect(await checkRotation(wrongApp.X.bytes, context(wrongApp.s1, logs))).toEqual({
+      status: 'invalid',
+      reason: reasonOf(C),
+    })
     // The same key with the application ssh:xpscapes is good.
     const D = await Person.make('D')
     const right = appKey('ssh:xpscapes')

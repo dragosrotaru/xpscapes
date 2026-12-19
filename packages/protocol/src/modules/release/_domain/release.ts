@@ -13,6 +13,7 @@ import {
   type Need,
   type Step,
 } from './rotation.ts'
+import { sharedKeys, sharedText } from './shared.ts'
 import { TREE_ID } from './tree.ts'
 
 /**
@@ -21,7 +22,8 @@ import { TREE_ID } from './tree.ts'
  *
  * A release is valid when enough distinct owners signed it under the policy of its version on the walk of the
  * reader (`followPolicy` of [[rotation.ts]]: the steps from the first policy). Two devices of one person are one
- * owner. An agent key is no device, so it can never approve.
+ * owner. One device key is one person: a key with good signatures for two complete owners counts for none of them.
+ * An agent key is no device, so it can never approve.
  * A file cannot prove that no newer release exists, so freshness is a separate answer.
  *
  * This is the one release format of XP Scapes: one record (these fields, in the canonical bytes of
@@ -102,7 +104,11 @@ export type ReleaseCheck = {
   /** With `verified`: the policy of the step of the release, and the change of owners that made it. */
   policy?: OwnerPolicy
   rotation?: string | null
-  /** With `verified`: what the person must see (row 16 of `verifyRelease`, docs/packages/protocol/policy-change.md). */
+  /**
+   * With `verified`: what the person must see (row 16 of `verifyRelease`, docs/packages/protocol/policy-change.md).
+   * With each answer of row 15 or later: the sentence of each device key that counts for none (one device key, one
+   * person).
+   */
   warnings?: string[]
   /** What the reader must get before it can give an answer, or before it trusts a `verified` answer (row 16). */
   need?: Need[]
@@ -200,6 +206,9 @@ function decodeRelease(bytes: Uint8Array): Release {
     keys.length !== expectedKeys
   )
     throw new Error('The record does not have the fields of a release.')
+  // One person, one declared head. Work: one set of the signers (the record is at most MAX_RELEASE_BYTES).
+  if (new Set(r.signers.map((s) => s.person)).size !== r.signers.length)
+    throw new Error('The release names one signer twice.')
   return r
 }
 
@@ -459,8 +468,33 @@ export async function verifyRelease(
   // Row 3. An owner of any step: a release under a later step is signed by its owners, maybe all new.
   const owners = new Set(steps.flatMap((step) => step.policy.owners))
   // Verify before parse: check each signature over the raw bytes, with a key that is a device of the person.
+  // `key`: the key line (`keyLine`), the form in which the rule one device key, one person compares keys.
   const good: { person: string; key: string }[] = []
+  // The good signatures of an owner whose key log, or whose copy with the key, this reader does not have. They
+  // never count, but a reader with that log can see a shared key in them (one device key, one person, see `count`).
+  const loose: { person: string; key: string }[] = []
+  /** Checks a signature of an owner with the key that it names alone. At most one check for each signature. */
+  const looseCheck = async (s: ReleaseSignature) => {
+    try {
+      const key = keyLine(s.key)
+      const result = await verifySignature(s.signature, bytes, {
+        namespace: RELEASE_NAMESPACE,
+        key: readPublicKey(key).blob,
+        application: XPSCAPES_APPLICATION,
+        present: true,
+        verified: true,
+      })
+      if (result.status === 'valid') loose.push({ person: s.person, key })
+    } catch {
+      // Not a key: no signature.
+    }
+  }
   let unknown: string | undefined
+  // One reason of `cannot-verify` for each set of reasons: the first in the order of the code units of the texts. So
+  // the answer does not depend on the order of the signatures or of the signers.
+  const note = (reason: string) => {
+    if (unknown === undefined || reason < unknown) unknown = reason
+  }
   // A signature that names an owner, from a key that the reader's copy of the key log of that owner does not hold.
   let newKey = false
   // A signature that names a person whose key log the reader does not hold (row 4).
@@ -470,7 +504,10 @@ export async function verifyRelease(
     if (!log) {
       stranger = true
       // Only the key log of an owner can change the answer. A signature of anyone else counts for nothing.
-      if (owners.has(s.person)) unknown = 'The reader does not have the key log of an owner.'
+      if (owners.has(s.person)) {
+        note('The reader does not have the key log of an owner.')
+        await looseCheck(s)
+      }
       continue
     }
     let key: string
@@ -480,7 +517,10 @@ export async function verifyRelease(
       continue
     }
     if (!log.entries.some((e) => e.entry.devices.includes(key))) {
-      if (owners.has(s.person)) newKey = true
+      if (owners.has(s.person)) {
+        newKey = true
+        await looseCheck(s)
+      }
       continue
     }
     const policy = {
@@ -492,7 +532,7 @@ export async function verifyRelease(
     }
     const result = await verifySignature(s.signature, bytes, policy)
     if (result.status === 'valid') good.push({ person: s.person, key })
-    if (result.status === 'unsupported') unknown = result.reason
+    if (result.status === 'unsupported') note(result.reason)
   }
   // Row 4.
   if (!good.length) {
@@ -664,55 +704,99 @@ export async function verifyRelease(
       reason: 'The ownership policy needs a digest of the source tree, and the release has none.',
       ...base,
     }
-  /** The owners who approved the release. `covers`: see `signerAt`. */
-  const count = (covers?: (retained: string) => boolean): Set<string> => {
-    const approved = new Set<string>()
+  /**
+   * The owners who approved the release, and the shared keys (one device key, one person). `covers`: see `signerAt`.
+   *
+   * An ELIGIBLE owner is an owner of the policy of `T` that `release.signers` names, whose key log and named head
+   * the reader holds. Its good items are its good signatures with a key that is a device at the named head
+   * (`signerAt`). It is COMPLETE with a good item for each suite of the head and of the policy. Each good item of
+   * a complete owner takes part in the rule one device key, one person, also an item of a suite that the owner does
+   * not need. A key with items for two or more complete owners counts for none of them. Then each owner counts only
+   * with the items of the other keys. An owner who is not complete never takes part: its key counts for no other
+   * owner here, so one key still counts for one person at most. Keys are compared as key lines: each key has one
+   * line (`readPublicKey` refuses each other form). An owner whose key log or named head this reader does not have
+   * can be complete for a reader that has it: its good signatures (`good` and `loose`) can share a key with a
+   * complete owner. So they take part in that rule for the count, never for a sentence. Such a reader then never
+   * verifies a release that a reader with the log refuses: it gives `cannot-verify` (`unknown` is set). Work:
+   * (signers) x (signatures) calls of `signerAt`, then one pass for the shared keys.
+   */
+  const count = (covers?: (retained: string) => boolean) => {
+    type Item = (typeof good)[number]
+    const complete: { person: string; items: Item[]; suites: string[] }[] = []
+    const doubt: { person: string; key: string }[] = []
+    const unseen = (person: string) => {
+      for (const g of [...good, ...loose]) if (g.person === person) doubt.push(g)
+    }
     for (const { person, keylog } of release.signers) {
-      if (!policy.owners.includes(person) || approved.has(person)) continue
+      if (!policy.owners.includes(person)) continue
       const log = options.logs.get(person)
       if (!log) {
-        unknown = 'The reader does not have the key log of an owner.'
+        note('The reader does not have the key log of an owner.')
+        unseen(person)
         continue
       }
       const head = log.entries.find((e) => e.id === keylog)
       if (!head) {
-        unknown = 'The reader does not have the head of the key log that the release names.'
+        note('The reader does not have the head of the key log that the release names.')
+        unseen(person)
         continue
       }
+      const items = good.filter(
+        (g) => g.person === person && signerAt(log, keylog, g.key, id, covers).status === 'valid',
+      )
       // One good signature for each suite that the head or the policy requires, each from a device of that type
       // that is a device at the head that the release names.
-      const suites = new Set([...head.entry.suites, ...required])
-      const complete = [...suites].every((suite) =>
-        good.some(
-          (g) =>
-            g.person === person &&
-            g.key.startsWith(suite + ' ') &&
-            signerAt(log, keylog, g.key, id, covers).status === 'valid',
-        ),
-      )
-      if (complete) approved.add(person)
+      const suites = [...new Set([...head.entry.suites, ...required])]
+      if (suites.every((suite) => items.some((g) => g.key.startsWith(suite + ' '))))
+        complete.push({ person, items, suites })
     }
-    return approved
+    const sure = complete.flatMap((owner) => owner.items.map((g) => ({ person: g.person, key: g.key })))
+    const shared = sharedKeys(sure)
+    const lost = sharedKeys([...sure, ...doubt])
+    const approved = new Set<string>()
+    for (const { person, items, suites } of complete)
+      if (suites.every((suite) => items.some((g) => !lost.has(g.key) && g.key.startsWith(suite + ' '))))
+        approved.add(person)
+    return { approved, shared }
   }
-  let approved = count()
+  let { approved, shared } = count()
   // The releases after this one are read only when they can change the answer: when the count is too low with
-  // the rule of each kept ID alone. So a long list costs nothing for a release that needs no kept chain.
-  if (approved.size < policy.threshold && options.later !== undefined) {
+  // the rule of each kept ID alone, or when a good key has signatures for two or more named owners. A kept chain
+  // can make a second owner complete who shares a key with the first, and the rule one device key, one person then
+  // removes both. With no shared key a long list costs nothing for a release that needs no kept chain.
+  const named = new Set(release.signers.map((s) => s.person).filter((p) => policy.owners.includes(p)))
+  const maybeShared = sharedKeys(good.filter((g) => named.has(g.person))).size > 0
+  if ((approved.size < policy.threshold || maybeShared) && options.later !== undefined) {
     const chain = await chainAfter(id, release, options.later)
-    if (chain.size) approved = count((retained) => chain.has(retained))
+    if (chain.size) ({ approved, shared } = count((retained) => chain.has(retained)))
   }
+  // One device key, one person: a sentence for each shared key. They are warnings of each answer from here on.
+  const sharing = await sharedText(shared, 'owners')
+  const lead = (reason: string) => [...sharing, reason].join(' ')
   if (approved.size < policy.threshold) {
-    if (unknown) return { status: 'cannot-verify', reason: unknown, ...base }
-    return { status: 'invalid', reason: `${approved.size} of ${policy.threshold} owners approved it.`, ...base }
+    const counted = sharing.length ? { warnings: sharing } : {}
+    if (unknown) return { status: 'cannot-verify', reason: lead(unknown), ...base, ...counted }
+    return {
+      status: 'invalid',
+      reason: lead(`${approved.size} of ${policy.threshold} owners approved it.`),
+      ...base,
+      ...counted,
+    }
   }
   // This reader cannot check an attestation yet, so such a policy never gives `verified`.
   if (policy.requireAttested === true)
-    return { status: 'cannot-verify', reason: 'This reader cannot check that the keys are attested.', ...base }
+    return {
+      status: 'cannot-verify',
+      reason: 'This reader cannot check that the keys are attested.',
+      ...base,
+      ...(sharing.length ? { warnings: sharing } : {}),
+    }
   // Row 16: the warnings of the steps after the checkpoint up to T, then the follow warning of each step up to T,
-  // so that a chosen path shows at each check.
+  // so that a chosen path shows at each check, then the sentence of each shared key.
   const warnings = [
     ...steps.slice(c + 1, t + 1).flatMap((step) => step.warnings.filter((w) => !followOf(w))),
     ...steps.slice(0, t + 1).flatMap((step) => step.warnings.filter((w) => followOf(w))),
+    ...sharing,
   ]
   const verified = { status: 'verified' as const, ...base, policy, rotation: T.rotation, warnings }
   // A change of the next version that the reader cannot verify yet may start at or before this release. It does

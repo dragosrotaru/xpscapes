@@ -384,7 +384,7 @@ describe('a release of a branch with two owners', async () => {
 
   it('needs the suites that the policy requires, and the package and source that the reader holds', async () => {
     const both = [sign(a, aLaptop, bytes), sign(b, bKey, bytes)]
-    const pq = { ...policy, requiredSuites: ['ssh-mldsa44-ed25519@openssh.com'] }
+    const pq = { ...policy, requiredSuites: ['ssh-mldsa44-ed25519'] }
     expect((await verifyRelease(bytes, both, { logs, steps: firstSteps(pq) })).status).toBe('invalid')
     expect(
       (await verifyRelease(bytes, both, { logs, steps: firstSteps({ ...policy, requiredSuites: ['not-a-key-type'] }) }))

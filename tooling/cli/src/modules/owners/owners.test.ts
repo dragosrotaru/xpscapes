@@ -296,8 +296,8 @@ describe('the refusals of propose: each one signs nothing and writes nothing', (
     await refused(
       w,
       A,
-      ['owners', 'propose', '--add', B.id, '--require-suite', 'ssh-mldsa44-ed25519@openssh.com'],
-      'has no device of the type ssh-mldsa44-ed25519@openssh.com. They must add one first: xpscapes rotate --key <path>.',
+      ['owners', 'propose', '--add', B.id, '--require-suite', 'ssh-mldsa44-ed25519'],
+      'has no device of the type ssh-mldsa44-ed25519. They must add one first: xpscapes rotate --key <path>.',
     )
   })
 
@@ -536,13 +536,13 @@ describe('the refusals of join and approve', () => {
     // A program asks for a suite that B has no device of.
     const hybrid = await edited(w.root, file, (c) => ({
       ...c,
-      next: { ...c.next, requiredSuites: ['ssh-mldsa44-ed25519@openssh.com'] },
+      next: { ...c.next, requiredSuites: ['ssh-mldsa44-ed25519'] },
     }))
     await refused(
       w,
       B,
       ['owners', 'join', `releases/${hybrid}`],
-      'The next policy needs a signature of the type ssh-mldsa44-ed25519@openssh.com. Add a device of that type first: xpscapes rotate --key <path>.',
+      'The next policy needs a signature of the type ssh-mldsa44-ed25519. Add a device of that type first: xpscapes rotate --key <path>.',
     )
     rmSync(join(w.root, 'releases', hybrid))
     // A change for another branch.

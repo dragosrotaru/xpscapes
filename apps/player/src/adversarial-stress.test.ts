@@ -156,7 +156,7 @@ describe('Adversarial Security, Exploit & Performance Stress Suite', () => {
       next: [await commitment(paper.publicKey)],
       reveal: null,
       retain: [],
-      suites: ['sk-ssh-ed25519@openssh.com', 'ssh-mldsa44-ed25519@openssh.com'],
+      suites: ['sk-ssh-ed25519@openssh.com', 'ssh-mldsa44-ed25519'],
     })
     const verifiedLog = await verifyLog([
       {
@@ -172,7 +172,7 @@ describe('Adversarial Security, Exploit & Performance Stress Suite', () => {
       id: 'policy1:pq-owner',
       owners: [alice.person],
       threshold: 1,
-      requiredSuites: ['sk-ssh-ed25519@openssh.com', 'ssh-mldsa44-ed25519@openssh.com'],
+      requiredSuites: ['sk-ssh-ed25519@openssh.com', 'ssh-mldsa44-ed25519'],
     }
     const rel: Release = {
       v: 1,

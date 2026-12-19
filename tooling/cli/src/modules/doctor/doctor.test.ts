@@ -130,7 +130,7 @@ describe('xpscapes doctor: this computer', () => {
       ...GOOD,
       sshKeygen: { value: { path: '/opt/openssh/bin/ssh-keygen', version: 'OpenSSH_9.8p1' } },
     })
-    expect(find('ssh-keygen')[0]!.detail).toContain('Install OpenSSH 10.5.0 or later')
+    expect(find('ssh-keygen')[0]!.detail).toContain('Install OpenSSH 10.6.0 or later')
   })
 
   it('fails when there is no ssh-keygen and the computer holds an identity', async () => {

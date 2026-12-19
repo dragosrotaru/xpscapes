@@ -47,7 +47,7 @@ A release names each signer once. First the reader checks that each eligible sig
 
 If a named owner’s key history is missing, the reader can still check signatures against the public keys supplied with the release. Those signatures never add an approval. If a device also signed for that owner, the reader sets it aside until the missing history arrives. It reports confirmed sharing only when it can check both histories.
 
-The reader accepts one encoding for each key. P-256 hardware keys must use uncompressed points. Hybrid keys must use `ssh-mldsa44-ed25519`. A different spelling of the same key could otherwise count twice.
+The reader accepts one encoding for each key. Device and recovery key lines cannot include comments. The reader rejects Ed25519 points of small order, including in hybrid keys. P-256 hardware keys must use uncompressed points. Hybrid keys must use `ssh-mldsa44-ed25519`. A different spelling of the same key could otherwise count twice.
 
 The ownership examples include key histories that must fail. The checker compares the exact reason in each example, so an unrelated error cannot pass a refusal test.
 
