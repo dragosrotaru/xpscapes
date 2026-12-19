@@ -424,8 +424,29 @@ function driveCurve(amount: number): Float32Array<ArrayBuffer> {
   return curve
 }
 
+const DEFAULT_OFFLINE_SEED = 0x58505343
+
+/** Deterministic 32-bit PRNG (Mulberry32) used only by offline clip rendering for repeatable noise and reverb. */
+function seededRandom(seed: number): () => number {
+  let state = seed >>> 0
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0
+    let t = Math.imul(state ^ (state >>> 15), 1 | state)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+const OFFLINE_CLOCK: Clock = {
+  setTempo() {},
+  start() {},
+  pause() {},
+  stop() {},
+  seek() {},
+}
+
 /** A long, dark room sound: stone walls, a high ceiling and water. */
-function bathHouseImpulse(ctx: AudioContext): AudioBuffer {
+function bathHouseImpulse(ctx: BaseAudioContext, rng: () => number = Math.random): AudioBuffer {
   const seconds = 4.5
   const length = Math.floor(seconds * ctx.sampleRate)
   const buffer = ctx.createBuffer(2, length, ctx.sampleRate)
@@ -436,7 +457,7 @@ function bathHouseImpulse(ctx: AudioContext): AudioBuffer {
       const t = i / ctx.sampleRate
       // The high frequencies decay first, so the tail gets darker.
       const darkness = Math.min(0.93, 0.35 + t * 0.2)
-      smooth = smooth * darkness + (Math.random() * 2 - 1) * (1 - darkness)
+      smooth = smooth * darkness + (rng() * 2 - 1) * (1 - darkness)
       const onset = Math.min(1, t / 0.02)
       data[i] = smooth * onset * Math.exp(-t * 1.5)
     }
@@ -444,10 +465,10 @@ function bathHouseImpulse(ctx: AudioContext): AudioBuffer {
   return buffer
 }
 
-function noiseBuffer(ctx: AudioContext): AudioBuffer {
+function noiseBuffer(ctx: BaseAudioContext, rng: () => number = Math.random): AudioBuffer {
   const buffer = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate)
   const data = buffer.getChannelData(0)
-  for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
+  for (let i = 0; i < data.length; i++) data[i] = rng() * 2 - 1
   return buffer
 }
 
@@ -477,8 +498,16 @@ type Strip = { input: GainNode; pan: StereoPannerNode; dry: GainNode; ducked: Ga
 type Riser = { source: AudioBufferSourceNode; gain: GainNode }
 type Pad = { oscillators: OscillatorNode[]; degrees: number[]; gain: GainNode; lfo: OscillatorNode }
 
-export class Engine {
-  readonly ctx: AudioContext
+export type OfflineEngineOptions = {
+  /** PRNG seed for deterministic noise and bathhouse reverb impulse. */
+  seed?: number
+  /** Starts the background pad oscillator at `t = 0` when true (default true). */
+  pad?: boolean
+}
+
+export class Engine<C extends BaseAudioContext = AudioContext> {
+  readonly ctx: C
+  private readonly rng: () => number
   private readonly clock: Clock
   private readonly noise: AudioBuffer
   private readonly trackGain = new Map<Track | 'pad', GainNode>()
@@ -512,10 +541,17 @@ export class Engine {
   private paused = false
   private step = 0
 
-  private constructor(ctx: AudioContext, sound: Sound, onTick: (tick: Tick) => void, useWorklet: boolean) {
+  private constructor(
+    ctx: C,
+    sound: Sound,
+    onTick: (tick: Tick) => void,
+    useWorklet: boolean,
+    options?: { clock?: Clock; rng?: () => number; immediateSound?: boolean },
+  ) {
     this.ctx = ctx
+    this.rng = options?.rng ?? Math.random
     this.sound = sound
-    this.noise = noiseBuffer(ctx)
+    this.noise = noiseBuffer(ctx, this.rng)
     this.kit = { noise: this.noise, lines: new Map(), name: '' }
 
     // Main path: mix -> rise filter -> filter -> drive -> compressor -> volume -> speakers.
@@ -564,7 +600,7 @@ export class Engine {
 
     const reverb = ctx.createConvolver()
     this.reverb = reverb
-    reverb.buffer = bathHouseImpulse(ctx)
+    reverb.buffer = bathHouseImpulse(ctx, this.rng)
     this.reverbReturn = ctx.createGain()
     reverb.connect(this.reverbReturn).connect(this.pump)
 
@@ -597,17 +633,32 @@ export class Engine {
       onTick(tick)
     }
 
-    let clock: Clock | undefined
-    if (useWorklet) {
+    let clock: Clock | undefined = options?.clock
+    if (!clock && useWorklet) {
       try {
-        clock = workletClock(ctx, handleTick)
+        clock = workletClock(ctx as unknown as AudioContext, handleTick)
       } catch {
         clock = undefined
       }
     }
-    this.clock = clock ?? timerClock(ctx, handleTick)
+    this.clock = clock ?? timerClock(ctx as unknown as AudioContext, handleTick)
 
-    this.setSound(sound)
+    this.setSound(sound, this.ctx.currentTime, options?.immediateSound ?? false)
+  }
+
+  /**
+   * Creates a deterministic offline engine bound to an `OfflineAudioContext` (or any `BaseAudioContext`).
+   * Uses a seeded PRNG for noise/reverb, skips live worklet/timer clocks, and sets initial parameters at `t = 0`.
+   */
+  static createOffline<T extends BaseAudioContext>(ctx: T, sound: Sound, options?: OfflineEngineOptions): Engine<T> {
+    const engine = new Engine(ctx, sound, () => {}, false, {
+      clock: OFFLINE_CLOCK,
+      rng: seededRandom(options?.seed ?? DEFAULT_OFFLINE_SEED),
+      immediateSound: true,
+    })
+    engine.running = true
+    if (options?.pad !== false) engine.startPad(0)
+    return engine
   }
 
   /** Must run from a click or a key press: the browser refuses sound before one. */
@@ -637,30 +688,38 @@ export class Engine {
   }
 
   /** Applies each control. Safe to call on each move of a slider. */
-  setSound(sound: Sound): void {
+  setSound(sound: Sound, time = this.ctx.currentTime, immediate = false): void {
     this.sound = sound
-    const now = this.ctx.currentTime
+    const now = time
     const glide = 0.03
-    this.filter.frequency.setTargetAtTime(80 * 250 ** sound.filter, now, glide)
-    this.filter.Q.setTargetAtTime(0.7 + (1 - sound.filter) * 7, now, glide)
+    const apply = (param: AudioParam, value: number, tau: number): void => {
+      if (immediate) {
+        if (now === 0) param.value = value
+        param.setValueAtTime(value, now)
+      } else {
+        param.setTargetAtTime(value, now, tau)
+      }
+    }
+    apply(this.filter.frequency, 80 * 250 ** sound.filter, glide)
+    apply(this.filter.Q, 0.7 + (1 - sound.filter) * 7, glide)
     if (sound.drive !== this.appliedDrive) {
       this.drive.curve = driveCurve(sound.drive)
       this.appliedDrive = sound.drive
     }
-    this.master.gain.setTargetAtTime(sound.volume, now, glide)
-    this.reverbReturn.gain.setTargetAtTime(sound.reverb * 1.3, now, glide)
-    this.echoReturn.gain.setTargetAtTime(sound.echo * 0.9, now, glide)
-    this.echoFeedback.gain.setTargetAtTime(0.3 + sound.echo * 0.35, now, glide)
+    apply(this.master.gain, sound.volume, glide)
+    apply(this.reverbReturn.gain, sound.reverb * 1.3, glide)
+    apply(this.echoReturn.gain, sound.echo * 0.9, glide)
+    apply(this.echoFeedback.gain, 0.3 + sound.echo * 0.35, glide)
     // A dotted 8th note.
-    this.echo.delayTime.setTargetAtTime((60 / sound.bpm) * 0.75, now, 0.2)
+    apply(this.echo.delayTime, (60 / sound.bpm) * 0.75, 0.2)
     for (const [track, gain] of this.trackGain) {
       const level = track === 'pad' ? sound.pad * 0.5 : sound.mutes[track] ? 0 : sound.levels[track]
-      gain.gain.setTargetAtTime(level, now, glide)
+      apply(gain.gain, level, glide)
     }
     if (this.pad) {
       this.pad.oscillators.forEach((oscillator, i) => {
         const degree = this.pad!.degrees[i] ?? 0
-        oscillator.frequency.setTargetAtTime(this.hz(PAD_OCTAVE_MIDI, degree), now, 0.3)
+        apply(oscillator.frequency, this.hz(PAD_OCTAVE_MIDI, degree), 0.3)
       })
     }
     this.clock.setTempo(sound.bpm, sound.swing)
@@ -706,10 +765,12 @@ export class Engine {
   start(): void {
     this.running = true
     this.paused = false
-    try {
-      void Promise.resolve(this.ctx.resume()).catch(() => undefined)
-    } catch {
-      // Ignore resume errors on constrained contexts.
+    if ('resume' in this.ctx && typeof this.ctx.resume === 'function') {
+      try {
+        void Promise.resolve(this.ctx.resume()).catch(() => undefined)
+      } catch {
+        // Ignore resume errors on constrained contexts.
+      }
     }
     this.clock.setTempo(this.sound.bpm, this.sound.swing)
     this.clock.start(this.step)
@@ -819,7 +880,9 @@ export class Engine {
 
   /** The wall-clock time (see `wallNow`) at which a sound scheduled for audio time `time` leaves the Mac. */
   toWall(time: number): number {
-    return wallNow() + (time - this.ctx.currentTime + (this.ctx.outputLatency || 0)) * 1000
+    const latency =
+      'outputLatency' in this.ctx && typeof this.ctx.outputLatency === 'number' ? this.ctx.outputLatency : 0
+    return wallNow() + (time - this.ctx.currentTime + latency) * 1000
   }
 
   levels(): Levels {
@@ -863,9 +926,9 @@ export class Engine {
   }
 
   /** The fader reaches sounding notes independently of the note scheduler. */
-  setTrim(name: string, value: number): void {
+  setTrim(name: string, value: number, time = this.ctx.currentTime): void {
     const gain = this.strip(name).input.gain
-    gain.setTargetAtTime(Math.min(1, Math.max(0, value)), this.ctx.currentTime, 0.012)
+    gain.setTargetAtTime(Math.min(1, Math.max(0, value)), time, 0.012)
   }
 
   /** Sets the mixer strip of one instrument of the band. `pump` is how much of it gets quiet on each kick. */
@@ -931,7 +994,7 @@ export class Engine {
     }
     const voice = { source, amp, choke: options.choke }
     this.playing.add(voice)
-    source.addEventListener('ended', () => {
+    source.addEventListener?.('ended', () => {
       this.playing.delete(voice)
       amp.disconnect()
     })
@@ -990,7 +1053,7 @@ export class Engine {
   private noiseSource(time: number, seconds: number): AudioBufferSourceNode {
     const source = this.ctx.createBufferSource()
     source.buffer = this.noise
-    source.start(time, Math.random(), seconds)
+    source.start(time, this.rng(), seconds)
     return source
   }
 
@@ -1143,10 +1206,9 @@ export class Engine {
   }
 
   /** A slow chord that plays while the transport runs: the air of the room. */
-  private startPad(): void {
+  private startPad(now = this.ctx.currentTime): void {
     if (this.pad || this.synthMuted) return
     const { ctx } = this
-    const now = ctx.currentTime
     const tone = ctx.createBiquadFilter()
     tone.type = 'lowpass'
     tone.frequency.value = 520
@@ -1156,7 +1218,7 @@ export class Engine {
     const lfoDepth = ctx.createGain()
     lfoDepth.gain.value = 260
     lfo.connect(lfoDepth).connect(tone.frequency)
-    lfo.start()
+    lfo.start(now)
     const gain = ctx.createGain()
     gain.gain.setValueAtTime(0, now)
     gain.gain.linearRampToValueAtTime(0.16, now + 2.5)
@@ -1170,7 +1232,7 @@ export class Engine {
         oscillator.frequency.value = this.hz(PAD_OCTAVE_MIDI, degree)
         oscillator.detune.value = cents
         oscillator.connect(tone)
-        oscillator.start()
+        oscillator.start(now)
         oscillators.push(oscillator)
         degrees.push(degree)
       }

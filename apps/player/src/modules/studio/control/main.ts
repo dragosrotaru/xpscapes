@@ -52,6 +52,7 @@ import {
 import { VisualDriver } from '../../visual/driver.ts'
 import { runPicture } from '../../visual/picture.ts'
 import { rollDrum, rollNotes } from './dice.ts'
+import { createExportDialog } from './export-dialog.ts'
 import { canFullScreen, isFullScreen, toggleFullScreen } from './fullscreen.ts'
 import { button, el } from './ui.ts'
 
@@ -551,7 +552,25 @@ export async function start(source: ContentSource): Promise<void> {
     paintScrubber()
   }
 
-  const transport = el('div', 'transport', rewindButton, playButton, scrubber, riseButton, controls.transport)
+  const exportDialog = createExportDialog({
+    env,
+    hasPicture: () => surface.picture,
+    getStartStep: () => transportState.step,
+    getTotalBars: songTotalBars,
+  })
+  const exportAudioButton = button('Export', 'export-open', 'Export deterministic MP4 clip or lossless WAV audio', () =>
+    exportDialog.open(),
+  )
+  const transport = el(
+    'div',
+    'transport',
+    rewindButton,
+    playButton,
+    scrubber,
+    riseButton,
+    exportAudioButton,
+    controls.transport,
+  )
   const slots = el('div', 'slots')
   const slotButtons = new Map<number, HTMLButtonElement>()
   function syncSlots() {
@@ -1184,6 +1203,12 @@ export async function start(source: ContentSource): Promise<void> {
     () => void toggleFullScreen(previewBox),
   )
   fullScreenButton.classList.toggle('hidden', !fullScreenSupported)
+  const exportButton = button(
+    'Export',
+    'choice export-open',
+    'Export deterministic MP4 clip or lossless WAV audio',
+    () => exportDialog.open(),
+  )
 
   let previewIdleTimer = 0
   function clearPreviewIdle(): void {
@@ -1266,7 +1291,7 @@ export async function start(source: ContentSource): Promise<void> {
     previewBox,
     sceneBox,
     paletteBox,
-    el('div', 'choices', strobeButton, blackoutButton, fullScreenButton),
+    el('div', 'choices', strobeButton, blackoutButton, fullScreenButton, exportButton),
   )
   // ------------------------------------------------------------------ code
 
@@ -1752,7 +1777,7 @@ export async function start(source: ContentSource): Promise<void> {
   const help = el('footer', 'help')
   const side = el('div', 'side monitor', picture, ...(dmxPanel ? [dmxPanel.node] : []), controls.rails)
   const main = el('main', '', el('div', 'side', sequencer, controls.node, midiPanel.node, code), side)
-  app.append(header, faultBox, livePanel.node, main, help, remoteBox)
+  app.append(header, faultBox, livePanel.node, main, help, remoteBox, exportDialog.node)
   if (env.viewer) {
     code.remove()
     tv.remove()
@@ -1767,6 +1792,7 @@ export async function start(source: ContentSource): Promise<void> {
     playButton.classList.toggle('hidden', !clock)
     scrubber.classList.toggle('hidden', !clock)
     riseButton.classList.toggle('hidden', !audio && !liveAudioActive)
+    exportAudioButton.classList.toggle('hidden', visual || !audio)
     slots.classList.toggle('hidden', !available.length)
     samples.classList.toggle('hidden', !hasSamples)
     sequencer.classList.toggle('hidden', !tracks.length && !band.length && !hasSamples)
@@ -1840,6 +1866,7 @@ export async function start(source: ContentSource): Promise<void> {
   }, COMPUTED_SHOWS_EVERY_MS)
 
   window.addEventListener('keydown', (event) => {
+    if (exportDialog.isOpen()) return
     if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return
     if (event.key === 'Escape' && midiPanel.isLearning()) {
       event.preventDefault()
@@ -1897,6 +1924,7 @@ export async function start(source: ContentSource): Promise<void> {
     }
   })
   window.addEventListener('keyup', (event) => {
+    if (exportDialog.isOpen()) return
     if ((event.key === 's' || event.key === 'S') && fx.strobe) setFx({ strobe: false })
     if (event.key === 'r' || event.key === 'R') setRise(false)
   })
@@ -1955,6 +1983,7 @@ export async function start(source: ContentSource): Promise<void> {
   window.addEventListener('pagehide', () => {
     clearPreviewIdle()
     void syncWakeLock(false)
+    exportDialog.dispose()
     audioInput.dispose()
     midiPanel.dispose()
     if (dmxSender) {
