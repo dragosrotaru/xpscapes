@@ -17,7 +17,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -340,6 +340,9 @@ async function treeCase(spec: Spec): Promise<TreeCase> {
 
 const HOME = mkdtempSync(join(tmpdir(), 'tree1-vectors-'))
 const DATE = '@1700000000 +0000'
+const GIT_LIMIT_MS = 120000
+const PIPE_INPUT_MAX = 64 * 1024
+let inputs = 0
 
 function git(dir: string, args: string[], input?: Uint8Array, extra: Record<string, string> = {}): Buffer {
   const env = {
@@ -371,10 +374,38 @@ function git(dir: string, args: string[], input?: Uint8Array, extra: Record<stri
     'log.showSignature=false',
   ])
     pre.push('-c', c)
-  const run = spawnSync('git', [...pre, '-C', dir, ...args], { env, input, maxBuffer: 1 << 28 })
-  if (run.error) throw run.error
-  if (run.status !== 0) fail('git ' + args.join(' ') + ' failed: ' + run.stderr.toString())
-  return run.stdout
+  // An input larger than 64 KiB goes to Git from a file, not through a pipe: a synchronous write of many MiB into
+  // the pipe of Git once waited without end, with Git idle. The bytes and the arguments stay the same.
+  const inputFile = input && input.length > PIPE_INPUT_MAX ? join(HOME, 'git-input-' + String(++inputs)) : undefined
+  let fd: number | undefined
+  try {
+    if (inputFile) {
+      writeFileSync(inputFile, input!)
+      fd = openSync(inputFile, 'r')
+    }
+    const run = spawnSync('git', [...pre, '-C', dir, ...args], {
+      env,
+      maxBuffer: 1 << 28,
+      // A Git that stops ends the tool with an error; it does not wait without end.
+      timeout: GIT_LIMIT_MS,
+      killSignal: 'SIGKILL',
+      ...(fd === undefined ? { input } : { stdio: [fd, 'pipe', 'pipe'] }),
+    })
+    if ((run.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT')
+      fail(
+        'git ' +
+          (args.find((a, i) => !a.startsWith('-') && args[i - 1] !== '-c') ?? '') +
+          ': no answer in ' +
+          String(GIT_LIMIT_MS / 1000) +
+          ' s (the time limit ended it)',
+      )
+    if (run.error) throw run.error
+    if (run.status !== 0) fail('git ' + args.join(' ') + ' failed: ' + run.stderr.toString())
+    return run.stdout
+  } finally {
+    if (fd !== undefined) closeSync(fd)
+    if (inputFile) rmSync(inputFile, { force: true })
+  }
 }
 
 type Blob = { mode: string; path: Uint8Array; blob: Uint8Array }
