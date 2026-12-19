@@ -52,6 +52,7 @@ import {
 import { VisualDriver } from '../../visual/driver.ts'
 import { runPicture } from '../../visual/picture.ts'
 import { rollDrum, rollNotes } from './dice.ts'
+import { canFullScreen, isFullScreen, toggleFullScreen } from './fullscreen.ts'
 import { button, el } from './ui.ts'
 
 /**
@@ -78,6 +79,7 @@ const TV_NOT_LINKED =
 const CODE_APPLIES_AFTER_MS = 250
 /** A control that a form computes shows its value this often. */
 const COMPUTED_SHOWS_EVERY_MS = 150
+const POINTER_HIDES_MS = 2000
 const ENTRY_NAME = /^[a-z0-9][a-z0-9_-]*(\/[a-z0-9][a-z0-9_-]*)*$/
 
 const app = document.querySelector<HTMLDivElement>('#app')!
@@ -1091,6 +1093,12 @@ export async function start(source: ContentSource): Promise<void> {
   const preview = el('canvas', 'preview')
   const previewFault = el('div', 'preview-fault')
   const previewPausedBadge = el('div', 'preview-paused hidden', 'Preview paused · outputs live')
+  const previewBox = el('div', 'preview-box', preview, previewFault, previewPausedBadge)
+  const fullScreenSupported = canFullScreen(previewBox)
+  preview.title = fullScreenSupported ? 'Double-click or press F for full screen' : ''
+  preview.addEventListener('dblclick', () => {
+    void toggleFullScreen(previewBox)
+  })
 
   function nextScene(): void {
     const scenes = surface.scenes
@@ -1169,14 +1177,96 @@ export async function start(source: ContentSource): Promise<void> {
     strobeButton.addEventListener(name, () => fx.strobe && setFx({ strobe: false }))
   }
 
+  const fullScreenButton = button(
+    'Full screen',
+    'choice',
+    'Toggle full-screen picture (key F or double-click)',
+    () => void toggleFullScreen(previewBox),
+  )
+  fullScreenButton.classList.toggle('hidden', !fullScreenSupported)
+
+  let previewIdleTimer = 0
+  function clearPreviewIdle(): void {
+    clearTimeout(previewIdleTimer)
+    previewIdleTimer = 0
+    previewBox.classList.remove('idle')
+  }
+  function schedulePreviewIdle(): void {
+    clearTimeout(previewIdleTimer)
+    previewIdleTimer = window.setTimeout(() => {
+      if (isFullScreen(previewBox)) previewBox.classList.add('idle')
+    }, POINTER_HIDES_MS)
+  }
+  previewBox.addEventListener('pointermove', () => {
+    if (!isFullScreen(previewBox)) return
+    previewBox.classList.remove('idle')
+    schedulePreviewIdle()
+  })
+
+  // Keeps the display on while the preview is full screen. The browser drops the lock when the window hides.
+  let wakeLock: WakeLockSentinel | null = null
+  let wakeLockWanted = false
+  async function syncWakeLock(active: boolean): Promise<void> {
+    wakeLockWanted = active
+    if (!active) {
+      const sentinel = wakeLock
+      wakeLock = null
+      try {
+        await sentinel?.release()
+      } catch {
+        // The browser already released the lock.
+      }
+      return
+    }
+    if ((wakeLock && !wakeLock.released) || document.visibilityState !== 'visible') return
+    try {
+      const sentinel = await navigator.wakeLock?.request('screen')
+      if (!sentinel) return
+      if (!wakeLockWanted) {
+        await sentinel.release().catch(() => {})
+        return
+      }
+      wakeLock = sentinel
+      sentinel.addEventListener(
+        'release',
+        () => {
+          if (wakeLock === sentinel) wakeLock = null
+        },
+        { once: true },
+      )
+    } catch {
+      // The lock is refused on battery saver or unsupported browsers. The picture works without it.
+    }
+  }
+
+  function syncFullScreen(): void {
+    const active = isFullScreen(previewBox)
+    fullScreenButton.classList.toggle('on', active)
+    fullScreenButton.textContent = active ? 'Exit full screen' : 'Full screen'
+    preview.title = active
+      ? 'Double-click or press F to exit full screen'
+      : fullScreenSupported
+        ? 'Double-click or press F for full screen'
+        : ''
+    if (!active) clearPreviewIdle()
+    else schedulePreviewIdle()
+    void syncWakeLock(active)
+  }
+
+  document.addEventListener('fullscreenchange', syncFullScreen)
+  document.addEventListener('webkitfullscreenchange', syncFullScreen)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && isFullScreen(previewBox)) void syncWakeLock(true)
+  })
+
   const picture = el(
     'section',
     'visuals panel',
     el('h2', '', 'Picture'),
-    el('div', 'preview-box', preview, previewFault, previewPausedBadge),
+    previewBox,
     sceneBox,
     paletteBox,
-    el('div', 'choices', strobeButton, blackoutButton),
+    el('div', 'choices', strobeButton, blackoutButton, fullScreenButton),
   )
   // ------------------------------------------------------------------ code
 
@@ -1708,6 +1798,7 @@ export async function start(source: ContentSource): Promise<void> {
       clock ? 'Space · play or pause     Home / 0 · rewind' : '',
       surface.scenes.length ? '1–9 · scene' : '',
       visual ? 'B · blackout     S · hold for strobe' : '',
+      visual && fullScreenSupported ? 'F · full screen' : '',
       audio || liveAudioActive ? 'R · hold for rise' : '',
       'T · tap     Shift+T · downbeat     M · MIDI learn',
     ]
@@ -1791,6 +1882,11 @@ export async function start(source: ContentSource): Promise<void> {
       setFx({ blackout: !fx.blackout })
     } else if (surface.picture && (event.key === 's' || event.key === 'S')) {
       setFx({ strobe: true })
+    } else if (surface.picture && (event.key === 'f' || event.key === 'F')) {
+      if (isFullScreen(previewBox) || canFullScreen(previewBox)) {
+        event.preventDefault()
+        void toggleFullScreen(previewBox)
+      }
     } else if ((surface.audio || liveAudioActive) && (event.key === 'r' || event.key === 'R')) {
       setRise(true)
     } else if (event.key === 't' || event.key === 'T') {
@@ -1857,6 +1953,8 @@ export async function start(source: ContentSource): Promise<void> {
 
   // Clean up hardware streams and notify output windows when the control window closes.
   window.addEventListener('pagehide', () => {
+    clearPreviewIdle()
+    void syncWakeLock(false)
     audioInput.dispose()
     midiPanel.dispose()
     if (dmxSender) {
