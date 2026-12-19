@@ -1,7 +1,13 @@
 import { parseIsoMs } from '../../../lib/iso.ts'
 import { keyLine, signerAt, type LogState } from '../../identity/_domain/keylog.ts'
 import { decodeRecord, encodeRecord, hex, recordId, type Value } from './record.ts'
-import { KEY_TYPES, readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '../../identity/_domain/sshsig.ts'
+import {
+  KEY_TYPES,
+  readPublicKey,
+  signatureForm,
+  verifySignature,
+  XPSCAPES_APPLICATION,
+} from '../../identity/_domain/sshsig.ts'
 import { MAX_POLICY_SUITES } from './policy.ts'
 import { MAX_RELEASE_BYTES, MAX_RELEASE_SIGNATURES } from './release.ts'
 import { sharedKeys, sharedText } from './shared.ts'
@@ -83,8 +89,6 @@ export type CheckpointSignature = { person: string; keylog: string; key: string;
 
 const KEYLOG_ID = /^keylog1:[0-9a-f]{64}$/
 const STATEMENT_ID = /^stmt1:[0-9a-f]{64}$/
-/** The armor of `ssh-keygen -Y sign`: base64 lines between the two marks. */
-const ARMOR = /^-----BEGIN SSH SIGNATURE-----\n[A-Za-z0-9+/=\n]+-----END SSH SIGNATURE-----\n?$/
 
 const enc = new TextEncoder()
 
@@ -239,7 +243,7 @@ function keyForm(value: unknown): value is string {
 }
 
 /** The form of one signature item: the four fields, each a text in its form and within its limit. */
-function signatureForm(value: unknown): value is CheckpointSignature {
+function itemForm(value: unknown): value is CheckpointSignature {
   if (!record(value) || Object.keys(value).length !== 4) return false
   const { person, keylog, key, signature } = value
   return (
@@ -250,7 +254,7 @@ function signatureForm(value: unknown): value is CheckpointSignature {
     keyForm(key) &&
     typeof signature === 'string' &&
     signature.length <= MAX_CHECKPOINT_TEXT &&
-    ARMOR.test(signature)
+    signatureForm(signature)
   )
 }
 
@@ -341,7 +345,7 @@ export async function verifyCheckpoint(
     return refuse('The checkpoint record is too large.')
   if (!Array.isArray(signatures) || signatures.length > MAX_CHECKPOINT_SIGNATURES)
     return refuse('The checkpoint has too many signatures.')
-  if (!signatures.every(signatureForm)) return refuse(SIGNATURE_FORM)
+  if (!signatures.every(itemForm)) return refuse(SIGNATURE_FORM)
   const required = options.requiredSuites ?? []
   if (
     !Array.isArray(required) ||

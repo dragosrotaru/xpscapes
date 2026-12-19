@@ -3,7 +3,14 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { XPSCAPES_APPLICATION, hasMlDsa, readPublicKey, verifySignature } from '../../../deps.ts'
+import {
+  SIGNER_FORM_TEXT,
+  XPSCAPES_APPLICATION,
+  hasMlDsa,
+  readPublicKey,
+  signatureForm,
+  verifySignature,
+} from '../../../deps.ts'
 import { start } from '../../../main.ts'
 import { makeScape, testEnv, type TestEnv } from '../../../testing.ts'
 import { utf8 } from '../../shared/_domain/bytes.ts'
@@ -26,6 +33,18 @@ const mlDsa = await hasMlDsa()
 /** A stand-in for ssh-keygen is a Node program. Its first line names this Node, which needs a path with no space. */
 const canStandIn = process.platform !== 'win32' && !/\s/.test(process.execPath)
 
+/** The shared signature vectors: each reader of the protocol runs them. */
+type Vector = { name: string; publicKey: string; namespace: string; message: string; signature: string }
+type Forms = {
+  canonical: { name: string; from: string; input: string; output: string }[]
+  notCanonical: { name: string; input: string }[]
+}
+const vectors = JSON.parse(
+  readFileSync(new URL('../../../../../../packages/protocol/test-vectors/sshsig-v1.json', import.meta.url), 'utf8'),
+) as { vectors: Vector[]; forms: Forms }
+const vector = (name: string) => vectors.vectors.find((v) => v.name === name)!
+const fromBase64 = (base64: string) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
+
 let t: TestEnv
 let real: Env
 /** The scratch folder of the signer in a test: `$TMPDIR` of the test, so that the test sees only its own folders. */
@@ -47,7 +66,8 @@ function makeKey(name: string, type: string): KeyFile {
 
 /**
  * Writes a stand-in for ssh-keygen. It writes its process ID and the message path to `$STAND_IN_NOTE`. Then it
- * signs (`sign`), fails (`fail`) or waits for a stop (`wait`), as `$STAND_IN` says.
+ * signs (`sign`: it writes the bytes of the file `$STAND_IN_TEXT` as the signature), fails (`fail`) or waits for a
+ * stop (`wait`), as `$STAND_IN` says.
  */
 function standIn(): string {
   const path = join(t.dir, 'stand-in-keygen')
@@ -56,7 +76,8 @@ function standIn(): string {
     "const { writeFileSync } = require('node:fs')",
     'const message = process.argv.at(-1)',
     'writeFileSync(process.env.STAND_IN_NOTE, JSON.stringify({ pid: process.pid, message }))',
-    "if (process.env.STAND_IN === 'sign') writeFileSync(message + '.sig', 'stand-in signature')",
+    "const { readFileSync } = require('node:fs')",
+    "if (process.env.STAND_IN === 'sign') writeFileSync(message + '.sig', readFileSync(process.env.STAND_IN_TEXT))",
     "else if (process.env.STAND_IN === 'fail') { process.stderr.write('no key here\\n'); process.exitCode = 1 }",
     'else setTimeout(() => {}, 60_000)',
     '',
@@ -65,6 +86,12 @@ function standIn(): string {
   return path
 }
 const note = () => join(t.dir, 'stand-in.json')
+/** The file whose bytes the stand-in writes as its signature. */
+function standInText(signature: string): string {
+  const path = join(t.dir, 'stand-in.sig')
+  writeFileSync(path, signature)
+  return path
+}
 const readNote = () => JSON.parse(readFileSync(note(), 'utf8')) as { pid: number; message: string }
 const listeners = () =>
   process.listenerCount('SIGHUP') + process.listenerCount('SIGINT') + process.listenerCount('SIGTERM')
@@ -120,11 +147,18 @@ describe('the ssh-keygen signer', () => {
   })
 
   it.runIf(canStandIn)('works in a scratch folder in $TMPDIR, removes it and leaves no signal handler', async () => {
-    const vars = { PATH: '', XPSCAPES_SSH_KEYGEN: standIn(), TMPDIR: scratch, STAND_IN_NOTE: note() }
+    const ed = vector('ed25519: good')
+    const vars = {
+      PATH: '',
+      XPSCAPES_SSH_KEYGEN: standIn(),
+      TMPDIR: scratch,
+      STAND_IN_NOTE: note(),
+      STAND_IN_TEXT: standInText(ed.signature),
+    }
     const before = listeners()
     const key = t.software('one')
     const signer = sshKeygenSigner({ vars: { ...vars, STAND_IN: 'sign' }, terminal: false, io: t.io })
-    await expect(signer.sign(key, 'xpscapes-release@1', utf8('x'))).resolves.toBe('stand-in signature')
+    await expect(signer.sign(key, 'xpscapes-release@1', utf8('x'))).resolves.toBe(ed.signature)
     const { message } = readNote()
     expect(message.startsWith(join(scratch, 'xpscapes-sign-'))).toBe(true)
     expect(readdirSync(scratch)).toEqual([])
@@ -231,5 +265,110 @@ describe('the whole way with real key files', () => {
     expect(signed.complete).toBe(true)
     expect(await start(['verify', signed.package, '--proof', signed.proof, '--json'], { ...real, cwd: root })).toBe(0)
     expect(JSON.parse(t.takeOut())).toMatchObject({ status: 'verified', release: signed.release })
+  })
+})
+
+/** A key file of the public key of a vector. The stand-in signs; no private key is used. */
+function vectorKey(v: Vector): KeyFile {
+  const path = join(t.dir, 'keys', 'vector')
+  mkdirSync(join(t.dir, 'keys'), { recursive: true })
+  writeFileSync(path + '.pub', v.publicKey + '\n')
+  return { ...readKeyFile(path + '.pub'), path }
+}
+
+/** The real signer with the stand-in for ssh-keygen, which writes `signature`. */
+const standInSigner = (signature: string) =>
+  sshKeygenSigner({
+    vars: {
+      PATH: '',
+      XPSCAPES_SSH_KEYGEN: standIn(),
+      TMPDIR: scratch,
+      STAND_IN_NOTE: note(),
+      STAND_IN: 'sign',
+      STAND_IN_TEXT: standInText(signature),
+    },
+    // A hardware key signs only at a terminal. The stand-in asks for nothing.
+    terminal: true,
+    io: t.io,
+  })
+
+/** What `ssh-keygen -Y verify` says about a signature of `message` by the key of `pub`. */
+function opensshVerify(pub: string, namespace: string, message: Uint8Array, signature: string): string {
+  const dir = join(t.dir, 'verify')
+  mkdirSync(dir, { recursive: true })
+  const signers = join(dir, 'allowed')
+  const sig = join(dir, 'message.sig')
+  writeFileSync(signers, `person ${readFileSync(pub, 'utf8').trim()}\n`)
+  writeFileSync(sig, signature)
+  try {
+    return execFileSync('ssh-keygen', ['-Y', 'verify', '-f', signers, '-I', 'person', '-n', namespace, '-s', sig], {
+      input: message,
+      encoding: 'utf8',
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+  } catch (error) {
+    return String((error as { stdout?: string }).stdout ?? error)
+  }
+}
+
+describe('the one form of a signature that this computer makes', () => {
+  it.runIf(canStandIn)('keeps the one form of what ssh-keygen wrote: CR LF, one long line, a high s', async () => {
+    const names = vectors.forms.canonical.map((c) => `${c.from} / ${c.name}`)
+    for (const need of ['CR LF', 'one long line', 'no final LF', 'a high s', 'an extra zero byte'])
+      expect(
+        names.some((name) => name.endsWith(need)),
+        need,
+      ).toBe(true)
+    for (const c of vectors.forms.canonical) {
+      const v = vector(c.from)
+      // A text that is not in the one form gets the one text from a reader.
+      expect(signatureForm(c.input), c.name).toBe(false)
+      const signature = await standInSigner(c.input).sign(vectorKey(v), v.namespace, fromBase64(v.message))
+      expect(signature, `${c.from} / ${c.name}`).toBe(c.output)
+      expect(signatureForm(signature)).toBe(true)
+      expect(readdirSync(scratch)).toEqual([])
+      // The checked signature is the one that the command stores.
+      if (c.from.startsWith('mldsa44') && !mlDsa) continue
+      const checked = await signChecked(standInSigner(c.input), vectorKey(v), v.namespace, fromBase64(v.message))
+      expect(checked).toBe(c.output)
+    }
+  })
+
+  it.runIf(canStandIn)('refuses a text that is not a signature in a known form, and removes its folder', async () => {
+    const v = vector('ed25519: good')
+    for (const c of vectors.forms.notCanonical) {
+      await expect(
+        standInSigner(c.input).sign(vectorKey(v), v.namespace, fromBase64(v.message)),
+        c.name,
+      ).rejects.toThrow(SIGNER_FORM_TEXT)
+      expect(readdirSync(scratch)).toEqual([])
+    }
+  })
+
+  it.runIf(hasSsh)('stores the one form of a real ssh-keygen signature, and ssh-keygen still says Good', async () => {
+    const namespace = 'xpscapes-release@1'
+    const message = utf8('a release')
+    const ed = makeKey('throwaway', 'ed25519')
+    const signature = await signChecked(real.signer, ed, namespace, message)
+    expect(signatureForm(signature)).toBe(true)
+    expect(opensshVerify(ed.path + '.pub', namespace, message, signature)).toMatch(
+      /^Good "xpscapes-release@1" signature/,
+    )
+    // A software P-256 key is not an allowed key type, but ssh-keygen gives about half of its signatures a high s.
+    // The signer writes each of them with a low s, and ssh-keygen still accepts it.
+    const path = join(t.dir, 'keys', 'p256')
+    execFileSync('ssh-keygen', ['-q', '-t', 'ecdsa', '-b', '256', '-N', '', '-C', 'test', '-f', path])
+    const p256: KeyFile = {
+      path,
+      line: readFileSync(path + '.pub', 'utf8').trim(),
+      type: 'ecdsa-sha2-nistp256',
+      hardware: false,
+    }
+    for (let i = 0; i < 8; i++) {
+      const text = await real.signer.sign(p256, namespace, message)
+      expect(signatureForm(text)).toBe(true)
+      expect(opensshVerify(path + '.pub', namespace, message, text)).toMatch(/^Good "xpscapes-release@1" signature/)
+    }
+    expect(readdirSync(scratch)).toEqual([])
   })
 })

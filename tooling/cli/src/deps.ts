@@ -6,10 +6,13 @@
 // Signatures, key logs, releases and records.
 export {
   KEY_TYPES,
+  SIGNER_FORM_TEXT,
   XPSCAPES_APPLICATION,
+  canonicalSignature,
   fingerprint,
   hasMlDsa,
   readPublicKey,
+  signatureForm,
   verifySignature,
   type Policy as SignaturePolicy,
   type Result as SignatureResult,

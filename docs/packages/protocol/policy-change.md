@@ -55,10 +55,66 @@ Each key has ONE spelling. `readPublicKey` reads the key blob of a line in its o
 - `The hybrid key has the wrong size.`
 - `The key has bytes after its end.` and `The key is cut short.`
 - `The key does not have the type of its line.`
+- `The key is not base64.` (the base64 of the line does not decode)
 
 A runtime whose WebCrypto cannot check ML-DSA-44, as an older browser, gives the reader a check of its own with `provideMldsa44(verify)` from `@xpscapes/protocol/sshsig`; the reader calls it only when there is no native check, after a good Ed25519 half, with the ML-DSA-44 public key, the signed bytes, the ML-DSA-44 signature and the context. Only a result of `true` makes the post-quantum half good and only `false` makes it bad; each other value, a throw or a rejected promise gives `unsupported` (`This reader cannot check the post-quantum half yet.`). The check can be given one time, before the first check of a hybrid signature in that runtime, and a later call throws, so an answer of the reader never changes after it was given.
 
 The limits: a log has at most 128 entries (`MAX_LOG_ENTRIES`). An entry has at most 65,536 bytes (`MAX_ENTRY_BYTES`), 16 signatures (`MAX_ENTRY_SIGNATURES`, so a rotation adds at most 15 devices at once) of at most 32,768 characters each (`MAX_SIGNATURE_TEXT`), 16 device keys (`MAX_ENTRY_DEVICES`) and 16 next rotation keys (`MAX_ENTRY_NEXT`). `verifyLog` checks them before any hash or signature.
+
+#### Each signature has ONE form
+
+Each signature text has one spelling, as each key has one. `signatureForm(text)` from `@xpscapes/protocol/sshsig` is true only for that form. It is pure: it uses no key, no message and no clock. Each reader of the protocol (the TypeScript reader, the Rust reader, the companion app and the node) must give the same answers.
+
+The armor. The text is exactly `armorSignature(blob)` of its own decoded blob, byte for byte:
+
+```
+-----BEGIN SSH SIGNATURE-----
+<standard base64 of the blob, "=" padding, unused bits zero, in lines of 70 characters; the last line has 1 to 70>
+-----END SSH SIGNATURE-----
+```
+
+Each line ends with one LF, also the END line. So each of these is NOT the form: CR LF or CR, another line length, no final LF or two, an empty line, a space, a tab or any other character, text before BEGIN or after the final LF, a second block, missing padding, padding bits that are not zero, and the URL alphabet. `ssh-keygen -Y sign` always writes this form. `signatureBlob(text)` gives the blob of a text in the armor form (it does not look inside the blob), else nothing. With `armorSignature` a program can keep a signature as raw bytes and write the one text again.
+
+The blob. The 6 bytes `SSHSIG`, the version 1 as a 32-bit number, then the strings public key, namespace, reserved, hash name and signature, and no byte after. The signature field is the string type name, then the body of that type, and no byte after:
+
+| Type name | Body | Rule |
+| --- | --- | --- |
+| `ssh-ed25519` | a string of exactly 64 bytes | S < L |
+| `sk-ssh-ed25519@openssh.com` | a string of exactly 64 bytes, a flags byte, a 32-bit counter | S < L |
+| `sk-ecdsa-sha2-nistp256@openssh.com` and `ecdsa-sha2-nistp256` | a string with the integers r and s and no byte after; for the `sk-` type then a flags byte and a 32-bit counter | the integer rule |
+| `ssh-mldsa44-ed25519` | a string of exactly 2420 + 64 bytes | the last 64 bytes are the Ed25519 half: S < L |
+| another name | not examined here | the reader refuses the type later, with its own text |
+
+- S < L: S is the last 32 bytes of an Ed25519 signature as a little-endian number, and L is the order of the Ed25519 group, 2^252 + 27742317777372353535851937790883648493. A signature with S + L in place of S is refused.
+- The integer rule (P-256, n is the order of the curve): r and s are each a minimal positive SSH integer (RFC 4251 `mpint`): at least 1 byte, the top bit of the first byte is 0, and a first byte 0x00 only when the top bit of the next byte is set. Also 1 <= r <= n - 1 and 1 <= s <= (n - 1) / 2 (a low s). A signature with n - s in place of s is good for ECDSA; it is a second spelling of one signature. `ecdsa-sha2-nistp256` is not an allowed key type: the rule names it only so that the form and a later decision cannot disagree.
+
+The values of the namespace, the reserved field and the hash name are not part of the form. The reader compares them after the form check, with their own texts.
+
+The one text. `verifySignature` checks the form FIRST. A text that is not in the form gives `invalid` with `The signature is not in the form that ssh-keygen writes.` (`SIGNATURE_FORM_TEXT`). Then come, in this order and with their texts: `The signature is from another key.`, `The signature is for another purpose.`, `The signature has data in a reserved field.`, `The signature uses a hash that is not allowed.`, the texts of the key door, the text of the old hybrid name, `The signature and the key have different types.`, then the checks of the type.
+
+Names are bytes. The reader decodes no text inside a signature blob. It compares the namespace, the hash name and the type name of the signature as bytes with the bytes of the expected word. So a name that is not UTF-8 gets the text of its own comparison, never a sentence of the runtime. An empty namespace gives `The signature is for another purpose.`
+
+These texts no longer exist for a signature, because the one text answers first: `There is no signature block.`, `The signature is not base64.`, `The block is not an SSH signature.`, `The signature has a version that is not known.`, `A number of the signature is too large.`, `The hybrid signature has the wrong size.`, `The signature is cut short.` and `The signature has bytes after its end.` (The same last two sentences for a KEY stay: the key door did not change.)
+
+A record that holds signature texts in its own bytes checks each one with `signatureForm` when it decodes the record, with the refusal text that it had before for a bad shape:
+
+- a change of owners (`decodeRotation`), for each join: `The record does not have the fields of a change of owners.`;
+- a checkpoint, for each signature item: `A signature of the checkpoint does not have the fields person, keylog, key and signature.`
+
+So a record with a second spelling of a join does not decode, and it has no ID that a reader takes. The limits do not change: a signature text has at most 32,768 characters, and the check of the limit comes before the form.
+
+`canonicalSignature(text)` is for a FRESH signature that THIS computer just made: the output of `ssh-keygen -Y sign`, or of a signer of the companion app. It takes the BEGIN line, base64 lines of any length, the END line, LF or CR LF, and a final line end or none. It decodes the strict base64, reads the blob, and for the two P-256 type names it writes r and s again as minimal positive integers, with n - s in place of a high s. It refuses a negative integer. It also refuses an s that is n or more, because n - s is then not a positive integer. It gives `armorSignature` of the result. It throws `The signer did not write an SSH signature in a known form.` (`SIGNER_FORM_TEXT`) when the input is not such a text or the result is not in the form. NEVER use it on a text of another person (a join of another owner, a proof, a key log that you received): a change of those bytes changes an ID. A reader refuses such a text, and nobody repairs it.
+
+What a person must know. About half of the P-256 signatures that `ssh-keygen` makes have a high s. The creator tool writes each signature that it gets from `ssh-keygen` in the one form, so sign with the tool. A signature that you make by hand with a P-256 key (`sk-ecdsa-sha2-nistp256@openssh.com`) is refused about half of the time. `ssh-keygen -Y verify` still says "Good" for the form that the tool writes. These numbers come from software keys: a hardware key chooses its own s, and nobody measured one.
+
+The leaves of a checkpoint tree. `merkleRoot`, `inclusionProof` and `verifyInclusion` take a list of ID TEXTS. A leaf is the SHA-256 of the byte 0x00 and the UTF-8 bytes of the text. The code puts no other rule on a leaf: it does not check the prefix of the text, and `verifyCheckpoint` checks only `size` (at most 65,536) and the form of `root`. No code of the protocol, the creator tool or the node builds a tree from records today. The IDs that a tree can name, and what each one covers:
+
+- `stmt1:` of a change of owners (`policy-rotate`): `recordId('stmt1', bytes)` of the WHOLE record, with its `joins`. So a checkpoint that names this ID covers each join and its signature text, byte for byte. Each such join is in the one form, because the record does not decode otherwise.
+- `stmt1:` of a resolve record (`policy-resolve`): the whole record. It holds no signature, but `keep` and `drop` hold IDs of changes, so it covers the joins of those changes through their IDs.
+- `stmt1:` of a release record: the record bytes only. The signatures of the release are outside the record, so the ID does not cover them. The first release under a new version names the ID of its change in `policyRotation`, so it covers the joins of that change through that ID.
+- `keylog1:` of a key log entry: the entry bytes only. The signatures of the entry are outside the entry, so the ID does not cover them. An entry that anchors a change holds the ID of the change in `anchors`, so it covers the joins of that change through that ID.
+- `stmt1:` of a checkpoint: the 8 fields only. Its signature items are outside the record.
+- `stmt1:` of a signed people record (`people/records`): the signed bytes only. The signature is outside them.
 
 #### The one order of the checks of an entry
 

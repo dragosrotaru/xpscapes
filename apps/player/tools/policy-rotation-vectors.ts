@@ -12,7 +12,8 @@
  * Two runs give the same file. Each Ed25519 key comes from a fixed seed (the number of the key in the order of the
  * run), and an Ed25519 signature has no random part. The one P-256 key comes from a fixed scalar and signs with
  * ECDSA in this file, with a nonce from HMAC-SHA-256 of the scalar and the signed bytes: WebCrypto and node:crypto
- * sign ECDSA only with a fresh random nonce.
+ * sign ECDSA only with a fresh random nonce. Each signature text is in the one form (`armorSignature`; P-256
+ * integers minimal and positive, with a low s), as docs/packages/protocol/policy-change.md describes.
  */
 import { createHash, createHmac } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
@@ -53,7 +54,7 @@ import {
   type Step,
   type Walk,
 } from '@xpscapes/protocol/rotation'
-import { fingerprint, KEY_TYPES, readPublicKey, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
+import { armorSignature, fingerprint, KEY_TYPES, readPublicKey, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
 import { testKey, type TestKey } from '@xpscapes/protocol/testing'
 
 /** The keys of the run, each from a fixed seed: its number in the order in which the tool makes it. */
@@ -1042,6 +1043,13 @@ function times(k: bigint, point: Point): Point {
 }
 const big = (b: Buffer) => BigInt('0x' + (b.toString('hex') || '0'))
 const bytes32 = (n: bigint) => Buffer.from(n.toString(16).padStart(64, '0'), 'hex')
+/** A positive number as a minimal SSH integer: no needless zero byte, a zero byte before a top bit. */
+const mpint = (n: bigint) => {
+  let hexText = n.toString(16)
+  if (hexText.length % 2) hexText = '0' + hexText
+  const body = Buffer.from(hexText, 'hex')
+  return body[0]! & 0x80 ? Buffer.concat([Buffer.from([0]), body]) : body
+}
 
 /**
  * One hardware P-256 key from a fixed scalar, in its two spellings: its point uncompressed (65 bytes, the one form)
@@ -1075,10 +1083,12 @@ function p256Spellings(): [TestKey, TestKey] {
         const e = big(sha('sha256', signed))
         const k = (big(createHmac('sha256', bytes32(d)).update(signed).digest()) % (N - 1n)) + 1n
         const r = mod(times(k, G)![0], N)
-        const s = mod(inverse(k, N) * (e + r * d), N)
+        const high = mod(inverse(k, N) * (e + r * d), N)
+        // The one form of a P-256 signature: minimal positive integers and a low s (n - s for a high s).
+        const s = high > (N - 1n) / 2n ? N - high : high
         const signature = Buffer.concat([
           str(P256),
-          str(Buffer.concat([str(bytes32(r)), str(bytes32(s))])),
+          str(Buffer.concat([str(mpint(r)), str(mpint(s))])),
           Buffer.from([flags]),
           u32(counter),
         ])
@@ -1091,7 +1101,7 @@ function p256Spellings(): [TestKey, TestKey] {
           str('sha512'),
           str(signature),
         ])
-        return `-----BEGIN SSH SIGNATURE-----\n${all.toString('base64')}\n-----END SSH SIGNATURE-----\n`
+        return armorSignature(all)
       },
     }
   }) as [TestKey, TestKey]
@@ -1345,7 +1355,7 @@ async function rotationEntry(
       [
         {
           bytes,
-          signatures: [`-----BEGIN SSH SIGNATURE-----\n${all.toString('base64')}\n-----END SSH SIGNATURE-----\n`],
+          signatures: [armorSignature(all)],
         },
       ],
       'The Ed25519 key is a point of small order. Any person can sign for it.',

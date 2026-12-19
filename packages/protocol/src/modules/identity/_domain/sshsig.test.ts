@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+  armorSignature,
   ED25519,
   fingerprint,
   hasMlDsa,
@@ -9,6 +10,7 @@ import {
   MLDSA44_ED25519,
   readKeyBlob,
   readPublicKey,
+  SIGNATURE_FORM_TEXT,
   SK_ED25519,
   SK_P256,
   verifySignature,
@@ -86,7 +88,7 @@ describe('SSHSIG with WebCrypto only', () => {
     const blob = bytes(v.signature.replace(/-----[A-Z ]+-----/g, '').replace(/\s+/g, ''))
     const at = blob.findIndex((_, i) => new TextDecoder().decode(blob.subarray(i, i + 6)) === 'sha512')
     blob.set(new TextEncoder().encode('sha256'), at)
-    const armored = `-----BEGIN SSH SIGNATURE-----\n${btoa(String.fromCharCode(...blob))}\n-----END SSH SIGNATURE-----\n`
+    const armored = armorSignature(blob)
     const result = await verifySignature(armored, bytes(v.message), policy(v))
     expect(result).toEqual({ status: 'invalid', reason: 'The signature uses a hash that is not allowed.' })
   })
@@ -95,7 +97,7 @@ describe('SSHSIG with WebCrypto only', () => {
     const v = vector('sk-ed25519: touch only')
     const blob = bytes(v.signature.replace(/-----[A-Z ]+-----/g, '').replace(/\s+/g, ''))
     blob[blob.length - 5] = 0x05
-    const lied = `-----BEGIN SSH SIGNATURE-----\n${btoa(String.fromCharCode(...blob))}\n-----END SSH SIGNATURE-----\n`
+    const lied = armorSignature(blob)
     expect((await verifySignature(lied, bytes(v.message), policy(v))).status).toBe('invalid')
   })
 
@@ -105,7 +107,7 @@ describe('SSHSIG with WebCrypto only', () => {
     for (const at of [1, 64 + 100]) {
       const copy = blob.slice()
       copy[copy.length - at] = copy[copy.length - at]! ^ 1
-      const armored = `-----BEGIN SSH SIGNATURE-----\n${btoa(String.fromCharCode(...copy))}\n-----END SSH SIGNATURE-----\n`
+      const armored = armorSignature(copy)
       const result = await verifySignature(armored, bytes(v.message), policy(v))
       // A damaged classical half fails everywhere. A damaged post-quantum half fails where ML-DSA can be checked.
       expect(result.status).toBe(at === 1 || (await hasMlDsa()) ? 'invalid' : 'unsupported')
@@ -120,7 +122,10 @@ describe('SSHSIG with WebCrypto only', () => {
       '-----BEGIN SSH SIGNATURE-----\n!!!\n-----END SSH SIGNATURE-----',
       v.signature.slice(0, 200) + v.signature.slice(260),
     ])
-      expect((await verifySignature(bad, bytes(v.message), policy(v))).status).toBe('invalid')
+      expect(await verifySignature(bad, bytes(v.message), policy(v))).toEqual({
+        status: 'invalid',
+        reason: SIGNATURE_FORM_TEXT,
+      })
   })
 
   it('gives the fingerprint that ssh-keygen shows', async () => {
@@ -154,7 +159,7 @@ const reblock = (armored: string, key: (k: Uint8Array) => Uint8Array, sig: (s: U
   const all = bytes(armored.replace(/-----[A-Z ]+-----/g, '').replace(/\s+/g, ''))
   const [k, namespace, reserved, hash, s] = fields(all.subarray(10))
   const out = cat(all.subarray(0, 10), str(key(k!)), str(namespace!), str(reserved!), str(hash!), str(sig(s!)))
-  return `-----BEGIN SSH SIGNATURE-----\n${b64(out)}\n-----END SSH SIGNATURE-----\n`
+  return armorSignature(out)
 }
 const renameBlob = (blob: Uint8Array, name: string) => cat(str(name), blob.subarray(4 + fields(blob)[0]!.length))
 
@@ -285,7 +290,7 @@ describe('one form of each key, refused at the door in each other form', () => {
     const forged = cat(identity, new Uint8Array(32))
     expect(await crypto.subtle.verify('Ed25519', key, forged as Uint8Array<ArrayBuffer>, message)).toBe(true)
     const blob = cat(str(ED25519), str(identity))
-    const signature = `-----BEGIN SSH SIGNATURE-----\n${b64(
+    const signature = armorSignature(
       cat(
         new TextEncoder().encode('SSHSIG'),
         Uint8Array.of(0, 0, 0, 1),
@@ -295,7 +300,7 @@ describe('one form of each key, refused at the door in each other form', () => {
         str('sha512'),
         str(cat(str(ED25519), str(forged))),
       ),
-    )}\n-----END SSH SIGNATURE-----\n`
+    )
     expect(
       await verifySignature(signature, message, { namespace: 'n', key: blob, application: XPSCAPES_APPLICATION }),
     ).toEqual({
@@ -335,7 +340,7 @@ describe('one form of each key, refused at the door in each other form', () => {
 const outer = (armored: string, change: (f: Uint8Array[]) => Uint8Array[]) => {
   const all = bytes(armored.replace(/-----[A-Z ]+-----/g, '').replace(/\s+/g, ''))
   const out = cat(all.subarray(0, 10), ...change(fields(all.subarray(10))).map((f) => str(f)))
-  return `-----BEGIN SSH SIGNATURE-----\n${b64(out)}\n-----END SSH SIGNATURE-----\n`
+  return armorSignature(out)
 }
 
 describe('a byte-order mark at the start of a text field', () => {

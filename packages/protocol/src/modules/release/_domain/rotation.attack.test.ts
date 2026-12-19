@@ -6,7 +6,8 @@
 import { createHash, generateKeyPairSync, sign, type KeyObject } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import { verifyLog, type Entry, type LogState } from '../../identity/_domain/keylog.ts'
-import { hybridKey, testKey } from '../../identity/_domain/testing.ts'
+import { armorSignature, signatureBlob } from '../../identity/_domain/sshsig.ts'
+import { hybridKey, oneFormText, testKey } from '../../identity/_domain/testing.ts'
 import { decodeRecord, encodeRecord, recordId, type Value } from './record.ts'
 import { policyStep, type PolicyContent } from './policy.ts'
 import { encodeRelease, RELEASE_NAMESPACE, type Release } from './release.ts'
@@ -105,7 +106,7 @@ function appKey(application: string): Signer {
         str('sha512'),
         str(signature),
       ])
-      return `-----BEGIN SSH SIGNATURE-----\n${all.toString('base64')}\n-----END SSH SIGNATURE-----\n`
+      return armorSignature(all)
     },
   }
 }
@@ -122,12 +123,8 @@ function longKey(length: number): string {
   return type + ' ' + blob.toString('base64')
 }
 
-/** An armored signature of exactly `length` characters that the form of a join accepts. */
-function longArmor(length: number): string {
-  const head = '-----BEGIN SSH SIGNATURE-----\n'
-  const tail = '-----END SSH SIGNATURE-----\n'
-  return head + 'A'.repeat(length - head.length - tail.length) + tail
-}
+/** The shortest text in the one form that is longer than a join may be. */
+const aboveJoinText = oneFormText(32_768 + 5)
 
 /** `n` joins of persons with four keys each, in the form of a join (the signatures are not good). */
 const many = (n: number, signature: string) =>
@@ -216,8 +213,9 @@ describe('decodeRotation: each field in each bad form', SLOW, async () => {
       { ...join, key: 1 },
       { ...join, signature: 1 },
       { ...join, key: longKey(32_772) },
-      { ...join, signature: longArmor(32_769) },
+      { ...join, signature: aboveJoinText },
     ]
+    expect(aboveJoinText.length).toBeGreaterThan(32_768)
     for (const item of joins)
       expect(thrown(() => decodeRotation(bytesOf({ ...base, joins: [item] })))).toBe(ROTATION_FORM)
     // Each limit at the limit is a form that the decoder takes (the checks later refuse the key).
@@ -227,7 +225,7 @@ describe('decodeRotation: each field in each bad form', SLOW, async () => {
       { ...base, effectiveAfter: null, from: 0 },
       { ...base, from: Number.MAX_SAFE_INTEGER },
       { ...base, joins: [{ ...join, key: longKey(32_768) }] },
-      { ...base, joins: [{ ...join, signature: longArmor(32_768) }] },
+      { ...base, joins: [{ ...join, signature: oneFormText(32_768) }] },
       {
         ...base,
         version: 65_536,
@@ -242,22 +240,26 @@ describe('decodeRotation: each field in each bad form', SLOW, async () => {
   it('takes 64 joins and refuses 65, and takes a record of 65,536 bytes and refuses one of 65,537', () => {
     expect(decodeRotation(bytesOf({ ...base, joins: many(64, join.signature) })).joins).toHaveLength(64)
     expect(thrown(() => decodeRotation(bytesOf({ ...base, joins: many(65, join.signature) })))).toBe(ROTATION_FORM)
-    // Two joins with long signatures make a record of exactly the size that is needed.
+    // Two joins with long signatures make a record near the size, and the length of the project gives the last
+    // bytes: a signature text in the one form cannot have each length.
     const sized = (size: number) => {
       const two = many(2, join.signature)
-      let pad = 30_000
-      for (;;) {
-        const value = {
+      const record = (pad: number, extra: number) =>
+        bytesOf({
           ...base,
+          project: base.project + 'p'.repeat(extra),
           joins: [
-            { ...two[0]!, signature: longArmor(32_768) },
-            { ...two[1]!, signature: longArmor(pad) },
+            { ...two[0]!, signature: oneFormText(32_768) },
+            { ...two[1]!, signature: oneFormText(pad) },
           ],
-        }
-        const bytes = bytesOf(value)
+        })
+      const pad = 32_768 - (record(32_768, 0).byteLength - size) - 50
+      let extra = 0
+      for (;;) {
+        const bytes = record(pad, extra)
         if (bytes.byteLength === size) return bytes
         if (bytes.byteLength > size) throw new Error('No record of this size.')
-        pad += size - bytes.byteLength
+        extra += size - bytes.byteLength
       }
     }
     expect(decodeRotation(sized(MAX_ROTATION_BYTES)).joins).toHaveLength(2)
@@ -511,12 +513,10 @@ describe('the signatures of the joins (the change record, check 10 of `checkRota
     // The post-quantum half of this join is bad; the classical half is good.
     const broken = await joined(C, async (r) => {
       const armored = await pq.sign(joinBytes(r), ROTATION_NAMESPACE)
-      const body = Buffer.from(armored.split('\n')[1]!, 'base64')
+      const body = Buffer.from(signatureBlob(armored)!)
       const at = body.length - 64 - 100
       body[at] = body[at]! ^ 1
-      return [
-        await joinOf(C, pq, `-----BEGIN SSH SIGNATURE-----\n${body.toString('base64')}\n-----END SSH SIGNATURE-----\n`),
-      ]
+      return [await joinOf(C, pq, armorSignature(body))]
     })
     expect((await broken.check()).status).toBe('invalid')
     const goodLogs = await logsOf(good.A, C)

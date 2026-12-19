@@ -1,7 +1,7 @@
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { fingerprint, readPublicKey, XPSCAPES_APPLICATION } from '../../identity/_domain/sshsig.ts'
-import { testKey, type TestKey } from '../../identity/_domain/testing.ts'
+import { armorSignature, fingerprint, readPublicKey, XPSCAPES_APPLICATION } from '../../identity/_domain/sshsig.ts'
+import { p256Body, testKey, type TestKey } from '../../identity/_domain/testing.ts'
 import {
   encodeRelease,
   firstSteps,
@@ -27,17 +27,9 @@ const u32 = (n: number) => {
 const str = (b: Buffer | string | Uint8Array) => Buffer.concat([u32(Buffer.from(b).length), Buffer.from(b)])
 const sha = (alg: string, b: Buffer) => createHash(alg).update(b).digest()
 const armor = (blob: Buffer, namespace: string, signature: Buffer) =>
-  '-----BEGIN SSH SIGNATURE-----\n' +
-  Buffer.concat([
-    Buffer.from('SSHSIG'),
-    u32(1),
-    str(blob),
-    str(namespace),
-    str(''),
-    str('sha512'),
-    str(signature),
-  ]).toString('base64') +
-  '\n-----END SSH SIGNATURE-----\n'
+  armorSignature(
+    Buffer.concat([Buffer.from('SSHSIG'), u32(1), str(blob), str(namespace), str(''), str('sha512'), str(signature)]),
+  )
 
 const P256 = 'sk-ecdsa-sha2-nistp256@openssh.com'
 
@@ -68,7 +60,7 @@ function p256Spellings(): { long: Signer; short: Signer; touch: (m: Uint8Array, 
       sha('sha256', data),
     ])
     const rs = sign('sha256', signed, { key: privateKey, dsaEncoding: 'ieee-p1363' })
-    const inner = Buffer.concat([str(P256), str(Buffer.concat([str(rs.subarray(0, 32)), str(rs.subarray(32))]))])
+    const inner = Buffer.concat([str(P256), str(p256Body(rs))])
     const signature = Buffer.concat([inner, Buffer.from([flags]), u32(1)])
     return blobs.map((blob) => armor(blob, namespace, signature))
   }

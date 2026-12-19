@@ -2,7 +2,13 @@ import { spawn } from 'node:child_process'
 import { accessSync, constants, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
-import { XPSCAPES_APPLICATION, readPublicKey, verifySignature } from '../../../deps.ts'
+import {
+  SIGNER_FORM_TEXT,
+  XPSCAPES_APPLICATION,
+  canonicalSignature,
+  readPublicKey,
+  verifySignature,
+} from '../../../deps.ts'
 import { Failure } from '../../shared/_domain/failure.ts'
 import { plain } from '../../shared/_domain/plain.ts'
 import type { Io } from '../../shared/_services/io.ts'
@@ -15,6 +21,7 @@ import type { KeyFile } from '../_domain/keys.ts'
  * hardware token asks the person directly. A test gives a signer that uses test keys.
  */
 export interface Signer {
+  /** The signature text in its one form, as a reader takes it. */
   sign(key: KeyFile, namespace: string, bytes: Uint8Array): Promise<string>
   /**
    * True when this signer can reach the private part of the key: the key file, or the handle of a key inside a
@@ -127,7 +134,7 @@ export function sshKeygenSigner(options: { vars: Vars; terminal: boolean; io: Io
           })
         })
         if (failure !== undefined) throw new Failure(`The key ${plain(key.path)} did not sign: ${plain(failure)}`)
-        return readFileSync(message + '.sig', 'utf8')
+        return oneForm(readFileSync(message + '.sig', 'utf8'))
       } finally {
         if (stop) for (const signal of STOP_SIGNALS) process.off(signal, stop)
         rmSync(dir, { recursive: true, force: true })
@@ -140,6 +147,20 @@ export function sshKeygenSigner(options: { vars: Vars; terminal: boolean; io: Io
       return statSync(key.path, { throwIfNoEntry: false })?.isFile() ?? false
     },
     refusal: (key) => (key.hardware && !options.terminal ? NO_TERMINAL : undefined),
+  }
+}
+
+/**
+ * The one form of a signature that ssh-keygen just wrote on this computer. ssh-keygen gives about half of the
+ * P-256 signatures a high s, and other versions can write other line ends or line lengths. A reader takes only the
+ * one form (docs/packages/protocol/policy-change.md), so the tool stores that form. Only for a fresh signature of
+ * this person: the tool never changes a signature text of another person.
+ */
+function oneForm(written: string): string {
+  try {
+    return canonicalSignature(written)
+  } catch {
+    throw new Failure(SIGNER_FORM_TEXT)
   }
 }
 

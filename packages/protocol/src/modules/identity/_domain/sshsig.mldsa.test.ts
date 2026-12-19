@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Mldsa44Check, Policy } from './sshsig.ts'
+import { armorSignature, type Mldsa44Check, type Policy } from './sshsig.ts'
 import { hybridKey, testKey } from './testing.ts'
 
 // Each test imports a fresh copy of the reader: the provided check and the probe of native support are module
@@ -14,8 +14,7 @@ const file = JSON.parse(readFileSync(join(import.meta.dirname, '../../../../test
 }
 const v = file.vectors.find((x) => x.name === 'mldsa44-ed25519: good')!
 const bytes = (base64: string) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
-const armor = (blob: Uint8Array) =>
-  `-----BEGIN SSH SIGNATURE-----\n${btoa(String.fromCharCode(...blob))}\n-----END SSH SIGNATURE-----\n`
+const armor = armorSignature
 const blob = bytes(v.signature.replace(/-----[A-Z ]+-----/g, '').replace(/\s+/g, ''))
 /** The signature with one byte changed `at` bytes before its end: 1 is in the Ed25519 half, 164 in the ML-DSA half. */
 const damaged = (at: number) => {

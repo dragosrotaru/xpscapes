@@ -17,7 +17,7 @@ import {
 } from './checkpoint.ts'
 import { MAX_RELEASE_BYTES, MAX_RELEASE_SIGNATURES } from './release.ts'
 import { fingerprint, readPublicKey } from '../../identity/_domain/sshsig.ts'
-import { hybridKey, inception, rotation, testKey, type TestKey } from '../../identity/_domain/testing.ts'
+import { hybridKey, inception, oneFormText, rotation, testKey, type TestKey } from '../../identity/_domain/testing.ts'
 
 async function person(key: TestKey): Promise<LogState> {
   const result = await verifyLog([await inception([key], [testKey('sk-ed25519')], ['sk-ssh-ed25519@openssh.com'])])
@@ -189,16 +189,16 @@ describe('the limits of a checkpoint, before any work', async () => {
   })
 
   it('refuses a text of a signature item one character above its limit', async () => {
-    // A signature text at the limit has the form: base64 lines in the armor. It is no good signature.
-    const head = '-----BEGIN SSH SIGNATURE-----\n'
-    const tail = '\n-----END SSH SIGNATURE-----\n'
-    const edge = head + 'A'.repeat(MAX_CHECKPOINT_TEXT - head.length - tail.length) + tail
-    expect(edge.length).toBe(MAX_CHECKPOINT_TEXT)
+    // The longest signature text in the one form within the limit. It is no good signature. A text in the one form
+    // cannot have each length, so the text at the limit is a few characters shorter than the limit.
+    const edge = oneFormText(MAX_CHECKPOINT_TEXT)
+    expect(edge.length).toBeGreaterThan(MAX_CHECKPOINT_TEXT - 5)
     expect(await verifyCheckpoint(bytes, [{ ...good, signature: edge }], options)).toMatchObject({
       status: 'invalid',
       reason: NO_SIGNATURE,
     })
-    const above = head + 'A'.repeat(MAX_CHECKPOINT_TEXT + 1 - head.length - tail.length) + tail
+    const above = oneFormText(MAX_CHECKPOINT_TEXT + 5)
+    expect(above.length).toBeGreaterThan(MAX_CHECKPOINT_TEXT)
     expect(await verifyCheckpoint(bytes, [{ ...good, signature: above }], options)).toMatchObject({
       status: 'invalid',
       reason: FORM,

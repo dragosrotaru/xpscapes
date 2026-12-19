@@ -7,6 +7,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Signed } from '@xpscapes/protocol/keylog'
 import type { OwnerPolicy } from '@xpscapes/protocol/release'
+import { oneFormText } from '@xpscapes/protocol/testing'
 import {
   BRANCH,
   change,
@@ -170,8 +171,8 @@ describe('offered material never stops a reader', () => {
     const A = await Person.make('A')
     const first = await firstPolicy([A], 1)
     const s1 = firstStep(first)
-    // Large junk: each join holds a signature text of 30 000 characters (the form allows 32 768).
-    const armor = '-----BEGIN SSH SIGNATURE-----\n' + 'A'.repeat(30_000) + '\n-----END SSH SIGNATURE-----\n'
+    // Large junk: each join holds a signature text in the one form of about 30 000 characters (the limit is 32 768).
+    const armor = oneFormText(30_000)
     const joiners = [await Person.make('J1'), await Person.make('J2')]
     const big: Rec[] = []
     for (let i = 0; i < 30; i++)

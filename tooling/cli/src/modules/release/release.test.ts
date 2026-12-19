@@ -318,6 +318,21 @@ describe('a release that two owners must approve', () => {
     expect(readFileSync(proof, 'utf8')).toBe(jsonText(after))
   })
 
+  it('never changes the approval of another owner: a text that is not in the one form counts for none', async () => {
+    const signed = await sign('--owner', you.config.person, '--with', you.config.person)
+    cpSync(root, copy, { recursive: true })
+    const proof = join(copy, 'releases', name(signed.proof))
+    const pack = join(copy, 'releases', name(signed.package))
+    // A mail program wrote the approval of the first owner again with CR LF.
+    const given = JSON.parse(readFileSync(proof, 'utf8'))
+    const crlf = given.signatures[0].signature.replaceAll('\n', '\r\n')
+    writeFileSync(proof, jsonText({ ...given, signatures: [{ ...given.signatures[0], signature: crlf }] }))
+    const before = readFileSync(proof)
+    expect(await theirs('sign', '--proof', proof, '--package', pack)).toBe(1)
+    expect(other.takeErr()).toContain('No signature of a device of a known person is good.')
+    expect(readFileSync(proof).equals(before)).toBe(true)
+  })
+
   it('refuses an approval of another package, and of a release that does not name the second owner', async () => {
     const signed = await sign('--owner', you.config.person)
     cpSync(root, copy, { recursive: true })

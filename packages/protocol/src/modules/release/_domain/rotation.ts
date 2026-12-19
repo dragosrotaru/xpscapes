@@ -1,5 +1,11 @@
 import { keyLine, MAX_ANCHORS, MAX_LOG_ENTRIES, type LogState } from '../../identity/_domain/keylog.ts'
-import { readPublicKey, verifySignature, XPSCAPES_APPLICATION, type Result } from '../../identity/_domain/sshsig.ts'
+import {
+  readPublicKey,
+  signatureForm,
+  verifySignature,
+  XPSCAPES_APPLICATION,
+  type Result,
+} from '../../identity/_domain/sshsig.ts'
 import { decodeRecord, encodeRecord, hex, recordId, type Value } from './record.ts'
 import { policyId, policyProblem, policyStep, type PolicyContent } from './policy.ts'
 import type { OwnerPolicy } from './release.ts'
@@ -120,8 +126,6 @@ export type Walk =
 const STATEMENT = /^stmt1:[0-9a-f]{64}$/
 const POLICY = /^policy1:[0-9a-f]{64}$/
 const PERSON = /^keylog1:[0-9a-f]{64}$/
-/** The armor of `ssh-keygen -Y sign`: base64 lines between the two marks. */
-const ARMOR = /^-----BEGIN SSH SIGNATURE-----\n[A-Za-z0-9+/=\n]+-----END SSH SIGNATURE-----\n?$/
 
 const ROTATION_FORM = 'The record does not have the fields of a change of owners.'
 const RESOLVE_FORM = 'The record does not have the fields of a resolve record.'
@@ -171,7 +175,7 @@ function joinsForm(value: unknown): value is Join[] {
     const { person, keylog, key, signature } = join
     if (typeof person !== 'string' || !PERSON.test(person) || typeof keylog !== 'string' || !PERSON.test(keylog))
       return false
-    if (!keyForm(key) || typeof signature !== 'string' || signature.length > MAX_JOIN_TEXT || !ARMOR.test(signature))
+    if (!keyForm(key) || typeof signature !== 'string' || signature.length > MAX_JOIN_TEXT || !signatureForm(signature))
       return false
     // All joins of one person name one head of their log.
     if ((heads.get(person) ?? keylog) !== keylog) return false

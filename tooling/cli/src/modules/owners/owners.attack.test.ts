@@ -2,7 +2,7 @@ import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { KEYLOG_NAMESPACE, encodeEntry, encodeRotation, recordId, slotOf, type Signed } from '../../deps.ts'
-import { stmt } from '../../deps.testing.ts'
+import { oneFormText, stmt } from '../../deps.testing.ts'
 import { anchorEntry } from '../identity/_domain/entry.ts'
 import { readKeyFile } from '../identity/_domain/keys.ts'
 import { contactFile } from '../identity/_repo/contacts.ts'
@@ -84,8 +84,8 @@ async function refusedBy(w: Awaited<ReturnType<typeof make>>, p: Who, argv: stri
   expect(snapshot(...dirs)).toEqual(before)
 }
 
-/** An armored signature of `n` letters: the form of a join, not a signature. */
-const armor = (n: number) => `-----BEGIN SSH SIGNATURE-----\n${'A'.repeat(n)}\n-----END SSH SIGNATURE-----\n`
+/** A signature text in the one form of at most `n` characters: the form of a join, not a signature. */
+const armor = (n: number) => oneFormText(n)
 
 describe('attacks on xpscapes owners', () => {
   it('a seller who gave the project away cannot approve a rival, and an anchor by hand does not count (L2)', async () => {
@@ -372,6 +372,25 @@ describe('attacks on xpscapes owners', () => {
     }
     expect(ownersFiles(w.root)).toEqual([])
     expect(A.touches()).toEqual({})
+  })
+
+  it('a join of another person is never changed: a text that is not in the one form stops each owner', async () => {
+    const w = await make(['A', 'C', 'D'], ['A'], 1)
+    const [A, C, D] = [w.who('A'), w.who('C'), w.who('D')]
+    const x = await propose(A, '--add', C.id, '--add', D.id)
+    expect((await run(C, 'owners', 'join', `releases/${x}`)).code).toBe(0)
+    // A mail program wrote the join of C again with CR LF. A program can still encode the record.
+    const file = readOwners(w.root, x)
+    if (file.decoded.kind !== 'change') throw Error('Not a change.')
+    const change = file.decoded.record
+    const joins = change.joins.map((j) => ({ ...j, signature: j.signature.replaceAll('\n', '\r\n') }))
+    const record = encodeRotation({ ...change, joins })
+    const y = x.replace('.json', '-crlf.json')
+    writeFileSync(join(w.root, 'releases', y), jsonText(ownersFileToJson({ record, logs: file.logs })))
+    const given = readFileSync(join(w.root, 'releases', y))
+    await refusedBy(w, D, ['owners', 'join', `releases/${y}`], 'holds no change of owners', 1)
+    await refusedBy(w, A, ['owners', 'approve', `releases/${y}`, '--with', A.paper, '--offline'], 'holds no change', 1)
+    expect(readFileSync(join(w.root, 'releases', y)).equals(given)).toBe(true)
   })
 
   it('a join that cannot fit the change is refused before a touch', async () => {

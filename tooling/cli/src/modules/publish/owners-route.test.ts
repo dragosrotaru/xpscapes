@@ -14,6 +14,7 @@ import {
   firstPolicy,
   firstStep,
   junk as junkAnchor,
+  oneFormText,
   resolve,
   stepOf,
   type Rec,
@@ -283,9 +284,9 @@ describe('POST /owners of the stand-in node', () => {
     await repository(first, [A])
     const s1 = firstStep(first)
     const joiners = [await Person.make('J1'), await Person.make('J2')]
-    // A junk change whose two joins hold signature texts of `size` characters: valid in form, not in content.
+    // A junk change whose two joins hold signature texts of about `size` characters: valid in form, not in content.
     const big = (from: number, size: number) => {
-      const armor = '-----BEGIN SSH SIGNATURE-----\n' + 'A'.repeat(size) + '\n-----END SSH SIGNATURE-----\n'
+      const armor = oneFormText(size)
       return change({
         before: s1,
         owners: [A, ...joiners],

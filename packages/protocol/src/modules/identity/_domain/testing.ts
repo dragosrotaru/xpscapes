@@ -1,9 +1,10 @@
 /**
- * Keys for tests: software stand-ins that make the same SSHSIG bytes as `ssh-keygen` and as a FIDO2 key.
+ * Keys for tests: software stand-ins that make the same SSHSIG bytes as `ssh-keygen` and as a FIDO2 key. Each
+ * signature text is in the one form that `ssh-keygen -Y sign` writes (`armorSignature`).
  * Node only. The player never imports this file.
  */
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, type KeyObject } from 'node:crypto'
-import { MLDSA44_ED25519, XPSCAPES_APPLICATION } from './sshsig.ts'
+import { armorSignature, MLDSA44_ED25519, XPSCAPES_APPLICATION } from './sshsig.ts'
 import { commitment, encodeEntry, KEYLOG_NAMESPACE, type Anchor, type Entry, type Signed } from './keylog.ts'
 import { decodeRecord, recordId } from '../../release/_domain/record.ts'
 
@@ -98,7 +99,7 @@ function armor(
     str('sha512'),
     str(signature),
   ])
-  return `-----BEGIN SSH SIGNATURE-----\n${all.toString('base64')}\n-----END SSH SIGNATURE-----\n`
+  return armorSignature(all)
 }
 
 /** The first entry of a test key log, signed by each device. */
@@ -162,6 +163,56 @@ export async function rotation(
   }
 }
 
+/** The order of the P-256 curve. */
+const P256_N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n
+
+/** A positive number as a minimal SSH integer: no needless zero byte, a zero byte before a top bit. */
+function mpint(n: bigint): Buffer {
+  let hexText = n.toString(16)
+  if (hexText.length % 2) hexText = '0' + hexText
+  const body = Buffer.from(hexText, 'hex')
+  return body[0]! & 0x80 ? Buffer.concat([Buffer.from([0]), body]) : body
+}
+
+/**
+ * The body of a P-256 signature in its one form, from the 64 bytes r and s that WebCrypto and node:crypto give
+ * (`ieee-p1363`): r and s as minimal positive SSH integers, and a low s (n - s for a high s), as
+ * docs/packages/protocol/policy-change.md describes.
+ */
+export function p256Body(rs: Uint8Array): Buffer {
+  const r = BigInt('0x' + Buffer.from(rs.subarray(0, 32)).toString('hex'))
+  const s = BigInt('0x' + Buffer.from(rs.subarray(32, 64)).toString('hex'))
+  return Buffer.concat([str(mpint(r)), str(mpint(s > (P256_N - 1n) / 2n ? P256_N - s : s))])
+}
+
+/** A signature text in the one form whose signature field has a type that no reader knows, with `size` bytes. */
+const unknownSignature = (size: number) =>
+  armorSignature(
+    Buffer.concat([
+      Buffer.from('SSHSIG'),
+      u32(1),
+      str('key'),
+      str('test'),
+      str(''),
+      str('sha512'),
+      str(Buffer.concat([str('unknown'), Buffer.alloc(size)])),
+    ]),
+  )
+
+/**
+ * The longest signature text in the one form with at most `atMost` characters, for tests of a limit. Its signature
+ * field has a type that no reader knows, so it is no good signature. A text in the one form cannot have each length:
+ * its base64 has a multiple of 4 characters, and each line of 70 has its LF.
+ */
+export function oneFormText(atMost: number): string {
+  const text = unknownSignature
+  // A first guess a little above the answer: about 71 characters of text for each 70 of base64, 4 for each 3 bytes.
+  let size = Math.ceil((((atMost * 70) / 71) * 3) / 4)
+  while (size > 0 && text(size).length > atMost) size--
+  if (size === 0) throw new Error('No text in the one form is this short.')
+  return text(size)
+}
+
 const HYBRID = MLDSA44_ED25519
 const LABEL = 'COMPSIG-MLDSA44-Ed25519-SHA512'
 
@@ -216,7 +267,7 @@ export async function hybridKey(): Promise<
         str('sha512'),
         str(signature),
       ])
-      return `-----BEGIN SSH SIGNATURE-----\n${all.toString('base64')}\n-----END SSH SIGNATURE-----\n`
+      return armorSignature(all)
     },
   }
 }

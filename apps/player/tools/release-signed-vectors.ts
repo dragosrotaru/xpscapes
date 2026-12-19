@@ -27,30 +27,20 @@ import {
   type ReleaseCheck,
   type ReleaseSignature,
 } from '@xpscapes/protocol/release'
+import { armorSignature, signatureBlob } from '@xpscapes/protocol/sshsig'
 import { inception, rotation, testKey, type TestKey } from '@xpscapes/protocol/testing'
 
 const hex = (b: Uint8Array) => Buffer.from(b).toString('hex')
 const SK = 'sk-ssh-ed25519@openssh.com'
 const ED = 'ssh-ed25519'
 
-/** A signature text in the form that `ssh-keygen` writes: base64 lines of 70 characters, LF, a final LF. */
-function wrap(armor: string): string {
-  const body = armor
-    .replace('-----BEGIN SSH SIGNATURE-----', '')
-    .replace('-----END SSH SIGNATURE-----', '')
-    .replace(/\s+/g, '')
-  const lines = body.match(/.{1,70}/g) ?? []
-  return ['-----BEGIN SSH SIGNATURE-----', ...lines, '-----END SSH SIGNATURE-----', ''].join('\n')
-}
-
 /** The same signature with one byte changed in the Ed25519 signature at its end. */
 function tamper(armor: string): string {
-  const body = armor.split('\n').filter((line) => line && !line.startsWith('-----'))
-  const blob = Buffer.from(body.join(''), 'base64')
+  const blob = Buffer.from(signatureBlob(armor)!)
   // A hardware signature ends with the flags (1 byte) and the counter (4 bytes); a plain one ends with the
   // signature. A byte 10 from the end is in the signature for both.
   blob[blob.length - 10]! ^= 0x01
-  return wrap(`-----BEGIN SSH SIGNATURE-----\n${blob.toString('base64')}\n-----END SSH SIGNATURE-----\n`)
+  return armorSignature(blob)
 }
 
 /** The SSH fingerprint of a key line: `SHA256:` and the base64 of the SHA-256 of the key blob, no padding. */
@@ -176,13 +166,12 @@ const logEntries: [string, Signed[]][] = [
 ]
 const logs = new Map<string, { person: string; state: LogState; entries: { bytes: string; signatures: string[] }[] }>()
 for (const [label, entries] of logEntries) {
-  const written = entries.map((e) => ({ bytes: e.bytes, signatures: e.signatures.map(wrap) }))
-  const result = await verifyLog(written)
+  const result = await verifyLog(entries)
   if (result.status !== 'valid') throw new Error(`The key log ${label} is not valid: ${result.reason}`)
   logs.set(label, {
     person: result.state.person,
     state: result.state,
-    entries: written.map((e) => ({ bytes: hex(e.bytes), signatures: e.signatures })),
+    entries: entries.map((e) => ({ bytes: hex(e.bytes), signatures: e.signatures })),
   })
 }
 const log = (label: string) => {
@@ -1388,7 +1377,7 @@ for (const c of cases) {
   const record = encodeRelease(fields)
   const other = encodeRelease({ ...fields, manifest: 'sha256:' + '7'.repeat(64) })
   const signatures: ReleaseSignature[] = c.signatures.map((s) => {
-    const signed = wrap(key(s.by).sign(s.other ? other : record, s.namespace ?? RELEASE_NAMESPACE))
+    const signed = key(s.by).sign(s.other ? other : record, s.namespace ?? RELEASE_NAMESPACE)
     return { person: person(s.as), key: key(s.by).publicKey, signature: s.tamper ? tamper(signed) : signed }
   })
   const steps = firstSteps(policy)

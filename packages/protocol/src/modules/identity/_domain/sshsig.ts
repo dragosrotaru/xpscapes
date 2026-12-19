@@ -12,6 +12,8 @@
  * - A hybrid key signs with ML-DSA-44 and Ed25519. Both halves must be good.
  * - Each key has one form (`readKeyBlob`). A second encoding of the same key is refused where a key line, a key
  *   blob or a signature is read, so "the same key" is equality of key lines everywhere.
+ * - Each signature has one form (`signatureForm`): the armor that `ssh-keygen -Y sign` writes and signature bytes
+ *   in their one form. The reader checks it first and refuses each other spelling with `SIGNATURE_FORM_TEXT`.
  */
 
 export const SK_ED25519 = 'sk-ssh-ed25519@openssh.com'
@@ -132,21 +134,27 @@ async function digest(algorithm: 'SHA-256' | 'SHA-512', bytes: Uint8Array): Prom
   return new Uint8Array(await crypto.subtle.digest(algorithm, bytes as Uint8Array<ArrayBuffer>))
 }
 
-/** A big-endian SSH `mpint` as a fixed number of bytes, for ECDSA. */
+/**
+ * A positive SSH `mpint` as a fixed number of bytes, for WebCrypto ECDSA. Only for a number that the form check
+ * (`signatureForm`) accepted: a minimal positive integer below the order of the curve, so it fits.
+ */
 function fixed(mpint: Uint8Array, size: number): Uint8Array {
-  let start = 0
-  while (mpint.length - start > size && mpint[start] === 0) start++
-  const body = mpint.subarray(start)
-  if (body.length > size) throw new Error('A number of the signature is too large.')
+  const body = mpint[0] === 0 ? mpint.subarray(1) : mpint
   const out = new Uint8Array(size)
   out.set(body, size - body.length)
   return out
 }
 
-function base64(textValue: string): Uint8Array {
+/** The bytes of the base64 of a key line. */
+function keyBase64(textValue: string): Uint8Array {
   const clean = textValue.replace(/\s+/g, '')
-  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) throw new Error('The signature is not base64.')
-  const binary = atob(clean)
+  let binary: string | undefined
+  try {
+    if (/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) binary = atob(clean)
+  } catch {
+    // The text below names the key, never a sentence of the runtime.
+  }
+  if (binary === undefined) throw new Error('The key is not base64.')
   const out = new Uint8Array(binary.length)
   for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i)
   return out
@@ -242,7 +250,7 @@ export function readPublicKey(line: string): { type: string; blob: Uint8Array } 
   const [type, data] = line.trim().split(/\s+/)
   if (!type || !data) throw new Error('A public key line has a type and a key.')
   if (type === OLD_HYBRID) throw new Error(OLD_HYBRID_TEXT)
-  const blob = base64(data)
+  const blob = keyBase64(data)
   if (readKeyBlob(blob).type !== type) throw new Error('The key does not have the type of its line.')
   return { type, blob }
 }
@@ -251,6 +259,249 @@ export function readPublicKey(line: string): { type: string; blob: Uint8Array } 
 export async function fingerprint(blob: Uint8Array): Promise<string> {
   const hash = await digest('SHA-256', blob)
   return 'SHA256:' + btoa(String.fromCharCode(...hash)).replace(/=+$/, '')
+}
+
+/** The refusal of each signature text that is not in its one form (`signatureForm`). */
+export const SIGNATURE_FORM_TEXT = 'The signature is not in the form that ssh-keygen writes.'
+/** The refusal of `canonicalSignature`. */
+export const SIGNER_FORM_TEXT = 'The signer did not write an SSH signature in a known form.'
+
+const BEGIN = '-----BEGIN SSH SIGNATURE-----'
+const END = '-----END SSH SIGNATURE-----'
+/** The length of a base64 line of the armor, as `ssh-keygen -Y sign` writes it. */
+const LINE = 70
+const MAGIC = text.encode('SSHSIG')
+/** The software P-256 type. It is not an allowed key type, but its signature field has the form of the hardware one. */
+const P256 = 'ecdsa-sha2-nistp256'
+
+/** The order of the Ed25519 group: S of a signature is below it. */
+const ED25519_L = 2n ** 252n + 27742317777372353535851937790883648493n
+/** The order of the P-256 curve. */
+const P256_N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n
+/** The highest s of the one form ("low s"). */
+const P256_HALF = (P256_N - 1n) / 2n
+
+/** The standard base64 of `bytes`, with `=` padding. */
+function toBase64(bytes: Uint8Array): string {
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(binary)
+}
+
+/**
+ * The bytes of a base64 text in its one form: the standard alphabet, `=` padding, unused bits zero. Else nothing.
+ * The text is encoded again and compared, so each other spelling of the same bytes is refused.
+ */
+function strictBase64(value: string): Uint8Array | undefined {
+  if (value.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(value)) return undefined
+  const binary = atob(value)
+  const out = Uint8Array.from(binary, (c) => c.charCodeAt(0))
+  return toBase64(out) === value ? out : undefined
+}
+
+/**
+ * The armor of a signature blob, as `ssh-keygen -Y sign` writes it: the BEGIN line, the standard base64 of the
+ * blob in lines of 70 characters (the last line 1 to 70), the END line, and LF after each line.
+ */
+export function armorSignature(blob: Uint8Array): string {
+  const body = toBase64(blob)
+  let out = BEGIN + '\n'
+  for (let at = 0; at < body.length; at += LINE) out += body.slice(at, at + LINE) + '\n'
+  return out + END + '\n'
+}
+
+/**
+ * The blob of a signature text that is in the one armor form (`armorSignature` of its own blob, byte for byte),
+ * else nothing. It does not look inside the blob.
+ */
+export function signatureBlob(armored: string): Uint8Array | undefined {
+  if (typeof armored !== 'string') return undefined
+  const head = BEGIN + '\n'
+  const tail = '\n' + END + '\n'
+  if (!armored.startsWith(head) || !armored.endsWith(tail) || armored.length <= head.length + tail.length)
+    return undefined
+  const blob = strictBase64(armored.slice(head.length, armored.length - tail.length).replaceAll('\n', ''))
+  return blob !== undefined && blob.length > 0 && armorSignature(blob) === armored ? blob : undefined
+}
+
+/** Reads the fields of a blob for the form check. Each fault throws; the caller turns it into "not the form". */
+class Fields {
+  private at = 0
+  private readonly bytes: Uint8Array
+  constructor(bytes: Uint8Array) {
+    this.bytes = bytes
+  }
+  take(n: number): Uint8Array {
+    if (this.at + n > this.bytes.length) throw new Error('short')
+    const out = this.bytes.subarray(this.at, this.at + n)
+    this.at += n
+    return out
+  }
+  u32(): number {
+    const b = this.take(4)
+    return ((b[0]! << 24) | (b[1]! << 16) | (b[2]! << 8) | b[3]!) >>> 0
+  }
+  string(): Uint8Array {
+    return this.take(this.u32())
+  }
+  end(): void {
+    if (this.at !== this.bytes.length) throw new Error('long')
+  }
+}
+
+const isName = (bytes: Uint8Array, name: string) => same(bytes, text.encode(name))
+
+/** The outer fields of an SSHSIG blob: magic, version 1, key, namespace, reserved, hash name, signature. */
+function blobFields(blob: Uint8Array) {
+  const r = new Fields(blob)
+  if (!same(r.take(6), MAGIC) || r.u32() !== 1) throw new Error('magic')
+  const fields = {
+    key: r.string(),
+    namespace: r.string(),
+    reserved: r.string(),
+    hash: r.string(),
+    signature: r.string(),
+  }
+  r.end()
+  return fields
+}
+
+/** S of an Ed25519 signature (its last 32 bytes, little-endian) is below the group order. */
+function edwardsScalar(signature: Uint8Array): boolean {
+  return big(signature.subarray(32).toReversed()) < ED25519_L
+}
+
+/** A minimal positive SSH integer: no needless zero byte, no top bit in the first byte. */
+function minimalPositive(mpint: Uint8Array): boolean {
+  if (mpint.length === 0 || mpint[0]! & 0x80) return false
+  return mpint[0] !== 0 || (mpint.length > 1 && (mpint[1]! & 0x80) !== 0)
+}
+
+/** The integer rule of P-256: r and s minimal and positive, 1 <= r <= n - 1, 1 <= s <= (n - 1) / 2. */
+function p256Integers(field: Uint8Array): boolean {
+  const r = new Fields(field)
+  const rBytes = r.string()
+  const sBytes = r.string()
+  r.end()
+  if (!minimalPositive(rBytes) || !minimalPositive(sBytes)) return false
+  const rValue = big(rBytes)
+  const sValue = big(sBytes)
+  return rValue >= 1n && rValue < P256_N && sValue >= 1n && sValue <= P256_HALF
+}
+
+/** The signature field of a blob in its one form, for the types that the reader knows. Another type passes here. */
+function signatureFieldForm(field: Uint8Array): boolean {
+  const r = new Fields(field)
+  const type = r.string()
+  if (isName(type, ED25519) || isName(type, SK_ED25519)) {
+    const signature = r.string()
+    if (isName(type, SK_ED25519)) r.take(5)
+    r.end()
+    return signature.length === 64 && edwardsScalar(signature)
+  }
+  if (isName(type, SK_P256) || isName(type, P256)) {
+    const integers = r.string()
+    if (isName(type, SK_P256)) r.take(5)
+    r.end()
+    return p256Integers(integers)
+  }
+  if (isName(type, MLDSA44_ED25519)) {
+    const signatures = r.string()
+    r.end()
+    return signatures.length === 2420 + 64 && edwardsScalar(signatures.subarray(2420))
+  }
+  return true
+}
+
+/** The blob of a text in the one form of its armor, its blob and its signature bytes, else nothing. */
+function formBlob(armored: string): Uint8Array | undefined {
+  const blob = signatureBlob(armored)
+  if (blob === undefined) return undefined
+  try {
+    return signatureFieldForm(blobFields(blob).signature) ? blob : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * True only when the text is in its one form: the armor that `ssh-keygen -Y sign` writes, an SSHSIG blob of
+ * version 1 with no byte after its fields, and signature bytes in their one form (an Ed25519 S below the group
+ * order; P-256 integers minimal, positive and with a low s). Pure: no key, no message, no clock. The guide:
+ * docs/packages/protocol/policy-change.md.
+ */
+export function signatureForm(armored: string): boolean {
+  return formBlob(armored) !== undefined
+}
+
+const refuse = () => new Error(SIGNER_FORM_TEXT)
+
+/**
+ * A positive integer as a minimal SSH integer. A number below 1 has no such form: it throws, so a P-256 s at or above
+ * the order (n - s is then not positive) is refused and never written as other bytes.
+ */
+function mpintOf(value: bigint): Uint8Array {
+  if (value < 1n) throw new Error('not positive')
+  let hexText = value.toString(16)
+  if (hexText.length % 2) hexText = '0' + hexText
+  const bytes = Uint8Array.from(hexText.match(/../g)!, (b) => parseInt(b, 16))
+  return bytes[0]! & 0x80 ? concat(Uint8Array.of(0), bytes) : bytes
+}
+
+/**
+ * The one form of a FRESH signature that this computer just made (the output of `ssh-keygen -Y sign`, or of a
+ * signer of the companion app). It takes the BEGIN line, base64 lines of any length, the END line, with LF or
+ * CR LF and with or without a final line end, and nothing else. It writes the P-256 integers again as minimal
+ * positive integers with a low s (n - s when s is high), and refuses a negative integer. It throws
+ * `SIGNER_FORM_TEXT` when the input is not such a text or the result is not `signatureForm`.
+ *
+ * Never call it on a text of another person (a join of another owner, a proof, a key log): a change of those bytes
+ * changes an ID. A reader refuses such a text; nobody repairs it.
+ */
+export function canonicalSignature(armored: string): string {
+  if (typeof armored !== 'string') throw refuse()
+  const match =
+    /^-----BEGIN SSH SIGNATURE-----\r?\n((?:[A-Za-z0-9+/=]+\r?\n)+)-----END SSH SIGNATURE-----(?:\r?\n)?$/.exec(armored)
+  if (!match) throw refuse()
+  const blob = strictBase64(match[1]!.replace(/\r?\n/g, ''))
+  if (blob === undefined) throw refuse()
+  let out = blob
+  try {
+    const fields = blobFields(blob)
+    const r = new Fields(fields.signature)
+    const type = r.string()
+    if (isName(type, SK_P256) || isName(type, P256)) {
+      const integers = new Fields(r.string())
+      const rest = r.take(isName(type, SK_P256) ? 5 : 0)
+      r.end()
+      const values = [integers.string(), integers.string()].map((mpint) => {
+        if (mpint.length > 0 && mpint[0]! & 0x80) throw new Error('negative')
+        return big(mpint)
+      })
+      integers.end()
+      const [rValue, sValue] = values as [bigint, bigint]
+      const low = sValue > P256_HALF ? P256_N - sValue : sValue
+      const signature = concat(
+        sshString(type),
+        sshString(concat(sshString(mpintOf(rValue)), sshString(mpintOf(low)))),
+        rest,
+      )
+      out = concat(
+        MAGIC,
+        u32(1),
+        sshString(fields.key),
+        sshString(fields.namespace),
+        sshString(fields.reserved),
+        sshString(fields.hash),
+        sshString(signature),
+      )
+    }
+  } catch {
+    throw refuse()
+  }
+  const result = armorSignature(out)
+  if (!signatureForm(result)) throw refuse()
+  return result
 }
 
 let mldsa: Promise<boolean> | undefined
@@ -301,26 +552,30 @@ const invalid = (reason: string): Result => ({ status: 'invalid', reason })
 
 export async function verifySignature(armored: string, message: Uint8Array, policy: Policy): Promise<Result> {
   try {
-    const block = /-----BEGIN SSH SIGNATURE-----([\s\S]*?)-----END SSH SIGNATURE-----/.exec(armored)
-    if (!block) return invalid('There is no signature block.')
-    const r = new Reader(base64(block[1]!))
-    if (!same(r.take(6), text.encode('SSHSIG'))) return invalid('The block is not an SSH signature.')
-    if (r.u32() !== 1) return invalid('The signature has a version that is not known.')
+    // The form comes first, with one text for each other spelling (docs/packages/protocol/policy-change.md). It is
+    // synchronous, so it never delays the lock of `provideMldsa44` below.
+    const blob = formBlob(armored)
+    if (blob === undefined) return invalid(SIGNATURE_FORM_TEXT)
+    // Names are bytes: no field of the signature blob is decoded as text. Each name is compared with the bytes of
+    // the expected word, so a name that is not UTF-8 gets the text of its own comparison.
+    const r = new Reader(blob)
+    r.take(10)
     const publicKey = r.string()
-    const namespace = r.word()
+    const namespace = r.string()
     const reserved = r.string()
-    const hashName = r.word()
+    const hashName = r.string()
     const signature = r.string()
     r.end()
     if (!same(publicKey, policy.key)) return invalid('The signature is from another key.')
-    if (namespace !== policy.namespace || namespace === '') return invalid('The signature is for another purpose.')
+    if (namespace.length === 0 || !isName(namespace, policy.namespace))
+      return invalid('The signature is for another purpose.')
     if (reserved.length !== 0) return invalid('The signature has data in a reserved field.')
-    if (hashName !== 'sha512') return invalid('The signature uses a hash that is not allowed.')
+    if (!isName(hashName, 'sha512')) return invalid('The signature uses a hash that is not allowed.')
 
     // A second form of a key never reaches a check: the key and the type of the signature have one form each.
     const parts = readKeyBlob(publicKey)
     const type = parts.type
-    // From here each answer is an answer for a hybrid signature, also a refusal of its type or its size, so a
+    // From here each answer is an answer for a hybrid signature, also a refusal of its type, so a
     // check of ML-DSA-44 cannot be provided after this point. The reader keeps the check that it has now. This
     // comes before the first await: a check that started never uses a check that was provided after its start.
     if (type === MLDSA44_ED25519) checked = true
@@ -334,9 +589,9 @@ export async function verifySignature(armored: string, message: Uint8Array, poli
       sshString(hashed),
     )
     const s = new Reader(signature)
-    const signatureType = s.word()
-    if (signatureType === OLD_HYBRID) return invalid(OLD_HYBRID_TEXT)
-    if (signatureType !== type) return invalid('The signature and the key have different types.')
+    const signatureType = s.string()
+    if (isName(signatureType, OLD_HYBRID)) return invalid(OLD_HYBRID_TEXT)
+    if (!isName(signatureType, type)) return invalid('The signature and the key have different types.')
 
     if (type === ED25519) {
       const sig = s.string()
@@ -406,7 +661,6 @@ export async function verifySignature(armored: string, message: Uint8Array, poli
       const keys = parts.key
       const sigs = s.string()
       s.end()
-      if (sigs.length !== 2420 + 64) return invalid('The hybrid signature has the wrong size.')
       // Both keys sign the same bytes: a fixed prefix, a label, an empty context and the SHA-512 of the data.
       // This is the construction of the IETF composite signatures that OpenSSH uses.
       const label = 'COMPSIG-MLDSA44-Ed25519-SHA512'

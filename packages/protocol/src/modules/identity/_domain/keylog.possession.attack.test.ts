@@ -18,7 +18,14 @@ import {
   type Signed,
 } from './keylog.ts'
 import { createHash } from 'node:crypto'
-import { hasMlDsa, readPublicKey, verifySignature, XPSCAPES_APPLICATION } from './sshsig.ts'
+import {
+  armorSignature,
+  hasMlDsa,
+  readPublicKey,
+  signatureBlob,
+  verifySignature,
+  XPSCAPES_APPLICATION,
+} from './sshsig.ts'
 import { decodeRecord, recordId } from '../../release/_domain/record.ts'
 import { hybridKey, inception, rotation, testKey, type TestKey } from './testing.ts'
 
@@ -294,7 +301,7 @@ const rawCommitment = (line: string) =>
 
 /** The signature of `armored` with its key and its signature type under the other name. */
 function renamed(armored: string): string {
-  const all = Buffer.from(/-----BEGIN SSH SIGNATURE-----\n([\s\S]*?)\n-----END/.exec(armored)![1]!, 'base64')
+  const all = Buffer.from(signatureBlob(armored)!)
   let at = 10
   const take = () => {
     const n = all.readUInt32BE(at)
@@ -312,7 +319,7 @@ function renamed(armored: string): string {
   const newKey = Buffer.from(line.split(' ')[1]!, 'base64')
   const newSig = Buffer.concat([sshString(Buffer.from(OLD_HYBRID)), sigRest])
   const out = Buffer.concat([all.subarray(0, 10), sshString(newKey), namespace, reserved, hash, sshString(newSig)])
-  return `-----BEGIN SSH SIGNATURE-----\n${out.toString('base64')}\n-----END SSH SIGNATURE-----\n`
+  return armorSignature(out)
 }
 
 describe('one hybrid key under its other name is refused at the door', async () => {
@@ -773,7 +780,7 @@ describe('one spelling of the rotation key, and no key that any person can sign 
         Uint8Array.from([...field('ssh-ed25519'), ...field(Uint8Array.from([...identity, ...new Uint8Array(32)]))]),
       ),
     ])
-    const forged = `-----BEGIN SSH SIGNATURE-----\n${btoa(String.fromCharCode(...all))}\n-----END SSH SIGNATURE-----\n`
+    const forged = armorSignature(all)
     expect(await verifyLog([{ bytes, signatures: [forged] }])).toEqual({ status: 'invalid', at: 0, reason: SMALL })
   })
 })

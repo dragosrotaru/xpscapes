@@ -1,5 +1,5 @@
 /** Test keys from the shared code. Only tests import this file. */
-export { hybridKey, inception, rotation, testKey, type TestKey } from '@xpscapes/protocol/testing'
+export { hybridKey, inception, oneFormText, rotation, testKey, type TestKey } from '@xpscapes/protocol/testing'
 /** A world of persons, first policies, changes and resolves with real keys. Only tests import this file. */
 export {
   BRANCH as WORLD_BRANCH,
