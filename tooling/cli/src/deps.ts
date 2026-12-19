@@ -107,6 +107,8 @@ export {
   type Walk,
 } from '@xpscapes/protocol/rotation'
 export { nodeOrigin, sameNodeOrigin } from '@xpscapes/protocol/node/address'
+// The one reader of a node answer with a byte limit, which the website and the companion app use too.
+export { BodyTooLarge, readBoundedBody } from '@xpscapes/protocol/node/public-api'
 // The artifact entry of a software release: the download of this tool names its archive in this form.
 export { cliArtifact, type SoftwareArtifact } from '@xpscapes/protocol/software'
 export {

@@ -122,6 +122,153 @@ describe('the download of the node client', () => {
   })
 })
 
+/** A body of exactly `size` bytes, with or without a Content-Length, for each request. */
+const bodyOfSize = (status: number, size: number, declared: boolean) => {
+  const head = '{"error":"Disk full.","pad":"'
+  const text = head + 'x'.repeat(size - head.length - 2) + '"}'
+  custom = (_req, res) => {
+    res.writeHead(status, { 'content-type': 'application/json', ...(declared ? { 'content-length': size } : {}) })
+    if (declared) return void res.end(text)
+    for (let i = 0; i < text.length; i += 65_536) res.write(text.slice(i, i + 65_536))
+    res.end()
+  }
+}
+
+/** The text of a request that gives no usable answer. */
+const noAnswer = (path: string, why: string) =>
+  `The node at ${address} gives no usable answer to GET ${path}: ${why}. Check the address and the network, then ` +
+  'try again.'
+
+describe('the limits of each answer of the node client', () => {
+  it('reads a good answer of 1 MiB and refuses 1 MiB + 1 byte, with and without a Content-Length', async () => {
+    for (const declared of [false, true]) {
+      bodyOfSize(200, MiB, declared)
+      // The body is read and checked: it is not a repository.
+      expect(
+        String(
+          await client()
+            .repo('dawn')
+            .catch((caught: unknown) => caught),
+        ),
+      ).toContain('The node gives the repository dawn in a form that this tool cannot read')
+      bodyOfSize(200, MiB + 1, declared)
+      const error = await client()
+        .repo('dawn')
+        .catch((caught: unknown) => caught)
+      expect((error as Error).message).toBe(noAnswer('/api/v1/repos/dawn/meta', 'The answer is too large'))
+    }
+  })
+
+  it('reads an error body of 1 MiB, and refuses an error body of 2 MiB with the network text', async () => {
+    for (const declared of [false, true]) {
+      bodyOfSize(500, MiB, declared)
+      expect(
+        String(
+          await client()
+            .repo('dawn')
+            .catch((caught: unknown) => caught),
+        ),
+      ).toContain('The node does not show the repository dawn: Disk full.')
+      bodyOfSize(500, 2 * MiB, declared)
+      // The limit of a download is larger, but an error body gets 1 MiB.
+      const error = await client()
+        .download('/api/v1/x', 'the package', 4 * MiB)
+        .catch((caught: unknown) => caught)
+      expect((error as Error).message).toBe(noAnswer('/api/v1/x', 'The answer is too large'))
+    }
+  })
+
+  it('reads a download of its limit and refuses one byte more, also with a Content-Length', async () => {
+    custom = (req, res) => {
+      const size = Number(req.url?.slice(1))
+      res.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': size })
+      res.end(Buffer.alloc(size, 3))
+    }
+    expect((await client().download('/5000', 'the package', 5000)).byteLength).toBe(5000)
+    const error = await client()
+      .download('/5001', 'the package', 5000)
+      .catch((caught: unknown) => caught)
+    expect((error as Error).message).toBe(noAnswer('/5001', 'The answer is too large'))
+  })
+
+  it('gives each answer in a buffer of its own', async () => {
+    // The shared reader grows its buffer in steps of at least 4 KiB.
+    const bytes = await client().download('/big', 'the package', 10_000)
+    expect(bytes.byteLength).toBe(100)
+    expect(bytes.buffer.byteLength).toBe(100)
+  })
+
+  it('follows no redirect', async () => {
+    custom = (req, res) => {
+      if (req.url === '/moved') {
+        res.writeHead(302, { location: '/big' })
+        return void res.end()
+      }
+      res.writeHead(200)
+      res.end('{}')
+    }
+    const error = await client()
+      .download('/moved', 'the package', 100)
+      .catch((caught: unknown) => caught)
+    expect((error as Error).message).toMatch(/^The node at .* gives no usable answer to GET \/moved: /)
+    expect(asked).toEqual(['/moved'])
+  })
+
+  it('stops an error body that drips at the time limit', async () => {
+    custom = (_req, res) => {
+      res.writeHead(500, { 'content-type': 'application/json' })
+      const timer = setInterval(() => res.write(' '), 20)
+      res.on('close', () => clearInterval(timer))
+    }
+    const began = Date.now()
+    const error = await client()
+      .download('/drip', 'the package', 1000, 300)
+      .catch((caught: unknown) => caught)
+    expect((error as Error).message).toMatch(/^The node at .* gives no usable answer to GET \/drip: .*timeout/)
+    expect(Date.now() - began).toBeLessThan(5000)
+  })
+
+  it('refuses a declared length over the limit also for an answer with no body', async () => {
+    // A status 204 has no body, but its header declares 2 MiB.
+    custom = (req) => void req.socket.end(`HTTP/1.1 204 No Content\r\ncontent-length: ${2 * MiB}\r\n\r\n`)
+    const error = await client()
+      .download('/empty', 'the package', 100)
+      .catch((caught: unknown) => caught)
+    expect((error as Error).message).toBe(noAnswer('/empty', 'The answer is too large'))
+  })
+
+  it('leaves no connection open after 50 refused or broken answers of each kind', async () => {
+    const kinds: Record<string, (res: ServerResponse) => void> = {
+      // A declared length of 4 GiB, and no byte of the body.
+      '/declared': (res) => {
+        res.writeHead(200, { 'content-length': String(4096 * MiB) })
+        res.flushHeaders()
+      },
+      // A body with no declared length that never ends.
+      '/endless': (res) => {
+        res.writeHead(500)
+        const pump = () => {
+          while (!res.destroyed && res.write(Buffer.alloc(16_384, 32)));
+          if (!res.destroyed) res.once('drain', pump)
+        }
+        pump()
+      },
+      // A connection that breaks in the middle of the body.
+      '/broken': (res) => {
+        res.writeHead(200)
+        res.write('x'.repeat(1000))
+        setTimeout(() => res.socket?.destroy(), 5)
+      },
+    }
+    custom = (req, res) => kinds[req.url ?? '']!(res)
+    for (const path of Object.keys(kinds)) {
+      for (let i = 0; i < 50; i++) await expect(client().download(path, 'the package', 100)).rejects.toThrow()
+      await new Promise((resolve) => setTimeout(resolve, 200))
+      expect(await new Promise<number>((resolve) => server.getConnections((_e, n) => resolve(n)))).toBe(0)
+    }
+  })
+})
+
 describe('the expression summary of the node client', () => {
   it('asks for the summary and gives the checked fields of the first source', async () => {
     expect(await client().expression(ID)).toEqual(FIELDS)
@@ -297,6 +444,20 @@ describe('the answer of GET /owners (S12)', () => {
           'file cannot hold them. Ask the operator of the node.',
       )
     }
+  })
+
+  it('gives the network text, not the text of a full trust file, for an error body over 1 MiB', async () => {
+    custom = (_req, res) => {
+      res.writeHead(500, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ error: 'x'.repeat(2 * MiB) }))
+    }
+    const error = await client()
+      .owners('dawn', 'main')
+      .catch((caught: unknown) => caught)
+    expect((error as Error).message).toBe(
+      `The node at ${address} gives no usable answer to GET /api/v1/repos/dawn/owners?branch=main: The answer is ` +
+        'too large. Check the address and the network, then try again.',
+    )
   })
 
   it('reads the list logsLeftOut of a node that left key logs out, and refuses a list in a bad form', async () => {

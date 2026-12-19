@@ -1,9 +1,11 @@
 import {
+  BodyTooLarge,
   MAX_CHANGES,
   MAX_CHANGE_TEXT,
   MAX_POLICY_OWNERS,
   MAX_TRUST_LOGS,
   NAME,
+  readBoundedBody,
   type Need,
   type Signed,
 } from '../../../deps.ts'
@@ -19,7 +21,9 @@ import { GIT_BRANCH, PROTOCOL } from '../_domain/request.ts'
 
 /**
  * A small client of a node (`xpscapes-node@1`). The node has no accounts: each write carries a signature.
- * The client trusts no answer. It reads at most 1 MiB of each answer and checks the type of each field that it
+ * The client trusts no answer. It reads each answer through the bounded reader of the protocol package, up to the
+ * limit of its route (1 MiB; 2 MiB for the owners of a branch; the size limit of the file for a download; 1 MiB
+ * for the text of an error), and it checks the type of each field that it
  * uses. A text of the node is cleaned before the tool shows it.
  */
 
@@ -200,44 +204,8 @@ function refusal(what: string, answer: Answer): string {
   return [`${what}: ${head}.`, ...needLines(needsOf(body.need), () => undefined)].join('\n')
 }
 
-/** An answer over the limit of its reader. `exchange` gives its text as it is. */
-class TooLarge extends Error {}
-
-/** Refuses an answer whose Content-Length is over the limit, before any byte of the body is read. */
-async function refuseLength(response: Response, limit: number, large: string): Promise<void> {
-  const length = Number(response.headers.get('content-length') ?? '0')
-  if (length > limit) {
-    await response.body?.cancel()
-    throw new TooLarge(large)
-  }
-}
-
-/** Reads the body of an answer up to a limit. A larger body is refused before it is all read. */
-async function readBody(response: Response, limit: number, large = 'The answer is too large.'): Promise<Bytes> {
-  await refuseLength(response, limit, large)
-  if (!response.body) return new Uint8Array()
-  const reader = response.body.getReader()
-  const chunks: Uint8Array[] = []
-  let total = 0
-  for (;;) {
-    const { done, value } = await reader.read()
-    if (done) break
-    total += value.byteLength
-    if (total > limit) {
-      await reader.cancel()
-      throw new TooLarge(large)
-    }
-    chunks.push(value)
-  }
-  // One buffer of its own: the package functions ask for it.
-  const out = new Uint8Array(total)
-  let at = 0
-  for (const chunk of chunks) {
-    out.set(chunk, at)
-    at += chunk.byteLength
-  }
-  return out
-}
+/** The reason in the network text for an answer over the limit of its reader. */
+const TOO_LARGE = 'The answer is too large.'
 
 function parse(bytes: Uint8Array): unknown {
   if (!bytes.byteLength) return undefined
@@ -382,6 +350,7 @@ export function nodeClient(fetch: typeof globalThis.fetch, address: string): Nod
       headers['content-type'] = 'application/octet-stream'
       payload = body.bytes
     }
+    let good = false
     try {
       const response = await fetch(url, {
         method,
@@ -389,17 +358,20 @@ export function nodeClient(fetch: typeof globalThis.fetch, address: string): Nod
         ...(payload === undefined ? {} : { body: payload }),
         // A node never sends the client to another address.
         redirect: 'error',
+        // The time limit covers the read of the body too.
         signal: AbortSignal.timeout(timeout),
       })
-      return {
-        status: response.status,
-        bytes: response.status === 200 ? await readBody(response, limit, large) : await readBody(response, MAX_ANSWER),
-      }
+      good = response.status === 200
+      // The shared reader of a node answer. An error body only carries a text, so it gets the limit of 1 MiB.
+      const bytes = await readBoundedBody(response, good ? limit : MAX_ANSWER)
+      // One buffer of its own: the package functions ask for it. The shared reader can keep spare room after the bytes.
+      return { status: response.status, bytes: bytes.byteLength === bytes.buffer.byteLength ? bytes : bytes.slice() }
     } catch (error) {
-      if (error instanceof TooLarge && large !== undefined && error.message === large) throw new Failure(large)
+      const tooLarge = error instanceof BodyTooLarge
+      if (tooLarge && good && large !== undefined) throw new Failure(large)
       throw new Failure(
-        `The node at ${address} gives no usable answer to ${method} ${plain(shown)}: ${plain(reason(error))}. ` +
-          'Check the address and the network, then try again.',
+        `The node at ${address} gives no usable answer to ${method} ${plain(shown)}: ` +
+          `${plain(tooLarge ? TOO_LARGE : reason(error))}. Check the address and the network, then try again.`,
       )
     }
   }

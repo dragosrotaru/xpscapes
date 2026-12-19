@@ -13,28 +13,44 @@ export class NodeHttpError extends Error {
   }
 }
 
-/** Always count decoded stream bytes. Content-Length may be absent or describe compressed data. */
-export async function readBoundedBytes(
+/** A body over the limit of its reader. A caller can tell this refusal from a fault of the network. */
+export class BodyTooLarge extends Error {
+  constructor() {
+    super('The node response is too large.')
+  }
+}
+
+/**
+ * The one reader of a response body with a byte limit, for each status. It counts the decoded bytes that arrive:
+ * Content-Length may be absent or describe compressed data. A declared length over the limit is refused before a
+ * read, also when there is no body, and a declared length never causes an allocation on its own. A refusal cancels
+ * the stream and throws `BodyTooLarge`. `onBytes` gets the size of each piece before the limit check; when it
+ * throws, the read stops with its error. Any other response with no body gives no bytes. A body that was read or
+ * cancelled before is refused: a second read must not give its missing bytes as an empty answer.
+ */
+export async function readBoundedBody(
   response: Response,
   maxBytes: number,
   onBytes?: (n: number) => void,
 ): Promise<Uint8Array<ArrayBuffer>> {
   if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw Error('Invalid response byte limit.')
-  if (!response.ok || !response.body) {
+  if (response.bodyUsed) throw Error('The node response was read before.')
+  // Also for an answer with no body: the declared length decides before the body does.
+  if (Number(response.headers.get('content-length')) > maxBytes) {
     void response.body?.cancel().catch(() => {})
-    throw new NodeHttpError(response.status)
+    throw new BodyTooLarge()
   }
+  if (!response.body) return new Uint8Array(0)
   const reader = response.body.getReader()
   let total = 0
   let bytes = new Uint8Array(0)
   try {
-    if (Number(response.headers.get('content-length')) > maxBytes) throw Error('The node response is too large.')
     for (;;) {
       const { value, done } = await reader.read()
       if (done) break
       const end = total + value.byteLength
       onBytes?.(value.byteLength)
-      if (end > maxBytes) throw Error('The node response is too large.')
+      if (end > maxBytes) throw new BodyTooLarge()
       // Grow with actual bytes. A declared size must never cause an allocation on its own.
       if (end > bytes.length) {
         const next = new Uint8Array(Math.min(maxBytes, Math.max(end, 4096, bytes.length * 2)))
@@ -51,6 +67,20 @@ export async function readBoundedBytes(
   } finally {
     reader.releaseLock()
   }
+}
+
+/** The body of a good answer (2xx) up to a limit. Any other status, or a good answer with no body, throws `NodeHttpError`. */
+export async function readBoundedBytes(
+  response: Response,
+  maxBytes: number,
+  onBytes?: (n: number) => void,
+): Promise<Uint8Array<ArrayBuffer>> {
+  if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw Error('Invalid response byte limit.')
+  if (!response.ok || !response.body) {
+    void response.body?.cancel().catch(() => {})
+    throw new NodeHttpError(response.status)
+  }
+  return readBoundedBody(response, maxBytes, onBytes)
 }
 
 export async function readBoundedJson(
