@@ -132,6 +132,9 @@ describe('the name of a folder', () => {
     expect(() => folderName('\uDC00b')).toThrow(FOLDER_ID_FORM)
     expect(folderName('a\uFFFD')).toBe(hashed('a\uFFFD'))
     expect(folderName('a\uD83D\uDE00')).toBe(hashed('a\uD83D\uDE00'))
+    // A byte-order mark at the start is valid text: it is kept, not read as a fault.
+    expect(folderName('\uFEFFa')).toBe(hashed('\uFEFFa'))
+    expect(folderName('\uFEFFa')).not.toBe(folderName('a'))
   })
 
   it('never gives one folder to two IDs and never a name that a disk refuses', () => {

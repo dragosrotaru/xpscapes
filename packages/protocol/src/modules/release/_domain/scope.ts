@@ -85,6 +85,8 @@ const SAFE = /^[a-z0-9][a-z0-9:._/-]{0,99}$/
 const SAFE_NAME_MAX = 100
 /** The refusal of an ID that is not valid Unicode text (a lone surrogate). Such an ID has no folder. */
 export const FOLDER_ID_FORM = 'The ID is not valid Unicode text.'
+/** A decoder that keeps a byte-order mark: an ID that starts with U+FEFF is valid text and comes back the same. */
+const EXACT = new TextDecoder('utf-8', { ignoreBOM: true })
 const DEVICE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/
 
 /**
@@ -99,7 +101,7 @@ const DEVICE = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/
 export function folderName(id: string): string {
   const bytes = new TextEncoder().encode(id)
   // A lone surrogate has no UTF-8 form: the encoder writes U+FFFD for it, so two IDs would share one name.
-  if (typeof id !== 'string' || new TextDecoder().decode(bytes) !== id) throw new Error(FOLDER_ID_FORM)
+  if (typeof id !== 'string' || EXACT.decode(bytes) !== id) throw new Error(FOLDER_ID_FORM)
   if (SAFE.test(id) && !id.startsWith('sha256-') && !id.endsWith('.') && !DEVICE.test(id)) {
     const name = encodeURIComponent(id)
     if (name.length <= SAFE_NAME_MAX) return name

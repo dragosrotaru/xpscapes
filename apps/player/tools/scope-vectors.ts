@@ -81,6 +81,8 @@ const folderCases: [string, string | null][] = [
   ['a' + ':'.repeat(33), 'a' + '%3A'.repeat(33)],
   ['a' + ':'.repeat(34), null],
   ['a' + '/'.repeat(99), null],
+  // A byte-order mark at the start is valid text: the ID gets the hash form, it is not refused.
+  ['\uFEFFa', null],
 ]
 const folders: { id: string; folder: string }[] = []
 for (const [id, want] of folderCases) {
