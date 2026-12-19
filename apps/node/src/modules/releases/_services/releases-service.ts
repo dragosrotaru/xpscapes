@@ -4,6 +4,7 @@ import { createWriteStream, readFileSync, renameSync, rmSync } from 'node:fs'
 import type { IncomingMessage } from 'node:http'
 import { verifyRelease } from '@xpscapes/protocol/release'
 import { staleCheckpoint } from '@xpscapes/protocol/rotation'
+import { UNDER_ROOT } from '@xpscapes/protocol/scope'
 import { TreeFault } from '@xpscapes/protocol/tree'
 import { GitReadFault, readBareRepository } from '@xpscapes/protocol/tree-git'
 import { MAX_PROOF } from '@xpscapes/scape-core/proof'
@@ -167,8 +168,11 @@ export class ReleasesService {
       (r) => r.project === target.project && r.releaseBranch === target.releaseBranch,
     )
     // Before nodes accepted ownership changes every index entry used the first policy.
+    if (latest?.segment !== undefined && latest.segment !== null) {
+      throw new HttpError(422, UNDER_ROOT)
+    }
     const checkpoint = latest
-      ? { id: latest.id, sequence: latest.sequence, rotation: latest.rotation ?? null }
+      ? { id: latest.id, sequence: latest.sequence, rotation: latest.rotation ?? null, segment: null }
       : undefined
     const { walk, logs, records } = await this.owners.walkBranch(meta, target, { checkpoint })
     if (walk.status === 'conflict') {
@@ -294,6 +298,7 @@ export class ReleasesService {
     const bareDir = this.repos.barePath(meta)
     const fmt = spawnSync('git', ['-C', bareDir, 'config', '--get', 'extensions.objectformat'], {
       encoding: 'utf8',
+      timeout: 30_000,
     })
     const repoAlgorithm = fmt.status === 0 && fmt.stdout.trim() === 'sha256' ? 'sha256' : 'sha1'
     if (commit.algorithm !== repoAlgorithm) {
@@ -305,6 +310,7 @@ export class ReleasesService {
     const branchRef = `refs/heads/${gitBranch}`
     const reachable = spawnSync('git', ['-C', bareDir, 'merge-base', '--is-ancestor', commit.id, branchRef], {
       encoding: 'utf8',
+      timeout: 30_000,
     })
     if (reachable.status !== 0) {
       throw new HttpError(
@@ -562,6 +568,7 @@ export class ReleasesService {
     const entry: StoredReleaseEntry = {
       policy: check.policy.id,
       rotation: check.rotation,
+      segment: null,
       id: check.id,
       releaseHex,
       sequence: claim.sequence,

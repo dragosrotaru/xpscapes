@@ -9,6 +9,27 @@ import { pack } from '../../../../../packages/scape-core/src/modules/package/_do
 
 export const jsonFile = (value) => new File([JSON.stringify(value)], 'record.json')
 const base64 = (bytes) => Buffer.from(bytes).toString('base64')
+// Use the same project and branch as a passing plain proof. A reader that
+// does not understand the root must stop before it compares that proof.
+export async function underRoot(file) {
+  const saved = JSON.parse(await file.text())
+  const signer = await inception([testKey()], [testKey('sk-ed25519')])
+  const id = await recordId('keylog1', signer.bytes)
+  const content = {
+    owners: saved.policy.owners,
+    threshold: saved.policy.threshold,
+    headSigners: { owners: [id], threshold: 1 },
+  }
+  const chain = await policyId(content)
+  const trust = jsonFile({
+    ...saved,
+    policy: { ...content, id: chain },
+    logs: [...saved.logs, [{ bytes: base64(signer.bytes), signatures: signer.signatures }]],
+    root: { project: 'project1:publisher', branch: 'main', chain },
+  })
+  return { trust, pin: chain }
+}
+
 // Generate a new test owner and an actual signed package for each test. No saved secret or published identity.
 export async function signedStatement(project, path, statement, branch = 'main', retire = false, sourceTree) {
   const device = testKey()
@@ -23,6 +44,8 @@ export async function signedStatement(project, path, statement, branch = 'main',
     logs: [[{ bytes: base64(first.bytes), signatures: first.signatures }]],
     changes: [],
     follow: [],
+    root: null,
+    heads: [],
   }
   const enc = new TextEncoder()
   const { data, id } = await pack(

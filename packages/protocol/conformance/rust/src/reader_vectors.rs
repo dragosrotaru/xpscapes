@@ -7,7 +7,7 @@ use xpscapes_verifier::release_policy::{
     policy_id, policy_record, verify_log, verify_release_with_history, ExpectedRelease,
     OwnerPolicy, PolicyContent, ReleaseReader, ReleaseSignature, SignedKeylogEntry,
 };
-use xpscapes_verifier::rotation::{Cut, Need, RotationCheckpoint, Step};
+use xpscapes_verifier::rotation::{Cut, Need, RotationCheckpoint, Step, Walk};
 use xpscapes_verifier::sha256::{from_hex, statement_id};
 use xpscapes_verifier::sshsig::{
     read_public_key, signature_form, verify_signature, SshSigPolicy, SshSigResult, SIGNATURE_FORM,
@@ -82,6 +82,92 @@ fn nullable(value: &JsonValue, key: &str) -> Result<Option<String>, String> {
         Some(JsonValue::Null) => Ok(None),
         _ => Ok(Some(field(value, key)?.to_owned())),
     }
+}
+
+// The two plain readers treat both an omitted checkpoint and an explicit null
+// as no saved release. A present record must have all four fields.
+pub fn checkpoint(row: &JsonValue) -> Result<Option<RotationCheckpoint>, String> {
+    match row.get("checkpoint") {
+        None | Some(JsonValue::Null) => Ok(None),
+        Some(cp) => RotationCheckpoint::from_json(cp).map(Some),
+    }
+}
+
+/// A malformed saved position rejects the request before the walk starts.
+/// Do not turn it into an absent checkpoint or stop checking the other rows.
+pub fn walk_with_checkpoint(
+    row: &JsonValue,
+    follow: impl FnOnce(Option<&RotationCheckpoint>) -> Walk,
+) -> Walk {
+    match checkpoint(row) {
+        Ok(saved) => follow(saved.as_ref()),
+        Err(reason) => Walk::Invalid { reason },
+    }
+}
+
+/// Compare the folder names, project roles and save decisions and deadlines with the shared examples.
+pub fn check_scope(doc: &JsonValue) -> Result<(usize, usize, usize, usize), String> {
+    use xpscapes_verifier::release_policy::{checkpoint_moves, Checkpoint};
+    use xpscapes_verifier::scope::{
+        effective_registry_deadline, folder_name, reader_of, Reader, Role,
+    };
+
+    if count(doc, "version")? != 1 {
+        return Err("unexpected scope example version".into());
+    }
+    let group = |name: &str| {
+        doc.get(name)
+            .and_then(JsonValue::as_array)
+            .filter(|rows| !rows.is_empty())
+            .ok_or_else(|| format!("missing scope examples for {name}"))
+    };
+    let folders = group("folders")?;
+    for (index, row) in folders.iter().enumerate() {
+        if folder_name(field(row, "id")?) != field(row, "folder")? {
+            return Err(format!("different folder for example {index}"));
+        }
+    }
+    let roles = group("roles")?;
+    for (index, row) in roles.iter().enumerate() {
+        let role = match reader_of(field(row, "project")?) {
+            Reader::Scoped(Role::Software) => Some("software"),
+            Reader::Scoped(Role::Registry) => Some("registry"),
+            Reader::Plain | Reader::Bad => None,
+        };
+        if role != nullable(row, "role")?.as_deref() {
+            return Err(format!("different role for example {index}"));
+        }
+    }
+    let moves = group("checkpointMoves")?;
+    for row in moves {
+        let name = field(row, "name")?;
+        let stored = match row.get("stored").ok_or("missing stored checkpoint")? {
+            JsonValue::Null => None,
+            v => Some(Checkpoint::from_json(v)?),
+        };
+        let next = Checkpoint::from_json(row.get("next").ok_or("missing next checkpoint")?)?;
+        if checkpoint_moves(stored.as_ref(), &next) != nullable(row, "refusal")? {
+            return Err(format!("different checkpoint decision for {name}"));
+        }
+    }
+    let deadlines = group("deadlines")?;
+    for row in deadlines {
+        let name = field(row, "name")?;
+        let registry = row.get("registry").ok_or("missing registry")?;
+        let entry = match row.get("entry").ok_or("missing registry entry")? {
+            JsonValue::Null => None,
+            value => Some(field(value, "expires")?),
+        };
+        let deadline = effective_registry_deadline(
+            nullable(row, "usableUntil")?.as_deref(),
+            field(registry, "expires")?,
+            entry,
+        )?;
+        if row.get("deadline").and_then(JsonValue::as_f64) != Some(deadline as f64) {
+            return Err(format!("different registry deadline for {name}"));
+        }
+    }
+    Ok((folders.len(), roles.len(), moves.len(), deadlines.len()))
 }
 
 fn step_of(value: &JsonValue, policies: &BTreeMap<String, OwnerPolicy>) -> Result<Step, String> {
@@ -182,20 +268,23 @@ pub fn check_cases(
             .iter()
             .map(|v| step_of(v, policies))
             .collect::<Result<Vec<_>, _>>()?;
-        let checkpoint = match case.get("checkpoint") {
-            None | Some(JsonValue::Null) => None,
-            Some(cp) => Some(RotationCheckpoint {
-                id: field(cp, "id")?.to_owned(),
-                sequence: count(cp, "sequence")?,
-                rotation: nullable(cp, "rotation")?,
-            }),
-        };
         let raw = releases
             .get(field(case, "release")?)
             .ok_or_else(|| format!("{name}: unknown release"))?;
         let release = decode_release(raw)?;
-        let answer =
-            check_release_history(&statement_id(raw), &release, &steps, checkpoint.as_ref());
+        let (status, reason, freshness, got_need) = match checkpoint(case) {
+            Ok(saved) => {
+                let answer =
+                    check_release_history(&statement_id(raw), &release, &steps, saved.as_ref());
+                (
+                    answer.status,
+                    answer.reason,
+                    answer.freshness.as_str(),
+                    answer.need,
+                )
+            }
+            Err(reason) => ("invalid", Some(reason), "unknown", None),
+        };
         let need = match case.get("need") {
             None => None,
             Some(required) => Some(
@@ -207,13 +296,14 @@ pub fn check_cases(
                     .collect::<Result<Vec<_>, _>>()?,
             ),
         };
-        if answer.status != field(case, "status")?
-            || answer.reason.as_deref() != Some(field(case, "reason")?)
-            || (case.get("freshness").is_some()
-                && field(case, "freshness")? != answer.freshness.as_str())
-            || answer.need != need
+        if status != field(case, "status")?
+            || reason.as_deref() != Some(field(case, "reason")?)
+            || (case.get("freshness").is_some() && field(case, "freshness")? != freshness)
+            || got_need != need
         {
-            return Err(format!("release history mismatch for {name}: {answer:?}"));
+            return Err(format!(
+                "release history mismatch for {name}: {status} ({freshness}), {reason:?}"
+            ));
         }
     }
     if seen.len() != walks.len() || seen.is_empty() {

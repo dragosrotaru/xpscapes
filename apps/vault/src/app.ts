@@ -635,6 +635,8 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
           policy: (body.policy as Record<string, unknown>) ?? {},
           logs: Array.isArray(body.logs) ? body.logs : [],
           changes: Array.isArray(body.changes) ? body.changes : [],
+          ...(Object.hasOwn(body, 'root') ? { root: body.root } : {}),
+          ...(Object.hasOwn(body, 'heads') ? { heads: body.heads } : {}),
         }),
       )
       return

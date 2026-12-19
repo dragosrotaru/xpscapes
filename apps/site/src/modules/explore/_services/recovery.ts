@@ -1,7 +1,8 @@
 import {
-  readRegistryFile,
-  type NodeRegistryEntry,
-} from '../../../../../../packages/protocol/src/modules/node/_domain/registry.ts'
+  effectiveRegistryDeadline,
+  roleOf,
+} from '../../../../../../packages/protocol/src/modules/release/_domain/scope.ts'
+import { readRegistryFile } from '../../../../../../packages/protocol/src/modules/node/_domain/registry.ts'
 import { appliedOwners, reviewOwners, trustFile, type OfferNotes } from './owner-review.ts'
 import {
   MAX_PROOF,
@@ -44,57 +45,85 @@ export async function verifyRegistry({ file, proof, trust, later }: RegistryFile
     later: await readLaterProofs(later),
   })
   const { item, release, project, branch } = checked
-  if (!/^registry:[a-z0-9][a-z0-9._-]*$/.test(project)) throw Error('Choose a release from a registry project.')
+  if (roleOf(project) !== 'registry') throw Error('Choose a release from a registry project.')
   const result = readRegistryFile(item.files.get('statements/nodes.json'), release.sequence, new Date())
   if (result.status !== 'active') throw Error(result.reason)
-  const nodes = result.activeNodes.filter((node) =>
-    node.roles.some((role) => ['mirror', 'releases', 'seed'].includes(role)),
-  )
+  const deadline = effectiveRegistryDeadline(null, result.registry)
+  const servers = result.registry.nodes
+    .filter((node) => node.roles.some((role) => ['mirror', 'releases', 'seed'].includes(role)))
+    .map((node) => ({ ...node, deadline: effectiveRegistryDeadline(null, result.registry, node) }))
+  const next = trustFile(await acceptedTrust(trusted, checked), 'registry-trust-next.json')
+  // A server can expire while we prepare the next trust file. Use one instant
+  // for both lists so no server appears as active and expired at the same time.
+  const now = currentRegistry(deadline)
+  const active = new Set(result.activeNodes.map((node) => node.nodeKey))
+  const nodes = servers.filter((node) => active.has(node.nodeKey) && now < node.deadline)
   if (!nodes.length) throw Error('No active node in this registry serves releases or mirrors.')
   return {
+    deadline,
     project,
     branch,
     id: release.id,
     sequence: release.sequence,
     expires: result.registry.expires,
     nodes,
+    ended: servers.filter((node) => node.deadline <= now).map((node) => node.nodeKey),
     owners: appliedOwners(checked),
-    next: trustFile(await acceptedTrust(trusted, checked), 'registry-trust-next.json'),
+    next,
   }
 }
 export type Directory = Awaited<ReturnType<typeof verifyRegistry>>
+
+function currentRegistry(deadline: number) {
+  const now = Date.now()
+  if (!(now < deadline)) throw Error('The registry has expired. Check an updated list before searching again.')
+  return now
+}
 
 type Update = (message: string) => void
 type Read<T> = (args: {
   catalog: Catalog
   release: Release
   signal: AbortSignal
+  request: typeof fetch
   active: () => void
   stage: (message: string, failure: string) => void
 }) => Promise<T>
 
-async function attempt<T>(node: NodeRegistryEntry, search: Search, update: Update, read: Read<T>) {
+async function attempt<T>(
+  node: Directory['nodes'][number],
+  deadline: number,
+  search: Search,
+  update: Update,
+  read: Read<T>,
+) {
   const { originHint: origin, nodeKey } = node
-  const end = Date.parse(node.expires)
+  const end = node.deadline
   const now = Date.now()
-  // Each entry ends no later than its registry. Stop in-flight downloads at that boundary too.
+  // The authority to use the list may end before a particular server goes offline.
   if (now < Date.parse(node.since) || now >= end) throw Error('This server is outside its service dates.')
   const signal = AbortSignal.timeout(Math.min(end - now, 45000))
   function active() {
+    currentRegistry(deadline)
     const time = Date.now()
     if (time < Date.parse(node.since) || time >= end) throw Error('This server is outside its service dates.')
     if (signal.aborted) throw Error('The server took too long to respond.')
+  }
+  // Each lookup can make several requests. An inactive tab can resume before a timeout fires.
+  const request: typeof fetch = (url, options) => {
+    active()
+    return fetch(url, options)
   }
   let stage = 'Could not verify the server key and time.'
   try {
     update('Checking the server key…')
     const challenge = nonce()
-    const response = await nodeApi(origin, signal).challenge(challenge)
+    const response = await nodeApi(origin, signal, undefined, request).challenge(challenge)
     await verifyChallenge(response, { origin, nonce: challenge, nodeKey })
     active()
     stage = 'Could not read the catalog.'
     update('Looking for this release…')
-    const catalog = await readCatalog(origin, signal)
+    const catalog = await readCatalog(origin, signal, request)
     const release = catalog.repos.flatMap((repo) => repo.releases).find((entry) => entry.id === search.releaseId)
     if (!release) {
       stage = 'This release is missing from the catalog.'
@@ -105,6 +134,7 @@ async function attempt<T>(node: NodeRegistryEntry, search: Search, update: Updat
       catalog,
       release,
       signal,
+      request,
       active,
       stage(message, failure) {
         stage = failure
@@ -139,18 +169,27 @@ async function find<T>(
   // Recheck the signed files on every search. A tab can remain open past expiry, or a file can change on disk.
   const directory = await verifyRegistry(search.files)
   if (directory.id !== search.registryId) throw Error('The registry changed. Check it again before choosing servers.')
-  const nodes = keys.map((key) => {
-    const node = directory.nodes.find((entry) => entry.nodeKey === key)
-    if (!node) throw Error('A selected server is no longer active. Check the registry again.')
-    return node
-  })
+  // A selected server may have expired while the page slept. Never replace it
+  // with an unselected one. An unknown selection still invalidates the request.
+  const nodes = keys
+    .filter((key) => !directory.ended.includes(key))
+    .map((key) => {
+      const node = directory.nodes.find((entry) => entry.nodeKey === key)
+      if (!node) throw Error('A selected server is no longer active. Check the registry again.')
+      return node
+    })
+  if (!nodes.length) throw Error('The selected servers have expired. Choose another server.')
   for (const node of nodes) {
+    currentRegistry(directory.deadline)
     const update = (message: string) => report({ nodeKey: node.nodeKey, origin: node.originHint, message })
     try {
-      const result = await attempt(node, search, update, read)
+      const result = await attempt(node, directory.deadline, search, update, read)
+      currentRegistry(directory.deadline)
+      if (Date.now() >= node.deadline) throw Error('This server is outside its service dates.')
       update(success)
-      return result
+      return { ...result, serverDeadline: node.deadline }
     } catch (error) {
+      currentRegistry(directory.deadline)
       update(error instanceof Error ? error.message : 'Could not verify this copy.')
     }
   }
@@ -162,11 +201,11 @@ export function checkServerOwners(search: Search, report: (attempt: Attempt) => 
   return find(
     search,
     report,
-    async ({ catalog, release, signal, stage }) => {
+    async ({ catalog, release, signal, request, stage }) => {
       stage('Checking the public ownership records…', 'Could not check the records against your starting policy.')
       const from = withReportSource(catalog, release).reportSource
       if (!from) throw Error('No matching release.')
-      return reviewOwners({ file: search.trust, expected: release, from }, signal)
+      return reviewOwners({ file: search.trust, expected: release, from }, signal, request)
     },
     'Read the ownership records. Review them before you continue.',
     'None of these servers provided ownership records for your Scape. Your file is unchanged.',
@@ -177,9 +216,9 @@ export function recover(search: Search, report: (attempt: Attempt) => void) {
   return find(
     search,
     report,
-    async ({ catalog, release, signal, stage, active }) => {
+    async ({ catalog, release, signal, request, stage, active }) => {
       stage('Downloading the package and proof…', 'Could not download the package and proof.')
-      const { file, proof } = await readRelease(release, signal)
+      const { file, proof } = await readRelease(release, signal, request)
       active()
       stage(
         'Checking the files and owner signatures…',

@@ -4,6 +4,7 @@
 //! - `packages/scape-core/test-vectors/conformance-v1.json` (Pal Language 2 parser vectors)
 //! - `packages/scape-core/test-vectors/pal-corpus-v1.json` (386 real Scape `.pal` blobs across 15 branches)
 //! - `packages/protocol/test-vectors/release-policy-v1.json` (policies, policyProblems, releases, refusedReleases, freshness, policyVersions, UTF-8 keyOrder)
+//! - `packages/protocol/test-vectors/scope-v1.json` (folders, roles, accepted checkpoints and registry deadlines)
 //! - `packages/protocol/test-vectors/policy-rotation-v1.json` (ownership changes and conflicts)
 //! - `packages/protocol/test-vectors/release-signed-v1.json` (multi-owner approvals and reader decisions)
 //! - `packages/protocol/test-vectors/kept-chain-v1.json` (keylog + SHA-384 commitment + SK-Ed25519 SSHSIG + kept-chain cases + `chain_after`)
@@ -28,12 +29,12 @@ use xpscapes_verifier::pal::{canonical_form, parse, PalAst};
 use xpscapes_verifier::release_policy::{
     chain_after, decode_policy_record, decode_release, encode_release, evaluate_freshness,
     merge_logs, parse_policy_content_json, parse_release_json, policy_id, policy_problem_json,
-    policy_record, verify_key_order_record, verify_log, verify_release, Checkpoint, LogState,
-    OfferedLog, OwnerPolicy, ReleaseSignature, SignedKeylogEntry,
+    policy_record, verify_key_order_record, verify_log, verify_release, LogState, OfferedLog,
+    OwnerPolicy, ReleaseSignature, SignedKeylogEntry,
 };
 use xpscapes_verifier::rotation::{
     decode_resolve, decode_rotation, encode_resolve, encode_rotation, follow_policy,
-    slot_of_resolve, slot_of_rotation, FollowInput, RotationCheckpoint, Walk,
+    slot_of_resolve, slot_of_rotation, FollowInput, Walk,
 };
 use xpscapes_verifier::sha256::{
     closure2_id, domain_sha256, from_hex, keylog_id, raw_blob_id, statement_id, to_hex,
@@ -793,17 +794,7 @@ fn verifies_all_release_policy_v1_vectors_byte_for_byte() {
         let name = case.get("name").and_then(JsonValue::as_str).unwrap();
         let rel_name = case.get("release").and_then(JsonValue::as_str).unwrap();
         let expected = case.get("freshness").and_then(JsonValue::as_str).unwrap();
-        let cp = match case.get("checkpoint") {
-            Some(JsonValue::Null) | None => None,
-            Some(obj) => Some(Checkpoint {
-                id: obj
-                    .get("id")
-                    .and_then(JsonValue::as_str)
-                    .unwrap()
-                    .to_owned(),
-                sequence: obj.get("sequence").and_then(JsonValue::as_f64).unwrap() as i64,
-            }),
-        };
+        let cp = reader_vectors::checkpoint(case).unwrap();
         let (id, rel) = &parsed_records[rel_name];
         let (got, conflict_err) = evaluate_freshness(id, rel, cp.as_ref());
         assert_eq!(got.as_str(), expected, "freshness case '{name}'");
@@ -815,7 +806,7 @@ fn verifies_all_release_policy_v1_vectors_byte_for_byte() {
     // 2f. Policy histories, conflicts and saved releases
     assert_eq!(
         reader_vectors::check_cases(&doc, &policies_by_name, &release_bytes_by_name).unwrap(),
-        19
+        32
     );
 
     // 2g. UTF-8 byte-order keyOrder positive (3) and refused UTF-16/duplicate (3)
@@ -1023,6 +1014,14 @@ fn verifies_kept_chain_v1_keylog_releases_chain_after_and_all_10_cases() {
 // ============================================================================
 // 3b. Signed releases (`packages/protocol/test-vectors/release-signed-v1.json`)
 // ============================================================================
+
+#[test]
+fn scope_examples_match_the_shared_reader() {
+    let text =
+        fs::read_to_string(repo_file("packages/protocol/test-vectors/scope-v1.json")).unwrap();
+    let doc = parse_json(&text).unwrap();
+    reader_vectors::check_scope(&doc).unwrap();
+}
 
 #[test]
 fn signed_releases_match_the_shared_reader() {
@@ -1556,7 +1555,7 @@ fn conforms_to_policy_rotation_v1_vectors_and_mutations() {
     }
 
     let cases = doc.get("cases").and_then(JsonValue::as_array).unwrap();
-    assert_eq!(cases.len(), 47);
+    assert_eq!(cases.len(), 60);
     let empty_names: BTreeMap<String, String> = BTreeMap::new();
     for c in cases {
         let name = c.get("name").and_then(JsonValue::as_str).unwrap();
@@ -1607,17 +1606,6 @@ fn conforms_to_policy_rotation_v1_vectors_and_mutations() {
             .iter()
             .map(|f| f.as_str().unwrap().to_owned())
             .collect();
-        let checkpoint = match input.get("checkpoint") {
-            Some(JsonValue::Null) | None => None,
-            Some(cp) => Some(RotationCheckpoint {
-                id: cp.get("id").and_then(JsonValue::as_str).unwrap().to_owned(),
-                sequence: cp.get("sequence").and_then(JsonValue::as_f64).unwrap() as i64,
-                rotation: cp
-                    .get("rotation")
-                    .and_then(JsonValue::as_str)
-                    .map(str::to_owned),
-            }),
-        };
         let expected_status = c
             .get("followPolicy")
             .unwrap()
@@ -1625,16 +1613,44 @@ fn conforms_to_policy_rotation_v1_vectors_and_mutations() {
             .and_then(JsonValue::as_str)
             .unwrap();
         for (dir, list) in [("fwd", &recs), ("rev", &recs_rev)] {
-            let walk = follow_policy(FollowInput {
-                first,
-                records: list,
-                logs: &m_fwd.logs,
-                project,
-                branch,
-                follow: &follow,
-                trust_follow: None,
-                checkpoint: checkpoint.as_ref(),
+            let walk = reader_vectors::walk_with_checkpoint(input, |checkpoint| {
+                follow_policy(FollowInput {
+                    first,
+                    records: list,
+                    logs: &m_fwd.logs,
+                    project,
+                    branch,
+                    follow: &follow,
+                    trust_follow: None,
+                    checkpoint,
+                })
             });
+            let expected_reset = c.get("followPolicy").unwrap().get("reset").map(|value| {
+                if *value == JsonValue::Null {
+                    None
+                } else {
+                    Some(xpscapes_verifier::release_policy::Checkpoint::from_json(value).unwrap())
+                }
+            });
+            let reset = match &walk {
+                Walk::CannotVerify { reset, .. } => reset.as_ref(),
+                _ => None,
+            };
+            assert_eq!(
+                reset,
+                expected_reset.as_ref(),
+                "case '{name}' ({dir}) reset"
+            );
+            if let Walk::Invalid { reason } = &walk {
+                assert_eq!(
+                    Some(reason.as_str()),
+                    c.get("followPolicy")
+                        .unwrap()
+                        .get("reason")
+                        .and_then(JsonValue::as_str),
+                    "case '{name}' ({dir}) invalid reason"
+                );
+            }
             let got_status = match walk {
                 Walk::Valid { .. } => "valid",
                 Walk::Conflict { .. } => "conflict",

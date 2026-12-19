@@ -54,7 +54,9 @@ This example uses a test signing key and a fixed copy of Iris at 120 BPM. It lea
 
 <!-- island:ProofLab -->
 
-After checking a release in Explorer, Ben can select **Save your next trust file**. The new file adds a **checkpoint**. It records the release ID, its number and the ownership change that set its rules. That last value is empty under the first policy. When Ben loads the file again, the viewer can spot an older copy or a conflicting release. It cannot tell him whether a newer release exists elsewhere.
+After checking a release in Explorer, Ben can select **Save your next trust file**. The new file adds a **checkpoint**. It records the release ID, its number, the ID of the ownership change that set its rules and the ID of the grant that covers this release. A **grant** gives another group permission to publish for a project and branch. For the original Iris release, the last two fields are both `null`. When Ben loads the file again, the viewer can spot an older copy or a conflicting release. It cannot tell him whether a newer release exists elsewhere.
+
+**If an older trust file no longer opens**, keep it for comparison. The reader now requires two fields in the trust file (`root` and `heads`) and one in each checkpoint (`segment`). For Iris, `root` is `null` and `heads` is an empty list. Get a current trust file from a source you trust. Compare the first policy ID with the one you saved. Verify the last release you accepted and compare its ID too. In Explorer, save the new trust file. In the client, repeat the verification command with `--accept` to save the checkpoint.
 
 ### Check the same copy on your computer
 

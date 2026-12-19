@@ -68,7 +68,16 @@ test('the independent software pin is the first policy even when a new owner sig
     bytes: Buffer.from(claim).toString('base64'),
     signatures: [{ person: ben.id, key: device.publicKey, signature: await device.sign(claim, RELEASE_NAMESPACE) }],
   })
-  const input = { project, branch, policy: first, logs: [jane.snap(), ben.snap()], changes: [move.bytes], follow: [] }
+  const input = {
+    project,
+    branch,
+    policy: first,
+    logs: [jane.snap(), ben.snap()],
+    changes: [move.bytes],
+    follow: [],
+    root: null,
+    heads: [],
+  }
   const files = {
     file: new File([item.data], 'software.scape'),
     trust: new File([trustToJson(input)], 'trust.json'),

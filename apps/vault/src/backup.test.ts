@@ -78,7 +78,7 @@ describe('Vault Home SHA-256 verified backup & restore (encrypted keystore + zer
     expect(sealRes.status).toBe(201)
     const sealedItem = (await sealRes.json()) as { id: string }
 
-    // Seed Step 3 branch ownership state (8-field checkpoint with rotation + follow.json + logs.json)
+    // Seed Step 3/5 branch ownership state (9-field checkpoint with rotation + segment + follow.json + logs.json)
     const checkpointsA = new CheckpointsRepo(homeA)
     const branchProject = 'project1:' + 'a'.repeat(64)
     const branchName = 'branch1:main'
@@ -92,6 +92,7 @@ describe('Vault Home SHA-256 verified backup & restore (encrypted keystore + zer
       sequence: 1,
       policy: polId,
       rotation: rotId,
+      segment: null,
       manifest: 'sha256:' + '4'.repeat(64),
       updatedAt: new Date().toISOString(),
     })

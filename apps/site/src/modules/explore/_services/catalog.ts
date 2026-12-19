@@ -46,8 +46,8 @@ export function withReportSource(catalog: Catalog, release: Release): Release {
 }
 
 // Cap the decoded body even when Content-Length is missing or reflects compressed bytes.
-async function download(url: string, limitMiB: number, signal: AbortSignal) {
-  const response = await fetch(url, {
+async function download(url: string, limitMiB: number, signal: AbortSignal, request: typeof fetch = fetch) {
+  const response = await request(url, {
     signal,
     credentials: 'omit',
     referrerPolicy: 'no-referrer',
@@ -78,13 +78,13 @@ async function download(url: string, limitMiB: number, signal: AbortSignal) {
   return new File(parts, url.slice(url.lastIndexOf('/') + 1))
 }
 
-export async function readCatalog(address: string, signal: AbortSignal) {
-  return readNodeCatalog(address, signal, fetch)
+export async function readCatalog(address: string, signal: AbortSignal, request: typeof fetch = fetch) {
+  return readNodeCatalog(address, signal, request)
 }
 
-export async function readRelease(release: Release, signal: AbortSignal) {
-  const proof = await download(release.proofUrl, 2, signal)
-  const file = await download(release.packageUrl, 256, signal)
+export async function readRelease(release: Release, signal: AbortSignal, request: typeof fetch = fetch) {
+  const proof = await download(release.proofUrl, 2, signal, request)
+  const file = await download(release.packageUrl, 256, signal, request)
   return { file, proof }
 }
 

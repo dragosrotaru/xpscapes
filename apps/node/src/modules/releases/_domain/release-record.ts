@@ -32,6 +32,7 @@ export type StoredReleaseEntry = {
   readonly releaseHex: string
   readonly policy: string
   readonly rotation: string | null
+  readonly segment?: string | null
   readonly sequence: number
   readonly previous: string | null
   readonly branch: string
@@ -183,5 +184,7 @@ export function buildPreviewTrustObject(options: {
     logs: options.ownerLogs,
     changes: options.changes,
     follow: [],
+    root: null,
+    heads: [],
   }
 }

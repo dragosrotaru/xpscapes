@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readLaterProofs } from '../../../lib/later-proofs.ts'
-import { signedStatement, jsonFile } from '../../../lib/testing/statement.mjs'
+import { signedStatement, jsonFile, underRoot } from '../../../lib/testing/statement.mjs'
 import { cliArtifact } from '../../../../../../packages/protocol/src/modules/release/_domain/software.ts'
 import { checkDigest, verifySoftware } from './verify.ts'
 
@@ -50,12 +50,20 @@ test('checks the signed statement with an independent policy ID and reports fres
   const trust = JSON.parse(await trusted.trust.text())
   const withCheckpoint = (id, sequence) => ({
     ...trusted,
-    trust: jsonFile({ ...trust, checkpoint: { id, sequence, rotation: null } }),
+    trust: jsonFile({ ...trust, checkpoint: { id, sequence, rotation: null, segment: null } }),
   })
   assert.equal((await verifySoftware(archive, withCheckpoint(checked.release, 0))).freshness, 'same')
   await assert.rejects(verifySoftware(archive, withCheckpoint('stmt1:' + '1'.repeat(64), 0)), /conflict/i)
   await assert.rejects(verifySoftware(archive, withCheckpoint('stmt1:' + '2'.repeat(64), 2)), /rollback/i)
   assert.equal(noNetwork.mock.callCount(), 0)
+})
+
+test('the software checker stops at a root it cannot verify', async () => {
+  const files = await evidence()
+  const scoped = await underRoot(files.trust)
+  await assert.rejects(verifySoftware(archive, { ...files, ...scoped }), {
+    message: 'This place is under a root. This version of the program cannot check it yet.',
+  })
 })
 
 test('a later proof links the software to a retained release without bypassing the reader’s checkpoint', async () => {
@@ -76,7 +84,7 @@ test('a later proof links the software to a retained release without bypassing t
   assert.equal(checked.sequence, 0)
   const saved = jsonFile({
     ...trust,
-    checkpoint: { id: 'stmt1:' + 'b'.repeat(64), sequence: 2, rotation: null },
+    checkpoint: { id: 'stmt1:' + 'b'.repeat(64), sequence: 2, rotation: null, segment: null },
   })
   await assert.rejects(verifySoftware(archive, { ...selected, trust: saved }), /rollback/i)
 })

@@ -169,7 +169,9 @@ it('checks the first policy before publishing under new owners and signs the cha
       },
     })
     expect(accepted.portableTrust).toMatchObject({
-      checkpoint: { id: original.releaseId, sequence: 0, rotation: null },
+      root: null,
+      heads: [],
+      checkpoint: { id: original.releaseId, sequence: 0, rotation: null, segment: null },
     })
     expect(accepted.portableTrust?.changes).toHaveLength(1)
 
@@ -206,7 +208,16 @@ it('rejects a peer choice between conflicting records, incomplete changes and a 
   const b = await change({ ...common, owners: [ben] })
   const review = async (changes: Uint8Array[], policy = first) => {
     const raw = JSON.parse(
-      trustToJson({ project, branch, policy, logs: [jane.snap(), ben.snap()], changes, follow: [a.id] }),
+      trustToJson({
+        project,
+        branch,
+        policy,
+        logs: [jane.snap(), ben.snap()],
+        changes,
+        follow: [a.id],
+        root: null,
+        heads: [],
+      }),
     )
     return publishTrust(
       checkpoints,

@@ -679,7 +679,19 @@ export class ScapesPublishService {
     const activeCheckpoint = await this.resolveNextReleasePointer(target, authority, nodeLatest)
     const sequence = activeCheckpoint ? activeCheckpoint.sequence + 1 : 0
     const previous = activeCheckpoint?.id ?? null
-    const fields = authority.fields(activeCheckpoint)
+    if (activeCheckpoint && activeCheckpoint.segment !== null) {
+      throw new VaultHttpError(422, 'This place is under a root. This version of the program cannot check it yet.')
+    }
+    const fields = authority.fields(
+      activeCheckpoint
+        ? {
+            id: activeCheckpoint.id,
+            sequence: activeCheckpoint.sequence,
+            rotation: activeCheckpoint.rotation,
+            segment: null,
+          }
+        : null,
+    )
     authority.state.unchanged()
     if (authority.checkpoint && activeCheckpoint && authority.checkpoint.id !== activeCheckpoint.id) {
       // All intervening signed releases checked out. Commit only the final checkpoint.
@@ -846,6 +858,7 @@ export class ScapesPublishService {
               id: activeCheckpoint.id,
               sequence: activeCheckpoint.sequence,
               rotation: activeCheckpoint.rotation,
+              segment: null,
             },
           }
         : {}),
@@ -1124,11 +1137,14 @@ export class ScapesPublishService {
     let checkpoint = saved
     for (const [i, entry] of entries.entries()) {
       const proof = proofs[i]!
+      if (checkpoint && checkpoint.segment !== null) {
+        throw new VaultHttpError(422, 'This place is under a root. This version of the program cannot check it yet.')
+      }
       const check = await verifyRelease(proof.bytes, proof.signatures, {
         ...authority.verify,
         expected: { project, branch, manifest: entry.manifest },
         checkpoint: checkpoint
-          ? { id: checkpoint.id, sequence: checkpoint.sequence, rotation: checkpoint.rotation }
+          ? { id: checkpoint.id, sequence: checkpoint.sequence, rotation: checkpoint.rotation, segment: null }
           : undefined,
         later: proofs.slice(i + 1).map((p) => p.bytes),
       })
@@ -1151,6 +1167,7 @@ export class ScapesPublishService {
         branch,
         policy: check.policy.id,
         rotation: check.rotation,
+        segment: null,
         id: check.id,
         sequence: claim.sequence,
         manifest: entry.manifest,

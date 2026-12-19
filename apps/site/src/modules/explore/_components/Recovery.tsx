@@ -1,6 +1,7 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
 import { MAX_REPLICAS, type Attempt, type Directory, type Recovered } from '../_services/recovery'
+import { watchDeadline } from '../../../lib/watch-deadline'
 import { download } from '@/modules/docs/_components/Tools'
 import type { OwnerReview } from '../_services/owner-review'
 import { Review, VerifiedOwners, offerNotes, readyToVerify } from './OwnerReview'
@@ -17,6 +18,10 @@ export function Recovery({ inspect, reset }: Props) {
   const [files, setFiles] = useState<Fields>({})
   const [later, setLater] = useState<File[]>([])
   const [directory, setDirectory] = useState<Directory>()
+  const [expired, setExpired] = useState(false)
+  const [serverEnded, setServerEnded] = useState(false)
+  const validity = useRef<ReturnType<typeof watchDeadline> | undefined>(undefined)
+  useEffect(() => () => validity.current?.close(), [])
   const [keys, setKeys] = useState<string[]>([])
   const [releaseId, setId] = useState('')
   const [scapeLater, setScapeLater] = useState<File[]>([])
@@ -34,6 +39,22 @@ export function Recovery({ inspect, reset }: Props) {
     return () => window.removeEventListener('hashchange', reveal)
   }, [])
 
+  // Keep the other choices when a single server reaches its end date.
+  useEffect(() => {
+    if (!directory?.nodes.length) return
+    const next = Math.min(...directory.nodes.map((node) => node.deadline))
+    if (next >= directory.deadline) return
+    return watchDeadline(next, () => {
+      const now = Date.now()
+      const nodes = directory.nodes.filter((node) => now < node.deadline)
+      const active = new Set(nodes.map((node) => node.nodeKey))
+      setKeys((previous) => previous.filter((key) => active.has(key)))
+      setReport((previous) => previous.filter((row) => active.has(row.nodeKey)))
+      setDirectory((previous) => (previous === directory ? { ...directory, nodes } : previous))
+      setServerEnded(true)
+    }).close
+  }, [directory])
+
   function resetSearch() {
     setReview(undefined)
     clearResult()
@@ -45,6 +66,10 @@ export function Recovery({ inspect, reset }: Props) {
     setResult(undefined)
   }
   function resetDirectory() {
+    validity.current?.close()
+    validity.current = undefined
+    setExpired(false)
+    setServerEnded(false)
     resetSearch()
     setRegistryReview(undefined)
     setDirectory(undefined)
@@ -52,6 +77,29 @@ export function Recovery({ inspect, reset }: Props) {
     setId('')
     setOwners(undefined)
     setScapeLater([])
+  }
+  function showDirectory(checked: Directory) {
+    const watch = watchDeadline(checked.deadline, () => {
+      resetDirectory()
+      setExpired(true)
+    })
+    if (watch.current()) {
+      validity.current = watch
+      setDirectory(checked)
+    }
+  }
+  // A sleeping page can receive a worker result or a click before its timer runs.
+  function whileCurrent<T>(done: (item: T) => void) {
+    const watch = validity.current
+    return (item: T) => {
+      if (watch?.current()) done(item)
+    }
+  }
+  function serverReply<T extends { serverDeadline: number }>(accept: (item: T) => void) {
+    return whileCurrent((item: T) => {
+      if (Date.now() < item.serverDeadline) accept(item)
+      else setServerEnded(true)
+    })
   }
   const { file, proof, trust } = files
   const checked = file && proof && trust ? { file, proof, trust, later } : undefined
@@ -72,15 +120,21 @@ export function Recovery({ inspect, reset }: Props) {
   }
   const validId = /^stmt1:[0-9a-f]{64}$/.test(releaseId)
   const ready = !!checked && !!directory && !!owners && !!keys.length && validId && !pending
-  const progress = (update: Attempt) =>
-    setReport((current) => [...current.filter((row) => row.nodeKey !== update.nodeKey), update])
+  function progress(update: Attempt) {
+    if (directory?.nodes.some((node) => node.nodeKey === update.nodeKey && Date.now() < node.deadline))
+      setReport((current) => [...current.filter((row) => row.nodeKey !== update.nodeKey), update])
+  }
   function find(op: 'recover' | 'serverOwners') {
-    if (!ready || !checked || !directory || !owners) return
+    if (!ready || !checked || !directory || !owners || !validity.current?.current()) return
     clearResult()
     const search = { files: checked, registryId: directory.id, keys, releaseId, trust: owners, later: scapeLater }
     if (op === 'serverOwners') {
       setReview(undefined)
-      start({ op, search }, setReview, progress)
+      start(
+        { op, search },
+        serverReply((value) => setReview(value)),
+        whileCurrent(progress),
+      )
       return
     }
     function findCopy(local: OwnerReview) {
@@ -88,10 +142,14 @@ export function Recovery({ inspect, reset }: Props) {
         setReview(local)
         return
       }
-      start({ op: 'recover', search: { ...search, trust: local.file, notes: offerNotes(local) } }, setResult, progress)
+      start(
+        { op: 'recover', search: { ...search, trust: local.file, notes: offerNotes(local) } },
+        serverReply((value) => setResult(value)),
+        whileCurrent(progress),
+      )
     }
     if (review) findCopy(review)
-    else start({ op: 'owners', input: { file: owners } }, findCopy)
+    else start({ op: 'owners', input: { file: owners } }, whileCurrent(findCopy))
   }
 
   return (
@@ -148,7 +206,7 @@ export function Recovery({ inspect, reset }: Props) {
               if (checked)
                 start({ op: 'owners', input: { file: checked.trust } }, (reading) => {
                   if (!readyToVerify(reading)) setRegistryReview(reading)
-                  else start({ op: 'registry', files: { ...checked, trust: reading.file } }, setDirectory)
+                  else start({ op: 'registry', files: { ...checked, trust: reading.file } }, showDirectory)
                 })
             }}
           >
@@ -157,15 +215,21 @@ export function Recovery({ inspect, reset }: Props) {
         )}
         <div role="status">
           {pending === 'registry' && <p>Checking registry signatures and dates…</p>}
+          {expired && <p>The registry has expired. Check an updated list before searching again.</p>}
           {directory && (
             <div className={s.receipt}>
               <strong>
                 Verified registry · <bdi>{directory.project}</bdi> / <bdi>{directory.branch}</bdi> · #
                 {directory.sequence}
               </strong>
-              <span>Expires {new Date(directory.expires).toUTCString()}</span>
+              <span>Use until {new Date(directory.deadline).toUTCString()}</span>
               <code>{directory.id}</code>
-              <VerifiedOwners record={directory} registry />
+              <VerifiedOwners
+                record={directory}
+                saveRegistry={(next) => {
+                  if (validity.current?.current()) download(next)
+                }}
+              />
             </div>
           )}
         </div>
@@ -177,6 +241,13 @@ export function Recovery({ inspect, reset }: Props) {
             Choose up to {MAX_REPLICAS} in the order you want to try them. Each server you contact can see your IP
             address and which release you request. Explorer stops at the first verified copy.
           </p>
+          {serverEnded && (
+            <p role="status">
+              {directory.nodes.length
+                ? 'Expired servers were removed. You can use the remaining servers.'
+                : 'All servers have expired. Check an updated registry.'}
+            </p>
+          )}
           <div className={s.servers}>
             {directory.nodes.map((node) => {
               const index = keys.indexOf(node.nodeKey)
@@ -187,6 +258,7 @@ export function Recovery({ inspect, reset }: Props) {
                     checked={index >= 0}
                     disabled={index < 0 && keys.length >= MAX_REPLICAS}
                     onChange={() => {
+                      if (!validity.current?.current() || Date.now() >= node.deadline) return
                       resetSearch()
                       setKeys(index < 0 ? [...keys, node.nodeKey] : keys.filter((key) => key !== node.nodeKey))
                     }}
@@ -197,7 +269,7 @@ export function Recovery({ inspect, reset }: Props) {
                       <bdi>{node.originHint}</bdi>
                     </strong>
                     <span>
-                      <bdi>{node.region}</bdi> · {node.roles.join(', ')} · Until {new Date(node.expires).toUTCString()}
+                      <bdi>{node.region}</bdi> · {node.roles.join(', ')} · Until {new Date(node.deadline).toUTCString()}
                     </span>
                     <code>{node.nodeKey}</code>
                   </span>
@@ -262,7 +334,10 @@ export function Recovery({ inspect, reset }: Props) {
             <Review
               review={review}
               busy={!!pending}
-              choose={(id) => start({ op: 'choose', input: { file: review.file }, id }, download)}
+              choose={(id) => {
+                if (validity.current?.current())
+                  start({ op: 'choose', input: { file: review.file }, id }, whileCurrent(download))
+              }}
             />
           )}
           {review?.node ? (
@@ -303,7 +378,12 @@ export function Recovery({ inspect, reset }: Props) {
                   {result.source.listing.sequence}
                 </strong>
                 <code>{result.original.id}</code>
-                <button type="button" onClick={() => inspect(result)}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (validity.current?.current()) inspect(result)
+                  }}
+                >
                   Inspect verified copy
                 </button>
               </div>

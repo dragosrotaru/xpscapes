@@ -91,6 +91,8 @@ Suppose Jane’s server stops responding. Ben saved the release ID and his trust
 5. Choose **Find verified copy**. If you reviewed public records, the button says **Find verified copy with reviewed records**. Explorer sends each selected server a fresh random number and checks its signed reply against the server key in the registry. It looks up the exact release and checks the package and proof. If a check fails, Explorer tries the next server you chose.
 6. Choose **Inspect verified copy** to review and save the files. You can keep your current draft if you have unsaved edits. Each server you contact can see your requests. Your trust files stay on your device.
 
+**If a server expires during a search**, Explorer removes it from the list. It can still try the other servers you selected. If the whole registry expires, Explorer stops the search and removes the option to save that registry’s trust file. Get a new signed list and check it again. A Scape you already opened stays open.
+
 :::compare
 **Compare this with SSH.** A saved host key helps you recognize a server. It cannot tell you who signed a software release on that server. Explorer checks both.
 :::

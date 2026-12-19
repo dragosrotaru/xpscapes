@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { anchorItems, compareLogs, verifyLog, type LogState, type Signed } from '@xpscapes/protocol/keylog'
 import { recordId } from '@xpscapes/protocol/record'
+import { UNDER_ROOT } from '@xpscapes/protocol/scope'
 import { decodeRotation } from '@xpscapes/protocol/rotation'
 import {
   acceptedTrust,
@@ -181,12 +182,14 @@ export async function branchTrust(
   first?: string,
 ) {
   const remote = await trustFromJson(JSON.stringify({ ...raw, follow: [], checkpoint: undefined }))
+  if (remote.root !== null) throw new VaultHttpError(422, UNDER_ROOT)
   const { project, branch, policy } = remote
   if ((first !== undefined && policy.id !== first) || (node && node.first !== policy.id))
     throw new VaultHttpError(409, 'The first ownership policy differs from the one you selected.')
   const repo = new BranchTrustRepo(checkpoints, project, branch)
   const saved = repo.readState()
   const cp = saved.checkpoint
+  if (cp && cp.segment !== null) throw new VaultHttpError(422, UNDER_ROOT)
   if (cp && !cp.rotation && cp.policy !== policy.id)
     throw new VaultHttpError(409, 'Policy mismatch. Your saved release names another first policy.')
 
@@ -198,7 +201,9 @@ export async function branchTrust(
       follow: saved.follow,
       logs: saved.logs,
       changes: [],
-      ...(cp ? { checkpoint: { id: cp.id, sequence: cp.sequence, rotation: cp.rotation } } : {}),
+      root: null,
+      heads: [],
+      ...(cp ? { checkpoint: { id: cp.id, sequence: cp.sequence, rotation: cp.rotation, segment: null } } : {}),
     }),
   )
   const changes = [

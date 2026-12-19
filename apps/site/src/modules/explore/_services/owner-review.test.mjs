@@ -58,7 +58,7 @@ test('choosing a rival cannot invalidate a release already accepted under the ea
   const current = JSON.parse(await file.text())
   const { id, cut } = review.rivals[0]
   const marked = (sequence, release) =>
-    trustFile(JSON.stringify({ ...current, checkpoint: { sequence, id: release, rotation: null } }))
+    trustFile(JSON.stringify({ ...current, checkpoint: { sequence, id: release, rotation: null, segment: null } }))
   const at = marked(cut.from, 'stmt1:' + '4'.repeat(64))
   await rejects(chooseRival({ file: at }, id), /last accepted/)
   const forced = trustFile(JSON.stringify({ ...JSON.parse(await at.text()), follow: [id] }))
@@ -106,6 +106,8 @@ test('a choice keeps the publishing list and grants from the selected change onl
       logs: owners.map((person) => person.snap()),
       changes: [keep.bytes, end.bytes],
       follow: [],
+      root: null,
+      heads: [],
     }),
   )
   // The worker sends records to Explorer by structured clone.
@@ -147,6 +149,8 @@ test('a choice between decisions can reveal two remaining changes at the same ve
     logs: people.map((p) => p.snap()),
     changes: [...moves, left, right].map((item) => item.bytes),
     follow: [],
+    root: null,
+    heads: [],
   })
   const file = trustFile(text)
   const original = await reviewOwners({ file })

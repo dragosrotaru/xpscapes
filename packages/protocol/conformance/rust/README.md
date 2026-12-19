@@ -30,6 +30,7 @@ Both commands work offline. They use the checked-in files and write build output
 | [Retained releases](../../test-vectors/kept-chain-v1.json)              | A signed key history and later release proofs determine which releases survive the removal of a signing device.                   |
 | [Signature examples](../../test-vectors/sshsig-v1.json)                 | The reader checks the supported SSH signatures and the expected result for an unsupported signature.                              |
 | [Ownership changes](../../test-vectors/policy-rotation-v1.json)         | Key histories, decisions and changes lead to the expected ownership path or conflict, including with the inputs in reverse order. |
+| [Publication rules](../../test-vectors/scope-v1.json)                   | Project roles, portable folder names, checkpoint decisions and server list deadlines agree.                                       |
 | [Source trees](../../test-vectors/tree1-v1.json)                        | File names, modes, links, record bytes and IDs agree. Each rejected tree or Git archive gives the expected reason.                |
 
 A [source tree](../../../../docs/packages/protocol/tree1.md) lists the files of a Git commit. The archive reader works in memory. It never unpacks a file or follows a link. It checks the archive against the public examples. It cannot tell you who signed a release.
@@ -45,6 +46,14 @@ A project can keep the same owners and change who signs its list of publishing p
 A change of owners must include `carryDelegations`. Each entry names a project, a branch and the last permission record the owners want to keep. An empty list keeps none. The reader checks the list and the owners’ approval of the change. A record ID alone cannot tell you whether someone can publish today.
 
 Two histories can use the same project, branch and version number. The first policy ID identifies which history an approval belongs to. The reader accepts at most 256 input records. It counts only changes and decisions for the selected history toward the limit of 64.
+
+## What a reader saves
+
+A checkpoint identifies the last release a reader accepted. It has four fields. The release ID and sequence number identify the release. The `rotation` field names the ownership change that set its policy. The `segment` field names the grant that covers it. Use an explicit `null` for each field that does not apply. A missing field makes the checkpoint invalid.
+
+The reader compares the old and new checkpoints before replacing one. A lower release number cannot replace a higher one. Two different records with the same number conflict. Within one grant, a release under the first policy cannot replace a release accepted under a later policy. The same rule applies to ordinary releases. A reader cannot switch between ordinary releases and releases under a grant by saving a checkpoint.
+
+The examples also check when a registry stops directing a search. The earliest applicable end time wins. It can come from the registry, the selected server or the approval to use the registry. At that instant the reader must stop. These examples check the time calculation. They do not establish who approved the list.
 
 ## How the reader checks signature text
 

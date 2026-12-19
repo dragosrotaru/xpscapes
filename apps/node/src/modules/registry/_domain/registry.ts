@@ -50,7 +50,7 @@ export async function verifySignedNodeRegistryRelease(input: {
     logs: input.logs,
     // The node registry has no changes of owners: the walk is the first policy alone.
     steps: firstSteps(input.policy),
-    checkpoint: input.checkpoint && { ...input.checkpoint, rotation: null },
+    checkpoint: input.checkpoint && { ...input.checkpoint, rotation: null, segment: null },
   })
   if (check.status !== 'verified' || !check.id || !check.manifest) {
     throw new Error(`Signed node registry verification failed (${check.status}): ${check.reason ?? 'invalid proof'}`)

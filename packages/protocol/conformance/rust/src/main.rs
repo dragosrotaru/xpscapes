@@ -20,13 +20,13 @@ use xpscapes_verifier::pal::{canonical_form, parse};
 use xpscapes_verifier::release_policy::{
     chain_after, decode_policy_record, decode_release, encode_release, evaluate_freshness,
     merge_logs, parse_policy_content_json, parse_release_json, policy_id, policy_problem_json,
-    policy_record, verify_key_order_record, verify_log, verify_release, Checkpoint, LogState,
-    OfferedLog, OwnerPolicy, PolicyContent, ReleaseSignature,
+    policy_record, verify_key_order_record, verify_log, verify_release, LogState, OfferedLog,
+    OwnerPolicy, PolicyContent, ReleaseSignature,
 };
 use xpscapes_verifier::rotation::{
     check_resolve, check_rotation, decode_resolve, decode_rotation, follow_policy, slot_of_resolve,
     slot_of_rotation, Candidate, Cut, FollowInput, Need, PolicyResolve, PolicyRotation,
-    ResolveCheck, RotationCheck, RotationCheckpoint, Step, Walk,
+    ResolveCheck, RotationCheck, Step, Walk,
 };
 use xpscapes_verifier::sha256::{from_hex, statement_id, to_hex};
 use xpscapes_verifier::sshsig::{
@@ -266,17 +266,7 @@ fn verify_release_policy_suite(root: &Path) -> Result<usize, String> {
         let name = case.get("name").and_then(JsonValue::as_str).unwrap();
         let rel_name = case.get("release").and_then(JsonValue::as_str).unwrap();
         let expected = case.get("freshness").and_then(JsonValue::as_str).unwrap();
-        let cp = match case.get("checkpoint") {
-            Some(JsonValue::Null) | None => None,
-            Some(obj) => Some(Checkpoint {
-                id: obj
-                    .get("id")
-                    .and_then(JsonValue::as_str)
-                    .unwrap()
-                    .to_owned(),
-                sequence: obj.get("sequence").and_then(JsonValue::as_f64).unwrap() as i64,
-            }),
-        };
+        let cp = reader_vectors::checkpoint(case)?;
         let (id, rel) = &parsed_f_records[rel_name];
         let (got, _) = evaluate_freshness(id, rel, cp.as_ref());
         if got.as_str() != expected {
@@ -536,6 +526,12 @@ fn verify_sshsig_suite(root: &Path) -> Result<(usize, usize), String> {
     Ok((vectors.len(), reader_vectors::check_signature_forms(&doc)?))
 }
 
+fn verify_scope_suite(root: &Path) -> Result<(usize, usize, usize, usize), String> {
+    let text = fs::read_to_string(root.join("packages/protocol/test-vectors/scope-v1.json"))
+        .map_err(|e| e.to_string())?;
+    reader_vectors::check_scope(&parse_json(&text)?)
+}
+
 fn verify_signed_releases(root: &Path) -> Result<usize, String> {
     let text =
         fs::read_to_string(root.join("packages/protocol/test-vectors/release-signed-v1.json"))
@@ -753,6 +749,12 @@ fn walk_to_json(walk: &Walk) -> JsonValue {
                                 Some(rot) => JsonValue::String(rot.clone()),
                                 None => JsonValue::Null,
                             },
+                        ),
+                        (
+                            "segment".into(),
+                            cp.segment
+                                .clone()
+                                .map_or(JsonValue::Null, JsonValue::String),
                         ),
                     ]),
                 };
@@ -1030,29 +1032,20 @@ fn verify_policy_rotation_suite(root: &Path) -> Result<(usize, usize, usize, usi
             .iter()
             .map(|f| f.as_str().unwrap().to_owned())
             .collect();
-        let checkpoint = match input.get("checkpoint") {
-            Some(JsonValue::Null) | None => None,
-            Some(cp) => Some(RotationCheckpoint {
-                id: cp.get("id").and_then(JsonValue::as_str).unwrap().to_owned(),
-                sequence: cp.get("sequence").and_then(JsonValue::as_f64).unwrap() as i64,
-                rotation: cp
-                    .get("rotation")
-                    .and_then(JsonValue::as_str)
-                    .map(str::to_owned),
-            }),
-        };
 
         let expected_walk = c.get("followPolicy").unwrap();
         for (dir, recs) in [("forward", &rec_slices), ("reverse", &rec_slices_rev)] {
-            let walk = follow_policy(FollowInput {
-                first,
-                records: recs,
-                logs: &merged.logs,
-                project,
-                branch,
-                follow: &follow,
-                trust_follow: None,
-                checkpoint: checkpoint.as_ref(),
+            let walk = reader_vectors::walk_with_checkpoint(input, |checkpoint| {
+                follow_policy(FollowInput {
+                    first,
+                    records: recs,
+                    logs: &merged.logs,
+                    project,
+                    branch,
+                    follow: &follow,
+                    trust_follow: None,
+                    checkpoint,
+                })
             });
             let got_walk = walk_to_json(&walk);
             if !json_eq_unordered(&got_walk, expected_walk) {
@@ -1216,6 +1209,13 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let scope = match verify_scope_suite(&root) {
+        Ok(counts) => counts,
+        Err(err) => {
+            eprintln!("FAIL scope-v1 suite: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
     let pr = match verify_policy_rotation_suite(&root) {
         Ok(counts) => counts,
         Err(err) => {
@@ -1230,8 +1230,8 @@ fn main() -> ExitCode {
     }
     let elapsed_us = started.elapsed().as_micros();
     println!(
-        "PASS closure2 ({} vectors, {} relations) | pal-v2 ({} conformance, {} corpus blobs) | release-policy-v1 ({} checks) | kept-chain-v1 ({} checks) | release-signed-v1 ({} checks) | sshsig-v1 ({} vectors, {} refusal checks) | policy-rotation-v1 ({} logs, {} records, {} cases, {} refused logs) in {} us",
-        closure.0, closure.1, pal.0, pal.1, rp, kc, signed, sig.0, sig.1, pr.0, pr.1, pr.2, pr.3, elapsed_us
+        "PASS closure2 ({} vectors, {} relations) | pal-v2 ({} conformance, {} corpus blobs) | release-policy-v1 ({} checks) | kept-chain-v1 ({} checks) | release-signed-v1 ({} checks) | sshsig-v1 ({} vectors, {} refusal checks) | policy-rotation-v1 ({} logs, {} records, {} cases, {} refused logs) | scope-v1 ({} folders, {} roles, {} checkpoint moves, {} registry deadlines) in {} us",
+        closure.0, closure.1, pal.0, pal.1, rp, kc, signed, sig.0, sig.1, pr.0, pr.1, pr.2, pr.3, scope.0, scope.1, scope.2, scope.3, elapsed_us
     );
     ExitCode::SUCCESS
 }

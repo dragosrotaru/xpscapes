@@ -67,9 +67,16 @@ export class ScapesService {
     policy: Record<string, unknown>
     logs: unknown[]
     changes?: unknown[]
+    root?: unknown
+    heads?: unknown
   }) {
     try {
-      const state = await branchTrust(this.checkpoints, { ...options, changes: options.changes ?? [] })
+      const state = await branchTrust(this.checkpoints, {
+        ...options,
+        changes: options.changes ?? [],
+        root: options.root === undefined ? null : options.root,
+        heads: options.heads === undefined ? [] : options.heads,
+      })
       state.validate()
       return JSON.parse(state.reading.trust) as Record<string, unknown>
     } catch (error) {

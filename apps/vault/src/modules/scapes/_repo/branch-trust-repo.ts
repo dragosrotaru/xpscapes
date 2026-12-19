@@ -1,8 +1,9 @@
 import { existsSync, lstatSync, readFileSync } from 'node:fs'
+import { folderName } from '@xpscapes/protocol/scope'
 import { MAX_PROOF, MAX_TRUST_LOGS } from '@xpscapes/scape-core/proof'
 import { safeVaultJoin, writePrivateBytesAtomic } from '../../../lib/store.ts'
 import { VaultHttpError } from '../../../lib/security.ts'
-import { checkpointSegment, type CheckpointsRepo } from './checkpoints-repo.ts'
+import type { CheckpointsRepo } from './checkpoints-repo.ts'
 
 type Field = 'follow' | 'logs'
 
@@ -19,12 +20,7 @@ export class BranchTrustRepo {
   }
 
   private path(field: Field) {
-    return safeVaultJoin(
-      this.checkpoints.dir,
-      checkpointSegment(this.project),
-      checkpointSegment(this.branch),
-      field + '.json',
-    )
+    return safeVaultJoin(this.checkpoints.dir, folderName(this.project), folderName(this.branch), field + '.json')
   }
 
   private read(field: Field): unknown[] {

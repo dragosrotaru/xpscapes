@@ -18,8 +18,7 @@ use crate::csexp1::{
     CanonicalRecord, CanonicalValue,
 };
 use crate::rotation::{
-    decode_rotation, Candidate, Need, RotationCheckpoint, Step, MAX_CHANGES, MAX_RECORDS,
-    MAX_ROTATION_BYTES,
+    decode_rotation, Candidate, Need, Step, MAX_CHANGES, MAX_RECORDS, MAX_ROTATION_BYTES,
 };
 use crate::sha256::{
     is_lower_hex, is_valid_keylog_id, is_valid_policy_id, is_valid_sha256_id, is_valid_slot_id,
@@ -643,11 +642,79 @@ pub struct ReleaseSignature {
     pub signature: String,
 }
 
-/// Reader checkpoint `{ id, sequence }`.
+/// A saved position. A plain release has a null segment. The scoped reader
+/// checks the segment before it asks the plain reader to follow an owner list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Checkpoint {
     pub id: String,
     pub sequence: i64,
+    pub rotation: Option<String>,
+    pub segment: Option<String>,
+}
+
+pub(crate) const BAD_CHECKPOINT: &str = "The checkpoint of the reader is not valid.";
+
+impl Checkpoint {
+    pub(crate) fn plain(&self) -> bool {
+        self.segment.is_none()
+            && is_valid_stmt_id(&self.id)
+            && self.sequence >= 0
+            && is_safe_int(self.sequence)
+            && self.rotation.as_deref().is_none_or(is_valid_stmt_id)
+    }
+
+    /// Require all four fields, including explicit nulls. Keep the distinction
+    /// between a missing field and a release with no ownership change.
+    pub fn from_json(value: &JsonValue) -> Result<Self, String> {
+        if value.as_object().is_none_or(|fields| fields.len() != 4) {
+            return Err(BAD_CHECKPOINT.into());
+        }
+        let optional_id = |name: &str| match value.get(name) {
+            Some(JsonValue::Null) => Ok(None),
+            Some(JsonValue::String(id)) if is_valid_stmt_id(id) => Ok(Some(id.clone())),
+            _ => Err(BAD_CHECKPOINT),
+        };
+        let id = optional_id("id")?.ok_or(BAD_CHECKPOINT)?;
+        let sequence = value
+            .get("sequence")
+            .and_then(json_safe_i64)
+            .filter(|n| *n >= 0)
+            .ok_or(BAD_CHECKPOINT)?;
+        Ok(Self {
+            id,
+            sequence,
+            rotation: optional_id("rotation")?,
+            segment: optional_id("segment")?,
+        })
+    }
+}
+
+/// Compare two validated checkpoints before saving an accepted release.
+/// A new grant can start a new list of owners. The release number continues.
+pub fn checkpoint_moves(stored: Option<&Checkpoint>, next: &Checkpoint) -> Option<String> {
+    let previous = stored?;
+    if previous.segment.is_some() != next.segment.is_some() {
+        return Some(
+            "A checkpoint under a grant cannot become one without a grant, or the other way."
+                .into(),
+        );
+    }
+    if next.sequence < previous.sequence {
+        return Some(format!(
+            "You accepted release {} of this branch already. Release {} is older and cannot replace it.",
+            previous.sequence, next.sequence
+        ));
+    }
+    if next.sequence == previous.sequence && next != previous {
+        return Some(format!(
+            "You accepted another release {} of this branch already. Two releases with one number are a conflict: ask the owners.",
+            previous.sequence
+        ));
+    }
+    if previous.segment == next.segment && previous.rotation.is_some() && next.rotation.is_none() {
+        return Some("You accepted a release under a change of owners. A release under the first policy cannot replace it.".into());
+    }
+    None
 }
 
 /// Freshness state matching `release.ts` `ReleaseCheck['freshness']`.
@@ -1903,7 +1970,7 @@ pub struct ExpectedRelease<'a> {
 pub struct ReleaseReader<'a> {
     pub logs: &'a BTreeMap<String, LogState>,
     pub steps: &'a [Step],
-    pub checkpoint: Option<&'a RotationCheckpoint>,
+    pub checkpoint: Option<&'a Checkpoint>,
     pub expected: Option<&'a ExpectedRelease<'a>>,
     pub later: &'a [&'a [u8]],
     pub pending: &'a [Need],
@@ -1938,12 +2005,8 @@ impl<'a> ReleaseReader<'a> {
         {
             return Some("The ownership policy is not valid.");
         }
-        if self.checkpoint.is_some_and(|cp| {
-            !is_safe_int(cp.sequence)
-                || cp.sequence < 0
-                || cp.rotation.as_deref().is_some_and(|r| !is_valid_stmt_id(r))
-        }) {
-            return Some("The checkpoint of the reader is not valid.");
+        if self.checkpoint.is_some_and(|cp| !cp.plain()) {
+            return Some(BAD_CHECKPOINT);
         }
         let Some(first) = self
             .steps
@@ -2080,7 +2143,7 @@ pub fn check_release_history(
     id: &str,
     release: &Release,
     steps: &[Step],
-    checkpoint: Option<&RotationCheckpoint>,
+    checkpoint: Option<&Checkpoint>,
 ) -> ReleaseCheck {
     let logs = BTreeMap::new();
     let mut reader = ReleaseReader::new(&logs, steps);
@@ -2107,13 +2170,8 @@ pub fn verify_release(
         cut: None,
         warnings: Vec::new(),
     }];
-    let point = checkpoint.map(|cp| RotationCheckpoint {
-        id: cp.id.clone(),
-        sequence: cp.sequence,
-        rotation: None,
-    });
     let mut reader = ReleaseReader::new(logs, &steps);
-    reader.checkpoint = point.as_ref();
+    reader.checkpoint = checkpoint;
     reader.later = later.unwrap_or_default();
     verify_release_with_history(bytes, signatures, reader)
 }
@@ -2236,17 +2294,13 @@ fn check_decoded(
     signatures: Option<CheckedSignatures>,
 ) -> ReleaseCheck {
     // Row 5. Compare expected fields before applying the resolution guard.
-    let checkpoint = reader.checkpoint.map(|cp| Checkpoint {
-        id: cp.id.clone(),
-        sequence: cp.sequence,
-    });
     let mut result = ReleaseCheck::initial(Some(id));
     result.manifest = Some(release.manifest.clone());
-    result.freshness = release_freshness(id, release, checkpoint.as_ref());
+    result.freshness = release_freshness(id, release, reader.checkpoint);
     if let Some(reason) = reader.expected.and_then(|e| expected_problem(e, release)) {
         return result.invalid(reason);
     }
-    if let Some(reason) = resolution_problem(release, checkpoint.as_ref()) {
+    if let Some(reason) = resolution_problem(release, reader.checkpoint) {
         result.freshness = Freshness::Conflict;
         return result.invalid(reason);
     }
@@ -2733,6 +2787,112 @@ mod history_tests {
     }
 
     #[test]
+    fn accepted_positions_keep_their_sequence_across_grants() {
+        let stored = Checkpoint {
+            id: statement_id(b"accepted"),
+            sequence: 7,
+            rotation: Some(statement_id(b"changed owners")),
+            segment: Some(statement_id(b"first grant")),
+        };
+        let check = |next: &Checkpoint| checkpoint_moves(Some(&stored), next);
+        assert!(checkpoint_moves(None, &stored).is_none());
+        assert!(check(&stored).is_none());
+        let mut next = Checkpoint {
+            id: statement_id(b"new release"),
+            sequence: 8,
+            rotation: None,
+            segment: Some(statement_id(b"replacement grant")),
+        };
+        assert!(check(&next).is_none());
+        next.segment.clone_from(&stored.segment);
+        assert!(check(&next).unwrap().contains("change of owners"));
+        next.sequence = 7;
+        assert!(check(&next).unwrap().contains("conflict"));
+        for field in ["id", "rotation", "segment"] {
+            let mut different = stored.clone();
+            match field {
+                "id" => different.id = next.id.clone(),
+                "rotation" => different.rotation = None,
+                _ => different.segment = Some(statement_id(b"other")),
+            }
+            assert!(check(&different).unwrap().contains("conflict"));
+        }
+        next.sequence = 6;
+        assert!(check(&next).unwrap().contains("older"));
+        next.segment = None;
+        assert!(check(&next).unwrap().contains("without a grant"));
+        assert!(checkpoint_moves(Some(&next), &stored)
+            .unwrap()
+            .contains("without a grant"));
+        let plain = Checkpoint {
+            sequence: 5,
+            segment: None,
+            ..stored
+        };
+        assert!(checkpoint_moves(Some(&plain), &next)
+            .unwrap()
+            .contains("change of owners"));
+    }
+
+    #[test]
+    fn checkpoints_require_four_fields_and_distinguish_a_scope_from_a_plain_place() {
+        use crate::rotation::{follow_policy, FollowInput, Walk};
+        let fields = vec![
+            ("id".to_owned(), JsonValue::String(statement_id(b"release"))),
+            ("sequence".to_owned(), JsonValue::Number(0.0)),
+            ("rotation".to_owned(), JsonValue::Null),
+            ("segment".to_owned(), JsonValue::Null),
+        ];
+        let read = |f| Checkpoint::from_json(&JsonValue::Object(f));
+        assert!(read(fields.clone()).unwrap().plain());
+        for i in 0..fields.len() {
+            let mut missing = fields.clone();
+            missing.remove(i);
+            assert_eq!(read(missing).unwrap_err(), BAD_CHECKPOINT);
+        }
+        let mut extra = fields.clone();
+        extra.push(("unused".to_owned(), JsonValue::Null));
+        assert!(read(extra).is_err());
+        for (index, value) in [
+            (0, JsonValue::Null),
+            (0, JsonValue::String("bad".into())),
+            (1, JsonValue::Number(-1.0)),
+            (1, JsonValue::Number(1.5)),
+            (1, JsonValue::Number(9_007_199_254_740_992.0)),
+            (2, JsonValue::String("bad".into())),
+            (3, JsonValue::String("bad".into())),
+        ] {
+            let mut invalid = fields.clone();
+            invalid[index].1 = value;
+            assert!(read(invalid).is_err());
+        }
+
+        let mut scoped = fields;
+        scoped[3].1 = JsonValue::String(statement_id(b"grant"));
+        let checkpoint = read(scoped).unwrap();
+        let first = first_step().policy;
+        let logs = BTreeMap::new();
+        let check = verify_release(&[], &[], &logs, &first, Some(&checkpoint), None);
+        assert_eq!(check.reason.as_deref(), Some(BAD_CHECKPOINT));
+        let walk = follow_policy(FollowInput {
+            first: &first,
+            records: &[],
+            logs: &logs,
+            project: "demo",
+            branch: "main",
+            follow: &[],
+            trust_follow: None,
+            checkpoint: Some(&checkpoint),
+        });
+        assert_eq!(
+            walk,
+            Walk::Invalid {
+                reason: BAD_CHECKPOINT.into()
+            }
+        );
+    }
+
+    #[test]
     fn checks_the_chain_and_the_checkpoint_before_reading_signatures() {
         let logs = BTreeMap::new();
         let first = first_step();
@@ -2748,10 +2908,11 @@ mod history_tests {
         });
         let mut steps = vec![first, next];
         assert!(ReleaseReader::new(&logs, &steps).problem().is_none());
-        let bad = RotationCheckpoint {
+        let bad = Checkpoint {
             id: statement_id(b"bad"),
             sequence: -1,
             rotation: None,
+            segment: None,
         };
         let mut reader = ReleaseReader::new(&logs, &steps);
         reader.checkpoint = Some(&bad);

@@ -18,7 +18,8 @@ import { REPO_CREATE_NAMESPACE } from '../../node/src/modules/repos/_domain/poli
 import { startVaultApp, type RunningVaultApp } from './app.ts'
 import type { SignerAdapter } from './lib/signer.ts'
 import { encodeB64 } from './lib/store.ts'
-import { CheckpointsRepo, checkpointSegment } from './modules/scapes/_repo/checkpoints-repo.ts'
+import { CHECKPOINT_GRANT, CHECKPOINT_ROTATION, folderName } from '@xpscapes/protocol/scope'
+import { CheckpointsRepo } from './modules/scapes/_repo/checkpoints-repo.ts'
 import { IdentityRepo } from './modules/identity/_repo/identity-repo.ts'
 
 const toWire = (log: readonly Signed[]) => log.map((e) => ({ bytes: encodeB64(e.bytes), signatures: e.signatures }))
@@ -504,11 +505,11 @@ describe('apps/vault local companion & end-to-end node integration', () => {
     expect(bobOpened.plaintextText).toBe('Hybrid ML-KEM-1024 + X25519 private scape notes!')
   })
 
-  it('closes V1: checkpoints pin policy, refuse rollback/conflict, and separate uppercase/long IDs on case-insensitive disks', () => {
-    expect(checkpointSegment('project1:abc')).toBe('project1%3Aabc')
-    expect(checkpointSegment('PROJECT1:ABC')).toMatch(/^sha256-[0-9a-f]{64}$/)
-    expect(checkpointSegment('PROJECT1:ABC')).not.toBe(checkpointSegment('project1:abc'))
-    expect(checkpointSegment('a'.repeat(101))).toMatch(/^sha256-[0-9a-f]{64}$/)
+  it('closes V1: checkpoints pin policy, enforce checkpointMoves + segment rules, and use shared folderName', () => {
+    expect(folderName('project1:abc')).toBe('project1%3Aabc')
+    expect(folderName('PROJECT1:ABC')).toMatch(/^sha256-[0-9a-f]{64}$/)
+    expect(folderName('PROJECT1:ABC')).not.toBe(folderName('project1:abc'))
+    expect(folderName('a'.repeat(101))).toMatch(/^sha256-[0-9a-f]{64}$/)
 
     const repo = new CheckpointsRepo(join(workDir, 'cp-v1-test'))
     const p1 = 'policy1:' + '1'.repeat(64)
@@ -516,6 +517,9 @@ describe('apps/vault local companion & end-to-end node integration', () => {
     const id0 = 'stmt1:' + 'a'.repeat(64)
     const id1 = 'stmt1:' + 'b'.repeat(64)
     const idConflict = 'stmt1:' + 'c'.repeat(64)
+    const rot1 = 'stmt1:' + 'd'.repeat(64)
+    const seg1 = 'stmt1:' + 'e'.repeat(64)
+    const seg2 = 'stmt1:' + 'f'.repeat(64)
     const m = 'sha256:' + '9'.repeat(64)
 
     repo.save('project1:alpha', 'branch1:main', {
@@ -525,6 +529,7 @@ describe('apps/vault local companion & end-to-end node integration', () => {
       id: id0,
       sequence: 0,
       rotation: null,
+      segment: null,
       manifest: m,
       updatedAt: new Date().toISOString(),
     })
@@ -535,10 +540,11 @@ describe('apps/vault local companion & end-to-end node integration', () => {
       id: id1,
       sequence: 1,
       rotation: null,
+      segment: null,
       manifest: m,
       updatedAt: new Date().toISOString(),
     })
-    // Rollback refused
+    // Rollback refused (checkpointMoves G2)
     expect(() =>
       repo.save('project1:alpha', 'branch1:main', {
         project: 'project1:alpha',
@@ -547,11 +553,12 @@ describe('apps/vault local companion & end-to-end node integration', () => {
         id: id0,
         sequence: 0,
         rotation: null,
+        segment: null,
         manifest: m,
         updatedAt: new Date().toISOString(),
       }),
-    ).toThrow(/rollback/)
-    // Same-sequence conflict refused
+    ).toThrow(/older and cannot replace it/)
+    // Same-sequence conflict refused (checkpointMoves G3)
     expect(() =>
       repo.save('project1:alpha', 'branch1:main', {
         project: 'project1:alpha',
@@ -560,11 +567,26 @@ describe('apps/vault local companion & end-to-end node integration', () => {
         id: idConflict,
         sequence: 1,
         rotation: null,
+        segment: null,
         manifest: m,
         updatedAt: new Date().toISOString(),
       }),
     ).toThrow(/conflict/)
-    // Policy swap refused
+    // Plain <-> scoped grant move refused (checkpointMoves G1)
+    expect(() =>
+      repo.save('project1:alpha', 'branch1:main', {
+        project: 'project1:alpha',
+        branch: 'branch1:main',
+        policy: p1,
+        id: idConflict,
+        sequence: 2,
+        rotation: null,
+        segment: seg1,
+        manifest: m,
+        updatedAt: new Date().toISOString(),
+      }),
+    ).toThrow(CHECKPOINT_GRANT)
+    // Policy swap within same segment refused
     expect(() =>
       repo.save('project1:alpha', 'branch1:main', {
         project: 'project1:alpha',
@@ -573,18 +595,58 @@ describe('apps/vault local companion & end-to-end node integration', () => {
         id: idConflict,
         sequence: 2,
         rotation: null,
+        segment: null,
         manifest: m,
         updatedAt: new Date().toISOString(),
       }),
-    ).toThrow(/policy/)
+    ).toThrow(/Checkpoint policy changed without an ownership change/)
+
+    // Scoped segment transition allows a new delegate policy with rotation: null, while refusing rotation -> null inside one segment (G4)
+    const scopedRepo = new CheckpointsRepo(join(workDir, 'cp-scoped-test'))
+    scopedRepo.save('software:demo', 'main', {
+      project: 'software:demo',
+      branch: 'main',
+      policy: p1,
+      id: id0,
+      sequence: 0,
+      rotation: rot1,
+      segment: seg1,
+      manifest: m,
+      updatedAt: new Date().toISOString(),
+    })
+    expect(() =>
+      scopedRepo.save('software:demo', 'main', {
+        project: 'software:demo',
+        branch: 'main',
+        policy: p1,
+        id: id1,
+        sequence: 1,
+        rotation: null,
+        segment: seg1,
+        manifest: m,
+        updatedAt: new Date().toISOString(),
+      }),
+    ).toThrow(CHECKPOINT_ROTATION)
+    scopedRepo.save('software:demo', 'main', {
+      project: 'software:demo',
+      branch: 'main',
+      policy: p2,
+      id: id1,
+      sequence: 1,
+      rotation: null,
+      segment: seg2,
+      manifest: m,
+      updatedAt: new Date().toISOString(),
+    })
+    expect(scopedRepo.get('software:demo', 'main')).toMatchObject({ segment: seg2, policy: p2, rotation: null })
 
     // Tampered checkpoint file naming a different project/branch is refused on read
     const cpFile = join(
       workDir,
       'cp-v1-test',
       'releases',
-      checkpointSegment('project1:alpha'),
-      checkpointSegment('branch1:main'),
+      folderName('project1:alpha'),
+      folderName('branch1:main'),
       'checkpoint.json',
     )
     const raw = JSON.parse(readFileSync(cpFile, 'utf8')) as Record<string, unknown>
@@ -595,15 +657,19 @@ describe('apps/vault local companion & end-to-end node integration', () => {
     expect(() => repo.get('project1:alpha', 'branch1:main')).toThrow(/mismatch/)
     expect(repo.list()).toEqual([])
 
-    // Strict 8-field fail-closed rule: missing/empty policy or rotation, invalid prefixes, extra fields, or broken JSON -> 409
+    // Strict 9-field fail-closed rule: missing/empty policy, rotation, or segment, invalid prefixes, extra fields, or broken JSON -> 409
     const withoutPolicy = { ...raw }
     delete withoutPolicy.policy
     const withoutRotation = { ...raw }
     delete withoutRotation.rotation
+    const withoutSegment = { ...raw }
+    delete withoutSegment.segment
     for (const badOnDisk of [
       JSON.stringify(withoutPolicy),
       JSON.stringify(withoutRotation),
+      JSON.stringify(withoutSegment),
       JSON.stringify({ ...raw, rotation: 'not-a-stmt' }),
+      JSON.stringify({ ...raw, segment: 'not-a-stmt' }),
       JSON.stringify({ ...raw, policy: '' }),
       JSON.stringify({ ...raw, policy: 'not-a-policy' }),
       JSON.stringify({ ...raw, id: 'not-a-stmt' }),
@@ -629,6 +695,7 @@ describe('apps/vault local companion & end-to-end node integration', () => {
           id: idConflict,
           sequence: 2,
           rotation: null,
+          segment: null,
           manifest: m,
           updatedAt: new Date().toISOString(),
         }),
@@ -646,15 +713,18 @@ describe('apps/vault local companion & end-to-end node integration', () => {
         id: id0,
         sequence: 0,
         rotation: null,
+        segment: null,
         manifest: m,
         updatedAt: new Date().toISOString(),
       }),
     ).toThrow(/policy1:/)
 
-    // Contract 1 folderName edge cases match tooling/cli (`''`, `'.'`, `'..'`)
-    expect(checkpointSegment('')).toMatch(/^sha256-[0-9a-f]{64}$/)
-    expect(checkpointSegment('.')).toMatch(/^sha256-[0-9a-f]{64}$/)
-    expect(checkpointSegment('..')).toMatch(/^sha256-[0-9a-f]{64}$/)
+    // Shared protocol folderName edge cases (`''`, `'.'`, `'..'`, Windows device, >100 encoded chars)
+    expect(folderName('')).toMatch(/^sha256-[0-9a-f]{64}$/)
+    expect(folderName('.')).toMatch(/^sha256-[0-9a-f]{64}$/)
+    expect(folderName('..')).toMatch(/^sha256-[0-9a-f]{64}$/)
+    expect(folderName('con')).toMatch(/^sha256-[0-9a-f]{64}$/)
+    expect(folderName('a' + ':'.repeat(34))).toMatch(/^sha256-[0-9a-f]{64}$/)
   })
 
   it('maintains Contract 1 CLI interop (identity/{config,keylog}, canonical {displayName, log} contacts) and PQ contact card seal-to-person', async () => {

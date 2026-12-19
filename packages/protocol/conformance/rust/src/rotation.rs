@@ -112,12 +112,7 @@ pub struct Step {
     pub warnings: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RotationCheckpoint {
-    pub id: String,
-    pub sequence: i64,
-    pub rotation: Option<String>,
-}
+pub use crate::release_policy::Checkpoint as RotationCheckpoint;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Candidate {
@@ -387,21 +382,6 @@ pub fn slot_of_resolve(resolve: &PolicyResolve) -> String {
     )
 }
 
-fn valid_scope_project(project: &str) -> bool {
-    let Some(name) = project
-        .strip_prefix("software:")
-        .or_else(|| project.strip_prefix("registry:"))
-    else {
-        return false;
-    };
-    let alnum = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
-    name.len() <= 64
-        && name.bytes().next().is_some_and(alnum)
-        && name
-            .bytes()
-            .all(|b| alnum(b) || matches!(b, b'.' | b'_' | b'-'))
-}
-
 fn parse_carries(value: &CanonicalValue) -> Result<Vec<CarryDelegation>, String> {
     let CanonicalValue::List(items) = value else {
         return Err(ROTATION_FORM.into());
@@ -428,8 +408,10 @@ fn parse_carries(value: &CanonicalValue) -> Result<Vec<CarryDelegation>, String>
             return Err(ROTATION_FORM.into());
         };
         // One tip per place. The tip itself is never a tie breaker.
-        if !valid_scope_project(project)
-            || !is_valid_name(branch)
+        if !matches!(
+            crate::scope::reader_of(project),
+            crate::scope::Reader::Scoped(_)
+        ) || !is_valid_name(branch)
             || !is_valid_stmt_id(tip)
             || carries
                 .last()
@@ -1376,16 +1358,10 @@ pub fn follow_policy(input: FollowInput<'_>) -> Walk {
             };
         }
     }
-    if let Some(cp) = input.checkpoint {
-        if !is_valid_stmt_id(&cp.id)
-            || !is_safe_int(cp.sequence)
-            || cp.sequence < 0
-            || cp.rotation.as_deref().is_some_and(|r| !is_valid_stmt_id(r))
-        {
-            return Walk::Invalid {
-                reason: "The checkpoint of the reader is not valid.".into(),
-            };
-        }
+    if input.checkpoint.is_some_and(|cp| !cp.plain()) {
+        return Walk::Invalid {
+            reason: crate::release_policy::BAD_CHECKPOINT.into(),
+        };
     }
     if !validate_logs(input.logs) {
         return Walk::Invalid {
@@ -1730,6 +1706,7 @@ pub fn follow_policy(input: FollowInput<'_>) -> Walk {
                     id: eff.clone(),
                     sequence: low.from - 1,
                     rotation: change.previous_rotation.clone(),
+                    segment: None,
                 });
                 let last = low.effective_after.as_deref().unwrap_or("none");
                 let tail = format!(
@@ -1805,6 +1782,7 @@ pub fn stale_checkpoint(
             id: eff.clone(),
             sequence: cut.from - 1,
             rotation: steps[c].rotation.clone(),
+            segment: None,
         }),
     })
 }

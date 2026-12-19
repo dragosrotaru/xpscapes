@@ -156,7 +156,16 @@ test('real node ownership changes apply to later releases while a saved release 
     bytes: Buffer.from(claim).toString('base64'),
     signatures: [{ person: jane.id, key: device.publicKey, signature: await device.sign(claim, RELEASE_NAMESPACE) }],
   }
-  const initial = { project, branch, policy: first, logs: [jane.snap()], changes: [], follow: [] }
+  const initial = {
+    project,
+    branch,
+    policy: first,
+    logs: [jane.snap()],
+    changes: [],
+    follow: [],
+    root: null,
+    heads: [],
+  }
   const trust = JSON.parse(trustToJson(initial))
   const node = await host('transfer', { id, trust, proof })
   const move = await change({
@@ -198,7 +207,7 @@ test('real node ownership changes apply to later releases while a saved release 
   assert.equal(approval.owners.version, 1)
   assert.equal(approval.owners.applied, first.id)
   const saved = JSON.parse(await approval.next.text())
-  assert.deepEqual(saved.checkpoint, { id, sequence: 0, rotation: null })
+  assert.deepEqual(saved.checkpoint, { id, sequence: 0, rotation: null, segment: null })
   assert.deepEqual(saved.changes, offered.changes)
   assert.deepEqual(saved.follow, [])
 
@@ -234,7 +243,7 @@ test('real node ownership changes apply to later releases while a saved release 
   assert.equal(copied.approval.owners.rotation, move.id)
   assert.equal(copied.approval.freshness, 'next')
   const nextFile = JSON.parse(await copied.approval.next.text())
-  assert.deepEqual(nextFile.checkpoint, { id: copied.approval.id, sequence: 1, rotation: move.id })
+  assert.deepEqual(nextFile.checkpoint, { id: copied.approval.id, sequence: 1, rotation: move.id, segment: null })
   await assert.rejects(
     examine(source, { proof: result.source.proof, trust: copied.approval.next }),
     /rolls back the ownership policy version/i,

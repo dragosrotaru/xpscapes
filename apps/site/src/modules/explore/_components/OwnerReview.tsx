@@ -363,10 +363,10 @@ export function Review({ review, choose, busy }: { review: OwnerReview; choose: 
 
 export function VerifiedOwners({
   record,
-  registry = false,
+  saveRegistry,
 }: {
   record: { owners: Applied; next: File }
-  registry?: boolean
+  saveRegistry?: (file: File) => void
 }) {
   const { owners } = record
   return (
@@ -403,8 +403,8 @@ export function VerifiedOwners({
         Keep this release as your checkpoint. Next time, load the new trust file so Explorer can detect an older or
         conflicting release. Keep it private.
       </p>
-      <button type="button" className={s.action} onClick={() => download(record.next)}>
-        {registry ? 'Save your next registry trust file' : 'Save your next trust file'}
+      <button type="button" className={s.action} onClick={() => (saveRegistry ?? download)(record.next)}>
+        {saveRegistry ? 'Save your next registry trust file' : 'Save your next trust file'}
       </button>
     </div>
   )

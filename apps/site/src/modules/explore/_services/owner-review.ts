@@ -30,7 +30,11 @@ export function appliedOwners(opened: OpenedRelease, notes?: OfferNotes) {
   }
 }
 
-export async function reviewOwners({ file, expected, from }: ReviewInput, deadline?: AbortSignal) {
+export async function reviewOwners(
+  { file, expected, from }: ReviewInput,
+  deadline?: AbortSignal,
+  request: typeof fetch = fetch,
+) {
   if (!file.size || file.size > MAX_PROOF) throw Error('Choose a nonempty trust file up to 2 MiB.')
   const text = await file.text()
   const local = await readTrust(text)
@@ -53,6 +57,8 @@ export async function reviewOwners({ file, expected, from }: ReviewInput, deadli
   const { offered, report, forked, logsLeftOut } = await nodeApi(
     origin,
     deadline ? AbortSignal.any([deadline, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
+    undefined,
+    request,
   ).ownership(repo, target)
   // Only the signed evidence goes to the shared reader. The operator's policy and choices stay in this report.
   const logs = offered.logs.map((log) => ({ log, source: origin }))

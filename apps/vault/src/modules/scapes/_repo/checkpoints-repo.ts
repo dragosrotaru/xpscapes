@@ -1,6 +1,7 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, renameSync, lstatSync } from 'node:fs'
 import { join } from 'node:path'
+import { checkpointMoves, folderName } from '@xpscapes/protocol/scope'
 import { VaultHttpError } from '../../../lib/security.ts'
 import { ensurePrivateDir, safeVaultJoin, writePrivateJsonAtomic } from '../../../lib/store.ts'
 
@@ -12,16 +13,36 @@ export type StoredCheckpoint = {
   readonly sequence: number
   /** The ID of the change of owners that made the policy of this release, or null under the first policy. */
   readonly rotation: string | null
+  /** The grant ID of the segment covering this release, or null on a plain place. */
+  readonly segment: string | null
   readonly manifest: string
   readonly updatedAt: string
 }
 
 export type CheckpointListing = StoredCheckpoint
 
-const CHECKPOINT_KEYS = ['project', 'branch', 'policy', 'id', 'sequence', 'rotation', 'manifest', 'updatedAt'] as const
+const CHECKPOINT_KEYS = [
+  'project',
+  'branch',
+  'policy',
+  'id',
+  'sequence',
+  'rotation',
+  'segment',
+  'manifest',
+  'updatedAt',
+] as const
 const POLICY_RE = /^policy1:[0-9a-f]{64}$/
 const STATEMENT_RE = /^stmt1:[0-9a-f]{64}$/
 const MANIFEST_RE = /^sha256:[0-9a-f]{64}$/
+
+function safeFolder(id: string): string {
+  try {
+    return folderName(id)
+  } catch (error) {
+    throw new VaultHttpError(400, error instanceof Error ? error.message : 'Invalid folder ID.')
+  }
+}
 
 function parseStrictCheckpoint(raw: unknown, status: number): StoredCheckpoint {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -36,7 +57,7 @@ function parseStrictCheckpoint(raw: unknown, status: number): StoredCheckpoint {
   if (Object.keys(obj).length !== CHECKPOINT_KEYS.length) {
     throw new VaultHttpError(status, 'Malformed checkpoint: unexpected extra fields.')
   }
-  const { project, branch, policy, id, sequence, rotation, manifest, updatedAt } = obj
+  const { project, branch, policy, id, sequence, rotation, segment, manifest, updatedAt } = obj
   if (typeof project !== 'string' || !project.trim() || project.length > 512) {
     throw new VaultHttpError(status, 'Malformed checkpoint: project must be a non-empty string.')
   }
@@ -55,6 +76,9 @@ function parseStrictCheckpoint(raw: unknown, status: number): StoredCheckpoint {
   if (rotation !== null && (typeof rotation !== 'string' || !STATEMENT_RE.test(rotation))) {
     throw new VaultHttpError(status, 'Malformed checkpoint: rotation must be a valid stmt1:<64 hex> ID or null.')
   }
+  if (segment !== null && (typeof segment !== 'string' || !STATEMENT_RE.test(segment))) {
+    throw new VaultHttpError(status, 'Malformed checkpoint: segment must be a valid stmt1:<64 hex> ID or null.')
+  }
   if (typeof manifest !== 'string' || !MANIFEST_RE.test(manifest)) {
     throw new VaultHttpError(status, 'Malformed checkpoint: manifest must be a valid sha256:<64 hex> ID.')
   }
@@ -66,19 +90,7 @@ function parseStrictCheckpoint(raw: unknown, status: number): StoredCheckpoint {
   ) {
     throw new VaultHttpError(status, 'Malformed checkpoint: updatedAt must be a valid ISO timestamp string.')
   }
-  return { project, branch, policy, id, sequence, rotation, manifest, updatedAt }
-}
-
-/**
- * V1: Keep `encodeURIComponent(id)` for normal lowercase IDs <= 100 chars, and fall back to
- * `sha256-<hex>` whenever an ID contains uppercase characters or exceeds 100 chars so
- * case-insensitive filesystems cannot alias two different projects or branches to one folder.
- */
-export function checkpointSegment(id: string): string {
-  if (id !== '' && id !== '.' && id !== '..' && id.length <= 100 && !/[A-Z]/.test(id)) {
-    return encodeURIComponent(id)
-  }
-  return 'sha256-' + createHash('sha256').update(id, 'utf8').digest('hex')
+  return { project, branch, policy, id, sequence, rotation, segment, manifest, updatedAt }
 }
 
 export class CheckpointsRepo {
@@ -93,7 +105,7 @@ export class CheckpointsRepo {
   }
 
   private pathFor(project: string, branch: string): string {
-    return safeVaultJoin(this.dir, checkpointSegment(project), checkpointSegment(branch), 'checkpoint.json')
+    return safeVaultJoin(this.dir, safeFolder(project), safeFolder(branch), 'checkpoint.json')
   }
 
   get(project: string, branch: string): StoredCheckpoint | null {
@@ -115,7 +127,10 @@ export class CheckpointsRepo {
     return checkpoint
   }
 
-  /** The shared reader checks the signed path. A policy can change only with a new rotation on a later release. */
+  /**
+   * The shared reader checks the signed path.
+   * Uses the shared protocol guard (`checkpointMoves`) and keeps Vault's same-segment policy check.
+   */
   save(project: string, branch: string, checkpoint: StoredCheckpoint): void {
     const normalized = parseStrictCheckpoint(checkpoint, 400)
     if (normalized.project !== project || normalized.branch !== branch) {
@@ -126,21 +141,31 @@ export class CheckpointsRepo {
     }
     const existing = this.get(project, branch)
     if (existing) {
-      if (existing.policy !== normalized.policy && existing.rotation === normalized.rotation) {
-        throw new VaultHttpError(409, 'Checkpoint policy changed without an ownership change.')
-      }
-      if (existing.rotation && !normalized.rotation) {
-        throw new VaultHttpError(409, 'Checkpoint rollback to the first ownership policy refused.')
-      }
-      if (normalized.sequence < existing.sequence) {
-        throw new VaultHttpError(409, 'Checkpoint rollback refused: sequence is behind stored checkpoint.')
+      const refusal = checkpointMoves(
+        {
+          id: existing.id,
+          sequence: existing.sequence,
+          rotation: existing.rotation,
+          segment: existing.segment,
+        },
+        {
+          id: normalized.id,
+          sequence: normalized.sequence,
+          rotation: normalized.rotation,
+          segment: normalized.segment,
+        },
+      )
+      if (refusal) {
+        throw new VaultHttpError(409, refusal)
       }
       if (
-        normalized.sequence === existing.sequence &&
-        (normalized.id !== existing.id ||
-          normalized.rotation !== existing.rotation ||
-          normalized.manifest !== existing.manifest)
+        existing.segment === normalized.segment &&
+        existing.policy !== normalized.policy &&
+        existing.rotation === normalized.rotation
       ) {
+        throw new VaultHttpError(409, 'Checkpoint policy changed without an ownership change.')
+      }
+      if (normalized.sequence === existing.sequence && normalized.manifest !== existing.manifest) {
         throw new VaultHttpError(409, 'Checkpoint conflict refused: same sequence names different release details.')
       }
     }
@@ -155,8 +180,8 @@ export class CheckpointsRepo {
       throw new VaultHttpError(409, 'The checkpoint changed. Review it again.')
     const archive = join(
       this.dir,
-      checkpointSegment(project),
-      checkpointSegment(branch),
+      safeFolder(project),
+      safeFolder(branch),
       'checkpoint-before-reset-' + randomUUID() + '.json',
     )
     if (to === null) {
@@ -185,10 +210,7 @@ export class CheckpointsRepo {
         try {
           const raw = JSON.parse(readFileSync(filePath, 'utf8')) as unknown
           const checkpoint = parseStrictCheckpoint(raw, 409)
-          if (
-            checkpointSegment(checkpoint.project) !== encProject ||
-            checkpointSegment(checkpoint.branch) !== encBranch
-          ) {
+          if (folderName(checkpoint.project) !== encProject || folderName(checkpoint.branch) !== encBranch) {
             continue
           }
           items.push(checkpoint)

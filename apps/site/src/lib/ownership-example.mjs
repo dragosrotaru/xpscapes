@@ -15,6 +15,8 @@ export function ownershipExample(name) {
     ),
     changes: input.records.map((k) => base64(vectors.records[k].bytes)),
     follow: input.follow,
+    root: null,
+    heads: [],
     ...(input.checkpoint ? { checkpoint: input.checkpoint } : {}),
   }
 }

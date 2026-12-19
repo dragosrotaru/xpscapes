@@ -95,6 +95,8 @@ test('directory selection is offline, limited to active release servers and boun
   const calls = network(t)
   const files = await directoryFiles([first, { ...second, roles: ['vault'] }, { ...third, since: iso(30000) }])
   const checked = await verifyRegistry(files)
+  assert.equal(checked.deadline, Date.parse(checked.expires))
+  assert.equal(checked.nodes[0].deadline, Date.parse(checked.nodes[0].expires))
   assert.deepEqual(
     checked.nodes.map((n) => n.nodeKey),
     [first.nodeKey],
@@ -313,4 +315,100 @@ test('a matching report with competing signed records stops the search before th
     Array(4).fill(first.originHint),
   )
   assert.equal(calls.at(-1).pathname, '/api/v1/repos/iris/owners')
+})
+
+test('the list expires between proof and package, before a second server or download', async (t) => {
+  const request = await search()
+  const directory = await verifyRegistry(request.files)
+  const calls = network(t, (_, path) => {
+    if (path === listing.proofUrl) t.mock.timers.enable({ apis: ['Date'], now: Date.parse(directory.expires) })
+  })
+  const reports = []
+  await assert.rejects(
+    recover(request, (report) => reports.push(report)),
+    /registry has expired/,
+  )
+  assert.deepEqual(
+    calls.map(({ pathname }) => pathname),
+    ['/api/v1/challenge', '/api/v1/catalog', listing.proofUrl],
+  )
+  assert.ok(reports.every(({ origin }) => origin === first.originHint))
+})
+
+test('the list expires between the two ownership requests', async (t) => {
+  const request = await search()
+  const directory = await verifyRegistry(request.files)
+  const calls = network(t, (_, path) => {
+    if (path === '/api/v1/repos/iris/meta') {
+      t.mock.timers.enable({ apis: ['Date'], now: Date.parse(directory.expires) })
+      return Response.json({})
+    }
+  })
+  await assert.rejects(
+    checkServerOwners(request, () => {}),
+    /registry has expired/,
+  )
+  assert.deepEqual(
+    calls.map(({ pathname }) => pathname),
+    ['/api/v1/challenge', '/api/v1/catalog', '/api/v1/repos/iris/meta'],
+  )
+})
+
+test('a late package cannot restore a successful result once the list expires', async (t) => {
+  const request = await search()
+  const directory = await verifyRegistry(request.files)
+  const calls = network(t, (_, path) => {
+    if (path === listing.packageUrl) t.mock.timers.enable({ apis: ['Date'], now: Date.parse(directory.expires) })
+  })
+  const reports = []
+  await assert.rejects(
+    recover(request, (report) => reports.push(report)),
+    /registry has expired/,
+  )
+  assert.ok(!reports.some(({ message }) => message.startsWith('Verified')))
+  assert.ok(calls.every(({ origin }) => origin === first.originHint))
+})
+
+test('one server can expire during the proof without ending the whole search', async (t) => {
+  const cutoff = iso(10000)
+  const files = await directoryFiles([{ ...first, expires: cutoff }, second])
+  const { id: registryId } = await verifyRegistry(files)
+  const calls = network(t, (origin, path) => {
+    if (origin === first.originHint && path === listing.proofUrl)
+      t.mock.timers.enable({ apis: ['Date'], now: Date.parse(cutoff) })
+  })
+  const result = await recover({ ...(await search()), files, registryId }, () => {})
+  assert.equal(result.origin, second.originHint)
+  assert.deepEqual(
+    calls.filter(({ pathname }) => pathname === listing.packageUrl).map(({ origin }) => origin),
+    [second.originHint],
+  )
+})
+
+test('skip a formerly selected server on recheck without replacing it with an unselected server', async (t) => {
+  const cutoff = iso(10000)
+  const files = await directoryFiles([{ ...first, expires: cutoff }, second, third])
+  const { id: registryId } = await verifyRegistry(files)
+  const request = { ...(await search()), files, registryId }
+  const calls = network(t)
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse(cutoff) })
+  const current = await verifyRegistry(files)
+  assert.deepEqual(current.ended, [first.nodeKey])
+  assert.deepEqual(
+    current.nodes.map((node) => node.nodeKey),
+    [second.nodeKey, third.nodeKey],
+  )
+  await assert.rejects(
+    recover({ ...request, keys: [first.nodeKey] }, () => {}),
+    /expired/,
+  )
+  await assert.rejects(
+    recover({ ...request, keys: ['unknown', second.nodeKey] }, () => {}),
+    /no longer active/,
+  )
+  assert.equal(calls.length, 0)
+  const result = await recover(request, () => {})
+  assert.equal(result.origin, second.originHint)
+  assert.ok(result.serverDeadline > Date.now())
+  assert.ok(calls.every(({ origin }) => origin === second.originHint))
 })

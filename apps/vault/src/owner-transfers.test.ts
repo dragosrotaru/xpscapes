@@ -6,10 +6,11 @@ import { encodeRelease, RELEASE_NAMESPACE } from '@xpscapes/protocol/release'
 import { change, firstPolicy, firstStep, Person, stepOf } from '@xpscapes/protocol/rotation/testing'
 import { pack } from '@xpscapes/scape-core/package'
 import { openRelease, trustFromJson, trustToJson, MAX_PROOF } from '@xpscapes/scape-core/proof'
+import { folderName, UNDER_ROOT } from '@xpscapes/protocol/scope'
 import { afterEach, expect, it, vi } from 'vitest'
 import { encodeB64 } from './lib/store.ts'
 import { ContactsRepo } from './modules/contacts/_repo/contacts-repo.ts'
-import { CheckpointsRepo, checkpointSegment } from './modules/scapes/_repo/checkpoints-repo.ts'
+import { CheckpointsRepo } from './modules/scapes/_repo/checkpoints-repo.ts'
 import { ScapesService } from './modules/scapes/_services/scapes-service.ts'
 
 const origin = 'https://example.org'
@@ -24,7 +25,7 @@ afterEach(() => {
 async function setup(rivals = false) {
   const home = mkdtempSync(join(tmpdir(), 'xp-owners-'))
   homes.push(home)
-  const folder = join(home, 'releases', checkpointSegment(project), checkpointSegment(branch))
+  const folder = join(home, 'releases', folderName(project), folderName(branch))
   const checkpoints = new CheckpointsRepo(home)
   const service = new ScapesService(checkpoints)
   const contacts = new ContactsRepo(home)
@@ -81,7 +82,16 @@ async function setup(rivals = false) {
   }
   const original = await sign(jane, null)
   const before = JSON.parse(
-    trustToJson({ project, branch, policy: first, logs: [jane.snap()], changes: [], follow: [] }),
+    trustToJson({
+      project,
+      branch,
+      policy: first,
+      logs: [jane.snap()],
+      changes: [],
+      follow: [],
+      root: null,
+      heads: [],
+    }),
   )
   routes.set(origin + '/old-trust.json', JSON.stringify(before))
   const initial = { ...original.input, trustUrl: origin + '/old-trust.json' }
@@ -120,7 +130,10 @@ async function setup(rivals = false) {
       ],
     }),
   )
-  const hostile = { follow: [alternate.id], checkpoint: { id: alternate.id, sequence: 99, rotation: null } }
+  const hostile = {
+    follow: [alternate.id],
+    checkpoint: { id: alternate.id, sequence: 99, rotation: null, segment: null },
+  }
   routes.set(input.trustUrl, JSON.stringify({ ...before, ...hostile }))
   routes.set(
     base + '/meta',
@@ -140,6 +153,8 @@ async function setup(rivals = false) {
       logs: [jane.snap(), ben.snap()],
       changes: rivals ? [move.bytes, alternate.bytes] : [move.bytes],
       follow: [],
+      root: null,
+      heads: [],
     }),
   )
   const ownersUrl = base + '/owners?branch=' + encodeURIComponent(branch)
@@ -214,13 +229,15 @@ it('checks a transfer offered by a node, remembers only accepted key histories a
     policy: before.policy,
     follow: [],
     changes: [encodeB64(move.bytes)],
-    checkpoint: { id: current.id, sequence: 1, rotation: move.id },
+    root: null,
+    heads: [],
+    checkpoint: { id: current.id, sequence: 1, rotation: move.id, segment: null },
   })
   expect(contacts.getContact(personHex)).toMatchObject({ seq: 1, head: await jane.head(), trustNote: 'confirmed' })
   expect(contacts.listContacts()).toHaveLength(1)
   const stored = JSON.parse(readFileSync(join(folder, 'checkpoint.json'), 'utf8'))
-  expect(Object.keys(stored)).toHaveLength(8)
-  expect(stored).toMatchObject({ policy: step.policy.id, rotation: move.id, sequence: 1 })
+  expect(Object.keys(stored)).toHaveLength(9)
+  expect(stored).toMatchObject({ policy: step.policy.id, rotation: move.id, segment: null, sequence: 1 })
   expect(JSON.parse(readFileSync(join(folder, 'logs.json'), 'utf8')).logs).toHaveLength(2)
   const opened = await openRelease(data, current.proof, JSON.stringify(accepted.portableTrust))
   expect(opened.release.freshness).toBe('same')
@@ -349,6 +366,8 @@ it('combines saved copies before comparing two full sets of offered key historie
         policy: before.policy,
         changes: [],
         follow: [],
+        root: null,
+        heads: [],
         logs: others.map((p) => p.snap()),
       }),
     ).logs
@@ -370,7 +389,16 @@ it('keeps a private copy from another accepted path without exporting it or addi
   const logFile = join(folder, 'logs.json')
   const other = await Person.make('Jo')
   const extra = JSON.parse(
-    trustToJson({ project, branch, policy: before.policy, changes: [], follow: [], logs: [other.snap()] }),
+    trustToJson({
+      project,
+      branch,
+      policy: before.policy,
+      changes: [],
+      follow: [],
+      root: null,
+      heads: [],
+      logs: [other.snap()],
+    }),
   ).logs[0]
   writeFileSync(logFile, JSON.stringify({ logs: [before.logs[0], extra] }))
   const accepted = await service.verifyRemoteRelease({ ...input, accept: true })
@@ -390,7 +418,7 @@ it('previews a stale checkpoint and only goes back to the exact signed cut after
   expect(preview).toMatchObject({
     applied: false,
     from: installed,
-    to: { id: original.id, sequence: 0, rotation: null, policy: old.policy, manifest: old.manifest },
+    to: { id: original.id, sequence: 0, rotation: null, segment: null, policy: old.policy, manifest: old.manifest },
   })
   expect(checkpoints.get(project, branch)).toEqual(installed)
   await expect(service.reset(input, true)).rejects.toMatchObject({ status: 400 })
@@ -557,4 +585,21 @@ it('reports the key histories the node left out of both a review and a conflicti
   await service.follow(input, move.id)
   const checked = await service.verifyRemoteRelease(input)
   expect(checked.logsLeftOut).toEqual(logsLeftOut)
+})
+
+it('refuses a trust file under a root before touching local state', async () => {
+  const { service, initial, before, routes, checkpoints } = await setup()
+  routes.set(
+    initial.trustUrl,
+    JSON.stringify({
+      ...before,
+      root: { project: 'xpscapes', branch: 'root', chain: before.policy.id },
+      heads: [],
+    }),
+  )
+  await expect(service.verifyRemoteRelease({ ...initial, accept: true })).rejects.toMatchObject({
+    status: 422,
+    message: UNDER_ROOT,
+  })
+  expect(checkpoints.get(project, branch)).toBeNull()
 })

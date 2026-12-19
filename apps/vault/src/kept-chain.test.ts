@@ -145,6 +145,8 @@ describe('Vault ScapesService kept-chain verification and verified claim fields'
       logs: [toWire([entry0, entry1])],
       changes: [],
       follow: [],
+      root: null,
+      heads: [],
     })
 
     fixtures.set('/seq0.scape', { contentType: 'application/octet-stream', body: pkg0.data })
@@ -346,6 +348,8 @@ describe('Vault ScapesService kept-chain verification and verified claim fields'
       logs: [toWire(A.snap()), toWire(C.snap())],
       changes: [b64(X.bytes)],
       follow: [],
+      root: null,
+      heads: [],
     })
 
     fixtures.set('/v2.scape', { contentType: 'application/octet-stream', body: pkg.data })
@@ -373,7 +377,9 @@ describe('Vault ScapesService kept-chain verification and verified claim fields'
       policy: first,
       follow: [],
       changes: [b64(X.bytes)],
-      checkpoint: { rotation: X.id, sequence: 0, id: accepted.releaseId },
+      root: null,
+      heads: [],
+      checkpoint: { rotation: X.id, segment: null, sequence: 0, id: accepted.releaseId },
     })
     expect(checkpoints.get(project, branch)).toMatchObject({ rotation: X.id, policy: await policyId(X.record.next) })
     expect((await service.verifyRemoteRelease(input)).freshness).toBe('same')

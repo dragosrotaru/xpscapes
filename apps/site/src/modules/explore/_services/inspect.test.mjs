@@ -396,7 +396,9 @@ async function signedUpdate() {
     logs: [owner.snap().map((entry) => ({ bytes: base64(entry.bytes), signatures: entry.signatures }))],
     changes: [base64(rotation.bytes)],
     follow: [],
-    checkpoint: { id: 'stmt1:' + '1'.repeat(64), sequence: 1, rotation: null },
+    root: null,
+    heads: [],
+    checkpoint: { id: 'stmt1:' + '1'.repeat(64), sequence: 1, rotation: null, segment: null },
   }
   const policy = { ...rotation.record.next }
   const claim = {

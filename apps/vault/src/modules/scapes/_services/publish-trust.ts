@@ -73,7 +73,7 @@ export async function publishTrust(
     throw new VaultHttpError(409, 'The trust file is for another project or branch.')
   const state = await branchTrust(
     checkpoints,
-    raw ?? { project, branch, policy, logs: [], changes: [] },
+    raw ?? { project, branch, policy, logs: [], changes: [], root: null, heads: [] },
     node,
     policy.id,
   )

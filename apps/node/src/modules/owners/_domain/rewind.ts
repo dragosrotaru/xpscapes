@@ -1,10 +1,12 @@
 import { staleCheckpoint, type Checkpoint, type Walk } from '@xpscapes/protocol/rotation'
+import { UNDER_ROOT } from '@xpscapes/protocol/scope'
 import type { StoredReleaseEntry, StoredRepoReleases } from '../../releases/_domain/release-record.ts'
 import type { RepoBranchTarget } from '../../repos/_domain/policy.ts'
 
 /** The first generation of node indexes only held releases under the original policy. */
 function checkpointOf(entry: StoredReleaseEntry): Checkpoint {
-  return { id: entry.id, sequence: entry.sequence, rotation: entry.rotation ?? null }
+  if (entry.segment !== undefined && entry.segment !== null) throw new Error(UNDER_ROOT)
+  return { id: entry.id, sequence: entry.sequence, rotation: entry.rotation ?? null, segment: null }
 }
 
 export function branchCheckpoints(index: StoredRepoReleases, target: RepoBranchTarget) {
