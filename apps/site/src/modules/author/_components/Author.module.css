@@ -84,3 +84,34 @@
 .review p {
   margin-top: 3px;
 }
+.modeGroup {
+  display: grid;
+  gap: 6px;
+}
+.modeLabel {
+  color: #dbd8e2;
+}
+.modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.modes button {
+  font: inherit;
+  font-size: 0.8rem;
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid #ffffff38;
+  background: #151322e8;
+  color: #c8c4d8;
+  cursor: pointer;
+}
+.modes button:hover:not(:disabled) {
+  border-color: #ffffff80;
+  color: white;
+}
+.modes button[aria-pressed='true'] {
+  background: #c1ff0022;
+  border-color: var(--acid-green);
+  color: var(--acid-green);
+}

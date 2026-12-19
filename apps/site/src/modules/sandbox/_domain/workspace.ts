@@ -1,4 +1,15 @@
 import {
+  evaluateActionBatch,
+  type MonitorPolicy,
+} from '../../../../../../packages/scape-core/src/modules/ai/_domain/action-monitor.ts'
+import {
+  runScapeQaSweep,
+  type QaIssue,
+  type QaSweepOptions,
+  type QaSweepReport,
+} from '../../../../../../packages/scape-core/src/modules/ai/_domain/qa-sweep.ts'
+import type { VariantResult } from '../../../../../../packages/scape-core/src/modules/ai/_services/variants.ts'
+import {
   MAX_BYTES,
   fileRole,
   pack,
@@ -67,6 +78,14 @@ export interface WorkspaceAnalysis {
   readonly missingCount: number
   readonly requiredCapabilities: readonly string[]
   readonly mediaNames: readonly string[]
+}
+
+export type { MonitorPolicy, QaIssue, QaSweepOptions, QaSweepReport, VariantResult }
+
+export interface WorkspaceContentSnapshot {
+  readonly texts: Readonly<Record<string, string>>
+  readonly mediaNames: readonly string[]
+  readonly mediaKinds: Readonly<Record<string, MediaKind>>
 }
 
 export interface ExportedArchive {
@@ -144,11 +163,24 @@ function entryNameFromPalPath(path: string): string {
   return path.slice('content/'.length, -'.pal'.length)
 }
 
-function hasMediaEntryName(ws: SandboxWorkspace, name: string): boolean {
-  for (const item of Object.values(ws.media)) {
+function hasMediaEntryNameInRecord(
+  media: Readonly<Record<string, ReadonlyBinaryFile>>,
+  name: string,
+  ignorePath?: string,
+): boolean {
+  for (const item of Object.values(media)) {
+    if (ignorePath && item.path === ignorePath) continue
     if (item.role === 'media' && item.entryName === name) return true
   }
   return false
+}
+
+function hasMediaEntryName(ws: SandboxWorkspace, name: string): boolean {
+  return hasMediaEntryNameInRecord(ws.media, name)
+}
+
+function compareAscii(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0
 }
 
 function hasControlOrBackslash(value: string): boolean {
@@ -550,4 +582,206 @@ export function analyzeWorkspace(ws: SandboxWorkspace): WorkspaceAnalysis {
     requiredCapabilities: Object.freeze(requiredCapabilities),
     mediaNames: Object.freeze(mediaNames),
   })
+}
+
+export function extractWorkspaceContent(ws: SandboxWorkspace): WorkspaceContentSnapshot {
+  const texts: Record<string, string> = Object.create(null)
+  for (const path of Object.keys(ws.files).toSorted(compareAscii)) {
+    if (path === 'scape.pal') continue
+    if (!path.startsWith('content/') || !path.endsWith('.pal')) continue
+    texts[entryNameFromPalPath(path)] = ws.files[path]!
+  }
+
+  const mediaNamesSet = new Set<string>()
+  const mediaKinds: Record<string, MediaKind> = Object.create(null)
+  for (const item of Object.values(ws.media)) {
+    if (item.role !== 'media' || !item.entryName) continue
+    mediaNamesSet.add(item.entryName)
+    if (item.kind) mediaKinds[item.entryName] = item.kind
+  }
+
+  return Object.freeze({
+    texts: Object.freeze(texts),
+    mediaNames: Object.freeze([...mediaNamesSet].toSorted(compareAscii)),
+    mediaKinds: Object.freeze(mediaKinds),
+  })
+}
+
+/**
+ * Maps a QA sweep issue `entry` name back to an editable path in `ws.files`, if present.
+ */
+export function workspacePathForQaEntry(ws: SandboxWorkspace, entry: string): string | null {
+  if (entry === 'scape.pal' && Object.hasOwn(ws.files, 'scape.pal')) return 'scape.pal'
+  if (Object.hasOwn(ws.files, entry)) return entry
+  const palPath = `content/${entry}.pal`
+  if (Object.hasOwn(ws.files, palPath)) return palPath
+  return null
+}
+
+/**
+ * Runs a deterministic dual-target WGSL + GLSL QA sweep across the entire SandboxWorkspace,
+ * including scape.pal header validation, reference integrity, shader parity, budgets, and control finiteness.
+ */
+export function runWorkspaceQaSweep(ws: SandboxWorkspace, options: QaSweepOptions = {}): QaSweepReport {
+  const { texts, mediaNames, mediaKinds } = extractWorkspaceContent(ws)
+  const mergedMediaKinds: Record<string, MediaKind> = Object.create(null)
+  for (const [name, kind] of Object.entries(mediaKinds)) {
+    mergedMediaKinds[name] = kind
+  }
+  if (options.mediaKinds) {
+    for (const [name, kind] of Object.entries(options.mediaKinds)) {
+      mergedMediaKinds[name] = kind
+    }
+  }
+
+  const report = runScapeQaSweep(texts, mediaNames, {
+    ...options,
+    mediaKinds: mergedMediaKinds,
+  })
+
+  let headerError: string | undefined
+  const rawHeader = ws.files['scape.pal']
+  if (rawHeader === undefined) {
+    headerError = 'Missing scape.pal header.'
+  } else {
+    try {
+      header(rawHeader)
+    } catch (cause) {
+      headerError = cause instanceof Error ? cause.message : String(cause)
+    }
+  }
+
+  if (!headerError) return report
+
+  const headerIssue: QaIssue = {
+    severity: 'error',
+    entry: 'scape.pal',
+    code: 'parse_fault',
+    message: headerError,
+  }
+  const issues: QaIssue[] = [...report.issues, headerIssue].toSorted(
+    (a, b) =>
+      compareAscii(a.severity, b.severity) ||
+      compareAscii(a.entry, b.entry) ||
+      compareAscii(a.code, b.code) ||
+      compareAscii(a.message, b.message),
+  )
+
+  return {
+    ...report,
+    passed: false,
+    issues,
+  }
+}
+
+export interface ApplyVariantOptions {
+  readonly policy?: MonitorPolicy
+  readonly qaOptions?: QaSweepOptions
+}
+
+/**
+ * Immutably applies a validated AI VariantResult to a SandboxWorkspace.
+ * Refuses blocked, errored, or QA-failing variants, re-verifies every edit through the Out-of-Model
+ * Action Monitor and WGSL+GLSL QA Sweep against the current workspace, and preserves all binary media
+ * and read-only statements verbatim.
+ */
+export function applyVariantToWorkspace(
+  ws: SandboxWorkspace,
+  variant: VariantResult,
+  options: ApplyVariantOptions = {},
+): SandboxWorkspace {
+  if (!variant || typeof variant !== 'object') {
+    throw new Error('Variant result must be an object.')
+  }
+  if (variant.status === 'blocked') {
+    throw new Error(`Refused blocked variant "${variant.label}": ${variant.error ?? 'blocked by Action Monitor.'}`)
+  }
+  if (variant.status === 'invalid') {
+    throw new Error(`Refused variant "${variant.label}" with QA faults: ${variant.error ?? 'failed QA sweep.'}`)
+  }
+  if (variant.status !== 'ready') {
+    throw new Error(`Refused variant "${variant.label}" (status: ${String(variant.status)}).`)
+  }
+  if (variant.monitor && (variant.monitor.decision !== 'allow' || variant.monitor.stop)) {
+    throw new Error(`Refused variant "${variant.label}" blocked by Action Monitor.`)
+  }
+  if (variant.qa && !variant.qa.passed) {
+    throw new Error(`Refused variant "${variant.label}" that failed QA sweep.`)
+  }
+  if (!Array.isArray(variant.edits) || variant.edits.length === 0) {
+    throw new Error(`Variant "${variant.label}" contains no edits to apply.`)
+  }
+
+  const { texts: currentTexts } = extractWorkspaceContent(ws)
+  const verdict = evaluateActionBatch(variant.edits, currentTexts, options.policy)
+  if (verdict.decision !== 'allow' || verdict.stop) {
+    throw new Error(
+      `Action Monitor blocked variant "${variant.label}": ${verdict.violations.map((v) => v.message).join(' ')}`,
+    )
+  }
+
+  const nextFiles: Record<string, string> = { ...ws.files }
+  const nextMedia: Record<string, ReadonlyBinaryFile> = { ...ws.media }
+
+  for (const edit of variant.edits) {
+    if (edit.kind === 'write') {
+      if (edit.name.endsWith('.svg')) {
+        const svgPath = `content/${edit.name}`
+        if (fileRole(svgPath) !== 'media') {
+          throw new Error(`Invalid SVG asset path "${svgPath}".`)
+        }
+        const entryName = edit.name.slice(0, -'.svg'.length)
+        if (Object.hasOwn(nextFiles, `content/${entryName}.pal`)) {
+          throw new Error(`A .pal entry already uses the entry name "${entryName}".`)
+        }
+        if (hasMediaEntryNameInRecord(nextMedia, entryName, svgPath)) {
+          throw new Error(`A binary media asset already uses the entry name "${entryName}".`)
+        }
+        const bytes = assertByteLimit(edit.text, svgPath)
+        nextMedia[svgPath] = Object.freeze({
+          path: svgPath,
+          bytes,
+          role: 'media',
+          entryName,
+          mime: 'image/svg+xml',
+          kind: 'image',
+        })
+      } else {
+        const palPath = validateWorkspacePath(`content/${edit.name}.pal`)
+        if (hasMediaEntryNameInRecord(nextMedia, edit.name)) {
+          throw new Error(`A binary media asset already uses the entry name "${edit.name}".`)
+        }
+        assertByteLimit(edit.text, palPath)
+        nextFiles[palPath] = edit.text
+      }
+    } else if (edit.kind === 'delete') {
+      if (edit.name.endsWith('.svg')) {
+        delete nextMedia[`content/${edit.name}`]
+      } else {
+        const palPath = validateWorkspacePath(`content/${edit.name}.pal`)
+        delete nextFiles[palPath]
+      }
+    }
+  }
+
+  if (Object.keys(nextFiles).length + Object.keys(nextMedia).length > MAX_WORKSPACE_FILES) {
+    throw new Error(`Workspace cannot contain more than ${MAX_WORKSPACE_FILES} files.`)
+  }
+
+  const candidate: SandboxWorkspace = Object.freeze({
+    starterId: ws.starterId,
+    files: Object.freeze(nextFiles),
+    media: Object.freeze(nextMedia),
+  })
+
+  const qa = runWorkspaceQaSweep(candidate, options.qaOptions)
+  if (!qa.passed) {
+    const detail = qa.issues
+      .filter((issue) => issue.severity === 'error')
+      .map((issue) => `${issue.entry}: ${issue.message}`)
+      .join('; ')
+    throw new Error(`Variant "${variant.label}" failed QA sweep: ${detail || 'QA errors detected.'}`)
+  }
+
+  return candidate
 }

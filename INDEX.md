@@ -41,6 +41,7 @@ Creator and repository CLIs.
 - [docs/guide/](docs/guide/01-overview.md) — single-source 16-chapter user guide (`01-overview.md`–`16-reference.md`) rendered at `xpscapes.com/docs`
 - [docs/concept.md](docs/concept.md) — terms, layers, and mental model
 - [docs/architecture.md](docs/architecture.md) — system architecture diagrams, trust boundaries, protocol flows, and deployment topology
+- [docs/ai-interoperability.md](docs/ai-interoperability.md) — model-agnostic AI interoperability (Gemini Helium Interactions API, Local AI, Browser AI, WebMCP, MCP), tiered `thinking_level` routing, `>= 4,096`-token prompt caching, Out-of-Model Action Monitor, parallel variant remixing, WGSL+GLSL QA sweep, and human-only signing boundary
 - [docs/capabilities-delta.md](docs/capabilities-delta.md) — audit of all 15 `origin/scape/*` branches and top shared platform capabilities
 - [docs/crypto-agility.md](docs/crypto-agility.md) — post-quantum crypto-agility audit, shared-root protocol upgrades, and legacy-base Scape branch analysis
 - [docs/design.md](docs/design.md) — how a Lisp expression becomes a control

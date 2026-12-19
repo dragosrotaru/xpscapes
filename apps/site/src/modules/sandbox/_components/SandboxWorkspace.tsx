@@ -10,24 +10,40 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from 'react'
-import { Icon } from '@/app/Icons'
+import { Icon, Star } from '@/app/Icons'
 import { Player } from '@/modules/player/_components/Player'
 import {
   MAX_ENTRY_BYTES,
   STARTERS,
   addPalEntry,
   analyzeWorkspace,
+  applyVariantToWorkspace,
   createWorkspace,
   deletePalEntry,
   exportScapeArchive,
   importScapeArchive,
   renamePalEntry,
+  runWorkspaceQaSweep,
   sortedWorkspacePaths,
   updateTextFile,
   utf8ByteLength,
+  workspacePathForQaEntry,
+  type QaSweepReport,
   type SandboxWorkspace as WorkspaceState,
   type StarterId,
+  type VariantResult,
 } from '../_domain/workspace'
+import {
+  THINKING_LEVELS,
+  VARIANT_COUNTS,
+  cachedPrefixStats,
+  generateWorkspaceSingleEdit,
+  generateWorkspaceVariants,
+  recommendedThinkingLevel,
+  type ModelBackend,
+  type ThinkingLevel,
+  type VariantCount,
+} from '../_services/remix'
 
 interface PackedPreview {
   readonly file: File
@@ -77,6 +93,39 @@ function labelForPath(path: string): string {
   return path.slice('content/'.length, -'.pal'.length)
 }
 
+interface VariantPackedPreview extends PackedPreview {
+  readonly label: string
+}
+
+type AiBackendKind = 'gemini-helium' | 'local-openai'
+type AiRunMode = 'variants' | 'single'
+
+function variantStatusLabel(status: VariantResult['status']): string {
+  switch (status) {
+    case 'ready':
+      return 'Ready · WGSL+GLSL OK'
+    case 'blocked':
+      return 'Blocked by Monitor'
+    case 'invalid':
+      return 'QA Fault'
+    case 'error':
+      return 'Error'
+  }
+}
+
+function preferredVariantEntry(ws: WorkspaceState, variant: VariantResult): string {
+  const writtenPaths: string[] = []
+  for (const edit of variant.edits ?? []) {
+    if (edit.kind === 'write' && !edit.name.endsWith('.svg')) {
+      const candidate = `content/${edit.name}.pal`
+      if (Object.hasOwn(ws.files, candidate)) writtenPaths.push(candidate)
+    }
+  }
+  if (writtenPaths.includes('content/picture.pal')) return 'content/picture.pal'
+  if (writtenPaths.length > 0) return writtenPaths[0]!
+  return preferredEntry(ws)
+}
+
 function handleDragOver(event: DragEvent<HTMLDivElement>) {
   event.preventDefault()
   event.dataTransfer.dropEffect = 'copy'
@@ -97,10 +146,29 @@ export function SandboxWorkspace() {
   const [notice, setNotice] = useState('')
   const [globalError, setGlobalError] = useState('')
 
-  const [busy, setBusy] = useState<'preview' | 'download' | 'import' | null>(null)
+  const [busy, setBusy] = useState<'preview' | 'download' | 'import' | 'variant-preview' | null>(null)
   const [preview, setPreview] = useState<PackedPreview | null>(null)
+  const [variantPreview, setVariantPreview] = useState<VariantPackedPreview | null>(null)
   const [editsPending, setEditsPending] = useState(false)
   const [playerOpen, setPlayerOpen] = useState(false)
+
+  const [qaReport, setQaReport] = useState<QaSweepReport | null>(null)
+  const [qaStale, setQaStale] = useState(false)
+
+  const [aiOpen, setAiOpen] = useState(false)
+  const [aiBackend, setAiBackend] = useState<AiBackendKind>('gemini-helium')
+  const [aiMode, setAiMode] = useState<AiRunMode>('variants')
+  const [variantCount, setVariantCount] = useState<VariantCount>(4)
+  // BYOK API key is kept strictly in React memory — NEVER persisted to localStorage or sessionStorage.
+  const [geminiApiKey, setGeminiApiKey] = useState('')
+  const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel>(() => recommendedThinkingLevel('variant'))
+  const [localPort, setLocalPort] = useState('11434')
+  const [localModel, setLocalModel] = useState('')
+  const [aiPrompt, setAiPrompt] = useState('')
+  const [aiBusy, setAiBusy] = useState(false)
+  const [aiError, setAiError] = useState('')
+  const [variants, setVariants] = useState<VariantResult[]>([])
+  const [appliedVariantKey, setAppliedVariantKey] = useState<string | null>(null)
 
   const [lastExport, setLastExport] = useState<ExportRecord | null>(null)
   const [copiedId, setCopiedId] = useState(false)
@@ -111,6 +179,9 @@ export function SandboxWorkspace() {
   const dragDepthRef = useRef(0)
   const previewNonceRef = useRef(0)
   const opIdRef = useRef(0)
+  const aiAbortRef = useRef<AbortController | null>(null)
+
+  const prefixStats = useMemo(() => cachedPrefixStats(), [])
 
   const analysis = useMemo(() => analyzeWorkspace(ws), [ws])
   const paths = useMemo(() => sortedWorkspacePaths(ws), [ws])
@@ -132,10 +203,14 @@ export function SandboxWorkspace() {
     return () => clearTimeout(timer)
   }, [copiedId])
 
+  useEffect(() => () => aiAbortRef.current?.abort(), [])
+
   function commitWorkspace(next: WorkspaceState, nextSelected?: string) {
     setWs(next)
     if (nextSelected !== undefined) setSelectedPath(nextSelected)
     if (preview !== null) setEditsPending(true)
+    if (qaReport !== null) setQaStale(true)
+    setAppliedVariantKey(null)
     setLastExport(null)
     setEditorError('')
     setGlobalError('')
@@ -143,6 +218,8 @@ export function SandboxWorkspace() {
 
   function loadStarter(starterId: StarterId) {
     opIdRef.current++
+    aiAbortRef.current?.abort()
+    aiAbortRef.current = null
     const next = createWorkspace(starterId)
     setWs(next)
     setLastStarter(starterId)
@@ -151,9 +228,16 @@ export function SandboxWorkspace() {
     setAddError('')
     setEditorError('')
     setGlobalError('')
+    setAiError('')
+    setAiBusy(false)
+    setVariants([])
+    setAppliedVariantKey(null)
+    setQaReport(null)
+    setQaStale(false)
     setNotice(`Loaded ${STARTERS[starterId].name} starter.`)
     setLastExport(null)
     setPreview(null)
+    setVariantPreview(null)
     setEditsPending(false)
     setPlayerOpen(false)
   }
@@ -178,9 +262,14 @@ export function SandboxWorkspace() {
       setAddError('')
       setEditorError('')
       setPreview(null)
+      setVariantPreview(null)
       setEditsPending(false)
       setLastExport(null)
       setPlayerOpen(false)
+      setQaReport(null)
+      setQaStale(false)
+      setVariants([])
+      setAppliedVariantKey(null)
       const count = Object.keys(imported.files).length + Object.keys(imported.media).length
       setNotice(`Opened ${file.name} (${count} files).`)
     } catch (cause) {
@@ -364,8 +453,165 @@ export function SandboxWorkspace() {
     }
   }
 
+  function handleRunQaSweep() {
+    const report = runWorkspaceQaSweep(ws)
+    setQaReport(report)
+    setQaStale(false)
+    setGlobalError('')
+    setNotice(
+      report.passed
+        ? `QA sweep passed: ${report.scenesChecked} scene${report.scenesChecked === 1 ? '' : 's'} compiled to WGSL (${report.wgslCompiled}) and GLSL (${report.glslCompiled}), ${report.controlsSwept} control${report.controlsSwept === 1 ? '' : 's'} finite.`
+        : `QA sweep found ${report.issues.length} issue${report.issues.length === 1 ? '' : 's'}. Click any issue to jump to its file.`,
+    )
+  }
+
+  function jumpToPath(path: string) {
+    setSelectedPath(path)
+    setRenaming(false)
+    setEditorError('')
+    requestAnimationFrame(() => textareaRef.current?.focus())
+  }
+
+  function switchAiMode(nextMode: AiRunMode) {
+    setAiMode(nextMode)
+    setThinkingLevel(recommendedThinkingLevel(nextMode === 'variants' ? 'variant' : 'edit'))
+    setAiError('')
+  }
+
+  async function handleRunAiRemix(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const direction = aiPrompt.trim()
+    if (!direction) {
+      setAiError('Enter a remix direction first.')
+      return
+    }
+
+    let backend: ModelBackend
+    if (aiBackend === 'gemini-helium') {
+      const apiKey = geminiApiKey.trim()
+      if (!apiKey) {
+        setAiError('Enter your Gemini API key (kept strictly in page memory).')
+        return
+      }
+      backend = {
+        kind: 'gemini-helium',
+        apiKey,
+        thinkingLevel,
+        thinkingSummaries: 'auto',
+      }
+    } else {
+      const trimmedPort = localPort.trim()
+      const trimmedModel = localModel.trim()
+      if (!/^\d{1,5}$/.test(trimmedPort) || Number(trimmedPort) < 1 || Number(trimmedPort) > 65535 || !trimmedModel) {
+        setAiError('Enter a valid local port (1–65535) and model name.')
+        return
+      }
+      backend = {
+        kind: 'local-openai',
+        port: Number(trimmedPort),
+        model: trimmedModel,
+      }
+    }
+
+    aiAbortRef.current?.abort()
+    const controller = new AbortController()
+    aiAbortRef.current = controller
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)])
+
+    setAiBusy(true)
+    setAiError('')
+    setAppliedVariantKey(null)
+
+    try {
+      const results =
+        aiMode === 'variants'
+          ? await generateWorkspaceVariants(ws, { count: variantCount, direction, backend, signal })
+          : [await generateWorkspaceSingleEdit(ws, { direction, backend, signal })]
+      if (aiAbortRef.current !== controller || controller.signal.aborted) return
+      setVariants(results)
+      const readyCount = results.filter((item) => item.status === 'ready').length
+      const blockedCount = results.filter((item) => item.status === 'blocked').length
+      setNotice(
+        aiMode === 'variants'
+          ? `Generated ${results.length} parallel variants: ${readyCount} ready (WGSL+GLSL OK)${blockedCount > 0 ? `, ${blockedCount} blocked by Monitor` : ''}.`
+          : readyCount > 0
+            ? 'Focused AI edit passed Monitor and WGSL+GLSL QA. Review and apply or preview it.'
+            : `Focused AI edit status: ${variantStatusLabel(results[0]!.status)}.`,
+      )
+    } catch (cause) {
+      if (controller.signal.aborted) return
+      setAiError(
+        signal.aborted
+          ? 'AI request timed out. Try a shorter prompt or lower thinking level.'
+          : cause instanceof TypeError
+            ? aiBackend === 'gemini-helium'
+              ? 'Could not reach Google Gemini API. Check your network connection.'
+              : 'Could not reach local AI on 127.0.0.1. Check the port and CORS settings on your local server.'
+            : cause instanceof Error
+              ? cause.message
+              : 'AI remix request failed.',
+      )
+    } finally {
+      if (aiAbortRef.current === controller) {
+        aiAbortRef.current = null
+        setAiBusy(false)
+      }
+    }
+  }
+
+  function handleApplyVariant(variant: VariantResult) {
+    try {
+      const next = applyVariantToWorkspace(ws, variant)
+      const nextSelected = preferredVariantEntry(next, variant)
+      commitWorkspace(next, nextSelected)
+      const freshQa = runWorkspaceQaSweep(next)
+      setQaReport(freshQa)
+      setQaStale(false)
+      setVariantPreview(null)
+      setAppliedVariantKey(`${variant.index}:${variant.label}`)
+      const count = variant.edits?.length ?? 0
+      setNotice(`Applied variant "${variant.label}" (${count} edit${count === 1 ? '' : 's'}) · WGSL+GLSL QA passed.`)
+    } catch (cause) {
+      setAiError(cause instanceof Error ? cause.message : 'Could not apply this variant.')
+    }
+  }
+
+  async function handlePreviewVariant(variant: VariantResult) {
+    const op = ++opIdRef.current
+    setBusy('variant-preview')
+    setAiError('')
+    setGlobalError('')
+    try {
+      const candidate = applyVariantToWorkspace(ws, variant)
+      const exported = await exportScapeArchive(candidate)
+      if (op !== opIdRef.current) return
+      const file = new File([exported.data], exported.fileName, { type: 'application/octet-stream' })
+      const nonce = ++previewNonceRef.current
+      setPlayerOpen(false)
+      setVariantPreview({
+        file,
+        id: exported.id,
+        fileName: exported.fileName,
+        fileCount: exported.fileCount,
+        byteLength: exported.data.byteLength,
+        nonce,
+        label: variant.label,
+      })
+      setNotice(`Previewing variant "${variant.label}" in isolated player. Click Apply Variant to keep it.`)
+    } catch (cause) {
+      if (op !== opIdRef.current) return
+      setAiError(cause instanceof Error ? cause.message : 'Could not pack variant for preview.')
+    } finally {
+      if (op === opIdRef.current) setBusy(null)
+    }
+  }
+
   const displayedManifest = lastExport ?? preview
   const isClean = analysis.faultCount === 0 && analysis.missingCount === 0
+  const readyVariantsCount = variants.filter((item) => item.status === 'ready').length
+  const blockedVariantsCount = variants.filter((item) => item.status === 'blocked').length
+  const qaFaultVariantsCount = variants.filter((item) => item.status === 'invalid').length
+  const errorVariantsCount = variants.filter((item) => item.status === 'error').length
 
   return (
     <div
@@ -419,6 +665,36 @@ export function SandboxWorkspace() {
           >
             <Icon name="folder" size={16} />
             {busy === 'import' ? 'Opening…' : 'Open .scape'}
+          </button>
+
+          <button
+            type="button"
+            className={
+              'sandbox-btn sandbox-btn-glass' +
+              (qaReport
+                ? qaReport.passed && !qaStale
+                  ? ' sandbox-qa-btn-ok'
+                  : !qaReport.passed
+                    ? ' sandbox-qa-btn-fail'
+                    : ''
+                : '')
+            }
+            disabled={busy !== null}
+            onClick={handleRunQaSweep}
+          >
+            <Icon name="tick" size={15} />
+            Run QA Sweep (WGSL + GLSL)
+          </button>
+
+          <button
+            type="button"
+            className={'sandbox-btn ' + (aiOpen ? 'sandbox-ai-toggle-open' : 'sandbox-btn-glass')}
+            aria-expanded={aiOpen}
+            disabled={busy !== null}
+            onClick={() => setAiOpen((open) => !open)}
+          >
+            <Star />
+            AI Remix &amp; Variants
           </button>
 
           <button
@@ -496,6 +772,474 @@ export function SandboxWorkspace() {
         <p className="sandbox-banner sandbox-banner-info" role="status">
           {notice}
         </p>
+      )}
+
+      {qaReport && (
+        <section className="sandbox-qa-panel" aria-label="Deterministic WGSL and GLSL QA sweep report">
+          <div className="sandbox-qa-head">
+            <div className="sandbox-qa-title-wrap">
+              <h2 className="sandbox-pane-title">QA Sweep · WGSL + GLSL</h2>
+              <span className={'sandbox-qa-badge ' + (qaReport.passed ? 'sandbox-qa-pass' : 'sandbox-qa-fail')}>
+                {qaReport.passed
+                  ? 'Passed · WGSL+GLSL OK'
+                  : `Failed · ${qaReport.issues.length} issue${qaReport.issues.length === 1 ? '' : 's'}`}
+              </span>
+              {qaStale && <span className="sandbox-qa-stale">Edits made since last sweep</span>}
+            </div>
+
+            <div className="sandbox-qa-actions">
+              <button type="button" className="sandbox-btn sandbox-btn-small" onClick={handleRunQaSweep}>
+                Re-run sweep
+              </button>
+              <button
+                type="button"
+                className="sandbox-btn sandbox-btn-small sandbox-btn-subtle"
+                onClick={() => setQaReport(null)}
+                aria-label="Close QA sweep report"
+              >
+                <Icon name="close" size={14} />
+              </button>
+            </div>
+          </div>
+
+          <dl className="sandbox-qa-metrics">
+            <div className="sandbox-qa-metric">
+              <dt>Scenes checked</dt>
+              <dd>{qaReport.scenesChecked}</dd>
+            </div>
+            <div className="sandbox-qa-metric">
+              <dt>WGSL compiled</dt>
+              <dd>{qaReport.wgslCompiled}</dd>
+            </div>
+            <div className="sandbox-qa-metric">
+              <dt>GLSL compiled</dt>
+              <dd>{qaReport.glslCompiled}</dd>
+            </div>
+            <div className="sandbox-qa-metric">
+              <dt>Controls swept</dt>
+              <dd>{qaReport.controlsSwept}</dd>
+            </div>
+            <div className="sandbox-qa-metric">
+              <dt>Capabilities</dt>
+              <dd>{qaReport.requiredCapabilities.length}</dd>
+            </div>
+          </dl>
+
+          {qaReport.issues.length === 0 ? (
+            <p className="sandbox-qa-clean">
+              <Icon name="tick" size={15} />
+              Every scene compiles identically to WebGPU (WGSL) and WebGL 2 (GLSL ES 3.00), within texture/slot budgets,
+              and all numeric controls stay finite across zero, mid, and peak signal vectors.
+            </p>
+          ) : (
+            <ul className="sandbox-qa-issues">
+              {qaReport.issues.map((issue, idx) => {
+                const targetPath = workspacePathForQaEntry(ws, issue.entry)
+                return (
+                  <li key={`${issue.entry}:${issue.code}:${idx}`} className="sandbox-qa-issue">
+                    <span className="sandbox-qa-code">{issue.code}</span>
+                    {targetPath ? (
+                      <button
+                        type="button"
+                        className="sandbox-qa-jump"
+                        onClick={() => jumpToPath(targetPath)}
+                        title={`Jump to ${targetPath}`}
+                      >
+                        {issue.entry}
+                      </button>
+                    ) : (
+                      <code className="sandbox-qa-entry">{issue.entry}</code>
+                    )}
+                    <span className="sandbox-qa-msg">{issue.message}</span>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </section>
+      )}
+
+      {aiOpen && (
+        <section className="sandbox-ai-panel" aria-label="AI Remix and Parallel Variants">
+          <div className="sandbox-ai-head">
+            <div className="sandbox-ai-title-wrap">
+              <h2 className="sandbox-pane-title">AI Remix &amp; Parallel Variants</h2>
+              <span className="sandbox-ai-cache-chip">
+                Cached Pal v2 prefix · ~{prefixStats.approxTokens.toLocaleString()} tok (≥ 4,096 tok Helium cache)
+              </span>
+            </div>
+            <button
+              type="button"
+              className="sandbox-btn sandbox-btn-small sandbox-btn-subtle"
+              onClick={() => setAiOpen(false)}
+              aria-label="Close AI Remix drawer"
+            >
+              <Icon name="close" size={14} />
+              Close
+            </button>
+          </div>
+
+          <form className="sandbox-ai-form" onSubmit={(event) => void handleRunAiRemix(event)}>
+            <div className="sandbox-ai-bar">
+              <div className="sandbox-ai-group" role="group" aria-label="AI backend">
+                <span className="sandbox-ai-label">Backend</span>
+                <div className="sandbox-ai-pills">
+                  <button
+                    type="button"
+                    className={'sandbox-pill' + (aiBackend === 'gemini-helium' ? ' sandbox-pill-active' : '')}
+                    aria-pressed={aiBackend === 'gemini-helium'}
+                    disabled={aiBusy}
+                    onClick={() => {
+                      setAiBackend('gemini-helium')
+                      setAiError('')
+                    }}
+                  >
+                    Gemini Helium (gemini-helium)
+                  </button>
+                  <button
+                    type="button"
+                    className={'sandbox-pill' + (aiBackend === 'local-openai' ? ' sandbox-pill-active' : '')}
+                    aria-pressed={aiBackend === 'local-openai'}
+                    disabled={aiBusy}
+                    onClick={() => {
+                      setAiBackend('local-openai')
+                      setAiError('')
+                    }}
+                  >
+                    Local AI (127.0.0.1)
+                  </button>
+                </div>
+              </div>
+
+              <div className="sandbox-ai-group" role="group" aria-label="Generation mode">
+                <span className="sandbox-ai-label">Mode</span>
+                <div className="sandbox-ai-pills">
+                  <button
+                    type="button"
+                    className={'sandbox-pill' + (aiMode === 'variants' ? ' sandbox-pill-active' : '')}
+                    aria-pressed={aiMode === 'variants'}
+                    disabled={aiBusy}
+                    onClick={() => switchAiMode('variants')}
+                  >
+                    Parallel Variants
+                  </button>
+                  <button
+                    type="button"
+                    className={'sandbox-pill' + (aiMode === 'single' ? ' sandbox-pill-active' : '')}
+                    aria-pressed={aiMode === 'single'}
+                    disabled={aiBusy}
+                    onClick={() => switchAiMode('single')}
+                  >
+                    Single Edit
+                  </button>
+                </div>
+              </div>
+
+              {aiMode === 'variants' && (
+                <div className="sandbox-ai-group" role="group" aria-label="Variant count">
+                  <span className="sandbox-ai-label">Variant count</span>
+                  <div className="sandbox-ai-pills">
+                    {VARIANT_COUNTS.map((count) => (
+                      <button
+                        key={count}
+                        type="button"
+                        className={'sandbox-pill' + (variantCount === count ? ' sandbox-pill-active' : '')}
+                        aria-pressed={variantCount === count}
+                        disabled={aiBusy}
+                        onClick={() => setVariantCount(count)}
+                      >
+                        {count}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {aiBackend === 'gemini-helium' ? (
+              <div className="sandbox-ai-fields">
+                <label className="sandbox-ai-field" htmlFor="sandbox-gemini-key">
+                  <span className="sandbox-ai-label">Gemini API key (BYOK · memory only)</span>
+                  <input
+                    id="sandbox-gemini-key"
+                    className="sandbox-input"
+                    type="password"
+                    value={geminiApiKey}
+                    disabled={aiBusy}
+                    placeholder="AIza…"
+                    maxLength={256}
+                    autoComplete="off"
+                    spellCheck={false}
+                    onChange={(event) => {
+                      setGeminiApiKey(event.target.value)
+                      if (aiError) setAiError('')
+                    }}
+                  />
+                </label>
+
+                <label className="sandbox-ai-field sandbox-ai-field-narrow" htmlFor="sandbox-thinking-level">
+                  <span className="sandbox-ai-label">thinking_level</span>
+                  <select
+                    id="sandbox-thinking-level"
+                    className="sandbox-input sandbox-ai-select"
+                    value={thinkingLevel}
+                    disabled={aiBusy}
+                    onChange={(event) => setThinkingLevel(event.target.value as ThinkingLevel)}
+                  >
+                    {THINKING_LEVELS.map((level) => (
+                      <option key={level} value={level}>
+                        {level}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            ) : (
+              <div className="sandbox-ai-fields">
+                <label className="sandbox-ai-field" htmlFor="sandbox-local-model">
+                  <span className="sandbox-ai-label">Local model name</span>
+                  <input
+                    id="sandbox-local-model"
+                    className="sandbox-input"
+                    type="text"
+                    value={localModel}
+                    disabled={aiBusy}
+                    placeholder="e.g. qwen3"
+                    maxLength={128}
+                    autoComplete="off"
+                    spellCheck={false}
+                    onChange={(event) => {
+                      setLocalModel(event.target.value)
+                      if (aiError) setAiError('')
+                    }}
+                  />
+                </label>
+
+                <label className="sandbox-ai-field sandbox-ai-field-narrow" htmlFor="sandbox-local-port">
+                  <span className="sandbox-ai-label">127.0.0.1 port</span>
+                  <input
+                    id="sandbox-local-port"
+                    className="sandbox-input"
+                    type="text"
+                    inputMode="numeric"
+                    value={localPort}
+                    disabled={aiBusy}
+                    maxLength={5}
+                    onChange={(event) => {
+                      setLocalPort(event.target.value)
+                      if (aiError) setAiError('')
+                    }}
+                  />
+                </label>
+              </div>
+            )}
+
+            <p className="sandbox-ai-privacy">
+              {aiBackend === 'gemini-helium'
+                ? "Sent only from your browser directly to Google's Gemini API (Interactions API). Your BYOK key stays strictly in memory and is never saved to localStorage, sessionStorage, or XP Scapes."
+                : `Sent only to http://127.0.0.1:${localPort.trim() || '11434'}/v1/chat/completions on this device. Every proposal is checked by the out-of-model Action Monitor and WGSL+GLSL QA sweep before apply.`}
+            </p>
+
+            <div className="sandbox-ai-prompt-row">
+              <label className="sandbox-sr-only" htmlFor="sandbox-ai-prompt">
+                Remix direction
+              </label>
+              <textarea
+                id="sandbox-ai-prompt"
+                className="sandbox-input sandbox-ai-prompt"
+                rows={2}
+                value={aiPrompt}
+                disabled={aiBusy}
+                maxLength={2000}
+                placeholder="Describe the remix (e.g. Nocturnal synthwave horizon with pulsing SDF rings and warm rhodes chords)."
+                onChange={(event) => {
+                  setAiPrompt(event.target.value)
+                  if (aiError) setAiError('')
+                }}
+              />
+              <div className="sandbox-ai-submit-col">
+                {aiBusy ? (
+                  <button
+                    type="button"
+                    className="sandbox-btn sandbox-btn-glass"
+                    onClick={() => aiAbortRef.current?.abort()}
+                  >
+                    Cancel
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    className="sandbox-btn sandbox-btn-primary"
+                    disabled={
+                      !aiPrompt.trim() ||
+                      (aiBackend === 'gemini-helium' ? !geminiApiKey.trim() : !localModel.trim() || !localPort.trim())
+                    }
+                  >
+                    <Star />
+                    {aiMode === 'variants' ? `Generate ${variantCount} Variants` : 'Run Single Edit'}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {aiError && (
+              <p className="sandbox-inline-error" role="alert">
+                {aiError}
+              </p>
+            )}
+          </form>
+
+          {variants.length > 0 && (
+            <div className="sandbox-ai-results">
+              <div className="sandbox-ai-results-head">
+                <div className="sandbox-ai-summary">
+                  <span>
+                    {variants.length} result{variants.length === 1 ? '' : 's'}
+                  </span>
+                  {readyVariantsCount > 0 && (
+                    <span className="sandbox-ai-stat sandbox-ai-stat-ready">{readyVariantsCount} ready</span>
+                  )}
+                  {blockedVariantsCount > 0 && (
+                    <span className="sandbox-ai-stat sandbox-ai-stat-blocked">{blockedVariantsCount} blocked</span>
+                  )}
+                  {qaFaultVariantsCount > 0 && (
+                    <span className="sandbox-ai-stat sandbox-ai-stat-invalid">{qaFaultVariantsCount} QA fault</span>
+                  )}
+                  {errorVariantsCount > 0 && (
+                    <span className="sandbox-ai-stat sandbox-ai-stat-error">{errorVariantsCount} error</span>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  className="sandbox-btn sandbox-btn-small sandbox-btn-subtle"
+                  disabled={aiBusy}
+                  onClick={() => {
+                    setVariants([])
+                    setAppliedVariantKey(null)
+                  }}
+                >
+                  Clear results
+                </button>
+              </div>
+
+              <div className="sandbox-ai-grid">
+                {variants.map((variant) => {
+                  const key = `${variant.index}:${variant.label}`
+                  const isReady = variant.status === 'ready'
+                  const isApplied = appliedVariantKey === key
+                  const editCount = variant.edits?.length ?? 0
+                  const touchedEntries = Array.from(
+                    new Set(
+                      (variant.edits ?? [])
+                        .filter((edit) => edit.kind === 'write' || edit.kind === 'delete')
+                        .map((edit) => edit.name),
+                    ),
+                  )
+                  const caps = variant.qa?.requiredCapabilities ?? []
+
+                  return (
+                    <article key={key} className={`sandbox-ai-card sandbox-ai-card-${variant.status}`}>
+                      <div className="sandbox-ai-card-head">
+                        <div className="sandbox-ai-card-title">
+                          <span className="sandbox-ai-card-index">#{variant.index + 1}</span>
+                          <code className="sandbox-ai-lens">{variant.label}</code>
+                        </div>
+                        <span className={`sandbox-ai-status sandbox-ai-status-${variant.status}`}>
+                          {variantStatusLabel(variant.status)}
+                        </span>
+                      </div>
+
+                      {variant.summary && <p className="sandbox-ai-card-summary">{variant.summary}</p>}
+
+                      <div className="sandbox-ai-card-meta">
+                        <span>
+                          {editCount} edit{editCount === 1 ? '' : 's'}
+                        </span>
+                        {variant.qa && (
+                          <span>
+                            {variant.qa.scenesChecked} scene{variant.qa.scenesChecked === 1 ? '' : 's'} ·{' '}
+                            {variant.qa.wgslCompiled} WGSL · {variant.qa.glslCompiled} GLSL · {variant.qa.controlsSwept}{' '}
+                            ctl
+                          </span>
+                        )}
+                      </div>
+
+                      {touchedEntries.length > 0 && (
+                        <div className="sandbox-ai-entries">
+                          {touchedEntries.slice(0, 6).map((entry) => (
+                            <code key={entry} className="sandbox-ai-entry-chip">
+                              {entry}
+                            </code>
+                          ))}
+                          {touchedEntries.length > 6 && (
+                            <span className="sandbox-muted">+{touchedEntries.length - 6} more</span>
+                          )}
+                        </div>
+                      )}
+
+                      {caps.length > 0 && (
+                        <ul className="sandbox-caps-list sandbox-ai-caps">
+                          {caps.map((cap) => (
+                            <li key={cap} className={`sandbox-cap sandbox-cap-${capabilityKind(cap)}`}>
+                              <code>{cap}</code>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+
+                      {variant.status === 'blocked' && variant.monitor && (
+                        <div className="sandbox-ai-diag" role="alert">
+                          <strong>Monitor halted batch (stop: true):</strong>
+                          <ul>
+                            {variant.monitor.violations.slice(0, 4).map((violation, i) => (
+                              <li key={`${violation.code}:${i}`}>
+                                <code>{violation.code}</code> · {violation.message}
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+
+                      {(variant.status === 'invalid' || variant.status === 'error') && variant.error && (
+                        <p className="sandbox-ai-diag" role="alert">
+                          {variant.error}
+                        </p>
+                      )}
+
+                      <div className="sandbox-ai-card-actions">
+                        <button
+                          type="button"
+                          className="sandbox-btn sandbox-btn-small sandbox-btn-primary"
+                          disabled={!isReady || busy !== null || aiBusy}
+                          onClick={() => handleApplyVariant(variant)}
+                        >
+                          {isApplied ? (
+                            <>
+                              <Icon name="tick" size={14} />
+                              Applied
+                            </>
+                          ) : (
+                            'Apply Variant'
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          className="sandbox-btn sandbox-btn-small sandbox-btn-glass"
+                          disabled={!isReady || busy !== null || aiBusy}
+                          onClick={() => void handlePreviewVariant(variant)}
+                        >
+                          <Icon name="enter" size={13} />
+                          {busy === 'variant-preview' ? 'Packing…' : 'Preview'}
+                        </button>
+                      </div>
+                    </article>
+                  )
+                })}
+              </div>
+            </div>
+          )}
+        </section>
       )}
 
       <div className="sandbox-grid">
@@ -943,12 +1687,21 @@ export function SandboxWorkspace() {
         </section>
       </div>
 
-      {playerOpen && preview && (
+      {variantPreview ? (
         <Player
-          key={preview.nonce}
-          source={{ file: preview.file, pin: preview.id }}
-          close={() => setPlayerOpen(false)}
+          key={variantPreview.nonce}
+          source={{ file: variantPreview.file, pin: variantPreview.id }}
+          close={() => setVariantPreview(null)}
         />
+      ) : (
+        playerOpen &&
+        preview && (
+          <Player
+            key={preview.nonce}
+            source={{ file: preview.file, pin: preview.id }}
+            close={() => setPlayerOpen(false)}
+          />
+        )
       )}
     </div>
   )

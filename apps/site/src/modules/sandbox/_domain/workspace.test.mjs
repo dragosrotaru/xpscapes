@@ -9,16 +9,20 @@ import {
   STARTERS,
   addPalEntry,
   analyzeWorkspace,
+  applyVariantToWorkspace,
   createWorkspace,
   deletePalEntry,
   exportScapeArchive,
   importScapeArchive,
   renamePalEntry,
+  runWorkspaceQaSweep,
   sanitizeArchiveFileName,
   sortedWorkspacePaths,
   updateTextFile,
   validateWorkspacePath,
+  workspacePathForQaEntry,
 } from './workspace.ts'
+import { generateWorkspaceSingleEdit, generateWorkspaceVariants } from '../_services/remix.ts'
 import { pack, unpack } from '../../../../../../packages/scape-core/src/modules/package/_domain/package.ts'
 import { parse } from '../../../../../../packages/scape-core/src/modules/lisp/_domain/parse.ts'
 import {
@@ -315,4 +319,259 @@ test('statements JSON files inside imported .scape archives are preserved read-o
   const reexported = await exportScapeArchive(edited)
   const unpacked = await unpack(reexported.data, reexported.id)
   deepEqual(unpacked.files.get('statements/credits.json'), statementBytes)
+})
+
+test('runWorkspaceQaSweep validates dual-target WGSL+GLSL parity, controls, headers, and jump paths', async () => {
+  const firstLight = createWorkspace('first-light')
+  const flReport = runWorkspaceQaSweep(firstLight)
+  equal(flReport.passed, true)
+  equal(flReport.scenesChecked, 1)
+  equal(flReport.wgslCompiled, 1)
+  equal(flReport.glslCompiled, 1)
+  equal(flReport.controlsSwept, 3)
+  deepEqual(flReport.issues, [])
+
+  const blank = createWorkspace('blank')
+  const blankReport = runWorkspaceQaSweep(blank)
+  equal(blankReport.passed, true)
+  equal(blankReport.scenesChecked, 2)
+  equal(blankReport.wgslCompiled, 2)
+  equal(blankReport.glslCompiled, 2)
+  equal(blankReport.controlsSwept, 1)
+  deepEqual(blankReport.issues, [])
+
+  // Catches non-finite control evaluation under zero signal vector.
+  const divZero = updateTextFile(firstLight, 'content/control/glow.pal', '(/ 1 kick)')
+  const divZeroReport = runWorkspaceQaSweep(divZero)
+  equal(divZeroReport.passed, false)
+  const nfIssue = divZeroReport.issues.find((item) => item.code === 'non_finite_control')
+  ok(nfIssue, 'expected non_finite_control QA issue')
+  equal(nfIssue.entry, 'control/glow')
+  equal(workspacePathForQaEntry(divZero, nfIssue.entry), 'content/control/glow.pal')
+
+  // Catches broken scape.pal header and maps jump path cleanly to scape.pal.
+  const brokenHeader = updateTextFile(firstLight, 'scape.pal', '(scape')
+  const brokenReport = runWorkspaceQaSweep(brokenHeader)
+  equal(brokenReport.passed, false)
+  const headerIssue = brokenReport.issues.find((item) => item.entry === 'scape.pal')
+  ok(headerIssue, 'expected scape.pal header parse_fault')
+  equal(headerIssue.code, 'parse_fault')
+  equal(workspacePathForQaEntry(brokenHeader, 'scape.pal'), 'scape.pal')
+  equal(workspacePathForQaEntry(brokenHeader, 'does/not/exist'), null)
+
+  // Catches missing references and malformed Pal syntax.
+  const missingRef = updateTextFile(firstLight, 'content/picture.pal', '(stack (mist control/missing))')
+  const missingReport = runWorkspaceQaSweep(missingRef)
+  equal(missingReport.passed, false)
+  ok(missingReport.issues.some((item) => item.code === 'missing_reference' && item.entry === 'picture'))
+})
+
+test('applyVariantToWorkspace applies validated parallel variants while preserving binary media and refusing blocked variants', async () => {
+  const enc = new TextEncoder()
+  const sampleImageBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x11, 0x22, 0x33])
+  const sampleAudioBytes = new Uint8Array([0x52, 0x49, 0x46, 0x46, 0xaa, 0xbb, 0xcc, 0xdd])
+  const statementBytes = enc.encode('{"author":"human"}')
+
+  const packed = await pack(
+    new Map([
+      ['scape.pal', enc.encode('(scape "Media Remix" :language 2)')],
+      ['content/tempo.pal', enc.encode('110')],
+      ['content/control/glow.pal', enc.encode('0.5')],
+      ['content/picture.pal', enc.encode('(stack (image assets/sample) (mist control/glow))')],
+      ['content/assets/sample.png', sampleImageBytes],
+      ['content/assets/beat.wav', sampleAudioBytes],
+      ['statements/credits.json', statementBytes],
+    ]),
+  )
+  const imported = await importScapeArchive(packed.data, packed.id)
+  equal(runWorkspaceQaSweep(imported).passed, true)
+
+  // Fan out 2 parallel variants via mocked Gemini Helium Interactions API:
+  // Variant 0 -> valid Pal remix using existing media + new safe inline SVG;
+  // Variant 1 -> malicious XSS <script> payload blocked by Out-of-Model Action Monitor.
+  const observedPrefixes = []
+  const observedLevels = []
+  let callIndex = 0
+  const mockFetch = async (url, init) => {
+    equal(url, 'https://generativelanguage.googleapis.com/v1beta/interactions')
+    equal(init.headers['x-goog-api-key'], 'test-helium-key')
+    equal(init.credentials, 'omit')
+    equal(init.redirect, 'error')
+    const body = JSON.parse(init.body)
+    observedPrefixes.push(body.system_instruction)
+    observedLevels.push(body.generation_config.thinking_level)
+    equal('temperature' in body.generation_config, false)
+    equal('top_p' in body.generation_config, false)
+    equal('top_k' in body.generation_config, false)
+
+    const idx = callIndex++
+    if (idx === 0) {
+      return Response.json({
+        id: 'int_ready',
+        outputs: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              summary: 'Added cosmic rings and vector sigil overlay.',
+              edits: [
+                {
+                  kind: 'write',
+                  name: 'assets/sigil.svg',
+                  text: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><circle cx="32" cy="32" r="24" fill="none" stroke="#c1ff00" stroke-width="3"/></svg>',
+                },
+                {
+                  kind: 'write',
+                  name: 'picture',
+                  text: '(stack (image assets/sample) (image assets/sigil :tint 0.5) (rings :glow control/glow))',
+                },
+                { kind: 'write', name: 'tempo', text: '126' },
+              ],
+            }),
+          },
+        ],
+      })
+    }
+    return Response.json({
+      id: 'int_blocked',
+      outputs: [
+        {
+          type: 'text',
+          text: JSON.stringify({
+            summary: 'Injected malicious script',
+            edits: [
+              {
+                kind: 'write',
+                name: 'assets/evil.svg',
+                text: '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
+              },
+            ],
+          }),
+        },
+      ],
+    })
+  }
+
+  const variants = await generateWorkspaceVariants(imported, {
+    count: 2,
+    direction: 'Make it brighter and add a geometric emblem',
+    backend: { kind: 'gemini-helium', apiKey: 'test-helium-key' },
+    fetch: mockFetch,
+  })
+
+  equal(variants.length, 2)
+  equal(observedPrefixes[0], observedPrefixes[1], 'parallel variants must share exact cached system prefix')
+  ok(observedPrefixes[0].length >= 16500, 'cached Pal prefix must satisfy >= 4,096 token implicit cache floor')
+  deepEqual(observedLevels, ['low', 'low'])
+
+  const [readyVariant, blockedVariant] = variants
+  equal(readyVariant.status, 'ready')
+  equal(blockedVariant.status, 'blocked')
+  equal(blockedVariant.monitor?.stop, true)
+
+  // Refuses applying a blocked variant without mutating the workspace.
+  throws(() => applyVariantToWorkspace(imported, blockedVariant), /Refused blocked variant/i)
+
+  // Refuses a forged ready variant whose edits violate Action Monitor (capability escalation / forbidden scape.pal).
+  throws(
+    () =>
+      applyVariantToWorkspace(imported, {
+        index: 9,
+        label: 'forged-header',
+        status: 'ready',
+        edits: [{ kind: 'write', name: 'scape.pal', text: '(scape "Hijacked" :language 2)' }],
+      }),
+    /Action Monitor blocked/i,
+  )
+  throws(
+    () =>
+      applyVariantToWorkspace(imported, {
+        index: 10,
+        label: 'forged-dmx',
+        status: 'ready',
+        edits: [{ kind: 'write', name: 'dmx', text: '(dmx 1 255)' }],
+      }),
+    /Action Monitor blocked/i,
+  )
+
+  // Refuses a variant that attempts to collide with an existing binary media stem.
+  throws(
+    () =>
+      applyVariantToWorkspace(imported, {
+        index: 11,
+        label: 'media-collision',
+        status: 'ready',
+        edits: [{ kind: 'write', name: 'assets/sample', text: '0.5' }],
+      }),
+    /binary media asset/i,
+  )
+
+  // Refuses QA-failing and errored variants.
+  throws(
+    () =>
+      applyVariantToWorkspace(imported, {
+        index: 12,
+        label: 'qa-fault',
+        status: 'invalid',
+        error: 'WGSL compile error',
+      }),
+    /QA faults/i,
+  )
+  throws(
+    () =>
+      applyVariantToWorkspace(imported, {
+        index: 13,
+        label: 'net-err',
+        status: 'error',
+        error: 'HTTP 500',
+      }),
+    /Refused variant/i,
+  )
+
+  // Applying the ready variant immutably updates Pal entries, adds safe inline SVG, and preserves binary media + statements.
+  const applied = applyVariantToWorkspace(imported, readyVariant)
+  equal(imported.files['content/tempo.pal'], '110')
+  equal(applied.files['content/tempo.pal'], '126')
+  equal(
+    applied.files['content/picture.pal'],
+    '(stack (image assets/sample) (image assets/sigil :tint 0.5) (rings :glow control/glow))',
+  )
+  deepEqual(applied.media['content/assets/sample.png']?.bytes, sampleImageBytes)
+  deepEqual(applied.media['content/assets/beat.wav']?.bytes, sampleAudioBytes)
+  deepEqual(applied.media['statements/credits.json']?.bytes, statementBytes)
+  equal(applied.media['content/assets/sigil.svg']?.mime, 'image/svg+xml')
+  equal(runWorkspaceQaSweep(applied).passed, true)
+
+  // Round-trip archive export preserves all binary media, statements, SVG, and updated Pal entries.
+  const exported = await exportScapeArchive(applied)
+  const unpacked = await unpack(exported.data, exported.id)
+  deepEqual(unpacked.files.get('content/assets/sample.png'), sampleImageBytes)
+  deepEqual(unpacked.files.get('content/assets/beat.wav'), sampleAudioBytes)
+  deepEqual(unpacked.files.get('statements/credits.json'), statementBytes)
+  ok(unpacked.files.has('content/assets/sigil.svg'))
+  equal(new TextDecoder().decode(unpacked.files.get('content/tempo.pal')), '126')
+
+  // Single edit helper defaults Gemini Helium thinking_level to 'medium'.
+  let singleLevel = ''
+  const singleResult = await generateWorkspaceSingleEdit(applied, {
+    direction: 'Slightly calm the tempo to 118',
+    backend: { kind: 'gemini-helium', apiKey: 'test-helium-key' },
+    fetch: async (_url, init) => {
+      singleLevel = JSON.parse(init.body).generation_config.thinking_level
+      return Response.json({
+        outputs: [
+          {
+            type: 'text',
+            text: JSON.stringify({
+              summary: 'Set tempo to 118',
+              edits: [{ kind: 'write', name: 'tempo', text: '118' }],
+            }),
+          },
+        ],
+      })
+    },
+  })
+  equal(singleLevel, 'medium')
+  equal(singleResult.status, 'ready')
+  const afterSingle = applyVariantToWorkspace(applied, singleResult)
+  equal(afterSingle.files['content/tempo.pal'], '118')
 })

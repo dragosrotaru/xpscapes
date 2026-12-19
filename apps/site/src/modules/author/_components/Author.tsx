@@ -2,7 +2,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Icon } from '@/app/Icons'
 import { callTool, validate, type Story } from '../_domain/tools'
-import { brief, browserModel, proposal, useBrowser, useLocal } from '../_services/assist'
+import {
+  THINKING_LEVELS,
+  brief,
+  browserModel,
+  proposal,
+  useBrowser,
+  useGeminiHelium,
+  useLocal,
+  type ThinkingLevel,
+} from '../_services/assist'
 import { registerDraftTools, webMCP, type Registry } from '../_services/webmcp'
 import s from './Author.module.css'
 
@@ -95,7 +104,7 @@ export function Write({ story, index, apply }: Props) {
   )
 }
 
-type Mode = 'chat' | 'local' | 'browser' | 'webmcp'
+type Mode = 'chat' | 'helium' | 'local' | 'browser' | 'webmcp'
 
 function AgentTools({ context, story, review }: { context: Registry; story: Story; review: (draft: Story) => void }) {
   const [share, allow] = useState(false)
@@ -189,6 +198,9 @@ export function Assist({ story, apply, offline }: Props & { offline: boolean }) 
   const [available, ready] = useState(false)
   const [model, setModel] = useState('')
   const [port, setPort] = useState('11434')
+  // BYOK API key stays strictly in React memory — NEVER saved to localStorage or sessionStorage.
+  const [apiKey, setApiKey] = useState('')
+  const [thinkingLevel, setThinkingLevel] = useState<ThinkingLevel>('medium')
   const [reply, paste] = useState('')
   const [draft, review] = useState<Story>()
   const [busy, wait] = useState(false)
@@ -213,11 +225,13 @@ export function Assist({ story, apply, offline }: Props & { offline: boolean }) 
     report('')
     try {
       const result =
-        mode === 'local'
-          ? await useLocal(port, model, request, source, signal)
-          : mode === 'browser'
-            ? await useBrowser(request, source, signal)
-            : proposal(reply, source)
+        mode === 'helium'
+          ? await useGeminiHelium(apiKey, thinkingLevel, request, source, signal)
+          : mode === 'local'
+            ? await useLocal(port, model, request, source, signal)
+            : mode === 'browser'
+              ? await useBrowser(request, source, signal)
+              : proposal(reply, source)
       if (!signal.aborted) review(result)
     } catch (e) {
       if (!controller.signal.aborted)
@@ -225,7 +239,9 @@ export function Assist({ story, apply, offline }: Props & { offline: boolean }) 
           signal.aborted
             ? 'Timed out. Try a shorter scene.'
             : e instanceof TypeError
-              ? 'Cannot reach the model. Check the port and allow this site in your local server.'
+              ? mode === 'helium'
+                ? 'Cannot reach Google Gemini API. Check your connection and try again.'
+                : 'Cannot reach the model. Check the port and allow this site in your local server.'
               : (e as Error).message,
         )
     } finally {
@@ -241,16 +257,33 @@ export function Assist({ story, apply, offline }: Props & { offline: boolean }) 
       manual(text)
     }
   }
+  const modeTabs: Array<{ id: Mode; label: string }> = [
+    { id: 'chat', label: 'Copy-Paste' },
+    ...(!offline ? [{ id: 'helium' as const, label: 'Gemini Helium' }] : []),
+    ...(!offline ? [{ id: 'local' as const, label: 'Local AI' }] : []),
+    ...(available ? [{ id: 'browser' as const, label: 'Browser AI' }] : []),
+    ...(context ? [{ id: 'webmcp' as const, label: 'WebMCP' }] : []),
+  ]
   const choice = (
-    <label>
-      Build with your own AI
-      <select disabled={busy} value={mode} onChange={(e) => choose(e.target.value as Mode)}>
-        <option value="chat">Any chat app · copy & paste</option>
-        {!offline && <option value="local">Local model · Ollama or compatible</option>}
-        {available && <option value="browser">This browser’s installed model</option>}
-        {context && <option value="webmcp">Browser agent · WebMCP</option>}
-      </select>
-    </label>
+    <div className={s.modeGroup}>
+      <span className={s.modeLabel}>Build with your own AI</span>
+      <div className={s.modes} role="group" aria-label="AI provider">
+        {modeTabs.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            disabled={busy}
+            aria-pressed={mode === tab.id}
+            onClick={() => {
+              choose(tab.id)
+              report('')
+            }}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+    </div>
   )
   if (draft)
     return (
@@ -339,6 +372,39 @@ export function Assist({ story, apply, offline }: Props & { offline: boolean }) 
             />
           </label>
         </>
+      ) : mode === 'helium' ? (
+        <>
+          <div className={s.pair}>
+            <label>
+              Gemini API key
+              <input
+                type="password"
+                disabled={busy}
+                placeholder="AIza…"
+                value={apiKey}
+                maxLength={256}
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(e) => setApiKey(e.target.value)}
+              />
+            </label>
+            <label>
+              Thinking level
+              <select
+                disabled={busy}
+                value={thinkingLevel}
+                onChange={(e) => setThinkingLevel(e.target.value as ThinkingLevel)}
+              >
+                {THINKING_LEVELS.map((level) => (
+                  <option key={level} value={level}>
+                    {level}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <p>Sent only from your browser directly to Google&apos;s Gemini API. Never saved or sent to XP Scapes.</p>
+        </>
       ) : mode === 'local' ? (
         <>
           <div className={s.pair}>
@@ -377,7 +443,9 @@ export function Assist({ story, apply, offline }: Props & { offline: boolean }) 
         ) : (
           <button
             className="button green"
-            disabled={mode === 'chat' ? !reply.trim() : !request.trim()}
+            disabled={
+              mode === 'chat' ? !reply.trim() : mode === 'helium' ? !request.trim() || !apiKey.trim() : !request.trim()
+            }
             onClick={() => void generate()}
           >
             {mode === 'chat' ? 'Review draft' : 'Generate draft'}

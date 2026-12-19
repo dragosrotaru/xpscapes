@@ -2,6 +2,13 @@ import {
   NodeHttpError,
   readBoundedBytes,
 } from '../../../../../../packages/protocol/src/modules/node/_services/public-api.ts'
+import {
+  THINKING_LEVELS,
+  type ThinkingLevel,
+} from '../../../../../../packages/scape-core/src/modules/ai/_domain/prompt-prefix.ts'
+import { callGeminiHelium } from '../../../../../../packages/scape-core/src/modules/ai/_services/helium-client.ts'
+
+export { THINKING_LEVELS, type ThinkingLevel }
 
 const limit = 64 * 1024
 
@@ -76,4 +83,24 @@ export async function localReply(
   if (message?.tool_calls?.length) return JSON.stringify(message.tool_calls)
   if (typeof message?.content === 'string') return message.content
   throw Error('No reply arrived. Use a model that supports tool calls.')
+}
+
+export async function geminiReply(
+  apiKey: string,
+  instructions: string,
+  prompt: string,
+  thinkingLevel: ThinkingLevel,
+  signal: AbortSignal,
+) {
+  const key = apiKey.trim()
+  if (!key) throw Error('Enter your Gemini API key.')
+  const result = await callGeminiHelium({
+    apiKey: key,
+    systemInstruction: instructions,
+    input: prompt,
+    thinkingLevel,
+    thinkingSummaries: 'auto',
+    signal,
+  })
+  return result.text
 }

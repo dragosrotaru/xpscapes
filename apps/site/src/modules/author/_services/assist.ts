@@ -1,5 +1,5 @@
-import { browserReply, localReply } from './model.ts'
-export { browserModel } from './model.ts'
+import { browserReply, geminiReply, localReply, type ThinkingLevel } from './model.ts'
+export { browserModel, THINKING_LEVELS, type ThinkingLevel } from './model.ts'
 import { callTool, tools, validate, type Story } from '../_domain/tools.ts'
 
 const limit = 64 * 1024
@@ -67,6 +67,24 @@ export async function useLocal(
       ' Use the supplied tools to build the complete result in a single reply. Do not ask to read the story. It is in this message.',
     context(request, current),
     tools.filter((t) => (current ? t.name !== 'scape_read' : t.name === 'scape_create')),
+    signal,
+  )
+  return proposal(reply, current)
+}
+
+export async function useGeminiHelium(
+  apiKey: string,
+  thinkingLevel: ThinkingLevel,
+  request: string,
+  current: Story | undefined,
+  signal: AbortSignal,
+) {
+  if (!request.trim()) throw Error('Describe the story you want to create.')
+  const reply = await geminiReply(
+    apiKey,
+    instructions + ' Return valid JSON only matching the supplied Mirage story schema without commentary.',
+    brief(request, current),
+    thinkingLevel,
     signal,
   )
   return proposal(reply, current)
