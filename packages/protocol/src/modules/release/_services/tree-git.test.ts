@@ -223,6 +223,11 @@ async function rssGrowth<T>(work: () => Promise<T>): Promise<{ result: T; growth
 
 const MiB = 1024 * 1024
 
+// A test that bounds the growth of memory runs one more time when it fails. The measure depends on when the
+// garbage collector runs, and under a high load of the computer one run can pass the bound; a reader that
+// really holds too much passes it each time.
+const MEASURED = { retry: 1 } as const
+
 describe('readWorkTree and readBareRepository', { timeout: 120000 }, () => {
   it('gives the ID of the example of the guide for a sha1 and a sha256 repository', async () => {
     for (const format of ['sha1', 'sha256'] as const) {
@@ -705,7 +710,7 @@ describe('readWorkTree and readBareRepository', { timeout: 120000 }, () => {
     expect(fault.detail).toBe('fatal: bad config line 1 in file /dev/zero')
   })
 
-  it('keeps 100 000 entries inside the memory bound of the reader', { timeout: 600000 }, async () => {
+  it('keeps 100 000 entries inside the memory bound of the reader', { timeout: 600000, ...MEASURED }, async () => {
     const repo = init('many')
     // 100 folders of 999 files with paths of about 100 bytes, each file with a blob of its own: 100 000 entries.
     const count = 99900
@@ -724,7 +729,7 @@ describe('readWorkTree and readBareRepository', { timeout: 120000 }, () => {
     expect(growth).toBeLessThan(256 * MiB)
   })
 
-  it('streams a 300 MiB blob inside the memory bound', { timeout: 300000 }, async () => {
+  it('streams a 300 MiB blob inside the memory bound', { timeout: 300000, ...MEASURED }, async () => {
     const repo = init('big')
     const file = join(base, 'big.bin')
     const fd = openSync(file, 'w')

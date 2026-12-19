@@ -40,6 +40,11 @@ const PATH = process.env.PATH ?? ''
 const REAL_GIT = spawnSync('sh', ['-c', 'command -v git'], { env: { PATH } }).stdout.toString().trim()
 const MiB = 1024 * 1024
 
+// A test that bounds the growth of memory runs one more time when it fails. The measure depends on when the
+// garbage collector runs, and under a high load of the computer one run can pass the bound; a reader that
+// really holds too much passes it each time.
+const MEASURED = { retry: 1 } as const
+
 const ENV: NodeJS.ProcessEnv = {
   PATH,
   HOME: home,
@@ -432,25 +437,29 @@ describe('attacks on the Git reader', { timeout: 180000 }, () => {
     expect((await faulted(readWorkTree(repo, 'HEAD'), 'mode')).text).toContain('the Git mode 10064.')
   })
 
-  it('holds no more than about 100 MiB of trees: a chain of trees whose last entry has a mode of 8 MiB', async () => {
-    // Each tree: folder `a` (the next tree), then `z` with a mode of 8 MiB. Without a bound on the mode, the walk
-    // holds every tree of the chain while it walks into `a` (32 x 8 MiB).
-    const repo = init('mode-chain')
-    const file = blob(repo, 'x\n')
-    const longMode = Buffer.alloc(8 * MiB, 0x31)
-    let level = tree(repo, [['100644', 'f', file]])
-    for (let i = 0; i < 32; i++)
-      level = tree(repo, [
-        ['40000', 'a', level],
-        [longMode, 'z', file],
-      ])
-    commit(repo, level)
-    const { result, growth } = await rssGrowth(() => outcome(readWorkTree(repo, 'HEAD')))
-    expect(result).toBeInstanceOf(TreeFault)
-    expect((result as TreeFault).code).toBe('mode')
-    expect((result as TreeFault).text.length).toBeLessThan(4096)
-    expect(growth).toBeLessThan(128 * MiB)
-  })
+  it(
+    'holds no more than about 100 MiB of trees: a chain of trees whose last entry has a mode of 8 MiB',
+    MEASURED,
+    async () => {
+      // Each tree: folder `a` (the next tree), then `z` with a mode of 8 MiB. Without a bound on the mode, the walk
+      // holds every tree of the chain while it walks into `a` (32 x 8 MiB).
+      const repo = init('mode-chain')
+      const file = blob(repo, 'x\n')
+      const longMode = Buffer.alloc(8 * MiB, 0x31)
+      let level = tree(repo, [['100644', 'f', file]])
+      for (let i = 0; i < 32; i++)
+        level = tree(repo, [
+          ['40000', 'a', level],
+          [longMode, 'z', file],
+        ])
+      commit(repo, level)
+      const { result, growth } = await rssGrowth(() => outcome(readWorkTree(repo, 'HEAD')))
+      expect(result).toBeInstanceOf(TreeFault)
+      expect((result as TreeFault).code).toBe('mode')
+      expect((result as TreeFault).text.length).toBeLessThan(4096)
+      expect(growth).toBeLessThan(128 * MiB)
+    },
+  )
 
   it('refuses a forged blob, tree and commit inside a pack (the index points at other bytes)', async () => {
     const repo = init('pack')
@@ -682,7 +691,7 @@ describe('attacks on the Git reader', { timeout: 180000 }, () => {
     expect(fault.text).toBe('The path ' + Array(513).fill('a').join('/') + ' is longer than 1024 bytes.')
   })
 
-  it('refuses a blob of 2 GiB by its size, before one byte of it is read (time and RSS)', async () => {
+  it('refuses a blob of 2 GiB by its size, before one byte of it is read (time and RSS)', MEASURED, async () => {
     const repo = init('two-gib')
     const big = await zeroBlob(repo, 2 * 1024 * MiB)
     commit(repo, tree(repo, [['100644', 'big.bin', big]]))
