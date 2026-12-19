@@ -7,7 +7,7 @@ import { CLOSURE, MANIFEST } from '../shared/_domain/shape.ts'
 import { report } from '../shared/_services/io.ts'
 import { packFolder } from '../package/pack.ts'
 import { findScape } from '../scape/_repo/folder.ts'
-import { checkpointAgrees, hasIdentity, loadIdentity, readCheckpoint } from '../identity/_repo/home.ts'
+import { checkpointAgrees, hasIdentity, loadIdentity, readCheckpoint, walkCheckpoint } from '../identity/_repo/home.ts'
 import { nodeAddress } from '../identity/_schemas/config.ts'
 import { nodeClient } from '../publish/_services/node.ts'
 import { proofFromJson, trustFromJson } from '../release/_schemas/proof.ts'
@@ -97,7 +97,7 @@ function evidenceOf(
   return { proof, trust }
 }
 
-type Mark = { id: string; sequence: number; rotation: string | null }
+type Mark = { id: string; sequence: number; rotation: string | null; segment: null }
 
 /** The later of two releases of one branch. The same sequence with another ID is a conflict. */
 function later(a: Mark | undefined, b: Mark | undefined): Mark | undefined {
@@ -146,6 +146,7 @@ async function withCheckpoint(
   const sources = { root: undefined, identity, project, branch, first: trust.policy, trust }
   const free = await readerTrust(env, { ...sources, checkpoint: undefined })
   const stored = readCheckpoint(env.home, project, branch)
+  const storedMark = walkCheckpoint(stored)
   await checkpointAgrees(env.home, stored, trust.policy, free.folder.records)
   const recorded = latestDynamic(
     records.map((item) => item.reference),
@@ -153,11 +154,12 @@ async function withCheckpoint(
     branch,
   )
   const known = later(
-    stored && { id: stored.id, sequence: stored.sequence, rotation: stored.rotation },
+    storedMark,
     recorded && {
       id: recorded.release,
       sequence: recorded.sequence,
       rotation: stored?.id === recorded.release ? stored.rotation : rotationAt(free.folder.walk, recorded.sequence),
+      segment: null,
     },
   )
   const checkpoint = later(trust.checkpoint, known)

@@ -736,7 +736,7 @@ describe('releaseFields: each branch of its rule', () => {
       policyVersion: 2,
       policyRotation: R2,
     })
-    const last = { id: relId(4)!, sequence: 4, rotation: null }
+    const last = { id: relId(4)!, sequence: 4, rotation: null, segment: null }
     expect(releaseFields([first, step(2, R2, relId(4), 5)], last)).toEqual({
       policy: p2,
       policyVersion: 2,
@@ -755,7 +755,7 @@ describe('releaseFields: each branch of its rule', () => {
   })
 
   it('refuses a cut that is not right after the last accepted release, and empty steps', () => {
-    const last = { id: relId(4)!, sequence: 4, rotation: null }
+    const last = { id: relId(4)!, sequence: 4, rotation: null, segment: null }
     expect(thrown(() => releaseFields([first, step(2, R2, null, 0)], last))).toBe(refuse('none', relId(4)!))
     expect(thrown(() => releaseFields([first, step(2, R2, relId(4), 6)], last))).toBe(refuse(relId(4)!, relId(4)!))
     expect(thrown(() => releaseFields([first, step(2, R2, relId(3), 5)], last))).toBe(refuse(relId(3)!, relId(4)!))

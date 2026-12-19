@@ -98,6 +98,8 @@ function trustFile(w: World, dir: string, logs: unknown[]): string {
     logs: [],
     changes: [],
     follow: [],
+    root: null,
+    heads: [],
   })
   writeFileSync(path, jsonText({ ...value, logs }))
   return path
@@ -239,7 +241,7 @@ describe('sign after a late release that the reader accepted (row 7)', () => {
       expect(status.out).toContain('Next: xpscapes verify --reset.')
       const json = await run(A, 'owners', 'status', '--json')
       expect(JSON.parse(json.out)).toMatchObject({
-        stale: { reason: row7, reset: { id: r0.release, sequence: 0, rotation: null } },
+        stale: { reason: row7, reset: { id: r0.release, sequence: 0, rotation: null, segment: null } },
       })
       const v = await run(A, 'verify', r0.package, '--proof', r0.proof)
       expect(v.code).toBe(1)
@@ -725,6 +727,8 @@ describe('borrow a release after a change of owners', () => {
         logs: [],
         changes: [],
         follow: [],
+        root: null,
+        heads: [],
       })
       const changes = [toBase64(readOwners(w.root, x).record)]
       const logs = readOwners(w.root, x).logs.map((log) => logToJson(log))

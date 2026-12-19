@@ -997,7 +997,7 @@
     }
   ],
   "freshness": {
-    "about": "verifyRelease compares a release with the checkpoint of the reader ({ id, sequence, rotation }, or null). A reader accepts same, next and resolved, and refuses jump, fork, rollback and conflict. The freshness does not change the status.",
+    "about": "verifyRelease compares a release with the checkpoint of the reader ({ id, sequence, rotation, segment } with segment null, or null). A checkpoint with a segment that is not null, or with no key segment, gives \"invalid\" with \"The checkpoint of the reader is not valid.\" (see policyVersions). A reader accepts same, next and resolved, and refuses jump, fork, rollback and conflict. The freshness does not change the status.",
     "records": {
       "release0": {
         "record": "28363a736d6170403128373a6b6272616e636831333a746272616e6368313a6d61696e2928373a6b636f6d6d697428363a736d617040312831303a6b616c676f726974686d353a74736861312928333a6b696434313a743535333262393430303030303030303030303030303030303030303030303030303030303030303029292928353a6b6b696e64383a7472656c656173652928393a6b6d616e696665737437323a747368613235363a303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030302928373a6b706f6c69637937333a74706f6c696379313a363139396565343864636434306163303432313034353236613666626164306462313865663233303331303632383139356463373835313433303632343630362928393a6b70726576696f7573313a7a2928383a6b70726f6a65637431373a7470726f6a656374313a766563746f72732928393a6b73657175656e6365393a6900000000000000002928383a6b7369676e6572732828363a736d6170403128373a6b6b65796c6f6737333a746b65796c6f67313a613161316131613161316131613161316131613161316131613161316131613161316131613161316131613161316131613161316131613161316131613161312928373a6b706572736f6e37333a746b65796c6f67313a61616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161292928363a736d6170403128373a6b6b65796c6f6737333a746b65796c6f67313a623162316231623162316231623162316231623162316231623162316231623162316231623162316231623162316231623162316231623162316231623162312928373a6b706572736f6e37333a746b65796c6f67313a626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262626262622929292928323a6b76393a6900000000000000012929",
@@ -1049,7 +1049,8 @@
         "checkpoint": {
           "id": "stmt1:906d7e0cc14f478994b502b03b5aa12526e7abe800cf37128e2cbd923b27623f",
           "sequence": 1,
-          "rotation": null
+          "rotation": null,
+          "segment": null
         },
         "release": "tipA",
         "freshness": "same"
@@ -1059,7 +1060,8 @@
         "checkpoint": {
           "id": "stmt1:906d7e0cc14f478994b502b03b5aa12526e7abe800cf37128e2cbd923b27623f",
           "sequence": 1,
-          "rotation": null
+          "rotation": null,
+          "segment": null
         },
         "release": "tipB",
         "freshness": "conflict"
@@ -1069,7 +1071,8 @@
         "checkpoint": {
           "id": "stmt1:906d7e0cc14f478994b502b03b5aa12526e7abe800cf37128e2cbd923b27623f",
           "sequence": 1,
-          "rotation": null
+          "rotation": null,
+          "segment": null
         },
         "release": "release0",
         "freshness": "rollback"
@@ -1079,7 +1082,8 @@
         "checkpoint": {
           "id": "stmt1:28a7a0d38c1798678d926a651ec7dfe1bae73fe1265842cb5be124b82b450b9f",
           "sequence": 0,
-          "rotation": null
+          "rotation": null,
+          "segment": null
         },
         "release": "tipA",
         "freshness": "next"
@@ -1089,7 +1093,8 @@
         "checkpoint": {
           "id": "stmt1:906d7e0cc14f478994b502b03b5aa12526e7abe800cf37128e2cbd923b27623f",
           "sequence": 1,
-          "rotation": null
+          "rotation": null,
+          "segment": null
         },
         "release": "nextA",
         "freshness": "next"
@@ -1099,7 +1104,8 @@
         "checkpoint": {
           "id": "stmt1:906d7e0cc14f478994b502b03b5aa12526e7abe800cf37128e2cbd923b27623f",
           "sequence": 1,
-          "rotation": null
+          "rotation": null,
+          "segment": null
         },
         "release": "resolution",
         "freshness": "next"
@@ -1109,7 +1115,8 @@
         "checkpoint": {
           "id": "stmt1:c84042e8cd8c29d1723479534c6f048990582713c9371eaf32975411bfccdd00",
           "sequence": 1,
-          "rotation": null
+          "rotation": null,
+          "segment": null
         },
         "release": "resolution",
         "freshness": "resolved"
@@ -1119,7 +1126,8 @@
         "checkpoint": {
           "id": "stmt1:c84042e8cd8c29d1723479534c6f048990582713c9371eaf32975411bfccdd00",
           "sequence": 1,
-          "rotation": null
+          "rotation": null,
+          "segment": null
         },
         "release": "nextA",
         "freshness": "fork"
@@ -1129,7 +1137,8 @@
         "checkpoint": {
           "id": "stmt1:c84042e8cd8c29d1723479534c6f048990582713c9371eaf32975411bfccdd00",
           "sequence": 1,
-          "rotation": null
+          "rotation": null,
+          "segment": null
         },
         "release": "nextB",
         "freshness": "next"
@@ -1139,7 +1148,8 @@
         "checkpoint": {
           "id": "stmt1:906d7e0cc14f478994b502b03b5aa12526e7abe800cf37128e2cbd923b27623f",
           "sequence": 1,
-          "rotation": null
+          "rotation": null,
+          "segment": null
         },
         "release": "nextB",
         "freshness": "fork"
@@ -1149,7 +1159,8 @@
         "checkpoint": {
           "id": "stmt1:c84042e8cd8c29d1723479534c6f048990582713c9371eaf32975411bfccdd00",
           "sequence": 1,
-          "rotation": null
+          "rotation": null,
+          "segment": null
         },
         "release": "resolutionHalf",
         "freshness": "fork"
@@ -1159,7 +1170,8 @@
         "checkpoint": {
           "id": "stmt1:c84042e8cd8c29d1723479534c6f048990582713c9371eaf32975411bfccdd00",
           "sequence": 1,
-          "rotation": null
+          "rotation": null,
+          "segment": null
         },
         "release": "resolutionOther",
         "freshness": "conflict",
@@ -1170,7 +1182,8 @@
         "checkpoint": {
           "id": "stmt1:906d7e0cc14f478994b502b03b5aa12526e7abe800cf37128e2cbd923b27623f",
           "sequence": 1,
-          "rotation": null
+          "rotation": null,
+          "segment": null
         },
         "release": "jump",
         "freshness": "jump"
@@ -1180,7 +1193,8 @@
         "checkpoint": {
           "id": "stmt1:28a7a0d38c1798678d926a651ec7dfe1bae73fe1265842cb5be124b82b450b9f",
           "sequence": 0,
-          "rotation": null
+          "rotation": null,
+          "segment": null
         },
         "release": "nextA",
         "freshness": "jump"
@@ -1262,7 +1276,8 @@
       "checkpoint": {
         "id": "stmt1:1c107f66af6d3698c02a73e8eb1b71f9fe9eafddeeda4a2768aa59fdd1964989",
         "sequence": 1,
-        "rotation": "stmt1:5555555555555555555555555555555555555555555555555555555555555555"
+        "rotation": "stmt1:5555555555555555555555555555555555555555555555555555555555555555",
+        "segment": null
       },
       "release": "no optional field",
       "status": "invalid",
@@ -1359,7 +1374,8 @@
       "checkpoint": {
         "id": "stmt1:3333333333333333333333333333333333333333333333333333333333333333",
         "sequence": 1,
-        "rotation": null
+        "rotation": null,
+        "segment": null
       },
       "release": "policyVersion with no rotation",
       "status": "invalid",
@@ -1372,12 +1388,189 @@
       "checkpoint": {
         "id": "stmt1:3333333333333333333333333333333333333333333333333333333333333333",
         "sequence": 1,
-        "rotation": "stmt1:8888888888888888888888888888888888888888888888888888888888888888"
+        "rotation": "stmt1:8888888888888888888888888888888888888888888888888888888888888888",
+        "segment": null
       },
       "release": "policyVersion with no rotation",
       "status": "cannot-verify",
       "reason": "The change of owners of the last accepted release is not on the chain that you hold. Give the changes of owners from the first policy.",
       "need": [{ "kind": "record", "id": "stmt1:8888888888888888888888888888888888888888888888888888888888888888" }]
+    },
+    {
+      "name": "first policy reader, release under version 2, a checkpoint that is null (row 8)",
+      "reader": "first policy",
+      "checkpoint": null,
+      "release": "policyVersion and policyRotation",
+      "status": "cannot-verify",
+      "reason": "The release is under version 2 of the ownership policy. This reader knows the owners only up to version 1. It needs the change of owners to version 2, with the key logs that approve it.",
+      "need": [{ "kind": "change", "version": 2 }]
+    },
+    {
+      "name": "a checkpoint of a wrong form: a segment that is a statement ID (row 1)",
+      "reader": "version 2 from release 1",
+      "checkpoint": {
+        "id": "stmt1:1c107f66af6d3698c02a73e8eb1b71f9fe9eafddeeda4a2768aa59fdd1964989",
+        "sequence": 1,
+        "rotation": "stmt1:5555555555555555555555555555555555555555555555555555555555555555",
+        "segment": "stmt1:5555555555555555555555555555555555555555555555555555555555555555"
+      },
+      "release": "policyVersion with no rotation",
+      "status": "invalid",
+      "reason": "The checkpoint of the reader is not valid.",
+      "freshness": "unknown"
+    },
+    {
+      "name": "a checkpoint of a wrong form: a segment that is an empty text (row 1)",
+      "reader": "version 2 from release 1",
+      "checkpoint": {
+        "id": "stmt1:1c107f66af6d3698c02a73e8eb1b71f9fe9eafddeeda4a2768aa59fdd1964989",
+        "sequence": 1,
+        "rotation": "stmt1:5555555555555555555555555555555555555555555555555555555555555555",
+        "segment": ""
+      },
+      "release": "policyVersion with no rotation",
+      "status": "invalid",
+      "reason": "The checkpoint of the reader is not valid.",
+      "freshness": "unknown"
+    },
+    {
+      "name": "a checkpoint of a wrong form: a segment that is a number (row 1)",
+      "reader": "version 2 from release 1",
+      "checkpoint": {
+        "id": "stmt1:1c107f66af6d3698c02a73e8eb1b71f9fe9eafddeeda4a2768aa59fdd1964989",
+        "sequence": 1,
+        "rotation": "stmt1:5555555555555555555555555555555555555555555555555555555555555555",
+        "segment": 0
+      },
+      "release": "policyVersion with no rotation",
+      "status": "invalid",
+      "reason": "The checkpoint of the reader is not valid.",
+      "freshness": "unknown"
+    },
+    {
+      "name": "a checkpoint of a wrong form: no key segment (row 1)",
+      "reader": "version 2 from release 1",
+      "checkpoint": {
+        "id": "stmt1:1c107f66af6d3698c02a73e8eb1b71f9fe9eafddeeda4a2768aa59fdd1964989",
+        "sequence": 1,
+        "rotation": "stmt1:5555555555555555555555555555555555555555555555555555555555555555"
+      },
+      "release": "policyVersion with no rotation",
+      "status": "invalid",
+      "reason": "The checkpoint of the reader is not valid.",
+      "freshness": "unknown"
+    },
+    {
+      "name": "a checkpoint of a wrong form: a missing key sequence (row 1)",
+      "reader": "version 2 from release 1",
+      "checkpoint": {
+        "id": "stmt1:1c107f66af6d3698c02a73e8eb1b71f9fe9eafddeeda4a2768aa59fdd1964989",
+        "rotation": "stmt1:5555555555555555555555555555555555555555555555555555555555555555",
+        "segment": null
+      },
+      "release": "policyVersion with no rotation",
+      "status": "invalid",
+      "reason": "The checkpoint of the reader is not valid.",
+      "freshness": "unknown"
+    },
+    {
+      "name": "a checkpoint of a wrong form: one more key (row 1)",
+      "reader": "version 2 from release 1",
+      "checkpoint": {
+        "id": "stmt1:1c107f66af6d3698c02a73e8eb1b71f9fe9eafddeeda4a2768aa59fdd1964989",
+        "sequence": 1,
+        "rotation": "stmt1:5555555555555555555555555555555555555555555555555555555555555555",
+        "segment": null,
+        "extra": null
+      },
+      "release": "policyVersion with no rotation",
+      "status": "invalid",
+      "reason": "The checkpoint of the reader is not valid.",
+      "freshness": "unknown"
+    },
+    {
+      "name": "a checkpoint of a wrong form: an id that is no statement ID (row 1)",
+      "reader": "version 2 from release 1",
+      "checkpoint": {
+        "id": "release-1",
+        "sequence": 1,
+        "rotation": "stmt1:5555555555555555555555555555555555555555555555555555555555555555",
+        "segment": null
+      },
+      "release": "policyVersion with no rotation",
+      "status": "invalid",
+      "reason": "The checkpoint of the reader is not valid.",
+      "freshness": "unknown"
+    },
+    {
+      "name": "a checkpoint of a wrong form: a sequence below 0 (row 1)",
+      "reader": "version 2 from release 1",
+      "checkpoint": {
+        "id": "stmt1:1c107f66af6d3698c02a73e8eb1b71f9fe9eafddeeda4a2768aa59fdd1964989",
+        "sequence": -1,
+        "rotation": "stmt1:5555555555555555555555555555555555555555555555555555555555555555",
+        "segment": null
+      },
+      "release": "policyVersion with no rotation",
+      "status": "invalid",
+      "reason": "The checkpoint of the reader is not valid.",
+      "freshness": "unknown"
+    },
+    {
+      "name": "a checkpoint of a wrong form: a sequence that is no whole number (row 1)",
+      "reader": "version 2 from release 1",
+      "checkpoint": {
+        "id": "stmt1:1c107f66af6d3698c02a73e8eb1b71f9fe9eafddeeda4a2768aa59fdd1964989",
+        "sequence": 1.5,
+        "rotation": "stmt1:5555555555555555555555555555555555555555555555555555555555555555",
+        "segment": null
+      },
+      "release": "policyVersion with no rotation",
+      "status": "invalid",
+      "reason": "The checkpoint of the reader is not valid.",
+      "freshness": "unknown"
+    },
+    {
+      "name": "a checkpoint of a wrong form: a sequence that is no safe integer (row 1)",
+      "reader": "version 2 from release 1",
+      "checkpoint": {
+        "id": "stmt1:1c107f66af6d3698c02a73e8eb1b71f9fe9eafddeeda4a2768aa59fdd1964989",
+        "sequence": 9007199254740992,
+        "rotation": "stmt1:5555555555555555555555555555555555555555555555555555555555555555",
+        "segment": null
+      },
+      "release": "policyVersion with no rotation",
+      "status": "invalid",
+      "reason": "The checkpoint of the reader is not valid.",
+      "freshness": "unknown"
+    },
+    {
+      "name": "a checkpoint of a wrong form: a rotation that is no statement ID (row 1)",
+      "reader": "version 2 from release 1",
+      "checkpoint": {
+        "id": "stmt1:1c107f66af6d3698c02a73e8eb1b71f9fe9eafddeeda4a2768aa59fdd1964989",
+        "sequence": 1,
+        "rotation": "stmt1:short",
+        "segment": null
+      },
+      "release": "policyVersion with no rotation",
+      "status": "invalid",
+      "reason": "The checkpoint of the reader is not valid.",
+      "freshness": "unknown"
+    },
+    {
+      "name": "a checkpoint of a wrong form: a rotation that is a number (row 1)",
+      "reader": "version 2 from release 1",
+      "checkpoint": {
+        "id": "stmt1:1c107f66af6d3698c02a73e8eb1b71f9fe9eafddeeda4a2768aa59fdd1964989",
+        "sequence": 1,
+        "rotation": 7,
+        "segment": null
+      },
+      "release": "policyVersion with no rotation",
+      "status": "invalid",
+      "reason": "The checkpoint of the reader is not valid.",
+      "freshness": "unknown"
     },
     {
       "name": "no step (row 2)",

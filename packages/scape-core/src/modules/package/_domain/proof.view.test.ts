@@ -28,6 +28,8 @@ const trustOf = (policy: OwnerPolicy, persons: Person[], changes: Rec[]) =>
     logs: persons.map((p) => p.snap()),
     changes: changes.map((r) => r.bytes),
     follow: [],
+    root: null,
+    heads: [],
   })
 
 describe('the view of a change of owners', SLOW, () => {

@@ -32,7 +32,8 @@ type Vectors = {
       offered: { log: string; source: string }[]
       records: string[]
       follow: string[]
-      checkpoint: Checkpoint | null
+      /** As the case has it: null, a checkpoint, or no field. */
+      checkpoint?: Checkpoint | null
     }
     mergeLogs: { logs: Record<string, string>; forked: unknown[] }
     followPolicy: unknown
@@ -140,7 +141,7 @@ describe('the vectors of a change of owners', { timeout: 120_000 }, () => {
           project: vectors.project,
           branch: vectors.branch,
           follow: c.input.follow,
-          checkpoint: c.input.checkpoint,
+          ...('checkpoint' in c.input ? { checkpoint: c.input.checkpoint } : {}),
         })
         expect(walk).toEqual(c.followPolicy)
       }

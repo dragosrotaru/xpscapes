@@ -921,19 +921,27 @@ describe('followPolicy: the walk from the first policy', SLOW, async () => {
     for (const follow of [many, [stmt('a'), stmt('b')].toSorted().toReversed(), ['stmt1:short']])
       expect(await walk({ follow })).toEqual({ status: 'invalid', reason: 'The list follow is not valid.' })
     const badCheckpoints: unknown[] = [
-      { id: stmt('r'), sequence: -1, rotation: null },
-      { id: 'release', sequence: 1, rotation: null },
+      { id: stmt('r'), sequence: -1, rotation: null, segment: null },
+      { id: 'release', sequence: 1, rotation: null, segment: null },
       { id: stmt('r'), sequence: 1 },
-      { id: stmt('r'), sequence: 1, rotation: null, policy: first.id },
-      { id: stmt('r'), sequence: '1', rotation: null },
-      { id: stmt('r'), sequence: 1, rotation: 'stmt1:short' },
+      { id: stmt('r'), sequence: 1, rotation: null, policy: first.id, segment: null },
+      { id: stmt('r'), sequence: '1', rotation: null, segment: null },
+      { id: stmt('r'), sequence: 1, rotation: 'stmt1:short', segment: null },
       'checkpoint',
+      // The checkpoint of a scope, and the form before the segment: neither is a checkpoint of the plain walk.
+      { id: stmt('r'), sequence: 1, rotation: null, segment: stmt('s') },
+      { id: stmt('r'), sequence: 1, rotation: null },
+      { id: stmt('r'), sequence: 1, rotation: null, segment: undefined },
     ]
     for (const checkpoint of badCheckpoints)
       expect(await walk({ checkpoint: checkpoint as Checkpoint })).toEqual({
         status: 'invalid',
         reason: 'The checkpoint of the reader is not valid.',
       })
+    // The other side: the same checkpoint with `segment: null` passes the form (and the walk asks for its change).
+    expect(await walk({ checkpoint: { id: stmt('r'), sequence: 1, rotation: null, segment: null } })).toMatchObject({
+      status: 'valid',
+    })
     for (const trustFollow of [['stmt1:short'], [stmt('a'), stmt('b')].toSorted().toReversed()])
       expect(await walk({ follow: [], trustFollow })).toEqual({
         status: 'invalid',
@@ -1152,14 +1160,14 @@ describe('followPolicy: the walk from the first policy', SLOW, async () => {
     const followR = await read({ first, trusted, records, follow: [R.id] })
     expect(top(followR.walk)).toBe(null)
     // A checkpoint under X3 after the person follows the resolve: the dropped text and a reset to X2's cut.
-    const checkpoint = { id: relId(10)!, sequence: 10, rotation: X3.id }
+    const checkpoint = { id: relId(10)!, sequence: 10, rotation: X3.id, segment: null }
     expect((await read({ first, trusted, records, follow: [R.id], checkpoint })).walk).toEqual({
       status: 'cannot-verify',
       reason:
         `A resolve record drops the change of owners ${X2.id} that you accepted. Releases after release ` +
         `${relId(4)} are not valid. Run xpscapes verify --reset to go back to release ${relId(4)}.`,
       need: [],
-      reset: { id: relId(4), sequence: 4, rotation: null },
+      reset: { id: relId(4), sequence: 4, rotation: null, segment: null },
     })
   })
 
@@ -1167,9 +1175,9 @@ describe('followPolicy: the walk from the first policy', SLOW, async () => {
     const r = await removedRival()
     const trusted = [r.A.snap(), r.B.snap(), r.C.snap(), r.D.snap()]
     const records = [r.X, r.Y]
-    const underY = { id: relId(14)!, sequence: 14, rotation: r.Y.id }
+    const underY = { id: relId(14)!, sequence: 14, rotation: r.Y.id, segment: null }
     const tail = ` Releases after release ${relId(12)} are not valid. Run xpscapes verify --reset to go back to release ${relId(12)}.`
-    const reset = { id: relId(12), sequence: 12, rotation: null }
+    const reset = { id: relId(12), sequence: 12, rotation: null, segment: null }
     expect((await read({ first: r.first, trusted, records, follow: [r.X.id], checkpoint: underY })).walk).toEqual({
       status: 'cannot-verify',
       reason: `You accepted a release under the change of owners ${r.Y.id}, but you chose to follow ${r.X.id}.` + tail,
@@ -1185,7 +1193,7 @@ describe('followPolicy: the walk from the first policy', SLOW, async () => {
       first: fresh.first,
       trusted: old,
       records: [fresh.X, fresh.Y],
-      checkpoint: { id: relId(14)!, sequence: 14, rotation: fresh.Y.id },
+      checkpoint: { id: relId(14)!, sequence: 14, rotation: fresh.Y.id, segment: null },
     })
     expect(noLonger.walk).toEqual({
       status: 'cannot-verify',
@@ -1193,7 +1201,7 @@ describe('followPolicy: the walk from the first policy', SLOW, async () => {
         `The change of owners ${fresh.Y.id} that you accepted no longer counts here. Releases after release ` +
         `${relId(12)} are not valid. Run xpscapes verify --reset to go back to release ${relId(12)}.`,
       need: [],
-      reset: { id: relId(12), sequence: 12, rotation: null },
+      reset: { id: relId(12), sequence: 12, rotation: null, segment: null },
     })
     // A link of the chain that the reader does not hold.
     const missing = await read({
@@ -1201,7 +1209,7 @@ describe('followPolicy: the walk from the first policy', SLOW, async () => {
       trusted,
       records,
       follow: [r.X.id],
-      checkpoint: { id: relId(30)!, sequence: 30, rotation: stmt('unknown') },
+      checkpoint: { id: relId(30)!, sequence: 30, rotation: stmt('unknown'), segment: null },
     })
     expect(missing.walk).toEqual({
       status: 'cannot-verify',
@@ -1219,12 +1227,12 @@ describe('followPolicy: the walk from the first policy', SLOW, async () => {
       first: q.first,
       trusted: [q.A.snap(), q.B.snap(), q.C.snap()],
       records: [q.X, R],
-      checkpoint: { id: relId(14)!, sequence: 14, rotation: q.X.id },
+      checkpoint: { id: relId(14)!, sequence: 14, rotation: q.X.id, segment: null },
     })
     expect(dropped.walk).toMatchObject({
       status: 'cannot-verify',
       reason: expect.stringMatching(/^A resolve record drops the change of owners/),
-      reset: { id: relId(12), sequence: 12, rotation: null },
+      reset: { id: relId(12), sequence: 12, rotation: null, segment: null },
     })
   })
 
@@ -1243,7 +1251,7 @@ describe('followPolicy: the walk from the first policy', SLOW, async () => {
       trusted: trusted(),
       records: [r.X, r.Y, R],
       follow: [r.X.id],
-      checkpoint: { id: relId(14)!, sequence: 14, rotation: r.X.id },
+      checkpoint: { id: relId(14)!, sequence: 14, rotation: r.X.id, segment: null },
     })
     expect(decided.walk).toMatchObject({
       status: 'cannot-verify',

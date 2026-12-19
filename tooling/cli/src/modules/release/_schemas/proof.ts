@@ -1,6 +1,7 @@
 import {
   MAX_FOLLOW,
   MAX_RELEASE_SIGNATURES,
+  UNDER_ROOT,
   readTrustText,
   trustText,
   type CheckedTrust,
@@ -11,15 +12,17 @@ import {
 import { fromBase64, toBase64 } from '../../shared/_domain/bytes.ts'
 import { PERSON, STATEMENT, list, matching, record, string } from '../../shared/_domain/shape.ts'
 import type { SignedJson } from '../../identity/_schemas/keylog.ts'
+import { Failure } from '../../shared/_domain/failure.ts'
 
 /**
  * The two JSON files beside a package, in the exact form that the viewer reads.
  *
  * - The proof: the bytes of the release record and the signatures of the owners. The author gives it.
- * - The trust file `{ project, branch, policy, logs, changes, follow, checkpoint? }`: what the READER accepts.
- *   `policy` is the first policy of the project, `logs` the key logs that the reader trusts, `changes` the
+ * - The trust file `{ project, branch, policy, logs, changes, follow, root, heads, checkpoint? }`: what the READER
+ *   accepts. `policy` is the first policy of the project, `logs` the key logs that the reader trusts, `changes` the
  *   changes of owners and the resolve records of the branch, `follow` the choices of the person at a conflict.
- *   A trust file from a stranger can name anyone as the owner.
+ *   `root` is null and `heads` is `[]` on a plain place; the checkpoint has `segment: null` there. A trust file
+ *   from a stranger can name anyone as the owner.
  *
  * The trust file has one form for the tool, the viewer, the vault and the site: scape-core reads and writes it
  * (`trustFromJson`, `trustToJson` of its `proof.ts`). This file only gives that form to the tool.
@@ -27,8 +30,11 @@ import type { SignedJson } from '../../identity/_schemas/keylog.ts'
 export type Proof = { bytes: Uint8Array; signatures: ReleaseSignature[] }
 export type ProofJson = { bytes: string; signatures: ReleaseSignature[] }
 
-/** A trust file that scape-core read: each limit checked, each key log verified, one log for each person. */
-export type Trust = CheckedTrust
+/**
+ * A trust file that scape-core read: each limit checked, each key log verified, one log for each person. The tool
+ * holds only a trust of a plain place: no root, and a checkpoint with `segment: null`.
+ */
+export type Trust = Omit<CheckedTrust, 'root' | 'checkpoint'> & { root: null; checkpoint?: WalkCheckpoint }
 export type { TrustFile }
 
 /** The JSON value of a trust file, as `trustToJson` writes it. */
@@ -39,6 +45,8 @@ export type TrustJson = {
   logs: SignedJson[][]
   changes: string[]
   follow: string[]
+  root: null
+  heads: []
   checkpoint?: WalkCheckpoint
 }
 
@@ -71,10 +79,28 @@ export function trustToJson(trust: TrustFile): TrustJson {
 
 /**
  * Reads the text of a trust file with the reader of scape-core: the form and each limit, the first policy (a
- * policy with a `version` is refused) and its ID, then each key log with `verifyLog`. It throws the reason.
+ * policy with a `version` is refused) and its ID, then each key log with `verifyLog`. It throws the reason. A trust
+ * file under a root stops each command here, before it writes anything (`UNDER_ROOT`): this version cannot check
+ * a scope.
  */
-export function trustFromJson(text: string): Promise<Trust> {
-  return readTrustText(text)
+export async function trustFromJson(text: string): Promise<Trust> {
+  const trust = await readTrustText(text)
+  if (trust.root !== null) throw new Failure(UNDER_ROOT)
+  const { checkpoint, ...rest } = trust
+  return {
+    ...rest,
+    root: null,
+    ...(checkpoint
+      ? {
+          checkpoint: {
+            id: checkpoint.id,
+            sequence: checkpoint.sequence,
+            rotation: checkpoint.rotation,
+            segment: null,
+          },
+        }
+      : {}),
+  }
 }
 
 /**

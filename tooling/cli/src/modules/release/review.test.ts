@@ -58,6 +58,7 @@ const sample = (n: number, id = 'a') => ({
   updatedAt: '2027-01-02T03:04:05.000Z',
   policy: ONE,
   rotation: null,
+  segment: null,
 })
 
 describe('the checkpoint of a branch', () => {
@@ -126,11 +127,13 @@ describe('xpscapes verify, after the review', () => {
         trustToJson({
           changes: [],
           follow: [],
+          root: null,
+          heads: [],
           project: project.project,
           branch: project.branch,
           policy: project.policy!,
           logs: [me.log],
-          checkpoint: { id: r0.release, sequence: 0, rotation: null },
+          checkpoint: { id: r0.release, sequence: 0, rotation: null, segment: null },
         }),
       ),
     )
@@ -170,6 +173,7 @@ describe('xpscapes verify, after the review', () => {
       updatedAt: 'x',
       policy: policy.id,
       rotation: null,
+      segment: null,
     })
     // The folder of the other owners holds neither the package nor the proof of release 0, so the command
     // cannot list the changes since it.
@@ -209,7 +213,10 @@ describe('xpscapes verify, after the review', () => {
     const trust = join(other.dir, 'trust.json')
     const project = readProjectFile(root)!
     const facts = { project: project.project, branch: project.branch, policy: project.policy! }
-    writeFileSync(trust, jsonText(trustToJson({ changes: [], follow: [], ...facts, logs: [me.log] })))
+    writeFileSync(
+      trust,
+      jsonText(trustToJson({ changes: [], follow: [], root: null, heads: [], ...facts, logs: [me.log] })),
+    )
     const reader = (...argv: string[]) => theirs(other.dir, 'verify', ...argv, '--trust', trust)
     expect(await reader(r0.package, '--proof', r0.proof, '--accept')).toBe(0)
     other.takeOut()
@@ -241,6 +248,8 @@ describe('xpscapes verify, after the review', () => {
         logs: [],
         changes: [],
         follow: [],
+        root: null,
+        heads: [],
       }),
     )
     expect(await mine(t.dir, 'verify', signed.package, '--proof', signed.proof, '--trust', trust)).toBe(1)
@@ -474,6 +483,8 @@ describe('the second owner, after the review', () => {
         trustToJson({
           changes: [],
           follow: [],
+          root: null,
+          heads: [],
           project: project.project,
           branch: project.branch,
           policy,
@@ -509,6 +520,7 @@ describe('the second owner, after the review', () => {
       ...sample(1, 'b'),
       policy: policy.id,
       rotation: null,
+      segment: null,
     })
     async function byHand(name: string, sequence: number, extra: { resolves?: [string, string] }) {
       const release = {

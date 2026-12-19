@@ -104,6 +104,8 @@ describe('a release of an untouched Scape', () => {
       logs: [[{ bytes: Buffer.from(first.bytes).toString('base64'), signatures: first.signatures }]],
       changes: [],
       follow: [],
+      root: null,
+      heads: [],
     })
     const opened = await openRelease(data, proof, trust, manifest)
     expect(opened.item.id).toBe(manifest)

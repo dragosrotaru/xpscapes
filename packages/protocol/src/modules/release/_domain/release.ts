@@ -7,6 +7,7 @@ import {
   MAX_CHANGES,
   MAX_RECORDS,
   MAX_ROTATION_BYTES,
+  checkpointForm,
   staleCheckpoint,
   type Candidate,
   type Checkpoint,
@@ -388,8 +389,11 @@ export async function verifyRelease(
     logs: ReadonlyMap<string, LogState>
     /** The steps of the walk (`followPolicy`). `steps[0]` is the first policy. See also `firstSteps`. */
     steps: readonly Step[]
-    /** The last release that this reader accepted for the branch, and the change of owners of its policy. */
-    checkpoint?: Checkpoint
+    /**
+     * The last release that this reader accepted for the branch, and the change of owners of its policy. Null and
+     * no field both mean: no checkpoint.
+     */
+    checkpoint?: Checkpoint | null
     /**
      * What the reader holds or asked for: the release must name this project, this branch, this package and this
      * source. A reader that found the release through a list of another party (a venue, a node) gives the
@@ -434,17 +438,11 @@ export async function verifyRelease(
     )
       return { status: 'invalid', reason: 'The ownership policy is not valid.', id, freshness: 'unknown' }
   // A checkpoint comes from a file of the reader. With a sequence that is no whole number, each comparison of
-  // sequences is false, and a release at any sequence would count as the next one.
-  const point = options.checkpoint
-  if (
-    point !== undefined &&
-    (point === null ||
-      typeof point !== 'object' ||
-      typeof point.id !== 'string' ||
-      !Number.isSafeInteger(point.sequence) ||
-      point.sequence < 0 ||
-      (point.rotation !== null && (typeof point.rotation !== 'string' || !STATEMENT_ID.test(point.rotation))))
-  )
+  // sequences is false, and a release at any sequence would count as the next one. The walk uses the same form
+  // (`checkpointForm`): a checkpoint with a segment (or with no key `segment`) belongs to a scope. A checkpoint
+  // that is null and one that is not given both mean: no checkpoint.
+  const point = options.checkpoint ?? undefined
+  if (point !== undefined && !checkpointForm(point))
     return { status: 'invalid', reason: 'The checkpoint of the reader is not valid.', id, freshness: 'unknown' }
   // Row 2.
   if (!steps.length || steps[0]!.policy.version !== undefined)
@@ -576,7 +574,7 @@ export async function verifyRelease(
     }
   }
   const freshness = ((): ReleaseCheck['freshness'] => {
-    const cp = options.checkpoint
+    const cp = point
     if (!cp) return 'unknown'
     if (release.sequence === cp.sequence) return id === cp.id ? 'same' : 'conflict'
     if (release.sequence < cp.sequence) return 'rollback'
@@ -602,12 +600,7 @@ export async function verifyRelease(
   // This rule needs no policy, so it comes before the check of the version: a forged newer version cannot make it
   // `cannot-verify`. It is for a release at the next sequence or below. A reader that is two or more releases
   // behind gets `jump`: the release can be good, and the reader must walk the releases between first.
-  if (
-    release.resolves &&
-    options.checkpoint &&
-    release.sequence <= options.checkpoint.sequence + 1 &&
-    !release.resolves.includes(options.checkpoint.id)
-  )
+  if (release.resolves && point && release.sequence <= point.sequence + 1 && !release.resolves.includes(point.id))
     return {
       status: 'invalid',
       reason: 'A conflict resolution must name the last accepted checkpoint alongside the competing tip.',

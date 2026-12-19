@@ -29,7 +29,16 @@ const offer = (source: string, ...records: Rec[]): OfferedChange[] =>
   records.map((r) => ({ record: b64(r.bytes), source }))
 const copyOf = (person: Person, source = 'node'): OfferedCopy => ({ log: logJson(person.snap()), source })
 const trustOf = (policy: OwnerPolicy, persons: Person[]) =>
-  trustToJson({ project: PROJECT, branch: BRANCH, policy, logs: persons.map((p) => p.snap()), changes: [], follow: [] })
+  trustToJson({
+    project: PROJECT,
+    branch: BRANCH,
+    policy,
+    logs: persons.map((p) => p.snap()),
+    changes: [],
+    follow: [],
+    root: null,
+    heads: [],
+  })
 
 /** A world: A (1 of 1) anchors Z (to {A, C}); 64 junk changes have lower IDs than Z. */
 async function world() {

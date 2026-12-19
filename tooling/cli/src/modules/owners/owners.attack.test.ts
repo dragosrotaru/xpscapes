@@ -70,6 +70,7 @@ const accept = (w: Awaited<ReturnType<typeof make>>, p: Who, word: string, seque
     updatedAt: '2027-01-01T00:00:00.000Z',
     policy: w.first.id,
     rotation: null,
+    segment: null,
   })
 
 /** A refusal: the text, the exit code, no signature and no file written. */

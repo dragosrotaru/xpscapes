@@ -24,7 +24,14 @@ import {
   type WalkCheckpoint,
 } from '../../deps.ts'
 import { readKeyFile, type KeyFile } from '../identity/_domain/keys.ts'
-import { checkpointAgrees, deviceKeys, loadIdentity, readCheckpoint, type Identity } from '../identity/_repo/home.ts'
+import {
+  checkpointAgrees,
+  deviceKeys,
+  loadIdentity,
+  readCheckpoint,
+  walkCheckpoint,
+  type Identity,
+} from '../identity/_repo/home.ts'
 import { openChanges, openFolder, walkExit, warnForked, type OwnersFolder } from '../owners/_services/folder.ts'
 import { signChecked } from '../identity/_services/signer.ts'
 import { packFolder, packagePath, writePackage } from '../package/pack.ts'
@@ -283,6 +290,8 @@ async function signNew(args: Args, env: Env): Promise<number> {
   if (!project) throw new Failure('This Scape has no xpscapes.json. Run xpscapes new --here in its folder first.')
   const chosen = chosenKeys(args, env, identity)
   const saved = readCheckpoint(env.home, project.project, project.branch)
+  // A checkpoint of a scope stops the command here, before it writes anything.
+  const checkpoint = walkCheckpoint(saved)
 
   // The owners are chosen before the first release. After that, each release names the same policy.
   const asksOwners = args.texts('owner').length > 0 || args.text('threshold') !== undefined
@@ -331,7 +340,6 @@ async function signNew(args: Args, env: Env): Promise<number> {
     signers.push({ person, keylog: state.head })
   }
 
-  const checkpoint = saved && { id: saved.id, sequence: saved.sequence, rotation: saved.rotation }
   const fields = fieldsOf(steps, checkpoint)
   const release = nextRelease({
     project: project.project,
@@ -478,7 +486,7 @@ async function countersign(args: Args, env: Env): Promise<number> {
   // Verify before parse: read the record only after a good signature of an owner that this person knows.
   const states = folder.trust.logs
   const saved = folder.checkpoint
-  const checkpoint = saved && { id: saved.id, sequence: saved.sequence, rotation: saved.rotation }
+  const checkpoint = walkCheckpoint(saved)
   const plainOptions = { logs: states, steps, ...(checkpoint ? { checkpoint } : {}), expected: { manifest } }
   // The releases after this one in the folder of the proof: a removal of a device that keeps a later release
   // keeps this one too, and a later release can make a second owner of a shared device key complete. The rule of

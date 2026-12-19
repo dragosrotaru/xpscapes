@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "about": "A project changes its owners. Each case gives a reader: the key logs that it trusts (`trusted`), the copies that it gets with their sources (`offered`), the records of changes and resolves, `follow` and a checkpoint. A reader verifies each log, merges the copies (`mergeLogs`), then walks from the first policy (`followPolicy`); some cases also check one record against the step before it (`check`). Entries and records are hex csexp1; an ID is the prefix and the hex SHA-256 of \"xpscapes:<prefix>\", a zero byte and the bytes. A release ID `relId(n)` is the stmt1 ID of the text \"release-<n>\". Anchors approve a record with its ID and slot. The slot of a record is \"slot1:\" and the hex SHA-256 of the csexp1 bytes of { kind, project, branch, chain, version, after }: `after` is `previousRotation` for a change and `previousPolicy` for a resolve, so two chains of one branch never share a slot. A change has exactly 13 fields; `carryDelegations` holds 0 to 64 items of exactly { project, branch, tip }: `project` is software:<name> or registry:<name> (name: 1 to 64 of a-z, 0-9, \".\", \"_\", \"-\", the first a-z or 0-9), `branch` follows the name rule of a release, `tip` is a stmt1 ID, and the items are strictly ascending by project, then branch, as UTF-8 bytes; any other form gives \"The record does not have the fields of a change of owners.\". A walk ignores each record whose `chain` is not the ID of its first policy, before it counts its limit of 64 records. Each log of `logs` is valid. Each log of `refusedLogs` (name, about, log as the entries of `logs`, reason) is refused by `verifyLog` with exactly `reason`. A log of more than 128 entries is refused before any entry is read: \"The key log has more than 128 entries.\" Else the entries are read in order, and the checks of an entry run in this order; the reason is that of the first check that fails: (1) at most 65,536 bytes: \"An entry of the key log is too large.\"; (2) at most 16 signatures: \"An entry has more than 16 signatures.\", then each signature at most 32,768 characters: \"A signature of the entry is too long.\"; (3) the fields of an entry: \"The entry does not have the fields of a key log entry.\"; (4) seq is the number of the entry: \"The entry has the wrong number.\"; the first entry anchors nothing: \"The first entry cannot anchor a record. Only a rotation key can.\", and is an inception with nothing before it: \"The first entry must be an inception with nothing before it.\"; a later entry is a rotation that names the entry before it and reveals a key: \"A later entry must be a rotation that names the entry before it.\"; (5) devices, next and suites are not empty: \"An entry needs device keys, next rotation keys and suites.\"; (6) at most 16 devices: \"An entry names more than 16 device keys.\", then at most 16 next keys: \"An entry names more than 16 next rotation keys.\"; (7) no device text twice: \"An entry names one device key twice.\"; (8) each suite is a known key type: \"The suite <suite> is not known.\", and a device has it: \"No device can sign the suite <suite>.\"; (9) for each device in order: the key is read (else the text of the key reader), the device is its key line: \"A device key must be a .pub line with no comment.\", and its commitment is not in next: \"A device key is also a next rotation key.\"; for a rotation: (10) the reveal is read (else the text of the key reader), it is its key line: \"A rotation key must be a .pub line with no comment.\", and the entry before commits to it: \"The rotation key was not committed in the entry before. A device key cannot change the log.\"; (11) it was never a device: \"A key that is or was a device key cannot rotate the log.\"; (12) it is not a device of the entry: \"The rotation key of an entry cannot be one of its device keys.\"; (13) no earlier reveal is a device of the entry: \"A key that rotated the log cannot be a device key.\"; then (14) no ID anchored in two entries: \"The key log anchors one record twice.\"; (15) the number of signatures is the number of signers: \"The entry has the wrong number of signatures.\"; (16) each signer has a good signature among them: \"A signature of the entry is missing or bad.\". The signers of the first entry are its devices; the signers of a rotation are the reveal, then each device that is not a device of the entry before. A signature is an armored SSHSIG of the entry bytes in the namespace xpscapes-keylog@1 with the hash sha512; a hardware key has the application ssh:xpscapes and its flags show the touch (0x01) and the PIN (0x04). The commitment of a key is sha384: and the hex SHA-384 of its key blob. The known key types are \"ssh-ed25519\", \"sk-ssh-ed25519@openssh.com\", \"sk-ecdsa-sha2-nistp256@openssh.com\", \"ssh-mldsa44-ed25519\". The key reader refuses a key in another form with its own text: the hybrid type name ssh-mldsa44-ed25519@openssh.com: \"The key type ssh-mldsa44-ed25519@openssh.com is not allowed. Make the key again with OpenSSH 10.6 or later.\"; a P-256 point that is not uncompressed: \"A P-256 key must have its point uncompressed: 65 bytes that start with 0x04.\"; an Ed25519 point of small order: \"The Ed25519 key is a point of small order. Any person can sign for it.\". A key line is the type, one space and the base64 of the key blob with padding. A key log entry after the first one is signed by the rotation key that it reveals and by each device key that it adds (a key that is not a device of the entry before it). An entry never lists as a device the rotation key that it reveals or one that an earlier entry revealed, and it names a device key once. A log has at most 128 entries; an entry at most 65,536 bytes, 16 signatures of at most 32,768 characters each, 16 device keys and 16 next rotation keys. Each key has one form: a key in another form (the hybrid type name ssh-mldsa44-ed25519@openssh.com, a compressed P-256 point) is refused where it is read, and a device or a reveal is its key line, so two keys are the same key when their lines are equal. One device key counts for one person: in check 10, a key with good joins for two or more new owners who each have a good join for each suite counts for none of them, and each new owner then needs another key for each suite. The reason starts with one sentence for each such key, in the order of the fingerprints: \"The device key <SHA256 fingerprint> has signatures for <n> new owners (<IDs, sorted, joined by \", \">). It counts for none.\"",
+  "about": "A project changes its owners. Each case gives a reader: the key logs that it trusts (`trusted`), the copies that it gets with their sources (`offered`), the records of changes and resolves, `follow` and a checkpoint. A reader verifies each log, merges the copies (`mergeLogs`), then walks from the first policy (`followPolicy`); some cases also check one record against the step before it (`check`). Entries and records are hex csexp1; an ID is the prefix and the hex SHA-256 of \"xpscapes:<prefix>\", a zero byte and the bytes. A release ID `relId(n)` is the stmt1 ID of the text \"release-<n>\". Anchors approve a record with its ID and slot. The slot of a record is \"slot1:\" and the hex SHA-256 of the csexp1 bytes of { kind, project, branch, chain, version, after }: `after` is `previousRotation` for a change and `previousPolicy` for a resolve, so two chains of one branch never share a slot. A change has exactly 13 fields; `carryDelegations` holds 0 to 64 items of exactly { project, branch, tip }: `project` is software:<name> or registry:<name> (name: 1 to 64 of a-z, 0-9, \".\", \"_\", \"-\", the first a-z or 0-9), `branch` follows the name rule of a release, `tip` is a stmt1 ID, and the items are strictly ascending by project, then branch, as UTF-8 bytes; any other form gives \"The record does not have the fields of a change of owners.\". A walk ignores each record whose `chain` is not the ID of its first policy, before it counts its limit of 64 records. A checkpoint is exactly { id, sequence, rotation, segment }; the walk takes only `segment: null`, and any other checkpoint (also one with no key `segment`) gives \"The checkpoint of the reader is not valid.\"; a `reset` of the walk has the same 4 keys. Each log of `logs` is valid. Each log of `refusedLogs` (name, about, log as the entries of `logs`, reason) is refused by `verifyLog` with exactly `reason`. A log of more than 128 entries is refused before any entry is read: \"The key log has more than 128 entries.\" Else the entries are read in order, and the checks of an entry run in this order; the reason is that of the first check that fails: (1) at most 65,536 bytes: \"An entry of the key log is too large.\"; (2) at most 16 signatures: \"An entry has more than 16 signatures.\", then each signature at most 32,768 characters: \"A signature of the entry is too long.\"; (3) the fields of an entry: \"The entry does not have the fields of a key log entry.\"; (4) seq is the number of the entry: \"The entry has the wrong number.\"; the first entry anchors nothing: \"The first entry cannot anchor a record. Only a rotation key can.\", and is an inception with nothing before it: \"The first entry must be an inception with nothing before it.\"; a later entry is a rotation that names the entry before it and reveals a key: \"A later entry must be a rotation that names the entry before it.\"; (5) devices, next and suites are not empty: \"An entry needs device keys, next rotation keys and suites.\"; (6) at most 16 devices: \"An entry names more than 16 device keys.\", then at most 16 next keys: \"An entry names more than 16 next rotation keys.\"; (7) no device text twice: \"An entry names one device key twice.\"; (8) each suite is a known key type: \"The suite <suite> is not known.\", and a device has it: \"No device can sign the suite <suite>.\"; (9) for each device in order: the key is read (else the text of the key reader), the device is its key line: \"A device key must be a .pub line with no comment.\", and its commitment is not in next: \"A device key is also a next rotation key.\"; for a rotation: (10) the reveal is read (else the text of the key reader), it is its key line: \"A rotation key must be a .pub line with no comment.\", and the entry before commits to it: \"The rotation key was not committed in the entry before. A device key cannot change the log.\"; (11) it was never a device: \"A key that is or was a device key cannot rotate the log.\"; (12) it is not a device of the entry: \"The rotation key of an entry cannot be one of its device keys.\"; (13) no earlier reveal is a device of the entry: \"A key that rotated the log cannot be a device key.\"; then (14) no ID anchored in two entries: \"The key log anchors one record twice.\"; (15) the number of signatures is the number of signers: \"The entry has the wrong number of signatures.\"; (16) each signer has a good signature among them: \"A signature of the entry is missing or bad.\". The signers of the first entry are its devices; the signers of a rotation are the reveal, then each device that is not a device of the entry before. A signature is an armored SSHSIG of the entry bytes in the namespace xpscapes-keylog@1 with the hash sha512; a hardware key has the application ssh:xpscapes and its flags show the touch (0x01) and the PIN (0x04). The commitment of a key is sha384: and the hex SHA-384 of its key blob. The known key types are \"ssh-ed25519\", \"sk-ssh-ed25519@openssh.com\", \"sk-ecdsa-sha2-nistp256@openssh.com\", \"ssh-mldsa44-ed25519\". The key reader refuses a key in another form with its own text: the hybrid type name ssh-mldsa44-ed25519@openssh.com: \"The key type ssh-mldsa44-ed25519@openssh.com is not allowed. Make the key again with OpenSSH 10.6 or later.\"; a P-256 point that is not uncompressed: \"A P-256 key must have its point uncompressed: 65 bytes that start with 0x04.\"; an Ed25519 point of small order: \"The Ed25519 key is a point of small order. Any person can sign for it.\". A key line is the type, one space and the base64 of the key blob with padding. A key log entry after the first one is signed by the rotation key that it reveals and by each device key that it adds (a key that is not a device of the entry before it). An entry never lists as a device the rotation key that it reveals or one that an earlier entry revealed, and it names a device key once. A log has at most 128 entries; an entry at most 65,536 bytes, 16 signatures of at most 32,768 characters each, 16 device keys and 16 next rotation keys. Each key has one form: a key in another form (the hybrid type name ssh-mldsa44-ed25519@openssh.com, a compressed P-256 point) is refused where it is read, and a device or a reveal is its key line, so two keys are the same key when their lines are equal. One device key counts for one person: in check 10, a key with good joins for two or more new owners who each have a good join for each suite counts for none of them, and each new owner then needs another key for each suite. The reason starts with one sentence for each such key, in the order of the fingerprints: \"The device key <SHA256 fingerprint> has signatures for <n> new owners (<IDs, sorted, joined by \", \">). It counts for none.\"",
   "project": "project1:policy-rotation",
   "branch": "main",
   "logs": {
@@ -2105,8 +2105,7 @@
         "trusted": ["transfer A before", "transfer C"],
         "offered": [],
         "records": ["transfer X"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -2180,8 +2179,7 @@
         "trusted": ["transfer A", "transfer C"],
         "offered": [],
         "records": ["transfer X"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -2241,8 +2239,7 @@
           }
         ],
         "records": ["transfer X"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -2302,8 +2299,7 @@
           }
         ],
         "records": ["transfer X"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -2359,8 +2355,7 @@
           }
         ],
         "records": ["transfer X"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -2428,8 +2423,7 @@
           }
         ],
         "records": ["transfer X"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -2497,8 +2491,7 @@
           }
         ],
         "records": ["transfer X"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -2558,8 +2551,7 @@
           }
         ],
         "records": ["transfer X"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -2612,8 +2604,7 @@
         "trusted": ["transfer A", "transfer C new device"],
         "offered": [],
         "records": ["transfer X"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -2669,8 +2660,7 @@
           }
         ],
         "records": ["old key X"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -2738,8 +2728,7 @@
           }
         ],
         "records": ["old key X"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -2792,8 +2781,7 @@
         "trusted": ["add A", "add C"],
         "offered": [],
         "records": ["add X"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -2847,8 +2835,7 @@
         "trusted": ["threshold A", "threshold B"],
         "offered": [],
         "records": ["threshold X"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -2905,8 +2892,7 @@
         "trusted": ["form A", "form C"],
         "offered": [],
         "records": ["a missing join"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -2961,8 +2947,7 @@
         "trusted": ["form A", "form C"],
         "offered": [],
         "records": ["a floor: requireAttested"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -3019,8 +3004,7 @@
         "trusted": ["form A", "form C"],
         "offered": [],
         "records": ["a floor: requireSourceTree"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -3077,8 +3061,7 @@
         "trusted": ["form A", "form C"],
         "offered": [],
         "records": ["a floor: forbidGuardians"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -3133,8 +3116,7 @@
         "trusted": ["form A", "form C"],
         "offered": [],
         "records": ["a change that changes nothing"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -3189,8 +3171,7 @@
         "trusted": ["form A", "form C"],
         "offered": [],
         "records": ["another project"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -3245,8 +3226,7 @@
         "trusted": ["form A", "form C"],
         "offered": [],
         "records": ["another branch"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -3301,8 +3281,7 @@
         "trusted": ["order A", "order C", "order E"],
         "offered": [],
         "records": ["order X3"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -3358,8 +3337,7 @@
         "trusted": ["order A", "order C", "order E"],
         "offered": [],
         "records": ["order X3", "order X2"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -3434,8 +3412,7 @@
         "trusted": ["order A back", "order C", "order E"],
         "offered": [],
         "records": ["order X2", "order X3 back"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -3490,8 +3467,7 @@
         "trusted": ["rivals A", "rivals B", "rivals C", "rivals D"],
         "offered": [],
         "records": ["rivals X", "rivals Y"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -3519,8 +3495,7 @@
         "trusted": ["rivals A", "rivals B", "rivals C", "rivals D"],
         "offered": [],
         "records": ["rivals X", "rivals Y"],
-        "follow": ["stmt1:2f84b9995a97a70f8f2651d2f15444dc8601aa354580c6baa653c1c1485644b2"],
-        "checkpoint": null
+        "follow": ["stmt1:2f84b9995a97a70f8f2651d2f15444dc8601aa354580c6baa653c1c1485644b2"]
       },
       "mergeLogs": {
         "logs": {
@@ -3585,7 +3560,8 @@
         "checkpoint": {
           "id": "stmt1:4f0f8ea432a588cf6ae8685eacc318e52b44e2867986464aaa1dfcb165aac858",
           "sequence": 14,
-          "rotation": "stmt1:d6041eaa7a15744d1b2e0da5ae7782f01694cf5382eddfc6b6b8e60becd80716"
+          "rotation": "stmt1:d6041eaa7a15744d1b2e0da5ae7782f01694cf5382eddfc6b6b8e60becd80716",
+          "segment": null
         }
       },
       "mergeLogs": {
@@ -3604,8 +3580,418 @@
         "reset": {
           "id": "stmt1:61b75b0f7aca3b74c5176ad5332ae2acbe5235eda1e5eb5c0e64a3862680307b",
           "sequence": 12,
-          "rotation": null
+          "rotation": null,
+          "segment": null
         }
+      }
+    },
+    {
+      "name": "two rivals, follow one, with a checkpoint that is null",
+      "input": {
+        "policy": "rivals",
+        "trusted": ["rivals A", "rivals B", "rivals C", "rivals D"],
+        "offered": [],
+        "records": ["rivals X", "rivals Y"],
+        "follow": ["stmt1:2f84b9995a97a70f8f2651d2f15444dc8601aa354580c6baa653c1c1485644b2"],
+        "checkpoint": null
+      },
+      "mergeLogs": {
+        "logs": {
+          "keylog1:3ca67a6f877c0b042ef655ac7ab2de3ae8c171966fe437eb11687d48a459d367": "keylog1:13711bbac68a0397164deb4290b2dd9174b181bddcbaf42d338c2f4b44f6277b",
+          "keylog1:46c2ea9b4e12c200a15ba8616d875d2f4ee0659a133c0e76446873b5461d92a4": "keylog1:46c2ea9b4e12c200a15ba8616d875d2f4ee0659a133c0e76446873b5461d92a4",
+          "keylog1:7b276376f6b78d567b041a62b40975f80238e050cfc50f1ccd8b9009df3c65a5": "keylog1:9b3b7422cd00fc9ddad494e532c37755a4617327821f58b40827631a61380160",
+          "keylog1:e6a552c82135cfca6d5def8de5b5b8b642145407820eacb22e27d669c99dfdbc": "keylog1:e6a552c82135cfca6d5def8de5b5b8b642145407820eacb22e27d669c99dfdbc"
+        },
+        "forked": []
+      },
+      "followPolicy": {
+        "status": "valid",
+        "steps": [
+          {
+            "version": 1,
+            "policy": {
+              "id": "policy1:bd9e23a17c8b5968086cb7023778655da053a8aaf558a61424eb7e4fec621730",
+              "owners": [
+                "keylog1:3ca67a6f877c0b042ef655ac7ab2de3ae8c171966fe437eb11687d48a459d367",
+                "keylog1:7b276376f6b78d567b041a62b40975f80238e050cfc50f1ccd8b9009df3c65a5"
+              ],
+              "threshold": 1
+            },
+            "rotation": null,
+            "cut": null,
+            "warnings": []
+          },
+          {
+            "version": 2,
+            "policy": {
+              "id": "policy1:7a359fefa090b78fffd688e93f930c007a904f88b8a17a1a5094777125afed88",
+              "chain": "policy1:bd9e23a17c8b5968086cb7023778655da053a8aaf558a61424eb7e4fec621730",
+              "owners": [
+                "keylog1:3ca67a6f877c0b042ef655ac7ab2de3ae8c171966fe437eb11687d48a459d367",
+                "keylog1:e6a552c82135cfca6d5def8de5b5b8b642145407820eacb22e27d669c99dfdbc"
+              ],
+              "threshold": 1,
+              "version": 2
+            },
+            "rotation": "stmt1:2f84b9995a97a70f8f2651d2f15444dc8601aa354580c6baa653c1c1485644b2",
+            "cut": {
+              "effectiveAfter": "stmt1:61b75b0f7aca3b74c5176ad5332ae2acbe5235eda1e5eb5c0e64a3862680307b",
+              "from": 13
+            },
+            "warnings": [
+              "2 changes of owners have version 2: stmt1:2f84b9995a97a70f8f2651d2f15444dc8601aa354580c6baa653c1c1485644b2, stmt1:d6041eaa7a15744d1b2e0da5ae7782f01694cf5382eddfc6b6b8e60becd80716. You follow stmt1:2f84b9995a97a70f8f2651d2f15444dc8601aa354580c6baa653c1c1485644b2 because you chose it."
+            ]
+          }
+        ],
+        "pending": [],
+        "candidates": []
+      }
+    },
+    {
+      "name": "a checkpoint of a wrong form: a segment that is a statement ID",
+      "input": {
+        "policy": "rivals",
+        "trusted": ["rivals A", "rivals B", "rivals C", "rivals D"],
+        "offered": [],
+        "records": ["rivals X", "rivals Y"],
+        "follow": ["stmt1:2f84b9995a97a70f8f2651d2f15444dc8601aa354580c6baa653c1c1485644b2"],
+        "checkpoint": {
+          "id": "stmt1:4f0f8ea432a588cf6ae8685eacc318e52b44e2867986464aaa1dfcb165aac858",
+          "sequence": 14,
+          "rotation": "stmt1:2f84b9995a97a70f8f2651d2f15444dc8601aa354580c6baa653c1c1485644b2",
+          "segment": "stmt1:5555555555555555555555555555555555555555555555555555555555555555"
+        }
+      },
+      "mergeLogs": {
+        "logs": {
+          "keylog1:3ca67a6f877c0b042ef655ac7ab2de3ae8c171966fe437eb11687d48a459d367": "keylog1:13711bbac68a0397164deb4290b2dd9174b181bddcbaf42d338c2f4b44f6277b",
+          "keylog1:46c2ea9b4e12c200a15ba8616d875d2f4ee0659a133c0e76446873b5461d92a4": "keylog1:46c2ea9b4e12c200a15ba8616d875d2f4ee0659a133c0e76446873b5461d92a4",
+          "keylog1:7b276376f6b78d567b041a62b40975f80238e050cfc50f1ccd8b9009df3c65a5": "keylog1:9b3b7422cd00fc9ddad494e532c37755a4617327821f58b40827631a61380160",
+          "keylog1:e6a552c82135cfca6d5def8de5b5b8b642145407820eacb22e27d669c99dfdbc": "keylog1:e6a552c82135cfca6d5def8de5b5b8b642145407820eacb22e27d669c99dfdbc"
+        },
+        "forked": []
+      },
+      "followPolicy": {
+        "status": "invalid",
+        "reason": "The checkpoint of the reader is not valid."
+      }
+    },
+    {
+      "name": "a checkpoint of a wrong form: a segment that is an empty text",
+      "input": {
+        "policy": "rivals",
+        "trusted": ["rivals A", "rivals B", "rivals C", "rivals D"],
+        "offered": [],
+        "records": ["rivals X", "rivals Y"],
+        "follow": ["stmt1:2f84b9995a97a70f8f2651d2f15444dc8601aa354580c6baa653c1c1485644b2"],
+        "checkpoint": {
+          "id": "stmt1:4f0f8ea432a588cf6ae8685eacc318e52b44e2867986464aaa1dfcb165aac858",
+          "sequence": 14,
+          "rotation": "stmt1:2f84b9995a97a70f8f2651d2f15444dc8601aa354580c6baa653c1c1485644b2",
+          "segment": ""
+        }
+      },
+      "mergeLogs": {
+        "logs": {
+          "keylog1:3ca67a6f877c0b042ef655ac7ab2de3ae8c171966fe437eb11687d48a459d367": "keylog1:13711bbac68a0397164deb4290b2dd9174b181bddcbaf42d338c2f4b44f6277b",
+          "keylog1:46c2ea9b4e12c200a15ba8616d875d2f4ee0659a133c0e76446873b5461d92a4": "keylog1:46c2ea9b4e12c200a15ba8616d875d2f4ee0659a133c0e76446873b5461d92a4",
+          "keylog1:7b276376f6b78d567b041a62b40975f80238e050cfc50f1ccd8b9009df3c65a5": "keylog1:9b3b7422cd00fc9ddad494e532c37755a4617327821f58b40827631a61380160",
+          "keylog1:e6a552c82135cfca6d5def8de5b5b8b642145407820eacb22e27d669c99dfdbc": "keylog1:e6a552c82135cfca6d5def8de5b5b8b642145407820eacb22e27d669c99dfdbc"
+        },
+        "forked": []
+      },
+      "followPolicy": {
+        "status": "invalid",
+        "reason": "The checkpoint of the reader is not valid."
+      }
+    },
+    {
+      "name": "a checkpoint of a wrong form: a segment that is a number",
+      "input": {
+        "policy": "rivals",
+        "trusted": ["rivals A", "rivals B", "rivals C", "rivals D"],
+        "offered": [],
+        "records": ["rivals X", "rivals Y"],
+        "follow": ["stmt1:2f84b9995a97a70f8f2651d2f15444dc8601aa354580c6baa653c1c1485644b2"],
+        "checkpoint": {
+          "id": "stmt1:4f0f8ea432a588cf6ae8685eacc318e52b44e2867986464aaa1dfcb165aac858",
+          "sequence": 14,
+          "rotation": "stmt1:2f84b9995a97a70f8f2651d2f15444dc8601aa354580c6baa653c1c1485644b2",
+          "segment": 0
+        }
+      },
+      "mergeLogs": {
+        "logs": {
+          "keylog1:3ca67a6f877c0b042ef655ac7ab2de3ae8c171966fe437eb11687d48a459d367": "keylog1:13711bbac68a0397164deb4290b2dd9174b181bddcbaf42d338c2f4b44f6277b",
+          "keylog1:46c2ea9b4e12c200a15ba8616d875d2f4ee0659a133c0e76446873b5461d92a4": "keylog1:46c2ea9b4e12c200a15ba8616d875d2f4ee0659a133c0e76446873b5461d92a4",
+          "keylog1:7b276376f6b78d567b041a62b40975f80238e050cfc50f1ccd8b9009df3c65a5": "keylog1:9b3b7422cd00fc9ddad494e532c37755a4617327821f58b40827631a61380160",
+          "keylog1:e6a552c82135cfca6d5def8de5b5b8b642145407820eacb22e27d669c99dfdbc": "keylog1:e6a552c82135cfca6d5def8de5b5b8b642145407820eacb22e27d669c99dfdbc"
+        },
+        "forked": []
+      },
+      "followPolicy": {
+        "status": "invalid",
+        "reason": "The checkpoint of the reader is not valid."
+      }
+    },
+    {
+      "name": "a checkpoint of a wrong form: no key segment",
+      "input": {
+        "policy": "rivals",
+        "trusted": ["rivals A", "rivals B", "rivals C", "rivals D"],
+        "offered": [],
+        "records": ["rivals X", "rivals Y"],
+        "follow": ["stmt1:2f84b9995a97a70f8f2651d2f15444dc8601aa354580c6baa653c1c1485644b2"],
+        "checkpoint": {
+          "id": "stmt1:4f0f8ea432a588cf6ae8685eacc318e52b44e2867986464aaa1dfcb165aac858",
+          "sequence": 14,
+          "rotation": "stmt1:2f84b9995a97a70f8f2651d2f15444dc8601aa354580c6baa653c1c1485644b2"
+        }
+      },
+      "mergeLogs": {
+        "logs": {
+          "keylog1:3ca67a6f877c0b042ef655ac7ab2de3ae8c171966fe437eb11687d48a459d367": "keylog1:13711bbac68a0397164deb4290b2dd9174b181bddcbaf42d338c2f4b44f6277b",
+          "keylog1:46c2ea9b4e12c200a15ba8616d875d2f4ee0659a133c0e76446873b5461d92a4": "keylog1:46c2ea9b4e12c200a15ba8616d875d2f4ee0659a133c0e76446873b5461d92a4",
+          "keylog1:7b276376f6b78d567b041a62b40975f80238e050cfc50f1ccd8b9009df3c65a5": "keylog1:9b3b7422cd00fc9ddad494e532c37755a4617327821f58b40827631a61380160",
+          "keylog1:e6a552c82135cfca6d5def8de5b5b8b642145407820eacb22e27d669c99dfdbc": "keylog1:e6a552c82135cfca6d5def8de5b5b8b642145407820eacb22e27d669c99dfdbc"
+        },
+        "forked": []
+      },
+      "followPolicy": {
+        "status": "invalid",
+        "reason": "The checkpoint of the reader is not valid."
+      }
+    },
+    {
+      "name": "a checkpoint of a wrong form: a missing key sequence",
+      "input": {
+        "policy": "rivals",
+        "trusted": ["rivals A", "rivals B", "rivals C", "rivals D"],
+        "offered": [],
+        "records": ["rivals X", "rivals Y"],
+        "follow": ["stmt1:2f84b9995a97a70f8f2651d2f15444dc8601aa354580c6baa653c1c1485644b2"],
+        "checkpoint": {
+          "id": "stmt1:4f0f8ea432a588cf6ae8685eacc318e52b44e2867986464aaa1dfcb165aac858",
+          "rotation": "stmt1:2f84b9995a97a70f8f2651d2f15444dc8601aa354580c6baa653c1c1485644b2",
+          "segment": null
+        }
+      },
+      "mergeLogs": {
+        "logs": {
+          "keylog1:3ca67a6f877c0b042ef655ac7ab2de3ae8c171966fe437eb11687d48a459d367": "keylog1:13711bbac68a0397164deb4290b2dd9174b181bddcbaf42d338c2f4b44f6277b",
+          "keylog1:46c2ea9b4e12c200a15ba8616d875d2f4ee0659a133c0e76446873b5461d92a4": "keylog1:46c2ea9b4e12c200a15ba8616d875d2f4ee0659a133c0e76446873b5461d92a4",
+          "keylog1:7b276376f6b78d567b041a62b40975f80238e050cfc50f1ccd8b9009df3c65a5": "keylog1:9b3b7422cd00fc9ddad494e532c37755a4617327821f58b40827631a61380160",
+          "keylog1:e6a552c82135cfca6d5def8de5b5b8b642145407820eacb22e27d669c99dfdbc": "keylog1:e6a552c82135cfca6d5def8de5b5b8b642145407820eacb22e27d669c99dfdbc"
+        },
+        "forked": []
+      },
+      "followPolicy": {
+        "status": "invalid",
+        "reason": "The checkpoint of the reader is not valid."
+      }
+    },
+    {
+      "name": "a checkpoint of a wrong form: one more key",
+      "input": {
+        "policy": "rivals",
+        "trusted": ["rivals A", "rivals B", "rivals C", "rivals D"],
+        "offered": [],
+        "records": ["rivals X", "rivals Y"],
+        "follow": ["stmt1:2f84b9995a97a70f8f2651d2f15444dc8601aa354580c6baa653c1c1485644b2"],
+        "checkpoint": {
+          "id": "stmt1:4f0f8ea432a588cf6ae8685eacc318e52b44e2867986464aaa1dfcb165aac858",
+          "sequence": 14,
+          "rotation": "stmt1:2f84b9995a97a70f8f2651d2f15444dc8601aa354580c6baa653c1c1485644b2",
+          "segment": null,
+          "extra": null
+        }
+      },
+      "mergeLogs": {
+        "logs": {
+          "keylog1:3ca67a6f877c0b042ef655ac7ab2de3ae8c171966fe437eb11687d48a459d367": "keylog1:13711bbac68a0397164deb4290b2dd9174b181bddcbaf42d338c2f4b44f6277b",
+          "keylog1:46c2ea9b4e12c200a15ba8616d875d2f4ee0659a133c0e76446873b5461d92a4": "keylog1:46c2ea9b4e12c200a15ba8616d875d2f4ee0659a133c0e76446873b5461d92a4",
+          "keylog1:7b276376f6b78d567b041a62b40975f80238e050cfc50f1ccd8b9009df3c65a5": "keylog1:9b3b7422cd00fc9ddad494e532c37755a4617327821f58b40827631a61380160",
+          "keylog1:e6a552c82135cfca6d5def8de5b5b8b642145407820eacb22e27d669c99dfdbc": "keylog1:e6a552c82135cfca6d5def8de5b5b8b642145407820eacb22e27d669c99dfdbc"
+        },
+        "forked": []
+      },
+      "followPolicy": {
+        "status": "invalid",
+        "reason": "The checkpoint of the reader is not valid."
+      }
+    },
+    {
+      "name": "a checkpoint of a wrong form: an id that is no statement ID",
+      "input": {
+        "policy": "rivals",
+        "trusted": ["rivals A", "rivals B", "rivals C", "rivals D"],
+        "offered": [],
+        "records": ["rivals X", "rivals Y"],
+        "follow": ["stmt1:2f84b9995a97a70f8f2651d2f15444dc8601aa354580c6baa653c1c1485644b2"],
+        "checkpoint": {
+          "id": "release-1",
+          "sequence": 14,
+          "rotation": "stmt1:2f84b9995a97a70f8f2651d2f15444dc8601aa354580c6baa653c1c1485644b2",
+          "segment": null
+        }
+      },
+      "mergeLogs": {
+        "logs": {
+          "keylog1:3ca67a6f877c0b042ef655ac7ab2de3ae8c171966fe437eb11687d48a459d367": "keylog1:13711bbac68a0397164deb4290b2dd9174b181bddcbaf42d338c2f4b44f6277b",
+          "keylog1:46c2ea9b4e12c200a15ba8616d875d2f4ee0659a133c0e76446873b5461d92a4": "keylog1:46c2ea9b4e12c200a15ba8616d875d2f4ee0659a133c0e76446873b5461d92a4",
+          "keylog1:7b276376f6b78d567b041a62b40975f80238e050cfc50f1ccd8b9009df3c65a5": "keylog1:9b3b7422cd00fc9ddad494e532c37755a4617327821f58b40827631a61380160",
+          "keylog1:e6a552c82135cfca6d5def8de5b5b8b642145407820eacb22e27d669c99dfdbc": "keylog1:e6a552c82135cfca6d5def8de5b5b8b642145407820eacb22e27d669c99dfdbc"
+        },
+        "forked": []
+      },
+      "followPolicy": {
+        "status": "invalid",
+        "reason": "The checkpoint of the reader is not valid."
+      }
+    },
+    {
+      "name": "a checkpoint of a wrong form: a sequence below 0",
+      "input": {
+        "policy": "rivals",
+        "trusted": ["rivals A", "rivals B", "rivals C", "rivals D"],
+        "offered": [],
+        "records": ["rivals X", "rivals Y"],
+        "follow": ["stmt1:2f84b9995a97a70f8f2651d2f15444dc8601aa354580c6baa653c1c1485644b2"],
+        "checkpoint": {
+          "id": "stmt1:4f0f8ea432a588cf6ae8685eacc318e52b44e2867986464aaa1dfcb165aac858",
+          "sequence": -1,
+          "rotation": "stmt1:2f84b9995a97a70f8f2651d2f15444dc8601aa354580c6baa653c1c1485644b2",
+          "segment": null
+        }
+      },
+      "mergeLogs": {
+        "logs": {
+          "keylog1:3ca67a6f877c0b042ef655ac7ab2de3ae8c171966fe437eb11687d48a459d367": "keylog1:13711bbac68a0397164deb4290b2dd9174b181bddcbaf42d338c2f4b44f6277b",
+          "keylog1:46c2ea9b4e12c200a15ba8616d875d2f4ee0659a133c0e76446873b5461d92a4": "keylog1:46c2ea9b4e12c200a15ba8616d875d2f4ee0659a133c0e76446873b5461d92a4",
+          "keylog1:7b276376f6b78d567b041a62b40975f80238e050cfc50f1ccd8b9009df3c65a5": "keylog1:9b3b7422cd00fc9ddad494e532c37755a4617327821f58b40827631a61380160",
+          "keylog1:e6a552c82135cfca6d5def8de5b5b8b642145407820eacb22e27d669c99dfdbc": "keylog1:e6a552c82135cfca6d5def8de5b5b8b642145407820eacb22e27d669c99dfdbc"
+        },
+        "forked": []
+      },
+      "followPolicy": {
+        "status": "invalid",
+        "reason": "The checkpoint of the reader is not valid."
+      }
+    },
+    {
+      "name": "a checkpoint of a wrong form: a sequence that is no whole number",
+      "input": {
+        "policy": "rivals",
+        "trusted": ["rivals A", "rivals B", "rivals C", "rivals D"],
+        "offered": [],
+        "records": ["rivals X", "rivals Y"],
+        "follow": ["stmt1:2f84b9995a97a70f8f2651d2f15444dc8601aa354580c6baa653c1c1485644b2"],
+        "checkpoint": {
+          "id": "stmt1:4f0f8ea432a588cf6ae8685eacc318e52b44e2867986464aaa1dfcb165aac858",
+          "sequence": 1.5,
+          "rotation": "stmt1:2f84b9995a97a70f8f2651d2f15444dc8601aa354580c6baa653c1c1485644b2",
+          "segment": null
+        }
+      },
+      "mergeLogs": {
+        "logs": {
+          "keylog1:3ca67a6f877c0b042ef655ac7ab2de3ae8c171966fe437eb11687d48a459d367": "keylog1:13711bbac68a0397164deb4290b2dd9174b181bddcbaf42d338c2f4b44f6277b",
+          "keylog1:46c2ea9b4e12c200a15ba8616d875d2f4ee0659a133c0e76446873b5461d92a4": "keylog1:46c2ea9b4e12c200a15ba8616d875d2f4ee0659a133c0e76446873b5461d92a4",
+          "keylog1:7b276376f6b78d567b041a62b40975f80238e050cfc50f1ccd8b9009df3c65a5": "keylog1:9b3b7422cd00fc9ddad494e532c37755a4617327821f58b40827631a61380160",
+          "keylog1:e6a552c82135cfca6d5def8de5b5b8b642145407820eacb22e27d669c99dfdbc": "keylog1:e6a552c82135cfca6d5def8de5b5b8b642145407820eacb22e27d669c99dfdbc"
+        },
+        "forked": []
+      },
+      "followPolicy": {
+        "status": "invalid",
+        "reason": "The checkpoint of the reader is not valid."
+      }
+    },
+    {
+      "name": "a checkpoint of a wrong form: a sequence that is no safe integer",
+      "input": {
+        "policy": "rivals",
+        "trusted": ["rivals A", "rivals B", "rivals C", "rivals D"],
+        "offered": [],
+        "records": ["rivals X", "rivals Y"],
+        "follow": ["stmt1:2f84b9995a97a70f8f2651d2f15444dc8601aa354580c6baa653c1c1485644b2"],
+        "checkpoint": {
+          "id": "stmt1:4f0f8ea432a588cf6ae8685eacc318e52b44e2867986464aaa1dfcb165aac858",
+          "sequence": 9007199254740992,
+          "rotation": "stmt1:2f84b9995a97a70f8f2651d2f15444dc8601aa354580c6baa653c1c1485644b2",
+          "segment": null
+        }
+      },
+      "mergeLogs": {
+        "logs": {
+          "keylog1:3ca67a6f877c0b042ef655ac7ab2de3ae8c171966fe437eb11687d48a459d367": "keylog1:13711bbac68a0397164deb4290b2dd9174b181bddcbaf42d338c2f4b44f6277b",
+          "keylog1:46c2ea9b4e12c200a15ba8616d875d2f4ee0659a133c0e76446873b5461d92a4": "keylog1:46c2ea9b4e12c200a15ba8616d875d2f4ee0659a133c0e76446873b5461d92a4",
+          "keylog1:7b276376f6b78d567b041a62b40975f80238e050cfc50f1ccd8b9009df3c65a5": "keylog1:9b3b7422cd00fc9ddad494e532c37755a4617327821f58b40827631a61380160",
+          "keylog1:e6a552c82135cfca6d5def8de5b5b8b642145407820eacb22e27d669c99dfdbc": "keylog1:e6a552c82135cfca6d5def8de5b5b8b642145407820eacb22e27d669c99dfdbc"
+        },
+        "forked": []
+      },
+      "followPolicy": {
+        "status": "invalid",
+        "reason": "The checkpoint of the reader is not valid."
+      }
+    },
+    {
+      "name": "a checkpoint of a wrong form: a rotation that is no statement ID",
+      "input": {
+        "policy": "rivals",
+        "trusted": ["rivals A", "rivals B", "rivals C", "rivals D"],
+        "offered": [],
+        "records": ["rivals X", "rivals Y"],
+        "follow": ["stmt1:2f84b9995a97a70f8f2651d2f15444dc8601aa354580c6baa653c1c1485644b2"],
+        "checkpoint": {
+          "id": "stmt1:4f0f8ea432a588cf6ae8685eacc318e52b44e2867986464aaa1dfcb165aac858",
+          "sequence": 14,
+          "rotation": "stmt1:short",
+          "segment": null
+        }
+      },
+      "mergeLogs": {
+        "logs": {
+          "keylog1:3ca67a6f877c0b042ef655ac7ab2de3ae8c171966fe437eb11687d48a459d367": "keylog1:13711bbac68a0397164deb4290b2dd9174b181bddcbaf42d338c2f4b44f6277b",
+          "keylog1:46c2ea9b4e12c200a15ba8616d875d2f4ee0659a133c0e76446873b5461d92a4": "keylog1:46c2ea9b4e12c200a15ba8616d875d2f4ee0659a133c0e76446873b5461d92a4",
+          "keylog1:7b276376f6b78d567b041a62b40975f80238e050cfc50f1ccd8b9009df3c65a5": "keylog1:9b3b7422cd00fc9ddad494e532c37755a4617327821f58b40827631a61380160",
+          "keylog1:e6a552c82135cfca6d5def8de5b5b8b642145407820eacb22e27d669c99dfdbc": "keylog1:e6a552c82135cfca6d5def8de5b5b8b642145407820eacb22e27d669c99dfdbc"
+        },
+        "forked": []
+      },
+      "followPolicy": {
+        "status": "invalid",
+        "reason": "The checkpoint of the reader is not valid."
+      }
+    },
+    {
+      "name": "a checkpoint of a wrong form: a rotation that is a number",
+      "input": {
+        "policy": "rivals",
+        "trusted": ["rivals A", "rivals B", "rivals C", "rivals D"],
+        "offered": [],
+        "records": ["rivals X", "rivals Y"],
+        "follow": ["stmt1:2f84b9995a97a70f8f2651d2f15444dc8601aa354580c6baa653c1c1485644b2"],
+        "checkpoint": {
+          "id": "stmt1:4f0f8ea432a588cf6ae8685eacc318e52b44e2867986464aaa1dfcb165aac858",
+          "sequence": 14,
+          "rotation": 7,
+          "segment": null
+        }
+      },
+      "mergeLogs": {
+        "logs": {
+          "keylog1:3ca67a6f877c0b042ef655ac7ab2de3ae8c171966fe437eb11687d48a459d367": "keylog1:13711bbac68a0397164deb4290b2dd9174b181bddcbaf42d338c2f4b44f6277b",
+          "keylog1:46c2ea9b4e12c200a15ba8616d875d2f4ee0659a133c0e76446873b5461d92a4": "keylog1:46c2ea9b4e12c200a15ba8616d875d2f4ee0659a133c0e76446873b5461d92a4",
+          "keylog1:7b276376f6b78d567b041a62b40975f80238e050cfc50f1ccd8b9009df3c65a5": "keylog1:9b3b7422cd00fc9ddad494e532c37755a4617327821f58b40827631a61380160",
+          "keylog1:e6a552c82135cfca6d5def8de5b5b8b642145407820eacb22e27d669c99dfdbc": "keylog1:e6a552c82135cfca6d5def8de5b5b8b642145407820eacb22e27d669c99dfdbc"
+        },
+        "forked": []
+      },
+      "followPolicy": {
+        "status": "invalid",
+        "reason": "The checkpoint of the reader is not valid."
       }
     },
     {
@@ -3615,8 +4001,7 @@
         "trusted": ["rivals A resolved", "rivals B resolved", "rivals C resolved", "rivals D resolved"],
         "offered": [],
         "records": ["rivals X", "rivals Y", "rivals R keep X"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -3679,7 +4064,8 @@
         "checkpoint": {
           "id": "stmt1:4f0f8ea432a588cf6ae8685eacc318e52b44e2867986464aaa1dfcb165aac858",
           "sequence": 14,
-          "rotation": "stmt1:d6041eaa7a15744d1b2e0da5ae7782f01694cf5382eddfc6b6b8e60becd80716"
+          "rotation": "stmt1:d6041eaa7a15744d1b2e0da5ae7782f01694cf5382eddfc6b6b8e60becd80716",
+          "segment": null
         }
       },
       "mergeLogs": {
@@ -3698,7 +4084,8 @@
         "reset": {
           "id": "stmt1:61b75b0f7aca3b74c5176ad5332ae2acbe5235eda1e5eb5c0e64a3862680307b",
           "sequence": 12,
-          "rotation": null
+          "rotation": null,
+          "segment": null
         }
       }
     },
@@ -3709,8 +4096,7 @@
         "trusted": ["second A", "second C", "second D"],
         "offered": [],
         "records": ["second X", "second Y"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -3783,8 +4169,7 @@
         "trusted": ["second A hidden", "second C", "second D"],
         "offered": [],
         "records": ["second X"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -3847,8 +4232,7 @@
         "trusted": ["second A hidden", "second C", "second D"],
         "offered": [],
         "records": ["second X", "second Y"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -3900,8 +4284,7 @@
         "trusted": ["branch A", "branch C", "branch D"],
         "offered": [],
         "records": ["branch dev", "branch X"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -4016,8 +4399,7 @@
         "trusted": ["branch A rival", "branch C", "branch D"],
         "offered": [],
         "records": ["branch dev", "branch X", "branch Y"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -4090,8 +4472,7 @@
         "trusted": ["first A", "first C"],
         "offered": [],
         "records": ["first X"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -4112,8 +4493,7 @@
         "trusted": ["first A", "first C"],
         "offered": [],
         "records": ["first X"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -4134,8 +4514,7 @@
         "trusted": ["place A", "place B", "place C", "place D"],
         "offered": [],
         "records": ["place X", "place Y", "place R drop Y"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -4222,8 +4601,7 @@
         "trusted": ["drop A", "drop B", "drop C"],
         "offered": [],
         "records": ["drop W", "drop R", "drop X"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -4281,8 +4659,7 @@
         "trusted": ["reclaim A", "reclaim C"],
         "offered": [],
         "records": ["reclaim X", "reclaim R"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -4366,8 +4743,7 @@
         "trusted": ["contested A", "contested C"],
         "offered": [],
         "records": ["contested X2", "contested X3", "contested R"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -4393,8 +4769,7 @@
         "trusted": ["contested A", "contested C"],
         "offered": [],
         "records": ["contested X2", "contested X3", "contested R"],
-        "follow": ["stmt1:d7ea5de3484444fa1e7c76d487ffca50ca600d1feec91627460becac1bb631b1"],
-        "checkpoint": null
+        "follow": ["stmt1:d7ea5de3484444fa1e7c76d487ffca50ca600d1feec91627460becac1bb631b1"]
       },
       "mergeLogs": {
         "logs": {
@@ -4532,8 +4907,7 @@
           "many 63",
           "many 64"
         ],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -4555,8 +4929,7 @@
         "trusted": ["carry A", "carry C"],
         "offered": [],
         "records": ["carry X"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -4607,8 +4980,7 @@
         "trusted": ["chain A", "chain C", "chain D"],
         "offered": [],
         "records": ["chain one X", "chain two X"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -4723,8 +5095,7 @@
         "trusted": ["chain A", "chain C", "chain D"],
         "offered": [],
         "records": ["chain one X", "chain two X"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -4845,8 +5216,7 @@
           "chain two 62",
           "chain two 63"
         ],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -4898,8 +5268,7 @@
         "trusted": ["shared key A", "shared key C", "shared key D"],
         "offered": [],
         "records": ["shared key X"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {
@@ -4955,8 +5324,7 @@
         "trusted": ["shared key, own devices A", "shared key, own devices C", "shared key, own devices D"],
         "offered": [],
         "records": ["shared key, own devices Y"],
-        "follow": [],
-        "checkpoint": null
+        "follow": []
       },
       "mergeLogs": {
         "logs": {

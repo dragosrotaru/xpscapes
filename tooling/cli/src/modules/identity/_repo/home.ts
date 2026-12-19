@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
@@ -6,13 +5,17 @@ import {
   MAX_PROOF,
   MAX_RECORDS,
   MAX_TRUST_LOGS,
+  UNDER_ROOT,
+  checkpointMoves,
   decodeRotation,
+  folderName,
   recordId,
   verifyLog,
   type LogState,
   type OwnerPolicy,
   type PolicyRotation,
   type Signed,
+  type WalkCheckpoint,
 } from '../../../deps.ts'
 import { Failure, EXIT, reason } from '../../shared/_domain/failure.ts'
 import { MANIFEST, POLICY, STATEMENT, matching, record, string, whole } from '../../shared/_domain/shape.ts'
@@ -109,6 +112,8 @@ export type Checkpoint = {
   branch: string
   policy: string
   rotation: string | null
+  /** Null on a plain place. On a scope: the grant that covers the release. */
+  segment: string | null
 }
 
 /**
@@ -121,17 +126,10 @@ export const checkpointDisagrees = (path: string) =>
   '--accept on the last release that you trust.'
 
 /**
- * The folder name of an ID. An ID holds a colon, which is not a safe file name everywhere. An ID that is long, or
- * that a disk could mix up with another ID because it ignores the case of letters, becomes a digest. The
- * companion app uses the same rule, so both read the same files.
+ * The private folder of a branch of a project: `releases/<project>/<branch>/`. Each name comes from `folderName` of
+ * the protocol package, the one rule of every app (docs/tooling/cli.md, 'The files of a place'). A folder of the
+ * rule before is not read.
  */
-function folderName(id: string): string {
-  if (id === '' || id === '.' || id === '..' || id.length > 100 || /[A-Z]/.test(id))
-    return 'sha256-' + createHash('sha256').update(id, 'utf8').digest('hex')
-  return encodeURIComponent(id)
-}
-
-/** The private folder of a branch of a project: `releases/<project>/<branch>/`. */
 function branchFolder(home: string, project: string, branch: string): string {
   return join(home, 'releases', folderName(project), folderName(branch))
 }
@@ -154,6 +152,7 @@ export function readCheckpoint(home: string, project: string, branch: string): C
       'branch',
       'policy',
       'rotation',
+      'segment',
     ])
     checkpoint = {
       id: matching(c.id, 'id', STATEMENT),
@@ -164,6 +163,7 @@ export function readCheckpoint(home: string, project: string, branch: string): C
       branch: string(c.branch, 'branch', 512),
       policy: matching(c.policy, 'policy', POLICY),
       rotation: c.rotation === null ? null : matching(c.rotation, 'rotation', STATEMENT),
+      segment: c.segment === null ? null : matching(c.segment, 'segment', STATEMENT),
     }
   } catch (error) {
     if (error instanceof Failure) throw error
@@ -213,21 +213,24 @@ export async function checkpointAgrees(
 type Accepted = Omit<Checkpoint, 'project' | 'branch'>
 
 /**
- * Stores the release that the person accepted. The checkpoint only moves forward: an older release and another
- * release with the same number are refused. `resetCheckpoint` is the one way back.
+ * The checkpoint of the plain walk from a stored checkpoint. A checkpoint with a segment belongs to a scope, which
+ * this version cannot check: the command stops with `UNDER_ROOT` and writes nothing.
+ */
+export function walkCheckpoint(stored: Checkpoint | undefined): WalkCheckpoint | undefined {
+  if (!stored) return undefined
+  if (stored.segment !== null) throw new Failure(UNDER_ROOT)
+  return { id: stored.id, sequence: stored.sequence, rotation: stored.rotation, segment: null }
+}
+
+/**
+ * Stores the release that the person accepted (`verify --accept`, and `publish` after a node confirms). The one
+ * guard `checkpointMoves` of the protocol package decides whether it may replace the stored checkpoint: it only
+ * moves forward. `resetCheckpoint` is the one way back, and it does not pass through the guard.
  */
 export function writeCheckpoint(home: string, project: string, branch: string, checkpoint: Accepted): void {
   const stored = readCheckpoint(home, project, branch)
-  if (stored) {
-    if (checkpoint.sequence < stored.sequence)
-      throw new Failure(
-        `You accepted release ${stored.sequence} of this branch already. Release ${checkpoint.sequence} is older and cannot replace it.`,
-      )
-    if (checkpoint.sequence === stored.sequence && checkpoint.id !== stored.id)
-      throw new Failure(
-        `You accepted another release ${stored.sequence} of this branch already. Two releases with one number are a conflict: ask the owners.`,
-      )
-  }
+  const refusal = checkpointMoves(stored ?? null, checkpoint)
+  if (refusal !== null) throw new Failure(refusal)
   saveCheckpoint(home, project, branch, checkpoint)
 }
 
@@ -252,11 +255,11 @@ export function resetCheckpoint(home: string, project: string, branch: string, t
 }
 
 function saveCheckpoint(home: string, project: string, branch: string, checkpoint: Accepted): void {
-  const { id, sequence, manifest, updatedAt, policy, rotation } = checkpoint
+  const { id, sequence, manifest, updatedAt, policy, rotation, segment } = checkpoint
   privateDir(home)
   writeWhole(
     checkpointFile(home, project, branch),
-    jsonText({ id, sequence, manifest, updatedAt, project, branch, policy, rotation }),
+    jsonText({ id, sequence, manifest, updatedAt, project, branch, policy, rotation, segment }),
   )
 }
 
@@ -357,6 +360,19 @@ function writeLogsAt(path: string, logs: readonly (readonly Signed[])[]): void {
   writeWhole(path, text)
 }
 
+/**
+ * A folder name that `folderName` gives: a hash name, or a name that comes back to itself through
+ * `decodeURIComponent`. A folder of the rule before is not read again.
+ */
+function ruleName(name: string): boolean {
+  if (/^sha256-[0-9a-f]{64}$/.test(name)) return true
+  try {
+    return folderName(decodeURIComponent(name)) === name
+  } catch {
+    return false
+  }
+}
+
 /** At most this number of branch folders is read for `contact add --replace`. */
 const MAX_BRANCH_FOLDERS = 4096
 
@@ -370,9 +386,9 @@ export async function replaceBranchLogs(home: string, person: string, log: reado
   if (!existsSync(top)) return 0
   const paths: string[] = []
   for (const project of readdirSync(top, { withFileTypes: true })) {
-    if (!project.isDirectory()) continue
+    if (!project.isDirectory() || !ruleName(project.name)) continue
     for (const branch of readdirSync(join(top, project.name), { withFileTypes: true })) {
-      if (!branch.isDirectory()) continue
+      if (!branch.isDirectory() || !ruleName(branch.name)) continue
       const path = join(top, project.name, branch.name, 'logs.json')
       if (existsSync(path)) paths.push(path)
       if (paths.length > MAX_BRANCH_FOLDERS)

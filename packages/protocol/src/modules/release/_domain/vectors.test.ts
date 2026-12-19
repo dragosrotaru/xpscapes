@@ -25,7 +25,7 @@ const file = JSON.parse(
   policyVersions: {
     name: string
     reader: string
-    checkpoint?: Checkpoint
+    checkpoint?: Checkpoint | null
     release: string
     status: string
     reason: string
@@ -116,11 +116,12 @@ describe('the vectors of the release', async () => {
     return steps
   }
   /** A good signature of a person whom the record does not name: the reader reads the record, and no owner approves. */
-  const check = (record: Uint8Array, steps: Step[], checkpoint?: Checkpoint) =>
+  /** The checkpoint goes in as the vector has it: null stays null, and no field gives no field. */
+  const check = (record: Uint8Array, steps: Step[], point: { checkpoint?: Checkpoint | null } = {}) =>
     verifyRelease(
       record,
       [{ person: reader.person, key: device.publicKey, signature: device.sign(record, RELEASE_NAMESPACE) }],
-      { logs, steps, ...(checkpoint ? { checkpoint } : {}) },
+      { logs, steps, ...('checkpoint' in point ? { checkpoint: point.checkpoint } : {}) },
     )
 
   it('give the record bytes and the ID of each release, and the reader reads each one', async () => {
@@ -153,7 +154,7 @@ describe('the vectors of the release', async () => {
     }
     for (const vector of file.freshness.cases) {
       const release = file.freshness.records[vector.release]!
-      const result = await check(bytes(release.record), stepsOf('first policy'), vector.checkpoint ?? undefined)
+      const result = await check(bytes(release.record), stepsOf('first policy'), vector)
       expect(result.id, vector.name).toBe(release.id)
       expect(result.freshness, vector.name).toBe(vector.freshness)
     }
@@ -161,7 +162,7 @@ describe('the vectors of the release', async () => {
 
   it('give the answer of a reader with a walk for each row of the version and the cut', async () => {
     for (const vector of file.policyVersions) {
-      const result = await check(bytes(releaseOf(vector.release).record), stepsOf(vector.reader), vector.checkpoint)
+      const result = await check(bytes(releaseOf(vector.release).record), stepsOf(vector.reader), vector)
       expect(result, vector.name).toMatchObject({
         status: vector.status,
         reason: vector.reason,

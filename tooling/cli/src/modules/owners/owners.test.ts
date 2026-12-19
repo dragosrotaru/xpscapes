@@ -420,6 +420,7 @@ describe('the tip check', () => {
         updatedAt: '2027-01-01T00:00:00.000Z',
         policy: w.first.id,
         rotation: null,
+        segment: null,
       })
     accepted(A)
     const file = await propose(w, A, '--all-must-sign', '--offline')
@@ -525,6 +526,7 @@ describe('the limits of the tip check', () => {
       updatedAt: '2027-01-01T00:00:00.000Z',
       policy: w.first.id,
       rotation: null,
+      segment: null,
     })
     await refused(
       w,
@@ -918,6 +920,7 @@ describe('xpscapes owners status', () => {
       updatedAt: '2027-01-01T00:00:00.000Z',
       policy: w.first.id,
       rotation: stmt('a change that is gone'),
+      segment: null,
     })
     const gone = await statusOf(C)
     expect(gone.code).toBe(3)
@@ -1092,6 +1095,8 @@ describe('xpscapes owners follow', () => {
         logs: [A.log, B.log, D.log],
         changes: [X, Y, W, R1, R2].map((r) => r.bytes),
         follow: [R2.id],
+        root: null,
+        heads: [],
       }),
     )
     // No Scape folder is needed with --trust.

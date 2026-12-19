@@ -47,6 +47,8 @@ const trustOf = (o: {
     logs: o.persons.map((p) => p.snap()),
     changes: (o.changes ?? []).map((r) => r.bytes),
     follow: o.follow ?? [],
+    root: null,
+    heads: [],
     ...(o.checkpoint ? { checkpoint: o.checkpoint } : {}),
   })
 
@@ -163,7 +165,7 @@ describe('a checkpoint past the next cut (row 7) in readTrust', () => {
     const r = await removedRival()
     const persons = [r.A, r.B, r.C, r.D]
     // The reader accepted release 20 under the first policy: it held no change then. The cut of X and Y is at 13.
-    const checkpoint = { id: stmt('release 20'), sequence: 20, rotation: null }
+    const checkpoint = { id: stmt('release 20'), sequence: 20, rotation: null, segment: null }
     const stop = trustOf({ policy: r.first, persons, changes: [r.X, r.Y], checkpoint })
     expect(await readTrust(stop)).toMatchObject({ walk: { status: 'conflict' }, stale: null })
     const picked = trustOf({ policy: r.first, persons, changes: [r.X, r.Y], follow: [r.X.id], checkpoint })
@@ -172,7 +174,7 @@ describe('a checkpoint past the next cut (row 7) in readTrust', () => {
       'This reader accepted release 20 under the policy before, but the owners changed the policy at release 13. ' +
       `That release is not valid. Run xpscapes verify --reset to go back to release ${relId(12)}.`
     expect(reading.walk.status).toBe('valid')
-    expect(reading.stale).toEqual({ reason, reset: { id: relId(12), sequence: 12, rotation: null } })
+    expect(reading.stale).toEqual({ reason, reset: { id: relId(12), sequence: 12, rotation: null, segment: null } })
     // Each release check gives the same text (row 7).
     const book = await pack(new Map([['book.txt', new TextEncoder().encode('A letter.')]]))
     const signers = [{ person: r.A.id, keylog: await r.A.head() }]
@@ -201,7 +203,7 @@ describe('a checkpoint past the next cut (row 7) in readTrust', () => {
       persons,
       changes: [r.X, r.Y],
       follow: [r.X.id],
-      checkpoint: { id: stmt('release 12'), sequence: 12, rotation: null },
+      checkpoint: { id: stmt('release 12'), sequence: 12, rotation: null, segment: null },
     })
     expect((await readTrust(before)).stale).toBeNull()
     expect(await recordId('stmt1', bytes)).toMatch(/^stmt1:/)
@@ -217,7 +219,7 @@ describe('a checkpoint past the next cut (row 7) in readTrust', () => {
       policy: first,
       persons: [A, C],
       changes: [X],
-      checkpoint: { id: stmt('release 0'), sequence: 0, rotation: null },
+      checkpoint: { id: stmt('release 0'), sequence: 0, rotation: null, segment: null },
     })
     expect((await readTrust(trust)).stale).toMatchObject({ reset: null })
     expect((await readTrust(trust)).stale!.reason).toMatch(/Run xpscapes verify --reset to go back to release none\.$/)

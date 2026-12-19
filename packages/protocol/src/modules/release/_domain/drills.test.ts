@@ -60,7 +60,7 @@ describe('drill: a person loses a laptop', () => {
       await verifyRelease(next, proof, {
         logs,
         steps: firstSteps(policy),
-        checkpoint: { id: keptId, sequence: 0, rotation: null },
+        checkpoint: { id: keptId, sequence: 0, rotation: null, segment: null },
       }),
     ).toMatchObject({
       status: 'verified',

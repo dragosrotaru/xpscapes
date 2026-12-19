@@ -12,7 +12,7 @@ import {
   type Step,
 } from '../../deps.ts'
 import type { KeyFile } from '../identity/_domain/keys.ts'
-import { loadIdentity, readCheckpoint, writeCheckpoint, type Identity } from '../identity/_repo/home.ts'
+import { loadIdentity, readCheckpoint, walkCheckpoint, writeCheckpoint, type Identity } from '../identity/_repo/home.ts'
 import { nodeAddress } from '../identity/_schemas/config.ts'
 import { logToJson } from '../identity/_schemas/keylog.ts'
 import { humanKey } from '../identity/_services/human-key.ts'
@@ -146,7 +146,7 @@ async function checkLocal(env: Env, packageFile: string, proofFile: string): Pro
 
   const logs = folder.trust.logs
   const saved = folder.checkpoint
-  const checkpoint = saved && { id: saved.id, sequence: saved.sequence, rotation: saved.rotation }
+  const checkpoint = walkCheckpoint(saved)
   // The proofs of the later releases in the folder of the proof: the rule of `openRelease` decides which check
   // gives the answer, so the local check gives the answer of `xpscapes verify` for the same folder.
   const later = await laterProofs(proofPath, proof.bytes)
@@ -631,6 +631,7 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
       updatedAt: env.now().toISOString(),
       policy: local.policy.id,
       rotation: local.rotation,
+      segment: null,
     })
 
   report(

@@ -9,6 +9,7 @@ The code is the reference:
 - [`policy.ts`](../../../packages/protocol/src/modules/release/_domain/policy.ts) (`@xpscapes/protocol/policy`): `policyStep`, `policyOrder`, and `policyProblem` (the one canonical form of a policy).
 - [`release.ts`](../../../packages/protocol/src/modules/release/_domain/release.ts) (`@xpscapes/protocol/release`): `verifyRelease` with `steps`, and `firstSteps`.
 - [`proof.ts`](../../../packages/scape-core/src/modules/package/_domain/proof.ts) (`@xpscapes/scape-core/proof`): the trust file, `openRelease`, `keptChains`, `readTrust`, `mergeTrust`, `acceptedTrust`.
+- [`scope.ts`](../../../packages/protocol/src/modules/release/_domain/scope.ts) (`@xpscapes/protocol/scope`): the forms that every app shares: the checkpoint `ScopeCheckpoint`, its guard `checkpointMoves`, the folder name `folderName`, `roleOf`, `parseScopeTime` and `effectiveRegistryDeadline`.
 
 Each function is pure. Use these functions. Do not write a second walk.
 
@@ -191,28 +192,49 @@ Exactly 2 keys. `record` is at most 87,384 characters. `logs` holds at most 32 k
 
 ### The trust file
 
-`{ project, branch, policy, logs, changes, follow, checkpoint? }`. One form for scape-core and the creator tool.
+`{ project, branch, policy, logs, changes, follow, root, heads, checkpoint? }`. One form for every place, for scape-core and the creator tool. No reader of an older form exists.
 
 | Field        | Rule                                                                                                                                                          |
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `policy`     | The FIRST policy of the branch, with no `version`. Else `The trust file must hold the first policy of the project.`                                          |
 | `logs`       | At most 64 key logs of any persons, one for each person. Each one is TRUSTED. A caller with offered copies merges them first (`mergeTrust`). Else `The list logs of the trust file holds more than 64 key logs.` or `Unexpected or duplicate key log.` |
-| `changes`    | Required: at most 64 base64 records (the changes and resolves of the branch), each at most 87,384 characters. `[]` when the owners never changed. Else `The list changes of the trust file holds more than 64 records.` or `A record of the list changes is not a base64 text of at most 87384 characters.` |
+| `changes`    | Required: at most 192 base64 records (`MAX_TRUST_CHANGES`, 3 times the 64 records of one walk), each at most 87,384 characters. `[]` when the owners never changed. Else `The list changes of the trust file holds more than 192 records.` or `A record of the list changes is not a base64 text of at most 87384 characters.` |
 | `follow`     | Required: at most 16 STMT, sorted. The choices of the person of the reader. `[]` when there is none. Else `The list follow is not valid. It holds at most 16 statement IDs, sorted.` |
-| `checkpoint` | Optional: exactly `{ id: STMT, sequence, rotation: STMT or null }`. `rotation` is the change that made the policy of the accepted release. Else `Invalid checkpoint.` |
+| `root`       | Required: `null` on a plain place. On a scope: exactly `{ project, branch, chain }`, the root place and the ID of its first policy (a `policy1:` ID). Else `The root of the trust file is null, or exactly project, branch and chain.` |
+| `heads`      | Required: `[]` on a plain place. At most 16 items (`MAX_TRUST_HEADS`), each exactly `{ bytes, signatures }`: base64 bytes and 1 to 16 signatures `{ person, key, signature }`. Else `The list heads of the trust file holds at most 16 heads of the form bytes and signatures.` A trust with `root: null` and a head: `A trust file with no root holds no heads.` |
+| `checkpoint` | Optional: exactly `{ id: STMT, sequence, rotation: STMT or null, segment }`. `rotation` is the change that made the policy of the accepted release. `segment` is `null` when `root` is `null`, and a STMT (the grant of the release) when `root` is set. Else `Invalid checkpoint.` |
 
 A trust text is at most 2 MiB. The limit of 64 logs comes first: about 20 changes with 3 new owners each, or about 60 changes with 1 new owner each.
 
 Other texts of scape-core, the same for each reader:
 
-- a field is missing or unknown: `The trust file must have the fields project, branch, policy, logs, changes and follow. It can have checkpoint.`
+- a field is missing or unknown: `The trust file must have the fields project, branch, policy, logs, changes, follow, root and heads. It can have checkpoint.`
 - a text that is not JSON: `The trust file is not valid JSON.` or `The proof file is not valid JSON.` The text never holds an excerpt of the file.
 - bad base64: `The list logs of the trust file holds a key log that is not base64.` or `The proof file holds bytes that are not base64.`
 - a text above 2 MiB: `The verification file is too large.`
 
+A trust file or a checkpoint made before this change has no root, heads or segment, so it does not open. Verify the release again and accept it: xpscapes verify --accept.
+
+#### A trust file under a root
+
+This version reads a trust file with a `root` by its form only. It never gives such a trust to the plain reader. `openRelease`, `readTrust` and `mergeTrust` refuse it first, before they read a signature or a record: `This place is under a root. This version of the program cannot check it yet.` (`UNDER_ROOT` of `@xpscapes/protocol/scope`). Each command and page that uses such a trust gives the same text and writes nothing. A project with a role prefix and `root: null` is read as a plain place, as before.
+
 ### The checkpoint of a reader
 
-A reader stores the last accepted release of a branch with 8 fields: `id`, `sequence`, `manifest`, `updatedAt`, `project`, `branch`, `policy` and `rotation`. `policy` is the ID of the policy of the step whose `rotation` the file names. A reader refuses a file where these two disagree.
+The checkpoint has one form everywhere: exactly `{ id, sequence, rotation, segment }` (`ScopeCheckpoint` of `@xpscapes/protocol/scope`). `segment` is `null` on a plain place. On a scope it is the STMT of the grant that covers the release. The plain readers, `followPolicy` and `verifyRelease`, take only `segment: null`. Both use one function for the form, `checkpointForm` of `@xpscapes/protocol/rotation`: exactly the 4 keys, `id` a STMT, `sequence` a safe integer of 0 or more, `rotation` a STMT or `null`, and `segment` `null`. The trust file of a plain place uses the same function. A checkpoint with another `segment`, with no key `segment` or with one more key does not have this form: each reader gives its text for a checkpoint of a wrong form (see the walk and row 1 of `verifyRelease`). At both readers a checkpoint that is `null` and no checkpoint mean the same: no checkpoint.
+
+A reader stores the last accepted release of a branch with 9 fields: `id`, `sequence`, `manifest`, `updatedAt`, `project`, `branch`, `policy`, `rotation` and `segment`. `policy` is the ID of the policy of the step whose `rotation` the file names. A reader refuses a file where these two disagree. A file of 8 fields, made before this change, does not open.
+
+#### The guard of a checkpoint
+
+`checkpointMoves(stored, next)` is the one rule for each writer of a checkpoint of an accepted release: `writeCheckpoint` of the creator tool (also from `publish`), `acceptedTrust` of scape-core and the store of the companion app. It is pure. It gives `null` when `next` may replace `stored`, always when `stored` is `null`. Else it gives the first text of this list that applies:
+
+1. One of the two has `segment: null` and the other has not: `A checkpoint under a grant cannot become one without a grant, or the other way.`
+2. `next.sequence` is lower: `You accepted release <stored.sequence> of this branch already. Release <next.sequence> is older and cannot replace it.`
+3. The same `sequence`, and any other key differs: `You accepted another release <stored.sequence> of this branch already. Two releases with one number are a conflict: ask the owners.`
+4. The same `segment`, `stored.rotation` is set and `next.rotation` is `null`: `You accepted a release under a change of owners. A release under the first policy cannot replace it.` A new `segment` can set the rotation to `null`.
+
+Texts 2 and 3 are the texts of the creator tool before this change. Texts 1 and 4 are new. The same checkpoint again is allowed: the file stays. A reset (`xpscapes verify --reset`) moves the checkpoint back and does not pass through the guard.
 
 ## The slot
 
@@ -299,7 +321,7 @@ The answer is `valid { steps, pending, candidates }`, `conflict { version, ids, 
    - a first policy that `policyProblem` refuses: `The first policy is not valid. <reason>`
    - a first policy whose `id` is not the ID of its content: `The first policy does not have the ID of its content.`
    - `follow` not in the form of the trust file: `The list follow is not valid.`; the same for `trustFollow`: `The list follow of the trust file is not valid.`
-   - a checkpoint that is not exactly `{ id: STMT, sequence: safe integer >= 0, rotation: STMT or null }`: `The checkpoint of the reader is not valid.`
+   - a checkpoint that is not exactly `{ id: STMT, sequence: safe integer >= 0, rotation: STMT or null, segment: null }`: `The checkpoint of the reader is not valid.` A checkpoint with a `segment` that is not `null`, or with no key `segment`, gets this text.
    - a `logs` map whose key is not the person of its log, or a log that is not in the form of a state of `verifyLog`: `The key logs of the reader are not a map of each person to their key log.`
    - records that are not a list: `The records of the reader are not a list.`
    - a project or branch that is not a name in the form NFC: `The project or the branch of the reader is not a name in the form NFC.`
@@ -317,7 +339,7 @@ The answer is `valid { steps, pending, candidates }`, `conflict { version, ids, 
    - `You accepted a release under the change of owners <id>, but you chose to follow <f>.`
    - `The change of owners <id> that you accepted no longer counts here.`
 
-   Each text ends with ` Releases after release <E> are not valid. Run xpscapes verify --reset to go back to release <E>.` `reset` is `{ id: effectiveAfter, sequence: from - 1, rotation: <previousRotation of C> }` of the lower of the cut of `C` and the cut of the step at the version of `C`; it is `null` when that cut starts at release 0, and then `<E>` is `none`.
+   Each text ends with ` Releases after release <E> are not valid. Run xpscapes verify --reset to go back to release <E>.` `reset` is `{ id: effectiveAfter, sequence: from - 1, rotation: <previousRotation of C>, segment: null }` of the lower of the cut of `C` and the cut of the step at the version of `C`; it is `null` when that cut starts at release 0, and then `<E>` is `none`.
 6. A rival that comes after the reader walked on gives `conflict` until the person chooses. A choice that is not a rival does nothing. A later valid resolve decides before a choice.
 
 ### `verifyRelease(bytes, signatures, { steps, logs, checkpoint?, expected?, later?, pending?, candidates?, records? })`
@@ -326,7 +348,7 @@ The answer is `valid { steps, pending, candidates }`, `conflict { version, ids, 
 
 | #   | Check                                                                                       | Answer                                                                                                                                                                                                                            |
 | --- | ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | size, at most 64 signatures, at most 65 steps, each policy, the checkpoint form with `rotation` | `invalid` `The release record is too large.`, `The release has too many signatures.`, `The steps of the walk are not a walk from the first policy.`, `The ownership policy is not valid.` or `The checkpoint of the reader is not valid.` |
+| 1   | size, at most 64 signatures, at most 65 steps, each policy, the checkpoint form with `rotation` and `segment: null` | `invalid` `The release record is too large.`, `The release has too many signatures.`, `The steps of the walk are not a walk from the first policy.`, `The ownership policy is not valid.` or `The checkpoint of the reader is not valid.` |
 | 2   | `steps` empty, or `steps[0]` has a `version`                                                | `invalid` `The steps of the walk must start at the first policy.` A later step that is not in the form that `followPolicy` gives: `invalid` `The steps of the walk are not a walk from the first policy.` |
 | 3   | the signatures; an owner is an owner of ANY step                                            | as before                                                                                                                                                                                                                         |
 | 4   | no good signature                                                                           | as before; but when a signature names a person with no log and the bytes decode as a release above the top version: `cannot-verify` (the text of row 8). This read only chooses between `invalid` and `cannot-verify`.         |
@@ -366,7 +388,7 @@ The head (`keylog`) of a signature item of a checkpoint is not signed: any party
 
 ### `staleCheckpoint(steps, checkpoint)`: the one rule of row 7
 
-The checkpoint is on step `c` (the step with its `rotation`), and its `sequence` is at or past the `from` of step `c + 1`. The answer is `{ reason, reset }`: `reason` is the text of row 7, and `reset` is `{ id: effectiveAfter, sequence: from - 1, rotation: <the rotation of step c> }` of the cut of step `c + 1`. `reset` is `null` when that cut starts at release 0; the text then names release `none`. The function gives nothing for no checkpoint, for a checkpoint that is on no step (step 5 of the walk answers it) and for a checkpoint before the next cut. `verifyRelease` row 7, `readTrust` (`stale`) and the creator tool use this one function. A pick with `follow` can make a trust whose walk is valid and whose checkpoint is stale.
+The checkpoint is on step `c` (the step with its `rotation`), and its `sequence` is at or past the `from` of step `c + 1`. The answer is `{ reason, reset }`: `reason` is the text of row 7, and `reset` is `{ id: effectiveAfter, sequence: from - 1, rotation: <the rotation of step c>, segment: null }` of the cut of step `c + 1`. `reset` is `null` when that cut starts at release 0; the text then names release `none`. The function gives nothing for no checkpoint, for a checkpoint that is on no step (step 5 of the walk answers it) and for a checkpoint before the next cut. `verifyRelease` row 7, `readTrust` (`stale`) and the creator tool use this one function. A pick with `follow` can make a trust whose walk is valid and whose checkpoint is stale.
 
 ### `mergeLogs(trusted, offered)`: rule L1
 
@@ -383,13 +405,13 @@ The caller verifies each copy first. `compareLogs(offered, trusted)` gives `same
 
 ### `releaseFields(steps, last)`
 
-The fields of the next release on the top step `T`. `last` is the last accepted release `{ id, sequence, rotation }` or `null`. The answer has `policy` (the ID of the policy of `T`) and `policyVersion` from version 2. When `last.rotation` is the rotation of `T`, there is no `policyRotation`. When the next sequence is the `from` of `T` and `last` is its `effectiveAfter`, `policyRotation` is the rotation of `T`. Else it throws `The change of owners starts after release <E>, but the last accepted release is <C>. Make a resolve record that drops the change, then propose it again.`
+The fields of the next release on the top step `T`. `last` is the last accepted release `{ id, sequence, rotation }` (a checkpoint can be given) or `null`. The answer has `policy` (the ID of the policy of `T`) and `policyVersion` from version 2. When `last.rotation` is the rotation of `T`, there is no `policyRotation`. When the next sequence is the `from` of `T` and `last` is its `effectiveAfter`, `policyRotation` is the rotation of `T`. Else it throws `The change of owners starts after release <E>, but the last accepted release is <C>. Make a resolve record that drops the change, then propose it again.`
 
 ## The reader of scape-core
 
 ### `openRelease(data, proof, trust, pin?, { later?, chosenHere? })`
 
-1. Read the proof `{ bytes, signatures }` (at most 64 signatures) and the trust file. Each log of the trust file is TRUSTED, so `openRelease` does not merge: a caller with offered logs or records calls `mergeTrust` first.
+1. Read the proof `{ bytes, signatures }` (at most 64 signatures) and the trust file. A trust with a `root` stops here: `This place is under a root. This version of the program cannot check it yet.` Each log of the trust file is TRUSTED, so `openRelease` does not merge: a caller with offered logs or records calls `mergeTrust` first.
 2. Check the limits of `later` before any work (below).
 3. Walk with `followPolicy` from the first policy over `changes`, with `follow`, the checkpoint of the trust, and as `trustFollow` each ID of `follow` that is not in `chosenHere`. An answer that is not `valid` throws `<status> — <reason>`.
 4. Check the release with `verifyRelease`, with the steps, `pending`, `candidates` and the records of the trust. When `later` is given and a later entry of the log of a signer removed the key of a signature, each chain of `keptChains` is one check, in the order of `keptChains`: the first `verified` check gives the answer, else the first check. Else, or with no chain, the plain check alone.
@@ -409,7 +431,7 @@ The fields of the next release on the top step `T`. `last` is the last accepted 
 
 ### `mergeTrust(trust, offered)` and `readTrust(trust, { first?, offered?, chosenHere? })`
 
-The key logs and the records of the trust are TRUSTED: they are its own content. `offered.logs` (`{ log, source }`, `log` in the JSON form of one log of a trust file) and `offered.changes` (`{ record, source }`, `record` in base64) are OFFERED: from a node, a file or a program. Offered material can never stop a reader. Only the trust's own content can break a limit of a trust file.
+Both refuse a trust under a root first (see [a trust file under a root](#a-trust-file-under-a-root)). The key logs and the records of the trust are TRUSTED: they are its own content. `offered.logs` (`{ log, source }`, `log` in the JSON form of one log of a trust file) and `offered.changes` (`{ record, source }`, `record` in base64) are OFFERED: from a node, a file or a program. Offered material can never stop a reader. Only the trust's own content can break a limit of a trust file.
 
 The limits before any work are plain refusals, because the caller chose that input:
 
@@ -420,8 +442,8 @@ The limits before any work are plain refusals, because the caller chose that inp
 The work:
 
 1. Key logs. Each offered copy in the right form is checked with `verifyLog` in a fixed order: the copies of the persons of the trust first, then the other persons by their ID, a longer copy first. One copy from two sources is checked one time. At most 2,048 entries of offered copies are checked in one call (`MAX_OFFERED_ENTRIES`): a copy past that bound is ignored. Then `mergeLogs` (L1) with the logs of the trust as the trusted copies.
-2. Records. An offered record goes on only when it decodes as a change or a resolve for the project and the branch of the trust, and the trust does not hold it (by ID). Each other one is ignored: junk, another project or branch, a copy.
-3. Priority. Offered material is taken by groups, each group in the order of the IDs, up to 64 records, 64 key logs and 2 MiB of JSON text. An item that does not fit is left out, and the next one is tried.
+2. Records. An offered record goes on only when it decodes as a change or a resolve for the project, the branch and the chain of the trust (its `chain` is the ID of the first policy of the trust), and the trust does not hold it (by ID). Each other one is ignored before any limit counts it: junk, another project, branch or chain, a copy. So records of another chain never fill a trust file, as they never fill the walk.
+3. Priority. Offered material is taken by groups, each group in the order of the IDs, up to 64 records of the place and chain of the trust (the limit of one walk), 64 key logs and 2 MiB of JSON text. An item that does not fit is left out, and the next one is tried.
    1. Each longer copy of a trusted log that `mergeLogs` takes. It adds no log.
    2. Each offered record on the path: a log of an owner on the path anchors it (an owner of the first policy, or of the `next` of a change of the trust or of a record of this group), or a resolve of the trust or of this group names it in `drop` or `keep`. Then each other offered record that a merged log anchors or that a held or offered resolve names.
    3. The log of each new person who is an owner of the first policy, or of the `next` of a change of the trust or of a record that group 2 took.
@@ -441,8 +463,9 @@ The work:
 
 ## Test vectors
 
-- [`policy-rotation-v1.json`](../../../packages/protocol/test-vectors/policy-rotation-v1.json) holds the key logs, records and first policies of each case, and for each case the input of a reader (`trusted`, `offered`, `records`, `follow`, `checkpoint`) and the answers of `mergeLogs`, `followPolicy` and, in some cases, `checkRotation` or `checkResolve`. Entries and records are csexp1 in hex. The cases cover L1, L2, L3, refusals of the change and the resolve, the first policy checks, the limit of 64 records, a change with `carryDelegations`, two chains of one branch (each slot holds its chain, and 64 records of the other chain do not use the limit of the walk), and a device key that two new owners share (with and without own second devices). Its key logs add devices with the signature of each added key; two of them are at the limits of an entry (16 device keys and 16 signatures, 16 next rotation keys). `refusedLogs` lists key logs that `verifyLog` refuses, each with `name`, `about`, `log` (its entries, in the form of `logs`) and the exact `reason`: an added device with no signature, the signature of the rotation key twice, the reveal as a device, an earlier reveal as a device, a device twice, each limit of an entry one above its edge (and the edges of the bytes and of the size of a signature, where the next check speaks), a log of 129 entries, the hybrid type name of OpenSSH 10.5, and one P-256 key with its point compressed. [`rotation-vectors.test.ts`](../../../packages/protocol/src/modules/release/_domain/rotation-vectors.test.ts) reads it.
-- [`release-policy-v1.json`](../../../packages/protocol/test-vectors/release-policy-v1.json) holds the reader walks (`readers.steps`) and cases for rows 2 and 6 to 14 of `verifyRelease`, row 11b included (`policyVersions`). `refusedReleases` gives each refused record with its reason, also a release that names one signer twice. `policies` holds two policies that differ from `two of two` only in `headSigners`, each with its own ID; `policyProblems` holds the refusals of `headSigners`.
+- [`policy-rotation-v1.json`](../../../packages/protocol/test-vectors/policy-rotation-v1.json) holds the key logs, records and first policies of each case, and for each case the input of a reader (`trusted`, `offered`, `records`, `follow`, `checkpoint`) and the answers of `mergeLogs`, `followPolicy` and, in some cases, `checkRotation` or `checkResolve`. Entries and records are csexp1 in hex. The cases cover L1, L2, L3, refusals of the change and the resolve, the first policy checks, the limit of 64 records, a change with `carryDelegations`, two chains of one branch (each slot holds its chain, and 64 records of the other chain do not use the limit of the walk), a device key that two new owners share (with and without own second devices), checkpoints of a wrong form (`The checkpoint of the reader is not valid.`: a `segment` that is not `null`, no key `segment`, a missing key, one more key, an `id` that is no STMT, a `sequence` that is no safe integer of 0 or more, a `rotation` that is neither a STMT nor `null`), and a checkpoint that is `null` with the answer of no checkpoint. A case with no checkpoint has no field `checkpoint` in its input. Each checkpoint of a good form and each `reset` of the walk has the 4 keys `{ id, sequence, rotation, segment }`. Its key logs add devices with the signature of each added key; two of them are at the limits of an entry (16 device keys and 16 signatures, 16 next rotation keys). `refusedLogs` lists key logs that `verifyLog` refuses, each with `name`, `about`, `log` (its entries, in the form of `logs`) and the exact `reason`: an added device with no signature, the signature of the rotation key twice, the reveal as a device, an earlier reveal as a device, a device twice, each limit of an entry one above its edge (and the edges of the bytes and of the size of a signature, where the next check speaks), a log of 129 entries, the hybrid type name of OpenSSH 10.5, and one P-256 key with its point compressed. [`rotation-vectors.test.ts`](../../../packages/protocol/src/modules/release/_domain/rotation-vectors.test.ts) reads it.
+- [`release-policy-v1.json`](../../../packages/protocol/test-vectors/release-policy-v1.json) holds the reader walks (`readers.steps`) and cases for rows 2 and 6 to 14 of `verifyRelease`, row 11b included (`policyVersions`). Each checkpoint of a good form has the 4 keys `{ id, sequence, rotation, segment }`. The cases of row 1 give the same checkpoints of a wrong form as `policy-rotation-v1.json` gives to `followPolicy`, each with `The checkpoint of the reader is not valid.` One case has a checkpoint that is `null` and gives the answer of the case before it, which has no field `checkpoint`. `refusedReleases` gives each refused record with its reason, also a release that names one signer twice. `policies` holds two policies that differ from `two of two` only in `headSigners`, each with its own ID; `policyProblems` holds the refusals of `headSigners`.
+- [`scope-v1.json`](../../../packages/protocol/test-vectors/scope-v1.json) holds the forms that every app shares: `folders` (`{ id, folder }`, the answers of `folderName`), `roles` (`{ project, role }`, the answers of `roleOf`: `software`, `registry` or `null`), `checkpointMoves` (`{ name, stored, next, refusal }`: each rule of the guard on each side; `refusal` is the exact text, or `null` when the move is allowed) and `deadlines` (`{ name, usableUntil, registry, entry, deadline }`: the answers of `effectiveRegistryDeadline` in milliseconds). Its tool is [`scope-vectors.ts`](../../../apps/player/tools/scope-vectors.ts); [`scope.test.ts`](../../../packages/protocol/src/modules/release/_domain/scope.test.ts) reads it.
 - [`tree1-v1.json`](../../../packages/protocol/test-vectors/tree1-v1.json) holds the trees, listings and tar archives of `tree1`, the digest that `sourceTree` names, with their IDs or refusals. Its tool is [`tree1-vectors.ts`](../../../apps/player/tools/tree1-vectors.ts). See [the test vectors of tree1](tree1.md#test-vectors-and-the-second-reader).
 - [`release-signed-v1.json`](../../../packages/protocol/test-vectors/release-signed-v1.json) holds signed releases of several owners: the count of row 15 of `verifyRelease`. See [Signed releases of several owners](#signed-releases-of-several-owners).
 
@@ -483,7 +506,7 @@ A reader stores:
 - the first policy of each branch, for ever;
 - each change and resolve of the branch that decodes, also a rival, as evidence;
 - the trusted copy of each key log: for the creator tool, the own key log, the contacts, `logs.json` of the branch and the logs of a trust file, in this order; for the node and the companion app, the copy that it stored first, moved forward by each copy that continues it. The creator tool puts the trusted log of a person whom only an offered record names into the trust while the trust holds fewer than 64 logs and stays within 2 MiB; else it offers that copy;
-- the checkpoint with `rotation`, and the choices of its person in `follow`. The creator tool keeps them in `releases/<project>/<branch>/follow.json` of the private folder; the companion app must use the same file.
+- the checkpoint with `rotation` and `segment`, and the choices of its person in `follow`. The creator tool keeps them in `releases/<project>/<branch>/follow.json` of the private folder; the companion app must use the same file.
 
 A reader never:
 
@@ -561,7 +584,8 @@ The numbers, as the code has them:
 | one release record; signatures of one release                | 65,536 bytes; 64                                       |
 | signatures of one proof file (`openRelease`)                 | 64                                                     |
 | one owners file: the file, `record`, `logs`                  | 2 MiB, 87,384 characters, 32 key logs                  |
-| one trust file: the text, `logs`, `changes`, one record      | 2 MiB, 64 key logs, 64 records, 87,384 characters      |
+| one trust file: the text, `logs`, `changes`, `heads`, one record | 2 MiB, 64 key logs, 192 records, 16 heads, 87,384 characters |
+| records that `mergeTrust` takes into a trust of a plain place | 64 of its place and chain                             |
 | offered to `mergeTrust` and `readTrust`: records, copies, one record | 256, 128, 87,384 characters                    |
 | entries of offered copies checked in one call (`MAX_OFFERED_ENTRIES`) | 2,048                                         |
 | one source text in an answer of `readTrust`                  | 300 characters                                         |

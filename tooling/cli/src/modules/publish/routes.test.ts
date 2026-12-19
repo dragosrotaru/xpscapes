@@ -179,6 +179,7 @@ describe('xpscapes publish, and the index of the releases on a node', () => {
       updatedAt: t.env.now().toISOString(),
       policy: project.policy!.id,
       rotation: null,
+      segment: null,
     })
     edit('100\n')
     // The checkpoint is written by hand: the files of release 2999 are not on this computer.

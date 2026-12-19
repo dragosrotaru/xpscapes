@@ -31,6 +31,7 @@ import {
   hasIdentity,
   loadIdentity,
   readCheckpoint,
+  walkCheckpoint,
   type Checkpoint,
   type Identity,
 } from '../../identity/_repo/home.ts'
@@ -145,6 +146,7 @@ export async function openFolder(
   const identity = needIdentity || hasIdentity(env.home) ? await loadIdentity(env.home) : undefined
   const history = await readHistory(root, project.project, project.branch)
   const checkpoint = readCheckpoint(env.home, project.project, project.branch)
+  const point = walkCheckpoint(checkpoint)
   await checkpointAgrees(env.home, checkpoint, first, historyRecords(history))
   const trust = await folderTrust({
     home: env.home,
@@ -154,7 +156,7 @@ export async function openFolder(
     first,
     history,
     ...(files?.length ? { files } : {}),
-    checkpoint: checkpoint && { id: checkpoint.id, sequence: checkpoint.sequence, rotation: checkpoint.rotation },
+    checkpoint: point,
   })
   return decoded({
     root,
@@ -174,6 +176,7 @@ export async function openFolder(
 export async function openTrust(env: Env, trust: Trust): Promise<OwnersFolder> {
   const identity = hasIdentity(env.home) ? await loadIdentity(env.home) : undefined
   const checkpoint = readCheckpoint(env.home, trust.project, trust.branch)
+  const point = walkCheckpoint(checkpoint)
   const history: History = { entries: [], problems: [] }
   const folder = await folderTrust({
     home: env.home,
@@ -182,7 +185,7 @@ export async function openTrust(env: Env, trust: Trust): Promise<OwnersFolder> {
     branch: trust.branch,
     first: trust.policy,
     trust,
-    checkpoint: checkpoint && { id: checkpoint.id, sequence: checkpoint.sequence, rotation: checkpoint.rotation },
+    checkpoint: point,
   })
   return decoded({
     root: undefined,

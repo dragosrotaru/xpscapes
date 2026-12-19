@@ -24,6 +24,7 @@ import {
   approvedBy,
   decodeResolve,
   decodeRotation,
+  checkpointForm,
   followPolicy,
   MAX_CHANGES,
   MAX_FOLLOW,
@@ -39,6 +40,7 @@ import {
   type Step,
   type Walk,
 } from '@xpscapes/protocol/rotation'
+import { checkpointMoves, UNDER_ROOT, type RootRef, type ScopeCheckpoint } from '@xpscapes/protocol/scope'
 import { readIdeas } from './ideas.ts'
 import { unpack } from './package.ts'
 
@@ -47,18 +49,28 @@ import { unpack } from './package.ts'
  *
  * - The proof `{ bytes, signatures }`: the bytes of the release record and the signatures of the owners. The
  *   author gives it.
- * - The trust file `{ project, branch, policy, logs, changes, follow, checkpoint? }`: what the READER accepts.
- *   `policy` is the FIRST policy of the project. `logs` are the key logs that the reader trusts, of any person.
- *   `changes` are the changes of owners and the resolve records of the branch. `follow` holds the changes or
- *   resolves that the person of the reader chose at a conflict. `checkpoint` is the last release that the reader
- *   accepted, with the change of owners of its policy. A trust file from a stranger can name anyone as the owner.
+ * - The trust file `{ project, branch, policy, logs, changes, follow, root, heads, checkpoint? }`: what the READER
+ *   accepts. One form for every place. `policy` is the FIRST policy of the project. `logs` are the key logs that
+ *   the reader trusts, of any person. `changes` are the changes of owners and the resolve records of the branch.
+ *   `follow` holds the changes or resolves that the person of the reader chose at a conflict. `root` is null on a
+ *   plain place; on a scope it names the root place and its chain. `heads` is `[]` on a plain place. `checkpoint`
+ *   is the last release that the reader accepted: `{ id, sequence, rotation, segment }`, with `segment: null` on a
+ *   plain place and the ID of a grant on a scope. A trust file from a stranger can name anyone as the owner.
+ * - This version reads a trust file under a root by its form only: `openRelease`, `readTrust` and `mergeTrust`
+ *   refuse it first (`UNDER_ROOT`), so it never reaches the plain reader. `acceptedTrust` takes only an answer of
+ *   `openRelease`.
  */
 
 export const MAX_PROOF = 2 * 1024 * 1024
 /** A trust file holds at most this number of key logs. */
 export const MAX_TRUST_LOGS = 64
-/** A trust file holds at most this number of changes and resolves: the limit of the walk. */
-export const MAX_TRUST_CHANGES = MAX_CHANGES
+/**
+ * A trust file holds at most this number of changes and resolves: three walks. A record of another place or chain
+ * never fills it (see `offeredRecords`).
+ */
+export const MAX_TRUST_CHANGES = 3 * MAX_CHANGES
+/** A trust file holds at most this number of heads. */
+export const MAX_TRUST_HEADS = 16
 /** The base64 text of a record of 65 536 bytes. */
 export const MAX_CHANGE_TEXT = 87_384
 /** `mergeTrust` and `readTrust` take at most this number of offered copies of key logs. */
@@ -86,8 +98,12 @@ export const MAX_LATER_TOTAL = 32 * 1024 * 1024
 export const MAX_LATER_CHAINS = 16
 
 const STATEMENT = /^stmt1:[0-9a-f]{64}$/
-const TRUST_FIELDS =
-  'The trust file must have the fields project, branch, policy, logs, changes and follow. It can have checkpoint.'
+const POLICY = /^policy1:[0-9a-f]{64}$/
+export const TRUST_FIELDS =
+  'The trust file must have the fields project, branch, policy, logs, changes, follow, root and heads. It can have checkpoint.'
+const ROOT_FORM = 'The root of the trust file is null, or exactly project, branch and chain.'
+const HEADS_FORM = `The list heads of the trust file holds at most ${MAX_TRUST_HEADS} heads of the form bytes and signatures.`
+const HEADS_NO_ROOT = 'A trust file with no root holds no heads.'
 const FIRST_POLICY = 'The trust file must hold the first policy of the project.'
 const LOG_BASE64 = 'The list logs of the trust file holds a key log that is not base64.'
 const PROOF_BASE64 = 'The proof file holds bytes that are not base64.'
@@ -168,26 +184,84 @@ async function readPolicy(input: unknown): Promise<OwnerPolicy> {
 /** A reader accepts these answers when it holds a checkpoint. */
 const ACCEPTED: readonly string[] = ['same', 'next', 'resolved']
 
-/** Exactly `{ id, sequence, rotation }`: the form of `Checkpoint` of the walk. */
-function checkpointOf(input: unknown): Checkpoint | undefined {
+/**
+ * Exactly `{ id, sequence, rotation, segment }`. Under no root it is the one form of the plain readers
+ * (`checkpointForm` of the protocol package, segment null); under a root the segment is a statement ID (the grant
+ * of the release).
+ */
+function checkpointOf(input: unknown, root: RootRef | null): ScopeCheckpoint | undefined {
   if (input === undefined) return undefined
+  if (root === null) {
+    if (!checkpointForm(input)) throw Error('Invalid checkpoint.')
+    return { id: input.id, sequence: input.sequence, rotation: input.rotation, segment: null }
+  }
   let c: Record<string, unknown>
   try {
-    c = fields(input, ['id', 'sequence', 'rotation'])
+    c = fields(input, ['id', 'sequence', 'rotation', 'segment'])
   } catch {
     throw Error('Invalid checkpoint.')
   }
-  const { id, sequence, rotation } = c
+  const { id, sequence, rotation, segment } = c
   if (
     typeof id !== 'string' ||
     !STATEMENT.test(id) ||
     typeof sequence !== 'number' ||
     !Number.isSafeInteger(sequence) ||
     sequence < 0 ||
-    (rotation !== null && (typeof rotation !== 'string' || !STATEMENT.test(rotation)))
+    (rotation !== null && (typeof rotation !== 'string' || !STATEMENT.test(rotation))) ||
+    typeof segment !== 'string' ||
+    !STATEMENT.test(segment)
   )
     throw Error('Invalid checkpoint.')
-  return { id, sequence, rotation }
+  return { id, sequence, rotation, segment }
+}
+
+/** Null, or exactly `{ project, branch, chain }`: two names and the ID of the first policy of the root. */
+function rootOf(input: unknown): RootRef | null {
+  if (input === null) return null
+  try {
+    const r = fields(input, ['project', 'branch', 'chain'])
+    const chain = value(r.chain, 80)
+    if (!POLICY.test(chain)) throw Error('chain')
+    return { project: value(r.project, 512), branch: value(r.branch, 512), chain }
+  } catch {
+    throw Error(ROOT_FORM)
+  }
+}
+
+/** A head as a trust file holds it: the bytes of the record and the signatures of the head signers. */
+export type TrustHead = { bytes: Uint8Array; signatures: ReleaseSignature[] }
+
+/**
+ * At most 16 heads, each exactly `{ bytes, signatures }` with 1 to 16 signatures. This version reads only their
+ * form; a trust file with no root holds none.
+ */
+function headsOf(input: unknown, root: RootRef | null): TrustHead[] {
+  let heads: TrustHead[]
+  try {
+    heads = list(input, MAX_TRUST_HEADS).map((item) => {
+      const h = fields(item, ['bytes', 'signatures'])
+      const signatures = list(h.signatures, 16).map(readSignature)
+      if (!signatures.length) throw Error('no signature')
+      return { bytes: bytes(h.bytes, HEADS_FORM), signatures }
+    })
+  } catch {
+    throw Error(HEADS_FORM)
+  }
+  if (root === null && heads.length) throw Error(HEADS_NO_ROOT)
+  return heads
+}
+
+/** Refuses a trust under a root before any plain reader sees it. */
+function plainOnly(trust: { root: RootRef | null }): void {
+  if (trust.root !== null) throw Error(UNDER_ROOT)
+}
+
+/** The checkpoint of a trust with no root, in the form of the plain walk. */
+function plainCheckpoint(checkpoint: ScopeCheckpoint | undefined): Checkpoint | undefined {
+  if (!checkpoint) return undefined
+  if (checkpoint.segment !== null) throw Error(UNDER_ROOT)
+  return { id: checkpoint.id, sequence: checkpoint.sequence, rotation: checkpoint.rotation, segment: null }
 }
 
 /** At most 16 statement IDs, sorted. The IDs are ASCII, so the order of `<` is the order of their UTF-8 bytes. */
@@ -210,13 +284,15 @@ type TrustForm = {
   logs: Signed[][]
   changes: Uint8Array[]
   follow: string[]
-  checkpoint?: Checkpoint
+  root: RootRef | null
+  heads: TrustHead[]
+  checkpoint?: ScopeCheckpoint
 }
 
 function trustForm(input: unknown): TrustForm {
   let t: Record<string, unknown>
   try {
-    t = fields(input, ['project', 'branch', 'policy', 'logs', 'changes', 'follow'], ['checkpoint'])
+    t = fields(input, ['project', 'branch', 'policy', 'logs', 'changes', 'follow', 'root', 'heads'], ['checkpoint'])
   } catch {
     throw Error(TRUST_FIELDS)
   }
@@ -248,8 +324,20 @@ function trustForm(input: unknown): TrustForm {
     changes.push(fromBase64(text, notRecord))
   }
   const follow = followOf(t.follow)
-  const checkpoint = checkpointOf(t.checkpoint)
-  return { project, branch, policy: t.policy, logs, changes, follow, ...(checkpoint ? { checkpoint } : {}) }
+  const root = rootOf(t.root)
+  const heads = headsOf(t.heads, root)
+  const checkpoint = checkpointOf(t.checkpoint, root)
+  return {
+    project,
+    branch,
+    policy: t.policy,
+    logs,
+    changes,
+    follow,
+    root,
+    heads,
+    ...(checkpoint ? { checkpoint } : {}),
+  }
 }
 
 /** A trust file in the form that `trustToJson` writes. */
@@ -261,7 +349,12 @@ export type TrustFile = {
   logs: readonly (readonly Signed[])[]
   changes: readonly Uint8Array[]
   follow: readonly string[]
-  checkpoint?: Checkpoint
+  /** Null on a plain place. On a scope: the root place and its chain. */
+  root: RootRef | null
+  /** `[]` on a plain place. */
+  heads: readonly TrustHead[]
+  /** `segment` is null on a plain place. */
+  checkpoint?: ScopeCheckpoint
 }
 
 /** A trust file that `trustFromJson` read: each log verified, one for each person. */
@@ -322,12 +415,31 @@ export function trustToJson(trust: TrustFile): string {
     logs: trust.logs.map((log) => log.map((entry) => ({ bytes: toBase64(entry.bytes), signatures: entry.signatures }))),
     changes: trust.changes.map(toBase64),
     follow: trust.follow,
+    // An object of the form before has no root or no heads: the key stays absent, and the check of the form
+    // below refuses it with the text of a trust file of the wrong form. No key is filled in.
+    ...(trust.root === undefined
+      ? {}
+      : {
+          root:
+            trust.root === null
+              ? null
+              : { project: trust.root.project, branch: trust.root.branch, chain: trust.root.chain },
+        }),
+    ...(Array.isArray(trust.heads)
+      ? {
+          heads: (trust.heads as readonly TrustHead[]).map((head) => ({
+            bytes: toBase64(head.bytes),
+            signatures: head.signatures.map((s) => ({ person: s.person, key: s.key, signature: s.signature })),
+          })),
+        }
+      : {}),
     ...(trust.checkpoint
       ? {
           checkpoint: {
             id: trust.checkpoint.id,
             sequence: trust.checkpoint.sequence,
             rotation: trust.checkpoint.rotation,
+            segment: trust.checkpoint.segment,
           },
         }
       : {}),
@@ -364,10 +476,11 @@ function decodeAny(raw: Uint8Array): PolicyRotation | PolicyResolve | undefined 
 type Fresh = { raw: Uint8Array; record: PolicyRotation | PolicyResolve }
 
 /**
- * The offered records, read: each change or resolve that decodes for the project and the branch of the trust
- * and that the trust does not hold yet (by record ID), by ID. A record needs no trust: the walk checks it
- * against the trusted logs. Each other one is ignored (junk, another project or branch, a copy). `sources`
- * holds the source of each offered copy of each record of the branch, also of a record that the trust holds.
+ * The offered records, read: each change or resolve that decodes for the project, the branch and the chain (the
+ * ID of the first policy) of the trust and that the trust does not hold yet (by record ID), by ID. A record needs
+ * no trust: the walk checks it against the trusted logs. Each other one is ignored (junk, another project, branch
+ * or chain, a copy). `sources` holds the source of each offered copy of each record of the branch and chain, also
+ * of a record that the trust holds.
  * The limits before any work: the number of offered records and the size of each one. Work: one decode and one
  * hash for each offered record (at most 256).
  */
@@ -398,8 +511,14 @@ async function offeredRecords(
       ignored++
       continue
     }
+    // A record of another place or chain is junk here, dropped before any limit counts it, as the walk does.
     const record = decodeAny(raw)
-    if (!record || record.project !== trust.project || record.branch !== trust.branch) {
+    if (
+      !record ||
+      record.project !== trust.project ||
+      record.branch !== trust.branch ||
+      record.chain !== trust.policy.id
+    ) {
       ignored++
       continue
     }
@@ -591,10 +710,21 @@ async function merged(trust: Trust, offered: Offered): Promise<Merged> {
   ]
   const rest = ids.filter((id) => !anchored.has(id) && !named.has(id))
   const added: string[] = []
+  // A plain trust takes offered records up to the limit of ONE walk (64), counted over the records of its own
+  // place and chain: more records of its chain would stop the walk (step 3), and a record of another place or
+  // chain is never counted. The form of a trust file allows 192 records (three walks).
+  const ownCount = ownRecords.filter(
+    (r) => r && r.project === trust.project && r.branch === trust.branch && r.chain === trust.policy.id,
+  ).length
   const takeRecords = (group: readonly string[]) => {
     for (const id of group) {
       const cost = toBase64(fresh.get(id)!.raw).length + 3
-      if (trust.changes.length + added.length >= MAX_TRUST_CHANGES || cost > room) continue
+      if (
+        ownCount + added.length >= MAX_CHANGES ||
+        trust.changes.length + added.length >= MAX_TRUST_CHANGES ||
+        cost > room
+      )
+        continue
       room -= cost
       added.push(id)
     }
@@ -658,7 +788,9 @@ export async function mergeTrust(
   trustJSON: string,
   offered: Offered,
 ): Promise<{ trust: string; forked: Forked[]; changesAdded: number; changesIgnored: number; logsIgnored: number }> {
-  const result = await merged(await trustFromJson(trustJSON), offered)
+  const trust = await trustFromJson(trustJSON)
+  plainOnly(trust)
+  const result = await merged(trust, offered)
   return {
     trust: trustToJson(result.trust),
     forked: result.forked,
@@ -873,7 +1005,7 @@ function walkOf(trust: Trust, chosenHere: readonly string[] = []): Promise<Walk>
     branch: trust.branch,
     follow: trust.follow,
     trustFollow: trust.follow.filter((id) => !here.has(id)),
-    checkpoint: trust.checkpoint ?? null,
+    checkpoint: plainCheckpoint(trust.checkpoint) ?? null,
   })
 }
 
@@ -909,7 +1041,10 @@ export async function openRelease(
 ) {
   const proof = fields(read(proofJSON, 'proof'), ['bytes', 'signatures'])
   const trust = await trustFromJson(trustJSON)
-  const { project, branch, policy, checkpoint } = trust
+  // A trust under a root never reaches the plain reader: no signature and no record is read.
+  plainOnly(trust)
+  const { project, branch, policy } = trust
+  const checkpoint = plainCheckpoint(trust.checkpoint)
   const record = bytes(proof.bytes, PROOF_BASE64)
   const signatures = list(proof.signatures, MAX_RELEASE_SIGNATURES).map(readSignature)
   const later = options?.later
@@ -981,7 +1116,7 @@ export async function openRelease(
     trust: trustJSON,
     project,
     branch,
-    checkpoint: { id: release.id, sequence: claim.sequence, rotation },
+    checkpoint: { id: release.id, sequence: claim.sequence, rotation, segment: null },
   })
   return answer
 }
@@ -991,40 +1126,28 @@ export type OpenedRelease = Awaited<ReturnType<typeof openRelease>>
 
 /**
  * The NEXT trust file of a reader that accepts a release: the same project, branch, first policy, logs, changes
- * and follow, with the checkpoint `{ id, sequence, rotation }` of the release. A browser and a tool use this one
- * function, so that none of them writes a checkpoint by hand.
+ * and follow, with the checkpoint `{ id, sequence, rotation, segment: null }` of the release. A browser and a tool
+ * use this one function, so that none of them writes a checkpoint by hand.
  *
  * The checkpoint comes from the VERIFIED answer that `openRelease` made with this exact trust text, never from
  * the text of the release or of the old trust. It refuses an answer that `openRelease` did not make (also a copy
- * of one), an answer for another trust text, project or branch. The checkpoint only moves forward, as
- * `writeCheckpoint` of the command-line tool decides: a release with a lower sequence than the old checkpoint is
- * refused; another release with the same sequence is refused (a conflict); the same release keeps the file, and
- * the same release under another change of owners is refused.
+ * of one), an answer for another trust text, project or branch. The checkpoint only moves forward by the one
+ * guard `checkpointMoves` that `writeCheckpoint` of the command-line tool also uses: a lower sequence is refused;
+ * the same sequence with any other key is refused (a conflict); the same checkpoint keeps the file; a move from a
+ * change of owners back to the first policy is refused.
  */
 export async function acceptedTrust(trustJSON: string, answer: OpenedRelease): Promise<string> {
   const bound = typeof answer === 'object' && answer !== null ? opened.get(answer) : undefined
   if (!bound) throw Error('This answer does not come from openRelease. Open the release again.')
   if (bound.trust !== trustJSON) throw Error('The answer is for another trust file. Open the release with this one.')
+  // `openRelease` made the answer with this exact text, so the trust has no root.
   const trust = await trustFromJson(trustJSON)
   if (bound.project !== trust.project || bound.branch !== trust.branch)
     throw Error('This release belongs to another project or branch.')
   const next = bound.checkpoint
-  const old = trust.checkpoint
-  if (old) {
-    if (next.sequence < old.sequence)
-      throw Error(
-        `You accepted release ${old.sequence} of this branch already. Release ${next.sequence} is older and cannot replace it.`,
-      )
-    if (next.sequence === old.sequence && next.id !== old.id)
-      throw Error(
-        `You accepted another release ${old.sequence} of this branch already. Two releases with one number are a conflict: ask the owners.`,
-      )
-    // Choice: the guides name no text. The same release under another change of owners is no step forward.
-    if (next.sequence === old.sequence && next.rotation !== old.rotation)
-      throw Error(
-        `You accepted release ${old.sequence} under another change of owners. Make the trust file again from the first policy.`,
-      )
-  }
+  // The one guard of a checkpoint (`checkpointMoves`), as the command-line tool uses it.
+  const refusal = checkpointMoves(trust.checkpoint ?? null, next)
+  if (refusal !== null) throw Error(refusal)
   return trustToJson({ ...trust, checkpoint: { ...next } })
 }
 
@@ -1122,6 +1245,7 @@ export async function readTrust(
   options: { first?: string; offered?: Offered; chosenHere?: readonly string[] } = {},
 ): Promise<TrustReading> {
   let trust = await trustFromJson(trustJSON)
+  plainOnly(trust)
   if (options.first !== undefined && trust.policy.id !== options.first)
     throw Error(
       `The trust file starts at the first policy ${trust.policy.id}. You expect the first policy ${options.first}.`,
@@ -1235,7 +1359,7 @@ export async function readTrust(
     changesAdded,
     changesIgnored,
     logsIgnored,
-    stale: walk.status === 'valid' ? (staleCheckpoint(walk.steps, trust.checkpoint) ?? null) : null,
+    stale: walk.status === 'valid' ? (staleCheckpoint(walk.steps, plainCheckpoint(trust.checkpoint)) ?? null) : null,
     trust: options.offered === undefined ? trustJSON : trustToJson(trust),
   }
 }

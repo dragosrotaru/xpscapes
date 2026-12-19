@@ -344,7 +344,14 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
       branch,
       follow: [],
       ...(checkpoint
-        ? { checkpoint: { id: checkpoint.id, sequence: checkpoint.sequence, rotation: checkpoint.rotation } }
+        ? {
+            checkpoint: {
+              id: checkpoint.id,
+              sequence: checkpoint.sequence,
+              rotation: checkpoint.rotation,
+              segment: null,
+            },
+          }
         : {}),
     })
   }
@@ -782,7 +789,7 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
     const check = await verifyRelease(proof.bytes, proof.signatures, {
       logs: storedLogs(),
       steps: walk.steps,
-      ...(last ? { checkpoint: { id: last.id, sequence: last.sequence, rotation: last.rotation } } : {}),
+      ...(last ? { checkpoint: { id: last.id, sequence: last.sequence, rotation: last.rotation, segment: null } } : {}),
       expected: { project: meta.project, branch: meta.releaseBranch },
       pending: walk.pending,
       candidates: walk.candidates,

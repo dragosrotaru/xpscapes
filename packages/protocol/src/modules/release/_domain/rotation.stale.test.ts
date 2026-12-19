@@ -15,29 +15,29 @@ const text = (sequence: number, from: number, last: string) =>
 
 describe('staleCheckpoint (row 7 of verifyRelease)', () => {
   it('gives the text of row 7 and the reset for a checkpoint at or past the cut of the next step', () => {
-    expect(staleCheckpoint(steps, { id: id(13), sequence: 13, rotation: null })).toEqual({
+    expect(staleCheckpoint(steps, { id: id(13), sequence: 13, rotation: null, segment: null })).toEqual({
       reason: text(13, 13, id(12)),
-      reset: { id: id(12), sequence: 12, rotation: null },
+      reset: { id: id(12), sequence: 12, rotation: null, segment: null },
     })
-    expect(staleCheckpoint(steps, { id: id(25), sequence: 25, rotation: id(2) })).toEqual({
+    expect(staleCheckpoint(steps, { id: id(25), sequence: 25, rotation: id(2), segment: null })).toEqual({
       reason: text(25, 20, id(19)),
-      reset: { id: id(19), sequence: 19, rotation: id(2) },
+      reset: { id: id(19), sequence: 19, rotation: id(2), segment: null },
     })
   })
 
   it('gives nothing before the cut, on the top step, off the walk, or with no checkpoint', () => {
-    expect(staleCheckpoint(steps, { id: id(12), sequence: 12, rotation: null })).toBeUndefined()
-    expect(staleCheckpoint(steps, { id: id(19), sequence: 19, rotation: id(2) })).toBeUndefined()
-    expect(staleCheckpoint(steps, { id: id(99), sequence: 99, rotation: id(3) })).toBeUndefined()
-    expect(staleCheckpoint(steps, { id: id(99), sequence: 99, rotation: id(7) })).toBeUndefined()
+    expect(staleCheckpoint(steps, { id: id(12), sequence: 12, rotation: null, segment: null })).toBeUndefined()
+    expect(staleCheckpoint(steps, { id: id(19), sequence: 19, rotation: id(2), segment: null })).toBeUndefined()
+    expect(staleCheckpoint(steps, { id: id(99), sequence: 99, rotation: id(3), segment: null })).toBeUndefined()
+    expect(staleCheckpoint(steps, { id: id(99), sequence: 99, rotation: id(7), segment: null })).toBeUndefined()
     expect(staleCheckpoint(steps, null)).toBeUndefined()
     expect(staleCheckpoint(steps, undefined)).toBeUndefined()
-    expect(staleCheckpoint([], { id: id(1), sequence: 1, rotation: null })).toBeUndefined()
+    expect(staleCheckpoint([], { id: id(1), sequence: 1, rotation: null, segment: null })).toBeUndefined()
   })
 
   it('resets to no checkpoint when the next cut starts at release 0', () => {
     const zero: Step[] = [steps[0]!, { ...steps[1]!, cut: { effectiveAfter: null, from: 0 } }]
-    expect(staleCheckpoint(zero, { id: id(0), sequence: 0, rotation: null })).toEqual({
+    expect(staleCheckpoint(zero, { id: id(0), sequence: 0, rotation: null, segment: null })).toEqual({
       reason: text(0, 0, 'none'),
       reset: null,
     })

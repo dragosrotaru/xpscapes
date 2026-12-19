@@ -39,6 +39,8 @@ const trustObject = (o: {
   logs: o.logs.map(logJson),
   changes: (o.changes ?? []).map((r) => b64(r.bytes)),
   follow: o.follow ?? [],
+  root: null,
+  heads: [],
   ...(o.checkpoint ? { checkpoint: o.checkpoint } : {}),
 })
 
@@ -139,7 +141,7 @@ it('throws the answer of a walk that is not valid, and never opens a release the
   const lost = trustObject({
     policy: first,
     logs: [A.snap(), C.snap()],
-    checkpoint: { id: r0.id, sequence: 0, rotation: X.id },
+    checkpoint: { id: r0.id, sequence: 0, rotation: X.id, segment: null },
   })
   await expect(openRelease(book.data, r0.text, JSON.stringify(lost))).rejects.toThrow(
     /^cannot-verify — The change of owners of the last accepted release is not on the chain that you hold\./,
@@ -160,7 +162,7 @@ it('throws the answer of a walk that is not valid, and never opens a release the
     policy: first,
     logs: [A.snap(), C.snap()],
     changes: [X, R],
-    checkpoint: { id: r1.id, sequence: 1, rotation: X.id },
+    checkpoint: { id: r1.id, sequence: 1, rotation: X.id, segment: null },
   })
   await expect(openRelease(book.data, r1.text, JSON.stringify(dropped))).rejects.toThrow(
     `cannot-verify — A resolve record drops the change of owners ${X.id} that you accepted. Releases after release ${r0.id} are not valid. Run xpscapes verify --reset to go back to release ${r0.id}.`,
@@ -228,6 +230,8 @@ it('merges offered copies only through mergeTrust: two offered copies that diffe
     logs: [A.snap()],
     changes: [],
     follow: [],
+    root: null,
+    heads: [],
   })
   const out = await mergeTrust(trust, {
     logs: [

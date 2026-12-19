@@ -216,18 +216,31 @@ describe('xpscapes sign and verify', () => {
     expect(t.takeErr()).toContain('--trust')
     const trust = join(t.dir, 'my-trust.json')
     const facts = { project: project.project, branch: project.branch, policy: project.policy! }
-    writeFileSync(trust, jsonText(trustToJson({ changes: [], follow: [], ...facts, logs: [me.log] })))
+    writeFileSync(
+      trust,
+      jsonText(trustToJson({ changes: [], follow: [], root: null, heads: [], ...facts, logs: [me.log] })),
+    )
     expect(await run(t.dir, 'verify', signed.package, '--proof', signed.proof, '--trust', trust, '--json')).toBe(0)
     expect(json()).toMatchObject({ status: 'verified' })
     // The private key logs are trusted before those of a trust file (policy-change.md, 'What a reader stores, and what
     // it never does'): a reader with no identity and no contact holds no key log of the owner.
-    writeFileSync(trust, jsonText(trustToJson({ changes: [], follow: [], ...facts, logs: [] })))
+    writeFileSync(trust, jsonText(trustToJson({ changes: [], follow: [], root: null, heads: [], ...facts, logs: [] })))
     const stranger = { ...t.env, cwd: t.dir, home: join(t.dir, 'stranger-home') }
     expect(await start(['verify', signed.package, '--proof', signed.proof, '--trust', trust], stranger)).toBe(3)
     expect(t.takeErr()).toMatch(/^cannot verify: /)
     writeFileSync(
       trust,
-      jsonText(trustToJson({ changes: [], follow: [], ...facts, project: 'project1:other', logs: [me.log] })),
+      jsonText(
+        trustToJson({
+          changes: [],
+          follow: [],
+          root: null,
+          heads: [],
+          ...facts,
+          project: 'project1:other',
+          logs: [me.log],
+        }),
+      ),
     )
     expect(await run(t.dir, 'verify', signed.package, '--proof', signed.proof, '--trust', trust)).toBe(1)
     expect(t.takeErr()).toContain('another project')
@@ -240,7 +253,16 @@ describe('xpscapes sign and verify', () => {
     writeFileSync(
       trust,
       jsonText(
-        trustToJson({ changes: [], follow: [], project: '..', branch: '..', policy: project.policy!, logs: [me.log] }),
+        trustToJson({
+          changes: [],
+          follow: [],
+          root: null,
+          heads: [],
+          project: '..',
+          branch: '..',
+          policy: project.policy!,
+          logs: [me.log],
+        }),
       ),
     )
     expect(await run(t.dir, 'verify', signed.package, '--proof', signed.proof, '--trust', trust, '--accept')).toBe(1)

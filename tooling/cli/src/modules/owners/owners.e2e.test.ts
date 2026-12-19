@@ -80,6 +80,8 @@ async function ceremony(labels: string[], owners: string[], threshold: number): 
           logs: [],
           changes: [],
           follow: [],
+          root: null,
+          heads: [],
         }),
       ),
     )
@@ -311,6 +313,8 @@ async function newReader(c: Ceremony, label: string, from: Seat, logs: LogEntry[
     logs: [],
     changes: [],
     follow: [],
+    root: null,
+    heads: [],
   })
   writeFileSync(s.trust, jsonText({ ...trust, logs: logs.map((log) => logToJson(log)) }))
   return s

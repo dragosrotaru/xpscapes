@@ -152,12 +152,15 @@ describe('a release of a branch with two owners', async () => {
 
   it('gives freshness apart from validity', async () => {
     const signatures = [sign(a, aLaptop, bytes), sign(b, bKey, bytes)]
-    const at = (checkpoint: { id: string; sequence: number; rotation: null }) =>
+    const at = (checkpoint: { id: string; sequence: number; rotation: null; segment: null }) =>
       verifyRelease(bytes, signatures, { logs, steps: firstSteps(policy), checkpoint })
-    expect((await at({ id, sequence: 0, rotation: null })).freshness).toBe('same')
-    expect((await at({ id: 'stmt1:other', sequence: 0, rotation: null })).freshness).toBe('conflict')
-    expect((await at({ id: 'stmt1:later', sequence: 3, rotation: null })).freshness).toBe('rollback')
-    expect((await at({ id: 'stmt1:later', sequence: 3, rotation: null })).status).toBe('verified')
+    expect((await at({ id, sequence: 0, rotation: null, segment: null })).freshness).toBe('same')
+    // Each checkpoint has the one form: its id is a statement ID.
+    const other = 'stmt1:' + 'e'.repeat(64)
+    const later = 'stmt1:' + 'f'.repeat(64)
+    expect((await at({ id: other, sequence: 0, rotation: null, segment: null })).freshness).toBe('conflict')
+    expect((await at({ id: later, sequence: 3, rotation: null, segment: null })).freshness).toBe('rollback')
+    expect((await at({ id: later, sequence: 3, rotation: null, segment: null })).status).toBe('verified')
   })
 
   it('needs one signature for each suite that the log requires', async () => {
@@ -229,7 +232,7 @@ describe('a release of a branch with two owners', async () => {
     const v1Res = await verifyRelease(bytes, [sign(a, aLaptop, bytes), sign(b, bKey, bytes)], {
       logs,
       steps: walk(v2Policy),
-      checkpoint: { id: 'stmt1:' + '9'.repeat(64), sequence: 0, rotation: ROTATION },
+      checkpoint: { id: 'stmt1:' + '9'.repeat(64), sequence: 0, rotation: ROTATION, segment: null },
     })
     expect(v1Res).toMatchObject({
       status: 'invalid',
@@ -256,7 +259,7 @@ describe('a release of a branch with two owners', async () => {
     const badRes = await verifyRelease(badResolve, [sign(a, aLaptop, badResolve), sign(b, bKey, badResolve)], {
       logs,
       steps: firstSteps(policy),
-      checkpoint: { id, sequence: 0, rotation: null },
+      checkpoint: { id, sequence: 0, rotation: null, segment: null },
     })
     expect(badRes).toMatchObject({ status: 'invalid', freshness: 'conflict' })
 
@@ -269,7 +272,7 @@ describe('a release of a branch with two owners', async () => {
     const goodRes = await verifyRelease(goodResolve, [sign(a, aLaptop, goodResolve), sign(b, bKey, goodResolve)], {
       logs,
       steps: firstSteps(policy),
-      checkpoint: { id, sequence: 0, rotation: null },
+      checkpoint: { id, sequence: 0, rotation: null, segment: null },
     })
     expect(goodRes).toMatchObject({ status: 'verified', freshness: 'next' })
   })
@@ -415,7 +418,7 @@ describe('a release of a branch with two owners', async () => {
     const idA = await recordId('stmt1', tipA)
     const idB = await recordId('stmt1', tipB)
     const signBoth = (b2: Uint8Array) => [sign(a, aLaptop, b2), sign(b, bKey, b2)]
-    const checkpoint = { id: idA, sequence: 1, rotation: null }
+    const checkpoint = { id: idA, sequence: 1, rotation: null, segment: null }
     expect((await verifyRelease(tipB, signBoth(tipB), { logs, steps: firstSteps(policy), checkpoint })).freshness).toBe(
       'conflict',
     )
@@ -440,7 +443,7 @@ describe('a release of a branch with two owners', async () => {
       freshness: 'next',
     })
     // A reader on the other side of the conflict moves on with the same resolution.
-    const losing = { id: idB, sequence: 1, rotation: null }
+    const losing = { id: idB, sequence: 1, rotation: null, segment: null }
     expect(
       await verifyRelease(resolution, signBoth(resolution), { logs, steps: firstSteps(policy), checkpoint: losing }),
     ).toMatchObject({
@@ -584,7 +587,7 @@ describe('a release of a branch with two owners', async () => {
     variant({ policy: 'policy1:' + '9'.repeat(64), policyVersion: 99, ...fields })
   const freshnessOf = async (
     fields: Partial<Release>,
-    checkpoint?: { id: string; sequence: number; rotation: null },
+    checkpoint?: { id: string; sequence: number; rotation: null; segment: null },
   ) => {
     const record = variant(fields)
     const result = await verifyRelease(record, signBoth(record), { logs, steps: firstSteps(policy), checkpoint })
@@ -626,7 +629,7 @@ describe('a release of a branch with two owners', async () => {
     expect(
       await freshnessOf(
         { sequence: 2, previous: one, resolves: [one, two] },
-        { id: zero, sequence: 0, rotation: null },
+        { id: zero, sequence: 0, rotation: null, segment: null },
       ),
     ).toMatchObject({
       status: 'verified',
@@ -636,7 +639,7 @@ describe('a release of a branch with two owners', async () => {
     expect(
       await freshnessOf(
         { sequence: 1, previous: one, resolves: [one, two] },
-        { id: zero, sequence: 0, rotation: null },
+        { id: zero, sequence: 0, rotation: null, segment: null },
       ),
     ).toMatchObject({
       status: 'invalid',
@@ -647,7 +650,7 @@ describe('a release of a branch with two owners', async () => {
   it('refuses a checkpoint whose sequence is no whole number', async () => {
     const record = variant({ sequence: 9, previous: 'stmt1:' + 'c'.repeat(64) })
     for (const sequence of [Number.NaN, 1.5, '4', -1, null, undefined, 2 ** 53]) {
-      const checkpoint = { id: 'stmt1:' + 'c'.repeat(64), sequence: sequence as number, rotation: null }
+      const checkpoint = { id: 'stmt1:' + 'c'.repeat(64), sequence: sequence as number, rotation: null, segment: null }
       expect(
         await verifyRelease(record, signBoth(record), { logs, steps: firstSteps(policy), checkpoint }),
         String(sequence),
@@ -657,14 +660,33 @@ describe('a release of a branch with two owners', async () => {
         freshness: 'unknown',
       })
     }
-    const bad = { id: 7 as unknown as string, sequence: 8, rotation: null }
+    // The checkpoint of a scope, and the form before the segment: the plain reader does not take them.
+    for (const point of [
+      { id: 'stmt1:' + 'c'.repeat(64), sequence: 8, rotation: null, segment: 'stmt1:' + 'd'.repeat(64) },
+      { id: 'stmt1:' + 'c'.repeat(64), sequence: 8, rotation: null },
+      { id: 'stmt1:' + 'c'.repeat(64), sequence: 8, rotation: null, segment: undefined },
+    ])
+      expect(
+        await verifyRelease(record, signBoth(record), {
+          logs,
+          steps: firstSteps(policy),
+          checkpoint: point as unknown as Checkpoint,
+        }),
+        JSON.stringify(point),
+      ).toEqual({
+        status: 'invalid',
+        reason: 'The checkpoint of the reader is not valid.',
+        id: await recordId('stmt1', record),
+        freshness: 'unknown',
+      })
+    const bad = { id: 7 as unknown as string, sequence: 8, rotation: null, segment: null }
     expect(
       await verifyRelease(record, signBoth(record), { logs, steps: firstSteps(policy), checkpoint: bad }),
     ).toMatchObject({
       status: 'invalid',
     })
     // A whole number works as before.
-    const checkpoint = { id: 'stmt1:' + 'c'.repeat(64), sequence: 8, rotation: null }
+    const checkpoint = { id: 'stmt1:' + 'c'.repeat(64), sequence: 8, rotation: null, segment: null }
     expect(
       await verifyRelease(record, signBoth(record), { logs, steps: firstSteps(policy), checkpoint }),
     ).toMatchObject({
@@ -718,7 +740,7 @@ describe('a release of a branch with two owners', async () => {
     expect(
       await verifyRelease(badResolution, signBoth(badResolution), {
         ...options,
-        checkpoint: { id, sequence: 0, rotation: null },
+        checkpoint: { id, sequence: 0, rotation: null, segment: null },
       }),
     ).toMatchObject({
       status: 'invalid',
@@ -749,8 +771,8 @@ describe('a release of a branch with two owners', async () => {
       for (const record of records)
         for (const checkpoint of [
           undefined,
-          { id, sequence: 0, rotation: null },
-          { id, sequence: 0, rotation: ROTATION },
+          { id, sequence: 0, rotation: null, segment: null },
+          { id, sequence: 0, rotation: ROTATION, segment: null },
         ])
           expect((await verifyRelease(record, signBoth(record), { logs, steps, checkpoint })).status).not.toBe(
             'verified',
@@ -770,28 +792,34 @@ describe('a release of a branch with two owners', async () => {
     const at = freshnessOf
     const zero = await at({})
     expect(zero.freshness).toBe('unknown')
-    expect(await at({}, { id: zero.id, sequence: 0, rotation: null })).toMatchObject({
+    expect(await at({}, { id: zero.id, sequence: 0, rotation: null, segment: null })).toMatchObject({
       freshness: 'same',
       status: 'verified',
     })
-    expect((await at({}, { id: X, sequence: 0, rotation: null })).freshness).toBe('conflict')
-    expect((await at({}, { id: X, sequence: 1, rotation: null })).freshness).toBe('rollback')
+    expect((await at({}, { id: X, sequence: 0, rotation: null, segment: null })).freshness).toBe('conflict')
+    expect((await at({}, { id: X, sequence: 1, rotation: null, segment: null })).freshness).toBe('rollback')
     for (const n of [0, 1, top - 1]) {
       const next = n + 1
       expect(
-        (await at({ sequence: next, previous: X }, { id: X, sequence: n, rotation: null })).freshness,
+        (await at({ sequence: next, previous: X }, { id: X, sequence: n, rotation: null, segment: null })).freshness,
         `next ${n}`,
       ).toBe('next')
       expect(
-        (await at({ sequence: next, previous: Y }, { id: X, sequence: n, rotation: null })).freshness,
+        (await at({ sequence: next, previous: Y }, { id: X, sequence: n, rotation: null, segment: null })).freshness,
         `fork ${n}`,
       ).toBe('fork')
       expect(
-        await at({ sequence: next, previous: Y, resolves: [X, Y] }, { id: X, sequence: n, rotation: null }),
+        await at(
+          { sequence: next, previous: Y, resolves: [X, Y] },
+          { id: X, sequence: n, rotation: null, segment: null },
+        ),
         `resolved ${n}`,
       ).toMatchObject({ freshness: 'resolved', status: 'verified' })
       expect(
-        await at({ sequence: next, previous: Y, resolves: [Y, X] }, { id: X, sequence: n, rotation: null }),
+        await at(
+          { sequence: next, previous: Y, resolves: [Y, X] },
+          { id: X, sequence: n, rotation: null, segment: null },
+        ),
         `resolved, other order ${n}`,
       ).toMatchObject({ freshness: 'resolved', status: 'verified' })
       // It names the checkpoint, and not the release that it follows.
@@ -799,41 +827,51 @@ describe('a release of a branch with two owners', async () => {
         (
           await at(
             { sequence: next, previous: Y, resolves: [X, 'stmt1:' + '1'.repeat(64)] },
-            { id: X, sequence: n, rotation: null },
+            { id: X, sequence: n, rotation: null, segment: null },
           )
         ).freshness,
         `half ${n}`,
       ).toBe('fork')
       // The previous is the checkpoint: no conflict to resolve.
       expect(
-        (await at({ sequence: next, previous: X, resolves: [X, Y] }, { id: X, sequence: n, rotation: null })).freshness,
+        (
+          await at(
+            { sequence: next, previous: X, resolves: [X, Y] },
+            { id: X, sequence: n, rotation: null, segment: null },
+          )
+        ).freshness,
         `resolves and next ${n}`,
       ).toBe('next')
     }
     for (const n of [0, 1, 2]) {
       // Not the next sequence: never resolved.
       expect(
-        (await at({ sequence: n + 2, previous: Y, resolves: [X, Y] }, { id: X, sequence: n, rotation: null }))
-          .freshness,
+        (
+          await at(
+            { sequence: n + 2, previous: Y, resolves: [X, Y] },
+            { id: X, sequence: n, rotation: null, segment: null },
+          )
+        ).freshness,
         `jump ${n}`,
       ).toBe('jump')
       expect(
-        (await at({ sequence: n + 2, previous: X }, { id: X, sequence: n, rotation: null })).freshness,
+        (await at({ sequence: n + 2, previous: X }, { id: X, sequence: n, rotation: null, segment: null })).freshness,
         `jump ${n}`,
       ).toBe('jump')
     }
     // The same sequence as the checkpoint is a conflict, also when the release names the checkpoint.
     expect(
-      (await at({ sequence: 2, previous: Y, resolves: [X, Y] }, { id: X, sequence: 2, rotation: null })).freshness,
+      (await at({ sequence: 2, previous: Y, resolves: [X, Y] }, { id: X, sequence: 2, rotation: null, segment: null }))
+        .freshness,
     ).toBe('conflict')
-    expect((await at({ sequence: top, previous: X }, { id: X, sequence: top, rotation: null })).freshness).toBe(
-      'conflict',
-    )
-    expect((await at({ sequence: top - 1, previous: X }, { id: X, sequence: top, rotation: null })).freshness).toBe(
-      'rollback',
-    )
+    expect(
+      (await at({ sequence: top, previous: X }, { id: X, sequence: top, rotation: null, segment: null })).freshness,
+    ).toBe('conflict')
+    expect(
+      (await at({ sequence: top - 1, previous: X }, { id: X, sequence: top, rotation: null, segment: null })).freshness,
+    ).toBe('rollback')
     // The genesis has no previous, so it is never the next release: no valid checkpoint is below sequence 0.
-    expect(await at({}, { id: X, sequence: -1, rotation: null })).toMatchObject({
+    expect(await at({}, { id: X, sequence: -1, rotation: null, segment: null })).toMatchObject({
       status: 'invalid',
       freshness: 'unknown',
     })
@@ -1314,6 +1352,7 @@ const row7 = (sequence: number) =>
 const at = (sequence: number, made: string | null): Checkpoint => ({
   id: relId(sequence)!,
   sequence,
+  segment: null,
   rotation: made,
 })
 /** Many keys and signatures: a generous limit for a shared computer. */

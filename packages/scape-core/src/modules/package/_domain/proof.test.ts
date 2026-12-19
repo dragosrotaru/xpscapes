@@ -22,11 +22,13 @@ import {
   acceptedTrust,
   MAX_CHANGE_TEXT,
   MAX_PROOF,
+  MAX_TRUST_CHANGES,
   mergeTrust,
   openRelease,
   readTrust,
   trustFromJson,
   trustToJson,
+  TRUST_FIELDS,
   type TrustFile,
 } from './proof.ts'
 import { policyId } from '@xpscapes/protocol/policy'
@@ -55,6 +57,8 @@ async function example() {
     logs: [[signedJson(first)]],
     changes: [] as string[],
     follow: [] as string[],
+    root: null,
+    heads: [],
   }
   const book = await pack(new Map([['book.txt', text('A letter to the room.')]]))
   const release: Release = {
@@ -85,7 +89,10 @@ it('checks the signed selection against independently supplied owners and shows 
     openRelease(
       book.data,
       JSON.stringify(proof),
-      JSON.stringify({ ...trust, ...(checkpoint ? { checkpoint: { ...checkpoint, rotation: null } } : {}) }),
+      JSON.stringify({
+        ...trust,
+        ...(checkpoint ? { checkpoint: { ...checkpoint, rotation: null, segment: null } } : {}),
+      }),
     )
   expect(await open()).toMatchObject({
     item: { book: 'A letter to the room.' },
@@ -127,7 +134,7 @@ it('refuses a broken chain, a different file and an explicit pin that differs fr
     openRelease(
       book.data,
       JSON.stringify(fork),
-      JSON.stringify({ ...trust, checkpoint: { id, sequence: 0, rotation: null } }),
+      JSON.stringify({ ...trust, checkpoint: { id, sequence: 0, rotation: null, segment: null } }),
     ),
   ).rejects.toThrow(/^Release fork\. The release is not the next one after the release that you accepted/)
   const other = await pack(new Map([['book.txt', text('Other')]]))
@@ -166,7 +173,7 @@ it('accepts the next release and a release that ends a split, and refuses a rele
     openRelease(
       book.data,
       JSON.stringify(signed),
-      JSON.stringify({ ...trust, checkpoint: { id, sequence: 0, rotation: null } }),
+      JSON.stringify({ ...trust, checkpoint: { id, sequence: 0, rotation: null, segment: null } }),
     )
   expect((await at(sign({ sequence: 1, previous: id }))).release).toMatchObject({
     status: 'verified',
@@ -258,7 +265,10 @@ it('moves a reader on either side of a split to the release that ends it, and no
     openRelease(
       book.data,
       JSON.stringify(signed),
-      JSON.stringify({ ...trust, ...(checkpoint ? { checkpoint: { ...checkpoint, rotation: null } } : {}) }),
+      JSON.stringify({
+        ...trust,
+        ...(checkpoint ? { checkpoint: { ...checkpoint, rotation: null, segment: null } } : {}),
+      }),
     )
   expect((await at({ id: aId, sequence: 1 })).release.freshness).toBe('next')
   expect((await at({ id: bId, sequence: 1 })).release.freshness).toBe('resolved')
@@ -322,6 +332,8 @@ it('opens an old release of a removed device when the reader gives the releases 
     logs: [[signedJson(first), signedJson(removal)]],
     changes: [],
     follow: [],
+    root: null,
+    heads: [],
   })
   const open = (at: number, later?: readonly string[]) =>
     openRelease(book.data, proofs[at]!, trust, undefined, later === undefined ? undefined : { later })
@@ -354,11 +366,17 @@ const read = (t: unknown) => trustFromJson(JSON.stringify(t))
 it('reads the one trust form and names the list and the limit of each refusal', async () => {
   const { trust, first } = await example()
   const fieldsText =
-    'The trust file must have the fields project, branch, policy, logs, changes and follow. It can have checkpoint.'
+    'The trust file must have the fields project, branch, policy, logs, changes, follow, root and heads. It can have checkpoint.'
+  expect(TRUST_FIELDS).toBe(fieldsText)
   const { changes: _changes, ...noChanges } = trust
   const { follow: _follow, ...noFollow } = trust
+  const { root: _root, ...noRoot } = trust
+  const { heads: _heads, ...noHeads } = trust
   await expect(read(noChanges)).rejects.toThrow(fieldsText)
   await expect(read(noFollow)).rejects.toThrow(fieldsText)
+  // The form before this change: no root, no heads. It does not open.
+  await expect(read(noRoot)).rejects.toThrow(fieldsText)
+  await expect(read(noHeads)).rejects.toThrow(fieldsText)
   await expect(read({ ...trust, extra: 1 })).rejects.toThrow(fieldsText)
   const log = trust.logs[0]!
   await expect(read({ ...trust, logs: Array.from({ length: 65 }, () => log) })).rejects.toThrow(
@@ -373,8 +391,11 @@ it('reads the one trust form and names the list and the limit of each refusal', 
   const both = await read({ ...trust, logs: [log, [signedJson(other)]] })
   expect([...both.keylogs.keys()]).toEqual([trust.policy.owners[0], await recordId('keylog1', other.bytes)])
   const record = b64(new Uint8Array(8))
-  await expect(read({ ...trust, changes: Array.from({ length: 65 }, () => record) })).rejects.toThrow(
-    'The list changes of the trust file holds more than 64 records.',
+  // Three walks of 64.
+  expect(MAX_TRUST_CHANGES).toBe(192)
+  expect((await read({ ...trust, changes: Array.from({ length: 192 }, () => record) })).changes).toHaveLength(192)
+  await expect(read({ ...trust, changes: Array.from({ length: 193 }, () => record) })).rejects.toThrow(
+    'The list changes of the trust file holds more than 192 records.',
   )
   await expect(read({ ...trust, changes: ['A'.repeat(MAX_CHANGE_TEXT + 4)] })).rejects.toThrow(
     `A record of the list changes is not a base64 text of at most ${MAX_CHANGE_TEXT} characters.`,
@@ -392,9 +413,12 @@ it('reads the one trust form and names the list and the limit of each refusal', 
   const id = 'stmt1:' + 'a'.repeat(64)
   for (const checkpoint of [
     { id, sequence: 0 },
-    { id, sequence: 0, rotation: 'stmt1:short' },
-    { id, sequence: -1, rotation: null },
-    { id, sequence: 0, rotation: null, policy: trust.policy.id },
+    // The checkpoint before this change has no segment, and a checkpoint with no root has `segment: null`.
+    { id, sequence: 0, rotation: null },
+    { id, sequence: 0, rotation: null, segment: id },
+    { id, sequence: 0, rotation: 'stmt1:short', segment: null },
+    { id, sequence: -1, rotation: null, segment: null },
+    { id, sequence: 0, rotation: null, policy: trust.policy.id, segment: null },
   ])
     await expect(read({ ...trust, checkpoint })).rejects.toThrow('Invalid checkpoint.')
   // The writer checks the same form, and a file that it writes reads back the same.
@@ -405,7 +429,9 @@ it('reads the one trust form and names the list and the limit of each refusal', 
     logs: [[first]],
     changes: [],
     follow: [],
-    checkpoint: { id, sequence: 3, rotation: null },
+    root: null,
+    heads: [],
+    checkpoint: { id, sequence: 3, rotation: null, segment: null },
   }
   const written = trustToJson(file)
   expect(JSON.parse(written)).toEqual({ ...trust, checkpoint: file.checkpoint })
@@ -434,6 +460,8 @@ const trustOf = (o: {
     logs: o.persons.map((p) => p.snap()),
     changes: (o.changes ?? []).map((r) => r.bytes),
     follow: o.follow ?? [],
+    root: null,
+    heads: [],
     ...(o.checkpoint ? { checkpoint: o.checkpoint } : {}),
   })
 
@@ -529,11 +557,14 @@ it('opens a release after a change of owners with the changes in the trust, and 
   const t0 = trustOf({ policy: first, persons: [A, C], changes: [X] })
   const a0 = await openRelease(book.data, r0.text, t0)
   const t1 = await acceptedTrust(t0, a0)
-  expect(JSON.parse(t1)).toEqual({ ...JSON.parse(t0), checkpoint: { id: r0.id, sequence: 0, rotation: null } })
+  expect(JSON.parse(t1)).toEqual({
+    ...JSON.parse(t0),
+    checkpoint: { id: r0.id, sequence: 0, rotation: null, segment: null },
+  })
   const a1 = await openRelease(book.data, r1.text, t1)
   expect(a1.release.freshness).toBe('next')
   const t2 = await acceptedTrust(t1, a1)
-  expect(JSON.parse(t2).checkpoint).toEqual({ id: r1.id, sequence: 1, rotation: X.id })
+  expect(JSON.parse(t2).checkpoint).toEqual({ id: r1.id, sequence: 1, rotation: X.id, segment: null })
   // The same release again keeps the file.
   expect(await acceptedTrust(t2, await openRelease(book.data, r1.text, t2))).toBe(t2)
   // Each answer that openRelease did not make with this exact trust text is refused.
@@ -542,7 +573,12 @@ it('opens a release after a change of owners with the changes in the trust, and 
   const a1Again = await openRelease(book.data, r1.text, t1)
   a1Again.release.sequence = 7
   a1Again.rotation = null
-  expect(JSON.parse(await acceptedTrust(t1, a1Again)).checkpoint).toEqual({ id: r1.id, sequence: 1, rotation: X.id })
+  expect(JSON.parse(await acceptedTrust(t1, a1Again)).checkpoint).toEqual({
+    id: r1.id,
+    sequence: 1,
+    rotation: X.id,
+    segment: null,
+  })
   // A reader at release 1 under X: release 0 is a rollback, so openRelease never gives an answer to go back with.
   await expect(openRelease(book.data, r0.text, t2)).rejects.toThrow(/^invalid — The release rolls back/)
 })
@@ -629,6 +665,8 @@ it('reads a trust as a walk: an expected first policy, offered logs that are mer
     logs: [before, C.snap()],
     changes: [X.bytes],
     follow: [],
+    root: null,
+    heads: [],
   })
   await expect(readTrust(trust, { first: 'policy1:' + '0'.repeat(64) })).rejects.toThrow(
     `The trust file starts at the first policy ${first.id}. You expect the first policy ${'policy1:' + '0'.repeat(64)}.`,
@@ -700,6 +738,8 @@ async function measure(perChange: number, hardware: boolean) {
         logs: persons.map((p) => p.snap()),
         changes: records.map((r) => r.bytes),
         follow: [],
+        root: null,
+        heads: [],
       })
     } catch (error) {
       print(`  stop at change ${k}: ${(error as Error).message}`)

@@ -620,6 +620,8 @@ describe('a kept chain', () => {
         trustToJson({
           changes: [],
           follow: [],
+          root: null,
+          heads: [],
           project: project.project,
           branch: project.branch,
           policy: project.policy!,
@@ -671,6 +673,7 @@ describe('a kept chain', () => {
       updatedAt: '2027-01-01T00:00:00Z',
       policy: chain[at]!.record.policy,
       rotation: null,
+      segment: null,
     })
   type Result = {
     kept: string[]
@@ -1038,6 +1041,7 @@ describe('a kept chain', () => {
           branch,
           policy: made.record.policy,
           rotation: null,
+          segment: null,
         }),
       )
     mkdirSync(join(checkpointFile(t.env.home, project, branch), '..'), { recursive: true })
@@ -1074,6 +1078,7 @@ describe('a kept chain', () => {
       updatedAt: '2027-01-01T00:00:00Z',
       policy: chain[1]!.record.policy,
       rotation: null,
+      segment: null,
     })
     const { result, said } = await dry()
     expect(result).toMatchObject({ kept: [], chained: 0 })

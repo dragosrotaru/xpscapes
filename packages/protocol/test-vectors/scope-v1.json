@@ -1,0 +1,530 @@
+{
+  "version": 1,
+  "about": "The forms that every app shares for the places of a project. folders: folderName(id) is encodeURIComponent(id) when id matches ^[a-z0-9][a-z0-9:._/-]{0,99}$, does not start with \"sha256-\", does not end with \".\", is no Windows device name (con, prn, aux, nul, com0 to com9, lpt0 to lpt9, also with an extension), and that encoded name has at most 100 characters; else \"sha256-\" and the hex SHA-256 of the UTF-8 bytes of id. An id that is not valid Unicode text is refused. roles: roleOf(project) is \"software\" or \"registry\" for software:<name> or registry:<name> (name: 1 to 64 of a-z, 0-9, \".\", \"_\", \"-\", the first a-z or 0-9), else null. checkpointMoves: a checkpoint is exactly { id, sequence, rotation, segment } (segment null on a plain place); checkpointMoves(stored, next) gives null when the checkpoint of an accepted release may replace the stored one (always when stored is null), else the first refusal of this order: (1) one of the two has segment null and the other has not; (2) next.sequence < stored.sequence; (3) the same sequence and any other key differs; (4) the same segment, stored.rotation set and next.rotation null. A reset does not pass through it. deadlines: effectiveRegistryDeadline(usableUntil, registry, entry) is the minimum, as UTC milliseconds, of usableUntil (exactly YYYY-MM-DDTHH:MM:SSZ; null: no end from the scope), registry.expires and entry.expires (when entry is not null), with no tolerance.",
+  "folders": [
+    { "id": "software:xp-cli", "folder": "software%3Axp-cli" },
+    { "id": "registry:xpscapes", "folder": "registry%3Axpscapes" },
+    { "id": "release/2", "folder": "release%2F2" },
+    { "id": "main", "folder": "main" },
+    { "id": "xpscapes", "folder": "xpscapes" },
+    { "id": "project1:0123456789abcdef0123456789abcdef", "folder": "project1%3A0123456789abcdef0123456789abcdef" },
+    { "id": "a", "folder": "a" },
+    { "id": "0", "folder": "0" },
+    { "id": "a.b_c-d", "folder": "a.b_c-d" },
+    { "id": "a/../b", "folder": "a%2F..%2Fb" },
+    {
+      "id": "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "folder": "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+      "id": "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "folder": "sha256-6ce005c9df37f0e5f895b8667d136787fcd65259d279b9ae64d8410f589bc3c6"
+    },
+    { "id": "", "folder": "sha256-e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" },
+    { "id": "Main", "folder": "sha256-eb814be3ca3b78c0734c560518be2a03e8d8f6e7e26447224cc7c7b105e1193e" },
+    { "id": "my scape", "folder": "sha256-25c6457aa10e73b96c66c5208e409a00ad6ee960d74a7782438f5f26682b6415" },
+    { "id": "release+1", "folder": "sha256-5e08953fc3d3b0707ef5567bf81045206062e9f62d73b4928c42af443c0ba9c5" },
+    { "id": "été", "folder": "sha256-bd010c64132bf5cae8aea89f6762515727dcf68a5dd1de813c87f50a16c4513c" },
+    { "id": "x.", "folder": "sha256-c92f00b196e2fb020317afd79909f3894536d631a3366d77c9653176e12a5c4f" },
+    { "id": ".", "folder": "sha256-cdb4ee2aea69cc6a83331bbe96dc2caa9a299d21329efb0336fc02a82e1839a8" },
+    { "id": "..", "folder": "sha256-5ec1f7e700f37c3d0b2981d04855fc34b94aaa15457b05ca571817442d228f81" },
+    { "id": ".hidden", "folder": "sha256-1692419006a88aab3372cf255367e2ccbc605066a5130dbeee69cb823d803eb5" },
+    { "id": "-a", "folder": "sha256-c274891790345c56cef3b53c026bdc48150948fa60c56306073d6fea7766ad6a" },
+    { "id": "_a", "folder": "sha256-34fb716034edaa881d9e64134f6c40f245d7b187d221ec6c63670c428a024f09" },
+    { "id": ":a", "folder": "sha256-b5c5cc1fbe8fa86a78a89d5247010c2fbe05610ca1d5a9e9df8b40e63d675de6" },
+    { "id": "/a", "folder": "sha256-6a50dc8584134c7de537c0052ff6d236bf874355e050c90523e0c5ff2a543a28" },
+    { "id": "sha256-abc", "folder": "sha256-ebf5465ab0550f30961c3acd5eaa22cb0bad604a8638b0c44c2692c42cd4fcfe" },
+    { "id": "sha256", "folder": "sha256" },
+    { "id": "xsha256-abc", "folder": "xsha256-abc" },
+    { "id": "con", "folder": "sha256-1143da2bc54c495c4be31d3868785d39ffdfd56df5668f0645d8f14d47647952" },
+    { "id": "prn", "folder": "sha256-5abeeca488e11f92897e23e02a058beab27211a7b7f673ded3e6321465413769" },
+    { "id": "aux", "folder": "sha256-321f68140efca2b301c8c9e9cd67f0e0e3f89a6b24ca923c13bade1ee6552073" },
+    { "id": "nul", "folder": "sha256-99e6242759016035192f8efe5f53878a355026b61b0da04e0b56942148936eb2" },
+    { "id": "com0", "folder": "sha256-21c4ae06f0b323f5046d846d31c7d3090175d44bb8f24683dc63e6fd53effabf" },
+    { "id": "com9", "folder": "sha256-92ea4d93d440373d0910da61ddf1f4fe23acd2a10464f7d15551d781ed524f7e" },
+    { "id": "lpt0", "folder": "sha256-b81610e3dc621bc1f2dd7de23ac0a111574c3e9202c1e7a21f7c722eb4df21c3" },
+    { "id": "lpt9", "folder": "sha256-06f4d3cdc0a1618ccf7a9ae5068aded9bc06a2dc9c0627bc65bd14624db4e9c6" },
+    { "id": "con.txt", "folder": "sha256-d3bde286fd271ed6d39388eff485960386f8e8f725079428473e33b309ae55af" },
+    { "id": "lpt1.tar.gz", "folder": "sha256-75f46e09ee1eb54aff548a7700e5ddff2e6ab2276bfd3c986d9f4ff29a9e096d" },
+    { "id": "com10", "folder": "com10" },
+    { "id": "console", "folder": "console" },
+    { "id": "nul-a", "folder": "nul-a" },
+    { "id": "a<b", "folder": "sha256-4a826aacf580757c5183b8f0677ee58f4a983a9ffa50be4994ed9f741373d25f" },
+    { "id": "a>b", "folder": "sha256-998a5be88dc5c0d469f33fb5a8ac3e4bd9c56f0ea48b2a14f2c5754c5416e861" },
+    { "id": "a\"b", "folder": "sha256-39a012772dd5c3accbc56923093422896d41ac882e3cd66914bc584c7aac966f" },
+    { "id": "a\\b", "folder": "sha256-c62016d0f8ee333350283fd879b50b692932e932794e5d686f7d37d67484e199" },
+    { "id": "a|b", "folder": "sha256-0eab8a0a3380abf4c7d1fb0b43b66aafbb64a4b953e4eb2dccca579461912d0c" },
+    { "id": "a?b", "folder": "sha256-c2a7b64a2d2520047bfc9248fdda834c9cc2c0c9e89826355c7a6ae16fe11179" },
+    { "id": "a*b", "folder": "sha256-15eb0a792505b1914ccd7f8d39a6b0f1985d86b37566faf73a589ea9e8454d8b" },
+    { "id": "a\tb", "folder": "sha256-894891f8b78a9945b0aa07e70d5f71f10b1f1990af127de561cc0ac36024c188" },
+    { "id": "a%3Ab", "folder": "sha256-ab5d126982cfa9efbc635d79f9af7fff3b828c90ec2598c5f5ee9c210ba32f9a" },
+    {
+      "id": "a:::::::::::::::::::::::::::::::::",
+      "folder": "a%3A%3A%3A%3A%3A%3A%3A%3A%3A%3A%3A%3A%3A%3A%3A%3A%3A%3A%3A%3A%3A%3A%3A%3A%3A%3A%3A%3A%3A%3A%3A%3A%3A"
+    },
+    {
+      "id": "a::::::::::::::::::::::::::::::::::",
+      "folder": "sha256-beb7c1b0fab2fbc0df7870850e4a4ae610da016c351bb47daf31553b40b57972"
+    },
+    {
+      "id": "a///////////////////////////////////////////////////////////////////////////////////////////////////",
+      "folder": "sha256-674ab8a9981496339056364dfa257f561d549fb850feb6c1ed4dd4fd8501ba47"
+    }
+  ],
+  "roles": [
+    { "project": "software:xpscapes-cli", "role": "software" },
+    { "project": "registry:xpscapes", "role": "registry" },
+    { "project": "software:0", "role": "software" },
+    { "project": "software:a.b_c-d", "role": "software" },
+    { "project": "registry:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "role": "registry" },
+    { "project": "registry:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "role": null },
+    { "project": "xpscapes", "role": null },
+    { "project": "project1:0123456789abcdef0123456789abcdef", "role": null },
+    { "project": "", "role": null },
+    { "project": "software", "role": null },
+    { "project": "software:", "role": null },
+    { "project": "software:Cli", "role": null },
+    { "project": "software:-cli", "role": null },
+    { "project": "software:.cli", "role": null },
+    { "project": "software:cli tool", "role": null },
+    { "project": "software:cli/2", "role": null },
+    { "project": "software:cli:2", "role": null },
+    { "project": "software:été", "role": null },
+    { "project": "Software:cli", "role": null },
+    { "project": "agent:cli", "role": null }
+  ],
+  "checkpointMoves": [
+    {
+      "name": "no stored checkpoint",
+      "stored": null,
+      "next": {
+        "id": "stmt1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sequence": 0,
+        "rotation": null,
+        "segment": null
+      },
+      "refusal": null
+    },
+    {
+      "name": "no stored checkpoint, a scope",
+      "stored": null,
+      "next": {
+        "id": "stmt1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sequence": 0,
+        "rotation": "stmt1:3333333333333333333333333333333333333333333333333333333333333333",
+        "segment": "stmt1:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "refusal": null
+    },
+    {
+      "name": "a plain place moves forward",
+      "stored": {
+        "id": "stmt1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sequence": 5,
+        "rotation": null,
+        "segment": null
+      },
+      "next": {
+        "id": "stmt1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "sequence": 6,
+        "rotation": null,
+        "segment": null
+      },
+      "refusal": null
+    },
+    {
+      "name": "a scope moves forward",
+      "stored": {
+        "id": "stmt1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sequence": 5,
+        "rotation": "stmt1:3333333333333333333333333333333333333333333333333333333333333333",
+        "segment": "stmt1:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "next": {
+        "id": "stmt1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "sequence": 6,
+        "rotation": "stmt1:3333333333333333333333333333333333333333333333333333333333333333",
+        "segment": "stmt1:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "refusal": null
+    },
+    {
+      "name": "a plain place gets a segment",
+      "stored": {
+        "id": "stmt1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sequence": 5,
+        "rotation": null,
+        "segment": null
+      },
+      "next": {
+        "id": "stmt1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "sequence": 6,
+        "rotation": null,
+        "segment": "stmt1:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "refusal": "A checkpoint under a grant cannot become one without a grant, or the other way."
+    },
+    {
+      "name": "a scope loses its segment",
+      "stored": {
+        "id": "stmt1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sequence": 5,
+        "rotation": null,
+        "segment": "stmt1:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "next": {
+        "id": "stmt1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "sequence": 6,
+        "rotation": null,
+        "segment": null
+      },
+      "refusal": "A checkpoint under a grant cannot become one without a grant, or the other way."
+    },
+    {
+      "name": "a segment change and an older number",
+      "stored": {
+        "id": "stmt1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sequence": 5,
+        "rotation": null,
+        "segment": "stmt1:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "next": {
+        "id": "stmt1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "sequence": 4,
+        "rotation": null,
+        "segment": null
+      },
+      "refusal": "A checkpoint under a grant cannot become one without a grant, or the other way."
+    },
+    {
+      "name": "an older number",
+      "stored": {
+        "id": "stmt1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sequence": 5,
+        "rotation": null,
+        "segment": null
+      },
+      "next": {
+        "id": "stmt1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "sequence": 4,
+        "rotation": null,
+        "segment": null
+      },
+      "refusal": "You accepted release 5 of this branch already. Release 4 is older and cannot replace it."
+    },
+    {
+      "name": "an older number on a scope",
+      "stored": {
+        "id": "stmt1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sequence": 5,
+        "rotation": "stmt1:3333333333333333333333333333333333333333333333333333333333333333",
+        "segment": "stmt1:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "next": {
+        "id": "stmt1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "sequence": 4,
+        "rotation": "stmt1:3333333333333333333333333333333333333333333333333333333333333333",
+        "segment": "stmt1:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "refusal": "You accepted release 5 of this branch already. Release 4 is older and cannot replace it."
+    },
+    {
+      "name": "the same checkpoint",
+      "stored": {
+        "id": "stmt1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sequence": 5,
+        "rotation": "stmt1:3333333333333333333333333333333333333333333333333333333333333333",
+        "segment": "stmt1:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "next": {
+        "id": "stmt1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sequence": 5,
+        "rotation": "stmt1:3333333333333333333333333333333333333333333333333333333333333333",
+        "segment": "stmt1:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "refusal": null
+    },
+    {
+      "name": "the same plain checkpoint",
+      "stored": {
+        "id": "stmt1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sequence": 5,
+        "rotation": null,
+        "segment": null
+      },
+      "next": {
+        "id": "stmt1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sequence": 5,
+        "rotation": null,
+        "segment": null
+      },
+      "refusal": null
+    },
+    {
+      "name": "the same number, another release",
+      "stored": {
+        "id": "stmt1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sequence": 5,
+        "rotation": null,
+        "segment": null
+      },
+      "next": {
+        "id": "stmt1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "sequence": 5,
+        "rotation": null,
+        "segment": null
+      },
+      "refusal": "You accepted another release 5 of this branch already. Two releases with one number are a conflict: ask the owners."
+    },
+    {
+      "name": "the same number, another rotation",
+      "stored": {
+        "id": "stmt1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sequence": 5,
+        "rotation": "stmt1:3333333333333333333333333333333333333333333333333333333333333333",
+        "segment": null
+      },
+      "next": {
+        "id": "stmt1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sequence": 5,
+        "rotation": "stmt1:4444444444444444444444444444444444444444444444444444444444444444",
+        "segment": null
+      },
+      "refusal": "You accepted another release 5 of this branch already. Two releases with one number are a conflict: ask the owners."
+    },
+    {
+      "name": "the same number, another segment",
+      "stored": {
+        "id": "stmt1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sequence": 5,
+        "rotation": null,
+        "segment": "stmt1:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "next": {
+        "id": "stmt1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sequence": 5,
+        "rotation": null,
+        "segment": "stmt1:2222222222222222222222222222222222222222222222222222222222222222"
+      },
+      "refusal": "You accepted another release 5 of this branch already. Two releases with one number are a conflict: ask the owners."
+    },
+    {
+      "name": "the same number, another release and back to the first policy",
+      "stored": {
+        "id": "stmt1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sequence": 5,
+        "rotation": "stmt1:3333333333333333333333333333333333333333333333333333333333333333",
+        "segment": "stmt1:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "next": {
+        "id": "stmt1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "sequence": 5,
+        "rotation": null,
+        "segment": "stmt1:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "refusal": "You accepted another release 5 of this branch already. Two releases with one number are a conflict: ask the owners."
+    },
+    {
+      "name": "inside a segment, back to the first policy",
+      "stored": {
+        "id": "stmt1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sequence": 5,
+        "rotation": "stmt1:3333333333333333333333333333333333333333333333333333333333333333",
+        "segment": "stmt1:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "next": {
+        "id": "stmt1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "sequence": 6,
+        "rotation": null,
+        "segment": "stmt1:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "refusal": "You accepted a release under a change of owners. A release under the first policy cannot replace it."
+    },
+    {
+      "name": "on a plain place, back to the first policy",
+      "stored": {
+        "id": "stmt1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sequence": 5,
+        "rotation": "stmt1:3333333333333333333333333333333333333333333333333333333333333333",
+        "segment": null
+      },
+      "next": {
+        "id": "stmt1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "sequence": 6,
+        "rotation": null,
+        "segment": null
+      },
+      "refusal": "You accepted a release under a change of owners. A release under the first policy cannot replace it."
+    },
+    {
+      "name": "a segment at the same number",
+      "stored": {
+        "id": "stmt1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sequence": 5,
+        "rotation": null,
+        "segment": null
+      },
+      "next": {
+        "id": "stmt1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sequence": 5,
+        "rotation": null,
+        "segment": "stmt1:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "refusal": "A checkpoint under a grant cannot become one without a grant, or the other way."
+    },
+    {
+      "name": "a segment change and back to the first policy",
+      "stored": {
+        "id": "stmt1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sequence": 5,
+        "rotation": "stmt1:3333333333333333333333333333333333333333333333333333333333333333",
+        "segment": "stmt1:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "next": {
+        "id": "stmt1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "sequence": 6,
+        "rotation": null,
+        "segment": null
+      },
+      "refusal": "A checkpoint under a grant cannot become one without a grant, or the other way."
+    },
+    {
+      "name": "an older number and back to the first policy",
+      "stored": {
+        "id": "stmt1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sequence": 5,
+        "rotation": "stmt1:3333333333333333333333333333333333333333333333333333333333333333",
+        "segment": "stmt1:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "next": {
+        "id": "stmt1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "sequence": 4,
+        "rotation": null,
+        "segment": "stmt1:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "refusal": "You accepted release 5 of this branch already. Release 4 is older and cannot replace it."
+    },
+    {
+      "name": "the same release, back to the first policy",
+      "stored": {
+        "id": "stmt1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sequence": 5,
+        "rotation": "stmt1:3333333333333333333333333333333333333333333333333333333333333333",
+        "segment": null
+      },
+      "next": {
+        "id": "stmt1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sequence": 5,
+        "rotation": null,
+        "segment": null
+      },
+      "refusal": "You accepted another release 5 of this branch already. Two releases with one number are a conflict: ask the owners."
+    },
+    {
+      "name": "inside a segment, to a change of owners",
+      "stored": {
+        "id": "stmt1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sequence": 5,
+        "rotation": null,
+        "segment": "stmt1:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "next": {
+        "id": "stmt1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "sequence": 6,
+        "rotation": "stmt1:3333333333333333333333333333333333333333333333333333333333333333",
+        "segment": "stmt1:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "refusal": null
+    },
+    {
+      "name": "inside a segment, to another change of owners",
+      "stored": {
+        "id": "stmt1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sequence": 5,
+        "rotation": "stmt1:3333333333333333333333333333333333333333333333333333333333333333",
+        "segment": "stmt1:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "next": {
+        "id": "stmt1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "sequence": 6,
+        "rotation": "stmt1:4444444444444444444444444444444444444444444444444444444444444444",
+        "segment": "stmt1:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "refusal": null
+    },
+    {
+      "name": "a new segment under its first policy",
+      "stored": {
+        "id": "stmt1:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sequence": 5,
+        "rotation": "stmt1:3333333333333333333333333333333333333333333333333333333333333333",
+        "segment": "stmt1:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "next": {
+        "id": "stmt1:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "sequence": 6,
+        "rotation": null,
+        "segment": "stmt1:2222222222222222222222222222222222222222222222222222222222222222"
+      },
+      "refusal": null
+    }
+  ],
+  "deadlines": [
+    {
+      "name": "the end of the scope is the first",
+      "usableUntil": "2027-03-01T00:00:00Z",
+      "registry": { "expires": "2027-04-01T12:30:00Z" },
+      "entry": { "expires": "2027-05-15T23:59:59Z" },
+      "deadline": 1803859200000
+    },
+    {
+      "name": "the end of the registry is the first",
+      "usableUntil": "2027-04-01T12:30:00Z",
+      "registry": { "expires": "2027-03-01T00:00:00Z" },
+      "entry": { "expires": "2027-05-15T23:59:59Z" },
+      "deadline": 1803859200000
+    },
+    {
+      "name": "the end of the node entry is the first",
+      "usableUntil": "2027-05-15T23:59:59Z",
+      "registry": { "expires": "2027-04-01T12:30:00Z" },
+      "entry": { "expires": "2027-03-01T00:00:00Z" },
+      "deadline": 1803859200000
+    },
+    {
+      "name": "three equal ends",
+      "usableUntil": "2027-04-01T12:30:00Z",
+      "registry": { "expires": "2027-04-01T12:30:00Z" },
+      "entry": { "expires": "2027-04-01T12:30:00Z" },
+      "deadline": 1806582600000
+    },
+    {
+      "name": "two equal first ends",
+      "usableUntil": "2027-03-01T00:00:00Z",
+      "registry": { "expires": "2027-03-01T00:00:00Z" },
+      "entry": { "expires": "2027-05-15T23:59:59Z" },
+      "deadline": 1803859200000
+    },
+    {
+      "name": "no end from the scope",
+      "usableUntil": null,
+      "registry": { "expires": "2027-05-15T23:59:59Z" },
+      "entry": { "expires": "2027-04-01T12:30:00Z" },
+      "deadline": 1806582600000
+    },
+    {
+      "name": "no node entry",
+      "usableUntil": "2027-05-15T23:59:59Z",
+      "registry": { "expires": "2027-04-01T12:30:00Z" },
+      "entry": null,
+      "deadline": 1806582600000
+    },
+    {
+      "name": "no end from the scope and no node entry",
+      "usableUntil": null,
+      "registry": { "expires": "2027-05-15T23:59:59Z" },
+      "entry": null,
+      "deadline": 1810425599000
+    }
+  ]
+}

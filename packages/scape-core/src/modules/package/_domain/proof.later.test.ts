@@ -66,7 +66,16 @@ async function world() {
     const checked = await verifyLog([first, removal])
     if (checked.status !== 'valid') throw Error(checked.reason)
     return {
-      text: JSON.stringify({ project: base.project, branch: base.branch, policy, logs, changes: [], follow: [] }),
+      text: JSON.stringify({
+        project: base.project,
+        branch: base.branch,
+        policy,
+        logs,
+        changes: [],
+        follow: [],
+        root: null,
+        heads: [],
+      }),
       state: checked.state,
     }
   }

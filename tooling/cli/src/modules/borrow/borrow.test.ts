@@ -30,7 +30,7 @@ import { testEnv, type TestEnv } from '../../testing.ts'
 import { encodeReference, recordName, type Reference } from './_domain/reference.ts'
 import { expressionRecord, sourceOf, standIn, withSource, type StandIn } from './testing.ts'
 import { inceptionEntry } from '../identity/_domain/entry.ts'
-import { writeCheckpoint } from '../identity/_repo/home.ts'
+import { checkpointFile, writeCheckpoint } from '../identity/_repo/home.ts'
 import { signChecked } from '../identity/_services/signer.ts'
 import { packFolder } from '../package/pack.ts'
 import { proofToJson, trustToJson } from '../release/_schemas/proof.ts'
@@ -330,7 +330,16 @@ describe('xpscapes borrow of a signed release', () => {
     writeFileSync(
       trust,
       JSON.stringify(
-        trustToJson({ changes: [], follow: [], project, branch, policy, logs: [[{ bytes, signatures: [signature] }]] }),
+        trustToJson({
+          changes: [],
+          follow: [],
+          root: null,
+          heads: [],
+          project,
+          branch,
+          policy,
+          logs: [[{ bytes, signatures: [signature] }]],
+        }),
       ),
     )
     /** Packs the source, signs a release of it and writes the package and the proof. */
@@ -361,6 +370,56 @@ describe('xpscapes borrow of a signed release', () => {
     }
     return { trust, release }
   }
+
+  it('stops at a trust file under a root with one text, and writes nothing', async () => {
+    const { trust, release } = await owner()
+    const first = await release('one', null, 0)
+    const json = JSON.parse(readFileSync(trust, 'utf8'))
+    writeFileSync(
+      trust,
+      JSON.stringify({ ...json, root: { project: 'xpscapes', branch: 'root', chain: json.policy.id } }),
+    )
+    const before = snapshot(host)
+    expect(await run(first.file, 'control/glow', '--proof', first.proof, '--trust', trust)).toBe(1)
+    expect(errors()).toContain('This place is under a root. This version of the program cannot check it yet.')
+    expect(snapshot(host)).toEqual(before)
+    expect(existsSync(join(t.env.home, 'releases'))).toBe(false)
+  })
+
+  it('stops at a stored checkpoint of a scope or of the form before, and writes nothing', async () => {
+    const { trust, release } = await owner()
+    const first = await release('one', null, 0)
+    const json = JSON.parse(readFileSync(trust, 'utf8'))
+    const file = checkpointFile(t.env.home, json.project, json.branch)
+    mkdirSync(dirname(file), { recursive: true })
+    const stored = {
+      id: first.id,
+      sequence: 0,
+      manifest: first.manifest,
+      updatedAt: '2027-01-02T03:04:05.000Z',
+      project: json.project,
+      branch: json.branch,
+      policy: first.policy,
+      rotation: null,
+    }
+    const cases: [object, string][] = [
+      [
+        { ...stored, segment: 'stmt1:' + '9'.repeat(64) },
+        'This place is under a root. This version of the program cannot check it yet.',
+      ],
+      [stored, 'The field segment is missing.'],
+    ]
+    for (const [content, text] of cases) {
+      writeFileSync(file, JSON.stringify(content))
+      const before = [snapshot(host), snapshot(t.env.home)]
+      expect(await run(first.file, 'control/glow', '--proof', first.proof, '--trust', trust)).toBe(1)
+      expect(errors()).toContain(text)
+      expect([snapshot(host), snapshot(t.env.home)]).toEqual(before)
+    }
+    // The same release with no stored checkpoint is borrowed.
+    rmSync(file)
+    expect(await run(first.file, 'control/glow', '--proof', first.proof, '--trust', trust)).toBe(0)
+  })
 
   it('keeps project, branch, release and sequence, and follows a direct successor', async () => {
     const { trust, release } = await owner()
@@ -464,6 +523,7 @@ describe('xpscapes borrow of a signed release', () => {
       updatedAt: '2026-12-17T00:00:00.000Z',
       policy: r1.policy,
       rotation: null,
+      segment: null,
     })
     const before = snapshot(host)
     expect(await run(r0.file, 'other', '--proof', r0.proof, '--trust', trust)).toBe(1)
@@ -484,6 +544,7 @@ describe('xpscapes borrow of a signed release', () => {
       updatedAt: '2026-12-17T00:00:00.000Z',
       policy: r0.policy,
       rotation: null,
+      segment: null,
     })
     const before = snapshot(host)
     expect(await run(r0.file, 'other', '--proof', r0.proof, '--trust', trust)).toBe(1)
@@ -559,6 +620,7 @@ describe('xpscapes borrow of a signed release', () => {
         updatedAt: '2026-12-17T00:00:00.000Z',
         policy: r1.policy,
         rotation: null,
+        segment: null,
       })
       const before = snapshot(t.dir)
       expect(await fromNode(id, '--node', node.url, '--trust', trust)).toBe(1)

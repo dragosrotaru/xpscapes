@@ -429,6 +429,8 @@ describe('verify, after a co-owner changed their keys', () => {
           logs,
           changes: [],
           follow: [],
+          root: null,
+          heads: [],
         }),
       )
     const check = (pack: string, proof: string, ...more: string[]) =>

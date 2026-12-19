@@ -137,6 +137,8 @@ function trustFile(w: World, dir: string, logs: unknown[], follow: string[] = []
     logs: [],
     changes: [],
     follow: [],
+    root: null,
+    heads: [],
   })
   writeFileSync(path, jsonText({ ...value, logs, follow }))
   return path

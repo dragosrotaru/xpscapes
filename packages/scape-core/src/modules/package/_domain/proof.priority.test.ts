@@ -47,6 +47,8 @@ const trustOf = (policy: OwnerPolicy, persons: Person[], changes: Rec[] = []) =>
     logs: persons.map((p) => p.snap()),
     changes: changes.map((r) => r.bytes),
     follow: [],
+    root: null,
+    heads: [],
   })
 
 /** A copy of `list` in an order of the generator: the answer must not depend on it. */

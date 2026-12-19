@@ -278,7 +278,7 @@ export async function folderTrust(o: TrustSources): Promise<FolderTrust> {
   // that only an offered record names goes in while the trust holds fewer than 64 logs and stays within 2 MiB
   // (by person ID); else it is offered, and the priority of `mergeTrust` decides.
   const ownPersons = walkPersons(who, own)
-  const base: TrustFile = { project, branch, policy: first, logs: [], changes: own, follow: [] }
+  const base: TrustFile = { project, branch, policy: first, logs: [], changes: own, follow: [], root: null, heads: [] }
   const baseLogs = [...trustedLogs].filter(([person]) => ownPersons.has(person)).map(([, log]) => log)
   let room = MAX_PROOF - trustText({ ...base, logs: baseLogs }).length
   const others = [...trustedLogs.keys()].filter((p) => persons.has(p) && !ownPersons.has(p)).toSorted()
@@ -394,7 +394,13 @@ export function trustOf(folder: FolderTrust, checkpoint?: WalkCheckpoint): Trust
   for (const bytes of folder.records) {
     const decoded = decodeOwners(bytes)
     if (decoded.kind === undefined) continue
-    if (decoded.record.project !== folder.project || decoded.record.branch !== folder.branch) continue
+    // A record of another place or chain is never in the trust: the walk does not count it either.
+    if (
+      decoded.record.project !== folder.project ||
+      decoded.record.branch !== folder.branch ||
+      decoded.record.chain !== folder.first.id
+    )
+      continue
     changes.push(bytes)
     if (decoded.kind === 'change') for (const owner of decoded.record.next.owners) persons.add(owner)
   }
@@ -408,6 +414,8 @@ export function trustOf(folder: FolderTrust, checkpoint?: WalkCheckpoint): Trust
     logs,
     changes,
     follow: folder.follow,
+    root: null,
+    heads: [],
     ...(checkpoint ? { checkpoint } : {}),
   }
 }

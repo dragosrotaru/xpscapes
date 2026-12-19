@@ -22,6 +22,7 @@ import {
 import { verifyLog } from '@xpscapes/protocol/keylog'
 import type { Checkpoint, Cut, Step } from '@xpscapes/protocol/rotation'
 import { inception, testKey } from '@xpscapes/protocol/testing'
+import { refusedCheckpoints } from './checkpoint-forms.ts'
 
 const hex = (b: Uint8Array) => Buffer.from(b).toString('hex')
 const A = 'keylog1:' + 'a'.repeat(64)
@@ -242,7 +243,7 @@ for (const [name, bytes] of Object.entries(records)) ids[name] = await recordId(
 const cp = (name: string, sequence: number): Checkpoint => {
   const id = ids[name]
   if (!id) throw new Error('No record ' + name)
-  return { id, sequence, rotation: null }
+  return { id, sequence, rotation: null, segment: null }
 }
 const freshnessCases: [string, Checkpoint | null, string, ReleaseCheck['freshness'], string?][] = [
   ['no checkpoint', null, 'tipA', 'unknown', 'The reader takes the release, as on first contact.'],
@@ -310,7 +311,8 @@ const counted = '0 of 1 owners approved it.'
 const versionCases: {
   name: string
   reader: string
-  checkpoint?: Checkpoint
+  /** Copied as the case has it: null stays null, and a case with no field has none. */
+  checkpoint?: Checkpoint | null
   release: string
   status: ReleaseCheck['status']
   reason: string
@@ -336,7 +338,7 @@ const versionCases: {
   {
     name: 'a reader under version 2, release under the first policy (row 9)',
     reader: 'version 2 from release 1',
-    checkpoint: { id: releaseId('policyVersion and policyRotation'), sequence: 1, rotation },
+    checkpoint: { id: releaseId('policyVersion and policyRotation'), sequence: 1, rotation, segment: null },
     release: 'no optional field',
     status: 'invalid',
     reason: 'The release rolls back the ownership policy version.',
@@ -429,7 +431,7 @@ const versionCases: {
   {
     name: 'a checkpoint under the policy before at the cut (row 7)',
     reader: 'version 2 from release 1',
-    checkpoint: { id: 'stmt1:' + '3'.repeat(64), sequence: 1, rotation: null },
+    checkpoint: { id: 'stmt1:' + '3'.repeat(64), sequence: 1, rotation: null, segment: null },
     release: 'policyVersion with no rotation',
     status: 'invalid',
     reason:
@@ -440,7 +442,7 @@ const versionCases: {
   {
     name: 'a checkpoint under a change that is not on the walk (row 6)',
     reader: 'version 2 from release 1',
-    checkpoint: { id: 'stmt1:' + '3'.repeat(64), sequence: 1, rotation: 'stmt1:' + '8'.repeat(64) },
+    checkpoint: { id: 'stmt1:' + '3'.repeat(64), sequence: 1, rotation: 'stmt1:' + '8'.repeat(64), segment: null },
     release: 'policyVersion with no rotation',
     status: 'cannot-verify',
     reason:
@@ -448,6 +450,31 @@ const versionCases: {
       'owners from the first policy.',
     need: [{ kind: 'record', id: 'stmt1:' + '8'.repeat(64) }],
   },
+  // A checkpoint that is null and no checkpoint give the same answer (the case above has no field).
+  {
+    name: 'first policy reader, release under version 2, a checkpoint that is null (row 8)',
+    reader: 'first policy',
+    checkpoint: null,
+    release: 'policyVersion and policyRotation',
+    status: 'cannot-verify',
+    reason: newer(2, 1),
+    need: [{ kind: 'change', version: 2 }],
+  },
+  // Row 1: the one form of a checkpoint, the same cases as for followPolicy in policy-rotation-v1.json.
+  ...refusedCheckpoints({
+    id: releaseId('policyVersion and policyRotation'),
+    sequence: 1,
+    rotation,
+    segment: null,
+  }).map(([what, checkpoint]) => ({
+    name: 'a checkpoint of a wrong form: ' + what + ' (row 1)',
+    reader: 'version 2 from release 1',
+    checkpoint: checkpoint as never,
+    release: 'policyVersion with no rotation',
+    status: 'invalid' as const,
+    reason: 'The checkpoint of the reader is not valid.',
+    freshness: 'unknown' as const,
+  })),
   {
     name: 'no step (row 2)',
     reader: 'no step',
@@ -498,7 +525,7 @@ for (const vector of versionCases) {
     {
       logs: new Map([[reader, log.state]]),
       steps: stepsOf(vector.reader),
-      ...(vector.checkpoint ? { checkpoint: vector.checkpoint } : {}),
+      ...('checkpoint' in vector ? { checkpoint: vector.checkpoint } : {}),
     },
   )
   if (
@@ -560,7 +587,7 @@ const file = {
   refusedReleases,
   freshness: {
     about:
-      'verifyRelease compares a release with the checkpoint of the reader ({ id, sequence, rotation }, or null). A reader accepts same, next and resolved, and refuses jump, fork, rollback and conflict. The freshness does not change the status.',
+      'verifyRelease compares a release with the checkpoint of the reader ({ id, sequence, rotation, segment } with segment null, or null). A checkpoint with a segment that is not null, or with no key segment, gives "invalid" with "The checkpoint of the reader is not valid." (see policyVersions). A reader accepts same, next and resolved, and refuses jump, fork, rollback and conflict. The freshness does not change the status.',
     records: Object.fromEntries(
       Object.entries(records).map(([name, bytes]) => [name, { record: hex(bytes), id: ids[name] }]),
     ),

@@ -61,7 +61,12 @@ async function readerWith(o: Parameters<typeof readerOf>[0], records: Rec[]) {
   }
 }
 
-const at = (sequence: number, made: string | null): Checkpoint => ({ id: relId(sequence)!, sequence, rotation: made })
+const at = (sequence: number, made: string | null): Checkpoint => ({
+  id: relId(sequence)!,
+  sequence,
+  rotation: made,
+  segment: null,
+})
 const FORM = 'The steps of the walk are not a walk from the first policy.'
 const SLOW = { timeout: 120_000 }
 

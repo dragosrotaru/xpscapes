@@ -679,6 +679,7 @@ export class RandomWorld {
       id: relId(o.checkpoint.sequence)!,
       sequence: o.checkpoint.sequence,
       rotation: this.records[o.checkpoint.rotation]!.id,
+      segment: null,
     }
     const walk = await followPolicy({
       first: this.first,

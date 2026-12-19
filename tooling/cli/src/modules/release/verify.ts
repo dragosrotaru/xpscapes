@@ -32,6 +32,7 @@ import {
   hasIdentity,
   loadIdentity,
   readCheckpoint,
+  walkCheckpoint,
   resetCheckpoint,
   writeBranchLogs,
   writeCheckpoint,
@@ -472,7 +473,8 @@ async function sourceOf(env: Env, trustPath: string | undefined, near: string): 
  * never make the reader accept an older release than one that they accepted already.
  */
 function newer(stored: Checkpoint | undefined, given: Trust['checkpoint']): WalkCheckpoint | undefined {
-  const kept = stored && { id: stored.id, sequence: stored.sequence, rotation: stored.rotation }
+  // A checkpoint of a scope stops the command here, before it writes anything.
+  const kept = walkCheckpoint(stored)
   if (!kept || !given) return kept ?? given
   if (kept.sequence === given.sequence && kept.id !== given.id)
     throw invalid(
@@ -666,6 +668,7 @@ async function accept(env: Env, src: Source, folder: FolderTrust, opened: Opened
     updatedAt: env.now().toISOString(),
     policy: opened.policy.id,
     rotation: opened.rotation,
+    segment: null,
   })
   for (const contact of updates) saveContact(env.home, contact, env.now(), false)
   writeBranchLogs(
@@ -844,7 +847,7 @@ async function reset(args: Args, env: Env, json: boolean): Promise<number> {
   const src = await sourceOf(env, args.text('trust'), env.cwd)
   const stored = readCheckpoint(env.home, src.project, src.branch)
   if (!stored) throw new Failure('You accepted no release of this branch. There is nothing to go back from.')
-  const checkpoint = { id: stored.id, sequence: stored.sequence, rotation: stored.rotation }
+  const checkpoint = walkCheckpoint(stored)!
   const reader = await readerOf(env, src, checkpoint)
   printForked(env, reader.folder)
   const walk = reader.folder.walk
@@ -888,6 +891,7 @@ async function reset(args: Args, env: Env, json: boolean): Promise<number> {
       updatedAt: env.now().toISOString(),
       policy,
       rotation: target.rotation,
+      segment: null,
     })
     lines.push(`Your last accepted release is release ${target.sequence} now: ${target.id}.`)
   }

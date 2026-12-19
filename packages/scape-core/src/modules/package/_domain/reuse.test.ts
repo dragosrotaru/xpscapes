@@ -85,6 +85,8 @@ it('checks one signed successor at a time and never updates the saved copy', asy
     logs: [[{ bytes: b64(first.bytes), signatures: first.signatures }]],
     changes: [],
     follow: [],
+    root: null,
+    heads: [],
   })
   function proof(manifest: string, previous: string | null = null) {
     const record = encodeRelease({
@@ -182,6 +184,8 @@ it('gives the proofs of the later releases to the reader of a release that a rem
     logs: [[entry(first), entry(removal)]],
     changes: [],
     follow: [],
+    root: null,
+    heads: [],
   })
   await expect(borrow(source.data, 'band/pad', { proof: proofs[0]!, trust })).rejects.toThrow(/0 of 1 owners/)
   const part = await borrow(source.data, 'band/pad', { proof: proofs[0]!, trust, later: [proofs[1]!] })

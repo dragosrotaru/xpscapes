@@ -57,6 +57,7 @@ const make = (...labels: string[]) => Promise.all(labels.map((label) => Person.m
 const at = (sequence: number, rotation: string | null): Checkpoint => ({
   id: relId(sequence)!,
   sequence,
+  segment: null,
   rotation,
 })
 /** The tail of each text of step 5 of the walk. */

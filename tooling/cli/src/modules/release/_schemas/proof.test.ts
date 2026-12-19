@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Person, WORLD_BRANCH, WORLD_PROJECT, change, firstPolicy, firstStep, stmt } from '../../../deps.testing.ts'
+import { UNDER_ROOT } from '../../../deps.ts'
+import { Failure } from '../../shared/_domain/failure.ts'
 import { FOLLOW_FORM, followFromJson, trustFromJson, trustToJson } from './proof.ts'
 
 describe('the trust file of the tool: the one form of scape-core', () => {
@@ -8,7 +10,7 @@ describe('the trust file of the tool: the one form of scape-core', () => {
     const C = await Person.make('C')
     const first = await firstPolicy([A], 1)
     const X = await change({ before: firstStep(first), owners: [A, C], threshold: 1, from: 0 })
-    const checkpoint = { id: stmt('release-0'), sequence: 0, rotation: X.id }
+    const checkpoint = { id: stmt('release-0'), sequence: 0, rotation: X.id, segment: null }
     const json = trustToJson({
       project: WORLD_PROJECT,
       branch: WORLD_BRANCH,
@@ -16,9 +18,21 @@ describe('the trust file of the tool: the one form of scape-core', () => {
       logs: [A.snap(), C.snap()],
       changes: [X.bytes],
       follow: [X.id],
+      root: null,
+      heads: [],
       checkpoint,
     })
-    expect(Object.keys(json)).toEqual(['project', 'branch', 'policy', 'logs', 'changes', 'follow', 'checkpoint'])
+    expect(Object.keys(json)).toEqual([
+      'project',
+      'branch',
+      'policy',
+      'logs',
+      'changes',
+      'follow',
+      'root',
+      'heads',
+      'checkpoint',
+    ])
     const trust = await trustFromJson(JSON.stringify(json))
     expect(trust).toMatchObject({ project: WORLD_PROJECT, branch: WORLD_BRANCH, policy: first, follow: [X.id] })
     expect(trust.checkpoint).toEqual(checkpoint)
@@ -30,14 +44,30 @@ describe('the trust file of the tool: the one form of scape-core', () => {
   it('refuses a later policy, the old form with no changes and follow, and a checkpoint with no rotation', async () => {
     const A = await Person.make('A')
     const first = await firstPolicy([A], 1)
-    const base = { project: WORLD_PROJECT, branch: WORLD_BRANCH, policy: first, logs: [], changes: [], follow: [] }
+    const base = {
+      project: WORLD_PROJECT,
+      branch: WORLD_BRANCH,
+      policy: first,
+      logs: [],
+      changes: [],
+      follow: [],
+      root: null,
+      heads: [] as [],
+    }
     await expect(
       trustFromJson(JSON.stringify({ ...base, policy: { ...first, version: 2, chain: first.id } })),
     ).rejects.toThrow('The trust file must hold the first policy of the project.')
     const { changes: _c, follow: _f, ...old } = base
-    await expect(trustFromJson(JSON.stringify(old))).rejects.toThrow(
-      'The trust file must have the fields project, branch, policy, logs, changes and follow. It can have checkpoint.',
-    )
+    const fields =
+      'The trust file must have the fields project, branch, policy, logs, changes, follow, root and heads. It can have checkpoint.'
+    await expect(trustFromJson(JSON.stringify(old))).rejects.toThrow(fields)
+    // A trust file made before this change has no root and no heads: it does not open.
+    const { root: _r, heads: _h, ...before } = base
+    await expect(trustFromJson(JSON.stringify(before))).rejects.toThrow(fields)
+    // A checkpoint made before this change has no segment.
+    await expect(
+      trustFromJson(JSON.stringify({ ...base, checkpoint: { id: stmt('r'), sequence: 0, rotation: null } })),
+    ).rejects.toThrow('Invalid checkpoint.')
     await expect(
       trustFromJson(JSON.stringify({ ...base, checkpoint: { id: stmt('r'), sequence: 0 } })),
     ).rejects.toThrow('Invalid checkpoint.')
@@ -51,5 +81,25 @@ describe('the trust file of the tool: the one form of scape-core', () => {
     for (const bad of [ids.toReversed(), [ids[0], ids[0]], ['stmt1:x'], 'x', Array(17).fill(ids[0])])
       expect(() => followFromJson(bad), JSON.stringify(bad)).toThrow(FOLLOW_FORM)
     expect(FOLLOW_FORM).toBe('The list follow is not valid. It holds at most 16 statement IDs, sorted.')
+  })
+
+  it('stops at a trust file under a root with one text, as a failure of the tool', async () => {
+    const A = await Person.make('A')
+    const first = await firstPolicy([A], 1)
+    const text = JSON.stringify({
+      project: 'software:xp-cli',
+      branch: WORLD_BRANCH,
+      policy: first,
+      logs: [],
+      changes: [],
+      follow: [],
+      root: { project: 'xpscapes', branch: 'root', chain: first.id },
+      heads: [],
+      checkpoint: { id: stmt('r'), sequence: 0, rotation: null, segment: stmt('grant') },
+    })
+    const refused = await trustFromJson(text).catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(Failure)
+    expect((refused as Failure).message).toBe(UNDER_ROOT)
+    expect(UNDER_ROOT).toBe('This place is under a root. This version of the program cannot check it yet.')
   })
 })

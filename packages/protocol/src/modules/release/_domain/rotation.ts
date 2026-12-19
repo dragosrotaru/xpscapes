@@ -9,7 +9,7 @@ import {
 import { decodeRecord, encodeRecord, hex, recordId, type Value } from './record.ts'
 import { policyId, policyProblem, policyStep, type PolicyContent } from './policy.ts'
 import type { OwnerPolicy } from './release.ts'
-import { roleOf } from './scope.ts'
+import { roleOf } from './role.ts'
 import { sharedKeys, sharedText } from './shared.ts'
 
 /**
@@ -114,8 +114,11 @@ export type Step = {
   warnings: string[]
 }
 
-/** The last release that a reader accepted for a branch, and the change of owners of its policy. */
-export type Checkpoint = { id: string; sequence: number; rotation: string | null }
+/**
+ * The last release that a reader accepted for a branch, and the change of owners of its policy. The checkpoint has
+ * one form everywhere (`ScopeCheckpoint` of the scope module): the plain reader takes only `segment: null`.
+ */
+export type Checkpoint = { id: string; sequence: number; rotation: string | null; segment: null }
 
 export type Candidate = { id: string; version: number; from: number }
 
@@ -874,11 +877,17 @@ function followForm(value: unknown): value is string[] {
   return ascending(value as string[])
 }
 
-/** Exactly 3 keys: `id` a statement ID, `sequence` a safe integer >= 0, `rotation` a statement ID or null. */
-function checkpointForm(value: unknown): value is Checkpoint {
+/**
+ * The one form of a checkpoint at a plain reader (`followPolicy`, `verifyRelease` and the trust file of a plain
+ * place): exactly the 4 own keys `id` (a statement ID), `sequence` (a safe integer >= 0), `rotation` (a statement
+ * ID or null) and `segment` (null). A checkpoint with a segment belongs to a scope: it does not have this form.
+ */
+export function checkpointForm(value: unknown): value is Checkpoint {
   return (
     record(value) &&
-    Object.keys(value).length === 3 &&
+    Object.keys(value).length === 4 &&
+    Object.hasOwn(value, 'segment') &&
+    value.segment === null &&
     statement(value.id) &&
     Number.isSafeInteger(value.sequence) &&
     (value.sequence as number) >= 0 &&
@@ -1177,7 +1186,7 @@ export async function followPolicy(input: {
     const reset =
       low.effectiveAfter === null
         ? null
-        : { id: low.effectiveAfter, sequence: low.from - 1, rotation: change.previousRotation }
+        : { id: low.effectiveAfter, sequence: low.from - 1, rotation: change.previousRotation, segment: null }
     // Choice: with no release before the cut (from 0) the text names release 'none'.
     const last = low.effectiveAfter ?? 'none'
     const tail = ` Releases after release ${last} are not valid. Run xpscapes verify --reset to go back to release ${last}.`
@@ -1242,7 +1251,7 @@ export function staleCheckpoint(
     reset:
       cut.effectiveAfter === null
         ? null
-        : { id: cut.effectiveAfter, sequence: cut.from - 1, rotation: steps[c]!.rotation },
+        : { id: cut.effectiveAfter, sequence: cut.from - 1, rotation: steps[c]!.rotation, segment: null },
   }
 }
 

@@ -109,6 +109,8 @@ export {
   type Step,
   type Walk,
 } from '@xpscapes/protocol/rotation'
+// The forms that every app shares: the folder of an ID, the guard of a checkpoint, the refusal of a scope.
+export { checkpointMoves, folderName, UNDER_ROOT, type ScopeCheckpoint } from '@xpscapes/protocol/scope'
 export { nodeOrigin, sameNodeOrigin } from '@xpscapes/protocol/node/address'
 // The one reader of a node answer with a byte limit, which the website and the companion app use too.
 export { BodyTooLarge, readBoundedBody } from '@xpscapes/protocol/node/public-api'

@@ -273,6 +273,8 @@ describe('the releases of a removed device', () => {
           trustToJson({
             changes: [],
             follow: [],
+            root: null,
+            heads: [],
             project: project.project,
             branch: project.branch,
             policy: project.policy!,

@@ -69,7 +69,9 @@ function addContact(person: Person, log: readonly Signed[]): void {
 
 /** A trust file with these logs, read back by scape-core. */
 async function trustFile(first: OwnerPolicy, logs: Signed[][], changes: Uint8Array[] = [], follow: string[] = []) {
-  return trustFromJson(trustText({ project: P, branch: B, policy: first, logs, changes, follow }))
+  return trustFromJson(
+    trustText({ project: P, branch: B, policy: first, logs, changes, follow, root: null, heads: [] }),
+  )
 }
 
 const headOf = (log: readonly Signed[]) => recordId('keylog1', log.at(-1)!.bytes)
@@ -487,7 +489,7 @@ describe('one merge: mergeTrust of scape-core', () => {
         branch: B,
         first,
         trust,
-        checkpoint: { id: relId(sequence)!, sequence, rotation: null },
+        checkpoint: { id: relId(sequence)!, sequence, rotation: null, segment: null },
       })
     expect((await read(2)).stale).toBeNull()
     const folder = await read(4)
@@ -495,7 +497,31 @@ describe('one merge: mergeTrust of scape-core', () => {
       reason:
         'This reader accepted release 4 under the policy before, but the owners changed the policy at release 3. ' +
         `That release is not valid. Run xpscapes verify --reset to go back to release ${relId(2)}.`,
-      reset: { id: relId(2), sequence: 2, rotation: null },
+      reset: { id: relId(2), sequence: 2, rotation: null, segment: null },
     })
+  })
+})
+
+describe('the trust file of a folder', () => {
+  it('holds root null, no heads, and only the records of its own place and chain', async () => {
+    const A = await Person.make('A')
+    const C = await Person.make('C')
+    const first = await firstPolicy([A], 1)
+    const other = await firstPolicy([A, C], 1)
+    const mine = await change({ before: firstStep(first), owners: [A, C], threshold: 1, from: 2 })
+    const theirs = await change({ before: firstStep(other), owners: [A], threshold: 1, from: 2 })
+    expect(theirs.record.chain).not.toBe(first.id)
+    const folder = {
+      project: WORLD_PROJECT,
+      branch: WORLD_BRANCH,
+      first,
+      records: [mine.bytes, theirs.bytes],
+      signed: new Map([[A.id, A.snap()]]),
+      follow: [],
+    } as unknown as FolderTrust
+    const trust = trustOf(folder)
+    expect(trust.root).toBeNull()
+    expect(trust.heads).toEqual([])
+    expect(trust.changes).toEqual([mine.bytes])
   })
 })
