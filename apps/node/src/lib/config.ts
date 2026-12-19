@@ -1,5 +1,6 @@
 import { resolve } from 'node:path'
 import { nodeOrigin } from '@xpscapes/protocol/node/address'
+import type { RootBootstrap } from '@xpscapes/protocol/scope'
 
 export type TrustProxyMode = 'none' | 'forwarded' | 'cloudflare'
 
@@ -30,6 +31,10 @@ export type NodeConfig = {
   readonly requireGrants: boolean
   /** Optional pinned operator `keylog1:<64 hex>` ID (blocks first-come operator takeover on fresh nodes). */
   readonly pinnedOperator?: string
+  /** Optional path to external `roots.json` pinning Step 5 root bootstraps; MUST reside outside `dataDir`. */
+  readonly rootsPath?: string
+  /** Optional in-memory pinned Step 5 root bootstraps (tests only; never read from env). */
+  readonly pinnedRoots?: readonly RootBootstrap[]
 }
 
 export const DEFAULT_MAX_JSON_BYTES = 16 * 1024 * 1024
@@ -66,6 +71,12 @@ export function normalizeNodeOrigin(raw: string): string {
 
 export function resolveNodeConfig(partial: Partial<NodeConfig> = {}): NodeConfig {
   const rawOrigin = partial.origin ?? process.env.XPS_NODE_ORIGIN
+  const rawRootsPath = partial.rootsPath ?? process.env.XPS_NODE_ROOTS
+  const rootsPath = rawRootsPath && rawRootsPath.length > 0 ? rawRootsPath : undefined
+  const pinnedRoots = partial.pinnedRoots
+  if (rootsPath !== undefined && pinnedRoots !== undefined) {
+    throw new Error('Provide either rootsPath (XPS_NODE_ROOTS) or pinnedRoots, not both.')
+  }
   const port = parseNonNegativeInt(partial.port ?? process.env.XPS_NODE_PORT, 4180, 'XPS_NODE_PORT')
   if (port > 65_535) {
     throw new Error(`Invalid XPS_NODE_PORT "${port}". Expected 0..65535.`)
@@ -93,5 +104,7 @@ export function resolveNodeConfig(partial: Partial<NodeConfig> = {}): NodeConfig
     nodeKeyPath: partial.nodeKeyPath ?? process.env.XPS_NODE_KEY_PATH,
     requireGrants: partial.requireGrants ?? process.env.XPS_NODE_REQUIRE_GRANTS === '1',
     pinnedOperator: partial.pinnedOperator ?? process.env.XPS_NODE_OPERATOR,
+    rootsPath,
+    pinnedRoots,
   }
 }

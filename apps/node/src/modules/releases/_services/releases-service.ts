@@ -4,7 +4,7 @@ import { createWriteStream, readFileSync, renameSync, rmSync } from 'node:fs'
 import type { IncomingMessage } from 'node:http'
 import { verifyRelease } from '@xpscapes/protocol/release'
 import { staleCheckpoint } from '@xpscapes/protocol/rotation'
-import { UNDER_ROOT } from '@xpscapes/protocol/scope'
+import { readerOf, roleOf, UNDER_ROOT } from '@xpscapes/protocol/scope'
 import { TreeFault } from '@xpscapes/protocol/tree'
 import { GitReadFault, readBareRepository } from '@xpscapes/protocol/tree-git'
 import { MAX_PROOF } from '@xpscapes/scape-core/proof'
@@ -17,6 +17,7 @@ import type { GrantsService } from '../../grants/_services/grants-service.ts'
 import type { IdentitiesService } from '../../identities/_services/identities-service.ts'
 import type { StoredRepoMeta } from '../../repos/_domain/policy.ts'
 import type { ReposService } from '../../repos/_services/repos-service.ts'
+import type { RootsService } from '../../scope/_services/roots-service.ts'
 import {
   buildPreviewTrustObject,
   decodeVerifiedRelease,
@@ -45,6 +46,7 @@ export class ReleasesService {
   private readonly identities: IdentitiesService
   private readonly expressions: ExpressionsService
   private readonly grants?: GrantsService
+  private readonly roots?: RootsService
   private readonly maxPackageBytes: number
   private readonly uploadTickets = new Map<string, UploadTicket>()
   private readonly owners: OwnersService
@@ -56,6 +58,7 @@ export class ReleasesService {
     owners: OwnersService
     expressions: ExpressionsService
     grants?: GrantsService
+    roots?: RootsService
     maxPackageBytes: number
   }) {
     this.owners = options.owners
@@ -64,6 +67,7 @@ export class ReleasesService {
     this.identities = options.identities
     this.expressions = options.expressions
     this.grants = options.grants
+    this.roots = options.roots
     this.maxPackageBytes = options.maxPackageBytes
   }
 
@@ -164,6 +168,13 @@ export class ReleasesService {
     options?: { later?: readonly Uint8Array[] },
   ) {
     const target = await releaseTarget(meta, parsed)
+    const targetReader = readerOf(target.project)
+    if (targetReader === 'scope' && !this.roots?.hasAnyRoots()) {
+      throw new HttpError(422, `This node pins no root for ${target.project}.`)
+    }
+    if (targetReader === 'bad') {
+      throw new HttpError(400, 'The project uses a reserved role prefix with an invalid name.')
+    }
     const latest = index.releases.findLast(
       (r) => r.project === target.project && r.releaseBranch === target.releaseBranch,
     )
@@ -218,6 +229,9 @@ export class ReleasesService {
       )
     }
     const claim = decodeVerifiedRelease(parsed.recordBytes)
+    if (roleOf(claim.project) !== null && !this.roots?.hasAnyRoots()) {
+      throw new HttpError(422, `This node pins no root for ${claim.project}.`)
+    }
     const check = {
       ...checked,
       id: checked.id,

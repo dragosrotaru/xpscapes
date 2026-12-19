@@ -28,6 +28,7 @@ import { ReleasesService } from './modules/releases/_services/releases-service.t
 import { allRepoBranches } from './modules/repos/_domain/policy.ts'
 import { ReposRepo } from './modules/repos/_repo/repos-repo.ts'
 import { ReposService } from './modules/repos/_services/repos-service.ts'
+import { RootsService } from './modules/scope/_services/roots-service.ts'
 import { VaultRepo } from './modules/vault/_repo/vault-repo.ts'
 import { VaultService } from './modules/vault/_services/vault-service.ts'
 import { VenuesRepo } from './modules/venues/_repo/venues-repo.ts'
@@ -40,6 +41,7 @@ export type RunningNode = {
   readonly dataDir: string
   readonly nodeKey: string
   readonly publicKeySpkiBase64: string
+  readonly roots: RootsService
   syncFromPeer(peerUrl: string, repoName: string): Promise<FederationSyncResult>
   syncAllFromPeer(peerUrl: string): Promise<FederationSyncAllResult>
   stop(): Promise<void>
@@ -55,6 +57,11 @@ function decodeSegment(raw: string): string {
 
 export async function startNode(options: Partial<NodeConfig> = {}): Promise<RunningNode> {
   const config = resolveNodeConfig(options)
+  const rootsService = await RootsService.load({
+    dataDir: config.dataDir,
+    rootsPath: config.rootsPath,
+    pinnedRoots: config.pinnedRoots,
+  })
   ensureDir(config.dataDir)
 
   const identitiesRepo = new IdentitiesRepo(config.dataDir)
@@ -109,6 +116,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     identities: identitiesService,
     expressions: expressionsService,
     grants: grantsService,
+    roots: rootsService,
     maxPackageBytes: config.maxPackageBytes,
   })
   const vaultService = new VaultService({
@@ -682,6 +690,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     dataDir: config.dataDir,
     nodeKey: operatorService.nodeKey,
     publicKeySpkiBase64: operatorService.publicKeySpkiBase64,
+    roots: rootsService,
     syncFromPeer: (peerUrl, repoName) => federationService.syncRepoFromPeer(peerUrl, repoName),
     syncAllFromPeer: (peerUrl) => federationService.syncAllFromPeer(peerUrl),
     stop: async () => {

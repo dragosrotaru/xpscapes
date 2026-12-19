@@ -7,6 +7,7 @@ import {
   type PolicyRotation,
   type Walk,
 } from '@xpscapes/protocol/rotation'
+import { readerOf } from '@xpscapes/protocol/scope'
 import { MAX_TRUST_LOGS } from '@xpscapes/scape-core/proof'
 import { encodeBase64, HttpError } from '../../../lib/http.ts'
 import type { WireSignedEntry } from '../../identities/_domain/identity.ts'
@@ -365,6 +366,13 @@ export class OwnersService {
       if (!meta) throw new HttpError(404, `Repository ${repoName} not found.`)
       const file = parseOwnersFileBody(body)
       const { recordBase64, recordBytes, parsed, offeredLogs } = file
+      const reader = readerOf(parsed.project)
+      if (reader === 'scope') {
+        throw new HttpError(409, 'Use /api/v1/scope.')
+      }
+      if (reader === 'bad') {
+        throw new HttpError(400, 'The project uses a reserved role prefix with an invalid name.')
+      }
       const id = await recordId('stmt1', recordBytes)
 
       const target = this.resolveTargetBranch(meta, parsed.branch)
