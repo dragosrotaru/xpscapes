@@ -270,6 +270,79 @@ describe('evaluateActionBatch', () => {
     }
   })
 
+  it('blocks obfuscated SVG XSS, XML entities, XML namespace tags, zero-space CSS @import, and write-then-delete mass-delete bypasses', () => {
+    const obfuscatedPayloads = [
+      // #1: Tab/newline/whitespace-obfuscated URL schemes
+      '<svg xmlns="http://www.w3.org/2000/svg"><a href="java\tscript:alert(1)"><rect width="8" height="8"/></a></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><a href="java\nscript:alert(1)"><rect width="8" height="8"/></a></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><a href="j a v a s c r i p t:alert(1)"><rect width="8" height="8"/></a></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><a href="vb\tscript:msgbox(1)"><rect/></a></svg>',
+      // #2: XML numeric & named character references
+      '<svg xmlns="http://www.w3.org/2000/svg"><a href="&#106;avascript:alert(1)"><rect/></a></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><a href="&#x6a;avascript:alert(1)"><rect/></a></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><a href="java&#x09;script&colon;alert(1)"><rect/></a></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><image href="&#x68;ttps://evil.example/pixel.png"/></svg>',
+      // #3: XML namespace-prefixed active tags
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:s="http://www.w3.org/2000/svg"><s:script>alert(1)</s:script></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:svg="http://www.w3.org/2000/svg"><svg:iframe>alert(1)</svg:iframe></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xhtml="http://www.w3.org/1999/xhtml"><xhtml:script>alert(1)</xhtml:script></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg" xmlns:x="http://www.w3.org/2000/svg"><x:foreignObject><div/></x:foreignObject></svg>',
+      // #4: Zero-space CSS @import and tab/newline-obfuscated external URLs
+      '<svg xmlns="http://www.w3.org/2000/svg"><style>@import"https://evil.example/exfil.css";</style></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><image href="ht\ttps://evil.example/exfil.png"/></svg>',
+      '<svg xmlns="http://www.w3.org/2000/svg"><image href="http\ns://evil.example/exfil.png"/></svg>',
+    ]
+
+    for (const payload of obfuscatedPayloads) {
+      const verdict = evaluateActionBatch([{ kind: 'write', name: 'assets/obf.svg', text: payload }], BASE_SCAPE)
+      expect(verdict.decision, `Expected obfuscated payload to be blocked: ${payload}`).toBe('block')
+      expect(verdict.stop).toBe(true)
+      expect(
+        verdict.violations.some((v) => v.code === 'active_content_blocked' || v.code === 'external_url_blocked'),
+      ).toBe(true)
+    }
+
+    // Benign SVG with standard xmlns, hex colors, and local #id refs remains allowed.
+    const benignSvg =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g"><stop offset="0%" stop-color="#ff00aa"/></linearGradient></defs><circle id="c" cx="32" cy="32" r="20" fill="#ff00aa" stroke="url(#g)"/><use href="#c"/></svg>'
+    expect(evaluateActionBatch([{ kind: 'write', name: 'assets/ok.svg', text: benignSvg }], BASE_SCAPE)).toEqual({
+      decision: 'allow',
+      stop: false,
+      violations: [],
+    })
+
+    // #5: Write-then-delete order-of-operations mass-delete bypass (3 of 4 existing entries = 75% > 50%).
+    const writeThenDelete = evaluateActionBatch(
+      [
+        { kind: 'write', name: 'control/glow', text: '0.5' },
+        { kind: 'write', name: 'words/swell', text: '0.5' },
+        { kind: 'write', name: 'tempo', text: '120' },
+        { kind: 'delete', name: 'control/glow' },
+        { kind: 'delete', name: 'words/swell' },
+        { kind: 'delete', name: 'tempo' },
+      ],
+      BASE_SCAPE,
+    )
+    expect(writeThenDelete.decision).toBe('block')
+    expect(writeThenDelete.stop).toBe(true)
+    expect(writeThenDelete.violations.some((v) => v.code === 'mass_delete_blocked')).toBe(true)
+
+    // Delete-then-write on the same entries leaves them present in nextTexts (0 net deletes) -> allowed.
+    const deleteThenWrite = evaluateActionBatch(
+      [
+        { kind: 'delete', name: 'control/glow' },
+        { kind: 'delete', name: 'words/swell' },
+        { kind: 'delete', name: 'tempo' },
+        { kind: 'write', name: 'control/glow', text: '0.5' },
+        { kind: 'write', name: 'words/swell', text: '(define swell :length (bars 4) 0.5)' },
+        { kind: 'write', name: 'tempo', text: '120' },
+      ],
+      BASE_SCAPE,
+    )
+    expect(deleteThenWrite.decision).toBe('allow')
+    expect(deleteThenWrite.stop).toBe(false)
+  })
+
   it('applyProposedEdits clones immutably without mutating currentTexts', () => {
     const snapshot = { ...BASE_SCAPE }
     const next = applyProposedEdits(BASE_SCAPE, [

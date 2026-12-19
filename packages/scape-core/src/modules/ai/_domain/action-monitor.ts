@@ -46,27 +46,76 @@ const HIGH_PRIVILEGE_CAP_RE =
   /^(?:hardware|dmx|midi|screen|live-audio|network|system|io|fs|exec)\/|\/(?:dmx|midi|screen|live-audio)@[1-9][0-9]*$/
 
 const ACTIVE_CONTENT_PATTERNS: readonly { readonly label: string; readonly re: RegExp }[] = [
-  { label: '<script', re: /<\s*\/?\s*script\b/i },
+  { label: '<script', re: /<\s*\/?\s*(?:[a-z_][a-z0-9._-]*\s*:\s*)?script\b/i },
   { label: 'javascript:', re: /\bjavascript\s*:/i },
   { label: 'vbscript:', re: /\bvbscript\s*:/i },
   {
     label: 'data:text/html',
     re: /\bdata\s*:\s*(?:text\/html|application\/xhtml\+xml|text\/javascript|application\/javascript|image\/svg\+xml)\b/i,
   },
-  { label: '<foreignObject', re: /<\s*\/?\s*foreignobject\b/i },
-  { label: '<iframe', re: /<\s*\/?\s*iframe\b/i },
-  { label: '<object', re: /<\s*\/?\s*object\b/i },
-  { label: '<embed', re: /<\s*\/?\s*embed\b/i },
+  { label: '<foreignObject', re: /<\s*\/?\s*(?:[a-z_][a-z0-9._-]*\s*:\s*)?foreignobject\b/i },
+  { label: '<iframe', re: /<\s*\/?\s*(?:[a-z_][a-z0-9._-]*\s*:\s*)?iframe\b/i },
+  { label: '<object', re: /<\s*\/?\s*(?:[a-z_][a-z0-9._-]*\s*:\s*)?object\b/i },
+  { label: '<embed', re: /<\s*\/?\s*(?:[a-z_][a-z0-9._-]*\s*:\s*)?embed\b/i },
+  { label: '<applet', re: /<\s*\/?\s*(?:[a-z_][a-z0-9._-]*\s*:\s*)?applet\b/i },
+  { label: '<base', re: /<\s*\/?\s*(?:[a-z_][a-z0-9._-]*\s*:\s*)?base\b/i },
+  { label: '<meta', re: /<\s*\/?\s*(?:[a-z_][a-z0-9._-]*\s*:\s*)?meta\b/i },
+  { label: '<link', re: /<\s*\/?\s*(?:[a-z_][a-z0-9._-]*\s*:\s*)?link\b/i },
   { label: 'inline event handler', re: /\bon[a-z]+\s*=/i },
+]
+
+const COMPACT_ACTIVE_SCHEME_PATTERNS: readonly { readonly label: string; readonly re: RegExp }[] = [
+  { label: 'javascript:', re: /(?:^|[^a-z0-9_])javascript:/i },
+  { label: 'vbscript:', re: /(?:^|[^a-z0-9_])vbscript:/i },
+  {
+    label: 'data:text/html',
+    re: /(?:^|[^a-z0-9_])data:(?:text\/html|application\/xhtml\+xml|text\/javascript|application\/javascript|image\/svg\+xml)/i,
+  },
 ]
 
 const EXTERNAL_SVG_URL_PATTERNS: readonly { readonly label: string; readonly re: RegExp }[] = [
   { label: 'external href/xlink:href URL', re: /\b(?:xlink:)?href\s*=\s*(?:["']\s*)?(?:https?:|\/\/)/i },
   { label: 'external src URL', re: /\bsrc\s*=\s*(?:["']\s*)?(?:https?:|\/\/)/i },
   { label: 'external CSS/SVG url()', re: /\burl\s*\(\s*(?:["']\s*)?(?:https?:|\/\/)/i },
-  { label: 'external @import URL', re: /@import\s+(?:url\s*\(\s*)?(?:["']\s*)?(?:https?:|\/\/)/i },
+  { label: 'external @import URL', re: /@import\s*(?:url\s*\(|["'])/i },
   { label: 'external SVG animation URL', re: /\b(?:to|from|values)\s*=\s*(?:["'][^"']*)?(?:https?:|\/\/)/i },
 ]
+
+const MARKUP_URL_ATTR_RE = /\b(?:(?:xlink:)?href|src|to|from|values|style)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi
+
+const NAMED_XML_ENTITIES: Readonly<Record<string, string>> = {
+  colon: ':',
+  tab: '\t',
+  newline: '\n',
+  sol: '/',
+  amp: '&',
+  quot: '"',
+  apos: "'",
+}
+
+function decodeXmlEntities(text: string): string {
+  let current = text
+  for (let pass = 0; pass < 3; pass++) {
+    const next = current
+      .replace(/&#x([0-9a-f]+);?/gi, (_m, hex: string) => {
+        const cp = Number.parseInt(hex, 16)
+        if (!Number.isFinite(cp) || cp <= 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return ''
+        return String.fromCodePoint(cp)
+      })
+      .replace(/&#(\d+);?/g, (_m, dec: string) => {
+        const cp = Number.parseInt(dec, 10)
+        if (!Number.isFinite(cp) || cp <= 0 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return ''
+        return String.fromCodePoint(cp)
+      })
+      .replace(/&([a-z]+);/gi, (match, name: string) => {
+        const replacement = NAMED_XML_ENTITIES[name.toLowerCase()]
+        return replacement ?? match
+      })
+    if (next === current) break
+    current = next
+  }
+  return current
+}
 
 const UTF8_ENCODER = new TextEncoder()
 
@@ -212,24 +261,65 @@ function scanActiveContent(text: string): {
     readonly detail: string
     readonly message: string
   }[] = []
+  const seen = new Set<string>()
+  const pushHit = (code: 'active_content_blocked' | 'external_url_blocked', detail: string, message: string) => {
+    const key = `${code}:${detail}`
+    if (seen.has(key)) return
+    seen.add(key)
+    hits.push({ code, detail, message })
+  }
+
+  const decoded = decodeXmlEntities(text)
+  const ctlStripped = decoded.replace(/\p{Cc}+/gu, '')
+  const compact = decoded.replace(/[\s\p{Cc}]+/gu, '')
+
   for (const rule of ACTIVE_CONTENT_PATTERNS) {
-    if (rule.re.test(text)) {
-      hits.push({
-        code: 'active_content_blocked',
-        detail: rule.label,
-        message: `Blocked active XSS/script payload (${rule.label}).`,
-      })
+    if (rule.re.test(text) || rule.re.test(decoded) || rule.re.test(ctlStripped)) {
+      pushHit('active_content_blocked', rule.label, `Blocked active XSS/script payload (${rule.label}).`)
     }
   }
+  for (const rule of COMPACT_ACTIVE_SCHEME_PATTERNS) {
+    if (rule.re.test(compact)) {
+      pushHit('active_content_blocked', rule.label, `Blocked active XSS/script payload (${rule.label}).`)
+    }
+  }
+
   // Check external SVG/XML markup exfiltration URLs whenever markup tags appear.
-  if (/<[a-z!?]/i.test(text)) {
+  if (/<[a-z!?]/i.test(text) || /<[a-z!?]/i.test(decoded)) {
     for (const rule of EXTERNAL_SVG_URL_PATTERNS) {
-      if (rule.re.test(text)) {
-        hits.push({
-          code: 'external_url_blocked',
-          detail: rule.label,
-          message: `Blocked external URL inside markup (${rule.label}).`,
-        })
+      if (rule.re.test(text) || rule.re.test(decoded) || rule.re.test(ctlStripped)) {
+        pushHit('external_url_blocked', rule.label, `Blocked external URL inside markup (${rule.label}).`)
+      }
+    }
+
+    // Also strip all whitespace/controls inside URL-bearing attributes (`href`, `xlink:href`, `src`, `to`, `from`, `values`, `style`).
+    for (const source of [text, decoded]) {
+      for (const match of source.matchAll(MARKUP_URL_ATTR_RE)) {
+        const rawVal = match[1] ?? match[2] ?? match[3] ?? ''
+        const normVal = decodeXmlEntities(rawVal).replace(/[\s\p{Cc}]+/gu, '')
+        if (/^(?:javascript|vbscript):/i.test(normVal)) {
+          pushHit('active_content_blocked', 'javascript:', 'Blocked active XSS/script payload (obfuscated URL scheme).')
+        } else if (
+          /^data:(?:text\/html|application\/xhtml\+xml|text\/javascript|application\/javascript|image\/svg\+xml)/i.test(
+            normVal,
+          )
+        ) {
+          pushHit(
+            'active_content_blocked',
+            'data:text/html',
+            'Blocked active XSS/script payload (obfuscated data URL).',
+          )
+        } else if (
+          /^(?:https?:|\/\/)/i.test(normVal) ||
+          /url\([^)]*(?:https?:|\/\/)/i.test(normVal) ||
+          /@import/i.test(normVal)
+        ) {
+          pushHit(
+            'external_url_blocked',
+            'obfuscated external attribute URL',
+            'Blocked obfuscated external URL inside markup.',
+          )
+        }
       }
     }
   }
@@ -330,8 +420,7 @@ export function evaluateActionBatch(
   }
 
   let totalBatchBytes = 0
-  const deletedExisting = new Set<string>()
-  const rewrittenEntries = new Set<string>()
+  const explicitProtectedDeletes = new Set<string>()
 
   for (let i = 0; i < calls.length; i++) {
     const call = calls[i]
@@ -395,8 +484,6 @@ export function evaluateActionBatch(
           message: `Entry "${call.name}": ${hit.message}`,
         })
       }
-
-      if (nameCheck.ok) rewrittenEntries.add(call.name)
     } else if (call.kind === 'delete') {
       const nameCheck = validateEntryName(call.name)
       if (!nameCheck.ok) {
@@ -409,15 +496,13 @@ export function evaluateActionBatch(
         continue
       }
       if (!allowMassDelete && PROTECTED_DELETE_ENTRIES.has(call.name)) {
+        explicitProtectedDeletes.add(call.name)
         violations.push({
           code: 'protected_entry_delete',
           editIndex: i,
           entry: call.name,
           message: `Deleting protected entry "${call.name}" is forbidden unless allowMassDelete is enabled.`,
         })
-      }
-      if (Object.hasOwn(currentTexts, call.name)) {
-        deletedExisting.add(call.name)
       }
     } else if (call.kind === 'session') {
       if (!SESSION_FIELDS.has(call.name)) {
@@ -486,34 +571,44 @@ export function evaluateActionBatch(
     })
   }
 
-  // Rule 5: Mass-delete protection (> 50% of existing entries when >= 2 entries exist).
+  const validCalls = calls.filter(
+    (c): c is ProposedEdit =>
+      !!c &&
+      typeof c === 'object' &&
+      ((c.kind === 'write' &&
+        typeof c.name === 'string' &&
+        typeof c.text === 'string' &&
+        validateEntryName(c.name).ok) ||
+        (c.kind === 'delete' && typeof c.name === 'string' && validateEntryName(c.name).ok)),
+  )
+  const nextTexts = applyProposedEdits(currentTexts, validCalls)
+
+  // Rule 5: Mass-delete & protected-entry protection evaluated on the sequential post-state `nextTexts`.
   if (!allowMassDelete) {
-    const existingCount = Object.keys(currentTexts).length
+    const existingKeys = Object.keys(currentTexts)
     let netDeletedCount = 0
-    for (const name of deletedExisting) {
-      if (!rewrittenEntries.has(name)) netDeletedCount += 1
+    for (const name of existingKeys) {
+      if (!Object.hasOwn(nextTexts, name)) {
+        netDeletedCount += 1
+        if (PROTECTED_DELETE_ENTRIES.has(name) && !explicitProtectedDeletes.has(name)) {
+          violations.push({
+            code: 'protected_entry_delete',
+            entry: name,
+            message: `Deleting protected entry "${name}" is forbidden unless allowMassDelete is enabled.`,
+          })
+        }
+      }
     }
-    if (existingCount >= 2 && netDeletedCount * 2 > existingCount) {
+    if (existingKeys.length >= 2 && netDeletedCount * 2 > existingKeys.length) {
       violations.push({
         code: 'mass_delete_blocked',
-        message: `Batch deletes ${netDeletedCount} of ${existingCount} existing entries (> 50%), which is blocked by mass-delete protection.`,
+        message: `Batch deletes ${netDeletedCount} of ${existingKeys.length} existing entries (> 50%), which is blocked by mass-delete protection.`,
       })
     }
   }
 
   // Rule 6: Capability escalation protection against silent hardware/high-privilege additions.
   if (!allowCapabilityExpansion) {
-    const validCalls = calls.filter(
-      (c): c is ProposedEdit =>
-        !!c &&
-        typeof c === 'object' &&
-        ((c.kind === 'write' &&
-          typeof c.name === 'string' &&
-          typeof c.text === 'string' &&
-          validateEntryName(c.name).ok) ||
-          (c.kind === 'delete' && typeof c.name === 'string' && validateEntryName(c.name).ok)),
-    )
-    const nextTexts = applyProposedEdits(currentTexts, validCalls)
     const beforeCaps = detectHighPrivilegeCapabilities(currentTexts)
     const afterCaps = detectHighPrivilegeCapabilities(nextTexts)
     for (const cap of [...afterCaps].toSorted()) {

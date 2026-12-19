@@ -29,9 +29,29 @@ export const TARGETS = [
 ]
 
 export async function runAllTargets({ seed = 1337, iterations = 500, target = 'all' } = {}) {
-  const selected = target === 'all' ? TARGETS : TARGETS.filter((t) => t.name === target)
-  if (selected.length === 0) {
-    throw new Error(`Unknown target "${target}". Valid targets: all, ${TARGETS.map((t) => t.name).join(', ')}`)
+  let selected
+  if (target === 'all') {
+    selected = TARGETS
+  } else {
+    const requested = target
+      .split(',')
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0)
+    const known = new Map(TARGETS.map((t) => [t.name, t]))
+    const unknown = requested.filter((name) => !known.has(name))
+    if (requested.length === 0 || unknown.length > 0) {
+      throw new Error(
+        `Unknown target "${unknown.join(', ') || target}". Valid targets: all, ${TARGETS.map((t) => t.name).join(', ')}`,
+      )
+    }
+    const seen = new Set()
+    selected = []
+    for (const name of requested) {
+      if (!seen.has(name)) {
+        seen.add(name)
+        selected.push(known.get(name))
+      }
+    }
   }
   const started = performance.now()
   const results = []

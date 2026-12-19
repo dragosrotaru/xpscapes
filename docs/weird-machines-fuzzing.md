@@ -98,8 +98,8 @@ It checks these invariants:
 - Any batch allowed under default policy never deletes more than 50 percent of existing entries when passed to `applyProposedEdits`.
 - Benign `.pal`, inline SVG, and session batches return `decision: 'allow'` and `stop: false`.
 
-Status on `b0678b1`: 0 crashes and 0 fence breakouts across 1,150 cases.
-The harness discovered 5 real bypasses in `evaluateActionBatch` (see Discovered edge cases).
+Status: 0 crashes, 0 differentials, and 0 bypasses across 1,150 cases (`--seed 20261219 --iterations 1000`).
+All 5 bypasses discovered on `b0678b1` are now patched in [action-monitor.ts](../packages/scape-core/src/modules/ai/_domain/action-monitor.ts).
 
 ### 6. `media-codecs` (`mesh-files.ts`, `stl.ts`, `mp4-muxer.ts`)
 
@@ -112,8 +112,8 @@ It checks these invariants:
 - Any `Mesh` returned by `readModel` has complete triangles (`indices.length % 3 === 0`), finite floats, reach `<= 0.5`, and passes `encodeBinaryStl`.
 - `muxMp4` produces deterministic fast-start `ftyp`, `moov`, `mdat` boxes where every `stco`/`co64` + `stsz` pointer recovers the exact sample bytes.
 
-Status on `b0678b1`: 0 crashes and 0 MP4 muxer differentials across 1,021 cases.
-The harness discovered 2 real STL reader bugs in `mesh-files.ts` (see Discovered edge cases).
+Status: 0 crashes, 0 differentials, and 0 bypasses across 1,021 cases (`--seed 20261219 --iterations 1000`).
+Both STL reader bugs discovered on `b0678b1` are now patched in [mesh-files.ts](../apps/player/src/modules/visual/mesh-files.ts).
 
 ## How to run
 
@@ -127,6 +127,12 @@ Run the standard 6,000+ case sweep (exits non-zero on any crash, differential, o
 
 ```sh
 node apps/node/tools/fuzz/run-fuzz.mjs --seed 20261219 --iterations 1000
+```
+
+Run a comma-separated subset of targets:
+
+```sh
+node apps/node/tools/fuzz/run-fuzz.mjs --seed 20261219 --iterations 1000 --target csexp,scape-container,pal-differential,action-monitor,media-codecs
 ```
 
 Run one target in JSON mode for CI logs or triage:
@@ -143,35 +149,39 @@ node apps/node/tools/fuzz/run-fuzz.mjs --seed 20261220 --iterations 10000
 
 To rotate seeds nightly, pass the UTC date integer (`YYYYMMDD`) or a random 32-bit unsigned integer to `--seed`.
 
-## Discovered edge cases on `origin/main` (`b0678b1`)
+## Discovered edge cases and patch status
 
-The fuzzing suite uncovered 8 genuine bugs across 3 parsers on commit `b0678b1`.
-Each bug stays active in [run-fuzz.mjs](../apps/node/tools/fuzz/run-fuzz.mjs) and appears as an executable `{ todo }` test in [fuzz.test.mjs](../apps/node/tools/fuzz/fuzz.test.mjs).
+The fuzzing suite uncovered 8 genuine bugs across 3 parsers on baseline commit `b0678b1`.
+Findings 1 through 7 are now patched and verified by active passing tests in [fuzz.test.mjs](../apps/node/tools/fuzz/fuzz.test.mjs).
+Finding 8 lives in `packages/protocol` and stays queued for 3-model Triad review as a single `{ todo }` test.
 
-1. **`action-monitor.ts` whitespace-obfuscated URL schemes (High):**
-   `ACTIVE_CONTENT_PATTERNS` checks `/\bjavascript\s*:/i` only.
-   It allows `href="java\tscript:alert(1)"`, `href="java\nscript:alert(1)"`, and `href="j a v a s c r i p t:alert(1)"`.
-   Browsers strip ASCII tabs and newlines inside URLs before scheme dispatch.
-2. **`action-monitor.ts` XML numeric character entities in SVG (High):**
-   `scanActiveContent` runs regex checks without decoding XML character references.
-   It allows `href="&#106;avascript:alert(1)"`, `href="&#x6a;avascript:alert(1)"`, and `href="&#x68;ttps://evil.example/pixel.png"`.
-3. **`action-monitor.ts` XML namespace-prefixed active tags (High):**
-   `ACTIVE_CONTENT_PATTERNS` misses XML namespace prefixes on active elements.
-   It allows `<svg xmlns:s="http://www.w3.org/2000/svg"><s:script>alert(1)</s:script></svg>`, `<svg:foreignObject>`, and `<svg:iframe>`.
-4. **`action-monitor.ts` zero-space CSS `@import` and tab-obfuscated external URLs (Medium):**
-   `EXTERNAL_SVG_URL_PATTERNS` requires whitespace after `@import` and does not strip tabs inside `https://`.
-   It allows `<svg><style>@import"https://evil.example/exfil.css";</style></svg>` and `<svg><image href="ht\ttps://evil.example/exfil.png"/></svg>`.
-5. **`action-monitor.ts` write-then-delete mass-delete bypass (High):**
-   `evaluateActionBatch` tracks `rewrittenEntries` and `deletedExisting` in unordered sets.
-   A batch that writes and then deletes 3 of 5 existing entries passes with `decision: 'allow'`.
-   Then `applyProposedEdits` deletes all 3 entries (60 percent of the Scape).
-6. **`mesh-files.ts` non-finite `NaN` and `±Infinity` STL float poisoning (Medium):**
-   `parseStl` and `readModel` accept `NaN`, `+Infinity`, and `-Infinity` vertex coordinates in binary and ASCII STL files.
-   A single flipped exponent bit poisons `centre`, `radius`, and all output vertices with `NaN` and breaks `encodeBinaryStl`.
-7. **`mesh-files.ts` incomplete ASCII STL facets (Low):**
-   `parseStl` accepts an ASCII STL with 1 or 2 `vertex` lines and returns `indices.length` not divisible by 3.
-   `encodeBinaryStl` rejects that returned `Mesh` with a `RangeError`.
-8. **`sshsig.ts` non-canonical base64 in `readPublicKey` (Low):**
+### Patched findings (1 through 7)
+
+1. **`action-monitor.ts` whitespace-obfuscated URL schemes (High, Patched):**
+   `scanActiveContent` now scans raw text, XML-decoded text, control-stripped text, and whitespace-stripped URL attribute values.
+   It blocks `java\tscript:`, `java\nscript:`, and `j a v a s c r i p t:`.
+2. **`action-monitor.ts` XML numeric character entities in SVG (High, Patched):**
+   `decodeXmlEntities` decodes decimal, hex, and named XML entities for up to 3 passes before active-content and external-URL checks run.
+   It blocks `&#106;avascript:`, `&#x6a;avascript:`, and `&#x68;ttps://evil.example/pixel.png`.
+3. **`action-monitor.ts` XML namespace-prefixed active tags (High, Patched):**
+   `ACTIVE_CONTENT_PATTERNS` matches optional XML namespace prefixes before `script`, `foreignobject`, `iframe`, `object`, `embed`, `applet`, `base`, `meta`, and `link`.
+   It blocks `<s:script>`, `<svg:iframe>`, and `<xhtml:script>`.
+4. **`action-monitor.ts` zero-space CSS `@import` and tab-obfuscated external URLs (Medium, Patched):**
+   `EXTERNAL_SVG_URL_PATTERNS` matches `/@import\s*(?:url\s*\(|["'])/i` and scans control-stripped and whitespace-stripped attribute values.
+   It blocks `@import"https://evil.example/exfil.css"` and `ht\ttps://evil.example/exfil.png`.
+5. **`action-monitor.ts` write-then-delete mass-delete bypass (High, Patched):**
+   `evaluateActionBatch` computes `netDeletedCount` and protected-entry deletions from the sequential post-state `applyProposedEdits(currentTexts, validCalls)`.
+   It blocks batches that write and then delete more than 50 percent of existing entries.
+6. **`mesh-files.ts` non-finite `NaN` and `±Infinity` STL float poisoning (Medium, Patched):**
+   `readModel` validates `Number.isFinite` on every vertex position before computing bounds, center, and scale.
+   It throws an `Error` on `NaN`, `+Infinity`, and `-Infinity` coordinates.
+7. **`mesh-files.ts` incomplete ASCII STL facets (Low, Patched):**
+   `parseStl` requires ASCII STL vertex counts to be divisible by 3 (`corners.length % 9 === 0`).
+   It throws an `Error` on incomplete triangles.
+
+### Open finding queued for 3-model Triad review (8)
+
+8. **`sshsig.ts` non-canonical base64 in `readPublicKey` (Low, Queued for Triad review):**
    `keyBase64` calls lenient `atob` instead of `strictBase64`.
    For padded `sk-ssh-ed25519@openssh.com` keys, `readPublicKey` accepts unpadded base64 (`...cw`) and non-zero trailing bits (`...cx==`).
    Multiple key strings then decode to the same key blob.

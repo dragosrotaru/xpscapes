@@ -217,4 +217,23 @@ describe('readModel with a hostile file', () => {
       failsFast(() => readModel(text(`v 0 0 0\nv 1 0 0\nv 0 1 0\n${face}\n`), 'obj'), /point that it does not have/)
     }
   })
+
+  it('rejects binary and ASCII STL files with NaN or Infinity vertex coordinates', quick, () => {
+    for (const badFloat of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const buffer = new ArrayBuffer(84 + 50)
+      const view = new DataView(buffer)
+      view.setUint32(80, 1, true)
+      ;[badFloat, 0, 0, 1, 0, 0, 0, 1, 0].forEach((value, i) => view.setFloat32(84 + 12 + i * 4, value, true))
+      failsFast(() => readModel(buffer, 'stl'), /non-finite coordinates/)
+    }
+    failsFast(
+      () => readModel(text('solid s\nvertex NaN 0 0\nvertex 1 0 0\nvertex 0 1 0\nendsolid'), 'stl'),
+      /non-finite coordinates/,
+    )
+  })
+
+  it('rejects ASCII STL files with an incomplete triangle (vertex count not divisible by 3)', quick, () => {
+    failsFast(() => readModel(text('solid s\nvertex 0 0 0\nendsolid'), 'stl'), /incomplete triangle/)
+    failsFast(() => readModel(text('solid s\nvertex 0 0 0\nvertex 1 0 0\nendsolid'), 'stl'), /incomplete triangle/)
+  })
 })

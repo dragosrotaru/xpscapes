@@ -396,6 +396,9 @@ function parseStl(buffer: ArrayBuffer): Part[] {
       if (corners.length / 3 >= MAX_VERTICES) throw tooManyPoints()
       corners.push(Number(match[1]), Number(match[2]), Number(match[3]))
     }
+    if (corners.length % 9 !== 0) {
+      throw new Error('The ASCII STL file has an incomplete triangle.')
+    }
     positions = new Float32Array(corners)
   }
   // An STL file has no shared corners, so each triangle is flat.
@@ -513,8 +516,10 @@ export function readModel(buffer: ArrayBuffer, kind: string): Mesh {
   const high = [-Infinity, -Infinity, -Infinity]
   for (const part of parts) {
     for (let i = 0; i < part.positions.length; i++) {
-      low[i % 3] = Math.min(low[i % 3]!, part.positions[i]!)
-      high[i % 3] = Math.max(high[i % 3]!, part.positions[i]!)
+      const value = part.positions[i]!
+      if (!Number.isFinite(value)) throw new Error('The model contains non-finite coordinates.')
+      low[i % 3] = Math.min(low[i % 3]!, value)
+      high[i % 3] = Math.max(high[i % 3]!, value)
     }
   }
   const centre = [0, 1, 2].map((axis) => (low[axis]! + high[axis]!) / 2)
