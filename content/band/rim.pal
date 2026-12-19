@@ -1,0 +1,13 @@
+; Crisp woody rimshot / telegraph pulse giving human pocket groove across all 4 acts
+(rim
+  :when (. . . .  x . . .  . . . x  x . . .
+         . . . .  x . . x  . . . .  x . x .)
+  :accent (. . . .  x . . .  . . . .  x . . .)
+  :in (flood voice seal sea)
+  :tone (clamp (+ 0.36 (* 0.42 control/clarity)) 0.18 0.88)
+  :decay (clamp (+ 0.16 (* 0.26 control/cadence)) 0.08 0.52)
+  :drive (clamp (+ 0.1 (* 0.28 control/warmth)) 0.05 0.48)
+  :hall 0.28
+  :echo (clamp (+ 0.2 (* 0.36 control/cadence)) 0.08 0.68)
+  :pan -0.32
+  :level (clamp (+ 0.2 (* 0.18 control/cadence)) 0.12 0.46))

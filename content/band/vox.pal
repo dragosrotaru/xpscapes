@@ -1,0 +1,19 @@
+; Wordless lyrical human formant voice singing long C Dorian sixth & octave phrases
+(vox
+  :notes (4 . . .  . . . .  . . 2 .  . . . .
+          5 . . .  . . . .  . . 4 .  . . . .
+          7 . . .  . . . .  . . 6 .  . . . .
+          5 . . .  . . . .  . . 4 .  . . . .)
+  :accent (x . . .  . . . .  . . . .  . . . .)
+  :in (voice sea)
+  :octave 0
+  :gate (clamp (+ 5.5 (* 3 control/warmth)) 3 10)
+  :attack (clamp (+ 0.38 (* 0.32 control/warmth)) 0.2 0.8)
+  :tone (clamp (+ 0.12 (* 0.46 control/clarity) (* 0.22 (carrier-wave :length 16))) 0.05 0.88)
+  :decay (clamp (+ 0.52 (* 0.28 control/warmth)) 0.3 0.9)
+  :res (clamp (+ 0.18 (* 0.24 control/clarity)) 0.08 0.55)
+  :hall (clamp (+ 0.68 (* 0.18 control/warmth)) 0.4 0.92)
+  :echo (clamp (+ 0.26 (* 0.24 control/cadence)) 0.12 0.62)
+  :pump 0.26
+  :pan 0.16
+  :level (clamp (+ 0.18 (* 0.12 control/clarity) (* 0.06 control/warmth)) 0.1 0.42))

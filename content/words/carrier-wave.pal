@@ -1,0 +1,4 @@
+(define carrier-wave
+  :length (bars 8)
+  :depth (range 0 0.5 0.36 0.01)
+  (- 0.5 (* depth (cos (* 2 pi (/ bars length))))))

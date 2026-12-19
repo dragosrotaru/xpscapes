@@ -1,0 +1,17 @@
+; Crystalline carrier-beacon chimes marking harmonic landmarks across the 4 acts
+(bell
+  :notes (7 . . .  . . 4 .  . . . .  . 2 . .
+          . . 5 .  . . . .  7 . . .  . . 4 .
+          9 . . .  . . 7 .  . . . .  . 5 . .
+          7 . . .  . . 4 .  . . 2 .  . . . .)
+  :accent (x . . .  . . . .  . . . .  . . . .
+           . . . .  . . . .  x . . .  . . . .)
+  :in (flood seal sea)
+  :octave 0
+  :tone (clamp (+ 0.22 (* 0.56 control/clarity)) 0.1 0.92)
+  :decay (clamp (+ 0.36 (* 0.38 control/warmth) (* 0.14 (carrier-wave :length 8))) 0.2 0.92)
+  :hall (clamp (+ 0.55 (* 0.25 control/warmth)) 0.3 0.88)
+  :echo (clamp (+ 0.3 (* 0.38 control/cadence)) 0.12 0.78)
+  :pump 0.18
+  :pan (* 0.48 (sin (* 0.25 pi bars)))
+  :level (clamp (+ 0.14 (* 0.12 control/clarity) (* 0.08 control/cadence)) 0.08 0.4))

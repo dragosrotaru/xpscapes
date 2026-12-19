@@ -1,0 +1,20 @@
+; Intimate electric piano voicing warm C Dorian 7th chords with human syncopation
+(rhodes
+  :notes (0 . . .  . . 0 .  . . . .  . . 2 .
+          3 . . .  . . 3 .  . . . .  . . 4 .
+          6 . . .  . . 6 .  . . . .  . . 5 .
+          4 . . .  . . 4 .  . . . .  . . 2 .)
+  :accent (x . . .  . . . .  . . . .  . . . .
+           x . . .  . . . .  . . . .  . . . .)
+  :chord (0 2 4 6)
+  :in (flood voice seal sea)
+  :octave 0
+  :gate (clamp (+ 2.4 (* 2.8 control/warmth) (* 1.2 (carrier-wave :length 8))) 1 8)
+  :tone (clamp (+ 0.22 (* 0.52 control/clarity) (* 0.16 (carrier-wave :length 16))) 0.1 0.92)
+  :decay (clamp (+ 0.42 (* 0.34 control/warmth)) 0.2 0.9)
+  :drive (clamp (+ 0.12 (* 0.34 control/warmth)) 0.05 0.6)
+  :hall (clamp (+ 0.38 (* 0.24 control/warmth)) 0.2 0.78)
+  :echo (clamp (+ 0.18 (* 0.26 control/cadence)) 0.08 0.58)
+  :pump 0.24
+  :pan -0.24
+  :level (clamp (+ 0.3 (* 0.12 control/warmth) (* 0.08 control/clarity)) 0.2 0.58))

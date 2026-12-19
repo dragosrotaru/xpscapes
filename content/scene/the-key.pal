@@ -1,0 +1,89 @@
+; Act III: The Key — Geometric cryptographic seal with kaleid lock tumblers turning via ease & quant
+(stack
+  (shade (+ 0.015 (* 0.06 control/warmth (exp (* -1.4 r)))))
+  ; Stepped yet fluid kaleidoscopic lock tumbler mechanism
+  (fade
+    (+ 0.55 (* 0.45 control/clarity))
+    (kaleid
+      (+ 6 (* 6 (quant (+ 0.25 (* 0.75 (carrier-wave :length 16))) 2)))
+      (rotate
+        (+
+          (* 0.5 pi (quant (* 0.25 bars) 4))
+          (* 0.25 pi (ease (fract (* (+ 0.25 (* 0.5 control/cadence)) bars)))))
+        (stack
+          (fade
+            (fill (sd-box (- x 0.34) y (+ 0.07 (* 0.03 control/warmth)) (+ 0.14 (* 0.04 (ease lyre)))) 0.008)
+            (shade (+ 0.24 (* 0.26 control/clarity) (* 0.16 mid))))
+          (light
+            (*
+              (+ 0.32 (* 0.45 control/clarity) (* 0.25 high))
+              (stroke
+                (sd-box (- x 0.34) y (+ 0.07 (* 0.03 control/warmth)) (+ 0.14 (* 0.04 (ease lyre))))
+                (remap control/clarity 0 1 0.02 0.006))))
+          (light
+            (*
+              (+ 0.25 (* 0.42 control/clarity))
+              (stroke (sd-seg x y 0.16 0 (+ 0.56 (* 0.08 (ease kick))) 0) 0.007)))))))
+  ; Precision nested cryptographic seal geometry (sd-ring + sd-box + keyway crosshairs)
+  (light
+    (*
+      (+ 0.32 (* 0.52 control/clarity) (* 0.28 (ease kick)))
+      (stroke (sd-ring x y (+ 0.56 (* 0.03 (ease lyre))) 0.006) (remap control/clarity 0 1 0.022 0.007))))
+  (light
+    (*
+      (+ 0.24 (* 0.44 control/clarity) (* 0.24 mid))
+      (stroke (sd-ring x y 0.38 0.004) (remap control/clarity 0 1 0.02 0.007))))
+  (rotate
+    (* 0.25 pi (ease (fract (* 0.25 bars))))
+    (light
+      (*
+        (+ 0.28 (* 0.48 control/clarity) (* 0.3 (ease lyre)))
+        (stroke (sd-box x y 0.27 0.27) (remap control/clarity 0 1 0.022 0.008)))))
+  (light
+    (*
+      (+ 0.2 (* 0.38 control/warmth))
+      (+
+        (stroke (sd-seg x y -0.68 0 -0.44 0) 0.007)
+        (stroke (sd-seg x y 0.44 0 0.68 0) 0.007)
+        (stroke (sd-seg x y 0 -0.68 0 -0.44) 0.007)
+        (stroke (sd-seg x y 0 0.44 0 0.68) 0.007))))
+  (fade
+    (fill (sd-circle x y (+ 0.045 (* 0.02 (ease kick)))) 0.008)
+    (shade (+ 0.72 (* 0.24 control/warmth))))
+  ; Verification phrase progress bar
+  (light (* (+ 0.24 (* 0.34 control/clarity)) (stroke (sd-box x (+ y 0.6) 0.58 0.016) 0.006)))
+  (fade
+    (*
+      (fill (sd-box x (+ y 0.6) 0.57 0.01) 0.004)
+      (< x (remap (mod bars 16) 0 16 -0.57 0.57)))
+    (shade (+ 0.68 (* 0.26 control/clarity))))
+  ; Signal-verification typography (8 text slots <= 12, scaled by control/captions)
+  (fade
+    control/captions
+    (stack
+      (move -0.34 0.78 (text "ACT III · THE KEY" :size 0.068 :align -1 :weight 700 :mono 1 :box 0.78))
+      (move 0.34 0.78 (text "BAR {}" :value (+ 1 (floor bars)) :digits 0 :size 0.068 :align 1 :weight 700 :mono 1 :box 0.78))
+      (move
+        0
+        0.44
+        (text "SIGNED BY A HUMAN" :size 0.132 :align 0 :weight 800 :tint (+ 0.22 (* 0.54 control/clarity) (* 0.2 (ease kick))) :box 0.64))
+      (fade
+        (mix 0.4 1 (ease (smoothstep 1 4 (mod bars 16))))
+        (move -0.32 0.02 (text "ZERO GATEKEEPERS" :size 0.074 :align -1 :weight 700 :mono 1 :box 0.8)))
+      (fade
+        (mix 0.4 1 (ease (smoothstep 5 8 (mod bars 16))))
+        (move 0.32 0.02 (text "ONE COPY · FOREVER" :size 0.074 :align 1 :weight 700 :mono 1 :box 0.8)))
+      (fade
+        (mix 0.34 1 (ease (smoothstep 7 11 (mod bars 16))))
+        (move
+          0
+          -0.36
+          (text "KEEP THE KEYS TO THE ROOMS\nWHERE WE MEET" :size 0.066 :align 0 :weight 600 :box 0.8)))
+      (move
+        -0.34
+        -0.78
+        (text "CLARITY {}%" :value (* 100 control/clarity) :digits 0 :size 0.066 :align -1 :weight 600 :mono 1 :box 0.74))
+      (move
+        0.34
+        -0.78
+        (text "SIGNAL {} BPM" :value tempo :digits 0 :size 0.066 :align 1 :weight 600 :mono 1 :box 0.74)))))

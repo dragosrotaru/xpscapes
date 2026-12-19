@@ -1,0 +1,12 @@
+; Gossamer brushed hi-hat shimmer modulated by cadence and clarity
+(hat
+  :when (. . x .  . . x .  . x x .  . . x .
+         . . x .  . x x .  . . x .  . x . x)
+  :accent (. . x .  . . . .  . . x .  . . . .)
+  :in (flood voice seal sea)
+  :tone (clamp (+ 0.32 (* 0.48 control/clarity)) 0.15 0.9)
+  :decay (clamp (+ 0.08 (* 0.24 control/cadence) (* 0.1 control/warmth)) 0.04 0.52)
+  :hall 0.22
+  :echo (clamp (+ 0.14 (* 0.24 control/cadence)) 0.05 0.48)
+  :pan 0.34
+  :level (clamp (+ 0.16 (* 0.18 control/cadence)) 0.1 0.4))

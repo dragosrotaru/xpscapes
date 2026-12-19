@@ -1,0 +1,90 @@
+; Act II: Human Voice — Concentric acoustic resonance rings & smin harmonic interference
+(stack
+  (shade (+ 0.02 (* 0.09 control/warmth (exp (* -1.15 r)))))
+  (bright (+ 0.26 (* 0.46 control/warmth)) (mist (+ 0.2 (* 0.34 control/warmth))))
+  ; Dual acoustic vocal lobes fusing via smin in time with rhodes, vox, and pad harmonics
+  (fade
+    (fill
+      (smin
+        (sd-circle
+          (- x (* (+ 0.16 (* 0.14 control/cadence)) (cos (* 0.45 time))))
+          (- y (* 0.08 (sin (* 0.35 time))))
+          (+ 0.24 (* 0.09 (ease lyre)) (* 0.07 (carrier-wave :length 8))))
+        (sd-circle
+          (+ x (* (+ 0.16 (* 0.14 control/cadence)) (cos (* 0.45 time))))
+          (+ y (* 0.08 (sin (* 0.35 time))))
+          (+ 0.22 (* 0.08 mid) (* 0.06 control/warmth)))
+        (+ 0.14 (* 0.16 control/warmth)))
+      0.08)
+    (shade (+ 0.22 (* 0.32 control/warmth) (* 0.2 (ease lyre)))))
+  ; Crisp harmonic interference contour around the fused acoustic lobes
+  (light
+    (*
+      (+ 0.28 (* 0.48 control/clarity) (* 0.38 (ease lyre)))
+      (stroke
+        (smin
+          (sd-circle
+            (- x (* (+ 0.16 (* 0.14 control/cadence)) (cos (* 0.45 time))))
+            (- y (* 0.08 (sin (* 0.35 time))))
+            (+ 0.24 (* 0.09 (ease lyre)) (* 0.07 (carrier-wave :length 8))))
+          (sd-circle
+            (+ x (* (+ 0.16 (* 0.14 control/cadence)) (cos (* 0.45 time))))
+            (+ y (* 0.08 (sin (* 0.35 time))))
+            (+ 0.22 (* 0.08 mid) (* 0.06 control/warmth)))
+          (+ 0.14 (* 0.16 control/warmth)))
+        (remap control/clarity 0 1 0.026 0.008))))
+  ; Concentric oscilloscope resonance rings synchronized to chord swell and pulse
+  (light
+    (*
+      (+ 0.22 (* 0.44 control/clarity) (* 0.36 (ease lyre)))
+      (stroke
+        (sd-ring x y (+ 0.34 (* 0.05 (sin (* 0.5 pi bars))) (* 0.04 mid)) 0.003)
+        (remap control/clarity 0 1 0.024 0.007))))
+  (light
+    (*
+      (+ 0.18 (* 0.38 control/clarity) (* 0.32 low))
+      (stroke
+        (sd-ring x y (+ 0.52 (* 0.06 (carrier-wave :length 8))) 0.004)
+        (remap control/clarity 0 1 0.026 0.008))))
+  (light
+    (*
+      (+ 0.14 (* 0.32 control/clarity) (* 0.38 (ease kick)))
+      (- 1 (ease-out (sawtooth (* 0.5 beat)) 2))
+      (stroke
+        (sd-ring x y (remap (ease-out (sawtooth (* 0.5 beat)) 2) 0 1 0.18 0.88) 0.004)
+        (remap control/clarity 0 1 0.028 0.009))))
+  ; Standing-wave horizontal axis line
+  (light
+    (*
+      (+ 0.16 (* 0.3 control/warmth) (* 0.22 mid))
+      (stroke (sd-seg x y -1.12 0 1.12 0) 0.006)))
+  ; Timed poetic manifesto cards (8 text slots <= 12, scaled by control/captions)
+  (fade
+    control/captions
+    (stack
+      (move -0.34 0.78 (text "ACT II · HUMAN VOICE" :size 0.068 :align -1 :weight 700 :mono 1 :box 0.78))
+      (move 0.34 0.78 (text "BAR {}" :value (+ 1 (floor bars)) :digits 0 :size 0.068 :align 1 :weight 700 :mono 1 :box 0.78))
+      (move
+        0
+        0.38
+        (text "ART WILL BE SUBVERSIVE AGAIN" :size 0.112 :align 0 :weight 800 :tint (+ 0.22 (* 0.5 control/warmth) (* 0.22 (ease lyre))) :box 0.56))
+      (fade
+        (mix 0.36 1 (ease (smoothstep 1 4 (mod bars 16))))
+        (move -0.3 -0.02 (text "KEEP YOUR WORK" :size 0.08 :align -1 :weight 700 :mono 1 :box 0.78)))
+      (fade
+        (mix 0.36 1 (ease (smoothstep 5 8 (mod bars 16))))
+        (move 0.3 -0.02 (text "PASS IT ON" :size 0.08 :align 1 :weight 700 :mono 1 :box 0.78)))
+      (fade
+        (mix 0.32 1 (ease (smoothstep 8 12 (mod bars 16))))
+        (move
+          0
+          -0.4
+          (text "A COPY OF A VOICE\nGIVES NO RIGHT TO SPEAK FOR THEM" :size 0.066 :align 0 :weight 600 :box 0.8)))
+      (move
+        -0.34
+        -0.78
+        (text "WARMTH {}%" :value (* 100 control/warmth) :digits 0 :size 0.066 :align -1 :weight 600 :mono 1 :box 0.74))
+      (move
+        0.34
+        -0.78
+        (text "CADENCE {}%" :value (* 100 control/cadence) :digits 0 :size 0.066 :align 1 :weight 600 :mono 1 :box 0.74)))))

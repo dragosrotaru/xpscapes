@@ -1,0 +1,20 @@
+; Signal Ark — Main broadcast & editorial viewport
+; Renders the active scene with a delicate perimeter carrier hairline and subtle analog edge glow.
+(stack
+  scene
+  (light
+    (*
+      (+ 0.08 (* 0.14 control/clarity) (* 0.16 (ease lyre)) (* 0.25 rise) (* 0.35 drop))
+      (stroke (sd-box x y 1.56 0.92) (+ 0.004 (* 0.004 (- 1 control/clarity))))))
+  (light
+    (*
+      (+ 0.12 (* 0.18 control/warmth) (* 0.22 (carrier-wave :length 8)))
+      (+
+        (stroke (sd-seg x y -1.56 0.84 -1.56 0.92) 0.008)
+        (stroke (sd-seg x y -1.56 0.92 -1.46 0.92) 0.008)
+        (stroke (sd-seg x y 1.56 0.84 1.56 0.92) 0.008)
+        (stroke (sd-seg x y 1.46 0.92 1.56 0.92) 0.008)
+        (stroke (sd-seg x y -1.56 -0.84 -1.56 -0.92) 0.008)
+        (stroke (sd-seg x y -1.56 -0.92 -1.46 -0.92) 0.008)
+        (stroke (sd-seg x y 1.56 -0.84 1.56 -0.92) 0.008)
+        (stroke (sd-seg x y 1.46 -0.92 1.56 -0.92) 0.008)))))

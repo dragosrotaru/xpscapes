@@ -1,0 +1,18 @@
+; Wide breathing Dorian harmonic bed blooming slowly with clarity and carrier-wave
+(pad
+  :notes (0 . . .  . . . .  . . . .  . . . .
+          3 . . .  . . . .  . . . .  . . . .
+          6 . . .  . . . .  . . . .  . . . .
+          4 . . .  . . . .  . . . .  . . . .)
+  :chord (0 2 4 6)
+  :in (flood voice seal sea)
+  :octave 0
+  :gate 14
+  :attack (clamp (+ 0.32 (* 0.38 control/warmth)) 0.15 0.85)
+  :tone (clamp (+ 0.16 (* 0.44 control/clarity) (* 0.24 (carrier-wave :length 8))) 0.08 0.9)
+  :decay (clamp (+ 0.48 (* 0.32 control/warmth)) 0.25 0.92)
+  :res (clamp (+ 0.12 (* 0.24 control/clarity)) 0.05 0.48)
+  :hall (clamp (+ 0.62 (* 0.22 control/warmth)) 0.35 0.9)
+  :echo 0.22
+  :pump 0.32
+  :level (clamp (+ 0.22 (* 0.12 control/warmth)) 0.14 0.42))

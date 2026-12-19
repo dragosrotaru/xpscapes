@@ -1,0 +1,66 @@
+; Act IV: Open Sea — Serene wide horizon with beacon, mist, gentle rings & 8-card finale editorial spread
+(stack
+  ; Twilight cobalt horizon gradient (strictly ascending smoothstep edges for WebGPU WGSL)
+  (shade (+ 0.02 (* 0.16 (- 1 (smoothstep -0.35 0.85 y))) (* 0.06 control/warmth)))
+  ; Luminous horizon beacon fused softly into the sea glow
+  (fade
+    (fill
+      (smin
+        (sd-circle x (- y 0.04) (+ 0.24 (* 0.045 (carrier-wave :length 8)) (* 0.025 (ease lyre))))
+        (sd-seg x y -1.5 -0.06 1.5 -0.06)
+        0.16)
+      0.1)
+    (shade (+ 0.34 (* 0.32 control/warmth) (* 0.22 (carrier-wave :length 16)))))
+  (light
+    (*
+      (+ 0.28 (* 0.45 control/clarity) (* 0.26 (ease lyre)))
+      (stroke
+        (sd-circle x (- y 0.04) (+ 0.24 (* 0.045 (carrier-wave :length 8)) (* 0.025 (ease lyre))))
+        (remap control/clarity 0 1 0.028 0.009))))
+  ; Gentle radiating broadcast rings & luminous sea mist
+  (rings
+    :speed (+ 0.06 (* 0.24 control/cadence))
+    :glow (+ 0.22 (* 0.42 control/clarity) (* 0.18 control/warmth)))
+  (bright (+ 0.28 (* 0.42 control/warmth)) (mist (+ 0.26 (* 0.38 control/warmth))))
+  ; Calm wide horizon line and reflected acoustic ripples across the open water
+  (light
+    (*
+      (+ 0.34 (* 0.46 control/clarity))
+      (stroke (sd-seg x y -1.68 -0.06 1.68 -0.06) 0.007)))
+  (light
+    (*
+      (+ 0.2 (* 0.32 control/warmth) (* 0.2 mid))
+      (+
+        (stroke (sd-seg x y (- -0.78 (* 0.12 (sin (* 0.4 time)))) -0.18 (+ 0.78 (* 0.12 (sin (* 0.4 time)))) -0.18) 0.006)
+        (stroke (sd-seg x y (- -0.56 (* 0.1 (cos (* 0.35 time)))) -0.3 (+ 0.56 (* 0.1 (cos (* 0.35 time)))) -0.3) 0.006)
+        (stroke (sd-seg x y (- -0.36 (* 0.08 (sin (* 0.5 time)))) -0.42 (+ 0.36 (* 0.08 (sin (* 0.5 time)))) -0.42) 0.006))))
+  ; Finale 8-card editorial spread (8 text slots <= 12, scaled by control/captions)
+  (fade
+    control/captions
+    (stack
+      (move -0.34 0.78 (text "ACT IV · OPEN SEA" :size 0.068 :align -1 :weight 700 :mono 1 :box 0.76))
+      (move 0.34 0.78 (text "BAR {} / 64" :value (+ 1 (mod (floor bars) 64)) :digits 0 :size 0.068 :align 1 :weight 700 :mono 1 :box 0.76))
+      (fade
+        (mix 0.48 1 (ease (smoothstep 0 3 (mod bars 16))))
+        (move 0 0.48 (text "AN ENDLESS SEA OF CONVERSATIONS" :size 0.082 :align 0 :weight 700 :mono 1 :box 0.78)))
+      (move
+        0
+        0.18
+        (text "ARTIST AND AUDIENCE BECOME ONE" :size 0.106 :align 0 :weight 800 :tint (+ 0.24 (* 0.46 control/clarity) (* 0.22 (ease lyre))) :box 0.58))
+      (fade
+        (mix 0.44 1 (ease (smoothstep 3 7 (mod bars 16))))
+        (move 0 -0.16 (text "THE VALUE IS THE EXPERIENCE ITSELF" :size 0.072 :align 0 :weight 600 :box 0.76)))
+      (fade
+        (mix 0.52 1 (ease (smoothstep 6 10 (mod bars 16))))
+        (move
+          0
+          -0.44
+          (text "BUILD YOUR ARK" :size 0.114 :align 0 :weight 800 :mono 1 :tint (+ 0.28 (* 0.52 control/warmth)) :box 0.8)))
+      (move
+        -0.34
+        -0.78
+        (text "CLARITY {}%" :value (* 100 control/clarity) :digits 0 :size 0.066 :align -1 :weight 600 :mono 1 :box 0.74))
+      (move
+        0.34
+        -0.78
+        (text "WARMTH {}%" :value (* 100 control/warmth) :digits 0 :size 0.066 :align 1 :weight 600 :mono 1 :box 0.74)))))

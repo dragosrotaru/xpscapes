@@ -1,0 +1,15 @@
+; Resonant pitched floor-tom dialogue answering the rimshot in Acts II and III
+(tom
+  :notes (. . . .  . . . .  . . 4 .  . . 2 .
+          . . . .  . . 5 .  . . 3 .  . 2 . 0)
+  :accent (. . . .  . . . .  . . x .  . . . .
+           . . . .  . . x .  . . . .  . x . .)
+  :in (voice seal)
+  :octave -1
+  :tone (clamp (+ 0.22 (* 0.36 control/clarity)) 0.1 0.72)
+  :decay (clamp (+ 0.34 (* 0.36 control/warmth)) 0.18 0.82)
+  :drive (clamp (+ 0.14 (* 0.34 control/warmth)) 0.06 0.58)
+  :hall 0.36
+  :echo (clamp (+ 0.14 (* 0.22 control/cadence)) 0.06 0.48)
+  :pan 0.24
+  :level (clamp (+ 0.22 (* 0.14 control/warmth) (* 0.1 control/cadence)) 0.14 0.5))

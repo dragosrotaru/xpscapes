@@ -1,0 +1,1 @@
+(clamp (+ 0.24 (* 0.28 control/cadence)) 0.1 0.7)

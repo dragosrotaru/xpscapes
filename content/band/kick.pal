@@ -1,0 +1,10 @@
+; Understated organic downtempo heartbeat kick at 96 BPM
+(kick
+  :when (x . . .  . . . .  . . x .  . . . .
+         x . . .  . . . x  . . x .  . . . .)
+  :accent (x . . .  . . . .  . . . .  . . . .)
+  :in (voice seal sea)
+  :tone (clamp (+ 0.14 (* 0.22 control/clarity)) 0.06 0.45)
+  :decay (clamp (+ 0.26 (* 0.3 control/warmth)) 0.14 0.68)
+  :drive (clamp (+ 0.12 (* 0.28 control/warmth)) 0.05 0.52)
+  :level (clamp (+ 0.44 (* 0.16 control/warmth) (* 0.08 control/cadence)) 0.3 0.72))

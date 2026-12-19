@@ -1,0 +1,81 @@
+; Act I: The Flood — Turbulent synthetic noise pierced by one clean vertical carrier beam
+(stack
+  (shade (+ 0.015 (* 0.07 control/warmth (exp (* -1.4 r)))))
+  ; Synthetic slop-flood static field: recedes as control/clarity focuses the carrier
+  (fade
+    (*
+      (+ 0.18 (* 0.72 (- 1 control/clarity)))
+      (smoothstep 0.06 0.42 (abs x)))
+    (warp
+      (+ 0.35 (* 0.75 (- 1 control/clarity)) (* 0.25 control/cadence))
+      (stack
+        (shade
+          (*
+            (+ 0.24 (* 0.32 high))
+            (noise
+              (+ (* x 9) (* 0.7 time (+ 0.4 control/cadence)))
+              (+ (* y 16) (* -1.1 time)))))
+        (bright (+ 0.3 (* 0.4 (- 1 control/clarity))) (steam (+ 0.28 (* 0.55 (- 1 control/clarity))))))))
+  ; Horizontal interference scanlines damped along the clean central corridor
+  (light
+    (*
+      (+ 0.08 (* 0.28 (- 1 control/clarity)) (* 0.18 hat))
+      (smoothstep 0.04 0.35 (abs x))
+      (smoothstep 0.74 0.96 (noise (* x 5) (+ (* y 34) (* 1.6 time))))))
+  ; Warm ambient phosphor mist under the carrier
+  (bright (+ 0.22 (* 0.48 control/warmth)) (mist (+ 0.16 (* 0.34 control/warmth))))
+  ; Clean vertical carrier beam (sd-seg) cutting straight through the static
+  (fade
+    (fill
+      (sd-seg x y 0 -0.94 0 0.94)
+      (+ 0.018 (* 0.06 (- 1 control/clarity)) (* 0.025 control/warmth)))
+    (shade (+ 0.52 (* 0.36 control/clarity) (* 0.12 (carrier-wave :length 8)))))
+  (light
+    (*
+      (+ 0.45 (* 0.75 control/clarity) (* 0.35 (ease lyre)) (* 0.25 (carrier-wave :length 4)))
+      (stroke (sd-seg x y 0 -0.94 0 0.94) (remap control/clarity 0 1 0.036 0.008))))
+  ; Calibration ticks and harmonic carrier rings radiating from the vertical spine
+  (light
+    (*
+      (+ 0.16 (* 0.34 control/clarity))
+      (+
+        (stroke (sd-seg x y -0.18 0.32 0.18 0.32) 0.006)
+        (stroke (sd-seg x y -0.24 0 0.24 0) 0.007)
+        (stroke (sd-seg x y -0.18 -0.32 0.18 -0.32) 0.006))))
+  (light
+    (*
+      (+ 0.18 (* 0.52 control/clarity) (* 0.35 (ease lyre)))
+      (- 1 (ease-out (sawtooth (* 0.5 beat)) 2))
+      (stroke
+        (sd-ring x y (remap (ease-out (sawtooth (* 0.5 beat)) 2) 0 1 0.06 0.76) 0.004)
+        (remap control/clarity 0 1 0.026 0.009))))
+  (fade
+    (fill (sd-circle x y (+ 0.028 (* 0.018 (carrier-wave :length 4)) (* 0.018 (ease lyre)))) 0.012)
+    (shade (+ 0.78 (* 0.2 control/warmth))))
+  ; Editorial manifesto typography (8 text slots <= 12, scaled by control/captions)
+  (fade
+    control/captions
+    (stack
+      (move -0.34 0.78 (text "ACT I · THE FLOOD" :size 0.068 :align -1 :weight 700 :mono 1 :box 0.78))
+      (move 0.34 0.78 (text "BAR {}" :value (+ 1 (floor bars)) :digits 0 :size 0.068 :align 1 :weight 700 :mono 1 :box 0.78))
+      (fade
+        (mix 0.42 1 (ease (smoothstep 0 3 (mod bars 16))))
+        (move 0 0.46 (text "THE SLOP FLOOD IS COMING" :size 0.084 :align 0 :weight 700 :mono 1 :box 0.8)))
+      (move
+        0
+        0.14
+        (text "SIGNAL ARK" :size 0.19 :align 0 :weight 800 :tint (+ 0.24 (* 0.54 control/warmth) (* 0.18 (ease lyre)))))
+      (fade
+        (mix 0.45 1 (carrier-wave :length 4))
+        (move 0 -0.18 (text "WHO IS SPEAKING?" :size 0.094 :align 0 :weight 600 :box 0.74)))
+      (fade
+        (mix 0.28 1 (ease (smoothstep 6 10 (mod bars 16))))
+        (move 0 -0.44 (text "DID YOU BUILD YOUR ARK?" :size 0.072 :align 0 :weight 600 :mono 1 :box 0.76)))
+      (move
+        -0.34
+        -0.78
+        (text "CARRIER {}%" :value (* 100 control/clarity) :digits 0 :size 0.066 :align -1 :weight 600 :mono 1 :box 0.74))
+      (move
+        0.34
+        -0.78
+        (text "STATIC {}%" :value (* 100 (- 1 control/clarity)) :digits 0 :size 0.066 :align 1 :weight 600 :mono 1 :box 0.74)))))

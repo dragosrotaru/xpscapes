@@ -1,0 +1,55 @@
+; Signal Ark — Ambient ceiling / wall projection (0 text layers, 0 texture slots)
+; Pure meditative harmonic carrier waves breathing with clarity, warmth, and cadence.
+(stack
+  (shade (+ 0.015 (* 0.06 control/warmth (exp (* -1.1 r)))))
+  (hue
+    (* 0.018 (sin (* 0.25 time)))
+    (warp
+      (+ 0.08 (* 0.24 (- 1 control/clarity)) (* 0.14 control/warmth))
+      (stack
+        (fade
+          (fill
+            (smin
+              (sd-circle
+                (- x (* 0.28 (cos (* (+ 0.14 (* 0.22 control/cadence)) time))))
+                (- y (* 0.22 (sin (* (+ 0.12 (* 0.18 control/cadence)) time))))
+                (+ 0.32 (* 0.14 (carrier-wave :length 8)) (* 0.08 low)))
+              (sd-circle
+                (+ x (* 0.28 (sin (* (+ 0.11 (* 0.2 control/cadence)) time))))
+                (+ y (* 0.22 (cos (* (+ 0.15 (* 0.16 control/cadence)) time))))
+                (+ 0.28 (* 0.12 (ease lyre)) (* 0.08 control/warmth)))
+              0.38)
+            0.24)
+          (shade (+ 0.18 (* 0.28 control/warmth) (* 0.22 (carrier-wave :length 16)))))
+        (bright (+ 0.28 (* 0.38 control/warmth)) (mist (+ 0.22 (* 0.36 control/warmth)))))))
+  (rings
+    :speed (+ 0.08 (* 0.28 control/cadence))
+    :glow (+ 0.22 (* 0.42 control/clarity) (* 0.22 control/warmth)))
+  (light
+    (*
+      (+ 0.18 (* 0.42 control/clarity) (* 0.38 (ease lyre)))
+      (stroke
+        (sd-ring x y (+ 0.36 (* 0.12 (carrier-wave :length 8))) 0.004)
+        (remap control/clarity 0 1 0.026 0.008))))
+  (light
+    (*
+      (+ 0.16 (* 0.48 control/clarity) (* 0.42 (ease kick)))
+      (- 1 (ease-out (sawtooth (* 0.5 beat)) 2))
+      (stroke
+        (sd-ring x y (remap (ease-out (sawtooth (* 0.5 beat)) 2) 0 1 0.12 1.05) 0.005)
+        (remap control/clarity 0 1 0.03 0.01))))
+  (light
+    (*
+      (+ 0.14 (* 0.26 control/clarity))
+      (stroke (sd-ring x y (+ 0.74 (* 0.08 (carrier-wave :length 16))) 0.003) 0.012)))
+  (light
+    (*
+      (+ 0.18 (* 0.35 control/clarity) (* 0.25 (ease mid)))
+      (stroke (sd-seg x y -0.92 0 0.92 0) 0.006)))
+  (light
+    (*
+      (+ 0.18 (* 0.35 control/clarity) (* 0.25 (ease low)))
+      (stroke (sd-seg x y 0 -0.92 0 0.92) 0.006)))
+  (fade
+    (fill (sd-circle x y (+ 0.035 (* 0.03 (carrier-wave :length 4)) (* 0.025 (ease lyre)))) 0.016)
+    (shade (+ 0.72 (* 0.24 control/warmth)))))

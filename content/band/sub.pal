@@ -1,0 +1,13 @@
+; Warm grounded C Dorian sub-bass following the 4-bar modal progression (Cm7 -> F7 -> Bbmaj7 -> Gm7)
+(sub
+  :notes (0 . . .  . . . .  . . 0 .  . . . .
+          3 . . .  . . . .  . . 3 .  . . 2 .
+          6 . . .  . . . .  . . 6 .  . . . .
+          4 . . .  . . . .  . . 4 .  . . 2 .)
+  :accent (x . . .  . . . .  . . . .  . . . .)
+  :in (flood voice seal sea)
+  :octave 1
+  :gate (clamp (+ 3.2 (* 3.6 control/warmth) (* 1.6 (carrier-wave :length 8))) 1.5 10)
+  :drive (clamp (+ 0.08 (* 0.34 control/warmth)) 0.02 0.55)
+  :pump 0.38
+  :level (clamp (+ 0.34 (* 0.16 control/warmth)) 0.2 0.6))

@@ -1,0 +1,1 @@
+(clamp (+ 0.48 (* 0.44 control/clarity) (* 0.08 (carrier-wave :length 16))) 0.2 1)
