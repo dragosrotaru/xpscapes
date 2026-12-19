@@ -6,6 +6,28 @@
 import type { Voice, VoiceSpec, Kit } from '../../scape-core/src/modules/scape/_domain/plugins.ts'
 
 const hz = (midi: number): number => 440 * 2 ** ((midi - 69) / 12)
+const finite = (value: number, fallback: number): number => (Number.isFinite(value) ? value : fallback)
+const clamp01 = (value: number): number => Math.min(1, Math.max(0, finite(value, 0)))
+const safeHz = (midi: number): number => Math.min(18000, Math.max(20, hz(finite(midi, 60))))
+
+function cleanupOnEnd(trigger: AudioScheduledSourceNode, nodes: readonly AudioNode[]): void {
+  if (typeof trigger.addEventListener !== 'function') return
+  trigger.addEventListener(
+    'ended',
+    () => {
+      for (const node of nodes) {
+        if (typeof node.disconnect === 'function') {
+          try {
+            node.disconnect()
+          } catch {
+            /* Ignore already-disconnected nodes. */
+          }
+        }
+      }
+    },
+    { once: true },
+  )
+}
 
 const curves = new Map<number, Float32Array<ArrayBuffer>>()
 /** A curve that makes a sound rougher: more `amount` gives more new overtones. */
@@ -743,6 +765,211 @@ const tom: Voice = (ctx, out, time, note, kit) => {
   }
 }
 
+/**
+ * Brass stab: detuned dual-saw voice with lip-attack filter swell and subtle pitch settling. Supports `:chord`.
+ */
+const brass: Voice = (ctx, out, time, note) => {
+  const start = Math.max(0, finite(time, 0))
+  const tone = clamp01(note.tone)
+  const decay = clamp01(note.decay)
+  const res = clamp01(note.res)
+  const hold = Math.max(0.015, Math.max(0.01, finite(note.stepSeconds, 0.125)) * Math.max(0.05, finite(note.gate, 1)))
+  const attackTime = 0.022 + (1 - tone) * 0.038
+  const sustainEnd = Math.max(hold, attackTime)
+  const release = 0.07 + decay * 0.55
+  const end = start + sustainEnd + release
+  const peak = note.accent ? 0.92 : 0.76
+  const baseCutoff = 260 + tone ** 2 * 1800
+  const peakCutoff = Math.min(16000, baseCutoff * (note.accent ? 5.2 : 3.6))
+  const sustainCutoff = Math.max(220, Math.min(peakCutoff, baseCutoff * 2.1))
+  const lowpass = filter(ctx, 'lowpass', baseCutoff, 0.85 + res * 6.5)
+  lowpass.frequency.setValueAtTime(baseCutoff, start)
+  lowpass.frequency.exponentialRampToValueAtTime(peakCutoff, start + attackTime + 0.025)
+  lowpass.frequency.exponentialRampToValueAtTime(sustainCutoff, start + Math.max(hold, attackTime + 0.08))
+  const amp = ctx.createGain()
+  amp.gain.setValueAtTime(0, start)
+  amp.gain.linearRampToValueAtTime(peak, start + attackTime)
+  if (sustainEnd > attackTime + 0.001) {
+    amp.gain.linearRampToValueAtTime(peak * 0.88, start + sustainEnd)
+  }
+  amp.gain.exponentialRampToValueAtTime(0.001, end)
+  lowpass.connect(amp).connect(out)
+  const sides = [-0.45, 0.45].map((pan) => {
+    const node = ctx.createStereoPanner()
+    node.pan.value = pan
+    node.connect(lowpass)
+    return node
+  })
+  const nodes: AudioNode[] = [lowpass, amp, ...sides]
+  const notes = note.chord.length > 0 ? note.chord : [0]
+  const each = 0.55 / Math.sqrt(notes.length)
+  const baseMidi = finite(note.midi, 48)
+  let lastOsc: OscillatorNode | undefined
+  for (const offset of notes) {
+    const f = safeHz(baseMidi + finite(offset, 0))
+    for (const [cents, side] of [
+      [-10, 0],
+      [10, 1],
+    ] as const) {
+      const osc = ctx.createOscillator()
+      osc.type = 'sawtooth'
+      osc.frequency.setValueAtTime(Math.max(20, f * 0.985), start)
+      osc.frequency.exponentialRampToValueAtTime(f, start + 0.028)
+      osc.detune.value = cents
+      const part = ctx.createGain()
+      part.gain.value = each * 0.5
+      osc.connect(part).connect(sides[side]!)
+      osc.start(start)
+      osc.stop(end + 0.02)
+      nodes.push(osc, part)
+      lastOsc = osc
+    }
+  }
+  if (lastOsc) cleanupOnEnd(lastOsc, nodes)
+}
+
+/**
+ * Marimba: tuned wooden bar with sine fundamental, 4th harmonic overtone, and crisp mallet click. Supports `:chord`.
+ */
+const marimba: Voice = (ctx, out, time, note, kit) => {
+  const start = Math.max(0, finite(time, 0))
+  const tone = clamp01(note.tone)
+  const decay = clamp01(note.decay)
+  const drive = clamp01(note.drive)
+  const length = 0.14 + decay * 0.72
+  const end = start + length
+  const peak = note.accent ? 0.94 : 0.78
+  const bus = ctx.createGain()
+  const push = ctx.createGain()
+  push.gain.value = 1 + drive * 2.2
+  const sat = shaper(ctx, 0.08 + drive * 0.75)
+  bus.connect(push).connect(sat).connect(out)
+  const clickLen = 0.014
+  const mallet = noise(ctx, kit, start, clickLen + 0.01)
+  const malletFilter = filter(ctx, 'bandpass', 2200 + tone * 3400, 2.4)
+  const malletAmp = ctx.createGain()
+  malletAmp.gain.setValueAtTime(peak * (0.16 + tone * 0.28), start)
+  malletAmp.gain.exponentialRampToValueAtTime(0.001, start + clickLen)
+  mallet.connect(malletFilter).connect(malletAmp).connect(bus)
+  const nodes: AudioNode[] = [bus, push, sat, mallet, malletFilter, malletAmp]
+  const notes = note.chord.length > 0 ? note.chord : [0]
+  const each = peak * (0.72 / Math.sqrt(notes.length))
+  const baseMidi = finite(note.midi, 60)
+  const overtoneEnd = start + Math.max(0.025, length * (0.18 + tone * 0.22))
+  let lastOsc: OscillatorNode | undefined
+  for (const offset of notes) {
+    const f = safeHz(baseMidi + finite(offset, 0))
+    const fund = ctx.createOscillator()
+    fund.type = 'sine'
+    fund.frequency.value = f
+    const fundAmp = ctx.createGain()
+    fundAmp.gain.setValueAtTime(0, start)
+    fundAmp.gain.linearRampToValueAtTime(each, start + 0.002)
+    fundAmp.gain.exponentialRampToValueAtTime(0.001, end)
+    fund.connect(fundAmp).connect(bus)
+    const overtone = ctx.createOscillator()
+    overtone.type = 'sine'
+    overtone.frequency.value = Math.min(18000, f * 4)
+    const overtoneAmp = ctx.createGain()
+    overtoneAmp.gain.setValueAtTime(0, start)
+    overtoneAmp.gain.linearRampToValueAtTime(each * (0.14 + tone * 0.36), start + 0.0015)
+    overtoneAmp.gain.exponentialRampToValueAtTime(0.001, overtoneEnd)
+    overtone.connect(overtoneAmp).connect(bus)
+    for (const osc of [fund, overtone]) {
+      osc.start(start)
+      osc.stop(end + 0.02)
+    }
+    nodes.push(fund, fundAmp, overtone, overtoneAmp)
+    lastOsc = fund
+  }
+  if (lastOsc) cleanupOnEnd(lastOsc, nodes)
+}
+
+/**
+ * Groove shaker: bandpass-filtered noise burst with a soft attack/decay envelope.
+ */
+const shaker: Voice = (ctx, out, time, note, kit) => {
+  const start = Math.max(0, finite(time, 0))
+  const tone = clamp01(note.tone)
+  const decay = clamp01(note.decay)
+  const attackTime = 0.012 + decay * 0.018
+  const tail = 0.035 + decay * 0.14
+  const length = attackTime + tail
+  const peak = note.accent ? 0.85 : 0.58
+  const source = noise(ctx, kit, start, length + 0.03)
+  const high = filter(ctx, 'highpass', 2800, 0.7)
+  const band = filter(ctx, 'bandpass', 5200 + tone * 4800, 2.2 + tone * 1.4)
+  const amp = ctx.createGain()
+  amp.gain.setValueAtTime(0.001, start)
+  amp.gain.linearRampToValueAtTime(peak, start + attackTime)
+  amp.gain.exponentialRampToValueAtTime(0.001, start + length)
+  source.connect(high).connect(band).connect(amp).connect(out)
+  cleanupOnEnd(source, [source, high, band, amp])
+}
+
+/**
+ * Arp lead: crystalline triangle carrier with decaying FM shimmer and octave sparkle. Supports `:chord`.
+ */
+const arp: Voice = (ctx, out, time, note) => {
+  const start = Math.max(0, finite(time, 0))
+  const tone = clamp01(note.tone)
+  const decay = clamp01(note.decay)
+  const drive = clamp01(note.drive)
+  const hold = Math.max(0.015, Math.max(0.01, finite(note.stepSeconds, 0.125)) * Math.max(0.05, finite(note.gate, 1)))
+  const release = 0.06 + decay * 0.48
+  const end = start + hold + release
+  const peak = note.accent ? 0.9 : 0.72
+  const sum = ctx.createGain()
+  const brightness = filter(ctx, 'lowpass', 1800 + tone ** 2 * 11000, 0.85)
+  const push = ctx.createGain()
+  push.gain.value = 1 + drive * 2
+  const sat = shaper(ctx, 0.08 + drive * 0.7)
+  const amp = ctx.createGain()
+  amp.gain.setValueAtTime(0, start)
+  amp.gain.linearRampToValueAtTime(peak, start + 0.003)
+  amp.gain.exponentialRampToValueAtTime(Math.max(0.06, peak * 0.42), start + hold)
+  amp.gain.exponentialRampToValueAtTime(0.001, end)
+  sum.connect(brightness).connect(push).connect(sat).connect(amp).connect(out)
+  const nodes: AudioNode[] = [sum, brightness, push, sat, amp]
+  const notes = note.chord.length > 0 ? note.chord : [0]
+  const each = 0.56 / Math.sqrt(notes.length)
+  const baseMidi = finite(note.midi, 72)
+  const fmDecay = Math.min(hold + release, 0.04 + decay * 0.16)
+  const shimmerDecay = Math.min(hold + release, 0.09 + decay * 0.35)
+  let lastOsc: OscillatorNode | undefined
+  for (const offset of notes) {
+    const f = safeHz(baseMidi + finite(offset, 0))
+    const carrier = ctx.createOscillator()
+    carrier.type = 'triangle'
+    carrier.frequency.value = f
+    const mod = ctx.createOscillator()
+    mod.type = 'sine'
+    mod.frequency.value = Math.min(18000, f * 3)
+    const modDepth = ctx.createGain()
+    modDepth.gain.setValueAtTime(f * (0.2 + tone * 2.2) * (note.accent ? 1.35 : 1), start)
+    modDepth.gain.exponentialRampToValueAtTime(Math.max(0.01, f * 0.04), start + fmDecay)
+    mod.connect(modDepth).connect(carrier.frequency)
+    const part = ctx.createGain()
+    part.gain.value = each
+    carrier.connect(part).connect(sum)
+    const shimmer = ctx.createOscillator()
+    shimmer.type = 'sine'
+    shimmer.frequency.value = Math.min(18000, f * 2)
+    shimmer.detune.value = 5
+    const shimmerAmp = ctx.createGain()
+    shimmerAmp.gain.setValueAtTime(each * (0.12 + tone * 0.24), start)
+    shimmerAmp.gain.exponentialRampToValueAtTime(0.001, start + shimmerDecay)
+    shimmer.connect(shimmerAmp).connect(sum)
+    for (const osc of [carrier, mod, shimmer]) {
+      osc.start(start)
+      osc.stop(end + 0.02)
+    }
+    nodes.push(carrier, mod, modDepth, part, shimmer, shimmerAmp)
+    lastOsc = carrier
+  }
+  if (lastOsc) cleanupOnEnd(lastOsc, nodes)
+}
+
 const attack = { key: 'attack', min: 0, max: 1, fallback: 0.3 }
 export const voices: Record<string, VoiceSpec> = {
   growl: {
@@ -760,6 +987,10 @@ export const voices: Record<string, VoiceSpec> = {
   organ: { play: organ, base: 48, track: 'lyre', controls: ['gate', 'tone', 'decay', 'res'] },
   rim: { play: rim, controls: ['tone', 'decay', 'drive'] },
   tom: { play: tom, base: 48, controls: ['tone', 'decay', 'drive'] },
+  brass: { play: brass, base: 48, track: 'lyre', controls: ['gate', 'tone', 'decay', 'res'] },
+  marimba: { play: marimba, base: 60, track: 'lyre', controls: ['tone', 'decay', 'drive'] },
+  shaker: { play: shaker, controls: ['tone', 'decay'] },
+  arp: { play: arp, base: 72, track: 'lyre', controls: ['gate', 'tone', 'decay', 'drive'] },
   kick: { play: kick, controls: ['tone', 'decay', 'drive'] },
   donk: { play: donk, base: 36, controls: ['tone', 'decay', 'drive'] },
   sub: { play: sub, base: 24, controls: ['gate', 'drive'] },

@@ -17,7 +17,7 @@ function options(
   defaults: Record<string, Ast>,
 ): Record<string, string> {
   for (const key of args.named.keys()) {
-    if (!(key in defaults)) {
+    if (!Object.hasOwn(defaults, key)) {
       throw new LispError(
         `"${form}" has no ":${key}". It has: ${Object.keys(defaults)
           .map((k) => `:${k}`)
@@ -38,6 +38,17 @@ function scene(call: string, defaults: Record<string, Ast>): LayerForm {
     return `return vec4f(${call}(p, ${Object.keys(defaults)
       .map((key) => n[key])
       .join(', ')}), 1.0);`
+  }
+}
+
+/** A premultiplied RGBA procedural layer with named options. */
+function rgbaLayer(call: string, defaults: Record<string, Ast>): LayerForm {
+  return (c, args, name) => {
+    count(args, name, 0)
+    const n = options(c, args, name, defaults)
+    return `return ${call}(p, ${Object.keys(defaults)
+      .map((key) => n[key])
+      .join(', ')});`
   }
 }
 
@@ -268,6 +279,14 @@ const forms: Record<string, LayerForm> = {
     const n = options(c, args, name, layerDefaults.sponge)
     return `return spongeLayer(p, ${n.forward}, vec3f(${n.turn}, ${n.tilt}, ${n.roll}), ${n.twist}, ${n.shift});`
   },
+  /** `(particles :count 48 :speed 0.6 :size 0.025 :spread 1.0 :drift 0.4 :glow 0.8 :seed 0)`: hash-seeded particle swarm. */
+  particles: rgbaLayer('particlesLayer', layerDefaults.particles),
+  /** `(stars :density 1.0 :speed 0.4 :twinkle 0.6 :warp 0.0 :seed 0)`: volumetric parallax starfield with optional warp. */
+  stars: rgbaLayer('starsLayer', layerDefaults.stars),
+  /** `(ribbons :count 5 :amp 0.35 :freq 2.2 :speed 0.7 :width 0.025 :glow 0.8)`: flowing multi-strand harmonic ribbons. */
+  ribbons: rgbaLayer('ribbonsLayer', layerDefaults.ribbons),
+  /** `(grid :scale 6.0 :tilt 0.65 :speed 0.5 :glow 0.8 :width 0.03)`: perspective horizon laser grid. */
+  grid: rgbaLayer('gridLayer', layerDefaults.grid),
   /** `(tint amount layer)`: gives the layer the colours of the palette. 0 keeps its own colours. */
   tint: (c, args, name) => {
     count(args, name, 2)

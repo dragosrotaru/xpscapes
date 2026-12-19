@@ -65,7 +65,7 @@ function extractLispBlocks(markdown: string): { heading: string; code: string }[
 
 function extractVoiceExamples(markdown: string): { voice: string; code: string }[] {
   const examples: { voice: string; code: string }[] = []
-  const pattern = /\|\s*`(rhodes|organ|rim|tom)`\s*\|[^\n]*\|\s*`(\([^`]+\))`\s*\|/g
+  const pattern = /\|\s*`(rhodes|organ|rim|tom|brass|marimba|shaker|arp)`\s*\|[^\n]*\|\s*`(\([^`]+\))`\s*\|/g
   for (const match of markdown.matchAll(pattern)) {
     examples.push({ voice: match[1]!, code: match[2]! })
   }
@@ -77,9 +77,9 @@ describe('docs/packages/scape-core/stdlib.md portable templates & examples', () 
   const pictureBlocks = extractLispBlocks(markdown)
   const voiceExamples = extractVoiceExamples(markdown)
 
-  it('documents the lifted 12-layer texture budget, 4 new voices, and all portable Pal templates', () => {
+  it('documents the lifted 12-layer texture budget, procedural layers, 8 voices, and all portable Pal templates', () => {
     expect(markdown).toContain('MAX_IMAGES = 12')
-    expect(pictureBlocks.length).toBeGreaterThanOrEqual(6)
+    expect(pictureBlocks.length).toBeGreaterThanOrEqual(9)
     const headings = pictureBlocks.map((b) => b.heading)
     expect(headings).toEqual(
       expect.arrayContaining([
@@ -87,9 +87,21 @@ describe('docs/packages/scape-core/stdlib.md portable templates & examples', () 
         'Multi-Card Typography HUD',
         'Audio-Reactive Kaleidoscope and Tile',
         'Live-Set Countdown Overlay',
+        'Hyper-Warp Starfield',
+        'Synthwave Horizon Grid',
+        'Harmonic Particle Ribbons',
       ]),
     )
-    expect(voiceExamples.map((e) => e.voice)).toEqual(['rhodes', 'organ', 'rim', 'tom'])
+    expect(voiceExamples.map((e) => e.voice)).toEqual([
+      'rhodes',
+      'organ',
+      'rim',
+      'tom',
+      'brass',
+      'marimba',
+      'shaker',
+      'arp',
+    ])
   })
 
   it.each(pictureBlocks.map((b, i) => [`#${i + 1} ${b.heading}`, b.code]))(
@@ -122,8 +134,9 @@ describe('docs/packages/scape-core/stdlib.md portable templates & examples', () 
     },
   )
 
-  it('confirms rhodes, organ, rim, and tom have zero collisions across stdlib tables and the 15-scape corpus', () => {
-    const addedVoices = new Set(['rhodes', 'organ', 'rim', 'tom'])
+  it('confirms all stdlib voices and procedural visual layers have zero collisions across stdlib tables and the 15-scape corpus', () => {
+    const addedVoices = new Set(['rhodes', 'organ', 'rim', 'tom', 'brass', 'marimba', 'shaker', 'arp'])
+    const addedLayers = new Set(['particles', 'stars', 'ribbons', 'grid'])
     for (const name of addedVoices) {
       expect(name in VOICES).toBe(true)
       expect(name in LAYERS).toBe(false)
@@ -132,18 +145,28 @@ describe('docs/packages/scape-core/stdlib.md portable templates & examples', () 
       expect(name in PLACES).toBe(false)
       expect(name in CONSTANTS).toBe(false)
     }
+    for (const name of addedLayers) {
+      expect(name in LAYERS).toBe(true)
+      expect(name in VOICES).toBe(false)
+      expect(name in OPS).toBe(false)
+      expect(name in SIGNALS).toBe(false)
+      expect(name in PLACES).toBe(false)
+      expect(name in CONSTANTS).toBe(false)
+      expect(playerProfile('full').has(`layer/${name}@1`)).toBe(true)
+    }
 
+    const addedAll = new Set([...addedVoices, ...addedLayers])
     type Corpus = { blobs: Record<string, string>; entries: { branch: string; path: string; sha256: string }[] }
     const corpus = JSON.parse(readFileSync(CORPUS_PATH, 'utf8')) as Corpus
     const collisions: string[] = []
     const visit = (branch: string, entryName: string, ast: Ast): void => {
-      if (typeof ast === 'string' && addedVoices.has(ast)) collisions.push(`${branch}:${entryName}:${ast}`)
+      if (typeof ast === 'string' && addedAll.has(ast)) collisions.push(`${branch}:${entryName}:${ast}`)
       else if (isList(ast)) for (const item of ast) visit(branch, entryName, item)
     }
     for (const entry of corpus.entries) {
       if (!entry.path.startsWith('content/') || !entry.path.endsWith('.pal')) continue
       const entryName = entry.path.slice('content/'.length, -'.pal'.length)
-      if (addedVoices.has(entryName) || (entryName.startsWith('words/') && addedVoices.has(entryName.slice(6)))) {
+      if (addedAll.has(entryName) || (entryName.startsWith('words/') && addedAll.has(entryName.slice(6)))) {
         collisions.push(`${entry.branch}:${entryName}`)
       }
       try {

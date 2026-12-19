@@ -1160,3 +1160,215 @@ fn spongeLayer(p: vec2f, forward: f32, look: vec3f, twist: f32, shift: f32) -> v
   col += u.col2.rgb * glow * exp(-t * 0.05);
   return vec4f(col, 1.0);
 }
+
+// ---------------------------------------------------------------- Procedural layers
+// Premultiplied RGBA layers that stack cleanly with `over(under, top)`.
+
+// Deterministic hash-seeded GPU particle swarm with depth parallax and soft radial glow.
+fn particlesLayer(
+  p: vec2f, count: f32, speed: f32, radius: f32, spread: f32, drift: f32, glow: f32, seedVal: f32,
+) -> vec4f {
+  let n = i32(clamp(floor(count + 0.5), 1.0, 96.0));
+  let baseRadius = clamp(radius, 0.002, 0.35);
+  let span = clamp(spread, 0.05, 4.0);
+  let glowAmt = max(glow, 0.0);
+  let t = u.res_time.z * speed;
+  let aspect = max(u.res_time.x / max(u.res_time.y, 1.0), 0.5);
+  let spanX = span * aspect;
+  let spanY = span * 1.15;
+  let sOff = vec2f(seedVal * 13.37, seedVal * 7.91);
+
+  var accCol = vec3f(0.0);
+  var accAlpha = 0.0;
+  for (var i = 0; i < n; i++) {
+    let fi = f32(i);
+    let h1 = hash22(vec2f(fi * 1.13 + 0.7, 3.17) + sOff);
+    let h2 = hash22(vec2f(fi * 2.41 + 5.9, 11.3) + sOff);
+    let depth = mix(0.25, 1.0, h1.x);
+    let sway = sin(t * (0.45 + 0.7 * h2.x) + h2.y * TAU) * drift * 0.45 * depth;
+    let rawX = (h1.y * 2.0 - 1.0) * spanX + sway;
+    let rawY = fract(h2.x + t * (0.08 + 0.16 * depth) + cos(t * 0.35 + fi) * 0.03 * drift) * 2.0 - 1.0;
+    let pos = vec2f(pmod(rawX + spanX, max(spanX * 2.0, 0.1)) - spanX, rawY * spanY);
+    let pr = max(baseRadius * (0.45 + 0.85 * depth) * (1.0 + 0.22 * u.hits.x), 0.0015);
+    let d = length(p - pos);
+    let core = 1.0 - smoothstep(pr * 0.15, pr, d);
+    let halo = exp(-d / max(pr * 2.2, 0.003)) * glowAmt;
+    let blink = 0.7 + 0.3 * sin(u.res_time.z * (1.5 + 2.5 * h2.y) + h1.y * TAU);
+    let tintCol = mix(pal(mix(0.45, 0.95, h2.y)), u.col3.rgb, core * 0.55);
+    let depthW = 0.35 + 0.65 * depth;
+    accCol += tintCol * (core * 0.85 + halo * 0.35) * depthW * blink;
+    accAlpha += (core * 0.75 + halo * 0.18) * (0.4 + 0.6 * depth) * blink;
+  }
+  let alpha = clamp(1.0 - exp(-accAlpha), 0.0, 1.0);
+  let outCol = accCol / (vec3f(1.0) + accCol * 0.15);
+  return vec4f(outCol, alpha);
+}
+
+// Multi-plane volumetric parallax starfield with optional radial hyper-warp streaks.
+fn starsLayer(p: vec2f, density: f32, speed: f32, twinkle: f32, warpAmt: f32, seedVal: f32) -> vec4f {
+  let dens = clamp(density, 0.05, 4.0);
+  let tw = clamp(twinkle, 0.0, 2.0);
+  let warpVal = clamp(warpAmt, 0.0, 2.0);
+  let t = u.res_time.z * speed;
+  let sOff = vec2f(seedVal * 19.73, seedVal * 31.17);
+  let spawnChance = clamp(0.26 + 0.16 * dens, 0.1, 0.92);
+
+  var accCol = vec3f(0.0);
+  var accAlpha = 0.0;
+  for (var k = 0; k < 4; k++) {
+    let fk = f32(k);
+    let phase = fract(fk * 0.25 + 0.15 - t * 0.18);
+    let life = smoothstep(0.0, 0.16, phase) * (1.0 - smoothstep(0.68, 1.0, phase));
+    let planeScale = mix(1.6, 10.5, phase) * (0.72 + 0.52 * dens);
+    let planeShift = vec2f(fk * 17.3, fk * 9.7) + sOff;
+    let g = p * planeScale + planeShift;
+    let cell = floor(g);
+    let local = fract(g) - vec2f(0.5);
+
+    for (var oy = -1; oy <= 1; oy++) {
+      for (var ox = -1; ox <= 1; ox++) {
+        let cellOff = vec2f(f32(ox), f32(oy));
+        let id = cell + cellOff;
+        let h = hash22(id + vec2f(fk * 41.3, 13.7));
+        if (h.x > spawnChance) {
+          continue;
+        }
+        let h2 = hash22(id + vec2f(7.1, fk * 29.1));
+        let starPos = cellOff + (h2 - vec2f(0.5)) * 0.68;
+        let starWorld = id + vec2f(0.5) + (h2 - vec2f(0.5)) * 0.68 - planeShift;
+        let worldLen = length(starWorld);
+        let radialDir = select(vec2f(1.0, 0.0), starWorld / max(worldLen, 1.0e-4), worldLen > 1.0e-4);
+        let streak = min(warpVal * (0.22 + 0.45 * worldLen / max(planeScale, 1.0)) * (1.15 - 0.5 * phase), 1.35);
+        let tailPos = starPos - radialDir * streak;
+        let d = sdSeg(local, starPos, tailPos);
+
+        let starR = mix(0.032, 0.095, h.y) * (1.15 - 0.45 * phase);
+        let core = 1.0 - smoothstep(starR * 0.15, starR, d);
+        let halo = exp(-d / max(starR * 2.1, 0.008)) * 0.35;
+        let shimmer = max(0.0, 1.0 - tw * 0.45 + tw * 0.45 * sin(u.res_time.z * (2.0 + 4.5 * h.y) + h2.x * TAU));
+        let sparkle = 1.0 + 0.35 * u.hits.z + 0.45 * u.hits.w;
+        let starCol = mix(pal(mix(0.55, 1.0, h.y)), u.col3.rgb, core * 0.65);
+        let strength = (core + halo) * life * shimmer * sparkle;
+        accCol += starCol * strength;
+        accAlpha += (core * 0.85 + halo * 0.22) * life * shimmer;
+      }
+    }
+  }
+
+  // Extra radial hyper-warp light streaks when `:warp` is active.
+  if (warpVal > 0.01) {
+    let r = length(p);
+    let ang = atan2(p.y, p.x);
+    let sectors = floor(36.0 + 28.0 * dens);
+    let sectorCoord = (ang / TAU + 0.5) * sectors;
+    let sectorId = floor(sectorCoord);
+    let sectorFrac = abs(fract(sectorCoord) - 0.5);
+    let sh = hash22(vec2f(sectorId, 53.1) + sOff);
+    let radialPhase = fract(log(max(r, 0.02)) * 1.4 - t * (1.2 + 1.4 * sh.x) + sh.y);
+    let streakMask = (1.0 - smoothstep(0.015, 0.18, sectorFrac)) * smoothstep(0.45, 0.98, radialPhase) * smoothstep(0.05, 0.32, r);
+    let warpGain = smoothstep(0.01, 0.5, warpVal) * warpVal * 0.75 * (0.6 + 0.4 * sh.x);
+    let streakCol = mix(pal(mix(0.6, 1.0, sh.y)), u.col3.rgb, 0.55);
+    accCol += streakCol * streakMask * warpGain;
+    accAlpha += streakMask * warpGain * 0.55;
+  }
+
+  let alpha = clamp(1.0 - exp(-accAlpha), 0.0, 1.0);
+  let outCol = accCol / (vec3f(1.0) + accCol * 0.14);
+  return vec4f(outCol, alpha);
+}
+
+// Flowing multi-strand harmonic light ribbons reactive to time and audio.
+fn ribbonsLayer(p: vec2f, count: f32, amp: f32, freq: f32, speed: f32, width: f32, glow: f32) -> vec4f {
+  let n = i32(clamp(floor(count + 0.5), 1.0, 12.0));
+  let w = clamp(width, 0.002, 0.25);
+  let glowAmt = max(glow, 0.0);
+  let t = u.res_time.z * speed;
+  let denom = max(f32(n - 1), 1.0);
+
+  var accCol = vec3f(0.0);
+  var accAlpha = 0.0;
+  for (var i = 0; i < n; i++) {
+    let fi = f32(i);
+    let uIdx = select(0.5, fi / denom, n > 1);
+    let baseY = (uIdx - 0.5) * 0.6;
+    let ph = fi * 1.17 + t * (0.85 + 0.22 * fi);
+    let k1 = freq * (0.85 + 0.18 * uIdx);
+    let wave1 = sin(p.x * k1 + ph);
+    let wave2 = 0.42 * sin(p.x * k1 * 1.87 - ph * 1.35 + fi * 2.1);
+    let wave3 = 0.18 * cos(p.x * k1 * 3.1 + t * 1.9 + fi);
+    let reactiveAmp = amp * (1.0 + 0.22 * u.levels.x + 0.18 * u.tones.y);
+    let yCurve = baseY + reactiveAmp * (wave1 + wave2 + wave3) * 0.65;
+
+    let dWave1 = k1 * cos(p.x * k1 + ph);
+    let dWave2 = 0.42 * k1 * 1.87 * cos(p.x * k1 * 1.87 - ph * 1.35 + fi * 2.1);
+    let dWave3 = -0.18 * k1 * 3.1 * sin(p.x * k1 * 3.1 + t * 1.9 + fi);
+    let slope = reactiveAmp * (dWave1 + dWave2 + dWave3) * 0.65;
+    let dist = abs(p.y - yCurve) / sqrt(1.0 + slope * slope);
+
+    let core = 1.0 - smoothstep(w * 0.18, w, dist);
+    let aura = exp(-dist / max(w * 3.2, 0.006)) * glowAmt;
+    let shimmer = 0.72 + 0.28 * sin(p.x * 3.0 - t * 2.4 + fi * 1.7);
+    let palPos = fract(uIdx * 0.7 + 0.2 + 0.12 * sin(p.x * 0.9 + t * 0.4));
+    let strandCol = mix(pal(mix(0.3, 0.9, palPos)), u.col3.rgb, core * 0.45);
+    accCol += strandCol * (core * 0.9 + aura * 0.36) * shimmer;
+    accAlpha += (core * 0.8 + aura * 0.2) * shimmer;
+  }
+  let alpha = clamp(1.0 - exp(-accAlpha), 0.0, 1.0);
+  let outCol = accCol / (vec3f(1.0) + accCol * 0.18);
+  return vec4f(outCol, alpha);
+}
+
+// Perspective synthwave horizon laser grid with analytical anti-aliasing and horizon glow.
+fn gridLayer(p: vec2f, scale: f32, tilt: f32, speed: f32, glow: f32, width: f32) -> vec4f {
+  let sc = clamp(scale, 0.25, 48.0);
+  let pitchTilt = clamp(tilt, 0.08, 1.45);
+  let glowAmt = max(glow, 0.0);
+  let lineW = clamp(width, 0.002, 0.35);
+  let t = u.res_time.z * speed;
+  let horizonY = mix(0.35, -0.35, clamp((pitchTilt - 0.08) / 1.37, 0.0, 1.0));
+  let horizonBase = glowAmt * (0.55 + 0.35 * u.hits.x + 0.2 * u.levels.y);
+
+  if (p.y >= horizonY) {
+    let aboveDist = max(p.y - horizonY, 0.0);
+    let skyGlow = exp(-aboveDist * 11.0) * horizonBase;
+    let skyAlpha = clamp(skyGlow * 0.55, 0.0, 0.85);
+    let skyCol = mix(u.col2.rgb, u.col3.rgb, exp(-aboveDist * 22.0)) * skyGlow;
+    return vec4f(skyCol, skyAlpha);
+  }
+
+  let dy = max(horizonY - p.y, 1.0e-4);
+  let persp = mix(0.55, 1.65, clamp(pitchTilt, 0.0, 1.0));
+  let gridScale = persp * sc * 0.25;
+  let z = persp / dy;
+  let gx = (p.x / dy) * gridScale;
+  let gz = z * sc * 0.25 + t * 1.8;
+
+  let pxStep = 2.0 / max(u.res_time.y, 1.0);
+  let fwX = max((gridScale / dy) * pxStep * (1.0 + abs(p.x) / dy), 0.001);
+  let fwZ = max((gridScale / (dy * dy)) * pxStep, 0.001);
+
+  let distX = abs(fract(gx + 0.5) - 0.5);
+  let distZ = abs(fract(gz + 0.5) - 0.5);
+  let halfW = lineW * 0.5;
+  let aaX = max(fwX * 1.35, 0.002);
+  let aaZ = max(fwZ * 1.35, 0.002);
+  let lineX = (1.0 - smoothstep(halfW, halfW + aaX, distX)) * (1.0 - smoothstep(0.12, 0.65, fwX));
+  let lineZ = (1.0 - smoothstep(halfW, halfW + aaZ, distZ)) * (1.0 - smoothstep(0.12, 0.65, fwZ));
+  let gridLine = max(lineX, lineZ);
+
+  let haloX = exp(-distX / max(lineW * 2.4 + fwX, 0.01)) * (1.0 - smoothstep(0.18, 0.75, fwX));
+  let haloZ = exp(-distZ / max(lineW * 2.4 + fwZ, 0.01)) * (1.0 - smoothstep(0.18, 0.75, fwZ));
+  let lineHalo = max(haloX, haloZ) * glowAmt * 0.45;
+
+  let distFade = exp(-z * 0.075);
+  let horizonBand = exp(-dy * 14.0) * horizonBase;
+  let horizonCol = mix(u.col2.rgb, u.col3.rgb, exp(-dy * 22.0)) * horizonBand;
+  let beatWave = 0.78 + 0.22 * sin(gz * 0.75 - u.beat.x * TAU) + 0.25 * u.hits.x;
+  let laserCol = mix(pal(0.68), u.col3.rgb, clamp(gridLine * 0.7 + horizonBand * 0.3, 0.0, 1.0));
+  let floorGlaze = smoothstep(0.0, 0.25, dy) * distFade;
+  let floorCol = pal(0.08) * 0.22 * floorGlaze;
+  let energy = (gridLine * 1.15 + lineHalo) * distFade * beatWave;
+  let col = floorCol + laserCol * energy + horizonCol;
+  let alpha = clamp(max(gridLine * distFade, lineHalo * distFade * 0.65) + horizonBand * 0.55 + 0.16 * floorGlaze, 0.0, 1.0);
+  return vec4f(col, alpha);
+}

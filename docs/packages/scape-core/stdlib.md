@@ -1,4 +1,4 @@
-# Standard Library v1 — Signals, Curves, 2D SDFs, Dynamic Text, and Voices
+# Standard Library v1 — Signals, Curves, 2D SDFs, Dynamic Text, Procedural Layers, and Voices
 
 These numeric operations run identically in JavaScript (for controls, synth parameters, and patterns) and in WGSL (for picture layers on the GPU). Every operation returns a finite number for finite inputs and guards division by zero and degenerate widths.
 
@@ -65,9 +65,20 @@ Because `(text ...)` outputs a normal layer, it composes directly with `stack`, 
   (fade (gate bars 8) (move 0 -0.72 (text "ACT II\nTHE QUIET SEA" :size 0.08 :box 0.75))))
 ```
 
+## Procedural GPU Visual Layers
+
+Four zero-asset procedural shaders (`packages/plugins/visuals/`) generate particles, starfields, harmonic ribbons, and perspective laser grids directly on the GPU. Every layer outputs premultiplied RGBA so it composes cleanly inside `(stack ...)`, `(fade ...)`, `(bright ...)`, `(tint ...)`, `(hue ...)`, and `(add ...)`. Every option accepts static numbers or audio/time expressions, and loop bounds are safely clamped on the GPU for mobile WebGPU performance.
+
+| Form & Defaults | Description |
+| --- | --- |
+| `(particles :count 48 :speed 0.6 :size 0.025 :spread 1.0 :drift 0.4 :glow 0.8 :seed 0)` | Deterministic hash-seeded GPU particle swarm with depth parallax and soft radial glow. `:count` is safely clamped to `1..96`. |
+| `(stars :density 1.0 :speed 0.4 :twinkle 0.6 :warp 0.0 :seed 0)` | Multi-plane volumetric parallax starfield with optional `:warp` radial hyper-stretch streaks. Transparent deep space stacks over any backdrop. |
+| `(ribbons :count 5 :amp 0.35 :freq 2.2 :speed 0.7 :width 0.025 :glow 0.8)` | Flowing multi-strand harmonic light ribbons reactive to time and audio signals. `:count` is safely clamped to `1..12`. |
+| `(grid :scale 6.0 :tilt 0.65 :speed 0.5 :glow 0.8 :width 0.03)` | Perspective synthwave horizon laser grid with analytical anti-aliasing, distance fade, and horizon glow. Transparent above the horizon so `(stack (stars) (grid))` works directly. |
+
 ## Built-in Synth and Drum Voices
 
-Four zero-asset Web Audio voices extend the built-in band vocabulary (`packages/plugins/synthesis/voices.ts`) with chords, keys, and percussion:
+Eight zero-asset Web Audio voices extend the built-in band vocabulary (`packages/plugins/synthesis/voices.ts`) with chords, keys, brass, mallets, arpeggios, and percussion:
 
 | Voice | Base MIDI | Visual Track | Controls | Character | Band Example |
 | --- | --- | --- | --- | --- | --- |
@@ -75,6 +86,10 @@ Four zero-asset Web Audio voices extend the built-in band vocabulary (`packages/
 | `organ` | `48` | `lyre` | `gate`, `tone`, `decay`, `res` | Drawbar harmonic organ: additive `1x`/`2x`/`3x`/`4x` harmonics with tone-controlled brightness and stereo detune chorus. Supports `:chord`. | `(organ :notes (0 . . . 3 . . .) :chord (0 2 4) :gate 4 :tone 0.55 :decay 0.4 :res 0.3)` |
 | `rim` | — | — | `tone`, `decay`, `drive` | Crisp rimshot / woodblock: high-Q resonant bandpass click paired with a short woody pitched transient. | `(rim :when (. . x . . . x .) :tone 0.65 :decay 0.3 :drive 0.2)` |
 | `tom` | `48` | — | `tone`, `decay`, `drive` | Pitched tom: exponential pitch-drop sine body, punchy skin/stick transient, and drive saturation. | `(tom :notes (. . . . 4 . 2 0) :tone 0.5 :decay 0.55 :drive 0.35)` |
+| `brass` | `48` | `lyre` | `gate`, `tone`, `decay`, `res` | Detuned dual-saw brass stab with lip-attack filter swell and subtle pitch settling. Supports `:chord`. | `(brass :notes (0 . . . 3 . 5 .) :chord (0 4 7) :gate 3 :tone 0.55 :decay 0.45 :res 0.35)` |
+| `marimba` | `60` | `lyre` | `tone`, `decay`, `drive` | Tuned wooden bar with sine fundamental, 4th harmonic overtone, and crisp mallet click. Supports `:chord`. | `(marimba :notes (0 2 4 7 4 2 0 .) :chord (0 4) :tone 0.6 :decay 0.5 :drive 0.2)` |
+| `shaker` | — | — | `tone`, `decay` | Bandpass-filtered noise groove shaker with soft attack/decay envelope. | `(shaker :when (x x x x x x x x) :tone 0.65 :decay 0.35)` |
+| `arp` | `72` | `lyre` | `gate`, `tone`, `decay`, `drive` | Crystalline triangle carrier with decaying FM shimmer and octave sparkle. Supports `:chord`. | `(arp :notes (0 2 4 7 9 7 4 2) :chord (0 7) :gate 1 :tone 0.7 :decay 0.35 :drive 0.2)` |
 
 ## Portable Pal Templates
 
@@ -180,4 +195,61 @@ Every template below is self-contained (no external media assets or custom entri
   (fade
     (* (fill (sd-box x (+ y 0.68) 0.59 0.022) 0.005) (< x (remap (mod bars 16) 0 16 -0.59 0.59)))
     (shade 0.85)))
+```
+
+### Hyper-Warp Starfield
+
+```lisp
+(stack
+  (shade 0.03)
+  (stars
+    :density (remap (ease level) 0 1 1.0 1.8)
+    :speed (+ 0.45 (* 1.6 rise) (* 0.8 kick))
+    :twinkle (+ 0.5 (* 0.5 high))
+    :warp (+ 0.15 (* 1.25 rise) (* 0.6 drop))
+    :seed 7)
+  (particles :count 36 :speed (+ 0.5 (* 0.9 low)) :size 0.02 :spread 1.15 :drift 0.3 :glow (+ 0.6 (* 0.6 kick)) :seed 3)
+  (light (* (+ 0.2 (* 0.7 kick)) (stroke (sd-ring x y (+ 0.28 (* 0.18 rise)) 0.008) 0.015)))
+  (move 0 -0.78 (text "HYPER-WARP" :size 0.08 :weight 700 :mono 1 :box 0.65)))
+```
+
+### Synthwave Horizon Grid
+
+```lisp
+(stack
+  (shade 0.04)
+  (stars :density 1.2 :speed 0.25 :twinkle 0.7 :warp 0 :seed 11)
+  (fade
+    (* (fill (sd-circle x (- y 0.22) 0.28) 0.008) (> (fract (* 16 y)) 0.22))
+    (shade (remap y -0.06 0.5 0.45 0.98)))
+  (grid
+    :scale 6.0
+    :tilt (+ 0.62 (* 0.06 (sin (* 0.35 time))))
+    :speed (+ 0.55 (* 0.9 low))
+    :glow (+ 0.75 (* 0.65 kick))
+    :width 0.032)
+  (move 0 0.76 (text "HORIZON GRID" :size 0.09 :weight 700 :mono 1 :tint 0.35 :box 0.6)))
+```
+
+### Harmonic Particle Ribbons
+
+```lisp
+(stack
+  (shade 0.04)
+  (particles
+    :count 56
+    :speed (+ 0.45 (* 0.65 bass))
+    :size (+ 0.018 (* 0.012 kick))
+    :spread 1.2
+    :drift (+ 0.35 (* 0.45 mid))
+    :glow (+ 0.7 (* 0.5 high))
+    :seed 5)
+  (ribbons
+    :count 6
+    :amp (+ 0.28 (* 0.22 (ease lyre)))
+    :freq (+ 2.0 (* 0.8 (sin (* 0.2 time))))
+    :speed (+ 0.6 (* 0.5 level))
+    :width (+ 0.02 (* 0.012 kick))
+    :glow (+ 0.8 (* 0.6 bass)))
+  (move -0.58 0.74 (text "HARMONIC RIBBONS" :size 0.08 :align -1 :weight 700 :mono 1 :box 0.6)))
 ```

@@ -50,6 +50,10 @@ export const layerDefaults = {
   julia: { cx: -0.8, cy: 0.156, x: 0, y: 0, zoom: 0, turn: 0, shift: 0 },
   bulb: { power: 8, turn: ['*', 0.3, 'time'], tilt: 0.3, far: 2.6, shift: 0 },
   sponge: { forward: ['*', 0.5, 'time'], turn: 0, tilt: 0, roll: 0, twist: 0, shift: 0 },
+  particles: { count: 48, speed: 0.6, size: 0.025, spread: 1.0, drift: 0.4, glow: 0.8, seed: 0 },
+  stars: { density: 1.0, speed: 0.4, twinkle: 0.6, warp: 0.0, seed: 0 },
+  ribbons: { count: 5, amp: 0.35, freq: 2.2, speed: 0.7, width: 0.025, glow: 0.8 },
+  grid: { scale: 6.0, tilt: 0.65, speed: 0.5, glow: 0.8, width: 0.03 },
 } satisfies Record<string, Record<string, Ast>>
 
 /** Optional positional amounts accepted by the picture compiler. */
