@@ -4,7 +4,7 @@
 //! - `packages/scape-core/test-vectors/conformance-v1.json` (Pal Language 2 parser vectors)
 //! - `packages/scape-core/test-vectors/pal-corpus-v1.json` (386 real Scape `.pal` blobs across 15 branches)
 //! - `packages/protocol/test-vectors/release-policy-v1.json` (policies, policyProblems, releases, refusedReleases, freshness, policyVersions, UTF-8 keyOrder)
-//! - `packages/protocol/test-vectors/scope-v1.json` (folders, roles, accepted checkpoints and registry deadlines)
+//! - `packages/protocol/test-vectors/scope-v1.json` (folders, roles, checkpoints, registry deadlines and record forms)
 //! - `packages/protocol/test-vectors/policy-rotation-v1.json` (ownership changes and conflicts)
 //! - `packages/protocol/test-vectors/release-signed-v1.json` (multi-owner approvals and reader decisions)
 //! - `packages/protocol/test-vectors/kept-chain-v1.json` (keylog + SHA-384 commitment + SK-Ed25519 SSHSIG + kept-chain cases + `chain_after`)

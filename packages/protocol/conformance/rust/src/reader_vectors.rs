@@ -1,5 +1,7 @@
 //! Conformance checks for the version, signing policy, change and checkpoint of a release.
 //! Compare the public examples and decisions with the independent Rust reader.
+#[path = "scope_vectors.rs"]
+mod scope_vectors;
 use std::collections::{BTreeMap, BTreeSet};
 use xpscapes_verifier::codec::{decode_base64, JsonValue};
 use xpscapes_verifier::release_policy::{
@@ -106,7 +108,7 @@ pub fn walk_with_checkpoint(
 }
 
 /// Compare the folder names, project roles and save decisions and deadlines with the shared examples.
-pub fn check_scope(doc: &JsonValue) -> Result<(usize, usize, usize, usize), String> {
+pub fn check_scope(doc: &JsonValue) -> Result<(usize, usize, usize, usize, usize), String> {
     use xpscapes_verifier::release_policy::{checkpoint_moves, Checkpoint};
     use xpscapes_verifier::scope::{
         effective_registry_deadline, folder_name, reader_of, Reader, Role,
@@ -167,7 +169,13 @@ pub fn check_scope(doc: &JsonValue) -> Result<(usize, usize, usize, usize), Stri
             return Err(format!("different registry deadline for {name}"));
         }
     }
-    Ok((folders.len(), roles.len(), moves.len(), deadlines.len()))
+    Ok((
+        folders.len(),
+        roles.len(),
+        moves.len(),
+        deadlines.len(),
+        scope_vectors::check_forms(doc)?,
+    ))
 }
 
 fn step_of(value: &JsonValue, policies: &BTreeMap<String, OwnerPolicy>) -> Result<Step, String> {
@@ -222,7 +230,22 @@ fn step_with_policy(value: &JsonValue, policy: OwnerPolicy) -> Result<Step, Stri
 }
 
 fn need_of(item: &JsonValue) -> Result<Need, String> {
+    let root = || -> Result<_, String> {
+        let r = item.get("root").ok_or("missing root in need")?;
+        Ok(xpscapes_verifier::scope::RootRef {
+            project: field(r, "project")?.to_owned(),
+            branch: field(r, "branch")?.to_owned(),
+            chain: field(r, "chain")?.to_owned(),
+        })
+    };
     match field(item, "kind")? {
+        "head" => Ok(Need::Head { root: root()? }),
+        "grant" => Ok(Need::Grant {
+            root: root()?,
+            project: field(item, "project")?.into(),
+            branch: field(item, "branch")?.into(),
+            after: nullable(item, "after")?,
+        }),
         "change" => Ok(Need::Change {
             version: count(item, "version")?,
         }),

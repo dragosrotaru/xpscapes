@@ -30,7 +30,7 @@ Both commands work offline. They use the checked-in files and write build output
 | [Retained releases](../../test-vectors/kept-chain-v1.json)              | A signed key history and later release proofs determine which releases survive the removal of a signing device.                   |
 | [Signature examples](../../test-vectors/sshsig-v1.json)                 | The reader checks the supported SSH signatures and the expected result for an unsupported signature.                              |
 | [Ownership changes](../../test-vectors/policy-rotation-v1.json)         | Key histories, decisions and changes lead to the expected ownership path or conflict, including with the inputs in reverse order. |
-| [Publication rules](../../test-vectors/scope-v1.json)                   | Project roles, portable folder names, checkpoint decisions and server list deadlines agree.                                       |
+| [Publication rules](../../test-vectors/scope-v1.json)                   | Project roles, folder names, checkpoints, deadlines and the format of permission records agree.                                   |
 | [Source trees](../../test-vectors/tree1-v1.json)                        | File names, modes, links, record bytes and IDs agree. Each rejected tree or Git archive gives the expected reason.                |
 
 A [source tree](../../../../docs/packages/protocol/tree1.md) lists the files of a Git commit. The archive reader works in memory. It never unpacks a file or follows a link. It checks the archive against the public examples. It cannot tell you who signed a release.
@@ -45,7 +45,17 @@ A project can keep the same owners and change who signs its list of publishing p
 
 A change of owners must include `carryDelegations`. Each entry names a project, a branch and the last permission record the owners want to keep. An empty list keeps none. The reader checks the list and the owners’ approval of the change. A record ID alone cannot tell you whether someone can publish today.
 
+The bootstrap file contains the first signed entry in each key history. Within each entry, list each signature once, in ascending order of its UTF-8 bytes. The reader rejects repeated signatures and signatures in the wrong order. A head file can list signatures in any order.
+
 Two histories can use the same project, branch and version number. The first policy ID identifies which history an approval belongs to. The reader accepts at most 256 input records. It counts only changes and decisions for the selected history toward the limit of 64.
+
+## What the permission records mean
+
+Suppose Jane maintains a tool. The root owners give her team permission to publish releases of `software:example` on `main`. That permission is a **grant**. It names one project and branch. A **revoke** ends a grant. The first grant has no predecessor. Its `previous` field is `null`. Each later grant or revoke names the record it follows. Two records that claim the same position under the same owners have the same slot ID. This lets the reader detect competing decisions even when the two records have different IDs.
+
+A **head** lists the latest permission records that its signers know about. The **bootstrap** file supplies the first policy you trust and the signed first entry in each owner's and head signer's key history. Compare the policy ID with a copy from a source you trust before using it.
+
+The examples check each record's fields and IDs, the order of entries and the signatures on the initial key histories. A valid record format alone cannot establish that Jane's team has permission to publish a particular release. That decision also requires the approved history, current permissions and release signatures.
 
 ## What a reader saves
 
@@ -79,7 +89,7 @@ The reader checks key use. Two different keys can belong to the same person or l
 
 ## Limits
 
-Use this code only to test compatibility with the public examples. The apps use the shared TypeScript protocol. This test implementation has no production security review. For hybrid signatures it can check the Ed25519 part only. It reports the post-quantum check as unsupported. Passing these tests gives no assurance about other inputs or a particular live Scape.
+Use this code only to test compatibility with the public examples. The apps use the shared TypeScript protocol. This test implementation has no production security review. For hybrid signatures it can check the Ed25519 part only. It reports the post-quantum check as unsupported. If a bootstrap needs a hybrid signature to establish a key history, this reader cannot accept that bootstrap. Passing these tests gives no assurance about other inputs or a particular live Scape.
 
 The Rust reader compares a release with a saved checkpoint in the ownership history. A signed archive checkpoint is a different record. Only the [TypeScript reader](../../src/modules/release/_domain/checkpoint.ts) checks its author and witnesses.
 

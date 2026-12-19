@@ -15,6 +15,7 @@ use crate::release_policy::{
     policy_problem, policy_step, LogState, OwnerPolicy, PolicyContent, MAX_ANCHORS,
     MAX_LOG_ENTRIES,
 };
+use crate::scope::RootRef;
 use crate::sha256::{
     is_valid_keylog_id, is_valid_policy_id, is_valid_stmt_id, slot_id_from_bytes, statement_id,
 };
@@ -100,6 +101,15 @@ pub enum Need {
     },
     Record {
         id: String,
+    },
+    Head {
+        root: RootRef,
+    },
+    Grant {
+        root: RootRef,
+        project: String,
+        branch: String,
+        after: Option<String>,
     },
 }
 
@@ -191,18 +201,33 @@ fn is_valid_key_form(key: &str) -> bool {
     key_line(key).ok().as_deref() == Some(key)
 }
 
-fn need_key(need: &Need) -> String {
+/// Stable UTF-8 sort key for evidence requests. Valid names and IDs
+/// cannot contain a tab. An absent final field keeps its separator.
+pub fn need_key(need: &Need) -> String {
     match need {
         Need::Keylog { person, after } => {
-            format!("keylog {} {}", person, after.as_deref().unwrap_or(""))
+            format!("keylog\t{person}\t{}", after.as_deref().unwrap_or_default())
         }
-        Need::Record { id } => format!("record {id}"),
-        Need::Change { version } => format!("change {version}"),
+        Need::Record { id } => format!("record\t{id}"),
+        Need::Change { version } => format!("change\t{version}"),
+        Need::Head { root } => format!("head\t{}\t{}\t{}", root.project, root.branch, root.chain),
+        Need::Grant {
+            root,
+            project,
+            branch,
+            after,
+        } => format!(
+            "grant\t{}\t{}\t{}\t{project}\t{branch}\t{}",
+            root.project,
+            root.branch,
+            root.chain,
+            after.as_deref().unwrap_or_default()
+        ),
     }
 }
 
-fn dedup_needs(list: Vec<Need>) -> Vec<Need> {
-    let mut by_key: BTreeMap<String, Need> = BTreeMap::new();
+pub(crate) fn dedup_needs(list: Vec<Need>) -> Vec<Need> {
+    let mut by_key = BTreeMap::new();
     for item in list {
         by_key.insert(need_key(&item), item);
     }
@@ -1928,6 +1953,60 @@ mod delegation_tests {
                 ROTATION_FORM
             );
         }
+    }
+
+    #[test]
+    fn needs_preserve_the_root_place_and_position() {
+        let a = RootRef {
+            project: "root one".into(),
+            branch: "two".into(),
+            chain: "first".into(),
+        };
+        let b = RootRef {
+            project: "root".into(),
+            branch: "one two".into(),
+            chain: "first".into(),
+        };
+        let grant = |root: &RootRef, after: Option<&str>| Need::Grant {
+            root: root.clone(),
+            project: "software:cli".into(),
+            branch: "main".into(),
+            after: after.map(str::to_owned),
+        };
+        assert_eq!(
+            need_key(&grant(&a, None)),
+            "grant\troot one\ttwo\tfirst\tsoftware:cli\tmain\t"
+        );
+        assert_eq!(
+            need_key(&Need::Head { root: b.clone() }),
+            "head\troot\tone two\tfirst"
+        );
+        assert_eq!(
+            need_key(&Need::Keylog {
+                person: "owner".into(),
+                after: None
+            }),
+            "keylog\towner\t"
+        );
+        assert_eq!(need_key(&Need::Change { version: 10 }), "change\t10");
+        assert_eq!(
+            need_key(&Need::Record {
+                id: "record-id".into()
+            }),
+            "record\trecord-id"
+        );
+        let needs = vec![
+            Need::Head { root: a.clone() },
+            Need::Head { root: b.clone() },
+            grant(&a, None),
+            grant(&b, None),
+            grant(&a, Some("second")),
+            grant(&a, None),
+            Need::Change { version: 2 },
+        ];
+        let once = dedup_needs(needs.clone());
+        assert_eq!(once.len(), 6);
+        assert_eq!(once, dedup_needs(needs.into_iter().rev().collect()));
     }
 
     #[test]

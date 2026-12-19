@@ -526,7 +526,7 @@ fn verify_sshsig_suite(root: &Path) -> Result<(usize, usize), String> {
     Ok((vectors.len(), reader_vectors::check_signature_forms(&doc)?))
 }
 
-fn verify_scope_suite(root: &Path) -> Result<(usize, usize, usize, usize), String> {
+fn verify_scope_suite(root: &Path) -> Result<(usize, usize, usize, usize, usize), String> {
     let text = fs::read_to_string(root.join("packages/protocol/test-vectors/scope-v1.json"))
         .map_err(|e| e.to_string())?;
     reader_vectors::check_scope(&parse_json(&text)?)
@@ -660,7 +660,33 @@ fn step_to_json(st: &Step) -> JsonValue {
 }
 
 fn need_to_json(n: &Need) -> JsonValue {
+    let root_ref = |root: &xpscapes_verifier::scope::RootRef| {
+        JsonValue::Object(vec![
+            ("project".into(), JsonValue::String(root.project.clone())),
+            ("branch".into(), JsonValue::String(root.branch.clone())),
+            ("chain".into(), JsonValue::String(root.chain.clone())),
+        ])
+    };
     match n {
+        Need::Head { root } => JsonValue::Object(vec![
+            ("kind".into(), JsonValue::String("head".into())),
+            ("root".into(), root_ref(root)),
+        ]),
+        Need::Grant {
+            root,
+            project,
+            branch,
+            after,
+        } => JsonValue::Object(vec![
+            ("kind".into(), JsonValue::String("grant".into())),
+            ("root".into(), root_ref(root)),
+            ("project".into(), JsonValue::String(project.clone())),
+            ("branch".into(), JsonValue::String(branch.clone())),
+            (
+                "after".into(),
+                after.clone().map_or(JsonValue::Null, JsonValue::String),
+            ),
+        ]),
         Need::Keylog { person, after } => {
             let mut fields = vec![
                 ("kind".into(), JsonValue::String("keylog".into())),
@@ -1230,8 +1256,8 @@ fn main() -> ExitCode {
     }
     let elapsed_us = started.elapsed().as_micros();
     println!(
-        "PASS closure2 ({} vectors, {} relations) | pal-v2 ({} conformance, {} corpus blobs) | release-policy-v1 ({} checks) | kept-chain-v1 ({} checks) | release-signed-v1 ({} checks) | sshsig-v1 ({} vectors, {} refusal checks) | policy-rotation-v1 ({} logs, {} records, {} cases, {} refused logs) | scope-v1 ({} folders, {} roles, {} checkpoint moves, {} registry deadlines) in {} us",
-        closure.0, closure.1, pal.0, pal.1, rp, kc, signed, sig.0, sig.1, pr.0, pr.1, pr.2, pr.3, scope.0, scope.1, scope.2, scope.3, elapsed_us
+        "PASS closure2 ({} vectors, {} relations) | pal-v2 ({} conformance, {} corpus blobs) | release-policy-v1 ({} checks) | kept-chain-v1 ({} checks) | release-signed-v1 ({} checks) | sshsig-v1 ({} vectors, {} refusal checks) | policy-rotation-v1 ({} logs, {} records, {} cases, {} refused logs) | scope-v1 ({} folders, {} roles, {} checkpoint moves, {} registry deadlines, {} record forms) in {} us",
+        closure.0, closure.1, pal.0, pal.1, rp, kc, signed, sig.0, sig.1, pr.0, pr.1, pr.2, pr.3, scope.0, scope.1, scope.2, scope.3, scope.4, elapsed_us
     );
     ExitCode::SUCCESS
 }
