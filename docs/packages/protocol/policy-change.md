@@ -56,6 +56,8 @@ Each key has ONE spelling. `readPublicKey` reads the key blob of a line in its o
 - `The key has bytes after its end.` and `The key is cut short.`
 - `The key does not have the type of its line.`
 
+A runtime whose WebCrypto cannot check ML-DSA-44, as an older browser, gives the reader a check of its own with `provideMldsa44(verify)` from `@xpscapes/protocol/sshsig`; the reader calls it only when there is no native check, after a good Ed25519 half, with the ML-DSA-44 public key, the signed bytes, the ML-DSA-44 signature and the context. Only a result of `true` makes the post-quantum half good and only `false` makes it bad; each other value, a throw or a rejected promise gives `unsupported` (`This reader cannot check the post-quantum half yet.`). The check can be given one time, before the first check of a hybrid signature in that runtime, and a later call throws, so an answer of the reader never changes after it was given.
+
 The limits: a log has at most 128 entries (`MAX_LOG_ENTRIES`). An entry has at most 65,536 bytes (`MAX_ENTRY_BYTES`), 16 signatures (`MAX_ENTRY_SIGNATURES`, so a rotation adds at most 15 devices at once) of at most 32,768 characters each (`MAX_SIGNATURE_TEXT`), 16 device keys (`MAX_ENTRY_DEVICES`) and 16 next rotation keys (`MAX_ENTRY_NEXT`). `verifyLog` checks them before any hash or signature.
 
 #### The one order of the checks of an entry

@@ -265,6 +265,37 @@ export function hasMlDsa(): Promise<boolean> {
   return mldsa
 }
 
+/** A check of ML-DSA-44 that a runtime with no native check brings, as `provideMldsa44` takes it. */
+export type Mldsa44Check = (
+  publicKey: Uint8Array,
+  message: Uint8Array,
+  signature: Uint8Array,
+  context: Uint8Array,
+) => boolean | Promise<boolean>
+
+let provided: Mldsa44Check | undefined
+let checked = false
+
+/**
+ * Gives this reader a check of ML-DSA-44 for a runtime whose WebCrypto has none, as a page in an older browser.
+ * The reader calls it only when `hasMlDsa()` is false; a native check always decides where there is one. Only a
+ * result of `true` makes the post-quantum half good, and `false` makes it bad. Each other value, a throw or a
+ * rejected promise gives `unsupported`. Give it one time, before the first check of a hybrid signature, so an
+ * answer of this reader never depends on a later call.
+ */
+export function provideMldsa44(verify: Mldsa44Check): void {
+  // The order of the refusals: a value that is not a function, then a second call, then a call after a check.
+  if (typeof verify !== 'function') throw new TypeError('A check of ML-DSA-44 must be a function.')
+  if (provided !== undefined) throw new Error('A check of ML-DSA-44 was provided already.')
+  if (checked) throw new Error('A check of ML-DSA-44 must be provided before the first check.')
+  provided = verify
+}
+
+const unsupported = (): Result => ({
+  status: 'unsupported',
+  reason: 'This reader cannot check the post-quantum half yet.',
+})
+
 /** Checks an armored SSHSIG signature of `message` against the policy. */
 const invalid = (reason: string): Result => ({ status: 'invalid', reason })
 
@@ -285,6 +316,15 @@ export async function verifySignature(armored: string, message: Uint8Array, poli
     if (namespace !== policy.namespace || namespace === '') return invalid('The signature is for another purpose.')
     if (reserved.length !== 0) return invalid('The signature has data in a reserved field.')
     if (hashName !== 'sha512') return invalid('The signature uses a hash that is not allowed.')
+
+    // A second form of a key never reaches a check: the key and the type of the signature have one form each.
+    const parts = readKeyBlob(publicKey)
+    const type = parts.type
+    // From here each answer is an answer for a hybrid signature, also a refusal of its type or its size, so a
+    // check of ML-DSA-44 cannot be provided after this point. The reader keeps the check that it has now. This
+    // comes before the first await: a check that started never uses a check that was provided after its start.
+    if (type === MLDSA44_ED25519) checked = true
+    const check = provided
     const hashed = await digest('SHA-512', message)
     const data = concat(
       text.encode('SSHSIG'),
@@ -293,10 +333,6 @@ export async function verifySignature(armored: string, message: Uint8Array, poli
       sshString(hashName),
       sshString(hashed),
     )
-
-    // A second form of a key never reaches a check: the key and the type of the signature have one form each.
-    const parts = readKeyBlob(publicKey)
-    const type = parts.type
     const s = new Reader(signature)
     const signatureType = s.word()
     if (signatureType === OLD_HYBRID) return invalid(OLD_HYBRID_TEXT)
@@ -396,8 +432,24 @@ export async function verifySignature(armored: string, message: Uint8Array, poli
         ))
       )
         return invalid('The classical half of the signature does not match the message.')
-      if (!(await hasMlDsa()))
-        return { status: 'unsupported', reason: 'This reader cannot check the post-quantum half yet.' }
+      if (!(await hasMlDsa())) {
+        if (check === undefined) return unsupported()
+        // The provided check gets the four inputs of the native check below, each as a copy of its own:
+        // - the ML-DSA-44 public key: the first 1312 bytes of the hybrid key;
+        // - the message: the signed bytes of the composite construction (prefix, label, 0, SHA-512 of the data);
+        // - the signature: the first 2420 bytes of the hybrid signature;
+        // - the context: the bytes of the label.
+        let good: unknown
+        try {
+          good = await check(keys.slice(0, 1312), signed.slice(), sigs.slice(0, 2420), text.encode(label))
+        } catch {
+          return unsupported()
+        }
+        // Strict: only `true` is good and only `false` is bad. Each other value says nothing about the signature.
+        if (good === true) return { status: 'valid', type }
+        if (good === false) return invalid('The post-quantum half of the signature does not match the message.')
+        return unsupported()
+      }
       const ml = await crypto.subtle.importKey(
         'raw-public' as 'raw',
         keys.subarray(0, 1312) as Uint8Array<ArrayBuffer>,
