@@ -15,6 +15,13 @@ export {
 } from './_domain/timeline.ts'
 export { encodeWavPcm16 } from './_domain/wav.ts'
 export {
+  MAX_STL_TRIANGLES,
+  STL_FACET_BYTES,
+  STL_HEADER_BYTES,
+  STL_TRIANGLE_COUNT_BYTES,
+  encodeBinaryStl,
+} from './_domain/stl.ts'
+export {
   annexBToAvcc,
   buildAacAudioSpecificConfig,
   buildAvcCFromAnnexB,

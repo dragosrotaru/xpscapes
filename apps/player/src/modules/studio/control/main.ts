@@ -52,6 +52,7 @@ import {
 import { VisualDriver } from '../../visual/driver.ts'
 import { runPicture } from '../../visual/picture.ts'
 import { rollDrum, rollNotes } from './dice.ts'
+import { createDirectorDialog } from './director-dialog.ts'
 import { createExportDialog } from './export-dialog.ts'
 import { canFullScreen, isFullScreen, toggleFullScreen } from './fullscreen.ts'
 import { button, el } from './ui.ts'
@@ -558,8 +559,15 @@ export async function start(source: ContentSource): Promise<void> {
     getStartStep: () => transportState.step,
     getTotalBars: songTotalBars,
   })
+  const directorDialog = createDirectorDialog({ env })
   const exportAudioButton = button('Export', 'export-open', 'Export deterministic MP4 clip or lossless WAV audio', () =>
     exportDialog.open(),
+  )
+  const directorAudioButton = button(
+    'Director',
+    'director-open',
+    'Open Live AI Scape Director (Gemini Helium, Local AI, or Copy/Paste JSON)',
+    () => directorDialog.open(),
   )
   const transport = el(
     'div',
@@ -569,6 +577,7 @@ export async function start(source: ContentSource): Promise<void> {
     scrubber,
     riseButton,
     exportAudioButton,
+    directorAudioButton,
     controls.transport,
   )
   const slots = el('div', 'slots')
@@ -1206,8 +1215,14 @@ export async function start(source: ContentSource): Promise<void> {
   const exportButton = button(
     'Export',
     'choice export-open',
-    'Export deterministic MP4 clip or lossless WAV audio',
+    'Export deterministic MP4 clip, lossless WAV audio, or 3D STL models',
     () => exportDialog.open(),
+  )
+  const directorButton = button(
+    'Director',
+    'choice director-open',
+    'Open Live AI Scape Director (Gemini Helium, Local AI, or Copy/Paste JSON)',
+    () => directorDialog.open(),
   )
 
   let previewIdleTimer = 0
@@ -1291,7 +1306,7 @@ export async function start(source: ContentSource): Promise<void> {
     previewBox,
     sceneBox,
     paletteBox,
-    el('div', 'choices', strobeButton, blackoutButton, fullScreenButton, exportButton),
+    el('div', 'choices', strobeButton, blackoutButton, fullScreenButton, exportButton, directorButton),
   )
   // ------------------------------------------------------------------ code
 
@@ -1777,7 +1792,7 @@ export async function start(source: ContentSource): Promise<void> {
   const help = el('footer', 'help')
   const side = el('div', 'side monitor', picture, ...(dmxPanel ? [dmxPanel.node] : []), controls.rails)
   const main = el('main', '', el('div', 'side', sequencer, controls.node, midiPanel.node, code), side)
-  app.append(header, faultBox, livePanel.node, main, help, remoteBox, exportDialog.node)
+  app.append(header, faultBox, livePanel.node, main, help, remoteBox, exportDialog.node, directorDialog.node)
   if (env.viewer) {
     code.remove()
     tv.remove()
@@ -1793,6 +1808,8 @@ export async function start(source: ContentSource): Promise<void> {
     scrubber.classList.toggle('hidden', !clock)
     riseButton.classList.toggle('hidden', !audio && !liveAudioActive)
     exportAudioButton.classList.toggle('hidden', visual || !audio)
+    directorAudioButton.classList.toggle('hidden', visual || !audio)
+    directorButton.classList.toggle('hidden', !visual && !audio)
     slots.classList.toggle('hidden', !available.length)
     samples.classList.toggle('hidden', !hasSamples)
     sequencer.classList.toggle('hidden', !tracks.length && !band.length && !hasSamples)
@@ -1866,7 +1883,7 @@ export async function start(source: ContentSource): Promise<void> {
   }, COMPUTED_SHOWS_EVERY_MS)
 
   window.addEventListener('keydown', (event) => {
-    if (exportDialog.isOpen()) return
+    if (exportDialog.isOpen() || directorDialog.isOpen()) return
     if (event.metaKey || event.ctrlKey || event.altKey || event.repeat) return
     if (event.key === 'Escape' && midiPanel.isLearning()) {
       event.preventDefault()
@@ -1924,7 +1941,7 @@ export async function start(source: ContentSource): Promise<void> {
     }
   })
   window.addEventListener('keyup', (event) => {
-    if (exportDialog.isOpen()) return
+    if (exportDialog.isOpen() || directorDialog.isOpen()) return
     if ((event.key === 's' || event.key === 'S') && fx.strobe) setFx({ strobe: false })
     if (event.key === 'r' || event.key === 'R') setRise(false)
   })
@@ -1984,6 +2001,7 @@ export async function start(source: ContentSource): Promise<void> {
     clearPreviewIdle()
     void syncWakeLock(false)
     exportDialog.dispose()
+    directorDialog.dispose()
     audioInput.dispose()
     midiPanel.dispose()
     if (dmxSender) {

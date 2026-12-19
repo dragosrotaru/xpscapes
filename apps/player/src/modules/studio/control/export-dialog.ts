@@ -1,13 +1,16 @@
+import { modelFormat } from '@xpscapes/scape-core/scape/media'
 import { formatBarBeat } from '../../audio/_domain/transport.ts'
 import {
   CLIP_PRESETS,
   VALID_CLIP_FPS,
+  encodeBinaryStl,
   exportScapeClip,
   supportsMp4Export,
   type ClipExportFormat,
   type ClipFps,
   type ClipPresetId,
 } from '../../export/index.ts'
+import { readModel } from '../../visual/mesh-files.ts'
 import type { LiveEnv } from '../live/env.ts'
 import { button, el } from './ui.ts'
 
@@ -37,6 +40,11 @@ function formatBytes(bytes: number): string {
 
 function isAbortError(error: unknown): boolean {
   return error instanceof Error && error.name === 'AbortError'
+}
+
+function formatStlFilename(name: string): string {
+  const safe = name.replace(/[^a-z0-9_-]+/gi, '-').replace(/^-+|-+$/g, '') || 'model'
+  return `${safe}.stl`
 }
 
 export function createExportDialog(options: ExportDialogOptions): ExportDialogHandle {
@@ -153,6 +161,15 @@ export function createExportDialog(options: ExportDialogOptions): ExportDialogHa
   const startPills = el('div', 'export-pills', startCurrentButton, startZeroButton)
   const startRow = el('div', 'export-row', el('span', 'export-label', 'Start'), startPills, startReadout)
 
+  // 3D Models (STL) section — shown only when the active Scape includes 3D model media entries
+  const modelsList = el('div', 'export-models-list')
+  const modelsSection = el(
+    'div',
+    'export-models hidden',
+    el('div', 'export-models-head', '3D Models (STL)'),
+    modelsList,
+  )
+
   // Progress bar + status
   const progressFill = el('span', 'export-progress-fill')
   const progressTrack = el('div', 'export-progress-track', progressFill)
@@ -171,7 +188,7 @@ export function createExportDialog(options: ExportDialogOptions): ExportDialogHa
   })
   const actions = el('div', 'export-actions', cancelButton, runButton)
 
-  dialog.append(heading, note, formatRow, durationRow, aspectRow, fpsRow, startRow, progressBox, actions)
+  dialog.append(heading, note, formatRow, durationRow, aspectRow, fpsRow, startRow, modelsSection, progressBox, actions)
 
   function revokeUrl(url: string): void {
     const timer = pendingUrls.get(url)
@@ -263,9 +280,78 @@ export function createExportDialog(options: ExportDialogOptions): ExportDialogHa
       startReadout.textContent = formatBarBeat(0, totalBars)
     }
 
+    const modelEntries = env
+      .fileNames()
+      .map((name) => {
+        const media = env.media(name, 'model')
+        return media ? { name, media } : null
+      })
+      .filter((item): item is { name: string; media: NonNullable<ReturnType<LiveEnv['media']>> } => item !== null)
+
+    modelsSection.classList.toggle('hidden', modelEntries.length === 0)
+    modelsList.replaceChildren(
+      ...modelEntries.map(({ name, media }) => {
+        const kind = modelFormat(media.mime)
+        const downloadButton = button(
+          'Download .stl',
+          'export-option export-stl-btn',
+          `Convert ${name} (${kind.toUpperCase()}) into a 3D-printable binary STL file`,
+          () => {
+            void startStlExport(name, media.url, media.mime)
+          },
+        )
+        downloadButton.disabled = running
+        return el(
+          'div',
+          'export-model-row',
+          el('span', 'export-model-name', name),
+          el('span', 'export-model-kind', kind.toUpperCase()),
+          downloadButton,
+        )
+      }),
+    )
+
     runButton.disabled = running
     runButton.textContent = running ? 'Exporting…' : isMp4 ? 'Export MP4' : 'Export WAV'
     cancelButton.textContent = running ? 'Cancel export' : 'Close'
+  }
+
+  async function startStlExport(name: string, url: string, mime: string): Promise<void> {
+    if (controller) return
+    const abort = new AbortController()
+    controller = abort
+    setProgress(0.15)
+    setStatus(`Loading 3D model ${name}…`)
+    paint()
+
+    try {
+      const response = await fetch(url, { signal: abort.signal })
+      if (!response.ok) throw new Error(`Could not load model ${name} (HTTP ${response.status}).`)
+      const buffer = await response.arrayBuffer()
+      abort.signal.throwIfAborted()
+
+      setProgress(0.6)
+      setStatus(`Encoding ${name} to binary STL…`)
+      const mesh = readModel(buffer, modelFormat(mime))
+      const stlBytes = encodeBinaryStl(mesh, `XP Scapes ${env.title} ${name}`)
+      const filename = formatStlFilename(name)
+      const blob = new Blob([stlBytes], { type: 'model/stl' })
+
+      triggerDownload(blob, filename)
+      setProgress(1)
+      const triangles = mesh.indices.length / 3
+      setStatus(`Saved ${filename} (${formatBytes(stlBytes.byteLength)}, ${triangles.toLocaleString()} tris)`)
+    } catch (error) {
+      if (isAbortError(error)) {
+        setProgress(0)
+        setStatus('STL export cancelled.')
+      } else {
+        setStatus(error instanceof Error ? error.message : String(error), true)
+      }
+    } finally {
+      if (controller === abort) controller = null
+      paint()
+    }
   }
 
   async function startExport(): Promise<void> {
