@@ -109,7 +109,17 @@ export async function verifyVaultKeyBinding(options: {
   if (!headEntry) {
     throw new VaultHttpError(400, 'Empty key log state.')
   }
-  const normalizedKey = keyLine(key)
+  let normalizedKey: string
+  let pub: ReturnType<typeof readPublicKey>
+  try {
+    normalizedKey = keyLine(key)
+    pub = readPublicKey(normalizedKey)
+  } catch (error) {
+    throw new VaultHttpError(
+      400,
+      `Invalid signer public key in vaultKeyBinding: ${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
   if (!headEntry.devices.includes(normalizedKey)) {
     throw new VaultHttpError(400, 'vaultKeyBinding signer is not an active device in the contact key log.')
   }
@@ -118,7 +128,6 @@ export async function verifyVaultKeyBinding(options: {
     throw new VaultHttpError(403, 'vaultKeyBinding must be signed by a FIDO2 hardware key (sk-*).')
   }
 
-  const pub = readPublicKey(normalizedKey)
   const check = await verifySignature(signature, recordBytes, {
     namespace: VAULT_KEY_BIND_NAMESPACE,
     key: pub.blob,
