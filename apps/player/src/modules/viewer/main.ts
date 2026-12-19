@@ -1,3 +1,4 @@
+import '../../lib/browser-mldsa.ts'
 import './viewer.css'
 import { start } from '../studio/control/main.ts'
 import { el, button } from '../studio/control/ui.ts'

@@ -1,3 +1,4 @@
+import '../../../../../player/src/lib/browser-mldsa.ts'
 import {
   sourceCommand,
   progressLabel,

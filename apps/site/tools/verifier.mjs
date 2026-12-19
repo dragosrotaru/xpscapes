@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { build } from 'vite'
+import { nobleLicense } from '../../player/tools/viewer.ts'
 
 const hash = (text) => "'sha256-" + createHash('sha256').update(text).digest('base64') + "'"
 
@@ -10,6 +11,7 @@ export async function verifierHtml() {
   const result = await build({
     root: fileURLToPath(new URL('../', import.meta.url)),
     configFile: false,
+    envFile: false,
     publicDir: false,
     logLevel: 'error',
     build: {
@@ -35,6 +37,7 @@ export async function verifierHtml() {
     "; connect-src 'none'; form-action 'none'; base-uri 'none'"
   return html
     .replace('__POLICY__', policy)
+    .replace('__NOBLE_NOTICE__', () => nobleLicense.trim())
     .replace(/<style>\s*__STYLE__\s*<\/style>/, () => '<style>' + css + '</style>')
     .replace(/<script>\s*__CODE__\s*<\/script>/, () => '<script>' + code + '</script>')
 }

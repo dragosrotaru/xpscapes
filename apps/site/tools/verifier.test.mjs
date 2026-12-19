@@ -25,5 +25,6 @@ test('the offline checker contains exactly the allowed code and styles with no e
   )
   assert.equal(html.split('<script>').length, 2)
   assert.doesNotMatch(html, /<(?:script|img|link|iframe)\b[^>]*\b(?:href|src)=/i)
-  assert.doesNotMatch(html, /__CODE__|__STYLE__|__POLICY__/)
+  assert.doesNotMatch(html, /__CODE__|__STYLE__|__POLICY__|__NOBLE_NOTICE__/)
+  assert.ok(html.includes('@noble/post-quantum') && html.includes('Permission is hereby granted'))
 })

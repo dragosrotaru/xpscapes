@@ -4,6 +4,7 @@ next-env.d.ts
 .vercel
 /public/viewer.html
 /public/verify.html
+/public/noble-license.txt
 /public/player.html
 /public/mirage.scape
 /public/cli/

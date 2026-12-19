@@ -1,5 +1,6 @@
 'use client'
 
+import '../../../../../player/src/lib/browser-mldsa.ts'
 import { useEffect, useRef, useState } from 'react'
 import type { Catalog, Release } from '../_services/catalog'
 import { nodeApi } from '../_services/node-api'

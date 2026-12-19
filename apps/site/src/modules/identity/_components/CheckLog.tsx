@@ -1,4 +1,5 @@
 'use client'
+import '../../../../../player/src/lib/browser-mldsa.ts'
 import { useRef, useState } from 'react'
 import { checkPublicLog, fileLimit, type CheckedLog, type Comparison } from '../_services/public-log'
 import { Icon } from '@/app/Icons'

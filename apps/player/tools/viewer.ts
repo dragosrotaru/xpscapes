@@ -1,14 +1,19 @@
 import { build } from 'vite'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 
 const root = join(import.meta.dirname, '..')
+export const nobleLicense = readFileSync(new URL('./noble-license.txt', import.meta.url), 'utf8')
+// Both offline files embed the notice inside an HTML comment.
+if (nobleLicense.includes('--')) throw Error('The license notice cannot contain a double hyphen.')
+
 /** Only the trusted player builds this file. It contains no authored data. */
 export async function viewerHtml() {
   const output = await build({
     root,
     configFile: false,
+    envFile: false,
     publicDir: false,
     logLevel: 'error',
     build: {
@@ -34,6 +39,8 @@ export async function viewerHtml() {
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>XP Scapes · Viewer</title>
 <style>${css.replace(/<\/style/gi, '<\\/style')}</style></head>
 <body>
+<!--
+${nobleLicense}-->
 <section id="open-file">
 <p class="brand">XP SCAPES</p>
 <h1>Open a Scape</h1>

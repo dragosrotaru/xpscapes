@@ -1,3 +1,4 @@
+import '../../../../../player/src/lib/browser-mldsa.ts'
 import { verificationMessage } from '../../../lib/verification-message.ts'
 import { compareDrafts, type CompareDrafts } from './draft-diff.ts'
 import { run, type Request } from './inspect.ts'

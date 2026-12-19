@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { portable } from './offline.mjs'
 import { verifierHtml } from './verifier.mjs'
-import { viewerHtml } from '../../player/tools/viewer.ts'
+import { nobleLicense, viewerHtml } from '../../player/tools/viewer.ts'
 import { readSelection } from '../../../packages/scape-core/src/modules/package/_services/selection.ts'
 import { pack, playback, unpack } from '../../../packages/scape-core/src/modules/package/_domain/package.ts'
 
@@ -31,6 +31,7 @@ export async function assets() {
     .replace(/<\/body><\/html>$/, () => '<script>' + bridge + '</script></body></html>')
   return {
     'verify.html': verifier,
+    'noble-license.txt': nobleLicense,
     'viewer.html': viewer,
     'player.html': player,
     'mirage.scape': demo.data,

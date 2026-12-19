@@ -21,6 +21,9 @@ test('the download is the trusted viewer and the embed preserves its scripts and
   const viewer = files['viewer.html']
   const player = files['player.html']
   equal(viewer, await viewerHtml())
+  const notice = files['noble-license.txt'].trim()
+  ok(notice.includes('@noble/post-quantum'))
+  for (const file of [viewer, player, files['verify.html']]) ok(file.includes(notice))
   const [original, bridge] = scripts(player)
   deepEqual(scripts(viewer), [original])
   ok(new Script(original))

@@ -10,6 +10,7 @@ it('builds one offline player with no separate worklet, worker, stylesheet or li
   expect(html.startsWith('<!doctype html>')).toBe(true)
   expect(html.includes('type="file"')).toBe(true)
   expect(html.includes('<style>')).toBe(true)
+  expect(html.includes('@noble/post-quantum')).toBe(true)
   expect(html.includes('<script>')).toBe(true)
   expect(html.includes('<script src=')).toBe(false)
   expect(html.includes('/assets/clock.')).toBe(false)

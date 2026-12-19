@@ -19,6 +19,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@noble/post-quantum": "0.8.0",
     "@xpscapes/plugins": "workspace:*",
     "@xpscapes/protocol": "workspace:*",
     "@xpscapes/scape-core": "workspace:*"
