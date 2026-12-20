@@ -700,6 +700,10 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
       }
       const body = await readVaultJsonBody(req, 64 * 1024 * 1024)
       const objectFormat = validatePublishObjectFormat(body.objectFormat)
+      if (body.pqKeyPassphrase !== undefined && typeof body.pqKeyPassphrase !== 'string') {
+        throw new VaultHttpError(400, 'pqKeyPassphrase must be a string.')
+      }
+      const pqKeyPassphrase = typeof body.pqKeyPassphrase === 'string' ? body.pqKeyPassphrase : undefined
       let signingKeyPaths: string[] | undefined
       if (body.signingKeyPaths !== undefined) {
         if (
@@ -723,6 +727,7 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
             ? body.gitSignKeyPath.trim()
             : undefined,
         ...(signingKeyPaths !== undefined ? { signingKeyPaths } : {}),
+        ...(pqKeyPassphrase !== undefined ? { pqKeyPassphrase } : {}),
         ...(objectFormat !== undefined ? { objectFormat } : {}),
       })
       sendVaultJson(res, 201, result)

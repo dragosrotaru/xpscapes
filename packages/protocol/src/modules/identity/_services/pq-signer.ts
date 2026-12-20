@@ -465,11 +465,15 @@ function decryptKeyMaterial(
  * Generates a Node 24 native software PQ signing keypair (`xps-mldsa65-ed25519` or `xps-slhdsa-shake-192s`),
  * atomically writes the private key JSON (`0o600`) and `.pub` sidecar (`0o644`), and returns their paths and
  * canonical public key line.
+ *
+ * Passphrase encryption (`aes-256-gcm` + scrypt) is required by default. Unencrypted (`cipher: 'none'`) output
+ * requires explicit opt-in via `allowUnencrypted: true`.
  */
 export async function generatePqKeyFile(options: {
   readonly suite: PqKeySuite
   readonly filePath: string
   readonly passphrase?: string
+  readonly allowUnencrypted?: boolean
 }): Promise<{ readonly publicKey: string; readonly privatePath: string; readonly publicPath: string }> {
   assertValidFilePath(options.filePath)
   const suite = options.suite
@@ -478,6 +482,11 @@ export async function generatePqKeyFile(options: {
   }
   if (options.passphrase !== undefined && typeof options.passphrase !== 'string') {
     throw new Error('Passphrase must be a string when provided.')
+  }
+  if ((!options.passphrase || options.passphrase.length === 0) && options.allowUnencrypted !== true) {
+    throw new Error(
+      'Refusing to create an unencrypted PQ key file without explicit allowUnencrypted: true. Provide a passphrase.',
+    )
   }
 
   let publicKey: string
@@ -596,6 +605,16 @@ export function isPqKeyFile(filePath: string): boolean {
   }
 }
 
+/** Reads and validates a PQ key file header and returns its suite, canonical public key, and cipher mode. */
+export function readPqKeyHeader(filePath: string): {
+  readonly suite: PqKeySuite
+  readonly publicKey: string
+  readonly cipher: 'none' | 'aes-256-gcm'
+} {
+  const record = parsePqKeyFile(filePath)
+  return { suite: record.suite, publicKey: record.publicKey, cipher: record.cipher }
+}
+
 /** Reads and validates a PQ key file header and returns its canonical `keyLine` public key. */
 export function readPqKeyPublic(filePath: string): string {
   return parsePqKeyFile(filePath).publicKey
@@ -611,6 +630,7 @@ export async function signWithPqKeyFile(options: {
   readonly bytes: Uint8Array
   readonly namespace: string
   readonly passphrase?: string
+  readonly requireEncrypted?: boolean
 }): Promise<{ readonly key: string; readonly signature: string }> {
   assertValidFilePath(options.keyPath)
   if (!(options.bytes instanceof Uint8Array)) {
@@ -621,6 +641,11 @@ export async function signWithPqKeyFile(options: {
   }
 
   const record = parsePqKeyFile(options.keyPath)
+  if (options.requireEncrypted === true && record.cipher !== 'aes-256-gcm') {
+    throw new Error(
+      'Unencrypted PQ key files (cipher: "none") are not accepted. Encrypt the PQ key file with a passphrase.',
+    )
+  }
 
   const sidecarPath = filePathWithPub(options.keyPath)
   if (existsSync(sidecarPath)) {

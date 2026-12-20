@@ -56,15 +56,32 @@ describe('Vault normalizeLocalSignature (canonicalSignature capture door)', () =
 })
 
 describe('Vault opensshSigner PQ delegation and non-interactive software OpenSSH signing', () => {
-  it('delegates native xps-mldsa65-ed25519 and xps-slhdsa-shake-192s key files to signWithPqKeyFile', async () => {
+  it('refuses unencrypted PQ key files and encrypted PQ key files without passphrase, and signs with passphrase for both suites', async () => {
     const dir = tempDir()
     const payload = new TextEncoder().encode('vault signer pq delegation test')
     const namespace = 'xpscapes-release@1'
+    const passphrase = 'vault-pq-key-passphrase!'
 
     for (const suite of [XPS_MLDSA65_ED25519, XPS_SLHDSA_SHAKE_192S] as const) {
-      const keyPath = join(dir, `key-${suite}`)
-      const generated = await generatePqKeyFile({ suite, filePath: keyPath })
-      const signed = await opensshSigner.sign({ keyPath, bytes: payload, namespace })
+      // Unencrypted (cipher: 'none') PQ key file MUST be refused by Vault signer.
+      const plainPath = join(dir, `plain-${suite}`)
+      await generatePqKeyFile({ suite, filePath: plainPath, allowUnencrypted: true })
+      await expect(opensshSigner.sign({ keyPath: plainPath, bytes: payload, namespace })).rejects.toThrow(
+        /Unencrypted PQ key files/,
+      )
+
+      // Encrypted PQ key file without passphrase MUST be refused.
+      const encPath = join(dir, `enc-${suite}`)
+      const generated = await generatePqKeyFile({ suite, filePath: encPath, passphrase })
+      await expect(opensshSigner.sign({ keyPath: encPath, bytes: payload, namespace })).rejects.toThrow(/passphrase/i)
+
+      // Encrypted PQ key file with wrong passphrase MUST be refused.
+      await expect(
+        opensshSigner.sign({ keyPath: encPath, bytes: payload, namespace, passphrase: 'wrong-passphrase' }),
+      ).rejects.toThrow(/decrypt|passphrase|tampered/i)
+
+      // Encrypted PQ key file with correct passphrase succeeds cleanly.
+      const signed = await opensshSigner.sign({ keyPath: encPath, bytes: payload, namespace, passphrase })
       expect(signed.key).toBe(generated.publicKey)
       expect(signatureForm(signed.signature)).toBe(true)
       const check = await verifySignature(signed.signature, payload, {

@@ -15,6 +15,7 @@ import {
   generatePqKeyFile,
   isPqKeyFile,
   PQ_KEY_FILE_FORMAT,
+  readPqKeyHeader,
   readPqKeyPublic,
   signWithPqKeyFile,
   type PqKeySuite,
@@ -35,11 +36,21 @@ const NAMESPACE = 'xpscapes-release@1'
 const PAYLOAD = new TextEncoder().encode('post-quantum native Node 24 SSHSIG payload')
 
 describe('Node 24 native PQ key & SSHSIG signer', () => {
+  it('refuses to generate an unencrypted PQ key file unless allowUnencrypted: true is explicitly set', async () => {
+    const dir = tempDir()
+    await expect(generatePqKeyFile({ suite: XPS_MLDSA65_ED25519, filePath: join(dir, 'no-pass') })).rejects.toThrow(
+      /allowUnencrypted/,
+    )
+    await expect(
+      generatePqKeyFile({ suite: XPS_SLHDSA_SHAKE_192S, filePath: join(dir, 'empty-pass'), passphrase: '' }),
+    ).rejects.toThrow(/allowUnencrypted/)
+  })
+
   for (const suite of [XPS_MLDSA65_ED25519, XPS_SLHDSA_SHAKE_192S] as readonly PqKeySuite[]) {
-    it(`round-trips plain ${suite} key generation, file permissions, canonical signing, and verification`, async () => {
+    it(`round-trips plain ${suite} key generation (with allowUnencrypted: true), file permissions, canonical signing, and requireEncrypted refusal`, async () => {
       const dir = tempDir()
       const filePath = join(dir, `key-${suite}`)
-      const generated = await generatePqKeyFile({ suite, filePath })
+      const generated = await generatePqKeyFile({ suite, filePath, allowUnencrypted: true })
 
       expect(generated.privatePath).toBe(filePath)
       expect(generated.publicPath).toBe(`${filePath}.pub`)
@@ -50,6 +61,16 @@ describe('Node 24 native PQ key & SSHSIG signer', () => {
 
       expect(isPqKeyFile(filePath)).toBe(true)
       expect(readPqKeyPublic(filePath)).toBe(generated.publicKey)
+      expect(readPqKeyHeader(filePath)).toEqual({
+        suite,
+        publicKey: generated.publicKey,
+        cipher: 'none',
+      })
+
+      // requireEncrypted: true refuses cipher: 'none'
+      await expect(
+        signWithPqKeyFile({ keyPath: filePath, bytes: PAYLOAD, namespace: NAMESPACE, requireEncrypted: true }),
+      ).rejects.toThrow(/Unencrypted PQ key files/)
 
       const rawJson = JSON.parse(readFileSync(filePath, 'utf8')) as Record<string, unknown>
       expect(rawJson.format).toBe(PQ_KEY_FILE_FORMAT)
@@ -96,6 +117,11 @@ describe('Node 24 native PQ key & SSHSIG signer', () => {
       expect(statSync(filePath).mode & 0o777).toBe(0o600)
       expect(isPqKeyFile(filePath)).toBe(true)
       expect(readPqKeyPublic(filePath)).toBe(generated.publicKey)
+      expect(readPqKeyHeader(filePath)).toEqual({
+        suite,
+        publicKey: generated.publicKey,
+        cipher: 'aes-256-gcm',
+      })
 
       const rawJson = JSON.parse(readFileSync(filePath, 'utf8')) as Record<string, unknown>
       expect(rawJson.cipher).toBe('aes-256-gcm')
@@ -112,8 +138,14 @@ describe('Node 24 native PQ key & SSHSIG signer', () => {
         signWithPqKeyFile({ keyPath: filePath, bytes: PAYLOAD, namespace: NAMESPACE, passphrase: 'wrong-password' }),
       ).rejects.toThrow(/decrypt|passphrase|tampered/i)
 
-      // Correct passphrase -> valid canonical signature
-      const signed = await signWithPqKeyFile({ keyPath: filePath, bytes: PAYLOAD, namespace: NAMESPACE, passphrase })
+      // Correct passphrase with requireEncrypted: true -> valid canonical signature
+      const signed = await signWithPqKeyFile({
+        keyPath: filePath,
+        bytes: PAYLOAD,
+        namespace: NAMESPACE,
+        passphrase,
+        requireEncrypted: true,
+      })
       expect(signatureForm(signed.signature)).toBe(true)
       const verified = await verifySignature(signed.signature, PAYLOAD, {
         namespace: NAMESPACE,
@@ -130,7 +162,7 @@ describe('Node 24 native PQ key & SSHSIG signer', () => {
     const fileA = join(dir, 'key-a')
     const fileB = join(dir, 'key-b')
     await generatePqKeyFile({ suite: XPS_MLDSA65_ED25519, filePath: fileA, passphrase })
-    const keyB = await generatePqKeyFile({ suite: XPS_MLDSA65_ED25519, filePath: fileB })
+    const keyB = await generatePqKeyFile({ suite: XPS_MLDSA65_ED25519, filePath: fileB, allowUnencrypted: true })
     const original = JSON.parse(readFileSync(fileA, 'utf8')) as Record<string, unknown>
 
     // 1. Tamper publicKey (swap in another valid key of the same suite, updating .pub too) -> AAD fails!
@@ -176,7 +208,11 @@ describe('Node 24 native PQ key & SSHSIG signer', () => {
 
     // 4. Plain key file with mismatched publicKey header -> refused!
     const plainOrig = JSON.parse(readFileSync(fileB, 'utf8')) as Record<string, unknown>
-    const keyC = await generatePqKeyFile({ suite: XPS_MLDSA65_ED25519, filePath: join(dir, 'key-c') })
+    const keyC = await generatePqKeyFile({
+      suite: XPS_MLDSA65_ED25519,
+      filePath: join(dir, 'key-c'),
+      allowUnencrypted: true,
+    })
     const badPlainPath = join(dir, 'tampered-plain')
     writeFileSync(badPlainPath, JSON.stringify({ ...plainOrig, publicKey: keyC.publicKey }))
     await expect(signWithPqKeyFile({ keyPath: badPlainPath, bytes: PAYLOAD, namespace: NAMESPACE })).rejects.toThrow(
@@ -218,8 +254,8 @@ describe('Node 24 native PQ key & SSHSIG signer', () => {
     const dir = tempDir()
     const pathA = join(dir, 'sidecar-a')
     const pathB = join(dir, 'sidecar-b')
-    await generatePqKeyFile({ suite: XPS_MLDSA65_ED25519, filePath: pathA })
-    const keyB = await generatePqKeyFile({ suite: XPS_MLDSA65_ED25519, filePath: pathB })
+    await generatePqKeyFile({ suite: XPS_MLDSA65_ED25519, filePath: pathA, allowUnencrypted: true })
+    const keyB = await generatePqKeyFile({ suite: XPS_MLDSA65_ED25519, filePath: pathB, allowUnencrypted: true })
 
     // Overwrite sidecar A with key B's public key -> must refuse!
     writeFileSync(`${pathA}.pub`, `${keyB.publicKey}\n`)

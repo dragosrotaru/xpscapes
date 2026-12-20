@@ -2,16 +2,18 @@ import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { keyLine, verifyLog, type Signed } from '@xpscapes/protocol/keylog'
+import { keyLine, verifyLog, type LogState, type Signed } from '@xpscapes/protocol/keylog'
 import { policyId } from '@xpscapes/protocol/policy'
+import { generatePqKeyFile } from '@xpscapes/protocol/pq-signer'
 import { encodeRecord } from '@xpscapes/protocol/record'
-import { MLDSA44_ED25519, SK_ED25519 } from '@xpscapes/protocol/sshsig'
+import { MLDSA44_ED25519, SK_ED25519, XPS_MLDSA65_ED25519 } from '@xpscapes/protocol/sshsig'
 import { hybridKey, inception, testKey, webAuthnKey, type TestKey } from '@xpscapes/protocol/testing'
 import { readWorkTree } from '@xpscapes/protocol/tree-git'
 import { pack, unpack } from '@xpscapes/scape-core/package'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { startNode, type RunningNode } from '../../node/src/app.ts'
 import { REPO_CREATE_NAMESPACE } from '../../node/src/modules/repos/_domain/policy.ts'
+import { startVaultApp } from './app.ts'
 import { VaultHttpError } from './lib/security.ts'
 import type { SignerAdapter } from './lib/signer.ts'
 import { encodeB64 } from './lib/store.ts'
@@ -894,5 +896,220 @@ describe('ScapesPublishService 1-click end-to-end publish', () => {
         gitSignKeyPath: aliceGitKeyPath,
       }),
     ).rejects.toMatchObject({ status: 409 })
+  })
+
+  it('refuses unencrypted PQ key files (403) and missing pqKeyPassphrase (400) before signing or network I/O, maps PQ decrypt failures to 403, and rejects non-string pqKeyPassphrase on POST /api/scapes/publish', async () => {
+    const enc = new TextEncoder()
+    const tinyPkg = await pack(
+      new Map<string, Uint8Array<ArrayBuffer>>([['scape.pal', enc.encode('(scape "PQ Guard" :language 2)\n')]]),
+    )
+    const tinyBase64 = encodeB64(tinyPkg.data)
+
+    const hwKey = testKey('sk-ed25519')
+    const hwPath = join(workDir, 'pq-guard-hw')
+    writeFileSync(`${hwPath}.pub`, `${hwKey.publicKey}\n`, { mode: 0o600 })
+
+    const plainPqPath = join(workDir, 'pq-guard-plain')
+    const plainPq = await generatePqKeyFile({
+      suite: XPS_MLDSA65_ED25519,
+      filePath: plainPqPath,
+      allowUnencrypted: true,
+    })
+
+    const encPqPath = join(workDir, 'pq-guard-enc')
+    const encPq = await generatePqKeyFile({
+      suite: XPS_MLDSA65_ED25519,
+      filePath: encPqPath,
+      passphrase: 'correct-pq-passphrase',
+    })
+
+    const makeMockIdentity = (pqPub: string, pqKeyPath: string): IdentityService => {
+      const headId = 'keylog1:' + 'a'.repeat(64)
+      const state: LogState = {
+        person: headId,
+        head: headId,
+        entries: [
+          {
+            id: headId,
+            entry: {
+              v: 1,
+              kind: 'inception',
+              seq: 0,
+              previous: null,
+              devices: [hwKey.publicKey, pqPub],
+              next: ['sha384:' + 'b'.repeat(96)],
+              reveal: null,
+              retain: [],
+              suites: [SK_ED25519, XPS_MLDSA65_ED25519],
+            },
+          },
+        ],
+      }
+      return {
+        loadVerified: async () => ({ state, wire: [] }),
+        status: async () => ({
+          initialized: true,
+          homeDir: workDir,
+          person: headId,
+          head: headId,
+          entries: 1,
+          devices: [hwKey.publicKey, pqPub],
+          suites: [SK_ED25519, XPS_MLDSA65_ED25519],
+          config: { version: 1, primaryKeyPath: hwPath, pqKeyPath },
+        }),
+      } as unknown as IdentityService
+    }
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    try {
+      // 1. Unencrypted PQ key file (cipher: 'none') -> 403 BEFORE signer.sign or any fetch!
+      let plainSignCalls = 0
+      const plainHome = join(workDir, 'vault-pq-guard-plain')
+      const plainSvc = new ScapesPublishService({
+        homeDir: plainHome,
+        identity: makeMockIdentity(plainPq.publicKey, plainPqPath),
+        checkpoints: new CheckpointsRepo(plainHome),
+        signer: {
+          async sign() {
+            plainSignCalls += 1
+            throw new Error('must not be called')
+          },
+        },
+      })
+      fetchSpy.mockClear()
+      await expect(
+        plainSvc.publish({
+          repoName: 'pq-guard-plain-repo',
+          nodeUrl: node.url,
+          packageBase64: tinyBase64,
+        }),
+      ).rejects.toMatchObject({ status: 403 })
+      expect(plainSignCalls).toBe(0)
+      expect(fetchSpy).not.toHaveBeenCalled()
+
+      // 2. Encrypted PQ key file missing pqKeyPassphrase (omitted and empty string) -> 400 BEFORE signer.sign or any fetch!
+      let encSignCalls = 0
+      const encHome = join(workDir, 'vault-pq-guard-enc')
+      const encSvc = new ScapesPublishService({
+        homeDir: encHome,
+        identity: makeMockIdentity(encPq.publicKey, encPqPath),
+        checkpoints: new CheckpointsRepo(encHome),
+        signer: {
+          async sign() {
+            encSignCalls += 1
+            throw new Error('must not be called')
+          },
+        },
+      })
+      for (const pass of [undefined, ''] as const) {
+        fetchSpy.mockClear()
+        await expect(
+          encSvc.publish({
+            repoName: 'pq-guard-enc-repo',
+            nodeUrl: node.url,
+            packageBase64: tinyBase64,
+            ...(pass !== undefined ? { pqKeyPassphrase: pass } : {}),
+          }),
+        ).rejects.toMatchObject({ status: 400 })
+        expect(encSignCalls).toBe(0)
+        expect(fetchSpy).not.toHaveBeenCalled()
+      }
+    } finally {
+      fetchSpy.mockRestore()
+    }
+
+    // 3. PQ decryption/passphrase error from signer.sign maps cleanly to 403 and NEVER echoes the passphrase!
+    const pq = await hybridKey()
+    if (!pq) throw new Error('Expected native ML-DSA-44 in Node 24 test runtime')
+    const carolHw = testKey('sk-ed25519')
+    const carolHwPath = join(workDir, 'carol_sk_handle')
+    writeFileSync(`${carolHwPath}.pub`, `${carolHw.publicKey}\n`, { mode: 0o600 })
+    const carolPqPath = join(workDir, 'carol_pq_key')
+    writeFileSync(`${carolPqPath}.pub`, `${pq.publicKey}\n`, { mode: 0o600 })
+    const carolGitPath = join(workDir, 'carol_git_ed25519')
+    execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', carolGitPath])
+    const carolGitPub = keyLine(readFileSync(`${carolGitPath}.pub`, 'utf8'))
+    const carolBase = await inception(
+      [
+        { publicKey: carolHw.publicKey, sign: () => '' },
+        { publicKey: pq.publicKey, sign: () => '' },
+        { publicKey: carolGitPub, sign: () => '' },
+      ],
+      [testKey('sk-ed25519')],
+      [SK_ED25519, MLDSA44_ED25519],
+    )
+    const carolMsgFile = join(workDir, 'carol-init-msg')
+    writeFileSync(carolMsgFile, carolBase.bytes)
+    execFileSync('ssh-keygen', ['-Y', 'sign', '-f', carolGitPath, '-n', 'xpscapes-keylog@1', carolMsgFile])
+    const carolGitSig = readFileSync(`${carolMsgFile}.sig`, 'utf8')
+    const carolLog: Signed[] = [
+      {
+        bytes: carolBase.bytes,
+        signatures: [
+          carolHw.sign(carolBase.bytes, 'xpscapes-keylog@1'),
+          await pq.sign(carolBase.bytes, 'xpscapes-keylog@1'),
+          carolGitSig,
+        ],
+      },
+    ]
+    const secretWrongPass = 'super-secret-wrong-passphrase-98765'
+    let forwardedPassphrase: string | undefined
+    const carolDevice = await initVaultDevice({
+      homeDir: join(workDir, 'vault-carol-badpass'),
+      log: carolLog,
+      displayName: 'Carol',
+      primaryKeyPath: carolHwPath,
+      pqKeyPath: carolPqPath,
+      signer: {
+        async sign({ keyPath, bytes, namespace, passphrase }) {
+          if (keyPath === carolHwPath) {
+            return { key: carolHw.publicKey, signature: carolHw.sign(bytes, namespace) }
+          }
+          forwardedPassphrase = passphrase
+          throw new Error(`Failed to decrypt PQ key file with passphrase ${passphrase ?? ''}`)
+        },
+      },
+    })
+    let caughtError: unknown
+    try {
+      await carolDevice.publishService.publish({
+        repoName: 'carol-bad-pq-pass',
+        nodeUrl: node.url,
+        packageBase64: tinyBase64,
+        gitSignKeyPath: carolGitPath,
+        pqKeyPassphrase: secretWrongPass,
+      })
+    } catch (error) {
+      caughtError = error
+    }
+    expect(forwardedPassphrase).toBe(secretWrongPass)
+    expect(caughtError).toBeInstanceOf(VaultHttpError)
+    expect((caughtError as VaultHttpError).status).toBe(403)
+    expect((caughtError as Error).message).not.toContain(secretWrongPass)
+
+    // 4. POST /api/scapes/publish rejects non-string pqKeyPassphrase with HTTP 400.
+    const appHome = join(workDir, 'vault-app-passphrase-check')
+    const app = await startVaultApp({ homeDir: appHome, host: '127.0.0.1', port: 0 })
+    try {
+      for (const badPass of [12345, { secret: 'x' }, true, ['a']] as const) {
+        const res = await fetch(`${app.url}/api/scapes/publish`, {
+          method: 'POST',
+          headers: {
+            Origin: app.url,
+            'X-XP-Token': app.csrfToken,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            repoName: 'guardrail',
+            nodeUrl: node.url,
+            packageBase64: tinyBase64,
+            pqKeyPassphrase: badPass,
+          }),
+        })
+        expect(res.status).toBe(400)
+      }
+    } finally {
+      await app.stop()
+    }
   })
 })

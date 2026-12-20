@@ -14,7 +14,7 @@ export type SignedResult = {
 }
 
 export type SignerAdapter = {
-  sign(options: { keyPath: string; bytes: Uint8Array; namespace: string }): Promise<SignedResult>
+  sign(options: { keyPath: string; bytes: Uint8Array; namespace: string; passphrase?: string }): Promise<SignedResult>
 }
 
 /**
@@ -32,9 +32,9 @@ export function normalizeLocalSignature(rawArmored: string): string {
  * for software PQ OpenSSH keys so they never hang), normalizes to canonical wire form, and verifies before returning.
  */
 export const opensshSigner: SignerAdapter = {
-  async sign({ keyPath, bytes, namespace }): Promise<SignedResult> {
+  async sign({ keyPath, bytes, namespace, passphrase }): Promise<SignedResult> {
     if (isPqKeyFile(keyPath)) {
-      return signWithPqKeyFile({ keyPath, bytes, namespace })
+      return signWithPqKeyFile({ keyPath, bytes, namespace, passphrase, requireEncrypted: true })
     }
     const pubText = readFileSync(`${keyPath}.pub`, 'utf8')
     const pubLine = keyLine(pubText)

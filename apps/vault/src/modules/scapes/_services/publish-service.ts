@@ -4,7 +4,7 @@ import { chmodSync, existsSync, lstatSync, readFileSync, readdirSync } from 'nod
 import { join, relative, resolve, sep } from 'node:path'
 import { keyLine } from '@xpscapes/protocol/keylog'
 import { policyId, readOwnerPolicy } from '@xpscapes/protocol/policy'
-import { isPqKeyFile, readPqKeyPublic } from '@xpscapes/protocol/pq-signer'
+import { isPqKeyFile, readPqKeyHeader, readPqKeyPublic } from '@xpscapes/protocol/pq-signer'
 import { decodeRecord } from '@xpscapes/protocol/record'
 import { readerOf } from '@xpscapes/protocol/scope'
 import {
@@ -36,7 +36,7 @@ import { readSelection } from '@xpscapes/scape-core/selection'
 import { resolveHostBinary, resolveSshKeygen } from '../../../lib/host-bins.ts'
 import { normalizeVaultNodeOrigin } from '../../../lib/node-url.ts'
 import { VaultHttpError } from '../../../lib/security.ts'
-import type { SignerAdapter } from '../../../lib/signer.ts'
+import type { SignedResult, SignerAdapter } from '../../../lib/signer.ts'
 import { decodeB64, encodeB64, ensurePrivateDir, safeVaultJoin } from '../../../lib/store.ts'
 import { assertVaultPublishSuites, publicationRecords, publishTrust } from './publish-trust.ts'
 import type { IdentityService } from '../../identity/_services/identity-service.ts'
@@ -79,6 +79,7 @@ export type PublishScapeInput = {
   readonly branch?: string
   readonly gitSignKeyPath?: string
   readonly signingKeyPaths?: readonly string[]
+  readonly pqKeyPassphrase?: string
   readonly objectFormat?: GitObjectFormat
 }
 
@@ -430,6 +431,9 @@ export class ScapesPublishService {
     const nodeUrl = normalizeVaultNodeOrigin(input.nodeUrl)
     const requestedBranch = validatePublishBranchName(input.branch)
     const requestedObjectFormat = validatePublishObjectFormat(input.objectFormat)
+    if (input.pqKeyPassphrase !== undefined && typeof input.pqKeyPassphrase !== 'string') {
+      throw new VaultHttpError(400, 'pqKeyPassphrase must be a string.')
+    }
     if (input.signingKeyPaths !== undefined) {
       if (
         !Array.isArray(input.signingKeyPaths) ||
@@ -583,6 +587,26 @@ export class ScapesPublishService {
             : 'Configure a matching hardware signing key in Identity settings or use the creator CLI.'
           throw new VaultHttpError(403, `This release requires a ${suite} signature. ${hint}`)
         }
+        if (isPqKeyFile(keyPath)) {
+          let pqHeader: ReturnType<typeof readPqKeyHeader>
+          try {
+            pqHeader = readPqKeyHeader(keyPath)
+          } catch {
+            throw new VaultHttpError(403, `Configured PQ key file for ${suite} is invalid or unreadable.`)
+          }
+          if (pqHeader.cipher !== 'aes-256-gcm') {
+            throw new VaultHttpError(
+              403,
+              'Vault refuses unencrypted PQ key files at rest. Encrypt your PQ key file with a passphrase before publishing.',
+            )
+          }
+          if (!input.pqKeyPassphrase) {
+            throw new VaultHttpError(
+              400,
+              'Enter the passphrase for your encrypted PQ key file to publish this release.',
+            )
+          }
+        }
         resolved.set(suite, keyPath)
       }
       return resolved
@@ -637,7 +661,26 @@ export class ScapesPublishService {
             `This release requires a ${suite} signature. Configure pqKeyPath in Identity settings or use the creator CLI.`,
           )
         }
-        const signed = await this.signer.sign({ keyPath, bytes, namespace })
+        const isPqSuite = suiteInfo(suite)?.isCoSignPq === true
+        let signed: SignedResult
+        try {
+          signed = await this.signer.sign({
+            keyPath,
+            bytes,
+            namespace,
+            ...(isPqSuite && input.pqKeyPassphrase !== undefined ? { passphrase: input.pqKeyPassphrase } : {}),
+          })
+        } catch (error) {
+          if (error instanceof VaultHttpError) throw error
+          const message = error instanceof Error ? error.message : ''
+          if (isPqSuite && /passphrase|decrypt|tampered|unencrypted pq key/i.test(message)) {
+            throw new VaultHttpError(
+              403,
+              'Could not unlock the post-quantum signing key. Check your PQ key passphrase and try again.',
+            )
+          }
+          throw error
+        }
         let normalizedKey: string
         try {
           normalizedKey = keyLine(signed.key)
