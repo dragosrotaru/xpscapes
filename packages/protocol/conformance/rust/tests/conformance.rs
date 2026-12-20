@@ -4,6 +4,7 @@
 //! - `packages/scape-core/test-vectors/conformance-v1.json` (Pal Language 2 parser vectors)
 //! - `packages/scape-core/test-vectors/pal-corpus-v1.json` (386 real Scape `.pal` blobs across 15 branches)
 //! - `packages/protocol/test-vectors/release-policy-v1.json` (policies, policyProblems, releases, refusedReleases, freshness, policyVersions, UTF-8 keyOrder)
+//! - `packages/protocol/test-vectors/scope-walk-v1.json` (signed grant walks, heads, scope releases and refusals)
 //! - `packages/protocol/test-vectors/scope-v1.json` (folders, roles, checkpoints, registry deadlines and record forms)
 //! - `packages/protocol/test-vectors/policy-rotation-v1.json` (ownership changes and conflicts)
 //! - `packages/protocol/test-vectors/release-signed-v1.json` (multi-owner approvals and reader decisions)
@@ -1021,6 +1022,16 @@ fn scope_examples_match_the_shared_reader() {
         fs::read_to_string(repo_file("packages/protocol/test-vectors/scope-v1.json")).unwrap();
     let doc = parse_json(&text).unwrap();
     reader_vectors::check_scope(&doc).unwrap();
+}
+
+#[test]
+fn signed_scope_walks_match_the_shared_reader() {
+    let text = fs::read_to_string(repo_file(
+        "packages/protocol/test-vectors/scope-walk-v1.json",
+    ))
+    .unwrap();
+    let doc = parse_json(&text).unwrap();
+    reader_vectors::check_scope_walks(&doc).unwrap();
 }
 
 #[test]

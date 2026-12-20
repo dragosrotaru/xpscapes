@@ -31,6 +31,7 @@ Both commands work offline. They use the checked-in files and write build output
 | [Signature examples](../../test-vectors/sshsig-v1.json)                 | The reader checks the supported SSH signatures and the expected result for an unsupported signature.                              |
 | [Ownership changes](../../test-vectors/policy-rotation-v1.json)         | Key histories, decisions and changes lead to the expected ownership path or conflict, including with the inputs in reverse order. |
 | [Publication rules](../../test-vectors/scope-v1.json)                   | Project roles, folder names, checkpoints, deadlines and the format of permission records agree.                                   |
+| [Signed permissions](../../test-vectors/scope-walk-v1.json)             | Both readers accept the same releases, keep the same proofs and ask for the same missing records.                                 |
 | [Source trees](../../test-vectors/tree1-v1.json)                        | File names, modes, links, record bytes and IDs agree. Each rejected tree or Git archive gives the expected reason.                |
 
 A [source tree](../../../../docs/packages/protocol/tree1.md) lists the files of a Git commit. The archive reader works in memory. It never unpacks a file or follows a link. It checks the archive against the public examples. It cannot tell you who signed a release.
@@ -49,19 +50,38 @@ The bootstrap file contains the first signed entry in each key history. Within e
 
 Two histories can use the same project, branch and version number. The first policy ID identifies which history an approval belongs to. The reader accepts at most 256 input records. It counts only changes and decisions for the selected history toward the limit of 64.
 
-## What the permission records mean
+## How a reader checks a grant
 
-Suppose Jane maintains a tool. The root owners give her team permission to publish releases of `software:example` on `main`. That permission is a **grant**. It names one project and branch. A **revoke** ends a grant. The first grant has no predecessor. Its `previous` field is `null`. Each later grant or revoke names the record it follows. Two records that claim the same position under the same owners have the same slot ID. This lets the reader detect competing decisions even when the two records have different IDs.
+Suppose Jane maintains a command line tool. The root owners let her publish releases of `software:example` on `main`. That permission is a **grant**. It applies only to that project and branch. Jane can sign a release. She cannot extend her own permission to publish it.
 
-A **head** lists the latest permission records that its signers know about. The **bootstrap** file supplies the first policy you trust and the signed first entry in each owner's and head signer's key history. Compare the policy ID with a copy from a source you trust before using it.
+1. Start with the first policy you trust. Follow the changes that its owners approved. At each change, check which grants the new owners kept.
+2. Find the grant for this release number. When a grant ends, the owners can name the last release they accept. The reader follows the links between releases to check that this release belongs to the history they kept. Matching numbers alone cannot prove that.
+3. For a new release under a current grant, check the signed list of permissions, called a **head**. The root policy specifies who can sign it. Jane’s signature cannot vouch for her own grant. Both the grant and the head must still be valid. The earlier end time is the deadline.
+4. Check the release against the signing policy the grant permits. Compare it with the checkpoint you saved. A missing link means the reader needs more evidence. It must not discard your checkpoint to make the release pass.
 
-The examples check each record's fields and IDs, the order of entries and the signatures on the initial key histories. A valid record format alone cannot establish that Jane's team has permission to publish a particular release. That decision also requires the approved history, current permissions and release signatures.
+A head can list several projects. A change to the root can affect all of them. A missing release or grant for another project does not prevent you from checking Jane’s tool.
+
+The examples give the reader a time and a list of key histories. The caller selects up to 1,025 other releases. The reader indexes that many entries from `held` by ID, like Git objects in a local repository. Within that limit, their order does not matter. The `later` records form an ordered path of releases. They show which releases a person chose to keep when removing a signing device. The reader checks these two inputs separately.
+
+### How the reader keeps signed lists
+
+Two files may contain the same list with different signatures. The reader checks each file’s format before combining signatures on identical bytes. It counts each person once. If two people use the same device key to sign the list, that key counts for neither. The reader checks all qualifying lists before applying the storage limit.
+
+A computer can sign a list on a schedule. Its signature covers only the list. The reader checks that the signing device is still on the signer’s key history and that the current root policy names the signer. A signature on a list cannot approve a release, a grant or a change of owners.
+
+When Jane checks one project, she only needs the permissions for that project and branch. A host keeps records for all the projects it serves. For example, a missing registry update can change which lists a host keeps. It cannot displace a notice about Jane’s CLI just because she has no copy of the registry. A test with `"holder": "node"` checks what the host keeps.
+
+The reader groups lists by the people whose signatures counted. It gives priority to lists that point to missing evidence, then to current lists, then to older ones. A list that names an earlier root policy in the same history is already out of date. Missing grants on that list cannot give it priority over the current list. The reader keeps up to two lists per group and 16 in total. The tests reopen each saved list and check that the same people still count.
 
 ## What a reader saves
 
 A checkpoint identifies the last release a reader accepted. It has four fields. The release ID and sequence number identify the release. The `rotation` field names the ownership change that set its policy. The `segment` field names the grant that covers it. Use an explicit `null` for each field that does not apply. A missing field makes the checkpoint invalid.
 
 The reader compares the old and new checkpoints before replacing one. A lower release number cannot replace a higher one. Two different records with the same number conflict. Within one grant, a release under the first policy cannot replace a release accepted under a later policy. The same rule applies to ordinary releases. A reader cannot switch between ordinary releases and releases under a grant by saving a checkpoint.
+
+Suppose Jane’s team published releases 0 through 4. A second team published release 5. The owners then ended the second team’s grant and kept none of its releases. If your last saved release is 5, the reader can suggest going back to 4. The suggested checkpoint names Jane’s original grant and the signing policy that covered release 4. The reader does not apply that change for you.
+
+A device that has only part of the ownership history may have no way to check the grant you saved. In that case it asks for the missing records and leaves your checkpoint alone. An older copy of the history cannot tell you that the new owners withdrew a grant.
 
 The examples also check when a registry stops directing a search. The earliest applicable end time wins. It can come from the registry, the selected server or the approval to use the registry. At that instant the reader must stop. These examples check the time calculation. They do not establish who approved the list.
 

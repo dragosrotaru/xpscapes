@@ -1273,6 +1273,40 @@ fn resolve_check_inner(
     }
 }
 
+/// A head can refer to an alternative that the walk did not take.
+/// Ask only for evidence which can still bring that change to threshold.
+pub(crate) fn pending_change(
+    id: &str,
+    before: &Step,
+    logs: &BTreeMap<String, LogState>,
+    changes: &BTreeMap<String, PolicyRotation>,
+    resolves: &BTreeMap<String, PolicyResolve>,
+) -> Vec<Need> {
+    let Some(change) = changes.get(id) else {
+        return Vec::new();
+    };
+    let session = Session::new(&change.project, &change.branch, logs, changes, resolves);
+    let RotationCheck::CannotVerify { need, .. } =
+        rotation_check_inner(&session, id, change, before, Level::Full)
+    else {
+        return Vec::new();
+    };
+    if !need.is_empty() && need.iter().all(|item| matches!(item, Need::Keylog { .. })) {
+        let count = check_approvals(&session, id, change, before, Level::Full).count;
+        let people: BTreeSet<_> = need
+            .iter()
+            .filter_map(|item| match item {
+                Need::Keylog { person, .. } => Some(person),
+                _ => None,
+            })
+            .collect();
+        if count + people.len() < before.policy.content.threshold as usize {
+            return Vec::new();
+        }
+    }
+    need
+}
+
 pub fn check_rotation(
     bytes: &[u8],
     project: &str,

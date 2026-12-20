@@ -25,6 +25,17 @@ impl Devices {
         }
     }
 
+    /// A signer of a scope head needs any one active device, regardless of
+    /// its suite. Keep all alternatives until shared devices are removed.
+    pub(crate) fn record_alternative(&mut self, key: &str) {
+        const ANY: &str = "any";
+        self.require(ANY);
+        self.suites
+            .entry(ANY.to_owned())
+            .or_default()
+            .insert(key.to_owned());
+    }
+
     pub(crate) fn complete(&self) -> bool {
         !self.required.is_empty()
             && self
@@ -58,12 +69,16 @@ pub(crate) struct Approvals {
 }
 
 impl Approvals {
+    pub(crate) fn independent_key(&self, key: &str) -> bool {
+        !self.shared.contains_key(key) && !self.uncertain.contains(key)
+    }
+
     pub(crate) fn missing<'a>(&'a self, devices: &'a Devices) -> impl Iterator<Item = &'a String> {
         devices.required.iter().filter(|suite| {
-            !devices.suites.get(*suite).is_some_and(|keys| {
-                keys.iter()
-                    .any(|key| !self.shared.contains_key(key) && !self.uncertain.contains(key))
-            })
+            !devices
+                .suites
+                .get(*suite)
+                .is_some_and(|keys| keys.iter().any(|key| self.independent_key(key)))
         })
     }
 

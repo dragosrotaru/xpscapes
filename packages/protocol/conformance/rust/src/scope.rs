@@ -4,6 +4,20 @@
 mod bootstrap;
 mod names;
 pub use names::folder_name;
+mod check;
+mod delegate;
+mod heads;
+mod history;
+pub use check::{verify_scoped, Accepted, CheckOptions, SavedCheckpoint, ScopeReader};
+mod live;
+mod retention;
+pub use live::Expiry;
+pub use retention::Holder;
+mod segments;
+mod walk;
+pub use heads::{counted_signers, HeadCount};
+pub use segments::{ClosedBy, Segment};
+pub use walk::{follow_scope, Failure, HeadFile, ScopeInput, ScopeWalk};
 mod time;
 use crate::csexp1::{
     c_record, decode_canonical_with_limits, encode_canonical, read_canonical_record,

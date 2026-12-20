@@ -2,6 +2,7 @@
 //! Compare the public examples and decisions with the independent Rust reader.
 #[path = "scope_vectors.rs"]
 mod scope_vectors;
+pub use scope_vectors::check_scope_walks;
 use std::collections::{BTreeMap, BTreeSet};
 use xpscapes_verifier::codec::{decode_base64, JsonValue};
 use xpscapes_verifier::release_policy::{

@@ -944,11 +944,22 @@ pub fn encode_release(release: &Release) -> Result<Vec<u8>, CanonicalError> {
 
 /// Decode and strictly validate a canonical `csexp1` release record (exact parity with `release.ts` `decodeRelease`).
 pub fn decode_release(bytes: &[u8]) -> Result<Release, String> {
-    const BAD_FIELDS: &str = "The record does not have the fields of a release.";
-
     let value = decode_canonical(bytes).map_err(|e| e.to_string())?;
     let rec = read_canonical_record(&value, Some("map@1")).map_err(|e| e.to_string())?;
+    release_fields(rec, bytes)
+}
 
+const BAD_FIELDS: &str = "The record does not have the fields of a release.";
+
+/// A scoped refusal has one public message for an unreadable release.
+/// Keep detailed codec errors available to the ordinary record reader.
+pub(crate) fn decode_scoped_release(bytes: &[u8]) -> Result<Release, String> {
+    let value = decode_canonical(bytes).map_err(|_| BAD_FIELDS)?;
+    let rec = read_canonical_record(&value, Some("map@1")).map_err(|_| BAD_FIELDS)?;
+    release_fields(rec, bytes)
+}
+
+fn release_fields(rec: CanonicalRecord<'_>, bytes: &[u8]) -> Result<Release, String> {
     let v = match rec.fields.get("v") {
         Some(CanonicalValue::Int(1)) => 1,
         _ => return Err(BAD_FIELDS.into()),

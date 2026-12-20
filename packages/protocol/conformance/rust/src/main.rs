@@ -526,6 +526,12 @@ fn verify_sshsig_suite(root: &Path) -> Result<(usize, usize), String> {
     Ok((vectors.len(), reader_vectors::check_signature_forms(&doc)?))
 }
 
+fn verify_scope_walk_suite(root: &Path) -> Result<usize, String> {
+    let text = fs::read_to_string(root.join("packages/protocol/test-vectors/scope-walk-v1.json"))
+        .map_err(|e| e.to_string())?;
+    reader_vectors::check_scope_walks(&parse_json(&text)?)
+}
+
 fn verify_scope_suite(root: &Path) -> Result<(usize, usize, usize, usize, usize), String> {
     let text = fs::read_to_string(root.join("packages/protocol/test-vectors/scope-v1.json"))
         .map_err(|e| e.to_string())?;
@@ -1242,6 +1248,13 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let walks = match verify_scope_walk_suite(&root) {
+        Ok(n) => n,
+        Err(err) => {
+            eprintln!("FAIL scope-walk-v1 suite: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
     let pr = match verify_policy_rotation_suite(&root) {
         Ok(counts) => counts,
         Err(err) => {
@@ -1256,8 +1269,8 @@ fn main() -> ExitCode {
     }
     let elapsed_us = started.elapsed().as_micros();
     println!(
-        "PASS closure2 ({} vectors, {} relations) | pal-v2 ({} conformance, {} corpus blobs) | release-policy-v1 ({} checks) | kept-chain-v1 ({} checks) | release-signed-v1 ({} checks) | sshsig-v1 ({} vectors, {} refusal checks) | policy-rotation-v1 ({} logs, {} records, {} cases, {} refused logs) | scope-v1 ({} folders, {} roles, {} checkpoint moves, {} registry deadlines, {} record forms) in {} us",
-        closure.0, closure.1, pal.0, pal.1, rp, kc, signed, sig.0, sig.1, pr.0, pr.1, pr.2, pr.3, scope.0, scope.1, scope.2, scope.3, scope.4, elapsed_us
+        "PASS closure2 ({} vectors, {} relations) | pal-v2 ({} conformance, {} corpus blobs) | release-policy-v1 ({} checks) | kept-chain-v1 ({} checks) | release-signed-v1 ({} checks) | sshsig-v1 ({} vectors, {} refusal checks) | policy-rotation-v1 ({} logs, {} records, {} cases, {} refused logs) | scope-v1 ({} folders, {} roles, {} checkpoint moves, {} registry deadlines, {} record forms) | scope-walk-v1 ({} cases) in {} us",
+        closure.0, closure.1, pal.0, pal.1, rp, kc, signed, sig.0, sig.1, pr.0, pr.1, pr.2, pr.3, scope.0, scope.1, scope.2, scope.3, scope.4, walks, elapsed_us
     );
     ExitCode::SUCCESS
 }
