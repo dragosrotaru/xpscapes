@@ -421,13 +421,10 @@ struct DelegateEvidence {
 }
 
 impl DelegateEvidence {
-    fn read(seg: &Segment, input: &ScopeInput<'_>) -> Self {
-        let Ok(chain) = policy_id(&seg.grant.delegate) else {
-            return Self::default();
-        };
-        let steps = match raw_delegate(seg, input, None) {
-            Walk::Valid { steps, .. } => steps,
-            _ => Vec::new(),
+    fn read(seg: &Segment, input: &ScopeInput<'_>) -> Option<Self> {
+        let chain = policy_id(&seg.grant.delegate).ok()?;
+        let Walk::Valid { steps, .. } = raw_delegate(seg, input, None) else {
+            return None;
         };
         let mut changes = BTreeMap::new();
         let mut resolves = BTreeMap::new();
@@ -464,7 +461,7 @@ impl DelegateEvidence {
                 .previous
                 .insert(id.clone(), change.previous_rotation.clone());
         }
-        known
+        Some(known)
     }
 
     fn needs(&self, w: &ScopeWalk, tip: &str, history: &History) -> Vec<Need> {
@@ -544,7 +541,8 @@ fn check_lists(
         let Some(id) = &entry.delegate_top else {
             continue;
         };
-        let Some(seg) = segments::at(w, at) else {
+        let Some(seg) = segments::at(w, at).filter(|_| w.records[&entry.tip].grant.is_some())
+        else {
             let need = [Need::Head {
                 root: w.root.clone(),
             }];
@@ -554,9 +552,14 @@ fn check_lists(
             scope_needs.extend(need);
             continue;
         };
-        let walk = delegates
+        // Only a valid delegate walk can identify a missing change.
+        // The release check itself reports unresolved ownership conflicts.
+        let Some(walk) = delegates
             .entry(seg.opener.clone())
-            .or_insert_with(|| DelegateEvidence::read(&seg, input));
+            .or_insert_with(|| DelegateEvidence::read(&seg, input))
+        else {
+            continue;
+        };
         let need = walk.needs(w, id, history);
         if !need.is_empty() {
             reason.get_or_insert_with(|| {
@@ -1043,7 +1046,7 @@ pub(super) mod tests {
             branch: &w.branch,
             follow: &[],
         };
-        let mut walk = DelegateEvidence::read(&w.segments[0], &input);
+        let mut walk = DelegateEvidence::read(&w.segments[0], &input).unwrap();
         let need = Need::Keylog {
             person: "owner".into(),
             after: None,

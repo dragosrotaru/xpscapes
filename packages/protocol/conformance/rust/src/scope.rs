@@ -12,7 +12,7 @@ pub use check::{verify_scoped, Accepted, CheckOptions, SavedCheckpoint, ScopeRea
 mod live;
 mod retention;
 pub use live::Expiry;
-pub use retention::Holder;
+pub use retention::{HeadRetention, Holder};
 mod segments;
 mod walk;
 pub use heads::{counted_signers, HeadCount};

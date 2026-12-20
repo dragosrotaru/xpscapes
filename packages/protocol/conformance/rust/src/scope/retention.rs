@@ -21,6 +21,14 @@ pub enum Holder {
     Node,
 }
 
+/// A failed root walk must not turn unverified files into counted signatures.
+/// In that case leave the held files alone until the root can be checked.
+pub enum HeadRetention {
+    Unchanged,
+    Empty,
+    Counted(HeadSigners, Vec<HeadCount>),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Rank {
     Unmet,
@@ -65,6 +73,17 @@ impl Places {
         let Some(at) = walk.chain.iter().position(|id| *id == entry.tip) else {
             return Rank::Unmet;
         };
+        // A revoke closes the previous grant. Its rank cannot depend on
+        // later changes to the delegate of that closed grant.
+        if walk.records[&entry.tip].grant.is_none() {
+            return if entry.delegate_top.is_some() {
+                Rank::Unmet
+            } else if at + 1 == walk.chain.len() {
+                Rank::Current
+            } else {
+                Rank::Stale
+            };
+        }
         let Some(seg) = segments::at(walk, at) else {
             return Rank::Unmet;
         };

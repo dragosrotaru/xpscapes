@@ -198,15 +198,33 @@ impl<'a> ScopeReader<'a> {
         now_ms: i64,
         holder: super::Holder,
     ) -> Option<(crate::release_policy::HeadSigners, Vec<super::HeadCount>)> {
+        match self.head_retention(now_ms, holder) {
+            super::HeadRetention::Counted(group, kept) => Some((group, kept)),
+            _ => None,
+        }
+    }
+
+    /// Decide what to store without treating a disputed root as approval.
+    pub fn head_retention(&self, now_ms: i64, holder: super::Holder) -> super::HeadRetention {
+        use super::HeadRetention;
+        if self.input.pin.is_none() || self.input.heads.len() > super::walk::MAX_HEADS {
+            return HeadRetention::Empty;
+        }
         let root;
         let walk = match self.walk() {
             Ok(walk) => walk,
             Err(_) => {
-                root = super::walk::holder_root(self.input).ok()?;
+                let Ok(verified) = super::walk::holder_root(self.input) else {
+                    return HeadRetention::Unchanged;
+                };
+                root = verified;
                 &root
             }
         };
-        super::retention::keep_heads(walk, &self.input, now_ms, holder)
+        match super::retention::keep_heads(walk, &self.input, now_ms, holder) {
+            Some((group, kept)) => HeadRetention::Counted(group, kept),
+            None => HeadRetention::Empty,
+        }
     }
 
     pub fn verify(

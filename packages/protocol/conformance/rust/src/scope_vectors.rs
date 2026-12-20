@@ -98,15 +98,24 @@ fn check_kept(
     input: &ScopeInput<'_>,
     now: i64,
 ) -> ResultOf<()> {
-    use xpscapes_verifier::scope::Holder;
+    use xpscapes_verifier::scope::{HeadRetention, Holder};
     let holder = match row.get("holder") {
         None => Holder::Reader,
         Some(value) if value.as_str() == Some("node") => Holder::Node,
         _ => return Err("unknown scope holder".into()),
     };
     let expected = list(row, "keptHeads")?;
-    let Some((group, kept)) = reader.keep_heads(now, holder) else {
-        return same(expected.is_empty(), "retained heads without root signers");
+    let (group, kept) = match reader.head_retention(now, holder) {
+        HeadRetention::Counted(group, kept) => (group, kept),
+        HeadRetention::Unchanged => {
+            return same(
+                expected == list(row, "heads")?,
+                "unchanged heads under a disputed root",
+            )
+        }
+        HeadRetention::Empty => {
+            return same(expected.is_empty(), "retained heads without root signers")
+        }
     };
     same(expected.len() == kept.len(), "retained head count")?;
     for (wanted, copy) in expected.iter().zip(kept) {
