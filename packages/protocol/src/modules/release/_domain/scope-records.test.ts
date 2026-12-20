@@ -9,6 +9,7 @@ import { policyId, policyOrder, type PolicyContent } from './policy.ts'
 import { decodeRecord, encodeRecord, recordId } from './record.ts'
 import type { ReleaseSignature } from './release.ts'
 import {
+  decodeBootstrapHex,
   decodeGrant,
   decodeHead,
   decodeRevoke,
@@ -21,9 +22,12 @@ import {
   HEAD_NAMESPACE,
   HEAD_SCOPES,
   loadBootstrap,
+  loadBootstrapHex,
   needKey,
   readerOf,
   REVOKE_FORM,
+  ROOT_BOOTSTRAP,
+  ROOT_BOOTSTRAP_HEX,
   ROOT_FILE_FORM,
   ROOT_FILE_LOGS,
   ROOT_HEAD_SIGNERS,
@@ -436,6 +440,68 @@ describe('a root file', () => {
       const written = sha(encodeBootstrap(value(up)))
       expect(sha(file(up))).toBe(written)
       expect(sha(encodeBootstrap(value(down)))).toBe(written)
+    })
+  })
+
+  describe('the built-in root file constant and its hex decoder', () => {
+    it('keeps ROOT_BOOTSTRAP null until the real root exists', () => {
+      expect(ROOT_BOOTSTRAP).toBeNull()
+    })
+
+    it('decodes lower-case hex into fresh bytes each time and loads the root file', async () => {
+      const o = await made('hex owner')
+      const h = await made('hex head')
+      const first: PolicyContent = { owners: [o.id], threshold: 1, headSigners: { owners: [h.id], threshold: 1 } }
+      const [a, b] = [o, h].toSorted((x, y) => compareUtf8(x.id, y.id))
+      const raw = encodeBootstrap({
+        v: 1,
+        project: 'xpscapes',
+        branch: 'root',
+        first,
+        logs: [a!, b!].map((p) => ({
+          bytes: Buffer.from(p.first.bytes).toString('base64'),
+          signatures: p.first.signatures,
+        })),
+      })
+      const text = Buffer.from(raw).toString('hex')
+      const firstCopy = decodeBootstrapHex(text)
+      const secondCopy = decodeBootstrapHex(text)
+      expect(firstCopy).toEqual(raw)
+      expect(secondCopy).toEqual(raw)
+      expect(firstCopy).not.toBe(secondCopy)
+      firstCopy[0] = firstCopy[0]! ^ 0xff
+      expect(decodeBootstrapHex(text)).toEqual(raw)
+      const loaded = await loadBootstrapHex(text)
+      expect(loaded.pin.project).toBe('xpscapes')
+      expect(loaded.pin.branch).toBe('root')
+      expect(loaded.pin.first.id).toBe(await policyId(first))
+      expect(loaded.logs.map((log) => log.person)).toEqual([a!.id, b!.id])
+    })
+
+    it('refuses a hex text that is not lower-case hex of even length, with one exact text', async () => {
+      for (const bad of [
+        '',
+        'a',
+        'abc',
+        '0A',
+        'DEADBEEF',
+        'zz',
+        '0x00',
+        ' 00',
+        '00\n',
+        '\uFEFF00',
+        null as unknown as string,
+        undefined as unknown as string,
+        123 as unknown as string,
+      ]) {
+        expect(
+          refusal(() => decodeBootstrapHex(bad)),
+          JSON.stringify(bad),
+        ).toBe(ROOT_BOOTSTRAP_HEX)
+        expect(await refusalOf(() => loadBootstrapHex(bad)), JSON.stringify(bad)).toBe(ROOT_BOOTSTRAP_HEX)
+      }
+      // Valid lower-case hex of bytes that are not a root file passes hex decode and gets ROOT_FILE_FORM.
+      expect(await refusalOf(() => loadBootstrapHex('ff'))).toBe(ROOT_FILE_FORM)
     })
   })
 })

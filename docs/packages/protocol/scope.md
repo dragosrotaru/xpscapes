@@ -4,11 +4,12 @@ This page is the contract for each program that reads or writes the records of a
 
 The code is the reference:
 
-- [`scope-records.ts`](../../../packages/protocol/src/modules/release/_domain/scope-records.ts) (`@xpscapes/protocol/scope`): the types, `decodeGrant`, `decodeRevoke`, `decodeHead`, `loadBootstrap`, the encoders, `scopeSlot`, `readerOf`, `needKey`, `SCOPE_LIMITS` and `HEAD_NAMESPACE`.
+- [`scope-records.ts`](../../../packages/protocol/src/modules/release/_domain/scope-records.ts) (`@xpscapes/protocol/scope`): the types, `ROOT_BOOTSTRAP`, `decodeBootstrapHex`, `loadBootstrapHex`, `decodeGrant`, `decodeRevoke`, `decodeHead`, `loadBootstrap`, the encoders, `scopeSlot`, `readerOf`, `needKey`, `SCOPE_LIMITS` and `HEAD_NAMESPACE`.
 - [`scope-walk.ts`](../../../packages/protocol/src/modules/release/_domain/scope-walk.ts) (`@xpscapes/protocol/scope`): the walk of a scope, `followScope`.
 - [`scope-heads.ts`](../../../packages/protocol/src/modules/release/_domain/scope-heads.ts) (`@xpscapes/protocol/scope`): the count, the rank and the keep of the heads.
 - [`scope-check.ts`](../../../packages/protocol/src/modules/release/_domain/scope-check.ts) (`@xpscapes/protocol/scope`): the check of a release under a scope, `verifyScoped`.
 - [`scope.ts`](../../../packages/protocol/src/modules/release/_domain/scope.ts) (`@xpscapes/protocol/scope`): `roleOf`, the checkpoint and its guard, `folderName`, `parseScopeTime` and `effectiveRegistryDeadline`. It also gives each name of `scope-records.ts`, `scope-walk.ts`, `scope-heads.ts` and `scope-check.ts`.
+- [`scope-proof.ts`](../../../packages/scape-core/src/modules/package/_domain/scope-proof.ts) and [`proof.ts`](../../../packages/scape-core/src/modules/package/_domain/proof.ts) (`@xpscapes/scape-core/proof`): `openScoped`, `checkScoped`, `openRelease`, `readEvidence`, `evidenceToJson`, `mergeOffer`, `trustFromRoot`, `officialRegistryTrust` and `acceptedTrust`.
 - [A change of owners](policy-change.md): the key log, the anchors, the first policy and the walk of owners. This page uses them.
 
 Each function is pure: no clock, no I/O.
@@ -360,3 +361,96 @@ Each case has these keys:
 7. Compare the whole answer with `check`. The answer has exactly the keys of its status. A verified answer has `status`, `freshness`, `checkpoint`, `usableUntil`, `policy` (the full policy object) and `warnings`. An invalid answer has `status`, `code` and `reason`, and `reset` only when the answer has one. A `cannot-verify` answer has `status`, `code`, `reason` and `need`, and `reset` and `expiry` only when the answer has them. A conflict has `status`, `code`, `reason` and `ids`. A `reset` that the answer does not have is absent, and a `reset` of `null` is `null`. Each time is a text `YYYY-MM-DDTHH:MM:SSZ`.
 
 The `about` of the file also names the cases whose `cannot-verify` answer has a `reset`. Only the row of the walk of owners of the delegate can give such an answer.
+
+## Open a release of a role project
+
+`@xpscapes/scape-core/proof` opens and checks releases of role projects (`software:<name>` and `registry:<name>`). Every function is pure. Pass `now` as a `Date` argument. No function reads a clock or performs I/O.
+
+### The built-in root file constant
+
+`ROOT_BOOTSTRAP` in `@xpscapes/protocol/scope` holds the lower-case hex text of the canonical root file bytes, or `null` until the owner makes the real root. It is an immutable text so no caller can mutate shared bytes.
+
+`decodeBootstrapHex(text)` decodes a non-empty lower-case hex text of even length into a fresh `Uint8Array` on every call. It throws `ROOT_BOOTSTRAP_HEX` (`The root file must be lower-case hexadecimal text of even length.`) for any other input. `loadBootstrapHex(text)` calls `decodeBootstrapHex` and then `loadBootstrap`.
+
+### Order of `openScoped` and `checkScoped`
+
+`openScoped(data, proofJSON, trustJSON, { now, later?, evidence?, bootstrap?, pin?, expected? })` returns `{ check, opened?, evidence? }`. It never throws for a verification answer. It throws `SCOPE_NOW_REQUIRED` only when `now` is missing or invalid.
+
+`openScoped` runs these steps in order:
+
+1. Load `bootstrap` with `loadBootstrapHex`. `bootstrap` defaults to `ROOT_BOOTSTRAP`. When `bootstrap` is `null`, the root pin is absent.
+2. Read the optional `evidence` text when the caller gave that option. Measure its UTF-8 byte length before calling `JSON.parse`. Refuse any text over 2 MiB with `EVIDENCE_TOO_LARGE`. Then check the exact 9-key evidence form and the root pin. A refused evidence file does not stop the check. `openScoped` records the refusal text in `evidence.refused` and checks the held material alone. Omit the `evidence` option to omit `evidence` from the result.
+3. Read `trustJSON` with `trustFromJson`. Measure its UTF-8 byte length (at most 2 MiB) before calling `JSON.parse`. Check the role of `trust.project` (`D-ROLE`). When the root pin is absent, return `cannot-verify` with `D-NO-ROOT` and an empty `need` list. Then check that `trust.root` matches the pinned root (`project`, `branch`, `chain`) and that `trust.policy` matches the root's first policy (`D-ROOT`).
+4. Read `proofJSON` (at most 2 MiB UTF-8 bytes before `JSON.parse`) and the optional `later` proof texts (at most 1,025 texts, 2 MiB each, 32 MiB total).
+5. Merge a valid evidence file once through `mergeOffer`. If `mergeOffer` refuses the offer, record the refusal in `evidence.refused` and keep the held material unchanged.
+6. Run `followScope` on the merged records, heads, logs, and `follow` list.
+7. Run `verifyScoped` with all held release bytes as `held`. When a signer's key was removed in a later log entry, select the ordered `later` chain with the same kept-chain rule as the plain reader (`keptChainsFromBytes`).
+8. Include `opened` only when `check.status` is `verified` and `data` is a package byte array. Verify `pin` when given, unpack `data` against the signed manifest digest, and read public ideas. Bind `opened` privately to the exact `trustJSON`, checkpoint, and `usableUntil` for `acceptedTrust`.
+
+`checkScoped(...)` runs `openScoped(...)` and returns only `check` as plain `postMessage`-safe data.
+
+### `openRelease` dispatch
+
+For a plain project with `root: null`, `openRelease` keeps its plain signature and behavior.
+
+For a role project (valid or malformed role prefix) or any trust file with a non-null `root`, `openRelease`, `readTrust`, and `mergeTrust` never fall back to the plain reader. `readTrust` and `mergeTrust` refuse a trust file with a non-null `root` or a role project prefix. `openRelease` checks the role (`D-ROLE`), checks `bootstrap` (default `ROOT_BOOTSTRAP`; `null` throws `cannot-verify — <D-NO-ROOT text>`), requires `options.now`, calls `openScoped`, and throws `<status> — <reason>` for every answer except `verified`.
+
+### The evidence file
+
+A portable evidence file is a UTF-8 JSON object of at most 2 MiB (2,097,152 UTF-8 bytes) with no leading byte-order mark. It holds exactly 9 keys:
+
+| Key | Form |
+| --- | --- |
+| `v` | `1` |
+| `kind` | `'xpscapes-scope-evidence'` |
+| `root` | Exactly `{ project, branch, chain }` of a root place with no role prefix. |
+| `project` | A role project. |
+| `branch` | A branch name. |
+| `records` | Base64 texts of scope records, owner changes, or resolves. |
+| `heads` | Head objects `{ bytes, signatures }`, each with 1 to 16 signature items. |
+| `logs` | Key logs in trust form: lists of signed entries `{ bytes, signatures }`. |
+| `later` | Release proof objects `{ bytes, signatures }`, each with 0 to 64 signature items. |
+
+`readEvidence(text, expectedRoot?)` checks the 2 MiB UTF-8 byte cap before `JSON.parse`, parses JSON, checks the exact 9-key form, and compares `root` with `expectedRoot` when given. Exact refusal texts:
+
+- Over 2 MiB UTF-8 bytes: `The evidence file is larger than 2 MiB.`
+- Invalid JSON or leading BOM: `The evidence file is not valid JSON.`
+- Wrong keys or item form: `The evidence file must have the fields v, kind, root, project, branch, records, heads, logs and later.`
+- Wrong root: `The evidence file is for the root <project> <branch> <chain>, not for the root that you pinned.`
+
+`evidenceToJson(evidence)` writes the 9 keys in canonical order and checks the result with `readEvidence`.
+
+### Merging an offer (`mergeOffer`)
+
+`mergeOffer(held, offer, pin, now)` merges one offer (from a node, a fetch, or an evidence file) into `held` and returns `{ merged, refused }`. It runs these steps in order:
+
+1. Check the 2 MiB UTF-8 byte cap before any decoding or `JSON.parse`. Decode raw bytes with `{ fatal: true, ignoreBOM: true }`.
+2. Drop offered items that do not belong to this root as junk before counting limits. Drop scope records of another root or another scope. Drop owner changes and resolves that are neither of the root place and chain nor of the scope place. Drop heads that are not exact-form heads of this root.
+3. Check the four offer limits: at most 256 records, 16 heads, 64 logs, and 1,025 later releases. If the offer exceeds any limit, refuse the whole offer with `The offer of <source> is over a limit. It is ignored.` and return `held` unchanged.
+4. Merge key logs with `mergeLogs`. Keep every held log and every held entry. Add new logs up to 64, starting with root owners, head signers, and delegate owners.
+5. Add new records up to 256 in priority order, each group sorted by record ID: anchored root records, scope records anchored by a root owner, delegate records anchored by a delegate owner, unanchored root records, and then the rest. Keep every held record.
+6. Merge offered heads through `takeOfferedHeads` (`keepHeads`: at most 2 per signer set and 16 per root). When the holder's root walk is not valid, when the offer holds no valid heads of this root, or when no head counts right now, keep held heads unchanged.
+7. Add valid release records of this scope from `later` up to 1,025. Keep every held release.
+
+`mergeOffer` never removes a held item and never moves `checkpoint`.
+
+### Trust from the root file and the official registry guard
+
+`trustFromRoot(bootstrapHex, project, branch)` builds the minimal trust JSON text for a role project from a root file alone. The trust holds the place, `root`, the root's first `policy`, the root file's first key log entries as `logs`, empty `changes`, `follow`, and `heads`, and no `checkpoint`.
+
+`officialRegistryTrust(savedTrustJSON, bootstrapHex?)` guards the official node registry (`registry:xpscapes`, branch `main`). `bootstrapHex` defaults to `ROOT_BOOTSTRAP` and throws the `D-NO-ROOT` text when `null`. The guard returns the saved trust text only when `trustFromJson` succeeds and the saved trust matches all three checks:
+
+1. Place equals `registry:xpscapes` and `main`.
+2. `root` equals the root file's `{ project, branch, chain }`.
+3. `policy` equals the root file's first policy.
+
+Otherwise it returns the trust from the root file alone together with the exact `ignored` text explaining why it ignored the saved trust.
+
+### Accepting a scoped answer (`acceptedTrust`)
+
+`acceptedTrust(trustJSON, answer, now?)` writes the verified checkpoint forward into `trustJSON`.
+
+- It accepts only an `opened` object privately bound by `openRelease` or `openScoped` for that exact `trustJSON`.
+- For a scoped answer, `now` is required. When `usableUntil` is set and `now >= usableUntil`, it refuses with `usableText` (`D-USABLE`): `This result rests on a grant or a head that ended at <t>. Verify again before you keep it.`
+- It checks `checkpointMoves(stored, next)` before writing the next trust JSON text.
+

@@ -1,6 +1,5 @@
 import {
   anchorItems,
-  keyLine,
   MAX_LOG_ENTRIES,
   mergeLogs,
   verifyLog,
@@ -9,26 +8,15 @@ import {
   type OfferedLog,
   type Signed,
 } from '@xpscapes/protocol/keylog'
-import { policyId, readOwnerPolicy, type HeadSigners } from '@xpscapes/protocol/policy'
+import { policyId, type HeadSigners } from '@xpscapes/protocol/policy'
 import { decodeRecord, recordId } from '@xpscapes/protocol/record'
-import {
-  MAX_RELEASE_BYTES,
-  MAX_RELEASE_SIGNATURES,
-  verifyRelease,
-  type OwnerPolicy,
-  type Release,
-  type ReleaseCheck,
-  type ReleaseSignature,
-} from '@xpscapes/protocol/release'
+import { MAX_RELEASE_SIGNATURES, verifyRelease, type OwnerPolicy, type Release } from '@xpscapes/protocol/release'
 import {
   approvedBy,
   decodeResolve,
   decodeRotation,
-  checkpointForm,
   followPolicy,
   MAX_CHANGES,
-  MAX_FOLLOW,
-  MAX_RECORDS,
   staleCheckpoint,
   type Carry,
   type Checkpoint,
@@ -40,9 +28,86 @@ import {
   type Step,
   type Walk,
 } from '@xpscapes/protocol/rotation'
-import { checkpointMoves, UNDER_ROOT, type RootRef, type ScopeCheckpoint } from '@xpscapes/protocol/scope'
+import {
+  checkpointMoves,
+  noRoleText,
+  noRootText,
+  readerOf,
+  roleNameText,
+  ROOT_BOOTSTRAP,
+  UNDER_ROOT,
+  usableText,
+  type RootRef,
+  type ScopeCheckpoint,
+} from '@xpscapes/protocol/scope'
 import { readIdeas } from './ideas.ts'
 import { unpack } from './package.ts'
+import {
+  bindOpened,
+  boundOpened,
+  bytes,
+  checkWithLater,
+  cleanSource,
+  fields,
+  fromBase64,
+  isObject,
+  keptChains,
+  laterLimits,
+  list,
+  LOG_BASE64,
+  MAX_CHANGE_TEXT,
+  MAX_LATER_CHAINS,
+  MAX_LATER_PROOFS,
+  MAX_LATER_TOTAL,
+  MAX_OFFERED,
+  MAX_OFFERED_CHANGES,
+  MAX_OFFERED_ENTRIES,
+  MAX_PROOF,
+  MAX_TRUST_CHANGES,
+  MAX_TRUST_HEADS,
+  MAX_TRUST_LOGS,
+  PROOF_BASE64,
+  read,
+  readSignature,
+  signed,
+  toBase64,
+  TRUST_FIELDS,
+  TRUST_ROOT_POLICY,
+  trustFromJson,
+  trustToJson,
+  type LaterRelease,
+  type OpenedRelease,
+  type Trust,
+  type TrustFile,
+  type TrustHead,
+} from './proof-trust.ts'
+import { openScoped, SCOPE_NOW_REQUIRED } from './scope-proof.ts'
+
+export {
+  checkWithLater,
+  keptChains,
+  MAX_CHANGE_TEXT,
+  MAX_LATER_CHAINS,
+  MAX_LATER_PROOFS,
+  MAX_LATER_TOTAL,
+  MAX_OFFERED,
+  MAX_OFFERED_CHANGES,
+  MAX_OFFERED_ENTRIES,
+  MAX_PROOF,
+  MAX_TRUST_CHANGES,
+  MAX_TRUST_HEADS,
+  MAX_TRUST_LOGS,
+  TRUST_FIELDS,
+  TRUST_ROOT_POLICY,
+  trustFromJson,
+  trustToJson,
+  type LaterRelease,
+  type OpenedRelease,
+  type Trust,
+  type TrustFile,
+  type TrustHead,
+}
+export * from './scope-proof.ts'
 
 /**
  * The two JSON files beside a package, and the reader of a release.
@@ -50,211 +115,25 @@ import { unpack } from './package.ts'
  * - The proof `{ bytes, signatures }`: the bytes of the release record and the signatures of the owners. The
  *   author gives it.
  * - The trust file `{ project, branch, policy, logs, changes, follow, root, heads, checkpoint? }`: what the READER
- *   accepts. One form for every place. `policy` is the FIRST policy of the project. `logs` are the key logs that
- *   the reader trusts, of any person. `changes` are the changes of owners and the resolve records of the branch.
- *   `follow` holds the changes or resolves that the person of the reader chose at a conflict. `root` is null on a
- *   plain place; on a scope it names the root place and its chain. `heads` is `[]` on a plain place. `checkpoint`
- *   is the last release that the reader accepted: `{ id, sequence, rotation, segment }`, with `segment: null` on a
- *   plain place and the ID of a grant on a scope. A trust file from a stranger can name anyone as the owner.
- * - This version reads a trust file under a root by its form only: `openRelease`, `readTrust` and `mergeTrust`
- *   refuse it first (`UNDER_ROOT`), so it never reaches the plain reader. `acceptedTrust` takes only an answer of
- *   `openRelease`.
+ *   accepts. One form for every place. `policy` is the FIRST policy of the project (or of the root on a scope).
+ *   `logs` are the key logs that the reader trusts, of any person. `changes` are the changes of owners and the
+ *   resolve records of the branch (and grants and revokes on a scope). `follow` holds the choices of the reader at
+ *   a conflict. `root` is null on a plain place; on a scope it names the root place and its chain. `heads` is `[]`
+ *   on a plain place. `checkpoint` is the last release that the reader accepted: `{ id, sequence, rotation,
+ *   segment }`, with `segment: null` on a plain place and the ID of a grant on a scope.
+ * - `openRelease` dispatches a role project or a trust with a root to `openScoped`, never falling back to the
+ *   plain reader. `readTrust` and `mergeTrust` stay for plain places and refuse a trust with a root (`UNDER_ROOT`).
  */
 
-export const MAX_PROOF = 2 * 1024 * 1024
-/** A trust file holds at most this number of key logs. */
-export const MAX_TRUST_LOGS = 64
-/**
- * A trust file holds at most this number of changes and resolves: three walks. A record of another place or chain
- * never fills it (see `offeredRecords`).
- */
-export const MAX_TRUST_CHANGES = 3 * MAX_CHANGES
-/** A trust file holds at most this number of heads. */
-export const MAX_TRUST_HEADS = 16
-/** The base64 text of a record of 65 536 bytes. */
-export const MAX_CHANGE_TEXT = 87_384
-/** `mergeTrust` and `readTrust` take at most this number of offered copies of key logs. */
-export const MAX_OFFERED = 128
-/**
- * `mergeTrust` and `readTrust` check at most this number of entries of offered key logs in one call. Each
- * entry costs one or more signature checks, so this number bounds the work. A copy over it is ignored.
- */
-export const MAX_OFFERED_ENTRIES = 2048
-/** A source text of an offered copy, as an answer gives it: at most this number of characters. */
-const MAX_SOURCE = 300
-/** A source for an answer: no control character, no direction mark, a bounded length. */
-function cleanSource(text: string): string {
-  // eslint-disable-next-line no-control-regex
-  const plain = text.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '?')
-  return plain.length > MAX_SOURCE ? plain.slice(0, MAX_SOURCE) + '…' : plain
-}
-/** `mergeTrust` and `readTrust` take at most this number of offered records, junk included: the limit of a walk. */
-export const MAX_OFFERED_CHANGES = MAX_RECORDS
-/** `openRelease` takes at most this number of proofs of later releases. */
-export const MAX_LATER_PROOFS = 1024
-/** The proofs of later releases are at most this number of characters together. */
-export const MAX_LATER_TOTAL = 32 * 1024 * 1024
-/** `keptChains` gives at most this number of chains to a kept release. */
-export const MAX_LATER_CHAINS = 16
-
-const STATEMENT = /^stmt1:[0-9a-f]{64}$/
-const POLICY = /^policy1:[0-9a-f]{64}$/
-export const TRUST_FIELDS =
-  'The trust file must have the fields project, branch, policy, logs, changes, follow, root and heads. It can have checkpoint.'
-const ROOT_FORM = 'The root of the trust file is null, or exactly project, branch and chain.'
-const HEADS_FORM = `The list heads of the trust file holds at most ${MAX_TRUST_HEADS} heads of the form bytes and signatures.`
-const HEADS_NO_ROOT = 'A trust file with no root holds no heads.'
-const FIRST_POLICY = 'The trust file must hold the first policy of the project.'
-const LOG_BASE64 = 'The list logs of the trust file holds a key log that is not base64.'
-const PROOF_BASE64 = 'The proof file holds bytes that are not base64.'
-
-/**
- * The JSON value of a trust or a proof text. The message of `JSON.parse` holds an excerpt of the file, so a
- * person gets a plain text that names the file and no part of it.
- */
-function read(input: string, file: 'trust' | 'proof') {
-  if (typeof input !== 'string' || input.length > MAX_PROOF) throw Error('The verification file is too large.')
-  try {
-    return JSON.parse(input) as unknown
-  } catch {
-    throw Error(`The ${file} file is not valid JSON.`)
-  }
-}
-/** A JSON object or a decoded map: not null, not a list. */
-const isObject = (input: unknown): input is Record<string, unknown> =>
-  typeof input === 'object' && input !== null && !Array.isArray(input)
-function fields(input: unknown, required: string[], optional: string[] = []) {
-  if (
-    !input ||
-    typeof input !== 'object' ||
-    Array.isArray(input) ||
-    !required.every((k) => Object.hasOwn(input, k)) ||
-    Object.keys(input).some((k) => !required.includes(k) && !optional.includes(k))
-  )
-    throw Error('Invalid verification fields.')
-  return input as Record<string, unknown>
-}
-function value(input: unknown, max = 32768) {
-  if (typeof input !== 'string' || !input.length || input.length > max) throw Error('Invalid verification text.')
-  return input
-}
-/** The bytes of a base64 text in its one form. `reason` names the list: the text of `atob` names nothing. */
-function fromBase64(s: string, reason: string) {
-  let binary: string
-  try {
-    binary = atob(s)
-  } catch {
-    throw Error(reason)
-  }
-  if (btoa(binary) !== s) throw Error(reason)
-  return Uint8Array.from(binary, (ch) => ch.charCodeAt(0))
-}
-function bytes(input: unknown, reason: string) {
-  return fromBase64(value(input, 262144), reason)
-}
-function toBase64(data: Uint8Array) {
-  let binary = ''
-  // In parts: a spread of a large list overflows the stack.
-  for (let i = 0; i < data.length; i += 0x8000) binary += String.fromCharCode(...data.subarray(i, i + 0x8000))
-  return btoa(binary)
-}
-function list(input: unknown, max: number): unknown[] {
-  if (!Array.isArray(input) || input.length > max) throw Error('Invalid verification list.')
-  return input
-}
-function readSignature(input: unknown): ReleaseSignature {
-  const s = fields(input, ['person', 'key', 'signature'])
-  return { person: value(s.person, 160), key: value(s.key), signature: value(s.signature) }
-}
-function signed(input: unknown, reason: string): Signed {
-  const s = fields(input, ['bytes', 'signatures'])
-  return { bytes: bytes(s.bytes, reason), signatures: list(s.signatures, 16).map((x) => value(x)) }
-}
-/** The one reader of a policy is `readOwnerPolicy` of the protocol package. This adds the messages of this file. */
-async function readPolicy(input: unknown): Promise<OwnerPolicy> {
-  try {
-    return await readOwnerPolicy(input)
-  } catch (error) {
-    const reason = error instanceof Error ? error.message : String(error)
-    if (reason === 'The ID of the policy is not the ID of its content.')
-      throw Error('Policy ID does not match the hash of its owners, threshold, and requirements.', { cause: error })
-    throw Error('Invalid ownership policy. ' + reason, { cause: error })
-  }
-}
 /** A reader accepts these answers when it holds a checkpoint. */
 const ACCEPTED: readonly string[] = ['same', 'next', 'resolved']
 
-/**
- * Exactly `{ id, sequence, rotation, segment }`. Under no root it is the one form of the plain readers
- * (`checkpointForm` of the protocol package, segment null); under a root the segment is a statement ID (the grant
- * of the release).
- */
-function checkpointOf(input: unknown, root: RootRef | null): ScopeCheckpoint | undefined {
-  if (input === undefined) return undefined
-  if (root === null) {
-    if (!checkpointForm(input)) throw Error('Invalid checkpoint.')
-    return { id: input.id, sequence: input.sequence, rotation: input.rotation, segment: null }
-  }
-  let c: Record<string, unknown>
-  try {
-    c = fields(input, ['id', 'sequence', 'rotation', 'segment'])
-  } catch {
-    throw Error('Invalid checkpoint.')
-  }
-  const { id, sequence, rotation, segment } = c
-  if (
-    typeof id !== 'string' ||
-    !STATEMENT.test(id) ||
-    typeof sequence !== 'number' ||
-    !Number.isSafeInteger(sequence) ||
-    sequence < 0 ||
-    (rotation !== null && (typeof rotation !== 'string' || !STATEMENT.test(rotation))) ||
-    typeof segment !== 'string' ||
-    !STATEMENT.test(segment)
-  )
-    throw Error('Invalid checkpoint.')
-  return { id, sequence, rotation, segment }
-}
-
-/** Null, or exactly `{ project, branch, chain }`: two names and the ID of the first policy of the root. */
-function rootOf(input: unknown): RootRef | null {
-  if (input === null) return null
-  try {
-    const r = fields(input, ['project', 'branch', 'chain'])
-    const chain = value(r.chain, 80)
-    if (!POLICY.test(chain)) throw Error('chain')
-    return { project: value(r.project, 512), branch: value(r.branch, 512), chain }
-  } catch {
-    throw Error(ROOT_FORM)
-  }
-}
-
-/** A head as a trust file holds it: the bytes of the record and the signatures of the head signers. */
-export type TrustHead = { bytes: Uint8Array; signatures: ReleaseSignature[] }
-
-/**
- * At most 16 heads, each exactly `{ bytes, signatures }` with 1 to 16 signatures. This version reads only their
- * form; a trust file with no root holds none.
- */
-function headsOf(input: unknown, root: RootRef | null): TrustHead[] {
-  let heads: TrustHead[]
-  try {
-    heads = list(input, MAX_TRUST_HEADS).map((item) => {
-      const h = fields(item, ['bytes', 'signatures'])
-      const signatures = list(h.signatures, 16).map(readSignature)
-      if (!signatures.length) throw Error('no signature')
-      return { bytes: bytes(h.bytes, HEADS_FORM), signatures }
-    })
-  } catch {
-    throw Error(HEADS_FORM)
-  }
-  if (root === null && heads.length) throw Error(HEADS_NO_ROOT)
-  return heads
-}
-
-/** Refuses a trust under a root before any plain reader sees it. */
-function plainOnly(trust: { root: RootRef | null }): void {
+/** Refuses a trust under a root or for a role project before any plain reader sees it. */
+function plainOnly(trust: { project: string; root: RootRef | null }): void {
   if (trust.root !== null) throw Error(UNDER_ROOT)
+  const reader = readerOf(trust.project)
+  if (reader === 'bad') throw Error(roleNameText(trust.project))
+  if (reader === 'scope') throw Error(noRootText(trust.project))
 }
 
 /** The checkpoint of a trust with no root, in the form of the plain walk. */
@@ -262,192 +141,6 @@ function plainCheckpoint(checkpoint: ScopeCheckpoint | undefined): Checkpoint | 
   if (!checkpoint) return undefined
   if (checkpoint.segment !== null) throw Error(UNDER_ROOT)
   return { id: checkpoint.id, sequence: checkpoint.sequence, rotation: checkpoint.rotation, segment: null }
-}
-
-/** At most 16 statement IDs, sorted. The IDs are ASCII, so the order of `<` is the order of their UTF-8 bytes. */
-function followOf(input: unknown): string[] {
-  const valid =
-    Array.isArray(input) &&
-    input.length <= MAX_FOLLOW &&
-    input.every((id, i) => typeof id === 'string' && STATEMENT.test(id) && (i === 0 || input[i - 1] < id))
-  // The first sentence is the text of docs/packages/protocol/policy-change.md, 'The trust file'. The second names the
-  // limit.
-  if (!valid) throw Error(`The list follow is not valid. It holds at most ${MAX_FOLLOW} statement IDs, sorted.`)
-  return [...(input as string[])]
-}
-
-/** The JSON form of a trust file, with each limit checked. It reads no signature and no policy ID. */
-type TrustForm = {
-  project: string
-  branch: string
-  policy: unknown
-  logs: Signed[][]
-  changes: Uint8Array[]
-  follow: string[]
-  root: RootRef | null
-  heads: TrustHead[]
-  checkpoint?: ScopeCheckpoint
-}
-
-function trustForm(input: unknown): TrustForm {
-  let t: Record<string, unknown>
-  try {
-    t = fields(input, ['project', 'branch', 'policy', 'logs', 'changes', 'follow', 'root', 'heads'], ['checkpoint'])
-  } catch {
-    throw Error(TRUST_FIELDS)
-  }
-  const project = value(t.project, 512),
-    branch = value(t.branch, 512)
-  // A trust file starts each walk at the first policy, so a reader never takes a later policy on trust.
-  if (t.policy && typeof t.policy === 'object' && Object.hasOwn(t.policy, 'version')) throw Error(FIRST_POLICY)
-  if (!Array.isArray(t.logs)) throw Error('The list logs of the trust file is not a list.')
-  if (t.logs.length > MAX_TRUST_LOGS)
-    throw Error(`The list logs of the trust file holds more than ${MAX_TRUST_LOGS} key logs.`)
-  const logs: Signed[][] = []
-  for (let i = 0; i < t.logs.length; i++) {
-    const entries: unknown = t.logs[i]
-    if (!Array.isArray(entries)) throw Error('A key log of the list logs is not a list.')
-    if (entries.length > MAX_LOG_ENTRIES)
-      throw Error(`A key log of the list logs holds more than ${MAX_LOG_ENTRIES} entries.`)
-    const log: Signed[] = []
-    for (let k = 0; k < entries.length; k++) log.push(signed(entries[k], LOG_BASE64))
-    logs.push(log)
-  }
-  if (!Array.isArray(t.changes)) throw Error('The list changes of the trust file is not a list.')
-  if (t.changes.length > MAX_TRUST_CHANGES)
-    throw Error(`The list changes of the trust file holds more than ${MAX_TRUST_CHANGES} records.`)
-  const changes: Uint8Array[] = []
-  const notRecord = `A record of the list changes is not a base64 text of at most ${MAX_CHANGE_TEXT} characters.`
-  for (let i = 0; i < t.changes.length; i++) {
-    const text: unknown = t.changes[i]
-    if (typeof text !== 'string' || !text.length || text.length > MAX_CHANGE_TEXT) throw Error(notRecord)
-    changes.push(fromBase64(text, notRecord))
-  }
-  const follow = followOf(t.follow)
-  const root = rootOf(t.root)
-  const heads = headsOf(t.heads, root)
-  const checkpoint = checkpointOf(t.checkpoint, root)
-  return {
-    project,
-    branch,
-    policy: t.policy,
-    logs,
-    changes,
-    follow,
-    root,
-    heads,
-    ...(checkpoint ? { checkpoint } : {}),
-  }
-}
-
-/** A trust file in the form that `trustToJson` writes. */
-export type TrustFile = {
-  project: string
-  branch: string
-  /** The first policy of the project: it has no `version`. */
-  policy: OwnerPolicy
-  logs: readonly (readonly Signed[])[]
-  changes: readonly Uint8Array[]
-  follow: readonly string[]
-  /** Null on a plain place. On a scope: the root place and its chain. */
-  root: RootRef | null
-  /** `[]` on a plain place. */
-  heads: readonly TrustHead[]
-  /** `segment` is null on a plain place. */
-  checkpoint?: ScopeCheckpoint
-}
-
-/** A trust file that `trustFromJson` read: each log verified, one for each person. */
-export type Trust = TrustFile & {
-  /** The verified state of each log, by person, in the order of `logs`. */
-  keylogs: Map<string, LogState>
-}
-
-/**
- * Reads a trust file. It checks the form and each limit, then the first policy and its ID, then each key log
- * with `verifyLog`. Each log is TRUSTED (policy-change.md, rule L1): one for each person, any person. It throws the
- * reason.
- */
-export async function trustFromJson(text: string): Promise<Trust> {
-  const form = trustForm(read(text, 'trust'))
-  const policy = await readPolicy(form.policy)
-  const keylogs = new Map<string, LogState>()
-  for (const entries of form.logs) {
-    const result = await verifyLog(entries)
-    if (result.status !== 'valid') throw Error(result.status + ' — ' + result.reason)
-    const log = result.state
-    if (keylogs.has(log.person)) throw Error('Unexpected or duplicate key log.')
-    keylogs.set(log.person, log)
-  }
-  return { ...form, policy, keylogs }
-}
-
-/** The fields of a policy in one order: the ID, then the fields of `PolicyContent` that it has. */
-function policyJson(policy: OwnerPolicy): Record<string, unknown> {
-  const out: Record<string, unknown> = {}
-  for (const key of [
-    'id',
-    'version',
-    'chain',
-    'owners',
-    'threshold',
-    'requiredSuites',
-    'requireAttested',
-    'requireSourceTree',
-    'forbidGuardians',
-    'headSigners',
-  ] as const)
-    if (policy[key] !== undefined) out[key] = policy[key]
-  // A field that is not known stays, so that the reader refuses it with its own text.
-  for (const key of Object.keys(policy)) if (!(key in out)) out[key] = (policy as Record<string, unknown>)[key]
-  return out
-}
-
-/**
- * Writes a trust file: the fields in a fixed order, each list as it is. It checks the same form and limits as
- * `trustFromJson`, so a writer cannot make a file that a reader refuses for its form or its size.
- */
-export function trustToJson(trust: TrustFile): string {
-  const json = {
-    project: trust.project,
-    branch: trust.branch,
-    policy: policyJson(trust.policy),
-    logs: trust.logs.map((log) => log.map((entry) => ({ bytes: toBase64(entry.bytes), signatures: entry.signatures }))),
-    changes: trust.changes.map(toBase64),
-    follow: trust.follow,
-    // An object of the form before has no root or no heads: the key stays absent, and the check of the form
-    // below refuses it with the text of a trust file of the wrong form. No key is filled in.
-    ...(trust.root === undefined
-      ? {}
-      : {
-          root:
-            trust.root === null
-              ? null
-              : { project: trust.root.project, branch: trust.root.branch, chain: trust.root.chain },
-        }),
-    ...(Array.isArray(trust.heads)
-      ? {
-          heads: (trust.heads as readonly TrustHead[]).map((head) => ({
-            bytes: toBase64(head.bytes),
-            signatures: head.signatures.map((s) => ({ person: s.person, key: s.key, signature: s.signature })),
-          })),
-        }
-      : {}),
-    ...(trust.checkpoint
-      ? {
-          checkpoint: {
-            id: trust.checkpoint.id,
-            sequence: trust.checkpoint.sequence,
-            rotation: trust.checkpoint.rotation,
-            segment: trust.checkpoint.segment,
-          },
-        }
-      : {}),
-  }
-  trustForm(json)
-  const text = JSON.stringify(json)
-  if (text.length > MAX_PROOF) throw Error('The trust file is larger than 2 MiB.')
-  return text
 }
 
 /** A copy of a key log that a node or a file gives: the JSON form of one log of `logs`, and its source. */
@@ -800,196 +493,6 @@ export async function mergeTrust(
   }
 }
 
-/** The fields of a release that a chain needs. */
-type Link = {
-  id: string
-  bytes: Uint8Array
-  project: string
-  branch: string
-  sequence: number
-  previous: string | null
-}
-
-/** The fields of a chain of a release record. A record that is not a release gives nothing. */
-function linkFields(raw: Uint8Array): Omit<Link, 'id' | 'bytes'> | undefined {
-  if (raw.byteLength > MAX_RELEASE_BYTES) return undefined
-  const r: unknown = decodeRecord(raw)
-  if (!isObject(r) || r.kind !== 'release') return undefined
-  const { project, branch, sequence, previous } = r
-  if (
-    typeof project !== 'string' ||
-    typeof branch !== 'string' ||
-    (previous !== null && typeof previous !== 'string') ||
-    !Number.isSafeInteger(sequence)
-  )
-    return undefined
-  return { project, branch, sequence: sequence as number, previous }
-}
-
-/** The limits of the list of later proofs, before any work. Each one throws a plain text. */
-function laterLimits(texts: readonly string[]) {
-  if (!Array.isArray(texts)) throw Error('The proofs of the later releases are not a list.')
-  if (texts.length > MAX_LATER_PROOFS)
-    throw Error(`Give at most ${MAX_LATER_PROOFS} proofs of later releases. This list holds ${texts.length}.`)
-  let total = 0
-  for (const text of texts as readonly unknown[]) {
-    if (typeof text !== 'string') continue
-    if (text.length > MAX_PROOF) throw Error('A proof of a later release is larger than 2 MiB.')
-    total += text.length
-  }
-  if (total > MAX_LATER_TOTAL) throw Error('The proofs of the later releases are larger than 32 MiB together.')
-}
-
-/** A release after the release under check: its ID and the bytes of its record. */
-export type LaterRelease = { id: string; bytes: Uint8Array }
-
-/**
- * The chains from the release `release` (its record bytes) to each kept release among `texts`, the longest one
- * first: each chain in order, the next release first.
- *
- * - `texts` holds proof JSON texts in ANY order. A text that is not a proof of a release of the same project and
- *   branch with a higher sequence is ignored, also a copy.
- * - `kept` holds the IDs that the trusted key logs keep (each `retain` item of each entry).
- *
- * The walk goes back from each kept release by `previous`: each release names one release before it, so a side
- * chain in the list cannot hide the chain of a kept release. A kept release on a chain in the answer already gets
- * no chain of its own. The answer depends only on the set of releases, never on the order of `texts`. It is a
- * hint: `verifyRelease` checks each chain again by hashes.
- *
- * Limits, checked before any work: at most MAX_LATER_PROOFS texts, MAX_PROOF characters for one, MAX_LATER_TOTAL
- * together. More than MAX_LATER_CHAINS chains is refused. Work: one parse, decode and hash for each text, then
- * each release once on the way back (a memo).
- */
-export async function keptChains(
-  release: Uint8Array,
-  texts: readonly string[],
-  kept: Iterable<string>,
-): Promise<LaterRelease[][]> {
-  laterLimits(texts)
-  let start: Link
-  try {
-    const link = linkFields(release)
-    if (!link) return []
-    start = { id: await recordId('stmt1', release), bytes: release, ...link }
-  } catch {
-    // The record under check is not a release: no chain follows it.
-    return []
-  }
-  const keep = new Set(kept)
-  const byId = new Map<string, Link>()
-  for (const text of texts) {
-    try {
-      const raw = bytes(fields(read(text, 'proof'), ['bytes', 'signatures']).bytes, PROOF_BASE64)
-      const link = linkFields(raw)
-      if (!link || link.project !== start.project || link.branch !== start.branch || link.sequence <= start.sequence)
-        continue
-      const id = await recordId('stmt1', raw)
-      if (!byId.has(id)) byId.set(id, { id, bytes: raw, ...link })
-    } catch {
-      // Not a proof of a release: the list can hold other files.
-    }
-  }
-  // For each release that a walk saw: does the walk back from it reach `start`?
-  const reaches = new Map<string, boolean>()
-  const reach = (tip: Link): boolean => {
-    const path: Link[] = []
-    let ok = false
-    // The sequence goes down by one at each step, so the walk ends.
-    for (let link: Link | undefined = tip; link;) {
-      const known = reaches.get(link.id)
-      if (known !== undefined) {
-        ok = known
-        break
-      }
-      path.push(link)
-      if (link.previous === start.id) {
-        ok = link.sequence === start.sequence + 1
-        break
-      }
-      const before: Link | undefined = link.previous === null ? undefined : byId.get(link.previous)
-      link = before && before.sequence + 1 === link.sequence ? before : undefined
-    }
-    for (const item of path) reaches.set(item.id, ok)
-    return ok
-  }
-  const tips = [...byId.values()]
-    .filter((link) => keep.has(link.id) && reach(link))
-    .toSorted((a, b) => b.sequence - a.sequence || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
-  const chains: LaterRelease[][] = []
-  const used = new Set<string>()
-  for (const tip of tips) {
-    if (used.has(tip.id)) continue
-    if (chains.length >= MAX_LATER_CHAINS)
-      throw Error(`The proofs of the later releases hold more than ${MAX_LATER_CHAINS} chains to a kept release.`)
-    const path: LaterRelease[] = []
-    // `reach` found this path, so each `previous` on it up to `start` is a held release.
-    for (let link = tip; ; link = byId.get(link.previous!)!) {
-      path.push({ id: link.id, bytes: link.bytes })
-      used.add(link.id)
-      if (link.previous === start.id) break
-    }
-    chains.push(path.toReversed())
-  }
-  return chains
-}
-
-/** The IDs that the trusted key logs keep: each `retain` item of each entry. */
-function keptIds(logs: ReadonlyMap<string, LogState>): Set<string> {
-  const kept = new Set<string>()
-  for (const log of logs.values()) for (const item of log.entries) for (const id of item.entry.retain) kept.add(id)
-  return kept
-}
-
-/** True when a later entry of the key log of a signer removed the key of a signature. */
-function removedKey(signatures: readonly ReleaseSignature[], logs: ReadonlyMap<string, LogState>): boolean {
-  for (const s of signatures) {
-    const log = logs.get(s.person)
-    if (!log) continue
-    let key: string
-    try {
-      key = keyLine(s.key)
-    } catch {
-      continue
-    }
-    const first = log.entries.findIndex((item) => item.entry.devices.includes(key))
-    if (first >= 0 && log.entries.slice(first + 1).some((item) => !item.entry.devices.includes(key))) return true
-  }
-  return false
-}
-
-/**
- * The one rule for the proofs of later releases (step 4 of `openRelease` in docs/packages/protocol/policy-change.md):
- * which check of a release gives the answer. `check` runs `verifyRelease` on the release, with the record bytes of a
- * chain of later releases or with none.
- *
- * - With no `later`, or when no later entry of a key log removed a key of a signature, the plain check runs alone:
- *   a later release cannot change the answer then.
- * - Else each chain of `keptChains` to a release that a trusted key log keeps is a separate check, in that order,
- *   and the first one that verifies gives the answer. When none verifies, the first chain gives the answer. Only
- *   with no chain the plain check gives it. A later release can also take an approval away (one device key counts
- *   for one person), so a plain check that verifies never replaces the answer of a chain.
- *
- * `chain` is the chain of the answer (undefined for the plain check). The limits of `keptChains` throw.
- */
-export async function checkWithLater(
-  release: Uint8Array,
-  signatures: readonly ReleaseSignature[],
-  logs: ReadonlyMap<string, LogState>,
-  later: readonly string[] | undefined,
-  check: (chain?: readonly LaterRelease[]) => Promise<ReleaseCheck>,
-): Promise<{ answer: ReleaseCheck; chain?: readonly LaterRelease[] }> {
-  if (later !== undefined && removedKey(signatures, logs)) {
-    let first: { answer: ReleaseCheck; chain: readonly LaterRelease[] } | undefined
-    for (const chain of await keptChains(release, later, keptIds(logs))) {
-      const answer = await check(chain)
-      if (answer.status === 'verified') return { answer, chain }
-      first ??= { answer, chain }
-    }
-    if (first) return first
-  }
-  return { answer: await check() }
-}
-
 /**
  * The walk of a trust (`followPolicy`) with its own checkpoint. `chosenHere` holds the IDs of `follow` that the
  * person of this computer chose: each other pick of the trust is one that the trust file chooses (the walk,
@@ -1009,40 +512,49 @@ function walkOf(trust: Trust, chosenHere: readonly string[] = []): Promise<Walk>
   })
 }
 
-/** What `acceptedTrust` reads of an answer: copies made by `openRelease`, never the fields of the answer. */
-type Bound = { trust: string; project: string; branch: string; checkpoint: Checkpoint }
-const opened = new WeakMap<object, Bound>()
-
 /**
  * Opens a release with the trust of the reader (policy-change.md, `openRelease`).
  *
- * The reader supplies the first policy, the logs, the changes of owners and its choices separately. The package
- * cannot choose them. Each log of the trust file is trusted: a caller that holds offered logs merges them first
- * (`mergeTrust`). The walk from the first policy (`followPolicy`) gives the steps; an answer of the walk that is
- * not `valid` throws '<status> — <reason>'. Then `verifyRelease` checks the release against the steps.
- *
- * `options.later` holds the proof JSON texts of later releases of the branch, in ANY order (see `keptChains`). A
- * device removal that keeps one of them also keeps this release. `checkWithLater` decides which check gives the
- * answer. With no `later` a removed device keeps only the releases that the removing entry lists itself.
- *
- * `options.chosenHere` holds the IDs of `follow` that the person of this computer chose. The warning of each
- * other pick of the trust says 'because your trust file chooses it.' (the walk). A page gives none.
- *
- * Each field of the answer comes from verified data: the signed bytes that `verifyRelease` accepted and the steps
- * of the walk. `steps` holds the steps from the first policy to the step of the release; `need` holds the needs
- * of the walk when it has changes that it cannot check yet (else []).
+ * For a plain project with `root: null`, runs the plain owner walk (`followPolicy`) and `verifyRelease`.
+ * For a role project (`software:<name>` or `registry:<name>`, valid or malformed prefix) or any trust with a
+ * non-null `root`, dispatches to `openScoped`, requires `options.now` when a root is present, and throws
+ * `<status> — <reason>` for every answer except `verified`. Never falls back to the plain reader.
  */
 export async function openRelease(
   data: Uint8Array<ArrayBuffer>,
   proofJSON: string,
   trustJSON: string,
   pin?: string,
-  options?: { later?: readonly string[]; chosenHere?: readonly string[] },
-) {
+  options?: {
+    later?: readonly string[]
+    chosenHere?: readonly string[]
+    now?: Date
+    evidence?: string
+    bootstrap?: string | null
+  },
+): Promise<OpenedRelease> {
   const proof = fields(read(proofJSON, 'proof'), ['bytes', 'signatures'])
   const trust = await trustFromJson(trustJSON)
-  // A trust under a root never reaches the plain reader: no signature and no record is read.
-  plainOnly(trust)
+  const reader = readerOf(trust.project)
+  if (reader !== 'plain' || trust.root !== null) {
+    if (reader === 'plain') throw Error('invalid — ' + noRoleText(trust.project))
+    if (reader === 'bad') throw Error('invalid — ' + roleNameText(trust.project))
+    const bootstrapHex = options?.bootstrap === undefined ? ROOT_BOOTSTRAP : options.bootstrap
+    if (bootstrapHex === null) throw Error('cannot-verify — ' + noRootText(trust.project))
+    if (!(options?.now instanceof Date) || Number.isNaN(options.now.getTime())) throw Error(SCOPE_NOW_REQUIRED)
+    if (!(data instanceof Uint8Array)) throw Error('Unknown package format.')
+    const res = await openScoped(data, proofJSON, trustJSON, {
+      now: options.now,
+      ...(options.later === undefined ? {} : { later: options.later }),
+      ...(options.evidence === undefined ? {} : { evidence: options.evidence }),
+      bootstrap: bootstrapHex,
+      ...(pin === undefined ? {} : { pin }),
+    })
+    if (res.check.status !== 'verified' || res.opened === undefined)
+      throw Error(res.check.status + ' — ' + (res.check.status === 'verified' ? 'Incomplete proof.' : res.check.reason))
+    return res.opened
+  }
+
   const { project, branch, policy } = trust
   const checkpoint = plainCheckpoint(trust.checkpoint)
   const record = bytes(proof.bytes, PROOF_BASE64)
@@ -1084,13 +596,14 @@ export async function openRelease(
   const item = await unpack(data, release.manifest)
   const rotation = release.rotation
   const at = walk.steps.findIndex((step) => step.rotation === rotation)
-  const answer = {
+  const answer: OpenedRelease = {
     item,
     ideas: await readIdeas(item.files),
     // The fields of the claim come from the bytes that `verifyRelease` accepted, never from a text beside them.
     release: {
       ...release,
       id: release.id,
+      manifest: release.manifest,
       previous: claim.previous,
       sequence: claim.sequence,
       commit: claim.commit,
@@ -1112,35 +625,36 @@ export async function openRelease(
     /** The needs of the walk when it holds changes or key logs that it cannot check yet. */
     need: walk.pending.length || walk.candidates.length ? [...(release.need ?? walk.pending)] : ([] as Need[]),
   }
-  opened.set(answer, {
+  bindOpened(answer, {
     trust: trustJSON,
     project,
     branch,
     checkpoint: { id: release.id, sequence: claim.sequence, rotation, segment: null },
+    usableUntil: null,
+    scoped: false,
   })
   return answer
 }
 
-/** The answer of `openRelease`. */
-export type OpenedRelease = Awaited<ReturnType<typeof openRelease>>
-
 /**
- * The NEXT trust file of a reader that accepts a release: the same project, branch, first policy, logs, changes
- * and follow, with the checkpoint `{ id, sequence, rotation, segment: null }` of the release. A browser and a tool
- * use this one function, so that none of them writes a checkpoint by hand.
+ * The NEXT trust file of a reader that accepts a release: the same project, branch, first policy, logs, changes,
+ * follow, root and heads, with the checkpoint `{ id, sequence, rotation, segment }` of the release. A browser and
+ * a tool use this one function, so that none of them writes a checkpoint by hand.
  *
- * The checkpoint comes from the VERIFIED answer that `openRelease` made with this exact trust text, never from
- * the text of the release or of the old trust. It refuses an answer that `openRelease` did not make (also a copy
- * of one), an answer for another trust text, project or branch. The checkpoint only moves forward by the one
- * guard `checkpointMoves` that `writeCheckpoint` of the command-line tool also uses: a lower sequence is refused;
- * the same sequence with any other key is refused (a conflict); the same checkpoint keeps the file; a move from a
- * change of owners back to the first policy is refused.
+ * The checkpoint comes from the VERIFIED answer that `openRelease` or `openScoped` made with this exact trust
+ * text, never from mutable fields of the answer or of the old trust. For a scoped answer, `now` is required and
+ * `now >= usableUntil` is refused with `usableText` (`D-USABLE`). The checkpoint only moves forward through
+ * `checkpointMoves`.
  */
-export async function acceptedTrust(trustJSON: string, answer: OpenedRelease): Promise<string> {
-  const bound = typeof answer === 'object' && answer !== null ? opened.get(answer) : undefined
+export async function acceptedTrust(trustJSON: string, answer: OpenedRelease, now?: Date): Promise<string> {
+  const bound = boundOpened(answer)
   if (!bound) throw Error('This answer does not come from openRelease. Open the release again.')
   if (bound.trust !== trustJSON) throw Error('The answer is for another trust file. Open the release with this one.')
-  // `openRelease` made the answer with this exact text, so the trust has no root.
+  if (bound.scoped) {
+    if (!(now instanceof Date) || Number.isNaN(now.getTime())) throw Error(SCOPE_NOW_REQUIRED)
+    if (bound.usableUntil !== null && now.getTime() >= Date.parse(bound.usableUntil))
+      throw Error(usableText(bound.usableUntil))
+  }
   const trust = await trustFromJson(trustJSON)
   if (bound.project !== trust.project || bound.branch !== trust.branch)
     throw Error('This release belongs to another project or branch.')

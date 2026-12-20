@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { MAX_LATER_PROOFS, MAX_LATER_TOTAL, MAX_PROOF, openRelease } from '@xpscapes/scape-core/proof'
 import { policyId } from '@xpscapes/protocol/policy'
-import { UNDER_ROOT } from '@xpscapes/protocol/scope'
+import { noRoleText, noRootText } from '@xpscapes/protocol/scope'
 import { viewerHtml } from '../../../tools/viewer.ts'
 import { canDownload, laterFilesProblem } from './later.ts'
 
@@ -57,11 +57,21 @@ it('shows a plain text for a trust or a proof file that is not JSON, never a par
   await expect(openRelease(data, proof, file)).rejects.toThrow(/^The trust file is not valid JSON\.$/)
 })
 
-it('stops at a trust file under a root with one text before it checks the release', async () => {
+it('stops at a role project or a trust file under a root before it checks the release', async () => {
   const owners = ['keylog1:' + 'a'.repeat(64)]
   const policy = { id: await policyId({ owners, threshold: 1 }), owners, threshold: 1 }
-  const trust = JSON.stringify({
+  const roleTrust = JSON.stringify({
     project: 'software:xp-cli',
+    branch: 'main',
+    policy,
+    logs: [],
+    changes: [],
+    follow: [],
+    root: { project: 'xpscapes', branch: 'root', chain: policy.id },
+    heads: [],
+  })
+  const nonRoleRootTrust = JSON.stringify({
+    project: 'project1:plain',
     branch: 'main',
     policy,
     logs: [],
@@ -72,8 +82,8 @@ it('stops at a trust file under a root with one text before it checks the releas
   })
   const proof = JSON.stringify({ bytes: 'AAAA', signatures: [] })
   const data = new Uint8Array(new ArrayBuffer(4))
-  await expect(openRelease(data, proof, trust)).rejects.toThrow(UNDER_ROOT)
-  expect(UNDER_ROOT).toBe('This place is under a root. This version of the program cannot check it yet.')
+  await expect(openRelease(data, proof, roleTrust)).rejects.toThrow(`cannot-verify — ${noRootText('software:xp-cli')}`)
+  await expect(openRelease(data, proof, nonRoleRootTrust)).rejects.toThrow(`invalid — ${noRoleText('project1:plain')}`)
   // The page shows the text of the refusal as it is, and saves no trust file.
   const main = readFileSync(join(import.meta.dirname, 'main.ts'), 'utf8')
   expect(main).toContain('notice.textContent = message(error)')

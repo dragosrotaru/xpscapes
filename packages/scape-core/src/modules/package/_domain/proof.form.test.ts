@@ -13,7 +13,7 @@ import {
   stmt,
   type Rec,
 } from '@xpscapes/protocol/rotation/testing'
-import { UNDER_ROOT, type RootRef, type ScopeCheckpoint } from '@xpscapes/protocol/scope'
+import { noRoleText, noRootText, UNDER_ROOT, type RootRef, type ScopeCheckpoint } from '@xpscapes/protocol/scope'
 import {
   acceptedTrust,
   MAX_TRUST_HEADS,
@@ -160,9 +160,9 @@ describe('a trust under a root', () => {
       checkpoint: { id: stmt('r'), sequence: 1, rotation: null, segment: stmt('g') },
     })
     expect(UNDER_ROOT).toBe('This place is under a root. This version of the program cannot check it yet.')
-    // No signature and no record of the proof is read: the refusal comes first.
+    // No signature and no record of the proof is read: the refusal comes first (non-role project under a root -> D-ROLE).
     const proof = JSON.stringify({ bytes: 'not base64!', signatures: 'none' })
-    await expect(openRelease(new Uint8Array(), proof, trust)).rejects.toThrow(UNDER_ROOT)
+    await expect(openRelease(new Uint8Array(), proof, trust)).rejects.toThrow(`invalid — ${noRoleText(PROJECT)}`)
     await expect(readTrust(trust)).rejects.toThrow(UNDER_ROOT)
     await expect(mergeTrust(trust, {})).rejects.toThrow(UNDER_ROOT)
     await expect(acceptedTrust(trust, {} as never)).rejects.toThrow('This answer does not come from openRelease.')
@@ -174,7 +174,7 @@ describe('a trust under a root', () => {
     expect((await readTrust(plain)).walk.status).toBe('valid')
   })
 
-  it('keeps the behaviour of today for a role project with no root', async () => {
+  it('refuses a role project with no root through openRelease with D-NO-ROOT, never falling back to the plain reader', async () => {
     const { A } = await world()
     const first = await firstPolicy([A], 1)
     const trust = trustToJson({
@@ -187,7 +187,12 @@ describe('a trust under a root', () => {
       root: null,
       heads: [],
     })
-    expect((await readTrust(trust)).walk.status).toBe('valid')
+    const proof = JSON.stringify({ bytes: 'AAAA', signatures: [] })
+    await expect(openRelease(new Uint8Array(), proof, trust)).rejects.toThrow(
+      `cannot-verify — ${noRootText('software:xp-cli')}`,
+    )
+    await expect(readTrust(trust)).rejects.toThrow(noRootText('software:xp-cli'))
+    await expect(mergeTrust(trust, {})).rejects.toThrow(noRootText('software:xp-cli'))
   })
 })
 
@@ -276,7 +281,7 @@ describe('no fall through to the plain reader', () => {
       { ...trust, root, checkpoint: { ...point, segment: stmt('grant') } },
     ]) {
       const text = JSON.stringify(scoped)
-      await expect(openRelease(book.data, proof, text)).rejects.toThrow(UNDER_ROOT)
+      await expect(openRelease(book.data, proof, text)).rejects.toThrow(`invalid — ${noRoleText(trust.project)}`)
       await expect(readTrust(text)).rejects.toThrow(UNDER_ROOT)
       await expect(mergeTrust(text, {})).rejects.toThrow(UNDER_ROOT)
       // The answer for the plain trust is bound to the plain text: it does not move a trust under a root.

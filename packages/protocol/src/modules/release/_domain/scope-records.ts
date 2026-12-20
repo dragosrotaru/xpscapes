@@ -243,6 +243,15 @@ export const ROOT_HEAD_SIGNERS = 'The first policy of the root must name head si
 /** The list `logs` of a root file is not valid. */
 export const ROOT_FILE_LOGS =
   'The root file must hold the first entry of the key log of each owner and each head signer, once each, sorted.'
+/** The root file hex text is not non-empty lower-case hexadecimal of even length. */
+export const ROOT_BOOTSTRAP_HEX = 'The root file must be lower-case hexadecimal text of even length.'
+
+/**
+ * The one built-in root file for the apps, as the lower-case hex text of its canonical record bytes, or null until
+ * the owner makes the real root. An immutable text so no caller can change shared bytes: decode it fresh with
+ * `loadBootstrapHex` at each use.
+ */
+export const ROOT_BOOTSTRAP: string | null = null
 
 // ------------------------------------------------------------------ the reader of a project
 
@@ -675,4 +684,22 @@ export function encodeBootstrap(bootstrap: RootBootstrap): Uint8Array {
     first: content(bootstrap.first),
     logs: bootstrap.logs.map((log) => ({ bytes: log.bytes, signatures: log.signatures.toSorted(compareUtf8) })),
   })
+}
+
+const LOWER_HEX = /^(?:[0-9a-f]{2})+$/
+
+/**
+ * Decodes a lower-case hex text of even length into a fresh byte array. Never returns a shared array, so a caller
+ * cannot change bytes that another call reads. Refuses any other value with `ROOT_BOOTSTRAP_HEX`.
+ */
+export function decodeBootstrapHex(text: string): Uint8Array {
+  if (typeof text !== 'string' || !LOWER_HEX.test(text)) throw new Error(ROOT_BOOTSTRAP_HEX)
+  const bytes = new Uint8Array(text.length / 2)
+  for (let i = 0; i < bytes.length; i++) bytes[i] = Number.parseInt(text.slice(i * 2, i * 2 + 2), 16)
+  return bytes
+}
+
+/** Decodes a root file hex text fresh and loads it with `loadBootstrap`. */
+export async function loadBootstrapHex(text: string): Promise<LoadedBootstrap> {
+  return loadBootstrap(decodeBootstrapHex(text))
 }
