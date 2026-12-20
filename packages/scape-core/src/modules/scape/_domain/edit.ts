@@ -1,3 +1,4 @@
+import { expandMacros } from '../../lisp/_domain/macros.ts'
 import { isList, LispError, parse, print, type Ast } from '../../lisp/_domain/parse.ts'
 import type { Scope } from '../../lisp/_domain/eval.ts'
 import { sourceOf } from './forms.ts'
@@ -62,10 +63,15 @@ export function describeChange(
   const next = inspect(changed, signals, [])
   const differences: Proposal['differences'] = []
   const lookup = (key: string) => (Object.hasOwn(changed, key) ? parse(changed[key]!) : undefined)
+  const hasMacros = Object.keys(changed).some((k) => k.startsWith('macros/'))
   for (const key of affected) {
     const entry = next.entries[key]!
     if (entry.fault) throw new LispError(key + ' · ' + entry.fault)
-    if (key.startsWith('synth/')) patchOf(lookup(key), { signals, lookup })
+    if (key.startsWith('synth/')) {
+      const form = lookup(key)
+      const effective = form && hasMacros ? expandMacros(form, { lookup, entry: key, reduceLet: true }).ast : form
+      patchOf(effective, { signals, lookup })
+    }
     const fields = new Map(entry.controls.map((c) => [c.id, c]))
     for (const control of inventory.entries[key]!.controls) {
       const value = fields.get(control.id)?.current
@@ -100,6 +106,11 @@ export function propose(
     const raw = (value - link.offset) / link.factor
     const literal = print(raw)
     return describeChange(texts, inventory, link.name, source.replace('', literal), signals)
+  }
+  if (field.readonly) {
+    throw new LispError(
+      `This control is defined in macro "${field.origin?.entry ?? field.entry}" and is read-only at the call site.`,
+    )
   }
   const text = texts[field.entry]!
   const source = sourceOf(text)

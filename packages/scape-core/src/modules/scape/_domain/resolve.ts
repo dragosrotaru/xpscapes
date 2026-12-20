@@ -85,10 +85,10 @@ export function songWords(lookup: (name: string) => Ast | undefined): Set<string
 /** Names in the expression, including a missing asset or named entry. Never treat a quoted string as a link. */
 export function namesIn(ast: Ast, names: ReadonlySet<string>, numeric = false, locals = new Set<string>()): string[] {
   const found = new Set<string>()
-  function visit(value: Ast) {
+  function visit(value: Ast, scoped: ReadonlySet<string>) {
     if (typeof value === 'string') {
       if (
-        locals.has(value) ||
+        scoped.has(value) ||
         value.startsWith(':') ||
         value in SIGNALS ||
         value in CONSTANTS ||
@@ -100,18 +100,31 @@ export function namesIn(ast: Ast, names: ReadonlySet<string>, numeric = false, l
         found.add(value)
     } else if (isList(value)) {
       const op = value[0]
+      if (op === 'let' && value.length === 3 && isList(value[1]!)) {
+        const nextScoped = new Set(scoped)
+        for (const pair of value[1]!) {
+          if (isList(pair) && pair.length === 2 && typeof pair[0] === 'string') {
+            visit(pair[1]!, scoped)
+            nextScoped.add(pair[0])
+          }
+        }
+        visit(value[2]!, nextScoped)
+        return
+      }
       if (typeof op === 'string' && op.startsWith('synth/')) found.add(op)
-      const call = typeof op === 'string' && !(op in OPS) && numeric && /^[a-z][a-z0-9_-]*$/.test(op)
+      const isMacroCall = typeof op === 'string' && /^[a-z][a-z0-9_-]*$/.test(op) && names.has('macros/' + op)
+      if (isMacroCall) found.add('macros/' + op)
+      const call = !isMacroCall && typeof op === 'string' && !(op in OPS) && numeric && /^[a-z][a-z0-9_-]*$/.test(op)
       if (call) found.add('words/' + op)
-      const start = typeof op === 'string' && (!numeric || op in OPS || call) ? 1 : 0
+      const start = typeof op === 'string' && (!numeric || op in OPS || call || isMacroCall) ? 1 : 0
       for (let i = start; i < value.length; i++) {
         // Shape names, part names and waveforms have their own namespaces.
         if ((i === 1 && (op === 'osc' || op === 'filter')) || value[i - 1] === ':in') continue
-        visit(value[i]!)
+        visit(value[i]!, scoped)
       }
     }
   }
-  visit(ast)
+  visit(ast, locals)
   return [...found].toSorted()
 }
 
@@ -174,20 +187,31 @@ export function contextOf(name: string, lookup: (name: string) => Ast | undefine
 /** The numbers of the music and the parts of the song that a form reads. */
 export function signalsIn(form: Ast, song: ReadonlySet<string>): string[] {
   const found = new Set<string>()
-  const visit = (value: Ast): void => {
+  const visit = (value: Ast, scoped: ReadonlySet<string>): void => {
     if (typeof value === 'string') {
-      if (value in SIGNALS || song.has(value)) found.add(value)
+      if (!scoped.has(value) && (value in SIGNALS || song.has(value))) found.add(value)
     } else if (isList(value)) {
+      if (value[0] === 'let' && value.length === 3 && isList(value[1]!)) {
+        const nextScoped = new Set(scoped)
+        for (const pair of value[1]!) {
+          if (isList(pair) && pair.length === 2 && typeof pair[0] === 'string') {
+            visit(pair[1]!, scoped)
+            nextScoped.add(pair[0])
+          }
+        }
+        visit(value[2]!, nextScoped)
+        return
+      }
       for (let i = 0; i < value.length; i++) {
         // `:in (peak)` names the parts in which an instrument plays.
         if (value[i - 1] === ':in') {
           const parts = value[i]!
           for (const part of isList(parts) ? parts : [parts]) if (typeof part === 'string') found.add(part)
-        } else visit(value[i]!)
+        } else visit(value[i]!, scoped)
       }
     }
   }
-  visit(form)
+  visit(form, new Set())
   return [...found].toSorted()
 }
 

@@ -1,0 +1,559 @@
+{
+  "version": 1,
+  "about": "Deterministic hygienic bounded AST macro conformance vectors for Pal language 2.",
+  "limits": {
+    "maxMacroDepth": 32,
+    "maxMacroSteps": 2048,
+    "maxExpandedNodes": 4096,
+    "maxAstDepth": 256,
+    "maxPatternVars": 32,
+    "maxTemplateNodes": 512
+  },
+  "vectors": [
+    {
+      "name": "y_basic_keyword_pattern",
+      "entry": "picture",
+      "macros": {
+        "macros/pulse-rings": "(macro (pulse-rings ?glow :speed ?s) (let ((g (clamp ?glow 0 1))) (rings :glow g :speed (* ?s (+ 1 (* 0.5 kick))))))"
+      },
+      "input": "(pulse-rings 0.6 :speed 0.25)",
+      "expected": {
+        "expanded": "(let ((g$m1 (clamp 0.6 0 1))) (rings :glow g$m1 :speed (* 0.25 (+ 1 (* 0.5 kick)))))",
+        "formId": "form1:9e545c85796ba0711207f9d9616c35d2e11d105a70d9864225a8b95873ab5468",
+        "steps": 1,
+        "nodes": 25,
+        "macrosUsed": ["pulse-rings"],
+        "provenance": [
+          {
+            "path": "",
+            "entry": "macros/pulse-rings",
+            "sourcePath": "/2",
+            "role": "template",
+            "via": ["pulse-rings"],
+            "span": {
+              "start": 37,
+              "end": 115
+            }
+          },
+          {
+            "path": "/1/0/1/1",
+            "entry": "picture",
+            "sourcePath": "/1",
+            "role": "argument",
+            "via": ["pulse-rings"],
+            "span": {
+              "start": 13,
+              "end": 16
+            }
+          },
+          {
+            "path": "/2",
+            "entry": "macros/pulse-rings",
+            "sourcePath": "/2/2",
+            "role": "template",
+            "via": ["pulse-rings"],
+            "span": {
+              "start": 66,
+              "end": 114
+            }
+          },
+          {
+            "path": "/2/4/1",
+            "entry": "picture",
+            "sourcePath": "/3",
+            "role": "argument",
+            "via": ["pulse-rings"],
+            "span": {
+              "start": 24,
+              "end": 28
+            }
+          },
+          {
+            "path": "/2/4/2/2/1",
+            "entry": "macros/pulse-rings",
+            "sourcePath": "/2/2/4/2/2/1",
+            "role": "template",
+            "via": ["pulse-rings"],
+            "span": {
+              "start": 102,
+              "end": 105
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "y_basic_reduce_let",
+      "entry": "picture",
+      "macros": {
+        "macros/pulse-rings": "(macro (pulse-rings ?glow :speed ?s) (let ((g (clamp ?glow 0 1))) (rings :glow g :speed (* ?s (+ 1 (* 0.5 kick))))))"
+      },
+      "input": "(pulse-rings 0.6 :speed 0.25)",
+      "reduceLet": true,
+      "expected": {
+        "expanded": "(rings :glow (clamp 0.6 0 1) :speed (* 0.25 (+ 1 (* 0.5 kick))))",
+        "formId": "form1:5e88a128de80555ca5f7dcd5187c9c0a58ba966868308f96745bc936e8c1bdcc",
+        "steps": 1,
+        "nodes": 19,
+        "macrosUsed": ["pulse-rings"],
+        "provenance": [
+          {
+            "path": "",
+            "entry": "macros/pulse-rings",
+            "sourcePath": "/2/2",
+            "role": "template",
+            "via": ["pulse-rings"],
+            "span": {
+              "start": 66,
+              "end": 114
+            }
+          },
+          {
+            "path": "/2",
+            "entry": "macros/pulse-rings",
+            "sourcePath": "/2/1/0/1",
+            "role": "template",
+            "via": ["pulse-rings"],
+            "span": {
+              "start": 46,
+              "end": 63
+            }
+          },
+          {
+            "path": "/2/1",
+            "entry": "picture",
+            "sourcePath": "/1",
+            "role": "argument",
+            "via": ["pulse-rings"],
+            "span": {
+              "start": 13,
+              "end": 16
+            }
+          },
+          {
+            "path": "/4/1",
+            "entry": "picture",
+            "sourcePath": "/3",
+            "role": "argument",
+            "via": ["pulse-rings"],
+            "span": {
+              "start": 24,
+              "end": 28
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "y_syntactic_guards_all",
+      "entry": "picture",
+      "macros": {
+        "macros/badge": "(macro (badge ?label:text ?val:symbol ?size:number ?bg:list) (stack ?bg (text ?label :value ?val :size ?size)))"
+      },
+      "input": "(badge \"LIVE\" kick 0.14 (mosaic))",
+      "expected": {
+        "expanded": "(stack (mosaic) (text \"LIVE\" :value kick :size 0.14))",
+        "formId": "form1:114d22c0163378cc752f204c2ecf41001702d3b484577b32d553ed18608d2327",
+        "steps": 1,
+        "nodes": 11,
+        "macrosUsed": ["badge"],
+        "provenance": [
+          {
+            "path": "/1",
+            "entry": "picture",
+            "sourcePath": "/4",
+            "role": "argument",
+            "via": ["badge"],
+            "span": {
+              "start": 24,
+              "end": 32
+            }
+          },
+          {
+            "path": "/2/1",
+            "entry": "picture",
+            "sourcePath": "/1",
+            "role": "argument",
+            "via": ["badge"],
+            "span": {
+              "start": 7,
+              "end": 13
+            }
+          },
+          {
+            "path": "/2/3",
+            "entry": "picture",
+            "sourcePath": "/2",
+            "role": "argument",
+            "via": ["badge"],
+            "span": {
+              "start": 14,
+              "end": 18
+            }
+          },
+          {
+            "path": "/2/5",
+            "entry": "picture",
+            "sourcePath": "/3",
+            "role": "argument",
+            "via": ["badge"],
+            "span": {
+              "start": 19,
+              "end": 23
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "n_guard_number_rejects_text",
+      "entry": "control/a",
+      "macros": {
+        "macros/scale": "(macro (scale ?n:number ?expr) (* ?n ?expr))"
+      },
+      "input": "(scale \"fast\" kick)",
+      "errorCode": "MACRO_GUARD"
+    },
+    {
+      "name": "n_guard_list_rejects_number",
+      "entry": "picture",
+      "macros": {
+        "macros/wrap": "(macro (wrap ?layer:list) (fade 0.5 ?layer))"
+      },
+      "input": "(wrap 42)",
+      "errorCode": "MACRO_GUARD"
+    },
+    {
+      "name": "n_guard_symbol_rejects_keyword",
+      "entry": "control/a",
+      "macros": {
+        "macros/read-sig": "(macro (read-sig ?sig:symbol) (+ 0.1 ?sig))"
+      },
+      "input": "(read-sig :speed)",
+      "errorCode": "MACRO_GUARD"
+    },
+    {
+      "name": "y_variadic_tail_empty",
+      "entry": "picture",
+      "macros": {
+        "macros/framed": "(macro (framed ?...layers) (stack (shade 0.1) ?...layers))"
+      },
+      "input": "(framed)",
+      "expected": {
+        "expanded": "(stack (shade 0.1))",
+        "formId": "form1:d87b7f0fe12321f1884087d3d0fd77d4e1ebfe786c1c6fb0df46cac8b1b90f53",
+        "steps": 1,
+        "nodes": 5,
+        "macrosUsed": ["framed"]
+      }
+    },
+    {
+      "name": "y_variadic_tail_many",
+      "entry": "picture",
+      "macros": {
+        "macros/framed": "(macro (framed ?first ?...rest) (stack ?first ?...rest (mist 0.2)))"
+      },
+      "input": "(framed (shade 0.1) (mosaic) (rings :glow 0.4))",
+      "expected": {
+        "expanded": "(stack (shade 0.1) (mosaic) (rings :glow 0.4) (mist 0.2))",
+        "formId": "form1:2a177fc6885e9e87acb3ad302865507497b31afe9bd04eec19c68551e6ee7388",
+        "steps": 1,
+        "nodes": 14,
+        "macrosUsed": ["framed"],
+        "provenance": [
+          {
+            "path": "/1",
+            "entry": "picture",
+            "sourcePath": "/1",
+            "role": "argument",
+            "via": ["framed"],
+            "span": {
+              "start": 8,
+              "end": 19
+            }
+          },
+          {
+            "path": "/2",
+            "entry": "picture",
+            "sourcePath": "/2",
+            "role": "argument",
+            "via": ["framed"],
+            "span": {
+              "start": 20,
+              "end": 28
+            }
+          },
+          {
+            "path": "/3",
+            "entry": "picture",
+            "sourcePath": "/3",
+            "role": "argument",
+            "via": ["framed"],
+            "span": {
+              "start": 29,
+              "end": 46
+            }
+          },
+          {
+            "path": "/4",
+            "entry": "macros/framed",
+            "sourcePath": "/2/3",
+            "role": "template",
+            "via": ["framed"],
+            "span": {
+              "start": 55,
+              "end": 65
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "y_nested_macros_preorder_hygiene",
+      "entry": "control/sum",
+      "macros": {
+        "macros/inner": "(macro (inner ?arg) (let ((x 20)) (+ x ?arg)))",
+        "macros/outer": "(macro (outer ?v) (let ((x 10)) (+ x (inner (+ x ?v)))))"
+      },
+      "input": "(outer 5)",
+      "expected": {
+        "expanded": "(let ((x$m1 10)) (+ x$m1 (let ((x$m2 20)) (+ x$m2 (+ x$m1 5)))))",
+        "formId": "form1:3b0e1c119cbbbdf41c8b65df68a163daeb73faa7bca35e188629d5a501cca34d",
+        "steps": 2,
+        "nodes": 22,
+        "macrosUsed": ["inner", "outer"]
+      }
+    },
+    {
+      "name": "y_hygiene_capture_avoidance",
+      "entry": "control/hyg",
+      "macros": {
+        "macros/add-ten": "(macro (add-ten ?arg) (let ((x 10)) (+ x ?arg)))"
+      },
+      "input": "(let ((x 5)) (add-ten x))",
+      "expected": {
+        "expanded": "(let ((x 5)) (let ((x$m1 10)) (+ x$m1 x)))",
+        "formId": "form1:63d01da1167a40fb82f34c354a11e27cde8cee071d48b250f5dddebf56774b07",
+        "steps": 1,
+        "nodes": 16,
+        "macrosUsed": ["add-ten"],
+        "provenance": [
+          {
+            "path": "/2/1/0/0",
+            "entry": "macros/add-ten",
+            "sourcePath": "/2/1/0/0",
+            "role": "template",
+            "via": ["add-ten"],
+            "span": {
+              "start": 29,
+              "end": 30
+            }
+          },
+          {
+            "path": "/2/2/1",
+            "entry": "macros/add-ten",
+            "sourcePath": "/2/2/1",
+            "role": "template",
+            "via": ["add-ten"],
+            "span": {
+              "start": 39,
+              "end": 40
+            }
+          },
+          {
+            "path": "/2/2/2",
+            "entry": "control/hyg",
+            "sourcePath": "/2/1",
+            "role": "argument",
+            "via": ["add-ten"],
+            "span": {
+              "start": 22,
+              "end": 23
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "y_caller_nested_same_macro",
+      "entry": "control/nest",
+      "macros": {
+        "macros/dup": "(macro (dup ?v) (+ ?v ?v))"
+      },
+      "input": "(dup (dup 3))",
+      "expected": {
+        "expanded": "(+ (+ 3 3) (+ 3 3))",
+        "formId": "form1:c8f3810d897e3a1ff3f3c43b3b62aa991d2940a1aeb591ce96bbc959069f7eb9",
+        "steps": 3,
+        "nodes": 10,
+        "macrosUsed": ["dup"]
+      }
+    },
+    {
+      "name": "y_provenance_direct_argument_template",
+      "entry": "picture",
+      "macros": {
+        "macros/glow-rings": "(macro (glow-rings ?glow) (rings :glow ?glow :speed 0.25))"
+      },
+      "input": "(stack (mosaic) (glow-rings 0.6))",
+      "expected": {
+        "expanded": "(stack (mosaic) (rings :glow 0.6 :speed 0.25))",
+        "formId": "form1:b6b8e2513205468d3553a9602e07ebae0c1f12c59c705ce600b009c7a509b0cd",
+        "steps": 1,
+        "nodes": 10,
+        "macrosUsed": ["glow-rings"],
+        "provenance": [
+          {
+            "path": "",
+            "entry": "picture",
+            "sourcePath": "",
+            "role": "direct",
+            "via": [],
+            "span": {
+              "start": 0,
+              "end": 33
+            }
+          },
+          {
+            "path": "/1",
+            "entry": "picture",
+            "sourcePath": "/1",
+            "role": "direct",
+            "via": [],
+            "span": {
+              "start": 7,
+              "end": 15
+            }
+          },
+          {
+            "path": "/2",
+            "entry": "macros/glow-rings",
+            "sourcePath": "/2",
+            "role": "template",
+            "via": ["glow-rings"],
+            "span": {
+              "start": 26,
+              "end": 57
+            }
+          },
+          {
+            "path": "/2/2",
+            "entry": "picture",
+            "sourcePath": "/2/1",
+            "role": "argument",
+            "via": ["glow-rings"],
+            "span": {
+              "start": 28,
+              "end": 31
+            }
+          },
+          {
+            "path": "/2/4",
+            "entry": "macros/glow-rings",
+            "sourcePath": "/2/4",
+            "role": "template",
+            "via": ["glow-rings"],
+            "span": {
+              "start": 52,
+              "end": 56
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "n_cycle_direct",
+      "entry": "control/c",
+      "macros": {
+        "macros/loop": "(macro (loop ?x) (loop ?x))"
+      },
+      "input": "(loop 1)",
+      "errorCode": "MACRO_CYCLE"
+    },
+    {
+      "name": "n_cycle_mutual",
+      "entry": "control/c",
+      "macros": {
+        "macros/ping": "(macro (ping ?x) (pong ?x))",
+        "macros/pong": "(macro (pong ?x) (ping ?x))"
+      },
+      "input": "(ping 1)",
+      "errorCode": "MACRO_CYCLE"
+    },
+    {
+      "name": "n_billion_laughs_nodes",
+      "entry": "control/bomb",
+      "macros": {
+        "macros/b0": "(macro (b0 ?x) (+ ?x ?x ?x ?x))",
+        "macros/b1": "(macro (b1 ?x) (b0 (b0 ?x)))",
+        "macros/b2": "(macro (b2 ?x) (b1 (b1 ?x)))",
+        "macros/b3": "(macro (b3 ?x) (b2 (b2 ?x)))",
+        "macros/b4": "(macro (b4 ?x) (b3 (b3 ?x)))"
+      },
+      "input": "(b4 1)",
+      "errorCode": "MACRO_NODES"
+    },
+    {
+      "name": "n_depth_limit",
+      "entry": "control/deep",
+      "macros": {
+        "macros/d0": "(macro (d0 ?x) (d1 ?x))",
+        "macros/d1": "(macro (d1 ?x) (d2 ?x))",
+        "macros/d2": "(macro (d2 ?x) (d3 ?x))",
+        "macros/d3": "(macro (d3 ?x) (d4 ?x))",
+        "macros/d4": "(macro (d4 ?x) (d5 ?x))",
+        "macros/d5": "(macro (d5 ?x) (d6 ?x))",
+        "macros/d6": "(macro (d6 ?x) (d7 ?x))",
+        "macros/d7": "(macro (d7 ?x) (d8 ?x))",
+        "macros/d8": "(macro (d8 ?x) (d9 ?x))",
+        "macros/d9": "(macro (d9 ?x) (d10 ?x))",
+        "macros/d10": "(macro (d10 ?x) (d11 ?x))",
+        "macros/d11": "(macro (d11 ?x) (d12 ?x))",
+        "macros/d12": "(macro (d12 ?x) (d13 ?x))",
+        "macros/d13": "(macro (d13 ?x) (d14 ?x))",
+        "macros/d14": "(macro (d14 ?x) (d15 ?x))",
+        "macros/d15": "(macro (d15 ?x) (d16 ?x))",
+        "macros/d16": "(macro (d16 ?x) (d17 ?x))",
+        "macros/d17": "(macro (d17 ?x) (d18 ?x))",
+        "macros/d18": "(macro (d18 ?x) (d19 ?x))",
+        "macros/d19": "(macro (d19 ?x) (d20 ?x))",
+        "macros/d20": "(macro (d20 ?x) (d21 ?x))",
+        "macros/d21": "(macro (d21 ?x) (d22 ?x))",
+        "macros/d22": "(macro (d22 ?x) (d23 ?x))",
+        "macros/d23": "(macro (d23 ?x) (d24 ?x))",
+        "macros/d24": "(macro (d24 ?x) (d25 ?x))",
+        "macros/d25": "(macro (d25 ?x) (d26 ?x))",
+        "macros/d26": "(macro (d26 ?x) (d27 ?x))",
+        "macros/d27": "(macro (d27 ?x) (d28 ?x))",
+        "macros/d28": "(macro (d28 ?x) (d29 ?x))",
+        "macros/d29": "(macro (d29 ?x) (d30 ?x))",
+        "macros/d30": "(macro (d30 ?x) (d31 ?x))",
+        "macros/d31": "(macro (d31 ?x) (d32 ?x))",
+        "macros/d32": "(macro (d32 ?x) (+ ?x 1))"
+      },
+      "input": "(d0 1)",
+      "errorCode": "MACRO_DEPTH"
+    },
+    {
+      "name": "n_shadow_word",
+      "entry": "control/s",
+      "macros": {
+        "macros/breath": "(macro (breath ?x) (+ 1 ?x))"
+      },
+      "words": {
+        "words/breath": "(define breath 0.5)"
+      },
+      "input": "(breath 1)",
+      "errorCode": "MACRO_SHADOW"
+    },
+    {
+      "name": "n_match_arity_mismatch",
+      "entry": "picture",
+      "macros": {
+        "macros/pair-rings": "(macro (pair-rings ?a ?b) (rings :glow ?a :speed ?b))"
+      },
+      "input": "(pair-rings 0.5)",
+      "errorCode": "MACRO_MATCH"
+    }
+  ]
+}

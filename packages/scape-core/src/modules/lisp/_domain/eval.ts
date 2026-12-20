@@ -1,3 +1,4 @@
+import { expandMacros } from './macros.ts'
 import { expandWord } from './words.ts'
 import { CONSTANTS, OPS, SIGNALS } from './ops.ts'
 import { isList, isText, LispError, type Ast } from './parse.ts'
@@ -43,11 +44,20 @@ export function evalNumber(ast: Ast, scope: Scope, depth = 0, work: Budget = bud
   return value(ast, scope, depth, work, new Map())
 }
 
-function value(ast: Ast, scope: Scope, depth: number, work: Budget, known: Map<string, Kept>): number {
+function value(
+  ast: Ast,
+  scope: Scope,
+  depth: number,
+  work: Budget,
+  known: Map<string, Kept>,
+  locals?: ReadonlyMap<string, number>,
+): number {
   if (++work.steps > work.limit) throw new LispError('The value needs too many steps. Make the form smaller.')
   if (typeof ast === 'number') return ast
   if (depth > MAX_DEPTH) throw new LispError('The entries name each other in a loop.')
   if (typeof ast === 'string') {
+    const local = locals?.get(ast)
+    if (local !== undefined) return local
     const signal = scope.signals[ast]
     if (typeof signal === 'number') return signal
     const constant = CONSTANTS[ast]
@@ -61,6 +71,7 @@ function value(ast: Ast, scope: Scope, depth: number, work: Budget, known: Map<s
     if (other === undefined) throw new LispError(`"${ast}" is not a known word.`)
     // A sample player is a number: the caller gives its value by its name. With no value, it is silent.
     if (isList(other) && other[0] === 'sample') return 0
+    // Other Scape entries do not inherit a caller's lexical `let` bindings.
     const result = value(other, scope, depth + 1, work, known)
     known.set(ast, { value: result, depth })
     return result
@@ -68,14 +79,35 @@ function value(ast: Ast, scope: Scope, depth: number, work: Budget, known: Map<s
   if (isText(ast)) throw new LispError(`The text "${ast.text}" is not a number.`)
   const [head, ...rest] = ast
   if (typeof head !== 'string') throw new LispError('A list must start with the name of a function.')
+  if (head === 'let') {
+    if (rest.length !== 2 || !isList(rest[0]!)) {
+      throw new LispError('Expected (let ((name expr) ...) body).')
+    }
+    const nextLocals = new Map(locals)
+    const seen = new Set<string>()
+    for (const binding of rest[0]!) {
+      if (!isList(binding) || binding.length !== 2 || typeof binding[0] !== 'string' || binding[0].startsWith(':')) {
+        throw new LispError('Each (let ...) binding must be (name expr).')
+      }
+      if (seen.has(binding[0])) throw new LispError(`"${binding[0]}" occurs twice in (let ...).`)
+      seen.add(binding[0])
+      // Parallel lexical `let`: evaluate every RHS in the enclosing `locals`.
+      nextLocals.set(binding[0], value(binding[1]!, scope, depth + 1, work, known, locals))
+    }
+    return value(rest[1]!, scope, depth + 1, work, known, nextLocals)
+  }
   const op = OPS[head]
   if (!op) {
     const expanded = expandWord(ast, scope.lookup)
-    if (expanded !== undefined) return value(expanded, scope, depth + 1, work, known)
+    if (expanded !== undefined) return value(expanded, scope, depth + 1, work, known, locals)
+    if (scope.lookup('macros/' + head) !== undefined) {
+      const macroExpanded = expandMacros(ast, { lookup: scope.lookup })
+      return value(macroExpanded.ast, scope, depth + 1, work, known, locals)
+    }
     throw new LispError(`"${head}" is not a number function.`)
   }
   if (rest.length < op.min || rest.length > op.max) throw new LispError(`"${head}" has the wrong number of arguments.`)
-  return op.js(...rest.map((item) => value(item, scope, depth + 1, work, known)))
+  return op.js(...rest.map((item) => value(item, scope, depth + 1, work, known, locals)))
 }
 
 /** `-1` is a step with no sound. */

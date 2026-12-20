@@ -10,6 +10,8 @@
     "./lisp/compile": "./src/modules/lisp/_domain/compile.ts",
     "./lisp/ops": "./src/modules/lisp/_domain/ops.ts",
     "./lisp/canonical": "./src/modules/lisp/_domain/ast-canonical.ts",
+    "./lisp/macros": "./src/modules/lisp/_domain/macros.ts",
+    "./lisp/types": "./src/modules/lisp/_domain/types.ts",
     "./scape/header": "./src/modules/scape/_domain/header.ts",
     "./scape/capabilities": "./src/modules/scape/_domain/capabilities.ts",
     "./scape/inspect": "./src/modules/scape/_domain/inspect.ts",
