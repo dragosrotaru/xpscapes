@@ -74,7 +74,11 @@ test('skip oversized or unreadable evidence and still check the package once', a
       throw Error('read too soon')
     },
   }
-  for (const evidence of [tooBig, file(new Uint8Array([0xff]))]) {
+  const unavailable = file('moved')
+  unavailable.arrayBuffer = async () => {
+    throw Error('File no longer available')
+  }
+  for (const evidence of [tooBig, file(new Uint8Array([0xff])), unavailable]) {
     const events = []
     await assert.rejects(
       verifySoftware(
@@ -91,7 +95,7 @@ test('skip oversized or unreadable evidence and still check the package once', a
       ScopeRefusal,
     )
     assert.equal(events.length, 2)
-    assert.match(events[0], /2 MiB|UTF-8/)
+    assert.match(events[0], evidence === unavailable ? /Could not read the evidence file/ : /2 MiB|UTF-8/)
     assert.equal(events[1], 'check')
   }
   assert.equal(started, 0)

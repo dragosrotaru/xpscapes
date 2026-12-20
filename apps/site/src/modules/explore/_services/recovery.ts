@@ -21,7 +21,7 @@ import {
   openScoped,
   readEvidence,
 } from '../../../../../../packages/scape-core/src/modules/package/_domain/proof.ts'
-import { checkLaterProofs, readLaterProofs } from '../../../lib/later-proofs.ts'
+import { checkLaterProofs, readLaterProofs, readOptionalBytes } from '../../../lib/later-proofs.ts'
 import { ScopeRefusal } from '../../downloads/_domain/scope-report.ts'
 import { nonce, verifyChallenge } from '../_domain/liveness.ts'
 import { readCatalog, readRelease, withReportSource, type Catalog, type Release } from './catalog.ts'
@@ -106,8 +106,9 @@ export async function verifyRegistry(
   if (evidence) {
     if (evidence.size > SCOPE_LIMITS.evidenceBytes) evidenceRefusal = EVIDENCE_TOO_LARGE
     else {
-      const raw = new Uint8Array(await evidence.arrayBuffer())
-      if (raw.byteLength > SCOPE_LIMITS.evidenceBytes) evidenceRefusal = EVIDENCE_TOO_LARGE
+      const raw = await readOptionalBytes(evidence)
+      if (!raw) evidenceRefusal = 'Could not read the evidence file. Choose it again.'
+      else if (raw.byteLength > SCOPE_LIMITS.evidenceBytes) evidenceRefusal = EVIDENCE_TOO_LARGE
       else {
         try {
           evidenceText = UTF8.decode(raw)
@@ -124,8 +125,10 @@ export async function verifyRegistry(
   if (trust) {
     if (trust.size > MAX_PROOF) preIgnored = officialRegistryIgnoredText('The verification file is too large.')
     else {
-      const raw = new Uint8Array(await trust.arrayBuffer())
-      if (raw.byteLength > MAX_PROOF) preIgnored = officialRegistryIgnoredText('The verification file is too large.')
+      const raw = await readOptionalBytes(trust)
+      if (!raw) preIgnored = officialRegistryIgnoredText('Could not read the file. Choose it again.')
+      else if (raw.byteLength > MAX_PROOF)
+        preIgnored = officialRegistryIgnoredText('The verification file is too large.')
       else {
         try {
           savedTrustText = UTF8.decode(raw)
@@ -188,6 +191,8 @@ export async function verifyRegistry(
     throw Error('Choose a release from the official registry project.')
   const result = readRegistryFile(item.files.get('statements/nodes.json'), release.sequence, afterOpen)
   if (result.status !== 'active') throw Error(result.reason)
+  if (result.registry.nodes.some((node) => !node.operatorStatement))
+    throw Error('Every registry entry must include an operator statement ID (operatorStatement).')
 
   const deadline = effectiveRegistryDeadline(check.usableUntil, result.registry)
   const servers = result.registry.nodes

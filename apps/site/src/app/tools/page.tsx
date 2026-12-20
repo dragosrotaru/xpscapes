@@ -126,10 +126,13 @@ export default function Tools() {
               owners gave the signing team permission to publish this release.
             </p>
             <p>
-              If records are missing, run the command shown by the checker on a connected device. Bring{' '}
-              <code>evidence.json</code> back to this device and choose it under <strong>Evidence</strong>. The file can
-              supply records. It cannot change the first policy. If the checker has no first policy, you need a new copy
-              of the checker that includes it.
+              If records are missing, run the command shown by the checker on a connected device. If you have no node
+              configured, add <code>--node &lt;address&gt;</code> with the address of a node you trust.
+            </p>
+            <p>
+              Bring <code>evidence.json</code> back to this device and choose it under <strong>Evidence</strong>. The
+              file can supply records. It cannot change the first policy. If the checker has no first policy, you need a
+              new copy of the checker that includes it.
             </p>
             <p>
               The checker saves nothing between checks. A valid signature can belong to an older release. Use the CLI to

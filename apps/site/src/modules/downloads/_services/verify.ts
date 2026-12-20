@@ -5,7 +5,7 @@ import {
   usableText,
   type ScopeCheck,
 } from '../../../../../../packages/protocol/src/modules/release/_domain/scope.ts'
-import { readLaterProofs } from '../../../lib/later-proofs.ts'
+import { readLaterProofs, readOptionalBytes } from '../../../lib/later-proofs.ts'
 import { readSoftwareFile } from '../../../../../../packages/protocol/src/modules/release/_domain/software.ts'
 import { digest } from '../../../../../../packages/scape-core/src/modules/package/_domain/package.ts'
 import {
@@ -82,8 +82,9 @@ export async function verifySoftware(
   if (evidence) {
     if (evidence.size > SCOPE_LIMITS.evidenceBytes) reportEvidence?.(EVIDENCE_TOO_LARGE)
     else {
-      const raw = new Uint8Array(await evidence.arrayBuffer())
-      if (raw.byteLength > SCOPE_LIMITS.evidenceBytes) reportEvidence?.(EVIDENCE_TOO_LARGE)
+      const raw = await readOptionalBytes(evidence)
+      if (!raw) reportEvidence?.('Could not read the evidence file. Choose it again.')
+      else if (raw.byteLength > SCOPE_LIMITS.evidenceBytes) reportEvidence?.(EVIDENCE_TOO_LARGE)
       else {
         try {
           text = UTF8.decode(raw)

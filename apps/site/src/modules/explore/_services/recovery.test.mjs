@@ -182,6 +182,36 @@ test('official registry guard keeps matching saved trust and ignores mismatched 
   assert.equal(calls.length, 0)
 })
 
+test('the signed registry needs an operator statement even for servers outside the search', async (t) => {
+  const calls = network(t)
+  const scoped = await scopedDirectoryFiles([first, { ...second, roles: ['vault'], operatorStatement: undefined }])
+  await assert.rejects(verifyRegistry(registryInput(scoped), { bootstrap: scoped.bootstrapHex }), /operatorStatement/)
+  assert.equal(calls.length, 0)
+})
+
+test('a file that moved after selection stops the registry check only if it was required', async (t) => {
+  const calls = network(t)
+  const scoped = await scopedDirectoryFiles(entries)
+  const opts = { bootstrap: scoped.bootstrapHex }
+  const files = registryInput(scoped)
+  const unavailable = {
+    size: 1,
+    async arrayBuffer() {
+      throw Error('unavailable file sentinel')
+    },
+  }
+  const fromEvidence = await verifyRegistry({ ...files, trust: unavailable }, opts)
+  assert.match(fromEvidence.trustIgnored, /was ignored.*Could not read/)
+  assert.doesNotMatch(fromEvidence.trustIgnored, /sentinel/)
+  const fromSaved = await verifyRegistry({ ...files, trust: fromEvidence.next, evidence: unavailable }, opts)
+  assert.equal(fromSaved.id, fromEvidence.id)
+  assert.equal(fromSaved.evidenceRefusal, 'Could not read the evidence file. Choose it again.')
+  for (const field of ['file', 'proof']) {
+    await assert.rejects(verifyRegistry({ ...files, [field]: unavailable }, opts), /unavailable file sentinel/)
+  }
+  assert.equal(calls.length, 0)
+})
+
 test('effectiveRegistryDeadline applies usableUntil to both registry and servers and blocks expired trust downloads', async (t) => {
   const calls = network(t)
   const at = Date.UTC(2027, 4, 1, 12, 0, 0)

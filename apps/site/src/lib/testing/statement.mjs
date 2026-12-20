@@ -112,6 +112,7 @@ export async function directoryFiles(entries, overrides = {}, project = 'registr
       nodes: entries.map((entry) => ({
         roles: ['mirror'],
         operator: person,
+        operatorStatement: 'stmt1:' + 'a'.repeat(64),
         region: 'Test',
         since: iso(-50000),
         expires: iso(60000),

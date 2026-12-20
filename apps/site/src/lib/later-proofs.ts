@@ -37,3 +37,12 @@ export async function readLaterProofs(files: readonly File[] = []) {
   }
   return later
 }
+
+// A selected file can move before the next check. Keep the other files usable.
+export async function readOptionalBytes(file: File) {
+  try {
+    return new Uint8Array(await file.arrayBuffer())
+  } catch {
+    return null
+  }
+}
