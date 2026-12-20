@@ -32,17 +32,25 @@ import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '../../iden
 import type { HeadSigners } from './policy.ts'
 import { recordId } from './record.ts'
 import type { OwnerPolicy, ReleaseSignature } from './release.ts'
-import { followPolicy, type Step, type Walk } from './rotation.ts'
+import { decodeRotation, followPolicy, type Step, type Walk } from './rotation.ts'
+import {
+  delegateTopPartOutcome,
+  indexRecords,
+  rootPartOutcome,
+  sortedNeeds,
+  tipPartOutcome,
+} from './scope-head-needs.ts'
 import {
   decodeHead,
   encodeHead,
   HEAD_NAMESPACE,
   SCOPE_LIMITS,
   type HeadFile,
+  type Need,
   type RootRef,
   type ScopeHead,
 } from './scope-records.ts'
-import { followScope, type ScopeWalk, type Segment, type WalkHead } from './scope-walk.ts'
+import { followScope, LIMIT_HEADS_TEXT, type ScopeWalk, type Segment, type WalkHead } from './scope-walk.ts'
 import { sharedKeys } from './shared.ts'
 
 // ------------------------------------------------------------------ the pool
@@ -64,12 +72,14 @@ const itemOrder = (a: ReleaseSignature, b: ReleaseSignature) =>
   compareUtf8(a.person, b.person) || compareUtf8(a.key, b.key) || compareUtf8(a.signature, b.signature)
 
 /**
- * The heads of the root `root` in a list of files: one item for each head ID, in ascending order of the ID. A file
- * that is not a head in exact form, or a head of another root, is dropped. The signature items of the copies of
- * one head are pooled: each distinct item (the same person, key and signature text) one time, sorted by person,
- * then key, then signature. A pool holds at most 16 items for each file of the head. It counts no signature.
+ * The heads of the root `root` in a list of files: one item for each head ID, in ascending order of the ID. More
+ * than 64 files returns an empty list immediately before any decoding or pooling. A file that is not a head in exact
+ * form, or a head of another root, is dropped. The signature items of the copies of one head are pooled: each
+ * distinct item (the same person, key and signature text) one time, sorted by person, then key, then signature. A
+ * pool holds at most 16 items for each file of the head. It counts no signature.
  */
 export async function poolHeads(files: readonly HeadFile[], root: RootRef): Promise<WalkHead[]> {
+  if (files.length > SCOPE_LIMITS.headsRead) return []
   const pooled = new Map<string, { head: WalkHead; items: Map<string, ReleaseSignature> }>()
   for (const file of files) {
     let head: ScopeHead
@@ -264,14 +274,20 @@ export interface HolderScope {
 }
 
 /**
- * The walks of a holder: the root, the steps of the root walk (empty when the holder cannot walk the root: then no
- * head counts), and the walk of each scope that it FOLLOWS: a reader follows the one scope that it reads, a node
- * follows every scope of the root.
+ * The walks of a holder: the root, the steps of the root walk (empty when the holder cannot walk the root: then the
+ * holder keeps its held heads unchanged and takes no new head), and the walk of each scope that it FOLLOWS: a reader
+ * follows the one scope that it reads, a node follows every scope of the root.
  */
 export interface Holder {
   root: RootRef
   rootSteps: readonly Step[]
   scopes: readonly HolderScope[]
+  /** The full walk of owners of the root place, populated by `holderOf`. */
+  rootWalk?: Walk
+  /** Held changes of owners of the root place and its chain (ID -> version), populated by `holderOf`. */
+  rootChanges?: ReadonlyMap<string, number>
+  /** Statement IDs of every held input record (junk included), populated by `holderOf`. */
+  recordIds?: ReadonlySet<string>
 }
 
 /**
@@ -338,6 +354,19 @@ export async function holderOf(
     branch: pin.branch,
     follow,
   })
+  const root: RootRef = { project: pin.project, branch: pin.branch, chain: pin.first.id }
+  const held = await indexRecords(records)
+  const changes: [string, number][] = []
+  for (const [id, bytes] of held) {
+    try {
+      const change = decodeRotation(bytes)
+      if (change.project === root.project && change.branch === root.branch && change.chain === root.chain)
+        changes.push([id, change.version])
+    } catch {
+      // Not a change of owners.
+    }
+  }
+  const rootChanges = new Map(changes.toSorted(([a], [b]) => compareUtf8(a, b)))
   const scopes: HolderScope[] = []
   for (const { project, branch } of places) {
     const walk = await followScope({ pin, records, heads: [], logs, project, branch, follow })
@@ -345,9 +374,12 @@ export async function holderOf(
     scopes.push({ project, branch, walk, delegates })
   }
   return {
-    root: { project: pin.project, branch: pin.branch, chain: pin.first.id },
+    root,
     rootSteps: rootWalk.status === 'valid' ? rootWalk.steps : [],
     scopes,
+    rootWalk,
+    rootChanges,
+    recordIds: new Set(held.keys()),
   }
 }
 
@@ -384,10 +416,16 @@ export function headRank(holder: Holder): (head: ScopeHead) => HeadRank {
       const known = holder.scopes.find((s) => s.project === item.project && s.branch === item.branch)
       if (known === undefined) continue
       if (known.walk.status !== 'valid') return HEAD_UNMET
-      const { chain, segments } = known.walk
+      const { chain, segments, records } = known.walk
       const tip = chain.indexOf(item.tip)
       if (tip < 0) return HEAD_UNMET
-      // The segment of the tip: the last segment opened at or before it on the chain.
+      // A revoke tip has no segment: its item names delegateTop null, independent of later delegate changes.
+      if (records.get(item.tip)!.kind === 'scope-revoke') {
+        if (item.delegateTop !== null) return HEAD_UNMET
+        if (tip !== chain.length - 1) current = false
+        continue
+      }
+      // The segment of a grant tip: the last segment opened at or before it on the chain.
       const openers = new Set(segments.map((segment) => segment.opener))
       let opener: string | undefined
       for (let i = tip; i >= 0 && opener === undefined; i--) if (openers.has(chain[i]!)) opener = chain[i]
@@ -461,6 +499,7 @@ export async function countedHeads(
   now: Date,
   known: ReadonlySet<string> = new Set(),
 ): Promise<CountedHead[]> {
+  if (files.length > SCOPE_LIMITS.headsRead) return []
   const signers = topHeadSigners(holder.rootSteps)
   if (signers === undefined) return []
   const out: CountedHead[] = []
@@ -475,9 +514,10 @@ export async function countedHeads(
 
 /**
  * What a holder keeps of a list of head files (the heads that it holds and the heads that it takes): the heads
- * that count now (`countedHeads`), ranked by its walks (`headRank`) and kept by `keepHeads`. `known`: as for
- * `countedSigners`. The answer holds one
- * file for each kept head, with the kept items, in the order of service.
+ * that count now (`countedHeads`), ranked by its walks (`headRank`) and kept by `keepHeads`. More than 64 files
+ * returns an empty list immediately before pooling or checking signatures. A holder whose own root walk is not valid
+ * keeps its held heads unchanged. `known`: as for `countedSigners`. The answer holds one file for each kept head,
+ * with the kept items, in the order of service.
  */
 export async function holdHeads(
   files: readonly HeadFile[],
@@ -486,6 +526,8 @@ export async function holdHeads(
   now: Date,
   known: ReadonlySet<string> = new Set(),
 ): Promise<HeadFile[]> {
+  if (files.length > SCOPE_LIMITS.headsRead) return []
+  if (!holder.rootSteps.length) return [...files]
   const kept = keepHeads(await countedHeads(files, holder, logs, now, known), headRank(holder))
   return kept.map((h) => ({ bytes: h.bytes, signatures: h.signatures }))
 }
@@ -496,10 +538,13 @@ export async function holdHeads(
 export const offerLimitText = (source: string) => `The offer of ${source} is over a limit. It is ignored.`
 
 /**
- * A holder takes the heads of an offer (an evidence file, the answer of a node, a fetch). First it drops each
- * offered file that is not a head of its root in exact form. Then, with more than 16 heads left, the offer is
- * refused whole: the holder keeps what it holds (counted again now) and the answer has the refusal text. Else the
- * holder keeps the heads that it holds and the offered heads together, by `holdHeads`.
+ * A holder takes the heads of an offer (an evidence file, the answer of a node, a fetch). More than 64 offered
+ * files (or more than 64 held files) is refused before pooling or checking any signature, keeping held heads
+ * unchanged. Next, it drops each offered file that is not a head of its root in exact form. With more than 16 heads
+ * left, the offer is refused whole: the holder keeps what it holds (counted again when its root walk is valid) and
+ * the answer has the refusal text. When the holder's own root walk is not valid, it keeps its held heads unchanged
+ * and takes no new head. Else the holder keeps the heads that it holds and the offered heads together, by
+ * `holdHeads`.
  */
 export async function takeOfferedHeads(o: {
   held: readonly HeadFile[]
@@ -509,10 +554,18 @@ export async function takeOfferedHeads(o: {
   now: Date
   source: string
 }): Promise<{ heads: HeadFile[]; refused: string | null }> {
+  if (o.offered.length > SCOPE_LIMITS.headsRead || o.held.length > SCOPE_LIMITS.headsRead)
+    return { heads: [...o.held], refused: offerLimitText(o.source) }
   const ofRoot: HeadFile[] = []
   for (const file of o.offered) if ((await poolHeads([file], o.holder.root)).length) ofRoot.push(file)
   if (ofRoot.length > SCOPE_LIMITS.headsOffered)
-    return { heads: await holdHeads(o.held, o.holder, o.logs, o.now), refused: offerLimitText(o.source) }
+    return {
+      heads: !o.holder.rootSteps.length ? [...o.held] : await holdHeads(o.held, o.holder, o.logs, o.now),
+      refused: offerLimitText(o.source),
+    }
+  if (!o.holder.rootSteps.length) return { heads: [...o.held], refused: null }
+  if (o.held.length + ofRoot.length > SCOPE_LIMITS.headsRead)
+    return { heads: [...o.held], refused: offerLimitText(o.source) }
   return { heads: await holdHeads([...o.held, ...ofRoot], o.holder, o.logs, o.now), refused: null }
 }
 
@@ -522,30 +575,106 @@ export async function takeOfferedHeads(o: {
  * The answer of a node to the post of a head, after it took the records of the post and merged its logs. `http` is
  * the status of the answer:
  *
+ * - `limit` 422: more than 64 head files total (checked before pooling or verifying any signature);
  * - `form` 400: the head is not in exact form (`reason`: the text of the form);
  * - `root` 422: the head is of another root than the root of the holder;
  * - `short` 403: the pool of the posted items with the stored copy does not reach the threshold of the head signers
  *   of the top step;
  * - `time` 422: the head ended, or ends more than 30 days + 15 minutes after `now`;
- * - `unmet` 422: the walks of the node do not meet the head (rank unmet);
+ * - `unmet` 422: the walks of the node do not meet the head (`code: 'D-HEAD-NEED'`, `need`: the sorted union of the
+ *   needs of its root part and of every followed scope);
  * - `taken` 200: the node took the head; `kept` says whether the store keeps it.
  */
 export type HeadPost =
+  | { result: 'limit'; http: 422; code: 'D-LIMIT'; reason: string }
   | { result: 'form'; http: 400; reason: string }
   | { result: 'root'; http: 422 }
   | { result: 'short'; http: 403 }
   | { result: 'time'; http: 422 }
-  | { result: 'unmet'; http: 422 }
+  | { result: 'unmet'; http: 422; code: 'D-HEAD-NEED'; need: Need[] }
   | { result: 'taken'; http: 200; kept: boolean }
 
+/** Computes the sorted deduplicated union of needs for an unmet head across the root part and every followed scope. */
+async function nodeHeadNeeds(head: ScopeHead, holder: Holder, logs: ReadonlyMap<string, LogState>): Promise<Need[]> {
+  const top = holder.rootSteps.at(-1)!
+  const headNeed: Need = { kind: 'head', root: holder.root }
+  const step = holder.rootSteps.find((s) => s.rotation === head.rootTop)
+  if (step === undefined) {
+    const out = await rootPartOutcome(
+      {
+        root: holder.root,
+        rootSteps: holder.rootSteps,
+        rootChanges: holder.rootChanges ?? new Map(),
+        rootPending: holder.rootWalk?.status === 'valid' ? holder.rootWalk.pending : [],
+        logs,
+        holds: (id) => holder.recordIds?.has(id) ?? false,
+      },
+      head.rootTop!,
+      top,
+      headNeed,
+    )
+    return out.status === 'unmet' ? sortedNeeds(out.root) : []
+  }
+  const scopeNeeds: Need[] = []
+  for (const item of head.scopes) {
+    const known = holder.scopes.find((s) => s.project === item.project && s.branch === item.branch)
+    if (known === undefined) continue
+    if (known.walk.status !== 'valid') {
+      if (known.walk.status === 'cannot-verify') scopeNeeds.push(...known.walk.need)
+      continue
+    }
+    const walk = known.walk
+    const at = walk.chain.indexOf(item.tip)
+    if (at < 0) {
+      const out = await tipPartOutcome(walk, item.tip, top, headNeed, (id) => walk.recordIds.has(id))
+      if (out.status === 'unmet') scopeNeeds.push(...out.scope)
+      continue
+    }
+    if (walk.records.get(item.tip)!.kind === 'scope-revoke') {
+      if (item.delegateTop !== null) scopeNeeds.push(headNeed)
+      continue
+    }
+    const openers = new Set(walk.segments.map((s) => s.opener))
+    let opener: string | undefined
+    for (let i = at; i >= 0 && opener === undefined; i--) if (openers.has(walk.chain[i]!)) opener = walk.chain[i]
+    const segment = walk.segments.find((s) => s.opener === opener)
+    const raw = segment === undefined ? undefined : known.delegates.get(segment.opener)
+    if (segment === undefined || raw === undefined) {
+      if (item.delegateTop !== null) scopeNeeds.push(headNeed)
+      continue
+    }
+    if (raw.status !== 'valid') {
+      if (raw.status === 'cannot-verify') scopeNeeds.push(...raw.need)
+      continue
+    }
+    if (raw.steps.some((s) => s.rotation === item.delegateTop)) continue
+    const records = await indexRecords(walk.input.records)
+    const out = await delegateTopPartOutcome({
+      segment,
+      steps: raw.steps,
+      delegateTop: item.delegateTop!,
+      headNeed,
+      records,
+      logs,
+      holds: (id) => walk.recordIds.has(id),
+      project: item.project,
+      branch: item.branch,
+    })
+    if (out.status === 'unmet') scopeNeeds.push(...out.scope)
+  }
+  return sortedNeeds(scopeNeeds)
+}
+
 /**
- * The head post of a node. The node pools the posted items with the stored copy of the same head bytes, when it has
- * one (a head with no stored copy must count by itself), and takes the post only when that pool counts and the
- * walks of the node meet the head. The store after a taken post is `holdHeads` of the stored heads and the post:
- * each stored head is counted again under the logs of now, and the node keeps only the kept items (at most one for
- * each counted person). The node checked the signature of each stored item when it stored it, so it checks only the
- * posted items that are not in its store: at most 16 signature checks for a post. A refused post leaves the store
- * as it was.
+ * The head post of a node. More than 64 head files total is refused before pooling or verifying any signature. When
+ * the node's own root walk is not valid, it refuses the post and keeps its store unchanged. Otherwise the node pools
+ * the posted items with the stored copy of the same head bytes, when it has one (a head with no stored copy must
+ * count by itself), and takes the post only when that pool counts and the walks of the node meet the head. An unmet
+ * head answers 422 with `code: 'D-HEAD-NEED'` and the union of needs across its root part and every followed scope.
+ * The store after a taken post is `holdHeads` of the stored heads and the post: each stored head is counted again
+ * under the logs of now, and the node keeps only the kept items (at most one for each counted person). The node
+ * checked the signature of each stored item when it stored it, so it checks only the posted items that are not in
+ * its store: at most 16 signature checks for a post. A refused post leaves the store as it was.
  */
 export async function nodeTakeHead(o: {
   posted: HeadFile
@@ -555,6 +684,8 @@ export async function nodeTakeHead(o: {
   now: Date
 }): Promise<{ answer: HeadPost; store: readonly HeadFile[] }> {
   const refuse = (answer: HeadPost) => ({ answer, store: o.stored })
+  if (o.stored.length >= SCOPE_LIMITS.headsRead)
+    return refuse({ result: 'limit', http: 422, code: 'D-LIMIT', reason: LIMIT_HEADS_TEXT })
   let head: ScopeHead
   try {
     head = decodeHead(o.posted)
@@ -562,6 +693,10 @@ export async function nodeTakeHead(o: {
     return refuse({ result: 'form', http: 400, reason: (error as Error).message })
   }
   if (!sameRoot(head.root, o.holder.root)) return refuse({ result: 'root', http: 422 })
+  if (!o.holder.rootSteps.length) {
+    const need = o.holder.rootWalk?.status === 'cannot-verify' ? sortedNeeds(o.holder.rootWalk.need) : []
+    return refuse({ result: 'unmet', http: 422, code: 'D-HEAD-NEED', need })
+  }
   const id = await recordId('stmt1', o.posted.bytes)
   const copies: HeadFile[] = []
   for (const file of o.stored) if ((await recordId('stmt1', file.bytes)) === id) copies.push(file)
@@ -571,7 +706,13 @@ export async function nodeTakeHead(o: {
   const count = await countedSigners(pooled.head, pooled.signatures, o.logs, signers, known)
   if (!reachesThreshold(count, signers)) return refuse({ result: 'short', http: 403 })
   if (!headLive(head, o.now)) return refuse({ result: 'time', http: 422 })
-  if (headRank(o.holder)(head) === HEAD_UNMET) return refuse({ result: 'unmet', http: 422 })
+  if (headRank(o.holder)(head) === HEAD_UNMET)
+    return refuse({
+      result: 'unmet',
+      http: 422,
+      code: 'D-HEAD-NEED',
+      need: await nodeHeadNeeds(head, o.holder, o.logs),
+    })
   const store = await holdHeads([...o.stored, o.posted], o.holder, o.logs, o.now, known)
   const ids = await Promise.all(store.map((file) => recordId('stmt1', file.bytes)))
   return { answer: { result: 'taken', http: 200, kept: ids.includes(id) }, store }

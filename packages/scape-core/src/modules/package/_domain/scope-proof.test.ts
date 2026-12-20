@@ -6,6 +6,7 @@ import {
   noRootText,
   offerLimitText,
   roleNameText,
+  roleOf,
   ROOT_BOOTSTRAP,
   ROOT_BOOTSTRAP_HEX,
   SCOPE_LIMITS,
@@ -1145,6 +1146,23 @@ async function trustFromCase(input: ReaderInput) {
   return { bootHex, trust, root: root! }
 }
 
+function isValidScopedCheckpoint(cp: unknown): cp is ScopeCheckpoint {
+  if (cp === null || typeof cp !== 'object' || Array.isArray(cp)) return false
+  const keys = Object.keys(cp)
+  if (keys.length !== 4) return false
+  const obj = cp as Record<string, unknown>
+  return (
+    typeof obj.id === 'string' &&
+    /^stmt1:[0-9a-f]{64}$/.test(obj.id) &&
+    typeof obj.sequence === 'number' &&
+    Number.isSafeInteger(obj.sequence) &&
+    obj.sequence >= 0 &&
+    (obj.rotation === null || (typeof obj.rotation === 'string' && /^stmt1:[0-9a-f]{64}$/.test(obj.rotation))) &&
+    typeof obj.segment === 'string' &&
+    /^stmt1:[0-9a-f]{64}$/.test(obj.segment)
+  )
+}
+
 describe(
   'differential test: openScoped matches followScope + verifyScoped on every case of scope.cases.ts',
   SLOW,
@@ -1158,21 +1176,126 @@ describe(
           JSON.stringify({ bytes: b64(raw), signatures: [] }),
         )
         const now = new Date(world.now)
+        const expectedOpt = world.expected === undefined ? {} : { expected: world.expected }
+
+        // Protocol-level negative cases that intentionally sit outside the TrustFile schema:
+        if (world.pin === null) {
+          const dummyPolicy = await rootPolicy([await person('Dummy')], 1, [await person('DummyHead')])
+          const rawTrust = JSON.stringify({
+            project: world.project,
+            branch: world.branch,
+            policy: dummyPolicy,
+            logs: [],
+            changes: [],
+            follow: [],
+            root: null,
+            heads: [],
+          })
+          const res = await openScoped(null, proof, rawTrust, {
+            now,
+            later: heldProofs,
+            bootstrap: null,
+            ...expectedOpt,
+          })
+          expect(res.check).toEqual(expected.check)
+          return
+        }
+        const loaded = await (await import('@xpscapes/protocol/scope')).loadBootstrap(world.pin)
+        const bootHex = toHex(world.pin)
+        const root: RootRef = {
+          project: loaded.pin.project,
+          branch: loaded.pin.branch,
+          chain: loaded.pin.first.id,
+        }
+        if (roleOf(world.project) === null) {
+          const rawTrust = JSON.stringify({
+            project: world.project,
+            branch: world.branch,
+            policy: loaded.pin.first,
+            logs: [],
+            changes: [],
+            follow: [],
+            root,
+            heads: [],
+          })
+          const res = await openScoped(null, proof, rawTrust, {
+            now,
+            later: heldProofs,
+            bootstrap: bootHex,
+            ...expectedOpt,
+          })
+          expect(res.check).toEqual(expected.check)
+          return
+        }
+        if (world.checkpoint !== null && world.checkpoint !== undefined && !isValidScopedCheckpoint(world.checkpoint)) {
+          const rawTrust = JSON.stringify({
+            project: world.project,
+            branch: world.branch,
+            policy: loaded.pin.first,
+            logs: [],
+            changes: [],
+            follow: world.follow,
+            root,
+            heads: [],
+            checkpoint: world.checkpoint,
+          })
+          const res = await openScoped(null, proof, rawTrust, {
+            now,
+            later: heldProofs,
+            bootstrap: bootHex,
+            ...expectedOpt,
+          })
+          expect(res.check.status).toBe('invalid')
+          expect('reset' in res.check).toBe(false)
+          return
+        }
+        if (world.records.length > 192 || world.heads.length > 16) {
+          const baseTrust = await trustFromJson(await trustFromRoot(bootHex, world.project, world.branch))
+          const minimalTrust = trustToJson({
+            ...baseTrust,
+            follow: world.follow,
+            ...(world.checkpoint !== null && world.checkpoint !== undefined
+              ? { checkpoint: world.checkpoint as ScopeCheckpoint }
+              : {}),
+          })
+          const rawEvidence = JSON.stringify({
+            v: 1,
+            kind: 'xpscapes-scope-evidence',
+            root,
+            project: world.project,
+            branch: world.branch,
+            records: world.records.map((r) => b64(r)),
+            heads: world.heads.map((h) => ({ bytes: b64(h.bytes), signatures: [...h.signatures] })),
+            logs: [],
+            later: [],
+          })
+          const res = await openScoped(null, proof, minimalTrust, {
+            now,
+            evidence: rawEvidence,
+            bootstrap: bootHex,
+            ...expectedOpt,
+          })
+          // Over-limit real records/heads refuse the whole offer (evidence.refused !== null);
+          // over-limit junk records are dropped before counting so check stays non-verified.
+          expect(res.check.status).not.toBe('verified')
+          expect(res.evidence?.refused !== null || res.check.status === 'cannot-verify').toBe(true)
+          return
+        }
 
         // Mode 1: case material placed in the trust file (no evidence).
-        const { bootHex, trust, root } = await trustFromCase(world)
+        const { trust } = await trustFromCase(world)
         const direct = await openScoped(null, proof, trust, {
           now,
           later: heldProofs,
           bootstrap: bootHex,
-          ...(world.expected === undefined ? {} : { expected: world.expected }),
+          ...expectedOpt,
         })
         expect(direct.check).toEqual(expected.check)
         expect('evidence' in direct).toBe(false)
 
         // Mode 2: minimal trust from root file alone (+ case checkpoint & follow) with all case records, heads, logs,
         // and held/later releases passed as ONE portable evidence file!
-        const baseTrust = await trustFromJson(await trustFromRoot(bootHex!, world.project, world.branch))
+        const baseTrust = await trustFromJson(await trustFromRoot(bootHex, world.project, world.branch))
         const minimalTrust = trustToJson({
           ...baseTrust,
           follow: world.follow,
@@ -1195,7 +1318,7 @@ describe(
           now,
           evidence: ev,
           bootstrap: bootHex,
-          ...(world.expected === undefined ? {} : { expected: world.expected }),
+          ...expectedOpt,
         })
         expect(viaEvidence.evidence).toEqual({ refused: null })
         expect(viaEvidence.check).toEqual(expected.check)

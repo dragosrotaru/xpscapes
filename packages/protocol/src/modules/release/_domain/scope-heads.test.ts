@@ -577,19 +577,33 @@ describe('the rank of a head at a holder', SLOW, () => {
     expect(await idsOf(await holdHeads(files, node.holder, node.logs, NOW))).toEqual([newer.id, old1.id])
   })
 
-  it('takes the raw delegate walk of the segment of the tip', async () => {
-    // G opens a segment of D; a revoke R ends it; Gopen opens a segment of Dc. A head over R names the top of D.
+  it('takes the raw delegate walk of the segment of a grant tip, and expects delegateTop null on a revoke tip', async () => {
+    // G opens a segment of D; Grenew renews G; a revoke R ends it; Gopen opens a segment of Dc.
     const w = await base()
-    const R = await revoke({ root: w.RR, previous: w.G, through: { sequence: 3, id: word('release 3') } })
+    const Grenew = await renewal({ live: w.G, previous: w.G, expires: day(380) })
+    const R = await revoke({ root: w.RR, previous: Grenew, through: { sequence: 3, id: word('release 3') } })
     const Gopen = await grant({ root: w.RR, previous: R, delegate: w.Dc, expires: day(365) })
-    await anchorAll(w.O, [R, Gopen])
+    await anchorAll(w.O, [Grenew, R, Gopen])
     const dch = await delegateChange({ before: w.s1, owners: [w.Ann], threshold: 1, from: 0, afterId: null })
     await w.Ann.anchor(dch)
-    const { holder } = await holderFor(w.view({ records: [w.G, R, Gopen, dch] }))
+    const { holder } = await holderFor(w.view({ records: [w.G, Grenew, R, Gopen, dch] }))
     const rank = headRank(holder)
-    expect(rank((await w.hd(R, { delegateTop: dch.id })).record)).toBe(HEAD_STALE)
+    // A grant or renewal tip takes the delegate walk of its segment.
+    expect(rank((await w.hd(Grenew, { delegateTop: dch.id })).record)).toBe(HEAD_STALE)
+    // A revoke tip has no segment: delegateTop null is stale here (Gopen follows R); a non-null delegateTop is unmet.
+    expect(rank((await w.hd(R, { delegateTop: null })).record)).toBe(HEAD_STALE)
+    expect(rank((await w.hd(R, { delegateTop: dch.id })).record)).toBe(HEAD_UNMET)
     expect(rank((await w.hd(Gopen, { delegateTop: dch.id })).record)).toBe(HEAD_UNMET)
     expect(rank((await w.hd(Gopen)).record)).toBe(HEAD_CURRENT)
+    // When the chain ends in a revoke, delegateTop null is current even after the closed delegate changes owners or conflicts.
+    const dch2 = await delegateChange({ before: w.s1, owners: [w.Bea], threshold: 1, from: 0, afterId: null })
+    await w.Bea.anchor(dch2)
+    const revoked = await holderFor(w.view({ records: [w.G, Grenew, R, dch] }))
+    expect(headRank(revoked.holder)((await w.hd(R, { delegateTop: null })).record)).toBe(HEAD_CURRENT)
+    expect(headRank(revoked.holder)((await w.hd(R, { delegateTop: dch.id })).record)).toBe(HEAD_UNMET)
+    const revokedConflict = await holderFor(w.view({ records: [w.G, Grenew, R, dch, dch2] }))
+    expect(headRank(revokedConflict.holder)((await w.hd(R, { delegateTop: null })).record)).toBe(HEAD_CURRENT)
+    expect(headRank(revokedConflict.holder)((await w.hd(R, { delegateTop: dch.id })).record)).toBe(HEAD_UNMET)
   })
 })
 
@@ -893,7 +907,7 @@ describe('the head post of a node', SLOW, () => {
     expect(
       await nodeTakeHead({ posted: honest.file, stored: store, holder: lag.holder, logs: lag.logs, now: NOW }),
     ).toEqual({
-      answer: { result: 'unmet', http: 422 },
+      answer: { result: 'unmet', http: 422, code: 'D-HEAD-NEED', need: [{ kind: 'record', id: Gnext.id }] },
       store,
     })
     const after = await holderFor(w.view({ records: [w.G, R, Gnext] }))
@@ -912,7 +926,7 @@ describe('the head post of a node', SLOW, () => {
         await nodeTakeHead({ posted: h.file, stored: taken.store, holder: after.holder, logs: after.logs, now: NOW })
       ).store
     expect((await idsOf(store))[0]).toBe(honest.id)
-    // A head over a tip that nobody holds is refused.
+    // A head over a tip that nobody holds is refused with D-HEAD-NEED and the missing record need.
     const junkTip = await head({
       root: w.RR,
       scopes: [{ project: SW, branch: B, tip: word('junk tip'), delegateTop: null }],
@@ -922,7 +936,7 @@ describe('the head post of a node', SLOW, () => {
     expect(
       (await nodeTakeHead({ posted: junkTip.file, stored: store, holder: after.holder, logs: after.logs, now: NOW }))
         .answer,
-    ).toEqual({ result: 'unmet', http: 422 })
+    ).toEqual({ result: 'unmet', http: 422, code: 'D-HEAD-NEED', need: [{ kind: 'record', id: word('junk tip') }] })
   })
 
   it('counts every stored head again: after a device removal the heads of that key leave the store', async () => {
@@ -990,5 +1004,148 @@ describe('the head post of a node', SLOW, () => {
     const post = await nodeTakeHead({ posted: stale.file, stored: store, holder, logs, now: NOW })
     expect(post.answer).toEqual({ result: 'taken', http: 200, kept: false })
     expect(post.store).toEqual(store)
+  })
+
+  it('answers an unmet head with 422, D-HEAD-NEED and the sorted union of needs across root and followed scopes', async () => {
+    const w = await base()
+    const Gr = await grant({ root: w.RR, previous: null, delegate: w.D, expires: day(365), project: REG })
+    const Rv = await revoke({ root: w.RR, previous: w.G, through: { sequence: 3, id: word('release 3') } })
+    await anchorAll(w.O, [Gr, Rv])
+    const hBoth = await head({
+      root: w.RR,
+      scopes: [headScope(Rv), headScope(Gr)],
+      expires: day(55),
+      by: [w.H],
+    })
+    const { holder, logs } = await holderFor(w.view({ records: [w.G] }), headPlaces([hBoth.record]))
+    const res = await nodeTakeHead({ posted: hBoth.file, stored: [], holder, logs, now: NOW })
+    const expectedIds = [Gr.id, Rv.id].toSorted()
+    expect(res).toEqual({
+      answer: {
+        result: 'unmet',
+        http: 422,
+        code: 'D-HEAD-NEED',
+        need: expectedIds.map((id) => ({ kind: 'record', id })),
+      },
+      store: [],
+    })
+    // Unmet root part: held future root change adding new owner Q whose key log the node lacks.
+    const Q = await person('Q')
+    const ch = await rootChange({
+      before: firstStep(w.rootFirst),
+      owners: [w.O, Q],
+      threshold: 1,
+      heads: [w.H],
+      carry: [carry(w.G)],
+    })
+    await anchorAll(w.O, [ch])
+    const hRoot = await w.hd(w.G, { rootTop: ch.id, expires: day(55) })
+    const lagRoot = await holderFor(w.view({ records: [w.G, ch], logs: [w.O, w.H, w.Ann] }))
+    const rootRes = await nodeTakeHead({
+      posted: hRoot.file,
+      stored: [],
+      holder: lagRoot.holder,
+      logs: lagRoot.logs,
+      now: NOW,
+    })
+    expect(rootRes).toEqual({
+      answer: {
+        result: 'unmet',
+        http: 422,
+        code: 'D-HEAD-NEED',
+        need: [
+          { kind: 'change', version: 2 },
+          { kind: 'keylog', person: Q.id },
+        ],
+      },
+      store: [],
+    })
+  })
+
+  it('keeps held heads unchanged and takes no new head when the holder root walk is not valid', async () => {
+    const O1 = await person('O1')
+    const O2 = await person('O2')
+    const H = await person('H', 'ed25519')
+    const Ann = await person('Ann')
+    const first = await rootPolicy([O1, O2], 1, [H])
+    const RR = rootRef(first)
+    const boot = await bootstrap(first, [O1, O2, H])
+    const D = await policy([Ann], 1)
+    const G = await grant({ root: RR, previous: null, delegate: D, expires: day(365) })
+    const changeA = await rootChange({
+      before: firstStep(first),
+      owners: [O1],
+      threshold: 1,
+      heads: [H],
+      carry: [carry(G)],
+    })
+    const changeB = await rootChange({
+      before: firstStep(first),
+      owners: [O2],
+      threshold: 1,
+      heads: [H],
+      carry: [carry(G)],
+    })
+    await anchorAll(O1, [G, changeA])
+    await anchorAll(O2, [changeB])
+    const heldHead = await head({ root: RR, scopes: [headScope(G)], expires: day(50), by: [H] })
+    const freshHead = await head({ root: RR, scopes: [headScope(G)], expires: day(55), by: [H] })
+    // Conflicting root walk -> holder.rootSteps is empty.
+    const { holder, logs } = await holderFor({
+      pin: boot.pin,
+      logs: [O1, O2, H, Ann],
+      records: [G, changeA, changeB],
+    })
+    expect(holder.rootSteps).toEqual([])
+    expect(await holdHeads([heldHead.file], holder, logs, NOW)).toEqual([heldHead.file])
+    expect(
+      await takeOfferedHeads({
+        held: [heldHead.file],
+        offered: [freshHead.file],
+        holder,
+        logs,
+        now: NOW,
+        source: 'node.example',
+      }),
+    ).toEqual({ heads: [heldHead.file], refused: null })
+    const posted = await nodeTakeHead({ posted: freshHead.file, stored: [heldHead.file], holder, logs, now: NOW })
+    expect(posted.answer.http).toBe(422)
+    expect(posted.answer.result).toBe('unmet')
+    expect(posted.store).toEqual([heldHead.file])
+  })
+
+  it('enforces the 64-head limit before pooling or checking signatures in every head function', async () => {
+    const w = await base()
+    const { holder, logs } = await holderFor(w.view({ records: [w.G] }))
+    const good = await w.hd(w.G, { expires: day(55) })
+    const held = await w.hd(w.G, { expires: day(50) })
+    // 65 head files: the limit comes before pooling or verifying any signature.
+    const many = Array.from({ length: 65 }, () => good.file)
+    expect(await poolHeads(many, w.RR)).toEqual([])
+    expect(await countedHeads(many, holder, logs, NOW)).toEqual([])
+    expect(await holdHeads(many, holder, logs, NOW)).toEqual([])
+    // Even 65 junk offered files are refused before pooling, leaving held heads unchanged.
+    const junk65 = Array.from({ length: 65 }, () => ({ bytes: new Uint8Array([1]), signatures: [] }))
+    expect(
+      await takeOfferedHeads({
+        held: [held.file],
+        offered: junk65,
+        holder,
+        logs,
+        now: NOW,
+        source: 'node.example',
+      }),
+    ).toEqual({ heads: [held.file], refused: offerLimitText('node.example') })
+    // nodeTakeHead with 64 stored files + 1 posted (> 64 total) refuses before pooling or verifying, keeping stored unchanged.
+    const stored64 = Array.from({ length: 64 }, () => held.file)
+    const over = await nodeTakeHead({
+      posted: { bytes: new Uint8Array([1]), signatures: [] },
+      stored: stored64,
+      holder,
+      logs,
+      now: NOW,
+    })
+    expect(over.answer.http).toBe(422)
+    expect(over.store).toBe(stored64)
   })
 })

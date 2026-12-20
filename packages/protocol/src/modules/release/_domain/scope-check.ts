@@ -36,7 +36,6 @@
  * All functions here are pure: no clock, no I/O. The time `now` comes in as an argument.
  */
 import { compareUtf8 } from '../../canonical/_domain/canonical.ts'
-import type { LogState } from '../../identity/_domain/keylog.ts'
 import { recordId } from './record.ts'
 import {
   decodeRelease,
@@ -52,25 +51,35 @@ import {
 } from './release.ts'
 import { roleOf, type Role } from './role.ts'
 import {
-  approvedBy,
-  checkRotation,
-  decodeResolve,
   decodeRotation,
   followPolicy,
-  slotOf,
   type Candidate,
-  type PolicyResolve,
-  type PolicyRotation,
   type Need as StepNeed,
   type Step,
   type Walk,
 } from './rotation.ts'
-import { countedSigners, coversScope, topHeadSigners, type HeadCount } from './scope-heads.ts'
-import { needKey, SCOPE_LIMITS, scopeSlot, type Need, type RootRef, type ScopeGrant } from './scope-records.ts'
 import {
-  chainAllows,
+  delegateTopPartOutcome,
+  firstItems,
+  headKeylogText,
+  headMissingText,
+  headNoFetchText,
+  headRootConflictText,
+  indexRecords,
+  keylogNeeds,
+  nextChangeSlot,
+  rootPartOutcome,
+  sortedNeeds,
+  tipPartOutcome,
+  uniqueNeeds as unique,
+  unmetOutcome as unmet,
+  type HeadNamed,
+  type HeadOutcome,
+} from './scope-head-needs.ts'
+import { countedSigners, coversScope, topHeadSigners, type HeadCount } from './scope-heads.ts'
+import { SCOPE_LIMITS, scopeSlot, type Need, type RootRef, type ScopeGrant } from './scope-records.ts'
+import {
   scopeApproval,
-  scopeConflictText,
   type ScopeCode,
   type ScopeWalk,
   type ScopeWalkValid,
@@ -305,27 +314,7 @@ export const headLogsText = (project: string, branch: string, persons: readonly 
 export const delegateHeadText = (project: string, branch: string) =>
   `The head for ${project} ${branch} is signed only by an owner of its delegate. It does not count.`
 
-/** What a head names, in the texts of a head that is not met. */
-export type HeadNamed = 'root' | 'record' | 'delegate'
-const headWhat: Record<HeadNamed, string> = {
-  root: 'the change of owners of the root',
-  record: 'the record of the grants',
-  delegate: 'the change of owners of the delegate',
-}
-const headOn = (what: HeadNamed) => (what === 'record' ? 'chain' : 'walk')
-/** A head names an ID that the reader does not have on its walk or its chain. */
-export const headMissingText = (what: HeadNamed, id: string) =>
-  `A head names ${headWhat[what]} ${id}. This reader does not have it on its ${headOn(what)}. Get it: ${FETCH}.`
-/** A head names a record that newer key logs can approve. */
-export const headKeylogText = (what: 'record' | 'delegate', id: string, persons: readonly string[]) =>
-  `A head names ${headWhat[what]} ${id}. This reader needs a newer key log of ${persons.join(', ')}. Get them: ${FETCH}.`
-/** A head names an ID that no fetch can put on the walk or the chain of the reader. */
-export const headNoFetchText = (what: HeadNamed, id: string) =>
-  `A head names ${id}, which no fetch can put on the ${headOn(what)} of this reader. Get a newer head: ${FETCH}.`
-/** A head follows a rival change of owners of the root. */
-export const headRootConflictText = (theirs: string, yours: string | null) =>
-  `The head signer of the root follows the change of owners ${theirs}. You follow ${named(yours)}. Ask the root ` +
-  'owners for a resolve record, or choose: xpscapes owners follow <id>.'
+export { headKeylogText, headMissingText, headNoFetchText, headRootConflictText, type HeadNamed }
 
 /** The first release of a segment does not follow the release before the segment. */
 export const cutFollowText = (grant: string, after: string | null) =>
@@ -392,24 +381,6 @@ const cannot = (
   return answer
 }
 
-/** Each need one time (by `needKey`), in the given order. */
-function unique(list: readonly Need[]): Need[] {
-  const seen = new Set<string>()
-  return list.filter((need) => {
-    const key = needKey(need)
-    if (seen.has(key)) return false
-    seen.add(key)
-    return true
-  })
-}
-
-/** Each need one time, sorted by the UTF-8 bytes of `needKey`. */
-const sortedNeeds = (list: readonly Need[]) => unique(list).toSorted((a, b) => compareUtf8(needKey(a), needKey(b)))
-
-/** Key log needs that the scope reader makes itself: no `after`, sorted by person, each one time. */
-const keylogNeeds = (persons: Iterable<string>): Need[] =>
-  [...new Set(persons)].toSorted(compareUtf8).map((person) => ({ kind: 'keylog', person }))
-
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
@@ -442,40 +413,6 @@ function checkpointShape(value: unknown): value is ScopeCheckpoint {
     statement(value.segment)
   )
 }
-
-/**
- * The IDs that a list of owners anchored first in one slot (the rule of the first item: an owner's first entry with
- * an item in the slot counts only when it holds exactly one such item), with the count of each, and the owners with
- * no item in the slot (or whose log the reader lacks).
- */
-function firstItems(owners: readonly string[], logs: ReadonlyMap<string, LogState>, slot: string) {
-  const counts = new Map<string, number>()
-  const none: string[] = []
-  for (const owner of new Set(owners)) {
-    let first: { id: string }[] | undefined
-    for (const { entry } of logs.get(owner)?.entries ?? []) {
-      const items = (entry.anchors ?? []).filter((item) => item.slot === slot)
-      if (items.length) {
-        first = items
-        break
-      }
-    }
-    if (first === undefined) none.push(owner)
-    else if (first.length === 1) counts.set(first[0]!.id, (counts.get(first[0]!.id) ?? 0) + 1)
-  }
-  return { counts, none: none.toSorted(compareUtf8) }
-}
-
-/** The slot of the next change of owners of a place after the step `top`. */
-const nextChangeSlot = (project: string, branch: string, chain: string, top: Step) =>
-  slotOf({
-    kind: 'policy-rotate',
-    project,
-    branch,
-    chain,
-    version: top.version + 1,
-    previousRotation: top.rotation,
-  } as PolicyRotation)
 
 // ------------------------------------------------------------------ the releases that the reader holds
 
@@ -534,12 +471,7 @@ class Reader {
 
   /** The bytes of each record of the input, by ID. */
   records(): Promise<Map<string, Uint8Array>> {
-    this.recordBytes ??= (async () => {
-      const map = new Map<string, Uint8Array>()
-      for (const bytes of this.walk.input.records)
-        if (bytes instanceof Uint8Array) map.set(await recordId('stmt1', bytes), bytes)
-      return map
-    })()
+    this.recordBytes ??= indexRecords(this.walk.input.records)
     return this.recordBytes
   }
 
@@ -939,8 +871,9 @@ async function checkpointRows(r: Reader, cp: ScopeCheckpoint): Promise<ScopeChec
     }
   }
 
-  // The cuts of the delegate: a checkpoint that is the cut release of its closed segment is not stale under them.
-  if (segment.end !== null && cp.id === segment.endId) return undefined
+  // The cuts of the delegate: a checkpoint that IS the cut release (both ID and number) of its closed segment is not
+  // stale under them.
+  if (segment.end !== null && cp.id === segment.endId && cp.sequence === segment.end) return undefined
   const delegate = await r.boundedWalk(segment, null)
   if (delegate.status !== 'valid') return undefined
   const at = delegate.steps.findIndex((step) => step.rotation === cp.rotation)
@@ -977,8 +910,8 @@ async function staleness(
   atCut: () => Promise<{ reset: ScopeCheckpoint | null } | ScopeCheck>,
 ): Promise<{ reset: ScopeCheckpoint | null } | ScopeCheck | undefined> {
   const { project, branch } = r
-  // At or above the number of the cut, and not the cut.
-  if (cp.sequence >= cutNumber) return cp.id === cut ? undefined : atCut()
+  // At or above the number of the cut: the checkpoint is the cut only when both its ID and its number match.
+  if (cp.sequence >= cutNumber) return cp.sequence === cutNumber && cp.id === cut ? undefined : atCut()
   // Below the cut: the walk from the cut down to the checkpoint. A link that it cannot show is never "not stale".
   if (cutNumber - cp.sequence > SCOPE_LIMITS.later)
     return cannot('D-CUT-CHAIN', farCheckpointText(cp.sequence, cut!, grant, project, branch), [])
@@ -999,7 +932,11 @@ async function staleness(
     ])
   if (other.status === 'unusable')
     return invalid('D-CUT', wrongLinkText(down.namer, down.id, cp.sequence, project, branch))
-  return r.resetTo(other.release.previous, cp.sequence - 1)
+  // Held bytes for the reset ID must be a release of this place with number checkpoint.sequence - 1; else D-CUT text 3.
+  const prev = other.release.previous!
+  if ((await r.link(prev, cp.sequence - 1)).status === 'unusable')
+    return invalid('D-CUT', wrongLinkText(down.id, prev, cp.sequence - 1, project, branch))
+  return r.resetTo(prev, cp.sequence - 1)
 }
 
 /**
@@ -1130,12 +1067,6 @@ type HeadInfo = {
   alive: boolean
 }
 
-/** The outcome of one counted head in the last live row. */
-type HeadOutcome =
-  | { status: 'met' }
-  | { status: 'conflict'; code: ScopeCode; reason: string; ids: string[] }
-  | { status: 'unmet'; reason: string; root: Need[]; scope: Need[] }
-
 /** Rows 7 and 8 of the open segment: the end of the grant, the alarms, the heads. */
 async function liveChecks(
   r: Reader,
@@ -1246,17 +1177,17 @@ async function liveChecks(
   for (const h of info.filter((x) => x.alive && x.threshold)) outcomes.push(await headOutcome(r, h, top))
   const conflict = outcomes.find((o) => o.status === 'conflict')
   if (conflict) return { status: 'conflict', code: conflict.code, reason: conflict.reason, ids: conflict.ids }
-  const unmet = outcomes.filter((o) => o.status === 'unmet')
-  if (unmet.length) {
-    const need = unique([...sortedNeeds(unmet.flatMap((o) => o.root)), ...sortedNeeds(unmet.flatMap((o) => o.scope))])
-    return cannot('D-HEAD-NEED', unmet[0]!.reason, need)
+  const unmetHeads = outcomes.filter((o) => o.status === 'unmet')
+  if (unmetHeads.length) {
+    const need = unique([
+      ...sortedNeeds(unmetHeads.flatMap((o) => o.root)),
+      ...sortedNeeds(unmetHeads.flatMap((o) => o.scope)),
+    ])
+    return cannot('D-HEAD-NEED', unmetHeads[0]!.reason, need)
   }
   const headEnd = Math.max(...covering.map((h) => Date.parse(h.head.head.expires)))
   return { usableUntil: timeText(Math.min(grantEnd, headEnd)) }
 }
-
-/** A head that is not met: its text, its needs of the root and its needs of the scope. */
-const unmet = (reason: string, root: Need[], scope: Need[]): HeadOutcome => ({ status: 'unmet', reason, root, scope })
 
 /** The outcome of one counted head: its root part, then, for a covering head under the top, its scope item. */
 async function headOutcome(r: Reader, h: HeadInfo, top: Step): Promise<HeadOutcome> {
@@ -1265,152 +1196,51 @@ async function headOutcome(r: Reader, h: HeadInfo, top: Step): Promise<HeadOutco
   const headNeed: Need = { kind: 'head', root: walk.root }
   // The root part: the rootTop of the head is on the walk of the root (null is version 1).
   const step = walk.rootSteps.find((s) => s.rotation === head.rootTop)
-  if (step === undefined) {
-    const id = head.rootTop!
-    const version = walk.rootChanges.get(id)
-    if (version !== undefined && version <= top.version)
-      return {
-        status: 'conflict',
-        code: 'D-ROOT',
-        reason: headRootConflictText(id, walk.rootSteps[version - 1]?.rotation ?? null),
-        ids: [id, walk.rootSteps[version - 1]?.rotation ?? id]
-          .filter((x, i, a) => a.indexOf(x) === i)
-          .toSorted(compareUtf8),
-      }
-    if (version !== undefined) {
-      // The next change of the root, a key log of each top owner with no item in its slot, and the pending needs
-      // of the root walk that name none of those owners (the key log of a new owner whose join it cannot check).
-      const slot = await nextChangeSlot(walk.root.project, walk.root.branch, walk.root.chain, top)
-      const { none } = firstItems(top.policy.owners, walk.input.logs, slot)
-      const pending = walk.rootPending.filter((need) => need.kind !== 'keylog' || !none.includes(need.person))
-      return unmet(
-        headMissingText('root', id),
-        [{ kind: 'change', version: top.version + 1 }, ...keylogNeeds(none), ...pending],
-        [],
-      )
-    }
-    if (r.holds(id)) return unmet(headNoFetchText('root', id), [headNeed], [])
-    return unmet(headMissingText('root', id), [{ kind: 'record', id }], [])
-  }
+  if (step === undefined)
+    return rootPartOutcome(
+      {
+        root: walk.root,
+        rootSteps: walk.rootSteps,
+        rootChanges: walk.rootChanges,
+        rootPending: walk.rootPending,
+        logs: walk.input.logs,
+        holds: (id) => r.holds(id),
+      },
+      head.rootTop!,
+      top,
+      headNeed,
+    )
   // The scope item: only for a covering head whose rootTop is the top of the reader.
   if (!h.covers || !h.lists || step.version !== top.version) return { status: 'met' }
   const item = head.scopes.find((x) => x.project === project && x.branch === branch)!
   const chain = walk.chain
   const at = chain.indexOf(item.tip)
-  if (at < 0) return tipOutcome(r, item.tip, top, headNeed)
+  if (at < 0) return tipPartOutcome(walk, item.tip, top, headNeed, (id) => r.holds(id))
   if (item.delegateTop === null) return { status: 'met' }
+  // A revoke tip has no segment: any non-null delegateTop cannot be put on a walk.
+  if (walk.records.get(item.tip)!.kind === 'scope-revoke')
+    return unmet(headNoFetchText('delegate', item.delegateTop), [], [headNeed])
   // The segment of the tip: the last segment opened at or before it on the chain.
   const openers = new Set(walk.segments.map((s) => s.opener))
   let opener: string | undefined
   for (let i = at; i >= 0 && opener === undefined; i--) if (openers.has(chain[i]!)) opener = chain[i]
   const segment = walk.segments.find((s) => s.opener === opener)
   if (segment === undefined) return unmet(headNoFetchText('delegate', item.delegateTop), [], [headNeed])
+  // Judge delegateTop only when the raw delegate walk of the segment of the tip is valid; else the delegate row answers.
   const raw = await r.rawWalk(segment)
-  const steps = raw.status === 'valid' ? raw.steps : []
-  if (steps.some((s) => s.rotation === item.delegateTop)) return { status: 'met' }
-  return delegateTopOutcome(r, segment, steps, item.delegateTop, headNeed)
-}
-
-/** A tip of a covering head that is not on the chain of the reader. */
-async function tipOutcome(r: Reader, tip: string, top: Step, headNeed: Need): Promise<HeadOutcome> {
-  const { walk, project, branch } = r
-  const chain = walk.chain
-  const noFetch = () => unmet(headNoFetchText('record', tip), [], [headNeed])
-  // Walk back from the tip through held records of this scope that are not on the chain, at most 64 steps.
-  const path: string[] = []
-  let at: string | null = tip
-  while (at !== null && !chain.includes(at)) {
-    if (path.length >= SCOPE_LIMITS.carryPath) return noFetch()
-    const record = walk.records.get(at)
-    if (record === undefined) {
-      if (r.holds(at)) return noFetch()
-      return unmet(headMissingText('record', at), [], [{ kind: 'record', id: at }])
-    }
-    path.push(at)
-    at = record.previous
-  }
-  // The first record off the chain: of the top root version, allowed by the rules of a chain at its position.
-  const firstId = path.at(-1)!
-  const first = walk.records.get(firstId)!
-  if (first.rootVersion !== top.version) return noFetch()
-  const prefix = at === null ? [] : chain.slice(0, chain.indexOf(at) + 1)
-  if (!(await chainAllows(first, prefix, walk.records))) return noFetch()
-  // Approved, where the chain holds another record that the reader chose by `follow`: a conflict.
-  const mine = chain[prefix.length]
-  const { count, missing } = await scopeApproval(firstId, first, top.policy.owners, walk.input.logs)
-  const approved = count >= top.policy.threshold
-  if (approved && mine !== undefined && walk.input.follow.includes(mine)) {
-    const ids = [mine, firstId].toSorted(compareUtf8)
-    return { status: 'conflict', code: 'D-CONFLICT', reason: scopeConflictText(ids, project, branch), ids }
-  }
-  if (!approved && missing.length && count + missing.length >= top.policy.threshold) {
-    const persons = missing.toSorted(compareUtf8)
-    return unmet(headKeylogText('record', firstId, persons), [], keylogNeeds(persons))
-  }
-  return noFetch()
-}
-
-/** A delegate top of a covering head that is not on the raw delegate walk of the segment of its tip. */
-async function delegateTopOutcome(
-  r: Reader,
-  segment: Segment,
-  steps: readonly Step[],
-  delegateTop: string,
-  headNeed: Need,
-): Promise<HeadOutcome> {
-  const { project, branch } = r
-  const noFetch = () => unmet(headNoFetchText('delegate', delegateTop), [], [headNeed])
-  if (!r.holds(delegateTop))
-    return unmet(headMissingText('delegate', delegateTop), [], [{ kind: 'record', id: delegateTop }])
-  // The held changes and resolves of the place of the scope and the chain of the delegate.
-  const chain = segment.delegate.id
-  const changes = new Map<string, PolicyRotation>()
-  const resolves = new Map<string, PolicyResolve>()
-  for (const [id, bytes] of await r.records()) {
-    try {
-      const change = decodeRotation(bytes)
-      if (change.project === project && change.branch === branch && change.chain === chain) changes.set(id, change)
-      continue
-    } catch {
-      // Not a change.
-    }
-    try {
-      const resolve = decodeResolve(bytes)
-      if (resolve.project === project && resolve.branch === branch && resolve.chain === chain) resolves.set(id, resolve)
-    } catch {
-      // Junk.
-    }
-  }
-  // Walk back to the first change after a step of the walk.
-  let id = delegateTop
-  for (let n = 0; ; n++) {
-    if (n >= SCOPE_LIMITS.carryPath) return noFetch()
-    const change = changes.get(id)
-    if (change === undefined) {
-      if (r.holds(id)) return noFetch()
-      return unmet(headMissingText('delegate', delegateTop), [], [{ kind: 'record', id }])
-    }
-    const before = steps.find((s) => s.rotation === change.previousRotation)
-    if (before !== undefined) break
-    if (change.previousRotation === null) return noFetch()
-    id = change.previousRotation
-  }
-  const before = steps.find((s) => s.rotation === changes.get(id)!.previousRotation)!
-  const records = await r.records()
-  const context = { project, branch, before, logs: r.walk.input.logs, changes, resolves }
-  const result = await checkRotation(records.get(id)!, context)
-  if (result.status !== 'cannot-verify' || !result.need.length) return noFetch()
-  const persons = result.need.flatMap((need) => (need.kind === 'keylog' ? [need.person] : []))
-  if (persons.length === result.need.length) {
-    const counted = await approvedBy(records.get(id)!, context)
-    if (counted.length + new Set(persons).size < before.policy.threshold) return noFetch()
-    return unmet(
-      headKeylogText('delegate', delegateTop, [...new Set(persons)].toSorted(compareUtf8)),
-      [],
-      [...result.need],
-    )
-  }
-  return unmet(headMissingText('delegate', delegateTop), [], [...result.need])
+  if (raw.status !== 'valid') return { status: 'met' }
+  if (raw.steps.some((s) => s.rotation === item.delegateTop)) return { status: 'met' }
+  return delegateTopPartOutcome({
+    segment,
+    steps: raw.steps,
+    delegateTop: item.delegateTop,
+    headNeed,
+    records: await r.records(),
+    logs: walk.input.logs,
+    holds: (id) => r.holds(id),
+    project,
+    branch,
+  })
 }
 
 // ------------------------------------------------------------------ the freshness

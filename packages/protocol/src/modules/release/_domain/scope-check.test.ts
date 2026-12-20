@@ -3388,6 +3388,177 @@ describe('more sides of the rows', SLOW, () => {
       reason: headNoFetchText('record', path[64]!.id),
       need: [{ kind: 'head', root: w.RR }],
     })
+    // 64 held off-chain records whose previous is an unheld ID: the 64-step limit comes BEFORE the missing-ID lookup.
+    const unheld = word('unheld 65th off-chain record')
+    const chain64: ScopeRec[] = []
+    for (let i = 0; i < 64; i++)
+      chain64.push(await renewal({ live: w.G, previous: chain64.at(-1) ?? unheld, expires: day(500 + i) }))
+    const h64 = await head({ root: w.RR, scopes: [headScope(chain64[63]!)], expires: day(59), by: [w.H] })
+    expect(await check(w, { records: [w.G, ...chain64], heads: [h, h64], release: r[0]! })).toStrictEqual({
+      status: 'cannot-verify',
+      code: 'D-HEAD-NEED',
+      reason: headNoFetchText('record', chain64[63]!.id),
+      need: [{ kind: 'head', root: w.RR }],
+    })
+    // 63 held off-chain records whose previous is unheld: below 64, so the missing-ID lookup runs.
+    const h63 = await head({ root: w.RR, scopes: [headScope(chain64[62]!)], expires: day(59), by: [w.H] })
+    expect(await check(w, { records: [w.G, ...chain64], heads: [h, h63], release: r[0]! })).toStrictEqual({
+      status: 'cannot-verify',
+      code: 'D-HEAD-NEED',
+      reason: headMissingText('record', unheld),
+      need: [{ kind: 'record', id: unheld }],
+    })
+  })
+
+  it('judges delegateTop in the last live row only when the raw delegate walk of the tip segment is valid', async () => {
+    const { w, r } = await opened(4)
+    const changeA = await delegateChange({ before: w.s1, owners: [w.Ann], threshold: 1, from: 3, afterId: r[2]!.id })
+    const changeB = await delegateChange({ before: w.s1, owners: [w.Bea], threshold: 1, from: 3, afterId: r[2]!.id })
+    await anchorAll(w.Ann, [changeA])
+    await anchorAll(w.Bea, [changeB])
+    const headA = await w.hd(w.G, { delegateTop: changeA.id })
+    // Raw delegate walk is in conflict: the last live row treats delegateTop as met so the delegate row answers.
+    const got = await check(w, { records: [w.G, changeA, changeB], heads: [headA], release: r[1]! })
+    expect(got).toMatchObject({ status: 'conflict', code: 'D-RELEASE', ids: [changeA.id, changeB.id].toSorted() })
+    expect((got as { reason: string }).reason.startsWith('The delegate: ')).toBe(true)
+    // When the raw delegate walk is valid with a pending join log, delegateTop still runs and reports D-HEAD-NEED.
+    const Q = await person('Q-del')
+    const w2 = await base({ wide: true })
+    await w2.publish(4)
+    const changeQ = await delegateChange({
+      before: w2.s1,
+      owners: [w2.Ann, Q],
+      threshold: 1,
+      from: 3,
+      afterId: w2.rels[2]!.id,
+    })
+    await anchorAll(w2.Ann, [changeQ])
+    const headQ = await w2.hd(w2.G, { delegateTop: changeQ.id })
+    const gotValid = await check(w2, {
+      records: [w2.G, changeQ],
+      logs: [w2.O, w2.H, w2.Ann, w2.Bea],
+      heads: [headQ],
+      release: w2.rels[1]!,
+    })
+    expect(gotValid).toMatchObject({ status: 'cannot-verify', code: 'D-HEAD-NEED' })
+  })
+
+  it('refuses a covering head over a revoke tip with a non-null delegateTop in the live check', async () => {
+    const { w, r } = await opened(6)
+    const dch = await delegateChange({ before: w.s1, owners: [w.Ann], threshold: 1, from: 3, afterId: r[2]!.id })
+    await anchorAll(w.Ann, [dch])
+    const Rv = await revoke({ root: w.RR, previous: w.G, through: r[3]! })
+    const grantTwo = await grant({ root: w.RR, previous: Rv, delegate: w.Dc, expires: day(365) })
+    await anchorAll(w.O, [Rv, grantTwo])
+    const t4 = await signed(4, r[3]!, firstStep(w.Dc), w.Cy)
+    const good = await w.hd(grantTwo, { expires: day(55) })
+    // A revoke tip has no segment: delegateTop null is met, while a non-null delegateTop cannot be put on a walk.
+    const rvNull = await w.hd(Rv, { delegateTop: null, expires: day(54) })
+    expect(
+      await check(w, { records: [w.G, Rv, grantTwo, dch], heads: [good, rvNull], release: t4, held: [r[3]!] }),
+    ).toMatchObject({ status: 'verified' })
+    const rvNonNull = await w.hd(Rv, { delegateTop: dch.id, expires: day(54) })
+    expect(
+      await check(w, { records: [w.G, Rv, grantTwo, dch], heads: [good, rvNonNull], release: t4, held: [r[3]!] }),
+    ).toStrictEqual({
+      status: 'cannot-verify',
+      code: 'D-HEAD-NEED',
+      reason: headNoFetchText('delegate', dch.id),
+      need: [{ kind: 'head', root: w.RR }],
+    })
+  })
+
+  it('matches a checkpoint to a cut only when both ID and sequence equal the cut', async () => {
+    // Root cut at release 4 (r[4].id): a checkpoint with id = r[4].id and sequence = 5 is NOT the cut -> stale!
+    const { w, r, Rv } = await closed(6)
+    const badRootCp: ScopeCheckpoint = { id: r[4]!.id, sequence: 5, rotation: null, segment: w.G.id }
+    const rootReset: ScopeCheckpoint = { id: r[4]!.id, sequence: 4, rotation: null, segment: w.G.id }
+    expect(
+      await check(w, { records: [w.G, Rv], release: r[4]!, checkpoint: badRootCp, held: r.slice(0, 5) }),
+    ).toStrictEqual({
+      status: 'invalid',
+      code: 'D-STALE',
+      reason: staleRootText(w.G.id, 4, r[4]!.id, 5, r[4]!.id, rootReset),
+      reset: rootReset,
+    })
+    // Delegate cut at from = 4 (effectiveAfter = r[3].id, cutNumber = 3): checkpoint with id = r[3].id and sequence = 4 -> stale!
+    const { w: w2, r: r2, h: h2 } = await opened(5)
+    const { C } = await changed(w2, 4, r2[3]!.id)
+    const badDelCp: ScopeCheckpoint = { id: r2[3]!.id, sequence: 4, rotation: null, segment: w2.G.id }
+    const delReset: ScopeCheckpoint = { id: r2[3]!.id, sequence: 3, rotation: null, segment: w2.G.id }
+    expect(
+      await check(w2, {
+        records: [w2.G, C],
+        heads: [h2],
+        release: r2[3]!,
+        checkpoint: badDelCp,
+        held: r2.slice(0, 4),
+      }),
+    ).toStrictEqual({
+      status: 'invalid',
+      code: 'D-STALE',
+      reason: staleDelegateText(4, 4, r2[3]!.id, delReset),
+      reset: delReset,
+    })
+  })
+
+  it('refuses a fork reset whose held predecessor bytes are not the expected release with D-CUT text 3 and no reset', async () => {
+    const { w, r } = await opened(5)
+    // Honest chain has r[0] -> r[1] -> r[2] -> r[3]; create a rival release at 2 whose previous is held junk bytes,
+    // and close the segment at a cut release 3 after that rival release 2!
+    const junk = encodeRecord({ kind: 'junk-predecessor' })
+    const junkId = await recordId('stmt1', junk)
+    const bad2 = await signed(2, junkId, w.s1, w.Ann)
+    const cut3 = await signed(3, bad2, w.s1, w.Ann)
+    const Rv = await revoke({ root: w.RR, previous: w.G, through: cut3 })
+    await anchorAll(w.O, [Rv])
+    // Reader accepted r[2] (fork below cut3). Without junk held, fork reset names junkId (sequence 1).
+    const resetNoBytes: ScopeCheckpoint = { id: junkId, sequence: 1, rotation: null, segment: w.G.id }
+    expect(
+      await check(w, {
+        records: [w.G, Rv],
+        release: cut3,
+        checkpoint: cpOf(r[2]!, w.G.id),
+        held: [cut3, bad2],
+      }),
+    ).toStrictEqual({
+      status: 'invalid',
+      code: 'D-STALE',
+      reason: staleRootText(w.G.id, 3, cut3.id, 2, r[2]!.id, resetNoBytes),
+      reset: resetNoBytes,
+    })
+    // When the reader HOLDS junk bytes for junkId (not a release of this place at sequence 1), D-CUT text 3, no reset!
+    expect(
+      await check(w, {
+        records: [w.G, Rv, junk],
+        release: cut3,
+        checkpoint: cpOf(r[2]!, w.G.id),
+        held: [cut3, bad2],
+      }),
+    ).toStrictEqual({
+      status: 'invalid',
+      code: 'D-CUT',
+      reason: wrongLinkText(bad2.id, junkId, 1, SW, B),
+    })
+    // Also when held bytes are a real release of this place with a WRONG sequence number (e.g. r[0] at sequence 0 instead of 1):
+    const w3 = await base()
+    await w3.publish(3)
+    const ws2 = await signed(2, w3.rels[0]!.id, w3.s1, w3.Ann)
+    const ws3 = await signed(3, ws2, w3.s1, w3.Ann)
+    const Rws = await revoke({ root: w3.RR, previous: w3.G, through: ws3 })
+    await anchorAll(w3.O, [Rws])
+    expect(
+      await check(w3, {
+        records: [w3.G, Rws],
+        release: ws3,
+        checkpoint: cpOf(w3.rels[2]!, w3.G.id),
+        held: [ws3, ws2, w3.rels[0]!],
+      }),
+    ).toStrictEqual({
+      status: 'invalid',
+      code: 'D-CUT',
+      reason: wrongLinkText(ws2.id, w3.rels[0]!.id, 1, SW, B),
+    })
   })
 
   it('gives a conflict of a tip only for an approved record of the top version that the rules of a chain allow', async () => {

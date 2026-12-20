@@ -19,38 +19,43 @@
  * Node only. The player never imports this file; its vector tool does.
  */
 import assert from 'node:assert/strict'
-import { compareUtf8 } from '../../canonical/_domain/canonical.ts'
-import { mergeLogs, verifyLog, type LogState, type OfferedLog, type Signed } from '../../identity/_domain/keylog.ts'
+import type { Signed } from '../../identity/_domain/keylog.ts'
 import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '../../identity/_domain/sshsig.ts'
 import { testKey } from '../../identity/_domain/testing.ts'
-import { recordId } from './record.ts'
 import type { OwnerPolicy, ReleaseSignature } from './release.ts'
 import {
-  followScope,
   HEAD_NAMESPACE,
   headMissingText,
-  headPlaces,
-  holderOf,
-  holdHeads,
   limitTopText,
-  loadBootstrap,
   noGrantText,
   noHeadText,
   notCoveredEndedText,
-  poolHeads,
   staleRootText,
-  verifyScoped,
-  type Expected,
-  type HeadFile,
   type Need,
   type RootRef,
   type ScopeCheck,
   type ScopeCheckpoint,
-  type ScopeWalk,
 } from './scope.ts'
 import {
+  answersOf,
+  assertFetchEnds,
+  assertKept,
+  assertWalk,
+  bytesOf,
+  files,
+  FRESH,
+  reader,
+  releaseOf,
+  verifiedAnswer,
+  type CaseAnswers,
+  type CaseWorld,
+  type ReaderInput,
+  type ScopeCase,
+} from './scope.cases.kit.ts'
+import { LIVE_SCOPE_CASES } from './scope.cases.live.ts'
+import { MORE_SCOPE_CASES } from './scope.cases.more.ts'
+import {
   anchorAll,
-  B,
   base,
   bootstrap,
   bounds,
@@ -73,194 +78,20 @@ import {
   rootRef,
   stepOf,
   SW,
+  B,
   type HeadRec,
   type ReleaseRec,
   type ScopeRec,
 } from './scope.testing.ts'
 
-// ------------------------------------------------------------------ the types
-
-/** What one reader gets in a case. The vector file holds exactly these fields of a case. */
-export interface ReaderInput {
-  /** The bytes of the root file (`encodeBootstrap`), or null: a build of the program with no root. */
-  pin: Uint8Array | null
-  project: string
-  branch: string
-  /**
-   * The copies of key logs that the reader holds, each with its signed entries from the first. The reader holds
-   * these logs and no other: nothing comes from the root file.
-   */
-  logs: readonly (readonly Signed[])[]
-  /** Grants, revokes, changes of owners, resolves and junk, in the order given. */
-  records: readonly Uint8Array[]
-  /** The head files that the reader holds, in the order given. */
-  heads: readonly HeadFile[]
-  follow: readonly string[]
-  /** The release that the reader checks: its record bytes and its signature items. */
-  release: { record: Uint8Array; signatures: readonly ReleaseSignature[] }
-  /** The record bytes of the other releases that the reader holds, in any order. */
-  held: readonly Uint8Array[]
-  /** An ordered chain of later releases for the rule of a kept release; empty when none. */
-  later: readonly Uint8Array[]
-  /**
-   * The checkpoint as the reader gives it: null, a checkpoint `{ id, sequence, rotation, segment }`, or, in a case of
-   * the form of a checkpoint, any other value of JSON. The check gets it as it is.
-   */
-  checkpoint: unknown
-  /** The time of the reader: `YYYY-MM-DDTHH:MM:SSZ`. */
-  now: string
-  /** What the reader expects of the release. Only a case that has it. */
-  expected?: Expected
-  /**
-   * `node`: the kept heads are those of a node, which follows every scope that the heads list. Absent: those of a
-   * reader, which follows the one scope of the case.
-   */
-  holder?: 'node'
-}
-
-/** The world of a case: what the reader gets, and the facts that the assertions of the case name. */
-export type CaseWorld<F> = ReaderInput & { facts: F }
-
-/** The real answers of a case. */
-export interface CaseAnswers {
-  walk: ScopeWalk
-  /** The head files that the holder of the case keeps, with the kept items, in the order of service. */
-  keptHeads: HeadFile[]
-  check: ScopeCheck
-}
-
-/** One case of the walk of a scope and the check of a release under it. */
-export interface ScopeCase<F = unknown> {
-  /** A plain sentence that says the rule. Unique in the list. */
-  name: string
-  /** The rule that the case checks, in plain words. */
-  about: string
-  build(): Promise<CaseWorld<F>>
-  /** The assertions of the rule on the real answers. It throws when one fails. */
-  expect(answers: CaseAnswers, world: CaseWorld<F>): void | Promise<void>
-}
-
-// ------------------------------------------------------------------ the real functions
-
-/** The logs of a reader: each copy verified as one key log (`verifyLog`), then merged with no trusted copy. */
-export async function readerLogs(copies: ReaderInput['logs']): Promise<Map<string, LogState>> {
-  const offered: OfferedLog[] = []
-  for (const [i, copy] of copies.entries()) {
-    const result = await verifyLog(copy)
-    if (result.status !== 'valid') throw new Error(`The copy ${i} of a key log is not valid: ${result.reason}`)
-    offered.push({ state: result.state, source: `copy ${i}` })
-  }
-  return mergeLogs(new Map(), offered).logs
-}
-
-/**
- * The places that the holder of a case follows: a reader follows the one scope of the case; a node follows every
- * place that the heads of the root list.
- */
-async function followedPlaces(input: ReaderInput, root: RootRef): Promise<{ project: string; branch: string }[]> {
-  if (input.holder !== 'node') return [{ project: input.project, branch: input.branch }]
-  return headPlaces((await poolHeads(input.heads, root)).map((h) => h.head))
-}
-
-/**
- * Runs a case with the real functions of the package: the root file (`loadBootstrap`, its logs are not added), the
- * logs of the reader (`readerLogs`), the walk (`followScope`), the heads that the holder keeps (`holderOf` with the
- * places that it follows, then `holdHeads`; none with no root) and the check (`verifyScoped`).
- */
-export async function answersOf(input: ReaderInput): Promise<CaseAnswers> {
-  const pin = input.pin === null ? null : (await loadBootstrap(input.pin)).pin
-  const logs = await readerLogs(input.logs)
-  const { project, branch, records, heads, follow } = input
-  const walk = await followScope({ pin, records, heads, logs, project, branch, follow })
-  const now = new Date(input.now)
-  let keptHeads: HeadFile[] = []
-  if (pin !== null) {
-    const root = { project: pin.project, branch: pin.branch, chain: pin.first.id }
-    const holder = await holderOf({ pin, records, logs, follow }, await followedPlaces(input, root))
-    keptHeads = await holdHeads(heads, holder, logs, now)
-  }
-  const check = await verifyScoped(input.release.record, input.release.signatures, walk, {
-    checkpoint: input.checkpoint as ScopeCheckpoint | null,
-    now,
-    held: input.held,
-    later: input.later,
-    ...(input.expected === undefined ? {} : { expected: input.expected }),
-  })
-  return { walk, keptHeads, check }
-}
-
-// ------------------------------------------------------------------ assertions
-
-/** The walk is valid with this chain and these kept records; nothing ended, nothing dropped, and this advice. */
-function assertWalk(walk: ScopeWalk, want: { chain: string[]; kept: string[]; pending?: Need[] }): void {
-  if (walk.status !== 'valid') assert.fail(`The walk is not valid: ${walk.code} ${walk.reason}`)
-  assert.deepStrictEqual(walk.chain, want.chain)
-  assert.deepStrictEqual(walk.kept, want.kept.toSorted(compareUtf8))
-  assert.equal(walk.ended, null)
-  assert.deepStrictEqual([...walk.dropped], [])
-  assert.deepStrictEqual(walk.pending, want.pending ?? [])
-}
-
-/** The kept head files are these heads, in this order, each with exactly these kept items. */
-async function assertKept(
-  files: readonly HeadFile[],
-  want: { id: string; signatures: readonly ReleaseSignature[] }[],
-): Promise<void> {
-  const got = await Promise.all(
-    files.map(async (file) => ({ id: await recordId('stmt1', file.bytes), signatures: [...file.signatures] })),
-  )
-  assert.deepStrictEqual(
-    got,
-    want.map((w) => ({ id: w.id, signatures: [...w.signatures] })),
-  )
-}
-
-/** The verified answer of a release of the first policy of a delegate, with no warning. */
-const verifiedAnswer = (o: {
-  freshness: 'unknown' | 'same' | 'next'
-  release: ReleaseRec
-  segment: string
-  usableUntil: string | null
-  policy: OwnerPolicy
-}): ScopeCheck => ({
-  status: 'verified',
-  freshness: o.freshness,
-  checkpoint: { id: o.release.id, sequence: o.release.record.sequence, rotation: null, segment: o.segment },
-  usableUntil: o.usableUntil,
-  policy: { id: o.policy.id, owners: [...o.policy.owners], threshold: o.policy.threshold },
-  warnings: [],
-})
-
-/** After the fetch of the item that its need names, the reader of a case verifies the release. */
-async function assertFetchEnds(fetched: ReaderInput): Promise<void> {
-  const after = await answersOf(fetched)
-  assert.equal(after.check.status, 'verified', `After the fetch: ${JSON.stringify(after.check)}`)
-}
-
-// ------------------------------------------------------------------ the worlds
-
-/** The time of most readers: day 30 of the world. A fresh head of 14 days ends on day 44. */
-const NOW = day(30)
-const FRESH = day(44)
-
-/** The fields of a reader input that most cases share. */
-const reader = (
-  o: Omit<ReaderInput, 'project' | 'branch' | 'follow' | 'held' | 'later' | 'checkpoint' | 'now'> &
-    Partial<ReaderInput>,
-): ReaderInput => ({
-  project: SW,
-  branch: B,
-  follow: [],
-  held: [],
-  later: [],
-  checkpoint: null,
-  now: NOW,
-  ...o,
-})
-
-const releaseOf = (r: ReleaseRec) => ({ record: r.bytes, signatures: r.signatures })
-const files = (heads: HeadRec[]) => heads.map((h) => h.file)
-const bytesOf = (records: { bytes: Uint8Array }[]) => records.map((r) => r.bytes)
+export {
+  answersOf,
+  readerLogs,
+  type CaseAnswers,
+  type CaseWorld,
+  type ReaderInput,
+  type ScopeCase,
+} from './scope.cases.kit.ts'
 
 /**
  * The world of an honest release: the root O (1 of 1) with the head signer H, the grant G of the software scope to
@@ -853,4 +684,6 @@ export const SCOPE_CASES: readonly ScopeCase[] = [
   oldOwnerLog,
   newRootOwner,
   withheldDelegateChange,
+  ...MORE_SCOPE_CASES,
+  ...LIVE_SCOPE_CASES,
 ]
