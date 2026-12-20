@@ -1,0 +1,32 @@
+{
+  "v": 1,
+  "id": "layer/hue@1",
+  "domain": "layer",
+  "name": "hue",
+  "major": 1,
+  "profiles": ["full"],
+  "syntax": {
+    "head": "hue",
+    "positional": [
+      {
+        "key": "amount",
+        "kind": "number",
+        "required": true,
+        "step": 0.001,
+        "unit": "scalar",
+        "rate": "frame",
+        "clamp": "clamp-runtime"
+      },
+      {
+        "key": "layer",
+        "kind": "layer",
+        "required": true
+      }
+    ],
+    "named": []
+  },
+  "fallback": {
+    "mode": "passthrough-child",
+    "childIndex": 1
+  }
+}

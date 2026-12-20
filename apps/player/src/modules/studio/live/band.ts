@@ -23,6 +23,22 @@ export type Instrument = {
   options: ReadonlyMap<string, Ast>
   /** The parts of the song that it plays in. Empty is each part. */
   parts: readonly string[]
+  /** True when the voice capability is an optional `:used` capability unavailable on this host. */
+  degraded?: true
+  /** Capability ID that degraded to silence when `degraded` is true. */
+  capability?: string
+}
+
+function unsupportedVoiceCapability(kind: string, unsupported: readonly string[]): string | undefined {
+  if (unsupported.length === 0) return undefined
+  if (kind.startsWith('synth/')) return unsupported.find((cap) => cap.startsWith('voice/synth@'))
+  if (kind === 'sample') {
+    return unsupported.find((cap) => cap.startsWith('voice/sample@') || cap.startsWith('media/sound@'))
+  }
+  const v1 = `voice/${kind}@1`
+  if (unsupported.includes(v1)) return v1
+  const prefix = `voice/${kind}@`
+  return unsupported.find((cap) => cap.startsWith(prefix))
 }
 
 type Cached = { form: Ast | undefined; sample?: string; address?: string; instrument?: Instrument }
@@ -44,38 +60,55 @@ export function readInstrument(env: LiveEnv, name: string): Instrument | undefin
     if (known && known.form === form && (!known.sample || env.sound(known.sample) === known.address))
       return known.instrument
     const kind = form !== undefined && isList(form) ? form[0] : undefined
-    if (
-      form === undefined ||
-      !isList(form) ||
-      typeof kind !== 'string' ||
-      !(kind.startsWith('synth/') || kind in VOICES || kind === 'sample')
-    ) {
+    if (form === undefined || !isList(form) || typeof kind !== 'string') {
       throw new LispError(
         `An instrument starts with its kind: ${[...Object.keys(VOICES), 'synth/name', 'sample'].join(', ')}.`,
       )
     }
-    const args = splitArguments(form.slice(1))
-    for (const key of args.named.keys()) {
-      if (!OPTIONS.includes(key) && !VOICES[kind]?.parameters?.some((p) => p.key === key))
-        throw new LispError(`"${kind}" has no ":${key}".`)
+    const degradedCapability = unsupportedVoiceCapability(kind, env.unsupported ?? [])
+    if (degradedCapability !== undefined) {
+      const args = splitArguments(form.slice(1))
+      const parts = args.named.get('in')
+      instrument = {
+        name,
+        kind,
+        options: args.named,
+        parts: parts === undefined ? [] : (isList(parts) ? parts : [parts]).filter((part) => typeof part === 'string'),
+        degraded: true,
+        capability: degradedCapability,
+      }
+      env.clear(name)
+    } else {
+      if (!(kind.startsWith('synth/') || kind in VOICES || kind === 'sample')) {
+        throw new LispError(
+          `An instrument starts with its kind: ${[...Object.keys(VOICES), 'synth/name', 'sample'].join(', ')}.`,
+        )
+      }
+      const args = splitArguments(form.slice(1))
+      for (const key of args.named.keys()) {
+        if (!OPTIONS.includes(key) && !VOICES[kind]?.parameters?.some((p) => p.key === key))
+          throw new LispError(`"${kind}" has no ":${key}".`)
+      }
+      const sound = args.plain[0]
+      if (kind === 'sample' && typeof sound === 'string') sample = sound
+      if (kind === 'sample' && (typeof sound !== 'string' || env.sound(sound) === undefined)) {
+        throw new LispError('"sample" needs the name of a sound file of the Scape, as assets/whinny.')
+      }
+      if (!args.named.has('when') && !args.named.has('notes')) {
+        throw new LispError(
+          `"${kind}" needs a pattern: ":when (x . . .)" for a drum, or ":notes (0 . 3 .)" for a note.`,
+        )
+      }
+      const parts = args.named.get('in')
+      instrument = {
+        name,
+        kind,
+        sound: kind === 'sample' ? (sound as string) : undefined,
+        options: args.named,
+        parts: parts === undefined ? [] : (isList(parts) ? parts : [parts]).filter((part) => typeof part === 'string'),
+      }
+      env.clear(name)
     }
-    const sound = args.plain[0]
-    if (kind === 'sample' && typeof sound === 'string') sample = sound
-    if (kind === 'sample' && (typeof sound !== 'string' || env.sound(sound) === undefined)) {
-      throw new LispError('"sample" needs the name of a sound file of the Scape, as assets/whinny.')
-    }
-    if (!args.named.has('when') && !args.named.has('notes')) {
-      throw new LispError(`"${kind}" needs a pattern: ":when (x . . .)" for a drum, or ":notes (0 . 3 .)" for a note.`)
-    }
-    const parts = args.named.get('in')
-    instrument = {
-      name,
-      kind,
-      sound: kind === 'sample' ? (sound as string) : undefined,
-      options: args.named,
-      parts: parts === undefined ? [] : (isList(parts) ? parts : [parts]).filter((part) => typeof part === 'string'),
-    }
-    env.clear(name)
   } catch (error) {
     env.fault(name, error)
   }
@@ -105,6 +138,7 @@ export type Hit = {
  * `index` counts 16th notes from the start of the part of the song, so a row can be many bars long.
  */
 export function hitAt(instrument: Instrument, index: number, scope: Scope): Hit | undefined {
+  if (instrument.degraded) return undefined
   const notes = instrument.options.get('notes')
   const when = instrument.options.get('when')
   let degree = 0

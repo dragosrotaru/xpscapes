@@ -1,5 +1,6 @@
 import { expandWord, wordOf } from './words.ts'
 import { LAYERS } from '@xpscapes/plugins'
+import type { FallbackPolicy } from '../../scape/_domain/capability-abi.ts'
 import { CONSTANTS, GLSL_PLACES, OPS, PLACES, SIGNALS } from './ops.ts'
 import { isList, isText, LispError, print, show as write, splitArguments, type Ast } from './parse.ts'
 
@@ -28,12 +29,18 @@ export type Picture = {
   texts: readonly TextUse[]
   /** The names that the picture uses and that the Scape does not have. Only a compile with `missing: 'empty'` fills it. */
   missing: readonly string[]
+  /** Optional `:used` capabilities that were unavailable and degraded to their fallback policy. */
+  degraded: readonly string[]
 }
 
 export type GlslPicture = Omit<Picture, 'wgsl'> & {
   /** The GLSL ES 3.00 layer functions and `root`. It goes between `lib.glsl` and `post.glsl`. */
   glsl: string
 }
+
+export type FallbackLookup =
+  | ReadonlyMap<string, FallbackPolicy>
+  | { readonly fallbackOf: (id: string) => FallbackPolicy | undefined }
 
 export type CompileOptions = {
   /**
@@ -42,6 +49,10 @@ export type CompileOptions = {
    * other layers: a window that opens with no old picture, or a reader with one file that is not here yet.
    */
   missing?: 'fault' | 'empty'
+  /** Optional `:used` capabilities unavailable on this host; matching layers degrade cleanly instead of throwing. */
+  optionalUnsupported?: ReadonlySet<string>
+  /** Optional fallback policies keyed by capability ID (accepts a Map or `CapabilityRegistry`). */
+  fallbacks?: FallbackLookup
 }
 
 /** One `(video name ...)` in the picture. The browser copies each frame of the video into the texture `index`. */
@@ -261,7 +272,10 @@ class Compiler {
   private readonly slots: string[]
   private readonly images: string[]
   private readonly tolerant: boolean
+  private readonly optionalUnsupported?: ReadonlySet<string>
+  private readonly fallbacks?: FallbackLookup
   readonly missing: string[] = []
+  readonly degraded: string[] = []
   private steps = 0
   /** What `usesPlace` found for an entry, by its name: the least depth with the answer yes, the most with no. */
   private readonly places = new Map<string, { yes?: number; no?: number }>()
@@ -277,6 +291,8 @@ class Compiler {
     this.images = images
     this.lookup = scape.lookup
     this.tolerant = options.missing === 'empty'
+    this.optionalUnsupported = options.optionalUnsupported
+    this.fallbacks = options.fallbacks
     this.target = target
   }
 
@@ -287,6 +303,46 @@ class Compiler {
   /** A layer that draws nothing, in the place of a thing that is not here. */
   private empty(what: string): string {
     if (!this.missing.includes(what)) this.missing.push(what)
+    return this.emit(this.target === 'glsl' ? 'return vec4(0.0);' : 'return vec4f(0.0);')
+  }
+
+  private unsupportedCapability(head: string): string | undefined {
+    const unsupported = this.optionalUnsupported
+    if (!unsupported || unsupported.size === 0) return undefined
+    const v1 = `layer/${head}@1`
+    if (unsupported.has(v1)) return v1
+    const layerPrefix = `layer/${head}@`
+    for (const cap of unsupported) {
+      if (cap.startsWith(layerPrefix)) return cap
+    }
+    if (head === 'image' || head === 'model' || head === 'video') {
+      const mediaV1 = `media/${head}@1`
+      if (unsupported.has(mediaV1)) return mediaV1
+      const mediaPrefix = `media/${head}@`
+      for (const cap of unsupported) {
+        if (cap.startsWith(mediaPrefix)) return cap
+      }
+    }
+    return undefined
+  }
+
+  private fallbackFor(capability: string, head: string): FallbackPolicy | undefined {
+    if (this.fallbacks) {
+      const policy =
+        'fallbackOf' in this.fallbacks ? this.fallbacks.fallbackOf(capability) : this.fallbacks.get(capability)
+      if (policy) return policy
+    }
+    return LAYERS[head]?.fallback
+  }
+
+  private degradeLayer(capability: string, head: string, rawArgs: readonly Ast[]): string {
+    if (!this.degraded.includes(capability)) this.degraded.push(capability)
+    const policy = this.fallbackFor(capability, head)
+    if (policy?.mode === 'passthrough-child') {
+      const args = splitArguments(rawArgs)
+      const child = args.plain[policy.childIndex]
+      if (child !== undefined) return this.layer(child)
+    }
     return this.emit(this.target === 'glsl' ? 'return vec4(0.0);' : 'return vec4f(0.0);')
   }
 
@@ -526,11 +582,14 @@ class Compiler {
     }
     if (!isList(ast) || typeof ast[0] !== 'string')
       throw new LispError('A layer must be a list that starts with a name.')
-    const form = LAYERS[ast[0]]
-    if (!form) throw new LispError(`"${ast[0]}" is not a layer. The layers are: ${Object.keys(LAYERS).join(', ')}.`)
+    const head = ast[0]
+    const unsupportedCap = this.unsupportedCapability(head)
+    if (unsupportedCap !== undefined) return this.degradeLayer(unsupportedCap, head, ast.slice(1))
+    const form = LAYERS[head]
+    if (!form) throw new LispError(`"${head}" is not a layer. The layers are: ${Object.keys(LAYERS).join(', ')}.`)
     let body: string
     try {
-      body = form.compile(this, splitArguments(ast.slice(1)), ast[0])
+      body = form.compile(this, splitArguments(ast.slice(1)), head)
     } catch (error) {
       if (this.tolerant && error instanceof Missing) return this.empty(error.what)
       throw error
@@ -566,6 +625,7 @@ export function compilePicture(
     videos: compiler.videos,
     texts: compiler.texts,
     missing: compiler.missing,
+    degraded: compiler.degraded,
   }
 }
 
@@ -591,5 +651,6 @@ export function compilePictureGlsl(
     videos: compiler.videos,
     texts: compiler.texts,
     missing: compiler.missing,
+    degraded: compiler.degraded,
   }
 }

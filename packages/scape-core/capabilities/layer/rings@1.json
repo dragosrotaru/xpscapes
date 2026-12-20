@@ -1,0 +1,43 @@
+{
+  "v": 1,
+  "id": "layer/rings@1",
+  "domain": "layer",
+  "name": "rings",
+  "major": 1,
+  "profiles": ["full"],
+  "syntax": {
+    "head": "rings",
+    "positional": [],
+    "named": [
+      {
+        "key": "glow",
+        "kind": "number",
+        "default": 0.6,
+        "min": 0,
+        "max": 4,
+        "step": 0.001,
+        "unit": "scalar",
+        "rate": "frame",
+        "clamp": "clamp-runtime"
+      },
+      {
+        "key": "speed",
+        "kind": "number",
+        "default": 0.25,
+        "min": 0,
+        "max": 8,
+        "step": 0.001,
+        "unit": "scalar",
+        "rate": "frame",
+        "clamp": "clamp-runtime"
+      }
+    ]
+  },
+  "fallback": {
+    "mode": "empty-rgba"
+  },
+  "conformance": {
+    "vectorPath": "conformance/capabilities/rings-v1.json",
+    "vectorSha256": "b348071f2ff028f4293d7de9db5135c05ef99e0b4c5564bd2e78a8c677717a79"
+  }
+}

@@ -1,11 +1,15 @@
 import { contract, type Contract } from '@xpscapes/scape-core/scape/header'
-import { compatibility, playerProfile } from '@xpscapes/scape-core/scape/capabilities'
+import { compatibility, playerProfile, type Profile } from '@xpscapes/scape-core/scape/capabilities'
 import { readDefinition } from '@xpscapes/scape-core/scape/forms'
+import { MissingCapabilityError, type CapabilityDomain, type FallbackPolicy } from '@xpscapes/scape-core/scape/plugins'
+import type { CompileOptions, FallbackLookup } from '@xpscapes/scape-core/lisp/compile'
 import { evalNumber, type Scope } from '@xpscapes/scape-core/lisp/eval'
 import { isList, isText, LispError, parse, type Ast } from '@xpscapes/scape-core/lisp/parse'
 
 import type { ContentSource, Snapshot } from '@xpscapes/scape-core/scape/source'
 import { mediaKind, type Media, type MediaKind } from '@xpscapes/scape-core/scape/media'
+
+export { MissingCapabilityError }
 
 const WRITE_AFTER_MS = 60
 
@@ -28,13 +32,51 @@ export class LiveEnv {
 
   revision = 0
   private trial?: { name: string; form: Ast }
+  readonly title: string
+  private readonly source: ContentSource
+  readonly addresses: string[]
+  readonly version: Contract
+  readonly unsupported: readonly string[]
+  readonly optionalUnsupported: ReadonlySet<string>
+  readonly profile?: Profile
+
   private constructor(
-    readonly title: string,
-    private readonly source: ContentSource,
-    readonly addresses: string[],
-    readonly version: Contract,
-    readonly unsupported: readonly string[],
-  ) {}
+    title: string,
+    source: ContentSource,
+    addresses: string[],
+    version: Contract,
+    unsupported: readonly string[],
+    profile?: Profile,
+  ) {
+    this.title = title
+    this.source = source
+    this.addresses = addresses
+    this.version = version
+    this.unsupported = unsupported
+    this.optionalUnsupported = new Set(unsupported)
+    if (profile !== undefined) this.profile = profile
+  }
+
+  /** Returns the matching optional unsupported capability ID for `domain`/`name`, if any. */
+  unsupportedFor(domain: CapabilityDomain, name: string): string | undefined {
+    const v1 = `${domain}/${name}@1`
+    if (this.optionalUnsupported.has(v1)) return v1
+    const prefix = `${domain}/${name}@`
+    return this.unsupported.find((cap) => cap.startsWith(prefix))
+  }
+
+  /** Builds `CompileOptions` wired with this environment's optional unsupported capabilities. */
+  compileOptions(
+    options: {
+      missing?: CompileOptions['missing']
+      fallbacks?: FallbackLookup | ReadonlyMap<string, FallbackPolicy>
+    } = {},
+  ): CompileOptions {
+    return {
+      ...options,
+      optionalUnsupported: this.optionalUnsupported,
+    }
+  }
   get viewer(): boolean {
     return this.source.mode === 'viewer'
   }
@@ -61,12 +103,14 @@ export class LiveEnv {
     if (this.texts.get(name) === before) this.apply(name, after)
   }
 
-  static async connect(source: ContentSource, provided = playerProfile('full')): Promise<LiveEnv> {
+  static async connect(source: ContentSource, provided?: ReadonlySet<string>, profile?: Profile): Promise<LiveEnv> {
+    const effectiveProfile = provided === undefined ? (profile ?? 'full') : profile
+    const capabilities = provided ?? playerProfile(effectiveProfile ?? 'full')
     const snapshot = await source.all()
     const version = contract(snapshot)
-    const { missing, optional } = compatibility(version, provided)
-    if (missing.length) throw Error('This player needs ' + missing.join(', ') + '.')
-    const env = new LiveEnv(snapshot.title, source, snapshot.addresses ?? [], version, optional)
+    const { missing, optional } = compatibility(version, capabilities)
+    if (missing.length) throw new MissingCapabilityError(missing, effectiveProfile)
+    const env = new LiveEnv(snapshot.title, source, snapshot.addresses ?? [], version, optional, effectiveProfile)
     if (typeof document !== 'undefined') document.title = snapshot.title + ' · ' + document.title
     env.sync(snapshot)
     env.unsubscribe = source.events({

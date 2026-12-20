@@ -164,6 +164,33 @@ describe('band', () => {
     expect(readInstrument(bad.env, 'band/bad')).toBeUndefined()
     expect(bad.faults.get('band/bad')).toMatch(/wobble/)
   })
+
+  it('validates voice/rings@1 parameters and degrades optional unsupported voices silently', () => {
+    const { env, scope, faults } = show({
+      'band/rings': '(rings :notes (0 . 2 .) :structure 0.3 :brightness 1.5 :damping -0.2 :position 0.4 :drive 0.25)',
+    })
+    const rings = readInstrument(env, 'band/rings')!
+    expect(faults.size).toBe(0)
+    expect(TRACK_OF.rings).toBe('lyre')
+    const note = noteOf(rings, hitAt(rings, 0, scope())!, SOUND, 0.125, scope())
+    // rings base 60 + F (root 5) = 65; custom parameters clamp to [0, 1].
+    expect(note.midi).toBe(65)
+    expect(note.parameters).toEqual({ structure: 0.3, brightness: 1, damping: 0, position: 0.4 })
+
+    // Optional unsupported voice degrades cleanly to silent stub; undeclared typo still faults.
+    const degradedShow = show({
+      'band/opt': '(future-voice :notes (0 . 2 .) :custom 0.8)',
+      'band/typo': '(not-a-voice :notes (0 .))',
+    })
+    Object.assign(degradedShow.env, { unsupported: ['voice/future-voice@1'] })
+    const opt = readInstrument(degradedShow.env, 'band/opt')!
+    expect(opt.degraded).toBe(true)
+    expect(opt.capability).toBe('voice/future-voice@1')
+    expect(hitAt(opt, 0, degradedShow.scope())).toBeUndefined()
+    expect(readInstrument(degradedShow.env, 'band/typo')).toBeUndefined()
+    expect(degradedShow.faults.has('band/opt')).toBe(false)
+    expect(degradedShow.faults.has('band/typo')).toBe(true)
+  })
 })
 
 describe('song', () => {

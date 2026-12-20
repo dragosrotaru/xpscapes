@@ -1,0 +1,421 @@
+{
+  "schema": "xpscapes-conformance@1",
+  "v": 1,
+  "capability": "voice/rings@1",
+  "alsoCovers": ["layer/rings@1"],
+  "kernel": {
+    "modes": 8,
+    "prng": "splitmix64",
+    "burstSeconds": 0.004,
+    "stiffnessScale": 0.12,
+    "strikeClamp": [0.02, 0.98],
+    "tauBaseSeconds": {
+      "min": 0.06,
+      "ratio": 36
+    },
+    "gainScale": 1.6,
+    "maxFundamentalRatio": 0.4,
+    "nyquistRatio": 0.45,
+    "fftWindow": "periodic-hann",
+    "maxFftSize": 4096
+  },
+  "syntax": [
+    {
+      "name": "voice-rings-defaults",
+      "capability": "voice/rings@1",
+      "source": "(rings :notes (0 . 2 .))",
+      "valid": true
+    },
+    {
+      "name": "voice-rings-full-params",
+      "capability": "voice/rings@1",
+      "source": "(rings :notes (0 2 4) :structure 0.25 :brightness 0.6 :damping 0.5 :position 0.5 :tone 0.5 :decay 0.5 :drive 0.2 :level 0.8)",
+      "valid": true
+    },
+    {
+      "name": "voice-rings-reactive-expr",
+      "capability": "voice/rings@1",
+      "source": "(rings :notes (0 . 4 .) :structure (+ 0.1 (* 0.4 kick)) :brightness control/light)",
+      "valid": true
+    },
+    {
+      "name": "voice-rings-unknown-option",
+      "capability": "voice/rings@1",
+      "source": "(rings :notes (0 .) :wobble 2)",
+      "valid": false,
+      "code": "UNKNOWN_OPTION"
+    },
+    {
+      "name": "voice-rings-structure-above-max",
+      "capability": "voice/rings@1",
+      "source": "(rings :notes (0 .) :structure 1.5)",
+      "valid": false,
+      "code": "BOUNDS_VIOLATION"
+    },
+    {
+      "name": "voice-rings-damping-below-min",
+      "capability": "voice/rings@1",
+      "source": "(rings :notes (0 .) :damping -0.1)",
+      "valid": false,
+      "code": "BOUNDS_VIOLATION"
+    },
+    {
+      "name": "voice-rings-unexpected-positional",
+      "capability": "voice/rings@1",
+      "source": "(rings 0.5 :notes (0 .))",
+      "valid": false,
+      "code": "ARITY_MISMATCH"
+    },
+    {
+      "name": "voice-rings-text-param",
+      "capability": "voice/rings@1",
+      "source": "(rings :notes (0 .) :position \"mid\")",
+      "valid": false,
+      "code": "TYPE_MISMATCH"
+    },
+    {
+      "name": "layer-rings-defaults",
+      "capability": "layer/rings@1",
+      "source": "(rings)",
+      "valid": true
+    },
+    {
+      "name": "layer-rings-params",
+      "capability": "layer/rings@1",
+      "source": "(rings :speed 0.75 :glow 1.2)",
+      "valid": true
+    },
+    {
+      "name": "layer-rings-unknown-option",
+      "capability": "layer/rings@1",
+      "source": "(rings :foo 1)",
+      "valid": false,
+      "code": "UNKNOWN_OPTION"
+    },
+    {
+      "name": "layer-rings-unexpected-positional",
+      "capability": "layer/rings@1",
+      "source": "(rings 0.5)",
+      "valid": false,
+      "code": "ARITY_MISMATCH"
+    }
+  ],
+  "numeric": [
+    {
+      "name": "splitmix64-rings-v1",
+      "seed": "0x52494e47535f5631",
+      "u64": ["0x7fe02fe630f0eb4a", "0xda761f8ae070e2a4", "0x03511bfbb8d2011b", "0x85c3c4a391ea8f7a"],
+      "bipolar": [-0.0009708524722717993, 0.7067298343762394, -0.9740872403038878, 0.04503686892333669],
+      "absTol": 1e-12
+    },
+    {
+      "name": "splitmix64-seed-one",
+      "seed": "0x0000000000000001",
+      "u64": ["0x910a2dec89025cc1", "0xbeeb8da1658eec67", "0xf893a2eefb32555e", "0x71c18690ee42c90b"],
+      "bipolar": [0.1331231503445618, 0.49156351452540226, 0.9420055071735924, -0.11128156588845584],
+      "absTol": 1e-12
+    }
+  ],
+  "audio": [
+    {
+      "name": "harmonic-bell",
+      "description": "Pure harmonic bell at A4 (440 Hz) with long decay and off-center strike.",
+      "params": {
+        "freqHz": 440,
+        "sampleRate": 48000,
+        "frames": 8192,
+        "velocity": 0.85,
+        "seed": "0x52494e47535f5631",
+        "structure": 0,
+        "brightness": 0.65,
+        "damping": 0.85,
+        "position": 0.35,
+        "drive": 0
+      },
+      "expected": {
+        "frames": 8192,
+        "rms": 0.09126317935212515,
+        "peak": 0.2585458616845505,
+        "zeroCrossings": 450,
+        "spectralCentroidHz": 1335.9074237653845,
+        "checkpoints": [
+          {
+            "index": 0,
+            "value": 0.002504584375268536
+          },
+          {
+            "index": 16,
+            "value": 0.07025829437881455
+          },
+          {
+            "index": 64,
+            "value": -0.10502656010359795
+          },
+          {
+            "index": 256,
+            "value": -0.018329627745672674
+          },
+          {
+            "index": 1024,
+            "value": -0.11693386135525456
+          },
+          {
+            "index": 4096,
+            "value": -0.0456790807524364
+          },
+          {
+            "index": 8191,
+            "value": 0.08398635115771504
+          }
+        ]
+      },
+      "tolerances": {
+        "sampleAbsTol": 1e-9,
+        "rmsAbsTol": 1e-9,
+        "peakAbsTol": 1e-9,
+        "centroidAbsTolHz": 0.001,
+        "zeroCrossingsAbsTol": 0
+      }
+    },
+    {
+      "name": "inharmonic-metallic-plate",
+      "description": "Stiff inharmonic metallic plate at E4 with high brightness, edge strike, and subtle drive.",
+      "params": {
+        "freqHz": 329.6275569128699,
+        "sampleRate": 48000,
+        "frames": 8192,
+        "velocity": 0.9,
+        "seed": "0x123456789abcdef0",
+        "structure": 0.85,
+        "brightness": 0.92,
+        "damping": 0.7,
+        "position": 0.18,
+        "drive": 0.15
+      },
+      "expected": {
+        "frames": 8192,
+        "rms": 0.26448155046099087,
+        "peak": 0.749131530768244,
+        "zeroCrossings": 419,
+        "spectralCentroidHz": 2013.964678321394,
+        "checkpoints": [
+          {
+            "index": 0,
+            "value": 0.006594710307807117
+          },
+          {
+            "index": 16,
+            "value": -0.5015455844507816
+          },
+          {
+            "index": 64,
+            "value": -0.19105607485237944
+          },
+          {
+            "index": 256,
+            "value": 0.555844182123357
+          },
+          {
+            "index": 1024,
+            "value": -0.014317635608131294
+          },
+          {
+            "index": 4096,
+            "value": -0.08367979590579953
+          },
+          {
+            "index": 8191,
+            "value": -0.3623010597780207
+          }
+        ]
+      },
+      "tolerances": {
+        "sampleAbsTol": 1e-9,
+        "rmsAbsTol": 1e-9,
+        "peakAbsTol": 1e-9,
+        "centroidAbsTolHz": 0.001,
+        "zeroCrossingsAbsTol": 0
+      }
+    },
+    {
+      "name": "damped-pluck",
+      "description": "Short, warm center-struck pluck at G3 (196 Hz) suppressing even harmonics.",
+      "params": {
+        "freqHz": 196,
+        "sampleRate": 48000,
+        "frames": 8192,
+        "velocity": 0.8,
+        "seed": "0x0fedcba987654321",
+        "structure": 0.15,
+        "brightness": 0.35,
+        "damping": 0.1,
+        "position": 0.5,
+        "drive": 0
+      },
+      "expected": {
+        "frames": 8192,
+        "rms": 0.0372801328719457,
+        "peak": 0.15393800313898656,
+        "zeroCrossings": 68,
+        "spectralCentroidHz": 297.1679474840552,
+        "checkpoints": [
+          {
+            "index": 0,
+            "value": 0.00038644764812245484
+          },
+          {
+            "index": 16,
+            "value": 0.001631751214501635
+          },
+          {
+            "index": 64,
+            "value": 0.09142429183800561
+          },
+          {
+            "index": 256,
+            "value": -0.004600633625508869
+          },
+          {
+            "index": 1024,
+            "value": 0.05285634569760757
+          },
+          {
+            "index": 4096,
+            "value": -0.034878072957193834
+          },
+          {
+            "index": 8191,
+            "value": 0.00852358009508033
+          }
+        ]
+      },
+      "tolerances": {
+        "sampleAbsTol": 1e-9,
+        "rmsAbsTol": 1e-9,
+        "peakAbsTol": 1e-9,
+        "centroidAbsTolHz": 0.001,
+        "zeroCrossingsAbsTol": 0
+      }
+    },
+    {
+      "name": "edge-clamp-low",
+      "description": "Out-of-range low parameters clamped safely to lower bounds and bridge strike.",
+      "params": {
+        "freqHz": 10,
+        "sampleRate": 48000,
+        "frames": 8192,
+        "velocity": 0.5,
+        "seed": "0x0000000000000001",
+        "structure": -0.5,
+        "brightness": -1,
+        "damping": -0.25,
+        "position": 0,
+        "drive": -0.5
+      },
+      "expected": {
+        "frames": 8192,
+        "rms": 0.0033990744013674707,
+        "peak": 0.015295581410330654,
+        "zeroCrossings": 6,
+        "spectralCentroidHz": 24.50308160239219,
+        "checkpoints": [
+          {
+            "index": 0,
+            "value": 0.000007105701965865245
+          },
+          {
+            "index": 16,
+            "value": 0.00223425156312364
+          },
+          {
+            "index": 64,
+            "value": 0.009825778499739542
+          },
+          {
+            "index": 256,
+            "value": 0.010939643004377393
+          },
+          {
+            "index": 1024,
+            "value": 0.001799669919813814
+          },
+          {
+            "index": 4096,
+            "value": -0.001990292048192313
+          },
+          {
+            "index": 8191,
+            "value": 0.0002861635826031145
+          }
+        ]
+      },
+      "tolerances": {
+        "sampleAbsTol": 1e-9,
+        "rmsAbsTol": 1e-9,
+        "peakAbsTol": 1e-9,
+        "centroidAbsTolHz": 0.001,
+        "zeroCrossingsAbsTol": 0
+      }
+    },
+    {
+      "name": "edge-clamp-high",
+      "description": "Out-of-range high parameters clamped safely with Nyquist guard and saturation.",
+      "params": {
+        "freqHz": 50000,
+        "sampleRate": 48000,
+        "frames": 8192,
+        "velocity": 2.5,
+        "seed": "0xffffffffffffffff",
+        "structure": 2,
+        "brightness": 1.8,
+        "damping": 1.5,
+        "position": 1,
+        "drive": 1.5
+      },
+      "expected": {
+        "frames": 8192,
+        "rms": 0.10152050983033777,
+        "peak": 0.15337294764656545,
+        "zeroCrossings": 6553,
+        "spectralCentroidHz": 19182.333058075918,
+        "checkpoints": [
+          {
+            "index": 0,
+            "value": 0.016970989628983628
+          },
+          {
+            "index": 16,
+            "value": -0.03225870913898462
+          },
+          {
+            "index": 64,
+            "value": -0.151508926111963
+          },
+          {
+            "index": 256,
+            "value": -0.014174687790659526
+          },
+          {
+            "index": 1024,
+            "value": -0.14422770387160344
+          },
+          {
+            "index": 4096,
+            "value": -0.013659367758566892
+          },
+          {
+            "index": 8191,
+            "value": -0.013130447435784766
+          }
+        ]
+      },
+      "tolerances": {
+        "sampleAbsTol": 1e-9,
+        "rmsAbsTol": 1e-9,
+        "peakAbsTol": 1e-9,
+        "centroidAbsTolHz": 0.001,
+        "zeroCrossingsAbsTol": 0
+      }
+    }
+  ]
+}

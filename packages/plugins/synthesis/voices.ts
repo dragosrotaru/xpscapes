@@ -4,6 +4,7 @@
  */
 
 import type { Voice, VoiceSpec, Kit } from '../../scape-core/src/modules/scape/_domain/plugins.ts'
+import { ringsVoiceSpec } from './rings-voice.ts'
 
 const hz = (midi: number): number => 440 * 2 ** ((midi - 69) / 12)
 const finite = (value: number, fallback: number): number => (Number.isFinite(value) ? value : fallback)
@@ -1003,6 +1004,7 @@ export const voices: Record<string, VoiceSpec> = {
   snare: { play: snare, controls: ['tone', 'decay'] },
   sweep: { play: sweep, controls: ['tone', 'res', 'bars', 'down'] },
   impact: { play: impact, controls: ['decay'] },
+  rings: ringsVoiceSpec,
 }
 
 /** Stops each acid line. The engine calls it when the music stops. */

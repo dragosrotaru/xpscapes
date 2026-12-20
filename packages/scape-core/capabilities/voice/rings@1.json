@@ -1,0 +1,71 @@
+{
+  "v": 1,
+  "id": "voice/rings@1",
+  "domain": "voice",
+  "name": "rings",
+  "major": 1,
+  "profiles": ["full", "audio-only"],
+  "syntax": {
+    "head": "rings",
+    "positional": [],
+    "named": [
+      {
+        "key": "brightness",
+        "kind": "number",
+        "default": 0.6,
+        "min": 0,
+        "max": 1,
+        "step": 0.001,
+        "unit": "0..1",
+        "rate": "control",
+        "clamp": "both"
+      },
+      {
+        "key": "damping",
+        "kind": "number",
+        "default": 0.5,
+        "min": 0,
+        "max": 1,
+        "step": 0.001,
+        "unit": "0..1",
+        "rate": "control",
+        "clamp": "both"
+      },
+      {
+        "key": "position",
+        "kind": "number",
+        "default": 0.5,
+        "min": 0,
+        "max": 1,
+        "step": 0.001,
+        "unit": "0..1",
+        "rate": "control",
+        "clamp": "both"
+      },
+      {
+        "key": "structure",
+        "kind": "number",
+        "default": 0.25,
+        "min": 0,
+        "max": 1,
+        "step": 0.001,
+        "unit": "0..1",
+        "rate": "control",
+        "clamp": "both"
+      }
+    ]
+  },
+  "voice": {
+    "base": 60,
+    "track": "lyre",
+    "standardControls": ["tone", "decay", "drive"],
+    "polyphony": "poly"
+  },
+  "fallback": {
+    "mode": "silence"
+  },
+  "conformance": {
+    "vectorPath": "conformance/capabilities/rings-v1.json",
+    "vectorSha256": "b348071f2ff028f4293d7de9db5135c05ef99e0b4c5564bd2e78a8c677717a79"
+  }
+}
