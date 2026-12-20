@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   ensurePrivateDir,
@@ -7,21 +7,13 @@ import {
   writePrivateBytesAtomic,
   writePrivateJsonAtomic,
 } from '../../../lib/store.ts'
-import type { NodeRegistryDocument } from '../_domain/registry.ts'
 
-export type StoredSignedRegistry = {
-  readonly releaseId: string
-  readonly releaseSequence: number
-  readonly manifest: string
-  readonly policyId: string
-  readonly registry: NodeRegistryDocument
-  readonly importedAt: string
-}
+const MAX_NODES_STATE_BYTES = 2 * 1024 * 1024
+const EXACT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 export type StoredNodesState = {
   readonly version: 1
   readonly personalNodes: readonly string[]
-  readonly signedRegistry: StoredSignedRegistry | null
   readonly updatedAt: string
 }
 
@@ -32,10 +24,12 @@ export type CachedExpressionMeta = {
 }
 
 export class NodesRepo {
+  readonly homeDir: string
   private readonly statePath: string
   readonly cacheDir: string
 
   constructor(homeDir: string) {
+    this.homeDir = homeDir
     const dir = join(homeDir, 'nodes')
     ensurePrivateDir(dir)
     this.statePath = join(dir, 'state.json')
@@ -44,18 +38,47 @@ export class NodesRepo {
   }
 
   readState(): StoredNodesState {
-    return (
-      readJsonIfExists<StoredNodesState>(this.statePath) ?? {
-        version: 1,
-        personalNodes: [],
-        signedRegistry: null,
-        updatedAt: new Date(0).toISOString(),
+    let info
+    try {
+      info = lstatSync(this.statePath)
+    } catch (error) {
+      if (typeof error === 'object' && error !== null && (error as NodeJS.ErrnoException).code === 'ENOENT') {
+        return {
+          version: 1,
+          personalNodes: [],
+          updatedAt: new Date(0).toISOString(),
+        }
       }
-    )
+      throw error
+    }
+    if (!info.isFile() || info.size > MAX_NODES_STATE_BYTES) {
+      throw new Error('Cannot read saved nodes state file.')
+    }
+    const rawBytes = readFileSync(this.statePath)
+    if (rawBytes.byteLength > MAX_NODES_STATE_BYTES) {
+      throw new Error('Saved nodes state file exceeds 2 MiB.')
+    }
+    const parsed = JSON.parse(EXACT_UTF8.decode(rawBytes)) as {
+      personalNodes?: unknown
+      updatedAt?: unknown
+    }
+    const personalNodes = Array.isArray(parsed?.personalNodes)
+      ? parsed.personalNodes.filter((item): item is string => typeof item === 'string')
+      : []
+    const updatedAt = typeof parsed?.updatedAt === 'string' ? parsed.updatedAt : new Date(0).toISOString()
+    return {
+      version: 1,
+      personalNodes,
+      updatedAt,
+    }
   }
 
   saveState(state: StoredNodesState): void {
-    writePrivateJsonAtomic(this.statePath, state)
+    writePrivateJsonAtomic(this.statePath, {
+      version: 1,
+      personalNodes: [...state.personalNodes],
+      updatedAt: state.updatedAt,
+    })
   }
 
   private cachePaths(hex: string): { metaPath: string; pkgPath: string } {

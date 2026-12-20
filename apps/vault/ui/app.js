@@ -2100,13 +2100,21 @@ async function refreshNodes() {
   const data = await api('/api/nodes')
   const box = document.getElementById('nodes-status-box')
   if (box) {
-    const regLine =
-      data.registryStatus === 'active'
-        ? `Signed Registry active (seq ${data.signedRegistry.releaseSequence}, expires ${data.signedRegistry.registry.expires})`
-        : data.registryStatus === 'expired'
-          ? `Signed Registry EXPIRED: ${data.registryReason}`
-          : 'No signed Node Registry imported yet (using personal servers).'
-    box.textContent = `${regLine} · Active pool: ${data.activeNodes.length} server(s) · Hedged Parallel K=${data.failoverPolicy.fanoutK} (${data.failoverPolicy.hedgeDelayMs}ms hedge)`
+    let regLine = 'No signed Node Registry imported yet (using personal servers).'
+    if (data.registryStatus === 'active' && data.signedRegistry) {
+      const deadline =
+        data.registryEffectiveExpires ?? data.signedRegistry.effectiveExpires ?? data.signedRegistry.registry.expires
+      regLine = `Signed Registry active (seq ${data.signedRegistry.releaseSequence}, usable until ${deadline})`
+    } else if (data.registryStatus === 'expired') {
+      const code = data.registryCode ? ` [${data.registryCode}]` : ''
+      const ended = data.registryExpiry?.expiredAt ? ` (ended ${data.registryExpiry.expiredAt})` : ''
+      regLine = `Signed Registry EXPIRED${code}${ended}: ${data.registryReason}`
+    } else if (data.registryStatus === 'unverified') {
+      const code = data.registryCode ? ` [${data.registryCode}]` : ''
+      regLine = `Signed Registry unavailable${code}: ${data.registryReason}`
+    }
+    const policy = data.failoverPolicy ?? { fanoutK: 3, hedgeDelayMs: 300 }
+    box.textContent = `${regLine} · Active pool: ${(data.activeNodes ?? []).length} server(s) · Hedged Parallel K=${policy.fanoutK} (${policy.hedgeDelayMs}ms hedge)`
   }
   const form = document.getElementById('personal-nodes-form')
   if (form) {

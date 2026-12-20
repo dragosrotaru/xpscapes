@@ -9,6 +9,7 @@ import {
   applyCompanionHeaders,
   applyOfflineViewerHeaders,
   readVaultJsonBody,
+  ScopeVerificationError,
   sendVaultJson,
   VaultHttpError,
   verifyCompanionRequest,
@@ -28,7 +29,7 @@ import { ContactsService } from './modules/contacts/_services/contacts-service.t
 import type { WireLogEntry } from './modules/identity/_domain/identity.ts'
 import { IdentityRepo } from './modules/identity/_repo/identity-repo.ts'
 import { IdentityService } from './modules/identity/_services/identity-service.ts'
-import type { OwnerPolicy, ReleaseSignature } from '@xpscapes/protocol/release'
+import type { ReleaseSignature } from '@xpscapes/protocol/release'
 import { InboxRepo, type StoredOffer } from './modules/inbox/_repo/inbox-repo.ts'
 import { InboxService } from './modules/inbox/_services/inbox-service.ts'
 import { NodesRepo } from './modules/nodes/_repo/nodes-repo.ts'
@@ -51,6 +52,11 @@ export type VaultAppOptions = {
   readonly scryptN?: number
   readonly launchSecret?: string
   readonly uiDir?: string
+  /**
+   * Injectable root bootstrap hex strictly for automated tests.
+   * Defaults to `ROOT_BOOTSTRAP` from `@xpscapes/protocol/scope` and is never read from any HTTP request.
+   */
+  readonly rootBootstrapHex?: string | null
 }
 
 export type RunningVaultApp = {
@@ -108,7 +114,10 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
   const inboxRepo = new InboxRepo(homeDir)
   const inboxService = new InboxService({ repo: inboxRepo, contacts: contactsRepo })
   const checkpointsRepo = new CheckpointsRepo(homeDir)
-  const scapesService = new ScapesService(checkpointsRepo)
+  const scapesService = new ScapesService(
+    checkpointsRepo,
+    options.rootBootstrapHex !== undefined ? { rootBootstrapHex: options.rootBootstrapHex } : {},
+  )
   const scapesPublishService = new ScapesPublishService({
     homeDir,
     identity: identityService,
@@ -116,7 +125,11 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
     signer,
   })
   const nodesRepo = new NodesRepo(homeDir)
-  const nodesService = new NodesService({ repo: nodesRepo })
+  const nodesService = new NodesService({
+    repo: nodesRepo,
+    checkpoints: checkpointsRepo,
+    ...(options.rootBootstrapHex !== undefined ? { rootBootstrapHex: options.rootBootstrapHex } : {}),
+  })
   const vaultRepo = new LocalVaultRepo(homeDir)
   const vaultService = new LocalVaultService({
     repo: vaultRepo,
@@ -556,29 +569,56 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
 
     // Multi-node pool, signed Node Registry, and Hedged Parallel K=3 failover
     if (req.method === 'GET' && pathname === '/api/nodes') {
-      sendVaultJson(res, 200, nodesService.status())
+      sendVaultJson(res, 200, await nodesService.status())
       return
     }
     if (req.method === 'POST' && pathname === '/api/nodes/personal') {
       const body = await readVaultJsonBody(req)
       const urls = Array.isArray(body.urls) ? body.urls.map(String) : []
-      sendVaultJson(res, 200, nodesService.setPersonalNodes(urls))
+      sendVaultJson(res, 200, await nodesService.setPersonalNodes(urls))
       return
     }
     if (req.method === 'POST' && pathname === '/api/nodes/registry') {
-      const body = await readVaultJsonBody(req)
-      const proof = body.proof as { bytes?: string; signatures?: ReleaseSignature[] } | undefined
-      const trust = body.trust as { policy?: OwnerPolicy; logs?: WireLogEntry[][] } | undefined
-      if (!proof?.bytes || !Array.isArray(proof.signatures) || !trust?.policy || !Array.isArray(trust.logs)) {
+      // Never read root, bootstrap, policy, or trust from the HTTP request body.
+      const body = await readVaultJsonBody(req, 4 * 1024 * 1024)
+      if (body.evidence !== undefined && typeof body.evidence !== 'string') {
+        throw new VaultHttpError(400, 'evidence must be a JSON string.')
+      }
+      const evidence = typeof body.evidence === 'string' ? body.evidence : undefined
+      const hasRelease = body.packageBase64 !== undefined || body.proof !== undefined
+      if (!hasRelease && evidence !== undefined) {
+        const status = await nodesService.refreshRegistryEvidence(evidence)
+        sendVaultJson(res, 200, status)
+        return
+      }
+      const proof = body.proof as { bytes?: unknown; signatures?: unknown } | undefined
+      if (
+        typeof body.packageBase64 !== 'string' ||
+        !body.packageBase64.length ||
+        !proof ||
+        typeof proof !== 'object' ||
+        Array.isArray(proof) ||
+        typeof proof.bytes !== 'string' ||
+        !proof.bytes.length ||
+        !Array.isArray(proof.signatures)
+      ) {
         throw new VaultHttpError(
           400,
-          'Provide { packageBase64, proof: { bytes, signatures }, trust: { policy, logs } }.',
+          'Provide { packageBase64, proof: { bytes, signatures }, evidence? } or { evidence }.',
         )
       }
+      let later: string[] | undefined
+      if (body.later !== undefined) {
+        if (!Array.isArray(body.later) || !body.later.every((item) => typeof item === 'string')) {
+          throw new VaultHttpError(400, 'later must be an array of proof JSON strings.')
+        }
+        later = body.later
+      }
       const status = await nodesService.importSignedRegistryRelease({
-        packageBase64: String(body.packageBase64 ?? ''),
-        proof: { bytes: proof.bytes, signatures: proof.signatures },
-        trust: { policy: trust.policy, logs: trust.logs },
+        packageBase64: body.packageBase64,
+        proof: { bytes: proof.bytes, signatures: proof.signatures as ReleaseSignature[] },
+        ...(evidence !== undefined ? { evidence } : {}),
+        ...(later !== undefined ? { later } : {}),
       })
       sendVaultJson(res, 201, status)
       return
@@ -730,6 +770,8 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
         throw new VaultHttpError(400, 'Accept must be true or false.')
       if (body.first !== undefined && typeof body.first !== 'string')
         throw new VaultHttpError(400, 'Invalid first policy.')
+      if (body.evidence !== undefined && typeof body.evidence !== 'string')
+        throw new VaultHttpError(400, 'evidence must be a JSON string.')
       const input = {
         first: body.first,
         expected: body.expected,
@@ -737,6 +779,7 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
         proofUrl: String(body.proofUrl ?? ''),
         trustUrl: String(body.trustUrl ?? ''),
         accept: body.accept,
+        ...(body.evidence !== undefined ? { evidence: body.evidence } : {}),
         ...(laterProofUrls !== undefined ? { laterProofUrls } : {}),
         ...(laterProofs !== undefined ? { laterProofs } : {}),
       }
@@ -771,12 +814,16 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
       if (body.first !== undefined && typeof body.first !== 'string') {
         throw new VaultHttpError(400, 'Invalid first policy.')
       }
+      if (body.evidence !== undefined && typeof body.evidence !== 'string') {
+        throw new VaultHttpError(400, 'evidence must be a JSON string.')
+      }
       const result = await scapesService.fetchVerifiedForPlay({
         first: body.first,
         expected: body.expected,
         scapeUrl: String(body.scapeUrl ?? ''),
         proofUrl: String(body.proofUrl ?? ''),
         trustUrl: String(body.trustUrl ?? ''),
+        ...(body.evidence !== undefined ? { evidence: body.evidence } : {}),
         ...(laterProofUrls !== undefined ? { laterProofUrls } : {}),
         ...(laterProofs !== undefined ? { laterProofs } : {}),
       })
@@ -935,6 +982,17 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
         sendVaultJson(res, error.status, {
           error: error.message,
           ...(error instanceof OwnershipProblem ? { review: error.review } : {}),
+          ...(error instanceof ScopeVerificationError
+            ? {
+                code: error.code,
+                status: error.checkStatus,
+                ...(error.expiry ? { expiry: error.expiry } : {}),
+                ...(error.need ? { need: error.need } : {}),
+                ...(error.ids ? { ids: error.ids } : {}),
+                ...(error.reset !== undefined ? { reset: error.reset } : {}),
+                ...(error.evidenceRefused ? { evidenceRefused: error.evidenceRefused } : {}),
+              }
+            : {}),
         })
         return
       }

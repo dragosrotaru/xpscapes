@@ -8,9 +8,21 @@ import { keyLine, verifyLog, type Signed } from '@xpscapes/protocol/keylog'
 import { policyId } from '@xpscapes/protocol/policy'
 import { encodeRecord } from '@xpscapes/protocol/record'
 import { encodeRelease, RELEASE_NAMESPACE, type OwnerPolicy } from '@xpscapes/protocol/release'
+import { folderName } from '@xpscapes/protocol/scope'
+import {
+  anchorAll,
+  bootstrap as makeRootBootstrap,
+  grant as makeScopeGrant,
+  head as makeScopeHead,
+  headScope,
+  person as makeScopePerson,
+  rootPolicy,
+  rootRef,
+} from '@xpscapes/protocol/scope/testing'
 import { readWorkTree } from '@xpscapes/protocol/tree-git'
 import { inception, testKey } from '@xpscapes/protocol/testing'
 import { pack } from '@xpscapes/scape-core/package'
+import { evidenceToJson, OFFICIAL_REGISTRY_BRANCH, OFFICIAL_REGISTRY_PROJECT } from '@xpscapes/scape-core/proof'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 
 vi.setConfig({ testTimeout: 30_000 })
@@ -20,7 +32,9 @@ import { REPO_CREATE_NAMESPACE } from '../../node/src/modules/repos/_domain/poli
 import { startVaultApp, type RunningVaultApp } from './app.ts'
 
 const encodeB64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64')
+const encodeHex = (bytes: Uint8Array) => Buffer.from(bytes).toString('hex')
 const toWire = (log: readonly Signed[]) => log.map((e) => ({ bytes: encodeB64(e.bytes), signatures: e.signatures }))
+const scopeIso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z')
 
 function runGit(cwd: string, args: string[]): Promise<{ status: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
@@ -72,7 +86,21 @@ describe('Vault Signed Node Registry, Ed25519 nodeKey probe, Hedged Parallel K=3
     const imposter = await startNode({ dataDir: join(workDir, 'imp'), host: '127.0.0.1', port: 0 })
     cleanupNodes.push(node1, node2, imposter)
 
-    vault = await startVaultApp({ homeDir: join(workDir, 'vault-home'), host: '127.0.0.1', port: 0, scryptN: 1024 })
+    // Create a real scoped root and head signer for the official registry scope.
+    const rootOwner = await makeScopePerson('failover-root-owner')
+    const headSigner = await makeScopePerson('failover-head-signer')
+    const rootFirst = await rootPolicy([rootOwner], 1, [headSigner], 1)
+    const root = rootRef(rootFirst, 'xpscapes', 'root')
+    const boot = await makeRootBootstrap(rootFirst, [rootOwner, headSigner], 'xpscapes', 'root')
+    const rootBootstrapHex = encodeHex(boot.bytes)
+
+    vault = await startVaultApp({
+      homeDir: join(workDir, 'vault-home'),
+      host: '127.0.0.1',
+      port: 0,
+      scryptN: 1024,
+      rootBootstrapHex,
+    })
 
     // Create signed author + registry delegate identity
     const aliceSk = testKey('sk-ed25519')
@@ -209,9 +237,14 @@ describe('Vault Signed Node Registry, Ed25519 nodeKey probe, Hedged Parallel K=3
 
     expect((await node2.syncFromPeer(node1.url, 'aurora-k3')).syncedReleases).toBe(1)
 
-    // Build and import a real cryptographically signed Node Registry `.scape` release into Vault!
+    // Build and import a real cryptographically signed scoped Node Registry `.scape` release into Vault.
     const now = new Date()
-    const future = new Date(now.getTime() + 90 * 86_400_000).toISOString()
+    const future = scopeIso(now.getTime() + 90 * 86_400_000)
+    const headExpiry = scopeIso(now.getTime() + 14 * 86_400_000)
+    const grantExpiry = scopeIso(now.getTime() + 180 * 86_400_000)
+    const opStmt1 = 'stmt1:' + '1'.repeat(64)
+    const opStmt2 = 'stmt1:' + '2'.repeat(64)
+    const opStmt3 = 'stmt1:' + '3'.repeat(64)
     const regPkg = await pack(
       new Map([
         ['scape.pal', enc.encode('(scape "Seed Registry" :language 2)\n')],
@@ -229,6 +262,7 @@ describe('Vault Signed Node Registry, Ed25519 nodeKey probe, Hedged Parallel K=3
                   nodeKey: node1.nodeKey,
                   originHint: node1.origin,
                   operator: va.state.person,
+                  operatorStatement: opStmt1,
                   roles: ['seed', 'mirror'],
                   region: 'us-east',
                   since: now.toISOString(),
@@ -238,6 +272,7 @@ describe('Vault Signed Node Registry, Ed25519 nodeKey probe, Hedged Parallel K=3
                   nodeKey: 'nodekey1:' + 'e'.repeat(64), // WRONG pinned nodeKey for imposter!
                   originHint: imposter.origin,
                   operator: 'keylog1:' + '2'.repeat(64),
+                  operatorStatement: opStmt2,
                   roles: ['mirror'],
                   region: 'eu-west',
                   since: now.toISOString(),
@@ -247,6 +282,7 @@ describe('Vault Signed Node Registry, Ed25519 nodeKey probe, Hedged Parallel K=3
                   nodeKey: node2.nodeKey,
                   originHint: node2.origin,
                   operator: 'keylog1:' + '3'.repeat(64),
+                  operatorStatement: opStmt3,
                   roles: ['mirror'],
                   region: 'ca-central',
                   since: now.toISOString(),
@@ -258,11 +294,37 @@ describe('Vault Signed Node Registry, Ed25519 nodeKey probe, Hedged Parallel K=3
         ],
       ]),
     )
+    const regGrant = await makeScopeGrant({
+      root,
+      delegate: policy,
+      previous: null,
+      project: OFFICIAL_REGISTRY_PROJECT,
+      branch: OFFICIAL_REGISTRY_BRANCH,
+      expires: grantExpiry,
+    })
+    await anchorAll(rootOwner, [regGrant])
+    const regHead = await makeScopeHead({
+      root,
+      by: [headSigner],
+      scopes: [headScope(regGrant)],
+      expires: headExpiry,
+    })
+    const evidence = evidenceToJson({
+      v: 1,
+      kind: 'xpscapes-scope-evidence',
+      root,
+      project: OFFICIAL_REGISTRY_PROJECT,
+      branch: OFFICIAL_REGISTRY_BRANCH,
+      records: [regGrant.bytes],
+      heads: [regHead.file],
+      logs: [rootOwner.snap(), headSigner.snap(), [...aliceLog]],
+      later: [],
+    })
     const regRelBytes = encodeRelease({
       v: 1,
       kind: 'release',
-      project: 'registry:nodes',
-      branch: 'main',
+      project: OFFICIAL_REGISTRY_PROJECT,
+      branch: OFFICIAL_REGISTRY_BRANCH,
       commit: { algorithm: 'sha1', id: 'b'.repeat(40) },
       manifest: regPkg.id,
       previous: null,
@@ -271,9 +333,23 @@ describe('Vault Signed Node Registry, Ed25519 nodeKey probe, Hedged Parallel K=3
       signers: [{ person: va.state.person, keylog: va.state.head }],
     })
 
-    // Forged signature MUST be refused (403)!
+    // Forged signature MUST be refused (403 invalid for forged sig under known key; 422 cannot-verify for unknown key),
+    // even if the body supplies an attacker trust.policy!
     const rogue = testKey('sk-ed25519')
     const forgedImport = await authedPost(vault, '/api/nodes/registry', {
+      packageBase64: encodeB64(regPkg.data),
+      proof: {
+        bytes: encodeB64(regRelBytes),
+        signatures: [
+          { person: va.state.person, key: aliceSk.publicKey, signature: rogue.sign(regRelBytes, RELEASE_NAMESPACE) },
+        ],
+      },
+      evidence,
+      trust: { policy, logs: [toWire(aliceLog)] },
+    })
+    expect(forgedImport.status).toBe(403)
+
+    const unknownKeyImport = await authedPost(vault, '/api/nodes/registry', {
       packageBase64: encodeB64(regPkg.data),
       proof: {
         bytes: encodeB64(regRelBytes),
@@ -281,11 +357,12 @@ describe('Vault Signed Node Registry, Ed25519 nodeKey probe, Hedged Parallel K=3
           { person: va.state.person, key: rogue.publicKey, signature: rogue.sign(regRelBytes, RELEASE_NAMESPACE) },
         ],
       },
+      evidence,
       trust: { policy, logs: [toWire(aliceLog)] },
     })
-    expect(forgedImport.status).toBe(403)
+    expect(unknownKeyImport.status).toBe(422)
 
-    // Valid signed registry release imports cleanly (201)!
+    // Valid signed scoped registry release imports cleanly (201) and persists scope files on disk.
     const validImport = await authedPost(vault, '/api/nodes/registry', {
       packageBase64: encodeB64(regPkg.data),
       proof: {
@@ -294,9 +371,21 @@ describe('Vault Signed Node Registry, Ed25519 nodeKey probe, Hedged Parallel K=3
           { person: va.state.person, key: aliceSk.publicKey, signature: aliceSk.sign(regRelBytes, RELEASE_NAMESPACE) },
         ],
       },
-      trust: { policy, logs: [toWire(aliceLog)] },
+      evidence,
     })
     expect(validImport.status).toBe(201)
+    const regScopeDir = join(
+      vault.homeDir,
+      'releases',
+      folderName(OFFICIAL_REGISTRY_PROJECT),
+      folderName(OFFICIAL_REGISTRY_BRANCH),
+    )
+    expect(existsSync(join(regScopeDir, 'root.json'))).toBe(true)
+    expect(existsSync(join(regScopeDir, 'records.json'))).toBe(true)
+    expect(existsSync(join(regScopeDir, 'heads.json'))).toBe(true)
+    expect(existsSync(join(regScopeDir, 'logs.json'))).toBe(true)
+    expect(existsSync(join(regScopeDir, 'registry-artifact.json'))).toBe(true)
+    expect(existsSync(join(regScopeDir, 'checkpoint.json'))).toBe(true)
 
     // Probe detects Node 1 & Node 2 as verified live, and rejects Imposter's mismatched nodeKey!
     const probeRes = await authedPost(vault, '/api/nodes/probe', {})

@@ -1,17 +1,66 @@
 import { isSelection, matchesSelection, type CatalogSelection } from '@xpscapes/protocol/node/catalog'
-import { downloadArtifacts, MAX_LATER_BYTES } from './artifacts.ts'
-import { readVaultCatalog } from '../../../lib/node-catalog.ts'
-import { MAX_PROOF, MAX_LATER_PROOFS, openRelease, type TrustReading } from '@xpscapes/scape-core/proof'
+import { decodeRecord } from '@xpscapes/protocol/record'
+import {
+  decodeBootstrapHex,
+  loadBootstrap,
+  mayKeep,
+  noRoleText,
+  noRootText,
+  readerOf,
+  roleNameText,
+  roleOf,
+  ROOT_BOOTSTRAP,
+  usableText,
+  type LoadedBootstrap,
+  type RootBootstrap,
+  type RootRef,
+  type ScopeCheck,
+  type ScopeCheckpoint,
+} from '@xpscapes/protocol/scope'
+import {
+  acceptedTrust,
+  evidenceToJson,
+  MAX_LATER_PROOFS,
+  MAX_PROOF,
+  mergeOffer,
+  OFFICIAL_REGISTRY_BRANCH,
+  OFFICIAL_REGISTRY_PROJECT,
+  officialRegistryTrust,
+  openRelease,
+  openScoped,
+  TRUST_NO_ROOT,
+  trustFromJson,
+  trustFromRoot,
+  trustPolicyText,
+  trustRootText,
+  trustToJson,
+  type ScopeHeld,
+  type TrustReading,
+} from '@xpscapes/scape-core/proof'
 import { header } from '@xpscapes/scape-core/scape/header'
-import { normalizeVaultNodeOrigin, validateRemoteArtifactUrl } from '../../../lib/node-url.ts'
+import { readVaultCatalog } from '../../../lib/node-catalog.ts'
 import { fetchVaultNodeJson } from '../../../lib/node-fetch.ts'
-import { VaultHttpError } from '../../../lib/security.ts'
+import { normalizeVaultNodeOrigin, validateRemoteArtifactUrl } from '../../../lib/node-url.ts'
+import { ScopeVerificationError, VaultHttpError } from '../../../lib/security.ts'
 import { encodeB64 } from '../../../lib/store.ts'
+import { httpStatusForScopeCheck } from '../../nodes/_domain/registry.ts'
+import { BranchTrustRepo } from '../_repo/branch-trust-repo.ts'
 import type { CheckpointsRepo } from '../_repo/checkpoints-repo.ts'
-
-import { readResetTrust, resetPreview } from './checkpoint-reset.ts'
+import { ScopeFilesRepo } from '../_repo/scope-files-repo.ts'
+import { downloadArtifacts, MAX_LATER_BYTES } from './artifacts.ts'
 import { branchTrust, OwnershipProblem } from './branch-trust.ts'
+import { readResetTrust, resetPreview } from './checkpoint-reset.ts'
 import { readOwnerRecords } from './owner-records.ts'
+
+const EXACT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+
+export type ScapesServiceOptions = {
+  /**
+   * Injectable root bootstrap hex strictly for automated tests.
+   * Defaults to `ROOT_BOOTSTRAP` from `@xpscapes/protocol/scope` and is never read from any HTTP request.
+   */
+  readonly rootBootstrapHex?: string | null
+}
 
 type RemoteInput = {
   scapeUrl: string
@@ -22,6 +71,16 @@ type RemoteInput = {
   expected?: CatalogSelection
   laterProofUrls?: readonly string[]
   laterProofs?: readonly string[]
+  evidence?: string
+  now?: Date
+}
+
+type ValidatedRemoteUrls = {
+  scapeUrl: string
+  proofUrl: string
+  trustUrl: string
+  validatedLaterUrls?: string[]
+  later?: string[]
 }
 
 const SAFE_PLAY_FILENAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}\.scape$/
@@ -42,6 +101,7 @@ function safePlayFileName(title: string, project: string): string {
 }
 
 function refuse(error: unknown, reading?: TrustReading, logsLeftOut?: string[]): never {
+  if (error instanceof ScopeVerificationError) throw error
   const message =
     error instanceof Error && !(error instanceof SyntaxError)
       ? error.message
@@ -56,11 +116,73 @@ function refuse(error: unknown, reading?: TrustReading, logsLeftOut?: string[]):
   throw new VaultHttpError(409, message)
 }
 
+function isScopedTrustInput(raw: Record<string, unknown>): boolean {
+  const project = typeof raw.project === 'string' ? raw.project : ''
+  return readerOf(project) !== 'plain' || (raw.root !== null && raw.root !== undefined)
+}
+
+function sameRootRef(a: RootRef, b: RootRef): boolean {
+  return a.project === b.project && a.branch === b.branch && a.chain === b.chain
+}
+
+function wireHeadsOf(
+  heads: readonly { bytes: Uint8Array; signatures: readonly { person: string; key: string; signature: string }[] }[],
+) {
+  return heads.map((h) => ({
+    bytes: encodeB64(h.bytes),
+    signatures: h.signatures.map((s) => ({ person: s.person, key: s.key, signature: s.signature })),
+  }))
+}
+
+function wireLogsOf(
+  logs: readonly (readonly { bytes: Uint8Array; signatures: readonly string[] }[])[],
+): { bytes: string; signatures: string[] }[][] {
+  return logs.map((entries) =>
+    entries.map((entry) => ({
+      bytes: encodeB64(entry.bytes),
+      signatures: [...entry.signatures],
+    })),
+  )
+}
+
+function throwScopedFailure(
+  check: Exclude<ScopeCheck, { status: 'verified' }>,
+  project: string,
+  branch: string,
+  root: RootRef,
+  fallbackCheckpoint: ScopeCheckpoint | null,
+  evidenceRefused?: string | null,
+): never {
+  const role = roleOf(project)
+  const expiry =
+    check.status === 'cannot-verify' && check.expiry !== undefined
+      ? check.expiry
+      : role !== null &&
+          (check.code === 'D-EXPIRED' ||
+            check.code === 'D-NO-HEAD' ||
+            check.code === 'D-ENDED' ||
+            check.code === 'D-USABLE')
+        ? { role, project, branch, root, expiredAt: null, checkpoint: fallbackCheckpoint }
+        : undefined
+  throw new ScopeVerificationError(httpStatusForScopeCheck(check), {
+    code: check.code,
+    checkStatus: check.status,
+    reason: check.reason,
+    ...(expiry ? { expiry } : {}),
+    ...(check.status === 'cannot-verify' ? { need: check.need } : {}),
+    ...(check.status === 'conflict' ? { ids: check.ids } : {}),
+    ...('reset' in check && check.reset !== undefined ? { reset: check.reset } : {}),
+    ...(evidenceRefused ? { evidenceRefused } : {}),
+  })
+}
+
 export class ScapesService {
   private readonly checkpoints: CheckpointsRepo
+  readonly rootBootstrapHex: string | null
 
-  constructor(checkpoints: CheckpointsRepo) {
+  constructor(checkpoints: CheckpointsRepo, options: ScapesServiceOptions = {}) {
     this.checkpoints = checkpoints
+    this.rootBootstrapHex = options.rootBootstrapHex === undefined ? ROOT_BOOTSTRAP : options.rootBootstrapHex
   }
 
   listCheckpoints() {
@@ -102,13 +224,15 @@ export class ScapesService {
     }
   }
 
-  private async prepare(input: RemoteInput) {
+  private validateRemoteInput(input: RemoteInput): ValidatedRemoteUrls {
     if (input.first !== undefined && (typeof input.first !== 'string' || !/^policy1:[0-9a-f]{64}$/.test(input.first)))
       throw new VaultHttpError(400, 'Enter the first policy ID starting with policy1:.')
     if (input.expected !== undefined && !isSelection(input.expected))
       throw new VaultHttpError(400, 'Invalid catalog selection.')
     if (input.accept !== undefined && typeof input.accept !== 'boolean')
       throw new VaultHttpError(400, 'Accept must be true or false.')
+    if (input.evidence !== undefined && typeof input.evidence !== 'string')
+      throw new VaultHttpError(400, 'evidence must be a JSON string.')
     const scapeUrl = validateRemoteArtifactUrl(input.scapeUrl)
     const proofUrl = validateRemoteArtifactUrl(input.proofUrl)
     const trustUrl = validateRemoteArtifactUrl(input.trustUrl)
@@ -152,6 +276,12 @@ export class ScapesService {
       })
     }
 
+    return { scapeUrl, proofUrl, trustUrl, validatedLaterUrls, later }
+  }
+
+  private async preparePlain(input: RemoteInput) {
+    const { scapeUrl, proofUrl, trustUrl, validatedLaterUrls, later: inputLater } = this.validateRemoteInput(input)
+    let later = inputLater
     const {
       scapeBytes,
       proofText,
@@ -168,6 +298,348 @@ export class ScapesService {
       return { state, scapeBytes, proofText, later, node }
     } catch (error) {
       refuse(error)
+    }
+  }
+
+  private async openScopedRemote(
+    input: RemoteInput,
+    artifacts: {
+      scapeBytes: Uint8Array<ArrayBuffer>
+      proofText: string
+      trustRaw: Record<string, unknown>
+      later?: string[]
+    },
+    accept: boolean,
+  ) {
+    const { scapeBytes, proofText, trustRaw, later } = artifacts
+    const rawProject = typeof trustRaw.project === 'string' ? trustRaw.project : ''
+    const rawBranch = typeof trustRaw.branch === 'string' ? trustRaw.branch : ''
+    if (input.expected && (rawProject !== input.expected.project || rawBranch !== input.expected.branch)) {
+      throw new VaultHttpError(409, 'The trust file names another project or branch.')
+    }
+    const reader = readerOf(rawProject)
+    if (reader === 'plain') {
+      throw new ScopeVerificationError(403, {
+        code: 'D-ROLE',
+        checkStatus: 'invalid',
+        reason: noRoleText(rawProject),
+      })
+    }
+    if (reader === 'bad') {
+      throw new ScopeVerificationError(403, {
+        code: 'D-ROLE',
+        checkStatus: 'invalid',
+        reason: roleNameText(rawProject),
+      })
+    }
+    if (this.rootBootstrapHex === null) {
+      throw new ScopeVerificationError(422, {
+        code: 'D-NO-ROOT',
+        checkStatus: 'cannot-verify',
+        reason: noRootText(rawProject),
+        need: [],
+      })
+    }
+
+    let rawBootBytes: Uint8Array
+    let loaded: LoadedBootstrap
+    try {
+      rawBootBytes = decodeBootstrapHex(this.rootBootstrapHex)
+      loaded = await loadBootstrap(rawBootBytes)
+    } catch (error) {
+      throw new ScopeVerificationError(403, {
+        code: 'D-ROOT',
+        checkStatus: 'invalid',
+        reason: error instanceof Error ? error.message : 'Invalid built-in root bootstrap.',
+      })
+    }
+    const bootstrapRecord = decodeRecord(rawBootBytes) as unknown as RootBootstrap
+    const expectedRoot: RootRef = {
+      project: loaded.pin.project,
+      branch: loaded.pin.branch,
+      chain: loaded.pin.first.id,
+    }
+    if (input.first !== undefined && input.first !== loaded.pin.first.id) {
+      throw new VaultHttpError(409, 'The first ownership policy differs from the pinned root.')
+    }
+
+    const now = input.now ?? new Date()
+    const scopeRepo = new ScopeFilesRepo(this.checkpoints, rawProject, rawBranch)
+    const branchRepo = new BranchTrustRepo(this.checkpoints, rawProject, rawBranch)
+    const savedRoot = await scopeRepo.readRoot()
+    const savedRecords = scopeRepo.readRecords()
+    const savedHeads = scopeRepo.readHeads()
+    const savedBranch = branchRepo.readState()
+    const storedCheckpoint: ScopeCheckpoint | null = savedBranch.checkpoint
+      ? {
+          id: savedBranch.checkpoint.id,
+          sequence: savedBranch.checkpoint.sequence,
+          rotation: savedBranch.checkpoint.rotation,
+          segment: savedBranch.checkpoint.segment,
+        }
+      : null
+
+    let savedTrustJson: string | null = null
+    if (savedRoot !== null) {
+      const logs = savedBranch.logs.length > 0 ? savedBranch.logs : savedRoot.bootstrap.logs.map((entry) => [entry])
+      savedTrustJson = JSON.stringify({
+        project: rawProject,
+        branch: rawBranch,
+        policy: savedRoot.loaded.pin.first,
+        logs,
+        changes: [...savedRecords],
+        follow: [...savedBranch.follow],
+        root: {
+          project: savedRoot.loaded.pin.project,
+          branch: savedRoot.loaded.pin.branch,
+          chain: savedRoot.loaded.pin.first.id,
+        },
+        heads: [...savedHeads],
+        ...(storedCheckpoint ? { checkpoint: storedCheckpoint } : {}),
+      })
+    }
+
+    let baseTrustJson: string
+    if (rawProject === OFFICIAL_REGISTRY_PROJECT && rawBranch === OFFICIAL_REGISTRY_BRANCH) {
+      baseTrustJson = (await officialRegistryTrust(savedTrustJson, this.rootBootstrapHex)).trust
+    } else {
+      const fresh = await trustFromRoot(this.rootBootstrapHex, rawProject, rawBranch)
+      baseTrustJson = fresh
+      if (savedTrustJson !== null) {
+        try {
+          const parsedSaved = await trustFromJson(savedTrustJson)
+          if (
+            parsedSaved.project === rawProject &&
+            parsedSaved.branch === rawBranch &&
+            parsedSaved.root !== null &&
+            sameRootRef(parsedSaved.root, expectedRoot) &&
+            parsedSaved.policy.id === loaded.pin.first.id
+          ) {
+            baseTrustJson = savedTrustJson
+          }
+        } catch {
+          baseTrustJson = fresh
+        }
+      }
+    }
+
+    // Parse remote trust strictly as untrusted offered material (never importing its checkpoint or follow).
+    const remote = await trustFromJson(JSON.stringify({ ...trustRaw, follow: [], checkpoint: undefined }))
+    let trustForCheck = baseTrustJson
+    let effectiveEvidence = input.evidence
+
+    if (remote.root === null) {
+      if (effectiveEvidence === undefined) {
+        throw new ScopeVerificationError(403, {
+          code: 'D-ROOT',
+          checkStatus: 'invalid',
+          reason: TRUST_NO_ROOT,
+        })
+      }
+    } else if (!sameRootRef(remote.root, expectedRoot)) {
+      if (effectiveEvidence === undefined) {
+        throw new ScopeVerificationError(403, {
+          code: 'D-ROOT',
+          checkStatus: 'invalid',
+          reason: trustRootText(remote.root, expectedRoot),
+        })
+      }
+    } else if (remote.policy.id !== loaded.pin.first.id) {
+      if (effectiveEvidence === undefined) {
+        throw new ScopeVerificationError(403, {
+          code: 'D-ROOT',
+          checkStatus: 'invalid',
+          reason: trustPolicyText(remote.policy.id, loaded.pin.first.id),
+        })
+      }
+    } else if (effectiveEvidence === undefined) {
+      effectiveEvidence = evidenceToJson({
+        v: 1,
+        kind: 'xpscapes-scope-evidence',
+        root: expectedRoot,
+        project: rawProject,
+        branch: rawBranch,
+        records: [...remote.changes],
+        heads: [...remote.heads],
+        logs: remote.logs.map((l) => [...l]),
+        later: [],
+      })
+    } else {
+      const base = await trustFromJson(baseTrustJson)
+      const mergedRemote = await mergeOffer(
+        {
+          project: base.project,
+          branch: base.branch,
+          records: base.changes,
+          heads: base.heads,
+          logs: base.logs,
+          follow: base.follow,
+          later: [],
+          checkpoint: base.checkpoint ?? null,
+        },
+        {
+          source: 'the release trust file',
+          records: remote.changes,
+          heads: remote.heads,
+          logs: remote.logs,
+        },
+        loaded.pin,
+        now,
+      )
+      if (mergedRemote.refused === null) {
+        trustForCheck = trustToJson({
+          project: base.project,
+          branch: base.branch,
+          policy: base.policy,
+          logs: mergedRemote.merged.logs.map((l) => [...l]),
+          changes: [...mergedRemote.merged.records],
+          follow: [...mergedRemote.merged.follow],
+          root: base.root,
+          heads: [...mergedRemote.merged.heads],
+          ...(base.checkpoint ? { checkpoint: base.checkpoint } : {}),
+        })
+      }
+    }
+
+    const res = await openScoped(scapeBytes, proofText, trustForCheck, {
+      now,
+      bootstrap: this.rootBootstrapHex,
+      ...(input.expected
+        ? { pin: input.expected.manifest, expected: { project: input.expected.project, branch: input.expected.branch } }
+        : { expected: { project: rawProject, branch: rawBranch } }),
+      ...(later?.length ? { later } : {}),
+      ...(effectiveEvidence !== undefined ? { evidence: effectiveEvidence } : {}),
+    })
+
+    if (res.check.status !== 'verified' || !res.opened) {
+      if (res.check.status === 'verified') {
+        throw new VaultHttpError(403, 'Incomplete scoped release proof.')
+      }
+      throwScopedFailure(res.check, rawProject, rawBranch, expectedRoot, storedCheckpoint, res.evidence?.refused)
+    }
+
+    const saveNow = input.now ?? new Date()
+    if (!mayKeep(res.check, saveNow)) {
+      const role = roleOf(rawProject)!
+      throw new ScopeVerificationError(422, {
+        code: 'D-USABLE',
+        checkStatus: 'cannot-verify',
+        reason: usableText(res.check.usableUntil!),
+        need: [],
+        expiry: {
+          role,
+          project: rawProject,
+          branch: rawBranch,
+          root: expectedRoot,
+          expiredAt: res.check.usableUntil,
+          checkpoint: res.check.checkpoint,
+        },
+      })
+    }
+
+    if (input.expected && !matchesSelection(input.expected, res.opened)) {
+      throw new VaultHttpError(
+        409,
+        accept
+          ? 'The signed release does not match the catalog selection. The saved checkpoint did not change.'
+          : 'The signed release does not match the catalog selection. Refusing to open an unverified package.',
+      )
+    }
+
+    const baseTrust = await trustFromJson(trustForCheck)
+    let held: ScopeHeld = {
+      project: baseTrust.project,
+      branch: baseTrust.branch,
+      records: baseTrust.changes,
+      heads: baseTrust.heads,
+      logs: baseTrust.logs,
+      follow: baseTrust.follow,
+      later: [],
+      checkpoint: baseTrust.checkpoint ?? null,
+    }
+    if (effectiveEvidence !== undefined && (res.evidence?.refused ?? null) === null) {
+      const offerRes = await mergeOffer(held, effectiveEvidence, loaded.pin, now)
+      if (offerRes.refused === null) {
+        held = offerRes.merged
+      }
+    }
+
+    const mergedTrustJson = trustToJson({
+      project: rawProject,
+      branch: rawBranch,
+      policy: loaded.pin.first,
+      logs: held.logs.map((l) => [...l]),
+      changes: [...held.records],
+      follow: [...held.follow],
+      root: expectedRoot,
+      heads: [...held.heads],
+      ...(accept
+        ? { checkpoint: res.check.checkpoint }
+        : baseTrust.checkpoint
+          ? { checkpoint: baseTrust.checkpoint }
+          : {}),
+    })
+
+    let portableTrust: Record<string, unknown> | undefined
+    if (accept) {
+      try {
+        await acceptedTrust(trustForCheck, res.opened, saveNow)
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : 'Cannot accept scoped checkpoint.'
+        if (res.check.usableUntil !== null && reason === usableText(res.check.usableUntil)) {
+          throw new ScopeVerificationError(422, {
+            code: 'D-USABLE',
+            checkStatus: 'cannot-verify',
+            reason,
+            need: [],
+            expiry: {
+              role: roleOf(rawProject)!,
+              project: rawProject,
+              branch: rawBranch,
+              root: expectedRoot,
+              expiredAt: res.check.usableUntil,
+              checkpoint: res.check.checkpoint,
+            },
+          })
+        }
+        throw new VaultHttpError(409, reason)
+      }
+
+      const commitRoot = await scopeRepo.prepareRoot(bootstrapRecord)
+      const commitRecords = scopeRepo.prepareRecords(held.records.map(encodeB64))
+      const commitHeads = scopeRepo.prepareHeads(wireHeadsOf(held.heads))
+      const commitLogs = branchRepo.prepare('logs', wireLogsOf(held.logs))
+      const commitCheckpoint = this.checkpoints.prepareSave(rawProject, rawBranch, {
+        project: rawProject,
+        branch: rawBranch,
+        policy: res.opened.policy.id,
+        id: res.check.checkpoint.id,
+        sequence: res.check.checkpoint.sequence,
+        rotation: res.check.checkpoint.rotation,
+        segment: res.check.checkpoint.segment,
+        manifest: res.opened.item.id,
+        updatedAt: saveNow.toISOString(),
+      })
+
+      commitRoot()
+      commitRecords()
+      commitHeads()
+      commitLogs()
+      commitCheckpoint()
+
+      portableTrust = JSON.parse(mergedTrustJson) as Record<string, unknown>
+    }
+
+    const scapePal = res.opened.item.files.get('scape.pal')
+    const title = scapePal ? header(EXACT_UTF8.decode(scapePal)).title : res.opened.project
+
+    return {
+      opened: res.opened,
+      check: res.check,
+      title,
+      firstOwners: loaded.pin.first.owners,
+      trustJson: mergedTrustJson,
+      portableTrust,
     }
   }
 
@@ -213,7 +685,7 @@ export class ScapesService {
   async follow(input: RemoteInput, id: string) {
     if (!input.expected || !input.first || !/^stmt1:[0-9a-f]{64}$/.test(id))
       throw new VaultHttpError(400, 'Select a release, its first policy and a competing record.')
-    const { state, node } = await this.prepare(input)
+    const { state, node } = await this.preparePlain(input)
     try {
       return { ...(await state.choose(id)), logsLeftOut: node?.logsLeftOut ?? [] }
     } catch (error) {
@@ -223,14 +695,80 @@ export class ScapesService {
 
   /** Verification never imports a server's checkpoint or choices. Only explicit acceptance writes the result. */
   async verifyRemoteRelease(input: RemoteInput) {
-    const { state, scapeBytes, proofText, later, node } = await this.prepare(input)
+    const { scapeUrl, proofUrl, trustUrl, validatedLaterUrls, later: inputLater } = this.validateRemoteInput(input)
+    let later = inputLater
+    const {
+      scapeBytes,
+      proofText,
+      trustRaw,
+      later: fetched,
+    } = await downloadArtifacts(scapeUrl, proofUrl, trustUrl, validatedLaterUrls)
+    if (fetched.length) later = fetched
+
+    if (isScopedTrustInput(trustRaw)) {
+      const scoped = await this.openScopedRemote(
+        input,
+        { scapeBytes, proofText, trustRaw, later },
+        Boolean(input.accept),
+      )
+      const { opened, check, title, firstOwners, portableTrust } = scoped
+      return {
+        verified: true,
+        accepted: Boolean(input.accept),
+        title,
+        project: opened.project,
+        branch: opened.branch,
+        first: opened.first,
+        firstOwners,
+        policy: opened.policy.id,
+        rotation: opened.rotation,
+        segment: check.checkpoint.segment,
+        usableUntil: check.usableUntil,
+        owners: opened.policy.owners,
+        threshold: opened.policy.threshold,
+        changes: [],
+        warnings: opened.warnings,
+        need: opened.need,
+        forked: [],
+        changesIgnored: 0,
+        logsIgnored: 0,
+        nodeForks: [],
+        logsLeftOut: [],
+        ...(portableTrust ? { portableTrust } : {}),
+        releaseId: opened.release.id,
+        sequence: opened.release.sequence,
+        manifest: opened.item.id,
+        commit: opened.release.commit,
+        ...(opened.release.policyVersion === undefined ? {} : { policyVersion: opened.release.policyVersion }),
+        ...(opened.release.policyRotation === undefined ? {} : { policyRotation: opened.release.policyRotation }),
+        ...(opened.release.sourceTree === undefined ? {} : { sourceTree: opened.release.sourceTree }),
+        ...(opened.release.resolves === undefined ? {} : { resolves: opened.release.resolves }),
+        freshness: opened.release.freshness,
+        fileCount: opened.item.files.size,
+        ideaCount: opened.ideas.length,
+      }
+    }
+
+    let state
+    let node
+    try {
+      if (input.expected && (trustRaw.project !== input.expected.project || trustRaw.branch !== input.expected.branch))
+        throw new VaultHttpError(409, 'The trust file names another project or branch.')
+      node = await readOwnerRecords(trustUrl, input.expected)
+      state = await branchTrust(this.checkpoints, trustRaw, node, input.first)
+    } catch (error) {
+      refuse(error)
+    }
+
     const { reading, follow } = state
+    const now = input.now ?? new Date()
     let opened
     try {
       state.validate()
       opened = await openRelease(scapeBytes, proofText, reading.trust, input.expected?.manifest, {
         later,
         chosenHere: follow,
+        now,
       })
     } catch (error) {
       refuse(error, reading, node?.logsLeftOut)
@@ -242,12 +780,12 @@ export class ScapesService {
         'The signed release does not match the catalog selection. The saved checkpoint did not change.',
       )
     const scapePal = opened.item.files.get('scape.pal')
-    const title = scapePal ? header(new TextDecoder().decode(scapePal)).title : opened.project
+    const title = scapePal ? header(EXACT_UTF8.decode(scapePal)).title : opened.project
 
     let portableTrust
     if (input.accept) {
       try {
-        portableTrust = await state.accept(opened)
+        portableTrust = await state.accept(opened, input.now ?? new Date())
       } catch (error) {
         refuse(error)
       }
@@ -263,6 +801,8 @@ export class ScapesService {
       firstOwners: reading.policy.owners,
       policy: opened.policy.id,
       rotation: opened.rotation,
+      segment: null,
+      usableUntil: null,
       owners: opened.policy.owners,
       threshold: opened.policy.threshold,
       changes: reading.changes.slice(0, opened.steps.length - 1),
@@ -289,27 +829,87 @@ export class ScapesService {
   }
 
   /**
-   * Downloads and cryptographically verifies a remote release end-to-end (`prepare()` + `openRelease()`)
-   * without mutating local checkpoints, returning verified package bytes, proof, and trust for isolated
-   * sandboxed playback.
+   * Downloads and cryptographically verifies a remote release end-to-end without mutating local
+   * checkpoints, returning verified package bytes, proof, and trust for isolated sandboxed playback.
    */
   async fetchVerifiedForPlay(input: Omit<RemoteInput, 'accept'>) {
-    const { state, scapeBytes, proofText, later, node } = await this.prepare({
-      first: input.first,
-      expected: input.expected,
-      scapeUrl: input.scapeUrl,
-      proofUrl: input.proofUrl,
-      trustUrl: input.trustUrl,
-      ...(input.laterProofUrls !== undefined ? { laterProofUrls: input.laterProofUrls } : {}),
-      ...(input.laterProofs !== undefined ? { laterProofs: input.laterProofs } : {}),
-    })
+    const { scapeUrl, proofUrl, trustUrl, validatedLaterUrls, later: inputLater } = this.validateRemoteInput(input)
+    let later = inputLater
+    const {
+      scapeBytes,
+      proofText,
+      trustRaw,
+      later: fetched,
+    } = await downloadArtifacts(scapeUrl, proofUrl, trustUrl, validatedLaterUrls)
+    if (fetched.length) later = fetched
+
+    if (isScopedTrustInput(trustRaw)) {
+      const scoped = await this.openScopedRemote(input, { scapeBytes, proofText, trustRaw, later }, false)
+      const { opened, check, title, firstOwners, trustJson } = scoped
+      return {
+        fileName: safePlayFileName(title, opened.project),
+        title,
+        manifest: opened.item.id,
+        packageBase64: encodeB64(scapeBytes),
+        proofJson: proofText,
+        trustJson,
+        ...(later?.length ? { laterProofsJson: later } : {}),
+        verification: {
+          verified: true as const,
+          title,
+          project: opened.project,
+          branch: opened.branch,
+          first: opened.first,
+          firstOwners,
+          policy: opened.policy.id,
+          rotation: opened.rotation,
+          segment: check.checkpoint.segment,
+          usableUntil: check.usableUntil,
+          owners: opened.policy.owners,
+          threshold: opened.policy.threshold,
+          changes: [],
+          warnings: opened.warnings,
+          need: opened.need,
+          forked: [],
+          changesIgnored: 0,
+          logsIgnored: 0,
+          nodeForks: [],
+          logsLeftOut: [],
+          releaseId: opened.release.id,
+          sequence: opened.release.sequence,
+          manifest: opened.item.id,
+          commit: opened.release.commit,
+          ...(opened.release.policyVersion === undefined ? {} : { policyVersion: opened.release.policyVersion }),
+          ...(opened.release.policyRotation === undefined ? {} : { policyRotation: opened.release.policyRotation }),
+          ...(opened.release.sourceTree === undefined ? {} : { sourceTree: opened.release.sourceTree }),
+          ...(opened.release.resolves === undefined ? {} : { resolves: opened.release.resolves }),
+          freshness: opened.release.freshness,
+          fileCount: opened.item.files.size,
+          ideaCount: opened.ideas.length,
+        },
+      }
+    }
+
+    let state
+    let node
+    try {
+      if (input.expected && (trustRaw.project !== input.expected.project || trustRaw.branch !== input.expected.branch))
+        throw new VaultHttpError(409, 'The trust file names another project or branch.')
+      node = await readOwnerRecords(trustUrl, input.expected)
+      state = await branchTrust(this.checkpoints, trustRaw, node, input.first)
+    } catch (error) {
+      refuse(error)
+    }
+
     const { reading, follow } = state
+    const now = input.now ?? new Date()
     let opened
     try {
       state.validate()
       opened = await openRelease(scapeBytes, proofText, reading.trust, input.expected?.manifest, {
         later,
         chosenHere: follow,
+        now,
       })
     } catch (error) {
       refuse(error, reading, node?.logsLeftOut)
@@ -323,7 +923,7 @@ export class ScapesService {
     }
 
     const scapePal = opened.item.files.get('scape.pal')
-    const title = scapePal ? header(new TextDecoder().decode(scapePal)).title : opened.project
+    const title = scapePal ? header(EXACT_UTF8.decode(scapePal)).title : opened.project
 
     return {
       fileName: safePlayFileName(title, opened.project),
@@ -342,6 +942,8 @@ export class ScapesService {
         firstOwners: reading.policy.owners,
         policy: opened.policy.id,
         rotation: opened.rotation,
+        segment: null,
+        usableUntil: null,
         owners: opened.policy.owners,
         threshold: opened.policy.threshold,
         changes: reading.changes.slice(0, opened.steps.length - 1),

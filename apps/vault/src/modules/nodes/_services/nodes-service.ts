@@ -1,32 +1,142 @@
 import { randomBytes } from 'node:crypto'
-import { verifyLog, type LogState } from '@xpscapes/protocol/keylog'
 import { readBoundedBytes, readBoundedJson } from '@xpscapes/protocol/node/public-api'
-import { readOwnerPolicy } from '@xpscapes/protocol/policy'
-import type { OwnerPolicy, ReleaseSignature } from '@xpscapes/protocol/release'
+import { decodeRecord } from '@xpscapes/protocol/record'
+import { MAX_RELEASE_BYTES, MAX_RELEASE_SIGNATURES, type ReleaseSignature } from '@xpscapes/protocol/release'
+import {
+  decodeBootstrapHex,
+  loadBootstrap,
+  loadBootstrapHex,
+  mayKeep,
+  noRootText,
+  ROOT_BOOTSTRAP,
+  roleOf,
+  SCOPE_LIMITS,
+  usableText,
+  type Expiry,
+  type LoadedBootstrap,
+  type RootBootstrap,
+  type RootRef,
+  type ScopeCheck,
+  type ScopeCheckpoint,
+  type ScopeCode,
+} from '@xpscapes/protocol/scope'
 import { CLOSURE_ID } from '@xpscapes/scape-core/closure'
 import { MAX_BYTES } from '@xpscapes/scape-core/package'
+import {
+  acceptedTrust,
+  MAX_LATER_TOTAL,
+  MAX_PROOF,
+  mergeOffer,
+  OFFICIAL_REGISTRY_BRANCH,
+  OFFICIAL_REGISTRY_PROJECT,
+  openScoped,
+  readEvidence,
+  trustFromJson,
+  type OpenedRelease,
+  type ScopeHeld,
+} from '@xpscapes/scape-core/proof'
 import { borrow } from '@xpscapes/scape-core/reuse'
 import { normalizeVaultNodeOrigin } from '../../../lib/node-url.ts'
-import { VaultHttpError } from '../../../lib/security.ts'
-import { decodeWireLog, type WireLogEntry } from '../../identity/_domain/identity.ts'
+import { ScopeVerificationError, VaultHttpError } from '../../../lib/security.ts'
+import { encodeB64 } from '../../../lib/store.ts'
+import { BranchTrustRepo } from '../../scapes/_repo/branch-trust-repo.ts'
+import { CheckpointsRepo } from '../../scapes/_repo/checkpoints-repo.ts'
+import { ScopeFilesRepo, type WireHeadFile } from '../../scapes/_repo/scope-files-repo.ts'
 import {
   detectRepoEquivocation,
+  expiryForScopeCheck,
+  guardRegistryTrust,
+  httpStatusForScopeCheck,
+  isExpiryScopeCode,
   orderDistinctOperatorCandidates,
-  parseAndCheckNodeRegistry,
+  readScopedNodeRegistryFile,
   verifyNodeChallengeResponse,
-  verifySignedNodeRegistryRelease,
   type CandidateNode,
   type EquivocationCheckResult,
   type NodeChallengeResponse,
+  type NodeRegistryDocument,
+  type NodeRegistryEntry,
   type RepoReleaseObservation,
 } from '../_domain/registry.ts'
-import type { NodesRepo, StoredSignedRegistry } from '../_repo/nodes-repo.ts'
+import type { NodesRepo } from '../_repo/nodes-repo.ts'
 
 export const FAILOVER_POLICY = {
   fanoutK: 3,
   hedgeDelayMs: 300,
   timeoutMs: 1500,
 } as const
+
+export type ActiveSignedRegistrySummary = {
+  readonly project: string
+  readonly branch: string
+  readonly releaseId: string
+  readonly releaseSequence: number
+  readonly segment: string | null
+  readonly rotation: string | null
+  readonly manifest: string
+  readonly policyId: string
+  readonly usableUntil: string | null
+  readonly effectiveExpires: string
+  readonly registry: NodeRegistryDocument
+}
+
+export type NodesStatus = {
+  readonly personalNodes: readonly string[]
+  readonly registryStatus: 'none' | 'active' | 'expired' | 'unverified'
+  readonly registryCode: ScopeCode | null
+  readonly registryReason: string | null
+  readonly registryExpiry: Expiry | null
+  readonly registryUsableUntil: string | null
+  readonly registryEffectiveExpires: string | null
+  readonly signedRegistry: ActiveSignedRegistrySummary | null
+  readonly activeNodes: readonly (
+    | { readonly origin: string; readonly source: 'personal' }
+    | {
+        readonly origin: string
+        readonly expectedNodeKey: string
+        readonly operator: string
+        readonly source: 'registry'
+      }
+  )[]
+  readonly failoverPolicy: {
+    readonly fanoutK: number
+    readonly hedgeDelayMs: number
+    readonly timeoutMs: number
+  }
+}
+
+export type NodesServiceOptions = {
+  readonly repo: NodesRepo
+  readonly checkpoints?: CheckpointsRepo
+  /**
+   * Injectable root bootstrap hex strictly for automated tests.
+   * Defaults to `ROOT_BOOTSTRAP` from `@xpscapes/protocol/scope` and is never read from any HTTP request.
+   */
+  readonly rootBootstrapHex?: string | null
+  /** Registry scope project (must be `registry:<name>`). Defaults to `registry:xpscapes`. */
+  readonly registryProject?: string
+  readonly fanoutK?: number
+  readonly hedgeDelayMs?: number
+  readonly timeoutMs?: number
+}
+
+type StoredRegistryVerification =
+  | { readonly kind: 'none' }
+  | {
+      readonly kind: 'active'
+      readonly check: Extract<ScopeCheck, { status: 'verified' }>
+      readonly opened: OpenedRelease
+      readonly registry: NodeRegistryDocument
+      readonly activeNodes: readonly NodeRegistryEntry[]
+      readonly effectiveExpires: string
+      readonly deadlineMs: number
+    }
+  | {
+      readonly kind: 'expired' | 'unverified'
+      readonly code: ScopeCode
+      readonly reason: string
+      readonly expiry: Expiry | null
+    }
 
 function toArrayBufferView(buf: Uint8Array): Uint8Array<ArrayBuffer> {
   const ab = new ArrayBuffer(buf.byteLength)
@@ -36,12 +146,109 @@ function toArrayBufferView(buf: Uint8Array): Uint8Array<ArrayBuffer> {
 }
 
 function decodeBase64(raw: string, maxBytes: number): Uint8Array<ArrayBuffer> {
-  if (!raw || raw.length > Math.ceil((maxBytes * 4) / 3) + 8) {
+  if (typeof raw !== 'string' || !raw.length || raw.length > Math.ceil((maxBytes * 4) / 3) + 8) {
     throw new VaultHttpError(400, 'Invalid or oversized base64 payload.')
   }
   const buf = Buffer.from(raw, 'base64')
-  if (buf.byteLength > maxBytes) throw new VaultHttpError(400, 'Payload exceeds size cap.')
+  if (buf.byteLength === 0 || buf.byteLength > maxBytes) {
+    throw new VaultHttpError(400, 'Payload exceeds size cap.')
+  }
   return toArrayBufferView(buf)
+}
+
+function normalizeSignatures(raw: readonly ReleaseSignature[]): ReleaseSignature[] {
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > MAX_RELEASE_SIGNATURES) {
+    throw new VaultHttpError(400, `proof.signatures must contain 1 to ${MAX_RELEASE_SIGNATURES} signatures.`)
+  }
+  const out: ReleaseSignature[] = []
+  for (const item of raw) {
+    if (
+      !item ||
+      typeof item !== 'object' ||
+      Array.isArray(item) ||
+      typeof item.person !== 'string' ||
+      !item.person.length ||
+      item.person.length > 160 ||
+      typeof item.key !== 'string' ||
+      !item.key.length ||
+      item.key.length > SCOPE_LIMITS.signatureChars ||
+      typeof item.signature !== 'string' ||
+      !item.signature.length ||
+      item.signature.length > SCOPE_LIMITS.signatureChars
+    ) {
+      throw new VaultHttpError(400, 'Invalid signature item in proof.signatures.')
+    }
+    out.push({ person: item.person, key: item.key, signature: item.signature })
+  }
+  return out
+}
+
+function validateLaterProofs(later: readonly string[] | undefined): readonly string[] | undefined {
+  if (later === undefined) return undefined
+  if (!Array.isArray(later) || later.length > SCOPE_LIMITS.held) {
+    throw new VaultHttpError(400, `later proofs must contain at most ${SCOPE_LIMITS.held} items.`)
+  }
+  let total = 0
+  for (const item of later) {
+    if (typeof item !== 'string' || !item.length) {
+      throw new VaultHttpError(400, 'Each later proof must be a non-empty JSON string.')
+    }
+    const len = Buffer.byteLength(item, 'utf8')
+    if (len > MAX_PROOF) {
+      throw new VaultHttpError(400, 'A later proof exceeds 2 MiB.')
+    }
+    total += len
+    if (total > MAX_LATER_TOTAL) {
+      throw new VaultHttpError(400, 'Later release proofs exceed 32 MiB in total.')
+    }
+  }
+  return later
+}
+
+function scopeCheckpointOf(
+  cp: { id: string; sequence: number; rotation: string | null; segment: string | null } | null,
+): ScopeCheckpoint | null {
+  if (!cp) return null
+  return { id: cp.id, sequence: cp.sequence, rotation: cp.rotation, segment: cp.segment }
+}
+
+function wireHeadsOf(heads: readonly { bytes: Uint8Array; signatures: readonly ReleaseSignature[] }[]): WireHeadFile[] {
+  return heads.map((h) => ({
+    bytes: encodeB64(h.bytes),
+    signatures: h.signatures.map((s) => ({ person: s.person, key: s.key, signature: s.signature })),
+  }))
+}
+
+function wireLogsOf(
+  logs: readonly (readonly { bytes: Uint8Array; signatures: readonly string[] }[])[],
+): { bytes: string; signatures: string[] }[][] {
+  return logs.map((entries) =>
+    entries.map((entry) => ({
+      bytes: encodeB64(entry.bytes),
+      signatures: [...entry.signatures],
+    })),
+  )
+}
+
+function throwScopeCheckError(
+  check: Exclude<ScopeCheck, { status: 'verified' }>,
+  project: string,
+  branch: string,
+  root: RootRef,
+  fallbackCheckpoint: ScopeCheckpoint | null,
+  evidenceRefused?: string | null,
+): never {
+  const expiry = expiryForScopeCheck(check, project, branch, root, fallbackCheckpoint)
+  throw new ScopeVerificationError(httpStatusForScopeCheck(check), {
+    code: check.code,
+    checkStatus: check.status,
+    reason: check.reason,
+    ...(expiry ? { expiry } : {}),
+    ...(check.status === 'cannot-verify' ? { need: check.need } : {}),
+    ...(check.status === 'conflict' ? { ids: check.ids } : {}),
+    ...('reset' in check && check.reset !== undefined ? { reset: check.reset } : {}),
+    ...(evidenceRefused ? { evidenceRefused } : {}),
+  })
 }
 
 const SMALL_JSON_LIMIT = 64 * 1024
@@ -99,52 +306,325 @@ async function verifyPackageMatchesClosure(
 }
 
 /**
- * Local Vault Node Pool, Signed Node Registry Manager, and Hedged Parallel K=3 Failover Service.
- * - Never accepts unsigned JSON node registries over the network; verifies the enclosing `.scape`
- *   release via `verifyRelease` + `unpack` + monotonic sequence checkpoint.
- * - Enforces strict registry expiry (halts with 409 rather than silently reusing a frozen list).
- * - Uses randomized distinct-operator Hedged Parallel K=3 (300ms hedge, 1500ms timeout) for failover
- *   and parallel K=3 release-index quorum checks for equivocation detection.
+ * Local Vault Node Pool, Scoped Signed Node Registry Manager, and Hedged Parallel K=3 Failover Service.
+ * - Pins the registry root strictly to `ROOT_BOOTSTRAP` from `@xpscapes/protocol/scope` (never a request body).
+ * - Persists the raw registry package, release proof, and scope files (`root.json`, `records.json`, `heads.json`,
+ *   `logs.json`, and 9-key `checkpoint.json`) in the shared branch folder.
+ * - Re-verifies the stored registry from disk through `openScoped` and `effectiveRegistryDeadline` at every use.
+ * - Drops registry nodes on expiry, missing fresh head, or ended scope while keeping personal nodes active.
  */
 export class NodesService {
   private readonly repo: NodesRepo
+  private readonly checkpoints: CheckpointsRepo
+  readonly rootBootstrapHex: string | null
+  readonly registryProject: string
+  readonly registryBranch: string
   private readonly fanoutK: number
   private readonly hedgeDelayMs: number
   private readonly timeoutMs: number
 
-  constructor(options: { repo: NodesRepo; fanoutK?: number; hedgeDelayMs?: number; timeoutMs?: number }) {
+  constructor(options: NodesServiceOptions) {
     this.repo = options.repo
+    this.checkpoints = options.checkpoints ?? new CheckpointsRepo(options.repo.homeDir)
+    this.rootBootstrapHex = options.rootBootstrapHex === undefined ? ROOT_BOOTSTRAP : options.rootBootstrapHex
+    const project = options.registryProject ?? OFFICIAL_REGISTRY_PROJECT
+    if (roleOf(project) !== 'registry') {
+      throw new Error(`Invalid registry scope project: ${project}`)
+    }
+    this.registryProject = project
+    this.registryBranch = OFFICIAL_REGISTRY_BRANCH
     this.fanoutK = Math.max(1, options.fanoutK ?? FAILOVER_POLICY.fanoutK)
     this.hedgeDelayMs = Math.max(0, options.hedgeDelayMs ?? FAILOVER_POLICY.hedgeDelayMs)
     this.timeoutMs = Math.max(100, options.timeoutMs ?? FAILOVER_POLICY.timeoutMs)
   }
 
-  status(now = new Date()) {
-    const state = this.repo.readState()
-    let registryStatus: 'none' | 'active' | 'expired' = 'none'
-    let registryReason: string | null = null
-    let activeRegistryNodes: readonly CandidateNode[] = []
+  private scopeFiles(): { scopeRepo: ScopeFilesRepo; branchRepo: BranchTrustRepo } {
+    return {
+      scopeRepo: new ScopeFilesRepo(this.checkpoints, this.registryProject, this.registryBranch),
+      branchRepo: new BranchTrustRepo(this.checkpoints, this.registryProject, this.registryBranch),
+    }
+  }
 
-    if (state.signedRegistry) {
-      const check = parseAndCheckNodeRegistry(state.signedRegistry.registry, now)
-      registryStatus = check.status
-      if (check.status === 'active') {
-        activeRegistryNodes = check.activeNodes.map((n) => ({
-          origin: n.originHint,
-          expectedNodeKey: n.nodeKey,
-          operator: n.operator,
-          source: 'registry' as const,
-        }))
-      } else {
-        registryReason = check.reason
+  private async readSavedTrustJson(
+    scopeRepo: ScopeFilesRepo,
+    branchRepo: BranchTrustRepo,
+  ): Promise<{ savedTrustJson: string | null; storedCheckpoint: ScopeCheckpoint | null }> {
+    const savedRoot = await scopeRepo.readRoot()
+    const savedRecords = scopeRepo.readRecords()
+    const savedHeads = scopeRepo.readHeads()
+    const savedBranch = branchRepo.readState()
+    const storedCheckpoint = scopeCheckpointOf(savedBranch.checkpoint)
+    if (savedRoot === null) {
+      return { savedTrustJson: null, storedCheckpoint }
+    }
+    const logs = savedBranch.logs.length > 0 ? savedBranch.logs : savedRoot.bootstrap.logs.map((entry) => [entry])
+    const trustObj: Record<string, unknown> = {
+      project: this.registryProject,
+      branch: this.registryBranch,
+      policy: savedRoot.loaded.pin.first,
+      logs,
+      changes: [...savedRecords],
+      follow: [...savedBranch.follow],
+      root: {
+        project: savedRoot.loaded.pin.project,
+        branch: savedRoot.loaded.pin.branch,
+        chain: savedRoot.loaded.pin.first.id,
+      },
+      heads: [...savedHeads],
+      ...(storedCheckpoint ? { checkpoint: storedCheckpoint } : {}),
+    }
+    return { savedTrustJson: JSON.stringify(trustObj), storedCheckpoint }
+  }
+
+  private async loadPinnedRoot(): Promise<{
+    bootstrapHex: string
+    rawBytes: Uint8Array
+    loaded: LoadedBootstrap
+    bootstrap: RootBootstrap
+    rootRef: RootRef
+  }> {
+    if (this.rootBootstrapHex === null) {
+      throw new ScopeVerificationError(422, {
+        code: 'D-NO-ROOT',
+        checkStatus: 'cannot-verify',
+        reason: noRootText(this.registryProject),
+        need: [],
+      })
+    }
+    let rawBytes: Uint8Array
+    let loaded: LoadedBootstrap
+    try {
+      rawBytes = decodeBootstrapHex(this.rootBootstrapHex)
+      loaded = await loadBootstrap(rawBytes)
+    } catch (error) {
+      throw new ScopeVerificationError(403, {
+        code: 'D-ROOT',
+        checkStatus: 'invalid',
+        reason: error instanceof Error ? error.message : 'Invalid built-in root bootstrap.',
+      })
+    }
+    const bootstrap = decodeRecord(rawBytes) as unknown as RootBootstrap
+    const rootRef: RootRef = {
+      project: loaded.pin.project,
+      branch: loaded.pin.branch,
+      chain: loaded.pin.first.id,
+    }
+    return { bootstrapHex: this.rootBootstrapHex, rawBytes, loaded, bootstrap, rootRef }
+  }
+
+  /**
+   * Re-verifies the persisted signed Node Registry package and scope files from disk at `now`
+   * with zero network access. Never trusts pre-parsed node lists.
+   */
+  private async verifyStoredRegistry(now: Date): Promise<StoredRegistryVerification> {
+    const { scopeRepo, branchRepo } = this.scopeFiles()
+    let artifact
+    try {
+      artifact = scopeRepo.readRegistryArtifact()
+    } catch (error) {
+      return {
+        kind: 'unverified',
+        code: 'D-RELEASE',
+        reason: error instanceof Error ? error.message : 'Cannot read the saved registry artifact.',
+        expiry: null,
       }
+    }
+    if (!artifact) {
+      return { kind: 'none' }
+    }
+
+    if (this.rootBootstrapHex === null) {
+      return {
+        kind: 'unverified',
+        code: 'D-NO-ROOT',
+        reason: noRootText(this.registryProject),
+        expiry: null,
+      }
+    }
+
+    let loaded: LoadedBootstrap
+    try {
+      loaded = await loadBootstrapHex(this.rootBootstrapHex)
+    } catch (error) {
+      return {
+        kind: 'unverified',
+        code: 'D-ROOT',
+        reason: error instanceof Error ? error.message : 'Invalid built-in root bootstrap.',
+        expiry: null,
+      }
+    }
+    const expectedRoot: RootRef = {
+      project: loaded.pin.project,
+      branch: loaded.pin.branch,
+      chain: loaded.pin.first.id,
+    }
+
+    let savedTrustJson: string | null
+    let storedCheckpoint: ScopeCheckpoint | null
+    try {
+      ;({ savedTrustJson, storedCheckpoint } = await this.readSavedTrustJson(scopeRepo, branchRepo))
+    } catch (error) {
+      return {
+        kind: 'unverified',
+        code: 'D-RELEASE',
+        reason: error instanceof Error ? error.message : 'Cannot read the saved registry scope files.',
+        expiry: null,
+      }
+    }
+
+    const guarded = await guardRegistryTrust(
+      savedTrustJson,
+      this.registryProject,
+      this.registryBranch,
+      this.rootBootstrapHex,
+    )
+    const packageBytes = decodeBase64(artifact.releaseBytesBase64, MAX_PROOF)
+    const proofJson = JSON.stringify(artifact.proof)
+
+    const openedRes = await openScoped(packageBytes, proofJson, guarded.trust, {
+      now,
+      bootstrap: this.rootBootstrapHex,
+      expected: { project: this.registryProject, branch: this.registryBranch },
+    })
+
+    if (openedRes.check.status !== 'verified' || !openedRes.opened) {
+      const check = openedRes.check
+      if (check.status === 'verified') {
+        return { kind: 'unverified', code: 'D-RELEASE', reason: 'Incomplete registry proof.', expiry: null }
+      }
+      const expiry = expiryForScopeCheck(
+        check,
+        this.registryProject,
+        this.registryBranch,
+        expectedRoot,
+        storedCheckpoint,
+      )
+      return {
+        kind: isExpiryScopeCode(check.code) ? 'expired' : 'unverified',
+        code: check.code,
+        reason: check.reason,
+        expiry,
+      }
+    }
+
+    if (!mayKeep(openedRes.check, now)) {
+      const expiredAt = openedRes.check.usableUntil
+      return {
+        kind: 'expired',
+        code: 'D-USABLE',
+        reason: usableText(expiredAt!),
+        expiry: {
+          role: 'registry',
+          project: this.registryProject,
+          branch: this.registryBranch,
+          root: expectedRoot,
+          expiredAt,
+          checkpoint: openedRes.check.checkpoint,
+        },
+      }
+    }
+
+    let regCheck
+    try {
+      regCheck = readScopedNodeRegistryFile(
+        openedRes.opened.item.files.get('statements/nodes.json'),
+        openedRes.opened.release.sequence,
+        now,
+        openedRes.check.usableUntil,
+      )
+    } catch (error) {
+      return {
+        kind: 'unverified',
+        code: 'D-RELEASE',
+        reason: error instanceof Error ? error.message : 'Invalid statements/nodes.json in stored registry.',
+        expiry: null,
+      }
+    }
+
+    if (regCheck.status === 'expired') {
+      return {
+        kind: 'expired',
+        code: regCheck.code,
+        reason: regCheck.reason,
+        expiry: {
+          role: 'registry',
+          project: this.registryProject,
+          branch: this.registryBranch,
+          root: expectedRoot,
+          expiredAt: regCheck.expiredAt,
+          checkpoint: openedRes.check.checkpoint,
+        },
+      }
+    }
+
+    return {
+      kind: 'active',
+      check: openedRes.check,
+      opened: openedRes.opened,
+      registry: regCheck.registry,
+      activeNodes: regCheck.activeNodes,
+      effectiveExpires: regCheck.effectiveExpires,
+      deadlineMs: regCheck.deadlineMs,
+    }
+  }
+
+  async status(now = new Date()): Promise<NodesStatus> {
+    const state = this.repo.readState()
+    const verified = await this.verifyStoredRegistry(now)
+
+    let registryStatus: NodesStatus['registryStatus'] = 'none'
+    let registryCode: ScopeCode | null = null
+    let registryReason: string | null = null
+    let registryExpiry: Expiry | null = null
+    let registryUsableUntil: string | null = null
+    let registryEffectiveExpires: string | null = null
+    let signedRegistry: ActiveSignedRegistrySummary | null = null
+    let activeRegistryNodes: readonly {
+      readonly origin: string
+      readonly expectedNodeKey: string
+      readonly operator: string
+      readonly source: 'registry'
+    }[] = []
+
+    if (verified.kind === 'active') {
+      registryStatus = 'active'
+      registryUsableUntil = verified.check.usableUntil
+      registryEffectiveExpires = verified.effectiveExpires
+      signedRegistry = {
+        project: this.registryProject,
+        branch: this.registryBranch,
+        releaseId: verified.check.checkpoint.id,
+        releaseSequence: verified.check.checkpoint.sequence,
+        segment: verified.check.checkpoint.segment,
+        rotation: verified.check.checkpoint.rotation,
+        manifest: verified.opened.item.id,
+        policyId: verified.opened.policy.id,
+        usableUntil: verified.check.usableUntil,
+        effectiveExpires: verified.effectiveExpires,
+        registry: verified.registry,
+      }
+      activeRegistryNodes = verified.activeNodes.map((n) => ({
+        origin: n.originHint,
+        expectedNodeKey: n.nodeKey,
+        operator: n.operator,
+        source: 'registry' as const,
+      }))
+    } else if (verified.kind === 'expired' || verified.kind === 'unverified') {
+      registryStatus = verified.kind
+      registryCode = verified.code
+      registryReason = verified.reason
+      registryExpiry = verified.expiry
     }
 
     return {
       personalNodes: state.personalNodes,
       registryStatus,
+      registryCode,
       registryReason,
-      signedRegistry: state.signedRegistry,
+      registryExpiry,
+      registryUsableUntil,
+      registryEffectiveExpires,
+      signedRegistry,
       activeNodes: [
         ...state.personalNodes.map((origin) => ({ origin, source: 'personal' as const })),
         ...activeRegistryNodes,
@@ -157,7 +637,7 @@ export class NodesService {
     }
   }
 
-  setPersonalNodes(urls: readonly string[]) {
+  async setPersonalNodes(urls: readonly string[], now = new Date()): Promise<NodesStatus> {
     const normalized: string[] = []
     const seen = new Set<string>()
     for (const raw of urls) {
@@ -173,82 +653,302 @@ export class NodesService {
     this.repo.saveState({
       ...state,
       personalNodes: normalized,
-      updatedAt: new Date().toISOString(),
+      updatedAt: now.toISOString(),
     })
-    return this.status()
+    return this.status(now)
   }
 
   /**
-   * Cryptographically verifies and pins a signed Node Registry `.scape` release (`statements/nodes.json`).
-   * Enforces policy ID binding, owner key-log verification from inception, monotonic sequence against
-   * any previously pinned registry, and rejects already-expired registries.
+   * Verifies and persists a signed `registry:<name>` / `main` release strictly under the built-in
+   * `ROOT_BOOTSTRAP` pin (never reading any root or policy from the request body).
    */
   async importSignedRegistryRelease(input: {
     readonly packageBase64: string
     readonly proof: { readonly bytes: string; readonly signatures: readonly ReleaseSignature[] }
-    readonly trust: { readonly policy: OwnerPolicy; readonly logs: readonly (readonly WireLogEntry[])[] }
+    readonly evidence?: string
+    readonly later?: readonly string[]
     readonly now?: Date
-  }) {
-    const state = this.repo.readState()
-    let policy: OwnerPolicy
-    try {
-      policy = await readOwnerPolicy(input.trust?.policy)
-    } catch (error) {
-      throw new VaultHttpError(400, error instanceof Error ? error.message : 'Invalid registry trust.policy.')
+  }): Promise<NodesStatus> {
+    const now = input.now ?? new Date()
+    const { bootstrapHex, loaded, bootstrap, rootRef } = await this.loadPinnedRoot()
+
+    if (input.evidence !== undefined && typeof input.evidence !== 'string') {
+      throw new VaultHttpError(400, 'evidence must be a JSON string.')
     }
-    if (state.signedRegistry && state.signedRegistry.policyId !== policy.id) {
-      throw new VaultHttpError(
-        409,
-        `Registry policy mismatch: pinned ${state.signedRegistry.policyId}, refusing ${policy.id}.`,
+    const later = validateLaterProofs(input.later)
+    const packageBytes = decodeBase64(input.packageBase64, MAX_PROOF)
+    const releaseRecordBytes = decodeBase64(input.proof.bytes, MAX_RELEASE_BYTES)
+    const signatures = normalizeSignatures(input.proof.signatures)
+    const normalizedProof = { bytes: encodeB64(releaseRecordBytes), signatures }
+    const proofJson = JSON.stringify(normalizedProof)
+
+    const { scopeRepo, branchRepo } = this.scopeFiles()
+    const { savedTrustJson, storedCheckpoint } = await this.readSavedTrustJson(scopeRepo, branchRepo)
+    const guarded = await guardRegistryTrust(savedTrustJson, this.registryProject, this.registryBranch, bootstrapHex)
+
+    const openedRes = await openScoped(packageBytes, proofJson, guarded.trust, {
+      now,
+      bootstrap: bootstrapHex,
+      expected: { project: this.registryProject, branch: this.registryBranch },
+      ...(input.evidence !== undefined ? { evidence: input.evidence } : {}),
+      ...(later !== undefined ? { later } : {}),
+    })
+
+    if (openedRes.check.status !== 'verified' || !openedRes.opened) {
+      if (openedRes.check.status === 'verified') {
+        throw new VaultHttpError(403, 'Incomplete registry proof.')
+      }
+      throwScopeCheckError(
+        openedRes.check,
+        this.registryProject,
+        this.registryBranch,
+        rootRef,
+        storedCheckpoint,
+        openedRes.evidence?.refused,
       )
     }
 
-    const logs = new Map<string, LogState>()
-    for (const wireLog of input.trust.logs ?? []) {
-      const checked = await verifyLog(decodeWireLog(wireLog))
-      if (checked.status !== 'valid') {
-        throw new VaultHttpError(403, `Registry owner key log invalid: ${checked.reason}`)
+    const saveNow = input.now ?? new Date()
+    if (!mayKeep(openedRes.check, saveNow)) {
+      const expiredAt = openedRes.check.usableUntil
+      throw new ScopeVerificationError(422, {
+        code: 'D-USABLE',
+        checkStatus: 'cannot-verify',
+        reason: usableText(expiredAt!),
+        need: [],
+        expiry: {
+          role: 'registry',
+          project: this.registryProject,
+          branch: this.registryBranch,
+          root: rootRef,
+          expiredAt,
+          checkpoint: openedRes.check.checkpoint,
+        },
+      })
+    }
+
+    const regCheck = readScopedNodeRegistryFile(
+      openedRes.opened.item.files.get('statements/nodes.json'),
+      openedRes.opened.release.sequence,
+      saveNow,
+      openedRes.check.usableUntil,
+    )
+    if (regCheck.status === 'expired') {
+      throw new ScopeVerificationError(422, {
+        code: regCheck.code,
+        checkStatus: 'cannot-verify',
+        reason: regCheck.reason,
+        need: [],
+        expiry: {
+          role: 'registry',
+          project: this.registryProject,
+          branch: this.registryBranch,
+          root: rootRef,
+          expiredAt: regCheck.expiredAt,
+          checkpoint: openedRes.check.checkpoint,
+        },
+      })
+    }
+
+    // Verify D-USABLE and checkpointMoves via acceptedTrust before writing any file.
+    try {
+      await acceptedTrust(guarded.trust, openedRes.opened, saveNow)
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : 'Cannot accept registry checkpoint.'
+      if (openedRes.check.usableUntil !== null && reason === usableText(openedRes.check.usableUntil)) {
+        throw new ScopeVerificationError(422, {
+          code: 'D-USABLE',
+          checkStatus: 'cannot-verify',
+          reason,
+          need: [],
+          expiry: {
+            role: 'registry',
+            project: this.registryProject,
+            branch: this.registryBranch,
+            root: rootRef,
+            expiredAt: openedRes.check.usableUntil,
+            checkpoint: openedRes.check.checkpoint,
+          },
+        })
       }
-      logs.set(checked.state.person, checked.state)
+      throw new VaultHttpError(409, reason)
     }
 
-    const packageBytes = decodeBase64(input.packageBase64, 4 * 1024 * 1024)
-    const releaseRecordBytes = decodeBase64(input.proof.bytes, 256 * 1024)
-    const checkpoint = state.signedRegistry
-      ? { id: state.signedRegistry.releaseId, sequence: state.signedRegistry.releaseSequence }
-      : undefined
+    const baseTrust = await trustFromJson(guarded.trust)
+    let held: ScopeHeld = {
+      project: baseTrust.project,
+      branch: baseTrust.branch,
+      records: baseTrust.changes,
+      heads: baseTrust.heads,
+      logs: baseTrust.logs,
+      follow: baseTrust.follow,
+      later: [],
+      checkpoint: baseTrust.checkpoint ?? null,
+    }
+    if (input.evidence !== undefined && (openedRes.evidence?.refused ?? null) === null) {
+      const offerRes = await mergeOffer(held, input.evidence, loaded.pin, now)
+      if (offerRes.refused === null) {
+        held = offerRes.merged
+      }
+    }
 
-    const verified = await verifySignedNodeRegistryRelease({
-      packageBytes,
-      releaseRecordBytes,
-      signatures: input.proof.signatures,
-      policy,
-      logs,
-      checkpoint,
-      now: input.now ?? new Date(),
+    const commitRoot = await scopeRepo.prepareRoot(bootstrap)
+    const commitRecords = scopeRepo.prepareRecords(held.records.map(encodeB64))
+    const commitHeads = scopeRepo.prepareHeads(wireHeadsOf(held.heads))
+    const commitLogs = branchRepo.prepare('logs', wireLogsOf(held.logs))
+    const commitArtifact = scopeRepo.prepareRegistryArtifact({
+      v: 1,
+      releaseBytesBase64: encodeB64(packageBytes),
+      proof: normalizedProof,
+    })
+    const commitCheckpoint = this.checkpoints.prepareSave(this.registryProject, this.registryBranch, {
+      project: this.registryProject,
+      branch: this.registryBranch,
+      policy: openedRes.opened.policy.id,
+      id: openedRes.check.checkpoint.id,
+      sequence: openedRes.check.checkpoint.sequence,
+      rotation: openedRes.check.checkpoint.rotation,
+      segment: openedRes.check.checkpoint.segment,
+      manifest: openedRes.opened.item.id,
+      updatedAt: saveNow.toISOString(),
     })
 
-    if (verified.status === 'expired') {
-      throw new VaultHttpError(400, verified.reason)
-    }
+    commitRoot()
+    commitRecords()
+    commitHeads()
+    commitLogs()
+    commitArtifact()
+    commitCheckpoint()
 
-    const stored: StoredSignedRegistry = {
-      releaseId: verified.releaseId,
-      releaseSequence: verified.releaseSequence,
-      manifest: verified.manifest,
-      policyId: policy.id,
-      registry: verified.registry,
-      importedAt: (input.now ?? new Date()).toISOString(),
-    }
-    this.repo.saveState({
-      ...state,
-      signedRegistry: stored,
-      updatedAt: (input.now ?? new Date()).toISOString(),
-    })
-    return this.status(input.now)
+    return this.status(saveNow)
   }
 
-  buildCandidatePool(extraNodeUrl?: string, now = new Date()): CandidateNode[] {
+  /**
+   * Merges an offered scope evidence file into the stored registry scope folder without moving the
+   * checkpoint or dropping held items, restoring active registry nodes when fresh heads or renewals
+   * arrive (or disabling them immediately when the root owners validly ended the scope).
+   */
+  async refreshRegistryEvidence(evidence: string, now = new Date()): Promise<NodesStatus> {
+    if (typeof evidence !== 'string' || !evidence.length) {
+      throw new VaultHttpError(400, 'Provide a non-empty evidence JSON string.')
+    }
+    const { bootstrapHex, loaded, bootstrap, rootRef } = await this.loadPinnedRoot()
+    const { scopeRepo, branchRepo } = this.scopeFiles()
+    const artifact = scopeRepo.readRegistryArtifact()
+    if (!artifact) {
+      throw new VaultHttpError(400, 'No signed Node Registry is saved on this device yet.')
+    }
+
+    try {
+      readEvidence(evidence, rootRef)
+    } catch (error) {
+      throw new VaultHttpError(400, error instanceof Error ? error.message : 'Invalid evidence file.')
+    }
+
+    const { savedTrustJson, storedCheckpoint } = await this.readSavedTrustJson(scopeRepo, branchRepo)
+    const guarded = await guardRegistryTrust(savedTrustJson, this.registryProject, this.registryBranch, bootstrapHex)
+    const baseTrust = await trustFromJson(guarded.trust)
+    const held: ScopeHeld = {
+      project: baseTrust.project,
+      branch: baseTrust.branch,
+      records: baseTrust.changes,
+      heads: baseTrust.heads,
+      logs: baseTrust.logs,
+      follow: baseTrust.follow,
+      later: [],
+      checkpoint: baseTrust.checkpoint ?? null,
+    }
+    const offerRes = await mergeOffer(held, evidence, loaded.pin, now)
+    if (offerRes.refused !== null) {
+      throw new VaultHttpError(400, offerRes.refused)
+    }
+
+    const packageBytes = decodeBase64(artifact.releaseBytesBase64, MAX_PROOF)
+    const proofJson = JSON.stringify(artifact.proof)
+    const openedRes = await openScoped(packageBytes, proofJson, guarded.trust, {
+      now,
+      bootstrap: bootstrapHex,
+      evidence,
+      expected: { project: this.registryProject, branch: this.registryBranch },
+    })
+
+    if (openedRes.check.status === 'verified' && openedRes.opened) {
+      if (!mayKeep(openedRes.check, now)) {
+        const expiredAt = openedRes.check.usableUntil
+        throw new ScopeVerificationError(422, {
+          code: 'D-USABLE',
+          checkStatus: 'cannot-verify',
+          reason: usableText(expiredAt!),
+          need: [],
+          expiry: {
+            role: 'registry',
+            project: this.registryProject,
+            branch: this.registryBranch,
+            root: rootRef,
+            expiredAt,
+            checkpoint: openedRes.check.checkpoint,
+          },
+        })
+      }
+      const regCheck = readScopedNodeRegistryFile(
+        openedRes.opened.item.files.get('statements/nodes.json'),
+        openedRes.opened.release.sequence,
+        now,
+        openedRes.check.usableUntil,
+      )
+      if (regCheck.status === 'expired') {
+        throw new ScopeVerificationError(422, {
+          code: regCheck.code,
+          checkStatus: 'cannot-verify',
+          reason: regCheck.reason,
+          need: [],
+          expiry: {
+            role: 'registry',
+            project: this.registryProject,
+            branch: this.registryBranch,
+            root: rootRef,
+            expiredAt: regCheck.expiredAt,
+            checkpoint: openedRes.check.checkpoint,
+          },
+        })
+      }
+      const commitRoot = await scopeRepo.prepareRoot(bootstrap)
+      const commitRecords = scopeRepo.prepareRecords(offerRes.merged.records.map(encodeB64))
+      const commitHeads = scopeRepo.prepareHeads(wireHeadsOf(offerRes.merged.heads))
+      const commitLogs = branchRepo.prepare('logs', wireLogsOf(offerRes.merged.logs))
+      commitRoot()
+      commitRecords()
+      commitHeads()
+      commitLogs()
+      return this.status(now)
+    }
+
+    if (openedRes.check.status !== 'verified' && openedRes.check.code === 'D-ENDED') {
+      const commitRoot = await scopeRepo.prepareRoot(bootstrap)
+      const commitRecords = scopeRepo.prepareRecords(offerRes.merged.records.map(encodeB64))
+      const commitHeads = scopeRepo.prepareHeads(wireHeadsOf(offerRes.merged.heads))
+      const commitLogs = branchRepo.prepare('logs', wireLogsOf(offerRes.merged.logs))
+      commitRoot()
+      commitRecords()
+      commitHeads()
+      commitLogs()
+      return this.status(now)
+    }
+
+    if (openedRes.check.status === 'verified') {
+      throw new VaultHttpError(403, 'Incomplete registry proof.')
+    }
+    throwScopeCheckError(
+      openedRes.check,
+      this.registryProject,
+      this.registryBranch,
+      rootRef,
+      storedCheckpoint,
+      openedRes.evidence?.refused,
+    )
+  }
+
+  async buildCandidatePool(extraNodeUrl?: string, now = new Date()): Promise<CandidateNode[]> {
     const state = this.repo.readState()
     const seen = new Set<string>()
     const explicitAndPersonal: CandidateNode[] = []
@@ -266,32 +966,35 @@ export class NodesService {
     }
 
     const registryCandidates: CandidateNode[] = []
-    if (state.signedRegistry) {
-      const check = parseAndCheckNodeRegistry(state.signedRegistry.registry, now)
-      if (check.status === 'expired') {
-        if (explicitAndPersonal.length === 0) {
-          throw new VaultHttpError(409, check.reason)
+    const verified = await this.verifyStoredRegistry(now)
+    if (verified.kind === 'active') {
+      for (const n of verified.activeNodes) {
+        if (!seen.has(n.originHint)) {
+          seen.add(n.originHint)
+          registryCandidates.push({
+            origin: n.originHint,
+            expectedNodeKey: n.nodeKey,
+            operator: n.operator,
+            source: 'registry',
+          })
         }
-      } else {
-        for (const n of check.activeNodes) {
-          if (!seen.has(n.originHint)) {
-            seen.add(n.originHint)
-            registryCandidates.push({
-              origin: n.originHint,
-              expectedNodeKey: n.nodeKey,
-              operator: n.operator,
-              source: 'registry',
-            })
-          }
-        }
+      }
+    } else if (verified.kind === 'expired' || verified.kind === 'unverified') {
+      if (explicitAndPersonal.length === 0) {
+        throw new ScopeVerificationError(409, {
+          code: verified.code,
+          checkStatus: verified.kind === 'expired' ? 'cannot-verify' : 'invalid',
+          reason: verified.reason,
+          ...(verified.expiry ? { expiry: verified.expiry } : {}),
+        })
       }
     }
 
     return [...explicitAndPersonal, ...orderDistinctOperatorCandidates(registryCandidates)]
   }
 
-  async probeNodes(extraNodeUrl?: string) {
-    const candidates = this.buildCandidatePool(extraNodeUrl)
+  async probeNodes(extraNodeUrl?: string, now = new Date()) {
+    const candidates = await this.buildCandidatePool(extraNodeUrl, now)
     const results = await Promise.all(
       candidates.map(async (c) => {
         const started = Date.now()
@@ -412,8 +1115,8 @@ export class NodesService {
     })
   }
 
-  async browseCatalogFailover(extraNodeUrl?: string) {
-    const candidates = this.buildCandidatePool(extraNodeUrl)
+  async browseCatalogFailover(extraNodeUrl?: string, now = new Date()) {
+    const candidates = await this.buildCandidatePool(extraNodeUrl, now)
     const { value, attempts } = await this.runHedgedFirst(
       candidates,
       async (c) => {
@@ -443,7 +1146,7 @@ export class NodesService {
    * Layered Verifying Public CAS Resolver (Layer 1 local verified cache -> Layer 2 Hedged Parallel K=3).
    * Strictly refuses private `cipher1:` / `env1:` vault IDs before any network activity.
    */
-  async resolvePublicExpression(id: string, extraNodeUrl?: string) {
+  async resolvePublicExpression(id: string, extraNodeUrl?: string, now = new Date()) {
     if (id.startsWith('cipher1:') || id.startsWith('env1:')) {
       throw new VaultHttpError(400, 'Private vault IDs (cipher1:/env1:) must NEVER query public CAS lookups.')
     }
@@ -472,7 +1175,7 @@ export class NodesService {
       }
     }
 
-    const candidates = this.buildCandidatePool(extraNodeUrl)
+    const candidates = await this.buildCandidatePool(extraNodeUrl, now)
     const { value, attempts } = await this.runHedgedFirst(
       candidates,
       async (c) => {
@@ -553,7 +1256,7 @@ export class NodesService {
    */
   async checkRepoEquivocation(
     repoName: string,
-    options: { branch?: string; extraNodeUrl?: string } = {},
+    options: { branch?: string; extraNodeUrl?: string; now?: Date } = {},
   ): Promise<{
     readonly repo: string
     readonly branch: string | null
@@ -564,7 +1267,7 @@ export class NodesService {
   }> {
     const cleanRepo = repoName.trim()
     if (!cleanRepo) throw new VaultHttpError(400, 'Provide repo name.')
-    const candidates = this.buildCandidatePool(options.extraNodeUrl)
+    const candidates = await this.buildCandidatePool(options.extraNodeUrl, options.now)
     if (candidates.length === 0) {
       throw new VaultHttpError(400, 'No candidate nodes configured to check repository.')
     }
@@ -605,7 +1308,6 @@ export class NodesService {
       }
     }
 
-    // Parallel worker pool filling up to `targetQuorum` successful observations with full-pool replacement
     const worker = async (): Promise<void> => {
       while (observations.length < targetQuorum && nextIndex < candidates.length) {
         const idx = nextIndex

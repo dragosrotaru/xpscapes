@@ -1,11 +1,46 @@
 import { timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { Expiry, Need, ScopeCheckpoint, ScopeCode } from '@xpscapes/protocol/scope'
+
+const EXACT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 export class VaultHttpError extends Error {
   readonly status: number
   constructor(status: number, message: string) {
     super(message)
     this.status = status
+  }
+}
+
+export type ScopeVerificationErrorDetails = {
+  readonly code: ScopeCode
+  readonly checkStatus: 'invalid' | 'cannot-verify' | 'conflict'
+  readonly reason: string
+  readonly expiry?: Expiry
+  readonly need?: readonly Need[]
+  readonly ids?: readonly string[]
+  readonly reset?: ScopeCheckpoint | null
+  readonly evidenceRefused?: string | null
+}
+
+export class ScopeVerificationError extends VaultHttpError {
+  readonly code: ScopeCode
+  readonly checkStatus: 'invalid' | 'cannot-verify' | 'conflict'
+  readonly expiry?: Expiry
+  readonly need?: readonly Need[]
+  readonly ids?: readonly string[]
+  readonly reset?: ScopeCheckpoint | null
+  readonly evidenceRefused?: string | null
+
+  constructor(httpStatus: number, details: ScopeVerificationErrorDetails) {
+    super(httpStatus, details.reason)
+    this.code = details.code
+    this.checkStatus = details.checkStatus
+    if (details.expiry !== undefined) this.expiry = details.expiry
+    if (details.need !== undefined) this.need = details.need
+    if (details.ids !== undefined) this.ids = details.ids
+    if (details.reset !== undefined) this.reset = details.reset
+    if (details.evidenceRefused !== undefined) this.evidenceRefused = details.evidenceRefused
   }
 }
 
@@ -135,7 +170,7 @@ export function readVaultJsonBody(req: IncomingMessage, maxBytes = 8 * 1024 * 10
         return
       }
       try {
-        const parsed = JSON.parse(Buffer.concat(chunks, total).toString('utf8')) as unknown
+        const parsed = JSON.parse(EXACT_UTF8.decode(Buffer.concat(chunks, total))) as unknown
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
           fail(new VaultHttpError(400, 'Expected a JSON object body.'))
           return

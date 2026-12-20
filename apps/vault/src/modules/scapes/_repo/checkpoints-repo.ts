@@ -35,6 +35,8 @@ const CHECKPOINT_KEYS = [
 const POLICY_RE = /^policy1:[0-9a-f]{64}$/
 const STATEMENT_RE = /^stmt1:[0-9a-f]{64}$/
 const MANIFEST_RE = /^sha256:[0-9a-f]{64}$/
+const MAX_CHECKPOINT_BYTES = 64 * 1024
+const EXACT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 function safeFolder(id: string): string {
   try {
@@ -110,10 +112,25 @@ export class CheckpointsRepo {
 
   get(project: string, branch: string): StoredCheckpoint | null {
     const filePath = this.pathFor(project, branch)
-    if (!existsSync(filePath)) return null
+    let info
+    try {
+      info = lstatSync(filePath)
+    } catch (error) {
+      if (typeof error === 'object' && error !== null && (error as NodeJS.ErrnoException).code === 'ENOENT') {
+        return null
+      }
+      throw new VaultHttpError(409, 'Malformed checkpoint file on disk: unreadable file.')
+    }
+    if (!info.isFile() || info.size > MAX_CHECKPOINT_BYTES) {
+      throw new VaultHttpError(409, 'Malformed checkpoint file on disk: invalid file.')
+    }
     let raw: unknown
     try {
-      raw = JSON.parse(readFileSync(filePath, 'utf8')) as unknown
+      const bytes = readFileSync(filePath)
+      if (bytes.byteLength > MAX_CHECKPOINT_BYTES) {
+        throw new Error('oversized')
+      }
+      raw = JSON.parse(EXACT_UTF8.decode(bytes)) as unknown
     } catch {
       throw new VaultHttpError(409, 'Malformed checkpoint file on disk: invalid JSON.')
     }
@@ -128,10 +145,10 @@ export class CheckpointsRepo {
   }
 
   /**
-   * The shared reader checks the signed path.
-   * Uses the shared protocol guard (`checkpointMoves`) and keeps Vault's same-segment policy check.
+   * Validates the checkpoint move with `checkpointMoves` and Vault's same-segment policy rule,
+   * returning a commit thunk so multi-file saves can validate everything before writing.
    */
-  save(project: string, branch: string, checkpoint: StoredCheckpoint): void {
+  prepareSave(project: string, branch: string, checkpoint: StoredCheckpoint): () => void {
     const normalized = parseStrictCheckpoint(checkpoint, 400)
     if (normalized.project !== project || normalized.branch !== branch) {
       throw new VaultHttpError(
@@ -169,7 +186,16 @@ export class CheckpointsRepo {
         throw new VaultHttpError(409, 'Checkpoint conflict refused: same sequence names different release details.')
       }
     }
-    writePrivateJsonAtomic(this.pathFor(project, branch), normalized)
+    const filePath = this.pathFor(project, branch)
+    return () => writePrivateJsonAtomic(filePath, normalized)
+  }
+
+  /**
+   * The shared reader checks the signed path.
+   * Uses the shared protocol guard (`checkpointMoves`) and keeps Vault's same-segment policy check.
+   */
+  save(project: string, branch: string, checkpoint: StoredCheckpoint): void {
+    this.prepareSave(project, branch, checkpoint)()
   }
 
   /** Only the confirmed reset path may move back. Keep the old checkpoint beside its replacement. */
@@ -208,7 +234,11 @@ export class CheckpointsRepo {
         const filePath = safeVaultJoin(projDir, encBranch, 'checkpoint.json')
         if (!existsSync(filePath)) continue
         try {
-          const raw = JSON.parse(readFileSync(filePath, 'utf8')) as unknown
+          const info = lstatSync(filePath)
+          if (!info.isFile() || info.size > MAX_CHECKPOINT_BYTES) continue
+          const bytes = readFileSync(filePath)
+          if (bytes.byteLength > MAX_CHECKPOINT_BYTES) continue
+          const raw = JSON.parse(EXACT_UTF8.decode(bytes)) as unknown
           const checkpoint = parseStrictCheckpoint(raw, 409)
           if (folderName(checkpoint.project) !== encProject || folderName(checkpoint.branch) !== encBranch) {
             continue

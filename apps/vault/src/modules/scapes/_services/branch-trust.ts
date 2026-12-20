@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { anchorItems, compareLogs, verifyLog, type LogState, type Signed } from '@xpscapes/protocol/keylog'
 import { recordId } from '@xpscapes/protocol/record'
-import { UNDER_ROOT } from '@xpscapes/protocol/scope'
+import { CHECKPOINT_GRANT, noRoleText, noRootText, readerOf, roleNameText } from '@xpscapes/protocol/scope'
 import { decodeRotation } from '@xpscapes/protocol/rotation'
 import {
   acceptedTrust,
@@ -20,7 +20,7 @@ import {
   type Trust,
   type TrustReading,
 } from '@xpscapes/scape-core/proof'
-import { VaultHttpError } from '../../../lib/security.ts'
+import { ScopeVerificationError, VaultHttpError } from '../../../lib/security.ts'
 import { decodeB64, encodeB64 } from '../../../lib/store.ts'
 import type { StoredContact } from '../../contacts/_domain/social.ts'
 import { ContactsRepo } from '../../contacts/_repo/contacts-repo.ts'
@@ -182,14 +182,36 @@ export async function branchTrust(
   first?: string,
 ) {
   const remote = await trustFromJson(JSON.stringify({ ...raw, follow: [], checkpoint: undefined }))
-  if (remote.root !== null) throw new VaultHttpError(422, UNDER_ROOT)
+  const reader = readerOf(remote.project)
+  if (reader === 'bad') {
+    throw new ScopeVerificationError(403, {
+      code: 'D-ROLE',
+      checkStatus: 'invalid',
+      reason: roleNameText(remote.project),
+    })
+  }
+  if (reader === 'scope') {
+    throw new ScopeVerificationError(422, {
+      code: 'D-NO-ROOT',
+      checkStatus: 'cannot-verify',
+      reason: noRootText(remote.project),
+      need: [],
+    })
+  }
+  if (remote.root !== null) {
+    throw new ScopeVerificationError(403, {
+      code: 'D-ROLE',
+      checkStatus: 'invalid',
+      reason: noRoleText(remote.project),
+    })
+  }
   const { project, branch, policy } = remote
   if ((first !== undefined && policy.id !== first) || (node && node.first !== policy.id))
     throw new VaultHttpError(409, 'The first ownership policy differs from the one you selected.')
   const repo = new BranchTrustRepo(checkpoints, project, branch)
   const saved = repo.readState()
   const cp = saved.checkpoint
-  if (cp && cp.segment !== null) throw new VaultHttpError(422, UNDER_ROOT)
+  if (cp && cp.segment !== null) throw new VaultHttpError(409, CHECKPOINT_GRANT)
   if (cp && !cp.rotation && cp.policy !== policy.id)
     throw new VaultHttpError(409, 'Policy mismatch. Your saved release names another first policy.')
 
@@ -324,9 +346,9 @@ export async function branchTrust(
     return { project, branch, follow }
   }
 
-  async function accept(opened: OpenedRelease) {
+  async function accept(opened: OpenedRelease, now = new Date()) {
     validate(reading)
-    const nextText = await acceptedTrust(reading.trust, opened)
+    const nextText = await acceptedTrust(reading.trust, opened, now)
     const next = await trustFromJson(nextText)
     const path = new Set(opened.steps.flatMap((step) => step.policy.owners))
     const updates: StoredContact[] = []

@@ -1,33 +1,63 @@
 import { createHash, createPublicKey, randomBytes, verify } from 'node:crypto'
-import type { LogState } from '@xpscapes/protocol/keylog'
-import { decodeRecord } from '@xpscapes/protocol/record'
-import {
-  firstSteps,
-  verifyRelease,
-  type OwnerPolicy,
-  type Release,
-  type ReleaseSignature,
-} from '@xpscapes/protocol/release'
 import {
   parseAndCheckNodeRegistry as checkRegistry,
-  readRegistryFile,
-  type RegistryCheckResult,
+  type NodeRegistryDocument,
+  type NodeRegistryEntry,
 } from '@xpscapes/protocol/node/registry'
-import { unpack } from '@xpscapes/scape-core/package'
-import { VaultHttpError } from '../../../lib/security.ts'
+import { decodeRecord } from '@xpscapes/protocol/record'
+import {
+  effectiveRegistryDeadline,
+  loadBootstrapHex,
+  noRootText,
+  ROOT_BOOTSTRAP,
+  roleOf,
+  usableText,
+  type Expiry,
+  type RootRef,
+  type ScopeCheck,
+  type ScopeCheckpoint,
+  type ScopeCode,
+} from '@xpscapes/protocol/scope'
+import {
+  MAX_PROOF,
+  OFFICIAL_REGISTRY_BRANCH,
+  OFFICIAL_REGISTRY_PROJECT,
+  officialRegistryTrust,
+  trustFromJson,
+  trustFromRoot,
+  type OfficialRegistryTrustResult,
+} from '@xpscapes/scape-core/proof'
+import { ScopeVerificationError, VaultHttpError } from '../../../lib/security.ts'
 
 export type { NodeRegistryDocument, NodeRegistryEntry, RegistryCheckResult } from '@xpscapes/protocol/node/registry'
+
+/** Built-in root bootstrap pinned directly from `@xpscapes/protocol/scope`. */
+export const VAULT_ROOT_BOOTSTRAP: string | null = ROOT_BOOTSTRAP
 
 export const NODE_KEY_PREFIX = 'nodekey1:'
 export const NODE_KEY_RE = /^nodekey1:[0-9a-f]{64}$/
 export const NODE_CHALLENGE_DOMAIN = 'xpscapes-node-challenge@1\0'
 const ISO_TIME_RE = /T.*(?:Z|[+-][0-9]{2}:[0-9]{2})$/
+const STMT_ID_RE = /^stmt1:[0-9a-f]{64}$/
+const EXACT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
-export type VerifiedNodeRegistryRelease = RegistryCheckResult & {
-  readonly releaseId: string
-  readonly releaseSequence: number
-  readonly manifest: string
-}
+export type ScopedRegistryCheckResult =
+  | {
+      readonly status: 'active'
+      readonly registry: NodeRegistryDocument
+      readonly activeNodes: readonly NodeRegistryEntry[]
+      readonly deadlineMs: number
+      readonly effectiveExpires: string
+    }
+  | {
+      readonly status: 'expired'
+      readonly code: 'D-EXPIRED' | 'D-USABLE'
+      readonly registry: NodeRegistryDocument
+      readonly reason: string
+      readonly deadlineMs: number
+      readonly effectiveExpires: string
+      readonly expiredAt: string
+    }
 
 export type NodeChallengeResponse = {
   readonly nodeKey: string
@@ -67,6 +97,10 @@ export type EquivocationCheckResult =
         readonly idsByOrigin: Readonly<Record<string, string>>
       }[]
     }
+
+function formatUtcIso(ms: number): string {
+  return new Date(ms).toISOString().replace('.000Z', 'Z')
+}
 
 function decodeBase64Bounded(raw: string, maxBytes: number): Uint8Array<ArrayBuffer> {
   if (!raw || raw.length > Math.ceil((maxBytes * 4) / 3) + 8) {
@@ -147,53 +181,219 @@ export function verifyNodeChallengeResponse(
   return { nodeKey: r.nodeKey as string, origin: r.origin, issued: r.issued }
 }
 
-function checkedRegistry(read: () => RegistryCheckResult) {
+/**
+ * Checks a decoded `statements/nodes.json` document: enforces inner 180-day and 15-minute rules,
+ * requires a valid `operatorStatement` on every node entry, and computes the single deadline via
+ * `effectiveRegistryDeadline(usableUntil, registry, entry)`.
+ */
+export function parseAndCheckNodeRegistry(
+  raw: unknown,
+  now = new Date(),
+  usableUntil: string | null = null,
+): ScopedRegistryCheckResult {
+  let result
   try {
-    return read()
+    result = checkRegistry(raw, now)
   } catch (error) {
     throw new VaultHttpError(400, error instanceof Error ? error.message : 'Invalid node registry.')
   }
+
+  for (const entry of result.registry.nodes) {
+    if (typeof entry.operatorStatement !== 'string' || !STMT_ID_RE.test(entry.operatorStatement)) {
+      throw new VaultHttpError(400, 'Every node registry entry must include a valid operatorStatement stmt1 ID.')
+    }
+  }
+
+  const nowMs = now.getTime()
+  const deadlineMs = effectiveRegistryDeadline(usableUntil, result.registry)
+  const effectiveExpires = formatUtcIso(deadlineMs)
+
+  if (nowMs >= deadlineMs) {
+    const scopeEnded = usableUntil !== null && Date.parse(usableUntil) <= nowMs
+    if (scopeEnded) {
+      return {
+        status: 'expired',
+        code: 'D-USABLE',
+        registry: result.registry,
+        reason: usableText(usableUntil),
+        deadlineMs,
+        effectiveExpires,
+        expiredAt: usableUntil,
+      }
+    }
+    return {
+      status: 'expired',
+      code: 'D-EXPIRED',
+      registry: result.registry,
+      reason: `Node registry expired at ${result.registry.expires}. Get a new signed registry.`,
+      deadlineMs,
+      effectiveExpires,
+      expiredAt: formatUtcIso(Date.parse(result.registry.expires)),
+    }
+  }
+
+  const activeNodes: NodeRegistryEntry[] = []
+  for (const entry of result.registry.nodes) {
+    const sinceMs = Date.parse(entry.since)
+    const entryDeadlineMs = effectiveRegistryDeadline(usableUntil, result.registry, entry)
+    if (sinceMs <= nowMs && nowMs < entryDeadlineMs) {
+      activeNodes.push(entry)
+    }
+  }
+
+  if (activeNodes.length === 0) {
+    const endedEntries = result.registry.nodes
+      .map((entry) => effectiveRegistryDeadline(usableUntil, result.registry, entry))
+      .filter((ms) => ms <= nowMs)
+    const expiredAtMs = endedEntries.length > 0 ? Math.max(...endedEntries) : deadlineMs
+    return {
+      status: 'expired',
+      code: 'D-EXPIRED',
+      registry: result.registry,
+      reason: 'No entry in this registry is active at the selected time.',
+      deadlineMs,
+      effectiveExpires,
+      expiredAt: formatUtcIso(expiredAtMs),
+    }
+  }
+
+  return {
+    status: 'active',
+    registry: result.registry,
+    activeNodes,
+    deadlineMs,
+    effectiveExpires,
+  }
 }
 
-export function parseAndCheckNodeRegistry(raw: unknown, now = new Date()): RegistryCheckResult {
-  return checkedRegistry(() => checkRegistry(raw, now))
-}
-
-export async function verifySignedNodeRegistryRelease(input: {
-  readonly packageBytes: Uint8Array<ArrayBuffer>
-  readonly releaseRecordBytes: Uint8Array
-  readonly signatures: readonly ReleaseSignature[]
-  readonly policy: OwnerPolicy
-  readonly logs: ReadonlyMap<string, LogState>
-  readonly checkpoint?: { readonly id: string; readonly sequence: number }
-  readonly now?: Date
-}): Promise<VerifiedNodeRegistryRelease> {
-  const check = await verifyRelease(input.releaseRecordBytes, input.signatures, {
-    logs: input.logs,
-    // The node registry has no changes of owners: the walk is the first policy alone.
-    steps: firstSteps(input.policy),
-    checkpoint: input.checkpoint && { ...input.checkpoint, rotation: null, segment: null },
-  })
-  if (check.status !== 'verified' || !check.id || !check.manifest) {
+/**
+ * Decodes and validates `statements/nodes.json` from an already-verified scoped `.scape` package.
+ * Enforces the 2 MiB size cap and strict UTF-8 decoding before `JSON.parse`.
+ */
+export function readScopedNodeRegistryFile(
+  file: Uint8Array | undefined,
+  sequence: number,
+  now: Date,
+  usableUntil: string | null,
+): ScopedRegistryCheckResult {
+  if (!file) {
+    throw new VaultHttpError(400, 'Signed node registry package is missing statements/nodes.json.')
+  }
+  if (file.byteLength > MAX_PROOF) {
+    throw new VaultHttpError(400, 'The statements/nodes.json file exceeds 2 MiB.')
+  }
+  let document: unknown
+  try {
+    document = JSON.parse(EXACT_UTF8.decode(file)) as unknown
+  } catch {
+    throw new VaultHttpError(400, 'Malformed JSON in statements/nodes.json.')
+  }
+  const result = parseAndCheckNodeRegistry(document, now, usableUntil)
+  if (result.registry.sequence !== sequence) {
     throw new VaultHttpError(
-      403,
-      `Signed node registry verification failed (${check.status}): ${check.reason ?? 'invalid proof'}`,
+      400,
+      `Node registry inner sequence (${result.registry.sequence}) does not match signed release sequence (${sequence}).`,
     )
   }
-  if (input.checkpoint && check.freshness !== 'same' && check.freshness !== 'next' && check.freshness !== 'resolved') {
-    throw new VaultHttpError(409, `Signed node registry rejected (${check.freshness}) against stored checkpoint.`)
+  return result
+}
+
+/**
+ * Builds the starting scoped trust JSON for a registry scope strictly from the pinned root bootstrap.
+ * Uses `officialRegistryTrust` directly for `registry:xpscapes` / `main`.
+ */
+export async function guardRegistryTrust(
+  savedTrustJson: string | null | undefined,
+  project: string,
+  branch: string,
+  bootstrapHex: string | null = VAULT_ROOT_BOOTSTRAP,
+): Promise<OfficialRegistryTrustResult> {
+  if (roleOf(project) !== 'registry' || branch !== OFFICIAL_REGISTRY_BRANCH) {
+    throw new ScopeVerificationError(403, {
+      code: 'D-ROLE',
+      checkStatus: 'invalid',
+      reason: `A node registry must use a registry:<name> project on branch ${OFFICIAL_REGISTRY_BRANCH}.`,
+    })
   }
-  const claim = decodeRecord(input.releaseRecordBytes) as unknown as Release
-  const unpacked = await unpack(input.packageBytes, check.manifest)
-  const result = checkedRegistry(() =>
-    readRegistryFile(unpacked.files.get('statements/nodes.json'), claim.sequence, input.now ?? new Date()),
-  )
-  return {
-    ...result,
-    releaseId: check.id,
-    releaseSequence: claim.sequence,
-    manifest: check.manifest,
+  if (bootstrapHex === null) {
+    throw new ScopeVerificationError(422, {
+      code: 'D-NO-ROOT',
+      checkStatus: 'cannot-verify',
+      reason: noRootText(project),
+      need: [],
+    })
   }
+  if (project === OFFICIAL_REGISTRY_PROJECT && branch === OFFICIAL_REGISTRY_BRANCH) {
+    return officialRegistryTrust(savedTrustJson, bootstrapHex)
+  }
+  const loaded = await loadBootstrapHex(bootstrapHex)
+  const expectedRoot: RootRef = {
+    project: loaded.pin.project,
+    branch: loaded.pin.branch,
+    chain: loaded.pin.first.id,
+  }
+  const fresh = await trustFromRoot(bootstrapHex, project, branch)
+  if (savedTrustJson === null || savedTrustJson === undefined) return { trust: fresh, ignored: null }
+  if (typeof savedTrustJson !== 'string' || Buffer.byteLength(savedTrustJson, 'utf8') > MAX_PROOF) {
+    return { trust: fresh, ignored: `The saved trust file for ${project} ${branch} was ignored.` }
+  }
+  try {
+    const saved = await trustFromJson(savedTrustJson)
+    if (
+      saved.project !== project ||
+      saved.branch !== branch ||
+      saved.root === null ||
+      saved.root.project !== expectedRoot.project ||
+      saved.root.branch !== expectedRoot.branch ||
+      saved.root.chain !== expectedRoot.chain ||
+      saved.policy.id !== loaded.pin.first.id
+    ) {
+      return {
+        trust: fresh,
+        ignored: `The saved trust file for ${project} ${branch} did not match the pinned root and was ignored.`,
+      }
+    }
+    return { trust: savedTrustJson, ignored: null }
+  } catch (error) {
+    return {
+      trust: fresh,
+      ignored: `The saved trust file for ${project} ${branch} was ignored: ${error instanceof Error ? error.message : String(error)}`,
+    }
+  }
+}
+
+export function isExpiryScopeCode(code: ScopeCode): boolean {
+  return code === 'D-EXPIRED' || code === 'D-NO-HEAD' || code === 'D-ENDED' || code === 'D-USABLE'
+}
+
+export function httpStatusForScopeCheck(check: Exclude<ScopeCheck, { status: 'verified' }>): number {
+  if (check.status === 'conflict') return 409
+  if (check.status === 'cannot-verify') return 422
+  if (check.code === 'D-FORK' || check.code === 'D-STALE') return 409
+  return 403
+}
+
+export function expiryForScopeCheck(
+  check: Exclude<ScopeCheck, { status: 'verified' }>,
+  project: string,
+  branch: string,
+  root: RootRef,
+  fallbackCheckpoint: ScopeCheckpoint | null,
+): Expiry | null {
+  if (check.status === 'cannot-verify' && check.expiry !== undefined) {
+    return check.expiry
+  }
+  if (isExpiryScopeCode(check.code)) {
+    return {
+      role: 'registry',
+      project,
+      branch,
+      root,
+      expiredAt: null,
+      checkpoint: fallbackCheckpoint,
+    }
+  }
+  return null
 }
 
 function secureShuffle<T>(items: T[]): T[] {

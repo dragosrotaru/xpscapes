@@ -6,7 +6,20 @@ import { encodeRelease, RELEASE_NAMESPACE } from '@xpscapes/protocol/release'
 import { change, firstPolicy, firstStep, Person, stepOf } from '@xpscapes/protocol/rotation/testing'
 import { pack } from '@xpscapes/scape-core/package'
 import { openRelease, trustFromJson, trustToJson, MAX_PROOF } from '@xpscapes/scape-core/proof'
-import { folderName, UNDER_ROOT } from '@xpscapes/protocol/scope'
+import { folderName, noRoleText, noRootText } from '@xpscapes/protocol/scope'
+import {
+  anchorAll,
+  B,
+  bootstrap as makeRootBootstrap,
+  day,
+  grant as makeScopeGrant,
+  head as makeScopeHead,
+  headScope,
+  person as makeScopePerson,
+  rootPolicy,
+  rootRef,
+  SW,
+} from '@xpscapes/protocol/scope/testing'
 import { afterEach, expect, it, vi } from 'vitest'
 import { encodeB64 } from './lib/store.ts'
 import { ContactsRepo } from './modules/contacts/_repo/contacts-repo.ts'
@@ -587,7 +600,7 @@ it('reports the key histories the node left out of both a review and a conflicti
   expect(checked.logsLeftOut).toEqual(logsLeftOut)
 })
 
-it('refuses a trust file under a root before touching local state', async () => {
+it('refuses a plain project trust file under a root with D-ROLE before touching local state', async () => {
   const { service, initial, before, routes, checkpoints } = await setup()
   routes.set(
     initial.trustUrl,
@@ -598,8 +611,137 @@ it('refuses a trust file under a root before touching local state', async () => 
     }),
   )
   await expect(service.verifyRemoteRelease({ ...initial, accept: true })).rejects.toMatchObject({
-    status: 422,
-    message: UNDER_ROOT,
+    status: 403,
+    code: 'D-ROLE',
+    message: noRoleText(project),
   })
   expect(checkpoints.get(project, branch)).toBeNull()
+})
+
+it('returns D-NO-ROOT for a role project when no root bootstrap is built in, and verifies through openScoped when pinned', async () => {
+  const home = mkdtempSync(join(tmpdir(), 'xp-owners-scoped-'))
+  homes.push(home)
+  const checkpoints = new CheckpointsRepo(home)
+  const defaultService = new ScapesService(checkpoints)
+
+  const rootOwner = await makeScopePerson('transfers-root-owner')
+  const headSigner = await makeScopePerson('transfers-head-signer')
+  const delegateOwner = await makeScopePerson('transfers-delegate')
+  const rootFirst = await rootPolicy([rootOwner], 1, [headSigner], 1)
+  const root = rootRef(rootFirst, 'xpscapes', 'root')
+  const boot = await makeRootBootstrap(rootFirst, [rootOwner, headSigner], 'xpscapes', 'root')
+  const delegateFirst = await firstPolicy([delegateOwner], 1)
+
+  const scopedGrant = await makeScopeGrant({
+    root,
+    delegate: delegateFirst,
+    previous: null,
+    project: SW,
+    branch: B,
+    expires: day(200),
+  })
+  await anchorAll(rootOwner, [scopedGrant])
+  const scopedHead = await makeScopeHead({
+    root,
+    by: [headSigner],
+    scopes: [headScope(scopedGrant)],
+    expires: day(44),
+  })
+
+  const { data, id: manifest } = await pack(
+    new Map([['scape.pal', new TextEncoder().encode('(scape "Scoped CLI" :language 2)\n')]]),
+  )
+  const relBytes = encodeRelease({
+    v: 1,
+    kind: 'release',
+    project: SW,
+    branch: B,
+    previous: null,
+    sequence: 0,
+    manifest,
+    commit: { algorithm: 'sha1', id: 'c'.repeat(40) },
+    policy: delegateFirst.id,
+    signers: [{ person: delegateOwner.id, keylog: await delegateOwner.head() }],
+  })
+  const relId = await recordId('stmt1', relBytes)
+  const dev = delegateOwner.devices[0]!
+  const proof = JSON.stringify({
+    bytes: encodeB64(relBytes),
+    signatures: [
+      { person: delegateOwner.id, key: dev.publicKey, signature: await dev.sign(relBytes, RELEASE_NAMESPACE) },
+    ],
+  })
+  const trust = trustToJson({
+    project: SW,
+    branch: B,
+    policy: rootFirst,
+    logs: [rootOwner.snap(), headSigner.snap(), delegateOwner.snap()],
+    changes: [scopedGrant.bytes],
+    follow: [],
+    root,
+    heads: [scopedHead.file],
+  })
+
+  const scapeUrl = `${origin}/scoped/release.scape`
+  const proofUrl = `${origin}/scoped/release.proof.json`
+  const trustUrl = `${origin}/scoped/release.trust.json`
+  const routes = new Map<string, BodyInit>([
+    [scapeUrl, data],
+    [proofUrl, proof],
+    [trustUrl, trust],
+  ])
+  vi.stubGlobal('fetch', async (url: string) => {
+    const body = routes.get(url)
+    if (body === undefined) throw Error('Unexpected request: ' + url)
+    return new Response(body)
+  })
+
+  const now = new Date(day(30))
+  const baseInput = {
+    scapeUrl,
+    proofUrl,
+    trustUrl,
+    first: rootFirst.id,
+    expected: { id: relId, project: SW, branch: B, sequence: 0, manifest },
+    now,
+  }
+
+  // With built-in ROOT_BOOTSTRAP (null today), never falls back to plain trust: answers D-NO-ROOT.
+  await expect(defaultService.verifyRemoteRelease({ ...baseInput, accept: true })).rejects.toMatchObject({
+    status: 422,
+    code: 'D-NO-ROOT',
+    message: noRootText(SW),
+  })
+  expect(checkpoints.get(SW, B)).toBeNull()
+
+  // With a pinned root bootstrap, verifies through openScoped and persists shared scope files on accept.
+  const pinnedService = new ScapesService(checkpoints, {
+    rootBootstrapHex: Buffer.from(boot.bytes).toString('hex'),
+  })
+  const forPlay = await pinnedService.fetchVerifiedForPlay(baseInput)
+  expect(forPlay.verification.verified).toBe(true)
+  expect(forPlay.verification.segment).toBe(scopedGrant.id)
+  expect(checkpoints.get(SW, B)).toBeNull()
+
+  const accepted = await pinnedService.verifyRemoteRelease({ ...baseInput, accept: true })
+  expect(accepted.verified).toBe(true)
+  expect(accepted.accepted).toBe(true)
+  expect(accepted.segment).toBe(scopedGrant.id)
+  expect(accepted.usableUntil).toBe(day(44))
+
+  const scopeFolder = join(home, 'releases', folderName(SW), folderName(B))
+  expect(checkpoints.get(SW, B)).toMatchObject({
+    project: SW,
+    branch: B,
+    policy: delegateFirst.id,
+    id: relId,
+    sequence: 0,
+    rotation: null,
+    segment: scopedGrant.id,
+    manifest,
+  })
+  expect(JSON.parse(readFileSync(join(scopeFolder, 'root.json'), 'utf8')).project).toBe('xpscapes')
+  expect(JSON.parse(readFileSync(join(scopeFolder, 'records.json'), 'utf8')).records).toHaveLength(1)
+  expect(JSON.parse(readFileSync(join(scopeFolder, 'heads.json'), 'utf8')).heads).toHaveLength(1)
+  expect(JSON.parse(readFileSync(join(scopeFolder, 'logs.json'), 'utf8')).logs).toHaveLength(3)
 })

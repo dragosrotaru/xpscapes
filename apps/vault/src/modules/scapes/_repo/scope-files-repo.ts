@@ -23,11 +23,11 @@ const REGISTRY_ARTIFACT_KEYS = ['v', 'releaseBytesBase64', 'proof'] as const
 const PROOF_KEYS = ['bytes', 'signatures'] as const
 const MAX_PERSON_LEN = 160
 
-/** Spec §10.2 T1: refusal when a branch folder already holds a different pinned root. */
+/** Refusal when a branch folder already holds a different pinned root. */
 export const ROOT_MISMATCH_MESSAGE = (rp: string, rb: string, chain: string): string =>
   `This place already has a checkpoint under the root ${rp} ${rb} ${chain}. Remove its folder to start again.`
 
-/** Spec §10.2 T2: refusal when a scope storage file has an unknown field or lacks a required one. */
+/** Refusal when a scope storage file has an unknown field or lacks a required one. */
 export const BAD_FILE_FIELDS_MESSAGE = (filename: string): string =>
   `The file ${filename} has a field that this program does not know, or lacks one.`
 
@@ -257,7 +257,7 @@ async function parseRootBootstrap(raw: unknown): Promise<StoredRootFile> {
 }
 
 /**
- * Private atomic persistence for Step 5 scope files in the shared CLI/Vault branch folder:
+ * Private atomic persistence for scope files in the shared CLI and Vault branch folder:
  * `releases/<folderName(project)>/<folderName(branch)>/{root.json,records.json,heads.json,registry-artifact.json}`.
  */
 export class ScopeFilesRepo {
@@ -340,7 +340,7 @@ export class ScopeFilesRepo {
       throw new VaultHttpError(409, `The saved ${filename} file exceeds 2 MiB.`)
     }
     try {
-      const text = new TextDecoder('utf-8', { fatal: true }).decode(rawBytes)
+      const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(rawBytes)
       return JSON.parse(text) as unknown
     } catch {
       throw new VaultHttpError(409, `Cannot read the saved ${filename} file for this branch.`)

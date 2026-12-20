@@ -5,6 +5,7 @@ import { join, relative, resolve, sep } from 'node:path'
 import { keyLine } from '@xpscapes/protocol/keylog'
 import { policyId, readOwnerPolicy } from '@xpscapes/protocol/policy'
 import { decodeRecord } from '@xpscapes/protocol/record'
+import { readerOf } from '@xpscapes/protocol/scope'
 import {
   encodeRelease,
   MAX_RELEASE_SIGNATURES,
@@ -226,7 +227,9 @@ async function readNodeError(res: Response): Promise<string> {
         merged.set(chunk, offset)
         offset += chunk.byteLength
       }
-      const body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(merged)) as { error?: unknown }
+      const body = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(merged)) as {
+        error?: unknown
+      }
       if (typeof body?.error === 'string' && body.error.trim()) {
         return sanitizeMessage(body.error)
       }
@@ -650,6 +653,12 @@ export class ScapesPublishService {
       )
     }
 
+    if (readerOf(targetProject) !== 'plain') {
+      throw new VaultHttpError(
+        422,
+        'Vault does not sign releases under a grant yet. Use the creator CLI to sign releases for a role project.',
+      )
+    }
     // The repository's latest release can belong to another branch. Always select the exact stream.
     const target = {
       repo: repoName,
@@ -680,7 +689,10 @@ export class ScapesPublishService {
     const sequence = activeCheckpoint ? activeCheckpoint.sequence + 1 : 0
     const previous = activeCheckpoint?.id ?? null
     if (activeCheckpoint && activeCheckpoint.segment !== null) {
-      throw new VaultHttpError(422, 'This place is under a root. This version of the program cannot check it yet.')
+      throw new VaultHttpError(
+        422,
+        'Vault does not sign releases under a grant yet. Use the creator CLI to sign releases for a role project.',
+      )
     }
     const fields = authority.fields(
       activeCheckpoint
@@ -968,7 +980,7 @@ export class ScapesPublishService {
     }
     const [storedProofText, storedTrust] = await Promise.all([
       readBoundedBytes(storedProofRes, MAX_PROOF).then((bytes) =>
-        new TextDecoder('utf-8', { fatal: true }).decode(bytes),
+        new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes),
       ),
       readBoundedJson(storedTrustRes, MAX_PROOF),
     ])
@@ -982,10 +994,12 @@ export class ScapesPublishService {
       evidence,
       storedTrust as Record<string, unknown>,
     )
+    const confirmNow = new Date()
     let opened
     try {
       opened = await openRelease(pkg.packageBytes, storedProofText, confirmed.state.reading.trust, pkg.manifest, {
         chosenHere: confirmed.state.follow,
+        now: confirmNow,
       })
     } catch (error) {
       throw new VaultHttpError(
@@ -1007,7 +1021,7 @@ export class ScapesPublishService {
     }
 
     authority.state.unchanged()
-    await confirmed.state.accept(opened)
+    await confirmed.state.accept(opened, confirmNow)
     if (repoExistedOnNode && !localMeta)
       this.publishedProjects.save({
         repo: repoName,
@@ -1138,7 +1152,10 @@ export class ScapesPublishService {
     for (const [i, entry] of entries.entries()) {
       const proof = proofs[i]!
       if (checkpoint && checkpoint.segment !== null) {
-        throw new VaultHttpError(422, 'This place is under a root. This version of the program cannot check it yet.')
+        throw new VaultHttpError(
+          422,
+          'Vault does not sign releases under a grant yet. Use the creator CLI to sign releases for a role project.',
+        )
       }
       const check = await verifyRelease(proof.bytes, proof.signatures, {
         ...authority.verify,
