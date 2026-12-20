@@ -446,7 +446,7 @@ export function webAuthnKey(rpId = 'localhost'): {
       } else {
         const obj: Record<string, unknown> = {
           type: options.clientDataType ?? 'webauthn.get',
-          challenge: options.challenge ?? sha('sha256', data).toString('base64url'),
+          challenge: options.challenge ?? data.toString('base64url'),
           origin:
             options.clientDataOrigin ??
             (typeof originValue === 'string' ? originValue : Buffer.from(originValue).toString('utf8')),

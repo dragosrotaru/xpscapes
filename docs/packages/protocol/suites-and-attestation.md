@@ -336,8 +336,10 @@ string  extensions     // CBOR extension bytes (at most 256 bytes; empty when un
 1. **Default-closed RP allow-list:** `allowedWebAuthnRpIds` defaults to `[]`. Every verifier rejects passkeys unless the caller opts in with an explicit RP ID list.
 2. **Localhost companion binding:** the local companion vault keeps its TCP listener bound to `127.0.0.1` and opens `http://localhost:<port>` with `rpId = "localhost"`.
 3. **Strict `clientDataJSON` and signature check:**
-   - Parse `clientDataJSON` as strict UTF-8 JSON and require `type === "webauthn.get"`, `origin` equal to the `origin` field and consistent with `rpId`, and `crossOrigin !== true`.
-   - Require `challenge === base64urlNoPad(SHA-256(data))`, where `data` is the SSHSIG signed-data preamble.
+   - Parse `clientDataJSON` as strict UTF-8 RFC 8259 JSON with bounded nesting depth (at most 8) and zero duplicate object keys at any depth (rejecting duplicate members such as trailing `"challenge"`, `"type"`, or `"origin"` keys, including Unicode-escaped duplicates).
+   - Require `challenge === base64urlNoPad(data)`, where `data` is the raw SSHSIG signed-data preamble (matching OpenSSH `ssh-keygen -Y verify`).
+   - Require `clientDataJSON` to start with the exact literal prefix `{"type":"webauthn.get","challenge":"<challenge>","origin":"<origin>"` followed immediately by `}` or `,` (matching W3C WebAuthn serialized member order and OpenSSH prefix rules, with zero whitespace inside the prefix).
+   - Require `type === "webauthn.get"`, `origin` equal to the `origin` field and exact-host consistent with `rpId` (`http:` or `https:` for `localhost`, `https:` only for all other RP IDs, no subdomains, credentials, paths, queries, fragments, or default ports), and `crossOrigin` absent or strictly `false`.
    - Require both `UP` (`0x01`) and `UV` (`0x04`) in `flags`, require `AT` (`0x40`) clear, and require `ED` (`0x80`) set if and only if `extensions` is non-empty.
    - Require canonical minimal-positive low-S P-256 integers (`1 <= r < n`, `1 <= s <= (n - 1) / 2`).
    - Verify the P-256 signature over `SHA-256(rpId) || flags || uint32(counter) || extensions || SHA-256(clientDataJSON)`.

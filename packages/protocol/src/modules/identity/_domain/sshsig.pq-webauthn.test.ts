@@ -1,10 +1,14 @@
-import { readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { policyProblem } from '../../release/_domain/policy.ts'
 import { commitment, encodeEntry, keyLine, KEYLOG_NAMESPACE, verifyLog, type Entry } from './keylog.ts'
 import {
   ALL_KEY_TYPES,
+  armorSignature,
   canonicalSignature,
   ED25519,
   hasMlDsa65,
@@ -119,6 +123,27 @@ const waFile = JSON.parse(
 
 const fromBase64 = (b64: string) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
 const toBase64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64')
+const u32 = (n: number) => {
+  const b = Buffer.alloc(4)
+  b.writeUInt32BE(n)
+  return b
+}
+const sshStr = (b: Uint8Array | string) => {
+  const raw = typeof b === 'string' ? Buffer.from(b, 'utf8') : Buffer.from(b)
+  return Buffer.concat([u32(raw.length), raw])
+}
+const OPENSSH_BIN = (() => {
+  for (const candidate of ['/opt/homebrew/bin/ssh-keygen', 'ssh-keygen']) {
+    if (candidate.startsWith('/') && !existsSync(candidate)) continue
+    try {
+      execFileSync(candidate, ['-?'], { stdio: 'ignore' })
+      return candidate
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return candidate
+    }
+  }
+  return undefined
+})()
 
 const fields = (blob: Uint8Array, at = 0) => {
   const out: Uint8Array[] = []
@@ -271,7 +296,7 @@ describe('SSHSIG narrow WebAuthn conformance vectors (sshsig-webauthn-v1.json)',
   })
 
   it('refuses every refusedSignatures vector in sshsig-webauthn-v1.json with exact formValid and reason', async () => {
-    expect(waFile.refusedSignatures.length).toBeGreaterThanOrEqual(35)
+    expect(waFile.refusedSignatures.length).toBeGreaterThanOrEqual(45)
     for (const c of waFile.refusedSignatures) {
       expect([c.name, signatureForm(c.signature)]).toEqual([c.name, c.formValid])
       const result = await verifySignature(c.signature, fromBase64(c.message), {
@@ -284,6 +309,90 @@ describe('SSHSIG narrow WebAuthn conformance vectors (sshsig-webauthn-v1.json)',
       expect([c.name, result]).toEqual([c.name, { status: 'invalid', reason: c.reason }])
     }
   })
+
+  it('requires challenge === base64urlNoPad(data), refuses SHA-256(data), and allows browser trailing fields', async () => {
+    const key = webAuthnKey('localhost')
+    const msg = new TextEncoder().encode('webauthn challenge binding')
+    const ns = 'xpscapes-release@1'
+    const data = Buffer.concat([
+      Buffer.from('SSHSIG'),
+      sshStr(ns),
+      sshStr(''),
+      sshStr('sha512'),
+      sshStr(createHash('sha512').update(msg).digest()),
+    ])
+    const rawChallenge = data.toString('base64url')
+    const hashedChallenge = createHash('sha256').update(data).digest('base64url')
+    const pol = {
+      namespace: ns,
+      key: readPublicKey(key.publicKey).blob,
+      application: XPSCAPES_APPLICATION,
+      allowedWebAuthnRpIds: ['localhost'],
+    }
+
+    // Raw SSHSIG data preamble challenge passes, including with Chrome-style trailing member
+    const withBrowserExtra = key.sign(msg, ns, {
+      origin: 'http://localhost:43123',
+      clientDataJSON: `{"type":"webauthn.get","challenge":"${rawChallenge}","origin":"http://localhost:43123","crossOrigin":false,"other_keys_can_be_added_here":"do not compare clientDataJSON against a template"}`,
+    })
+    expect(await verifySignature(withBrowserExtra, msg, pol)).toEqual({
+      status: 'valid',
+      type: WEBAUTHN_SK_P256,
+      flags: 0x05,
+      counter: 1,
+    })
+
+    // Hashed SHA-256(data) challenge MUST be refused (matches OpenSSH ssh-keygen -Y verify)
+    const hashedSig = key.sign(msg, ns, { challenge: hashedChallenge })
+    expect(await verifySignature(hashedSig, msg, pol)).toEqual({
+      status: 'invalid',
+      reason: 'The WebAuthn challenge does not match the signed data.',
+    })
+  })
+
+  it.runIf(OPENSSH_BIN !== undefined)(
+    'matches OpenSSH ssh-keygen -Y verify on every valid WebAuthn vector when OpenSSH is installed',
+    () => {
+      const dir = mkdtempSync(join(tmpdir(), 'xps-wa-verify-'))
+      try {
+        for (const v of waFile.vectors) {
+          const blob = readPublicKey(v.publicKey).blob
+          const [, curve, q, rpId] = fields(blob) as [Uint8Array, Uint8Array, Uint8Array, Uint8Array]
+          const skBlob = Buffer.concat([sshStr(SK_P256), sshStr(curve), sshStr(q), sshStr(rpId)])
+          const outer = signatureBlob(v.signature)!
+          const [, nsBytes, resBytes, hashBytes, innerSig] = fields(outer, 10) as [
+            Uint8Array,
+            Uint8Array,
+            Uint8Array,
+            Uint8Array,
+            Uint8Array,
+          ]
+          const opensshSig = armorSignature(
+            Buffer.concat([
+              Buffer.from(outer.subarray(0, 10)),
+              sshStr(skBlob),
+              sshStr(nsBytes),
+              sshStr(resBytes),
+              sshStr(hashBytes),
+              sshStr(innerSig),
+            ]),
+          )
+          const allowedPath = join(dir, 'allowed')
+          const sigPath = join(dir, 'sig')
+          writeFileSync(allowedPath, `tester ${SK_P256} ${skBlob.toString('base64')}\n`, 'utf8')
+          writeFileSync(sigPath, opensshSig, 'utf8')
+          const out = execFileSync(
+            OPENSSH_BIN!,
+            ['-Y', 'verify', '-f', allowedPath, '-I', 'tester', '-n', v.namespace, '-s', sigPath],
+            { input: Buffer.from(v.message, 'base64'), encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] },
+          )
+          expect(out, v.name).toContain(`Good "${v.namespace}" signature`)
+        }
+      } finally {
+        rmSync(dir, { recursive: true, force: true })
+      }
+    },
+  )
 
   it('still requires UP and UV on WebAuthn even if policy sets present: false and verified: false', async () => {
     const key = webAuthnKey('localhost')

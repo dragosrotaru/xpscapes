@@ -288,6 +288,187 @@ function originMatchesRpId(origin: string, rpId: string): boolean {
   return url.hostname === rpId
 }
 
+const MAX_WEBAUTHN_JSON_DEPTH = 8
+const DUPLICATE_JSON_KEY_TEXT = 'The WebAuthn clientDataJSON contains duplicate keys.'
+
+/**
+ * Strict RFC 8259 recursive-descent JSON parser with bounded nesting depth and zero duplicate object keys
+ * at every nesting level. Rejects BOM, non-RFC whitespace, unescaped control bytes, trailing tokens, and
+ * duplicate member names (including Unicode-escaped duplicates).
+ */
+function parseStrictJson(input: string): unknown {
+  let at = 0
+  let depth = 0
+  const len = input.length
+
+  const skipWs = (): void => {
+    while (at < len) {
+      const c = input.charCodeAt(at)
+      if (c === 0x20 || c === 0x09 || c === 0x0a || c === 0x0d) at++
+      else break
+    }
+  }
+
+  const parseString = (): string => {
+    if (input.charCodeAt(at) !== 0x22) throw new Error('expected quote')
+    at++
+    let out = ''
+    while (at < len) {
+      const c = input.charCodeAt(at)
+      if (c === 0x22) {
+        at++
+        return out
+      }
+      if (c < 0x20) throw new Error('unescaped control')
+      if (c === 0x5c) {
+        at++
+        if (at >= len) throw new Error('cut escape')
+        const esc = input.charCodeAt(at)
+        at++
+        if (esc === 0x22) out += '"'
+        else if (esc === 0x5c) out += '\\'
+        else if (esc === 0x2f) out += '/'
+        else if (esc === 0x62) out += '\b'
+        else if (esc === 0x66) out += '\f'
+        else if (esc === 0x6e) out += '\n'
+        else if (esc === 0x72) out += '\r'
+        else if (esc === 0x74) out += '\t'
+        else if (esc === 0x75) {
+          if (at + 4 > len) throw new Error('cut unicode escape')
+          const hexText = input.slice(at, at + 4)
+          if (!/^[0-9a-fA-F]{4}$/.test(hexText)) throw new Error('bad unicode escape')
+          out += String.fromCharCode(parseInt(hexText, 16))
+          at += 4
+        } else {
+          throw new Error('bad escape')
+        }
+      } else {
+        out += input[at]!
+        at++
+      }
+    }
+    throw new Error('unterminated string')
+  }
+
+  const parseNumber = (): number => {
+    const start = at
+    if (input.charCodeAt(at) === 0x2d) at++
+    if (at >= len) throw new Error('bad number')
+    const first = input.charCodeAt(at)
+    if (first === 0x30) {
+      at++
+      if (at < len && input.charCodeAt(at) >= 0x30 && input.charCodeAt(at) <= 0x39) throw new Error('leading zero')
+    } else if (first >= 0x31 && first <= 0x39) {
+      at++
+      while (at < len && input.charCodeAt(at) >= 0x30 && input.charCodeAt(at) <= 0x39) at++
+    } else {
+      throw new Error('bad number')
+    }
+    if (at < len && input.charCodeAt(at) === 0x2e) {
+      at++
+      const fracStart = at
+      while (at < len && input.charCodeAt(at) >= 0x30 && input.charCodeAt(at) <= 0x39) at++
+      if (at === fracStart) throw new Error('bad fraction')
+    }
+    if (at < len && (input.charCodeAt(at) === 0x65 || input.charCodeAt(at) === 0x45)) {
+      at++
+      if (at < len && (input.charCodeAt(at) === 0x2b || input.charCodeAt(at) === 0x2d)) at++
+      const expStart = at
+      while (at < len && input.charCodeAt(at) >= 0x30 && input.charCodeAt(at) <= 0x39) at++
+      if (at === expStart) throw new Error('bad exponent')
+    }
+    return Number(input.slice(start, at))
+  }
+
+  const parseValue = (): unknown => {
+    skipWs()
+    if (at >= len) throw new Error('unexpected end')
+    const c = input.charCodeAt(at)
+    if (c === 0x7b) return parseObject()
+    if (c === 0x5b) return parseArray()
+    if (c === 0x22) return parseString()
+    if (c === 0x2d || (c >= 0x30 && c <= 0x39)) return parseNumber()
+    if (input.startsWith('true', at)) {
+      at += 4
+      return true
+    }
+    if (input.startsWith('false', at)) {
+      at += 5
+      return false
+    }
+    if (input.startsWith('null', at)) {
+      at += 4
+      return null
+    }
+    throw new Error('unexpected token')
+  }
+
+  const parseObject = (): Record<string, unknown> => {
+    depth++
+    if (depth > MAX_WEBAUTHN_JSON_DEPTH) throw new Error('too deep')
+    at++
+    skipWs()
+    const obj = Object.create(null) as Record<string, unknown>
+    const seen = new Set<string>()
+    if (at < len && input.charCodeAt(at) === 0x7d) {
+      at++
+      depth--
+      return obj
+    }
+    while (true) {
+      skipWs()
+      const key = parseString()
+      if (seen.has(key)) throw new Error(DUPLICATE_JSON_KEY_TEXT)
+      seen.add(key)
+      skipWs()
+      if (at >= len || input.charCodeAt(at) !== 0x3a) throw new Error('expected colon')
+      at++
+      obj[key] = parseValue()
+      skipWs()
+      if (at >= len) throw new Error('unterminated object')
+      const sep = input.charCodeAt(at)
+      if (sep === 0x7d) {
+        at++
+        depth--
+        return obj
+      }
+      if (sep !== 0x2c) throw new Error('expected comma')
+      at++
+    }
+  }
+
+  const parseArray = (): unknown[] => {
+    depth++
+    if (depth > MAX_WEBAUTHN_JSON_DEPTH) throw new Error('too deep')
+    at++
+    skipWs()
+    const arr: unknown[] = []
+    if (at < len && input.charCodeAt(at) === 0x5d) {
+      at++
+      depth--
+      return arr
+    }
+    while (true) {
+      arr.push(parseValue())
+      skipWs()
+      if (at >= len) throw new Error('unterminated array')
+      const sep = input.charCodeAt(at)
+      if (sep === 0x5d) {
+        at++
+        depth--
+        return arr
+      }
+      if (sep !== 0x2c) throw new Error('expected comma')
+      at++
+    }
+  }
+
+  const value = parseValue()
+  skipWs()
+  if (at !== len) throw new Error('trailing tokens')
+  return value
+}
+
 /** The parts of a key blob. `key` is the raw public key: the Ed25519 point, the P-256 point or the PQ keys. */
 export type KeyParts = { type: string; key: Uint8Array; application?: string }
 
@@ -1024,8 +1205,9 @@ export async function verifySignature(armored: string, message: Uint8Array, poli
       if ((flags & VERIFIED) === 0) return invalid('The key did not check a PIN or a finger.')
       if ((flags & WEBAUTHN_AT) !== 0)
         return invalid('The WebAuthn signature must not include attested credential data.')
-      if (((flags & WEBAUTHN_ED) !== 0) !== extensions.length > 0)
-        return invalid('The WebAuthn extension flag does not match the extensions field.')
+      const hasEd = (flags & WEBAUTHN_ED) !== 0
+      const hasExt = extensions.length > 0
+      if (hasEd !== hasExt) return invalid('The WebAuthn extension flag does not match the extensions field.')
       let sigOrigin: string
       try {
         sigOrigin = utf8.decode(originBytes)
@@ -1042,9 +1224,14 @@ export async function verifySignature(armored: string, message: Uint8Array, poli
       }
       let parsed: unknown
       try {
-        parsed = JSON.parse(clientDataText)
-      } catch {
-        return invalid('The WebAuthn clientDataJSON is not valid JSON.')
+        parsed = parseStrictJson(clientDataText)
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : ''
+        return invalid(
+          reason === DUPLICATE_JSON_KEY_TEXT
+            ? DUPLICATE_JSON_KEY_TEXT
+            : 'The WebAuthn clientDataJSON is not valid JSON.',
+        )
       }
       if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
         return invalid('The WebAuthn clientDataJSON is not a JSON object.')
@@ -1059,9 +1246,14 @@ export async function verifySignature(armored: string, message: Uint8Array, poli
         return invalid('The WebAuthn clientDataJSON origin does not match the signature origin.')
       if (Object.hasOwn(clientData, 'crossOrigin') && clientData.crossOrigin !== false)
         return invalid('The WebAuthn signature must not be cross-origin.')
-      const expectedChallenge = toBase64UrlNoPad(await digest('SHA-256', data))
+      const expectedChallenge = toBase64UrlNoPad(data)
       if (!Object.hasOwn(clientData, 'challenge') || clientData.challenge !== expectedChallenge)
         return invalid('The WebAuthn challenge does not match the signed data.')
+      // Enforce the exact W3C WebAuthn / OpenSSH serialized member order and zero whitespace in the required prefix.
+      const requiredPrefix = `{"type":"webauthn.get","challenge":"${expectedChallenge}","origin":"${sigOrigin}"`
+      const afterPrefix = clientDataText[requiredPrefix.length]
+      if (!clientDataText.startsWith(requiredPrefix) || (afterPrefix !== '}' && afterPrefix !== ','))
+        return invalid('The WebAuthn clientDataJSON does not start with the canonical prefix.')
       const rs = new Reader(field)
       const sig = concat(fixed(rs.string(), 32), fixed(rs.string(), 32))
       rs.end()
