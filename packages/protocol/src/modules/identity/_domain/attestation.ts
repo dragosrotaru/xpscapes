@@ -97,14 +97,14 @@ export type AttestationItem = {
 export type VerifyAttestationOptions = {
   /** `null` for an inception entry, or the exact `keylog1:<64 hex>` ID of the previous entry for a rotation. */
   readonly previousEntryId: string | null
+  /** Required mode for OpenSSH `clientDataHash` derivation (`'raw'` or `'sha256'`; never silently defaulted). */
+  readonly clientDataHashMode: ClientDataHashMode
   /** Pinned hardware vendor root CA certificates. Defaults to `DEFAULT_ATTESTATION_ROOTS`. */
   readonly roots?: readonly AttestationRoot[]
   /** Expected FIDO application / RP ID. Defaults to `XPSCAPES_APPLICATION` (`"ssh:xpscapes"`). */
   readonly application?: string
   /** Enforce strict vendor firmware policy (rejects pre-5.7 Yubico EUCLEAK firmware OID). Defaults to `true`. */
   readonly strictRootPolicy?: boolean
-  /** Isolated mode for OpenSSH `clientDataHash` derivation. Defaults to `'raw'`. */
-  readonly clientDataHashMode?: ClientDataHashMode
 }
 
 export type AttestationResult =
@@ -221,20 +221,17 @@ class SshReader {
 /**
  * Derives the 32-byte FIDO2 `clientDataHash` from the 32-byte derived attestation challenge.
  *
- * Kept isolated in one helper so locking the empirical OpenSSH `sk-usbhid.c` behavior
- * (`fido_cred_set_clientdata_hash` raw passthrough vs `fido_cred_set_clientdata` SHA-256 re-hash)
- * against a real hardware key enrollment vector is a single-line default check.
+ * Callers must pass `mode` explicitly (`'raw'` or `'sha256'`); this helper never silently defaults
+ * so locking empirical OpenSSH `sk-usbhid.c` behavior (`fido_cred_set_clientdata_hash` raw passthrough
+ * vs `fido_cred_set_clientdata` SHA-256 re-hash) against a real hardware key vector is explicit at every call site.
  */
-export async function computeClientDataHash(
-  challenge: Uint8Array,
-  mode: ClientDataHashMode = 'raw',
-): Promise<Uint8Array> {
+export async function computeClientDataHash(challenge: Uint8Array, mode: ClientDataHashMode): Promise<Uint8Array> {
   if (!(challenge instanceof Uint8Array) || challenge.length !== 32) {
     throw new Error('The attestation challenge must be 32 bytes.')
   }
   if (mode === 'raw') return challenge
   if (mode === 'sha256') return sha256(challenge)
-  throw new Error('Unknown clientDataHash mode.')
+  throw new Error('The attestation clientDataHashMode must be "raw" or "sha256".')
 }
 
 /**
@@ -410,6 +407,9 @@ export async function verifyCertificateChain(
   if (!Array.isArray(intermediatesDer) || intermediatesDer.length > MAX_ATTESTATION_INTERMEDIATES) {
     return invalidResult(`At most ${MAX_ATTESTATION_INTERMEDIATES} intermediate certificates are allowed.`)
   }
+  if (!Array.isArray(roots)) {
+    return invalidResult('The pinned attestation roots list must be an array.')
+  }
   for (const der of intermediatesDer) {
     if (!(der instanceof Uint8Array) || der.length === 0 || der.length > MAX_ATTESTATION_CERT_BYTES) {
       return invalidResult('An intermediate certificate exceeds bounds or is empty.')
@@ -423,16 +423,23 @@ export async function verifyCertificateChain(
     return invalidResult(error instanceof Error ? error.message : 'The attestation leaf certificate is malformed.')
   }
 
+  if (sameBytes(leaf.issuerDer, leaf.subjectDer)) {
+    return invalidResult('The attestation leaf certificate must not be self-issued.')
+  }
   if (leaf.basicConstraints !== null && leaf.basicConstraints.ca) {
     return invalidResult('The attestation leaf certificate must not have BasicConstraints CA=true.')
   }
   if (leaf.keyUsage !== null && leaf.keyUsage.keyCertSign) {
     return invalidResult('The attestation leaf certificate must not have KeyUsage keyCertSign.')
   }
+  if (leaf.keyUsage !== null && leaf.keyUsage.cRLSign) {
+    return invalidResult('The attestation leaf certificate must not have KeyUsage cRLSign.')
+  }
   if (leaf.keyUsage !== null && !leaf.keyUsage.digitalSignature) {
     return invalidResult('The attestation leaf certificate KeyUsage does not permit digitalSignature.')
   }
 
+  const seenSubjects: Uint8Array[] = [leaf.subjectDer]
   const intermediates: ParsedX509Certificate[] = []
   for (let j = 0; j < intermediatesDer.length; j++) {
     let cert: ParsedX509Certificate
@@ -441,6 +448,15 @@ export async function verifyCertificateChain(
     } catch (error) {
       return invalidResult(error instanceof Error ? error.message : 'An intermediate certificate is malformed.')
     }
+    if (sameBytes(cert.issuerDer, cert.subjectDer)) {
+      return invalidResult('An intermediate CA certificate must not be self-issued.')
+    }
+    for (const seen of seenSubjects) {
+      if (sameBytes(cert.subjectDer, seen)) {
+        return invalidResult('The certificate chain contains a duplicate subject or cycle.')
+      }
+    }
+    seenSubjects.push(cert.subjectDer)
     if (cert.basicConstraints === null || !cert.basicConstraints.ca) {
       return invalidResult('An intermediate CA certificate is missing BasicConstraints CA=true.')
     }
@@ -465,8 +481,26 @@ export async function verifyCertificateChain(
     }
   }
 
+  const top = chain[chain.length - 1]!
+  for (const seen of seenSubjects) {
+    if (sameBytes(top.issuerDer, seen)) {
+      return invalidResult('The certificate chain contains a cycle.')
+    }
+  }
+
   const parsedRoots: { root: AttestationRoot; cert: ParsedX509Certificate }[] = []
   for (const root of roots) {
+    if (
+      typeof root !== 'object' ||
+      root === null ||
+      typeof root.name !== 'string' ||
+      root.name.length === 0 ||
+      !(root.der instanceof Uint8Array) ||
+      root.der.length === 0 ||
+      root.der.length > MAX_ATTESTATION_CERT_BYTES
+    ) {
+      return invalidResult('A pinned root CA entry is malformed or exceeds bounds.')
+    }
     try {
       parsedRoots.push({ root, cert: parseX509Certificate(root.der) })
     } catch (error) {
@@ -474,7 +508,6 @@ export async function verifyCertificateChain(
     }
   }
 
-  const top = chain[chain.length - 1]!
   let matchedSubject = false
   for (const { root, cert: rootCert } of parsedRoots) {
     if (!sameBytes(top.issuerDer, rootCert.subjectDer)) continue
@@ -509,12 +542,8 @@ export async function verifyCertificateChain(
     } catch {
       return invalidResult('The top certificate ECDSA signature is not canonical DER.')
     }
-  }
-
-  // If the top certificate claims to be self-signed, verify its own signature so a forged self-signed cert
-  // with garbage signature bytes is classified as invalid rather than unrecognized-root.
-  if (sameBytes(top.issuerDer, top.subjectDer) && !(await verifyX509Signature(top, top))) {
-    return invalidResult('The self-signed certificate signature is invalid.')
+  } else if (top.signatureBytes.length < 256) {
+    return invalidResult('The top certificate RSA signature is shorter than a 2048-bit modulus.')
   }
 
   return { status: 'unrecognized-root', leaf }
@@ -628,6 +657,18 @@ export async function verifySkAttestation(
 ): Promise<AttestationResult> {
   if (typeof item !== 'object' || item === null || Array.isArray(item)) {
     return invalidResult('The attestation item must be an object.')
+  }
+  if (typeof options !== 'object' || options === null || Array.isArray(options)) {
+    return invalidResult('The attestation verification options must be an object.')
+  }
+  if (options.clientDataHashMode !== 'raw' && options.clientDataHashMode !== 'sha256') {
+    return invalidResult('The attestation clientDataHashMode must be explicitly set to "raw" or "sha256".')
+  }
+  if (options.strictRootPolicy !== undefined && typeof options.strictRootPolicy !== 'boolean') {
+    return invalidResult('The attestation strictRootPolicy option must be a boolean.')
+  }
+  if (options.roots !== undefined && !Array.isArray(options.roots)) {
+    return invalidResult('The attestation roots option must be an array.')
   }
   for (const field of Object.keys(item)) {
     if (field !== 'key' && field !== 'format' && field !== 'blobBase64' && field !== 'intermediatesBase64') {
@@ -769,7 +810,7 @@ export async function verifySkAttestation(
   let clientDataHash: Uint8Array
   try {
     const challenge = await attestationChallenge(options.previousEntryId)
-    clientDataHash = await computeClientDataHash(challenge, options.clientDataHashMode ?? 'raw')
+    clientDataHash = await computeClientDataHash(challenge, options.clientDataHashMode)
   } catch (error) {
     return invalidResult(error instanceof Error ? error.message : 'Could not derive the attestation challenge.')
   }

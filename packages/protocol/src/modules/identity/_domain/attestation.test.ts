@@ -142,7 +142,7 @@ describe('strict ASN.1 DER parser (der.ts)', () => {
     expect(rootP256.spkiAlgorithm).toBe('ecdsa-p256')
     expect(rootP256.outerSigAlgOid).toBe(rootP256.tbsSigAlgOid)
     expect(rootP256.basicConstraints).toEqual({ critical: true, ca: true, pathLenConstraint: null })
-    expect(rootP256.keyUsage).toEqual({ keyCertSign: true, digitalSignature: false })
+    expect(rootP256.keyUsage).toEqual({ keyCertSign: true, cRLSign: false, digitalSignature: false })
     expect(rootP256.extensions.has(OID_BASIC_CONSTRAINTS)).toBe(true)
 
     const rootRsa = parseX509Certificate(vectorRoots[1]!.der)
@@ -261,12 +261,21 @@ describe('strict canonical CBOR and COSE_Key decoder (cbor.ts)', () => {
   })
 
   it('decodes canonical P-256 and Ed25519 COSE_Key maps and rejects extra/wrong fields', () => {
-    const x = new Uint8Array(32).fill(0x11)
-    const y = new Uint8Array(32).fill(0x22)
-    const edCose = Uint8Array.from([0xa4, 0x01, 0x01, 0x03, 0x27, 0x20, 0x06, 0x21, 0x58, 0x20, ...x])
+    // Valid canonical Ed25519 public key from test vector
+    const edPub = Uint8Array.from(
+      Buffer.from('dc452c7c5886ae6e624ee06b19cd75adfaa9af2f4d9349ba9142bb9464dafbdc', 'hex'),
+    )
+    // Valid on-curve P-256 generator G (FIPS 186-4)
+    const p256X = Uint8Array.from(
+      Buffer.from('6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296', 'hex'),
+    )
+    const p256Y = Uint8Array.from(
+      Buffer.from('4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5', 'hex'),
+    )
+    const edCose = Uint8Array.from([0xa4, 0x01, 0x01, 0x03, 0x27, 0x20, 0x06, 0x21, 0x58, 0x20, ...edPub])
     const decodedEd = decodeCoseKey(edCose)
     expect(decodedEd.kind).toBe('ed25519')
-    if (decodedEd.kind === 'ed25519') expect(decodedEd.publicKey).toEqual(x)
+    if (decodedEd.kind === 'ed25519') expect(decodedEd.publicKey).toEqual(edPub)
 
     const p256Cose = Uint8Array.from([
       0xa5,
@@ -279,18 +288,18 @@ describe('strict canonical CBOR and COSE_Key decoder (cbor.ts)', () => {
       0x21,
       0x58,
       0x20,
-      ...x,
+      ...p256X,
       0x22,
       0x58,
       0x20,
-      ...y,
+      ...p256Y,
     ])
     const decodedP256 = decodeCoseKey(p256Cose)
     expect(decodedP256.kind).toBe('p256')
     if (decodedP256.kind === 'p256') {
       expect(decodedP256.uncompressedPoint[0]).toBe(0x04)
-      expect(decodedP256.uncompressedPoint.subarray(1, 33)).toEqual(x)
-      expect(decodedP256.uncompressedPoint.subarray(33, 65)).toEqual(y)
+      expect(decodedP256.uncompressedPoint.subarray(1, 33)).toEqual(p256X)
+      expect(decodedP256.uncompressedPoint.subarray(33, 65)).toEqual(p256Y)
     }
 
     // Trailing byte
@@ -315,19 +324,23 @@ describe('offline hardware attestation verifier (attestation.ts)', () => {
     expect(BLOCKED_SOFTWARE_AAGUIDS.length).toBeGreaterThanOrEqual(5)
   })
 
-  it('computes clientDataHash cleanly in both raw and sha256 modes', async () => {
+  it('computes clientDataHash cleanly in both raw and sha256 modes and refuses missing or unknown mode', async () => {
     const challenge = await attestationChallenge(null)
     const raw = await computeClientDataHash(challenge, 'raw')
-    const defaultOut = await computeClientDataHash(challenge)
     const hashed = await computeClientDataHash(challenge, 'sha256')
 
     expect(toHex(raw)).toBe(toHex(challenge))
-    expect(toHex(defaultOut)).toBe(toHex(challenge))
     const expectedSha256 = new Uint8Array(await crypto.subtle.digest('SHA-256', challenge as Uint8Array<ArrayBuffer>))
     expect(toHex(hashed)).toBe(toHex(expectedSha256))
     expect(toHex(hashed)).not.toBe(toHex(raw))
 
-    await expect(computeClientDataHash(new Uint8Array(31))).rejects.toThrow(/32 bytes/)
+    await expect(computeClientDataHash(new Uint8Array(31), 'raw')).rejects.toThrow(/32 bytes/)
+    await expect(computeClientDataHash(challenge, undefined as unknown as ClientDataHashMode)).rejects.toThrow(
+      /clientDataHashMode/,
+    )
+    await expect(computeClientDataHash(challenge, 'sha512' as unknown as ClientDataHashMode)).rejects.toThrow(
+      /clientDataHashMode/,
+    )
   })
 
   it('verifies 100% of cross-language conformance cases in test-vectors/attestation-v1.json', async () => {
@@ -359,15 +372,51 @@ describe('offline hardware attestation verifier (attestation.ts)', () => {
 
   it('returns unrecognized-root with default empty roots on valid attestation, and invalid on tampered attestation', async () => {
     const validCase = vectorFile.cases.find((c) => c.name === 'valid_packed_sk_ed25519_direct_root_inception')!
-    const resDefault = await verifySkAttestation(validCase.item, { previousEntryId: null })
+    const resDefault = await verifySkAttestation(validCase.item, {
+      previousEntryId: null,
+      clientDataHashMode: 'raw',
+    })
     expect(resDefault).toEqual({
       status: 'unrecognized-root',
       aaguid: '11223344-5566-7788-99aa-bbccddeeff00',
     })
 
     const tamperedCase = vectorFile.cases.find((c) => c.name === 'invalid_tampered_enrollment_signature')!
-    const resTampered = await verifySkAttestation(tamperedCase.item, { previousEntryId: null })
+    const resTampered = await verifySkAttestation(tamperedCase.item, {
+      previousEntryId: null,
+      clientDataHashMode: 'raw',
+    })
     expect(resTampered.status).toBe('invalid')
+  })
+
+  it('refuses omitted or invalid clientDataHashMode with zero default fallback', async () => {
+    const validCase = vectorFile.cases.find((c) => c.name === 'valid_packed_sk_ed25519_direct_root_inception')!
+
+    const resOmitted = await verifySkAttestation(validCase.item, {
+      previousEntryId: null,
+      roots: vectorRoots,
+    } as unknown as Parameters<typeof verifySkAttestation>[1])
+    expect(resOmitted.status).toBe('invalid')
+
+    const resBadMode = await verifySkAttestation(validCase.item, {
+      previousEntryId: null,
+      roots: vectorRoots,
+      clientDataHashMode: 'sha512' as unknown as ClientDataHashMode,
+    })
+    expect(resBadMode.status).toBe('invalid')
+
+    const resEmptyMode = await verifySkAttestation(validCase.item, {
+      previousEntryId: null,
+      roots: vectorRoots,
+      clientDataHashMode: '' as unknown as ClientDataHashMode,
+    })
+    expect(resEmptyMode.status).toBe('invalid')
+
+    const resNullOptions = await verifySkAttestation(
+      validCase.item,
+      null as unknown as Parameters<typeof verifySkAttestation>[1],
+    )
+    expect(resNullOptions.status).toBe('invalid')
   })
 
   it('rejects non-zero base64 padding bits and oversized intermediates', async () => {
@@ -377,21 +426,21 @@ describe('offline hardware attestation verifier (attestation.ts)', () => {
     const badPadBlob = makeBadPadBase64(new Uint8Array([0x01]))
     const resBadPad = await verifySkAttestation(
       { ...validCase.item, blobBase64: badPadBlob },
-      { previousEntryId: null, roots: vectorRoots },
+      { previousEntryId: null, roots: vectorRoots, clientDataHashMode: 'raw' },
     )
     expect(resBadPad.status).toBe('invalid')
 
     // Oversized intermediate (> 4096 bytes)
     const resBigInter = await verifySkAttestation(
       { ...validCase.item, intermediatesBase64: [Buffer.from(new Uint8Array(4097)).toString('base64')] },
-      { previousEntryId: null, roots: vectorRoots },
+      { previousEntryId: null, roots: vectorRoots, clientDataHashMode: 'raw' },
     )
     expect(resBigInter.status).toBe('invalid')
 
     // Unexpected stored challengeBase64 field is forbidden by Key Log v2
     const resExtraField = await verifySkAttestation(
       { ...validCase.item, challengeBase64: Buffer.alloc(32).toString('base64') } as AttestationItem,
-      { previousEntryId: null, roots: vectorRoots },
+      { previousEntryId: null, roots: vectorRoots, clientDataHashMode: 'raw' },
     )
     expect(resExtraField.status).toBe('invalid')
   })

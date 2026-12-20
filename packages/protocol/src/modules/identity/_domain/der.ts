@@ -29,34 +29,40 @@ const TAG_OCTET_STRING = 0x04
 const TAG_NULL = 0x05
 const TAG_OID = 0x06
 const TAG_UTF8_STRING = 0x0c
+const TAG_NUMERIC_STRING = 0x12
 const TAG_PRINTABLE_STRING = 0x13
 const TAG_IA5_STRING = 0x16
 const TAG_UTC_TIME = 0x17
 const TAG_GENERALIZED_TIME = 0x18
+const TAG_UNIVERSAL_STRING = 0x1c
+const TAG_BMP_STRING = 0x1e
 const TAG_SEQUENCE = 0x30
+const TAG_SET = 0x31
 
 const TAG_CTX_EXPLICIT_0 = 0xa0
 const TAG_CTX_IMPLICIT_1 = 0x81
 const TAG_CTX_IMPLICIT_2 = 0x82
 const TAG_CTX_EXPLICIT_3 = 0xa3
 
-/** Universal tags that MUST be primitive in DER (ITU-T X.690 Section 10.2). */
-const UNIVERSAL_PRIMITIVE_TAGS = new Set([
-  TAG_BOOLEAN,
-  TAG_INTEGER,
-  TAG_BIT_STRING,
-  TAG_OCTET_STRING,
-  TAG_NULL,
-  TAG_OID,
-  TAG_UTF8_STRING,
-  TAG_PRINTABLE_STRING,
-  TAG_IA5_STRING,
-  TAG_UTC_TIME,
-  TAG_GENERALIZED_TIME,
-])
+/**
+ * Universal single-byte tags that MAY be constructed in DER (ITU-T X.690 Section 10.2).
+ * All other universal single-byte tags (1..30) MUST be primitive, and SEQUENCE/SET MUST be constructed.
+ */
+const UNIVERSAL_CONSTRUCTED_ONLY_TAGS = new Set([0x10, 0x11])
+const UNIVERSAL_MAY_BE_CONSTRUCTED_TAGS = new Set([0x08, 0x0b, 0x10, 0x11])
 
+/** Extensions whose critical=true flag this verifier understands and enforces (RFC 5280 Section 4.2). */
+const SUPPORTED_CRITICAL_EXTENSIONS = new Set([OID_BASIC_CONSTRAINTS, OID_KEY_USAGE])
+
+const P256_P = 2n ** 256n - 2n ** 224n + 2n ** 192n + 2n ** 96n - 1n
+const P256_B = 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604bn
 const P256_N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n
+
+const P384_P = 2n ** 384n - 2n ** 128n - 2n ** 96n + 2n ** 32n - 1n
+const P384_B = 0xb3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aefn
 const P384_N = 0xffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973n
+
+const utf8Decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 export type DerElement = {
   /** First tag byte for single-byte tags (or full class/constructed/low-bits header byte). */
@@ -85,6 +91,7 @@ export type BasicConstraints = {
 
 export type KeyUsage = {
   readonly keyCertSign: boolean
+  readonly cRLSign: boolean
   readonly digitalSignature: boolean
 }
 
@@ -117,20 +124,92 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   return diff === 0
 }
 
+function compareBytes(a: Uint8Array, b: Uint8Array): number {
+  const len = Math.min(a.length, b.length)
+  for (let i = 0; i < len; i++) {
+    const diff = a[i]! - b[i]!
+    if (diff !== 0) return diff
+  }
+  return a.length - b.length
+}
+
 function bytesToBigInt(bytes: Uint8Array): bigint {
   let out = 0n
   for (const byte of bytes) out = (out << 8n) | BigInt(byte)
   return out
 }
 
+function validateBitStringValue(value: Uint8Array): void {
+  if (value.length === 0) throw new Error('Empty DER BIT STRING.')
+  const unusedBits = value[0]!
+  if (unusedBits > 7) throw new Error('Invalid DER BIT STRING unused bits count.')
+  if (value.length === 1 && unusedBits !== 0) {
+    throw new Error('Empty DER BIT STRING must have 0 unused bits.')
+  }
+  if (unusedBits > 0 && (value[value.length - 1]! & ((1 << unusedBits) - 1)) !== 0) {
+    throw new Error('DER BIT STRING has non-zero unused trailing bits.')
+  }
+}
+
+function isPrintableByte(c: number): boolean {
+  return (
+    (c >= 0x41 && c <= 0x5a) || // A-Z
+    (c >= 0x61 && c <= 0x7a) || // a-z
+    (c >= 0x30 && c <= 0x39) || // 0-9
+    c === 0x20 || // space
+    c === 0x27 || // '
+    c === 0x28 || // (
+    c === 0x29 || // )
+    c === 0x2b || // +
+    c === 0x2c || // ,
+    c === 0x2d || // -
+    c === 0x2e || // .
+    c === 0x2f || // /
+    c === 0x3a || // :
+    c === 0x3d || // =
+    c === 0x3f // ?
+  )
+}
+
+function validateWeierstrassPoint(
+  rawKey: Uint8Array,
+  coordSize: 32 | 48,
+  prime: bigint,
+  b: bigint,
+  name: string,
+): void {
+  if (rawKey.length !== 1 + coordSize * 2 || rawKey[0] !== 0x04) {
+    throw new Error(`ECDSA ${name} public key must be an uncompressed ${1 + coordSize * 2}-byte point.`)
+  }
+  const x = bytesToBigInt(rawKey.subarray(1, 1 + coordSize))
+  const y = bytesToBigInt(rawKey.subarray(1 + coordSize))
+  if (x >= prime || y >= prime) {
+    throw new Error(`ECDSA ${name} public key coordinate exceeds curve prime.`)
+  }
+  const lhs = (y * y) % prime
+  const rhs = (((((x * x) % prime) * x - 3n * x + b) % prime) + prime) % prime
+  if (lhs !== rhs) {
+    throw new Error(`ECDSA ${name} public key point is not on the curve.`)
+  }
+}
+
 /**
  * Reads a single ASN.1 DER TLV starting at `offset` within `[offset, limit)`.
  *
- * Enforces canonical shortest-form DER lengths (rejects indefinite length `0x80`, reserved `0xff`,
- * leading zero bytes in multi-byte lengths, non-minimal long forms such as `0x81 0x05`, and truncation).
+ * Enforces single-byte tags (rejects high-tag-number forms `tag & 0x1f === 0x1f` and EOC tag `0x00`),
+ * DER primitive/constructed rules, and canonical shortest-form DER lengths (rejects indefinite length `0x80`,
+ * reserved `0xff`, leading zero bytes in multi-byte lengths, non-minimal long forms such as `0x81 0x05`,
+ * length fields > 4 bytes, and truncation).
  */
 export function readDerElement(bytes: Uint8Array, offset: number, limit = bytes.length): DerElement {
-  if (offset < 0 || limit > bytes.length || offset >= limit) {
+  if (
+    !(bytes instanceof Uint8Array) ||
+    !Number.isInteger(offset) ||
+    !Number.isInteger(limit) ||
+    offset < 0 ||
+    limit > bytes.length ||
+    offset >= limit
+  ) {
     throw new Error('The DER element is cut short.')
   }
   const start = offset
@@ -140,26 +219,17 @@ export function readDerElement(bytes: Uint8Array, offset: number, limit = bytes.
   const lowBits = firstTag & 0x1f
 
   if (lowBits === 0x1f) {
-    // High-tag-number form: reject non-canonical leading 0x80 or tag number < 31.
-    if (at >= limit) throw new Error('The DER high-tag number is cut short.')
-    const firstSub = bytes[at]!
-    if (firstSub === 0x80) throw new Error('The DER high-tag number is not in minimal form.')
-    let tagNum = 0
-    let count = 0
-    while (true) {
-      if (at >= limit) throw new Error('The DER high-tag number is cut short.')
-      if (++count > 4) throw new Error('The DER high-tag number is too large.')
-      const b = bytes[at++]!
-      tagNum = (tagNum << 7) | (b & 0x7f)
-      if ((b & 0x80) === 0) break
+    throw new Error('High-tag-number ASN.1 tags are not allowed in DER.')
+  }
+  if ((firstTag & 0xc0) === 0) {
+    // Universal class single-byte tag: forbid EOC (0) and enforce DER primitive/constructed rules.
+    if (lowBits === 0) {
+      throw new Error('ASN.1 End-of-Contents tag is not allowed in DER.')
     }
-    if (tagNum < 31) throw new Error('The DER high-tag number must use single-byte form.')
-  } else if ((firstTag & 0xc0) === 0) {
-    // Universal class single-byte tag: enforce DER primitive/constructed rules.
-    if ((lowBits === 0x10 || lowBits === 0x11) && !constructed) {
+    if (UNIVERSAL_CONSTRUCTED_ONLY_TAGS.has(lowBits) && !constructed) {
       throw new Error('DER SEQUENCE and SET tags must be constructed.')
     }
-    if (UNIVERSAL_PRIMITIVE_TAGS.has(lowBits) && constructed) {
+    if (!UNIVERSAL_MAY_BE_CONSTRUCTED_TAGS.has(lowBits) && constructed) {
       throw new Error('A primitive universal DER tag must not be constructed.')
     }
   }
@@ -218,35 +288,66 @@ function validatePrimitiveDer(elem: DerElement): void {
       }
     }
   } else if (tag === TAG_BIT_STRING) {
-    if (value.length === 0) throw new Error('Empty DER BIT STRING.')
-    const unusedBits = value[0]!
-    if (unusedBits > 7) throw new Error('Invalid DER BIT STRING unused bits count.')
-    if (value.length === 1 && unusedBits !== 0) {
-      throw new Error('Empty DER BIT STRING must have 0 unused bits.')
-    }
-    if (unusedBits > 0 && (value[value.length - 1]! & ((1 << unusedBits) - 1)) !== 0) {
-      throw new Error('DER BIT STRING has non-zero unused trailing bits.')
-    }
+    validateBitStringValue(value)
   } else if (tag === TAG_NULL) {
     if (value.length !== 0) throw new Error('DER NULL must have zero length.')
   } else if (tag === TAG_OID) {
     decodeOidValue(value)
+  } else if (tag === TAG_UTF8_STRING) {
+    try {
+      utf8Decoder.decode(value)
+    } catch {
+      throw new Error('Invalid DER UTF8String encoding.')
+    }
+  } else if (tag === TAG_PRINTABLE_STRING) {
+    for (let i = 0; i < value.length; i++) {
+      if (!isPrintableByte(value[i]!)) {
+        throw new Error('Invalid DER PrintableString byte.')
+      }
+    }
+  } else if (tag === TAG_IA5_STRING) {
+    for (let i = 0; i < value.length; i++) {
+      if (value[i]! > 0x7f) {
+        throw new Error('Invalid DER IA5String byte.')
+      }
+    }
+  } else if (tag === TAG_NUMERIC_STRING) {
+    for (let i = 0; i < value.length; i++) {
+      const c = value[i]!
+      if (c !== 0x20 && (c < 0x30 || c > 0x39)) {
+        throw new Error('Invalid DER NumericString byte.')
+      }
+    }
+  } else if (tag === TAG_BMP_STRING) {
+    if (value.length % 2 !== 0) throw new Error('Invalid DER BMPString length.')
+  } else if (tag === TAG_UNIVERSAL_STRING) {
+    if (value.length % 4 !== 0) throw new Error('Invalid DER UniversalString length.')
   }
 }
 
 /**
  * Recursively validates an entire DER tree for canonical lengths, valid primitive encodings,
- * exact boundaries, and bounded nesting depth (`<= MAX_DER_DEPTH`).
+ * canonical SET ordering, exact boundaries, and bounded nesting depth (`<= MAX_DER_DEPTH`).
  */
 export function validateDerTree(bytes: Uint8Array, offset = 0, limit = bytes.length, depth = 1): DerElement {
+  if (!(bytes instanceof Uint8Array)) {
+    throw new Error('The DER input must be a Uint8Array.')
+  }
   if (depth > MAX_DER_DEPTH) {
     throw new Error(`ASN.1 DER nesting depth exceeds maximum (${MAX_DER_DEPTH}).`)
   }
   const elem = readDerElement(bytes, offset, limit)
   if (elem.constructed) {
     let at = elem.valueStart
+    let prevSetChildRaw: Uint8Array | null = null
     while (at < elem.end) {
       const child = validateDerTree(bytes, at, elem.end, depth + 1)
+      if (elem.tag === TAG_SET) {
+        if (prevSetChildRaw !== null && compareBytes(prevSetChildRaw, child.raw) > 0) {
+          throw new Error('DER SET elements are not in canonical ascending order.')
+        }
+        prevSetChildRaw = child.raw
+      }
       at = child.end
     }
     if (at !== elem.end) throw new Error('Constructed DER element has misaligned children.')
@@ -277,7 +378,7 @@ function expectTag(elem: DerElement | undefined, tag: number, what: string): Der
 
 /** Decodes a canonical DER OBJECT IDENTIFIER value into dotted-decimal string form. */
 export function decodeOidValue(value: Uint8Array): string {
-  if (value.length === 0) throw new Error('Empty DER OBJECT IDENTIFIER.')
+  if (!(value instanceof Uint8Array) || value.length === 0) throw new Error('Empty DER OBJECT IDENTIFIER.')
   if ((value[value.length - 1]! & 0x80) !== 0) {
     throw new Error('Truncated DER OBJECT IDENTIFIER.')
   }
@@ -342,21 +443,81 @@ function validateSignatureAlgorithmParams(alg: { oid: string; param: DerElement 
   }
 }
 
+function parseDigits(bytes: Uint8Array, start: number, len: number): number {
+  let out = 0
+  for (let i = 0; i < len; i++) {
+    const c = bytes[start + i]!
+    if (c < 0x30 || c > 0x39) throw new Error('Validity time contains non-digit bytes.')
+    out = out * 10 + (c - 0x30)
+  }
+  return out
+}
+
+function daysInMonth(year: number, month: number): number {
+  if (month === 2) {
+    const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0
+    return leap ? 29 : 28
+  }
+  return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31
+}
+
+function parseValidityTimestamp(t: DerElement): number {
+  if (t.tag !== TAG_UTC_TIME && t.tag !== TAG_GENERALIZED_TIME) {
+    throw new Error('Validity time must be UTCTime or GeneralizedTime.')
+  }
+  const isUtc = t.tag === TAG_UTC_TIME
+  const expectedLen = isUtc ? 13 : 15
+  if (t.value.length !== expectedLen || t.value[expectedLen - 1] !== 0x5a) {
+    throw new Error('Validity time must use canonical UTC Z format.')
+  }
+  const year = isUtc
+    ? (() => {
+        const yy = parseDigits(t.value, 0, 2)
+        return yy >= 50 ? 1900 + yy : 2000 + yy
+      })()
+    : parseDigits(t.value, 0, 4)
+  const off = isUtc ? 2 : 4
+  const month = parseDigits(t.value, off, 2)
+  const day = parseDigits(t.value, off + 2, 2)
+  const hour = parseDigits(t.value, off + 4, 2)
+  const minute = parseDigits(t.value, off + 6, 2)
+  const second = parseDigits(t.value, off + 8, 2)
+  if (month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month) || hour > 23 || minute > 59 || second > 59) {
+    throw new Error('Validity time contains an invalid calendar date or clock value.')
+  }
+  return Date.UTC(year, month - 1, day, hour, minute, second)
+}
+
 function validateValidity(bytes: Uint8Array, elem: DerElement): void {
   expectTag(elem, TAG_SEQUENCE, 'Validity')
   const children = readChildren(bytes, elem)
   if (children.length !== 2) throw new Error('Validity must contain notBefore and notAfter.')
-  for (const t of children) {
-    if (t.tag !== TAG_UTC_TIME && t.tag !== TAG_GENERALIZED_TIME) {
-      throw new Error('Validity time must be UTCTime or GeneralizedTime.')
+  const notBefore = parseValidityTimestamp(children[0]!)
+  const notAfter = parseValidityTimestamp(children[1]!)
+  if (notBefore > notAfter) {
+    throw new Error('Certificate Validity notBefore must not exceed notAfter.')
+  }
+}
+
+function validateName(bytes: Uint8Array, elem: DerElement, what: string): void {
+  expectTag(elem, TAG_SEQUENCE, `${what} Name`)
+  const rdns = readChildren(bytes, elem)
+  if (rdns.length === 0) {
+    throw new Error(`Certificate ${what} Name must not be empty.`)
+  }
+  for (const rdn of rdns) {
+    expectTag(rdn, TAG_SET, `${what} RelativeDistinguishedName`)
+    const avas = readChildren(bytes, rdn)
+    if (avas.length === 0) {
+      throw new Error(`Certificate ${what} RelativeDistinguishedName must not be empty.`)
     }
-    const expectedLen = t.tag === TAG_UTC_TIME ? 13 : 15
-    if (t.value.length !== expectedLen || t.value[expectedLen - 1] !== 0x5a) {
-      throw new Error('Validity time must use canonical UTC Z format.')
-    }
-    for (let i = 0; i < expectedLen - 1; i++) {
-      const c = t.value[i]!
-      if (c < 0x30 || c > 0x39) throw new Error('Validity time contains non-digit bytes.')
+    for (const ava of avas) {
+      expectTag(ava, TAG_SEQUENCE, `${what} AttributeTypeAndValue`)
+      const parts = readChildren(bytes, ava)
+      if (parts.length !== 2) {
+        throw new Error(`Certificate ${what} AttributeTypeAndValue must have 2 fields.`)
+      }
+      expectTag(parts[0], TAG_OID, `${what} AttributeType OID`)
     }
   }
 }
@@ -374,15 +535,11 @@ function parseSpkiAlgorithm(bytes: Uint8Array, spkiElem: DerElement): SpkiAlgori
     const curveElem = expectTag(alg.param, TAG_OID, 'EC namedCurve OID')
     const curveOid = decodeOidValue(curveElem.value)
     if (curveOid === OID_SECP256R1) {
-      if (rawKey.length !== 65 || rawKey[0] !== 0x04) {
-        throw new Error('ECDSA P-256 public key must be an uncompressed 65-byte point.')
-      }
+      validateWeierstrassPoint(rawKey, 32, P256_P, P256_B, 'P-256')
       return 'ecdsa-p256'
     }
     if (curveOid === OID_SECP384R1) {
-      if (rawKey.length !== 97 || rawKey[0] !== 0x04) {
-        throw new Error('ECDSA P-384 public key must be an uncompressed 97-byte point.')
-      }
+      validateWeierstrassPoint(rawKey, 48, P384_P, P384_B, 'P-384')
       return 'ecdsa-p384'
     }
     throw new Error(`Unsupported EC curve OID: ${curveOid}.`)
@@ -404,9 +561,17 @@ function parseSpkiAlgorithm(bytes: Uint8Array, spkiElem: DerElement): SpkiAlgori
     if (modMag.length < 256 || (modMag.length === 256 && (modMag[0]! & 0x80) === 0)) {
       throw new Error('RSA key modulus must be at least 2048 bits.')
     }
+    const mod = bytesToBigInt(modMag)
+    if ((mod & 1n) === 0n) {
+      throw new Error('RSA key modulus must be odd.')
+    }
     const expMag = expElem.value[0] === 0 ? expElem.value.subarray(1) : expElem.value
-    if (expMag.length === 0 || (expMag[expMag.length - 1]! & 1) === 0 || (expMag.length === 1 && expMag[0]! < 3)) {
-      throw new Error('RSA public exponent must be an odd integer >= 3.')
+    if (expMag.length === 0) {
+      throw new Error('RSA public exponent must be an odd integer >= 65537.')
+    }
+    const exp = bytesToBigInt(expMag)
+    if (exp < 65537n || (exp & 1n) === 0n || exp >= mod) {
+      throw new Error('RSA public exponent must be an odd integer >= 65537 and less than modulus.')
     }
     return 'rsa'
   }
@@ -423,7 +588,10 @@ function parseBasicConstraints(ext: X509Extension): BasicConstraints {
   let ca = false
   let pathLenConstraint: number | null = null
   if (at < children.length && children[at]!.tag === TAG_BOOLEAN) {
-    ca = children[at]!.value[0] === 0xff
+    if (children[at]!.value[0] !== 0xff) {
+      throw new Error('BasicConstraints default cA=false must be omitted in DER.')
+    }
+    ca = true
     at++
   }
   if (at < children.length && children[at]!.tag === TAG_INTEGER) {
@@ -442,11 +610,22 @@ function parseKeyUsage(ext: X509Extension): KeyUsage {
   const unusedBits = root.value[0]!
   const bits = root.value.subarray(1)
   const totalBits = bits.length * 8 - unusedBits
+  if (bits.length === 0 || totalBits === 0) {
+    throw new Error('KeyUsage must set at least one bit.')
+  }
+  if (totalBits > 9) {
+    throw new Error('KeyUsage contains undefined bits beyond RFC 5280.')
+  }
+  // DER NamedBitList rule (ITU-T X.690 Section 11.2.2): all trailing zero bits MUST be stripped.
+  if ((bits[bits.length - 1]! & (1 << unusedBits)) === 0) {
+    throw new Error('KeyUsage BIT STRING has non-canonical trailing zero bits.')
+  }
   const hasBit = (bitIndex: number): boolean =>
     bitIndex < totalBits && (bits[bitIndex >> 3]! & (0x80 >> (bitIndex & 7))) !== 0
   return {
     digitalSignature: hasBit(0),
     keyCertSign: hasBit(5),
+    cRLSign: hasBit(6),
   }
 }
 
@@ -520,8 +699,11 @@ export function parseX509Certificate(der: Uint8Array): ParsedX509Certificate {
     at++
   }
 
-  // serialNumber
-  expectTag(tbsChildren[at++], TAG_INTEGER, 'serialNumber')
+  // serialNumber (RFC 5280 Section 4.1.2.2: MUST be a positive integer)
+  const serialElem = expectTag(tbsChildren[at++], TAG_INTEGER, 'serialNumber')
+  if ((serialElem.value[0]! & 0x80) !== 0 || (serialElem.value.length === 1 && serialElem.value[0] === 0)) {
+    throw new Error('Certificate serialNumber must be a positive integer.')
+  }
 
   // signature (inner AlgorithmIdentifier)
   const tbsSigAlgElem = expectTag(tbsChildren[at++], TAG_SEQUENCE, 'TBS signature AlgorithmIdentifier')
@@ -532,28 +714,29 @@ export function parseX509Certificate(der: Uint8Array): ParsedX509Certificate {
 
   // issuer
   const issuerElem = expectTag(tbsChildren[at++], TAG_SEQUENCE, 'issuer Name')
-  if (issuerElem.value.length === 0) {
-    throw new Error('Certificate issuer Name must not be empty.')
-  }
+  validateName(der, issuerElem, 'issuer')
 
-  // validity (structure validated only; wall-clock notBefore/notAfter intentionally not enforced)
+  // validity (structure & calendar validity only; wall-clock notBefore/notAfter intentionally not enforced)
   const validityElem = expectTag(tbsChildren[at++], TAG_SEQUENCE, 'Validity')
   validateValidity(der, validityElem)
 
   // subject
   const subjectElem = expectTag(tbsChildren[at++], TAG_SEQUENCE, 'subject Name')
+  validateName(der, subjectElem, 'subject')
 
   // subjectPublicKeyInfo
   const spkiElem = expectTag(tbsChildren[at++], TAG_SEQUENCE, 'SubjectPublicKeyInfo')
   const spkiAlgorithm = parseSpkiAlgorithm(der, spkiElem)
 
-  // Optional issuerUniqueID [1] and subjectUniqueID [2] (v2/v3 only)
+  // Optional issuerUniqueID [1] and subjectUniqueID [2] (v2/v3 only, IMPLICIT BIT STRING)
   if (at < tbsChildren.length && tbsChildren[at]!.tag === TAG_CTX_IMPLICIT_1) {
     if (version !== 2) throw new Error('issuerUniqueID is not allowed in X.509 v1 certificates.')
+    validateBitStringValue(tbsChildren[at]!.value)
     at++
   }
   if (at < tbsChildren.length && tbsChildren[at]!.tag === TAG_CTX_IMPLICIT_2) {
     if (version !== 2) throw new Error('subjectUniqueID is not allowed in X.509 v1 certificates.')
+    validateBitStringValue(tbsChildren[at]!.value)
     at++
   }
 
@@ -577,10 +760,17 @@ export function parseX509Certificate(der: Uint8Array): ParsedX509Certificate {
       }
       let critical = false
       if (f < fields.length && fields[f]!.tag === TAG_BOOLEAN) {
-        critical = fields[f++]!.value[0] === 0xff
+        if (fields[f]!.value[0] !== 0xff) {
+          throw new Error('X.509 Extension default critical=false must be omitted in DER.')
+        }
+        critical = true
+        f++
       }
       const valElem = expectTag(fields[f++], TAG_OCTET_STRING, 'Extension value')
       if (f !== fields.length) throw new Error('Extension has unexpected trailing fields.')
+      if (critical && !SUPPORTED_CRITICAL_EXTENSIONS.has(oid)) {
+        throw new Error(`Unsupported critical X.509 extension OID: ${oid}.`)
+      }
       extensions.set(oid, { critical, value: valElem.value })
     }
   }
@@ -620,6 +810,9 @@ export function parseX509Certificate(der: Uint8Array): ParsedX509Certificate {
  * zero coordinates, oversized coordinates, and coordinates >= curve order `n`.
  */
 export function ecdsaDerToP1363(der: Uint8Array, coordinateSize: 32 | 48): Uint8Array {
+  if (coordinateSize !== 32 && coordinateSize !== 48) {
+    throw new Error('Unsupported ECDSA coordinate size.')
+  }
   if (!(der instanceof Uint8Array) || der.length === 0) {
     throw new Error('Empty ECDSA DER signature.')
   }

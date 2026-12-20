@@ -3,7 +3,9 @@
  * for FIDO2 CTAP2 hardware attestation (`ssh-sk-attest-v01`).
  *
  * Enforces definite-length items, shortest-form argument encodings, bounded nesting depth (`<= 6`),
- * zero duplicate map keys, zero floats/tags/simple values, valid UTF-8 text strings, and zero trailing bytes.
+ * strict RFC 8949 deterministic bytewise map key ordering (zero duplicates or out-of-order keys),
+ * zero floats/tags/simple values, valid UTF-8 text strings, valid on-curve COSE_Key points,
+ * and zero trailing bytes.
  */
 
 export const MAX_CBOR_DEPTH = 6
@@ -16,12 +18,69 @@ export type CosePublicKey =
 
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
-function toHex(bytes: Uint8Array): string {
-  let out = ''
-  for (let i = 0; i < bytes.length; i++) {
-    out += bytes[i]!.toString(16).padStart(2, '0')
+const P256_P = 2n ** 256n - 2n ** 224n + 2n ** 192n + 2n ** 96n - 1n
+const P256_B = 0x5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604bn
+
+const ED25519_P = 2n ** 255n - 19n
+const ED25519_D = 0x52036cee2b6ffe738cc740797779e89800700a4d4141d8ab75eb4dca135978a3n
+const ED25519_Y8 = 0x5fc536d880238b13933c6d305acdfd5f098eff289f4c345b027b2c28f95e826n
+const ED25519_SMALL_ORDER = [0n, 1n, ED25519_P - 1n, ED25519_Y8, ED25519_P - ED25519_Y8]
+
+function compareBytes(a: Uint8Array, b: Uint8Array): number {
+  const len = Math.min(a.length, b.length)
+  for (let i = 0; i < len; i++) {
+    const diff = a[i]! - b[i]!
+    if (diff !== 0) return diff
   }
+  return a.length - b.length
+}
+
+function bytesToBigInt(bytes: Uint8Array): bigint {
+  let out = 0n
+  for (const byte of bytes) out = (out << 8n) | BigInt(byte)
   return out
+}
+
+function modPow(base: bigint, exp: bigint, mod: bigint): bigint {
+  let result = 1n
+  let b = ((base % mod) + mod) % mod
+  let e = exp
+  while (e > 0n) {
+    if ((e & 1n) === 1n) result = (result * b) % mod
+    b = (b * b) % mod
+    e >>= 1n
+  }
+  return result
+}
+
+function validateP256Point(xBytes: Uint8Array, yBytes: Uint8Array): void {
+  const x = bytesToBigInt(xBytes)
+  const y = bytesToBigInt(yBytes)
+  if (x >= P256_P || y >= P256_P) {
+    throw new Error('EC2 P-256 COSE_Key coordinate exceeds curve prime.')
+  }
+  const lhs = (y * y) % P256_P
+  const rhs = (((((x * x) % P256_P) * x - 3n * x + P256_B) % P256_P) + P256_P) % P256_P
+  if (lhs !== rhs) {
+    throw new Error('EC2 P-256 COSE_Key point is not on the curve.')
+  }
+}
+
+function validateEd25519Point(point: Uint8Array): void {
+  const sign = point[31]! >> 7
+  const y = bytesToBigInt(Uint8Array.from(point, (_, i) => point[31 - i]! & (i === 0 ? 0x7f : 0xff)))
+  if (y >= ED25519_P || (sign === 1 && (y === 1n || y === ED25519_P - 1n))) {
+    throw new Error('OKP Ed25519 COSE_Key point is not in canonical form.')
+  }
+  if (ED25519_SMALL_ORDER.includes(y)) {
+    throw new Error('OKP Ed25519 COSE_Key point is a point of small order.')
+  }
+  const y2 = (y * y) % ED25519_P
+  const u = (y2 - 1n + ED25519_P) % ED25519_P
+  const v = (ED25519_D * y2 + 1n) % ED25519_P
+  if (modPow((u * v) % ED25519_P, (ED25519_P - 1n) >> 1n, ED25519_P) !== 1n) {
+    throw new Error('OKP Ed25519 COSE_Key point is not on the curve.')
+  }
 }
 
 function readUintArg(bytes: Uint8Array, pos: number, ai: number): { value: number; next: number } {
@@ -127,18 +186,24 @@ function decodeItem(bytes: Uint8Array, pos: number, depth: number): { value: Cbo
   if (nextDepth > MAX_CBOR_DEPTH) {
     throw new Error(`CBOR nesting depth exceeds maximum (${MAX_CBOR_DEPTH}).`)
   }
-  if (arg * 2 > bytes.length - next) throw new Error('The CBOR map is cut short.')
+  if (arg > Math.floor((bytes.length - next) / 2)) throw new Error('The CBOR map is cut short.')
   const out = new Map<CborValue, CborValue>()
-  const seenKeys = new Set<string>()
+  let prevKeyBytes: Uint8Array | null = null
   let at = next
   for (let i = 0; i < arg; i++) {
     const keyStart = at
     const keyItem = decodeItem(bytes, at, nextDepth)
-    const rawKeyHex = toHex(bytes.subarray(keyStart, keyItem.next))
-    if (seenKeys.has(rawKeyHex)) {
-      throw new Error('The CBOR map contains duplicate keys.')
+    const rawKeyBytes = bytes.subarray(keyStart, keyItem.next)
+    if (prevKeyBytes !== null) {
+      const cmp = compareBytes(prevKeyBytes, rawKeyBytes)
+      if (cmp === 0) {
+        throw new Error('The CBOR map contains duplicate keys.')
+      }
+      if (cmp > 0) {
+        throw new Error('The CBOR map keys are not in canonical RFC 8949 deterministic order.')
+      }
     }
-    seenKeys.add(rawKeyHex)
+    prevKeyBytes = rawKeyBytes
     const valItem = decodeItem(bytes, keyItem.next, nextDepth)
     out.set(keyItem.value, valItem.value)
     at = valItem.next
@@ -203,6 +268,7 @@ export function decodeCoseKey(bytes: Uint8Array): CosePublicKey {
     if (!(x instanceof Uint8Array) || x.length !== 32 || !(y instanceof Uint8Array) || y.length !== 32) {
       throw new Error('EC2 P-256 COSE_Key x and y coordinates must each be 32 bytes.')
     }
+    validateP256Point(x, y)
     const uncompressedPoint = new Uint8Array(65)
     uncompressedPoint[0] = 0x04
     uncompressedPoint.set(x, 1)
@@ -218,6 +284,7 @@ export function decodeCoseKey(bytes: Uint8Array): CosePublicKey {
     if (!(x instanceof Uint8Array) || x.length !== 32) {
       throw new Error('OKP Ed25519 COSE_Key public key must be 32 bytes.')
     }
+    validateEd25519Point(x)
     return { kind: 'ed25519', publicKey: x }
   }
 
