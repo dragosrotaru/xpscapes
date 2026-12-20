@@ -42,7 +42,7 @@ import {
 import { openChanges, openFolder, walkExit, warnForked, type OwnersFolder } from '../owners/_services/folder.ts'
 import { DAY_MS, segmentExpires } from '../scope/_domain/carry.ts'
 import { SCOPE_REFUSE, SCOPE_WARN } from '../scope/_domain/refusals.ts'
-import { loadScopeWorkspace, resolveScopeBootstrap } from '../scope/_services/context.ts'
+import { loadScopeWorkspace, resolveAuthorBootstrap } from '../scope/_services/context.ts'
 import { signChecked } from '../identity/_services/signer.ts'
 import { packFolder, packagePath, writePackage } from '../package/pack.ts'
 import { findScape, readProjectFile, writeProjectFile } from '../scape/_repo/folder.ts'
@@ -300,7 +300,7 @@ async function loadRoleSigningContext(
   identity: Identity,
   explicitRoot: string | undefined,
 ): Promise<{ open: Segment; steps: Step[]; logs: ReadonlyMap<string, LogState> }> {
-  const resolved = await resolveScopeBootstrap(env, project.project, project.branch, explicitRoot)
+  const resolved = await resolveAuthorBootstrap(env, project.project, project.branch, explicitRoot)
   if (resolved === null) throw new Failure(noRootText(project.project), EXIT.unknown)
   const ws = await loadScopeWorkspace(env, resolved.root, {
     workspaceDir: rootDir,

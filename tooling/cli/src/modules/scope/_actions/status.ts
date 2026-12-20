@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs'
-import { delegateTeam, followScope, readerOf, roleNameText, roleOf } from '../../../deps.ts'
+import { delegateTeam, followScope, noRootText, readerOf, roleNameText, roleOf } from '../../../deps.ts'
 import { anchoredFile, hasIdentity, loadIdentity } from '../../identity/_repo/home.ts'
 import { needLines } from '../../release/_domain/release.ts'
 import { findScape, readProjectFile } from '../../scape/_repo/folder.ts'
@@ -17,14 +17,13 @@ import {
   localKeyLines,
   newestCoveringHeadExpires,
   personDeviceMap,
-  resolveRootForCommand,
-  resolveScopeBootstrap,
+  resolveReaderBootstrap,
 } from '../_services/context.ts'
 
-export const STATUS_USAGE = `xpscapes scope status [<project> <branch>] [--root <file>] [--json]
+export const STATUS_USAGE = `xpscapes scope status [<project> <branch>] [--json]
 
 Shows the chain, segments, live grant end, newest head end, usableUntil, ended state, pending needs,
-and warnings for one scope or all scopes under the root.`
+and warnings for one scope or all scopes under the built-in root.`
 
 export interface ScopeStatusSummary {
   project: string
@@ -51,7 +50,7 @@ export interface ScopeStatusSummary {
 }
 
 export const status: Command = async (argv, env) => {
-  const args = readArgs(argv, env.io, STATUS_USAGE, { root: { type: 'string' } }, { min: 0, max: 2 })
+  const args = readArgs(argv, env.io, STATUS_USAGE, {}, { min: 0, max: 2 })
   if (!args) return EXIT.ok
 
   let target: { project: string; branch: string } | undefined
@@ -78,25 +77,15 @@ export const status: Command = async (argv, env) => {
   }
 
   const identity = hasIdentity(env.home) ? await loadIdentity(env.home) : undefined
-  let workspaceDir = env.cwd
-  let root: Awaited<ReturnType<typeof resolveRootForCommand>>['root']
-  if (target) {
-    const resolved = await resolveScopeBootstrap(env, target.project, target.branch, args.text('root'))
-    if (resolved) {
-      root = resolved.root
-    } else {
-      const fallback = await resolveRootForCommand(env, args.text('root'), target)
-      workspaceDir = fallback.workspaceDir
-      root = fallback.root
-    }
-  } else {
-    const resolved = await resolveRootForCommand(env, args.text('root'))
-    workspaceDir = resolved.workspaceDir
-    root = resolved.root
+  const resolved = target
+    ? await resolveReaderBootstrap(env, target.project, target.branch)
+    : await resolveReaderBootstrap(env)
+  if (resolved === null) {
+    throw new Failure(noRootText(target ? target.project : 'this root'), EXIT.unknown)
   }
+  const { root } = resolved
 
   const baseWs = await loadScopeWorkspace(env, root, {
-    workspaceDir,
     ...(target ? target : {}),
     identity,
   })
@@ -119,7 +108,6 @@ export const status: Command = async (argv, env) => {
     const ws = target
       ? baseWs
       : await loadScopeWorkspace(env, root, {
-          workspaceDir,
           project: item.project,
           branch: item.branch,
           identity,

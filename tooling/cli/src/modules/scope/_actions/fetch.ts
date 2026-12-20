@@ -2,6 +2,7 @@ import { resolve } from 'node:path'
 import {
   followScope,
   mergeOffer,
+  noRootText,
   readScopeEvidence,
   readerOf,
   recordId,
@@ -28,17 +29,16 @@ import {
   loadScopeWorkspace,
   newestCoveringHeadExpires,
   nodesForScope,
-  resolveScopeBootstrap,
+  resolveReaderBootstrap,
 } from '../_services/context.ts'
 
-export const FETCH_USAGE = `xpscapes scope fetch [<project> <branch>] [--out <file>] [--root <file>] [--node <address>]... [--json]
+export const FETCH_USAGE = `xpscapes scope fetch [<project> <branch>] [--out <file>] [--node <address>]... [--json]
 
 Queries nodes for scope evidence (grants, revokes, root changes, delegate changes, heads, and key logs)
-and validates each answer against the root. Writes nothing to your private folder; with --out it writes
-a portable evidence file for offline checking (xpscapes verify --evidence <file>).
+and validates each answer ONLY against the built-in root. Writes nothing to your private folder; with --out
+it writes a portable evidence file for offline checking (xpscapes verify --evidence <file>).
 
   --out <file>       Write the merged portable evidence file (<= 2 MiB) to this path.
-  --root <file>      Path to root.json (not allowed for the official registry).
   --node <address>   Node to query, in addition to your configured nodes.`
 
 async function newestCoveringHeadMs(walk: ScopeWalkValid, now: Date): Promise<number> {
@@ -59,7 +59,6 @@ export const fetchScope: Command = async (argv, env) => {
     FETCH_USAGE,
     {
       out: { type: 'string' },
-      root: { type: 'string' },
       node: { type: 'string', multiple: true },
     },
     { min: 0, max: 2 },
@@ -92,9 +91,9 @@ export const fetchScope: Command = async (argv, env) => {
   if (reader === 'plain') throw new Failure(SCOPE_REFUSE.projectNoRole(project))
   if (reader === 'bad') throw new Failure(roleNameText(project))
 
-  const resolved = await resolveScopeBootstrap(env, project, branch, args.text('root'))
+  const resolved = await resolveReaderBootstrap(env, project, branch)
   if (!resolved) {
-    throw new Failure(`No root is configured for ${plain(project)} ${plain(branch)}. Give --root <file>.`, EXIT.unknown)
+    throw new Failure(noRootText(project), EXIT.unknown)
   }
   const { root } = resolved
   const identity = hasIdentity(env.home) ? await loadIdentity(env.home) : undefined

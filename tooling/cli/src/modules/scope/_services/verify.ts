@@ -73,7 +73,7 @@ import { report } from '../../shared/_services/io.ts'
 import { packScopeEvidence } from '../_domain/evidence.ts'
 import { writeScopeHeads, writeScopeRecords, writeStoredRoot } from '../_repo/store.ts'
 import { type ParsedRootFile } from '../_schemas/files.ts'
-import { loadScopeWorkspace, nodesForScope, resolveScopeBootstrap } from './context.ts'
+import { loadScopeWorkspace, nodesForScope, resolveReaderBootstrap } from './context.ts'
 
 /**
  * Scoped verification (`xpscapes verify` and `xpscapes verify --reset`) for role projects
@@ -548,8 +548,7 @@ export async function runScopedVerify(input: ScopedVerifyInput): Promise<number>
     throw new Failure('invalid: ' + noRoleText(project), EXIT.failed)
   }
 
-  const explicitRoot = args.text('root')
-  const resolved = await resolveScopeBootstrap(env, project, branch, explicitRoot)
+  const resolved = await resolveReaderBootstrap(env, project, branch)
   if (resolved === null) {
     const why = noRootText(project)
     if (json) {
@@ -787,7 +786,7 @@ export async function runScopedReset(o: {
   if (!stored) throw new Failure('You accepted no release of this branch. There is nothing to go back from.')
   const cp = scopeCheckpoint(stored)!
 
-  const resolved = await resolveScopeBootstrap(env, project, branch, args.text('root'))
+  const resolved = await resolveReaderBootstrap(env, project, branch)
   if (!resolved) {
     throw new Failure('cannot verify: ' + noRootText(project), EXIT.unknown)
   }

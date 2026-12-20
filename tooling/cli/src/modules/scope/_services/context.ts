@@ -246,12 +246,54 @@ export async function findRootWorkspace(
 }
 
 /**
- * Resolves the root bootstrap for verifying or operating on a role project `(project, branch)`.
+ * Resolves the root bootstrap for READER commands (`verify`, `verify --reset`, `scope fetch`, `scope status`,
+ * and reader checks in `doctor`).
  *
- * Official registry (`registry:xpscapes`, `main`) is strictly pinned to the built-in root (`env.bootstrap`
- * in tests, else `ROOT_BOOTSTRAP`) and refuses `--root` overrides.
+ * One-source root rule: readers take the root ONLY from the built-in root (`env.bootstrap` in automated tests,
+ * else `ROOT_BOOTSTRAP`). Readers NEVER accept `--root`, NEVER read `root.json` from `cwd` or ancestor folders,
+ * and NEVER use a stored `root.json` as a root source.
+ *
+ * A stored `$XPSCAPES_HOME/releases/<project>/<branch>/root.json` acts ONLY as a guard: if one already exists
+ * for another root, this refuses with the exact stored-root mismatch message and writes nothing.
  */
-export async function resolveScopeBootstrap(
+export async function resolveReaderBootstrap(
+  env: Env,
+  project?: string,
+  branch?: string,
+): Promise<{ root: ParsedRootFile; source: 'built-in' } | null> {
+  const hex = env.bootstrap !== undefined ? env.bootstrap : ROOT_BOOTSTRAP
+  if (hex === null) return null
+  const builtIn = await parsedFromBootstrapHex(hex)
+  const checkProject = project ?? builtIn.loaded.pin.project
+  const checkBranch = branch ?? builtIn.loaded.pin.branch
+  const stored = await readStoredRoot(env.home, checkProject, checkBranch)
+  if (stored !== undefined) {
+    const pinned: RootRef = {
+      project: stored.loaded.pin.project,
+      branch: stored.loaded.pin.branch,
+      chain: stored.loaded.pin.first.id,
+    }
+    const incoming: RootRef = {
+      project: builtIn.loaded.pin.project,
+      branch: builtIn.loaded.pin.branch,
+      chain: builtIn.loaded.pin.first.id,
+    }
+    const same =
+      pinned.project === incoming.project &&
+      pinned.branch === incoming.branch &&
+      pinned.chain === incoming.chain &&
+      stored.hex === builtIn.hex
+    if (!same) throw new Failure(SCOPE_REFUSE.otherRoot(pinned))
+  }
+  return { root: builtIn, source: 'built-in' }
+}
+
+/**
+ * Resolves the root bootstrap for AUTHOR commands (`sign` in a role project, which authors records and never
+ * accepts a release). Official registry (`registry:xpscapes`, `main`) remains pinned to the built-in root and
+ * refuses `--root` overrides.
+ */
+export async function resolveAuthorBootstrap(
   env: Env,
   project: string,
   branch: string,
@@ -269,12 +311,12 @@ export async function resolveScopeBootstrap(
     const rootPath = resolve(env.cwd, explicitRoot)
     return { root: await readRootAt(rootPath), source: plain(explicitRoot) }
   }
+  const hex = env.bootstrap !== undefined ? env.bootstrap : ROOT_BOOTSTRAP
+  if (hex !== null) return { root: await parsedFromBootstrapHex(hex), source: 'built-in' }
   const stored = await readStoredRoot(env.home, project, branch)
   if (stored !== undefined) return { root: stored, source: 'stored root.json' }
   const found = await findRootWorkspace(env.cwd)
   if (found !== undefined) return { root: found.root, source: found.rootPath }
-  const hex = env.bootstrap !== undefined ? env.bootstrap : ROOT_BOOTSTRAP
-  if (hex !== null) return { root: await parsedFromBootstrapHex(hex), source: 'built-in' }
   return null
 }
 

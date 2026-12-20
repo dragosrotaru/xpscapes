@@ -696,20 +696,8 @@ describe('xpscapes scope root, grant, renew, revoke, head, fetch, status, sign, 
     const fetchRes = await runActor(
       freshReader,
       freshReader.t.dir,
-      [
-        'scope',
-        'fetch',
-        'software:xp-cli',
-        'main',
-        '--root',
-        rootJsonPath,
-        '--node',
-        node.address,
-        '--out',
-        outEvidence,
-        '--json',
-      ],
-      { fetch: node.fetch },
+      ['scope', 'fetch', 'software:xp-cli', 'main', '--node', node.address, '--out', outEvidence, '--json'],
+      { fetch: node.fetch, bootstrap: parsedRoot.hex },
     )
     expect(fetchRes.code).toBe(0)
     expect(existsSync(outEvidence)).toBe(true)
@@ -721,8 +709,8 @@ describe('xpscapes scope root, grant, renew, revoke, head, fetch, status, sign, 
     const noNewerRes = await runActor(
       freshReader,
       freshReader.t.dir,
-      ['scope', 'fetch', 'software:xp-cli', 'main', '--root', rootJsonPath, '--node', emptyNode.address],
-      { fetch: emptyNode.fetch },
+      ['scope', 'fetch', 'software:xp-cli', 'main', '--node', emptyNode.address],
+      { fetch: emptyNode.fetch, bootstrap: parsedRoot.hex },
     )
     expect(noNewerRes.code).toBe(3)
     expect(noNewerRes.err).toContain(SCOPE_REFUSE.noNewerEvidence('software:xp-cli', 'main', 'xpscapes root'))
@@ -737,17 +725,12 @@ describe('xpscapes scope root, grant, renew, revoke, head, fetch, status, sign, 
     expect(noRootVerify.code).toBe(3)
     expect(JSON.parse(noRootVerify.out).code).toBe('D-NO-ROOT')
 
-    const evVerify = await runActor(freshReader, freshReader.t.dir, [
-      'verify',
-      signed.package,
-      '--proof',
-      signed.proof,
-      '--root',
-      rootJsonPath,
-      '--evidence',
-      outEvidence,
-      '--json',
-    ])
+    const evVerify = await runActor(
+      freshReader,
+      freshReader.t.dir,
+      ['verify', signed.package, '--proof', signed.proof, '--evidence', outEvidence, '--json'],
+      { bootstrap: parsedRoot.hex },
+    )
     expect(evVerify.code).toBe(0)
     const evOut = JSON.parse(evVerify.out) as {
       status: string
@@ -764,19 +747,8 @@ describe('xpscapes scope root, grant, renew, revoke, head, fetch, status, sign, 
     const fetchVerify = await runActor(
       freshReader,
       freshReader.t.dir,
-      [
-        'verify',
-        signed.package,
-        '--proof',
-        signed.proof,
-        '--root',
-        rootJsonPath,
-        '--fetch',
-        '--node',
-        node.address,
-        '--json',
-      ],
-      { fetch: node.fetch },
+      ['verify', signed.package, '--proof', signed.proof, '--fetch', '--node', node.address, '--json'],
+      { fetch: node.fetch, bootstrap: parsedRoot.hex },
     )
     expect(fetchVerify.code).toBe(0)
     expect(existsSync(checkpointFile(freshReader.t.env.home, 'software:xp-cli', 'main'))).toBe(false)
@@ -786,20 +758,8 @@ describe('xpscapes scope root, grant, renew, revoke, head, fetch, status, sign, 
     const acceptVerify = await runActor(
       freshReader,
       freshReader.t.dir,
-      [
-        'verify',
-        signed.package,
-        '--proof',
-        signed.proof,
-        '--root',
-        rootJsonPath,
-        '--fetch',
-        '--accept',
-        '--node',
-        node.address,
-        '--json',
-      ],
-      { fetch: node.fetch },
+      ['verify', signed.package, '--proof', signed.proof, '--fetch', '--accept', '--node', node.address, '--json'],
+      { fetch: node.fetch, bootstrap: parsedRoot.hex },
     )
     expect(acceptVerify.code).toBe(0)
     expect(JSON.parse(acceptVerify.out).accepted).toBe(true)
@@ -807,24 +767,22 @@ describe('xpscapes scope root, grant, renew, revoke, head, fetch, status, sign, 
     expect(readScopeRecords(freshReader.t.env.home, 'software:xp-cli', 'main').length).toBeGreaterThanOrEqual(1)
     expect(readScopeHeads(freshReader.t.env.home, 'software:xp-cli', 'main')).toHaveLength(1)
 
-    // Subsequent offline verify (no --fetch, no --evidence, no --root) succeeds from stored private files!
-    const offlineVerify = await runActor(freshReader, freshReader.t.dir, [
-      'verify',
-      signed.package,
-      '--proof',
-      signed.proof,
-      '--json',
-    ])
+    // Subsequent offline verify (no --fetch, no --evidence) succeeds from stored private files under the built-in root!
+    const offlineVerify = await runActor(
+      freshReader,
+      freshReader.t.dir,
+      ['verify', signed.package, '--proof', signed.proof, '--json'],
+      { bootstrap: parsedRoot.hex },
+    )
     expect(offlineVerify.code).toBe(0)
 
     // 8. `scope status` prints chain, segments, live grant, newest head, usableUntil.
-    const statusRes = await runActor(freshReader, freshReader.t.dir, [
-      'scope',
-      'status',
-      'software:xp-cli',
-      'main',
-      '--json',
-    ])
+    const statusRes = await runActor(
+      freshReader,
+      freshReader.t.dir,
+      ['scope', 'status', 'software:xp-cli', 'main', '--json'],
+      { bootstrap: parsedRoot.hex },
+    )
     expect(statusRes.code).toBe(0)
     const statusOut = JSON.parse(statusRes.out) as {
       chain: string[]
@@ -878,15 +836,12 @@ describe('xpscapes scope root, grant, renew, revoke, head, fetch, status, sign, 
     })
     writeFileSync(revEvidencePath, revPacked.json)
 
-    const resetRes = await runActor(freshReader, freshReader.t.dir, [
-      'verify',
-      '--reset',
-      'software:xp-cli',
-      'main',
-      '--evidence',
-      revEvidencePath,
-      '--json',
-    ])
+    const resetRes = await runActor(
+      freshReader,
+      freshReader.t.dir,
+      ['verify', '--reset', 'software:xp-cli', 'main', '--evidence', revEvidencePath, '--json'],
+      { bootstrap: parsedRoot.hex },
+    )
     expect(resetRes.code).toBe(0)
     expect(JSON.parse(resetRes.out).to).toBeNull()
     expect(readCheckpoint(freshReader.t.env.home, 'software:xp-cli', 'main')).toBeUndefined()
@@ -1500,15 +1455,20 @@ describe('xpscapes scope root, grant, renew, revoke, head, fetch, status, sign, 
       proof: string
     }
 
-    // --root override is strictly refused for registry:xpscapes main!
+    // --root is refused on verify (unsupported option, exit 2) and on sign for registry:xpscapes main (exit 1)!
     const overrideRes = await runActor(
       reader,
       reader.t.dir,
       ['verify', rel.package, '--proof', rel.proof, '--root', rootJsonPath, '--evidence', evFile],
       { bootstrap: rootOut.hex },
     )
-    expect(overrideRes.code).toBe(1)
-    expect(overrideRes.err).toContain('cannot be overridden with --root')
+    expect(overrideRes.code).toBe(2)
+
+    const signOverrideRes = await runActor(del, scape.root, ['sign', '--root', rootJsonPath], {
+      bootstrap: rootOut.hex,
+    })
+    expect(signOverrideRes.code).toBe(1)
+    expect(signOverrideRes.err).toContain('cannot be overridden with --root')
 
     // Bad/wrong-root saved trust file is IGNORED by officialRegistryTrust, and verify STILL succeeds with warning!
     const badTrust = join(reader.t.dir, 'bad-trust.json')
@@ -1890,7 +1850,13 @@ describe('xpscapes scope root, grant, renew, revoke, head, fetch, status, sign, 
       package: string
       proof: string
     }
-    expect((await runActor(del, scape.root, ['verify', rel0.package, '--proof', rel0.proof, '--accept'])).code).toBe(0)
+    expect(
+      (
+        await runActor(del, scape.root, ['verify', rel0.package, '--proof', rel0.proof, '--accept'], {
+          bootstrap: parsedRoot.hex,
+        })
+      ).code,
+    ).toBe(0)
     writeFileSync(join(scape.root, 'content', 'tempo.pal'), '120\n')
     git(scape.root, ['add', '-A'])
     git(scape.root, ['commit', '-q', '-m', 'second release'])
@@ -1915,32 +1881,22 @@ describe('xpscapes scope root, grant, renew, revoke, head, fetch, status, sign, 
     writeFileSync(ev1Path, ev1.json)
     expect(
       (
-        await runActor(reader, reader.t.dir, [
-          'verify',
-          rel0.package,
-          '--proof',
-          rel0.proof,
-          '--root',
-          rootJsonPath,
-          '--evidence',
-          ev1Path,
-          '--accept',
-        ])
+        await runActor(
+          reader,
+          reader.t.dir,
+          ['verify', rel0.package, '--proof', rel0.proof, '--evidence', ev1Path, '--accept'],
+          { bootstrap: parsedRoot.hex },
+        )
       ).code,
     ).toBe(0)
     expect(
       (
-        await runActor(reader, reader.t.dir, [
-          'verify',
-          rel1.package,
-          '--proof',
-          rel1.proof,
-          '--root',
-          rootJsonPath,
-          '--evidence',
-          ev1Path,
-          '--accept',
-        ])
+        await runActor(
+          reader,
+          reader.t.dir,
+          ['verify', rel1.package, '--proof', rel1.proof, '--evidence', ev1Path, '--accept'],
+          { bootstrap: parsedRoot.hex },
+        )
       ).code,
     ).toBe(0)
     expect(readCheckpoint(reader.t.env.home, 'software:resetapp', 'main')?.sequence).toBe(1)
@@ -1948,14 +1904,12 @@ describe('xpscapes scope root, grant, renew, revoke, head, fetch, status, sign, 
     // Oversized (> 2 MiB) evidence file warns and still verifies using held private files!
     const bigEvPath = join(reader.t.dir, 'huge.json')
     writeFileSync(bigEvPath, ' '.repeat(2 * 1024 * 1024 + 16))
-    const bigEvRes = await runActor(reader, reader.t.dir, [
-      'verify',
-      rel1.package,
-      '--proof',
-      rel1.proof,
-      '--evidence',
-      bigEvPath,
-    ])
+    const bigEvRes = await runActor(
+      reader,
+      reader.t.dir,
+      ['verify', rel1.package, '--proof', rel1.proof, '--evidence', bigEvPath],
+      { bootstrap: parsedRoot.hex },
+    )
     expect(bigEvRes.code).toBe(0)
     expect(bigEvRes.err).toContain('The evidence file is larger than 2 MiB.')
 
@@ -1996,15 +1950,12 @@ describe('xpscapes scope root, grant, renew, revoke, head, fetch, status, sign, 
     })
     const revEvPath = join(reader.t.dir, 'rev0-ev.json')
     writeFileSync(revEvPath, revEv.json)
-    const resetBack = await runActor(reader, reader.t.dir, [
-      'verify',
-      '--reset',
-      'software:resetapp',
-      'main',
-      '--evidence',
-      revEvPath,
-      '--json',
-    ])
+    const resetBack = await runActor(
+      reader,
+      reader.t.dir,
+      ['verify', '--reset', 'software:resetapp', 'main', '--evidence', revEvPath, '--json'],
+      { bootstrap: parsedRoot.hex },
+    )
     expect(resetBack.code, resetBack.err).toBe(0)
     const resetJson = JSON.parse(resetBack.out) as { to: { id: string; sequence: number; segment: string } }
     expect(resetJson.to.sequence).toBe(0)
@@ -2081,5 +2032,309 @@ describe('xpscapes scope root, grant, renew, revoke, head, fetch, status, sign, 
     ])
     expect(endedGrant.code).toBe(1)
     expect(endedGrant.err).toContain(SCOPE_REFUSE.chainEnded('software:resetapp', 'main', brokenRotId))
+  })
+})
+
+async function buildAttackerBundle(project: string, branch: string) {
+  const attackerOwner = await makeActor('atk-owner')
+  const attackerHead = await makeActor('atk-head')
+  const attackerDel = await makeActor('atk-del')
+  const attackerDir = join(attackerOwner.t.dir, 'atk-root')
+  mkdirSync(attackerDir, { recursive: true })
+  const channel = makeGitChannel(attackerOwner.t.dir)
+
+  const rootOut = JSON.parse(
+    (
+      await runActor(attackerOwner, attackerDir, [
+        'scope',
+        'root',
+        'evil',
+        'root',
+        '--heads',
+        attackerHead.keylogFile,
+        '--json',
+      ])
+    ).out,
+  ) as { chain: string; hex: string }
+  const rootJsonPath = join(attackerDir, 'root.json')
+  const parsedRoot = await parseRootJson(readFileSync(rootJsonPath, 'utf8'), rootJsonPath)
+  const rootRef: RootRef = { project: 'evil', branch: 'root', chain: rootOut.chain }
+
+  const delPol = join(attackerDir, 'del.json')
+  writeFileSync(delPol, jsonText({ owners: [attackerDel.id.config.person], threshold: 1 }))
+  const g = JSON.parse(
+    (
+      await runActor(attackerOwner, attackerDir, [
+        'scope',
+        'grant',
+        project,
+        branch,
+        '--delegate',
+        delPol,
+        '--days',
+        '180',
+        '--offline',
+        '--json',
+      ])
+    ).out,
+  ) as { id: string; file: string }
+  expect(
+    (
+      await runActor(attackerOwner, attackerDir, [
+        'owners',
+        'approve',
+        g.file,
+        '--with',
+        attackerOwner.paper,
+        '--channel',
+        channel.worktree,
+      ])
+    ).code,
+  ).toBe(0)
+  expect(
+    (await runActor(attackerHead, attackerHead.t.dir, ['scope', 'head', '--channel', channel.worktree, '--offline']))
+      .code,
+  ).toBe(0)
+
+  const gFile = ownersFileFromJson(JSON.parse(readFileSync(join(attackerDir, g.file), 'utf8')))
+  const heads = readScopeHeads(attackerHead.t.env.home, 'evil', 'root')
+
+  const scape = makeRoleScape(attackerDel, project, branch, 'atk-scape')
+  await writeStoredRoot(attackerDel.t.env.home, project, branch, parsedRoot.bootstrap)
+  writeScopeRecords(attackerDel.t.env.home, project, branch, [gFile.record])
+  writeFileSync(
+    join(attackerDel.t.env.home, 'releases', encodeURIComponent(project), encodeURIComponent(branch), 'logs.json'),
+    jsonText({ logs: [logToJson(gFile.logs[0]!), logToJson(attackerHead.id.log), logToJson(attackerDel.id.log)] }),
+  )
+  const signed = JSON.parse((await runActor(attackerDel, scape.root, ['sign', '--json'])).out) as {
+    package: string
+    proof: string
+  }
+
+  const packed = await packScopeEvidence({
+    root: rootRef,
+    project,
+    branch,
+    records: [gFile.record],
+    heads,
+    logs: [...gFile.logs, attackerHead.id.log, attackerDel.id.log],
+    later: [],
+  })
+
+  // Stage everything an attacker could place inside a downloaded folder (including root.json!).
+  const downloadDir = join(attackerOwner.t.dir, 'downloaded-pkg')
+  mkdirSync(downloadDir, { recursive: true })
+  const dlRoot = join(downloadDir, 'root.json')
+  const dlPkg = join(downloadDir, 'pkg.scape')
+  const dlProof = join(downloadDir, 'pkg.proof.json')
+  const dlEvidence = join(downloadDir, 'evidence.json')
+  writeFileSync(dlRoot, readFileSync(rootJsonPath))
+  writeFileSync(dlPkg, readFileSync(signed.package))
+  writeFileSync(dlProof, readFileSync(signed.proof))
+  writeFileSync(dlEvidence, packed.json)
+
+  return { downloadDir, dlRoot, dlPkg, dlProof, dlEvidence, parsedRoot, rootRef, evidenceJson: packed.json }
+}
+
+async function buildRealRoot() {
+  const owner = await makeActor('real-owner')
+  const head = await makeActor('real-head')
+  const dir = join(owner.t.dir, 'real-root')
+  mkdirSync(dir, { recursive: true })
+  const out = JSON.parse(
+    (await runActor(owner, dir, ['scope', 'root', 'xpscapes', 'root', '--heads', head.keylogFile, '--json'])).out,
+  ) as { chain: string; hex: string }
+  const rootPath = join(dir, 'root.json')
+  const parsed = await parseRootJson(readFileSync(rootPath, 'utf8'), rootPath)
+  return { parsed, ref: { project: 'xpscapes', branch: 'root', chain: out.chain } satisfies RootRef }
+}
+
+describe('security: one-source built-in root rule for all reader paths', () => {
+  it('refuses attacker cwd/root.json when built-in root is null and writes nothing to XPSCAPES_HOME', async () => {
+    const project = 'software:xpscapes-cli'
+    const branch = 'main'
+    const atk = await buildAttackerBundle(project, branch)
+    const victim = await makeActor('victim-null')
+
+    // Even inside downloadDir containing attacker root.json + release + evidence, default ROOT_BOOTSTRAP (null)
+    // MUST return D-NO-ROOT (exit 3) and never write root.json or checkpoint.json!
+    const res = await runActor(victim, atk.downloadDir, [
+      'verify',
+      atk.dlPkg,
+      '--proof',
+      atk.dlProof,
+      '--evidence',
+      atk.dlEvidence,
+      '--accept',
+      '--json',
+    ])
+    expect(res.code).toBe(3)
+    const parsed = JSON.parse(res.out) as { status: string; code: string; accepted: boolean }
+    expect(parsed.status).toBe('cannot verify')
+    expect(parsed.code).toBe('D-NO-ROOT')
+    expect(parsed.accepted).toBe(false)
+    expect(existsSync(rootFile(victim.t.env.home, project, branch))).toBe(false)
+    expect(existsSync(checkpointFile(victim.t.env.home, project, branch))).toBe(false)
+    expect(existsSync(recordsFile(victim.t.env.home, project, branch))).toBe(false)
+    expect(existsSync(headsFile(victim.t.env.home, project, branch))).toBe(false)
+
+    // Pre-existing stored root.json ALSO never substitutes for a built-in root when ROOT_BOOTSTRAP is null.
+    await writeStoredRoot(victim.t.env.home, project, branch, atk.parsedRoot.bootstrap)
+    const resWithStored = await runActor(victim, atk.downloadDir, [
+      'verify',
+      atk.dlPkg,
+      '--proof',
+      atk.dlProof,
+      '--evidence',
+      atk.dlEvidence,
+      '--json',
+    ])
+    expect(resWithStored.code).toBe(3)
+    expect(JSON.parse(resWithStored.out).code).toBe('D-NO-ROOT')
+  })
+
+  it('ignores attacker cwd/root.json and verifies only under the real built-in root', async () => {
+    const project = 'software:xpscapes-cli'
+    const branch = 'main'
+    const atk = await buildAttackerBundle(project, branch)
+    const real = await buildRealRoot()
+    const victim = await makeActor('victim-real')
+
+    const res = await runActor(
+      victim,
+      atk.downloadDir,
+      ['verify', atk.dlPkg, '--proof', atk.dlProof, '--evidence', atk.dlEvidence, '--accept', '--json'],
+      { bootstrap: real.parsed.hex },
+    )
+    expect(res.code).not.toBe(0)
+    const out = JSON.parse(res.out) as { status: string; accepted: boolean }
+    expect(out.status).not.toBe('verified')
+    expect(out.accepted).toBe(false)
+    expect(existsSync(rootFile(victim.t.env.home, project, branch))).toBe(false)
+    expect(existsSync(checkpointFile(victim.t.env.home, project, branch))).toBe(false)
+    expect(existsSync(recordsFile(victim.t.env.home, project, branch))).toBe(false)
+    expect(existsSync(headsFile(victim.t.env.home, project, branch))).toBe(false)
+  })
+
+  it('refuses --root on verify, verify --reset, scope fetch, and scope status', async () => {
+    const project = 'software:xpscapes-cli'
+    const branch = 'main'
+    const atk = await buildAttackerBundle(project, branch)
+    const real = await buildRealRoot()
+    const victim = await makeActor('victim-flag')
+
+    const v1 = await runActor(
+      victim,
+      victim.t.dir,
+      ['verify', atk.dlPkg, '--proof', atk.dlProof, '--root', atk.dlRoot, '--evidence', atk.dlEvidence],
+      { bootstrap: real.parsed.hex },
+    )
+    expect(v1.code).toBe(2)
+
+    const vReset = await runActor(victim, victim.t.dir, ['verify', '--reset', project, branch, '--root', atk.dlRoot], {
+      bootstrap: real.parsed.hex,
+    })
+    expect(vReset.code).toBe(2)
+
+    const sFetch = await runActor(victim, victim.t.dir, ['scope', 'fetch', project, branch, '--root', atk.dlRoot], {
+      bootstrap: real.parsed.hex,
+    })
+    expect(sFetch.code).toBe(2)
+
+    const sStatus = await runActor(victim, victim.t.dir, ['scope', 'status', project, branch, '--root', atk.dlRoot], {
+      bootstrap: real.parsed.hex,
+    })
+    expect(sStatus.code).toBe(2)
+
+    expect(existsSync(rootFile(victim.t.env.home, project, branch))).toBe(false)
+    expect(existsSync(checkpointFile(victim.t.env.home, project, branch))).toBe(false)
+  })
+
+  it('uses stored root.json strictly as a mismatch guard and refuses without writing when roots differ', async () => {
+    const project = 'software:xpscapes-cli'
+    const branch = 'main'
+    const atk = await buildAttackerBundle(project, branch)
+    const real = await buildRealRoot()
+    const victim = await makeActor('victim-guard')
+
+    // Pre-populate private root.json with attacker root, while built-in bootstrap is real root.
+    await writeStoredRoot(victim.t.env.home, project, branch, atk.parsedRoot.bootstrap)
+    const expectedMsg = SCOPE_REFUSE.otherRoot(atk.rootRef)
+
+    const vRes = await runActor(
+      victim,
+      victim.t.dir,
+      ['verify', atk.dlPkg, '--proof', atk.dlProof, '--evidence', atk.dlEvidence, '--accept'],
+      { bootstrap: real.parsed.hex },
+    )
+    expect(vRes.code).toBe(1)
+    expect(vRes.err).toContain(expectedMsg)
+
+    const node = makeMockNode()
+    const fRes = await runActor(victim, victim.t.dir, ['scope', 'fetch', project, branch, '--node', node.address], {
+      fetch: node.fetch,
+      bootstrap: real.parsed.hex,
+    })
+    expect(fRes.code).toBe(1)
+    expect(fRes.err).toContain(expectedMsg)
+
+    const stRes = await runActor(victim, victim.t.dir, ['scope', 'status', project, branch], {
+      bootstrap: real.parsed.hex,
+    })
+    expect(stRes.code).toBe(1)
+    expect(stRes.err).toContain(expectedMsg)
+
+    // Stored root.json remained untouched and no checkpoint was written!
+    expect((await readStoredRoot(victim.t.env.home, project, branch))?.hex).toBe(atk.parsedRoot.hex)
+    expect(existsSync(checkpointFile(victim.t.env.home, project, branch))).toBe(false)
+  })
+
+  it('scope fetch and scope status ignore cwd/root.json and follow only the built-in root', async () => {
+    const project = 'software:xpscapes-cli'
+    const branch = 'main'
+    const atk = await buildAttackerBundle(project, branch)
+    const real = await buildRealRoot()
+    const victim = await makeActor('victim-status-fetch')
+
+    const node = makeMockNode()
+    node.setEvidence(project, branch, atk.evidenceJson)
+
+    // With default null built-in root inside downloadDir (holding attacker root.json): both exit 3!
+    const nullFetch = await runActor(
+      victim,
+      atk.downloadDir,
+      ['scope', 'fetch', project, branch, '--node', node.address],
+      { fetch: node.fetch },
+    )
+    expect(nullFetch.code).toBe(3)
+
+    const nullStatus = await runActor(victim, atk.downloadDir, ['scope', 'status', project, branch])
+    expect(nullStatus.code).toBe(3)
+
+    const nullStatusAll = await runActor(victim, atk.downloadDir, ['scope', 'status'])
+    expect(nullStatusAll.code).toBe(3)
+
+    // With real built-in root inside downloadDir:
+    // `scope status` reports the built-in root chain (NEVER the attacker cwd root.json chain).
+    const stRes = await runActor(victim, atk.downloadDir, ['scope', 'status', project, branch, '--json'], {
+      bootstrap: real.parsed.hex,
+    })
+    expect(stRes.code).toBe(0)
+    const stJson = JSON.parse(stRes.out) as { root: { project: string; branch: string; chain: string } }
+    expect(stJson.root).toEqual(real.ref)
+    expect(stJson.root.chain).not.toBe(atk.rootRef.chain)
+
+    // `scope fetch` validates strictly against the built-in root and refuses attacker-root evidence from the node.
+    const outFile = join(victim.t.dir, 'should-not-exist.json')
+    const fetchRes = await runActor(
+      victim,
+      atk.downloadDir,
+      ['scope', 'fetch', project, branch, '--node', node.address, '--out', outFile],
+      { fetch: node.fetch, bootstrap: real.parsed.hex },
+    )
+    expect(fetchRes.code).toBe(3)
+    expect(fetchRes.err).toContain(SCOPE_REFUSE.noNewerEvidence(project, branch, 'xpscapes root'))
+    expect(existsSync(outFile)).toBe(false)
+    expect(existsSync(rootFile(victim.t.env.home, project, branch))).toBe(false)
   })
 })

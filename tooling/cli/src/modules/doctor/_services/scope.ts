@@ -12,7 +12,7 @@ import {
   localKeyLines,
   newestCoveringHeadExpires,
   personDeviceMap,
-  resolveScopeBootstrap,
+  resolveReaderBootstrap,
 } from '../../scope/_services/context.ts'
 import type { Env } from '../../shared/_domain/env.ts'
 import type { Check } from '../_domain/checks.ts'
@@ -65,26 +65,29 @@ export async function readScopeDoctorChecks(env: Env, scapeDir?: string): Promis
     targets.push({ group, root, project, branch, ...(workspaceDir ? { workspaceDir } : {}) })
   }
 
-  // 1. Current role Scape folder (if any).
+  // 1. Current role Scape folder (reader check: built-in root ONLY, never cwd/stored root.json).
   if (scapeDir) {
     try {
       const proj = readProjectFile(scapeDir)
       if (proj && roleOf(proj.project) !== null) {
-        const resolved = await resolveScopeBootstrap(env, proj.project, proj.branch)
+        const resolved = await resolveReaderBootstrap(env, proj.project, proj.branch)
         if (resolved) pushTarget('scape', resolved.root, proj.project, proj.branch, scapeDir)
       }
     } catch {
-      // Malformed xpscapes.json is already reported by scapeChecks.
+      // Malformed xpscapes.json or mismatched stored root is handled by scapeChecks / verify.
     }
   }
 
-  // 2. Current root workspace (`root.json` in cwd/ancestors), if any.
+  // 2. Current author root workspace (`root.json` directly in an author's non-Scape root folder).
+  // Advisory warnings only; doctor never verifies or accepts releases.
   let currentRoot: { workspaceDir: string; root: ParsedRootFile } | undefined
-  try {
-    const found = await findRootWorkspace(env.cwd)
-    if (found) currentRoot = { workspaceDir: found.workspaceDir, root: found.root }
-  } catch {
-    // Ignore damaged root.json during doctor scan.
+  if (scapeDir === undefined) {
+    try {
+      const found = await findRootWorkspace(env.cwd)
+      if (found) currentRoot = { workspaceDir: found.workspaceDir, root: found.root }
+    } catch {
+      // Ignore damaged root.json during doctor scan.
+    }
   }
   if (currentRoot) {
     const ws = await loadScopeWorkspace(env, currentRoot.root, {
@@ -122,15 +125,23 @@ export async function readScopeDoctorChecks(env: Env, scapeDir?: string): Promis
   }
 
   // 3. Tracked scope places in `$XPSCAPES_HOME/releases/`.
+  // Role places are checked ONLY against the built-in root (`resolveReaderBootstrap`).
   try {
     for (const place of await listTrackedScopePlaces(env.home)) {
-      if (roleOf(place.project) !== null) {
-        pushTarget('identity', place.root, place.project, place.branch)
-      } else {
-        const ws = await loadScopeWorkspace(env, place.root, identity ? { identity } : {})
-        for (const sc of discoverScopes(ws.records, ws.rootRef)) {
-          pushTarget('identity', place.root, sc.project, sc.branch)
+      try {
+        if (roleOf(place.project) !== null) {
+          const resolved = await resolveReaderBootstrap(env, place.project, place.branch)
+          if (resolved && resolved.root.hex === place.root.hex) {
+            pushTarget('identity', resolved.root, place.project, place.branch)
+          }
+        } else {
+          const ws = await loadScopeWorkspace(env, place.root, identity ? { identity } : {})
+          for (const sc of discoverScopes(ws.records, ws.rootRef)) {
+            pushTarget('identity', place.root, sc.project, sc.branch)
+          }
         }
+      } catch {
+        // Ignore individual mismatched or unreadable tracked scope places.
       }
     }
   } catch {

@@ -68,8 +68,8 @@ import {
 
 const USAGE = `xpscapes verify <package.scape> [--pin <sha256:...>] [--json]
 xpscapes verify <package.scape> --proof <file> [--trust <file>] [--evidence <file>] [--fetch]
-                [--root <file>] [--node <address>]... [--pin <sha256:...>] [--source <dir>] [--accept] [--json]
-xpscapes verify --reset [--trust <file>] [--evidence <file>] [--fetch] [--root <file>] [--node <address>]... [--json]
+                [--node <address>]... [--pin <sha256:...>] [--source <dir>] [--accept] [--json]
+xpscapes verify --reset [--trust <file>] [--evidence <file>] [--fetch] [--node <address>]... [--json]
 
 The first form checks that the package is whole. With --pin it also checks that the package is the one that a
 source you trust named. It cannot tell you who made the package.
@@ -77,8 +77,8 @@ source you trust named. It cannot tell you who made the package.
 The second form checks the approval of the owners. The proof comes from the author. For a plain project, the
 trust file is YOURS: it names the project, the branch, the first owners and the key logs that you accept. In
 the folder of a plain project that you own, you can leave --trust out. For a role project (software:<name> or
-registry:<name>), the command checks the release under the pinned root and its grants and scope heads; pass
---evidence <file> for an offline portable evidence file or --fetch to query nodes in memory.
+registry:<name>), the command checks the release ONLY under the built-in root and its grants and scope heads;
+pass --evidence <file> for an offline portable evidence file or --fetch to query nodes in memory.
 
 The command starts at the first owners and goes through each change of owners in releases/ (and in the trust
 file). It reads the key logs in the owners files and from a node as offered copies: a copy that does not
@@ -93,7 +93,6 @@ no newer release exists.
 
   --evidence <file>  Portable scope evidence file (<= 2 MiB) to merge in memory for a role project.
   --fetch            Fetch scope evidence from nodes in memory (writes nothing without --accept).
-  --root <file>      Path to root.json for a non-official role project (not allowed for registry:xpscapes main).
   --node <address>   Node address to query with --fetch.
   --accept           Remember this release as the last one that you accepted for this branch. A later check then
                      accepts only this release or the next one. It also keeps the key logs of the owners for this
@@ -696,11 +695,10 @@ async function verify(args: Args, env: Env, json: boolean): Promise<number> {
     (args.text('trust') !== undefined ||
       args.flag('accept') ||
       args.flag('fetch') ||
-      args.text('evidence') !== undefined ||
-      args.text('root') !== undefined)
+      args.text('evidence') !== undefined)
   )
     throw wrongUse(
-      '--trust, --evidence, --fetch, --root and --accept go with --proof: without a proof there is no approval to check.',
+      '--trust, --evidence, --fetch and --accept go with --proof: without a proof there is no approval to check.',
     )
   const sourceText = args.text('source')
   if (proofPath === undefined && sourceText !== undefined)
@@ -998,7 +996,6 @@ export const run: Command = async (argv, env) => {
       trust: { type: 'string' },
       evidence: { type: 'string' },
       fetch: { type: 'boolean' },
-      root: { type: 'string' },
       node: { type: 'string', multiple: true },
       pin: { type: 'string' },
       source: { type: 'string' },
