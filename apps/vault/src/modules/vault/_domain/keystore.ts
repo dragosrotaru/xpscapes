@@ -171,7 +171,9 @@ export function validateScryptParams(
       `Invalid scrypt p parameter: must be an integer in [${MIN_SCRYPT_P}, ${MAX_SCRYPT_P}].`,
     )
   }
-  if (128 * params.N * params.r * params.p > SCRYPT_MAXMEM) {
+  const opensslMem = 128 * params.r * (params.N + 2) + 128 * params.r * params.p
+  const scaledCost = 128 * params.N * params.r * params.p
+  if (opensslMem > SCRYPT_MAXMEM || scaledCost > SCRYPT_MAXMEM) {
     throw new InvalidScryptParamsError(`Invalid scrypt parameters: memory cost exceeds ${SCRYPT_MAXMEM} bytes.`)
   }
 }

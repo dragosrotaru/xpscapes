@@ -5,6 +5,9 @@ import { join } from 'node:path'
 import { generateVaultKeyPair } from '@xpscapes/protocol/vault'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { startVaultApp, type RunningVaultApp } from './app.ts'
+import { opensshSigner } from './lib/signer.ts'
+import { IdentityRepo } from './modules/identity/_repo/identity-repo.ts'
+import { IdentityService } from './modules/identity/_services/identity-service.ts'
 import {
   countWeakWraps,
   createEncryptedKeystore,
@@ -16,7 +19,8 @@ import {
   wrapMasterKey,
   type EncryptedVaultKeystore,
 } from './modules/vault/_domain/keystore.ts'
-import { serializeKeyPair } from './modules/vault/_repo/vault-repo.ts'
+import { LocalVaultRepo, serializeKeyPair } from './modules/vault/_repo/vault-repo.ts'
+import { LocalVaultService } from './modules/vault/_services/vault-service.ts'
 
 vi.setConfig({ testTimeout: 30_000 })
 
@@ -150,8 +154,9 @@ describe('Vault scrypt hardening (DEFAULT_SCRYPT_N = 131_072, DoS bounds, auto-u
       { N: 16_384, r: 8, p: -2 },
       { N: 16_384, r: 8, p: 9 },
       { N: 16_384, r: 8, p: 99 },
-      { N: 262_144, r: 16, p: 1 }, // 128 * N * r * p = 512 MiB > 256 MiB
-      { N: 131_072, r: 8, p: 3 }, // 128 * N * r * p = 384 MiB > 256 MiB
+      { N: 262_144, r: 8, p: 1 }, // OpenSSL 128*r*(N+2) + 128*r*p = 256 MiB + 3 KiB > 256 MiB
+      { N: 262_144, r: 16, p: 1 }, // 512 MiB > 256 MiB
+      { N: 131_072, r: 8, p: 3 }, // scaled cost 384 MiB > 256 MiB
     ]
 
     for (const bad of hostileParams) {
@@ -232,6 +237,7 @@ describe('Vault scrypt hardening (DEFAULT_SCRYPT_N = 131_072, DoS bounds, auto-u
       // 3. Unlocking with weak primary (N=16_384) transparently upgrades ONLY primary in place to 131_072 on disk!
       const primaryId = legacyKeystore.wraps[0]!.id
       const primaryOldSalt = legacyKeystore.wraps[0]!.saltBase64
+      const primaryOldNonce = legacyKeystore.wraps[0]!.nonceBase64
       const unlockPrimary = await authedPost(vault.url, vault.csrfToken, '/api/vault/unlock', {
         secret: 'legacy-primary-secret-1!',
       })
@@ -239,18 +245,20 @@ describe('Vault scrypt hardening (DEFAULT_SCRYPT_N = 131_072, DoS bounds, auto-u
       const unlockedJson = (await unlockPrimary.json()) as {
         sessionToken: string
         unlockedVia: { id: string; kind: string; weak?: boolean }
-        status: { weakWraps: number }
+        status: { weakWraps: number; wrapUpgradeError: string | null }
       }
       expect(unlockedJson.unlockedVia.id).toBe(primaryId)
       expect(unlockedJson.unlockedVia.kind).toBe('primary')
       expect(unlockedJson.unlockedVia.weak).toBe(false)
       expect(unlockedJson.status.weakWraps).toBe(2)
+      expect(unlockedJson.status.wrapUpgradeError).toBeNull()
       let sessionToken = unlockedJson.sessionToken
 
       const diskAfterUnlock = JSON.parse(readFileSync(keystorePath, 'utf8')) as EncryptedVaultKeystore
       expect(diskAfterUnlock.wraps[0]!.id).toBe(primaryId)
       expect(diskAfterUnlock.wraps[0]!.N).toBe(DEFAULT_SCRYPT_N)
       expect(diskAfterUnlock.wraps[0]!.saltBase64).not.toBe(primaryOldSalt)
+      expect(diskAfterUnlock.wraps[0]!.nonceBase64).not.toBe(primaryOldNonce)
       expect(diskAfterUnlock.wraps[1]!.N).toBe(32_768)
       expect(diskAfterUnlock.wraps[2]!.N).toBe(65_536)
 
@@ -361,6 +369,74 @@ describe('Vault scrypt hardening (DEFAULT_SCRYPT_N = 131_072, DoS bounds, auto-u
     } finally {
       await vault.stop()
     }
+  })
+
+  it('keeps unlock() best-effort when saveKeystore fails: vault stays unlocked and usable, weakWraps stays 1, and wrapUpgradeError is surfaced', async () => {
+    const homeDir = join(workDir, 'best-effort-upgrade-home')
+    const repo = new LocalVaultRepo(homeDir)
+    const identity = new IdentityService({ repo: new IdentityRepo(homeDir), signer: opensshSigner })
+    const service = new LocalVaultService({ repo, identity })
+
+    // Create a keystore with 1 weak primary wrap (N=16_384) and 1 already-strong recovery wrap (N=131_072).
+    const pair = generateVaultKeyPair()
+    const created = createEncryptedKeystore({
+      current: serializeKeyPair(pair),
+      primarySecret: 'disk-full-primary-secret!',
+      recoverySecret: 'disk-full-recovery-secret!',
+      scryptN: DEFAULT_SCRYPT_N,
+    })
+    const weakPrimary = wrapMasterKey({
+      masterKey: created.masterKey,
+      secret: 'disk-full-primary-secret!',
+      kind: 'primary',
+      label: 'Primary Passphrase',
+      scryptN: 16_384,
+    })
+    created.masterKey.fill(0)
+    repo.saveKeystore({
+      ...created.keystore,
+      wraps: [weakPrimary, created.keystore.wraps[1]!],
+    })
+    expect(service.status().weakWraps).toBe(1)
+
+    // Simulate full/read-only disk on saveKeystore during unlock().
+    const saveSpy = vi.spyOn(repo, 'saveKeystore').mockImplementation(() => {
+      throw new Error('ENOSPC: no space left on device')
+    })
+    try {
+      const unlocked = service.unlock({ secret: 'disk-full-primary-secret!' })
+      expect(unlocked.sessionToken).toMatch(/^[0-9a-f]{64}$/)
+      expect(unlocked.unlockedVia.id).toBe(weakPrimary.id)
+      expect(unlocked.unlockedVia.weak).toBe(true)
+      expect(unlocked.status.locked).toBe(false)
+      expect(unlocked.status.weakWraps).toBe(1)
+      expect(unlocked.status.wrapUpgradeError).toBe('ENOSPC: no space left on device')
+
+      // Vault must remain fully usable despite the best-effort auto-upgrade failure.
+      const item = service.seal({ label: 'Offline Note', plaintextText: 'accessible even when disk is read-only' })
+      const reopened = await service.open({ itemId: item.id })
+      expect(reopened.plaintextText).toBe('accessible even when disk is read-only')
+
+      // Explicit upgradeWrap() MUST still fail/throw when saveKeystore throws.
+      expect(() => service.upgradeWrap({ currentSecret: 'disk-full-primary-secret!' })).toThrow(/ENOSPC/)
+    } finally {
+      saveSpy.mockRestore()
+    }
+
+    // Once disk writes recover, explicit upgradeWrap() succeeds and clears wrapUpgradeError.
+    const upgraded = service.upgradeWrap({ currentSecret: 'disk-full-primary-secret!' })
+    expect(upgraded.upgraded).toBe(1)
+    expect(upgraded.weakWraps).toBe(0)
+    expect(upgraded.status.weakWraps).toBe(0)
+    expect(upgraded.status.wrapUpgradeError).toBeNull()
+
+    // Locking also clears wrapUpgradeError cleanly.
+    const persisted = repo.readKeystore()!
+    expect(persisted.wraps[0]!.N).toBe(DEFAULT_SCRYPT_N)
+    expect(persisted.wraps[0]!.saltBase64).not.toBe(weakPrimary.saltBase64)
+    expect(persisted.wraps[0]!.nonceBase64).not.toBe(weakPrimary.nonceBase64)
+    service.lock()
+    expect(service.status().wrapUpgradeError).toBeNull()
   })
 })
 

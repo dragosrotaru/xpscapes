@@ -68,6 +68,7 @@ type UnlockedVaultState = {
   retired: VaultKeyPair[]
   sessionToken: string
   unlockedVia: PublicWrapSummary
+  wrapUpgradeError: string | null
 }
 
 export type VaultStatus = {
@@ -77,6 +78,7 @@ export type VaultStatus = {
   readonly retiredKeyIds: readonly string[]
   readonly wraps: readonly PublicWrapSummary[]
   readonly weakWraps: number
+  readonly wrapUpgradeError: string | null
   readonly unlockedVia: PublicWrapSummary | null
   readonly items: readonly StoredVaultItem[]
 }
@@ -167,6 +169,7 @@ export class LocalVaultService {
       retiredKeyIds: ks?.retiredKeyIds ?? [],
       wraps: ks ? summarizeWraps(ks, this.scryptN) : [],
       weakWraps: ks ? countWeakWraps(ks, this.scryptN) : 0,
+      wrapUpgradeError: this.unlocked?.wrapUpgradeError ?? null,
       unlockedVia: this.unlocked?.unlockedVia ?? null,
       items: this.repo.listItems(),
     }
@@ -210,6 +213,7 @@ export class LocalVaultService {
       retired: [],
       sessionToken,
       unlockedVia: toPublicWrapSummary(primaryWrap, this.scryptN),
+      wrapUpgradeError: null,
     }
     return {
       sessionToken,
@@ -238,6 +242,7 @@ export class LocalVaultService {
     }
 
     let unlockedVia = opened.matchedWrap
+    let wrapUpgradeError: string | null = null
     const matchedEntry = ks.wraps[opened.matchedWrapIndex]
     if (matchedEntry && isWeakWrap(matchedEntry, this.scryptN)) {
       try {
@@ -255,8 +260,8 @@ export class LocalVaultService {
         })
         unlockedVia = toPublicWrapSummary(upgraded, this.scryptN)
       } catch (err) {
-        opened.masterKey.fill(0)
-        throw new VaultHttpError(500, err instanceof Error ? err.message : 'Failed to upgrade weak vault wrap.')
+        // Best-effort auto-upgrade: never lock the user out on disk/memory faults; keep the old wrap intact.
+        wrapUpgradeError = err instanceof Error ? err.message : 'Failed to upgrade weak vault wrap.'
       }
     }
 
@@ -268,6 +273,7 @@ export class LocalVaultService {
       retired: opened.payload.retired.map(deserializeKeyPair),
       sessionToken,
       unlockedVia,
+      wrapUpgradeError,
     }
     return {
       sessionToken,
@@ -331,6 +337,9 @@ export class LocalVaultService {
       if (upgradedCurrent) {
         state.unlockedVia = toPublicWrapSummary(upgradedCurrent, this.scryptN)
       }
+      state.wrapUpgradeError = null
+    } else if (countWeakWraps(finalKs, this.scryptN) === 0) {
+      state.wrapUpgradeError = null
     }
 
     return {
