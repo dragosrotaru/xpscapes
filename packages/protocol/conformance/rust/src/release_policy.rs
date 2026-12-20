@@ -2247,6 +2247,9 @@ pub fn verify_release_with_history(
         let Ok(key) = key_line(&sig.key) else {
             continue;
         };
+        if key != sig.key {
+            continue;
+        }
         let known =
             log.is_some_and(|state| state.entries.iter().any(|e| e.entry.devices.contains(&key)));
         if !known {

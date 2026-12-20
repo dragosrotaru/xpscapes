@@ -351,6 +351,19 @@ fn list<'a>(value: &'a JsonValue, key: &str) -> Result<&'a [JsonValue], String> 
 /// rejected text must be the same even for a suite we cannot verify in full.
 pub fn check_signature_forms(doc: &JsonValue) -> Result<usize, String> {
     let vectors = list(doc, "vectors")?;
+    let refused_keys = list(doc, "refusedKeys")?;
+    if refused_keys.is_empty() {
+        return Err("missing public key refusal examples".into());
+    }
+    for row in refused_keys {
+        let reason = field(row, "reason")?;
+        if read_public_key(field(row, "publicKey")?).err().as_deref() != Some(reason) {
+            return Err(format!(
+                "wrong public key decision in {}",
+                field(row, "name")?
+            ));
+        }
+    }
     let forms = doc.get("forms").ok_or("missing signature forms")?;
     let reason = field(forms, "text")?;
     if reason != SIGNATURE_FORM || vectors.is_empty() {
@@ -408,7 +421,7 @@ pub fn check_signature_forms(doc: &JsonValue) -> Result<usize, String> {
     if seen != sources {
         return Err("expected refusals for each of the four approved signature examples".into());
     }
-    Ok(refused.len() + later.len())
+    Ok(refused_keys.len() + refused.len() + later.len())
 }
 
 // Some walk fixtures deliberately use an invalid threshold. Parse their

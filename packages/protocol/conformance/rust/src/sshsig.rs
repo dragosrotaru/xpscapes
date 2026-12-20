@@ -373,7 +373,9 @@ fn read_key_blob(blob: &[u8]) -> Result<KeyParts<'_>, String> {
 
 /// Parse an OpenSSH `.pub` line (`<type> <base64> [comment]`), checking embedded blob type.
 pub fn read_public_key(line: &str) -> Result<PublicKey, String> {
-    let mut parts = line.split_whitespace();
+    let mut parts = line
+        .split([' ', '\t', '\r', '\n'])
+        .filter(|part| !part.is_empty());
     let Some(key_type) = parts.next() else {
         return Err("A public key line has a type and a key.".into());
     };
