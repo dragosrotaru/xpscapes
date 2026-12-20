@@ -4,8 +4,9 @@ import {
   inception,
   testKey,
   rotation,
+  webAuthnKey,
 } from '../../../../../../packages/protocol/src/modules/identity/_domain/testing.ts'
-import { SK_ED25519 } from '../../../../../../packages/protocol/src/modules/identity/_domain/sshsig.ts'
+import { ED25519, SK_ED25519 } from '../../../../../../packages/protocol/src/modules/identity/_domain/sshsig.ts'
 import { encodeRecord, recordId } from '../../../../../../packages/protocol/src/modules/release/_domain/record.ts'
 import { verifyOperator, verifyTombstones } from './operator.ts'
 
@@ -103,6 +104,49 @@ test('requires the signing device to be authorized by the verified log', async (
   await assert.rejects(check(stored, async () => ({ ...identity, head })))
   await assert.rejects(check(stored, async () => ({ ...identity, head, log: [wire(initial), wire(next)] })))
   await assert.rejects(check(await sign(operator, testKey('sk-ed25519'))))
+})
+test('refuses software downgrade after adding a hardware key and refuses WebAuthn passkeys', async () => {
+  const soft = testKey()
+  const rot1 = testKey()
+  const hw = testKey('sk-ed25519')
+  const firstSoft = await inception([soft], [rot1], [ED25519])
+  const softPerson = await recordId('keylog1', firstSoft.bytes)
+  const withHw = await rotation(firstSoft, 1, rot1, [soft, hw], [testKey('sk-ed25519')], { suites: [SK_ED25519] })
+  const head = await recordId('keylog1', withHw.bytes)
+  const upgraded = { person: softPerson, head, log: [wire(firstSoft), wire(withHw)] }
+  const rec = { ...operator, operator: softPerson }
+  const bytes = encodeRecord(rec)
+  const softAtOldHead = {
+    id: await recordId('stmt1', bytes),
+    record: rec,
+    statement: {
+      recordBytesBase64: b64(bytes),
+      signer: {
+        key: soft.publicKey,
+        keylog: softPerson,
+        signature: soft.sign(bytes, 'xpscapes-node-operator@1', 5),
+      },
+    },
+  }
+  await assert.rejects(
+    verifyOperator(softAtOldHead, nodeKey, origin, async () => upgraded, now),
+    /security key/,
+  )
+
+  const passkey = webAuthnKey('localhost')
+  const passkeyRow = {
+    id: await recordId('stmt1', bytes),
+    record: rec,
+    statement: {
+      recordBytesBase64: b64(bytes),
+      signer: {
+        key: passkey.publicKey,
+        keylog: person,
+        signature: passkey.sign(bytes, 'xpscapes-node-operator@1'),
+      },
+    },
+  }
+  await assert.rejects(check(passkeyRow))
 })
 test('a forged, missing, reordered or mismatched removal invalidates the result', async () => {
   const op = await check(stored)

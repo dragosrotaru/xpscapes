@@ -20,6 +20,7 @@ import {
   verifySignature,
   XPSCAPES_APPLICATION,
 } from '../../../../../../packages/protocol/src/modules/identity/_domain/sshsig.ts'
+import { isHardwareSuite } from '../../../../../../packages/protocol/src/modules/identity/_domain/suites.ts'
 import { recordId } from '../../../../../../packages/protocol/src/modules/release/_domain/record.ts'
 import { verifyPerson, base64, fields } from '../_domain/public-record.ts'
 
@@ -80,8 +81,7 @@ async function verifyIssue(
   const signer = fields(statement.signer)
   const body = base64(statement.recordBytesBase64, MAX_VENUE_RECORD_BYTES)
   const key = keyLine(text(signer.key, 16384))
-  if (!key.startsWith('sk-') || typeof signer.signature !== 'string' || signer.signature.length > 32768)
-    return invalid()
+  if (!isHardwareSuite(key) || typeof signer.signature !== 'string' || signer.signature.length > 32768) return invalid()
   const result = await verifySignature(signer.signature, body, {
     namespace: VENUE_NAMESPACE,
     key: readPublicKey(key).blob,

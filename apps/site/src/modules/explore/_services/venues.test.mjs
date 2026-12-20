@@ -5,6 +5,7 @@ import {
   testKey,
   inception,
   rotation,
+  webAuthnKey,
 } from '../../../../../../packages/protocol/src/modules/identity/_domain/testing.ts'
 import { SK_ED25519 } from '../../../../../../packages/protocol/src/modules/identity/_domain/sshsig.ts'
 import { encodeRecord, recordId } from '../../../../../../packages/protocol/src/modules/release/_domain/record.ts'
@@ -130,6 +131,7 @@ test('filters malformed and unbound issues before reading identity logs', async 
     await issue({ items: [item, item] }),
     await issue({ sequence: 1, previous: original.id, venue: original.record.venue }),
     await issue({}, testKey()),
+    await issue({}, webAuthnKey('localhost')),
     await issue({}, key, 1),
   ]
   for (const row of rows)

@@ -9,6 +9,11 @@ import {
   verifySignature,
   XPSCAPES_APPLICATION,
 } from '../../../../../../packages/protocol/src/modules/identity/_domain/sshsig.ts'
+import {
+  headHasHardwareDevice,
+  isHardwareSuite,
+  meetsHumanCustody,
+} from '../../../../../../packages/protocol/src/modules/identity/_domain/suites.ts'
 import { decodeRecord, recordId } from '../../../../../../packages/protocol/src/modules/release/_domain/record.ts'
 import { sameNodeOrigin } from '../../../../../../packages/protocol/src/modules/node/_domain/address.ts'
 
@@ -78,7 +83,10 @@ function authorize(state: LogState, signed: Awaited<ReturnType<typeof statement>
   const check = signerAt(state, keylog, device, id)
   if (state.person !== operator || check.status !== 'valid')
     throw Error('The operator did not authorize this signature.')
-  if (state.entries[check.at]!.entry.devices.some((k) => k.startsWith('sk-')) && !device.startsWith('sk-'))
+  const hardware = state.entries
+    .slice(check.at)
+    .some(({ entry }) => entry.devices.includes(device) && headHasHardwareDevice(entry))
+  if (!meetsHumanCustody(state.entries[check.at]!.entry, device) || (!isHardwareSuite(device) && hardware))
     throw Error('This operator must sign with a security key.')
 }
 
