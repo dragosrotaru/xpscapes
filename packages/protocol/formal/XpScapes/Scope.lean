@@ -696,6 +696,7 @@ structure HolderScope where
   walkValid : Bool
   chain : List StatementId
   openers : List StatementId
+  revokes : List StatementId := []
   delegates : List RawDelegateWalk
   deriving DecidableEq, Repr
 
@@ -733,10 +734,11 @@ where
 /--
 Rank contribution of one listed scope item when `head.rootTop` equals the holder's root top:
 - `none` when the holder does not follow `item.scope` (plays no part),
-- `some .unmet` when the followed scope walk is invalid, `item.tip` is not on the chain, the raw
-  delegate walk of the segment of `item.tip` is missing or invalid, or `item.delegateTop` is not
-  a step of that raw delegate walk,
-- `some .current` when `item.tip` is the chain tip AND `item.delegateTop` is the raw delegate top,
+- `some .unmet` when the followed scope walk is invalid, `item.tip` is not on the chain, `item.tip`
+  is a revoke whose `item.delegateTop` is not `none`, the raw delegate walk of the segment of a
+  grant `item.tip` is missing or invalid, or `item.delegateTop` is not a step of that raw walk,
+- `some .current` when `item.tip` is the chain tip AND either it is a revoke with
+  `item.delegateTop = none` or `item.delegateTop` is the raw delegate top,
 - `some .stale` when both are reachable on the walks and at least one is strictly behind the top.
 -/
 def rankScopeItem (holder : HolderView) (item : HeadScopeItem) : Option HeadRank :=
@@ -749,24 +751,32 @@ def rankScopeItem (holder : HolderView) (item : HeadScopeItem) : Option HeadRank
       match findIndexOpt known.chain item.tip with
       | none => some .unmet
       | some tipIdx =>
-        let prefixChain := known.chain.take (tipIdx + 1)
-        match prefixChain.reverse.find? (fun id => decide (id ∈ known.openers)) with
-        | none => some .unmet
-        | some openerId =>
-          match known.delegates.find? (fun d => decide (d.opener = openerId)) with
+        if decide (item.tip ∈ known.revokes) then
+          if item.delegateTop.isSome then
+            some .unmet
+          else if decide (tipIdx + 1 = known.chain.length) then
+            some .current
+          else
+            some .stale
+        else
+          let prefixChain := known.chain.take (tipIdx + 1)
+          match prefixChain.reverse.find? (fun id => decide (id ∈ known.openers)) with
           | none => some .unmet
-          | some delegate =>
-            if !delegate.valid then
-              some .unmet
-            else if !(item.delegateTop ∈ delegate.steps) then
-              some .unmet
-            else
-              let atChainTip := decide (tipIdx + 1 = known.chain.length)
-              let atDelegateTop := decide (delegate.steps.getLast? = some item.delegateTop)
-              if atChainTip && atDelegateTop then
-                some .current
+          | some openerId =>
+            match known.delegates.find? (fun d => decide (d.opener = openerId)) with
+            | none => some .unmet
+            | some delegate =>
+              if !delegate.valid then
+                some .unmet
+              else if !(item.delegateTop ∈ delegate.steps) then
+                some .unmet
               else
-                some .stale
+                let atChainTip := decide (tipIdx + 1 = known.chain.length)
+                let atDelegateTop := decide (delegate.steps.getLast? = some item.delegateTop)
+                if atChainTip && atDelegateTop then
+                  some .current
+                else
+                  some .stale
 
 /-- Combine per-scope rank contributions when `head.rootTop` equals the holder's root top:
     any `some .unmet` dominates; else any `some .stale` yields `.stale`; else `.current`

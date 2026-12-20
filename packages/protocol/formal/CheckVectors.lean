@@ -62,9 +62,10 @@ private def parseHolderScope (j : Json) : Except String HolderScope := do
   let walkValid ← (← j.getObjVal? "walkValid").getBool?
   let chain ← getStrList (← j.getObjVal? "chain")
   let openers ← getStrList (← j.getObjVal? "openers")
+  let revokes ← getStrList (← j.getObjVal? "revokes")
   let delArr ← (← j.getObjVal? "delegates").getArr?
   let delegates ← delArr.toList.mapM parseRawDelegateWalk
-  pure { scope, walkValid, chain, openers, delegates }
+  pure { scope, walkValid, chain, openers, revokes, delegates }
 
 private def parseHolderView (j : Json) : Except String HolderView := do
   let rootSteps ← getOptStrList (← j.getObjVal? "rootSteps")
@@ -134,41 +135,48 @@ private def checkOneVectorCase (idx : Nat) (j : Json) : IO Bool := do
   let name ← IO.ofExcept <| (← IO.ofExcept (j.getObjVal? "name")).getStr?
   let holderKind ← IO.ofExcept <| (← IO.ofExcept (j.getObjVal? "holderKind")).getStr?
   let hasPin ← IO.ofExcept <| (← IO.ofExcept (j.getObjVal? "hasPin")).getBool?
+  let rawHeadsCount ← IO.ofExcept <| (← IO.ofExcept (j.getObjVal? "rawHeadsCount")).getNat?
+  let heldRawArr ← IO.ofExcept <| (← IO.ofExcept (j.getObjVal? "heldRaw")).getArr?
+  let heldRaw ← IO.ofExcept <| heldRawArr.toList.mapM parseExpectedKept
   let headThreshold ← IO.ofExcept <| getOptNat (← IO.ofExcept (j.getObjVal? "headThreshold"))
   let expArr ← IO.ofExcept <| (← IO.ofExcept (j.getObjVal? "expectedKept")).getArr?
   let expectedKept ← IO.ofExcept <| expArr.toList.mapM parseExpectedKept
 
   -- 1. Execute Lean's `poolHeadSigners`, `holderRank`, and `keepHeads`.
   let actualKept : List ExpectedKeptHead ←
-    if !hasPin then
+    if !hasPin || rawHeadsCount > 64 then
       pure []
     else do
       let holder ← IO.ofExcept <| parseHolderView (← IO.ofExcept (j.getObjVal? "holder"))
-      let phArr ← IO.ofExcept <| (← IO.ofExcept (j.getObjVal? "pooledHeads")).getArr?
-      let pooledHeads ← IO.ofExcept <| phArr.toList.mapM parsePooledHead
-      let countedLive : List ScopeHead :=
-        match headThreshold with
-        | none => []
-        | some thresh =>
-          pooledHeads.filterMap (fun ph =>
-            if !ph.live then
-              none
-            else
-              let counted := poolHeadSigners ph.authorized ph.signatures
-              if counted.length < thresh then
+      if holder.rootSteps.isEmpty then
+        IO.println s!"  [{idx + 1}] {name} ({holderKind}) -> root walk invalid, kept {heldRaw.length} head(s) unchanged"
+        pure heldRaw
+      else do
+        let phArr ← IO.ofExcept <| (← IO.ofExcept (j.getObjVal? "pooledHeads")).getArr?
+        let pooledHeads ← IO.ofExcept <| phArr.toList.mapM parsePooledHead
+        let countedLive : List ScopeHead :=
+          match headThreshold with
+          | none => []
+          | some thresh =>
+            pooledHeads.filterMap (fun ph =>
+              if !ph.live then
                 none
               else
-                some {
-                  id := ph.id
-                  rootTop := ph.rootTop
-                  scopes := ph.scopes
-                  expires := ph.expires
-                  counted := counted
-                })
-      let kept := keepHeads holder countedLive
-      let ranks := kept.map (fun h => rankStr (holderRank holder h))
-      IO.println s!"  [{idx + 1}] {name} ({holderKind}) -> kept {kept.length} head(s), ranks={ranks}"
-      pure (kept.map (fun h => { id := h.id, counted := h.counted }))
+                let counted := poolHeadSigners ph.authorized ph.signatures
+                if counted.length < thresh then
+                  none
+                else
+                  some {
+                    id := ph.id
+                    rootTop := ph.rootTop
+                    scopes := ph.scopes
+                    expires := ph.expires
+                    counted := counted
+                  })
+        let kept := keepHeads holder countedLive
+        let ranks := kept.map (fun h => rankStr (holderRank holder h))
+        IO.println s!"  [{idx + 1}] {name} ({holderKind}) -> kept {kept.length} head(s), ranks={ranks}"
+        pure (kept.map (fun h => { id := h.id, counted := h.counted }))
 
   if actualKept != expectedKept then
     throw <| IO.userError

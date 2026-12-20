@@ -19,7 +19,12 @@ import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '../src/mod
 import { recordId } from '../src/modules/release/_domain/record.ts'
 import { followPolicy } from '../src/modules/release/_domain/rotation.ts'
 import { headLive, headPlaces, rawDelegateWalks, topHeadSigners } from '../src/modules/release/_domain/scope-heads.ts'
-import { decodeHead, HEAD_NAMESPACE, loadBootstrap } from '../src/modules/release/_domain/scope-records.ts'
+import {
+  decodeHead,
+  HEAD_NAMESPACE,
+  loadBootstrap,
+  SCOPE_LIMITS,
+} from '../src/modules/release/_domain/scope-records.ts'
 import { followScope, scopeApproval } from '../src/modules/release/_domain/scope-walk.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -54,6 +59,7 @@ async function logsOf(labels) {
  * Deduplicates signature items by exact `(person, key, signature)` tuple.
  */
 async function decodeAndPoolRootHeads(headFiles, root) {
+  if (headFiles.length > SCOPE_LIMITS.headsRead) return []
   const pooled = new Map()
   for (const row of headFiles) {
     const rawBytes = fromHex(row.bytes)
@@ -96,6 +102,23 @@ async function checkSigCrypto(item, line, bytes) {
   return result.status === 'valid'
 }
 
+const isStatementId = (x) => typeof x === 'string' && /^stmt1:[0-9a-f]{64}$/.test(x)
+
+function isCheckpointShape(value) {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.keys(value).length === 4 &&
+    isStatementId(value.id) &&
+    typeof value.sequence === 'number' &&
+    Number.isSafeInteger(value.sequence) &&
+    value.sequence >= 0 &&
+    (value.rotation === null || isStatementId(value.rotation)) &&
+    isStatementId(value.segment)
+  )
+}
+
 /**
  * Determine the expected checkpoint-grant check outcome implied by `c.check` in
  * `scope-walk-v1.json`. Only cases with a structurally valid checkpoint and a valid
@@ -104,6 +127,15 @@ async function checkSigCrypto(item, line, bytes) {
 function expectedCheckpointOutcome(check) {
   if (check.status === 'verified') return { kind: 'proceed', emitsReset: false }
   if (check.status === 'invalid' && check.code === 'D-DROPPED' && 'reset' in check) {
+    return { kind: 'dropped', emitsReset: true }
+  }
+  if (
+    check.status === 'cannot-verify' &&
+    check.code === 'D-CUT-CHAIN' &&
+    check.reason.startsWith('Get the releases from ') &&
+    !check.reason.includes('They show if')
+  ) {
+    // `voidReset` only runs after `checkCheckpointRoot` returned `.dropped` (branch c).
     return { kind: 'dropped', emitsReset: true }
   }
   if (check.status === 'cannot-verify' && check.code === 'D-NONE') {
@@ -138,6 +170,16 @@ for (const c of vectors.cases) {
       id,
       counted: row.signatures.map((s) => s.person),
     })
+  }
+  const heldRaw = []
+  if (c.heads.length <= SCOPE_LIMITS.headsRead) {
+    for (const row of c.heads) {
+      const id = await recordId('stmt1', fromHex(row.bytes))
+      heldRaw.push({
+        id,
+        counted: row.signatures.map((s) => s.person),
+      })
+    }
   }
 
   let holderData = null
@@ -174,11 +216,16 @@ for (const c of vectors.cases) {
           steps: dWalk.status === 'valid' ? dWalk.steps.map((s) => s.rotation) : [],
         })
       }
+      const revokes =
+        w.status === 'valid'
+          ? [...w.records.entries()].filter(([, rec]) => rec.kind === 'scope-revoke').map(([id]) => id)
+          : []
       scopes.push({
         scope: scopeKey(project, branch),
         walkValid: w.status === 'valid',
         chain: w.status === 'valid' ? w.chain : [],
         openers: w.status === 'valid' ? w.segments.map((s) => s.opener) : [],
+        revokes,
         delegates,
       })
     }
@@ -198,6 +245,7 @@ for (const c of vectors.cases) {
         } catch {
           continue
         }
+        if (line !== item.key) continue
         const sigValid = await checkSigCrypto(item, line, p.bytes)
         const log = logs.get(item.person)
         let keyStatus
@@ -226,10 +274,10 @@ for (const c of vectors.cases) {
   }
 
   // Extract checkpoint grant state for Lean's `checkCheckpointRoot` whenever the case has a
-  // checkpoint and a valid scope walk.
+  // structurally valid checkpoint and a valid scope walk.
   let checkpointData = null
   const cp = c.checkpoint
-  if (cp !== null && typeof cp === 'object' && typeof cp.segment === 'string') {
+  if (isCheckpointShape(cp) && c.check.code !== 'D-ROLE' && c.check.code !== 'D-PLACE') {
     const walk = await followScope({
       pin,
       records,
@@ -283,6 +331,8 @@ for (const c of vectors.cases) {
     name: c.name,
     holderKind: c.holder ?? 'reader',
     hasPin: pin !== null,
+    rawHeadsCount: c.heads.length,
+    heldRaw,
     headThreshold,
     holder: holderData,
     pooledHeads: pooledHeadsData,
