@@ -7,6 +7,7 @@
   "exports": {
     "./canonical": "./src/modules/canonical/_domain/canonical.ts",
     "./sshsig": "./src/modules/identity/_domain/sshsig.ts",
+    "./suites": "./src/modules/identity/_domain/suites.ts",
     "./keylog": "./src/modules/identity/_domain/keylog.ts",
     "./testing": "./src/modules/identity/_domain/testing.ts",
     "./record": "./src/modules/release/_domain/record.ts",

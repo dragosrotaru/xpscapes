@@ -1,4 +1,5 @@
 import { keyLine, signerAt, type LogState } from '../../identity/_domain/keylog.ts'
+import { headHasHardwareDevice, isHardwareSuite } from '../../identity/_domain/suites.ts'
 import { decodeRecord, encodeRecord, hex, recordId, type Value } from '../../release/_domain/record.ts'
 import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '../../identity/_domain/sshsig.ts'
 
@@ -121,8 +122,8 @@ async function human(
   const key = keyLine(signer.key)
   const hardware = log.entries
     .slice(device.at)
-    .some(({ entry }) => entry.devices.includes(key) && entry.devices.some((line) => line.startsWith('sk-')))
-  if (!key.startsWith('sk-') && hardware) return { status: 'invalid', reason: 'A human act needs a hardware key.', id }
+    .some(({ entry }) => entry.devices.includes(key) && headHasHardwareDevice(entry))
+  if (!isHardwareSuite(key) && hardware) return { status: 'invalid', reason: 'A human act needs a hardware key.', id }
   const result = await verifySignature(signer.signature, bytes, {
     namespace,
     key: readPublicKey(signer.key).blob,

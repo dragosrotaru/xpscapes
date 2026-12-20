@@ -1,0 +1,999 @@
+{
+  "version": 1,
+  "suites": [
+    {
+      "id": "ssh-ed25519",
+      "status": "active",
+      "custodyTier": 0,
+      "pqLevel": 0,
+      "latticeIndependent": false,
+      "attestedCapable": false,
+      "requiresApplication": false,
+      "allowsRecovery": true,
+      "allowsRootOrRoleScope": false,
+      "allowsPolicyRotation": true,
+      "allowsAnchors": true,
+      "allowsAgent": true,
+      "isHardware": false,
+      "isPasskey": false,
+      "isCoSignPq": false
+    },
+    {
+      "id": "sk-ecdsa-sha2-nistp256@openssh.com",
+      "status": "active",
+      "custodyTier": 2,
+      "pqLevel": 0,
+      "latticeIndependent": false,
+      "attestedCapable": true,
+      "requiresApplication": true,
+      "allowsRecovery": true,
+      "allowsRootOrRoleScope": true,
+      "allowsPolicyRotation": true,
+      "allowsAnchors": true,
+      "allowsAgent": false,
+      "isHardware": true,
+      "isPasskey": false,
+      "isCoSignPq": false
+    },
+    {
+      "id": "sk-ssh-ed25519@openssh.com",
+      "status": "active",
+      "custodyTier": 2,
+      "pqLevel": 0,
+      "latticeIndependent": false,
+      "attestedCapable": true,
+      "requiresApplication": true,
+      "allowsRecovery": true,
+      "allowsRootOrRoleScope": true,
+      "allowsPolicyRotation": true,
+      "allowsAnchors": true,
+      "allowsAgent": false,
+      "isHardware": true,
+      "isPasskey": false,
+      "isCoSignPq": false
+    },
+    {
+      "id": "ssh-mldsa44-ed25519",
+      "status": "active",
+      "custodyTier": 0,
+      "pqLevel": 2,
+      "latticeIndependent": false,
+      "attestedCapable": false,
+      "requiresApplication": false,
+      "allowsRecovery": true,
+      "allowsRootOrRoleScope": true,
+      "allowsPolicyRotation": true,
+      "allowsAnchors": true,
+      "allowsAgent": true,
+      "isHardware": false,
+      "isPasskey": false,
+      "isCoSignPq": true
+    },
+    {
+      "id": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com",
+      "status": "reserved",
+      "custodyTier": 1,
+      "pqLevel": 0,
+      "latticeIndependent": false,
+      "attestedCapable": false,
+      "requiresApplication": true,
+      "allowsRecovery": false,
+      "allowsRootOrRoleScope": false,
+      "allowsPolicyRotation": false,
+      "allowsAnchors": false,
+      "allowsAgent": false,
+      "isHardware": false,
+      "isPasskey": true,
+      "isCoSignPq": false
+    },
+    {
+      "id": "xps-mldsa65-ed25519",
+      "status": "reserved",
+      "custodyTier": 0,
+      "pqLevel": 3,
+      "latticeIndependent": false,
+      "attestedCapable": false,
+      "requiresApplication": false,
+      "allowsRecovery": true,
+      "allowsRootOrRoleScope": true,
+      "allowsPolicyRotation": true,
+      "allowsAnchors": true,
+      "allowsAgent": true,
+      "isHardware": false,
+      "isPasskey": false,
+      "isCoSignPq": true
+    },
+    {
+      "id": "xps-slhdsa-shake-192s",
+      "status": "reserved",
+      "custodyTier": 0,
+      "pqLevel": 3,
+      "latticeIndependent": true,
+      "attestedCapable": false,
+      "requiresApplication": false,
+      "allowsRecovery": true,
+      "allowsRootOrRoleScope": true,
+      "allowsPolicyRotation": true,
+      "allowsAnchors": true,
+      "allowsAgent": true,
+      "isHardware": false,
+      "isPasskey": false,
+      "isCoSignPq": true
+    }
+  ],
+  "parseCases": [
+    {
+      "name": "bare ssh-ed25519",
+      "input": "ssh-ed25519",
+      "suite": "ssh-ed25519",
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "bare sk-ecdsa-sha2-nistp256@openssh.com",
+      "input": "sk-ecdsa-sha2-nistp256@openssh.com",
+      "suite": "sk-ecdsa-sha2-nistp256@openssh.com",
+      "isHardware": true,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "bare sk-ssh-ed25519@openssh.com",
+      "input": "sk-ssh-ed25519@openssh.com",
+      "suite": "sk-ssh-ed25519@openssh.com",
+      "isHardware": true,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "bare ssh-mldsa44-ed25519",
+      "input": "ssh-mldsa44-ed25519",
+      "suite": "ssh-mldsa44-ed25519",
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": true,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "bare webauthn-sk-ecdsa-sha2-nistp256@openssh.com",
+      "input": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com",
+      "suite": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com",
+      "isHardware": false,
+      "isPasskey": true,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "bare xps-mldsa65-ed25519",
+      "input": "xps-mldsa65-ed25519",
+      "suite": "xps-mldsa65-ed25519",
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": true,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "bare xps-slhdsa-shake-192s",
+      "input": "xps-slhdsa-shake-192s",
+      "suite": "xps-slhdsa-shake-192s",
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": true,
+      "isLatticeIndependentPq": true
+    },
+    {
+      "name": "pubkey line ssh-ed25519",
+      "input": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEpV0GvALPz2kJ9qAc7RbDYW3KkVfmJYjJJmxrPlHgzK",
+      "suite": "ssh-ed25519",
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "pubkey line sk-ecdsa-sha2-nistp256@openssh.com with comment",
+      "input": "sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBJjKZqVqkZT5znmIaacT+/l45NMG4IQdu0WuBExBOUmRb7YMDXkIu3FDgCSCudJe6votrK1b0rgp/IToXfET4OUAAAAMc3NoOnhwc2NhcGVz yubikey",
+      "suite": "sk-ecdsa-sha2-nistp256@openssh.com",
+      "isHardware": true,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "pubkey line sk-ssh-ed25519@openssh.com with trailing LF",
+      "input": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIGizhDxbJ4d1Bx2uLH8eJ9iBAwVvCsnmIYaMEGQiUtnrAAAADHNzaDp4cHNjYXBlcw==\n",
+      "suite": "sk-ssh-ed25519@openssh.com",
+      "isHardware": true,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "pubkey line ssh-mldsa44-ed25519 with tab and CRLF",
+      "input": "ssh-mldsa44-ed25519\tAAAAE3NzaC1tbGRzYTQ0LWVkMjU1MTk= comment\r\n",
+      "suite": "ssh-mldsa44-ed25519",
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": true,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "pubkey line webauthn-sk-ecdsa-sha2-nistp256@openssh.com",
+      "input": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20= passkey",
+      "suite": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com",
+      "isHardware": false,
+      "isPasskey": true,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "pubkey line xps-mldsa65-ed25519",
+      "input": "xps-mldsa65-ed25519 AAAAE3hwcy1tbGRzYTY1LWVkMjU1MTk=",
+      "suite": "xps-mldsa65-ed25519",
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": true,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "pubkey line xps-slhdsa-shake-192s",
+      "input": "xps-slhdsa-shake-192s AAAAFXhwcy1zbGhkc2Etc2hha2UtMTkycw==",
+      "suite": "xps-slhdsa-shake-192s",
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": true,
+      "isLatticeIndependentPq": true
+    },
+    {
+      "name": "reject empty string",
+      "input": "",
+      "suite": null,
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "reject spaces only",
+      "input": "   ",
+      "suite": null,
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "reject leading space before bare suite",
+      "input": " ssh-ed25519",
+      "suite": null,
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "reject leading tab before pubkey line",
+      "input": "\tsk-ssh-ed25519@openssh.com AAAA",
+      "suite": null,
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "reject leading LF",
+      "input": "\nssh-ed25519 AAAA",
+      "suite": null,
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "reject UTF-8 BOM prefix",
+      "input": "\ufeffssh-ed25519",
+      "suite": null,
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "reject bare suite with trailing space",
+      "input": "ssh-ed25519 ",
+      "suite": null,
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "reject bare suite with trailing tabs and LF",
+      "input": "sk-ssh-ed25519@openssh.com\t  \n",
+      "suite": null,
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "reject bare suite with trailing LF",
+      "input": "ssh-ed25519\n",
+      "suite": null,
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "reject newline between suite and key",
+      "input": "ssh-ed25519\nAAAA",
+      "suite": null,
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "reject multi-line smuggling",
+      "input": "sk-ssh-ed25519@openssh.com AAAA\nssh-ed25519 BBBB",
+      "suite": null,
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "reject double trailing LF",
+      "input": "ssh-ed25519 AAAA\n\n",
+      "suite": null,
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "reject embedded CR",
+      "input": "ssh-ed25519 AAAA\rBBBB",
+      "suite": null,
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "reject non-breaking space separator",
+      "input": "ssh-ed25519\u00a0AAAA",
+      "suite": null,
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "reject vertical tab before key",
+      "input": "ssh-ed25519 \u000bAAAA",
+      "suite": null,
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "reject legacy OpenSSH 10.5 hybrid name",
+      "input": "ssh-mldsa44-ed25519@openssh.com",
+      "suite": null,
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "reject legacy OpenSSH 10.5 hybrid pubkey line",
+      "input": "ssh-mldsa44-ed25519@openssh.com AAAA",
+      "suite": null,
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "reject unknown sk- prefix",
+      "input": "sk-unknown@openssh.com AAAA",
+      "suite": null,
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "reject ssh-rsa",
+      "input": "ssh-rsa AAAA",
+      "suite": null,
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "reject software P-256 ecdsa-sha2-nistp256",
+      "input": "ecdsa-sha2-nistp256 AAAA",
+      "suite": null,
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "reject uppercase suite name",
+      "input": "SSH-ED25519",
+      "suite": null,
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "reject OpenSSH certificate type",
+      "input": "ssh-ed25519-cert-v01@openssh.com AAAA",
+      "suite": null,
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "reject prototype key toString",
+      "input": "toString",
+      "suite": null,
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "reject prototype key constructor with key field",
+      "input": "constructor AAAA",
+      "suite": null,
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "reject prototype key __proto__",
+      "input": "__proto__",
+      "suite": null,
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    },
+    {
+      "name": "reject prototype key hasOwnProperty",
+      "input": "hasOwnProperty",
+      "suite": null,
+      "isHardware": false,
+      "isPasskey": false,
+      "isPostQuantum": false,
+      "isLatticeIndependentPq": false
+    }
+  ],
+  "strengthCases": [
+    {
+      "name": "ssh-ed25519 default",
+      "input": "ssh-ed25519",
+      "attested": null,
+      "expected": {
+        "id": "ssh-ed25519",
+        "status": "active",
+        "custodyTier": 0,
+        "pqLevel": 0,
+        "latticeIndependent": false,
+        "attested": false
+      }
+    },
+    {
+      "name": "ssh-ed25519 attested=false",
+      "input": "ssh-ed25519",
+      "attested": false,
+      "expected": {
+        "id": "ssh-ed25519",
+        "status": "active",
+        "custodyTier": 0,
+        "pqLevel": 0,
+        "latticeIndependent": false,
+        "attested": false
+      }
+    },
+    {
+      "name": "ssh-ed25519 attested=true never upgrades software",
+      "input": "ssh-ed25519",
+      "attested": true,
+      "expected": {
+        "id": "ssh-ed25519",
+        "status": "active",
+        "custodyTier": 0,
+        "pqLevel": 0,
+        "latticeIndependent": false,
+        "attested": false
+      }
+    },
+    {
+      "name": "sk-ecdsa-sha2-nistp256@openssh.com default",
+      "input": "sk-ecdsa-sha2-nistp256@openssh.com",
+      "attested": null,
+      "expected": {
+        "id": "sk-ecdsa-sha2-nistp256@openssh.com",
+        "status": "active",
+        "custodyTier": 2,
+        "pqLevel": 0,
+        "latticeIndependent": false,
+        "attested": false
+      }
+    },
+    {
+      "name": "sk-ecdsa-sha2-nistp256@openssh.com attested=false",
+      "input": "sk-ecdsa-sha2-nistp256@openssh.com",
+      "attested": false,
+      "expected": {
+        "id": "sk-ecdsa-sha2-nistp256@openssh.com",
+        "status": "active",
+        "custodyTier": 2,
+        "pqLevel": 0,
+        "latticeIndependent": false,
+        "attested": false
+      }
+    },
+    {
+      "name": "sk-ecdsa-sha2-nistp256@openssh.com attested=true upgrades to tier 3",
+      "input": "sk-ecdsa-sha2-nistp256@openssh.com AAAA",
+      "attested": true,
+      "expected": {
+        "id": "sk-ecdsa-sha2-nistp256@openssh.com",
+        "status": "active",
+        "custodyTier": 3,
+        "pqLevel": 0,
+        "latticeIndependent": false,
+        "attested": true
+      }
+    },
+    {
+      "name": "sk-ssh-ed25519@openssh.com default",
+      "input": "sk-ssh-ed25519@openssh.com",
+      "attested": null,
+      "expected": {
+        "id": "sk-ssh-ed25519@openssh.com",
+        "status": "active",
+        "custodyTier": 2,
+        "pqLevel": 0,
+        "latticeIndependent": false,
+        "attested": false
+      }
+    },
+    {
+      "name": "sk-ssh-ed25519@openssh.com attested=false",
+      "input": "sk-ssh-ed25519@openssh.com",
+      "attested": false,
+      "expected": {
+        "id": "sk-ssh-ed25519@openssh.com",
+        "status": "active",
+        "custodyTier": 2,
+        "pqLevel": 0,
+        "latticeIndependent": false,
+        "attested": false
+      }
+    },
+    {
+      "name": "sk-ssh-ed25519@openssh.com attested=true upgrades to tier 3",
+      "input": "sk-ssh-ed25519@openssh.com AAAA",
+      "attested": true,
+      "expected": {
+        "id": "sk-ssh-ed25519@openssh.com",
+        "status": "active",
+        "custodyTier": 3,
+        "pqLevel": 0,
+        "latticeIndependent": false,
+        "attested": true
+      }
+    },
+    {
+      "name": "ssh-mldsa44-ed25519 default",
+      "input": "ssh-mldsa44-ed25519",
+      "attested": null,
+      "expected": {
+        "id": "ssh-mldsa44-ed25519",
+        "status": "active",
+        "custodyTier": 0,
+        "pqLevel": 2,
+        "latticeIndependent": false,
+        "attested": false
+      }
+    },
+    {
+      "name": "ssh-mldsa44-ed25519 attested=false",
+      "input": "ssh-mldsa44-ed25519",
+      "attested": false,
+      "expected": {
+        "id": "ssh-mldsa44-ed25519",
+        "status": "active",
+        "custodyTier": 0,
+        "pqLevel": 2,
+        "latticeIndependent": false,
+        "attested": false
+      }
+    },
+    {
+      "name": "ssh-mldsa44-ed25519 attested=true never upgrades software PQ",
+      "input": "ssh-mldsa44-ed25519",
+      "attested": true,
+      "expected": {
+        "id": "ssh-mldsa44-ed25519",
+        "status": "active",
+        "custodyTier": 0,
+        "pqLevel": 2,
+        "latticeIndependent": false,
+        "attested": false
+      }
+    },
+    {
+      "name": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com default",
+      "input": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com",
+      "attested": null,
+      "expected": {
+        "id": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com",
+        "status": "reserved",
+        "custodyTier": 1,
+        "pqLevel": 0,
+        "latticeIndependent": false,
+        "attested": false
+      }
+    },
+    {
+      "name": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com attested=false",
+      "input": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com",
+      "attested": false,
+      "expected": {
+        "id": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com",
+        "status": "reserved",
+        "custodyTier": 1,
+        "pqLevel": 0,
+        "latticeIndependent": false,
+        "attested": false
+      }
+    },
+    {
+      "name": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com attested=true never upgrades passkey",
+      "input": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com",
+      "attested": true,
+      "expected": {
+        "id": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com",
+        "status": "reserved",
+        "custodyTier": 1,
+        "pqLevel": 0,
+        "latticeIndependent": false,
+        "attested": false
+      }
+    },
+    {
+      "name": "xps-mldsa65-ed25519 default",
+      "input": "xps-mldsa65-ed25519",
+      "attested": null,
+      "expected": {
+        "id": "xps-mldsa65-ed25519",
+        "status": "reserved",
+        "custodyTier": 0,
+        "pqLevel": 3,
+        "latticeIndependent": false,
+        "attested": false
+      }
+    },
+    {
+      "name": "xps-mldsa65-ed25519 attested=false",
+      "input": "xps-mldsa65-ed25519",
+      "attested": false,
+      "expected": {
+        "id": "xps-mldsa65-ed25519",
+        "status": "reserved",
+        "custodyTier": 0,
+        "pqLevel": 3,
+        "latticeIndependent": false,
+        "attested": false
+      }
+    },
+    {
+      "name": "xps-mldsa65-ed25519 attested=true never upgrades software PQ",
+      "input": "xps-mldsa65-ed25519",
+      "attested": true,
+      "expected": {
+        "id": "xps-mldsa65-ed25519",
+        "status": "reserved",
+        "custodyTier": 0,
+        "pqLevel": 3,
+        "latticeIndependent": false,
+        "attested": false
+      }
+    },
+    {
+      "name": "xps-slhdsa-shake-192s default",
+      "input": "xps-slhdsa-shake-192s",
+      "attested": null,
+      "expected": {
+        "id": "xps-slhdsa-shake-192s",
+        "status": "reserved",
+        "custodyTier": 0,
+        "pqLevel": 3,
+        "latticeIndependent": true,
+        "attested": false
+      }
+    },
+    {
+      "name": "xps-slhdsa-shake-192s attested=false",
+      "input": "xps-slhdsa-shake-192s",
+      "attested": false,
+      "expected": {
+        "id": "xps-slhdsa-shake-192s",
+        "status": "reserved",
+        "custodyTier": 0,
+        "pqLevel": 3,
+        "latticeIndependent": true,
+        "attested": false
+      }
+    },
+    {
+      "name": "xps-slhdsa-shake-192s attested=true never upgrades software PQ",
+      "input": "xps-slhdsa-shake-192s",
+      "attested": true,
+      "expected": {
+        "id": "xps-slhdsa-shake-192s",
+        "status": "reserved",
+        "custodyTier": 0,
+        "pqLevel": 3,
+        "latticeIndependent": true,
+        "attested": false
+      }
+    },
+    {
+      "name": "unknown suite attested=false returns null",
+      "input": "sk-unknown@openssh.com",
+      "attested": false,
+      "expected": null
+    },
+    {
+      "name": "unknown suite attested=true returns null",
+      "input": "sk-unknown@openssh.com",
+      "attested": true,
+      "expected": null
+    }
+  ],
+  "custodyCases": [
+    {
+      "name": "hardware head accepts sk-ed25519 signer",
+      "devices": ["sk-ssh-ed25519@openssh.com AAAA"],
+      "keyOrSuite": "sk-ssh-ed25519@openssh.com AAAA",
+      "headHasHardwareDevice": true,
+      "hasHardwareSuite": true,
+      "hasPostQuantumSuite": false,
+      "meetsHumanCustody": true
+    },
+    {
+      "name": "hardware head accepts sk-p256 signer",
+      "devices": ["sk-ssh-ed25519@openssh.com AAAA"],
+      "keyOrSuite": "sk-ecdsa-sha2-nistp256@openssh.com BBBB",
+      "headHasHardwareDevice": true,
+      "hasHardwareSuite": true,
+      "hasPostQuantumSuite": false,
+      "meetsHumanCustody": true
+    },
+    {
+      "name": "hardware head rejects ssh-ed25519 signer",
+      "devices": ["sk-ssh-ed25519@openssh.com AAAA", "ssh-ed25519 BBBB"],
+      "keyOrSuite": "ssh-ed25519 BBBB",
+      "headHasHardwareDevice": true,
+      "hasHardwareSuite": true,
+      "hasPostQuantumSuite": false,
+      "meetsHumanCustody": false
+    },
+    {
+      "name": "hardware+PQ head rejects ssh-mldsa44-ed25519 alone as human custody",
+      "devices": ["sk-ecdsa-sha2-nistp256@openssh.com AAAA", "ssh-mldsa44-ed25519 BBBB"],
+      "keyOrSuite": "ssh-mldsa44-ed25519 BBBB",
+      "headHasHardwareDevice": true,
+      "hasHardwareSuite": true,
+      "hasPostQuantumSuite": true,
+      "meetsHumanCustody": false
+    },
+    {
+      "name": "hardware+PQ head rejects xps-mldsa65-ed25519 alone as human custody",
+      "devices": ["sk-ecdsa-sha2-nistp256@openssh.com AAAA", "xps-mldsa65-ed25519 BBBB"],
+      "keyOrSuite": "xps-mldsa65-ed25519 BBBB",
+      "headHasHardwareDevice": true,
+      "hasHardwareSuite": true,
+      "hasPostQuantumSuite": true,
+      "meetsHumanCustody": false
+    },
+    {
+      "name": "hardware+SLH-DSA head rejects xps-slhdsa-shake-192s alone as human custody",
+      "devices": ["sk-ssh-ed25519@openssh.com AAAA", "xps-slhdsa-shake-192s BBBB"],
+      "keyOrSuite": "xps-slhdsa-shake-192s BBBB",
+      "headHasHardwareDevice": true,
+      "hasHardwareSuite": true,
+      "hasPostQuantumSuite": true,
+      "meetsHumanCustody": false
+    },
+    {
+      "name": "hardware head rejects WebAuthn passkey signer",
+      "devices": ["sk-ecdsa-sha2-nistp256@openssh.com AAAA"],
+      "keyOrSuite": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com BBBB",
+      "headHasHardwareDevice": true,
+      "hasHardwareSuite": true,
+      "hasPostQuantumSuite": false,
+      "meetsHumanCustody": false
+    },
+    {
+      "name": "hardware head rejects unknown signer",
+      "devices": ["sk-ecdsa-sha2-nistp256@openssh.com AAAA"],
+      "keyOrSuite": "sk-unknown@openssh.com BBBB",
+      "headHasHardwareDevice": true,
+      "hasHardwareSuite": true,
+      "hasPostQuantumSuite": false,
+      "meetsHumanCustody": false
+    },
+    {
+      "name": "software-only head accepts ssh-ed25519 signer",
+      "devices": ["ssh-ed25519 AAAA"],
+      "keyOrSuite": "ssh-ed25519 AAAA",
+      "headHasHardwareDevice": false,
+      "hasHardwareSuite": false,
+      "hasPostQuantumSuite": false,
+      "meetsHumanCustody": true
+    },
+    {
+      "name": "software+PQ head accepts ssh-mldsa44-ed25519 signer",
+      "devices": ["ssh-ed25519 AAAA", "ssh-mldsa44-ed25519 BBBB"],
+      "keyOrSuite": "ssh-mldsa44-ed25519 BBBB",
+      "headHasHardwareDevice": false,
+      "hasHardwareSuite": false,
+      "hasPostQuantumSuite": true,
+      "meetsHumanCustody": true
+    },
+    {
+      "name": "software-only head rejects unknown signer",
+      "devices": ["ssh-ed25519 AAAA"],
+      "keyOrSuite": "ssh-rsa BBBB",
+      "headHasHardwareDevice": false,
+      "hasHardwareSuite": false,
+      "hasPostQuantumSuite": false,
+      "meetsHumanCustody": false
+    },
+    {
+      "name": "passkey-only head is not hardware and accepts passkey signer",
+      "devices": ["webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAA"],
+      "keyOrSuite": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAA",
+      "headHasHardwareDevice": false,
+      "hasHardwareSuite": false,
+      "hasPostQuantumSuite": false,
+      "meetsHumanCustody": true
+    },
+    {
+      "name": "passkey-only head is not hardware so software signer passes meetsHumanCustody",
+      "devices": ["webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAA"],
+      "keyOrSuite": "ssh-ed25519 BBBB",
+      "headHasHardwareDevice": false,
+      "hasHardwareSuite": false,
+      "hasPostQuantumSuite": false,
+      "meetsHumanCustody": true
+    },
+    {
+      "name": "bogus sk-unknown device in head does not count as hardware",
+      "devices": ["sk-unknown@openssh.com AAAA"],
+      "keyOrSuite": "ssh-ed25519 BBBB",
+      "headHasHardwareDevice": false,
+      "hasHardwareSuite": false,
+      "hasPostQuantumSuite": false,
+      "meetsHumanCustody": true
+    },
+    {
+      "name": "empty devices head accepts known software suite",
+      "devices": [],
+      "keyOrSuite": "ssh-ed25519",
+      "headHasHardwareDevice": false,
+      "hasHardwareSuite": false,
+      "hasPostQuantumSuite": false,
+      "meetsHumanCustody": true
+    },
+    {
+      "name": "empty devices head rejects empty signer",
+      "devices": [],
+      "keyOrSuite": "",
+      "headHasHardwareDevice": false,
+      "hasHardwareSuite": false,
+      "hasPostQuantumSuite": false,
+      "meetsHumanCustody": false
+    }
+  ],
+  "attestationChallengeCases": [
+    {
+      "name": "inception entry (previousEntryId null)",
+      "previousEntryId": null,
+      "valid": true,
+      "inputHex": "78707363617065732d6174746573742d763100696e63657074696f6e",
+      "sha256Hex": "ae79f30913f026482bb674d04049b2ee710c7419c696b06b353f56b32edd76bf"
+    },
+    {
+      "name": "rotation entry after all-zero keylog1 ID",
+      "previousEntryId": "keylog1:0000000000000000000000000000000000000000000000000000000000000000",
+      "valid": true,
+      "inputHex": "78707363617065732d6174746573742d7631006b65796c6f67313a30303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030303030",
+      "sha256Hex": "8c17ef0b68b754805f0abf14467e65afe7fe57369efd34f4210de7c026e34107"
+    },
+    {
+      "name": "rotation entry after hex-pattern keylog1 ID",
+      "previousEntryId": "keylog1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "valid": true,
+      "inputHex": "78707363617065732d6174746573742d7631006b65796c6f67313a30313233343536373839616263646566303132333435363738396162636465663031323334353637383961626364656630313233343536373839616263646566",
+      "sha256Hex": "a44a0e9120b509abd54fbb19f5777ab74316a52e1a0722446d211b2efa80cf42"
+    },
+    {
+      "name": "rotation entry after all-f keylog1 ID",
+      "previousEntryId": "keylog1:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "valid": true,
+      "inputHex": "78707363617065732d6174746573742d7631006b65796c6f67313a66666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666666",
+      "sha256Hex": "5b8c429d24625005b3dc294c0e60cfd08a4ef7a4208b38d89a4eddc9a0886d2e"
+    },
+    {
+      "name": "reject empty previousEntryId",
+      "previousEntryId": "",
+      "valid": false
+    },
+    {
+      "name": "reject literal inception as rotation previousEntryId",
+      "previousEntryId": "inception",
+      "valid": false
+    },
+    {
+      "name": "reject prefix without hex digest",
+      "previousEntryId": "keylog1:",
+      "valid": false
+    },
+    {
+      "name": "reject short hex digest (63 chars)",
+      "previousEntryId": "keylog1:000000000000000000000000000000000000000000000000000000000000000",
+      "valid": false
+    },
+    {
+      "name": "reject long hex digest (65 chars)",
+      "previousEntryId": "keylog1:00000000000000000000000000000000000000000000000000000000000000000",
+      "valid": false
+    },
+    {
+      "name": "reject uppercase hex digest",
+      "previousEntryId": "keylog1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "valid": false
+    },
+    {
+      "name": "reject stmt1 prefix",
+      "previousEntryId": "stmt1:0000000000000000000000000000000000000000000000000000000000000000",
+      "valid": false
+    },
+    {
+      "name": "reject leading space before keylog1 ID",
+      "previousEntryId": " keylog1:0000000000000000000000000000000000000000000000000000000000000000",
+      "valid": false
+    },
+    {
+      "name": "reject trailing LF on keylog1 ID",
+      "previousEntryId": "keylog1:0000000000000000000000000000000000000000000000000000000000000000\n",
+      "valid": false
+    },
+    {
+      "name": "reject embedded NUL byte",
+      "previousEntryId": "keylog1:0000000000000000000000000000000000000000000000000000000000000000\u0000",
+      "valid": false
+    }
+  ]
+}
