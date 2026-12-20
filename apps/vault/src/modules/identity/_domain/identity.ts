@@ -1,4 +1,5 @@
 import type { LogState, Signed } from '@xpscapes/protocol/keylog'
+import { hasHardwareSuite, hasPostQuantumSuite } from '@xpscapes/protocol/suites'
 import { decodeB64 } from '../../../lib/store.ts'
 
 export type WireLogEntry = {
@@ -56,7 +57,7 @@ export function summarizeIdentity(
     seq: head?.entry.seq ?? null,
     devices: head ? [...head.entry.devices] : [],
     suites,
-    hasHardwareKey: suites.some((s) => s.startsWith('sk-')),
-    hasPostQuantumSuite: suites.some((s) => s.includes('mldsa')),
+    hasHardwareKey: hasHardwareSuite(suites),
+    hasPostQuantumSuite: hasPostQuantumSuite(suites),
   }
 }

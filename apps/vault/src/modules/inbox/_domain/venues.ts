@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { keyLine, signerAt, type LogState } from '@xpscapes/protocol/keylog'
 import { recordId } from '@xpscapes/protocol/record'
 import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
+import { isHardwareSuite } from '@xpscapes/protocol/suites'
 import { VaultHttpError } from '../../../lib/security.ts'
 
 import {
@@ -118,7 +119,7 @@ export async function verifySignedVenueStatement(
   } catch {
     throw new VaultHttpError(400, 'Invalid venue signer key.')
   }
-  if (!normalizedKey.startsWith('sk-')) {
+  if (!isHardwareSuite(normalizedKey)) {
     throw new VaultHttpError(403, 'Curated venue statements must be signed by a human hardware key.')
   }
 

@@ -22,6 +22,7 @@ import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileS
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
+import { isHardwareSuite } from '@xpscapes/protocol/suites'
 
 const NAMESPACE = 'xpscapes-isolation-test@1'
 const key = process.argv[2]
@@ -31,8 +32,10 @@ if (!key || !existsSync(key) || !existsSync(key + '.pub')) {
 }
 const pub = readFileSync(key + '.pub', 'utf8')
 const { type, blob } = readPublicKey(pub)
-if (!type.startsWith('sk-')) {
-  process.stderr.write('This test is for a hardware key (sk-ssh-ed25519 or sk-ecdsa).\n')
+if (!isHardwareSuite(type)) {
+  process.stderr.write(
+    'This test is for a hardware key (sk-ssh-ed25519@openssh.com or sk-ecdsa-sha2-nistp256@openssh.com).\n',
+  )
   process.exit(2)
 }
 const work = mkdtempSync(join(tmpdir(), 'agent-isolation-'))

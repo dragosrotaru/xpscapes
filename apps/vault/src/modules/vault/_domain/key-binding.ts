@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { keyLine, type LogState } from '@xpscapes/protocol/keylog'
 import { decodeRecord, encodeRecord } from '@xpscapes/protocol/record'
 import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
+import { meetsHumanCustody } from '@xpscapes/protocol/suites'
 import { VaultHttpError } from '../../../lib/security.ts'
 import { decodeB64 } from '../../../lib/store.ts'
 import type { SerializedVaultPublicKey } from '../_repo/vault-repo.ts'
@@ -46,7 +47,7 @@ export function encodeVaultKeyBindingRecord(person: string, pk: SerializedVaultP
 
 /**
  * Cryptographically verifies that `binding` proves `expectedPerson` (via an active device at `state.head`,
- * enforcing P1 hardware-key rules when `state.head` includes `sk-*`) bound `expectedPublicKey` to their identity.
+ * enforcing hardware-key custody rules when `state.head` includes a hardware device) bound `expectedPublicKey` to their identity.
  */
 export async function verifyVaultKeyBinding(options: {
   readonly binding: VaultKeyBinding | undefined
@@ -123,9 +124,9 @@ export async function verifyVaultKeyBinding(options: {
   if (!headEntry.devices.includes(normalizedKey)) {
     throw new VaultHttpError(400, 'vaultKeyBinding signer is not an active device in the contact key log.')
   }
-  // P1: If the key-log head holds an sk-* hardware key, only an sk-* hardware key may bind a PQ vault key.
-  if (headEntry.devices.some((d) => d.startsWith('sk-')) && !normalizedKey.startsWith('sk-')) {
-    throw new VaultHttpError(403, 'vaultKeyBinding must be signed by a FIDO2 hardware key (sk-*).')
+  // If the key-log head holds a FIDO2 hardware key, only a FIDO2 hardware key may bind a PQ vault key.
+  if (!meetsHumanCustody(headEntry, normalizedKey)) {
+    throw new VaultHttpError(403, 'vaultKeyBinding must be signed by a FIDO2 hardware key.')
   }
 
   const check = await verifySignature(signature, recordBytes, {

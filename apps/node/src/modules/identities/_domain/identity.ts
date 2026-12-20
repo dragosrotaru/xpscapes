@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { keyLine, type LogState, type Signed } from '@xpscapes/protocol/keylog'
 import { decodeRecord } from '@xpscapes/protocol/record'
 import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
+import { hasHardwareSuite as hasHardwareSuiteId, meetsHumanCustody } from '@xpscapes/protocol/suites'
 import { decodeBase64Strict, HttpError } from '../../../lib/http.ts'
 
 export const PERSON_ID_RE = /^keylog1:[0-9a-f]{64}$/
@@ -80,18 +81,17 @@ export function parseWireLog(input: unknown): { wire: WireSignedEntry[]; signed:
 export function hasHardwareSuite(state: LogState): boolean {
   const head = state.entries.at(-1)
   if (!head) return false
-  return head.entry.suites.some((suite) => suite.startsWith('sk-'))
+  return hasHardwareSuiteId(head.entry.suites)
 }
 
-/** P1: When the named key-log head contains an `sk-*` hardware device, only an `sk-*` device may sign a human act. */
+/** When the named key-log head contains a FIDO2 hardware device, only a FIDO2 hardware device may sign a human act. */
 export function assertHumanHardwareDevice(state: LogState, keylogHeadId: string, normalizedKey: string): void {
   const entry = state.entries.find((e) => e.id === keylogHeadId)?.entry
   if (!entry) return
-  const headHasSk = entry.devices.some((device) => device.startsWith('sk-'))
-  if (headHasSk && !normalizedKey.startsWith('sk-')) {
+  if (!meetsHumanCustody(entry, normalizedKey)) {
     throw new HttpError(
       403,
-      'This key-log head includes a FIDO2 hardware key (sk-*); a plain or file key cannot authorize a human act.',
+      'This key-log head includes a FIDO2 hardware key; a non-hardware or unrecognized key cannot authorize a human act.',
     )
   }
 }

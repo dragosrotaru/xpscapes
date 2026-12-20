@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { keyLine, verifyLog, type Signed } from '@xpscapes/protocol/keylog'
 import { policyId } from '@xpscapes/protocol/policy'
 import { encodeRecord } from '@xpscapes/protocol/record'
-import { inception, testKey, type TestKey } from '@xpscapes/protocol/testing'
+import { inception, testKey, webAuthnKey, type TestKey } from '@xpscapes/protocol/testing'
 import { readWorkTree } from '@xpscapes/protocol/tree-git'
 import { pack, unpack } from '@xpscapes/scape-core/package'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -475,6 +475,39 @@ describe('ScapesPublishService 1-click end-to-end publish', () => {
         gitSignKeyPath: aliceGitKeyPath,
       }),
     ).rejects.toMatchObject({ status: 403 })
+    expect(signCalls).toBe(0)
+
+    // Passkey and fake sk-* .pub keys must also fail 403 BEFORE signer.sign() is ever called!
+    const fakeSkLen = Buffer.alloc(4)
+    fakeSkLen.writeUInt32BE('sk-fake@openssh.com'.length)
+    const nonHardwareCases: readonly [string, string][] = [
+      ['webauthn-sk-ecdsa-sha2-nistp256@openssh.com', webAuthnKey('localhost').publicKey],
+      [
+        'sk-fake@openssh.com',
+        `sk-fake@openssh.com ${Buffer.concat([fakeSkLen, Buffer.from('sk-fake@openssh.com')]).toString('base64')}`,
+      ],
+    ]
+    for (const [nonHardwareSuite, pubLine] of nonHardwareCases) {
+      const fakeKeyPath = join(workDir, `key-${nonHardwareSuite.replace(/[^a-z0-9]/gi, '_')}`)
+      writeFileSync(`${fakeKeyPath}.pub`, pubLine)
+      const nonHwDevice = await initVaultDevice({
+        homeDir: join(workDir, `vault-${nonHardwareSuite.replace(/[^a-z0-9]/gi, '_')}`),
+        log: aliceLog,
+        displayName: 'NonHardware',
+        primaryKeyPath: fakeKeyPath,
+        signer: makeSigner(aliceSk, () => {
+          signCalls += 1
+        }),
+      })
+      await expect(
+        nonHwDevice.publishService.publish({
+          repoName: 'guardrail',
+          nodeUrl: node.url,
+          packageBase64: tinyBase64,
+          gitSignKeyPath: aliceGitKeyPath,
+        }),
+      ).rejects.toMatchObject({ status: 403 })
+    }
     expect(signCalls).toBe(0)
 
     // Invalid repoName -> 400

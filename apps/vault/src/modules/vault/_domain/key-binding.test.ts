@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { generateKeyPairSync } from 'node:crypto'
 import type { LogState } from '@xpscapes/protocol/keylog'
+import { SUITE_SK_ED25519 } from '@xpscapes/protocol/suites'
+import { webAuthnKey } from '@xpscapes/protocol/testing'
 import { VaultHttpError } from '../../../lib/security.ts'
 import type { SerializedVaultPublicKey } from '../_repo/vault-repo.ts'
 import { deriveVaultPublicKeyId, encodeVaultKeyBindingRecord, verifyVaultKeyBinding } from './key-binding.ts'
@@ -17,6 +19,12 @@ function makePublicKey(): SerializedVaultPublicKey {
 }
 
 const HEAD = 'keylog1:' + 'a'.repeat(64)
+
+function syntheticKeyLine(suite: string): string {
+  const len = Buffer.alloc(4)
+  len.writeUInt32BE(suite.length)
+  return `${suite} ${Buffer.concat([len, Buffer.from(suite)]).toString('base64')}`
+}
 const STATE = {
   id: HEAD,
   head: HEAD,
@@ -78,6 +86,58 @@ describe('verifyVaultKeyBinding invalid key door errors', () => {
       }
       expect(caught).toBeInstanceOf(VaultHttpError)
       expect((caught as VaultHttpError).status).toBe(400)
+    }
+  })
+
+  it('refuses passkey and fake sk-* signer keys with VaultHttpError 403 when head holds a hardware device', async () => {
+    const hwKeyLine = syntheticKeyLine(SUITE_SK_ED25519)
+    const passkeyLine = webAuthnKey('localhost').publicKey
+    const fakeSkLine = syntheticKeyLine('sk-fake@openssh.com')
+
+    const hwState = {
+      person: HEAD,
+      head: HEAD,
+      entries: [
+        {
+          id: HEAD,
+          entry: {
+            v: 1,
+            kind: 'inception',
+            seq: 0,
+            previous: null,
+            reveal: null,
+            devices: [hwKeyLine, passkeyLine, fakeSkLine],
+            next: ['sha384:' + 'b'.repeat(96)],
+            suites: [SUITE_SK_ED25519],
+            retain: [],
+          },
+        },
+      ],
+    } as unknown as LogState
+
+    const pk = makePublicKey()
+    const recordBytes = encodeVaultKeyBindingRecord(HEAD, pk)
+    for (const nonHardwareKey of [passkeyLine, fakeSkLine]) {
+      let caught: unknown
+      try {
+        await verifyVaultKeyBinding({
+          binding: {
+            recordBytesBase64: Buffer.from(recordBytes).toString('base64'),
+            signer: {
+              key: nonHardwareKey,
+              keylog: HEAD,
+              signature: '-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----',
+            },
+          },
+          expectedPerson: HEAD,
+          expectedPublicKey: pk,
+          state: hwState,
+        })
+      } catch (err) {
+        caught = err
+      }
+      expect(caught).toBeInstanceOf(VaultHttpError)
+      expect((caught as VaultHttpError).status).toBe(403)
     }
   })
 })

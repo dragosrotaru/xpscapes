@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import { generateKeyPairSync } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { keyLine, verifyLog, type LogState } from '@xpscapes/protocol/keylog'
+import { headHasHardwareDevice, isHardwareSuite } from '@xpscapes/protocol/suites'
 import { evaluateHost } from '@xpscapes/scape-core/doctor'
 import { hasMacosFido2Support, resolveHostBinary, resolveSsh, resolveSshKeygen } from '../../../lib/host-bins.ts'
 import { fetchVaultNodeJson } from '../../../lib/node-fetch.ts'
@@ -154,26 +155,33 @@ export class IdentityService {
       throw new VaultHttpError(400, 'Configure primaryKeyPath in Identity settings before signing.')
     }
 
-    // P1 pre-sign guard: verify `${primaryKeyPath}.pub` BEFORE invoking ssh-keygen so a software key is refused immediately.
+    // Pre-sign guard: verify `${primaryKeyPath}.pub` BEFORE invoking ssh-keygen so a non-hardware key is refused immediately.
     const headEntry = loaded.state.entries.at(-1)?.entry
-    const headRequiresHardware = Boolean(headEntry?.devices.some((d) => d.startsWith('sk-')))
+    const headRequiresHardware = headEntry !== undefined && headHasHardwareDevice(headEntry)
     const pubPath = `${config.primaryKeyPath}.pub`
     if (headRequiresHardware && existsSync(pubPath)) {
-      const pubLine = keyLine(readFileSync(pubPath, 'utf8'))
-      if (!pubLine.startsWith('sk-')) {
+      const rawPub = readFileSync(pubPath, 'utf8').trim()
+      if (!isHardwareSuite(rawPub)) {
         throw new VaultHttpError(
           403,
-          'Your key log includes a FIDO2 hardware key (sk-*); configure primaryKeyPath to your hardware key before signing.',
+          'Your key log includes a FIDO2 hardware key; configure primaryKeyPath to your hardware key before signing.',
+        )
+      }
+      const pubLine = keyLine(rawPub)
+      if (!isHardwareSuite(pubLine)) {
+        throw new VaultHttpError(
+          403,
+          'Your key log includes a FIDO2 hardware key; configure primaryKeyPath to your hardware key before signing.',
         )
       }
     }
 
     const signed = await this.signer.sign({ keyPath: config.primaryKeyPath, bytes, namespace })
-    // P1 post-sign belt-and-suspenders guard (also covers mock signers without on-disk .pub files).
-    if (headRequiresHardware && !signed.key.startsWith('sk-')) {
+    // Post-sign belt-and-suspenders guard (also covers mock signers without on-disk .pub files).
+    if (headRequiresHardware && !isHardwareSuite(signed.key)) {
       throw new VaultHttpError(
         403,
-        'Your key log includes a FIDO2 hardware key (sk-*); configure primaryKeyPath to your hardware key for human acts.',
+        'Your key log includes a FIDO2 hardware key; configure primaryKeyPath to your hardware key for human acts.',
       )
     }
     return {

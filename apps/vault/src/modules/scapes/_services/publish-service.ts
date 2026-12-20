@@ -16,6 +16,7 @@ import {
   type ReleaseSignature,
 } from '@xpscapes/protocol/release'
 import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
+import { hasHardwareSuite, headHasHardwareDevice, isHardwareSuite } from '@xpscapes/protocol/suites'
 import { TreeFault } from '@xpscapes/protocol/tree'
 import { GitReadFault, readBareRepository } from '@xpscapes/protocol/tree-git'
 import { MAX_BYTES, pack, unpack } from '@xpscapes/scape-core/package'
@@ -431,7 +432,7 @@ export class ScapesPublishService {
         : await loadPackageFromFolder(input.folderPath!.trim())
     const manifestHex = pkg.manifest.slice('sha256:'.length)
 
-    // 2. Load verified local identity + enforce hardware key (sk-*) BEFORE invoking signer.sign().
+    // 2. Load verified local identity + enforce a FIDO2 hardware key BEFORE invoking signer.sign().
     const loaded = await this.identity.loadVerified()
     if (!loaded) {
       throw new VaultHttpError(400, 'Initialize or import your identity before publishing.')
@@ -447,8 +448,8 @@ export class ScapesPublishService {
     if (!headEntry) {
       throw new VaultHttpError(400, 'Local identity key log is empty.')
     }
-    if (!headEntry.devices.some((device) => device.startsWith('sk-'))) {
-      throw new VaultHttpError(403, 'Publishing requires a FIDO2 hardware key (sk-*) in your identity key log.')
+    if (!headHasHardwareDevice(headEntry)) {
+      throw new VaultHttpError(403, 'Publishing requires a FIDO2 hardware key in your identity key log.')
     }
     const primaryPubPath = `${primaryKeyPath}.pub`
     if (existsSync(primaryPubPath)) {
@@ -458,10 +459,10 @@ export class ScapesPublishService {
       } catch {
         throw new VaultHttpError(400, 'Configured primaryKeyPath.pub is not a valid SSH public key.')
       }
-      if (!pubLine.startsWith('sk-')) {
+      if (!isHardwareSuite(pubLine)) {
         throw new VaultHttpError(
           403,
-          'Primary signing key must be a FIDO2 hardware key (sk-*); refusing software key before signing.',
+          'Primary signing key must be a FIDO2 hardware key; refusing non-hardware key before signing.',
         )
       }
       if (!headEntry.devices.includes(pubLine)) {
@@ -485,10 +486,10 @@ export class ScapesPublishService {
       } catch {
         throw new VaultHttpError(403, 'Signer returned an invalid SSH public key.')
       }
-      if (!normalizedKey.startsWith('sk-')) {
+      if (!isHardwareSuite(normalizedKey)) {
         throw new VaultHttpError(
           403,
-          'Primary signing key must be a FIDO2 hardware key (sk-*); refusing non-hardware signature.',
+          'Primary signing key must be a FIDO2 hardware key; refusing non-hardware signature.',
         )
       }
       if (!headEntry.devices.includes(normalizedKey)) {
@@ -536,8 +537,8 @@ export class ScapesPublishService {
         `Package (${pkg.packageBytes.byteLength} bytes) exceeds node maxPackageBytes (${health.maxPackageBytes} bytes).`,
       )
     }
-    if (health.requireHardware === true && !headEntry.suites.some((s) => s.startsWith('sk-'))) {
-      throw new VaultHttpError(403, 'Node requires a hardware key suite (sk-*) in the head of your identity key log.')
+    if (health.requireHardware === true && !hasHardwareSuite(headEntry.suites)) {
+      throw new VaultHttpError(403, 'Node requires a hardware key suite in the head of your identity key log.')
     }
 
     // 4. Step 2: POST /api/v1/identities to ensure our identity key log is up-to-date on node.

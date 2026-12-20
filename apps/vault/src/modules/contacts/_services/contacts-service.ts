@@ -14,6 +14,7 @@ import {
   type Withdraw,
 } from '@xpscapes/protocol/people/records'
 import { decodeRecord } from '@xpscapes/protocol/record'
+import { meetsHumanCustody } from '@xpscapes/protocol/suites'
 import { fetchVaultNodeJson } from '../../../lib/node-fetch.ts'
 import { normalizeVaultNodeOrigin } from '../../../lib/node-url.ts'
 import { VaultHttpError } from '../../../lib/security.ts'
@@ -472,9 +473,9 @@ export class ContactsService {
       if (checked.status === 'valid') candidates.push(checked.state)
     }
     for (const state of candidates) {
-      // P1: If the signer's key-log head has an sk-* hardware device, only an sk-* key may sign met records.
+      // If the signer's key-log head has a FIDO2 hardware device, only a hardware key may sign met records.
       const headEntry = state.entries.find((e) => e.id === input.signer.keylog)?.entry
-      if (headEntry?.devices.some((d) => d.startsWith('sk-')) && !input.signer.key.startsWith('sk-')) {
+      if (headEntry && !meetsHumanCustody(headEntry, input.signer.key)) {
         continue
       }
       const attempt = await verifyMet(bytes, input.signer, { issuer: state, now })
@@ -541,7 +542,7 @@ export class ContactsService {
     }
     for (const state of candidates) {
       const headEntry = state.entries.find((e) => e.id === input.signer.keylog)?.entry
-      if (headEntry?.devices.some((d) => d.startsWith('sk-')) && !input.signer.key.startsWith('sk-')) {
+      if (headEntry && !meetsHumanCustody(headEntry, input.signer.key)) {
         continue
       }
       const checked = await verifyWithdraw(bytes, input.signer, state)
@@ -628,9 +629,9 @@ export class ContactsService {
       if (state) candidates.push(state)
     }
     for (const state of candidates) {
-      // P1: If the signer's key-log head has an sk-* hardware device, only an sk-* key may sign discovery consent.
+      // If the signer's key-log head has a FIDO2 hardware device, only a hardware key may sign discovery consent.
       const headEntry = state.entries.find((e) => e.id === input.signer.keylog)?.entry
-      if (headEntry?.devices.some((d) => d.startsWith('sk-')) && !input.signer.key.startsWith('sk-')) {
+      if (headEntry && !meetsHumanCustody(headEntry, input.signer.key)) {
         continue
       }
       const checked = await verifyDiscovery(bytes, input.signer, { person: state, now })

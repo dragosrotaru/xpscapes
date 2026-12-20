@@ -236,6 +236,13 @@ it('rejects a peer choice between conflicting records, incomplete changes and a 
   await expect(review([], sourceTreePolicy)).resolves.toMatchObject({ top: { policy: { requireSourceTree: true } } })
   const attestedPolicy = await firstPolicy([jane], 1, { requireAttested: true })
   await expect(review([], attestedPolicy)).rejects.toThrow(/attestation/)
+  // Multi-suite policies (hardware + PQ co-signing) and non-hardware required suites must stay honestly refused.
+  const multiSuitePolicy = await firstPolicy([jane], 1, {
+    requiredSuites: ['sk-ssh-ed25519@openssh.com', 'ssh-mldsa44-ed25519'],
+  })
+  await expect(review([], multiSuitePolicy)).rejects.toThrow(/one hardware key/)
+  const softwareSuitePolicy = await firstPolicy([jane], 1, { requiredSuites: ['ssh-ed25519'] })
+  await expect(review([], softwareSuitePolicy)).rejects.toThrow(/one hardware key/)
   await expect(
     publicationRecords(checkpoints, target, { ...target, createdAt: 'now', releaseBranch: 'other' }, jane.id),
   ).rejects.toThrow(/differs/)
