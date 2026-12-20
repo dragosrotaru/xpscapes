@@ -184,10 +184,10 @@ it('checks the entire peer reply for a wrong project before forwarding even one 
         kind: 'policy-resolve',
         v: 1,
         version: 2,
-        chain: meta.policy.id,
+        chain: meta.policy!.id,
         project,
         branch: meta.releaseBranch,
-        previousPolicy: meta.policy.id,
+        previousPolicy: meta.policy!.id,
         drop: ['stmt1:' + '0'.repeat(64)],
         keep: null,
       }),
@@ -271,7 +271,7 @@ it('refreshes a known new owner after an idempotent reply without adopting peer 
   const { meta, mirror, serve, identities, registerOwnersRecord } = await fixture()
   const member = await person()
   await identities.register({ log: member.wire() })
-  const chain = meta.policy.id
+  const chain = meta.policy!.id
   const change: PolicyRotation = {
     v: 1,
     kind: 'policy-rotate',

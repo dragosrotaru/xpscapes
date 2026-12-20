@@ -7,7 +7,8 @@ import {
   type PolicyRotation,
   type Walk,
 } from '@xpscapes/protocol/rotation'
-import { readerOf } from '@xpscapes/protocol/scope'
+import { readerOf, type RootRef } from '@xpscapes/protocol/scope'
+import type { OwnerPolicy } from '@xpscapes/protocol/release'
 import { MAX_TRUST_LOGS } from '@xpscapes/scape-core/proof'
 import { encodeBase64, HttpError } from '../../../lib/http.ts'
 import type { WireSignedEntry } from '../../identities/_domain/identity.ts'
@@ -16,6 +17,7 @@ import type { OperatorService } from '../../operator/_services/operator-service.
 import type { ReleasesRepo } from '../../releases/_repo/releases-repo.ts'
 import { allRepoBranches, type RepoBranchTarget, type StoredRepoMeta } from '../../repos/_domain/policy.ts'
 import type { ReposService } from '../../repos/_services/repos-service.ts'
+import type { ScopeService } from '../../scope/_services/scope-service.ts'
 import {
   MAX_OWNERS_FILE_BYTES,
   MAX_STORED_BRANCH_CHANGES,
@@ -28,6 +30,11 @@ import {
 import type { OwnersRepo } from '../_repo/owners-repo.ts'
 
 export type BranchPolicyMeta = {
+  readonly policyId?: string
+  readonly scope?: {
+    readonly root: RootRef
+    readonly delegate: OwnerPolicy | null
+  }
   readonly current: {
     readonly policy: string
     readonly version: number
@@ -61,6 +68,7 @@ export class OwnersService {
   private readonly releasesRepo: ReleasesRepo
   private readonly identities: IdentitiesService
   private readonly operator: OperatorService
+  private readonly scope?: ScopeService
   private readonly repoLocks = new Map<string, Promise<unknown>>()
 
   constructor(options: {
@@ -69,12 +77,14 @@ export class OwnersService {
     releasesRepo: ReleasesRepo
     identities: IdentitiesService
     operator: OperatorService
+    scope?: ScopeService
   }) {
     this.repo = options.repo
     this.repos = options.repos
     this.releasesRepo = options.releasesRepo
     this.identities = options.identities
     this.operator = options.operator
+    this.scope = options.scope
   }
 
   async withRepoLock<T>(repoName: string, fn: () => Promise<T>): Promise<T> {
@@ -126,6 +136,9 @@ export class OwnersService {
     readonly changes: Map<string, PolicyRotation>
     readonly resolves: Map<string, PolicyResolve>
   }> {
+    if (!target.policy) {
+      throw new HttpError(409, 'Use /api/v1/scope.')
+    }
     const encodedList = this.repo.getBranchRecords(repoName, target.project, target.releaseBranch)
     if (encodedList.length > MAX_STORED_BRANCH_CHANGES) tooLarge()
     const encoded = new Map<string, string>()
@@ -160,7 +173,7 @@ export class OwnersService {
     changes: ReadonlyMap<string, PolicyRotation>,
     extraPeople: readonly string[] = [],
   ): string[] {
-    const people = new Set<string>(target.policy.owners)
+    const people = new Set<string>(target.policy?.owners ?? [])
     for (const p of extraPeople) people.add(p)
     for (const change of changes.values()) {
       for (const owner of change.next.owners) people.add(owner)
@@ -179,6 +192,7 @@ export class OwnersService {
 
   /** Validate a local operator choice against the verified branch, without writing operator pins. */
   async planFollow(meta: StoredRepoMeta, target: RepoBranchTarget, id: string) {
+    if (!target.policy) throw new HttpError(409, 'Use /api/v1/scope.')
     const { rawBytes, changes, resolves } = await this.loadStoredRecords(meta.name, target)
     const logs = await this.loadTrustedLogs(this.collectPeople(target, changes))
     const follow = this.operator.getBranchFollow(meta.name, target.releaseBranch)
@@ -216,6 +230,7 @@ export class OwnersService {
     records: Uint8Array<ArrayBuffer>[]
     previousPolicy?: string
   }> {
+    if (!target.policy) throw new HttpError(409, 'Use /api/v1/scope.')
     // Refuse ambiguous aliases in older metadata before resolving Git access or accepting a release.
     this.resolveTargetBranch(meta, target.releaseBranch)
     const { rawBytes, changes, resolves } = await this.loadStoredRecords(meta.name, target)
@@ -240,6 +255,10 @@ export class OwnersService {
    * evidence can NEVER resurrect removed genesis owners.
    */
   async resolveActiveBranchOwners(meta: StoredRepoMeta, target: RepoBranchTarget): Promise<readonly string[]> {
+    if (readerOf(target.project) === 'scope' || !target.policy) {
+      if (!this.scope) return []
+      return this.scope.resolveActiveOwners(target.project, target.releaseBranch, target.root)
+    }
     const { walk } = await this.walkBranch(meta, target)
     if (walk.status === 'valid' && walk.steps.length > 0) {
       return walk.steps.at(-1)!.policy.owners
@@ -249,6 +268,16 @@ export class OwnersService {
 
   /** Summarizes current policy version/rotation (or conflict) for `GET /api/v1/repos/:name/meta`. */
   async describeBranchPolicy(meta: StoredRepoMeta, target: RepoBranchTarget): Promise<BranchPolicyMeta> {
+    if (readerOf(target.project) === 'scope' || !target.policy) {
+      const described = await this.scope?.describeBranchScope(target.project, target.releaseBranch, target.root)
+      if (!described) {
+        return {
+          ...(target.root ? { policyId: target.root.chain, scope: { root: target.root, delegate: null } } : {}),
+          current: null,
+        }
+      }
+      return described
+    }
     const { walk, follow, previousPolicy } = await this.walkBranch(meta, target)
     if (walk.status === 'valid' && walk.steps.length > 0) {
       const top = walk.steps.at(-1)!
@@ -342,6 +371,9 @@ export class OwnersService {
     const meta = this.repos.get(repoName)
     if (!meta) throw new HttpError(404, `Repository ${repoName} not found.`)
     const target = this.resolveTargetBranch(meta, branchParam)
+    if (readerOf(target.project) === 'scope' || !target.policy) {
+      throw new HttpError(409, 'Use /api/v1/scope.')
+    }
     const { changes, resolves, encoded } = await this.loadStoredRecords(meta.name, target)
     return this.report(
       meta.name,
@@ -376,6 +408,9 @@ export class OwnersService {
       const id = await recordId('stmt1', recordBytes)
 
       const target = this.resolveTargetBranch(meta, parsed.branch)
+      if (readerOf(target.project) === 'scope' || !target.policy) {
+        throw new HttpError(409, 'Use /api/v1/scope.')
+      }
       if (target.releaseBranch !== parsed.branch || target.project !== parsed.project)
         throw new HttpError(
           404,

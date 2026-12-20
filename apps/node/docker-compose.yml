@@ -11,9 +11,12 @@ services:
       XPS_NODE_ORIGIN: '${XPS_NODE_ORIGIN:-http://127.0.0.1:4180}'
       XPS_NODE_DATA: '/data'
       XPS_NODE_KEY_PATH: '/keys/node-key.pem'
+      XPS_NODE_ROOTS: '${XPS_NODE_ROOTS:-}'
     volumes:
       - xpscapes-node-data:/data
       - xpscapes-node-keys:/keys
+      # To serve role projects, mount your pinned roots.json read-only outside /data:
+      # - /etc/xpscapes/roots.json:/etc/xpscapes/roots.json:ro
     restart: unless-stopped
     stop_grace_period: 30s
     cap_drop:

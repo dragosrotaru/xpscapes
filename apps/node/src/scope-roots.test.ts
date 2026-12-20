@@ -30,6 +30,7 @@ import { startNode, type RunningNode } from './app.ts'
 import { resolveNodeConfig } from './lib/config.ts'
 import { encodeBase64 } from './lib/http.ts'
 import { REPO_CREATE_NAMESPACE } from './modules/repos/_domain/policy.ts'
+import { ReposRepo } from './modules/repos/_repo/repos-repo.ts'
 import { loadPinnedRootsFromList, MAX_PINNED_ROOTS, parseRootsFileJson } from './modules/scope/_domain/roots.ts'
 import { assertOutsideDataDir, RootsService } from './modules/scope/_services/roots-service.ts'
 
@@ -103,7 +104,7 @@ async function signRepoCreate(options: {
   branch: string
   project: string
   releaseBranch: string
-  policy: OwnerPolicy
+  policy?: OwnerPolicy
 }) {
   const recordBytes = encodeRecord({
     v: 1,
@@ -115,7 +116,7 @@ async function signRepoCreate(options: {
     branch: options.branch,
     project: options.project,
     releaseBranch: options.releaseBranch,
-    policy: options.policy,
+    ...(options.policy ? { policy: options.policy } : {}),
   })
   return {
     recordBytesBase64: encodeBase64(recordBytes),
@@ -185,7 +186,7 @@ async function buildSignedRelease(options: {
   }
 }
 
-describe('Step 5 Node WP E Part 1: pinned roots config, roots.json validation, and role-project guards', () => {
+describe('Scoped node roots: pinned roots config, roots.json validation, and role-project guards', () => {
   const workDir = mkdtempSync(join(tmpdir(), 'xps-node-scope-roots-'))
   const cleanupNodes: RunningNode[] = []
   const savedRootsEnv = process.env.XPS_NODE_ROOTS
@@ -566,13 +567,31 @@ describe('Step 5 Node WP E Part 1: pinned roots config, roots.json validation, a
     const firstContent: PolicyContent = { owners: policyOrder([alice.person]), threshold: 1 }
     const firstPolicy: OwnerPolicy = { id: await policyId(firstContent), ...firstContent }
 
-    // Create 3 repos: one plain, one software: role project, one registry: role project
+    // Create one plain repo normally.
+    const plainCreate = await fetch(`${node.url}/api/v1/repos`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(
+        await signRepoCreate({
+          nodeOrigin: node.origin,
+          name: 'plain-scape',
+          owner: alice,
+          branch: 'main',
+          project: 'project1:plain-scape',
+          releaseBranch: 'main',
+          policy: firstPolicy,
+        }),
+      ),
+    })
+    expect(plainCreate.status).toBe(201)
+
+    // Role projects must omit policy on repo-create (400 if supplied) and fail with 422 when no root is pinned.
+    const reposRepo = new ReposRepo(dataDir)
     for (const spec of [
-      { name: 'plain-scape', project: 'project1:plain-scape' },
       { name: 'xpscapes-cli', project: 'software:xpscapes-cli' },
       { name: 'xpscapes-reg', project: 'registry:xpscapes' },
     ]) {
-      const createRes = await fetch(`${node.url}/api/v1/repos`, {
+      const withPolicyRes = await fetch(`${node.url}/api/v1/repos`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(
@@ -587,7 +606,41 @@ describe('Step 5 Node WP E Part 1: pinned roots config, roots.json validation, a
           }),
         ),
       })
-      expect(createRes.status).toBe(201)
+      expect(withPolicyRes.status, `with policy ${spec.project}`).toBe(400)
+
+      const unpinnedProof = await signRepoCreate({
+        nodeOrigin: node.origin,
+        name: spec.name,
+        owner: alice,
+        branch: 'main',
+        project: spec.project,
+        releaseBranch: 'main',
+      })
+      const unpinnedRes = await fetch(`${node.url}/api/v1/repos`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(unpinnedProof),
+      })
+      expect(unpinnedRes.status, `unpinned create ${spec.project}`).toBe(422)
+      const unpinnedJson = (await unpinnedRes.json()) as { error: string }
+      expect(unpinnedJson.error).toBe(`This node pins no root for ${spec.project}.`)
+
+      // Seed an existing role repo on disk (simulating a node restarted without roots.json)
+      // to verify /owners (409), /releases (422), and /uploads (422) refusal behavior.
+      const bareDir = join(dataDir, 'git', `${spec.name}.git`)
+      mkdirSync(bareDir, { recursive: true })
+      execFileSync('git', ['init', '--bare', bareDir], { stdio: 'ignore' })
+      reposRepo.save({
+        name: spec.name,
+        repoFile: `${spec.name}.git`,
+        owner: alice.person,
+        branch: 'main',
+        project: spec.project,
+        releaseBranch: 'main',
+        root: { project: 'xpscapes', branch: 'root', chain: firstPolicy.id },
+        createdAt: new Date().toISOString(),
+        creationProof: unpinnedProof,
+      })
     }
 
     // Helper to build a structurally valid policy-rotate and policy-resolve for any project
@@ -641,7 +694,7 @@ describe('Step 5 Node WP E Part 1: pinned roots config, roots.json validation, a
       return { rotBytes, resolveBytes }
     }
 
-    // Spec §11.1 rule 2: POST /api/v1/repos/:name/owners MUST refuse both policy-rotate and policy-resolve
+    // POST /api/v1/repos/:name/owners must refuse both policy-rotate and policy-resolve
     // for software:xpscapes-cli and registry:xpscapes with HTTP 409 and exact message 'Use /api/v1/scope.'.
     for (const [repoName, project] of [
       ['xpscapes-cli', 'software:xpscapes-cli'],
@@ -671,8 +724,8 @@ describe('Step 5 Node WP E Part 1: pinned roots config, roots.json validation, a
     })
     expect(badPrefixRes.status).toBe(400)
 
-    // Spec §11.1 rule 1: POST /api/v1/repos/:name/releases for a role project on a node with NO pinned roots
-    // MUST refuse with HTTP 422 and exact message `This node pins no root for ${project}.`
+    // POST /api/v1/repos/:name/releases for a role project on a node with no pinned roots
+    // must refuse with HTTP 422 and exact message `This node pins no root for ${project}.`
     for (const [repoName, project] of [
       ['xpscapes-cli', 'software:xpscapes-cli'],
       ['xpscapes-reg', 'registry:xpscapes'],

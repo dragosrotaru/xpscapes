@@ -1,15 +1,30 @@
 import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { compareUtf8 } from '@xpscapes/protocol/canonical'
+import { verifyLog, type LogState, type Signed } from '@xpscapes/protocol/keylog'
+import { recordId } from '@xpscapes/protocol/record'
+import { decodeResolve, decodeRotation, type PolicyResolve, type PolicyRotation } from '@xpscapes/protocol/rotation'
+import {
+  decodeGrant,
+  decodeHead,
+  decodeRevoke,
+  readerOf,
+  SCOPE_LIMITS,
+  type RootRef,
+  type ScopeGrant,
+  type ScopeRevoke,
+} from '@xpscapes/protocol/scope'
 import { MAX_BYTES } from '@xpscapes/scape-core/package'
+import { MAX_TRUST_LOGS, readEvidence, type ScopeEvidence } from '@xpscapes/scape-core/proof'
 import { createRepository, mirror } from '../../../../service.mjs'
-import { encodeBase64, HttpError } from '../../../lib/http.ts'
+import { encodeBase64, EXACT_UTF8, HttpError } from '../../../lib/http.ts'
 import { fetchPeerBytes, fetchPeerJson } from '../../../lib/peer-fetch.ts'
 import type { GrantsService } from '../../grants/_services/grants-service.ts'
 import { formatAllowedSigners, type StoredIdentity, type WireSignedEntry } from '../../identities/_domain/identity.ts'
 import type { IdentitiesService } from '../../identities/_services/identities-service.ts'
 import type { OperatorService } from '../../operator/_services/operator-service.ts'
-import { MAX_OWNERS_FILE_BYTES } from '../../owners/_domain/owners.ts'
+import { MAX_OWNERS_FILE_BYTES, orderedOwnersRecords } from '../../owners/_domain/owners.ts'
 import { ownerFiles } from '../_domain/owner-records.ts'
 import type { OwnersService } from '../../owners/_services/owners-service.ts'
 import { parseWireProof, validateHex64, type WireProof } from '../../releases/_domain/release-record.ts'
@@ -19,6 +34,7 @@ import {
   assertUnambiguousBranches,
   type RepoBranchTarget,
   parseAndVerifyPolicy,
+  ROLE_REPO_OWNER_ERROR,
   validateRepoName,
   verifyRepoBranchProof,
   verifyRepoCreateProof,
@@ -29,6 +45,8 @@ import {
 } from '../../repos/_domain/policy.ts'
 import type { ReposRepo } from '../../repos/_repo/repos-repo.ts'
 import type { ReposService } from '../../repos/_services/repos-service.ts'
+import type { RootsService } from '../../scope/_services/roots-service.ts'
+import type { ScopeService } from '../../scope/_services/scope-service.ts'
 
 function runGitAsync(args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -88,11 +106,19 @@ type PendingRemoteRelease = {
   readonly recordBytes: Uint8Array<ArrayBuffer>
 }
 
+type RemoteScopeDisplay = {
+  root?: RootRef
+  delegate?: unknown
+}
+
 type RemoteBranchSpec = {
   branch?: string
   project?: string
   releaseBranch?: string
   policy?: unknown
+  policyId?: string
+  root?: RootRef
+  scope?: RemoteScopeDisplay
   addedAt?: string
   proof?: RepoBranchProof
 }
@@ -103,17 +129,77 @@ type RemoteRepoMeta = {
   project?: string
   releaseBranch?: string
   policy?: unknown
+  policyId?: string
+  root?: RootRef
+  scope?: RemoteScopeDisplay
   createdAt?: string
   creationProof?: RepoCreateProof
   branches?: readonly RemoteBranchSpec[]
 }
 
+function signedLogToWire(log: readonly Signed[]): WireSignedEntry[] {
+  return log.map((entry) => ({
+    bytes: encodeBase64(entry.bytes),
+    signatures: [...entry.signatures],
+  }))
+}
+
+function tryDecodeRot(bytes: Uint8Array): PolicyRotation | null {
+  try {
+    return decodeRotation(bytes)
+  } catch {
+    return null
+  }
+}
+
+function tryDecodeRes(bytes: Uint8Array): PolicyResolve | null {
+  try {
+    return decodeResolve(bytes)
+  } catch {
+    return null
+  }
+}
+
+function tryDecodeScopeRec(bytes: Uint8Array): ScopeGrant | ScopeRevoke | null {
+  try {
+    return decodeGrant(bytes)
+  } catch {
+    // Try revoke next.
+  }
+  try {
+    return decodeRevoke(bytes)
+  } catch {
+    return null
+  }
+}
+
+function orderScopeRecords(
+  items: readonly { readonly id: string; readonly b64: string; readonly rec: ScopeGrant | ScopeRevoke }[],
+): string[] {
+  const byId = new Map(items.map((item) => [item.id, item]))
+  const sorted = [...items].toSorted((a, b) => a.rec.rootVersion - b.rec.rootVersion || compareUtf8(a.id, b.id))
+  const visited = new Set<string>()
+  const out: string[] = []
+  const visit = (item: { readonly id: string; readonly b64: string; readonly rec: ScopeGrant | ScopeRevoke }) => {
+    if (visited.has(item.id)) return
+    visited.add(item.id)
+    if (item.rec.previous) {
+      const parent = byId.get(item.rec.previous)
+      if (parent) visit(parent)
+    }
+    out.push(item.b64)
+  }
+  for (const item of sorted) visit(item)
+  return out
+}
+
 /**
  * Cryptographic peer-node mirror federation:
- * Pulls owner key logs, owner-signed `xpscapes-repo-create@1` proof, bare Git objects (from the peer's
- * dumb-HTTP mirror), and paginated signed releases from `peerUrl`, re-verifying EVERY signature,
- * policy hash, repo-create proof, Git commit ancestry, and manifest digest locally from scratch before
- * accepting anything. Never creates a mirrored repository from unsigned peer `/meta`.
+ * Pulls owner key logs, owner-signed `xpscapes-repo-create@1` proof, scoped root/grant/head evidence
+ * for role projects, bare Git objects (from the peer's dumb-HTTP mirror), and paginated signed releases
+ * from `peerUrl`, re-verifying EVERY signature, policy hash, repo-create proof, Git commit ancestry,
+ * and manifest digest locally from scratch before accepting anything. Never creates a mirrored repository
+ * from unsigned peer `/meta`.
  */
 export class FederationService {
   private readonly identities: IdentitiesService
@@ -123,6 +209,8 @@ export class FederationService {
   private readonly owners?: OwnersService
   private readonly grants?: GrantsService
   private readonly operator?: OperatorService
+  private readonly roots?: RootsService
+  private readonly scope?: ScopeService
 
   constructor(options: {
     identities: IdentitiesService
@@ -132,6 +220,8 @@ export class FederationService {
     owners?: OwnersService
     grants?: GrantsService
     operator?: OperatorService
+    roots?: RootsService
+    scope?: ScopeService
   }) {
     this.identities = options.identities
     this.reposRepo = options.reposRepo
@@ -140,6 +230,277 @@ export class FederationService {
     this.owners = options.owners
     this.grants = options.grants
     this.operator = options.operator
+    this.roots = options.roots
+    this.scope = options.scope
+  }
+
+  private resolveRemoteRoot(project: string, candidateRoot?: RootRef, candidatePolicyId?: string): RootRef {
+    if (!this.roots?.hasAnyRoots()) {
+      const msg = `This node pins no root for ${project}.`
+      throw new HttpError(422, msg, { code: 'D-NO-ROOT', text: msg })
+    }
+    const chain = candidateRoot?.chain ?? candidatePolicyId
+    const pinned = chain ? this.roots.getByChain(chain) : undefined
+    if (
+      !pinned ||
+      (candidateRoot && (pinned.project !== candidateRoot.project || pinned.branch !== candidateRoot.branch))
+    ) {
+      const msg = `This node pins no root for ${project}.`
+      throw new HttpError(422, msg, { code: 'D-NO-ROOT', text: msg })
+    }
+    return { project: pinned.project, branch: pinned.branch, chain: pinned.chain }
+  }
+
+  private async assertMirroredRoleOwner(
+    project: string,
+    branch: string,
+    root: RootRef,
+    owner: string,
+  ): Promise<readonly string[]> {
+    if (!this.scope) {
+      const msg = `This node pins no root for ${project}.`
+      throw new HttpError(422, msg, { code: 'D-NO-ROOT', text: msg })
+    }
+    const live = await this.scope.resolveLiveScope(project, branch, root)
+    if (!live) {
+      throw new HttpError(403, ROLE_REPO_OWNER_ERROR)
+    }
+    const activeOwners = live.delegateTop?.policy.owners ?? []
+    if (activeOwners.includes(owner)) return activeOwners
+    if (live.walk.status === 'valid') {
+      for (const seg of live.walk.segments) {
+        if (seg.delegate.owners.includes(owner)) return activeOwners
+        if (seg.rotation?.allowedOwners.includes(owner)) return activeOwners
+      }
+    }
+    throw new HttpError(403, ROLE_REPO_OWNER_ERROR)
+  }
+
+  private async fetchAndIngestScopeRecords(
+    cleanPeer: string,
+    root: RootRef,
+    project: string,
+    branch: string,
+  ): Promise<{
+    readonly evidence: ScopeEvidence
+    readonly verifiedLogs: Map<string, { readonly state: LogState; readonly wire: WireSignedEntry[] }>
+    readonly deferred: string[]
+  }> {
+    const qs = new URLSearchParams({
+      rootProject: root.project,
+      rootBranch: root.branch,
+      chain: root.chain,
+      project,
+      branch,
+    })
+    const url = `${cleanPeer}/api/v1/scope?${qs.toString()}`
+    const { ok, status, bytes } = await fetchPeerBytes(url, {
+      maxBytes: SCOPE_LIMITS.evidenceBytes,
+      allowNonOk: true,
+    })
+    if (!ok) {
+      throw new HttpError(502, `Peer ${cleanPeer} returned ${status} for scope evidence of ${project} (${branch}).`)
+    }
+    let text: string
+    try {
+      text = EXACT_UTF8.decode(bytes)
+    } catch {
+      throw new HttpError(502, `Peer ${cleanPeer} returned invalid UTF-8 for scope evidence of ${project}.`)
+    }
+    let evidence: ScopeEvidence
+    try {
+      evidence = readEvidence(text, root)
+    } catch (err) {
+      throw new HttpError(
+        502,
+        `Peer ${cleanPeer} returned invalid scope evidence for ${project}: ${err instanceof Error ? err.message : String(err)}`,
+      )
+    }
+    if (evidence.project !== project || evidence.branch !== branch) {
+      throw new HttpError(
+        502,
+        `Peer ${cleanPeer} returned scope evidence for ${evidence.project} (${evidence.branch}), expected ${project} (${branch}).`,
+      )
+    }
+
+    const verifiedLogs = new Map<string, { readonly state: LogState; readonly wire: WireSignedEntry[] }>()
+    for (const signedLog of evidence.logs) {
+      const checked = await verifyLog(signedLog)
+      if (checked.status !== 'valid') continue
+      verifiedLogs.set(checked.state.person, {
+        state: checked.state,
+        wire: signedLogToWire(signedLog),
+      })
+    }
+    const allWireLogs = [...verifiedLogs.values()].map((item) => item.wire)
+    const selectPostLogs = (): WireSignedEntry[][] => allWireLogs.slice(0, 32)
+
+    const rootChanges = new Map<string, PolicyRotation>()
+    const rootResolves = new Map<string, PolicyResolve>()
+    const rootEncoded = new Map<string, string>()
+    const delChanges = new Map<string, PolicyRotation>()
+    const delResolves = new Map<string, PolicyResolve>()
+    const delEncoded = new Map<string, string>()
+    const scopeItems: { readonly id: string; readonly b64: string; readonly rec: ScopeGrant | ScopeRevoke }[] = []
+
+    for (const recBytes of evidence.records) {
+      const b64 = encodeBase64(recBytes)
+      const id = await recordId('stmt1', recBytes)
+      const rot = tryDecodeRot(recBytes)
+      if (rot) {
+        if (rot.project === root.project && rot.branch === root.branch && rot.chain === root.chain) {
+          rootChanges.set(id, rot)
+          rootEncoded.set(id, b64)
+        } else if (rot.project === project && rot.branch === branch) {
+          delChanges.set(id, rot)
+          delEncoded.set(id, b64)
+        }
+        continue
+      }
+      const res = tryDecodeRes(recBytes)
+      if (res) {
+        if (res.project === root.project && res.branch === root.branch && res.chain === root.chain) {
+          rootResolves.set(id, res)
+          rootEncoded.set(id, b64)
+        } else if (res.project === project && res.branch === branch) {
+          delResolves.set(id, res)
+          delEncoded.set(id, b64)
+        }
+        continue
+      }
+      const sc = tryDecodeScopeRec(recBytes)
+      if (
+        sc &&
+        sc.root.project === root.project &&
+        sc.root.branch === root.branch &&
+        sc.root.chain === root.chain &&
+        sc.project === project &&
+        sc.branch === branch
+      ) {
+        scopeItems.push({ id, b64, rec: sc })
+      }
+    }
+
+    const orderedQueue: string[] = []
+    const seenQueue = new Set<string>()
+    for (const b64 of [
+      ...orderedOwnersRecords(rootChanges, rootResolves, rootEncoded),
+      ...orderScopeRecords(scopeItems),
+      ...orderedOwnersRecords(delChanges, delResolves, delEncoded),
+    ]) {
+      if (seenQueue.has(b64)) continue
+      seenQueue.add(b64)
+      orderedQueue.push(b64)
+    }
+
+    let pending = orderedQueue
+    let progress = true
+    while (progress && pending.length > 0) {
+      progress = false
+      const nextPending: string[] = []
+      for (const b64 of pending) {
+        try {
+          await this.scope!.registerScopeRecord({
+            record: b64,
+            logs: selectPostLogs(),
+          })
+          progress = true
+        } catch (err) {
+          if (err instanceof HttpError && err.status === 422) {
+            nextPending.push(b64)
+            continue
+          }
+          if (err instanceof HttpError && (err.status === 403 || err.status === 409)) {
+            continue
+          }
+          throw err
+        }
+      }
+      pending = nextPending
+    }
+
+    return { evidence, verifiedLogs, deferred: pending }
+  }
+
+  /** Pulls and cryptographically ingests `GET /api/v1/scope` evidence (records, logs, heads) from `peerUrl`. */
+  async syncScopeFromPeer(peerUrl: string, root: RootRef, project: string, branch: string): Promise<void> {
+    if (!this.scope || !this.roots) return
+    const cleanPeer = peerUrl.replace(/\/+$/, '')
+    const pinned = this.roots.getByChain(root.chain)
+    if (!pinned || pinned.project !== root.project || pinned.branch !== root.branch) {
+      const msg = `This node pins no root for ${project}.`
+      throw new HttpError(422, msg, { code: 'D-NO-ROOT', text: msg })
+    }
+
+    const primary = await this.fetchAndIngestScopeRecords(cleanPeer, root, project, branch)
+    const verifiedLogs = new Map(primary.verifiedLogs)
+    let pending: string[] = [...primary.deferred]
+    const seenDeferred = new Set(pending)
+
+    // A root head covers every live scope of its root: pull sibling scopes listed in the head before posting it
+    // so this mirror's walk meets the entire head cleanly.
+    const syncedPlaces = new Set<string>([JSON.stringify([project, branch])])
+    const siblingPlaces: { readonly project: string; readonly branch: string }[] = []
+    for (const head of primary.evidence.heads) {
+      try {
+        const decoded = decodeHead(head)
+        for (const item of decoded.scopes) {
+          const key = JSON.stringify([item.project, item.branch])
+          if (syncedPlaces.has(key) || siblingPlaces.length >= SCOPE_LIMITS.headScopes) continue
+          syncedPlaces.add(key)
+          siblingPlaces.push({ project: item.project, branch: item.branch })
+        }
+      } catch {
+        // Ignore unreadable head while scanning sibling places.
+      }
+    }
+    for (const sibling of siblingPlaces) {
+      try {
+        const sib = await this.fetchAndIngestScopeRecords(cleanPeer, root, sibling.project, sibling.branch)
+        for (const [person, entry] of sib.verifiedLogs) {
+          const prev = verifiedLogs.get(person)
+          if (!prev || entry.state.entries.length > prev.state.entries.length) {
+            verifiedLogs.set(person, entry)
+          }
+        }
+        for (const b64 of sib.deferred) {
+          if (seenDeferred.has(b64)) continue
+          seenDeferred.add(b64)
+          pending.push(b64)
+        }
+      } catch {
+        // Best-effort sibling sync; head registration below enforces full meeting of every scope.
+      }
+    }
+
+    // Ingest heads (passing any deferred records alongside so carry-path bundles verify atomically).
+    const headLogs = [...verifiedLogs.values()].map((item) => item.wire).slice(0, MAX_TRUST_LOGS)
+    for (const head of primary.evidence.heads) {
+      try {
+        await this.scope.registerScopeHead({
+          head: {
+            bytes: encodeBase64(head.bytes),
+            signatures: head.signatures.map((s) => ({ person: s.person, key: s.key, signature: s.signature })),
+          },
+          records: pending.slice(0, SCOPE_LIMITS.postRecords),
+          logs: headLogs,
+        })
+        pending = []
+      } catch (err) {
+        if (err instanceof HttpError && (err.status === 403 || err.status === 422 || err.status === 409)) {
+          continue
+        }
+        throw err
+      }
+    }
+
+    // Propagate verified key-log updates even when all records were already held locally.
+    for (const [, entry] of verifiedLogs) {
+      await this.identities.advanceIfAhead(entry.state, entry.wire, {
+        allowNew: true,
+        skipHardwareCheck: true,
+      })
+    }
   }
 
   private async syncBranchOwnersFromPeer(
@@ -147,7 +508,7 @@ export class FederationService {
     cleanRepo: string,
     target: RepoBranchTarget,
   ): Promise<void> {
-    if (!this.owners) return
+    if (!this.owners || readerOf(target.project) === 'scope') return
     const { releaseBranch } = target
     const url = `${cleanPeer}/api/v1/repos/${encodeURIComponent(cleanRepo)}/owners?branch=${encodeURIComponent(releaseBranch)}`
     const { ok, status, bytes } = await fetchPeerBytes(url, {
@@ -219,21 +580,40 @@ export class FederationService {
     return collected.toSorted((a, b) => a.sequence - b.sequence)
   }
 
+  private async fetchAndRegisterIdentityBestEffort(cleanPeer: string, person: string): Promise<StoredIdentity | null> {
+    const existing = this.identities.get(person)
+    try {
+      const idJson = await fetchPeerJson<{ log?: WireSignedEntry[]; vaultKeyBinding?: unknown }>(
+        `${cleanPeer}/api/v1/identities/${encodeURIComponent(person)}`,
+        { maxBytes: 2 * 1024 * 1024 },
+      )
+      const saved = await this.identities.register({
+        log: idJson.log,
+        ...(idJson.vaultKeyBinding ? { vaultKeyBinding: idJson.vaultKeyBinding } : {}),
+      })
+      return saved.identity
+    } catch {
+      return existing
+    }
+  }
+
   async syncRepoFromPeer(peerUrl: string, repoName: string): Promise<FederationSyncResult> {
     const cleanPeer = peerUrl.replace(/\/+$/, '')
     const cleanRepo = validateRepoName(repoName)
     this.operator?.assertNotTombstoned('repo', cleanRepo)
     const remote = await this.fetchRemoteMeta(cleanPeer, cleanRepo)
 
-    const policy = await parseAndVerifyPolicy(remote.policy)
     if (
       typeof remote.owner !== 'string' ||
-      !policy.owners.includes(remote.owner) ||
       typeof remote.branch !== 'string' ||
       typeof remote.project !== 'string' ||
       typeof remote.releaseBranch !== 'string'
     ) {
       throw new HttpError(502, 'Peer returned malformed repository metadata.')
+    }
+    const primaryKind = readerOf(remote.project)
+    if (primaryKind === 'bad') {
+      throw new HttpError(502, 'Peer returned invalid role project name in repository metadata.')
     }
     if (!remote.creationProof) {
       throw new HttpError(
@@ -242,18 +622,34 @@ export class FederationService {
       )
     }
 
-    // 1. Independently fetch and cryptographically verify every owner's key log (and optional signed vault key card) from inception.
+    const isRolePrimary = primaryKind === 'scope'
     const ownerIdentities: StoredIdentity[] = []
-    for (const owner of policy.owners) {
-      const idJson = await fetchPeerJson<{ log?: WireSignedEntry[]; vaultKeyBinding?: unknown }>(
-        `${cleanPeer}/api/v1/identities/${encodeURIComponent(owner)}`,
-        { maxBytes: 2 * 1024 * 1024 },
-      )
-      const saved = await this.identities.register({
-        log: idJson.log,
-        ...(idJson.vaultKeyBinding ? { vaultKeyBinding: idJson.vaultKeyBinding } : {}),
-      })
-      ownerIdentities.push(saved.identity)
+    let plainPolicy: Awaited<ReturnType<typeof parseAndVerifyPolicy>> | undefined
+    let primaryRoot: RootRef | undefined
+    let primaryActiveOwners: readonly string[] = []
+
+    if (isRolePrimary) {
+      primaryRoot = this.resolveRemoteRoot(remote.project, remote.scope?.root ?? remote.root, remote.policyId)
+      await this.syncScopeFromPeer(cleanPeer, primaryRoot, remote.project, remote.releaseBranch)
+      const creatorId = await this.fetchAndRegisterIdentityBestEffort(cleanPeer, remote.owner)
+      if (creatorId) ownerIdentities.push(creatorId)
+    } else {
+      plainPolicy = await parseAndVerifyPolicy(remote.policy)
+      if (!plainPolicy.owners.includes(remote.owner)) {
+        throw new HttpError(502, 'Peer returned malformed repository metadata.')
+      }
+      // 1. Independently fetch and cryptographically verify every owner's key log (and optional signed vault key card) from inception.
+      for (const owner of plainPolicy.owners) {
+        const idJson = await fetchPeerJson<{ log?: WireSignedEntry[]; vaultKeyBinding?: unknown }>(
+          `${cleanPeer}/api/v1/identities/${encodeURIComponent(owner)}`,
+          { maxBytes: 2 * 1024 * 1024 },
+        )
+        const saved = await this.identities.register({
+          log: idJson.log,
+          ...(idJson.vaultKeyBinding ? { vaultKeyBinding: idJson.vaultKeyBinding } : {}),
+        })
+        ownerIdentities.push(saved.identity)
+      }
     }
 
     // 2. Cryptographically verify the owner's signed `xpscapes-repo-create@1` proof and confirm it matches EVERY reported field!
@@ -270,12 +666,26 @@ export class FederationService {
       signedMeta.branch !== remote.branch ||
       signedMeta.project !== remote.project ||
       signedMeta.releaseBranch !== remote.releaseBranch ||
-      signedMeta.policy.id !== policy.id
+      (!isRolePrimary && signedMeta.policy?.id !== plainPolicy!.id)
     ) {
       throw new HttpError(
         502,
         `Peer ${cleanPeer} metadata for ${cleanRepo} does not match the owner-signed repo-create proof.`,
       )
+    }
+
+    if (isRolePrimary) {
+      primaryActiveOwners = await this.assertMirroredRoleOwner(
+        signedMeta.project,
+        signedMeta.releaseBranch,
+        primaryRoot!,
+        signedMeta.owner,
+      )
+      for (const owner of primaryActiveOwners) {
+        if (ownerIdentities.some((o) => o.person === owner)) continue
+        const stored = await this.fetchAndRegisterIdentityBestEffort(cleanPeer, owner)
+        if (stored) ownerIdentities.push(stored)
+      }
     }
 
     // Reject ambiguous peer metadata before creating the repository or reading any branch's records.
@@ -301,7 +711,8 @@ export class FederationService {
         if (
           existingMeta.branch !== signedMeta.branch ||
           existingMeta.owner !== signedMeta.owner ||
-          existingMeta.policy.id !== signedMeta.policy.id ||
+          (existingMeta.policy?.id ?? null) !== (signedMeta.policy?.id ?? null) ||
+          (existingMeta.root?.chain ?? null) !== (primaryRoot?.chain ?? null) ||
           existingMeta.project !== signedMeta.project ||
           existingMeta.releaseBranch !== signedMeta.releaseBranch
         ) {
@@ -323,51 +734,89 @@ export class FederationService {
       this.grants?.assertWriteAllowed({ person: signedMeta.owner, surface: 'public', addRepos: 1 })
       const repoFile = `${cleanRepo}.git`
       const signers = formatAllowedSigners(ownerIdentities)
+      const initialOwners = isRolePrimary ? primaryActiveOwners : signedMeta.policy!.owners
       createRepository(this.reposRepo.gitDir, repoFile, {
-        owners: { [`refs/heads/${signedMeta.branch}`]: [...signedMeta.policy.owners] },
+        owners: { [`refs/heads/${signedMeta.branch}`]: [...initialOwners] },
         signers,
         mirrors: [this.reposRepo.mirrorsDir],
       })
-      const meta: StoredRepoMeta = {
-        name: cleanRepo,
-        repoFile,
-        owner: signedMeta.owner,
-        branch: signedMeta.branch,
-        project: signedMeta.project,
-        releaseBranch: signedMeta.releaseBranch,
-        policy: signedMeta.policy,
-        createdAt: remote.createdAt ?? signedMeta.issued,
-        creationProof: verifiedCreation.proof,
-      }
+      const meta: StoredRepoMeta = isRolePrimary
+        ? {
+            name: cleanRepo,
+            repoFile,
+            owner: signedMeta.owner,
+            branch: signedMeta.branch,
+            project: signedMeta.project,
+            releaseBranch: signedMeta.releaseBranch,
+            root: primaryRoot!,
+            createdAt: remote.createdAt ?? signedMeta.issued,
+            creationProof: verifiedCreation.proof,
+          }
+        : {
+            name: cleanRepo,
+            repoFile,
+            owner: signedMeta.owner,
+            branch: signedMeta.branch,
+            project: signedMeta.project,
+            releaseBranch: signedMeta.releaseBranch,
+            policy: signedMeta.policy!,
+            createdAt: remote.createdAt ?? signedMeta.issued,
+            creationProof: verifiedCreation.proof,
+          }
       this.reposRepo.save(meta)
       return meta
     })
 
     // 3a. Sync root branch ownership changes FIRST so TOP-step root owners authorize extra branches.
     const rootTarget = allRepoBranches(localMeta)[0]!
-    await this.syncBranchOwnersFromPeer(cleanPeer, cleanRepo, rootTarget)
+    if (isRolePrimary) {
+      await this.repos.syncRepoAccessFilesAsync(localMeta)
+    } else {
+      await this.syncBranchOwnersFromPeer(cleanPeer, cleanRepo, rootTarget)
+    }
     const allowedRootOwners = this.owners
       ? await this.owners.resolveActiveBranchOwners(localMeta, rootTarget)
-      : localMeta.policy.owners
+      : (localMeta.policy?.owners ?? primaryActiveOwners)
 
-    // 3b. Cryptographically verify and apply any additional branches (`xpscapes-repo-branch@1`), then sync each branch's `/owners`.
+    // 3b. Cryptographically verify and apply any additional branches (`xpscapes-repo-branch@1`), then sync each branch's `/owners` or scope.
     const seenOwnerIds = new Set(ownerIdentities.map((o) => o.person))
     const branchTargets = [rootTarget]
     for (const remoteBranch of additional) {
-      const branchPolicy = await parseAndVerifyPolicy(remoteBranch.policy)
-      for (const owner of branchPolicy.owners) {
-        if (seenOwnerIds.has(owner)) continue
-        const idJson = await fetchPeerJson<{ log?: WireSignedEntry[]; vaultKeyBinding?: unknown }>(
-          `${cleanPeer}/api/v1/identities/${encodeURIComponent(owner)}`,
-          { maxBytes: 2 * 1024 * 1024 },
+      const branchKind = readerOf(remoteBranch.project)
+      if (branchKind === 'bad') {
+        throw new HttpError(
+          502,
+          `Peer ${cleanPeer} advertised an invalid role project on branch ${remoteBranch.branch}.`,
         )
-        const saved = await this.identities.register({
-          log: idJson.log,
-          ...(idJson.vaultKeyBinding ? { vaultKeyBinding: idJson.vaultKeyBinding } : {}),
-        })
-        ownerIdentities.push(saved.identity)
-        seenOwnerIds.add(owner)
       }
+      const isRoleBranch = branchKind === 'scope'
+      let branchPolicy: Awaited<ReturnType<typeof parseAndVerifyPolicy>> | undefined
+      let branchRoot: RootRef | undefined
+
+      if (isRoleBranch) {
+        branchRoot = this.resolveRemoteRoot(
+          remoteBranch.project,
+          remoteBranch.scope?.root ?? remoteBranch.root,
+          remoteBranch.policyId,
+        )
+        await this.syncScopeFromPeer(cleanPeer, branchRoot, remoteBranch.project, remoteBranch.releaseBranch)
+      } else {
+        branchPolicy = await parseAndVerifyPolicy(remoteBranch.policy)
+        for (const owner of branchPolicy.owners) {
+          if (seenOwnerIds.has(owner)) continue
+          const idJson = await fetchPeerJson<{ log?: WireSignedEntry[]; vaultKeyBinding?: unknown }>(
+            `${cleanPeer}/api/v1/identities/${encodeURIComponent(owner)}`,
+            { maxBytes: 2 * 1024 * 1024 },
+          )
+          const saved = await this.identities.register({
+            log: idJson.log,
+            ...(idJson.vaultKeyBinding ? { vaultKeyBinding: idJson.vaultKeyBinding } : {}),
+          })
+          ownerIdentities.push(saved.identity)
+          seenOwnerIds.add(owner)
+        }
+      }
+
       const verifiedBranch = await verifyRepoBranchProof(remoteBranch.proof, {
         expectedRepo: cleanRepo,
         allowedRootOwners,
@@ -381,22 +830,49 @@ export class FederationService {
         br.branch !== remoteBranch.branch ||
         br.project !== remoteBranch.project ||
         br.releaseBranch !== remoteBranch.releaseBranch ||
-        br.policy.id !== branchPolicy.id
+        (!isRoleBranch && br.policy?.id !== branchPolicy!.id)
       ) {
         throw new HttpError(502, `Peer ${cleanPeer} branch metadata conflicts with signed repo-branch proof.`)
       }
-      const spec: StoredBranchSpec = {
-        branch: br.branch,
-        project: br.project,
-        releaseBranch: br.releaseBranch,
-        policy: br.policy,
-        addedAt: remoteBranch.addedAt ?? br.issued,
-        proof: verifiedBranch.proof,
+      if (isRoleBranch) {
+        const activeBranchOwners = await this.assertMirroredRoleOwner(
+          br.project,
+          br.releaseBranch,
+          branchRoot!,
+          br.owner,
+        )
+        for (const owner of activeBranchOwners) {
+          if (seenOwnerIds.has(owner)) continue
+          const stored = await this.fetchAndRegisterIdentityBestEffort(cleanPeer, owner)
+          if (stored) {
+            ownerIdentities.push(stored)
+            seenOwnerIds.add(owner)
+          }
+        }
       }
+      const spec: StoredBranchSpec = isRoleBranch
+        ? {
+            branch: br.branch,
+            project: br.project,
+            releaseBranch: br.releaseBranch,
+            root: branchRoot!,
+            addedAt: remoteBranch.addedAt ?? br.issued,
+            proof: verifiedBranch.proof,
+          }
+        : {
+            branch: br.branch,
+            project: br.project,
+            releaseBranch: br.releaseBranch,
+            policy: br.policy!,
+            addedAt: remoteBranch.addedAt ?? br.issued,
+            proof: verifiedBranch.proof,
+          }
       localMeta = await this.repos.applyMirroredBranch(localMeta, spec)
       const target = { ...spec, isPrimary: false }
       branchTargets.push(target)
-      await this.syncBranchOwnersFromPeer(cleanPeer, cleanRepo, target)
+      if (!isRoleBranch) {
+        await this.syncBranchOwnersFromPeer(cleanPeer, cleanRepo, target)
+      }
     }
 
     // 4. Mirror Git commits for EVERY authorized branch from the peer's public dumb-HTTP mirror (if initialized).

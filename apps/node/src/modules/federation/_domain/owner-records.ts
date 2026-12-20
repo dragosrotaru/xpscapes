@@ -19,6 +19,7 @@ function invalid(): never {
 
 /** Prepare the entire reply before registering anything. Only signed evidence travels between nodes. */
 export async function ownerFiles(repo: string, target: RepoBranchTarget, body: unknown) {
+  if (!target.policy) invalid()
   if (!body || typeof body !== 'object' || Array.isArray(body)) invalid()
   const answer = body as Record<string, unknown>
   const { changes, logs } = answer

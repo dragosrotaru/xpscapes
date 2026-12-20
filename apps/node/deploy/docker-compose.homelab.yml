@@ -14,6 +14,7 @@ services:
       XPS_NODE_PORT: 4180
       XPS_NODE_DATA: /data
       XPS_NODE_KEY_PATH: /keys/node-key.pem
+      XPS_NODE_ROOTS: ${XPS_NODE_ROOTS:-}
       XPS_NODE_ORIGIN: ${XPS_NODE_ORIGIN:?Set XPS_NODE_ORIGIN to your public https:// origin}
       XPS_NODE_OPERATOR: ${XPS_NODE_OPERATOR:-}
       XPS_NODE_PEERS: ${XPS_NODE_PEERS:-}
@@ -24,6 +25,8 @@ services:
     volumes:
       - xpscapes_node_data:/data
       - xpscapes_node_keys:/keys
+      # To serve role projects, mount your pinned roots.json read-only outside /data:
+      # - /etc/xpscapes/roots.json:/etc/xpscapes/roots.json:ro
     healthcheck:
       test:
         [

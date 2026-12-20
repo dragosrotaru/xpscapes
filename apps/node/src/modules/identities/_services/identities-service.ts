@@ -168,12 +168,12 @@ export class IdentitiesService {
   async advanceIfAhead(
     state: LogState,
     wire: readonly WireSignedEntry[],
-    options: { allowNew?: boolean } = {},
+    options: { allowNew?: boolean; skipHardwareCheck?: boolean } = {},
   ): Promise<{ changed: boolean; identity: StoredIdentity | null }> {
     const existing = await this.verifyStored(state.person)
     if (!existing) {
       if (!options.allowNew) return { changed: false, identity: null }
-      if (this.requireHardware && !hasHardwareSuite(state)) {
+      if (this.requireHardware && !options.skipHardwareCheck && !hasHardwareSuite(state)) {
         throw new HttpError(
           400,
           'This node requires at least one FIDO2 hardware key suite (sk-*) in the head key log entry.',
@@ -197,7 +197,7 @@ export class IdentitiesService {
     if (relation !== 'ahead') {
       return { changed: false, identity: existing.record }
     }
-    if (this.requireHardware && !hasHardwareSuite(state)) {
+    if (this.requireHardware && !options.skipHardwareCheck && !hasHardwareSuite(state)) {
       throw new HttpError(
         400,
         'This node requires at least one FIDO2 hardware key suite (sk-*) in the head key log entry.',

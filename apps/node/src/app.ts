@@ -2,9 +2,10 @@ import { readFileSync, rmSync } from 'node:fs'
 import { createServer as createHttpServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { createServer as createHttpsServer } from 'node:https'
 import type { AddressInfo } from 'node:net'
+import { SCOPE_LIMITS, type RootRef } from '@xpscapes/protocol/scope'
 import { ensureDir, safeJoin } from './lib/atomic-fs.ts'
 import { normalizeNodeOrigin, resolveNodeConfig, type NodeConfig } from './lib/config.ts'
-import { applySecurityHeaders, HttpError, readJsonBody, sendBytes, sendJson } from './lib/http.ts'
+import { applySecurityHeaders, HttpError, readJsonBody, readStrictJsonBody, sendBytes, sendJson } from './lib/http.ts'
 import { resolveClientIp, WriteRateLimiter } from './lib/rate-limit.ts'
 import { CatalogService } from './modules/catalog/_services/catalog-service.ts'
 import { ExpressionsRepo } from './modules/expressions/_repo/expressions-repo.ts'
@@ -28,7 +29,9 @@ import { ReleasesService } from './modules/releases/_services/releases-service.t
 import { allRepoBranches } from './modules/repos/_domain/policy.ts'
 import { ReposRepo } from './modules/repos/_repo/repos-repo.ts'
 import { ReposService } from './modules/repos/_services/repos-service.ts'
+import { ScopeRepo } from './modules/scope/_repo/scope-repo.ts'
 import { RootsService } from './modules/scope/_services/roots-service.ts'
+import { ScopeService } from './modules/scope/_services/scope-service.ts'
 import { VaultRepo } from './modules/vault/_repo/vault-repo.ts'
 import { VaultService } from './modules/vault/_services/vault-service.ts'
 import { VenuesRepo } from './modules/venues/_repo/venues-repo.ts'
@@ -42,8 +45,10 @@ export type RunningNode = {
   readonly nodeKey: string
   readonly publicKeySpkiBase64: string
   readonly roots: RootsService
+  readonly scope: ScopeService
   syncFromPeer(peerUrl: string, repoName: string): Promise<FederationSyncResult>
   syncAllFromPeer(peerUrl: string): Promise<FederationSyncAllResult>
+  syncScopeFromPeer(peerUrl: string, root: RootRef, project: string, branch: string): Promise<void>
   stop(): Promise<void>
 }
 
@@ -55,7 +60,9 @@ function decodeSegment(raw: string): string {
   }
 }
 
-export async function startNode(options: Partial<NodeConfig> = {}): Promise<RunningNode> {
+export async function startNode(
+  options: Partial<NodeConfig> & { readonly now?: () => Date } = {},
+): Promise<RunningNode> {
   const config = resolveNodeConfig(options)
   const rootsService = await RootsService.load({
     dataDir: config.dataDir,
@@ -72,6 +79,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
   const grantsRepo = new GrantsRepo(config.dataDir)
   const venuesRepo = new VenuesRepo(config.dataDir)
   const ownersRepo = new OwnersRepo(config.dataDir)
+  const scopeRepo = new ScopeRepo(config.dataDir)
 
   let reposService!: ReposService
   const identitiesService = new IdentitiesService({
@@ -93,13 +101,24 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     releasesRepo,
     requireGrants: config.requireGrants,
   })
+  const scopeService = new ScopeService({
+    roots: rootsService,
+    repo: scopeRepo,
+    identities: identitiesService,
+    reposRepo,
+    releasesRepo,
+    now: options.now,
+  })
   reposService = new ReposService({
     repo: reposRepo,
     identities: identitiesService,
     grants: grantsService,
     operator: operatorService,
+    roots: rootsService,
+    scope: scopeService,
     maxClockSkewMs: config.maxClockSkewMs,
   })
+  scopeService.setOnScopeChanged((project, branch) => reposService.syncScopedReposAsync(project, branch))
   const expressionsService = new ExpressionsService(expressionsRepo, releasesRepo)
   const ownersService = new OwnersService({
     repo: ownersRepo,
@@ -107,6 +126,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     releasesRepo,
     identities: identitiesService,
     operator: operatorService,
+    scope: scopeService,
   })
   reposService.setBranchOwnersResolver((meta, target) => ownersService.resolveActiveBranchOwners(meta, target))
   const releasesService = new ReleasesService({
@@ -117,6 +137,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     expressions: expressionsService,
     grants: grantsService,
     roots: rootsService,
+    scope: scopeService,
     maxPackageBytes: config.maxPackageBytes,
   })
   const vaultService = new VaultService({
@@ -143,6 +164,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     releases: releasesService,
     identities: identitiesService,
     expressions: expressionsService,
+    scope: scopeService,
   })
   const federationService = new FederationService({
     identities: identitiesService,
@@ -152,6 +174,8 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     owners: ownersService,
     grants: grantsService,
     operator: operatorService,
+    roots: rootsService,
+    scope: scopeService,
   })
   const writeLimiter = new WriteRateLimiter(config.rateLimitPerMinute)
   const startedAt = Date.now()
@@ -226,6 +250,7 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
           'node-tombstones',
           'policy-rotation',
           'source-tree',
+          'scope-delegation',
         ],
         maxPackageBytes: config.maxPackageBytes,
         maxGitPushBytes: config.maxGitPushBytes,
@@ -363,7 +388,28 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     }
 
     if (req.method === 'GET' && pathname === '/api/v1/catalog') {
-      sendJson(res, 200, catalogService.build(resolvedOrigin), 'public, max-age=15')
+      sendJson(res, 200, await catalogService.build(resolvedOrigin), 'public, max-age=15')
+      return
+    }
+
+    // Scoped root delegation: records, pooled heads, and portable evidence files
+    if (pathname === '/api/v1/scope') {
+      if (req.method === 'GET') {
+        const jsonText = await scopeService.getScopeEvidence(url.searchParams)
+        sendBytes(res, 200, Buffer.from(jsonText, 'utf8'), 'application/json; charset=utf-8', 'no-store')
+        return
+      }
+      if (req.method === 'POST') {
+        const body = await readStrictJsonBody(req, SCOPE_LIMITS.evidenceBytes)
+        const result = await scopeService.registerScopeRecord(body)
+        sendJson(res, result.status, result.body)
+        return
+      }
+    }
+    if (req.method === 'POST' && pathname === '/api/v1/scope/heads') {
+      const body = await readStrictJsonBody(req, SCOPE_LIMITS.evidenceBytes)
+      const result = await scopeService.registerScopeHead(body)
+      sendJson(res, result.status, result.body)
       return
     }
 
@@ -691,8 +737,11 @@ export async function startNode(options: Partial<NodeConfig> = {}): Promise<Runn
     nodeKey: operatorService.nodeKey,
     publicKeySpkiBase64: operatorService.publicKeySpkiBase64,
     roots: rootsService,
+    scope: scopeService,
     syncFromPeer: (peerUrl, repoName) => federationService.syncRepoFromPeer(peerUrl, repoName),
     syncAllFromPeer: (peerUrl) => federationService.syncAllFromPeer(peerUrl),
+    syncScopeFromPeer: (peerUrl, root, project, branch) =>
+      federationService.syncScopeFromPeer(peerUrl, root, project, branch),
     stop: async () => {
       const closed = new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()))

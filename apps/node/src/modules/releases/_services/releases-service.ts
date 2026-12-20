@@ -4,20 +4,29 @@ import { createWriteStream, readFileSync, renameSync, rmSync } from 'node:fs'
 import type { IncomingMessage } from 'node:http'
 import { verifyRelease } from '@xpscapes/protocol/release'
 import { staleCheckpoint } from '@xpscapes/protocol/rotation'
-import { readerOf, roleOf, UNDER_ROOT } from '@xpscapes/protocol/scope'
+import {
+  checkpointMoves,
+  readerOf,
+  roleNameText,
+  roleOf,
+  SCOPE_LIMITS,
+  type ScopeCheckpoint,
+} from '@xpscapes/protocol/scope'
 import { TreeFault } from '@xpscapes/protocol/tree'
 import { GitReadFault, readBareRepository } from '@xpscapes/protocol/tree-git'
 import { MAX_PROOF } from '@xpscapes/scape-core/proof'
 import type { OwnersService } from '../../owners/_services/owners-service.ts'
 import { unpack } from '@xpscapes/scape-core/package'
 import { header } from '@xpscapes/scape-core/scape/header'
-import { decodeBase64Strict, HttpError } from '../../../lib/http.ts'
+import { decodeBase64Strict, EXACT_UTF8, HttpError } from '../../../lib/http.ts'
 import type { ExpressionsService } from '../../expressions/_services/expressions-service.ts'
 import type { GrantsService } from '../../grants/_services/grants-service.ts'
 import type { IdentitiesService } from '../../identities/_services/identities-service.ts'
 import type { StoredRepoMeta } from '../../repos/_domain/policy.ts'
 import type { ReposService } from '../../repos/_services/repos-service.ts'
+import type { PinnedRoot } from '../../scope/_domain/roots.ts'
 import type { RootsService } from '../../scope/_services/roots-service.ts'
+import type { ScopeService } from '../../scope/_services/scope-service.ts'
 import {
   buildPreviewTrustObject,
   decodeVerifiedRelease,
@@ -47,6 +56,7 @@ export class ReleasesService {
   private readonly expressions: ExpressionsService
   private readonly grants?: GrantsService
   private readonly roots?: RootsService
+  private readonly scope?: ScopeService
   private readonly maxPackageBytes: number
   private readonly uploadTickets = new Map<string, UploadTicket>()
   private readonly owners: OwnersService
@@ -59,6 +69,7 @@ export class ReleasesService {
     expressions: ExpressionsService
     grants?: GrantsService
     roots?: RootsService
+    scope?: ScopeService
     maxPackageBytes: number
   }) {
     this.owners = options.owners
@@ -68,6 +79,7 @@ export class ReleasesService {
     this.expressions = options.expressions
     this.grants = options.grants
     this.roots = options.roots
+    this.scope = options.scope
     this.maxPackageBytes = options.maxPackageBytes
   }
 
@@ -77,7 +89,8 @@ export class ReleasesService {
       !current ||
       current.owner !== meta.owner ||
       current.project !== meta.project ||
-      current.policy.id !== meta.policy.id ||
+      (current.policy?.id ?? null) !== (meta.policy?.id ?? null) ||
+      (current.root?.chain ?? null) !== (meta.root?.chain ?? null) ||
       current.releaseBranch !== meta.releaseBranch ||
       current.branch !== meta.branch
     )
@@ -161,6 +174,46 @@ export class ReleasesService {
     return this.repo.readArtifact(this.repo.releaseTrustPath(repoName, releaseHex))
   }
 
+  private loadBranchHeldReleaseBytes(
+    repoName: string,
+    project: string,
+    releaseBranch: string,
+    index: StoredRepoReleases,
+    extraLater?: readonly Uint8Array[],
+  ): Uint8Array[] {
+    const out: Uint8Array[] = []
+    const seenHex = new Set<string>()
+    const active = index.releases.filter((r) => r.project === project && r.releaseBranch === releaseBranch)
+    const rewound = (index.rewound ?? []).filter((r) => r.project === project && r.releaseBranch === releaseBranch)
+
+    const addEntries = (entries: readonly StoredReleaseEntry[]) => {
+      for (let i = entries.length - 1; i >= 0 && out.length < SCOPE_LIMITS.held; i -= 1) {
+        const entry = entries[i]!
+        if (seenHex.has(entry.releaseHex)) continue
+        const raw = this.repo.readArtifact(this.repo.releaseProofPath(repoName, entry.releaseHex))
+        if (!raw) continue
+        try {
+          const wire = JSON.parse(EXACT_UTF8.decode(raw)) as unknown
+          const parsed = parseWireProof(wire)
+          seenHex.add(entry.releaseHex)
+          out.push(parsed.recordBytes)
+        } catch {
+          // Ignore unreadable proof file.
+        }
+      }
+    }
+
+    addEntries(active)
+    if (extraLater?.length) {
+      for (const bytes of extraLater) {
+        if (out.length >= SCOPE_LIMITS.held) break
+        out.push(bytes)
+      }
+    }
+    addEntries(rewound)
+    return out
+  }
+
   private async verifyProofAgainstStoredPolicy(
     meta: StoredRepoMeta,
     parsed: ParsedProof,
@@ -169,18 +222,69 @@ export class ReleasesService {
   ) {
     const target = await releaseTarget(meta, parsed)
     const targetReader = readerOf(target.project)
-    if (targetReader === 'scope' && !this.roots?.hasAnyRoots()) {
-      throw new HttpError(422, `This node pins no root for ${target.project}.`)
-    }
     if (targetReader === 'bad') {
-      throw new HttpError(400, 'The project uses a reserved role prefix with an invalid name.')
+      throw new HttpError(400, roleNameText(target.project))
     }
     const latest = index.releases.findLast(
       (r) => r.project === target.project && r.releaseBranch === target.releaseBranch,
     )
-    // Before nodes accepted ownership changes every index entry used the first policy.
+
+    if (targetReader === 'scope') {
+      const claim = decodeVerifiedRelease(parsed.recordBytes)
+      if (!this.roots?.hasAnyRoots() || !this.scope) {
+        const msg = `This node pins no root for ${target.project}.`
+        throw new HttpError(422, msg, { code: 'D-NO-ROOT', text: msg })
+      }
+      const checkpoint: ScopeCheckpoint | null = latest
+        ? {
+            id: latest.id,
+            sequence: latest.sequence,
+            rotation: latest.rotation ?? null,
+            segment: latest.segment ?? null,
+          }
+        : null
+      const held = this.loadBranchHeldReleaseBytes(
+        meta.name,
+        target.project,
+        target.releaseBranch,
+        index,
+        options?.later,
+      )
+      const scoped = await this.scope.verifyScopedRelease({
+        project: target.project,
+        branch: target.releaseBranch,
+        preferredRoot: target.root,
+        recordBytes: parsed.recordBytes,
+        signatures: parsed.signatures,
+        checkpoint,
+        held,
+        later: options?.later ?? [],
+      })
+      const check = {
+        status: 'verified' as const,
+        freshness: scoped.check.freshness,
+        id: scoped.check.checkpoint.id,
+        manifest: claim.manifest,
+        policy: scoped.check.policy,
+        rotation: scoped.check.checkpoint.rotation,
+        segment: scoped.check.checkpoint.segment,
+      }
+      return {
+        isScoped: true as const,
+        pinned: scoped.pinned as PinnedRoot | undefined,
+        expectedFirstSequence: scoped.expectedFirstSequence,
+        check,
+        claim,
+        target,
+        checkpoint: checkpoint ?? undefined,
+        latest,
+        records: [] as Uint8Array[],
+        logs: new Map(),
+      }
+    }
+
     if (latest?.segment !== undefined && latest.segment !== null) {
-      throw new HttpError(422, UNDER_ROOT)
+      throw new HttpError(422, 'Stored checkpoint carries a grant segment on a plain branch.')
     }
     const checkpoint = latest
       ? { id: latest.id, sequence: latest.sequence, rotation: latest.rotation ?? null, segment: null }
@@ -238,8 +342,20 @@ export class ReleasesService {
       manifest: checked.manifest,
       policy: checked.policy,
       rotation: checked.rotation,
+      segment: null as string | null,
     }
-    return { check, claim, target, checkpoint, latest, records, logs }
+    return {
+      isScoped: false as const,
+      pinned: undefined as PinnedRoot | undefined,
+      expectedFirstSequence: 0,
+      check,
+      claim,
+      target,
+      checkpoint,
+      latest,
+      records,
+      logs,
+    }
   }
 
   private async verifyFreshUploadProof(
@@ -254,13 +370,21 @@ export class ReleasesService {
       options,
     )
     if (!verified.checkpoint) {
-      if (verified.claim.sequence !== 0 || verified.claim.previous !== null) {
-        throw new HttpError(409, 'Package upload requires a fresh sequence 0 proof (previous: null).')
+      if (
+        verified.claim.sequence !== verified.expectedFirstSequence ||
+        (!verified.isScoped && verified.claim.previous !== null)
+      ) {
+        throw new HttpError(409, `Package upload requires a fresh sequence ${verified.expectedFirstSequence} proof.`)
       }
     } else if (verified.check.freshness !== 'next' && verified.check.freshness !== 'resolved') {
       throw new HttpError(
         409,
         `Package upload refused (${verified.check.freshness}): proof must be the direct next or conflict-resolving release (sequence ${verified.checkpoint.sequence + 1}).`,
+      )
+    } else if (verified.claim.sequence !== verified.checkpoint.sequence + 1) {
+      throw new HttpError(
+        409,
+        `Package upload refused: expected direct successor sequence ${verified.checkpoint.sequence + 1}.`,
       )
     }
     if (!verified.claim.sourceTree) {
@@ -477,19 +601,15 @@ export class ReleasesService {
     const bodyLater = obj.later !== undefined ? parseWireLater(obj.later) : undefined
     const later = options?.later ?? bodyLater
     const index = this.repo.getIndex(meta.name)
-    const { check, claim, target, checkpoint, latest, records, logs } = await this.verifyProofAgainstStoredPolicy(
-      meta,
-      parsedProof,
-      index,
-      { later },
-    )
+    const { isScoped, pinned, expectedFirstSequence, check, claim, target, checkpoint, latest, records, logs } =
+      await this.verifyProofAgainstStoredPolicy(meta, parsedProof, index, { later })
 
-    // Strict freshness: accept ONLY first (no checkpoint, seq 0, prev null), next, resolved, or same (idempotent 200).
+    // Strict freshness: accept ONLY first (no checkpoint), direct next, resolved, or same (idempotent 200).
     if (!checkpoint) {
-      if (claim.sequence !== 0 || claim.previous !== null) {
+      if (claim.sequence !== expectedFirstSequence || (!isScoped && claim.previous !== null)) {
         throw new HttpError(
           409,
-          `First release for branch ${target.releaseBranch} must have sequence 0 and previous null.`,
+          `First release for branch ${target.releaseBranch} must have sequence ${expectedFirstSequence}.`,
         )
       }
     } else if (check.freshness === 'same') {
@@ -499,6 +619,21 @@ export class ReleasesService {
         409,
         `Release freshness refused (${check.freshness}): expected direct successor or conflict resolution of ${checkpoint.id} (sequence ${checkpoint.sequence + 1}).`,
       )
+    } else if (claim.sequence !== checkpoint.sequence + 1) {
+      throw new HttpError(
+        409,
+        `Release freshness refused: expected direct successor sequence ${checkpoint.sequence + 1} after ${checkpoint.id}.`,
+      )
+    } else if (isScoped) {
+      const guard = checkpointMoves(checkpoint, {
+        id: check.id,
+        sequence: claim.sequence,
+        rotation: check.rotation,
+        segment: check.segment,
+      })
+      if (guard !== null) {
+        throw new HttpError(409, guard)
+      }
     }
 
     this.verifyCommitReachable(meta, claim.commit, target.branch)
@@ -543,18 +678,24 @@ export class ReleasesService {
       }
     }
     const releaseHex = check.id.slice('stmt1:'.length)
-    const trust = buildPreviewTrustObject({
-      project: target.project,
-      branch: target.releaseBranch,
-      policy: target.policy,
-      changes: records.map((bytes) => Buffer.from(bytes).toString('base64')),
-      ownerLogs: Array.from(logs, ([person, state]) => {
-        const entry = this.identities.get(person)
-        if (!entry || entry.head !== state.head)
-          throw new HttpError(409, 'An owner updated their key history while the node checked the release. Try again.')
-        return entry.log
-      }),
-    })
+    const trust =
+      isScoped && pinned && this.scope
+        ? await this.scope.buildScopedPreviewTrust(pinned, target.project, target.releaseBranch)
+        : buildPreviewTrustObject({
+            project: target.project,
+            branch: target.releaseBranch,
+            policy: target.policy!,
+            changes: records.map((bytes) => Buffer.from(bytes).toString('base64')),
+            ownerLogs: Array.from(logs, ([person, state]) => {
+              const entry = this.identities.get(person)
+              if (!entry || entry.head !== state.head)
+                throw new HttpError(
+                  409,
+                  'An owner updated their key history while the node checked the release. Try again.',
+                )
+              return entry.log
+            }),
+          })
 
     if (Buffer.byteLength(JSON.stringify(trust, null, 2) + '\n') > MAX_PROOF)
       throw new HttpError(422, 'The trust file for this release exceeds 2 MiB.')
@@ -582,7 +723,7 @@ export class ReleasesService {
     const entry: StoredReleaseEntry = {
       policy: check.policy.id,
       rotation: check.rotation,
-      segment: null,
+      segment: check.segment,
       id: check.id,
       releaseHex,
       sequence: claim.sequence,

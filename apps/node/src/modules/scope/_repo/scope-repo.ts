@@ -4,7 +4,7 @@ import { compareUtf8 } from '@xpscapes/protocol/canonical'
 import type { ReleaseSignature } from '@xpscapes/protocol/release'
 import { decodeHead, folderName, readerOf, roleOf, SCOPE_LIMITS } from '@xpscapes/protocol/scope'
 import { ensureDir, safeJoin, writeJsonAtomic } from '../../../lib/atomic-fs.ts'
-import { decodeBase64Strict, encodeBase64, HttpError } from '../../../lib/http.ts'
+import { decodeBase64Strict, encodeBase64, EXACT_UTF8, HttpError } from '../../../lib/http.ts'
 
 const POLICY_ID_RE = /^policy1:[0-9a-f]{64}$/
 const CORRUPT_STORE_MESSAGE = 'Cannot read the saved scope records for this root.'
@@ -343,7 +343,7 @@ export class ScopeRepo {
     if (!info.isFile()) broken()
     let raw: unknown
     try {
-      raw = JSON.parse(readFileSync(filePath, 'utf8')) as unknown
+      raw = JSON.parse(EXACT_UTF8.decode(readFileSync(filePath))) as unknown
     } catch {
       broken()
     }
@@ -520,5 +520,29 @@ export class ScopeRepo {
       delegateRecords,
       heads: store.heads.map(cloneHead),
     }
+  }
+
+  /** Lists all distinct `(project, branch)` scope places stored under `rootChain`, sorted by project then branch. */
+  listScopePlaces(rootChain: string): { readonly project: string; readonly branch: string }[] {
+    const clean = assertRootChain(rootChain)
+    const store = this.readRootStore(clean)
+    const seen = new Map<string, { readonly project: string; readonly branch: string }>()
+    for (const rawKey of Object.keys(store.scopeRecords)) {
+      const parsed = parseScopeBucketKey(rawKey)
+      if (!parsed) broken()
+      const k = JSON.stringify([parsed.project, parsed.branch])
+      if (!seen.has(k)) {
+        seen.set(k, { project: parsed.project, branch: parsed.branch })
+      }
+    }
+    for (const rawKey of Object.keys(store.delegateRecords)) {
+      const parsed = parseDelegateBucketKey(rawKey)
+      if (!parsed) broken()
+      const k = JSON.stringify([parsed.project, parsed.branch])
+      if (!seen.has(k)) {
+        seen.set(k, { project: parsed.project, branch: parsed.branch })
+      }
+    }
+    return [...seen.values()].toSorted((a, b) => compareUtf8(a.project, b.project) || compareUtf8(a.branch, b.branch))
   }
 }

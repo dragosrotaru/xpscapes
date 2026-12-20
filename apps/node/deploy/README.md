@@ -7,6 +7,7 @@ Read [HOSTING_POLICY.md](HOSTING_POLICY.md) before you mirror other people's rep
 ## Security Rules
 
 - Keep `/keys/node-key.pem` outside `/data` so data backups never contain the node private key. If `/data/operator/statement.json` already exists and `/keys/node-key.pem` is missing, the node refuses to start instead of generating an unnoticed replacement key; keep an encrypted offline backup of `/keys/node-key.pem` or rotate explicitly via a signed `replaces` operator statement.
+- **Pinned Roots (`XPS_NODE_ROOTS`):** To serve role projects (`software:<name>` and `registry:<name>`), mount your signed `roots.json` file read-only outside `/data` (for example `/etc/xpscapes/roots.json:/etc/xpscapes/roots.json:ro`) and set `XPS_NODE_ROOTS=/etc/xpscapes/roots.json`. The node refuses to start if `XPS_NODE_ROOTS` lies inside `/data`, and it never pins a root from an HTTP request.
 - Set `XPS_NODE_ORIGIN` to your exact public `https://` origin.
 - Set `XPS_NODE_OPERATOR=keylog1:<your-person-id>` on first launch so a stranger cannot claim `POST /api/v1/operator` before you do (`HG-1`).
 - Never place your personal hardware signing key or recovery key on a server.

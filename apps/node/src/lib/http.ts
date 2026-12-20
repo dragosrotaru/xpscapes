@@ -77,11 +77,31 @@ export function readBodyBytes(req: IncomingMessage, maxBytes: number): Promise<U
   })
 }
 
+export const EXACT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+
 export async function readJsonBody(req: IncomingMessage, maxBytes: number): Promise<unknown> {
   const bytes = await readBodyBytes(req, maxBytes)
   if (!bytes.byteLength) return {}
   try {
     return JSON.parse(new TextDecoder().decode(bytes)) as unknown
+  } catch {
+    throw new HttpError(400, 'Malformed JSON request body.')
+  }
+}
+
+export async function readStrictJsonBody(req: IncomingMessage, maxBytes: number): Promise<unknown> {
+  const bytes = await readBodyBytes(req, maxBytes)
+  if (!bytes.byteLength) {
+    throw new HttpError(400, 'Request body must be a JSON object.')
+  }
+  let text: string
+  try {
+    text = EXACT_UTF8.decode(bytes)
+  } catch {
+    throw new HttpError(400, 'Request body must be valid UTF-8.')
+  }
+  try {
+    return JSON.parse(text) as unknown
   } catch {
     throw new HttpError(400, 'Malformed JSON request body.')
   }

@@ -2,6 +2,7 @@ import { keyLine, signerAt, type LogState } from '@xpscapes/protocol/keylog'
 import { readOwnerPolicy } from '@xpscapes/protocol/policy'
 import { decodeRecord, recordId } from '@xpscapes/protocol/record'
 import type { OwnerPolicy } from '@xpscapes/protocol/release'
+import { readerOf, roleNameText, type RootRef } from '@xpscapes/protocol/scope'
 import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
 import { normalizeNodeOrigin } from '../../../lib/config.ts'
 import { decodeBase64Strict, HttpError } from '../../../lib/http.ts'
@@ -9,6 +10,7 @@ import { assertHumanHardwareDevice, PERSON_ID_RE } from '../../identities/_domai
 
 export const REPO_CREATE_NAMESPACE = 'xpscapes-repo-create@1'
 export const REPO_BRANCH_NAMESPACE = 'xpscapes-repo-branch@1'
+export const ROLE_REPO_OWNER_ERROR = "Only an owner of the grant's policy can make this repository."
 export const REPO_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,62}$/
 const GIT_BRANCH_RE = /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$/
 const ISO_TIME_RE = /T.*(?:Z|[+-][0-9]{2}:[0-9]{2})$/
@@ -47,7 +49,7 @@ export type RepoCreateRecord = {
   readonly branch: string
   readonly project: string
   readonly releaseBranch: string
-  readonly policy: OwnerPolicy
+  readonly policy?: OwnerPolicy
 }
 
 export type RepoBranchProof = RepoCreateProof
@@ -62,14 +64,15 @@ export type RepoBranchRecord = {
   readonly branch: string
   readonly project: string
   readonly releaseBranch: string
-  readonly policy: OwnerPolicy
+  readonly policy?: OwnerPolicy
 }
 
 export type StoredBranchSpec = {
   readonly branch: string
   readonly project: string
   readonly releaseBranch: string
-  readonly policy: OwnerPolicy
+  readonly policy?: OwnerPolicy
+  readonly root?: RootRef
   readonly addedAt: string
   readonly proof: RepoBranchProof
 }
@@ -78,7 +81,8 @@ export type RepoBranchTarget = {
   readonly branch: string
   readonly project: string
   readonly releaseBranch: string
-  readonly policy: OwnerPolicy
+  readonly policy?: OwnerPolicy
+  readonly root?: RootRef
   readonly isPrimary: boolean
 }
 
@@ -89,7 +93,8 @@ export type StoredRepoMeta = {
   readonly branch: string
   readonly project: string
   readonly releaseBranch: string
-  readonly policy: OwnerPolicy
+  readonly policy?: OwnerPolicy
+  readonly root?: RootRef
   readonly createdAt: string
   readonly creationProof: RepoCreateProof
   readonly branches?: readonly StoredBranchSpec[]
@@ -112,7 +117,8 @@ export function allRepoBranches(meta: StoredRepoMeta): readonly RepoBranchTarget
       branch: meta.branch,
       project: meta.project,
       releaseBranch: meta.releaseBranch,
-      policy: meta.policy,
+      ...(meta.policy ? { policy: meta.policy } : {}),
+      ...(meta.root ? { root: meta.root } : {}),
       isPrimary: true,
     },
   ]
@@ -121,7 +127,8 @@ export function allRepoBranches(meta: StoredRepoMeta): readonly RepoBranchTarget
       branch: extra.branch,
       project: extra.project,
       releaseBranch: extra.releaseBranch,
-      policy: extra.policy,
+      ...(extra.policy ? { policy: extra.policy } : {}),
+      ...(extra.root ? { root: extra.root } : {}),
       isPrimary: false,
     })
   }
@@ -131,7 +138,7 @@ export function allRepoBranches(meta: StoredRepoMeta): readonly RepoBranchTarget
 export function allRepoOwners(meta: StoredRepoMeta): string[] {
   const seen = new Set<string>()
   for (const target of allRepoBranches(meta)) {
-    for (const owner of target.policy.owners) {
+    for (const owner of target.policy?.owners ?? []) {
       seen.add(owner)
     }
   }
@@ -170,9 +177,26 @@ export async function decodeRepoCreateRecord(
     throw new HttpError(400, 'repo-create record must be a canonical map.')
   }
   const r = raw as Record<string, unknown>
-  const expectedKeys = ['v', 'kind', 'node', 'issued', 'name', 'owner', 'branch', 'project', 'releaseBranch', 'policy']
-  if (Object.keys(r).length !== expectedKeys.length || !expectedKeys.every((k) => Object.hasOwn(r, k))) {
-    throw new HttpError(400, 'repo-create record must contain exact required fields.')
+  if (typeof r.project !== 'string' || !r.project.length || r.project.length > 256) {
+    throw new HttpError(400, 'Invalid project ID in repo-create record.')
+  }
+  const reader = readerOf(r.project)
+  if (reader === 'bad') {
+    throw new HttpError(400, roleNameText(r.project))
+  }
+  const baseKeys = ['v', 'kind', 'node', 'issued', 'name', 'owner', 'branch', 'project', 'releaseBranch']
+  if (reader === 'scope') {
+    if (Object.hasOwn(r, 'policy')) {
+      throw new HttpError(400, 'A role project repository must not specify a policy; authority comes from its grant.')
+    }
+    if (Object.keys(r).length !== baseKeys.length || !baseKeys.every((k) => Object.hasOwn(r, k))) {
+      throw new HttpError(400, 'repo-create record must contain exact required fields.')
+    }
+  } else {
+    const expectedKeys = [...baseKeys, 'policy']
+    if (Object.keys(r).length !== expectedKeys.length || !expectedKeys.every((k) => Object.hasOwn(r, k))) {
+      throw new HttpError(400, 'repo-create record must contain exact required fields.')
+    }
   }
   if (r.v !== 1 || r.kind !== 'repo-create') {
     throw new HttpError(400, 'Expected v:1 and kind:"repo-create".')
@@ -204,11 +228,21 @@ export async function decodeRepoCreateRecord(
     throw new HttpError(400, 'Invalid Git branch name in repo-create record.')
   }
   const branch = validateGitBranchName(r.branch)
-  if (typeof r.project !== 'string' || !r.project.length || r.project.length > 256) {
-    throw new HttpError(400, 'Invalid project ID in repo-create record.')
-  }
   if (typeof r.releaseBranch !== 'string' || !r.releaseBranch.length || r.releaseBranch.length > 256) {
     throw new HttpError(400, 'Invalid releaseBranch ID in repo-create record.')
+  }
+  if (reader === 'scope') {
+    return {
+      v: 1,
+      kind: 'repo-create',
+      node: normalizedNode,
+      issued: r.issued,
+      name,
+      owner: r.owner,
+      branch,
+      project: r.project,
+      releaseBranch: r.releaseBranch,
+    }
   }
   const policy = await parseAndVerifyPolicy(r.policy)
   if (policy.version !== undefined) {
@@ -336,9 +370,26 @@ export async function decodeRepoBranchRecord(
     throw new HttpError(400, 'repo-branch record must be a canonical map.')
   }
   const r = raw as Record<string, unknown>
-  const expectedKeys = ['v', 'kind', 'node', 'issued', 'repo', 'owner', 'branch', 'project', 'releaseBranch', 'policy']
-  if (Object.keys(r).length !== expectedKeys.length || !expectedKeys.every((k) => Object.hasOwn(r, k))) {
-    throw new HttpError(400, 'repo-branch record must contain exact required fields.')
+  if (typeof r.project !== 'string' || !r.project.length || r.project.length > 256) {
+    throw new HttpError(400, 'Invalid project ID in repo-branch record.')
+  }
+  const reader = readerOf(r.project)
+  if (reader === 'bad') {
+    throw new HttpError(400, roleNameText(r.project))
+  }
+  const baseKeys = ['v', 'kind', 'node', 'issued', 'repo', 'owner', 'branch', 'project', 'releaseBranch']
+  if (reader === 'scope') {
+    if (Object.hasOwn(r, 'policy')) {
+      throw new HttpError(400, 'A role project branch must not specify a policy; authority comes from its grant.')
+    }
+    if (Object.keys(r).length !== baseKeys.length || !baseKeys.every((k) => Object.hasOwn(r, k))) {
+      throw new HttpError(400, 'repo-branch record must contain exact required fields.')
+    }
+  } else {
+    const expectedKeys = [...baseKeys, 'policy']
+    if (Object.keys(r).length !== expectedKeys.length || !expectedKeys.every((k) => Object.hasOwn(r, k))) {
+      throw new HttpError(400, 'repo-branch record must contain exact required fields.')
+    }
   }
   if (r.v !== 1 || r.kind !== 'repo-branch') {
     throw new HttpError(400, 'Expected v:1 and kind:"repo-branch".')
@@ -370,11 +421,21 @@ export async function decodeRepoBranchRecord(
     throw new HttpError(400, 'Invalid Git branch name in repo-branch record.')
   }
   const branch = validateGitBranchName(r.branch)
-  if (typeof r.project !== 'string' || !r.project.length || r.project.length > 256) {
-    throw new HttpError(400, 'Invalid project ID in repo-branch record.')
-  }
   if (typeof r.releaseBranch !== 'string' || !r.releaseBranch.length || r.releaseBranch.length > 256) {
     throw new HttpError(400, 'Invalid releaseBranch ID in repo-branch record.')
+  }
+  if (reader === 'scope') {
+    return {
+      v: 1,
+      kind: 'repo-branch',
+      node: normalizedNode,
+      issued: r.issued,
+      repo,
+      owner: r.owner,
+      branch,
+      project: r.project,
+      releaseBranch: r.releaseBranch,
+    }
   }
   const policy = await parseAndVerifyPolicy(r.policy)
   if (policy.version !== undefined) {

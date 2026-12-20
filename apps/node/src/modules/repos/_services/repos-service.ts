@@ -1,5 +1,6 @@
 import { closeSync, existsSync, openSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { readerOf } from '@xpscapes/protocol/scope'
 import { createRepository } from '../../../../service.mjs'
 import { safeJoin, writeBytesAtomic } from '../../../lib/atomic-fs.ts'
 import { HttpError } from '../../../lib/http.ts'
@@ -7,12 +8,15 @@ import type { GrantsService } from '../../grants/_services/grants-service.ts'
 import { formatAllowedSigners, type StoredIdentity } from '../../identities/_domain/identity.ts'
 import type { IdentitiesService } from '../../identities/_services/identities-service.ts'
 import type { OperatorService } from '../../operator/_services/operator-service.ts'
+import type { RootsService } from '../../scope/_services/roots-service.ts'
+import type { ScopeService } from '../../scope/_services/scope-service.ts'
 import {
   allRepoBranches,
   allRepoOwners,
   assertUnambiguousBranches,
   decodeRepoCreateRecord,
   parseRawRepoCreateProof,
+  ROLE_REPO_OWNER_ERROR,
   validateRepoName,
   verifyRepoBranchProof,
   verifyRepoCreateProof,
@@ -29,6 +33,8 @@ export class ReposService {
   private readonly identities: IdentitiesService
   private readonly grants?: GrantsService
   private readonly operator?: OperatorService
+  private readonly roots?: RootsService
+  private readonly scope?: ScopeService
   private readonly maxClockSkewMs: number
   private resolveBranchOwners?: BranchOwnersResolver
 
@@ -37,6 +43,8 @@ export class ReposService {
     identities: IdentitiesService
     grants?: GrantsService
     operator?: OperatorService
+    roots?: RootsService
+    scope?: ScopeService
     maxClockSkewMs: number
     resolveBranchOwners?: BranchOwnersResolver
   }) {
@@ -44,6 +52,8 @@ export class ReposService {
     this.identities = options.identities
     this.grants = options.grants
     this.operator = options.operator
+    this.roots = options.roots
+    this.scope = options.scope
     this.maxClockSkewMs = options.maxClockSkewMs
     this.resolveBranchOwners = options.resolveBranchOwners
   }
@@ -85,7 +95,7 @@ export class ReposService {
     const allOwners = new Set<string>()
     const ownersLines: string[] = []
     for (const target of allRepoBranches(meta)) {
-      const activeOwners = resolvedByBranch?.get(target.branch) ?? target.policy.owners
+      const activeOwners = resolvedByBranch?.get(target.branch) ?? target.policy?.owners ?? []
       for (const owner of activeOwners) {
         allOwners.add(owner)
         ownersLines.push(`refs/heads/${target.branch} ${owner}\n`)
@@ -145,6 +155,14 @@ export class ReposService {
     }
   }
 
+  /** Refreshes Git access files for every repository hosting a branch for `(project, branch)`. */
+  async syncScopedReposAsync(project: string, branch: string): Promise<void> {
+    for (const meta of this.repo.list()) {
+      if (!allRepoBranches(meta).some((t) => t.project === project && t.releaseBranch === branch)) continue
+      await this.syncRepoAccessFilesAsync(meta)
+    }
+  }
+
   /** Creation, local branch additions and mirror updates share the same repository lock. */
   async withRepoLock<T>(cleanName: string, update: () => Promise<T> | T): Promise<T> {
     const lockPath = safeJoin(this.repo.metaDir, `${cleanName}.lock`)
@@ -180,7 +198,7 @@ export class ReposService {
       const rootTarget = allRepoBranches(meta)[0]!
       const allowedRootOwners = this.resolveBranchOwners
         ? await this.resolveBranchOwners(meta, rootTarget)
-        : meta.policy.owners
+        : (meta.policy?.owners ?? [])
       const { record, proof } = await verifyRepoBranchProof(body, {
         expectedRepo: meta.name,
         allowedRootOwners,
@@ -191,14 +209,34 @@ export class ReposService {
       })
       this.grants?.assertWriteAllowed({ person: record.owner, surface: 'public', now })
       assertUnambiguousBranches([...allRepoBranches(meta), record])
-      this.collectOwnerIdentities(record.policy.owners)
-      const branchSpec: StoredBranchSpec = {
-        branch: record.branch,
-        project: record.project,
-        releaseBranch: record.releaseBranch,
-        policy: record.policy,
-        addedAt: now.toISOString(),
-        proof,
+
+      let branchSpec: StoredBranchSpec
+      if (readerOf(record.project) === 'scope') {
+        if (!this.roots?.hasAnyRoots()) {
+          throw new HttpError(422, `This node pins no root for ${record.project}.`)
+        }
+        const live = await this.scope?.resolveLiveScope(record.project, record.releaseBranch)
+        if (!live || !live.delegateTop || !live.delegateTop.policy.owners.includes(record.owner)) {
+          throw new HttpError(403, ROLE_REPO_OWNER_ERROR)
+        }
+        branchSpec = {
+          branch: record.branch,
+          project: record.project,
+          releaseBranch: record.releaseBranch,
+          root: live.root,
+          addedAt: now.toISOString(),
+          proof,
+        }
+      } else {
+        this.collectOwnerIdentities(record.policy!.owners)
+        branchSpec = {
+          branch: record.branch,
+          project: record.project,
+          releaseBranch: record.releaseBranch,
+          policy: record.policy!,
+          addedAt: now.toISOString(),
+          proof,
+        }
       }
       const updated: StoredRepoMeta = {
         ...meta,
@@ -222,7 +260,8 @@ export class ReposService {
       const existing = targets.find((b) => b.branch === spec.branch)
       if (existing) {
         if (
-          existing.policy.id !== spec.policy.id ||
+          (existing.policy?.id ?? null) !== (spec.policy?.id ?? null) ||
+          (existing.root?.chain ?? null) !== (spec.root?.chain ?? null) ||
           existing.project !== spec.project ||
           existing.releaseBranch !== spec.releaseBranch
         ) {
@@ -259,11 +298,46 @@ export class ReposService {
         })
         this.grants?.assertWriteAllowed({ person: record.owner, surface: 'public', addRepos: 1, now })
 
-        const ownerIdentities = this.collectOwnerIdentities(record.policy.owners)
         const repoFile = `${record.name}.git`
+        if (readerOf(record.project) === 'scope') {
+          if (!this.roots?.hasAnyRoots()) {
+            throw new HttpError(422, `This node pins no root for ${record.project}.`)
+          }
+          const live = await this.scope?.resolveLiveScope(record.project, record.releaseBranch)
+          if (!live || !live.delegateTop || !live.delegateTop.policy.owners.includes(record.owner)) {
+            throw new HttpError(403, ROLE_REPO_OWNER_ERROR)
+          }
+          const liveOwners = live.delegateTop.policy.owners
+          const ownerIdentities: StoredIdentity[] = []
+          for (const person of liveOwners) {
+            const stored = this.identities.get(person)
+            if (stored) ownerIdentities.push(stored)
+          }
+          const signers = formatAllowedSigners(ownerIdentities)
+          createRepository(this.repo.gitDir, repoFile, {
+            owners: { [`refs/heads/${record.branch}`]: [...liveOwners] },
+            signers,
+            mirrors: [this.repo.mirrorsDir],
+          })
+          const meta: StoredRepoMeta = {
+            name: record.name,
+            repoFile,
+            owner: record.owner,
+            branch: record.branch,
+            project: record.project,
+            releaseBranch: record.releaseBranch,
+            root: live.root,
+            createdAt: now.toISOString(),
+            creationProof: proof,
+          }
+          this.repo.save(meta)
+          return meta
+        }
+
+        const ownerIdentities = this.collectOwnerIdentities(record.policy!.owners)
         const signers = formatAllowedSigners(ownerIdentities)
         createRepository(this.repo.gitDir, repoFile, {
-          owners: { [`refs/heads/${record.branch}`]: [...record.policy.owners] },
+          owners: { [`refs/heads/${record.branch}`]: [...record.policy!.owners] },
           signers,
           mirrors: [this.repo.mirrorsDir],
         })
@@ -275,7 +349,7 @@ export class ReposService {
           branch: record.branch,
           project: record.project,
           releaseBranch: record.releaseBranch,
-          policy: record.policy,
+          policy: record.policy!,
           createdAt: now.toISOString(),
           creationProof: proof,
         }
