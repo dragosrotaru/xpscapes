@@ -263,6 +263,8 @@ class Compiler {
   /** The entries that are open now, to find an entry that names itself. */
   private readonly open: string[] = []
 
+  private readonly rawLookup: Lookup
+  private readonly expandedEntries = new Map<string, Ast | undefined>()
   private readonly lookup: Lookup
   readonly models: ModelUse[] = []
   readonly videos: VideoUse[] = []
@@ -290,7 +292,21 @@ class Compiler {
     this.scape = scape
     this.slots = slots
     this.images = images
-    this.lookup = scape.lookup
+    this.rawLookup = scape.lookup
+    this.lookup = (name: string) => {
+      if (name.startsWith('macros/') || name.startsWith('words/') || name === 'song' || name === 'journey') {
+        return this.rawLookup(name)
+      }
+      if (this.expandedEntries.has(name)) return this.expandedEntries.get(name)
+      const raw = this.rawLookup(name)
+      if (raw === undefined) {
+        this.expandedEntries.set(name, undefined)
+        return undefined
+      }
+      const expanded = expandMacros(raw, { lookup: this.rawLookup, entry: name, reduceLet: true }).ast
+      this.expandedEntries.set(name, expanded)
+      return expanded
+    }
     this.tolerant = options.missing === 'empty'
     this.optionalUnsupported = options.optionalUnsupported
     this.fallbacks = options.fallbacks

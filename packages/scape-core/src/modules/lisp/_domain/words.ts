@@ -1,4 +1,5 @@
 import { VOICES } from '@xpscapes/plugins'
+import { expandMacros } from './macros.ts'
 import { CONSTANTS, OPS, PLACES, SIGNALS } from './ops.ts'
 import { isList, isText, LispError, splitArguments, type Ast } from './parse.ts'
 
@@ -166,7 +167,8 @@ export function expandWord(call: readonly Ast[], lookup: Lookup): Ast | undefine
       next.set(key, typeof arg === 'number' ? arg : ['clamp', supplied, min, max])
     }
     active.add(head)
-    const result = visit(word.body, next, depth + 1)
+    const bodyAst = expandMacros(word.body, { lookup: read, entry: 'words/' + head, reduceLet: true }).ast
+    const result = visit(bodyAst, next, depth + 1)
     active.delete(head)
     return result
   }

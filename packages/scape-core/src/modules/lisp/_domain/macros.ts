@@ -82,6 +82,12 @@ export const RESERVED_MACRO_FORMS: ReadonlySet<string> = new Set([
   'part',
   'partbar',
   'songbar',
+  '__proto__',
+  'constructor',
+  'prototype',
+  'toString',
+  'valueOf',
+  'hasOwnProperty',
 ])
 
 export function isReservedMacroName(name: string): boolean {
@@ -419,7 +425,28 @@ type Tree = ConcreteTree | { readonly kind: 'splice'; readonly node: Tree; reado
 
 const EMPTY_ACTIVE: ReadonlySet<string> = new Set()
 
-function astToTree(ast: Ast, entry: string, spans: ReadonlyMap<string, Span> | undefined, path: string): ConcreteTree {
+function collectSymbols(ast: Ast, into: Set<string>, skipPatternVars: boolean, depth = 0): void {
+  if (depth >= MAX_AST_DEPTH) return
+  if (typeof ast === 'string') {
+    if (!ast.startsWith(':') && (!skipPatternVars || !ast.startsWith('?'))) {
+      into.add(ast)
+    }
+    return
+  }
+  if (!isList(ast)) return
+  for (const child of ast) collectSymbols(child, into, skipPatternVars, depth + 1)
+}
+
+function astToTree(
+  ast: Ast,
+  entry: string,
+  spans: ReadonlyMap<string, Span> | undefined,
+  path: string,
+  depth = 0,
+): ConcreteTree {
+  if (depth >= MAX_AST_DEPTH) {
+    throw new MacroError('MACRO_AST_DEPTH', `AST exceeded maximum depth ${MAX_AST_DEPTH}.`)
+  }
   const span = spans?.get(path)
   const origin: NodeOrigin = span
     ? { entry, sourcePath: path, span, role: 'direct', via: [] }
@@ -427,7 +454,7 @@ function astToTree(ast: Ast, entry: string, spans: ReadonlyMap<string, Span> | u
   if (!isList(ast)) return { kind: 'atom', value: ast, origin, active: EMPTY_ACTIVE }
   return {
     kind: 'list',
-    items: ast.map((child, i) => astToTree(child, entry, spans, path + '/' + i)),
+    items: ast.map((child, i) => astToTree(child, entry, spans, path + '/' + i, depth + 1)),
     origin,
     active: EMPTY_ACTIVE,
   }
@@ -549,6 +576,8 @@ function markOrigin(origin: NodeOrigin, extraVia: readonly string[], asArgument:
     : { entry: origin.entry, sourcePath: origin.sourcePath, role, via }
 }
 
+const MAX_INSTANTIATED_NODES = MAX_EXPANDED_NODES * 8
+
 function instantiateTemplate(
   def: MacroDef,
   bindings: Bindings,
@@ -556,13 +585,28 @@ function instantiateTemplate(
   templateActive: ReadonlySet<string>,
   via: readonly string[],
   macroSpans: ReadonlyMap<string, Span> | undefined,
+  avoid: Set<string>,
+  work: { instantiated: number },
 ): Tree {
   const localCounts = new Map<string, number>()
+  let stepNodes = 0
+
+  function countInstantiated(): void {
+    if (++stepNodes > MAX_EXPANDED_NODES || ++work.instantiated > MAX_INSTANTIATED_NODES) {
+      throw new MacroError('MACRO_NODES', `Macro expansion exceeded ${MAX_EXPANDED_NODES} AST nodes.`, def.name)
+    }
+  }
 
   function nextHygienicName(local: string): string {
-    const count = (localCounts.get(local) ?? 0) + 1
+    let count = (localCounts.get(local) ?? 0) + 1
+    let candidate = count === 1 ? `${local}$m${stepId}` : `${local}$m${stepId}_${count}`
+    while (avoid.has(candidate)) {
+      count++
+      candidate = `${local}$m${stepId}_${count}`
+    }
     localCounts.set(local, count)
-    return count === 1 ? `${local}$m${stepId}` : `${local}$m${stepId}_${count}`
+    avoid.add(candidate)
+    return candidate
   }
 
   function templateOrigin(path: string): NodeOrigin {
@@ -573,6 +617,7 @@ function instantiateTemplate(
   }
 
   function build(node: Ast, path: string, renames: ReadonlyMap<string, string>): Tree {
+    countInstantiated()
     if (typeof node === 'string') {
       if (node.startsWith('?')) {
         const match = SINGLE_VAR.exec(node)
@@ -592,6 +637,7 @@ function instantiateTemplate(
       return { kind: 'atom', value: node, origin: templateOrigin(path), active: templateActive }
     }
     if (node[0] === 'let' && node.length === 3 && isList(node[1]!)) {
+      countInstantiated()
       const letHead: ConcreteTree = {
         kind: 'atom',
         value: 'let',
@@ -602,6 +648,7 @@ function instantiateTemplate(
       const pairTrees: ConcreteTree[] = []
       const rawBindings = node[1]!
       for (let i = 0; i < rawBindings.length; i++) {
+        countInstantiated()
         const pair = rawBindings[i] as readonly Ast[]
         const varName = pair[0] as string
         const exprNode = pair[1]!
@@ -643,6 +690,7 @@ function instantiateTemplate(
         const restMatch = REST_VAR.exec(child)
         if (restMatch) {
           for (const elem of bindings.rests.get(restMatch[1]!)!) {
+            countInstantiated()
             items.push({ kind: 'splice', node: elem, macro: def.name })
           }
           continue
@@ -684,6 +732,9 @@ function reduceLetTree(root: FinalTree): { tree: FinalTree; nodes: number } {
   }
 
   function subst(tree: FinalTree, env: ReadonlyMap<string, FinalTree>, depth: number): FinalTree {
+    if (depth >= MAX_AST_DEPTH) {
+      throw new MacroError('MACRO_AST_DEPTH', `Expanded AST exceeded depth ${MAX_AST_DEPTH} during let reduction.`)
+    }
     if (tree.kind === 'atom') {
       if (typeof tree.value === 'string' && !tree.value.startsWith(':') && env.has(tree.value)) {
         return cloneWithBudget(env.get(tree.value)!, depth)
@@ -715,9 +766,9 @@ function reduceLetTree(root: FinalTree): { tree: FinalTree; nodes: number } {
         }
         seen.add(varName)
         // Evaluate each RHS in the enclosing `env` (parallel lexical `let`).
-        nextEnv.set(varName, subst(pair.items[1]!, env, depth))
+        nextEnv.set(varName, subst(pair.items[1]!, env, depth + 1))
       }
-      return subst(tree.items[2]!, nextEnv, depth)
+      return subst(tree.items[2]!, nextEnv, depth + 1)
     }
     countNode(depth)
     return {
@@ -784,9 +835,6 @@ export function expandMacros(ast: Ast, options: ExpandMacroOptions): ExpandMacro
     return { ast: out, provenance, steps: 0, nodes, macrosUsed: [] }
   }
 
-  let steps = 0
-  let expandedNodes = 0
-  const macrosUsed = new Set<string>()
   const defCache = new Map<string, MacroDef | null>()
 
   function lookupMacro(name: string): MacroDef | undefined {
@@ -803,188 +851,308 @@ export function expandMacros(ast: Ast, options: ExpandMacroOptions): ExpandMacro
     return def
   }
 
-  function copyData(tree: Tree, astDepth: number, inheritedVia: readonly string[], asArgument: boolean): FinalTree {
-    if (tree.kind === 'splice') {
-      return copyData(tree.node, astDepth, [tree.macro, ...inheritedVia], true)
-    }
-    if (astDepth >= MAX_AST_DEPTH) {
-      throw new MacroError('MACRO_AST_DEPTH', `Expanded AST exceeded maximum depth ${MAX_AST_DEPTH}.`)
-    }
-    if (++expandedNodes > MAX_EXPANDED_NODES) {
-      throw new MacroError('MACRO_NODES', `Macro expansion exceeded ${MAX_EXPANDED_NODES} AST nodes.`)
-    }
-    const origin = markOrigin(tree.origin, inheritedVia, asArgument)
-    if (tree.kind === 'atom') return { kind: 'atom', value: tree.value, origin }
-    return {
-      kind: 'list',
-      items: tree.items.map((c) => copyData(c, astDepth + 1, inheritedVia, asArgument)),
-      origin,
-    }
+  function wordBodyOf(name: string): Ast | undefined {
+    if (!IDENTIFIER.test(name) || isReservedMacroName(name)) return undefined
+    const raw = options.lookup('words/' + name)
+    if (!raw || !isList(raw) || raw[0] !== 'define' || raw.length < 3) return undefined
+    return raw[raw.length - 1]
   }
 
-  function expand(
-    tree: Tree,
-    macroDepth: number,
-    astDepth: number,
-    inheritedVia: readonly string[],
-    asArgument: boolean,
-  ): FinalTree {
-    if (tree.kind === 'splice') {
-      return expand(tree.node, macroDepth, astDepth, [tree.macro, ...inheritedVia], true)
+  function checkWordMacroCycle(
+    wordName: string,
+    activeMacros: ReadonlySet<string>,
+    activeWords: ReadonlySet<string>,
+  ): void {
+    const visitedWords = new Set<string>()
+    const visitedMacros = new Set<string>()
+
+    function walk(node: Ast, depth: number): void {
+      if (depth >= MAX_AST_DEPTH || !isList(node)) return
+      const head = node[0]
+      if (typeof head === 'string') {
+        if (activeMacros.has(head)) {
+          throw new MacroError(
+            'MACRO_CYCLE',
+            `Macro/word cycle detected through "${head}" and "words/${wordName}".`,
+            head,
+          )
+        }
+        if (activeWords.has(head)) {
+          throw new MacroError('MACRO_CYCLE', `Macro/word cycle detected through "words/${head}".`)
+        }
+        const m = lookupMacro(head)
+        if (m && !visitedMacros.has(head)) {
+          visitedMacros.add(head)
+          walk(m.template, depth + 1)
+        } else if (!visitedWords.has(head)) {
+          const wBody = wordBodyOf(head)
+          if (wBody !== undefined) {
+            visitedWords.add(head)
+            walk(wBody, depth + 1)
+          }
+        }
+      }
+      for (let i = 1; i < node.length; i++) walk(node[i]!, depth + 1)
     }
-    if (astDepth >= MAX_AST_DEPTH) {
-      throw new MacroError('MACRO_AST_DEPTH', `Expanded AST exceeded maximum depth ${MAX_AST_DEPTH}.`)
-    }
-    if (tree.kind === 'atom') {
+
+    visitedWords.add(wordName)
+    const body = wordBodyOf(wordName)
+    if (body !== undefined) walk(body, 0)
+  }
+
+  const rootWords: ReadonlySet<string> = entry.startsWith('words/')
+    ? new Set([entry.slice('words/'.length)])
+    : EMPTY_ACTIVE
+
+  class HygieneRetry extends Error {}
+
+  const baseAvoid = new Set<string>()
+  collectSymbols(ast, baseAvoid, false)
+
+  let steps = 0
+  let macrosUsed = new Set<string>()
+
+  function runAttempt(): FinalTree {
+    steps = 0
+    let expandedNodes = 0
+    const work = { instantiated: 0 }
+    macrosUsed = new Set<string>()
+    const avoid = new Set(baseAvoid)
+
+    function copyData(tree: Tree, astDepth: number, inheritedVia: readonly string[], asArgument: boolean): FinalTree {
+      if (tree.kind === 'splice') {
+        return copyData(tree.node, astDepth, [tree.macro, ...inheritedVia], true)
+      }
+      if (astDepth >= MAX_AST_DEPTH) {
+        throw new MacroError('MACRO_AST_DEPTH', `Expanded AST exceeded maximum depth ${MAX_AST_DEPTH}.`)
+      }
       if (++expandedNodes > MAX_EXPANDED_NODES) {
         throw new MacroError('MACRO_NODES', `Macro expansion exceeded ${MAX_EXPANDED_NODES} AST nodes.`)
       }
+      const origin = markOrigin(tree.origin, inheritedVia, asArgument)
+      if (tree.kind === 'atom') return { kind: 'atom', value: tree.value, origin }
       return {
-        kind: 'atom',
-        value: tree.value,
+        kind: 'list',
+        items: tree.items.map((c) => copyData(c, astDepth + 1, inheritedVia, asArgument)),
+        origin,
+      }
+    }
+
+    function expand(
+      tree: Tree,
+      macroDepth: number,
+      astDepth: number,
+      inheritedVia: readonly string[],
+      asArgument: boolean,
+      enclosingBinders: ReadonlySet<string>,
+    ): FinalTree {
+      if (tree.kind === 'splice') {
+        return expand(tree.node, macroDepth, astDepth, [tree.macro, ...inheritedVia], true, enclosingBinders)
+      }
+      if (astDepth >= MAX_AST_DEPTH) {
+        throw new MacroError('MACRO_AST_DEPTH', `Expanded AST exceeded maximum depth ${MAX_AST_DEPTH}.`)
+      }
+      if (tree.kind === 'atom') {
+        if (++expandedNodes > MAX_EXPANDED_NODES) {
+          throw new MacroError('MACRO_NODES', `Macro expansion exceeded ${MAX_EXPANDED_NODES} AST nodes.`)
+        }
+        return {
+          kind: 'atom',
+          value: tree.value,
+          origin: markOrigin(tree.origin, inheritedVia, asArgument),
+        }
+      }
+
+      const rawHead = tree.items[0]
+      const unwrappedHead = rawHead ? unwrapSplice(rawHead) : undefined
+      const head = unwrappedHead?.concrete
+
+      // Preserve `(let ((v expr) ...) body)` binders; expand only binding RHS expressions and body.
+      if (head?.kind === 'atom' && head.value === 'let' && tree.items.length === 3) {
+        const rawBindings = unwrapSplice(tree.items[1]!).concrete
+        if (rawBindings.kind === 'list') {
+          if ((expandedNodes += 3) > MAX_EXPANDED_NODES) {
+            throw new MacroError('MACRO_NODES', `Macro expansion exceeded ${MAX_EXPANDED_NODES} AST nodes.`)
+          }
+          const headVia = [...(unwrappedHead?.macros ?? []), ...inheritedVia]
+          const nextHead: FinalTree = {
+            kind: 'atom',
+            value: 'let',
+            origin: markOrigin(head.origin, headVia, asArgument || (unwrappedHead?.macros.length ?? 0) > 0),
+          }
+          const pairs: FinalTree[] = []
+          let nextEnclosingBinders: Set<string> | undefined
+          for (const rawPair of rawBindings.items) {
+            const unwrappedPair = unwrapSplice(rawPair)
+            const pair = unwrappedPair.concrete
+            if (pair.kind !== 'list' || pair.items.length !== 2) {
+              throw new MacroError('MACRO_FORM', 'Each (let ...) binding must be (name expr).')
+            }
+            const unwrappedVar = unwrapSplice(pair.items[0]!)
+            const binder = unwrappedVar.concrete
+            if (binder.kind !== 'atom' || typeof binder.value !== 'string' || binder.value.startsWith(':')) {
+              throw new MacroError('MACRO_FORM', 'Each (let ...) binding must start with an identifier name.')
+            }
+            if ((expandedNodes += 2) > MAX_EXPANDED_NODES) {
+              throw new MacroError('MACRO_NODES', `Macro expansion exceeded ${MAX_EXPANDED_NODES} AST nodes.`)
+            }
+            if (binder.origin.role === 'template') {
+              nextEnclosingBinders ??= new Set(enclosingBinders)
+              nextEnclosingBinders.add(binder.value)
+            }
+            const pairVia = [...unwrappedPair.macros, ...inheritedVia]
+            const varVia = [...unwrappedVar.macros, ...pairVia]
+            const rhs = expand(
+              pair.items[1]!,
+              macroDepth,
+              astDepth + 3,
+              pairVia,
+              asArgument || unwrappedPair.macros.length > 0,
+              enclosingBinders,
+            )
+            pairs.push({
+              kind: 'list',
+              items: [
+                {
+                  kind: 'atom',
+                  value: binder.value,
+                  origin: markOrigin(binder.origin, varVia, asArgument || varVia.length > inheritedVia.length),
+                },
+                rhs,
+              ],
+              origin: markOrigin(pair.origin, pairVia, asArgument || unwrappedPair.macros.length > 0),
+            })
+          }
+          const bindingsList: FinalTree = {
+            kind: 'list',
+            items: pairs,
+            origin: markOrigin(rawBindings.origin, inheritedVia, asArgument),
+          }
+          const body = expand(
+            tree.items[2]!,
+            macroDepth,
+            astDepth + 1,
+            inheritedVia,
+            asArgument,
+            nextEnclosingBinders ?? enclosingBinders,
+          )
+          return {
+            kind: 'list',
+            items: [nextHead, bindingsList, body],
+            origin: markOrigin(tree.origin, inheritedVia, asArgument),
+          }
+        }
+      }
+
+      // Macro invocation check.
+      if (head?.kind === 'atom' && typeof head.value === 'string') {
+        const def = lookupMacro(head.value)
+        if (def) {
+          if (tree.active.has(def.name) || head.active.has(def.name)) {
+            throw new MacroError('MACRO_CYCLE', `Macro cycle detected through "${def.name}".`, def.name)
+          }
+          if (macroDepth >= MAX_MACRO_DEPTH) {
+            throw new MacroError(
+              'MACRO_DEPTH',
+              `Macro expansion exceeded maximum nesting depth ${MAX_MACRO_DEPTH} at "${def.name}".`,
+              def.name,
+            )
+          }
+          if (++steps > MAX_MACRO_STEPS) {
+            throw new MacroError(
+              'MACRO_STEPS',
+              `Macro expansion exceeded ${MAX_MACRO_STEPS} steps at "${def.name}".`,
+              def.name,
+            )
+          }
+          const stepId = steps
+          macrosUsed.add(def.name)
+
+          const templateSymbols = new Set<string>()
+          collectSymbols(def.template, templateSymbols, true)
+          if (enclosingBinders.size > 0) {
+            let collided = false
+            for (const sym of templateSymbols) {
+              if (enclosingBinders.has(sym)) {
+                baseAvoid.add(sym)
+                collided = true
+              }
+            }
+            if (collided) throw new HygieneRetry()
+          }
+          for (const sym of templateSymbols) avoid.add(sym)
+
+          const rawArgs = inheritedVia.length
+            ? tree.items.slice(1).map((a) => wrapSplice(a, inheritedVia))
+            : tree.items.slice(1)
+
+          const bindings: Bindings = { singles: new Map(), rests: new Map() }
+          matchPattern(def.pattern, rawArgs, bindings, def.name)
+
+          const templateActive = new Set(tree.active)
+          for (const name of head.active) templateActive.add(name)
+          templateActive.add(def.name)
+
+          const callVia = [...tree.origin.via, ...inheritedVia, def.name]
+          const instantiated = instantiateTemplate(
+            def,
+            bindings,
+            stepId,
+            templateActive,
+            callVia,
+            options.macroSpans?.(def.entry),
+            avoid,
+            work,
+          )
+          return expand(instantiated, macroDepth + 1, astDepth, [], false, enclosingBinders)
+        }
+
+        // Cross-recursion check between active macros and `words/*` definitions.
+        if ((tree.active.size > 0 || head.active.size > 0) && wordBodyOf(head.value) !== undefined) {
+          if (rootWords.has(head.value)) {
+            throw new MacroError('MACRO_CYCLE', `Macro/word cycle detected through "words/${head.value}".`)
+          }
+          const activeMacros = new Set(tree.active)
+          for (const name of head.active) activeMacros.add(name)
+          checkWordMacroCycle(head.value, activeMacros, rootWords)
+        }
+      }
+
+      // Regular list: count this list node and expand children.
+      if (++expandedNodes > MAX_EXPANDED_NODES) {
+        throw new MacroError('MACRO_NODES', `Macro expansion exceeded ${MAX_EXPANDED_NODES} AST nodes.`)
+      }
+      const nextItems: FinalTree[] = []
+      for (let i = 0; i < tree.items.length; i++) {
+        const child = tree.items[i]!
+        const prev = i > 0 ? unwrapSplice(tree.items[i - 1]!).concrete : undefined
+        // `:in (peak)` names song sections, never macro invocations.
+        if (prev?.kind === 'atom' && prev.value === ':in') {
+          nextItems.push(copyData(child, astDepth + 1, inheritedVia, asArgument))
+        } else {
+          nextItems.push(expand(child, macroDepth, astDepth + 1, inheritedVia, asArgument, enclosingBinders))
+        }
+      }
+      return {
+        kind: 'list',
+        items: nextItems,
         origin: markOrigin(tree.origin, inheritedVia, asArgument),
       }
     }
 
-    const rawHead = tree.items[0]
-    const unwrappedHead = rawHead ? unwrapSplice(rawHead) : undefined
-    const head = unwrappedHead?.concrete
-
-    // Preserve `(let ((v expr) ...) body)` binders; expand only binding RHS expressions and body.
-    if (head?.kind === 'atom' && head.value === 'let' && tree.items.length === 3) {
-      const rawBindings = unwrapSplice(tree.items[1]!).concrete
-      if (rawBindings.kind === 'list') {
-        if ((expandedNodes += 3) > MAX_EXPANDED_NODES) {
-          throw new MacroError('MACRO_NODES', `Macro expansion exceeded ${MAX_EXPANDED_NODES} AST nodes.`)
-        }
-        const headVia = [...(unwrappedHead?.macros ?? []), ...inheritedVia]
-        const nextHead: FinalTree = {
-          kind: 'atom',
-          value: 'let',
-          origin: markOrigin(head.origin, headVia, asArgument || (unwrappedHead?.macros.length ?? 0) > 0),
-        }
-        const pairs: FinalTree[] = []
-        for (const rawPair of rawBindings.items) {
-          const unwrappedPair = unwrapSplice(rawPair)
-          const pair = unwrappedPair.concrete
-          if (pair.kind !== 'list' || pair.items.length !== 2) {
-            throw new MacroError('MACRO_FORM', 'Each (let ...) binding must be (name expr).')
-          }
-          const unwrappedVar = unwrapSplice(pair.items[0]!)
-          const binder = unwrappedVar.concrete
-          if (binder.kind !== 'atom' || typeof binder.value !== 'string' || binder.value.startsWith(':')) {
-            throw new MacroError('MACRO_FORM', 'Each (let ...) binding must start with an identifier name.')
-          }
-          if ((expandedNodes += 2) > MAX_EXPANDED_NODES) {
-            throw new MacroError('MACRO_NODES', `Macro expansion exceeded ${MAX_EXPANDED_NODES} AST nodes.`)
-          }
-          const pairVia = [...unwrappedPair.macros, ...inheritedVia]
-          const varVia = [...unwrappedVar.macros, ...pairVia]
-          const rhs = expand(
-            pair.items[1]!,
-            macroDepth,
-            astDepth + 3,
-            pairVia,
-            asArgument || unwrappedPair.macros.length > 0,
-          )
-          pairs.push({
-            kind: 'list',
-            items: [
-              {
-                kind: 'atom',
-                value: binder.value,
-                origin: markOrigin(binder.origin, varVia, asArgument || varVia.length > inheritedVia.length),
-              },
-              rhs,
-            ],
-            origin: markOrigin(pair.origin, pairVia, asArgument || unwrappedPair.macros.length > 0),
-          })
-        }
-        const bindingsList: FinalTree = {
-          kind: 'list',
-          items: pairs,
-          origin: markOrigin(rawBindings.origin, inheritedVia, asArgument),
-        }
-        const body = expand(tree.items[2]!, macroDepth, astDepth + 1, inheritedVia, asArgument)
-        return {
-          kind: 'list',
-          items: [nextHead, bindingsList, body],
-          origin: markOrigin(tree.origin, inheritedVia, asArgument),
-        }
-      }
-    }
-
-    // Macro invocation check.
-    if (head?.kind === 'atom' && typeof head.value === 'string') {
-      const def = lookupMacro(head.value)
-      if (def) {
-        if (tree.active.has(def.name) || head.active.has(def.name)) {
-          throw new MacroError('MACRO_CYCLE', `Macro cycle detected through "${def.name}".`, def.name)
-        }
-        if (macroDepth >= MAX_MACRO_DEPTH) {
-          throw new MacroError(
-            'MACRO_DEPTH',
-            `Macro expansion exceeded maximum nesting depth ${MAX_MACRO_DEPTH} at "${def.name}".`,
-            def.name,
-          )
-        }
-        if (++steps > MAX_MACRO_STEPS) {
-          throw new MacroError(
-            'MACRO_STEPS',
-            `Macro expansion exceeded ${MAX_MACRO_STEPS} steps at "${def.name}".`,
-            def.name,
-          )
-        }
-        const stepId = steps
-        macrosUsed.add(def.name)
-
-        const rawArgs = inheritedVia.length
-          ? tree.items.slice(1).map((a) => wrapSplice(a, inheritedVia))
-          : tree.items.slice(1)
-
-        const bindings: Bindings = { singles: new Map(), rests: new Map() }
-        matchPattern(def.pattern, rawArgs, bindings, def.name)
-
-        const templateActive = new Set(tree.active)
-        for (const name of head.active) templateActive.add(name)
-        templateActive.add(def.name)
-
-        const callVia = [...tree.origin.via, ...inheritedVia, def.name]
-        const instantiated = instantiateTemplate(
-          def,
-          bindings,
-          stepId,
-          templateActive,
-          callVia,
-          options.macroSpans?.(def.entry),
-        )
-        return expand(instantiated, macroDepth + 1, astDepth, [], false)
-      }
-    }
-
-    // Regular list: count this list node and expand children.
-    if (++expandedNodes > MAX_EXPANDED_NODES) {
-      throw new MacroError('MACRO_NODES', `Macro expansion exceeded ${MAX_EXPANDED_NODES} AST nodes.`)
-    }
-    const nextItems: FinalTree[] = []
-    for (let i = 0; i < tree.items.length; i++) {
-      const child = tree.items[i]!
-      const prev = i > 0 ? unwrapSplice(tree.items[i - 1]!).concrete : undefined
-      // `:in (peak)` names song sections, never macro invocations.
-      if (prev?.kind === 'atom' && prev.value === ':in') {
-        nextItems.push(copyData(child, astDepth + 1, inheritedVia, asArgument))
-      } else {
-        nextItems.push(expand(child, macroDepth, astDepth + 1, inheritedVia, asArgument))
-      }
-    }
-    return {
-      kind: 'list',
-      items: nextItems,
-      origin: markOrigin(tree.origin, inheritedVia, asArgument),
-    }
+    return expand(rootTree, 0, 0, [], false, EMPTY_ACTIVE)
   }
 
-  let finalTree = expand(rootTree, 0, 0, [], false)
+  let finalTree!: FinalTree
+  for (let attempt = 0; attempt < 32; attempt++) {
+    try {
+      finalTree = runAttempt()
+      break
+    } catch (err) {
+      if (err instanceof HygieneRetry && attempt < 31) continue
+      throw err
+    }
+  }
   if (options.reduceLet) {
     finalTree = reduceLetTree(finalTree).tree
   }

@@ -71,8 +71,9 @@ export function usage(texts: Readonly<Record<string, string>>, media: Iterable<{
 
   const lookup = (name: string) => forms.get(name)
   for (const [name, form] of forms) {
+    if (name.startsWith('macros/')) continue
     visit(form, name)
-    if (hasMacros && !name.startsWith('macros/')) {
+    if (hasMacros) {
       try {
         const expanded = expandMacros(form, { lookup, entry: name, reduceLet: true })
         if (expanded.steps > 0) visit(expanded.ast, name)

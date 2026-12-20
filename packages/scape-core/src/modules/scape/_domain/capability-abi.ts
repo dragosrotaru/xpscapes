@@ -506,10 +506,20 @@ export function validateCapabilityContract(raw: unknown): CapabilityContract {
   }
   const seenKeys = new Set<string>()
   const positional: ParamContract[] = []
+  let seenOptionalPositional = false
   for (let i = 0; i < raw.syntax.positional.length; i++) {
     const param = validateParam(raw.syntax.positional[i], `syntax.positional[${i}]`)
     if (seenKeys.has(param.key)) {
       throw new CapabilityContractError(`Duplicate positional parameter key "${param.key}".`)
+    }
+    if (param.required) {
+      if (seenOptionalPositional) {
+        throw new CapabilityContractError(
+          `Required positional parameter "${param.key}" cannot follow an optional positional parameter.`,
+        )
+      }
+    } else {
+      seenOptionalPositional = true
     }
     seenKeys.add(param.key)
     positional.push(param)
@@ -661,6 +671,14 @@ export function validateCapabilityInvocation(
   for (let i = 0; i < Math.min(args.plain.length, contract.syntax.positional.length); i++) {
     const checked = checkParamValue(contract.syntax.positional[i]!, args.plain[i]!)
     if (!checked.ok) return checked
+  }
+
+  if (contract.syntax.variadic) {
+    const varKind = contract.syntax.variadic.kind
+    for (let i = contract.syntax.positional.length; i < args.plain.length; i++) {
+      const checked = checkParamValue({ key: `arg${i + 1}`, kind: varKind }, args.plain[i]!)
+      if (!checked.ok) return checked
+    }
   }
 
   return { ok: true }

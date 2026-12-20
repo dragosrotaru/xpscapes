@@ -3,6 +3,18 @@
 This guide explains hygienic bounded macros and optional type checking for Pal language 2.
 Both features preserve `closure2:` compatibility with `RULES = 1`.
 
+## Compatibility with older players
+
+Pal language 2 grew with two additions: hygienic macros (`macros/*`) and optional `;@type` comment pragmas.
+Each addition has different behavior in an older Pal 2 player.
+
+- **Macros (`lang/macro@1`):** A Scape that uses macros does not play in an older player that lacks `lang/macro@1` support.
+  Declare `lang/macro@1` in both `:used` and `:requires` in `scape.pal`.
+  This declaration makes an older player refuse the Scape with a clear missing-capability message instead of an unknown-form error.
+- **Type pragmas (`;@type`):** A Scape that uses `;@type` comments stays readable and plays in older Pal 2 players.
+  The Pal parser strips `;` comments before evaluation, so `;@type` lines stay outside `closure2:`.
+  Older players play the Scape normally, but they do not run the optional type checks.
+
 ## Hygienic bounded macros
 
 A macro transforms a Pal AST before evaluation, inspection, or compilation.
@@ -58,7 +70,7 @@ When a macro template contains `(let ((v expr) ...) body)`:
 3. If the same template shadows `v` in a nested `let`, the expander appends `_2`, `_3`, and so on.
 4. Caller arguments keep their own lexical names and never bind to template locals.
 
-Because `$` is valid in Pal symbols and invalid in authored identifiers, `<v>$m<stepId>` cannot collide with authored names.
+If `<v>$m<stepId>` already appears in the caller expression or template, the expander skips colliding names deterministically (`_2`, `_3`, and so on).
 
 Two execution modes handle hygienic `let` forms:
 

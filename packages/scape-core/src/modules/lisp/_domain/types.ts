@@ -1,6 +1,6 @@
 import { LAYERS, VOICES } from '@xpscapes/plugins'
 import { expandMacros } from './macros.ts'
-import { CONSTANTS, OPS, PLACES, SIGNALS } from './ops.ts'
+import { CONSTANTS, OPS, PLACES, SIGNALS, table } from './ops.ts'
 import { isList, isText, parse, type Ast, type Span } from './parse.ts'
 
 /**
@@ -164,8 +164,10 @@ export function unitsCompatible(actual: Unit | undefined, expected: Unit | undef
   return false
 }
 
+const MAX_PRAGMA_LENGTH = 512
+
 const RANGE_TOKEN =
-  /^\[\s*(-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*\.\.\s*(-?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*\]$/
+  /^\[\s*(-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*\.\.\s*(-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*\]$/
 
 function tokenizePragmaBody(body: string): string[] | null {
   const tokens: string[] = []
@@ -266,6 +268,16 @@ export function parseTypePragmas(source: string): ParsePragmasResult {
       const end = i
       const raw = source.slice(start, end)
       if (!raw.startsWith(';@type')) continue
+      if (raw.length > MAX_PRAGMA_LENGTH) {
+        diagnostics.push({
+          code: 'PRAGMA_SYNTAX',
+          severity: 'error',
+          message: `Type pragma exceeds maximum length of ${MAX_PRAGMA_LENGTH} characters.`,
+          path: '',
+          span: { start, end },
+        })
+        continue
+      }
 
       const afterTag = raw.slice(';@type'.length)
       if (afterTag.length > 0 && !/^\s/.test(afterTag)) {
@@ -390,7 +402,7 @@ export function parseTypePragmas(source: string): ParsePragmasResult {
       if (bad) continue
 
       const nextOffset = nextCodeOffset(source, end)
-      if (nextOffset >= source.length) {
+      if (nextOffset >= source.length || source[nextOffset] === ')') {
         diagnostics.push({
           code: 'PRAGMA_SYNTAX',
           severity: 'error',
@@ -473,8 +485,8 @@ type SlotContract = {
   readonly softBounds?: Interval
 }
 
-const SYNTH_BLOCK_SLOTS: Readonly<Record<string, Readonly<Record<string, SlotContract>>>> = {
-  osc: {
+const SYNTH_BLOCK_SLOTS: Readonly<Record<string, Readonly<Record<string, SlotContract>>>> = table({
+  osc: table({
     voices: { rate: 'control', unit: 'int', hardBounds: [1, 8] },
     detune: { rate: 'control', unit: '0..1', hardBounds: [0, 1] },
     pitch: { rate: 'control', unit: 'semitones', hardBounds: [-48, 48] },
@@ -482,44 +494,44 @@ const SYNTH_BLOCK_SLOTS: Readonly<Record<string, Readonly<Record<string, SlotCon
     level: { rate: 'control', unit: '0..1', hardBounds: [0, 1] },
     fm: { rate: 'control', unit: 'scalar', hardBounds: [0, 12] },
     ratio: { rate: 'control', unit: 'scalar', hardBounds: [0.125, 16] },
-  },
-  grain: {
+  }),
+  grain: table({
     position: { rate: 'control', unit: '0..1', hardBounds: [0, 1] },
     spread: { rate: 'control', unit: '0..1', hardBounds: [0, 1] },
     size: { rate: 'control', unit: 's', hardBounds: [0.01, 1] },
     density: { rate: 'control', unit: 'Hz', hardBounds: [1, 60] },
-  },
-  env: {
+  }),
+  env: table({
     attack: { rate: 'control', unit: 's', hardBounds: [0, 10] },
     decay: { rate: 'control', unit: 's', hardBounds: [0, 10] },
     sustain: { rate: 'control', unit: '0..1', hardBounds: [0, 1] },
     release: { rate: 'control', unit: 's', hardBounds: [0, 15] },
-  },
-  filter: {
+  }),
+  filter: table({
     cutoff: { rate: 'control', unit: 'Hz', hardBounds: [20, 20000] },
     res: { rate: 'control', unit: '0..1', hardBounds: [0, 1] },
     depth: { rate: 'control', unit: 'scalar', hardBounds: [0, 8] },
     rate: { rate: 'control', unit: 'Hz', hardBounds: [0.01, 30] },
-  },
-  pan: {
+  }),
+  pan: table({
     position: { rate: 'control', unit: '-1..1', hardBounds: [-1, 1] },
     depth: { rate: 'control', unit: '0..1', hardBounds: [0, 1] },
     rate: { rate: 'control', unit: 'Hz', hardBounds: [0.01, 30] },
-  },
-  chorus: {
+  }),
+  chorus: table({
     depth: { rate: 'control', unit: '0..1', hardBounds: [0, 1] },
     rate: { rate: 'control', unit: 'Hz', hardBounds: [0.01, 30] },
-  },
-  tremolo: {
+  }),
+  tremolo: table({
     depth: { rate: 'control', unit: '0..1', hardBounds: [0, 1] },
     rate: { rate: 'control', unit: 'Hz', hardBounds: [0.01, 30] },
-  },
-  drive: {
+  }),
+  drive: table({
     amount: { rate: 'control', unit: '0..1', hardBounds: [0, 1] },
-  },
-}
+  }),
+})
 
-const VOICE_SLOTS: Readonly<Record<string, SlotContract>> = {
+const VOICE_SLOTS: Readonly<Record<string, SlotContract>> = table({
   level: { rate: 'control', unit: '0..1', hardBounds: [0, 1] },
   gain: { rate: 'control', unit: '0..1', hardBounds: [0, 1] },
   pan: { rate: 'control', unit: '-1..1', hardBounds: [-1, 1] },
@@ -539,19 +551,19 @@ const VOICE_SLOTS: Readonly<Record<string, SlotContract>> = {
   pitch: { rate: 'control', unit: 'semitones', hardBounds: [-48, 48] },
   cutoff: { rate: 'control', unit: 'Hz', hardBounds: [20, 20000] },
   bpm: { rate: 'static', unit: 'bpm', hardBounds: [20, 300] },
-}
+})
 
 /** CPU-only picture layer slots that reject GPU pixel positions `x, y, r, a` (matching `compile.ts`). */
-const CPU_LAYER_SLOTS: Readonly<Record<string, Readonly<Record<string, SlotContract>>>> = {
-  video: {
+const CPU_LAYER_SLOTS: Readonly<Record<string, Readonly<Record<string, SlotContract>>>> = table({
+  video: table({
     speed: { rate: 'control', unit: 'scalar' },
-  },
-  model: {
+  }),
+  model: table({
     turn: { rate: 'control', unit: 'rad' },
     tilt: { rate: 'control', unit: 'rad' },
     light: { rate: 'control', unit: 'scalar' },
-  },
-  text: {
+  }),
+  text: table({
     value: { rate: 'control', unit: 'scalar' },
     digits: { rate: 'control', unit: 'int', hardBounds: [0, 4] },
     size: { rate: 'control', unit: '0..1', hardBounds: [0.02, 1] },
@@ -561,10 +573,10 @@ const CPU_LAYER_SLOTS: Readonly<Record<string, Readonly<Record<string, SlotContr
     box: { rate: 'control', unit: '0..1', hardBounds: [0, 1] },
     tint: { rate: 'frame', unit: '0..1' },
     repeat: { rate: 'frame', unit: '0..1' },
-  },
-}
+  }),
+})
 
-const DMX_FIXTURE_SLOTS: Readonly<Record<string, SlotContract>> = {
+const DMX_FIXTURE_SLOTS: Readonly<Record<string, SlotContract>> = table({
   address: { rate: 'static', unit: 'int', hardBounds: [1, 512] },
   universe: { rate: 'static', unit: 'int', hardBounds: [0, 16] },
   fps: { rate: 'static', unit: 'int', hardBounds: [1, 44] },
@@ -578,20 +590,20 @@ const DMX_FIXTURE_SLOTS: Readonly<Record<string, SlotContract>> = {
   'color-ch': { rate: 'static', unit: 'int', hardBounds: [1, 64] },
   'intensity-ch': { rate: 'static', unit: 'int', hardBounds: [1, 64] },
   'min-energy': { rate: 'static', unit: '0..1', hardBounds: [0, 1] },
-}
+})
 
 const DMX_ENUM_KEYS = new Set(['layout', 'master', 'role', 'band', 'source'])
 const DMX_BYTE_LIST_KEYS = new Set(['patterns', 'colors'])
 
 /** Fallback contracts for universal named options when used on standalone or custom forms. */
-const UNIVERSAL_SLOTS: Readonly<Record<string, SlotContract>> = {
+const UNIVERSAL_SLOTS: Readonly<Record<string, SlotContract>> = table({
   cutoff: { rate: 'control', unit: 'Hz', hardBounds: [20, 20000] },
   gain: { rate: 'control', unit: '0..1', hardBounds: [0, 1] },
   bpm: { rate: 'static', unit: 'bpm', hardBounds: [20, 300] },
   address: { rate: 'static', unit: 'int', hardBounds: [1, 512] },
   universe: { rate: 'static', unit: 'int', hardBounds: [0, 16] },
   fps: { rate: 'static', unit: 'int', hardBounds: [1, 44] },
-}
+})
 
 const BOUNDED_UNIT_SIGNALS = new Set([
   'kick',
@@ -1191,8 +1203,9 @@ function checkPalTypesInternal(source: string, options: CheckPalTypesOptions, vi
         return { kind: 'number', ...(unit ? { unit } : {}), rate, ...(interval ? { interval } : {}) }
       }
       case '/': {
-        const a = argTypes[0]!
-        const b = argTypes[1]!
+        const a = argTypes[0]
+        const b = argTypes[1]
+        if (!a || !b) return { kind: 'number', rate }
         const interval = divIntervals(a.interval, b.interval)
         // Dividing identical dimensional units cancels to dimensionless scalar (e.g. `(/ bars length)`).
         let unit: Unit | undefined
@@ -1215,7 +1228,8 @@ function checkPalTypesInternal(source: string, options: CheckPalTypesOptions, vi
         return { kind: 'number', ...(unit ? { unit } : {}), rate, ...(interval ? { interval } : {}) }
       }
       case 'clamp': {
-        const x = argTypes[0]!
+        const x = argTypes[0]
+        if (!x) return { kind: 'number', rate }
         const lo = argTypes[1]?.interval
         const hi = argTypes[2]?.interval
         let interval: Interval | undefined
@@ -1333,8 +1347,9 @@ function checkPalTypesInternal(source: string, options: CheckPalTypesOptions, vi
         return { kind: 'number', rate, ...(interval ? { interval } : {}) }
       }
       case 'if': {
-        const thenT = argTypes[1]!
-        const elseT = argTypes[2]!
+        const thenT = argTypes[1]
+        const elseT = argTypes[2]
+        if (!thenT || !elseT) return { kind: 'number', rate }
         if (thenT.unit && elseT.unit && !unitsCompatible(thenT.unit, elseT.unit)) {
           emit(
             'UNIT_MISMATCH',

@@ -58,7 +58,7 @@ function value(
   if (typeof ast === 'string') {
     const local = locals?.get(ast)
     if (local !== undefined) return local
-    const signal = scope.signals[ast]
+    const signal = Object.hasOwn(scope.signals, ast) ? scope.signals[ast] : undefined
     if (typeof signal === 'number') return signal
     const constant = CONSTANTS[ast]
     if (constant !== undefined) return constant
@@ -98,12 +98,12 @@ function value(
   }
   const op = OPS[head]
   if (!op) {
-    const expanded = expandWord(ast, scope.lookup)
-    if (expanded !== undefined) return value(expanded, scope, depth + 1, work, known, locals)
     if (scope.lookup('macros/' + head) !== undefined) {
       const macroExpanded = expandMacros(ast, { lookup: scope.lookup })
-      return value(macroExpanded.ast, scope, depth + 1, work, known, locals)
+      if (macroExpanded.steps > 0) return value(macroExpanded.ast, scope, depth + 1, work, known, locals)
     }
+    const expanded = expandWord(ast, scope.lookup)
+    if (expanded !== undefined) return value(expanded, scope, depth + 1, work, known, locals)
     throw new LispError(`"${head}" is not a number function.`)
   }
   if (rest.length < op.min || rest.length > op.max) throw new LispError(`"${head}" has the wrong number of arguments.`)
@@ -130,6 +130,10 @@ export function patternValue(ast: Ast, index: number, scope: Scope, depth = 0, w
     const other = scope.lookup(ast)
     if (other === undefined) throw new LispError(`"${ast}" is not a known word.`)
     return patternValue(other, index, scope, depth + 1, work)
+  }
+  if (isList(ast) && typeof ast[0] === 'string' && scope.lookup('macros/' + ast[0]) !== undefined) {
+    const macroExpanded = expandMacros(ast, { lookup: scope.lookup })
+    if (macroExpanded.steps > 0) return patternValue(macroExpanded.ast, index, scope, depth + 1, work)
   }
   if (isList(ast) && (ast.length === 0 || isRow(ast))) {
     if (ast.length === 0) return REST

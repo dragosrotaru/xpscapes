@@ -295,8 +295,10 @@ export function measureAudio(
 /** Deterministic 64-bit seed derived from note identity and schedule time (zero `Math.random()`). */
 function deriveNoteSeed(midi: number, time: number, instrumentName: string): bigint {
   let hash = RINGS_DEFAULT_SEED
-  const midiBits = BigInt(Math.round(finite(midi, 60) * 1000)) & MASK64
-  const timeBits = BigInt(Math.round(Math.max(0, finite(time, 0)) * 1000)) & MASK64
+  const safeMidi = clamp(finite(midi, 60), -1_000, 1_000)
+  const safeTime = clamp(finite(time, 0), 0, 1_000_000_000)
+  const midiBits = BigInt(Math.round(safeMidi * 1000)) & MASK64
+  const timeBits = BigInt(Math.round(safeTime * 1000)) & MASK64
   hash = ((hash ^ midiBits) * SPLITMIX_MUL1) & MASK64
   hash = ((hash ^ timeBits) * SPLITMIX_MUL2) & MASK64
   for (let i = 0; i < instrumentName.length; i++) {

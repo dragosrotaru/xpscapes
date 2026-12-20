@@ -101,3 +101,36 @@ describe('compilePicture optional :used capability fallback semantics', () => {
     expect(() => compilePicture(parse('(hologram :depth 2)'), EMPTY_SCAPE, [], [])).toThrow(LispError)
   })
 })
+
+describe('compilePicture and compilePictureGlsl macro expansion parity', () => {
+  it('expands hygienic macros identically to direct forms in both WGSL and GLSL', () => {
+    const macroEntries: Record<string, string> = {
+      'macros/pulse-rings':
+        '(macro (pulse-rings ?glow :speed ?s) (let ((g (clamp ?glow 0 1))) (rings :glow g :speed (* ?s (+ 1 (* 0.5 kick))))))',
+      'control/bright': '0.7',
+    }
+    const forms = new Map(Object.entries(macroEntries).map(([k, v]) => [k, parse(v)]))
+    const scape: Scape = {
+      lookup: (name) => forms.get(name),
+      isImage: () => false,
+      isModel: () => false,
+      isVideo: () => false,
+      isWord: () => false,
+    }
+
+    const macroAst = parse('(stack (garden) (pulse-rings control/bright :speed 0.25))')
+    const directAst = parse(
+      '(stack (garden) (rings :glow (clamp control/bright 0 1) :speed (* 0.25 (+ 1 (* 0.5 kick)))))',
+    )
+
+    const wgslMacro = compilePicture(macroAst, scape, [], [])
+    const wgslDirect = compilePicture(directAst, scape, [], [])
+    expect(wgslMacro.wgsl).toBe(wgslDirect.wgsl)
+    expect(wgslMacro.slots).toEqual(wgslDirect.slots)
+
+    const glslMacro = compilePictureGlsl(macroAst, scape, [], [])
+    const glslDirect = compilePictureGlsl(directAst, scape, [], [])
+    expect(glslMacro.glsl).toBe(glslDirect.glsl)
+    expect(glslMacro.slots).toEqual(glslDirect.slots)
+  })
+})
