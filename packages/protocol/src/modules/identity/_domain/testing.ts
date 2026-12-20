@@ -4,7 +4,14 @@
  * Node only. The player never imports this file.
  */
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign, type KeyObject } from 'node:crypto'
-import { armorSignature, MLDSA44_ED25519, XPSCAPES_APPLICATION } from './sshsig.ts'
+import {
+  armorSignature,
+  MLDSA44_ED25519,
+  WEBAUTHN_SK_P256,
+  XPS_MLDSA65_ED25519,
+  XPS_SLHDSA_SHAKE_192S,
+  XPSCAPES_APPLICATION,
+} from './sshsig.ts'
 import { commitment, encodeEntry, KEYLOG_NAMESPACE, type Anchor, type Entry, type Signed } from './keylog.ts'
 import { decodeRecord, recordId } from '../../release/_domain/record.ts'
 
@@ -266,6 +273,213 @@ export async function hybridKey(): Promise<
         str(''),
         str('sha512'),
         str(signature),
+      ])
+      return armorSignature(all)
+    },
+  }
+}
+
+const LABEL_65 = 'COMPSIG-MLDSA65-Ed25519-SHA512'
+const SLHDSA_192S_SPKI_PREFIX = Buffer.from('3040300b060960864801650304031c033100', 'hex')
+
+/**
+ * A hybrid ML-DSA-65 and Ed25519 test key (`xps-mldsa65-ed25519`) made with WebCrypto + Node crypto.
+ * Returns `undefined` if this runtime lacks WebCrypto `ML-DSA-65`.
+ */
+export async function hybrid65Key(): Promise<
+  { publicKey: string; sign: (message: Uint8Array, namespace: string) => Promise<string> } | undefined
+> {
+  let ml: CryptoKeyPair
+  try {
+    ml = (await crypto.subtle.generateKey({ name: 'ML-DSA-65' } as unknown as AlgorithmIdentifier, true, [
+      'sign',
+      'verify',
+    ])) as CryptoKeyPair
+  } catch {
+    return undefined
+  }
+  const mlPublic = Buffer.from(await crypto.subtle.exportKey('raw-public' as 'raw', ml.publicKey))
+  const ed = generateKeyPairSync('ed25519')
+  const edPublic = Buffer.from(ed.publicKey.export({ format: 'jwk' }).x!, 'base64url')
+  const blob = Buffer.concat([str(XPS_MLDSA65_ED25519), str(Buffer.concat([mlPublic, edPublic]))])
+  return {
+    publicKey: XPS_MLDSA65_ED25519 + ' ' + blob.toString('base64'),
+    sign: async (message, namespace) => {
+      const data = Buffer.concat([
+        Buffer.from('SSHSIG'),
+        str(namespace),
+        str(''),
+        str('sha512'),
+        str(sha('sha512', Buffer.from(message))),
+      ])
+      const signed = Buffer.concat([
+        Buffer.from('CompositeAlgorithmSignatures2025'),
+        Buffer.from(LABEL_65),
+        Buffer.from([0]),
+        sha('sha512', data),
+      ])
+      const params = { name: 'ML-DSA-65', context: Buffer.from(LABEL_65) } as unknown as AlgorithmIdentifier
+      const mlSignature = Buffer.from(await crypto.subtle.sign(params, ml.privateKey, signed))
+      const signature = Buffer.concat([
+        str(XPS_MLDSA65_ED25519),
+        str(Buffer.concat([mlSignature, sign(null, signed, ed.privateKey)])),
+      ])
+      const all = Buffer.concat([
+        Buffer.from('SSHSIG'),
+        u32(1),
+        str(blob),
+        str(namespace),
+        str(''),
+        str('sha512'),
+        str(signature),
+      ])
+      return armorSignature(all)
+    },
+  }
+}
+
+/**
+ * A stateless hash-based SLH-DSA-SHAKE-192s test key (`xps-slhdsa-shake-192s`) made with Node `node:crypto`.
+ * Returns `undefined` if this runtime lacks native `slh-dsa-shake-192s`.
+ */
+export function slhDsa192Key():
+  | { publicKey: string; sign: (message: Uint8Array, namespace: string, context?: string) => string }
+  | undefined {
+  let kp: { publicKey: KeyObject; privateKey: KeyObject }
+  try {
+    kp = generateKeyPairSync('slh-dsa-shake-192s' as unknown as 'ed25519')
+  } catch {
+    return undefined
+  }
+  const spki = kp.publicKey.export({ type: 'spki', format: 'der' })
+  if (spki.length !== 66 || !spki.subarray(0, 18).equals(SLHDSA_192S_SPKI_PREFIX)) {
+    throw new Error('Unexpected SLH-DSA-SHAKE-192s SPKI layout.')
+  }
+  const rawPublic = spki.subarray(18)
+  const blob = Buffer.concat([str(XPS_SLHDSA_SHAKE_192S), str(rawPublic)])
+  return {
+    publicKey: XPS_SLHDSA_SHAKE_192S + ' ' + blob.toString('base64'),
+    sign: (message, namespace, context = XPS_SLHDSA_SHAKE_192S) => {
+      const data = Buffer.concat([
+        Buffer.from('SSHSIG'),
+        str(namespace),
+        str(''),
+        str('sha512'),
+        str(sha('sha512', Buffer.from(message))),
+      ])
+      const sig = sign(null, data, {
+        key: kp.privateKey,
+        context: Buffer.from(context),
+      } as unknown as KeyObject)
+      const signature = Buffer.concat([str(XPS_SLHDSA_SHAKE_192S), str(sig)])
+      const all = Buffer.concat([
+        Buffer.from('SSHSIG'),
+        u32(1),
+        str(blob),
+        str(namespace),
+        str(''),
+        str('sha512'),
+        str(signature),
+      ])
+      return armorSignature(all)
+    },
+  }
+}
+
+export type WebAuthnSignOptions = {
+  origin?: string | Uint8Array
+  flags?: number
+  counter?: number
+  extensions?: Uint8Array
+  clientDataJSON?: string | Uint8Array
+  clientDataType?: string
+  clientDataOrigin?: string
+  challenge?: string
+  crossOrigin?: unknown
+  highS?: boolean
+}
+
+function p256BodyHighS(rs: Uint8Array): Buffer {
+  const r = BigInt('0x' + Buffer.from(rs.subarray(0, 32)).toString('hex'))
+  const s = BigInt('0x' + Buffer.from(rs.subarray(32, 64)).toString('hex'))
+  const high = s <= (P256_N - 1n) / 2n ? P256_N - s : s
+  return Buffer.concat([str(mpint(r)), str(mpint(high))])
+}
+
+/**
+ * A narrow WebAuthn P-256 test key (`webauthn-sk-ecdsa-sha2-nistp256@openssh.com`) bound to `rpId`.
+ */
+export function webAuthnKey(rpId = 'localhost'): {
+  publicKey: string
+  rpId: string
+  sign: (message: Uint8Array, namespace: string, options?: WebAuthnSignOptions) => string
+} {
+  const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
+  const jwk = publicKey.export({ format: 'jwk' })
+  const x = Buffer.from(jwk.x!, 'base64url')
+  const y = Buffer.from(jwk.y!, 'base64url')
+  const q = Buffer.concat([Buffer.from([0x04]), x, y])
+  const blob = Buffer.concat([str(WEBAUTHN_SK_P256), str('nistp256'), str(q), str(rpId)])
+  const defaultOrigin = rpId === 'localhost' ? 'http://localhost:43123' : `https://${rpId}`
+  return {
+    publicKey: WEBAUTHN_SK_P256 + ' ' + blob.toString('base64'),
+    rpId,
+    sign: (message, namespace, options = {}) => {
+      const data = Buffer.concat([
+        Buffer.from('SSHSIG'),
+        str(namespace),
+        str(''),
+        str('sha512'),
+        str(sha('sha512', Buffer.from(message))),
+      ])
+      const originValue = options.origin ?? defaultOrigin
+      const originBytes = typeof originValue === 'string' ? Buffer.from(originValue, 'utf8') : Buffer.from(originValue)
+      const extensions = Buffer.from(options.extensions ?? new Uint8Array(0))
+      const flags = options.flags ?? (extensions.length > 0 ? 0x85 : 0x05)
+      const counter = options.counter ?? 1
+      let clientDataBytes: Buffer
+      if (options.clientDataJSON !== undefined) {
+        clientDataBytes =
+          typeof options.clientDataJSON === 'string'
+            ? Buffer.from(options.clientDataJSON, 'utf8')
+            : Buffer.from(options.clientDataJSON)
+      } else {
+        const obj: Record<string, unknown> = {
+          type: options.clientDataType ?? 'webauthn.get',
+          challenge: options.challenge ?? sha('sha256', data).toString('base64url'),
+          origin:
+            options.clientDataOrigin ??
+            (typeof originValue === 'string' ? originValue : Buffer.from(originValue).toString('utf8')),
+        }
+        if (options.crossOrigin !== undefined) obj.crossOrigin = options.crossOrigin
+        clientDataBytes = Buffer.from(JSON.stringify(obj), 'utf8')
+      }
+      const signed = Buffer.concat([
+        sha('sha256', Buffer.from(rpId, 'utf8')),
+        Buffer.from([flags]),
+        u32(counter),
+        extensions,
+        sha('sha256', clientDataBytes),
+      ])
+      const rs = sign('sha256', signed, { key: privateKey, dsaEncoding: 'ieee-p1363' })
+      const ecdsaBody = options.highS ? p256BodyHighS(rs) : p256Body(rs)
+      const inner = Buffer.concat([
+        str(WEBAUTHN_SK_P256),
+        str(ecdsaBody),
+        Buffer.from([flags]),
+        u32(counter),
+        str(originBytes),
+        str(clientDataBytes),
+        str(extensions),
+      ])
+      const all = Buffer.concat([
+        Buffer.from('SSHSIG'),
+        u32(1),
+        str(blob),
+        str(namespace),
+        str(''),
+        str('sha512'),
+        str(inner),
       ])
       return armorSignature(all)
     },

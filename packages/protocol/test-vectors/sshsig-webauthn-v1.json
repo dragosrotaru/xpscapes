@@ -1,0 +1,529 @@
+{
+  "version": 1,
+  "about": "Cross-language conformance vectors for narrow webauthn-sk-ecdsa-sha2-nistp256@openssh.com passkey signatures. Verifiers default allowedWebAuthnRpIds to [] and enforce exact origin-to-rpId matching, flags, bounds, and canonical low-S P-256.",
+  "vectors": [
+    {
+      "name": "webauthn: localhost http with port",
+      "suite": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com",
+      "rpId": "localhost",
+      "allowedWebAuthnRpIds": ["localhost"],
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAAEVAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABIAAAAIDNDBlMphUhQfzO8oS/EBb\nY9BKYfjYZtBxoOOc2gi5H9AAAAIFUg23Y8jbCzC3wCIRDrWsCPVwccpOpwYp+EUWIpiIxe\nBQAAAAcAAAAWaHR0cDovL2xvY2FsaG9zdDo0MzEyMwAAAHN7InR5cGUiOiJ3ZWJhdXRobi\n5nZXQiLCJjaGFsbGVuZ2UiOiJuTjFsSklJQWR2QUJFM3ZTcHVvVVZ5a3J0a0hjR2NwT3Va\naWptZ1RxcEFvIiwib3JpZ2luIjoiaHR0cDovL2xvY2FsaG9zdDo0MzEyMyJ9AAAAAA==\n-----END SSH SIGNATURE-----\n",
+      "flags": 5,
+      "counter": 7
+    },
+    {
+      "name": "webauthn: localhost http synced passkey flags (UP|UV|BE|BS)",
+      "suite": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com",
+      "rpId": "localhost",
+      "allowedWebAuthnRpIds": ["localhost"],
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAAEJAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABIAAAAIA3+xf1rCPG62jnaZqw9Hu\nwlWvNW+8ore2SZaO9fzdHeAAAAIBJGo7lmPCPtUYp0lT1dqzdK8UtpvGWcgPFV1hDAPv0L\nHQAAAAEAAAAQaHR0cDovL2xvY2FsaG9zdAAAAG17InR5cGUiOiJ3ZWJhdXRobi5nZXQiLC\nJjaGFsbGVuZ2UiOiJuTjFsSklJQWR2QUJFM3ZTcHVvVVZ5a3J0a0hjR2NwT3VaaWptZ1Rx\ncEFvIiwib3JpZ2luIjoiaHR0cDovL2xvY2FsaG9zdCJ9AAAAAA==\n-----END SSH SIGNATURE-----\n",
+      "flags": 29,
+      "counter": 1
+    },
+    {
+      "name": "webauthn: https rpId with CBOR extensions (ED=0x80)",
+      "suite": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com",
+      "rpId": "vault.example.com",
+      "allowedWebAuthnRpIds": ["vault.example.com"],
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBKvIA6+sOCU9pAB/hxRaWw2if0t/T2z9D4oUhB693S+NYnqlt7wkZSK8imhBm7pEj7W5BCS6n6n6m/1U/E+2aUcAAAARdmF1bHQuZXhhbXBsZS5jb20=",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAJUAAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEq8gDr6w4JT2kAH+HFFpbDaJ/S39PbP0PihSE\nHr3dL41ieqW3vCRlIryKaEGbukSPtbkEJLqfqfqb/VT8T7ZpRwAAABF2YXVsdC5leGFtcG\nxlLmNvbQAAAA94cHNjYXBlcy10ZXN0QDEAAAAAAAAABnNoYTUxMgAAAR0AAAArd2ViYXV0\naG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQAAAEkAAAAhAMS3G2rHKJ\neLD3Pk8EDjh859/gGZL4Ypoh8XbQfZ18yOAAAAIFwt9266to+E0reHg14+4qvP8meZy4XX\nxDDNxFshY6Z0hQAAACoAAAAZaHR0cHM6Ly92YXVsdC5leGFtcGxlLmNvbQAAAHZ7InR5cG\nUiOiJ3ZWJhdXRobi5nZXQiLCJjaGFsbGVuZ2UiOiJuTjFsSklJQWR2QUJFM3ZTcHVvVVZ5\na3J0a0hjR2NwT3VaaWptZ1RxcEFvIiwib3JpZ2luIjoiaHR0cHM6Ly92YXVsdC5leGFtcG\nxlLmNvbSJ9AAAAAaA=\n-----END SSH SIGNATURE-----\n",
+      "flags": 133,
+      "counter": 42
+    },
+    {
+      "name": "webauthn: https rpId with explicit port and crossOrigin false",
+      "suite": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com",
+      "rpId": "vault.example.com",
+      "allowedWebAuthnRpIds": ["localhost", "vault.example.com"],
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBKvIA6+sOCU9pAB/hxRaWw2if0t/T2z9D4oUhB693S+NYnqlt7wkZSK8imhBm7pEj7W5BCS6n6n6m/1U/E+2aUcAAAARdmF1bHQuZXhhbXBsZS5jb20=",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAJUAAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEq8gDr6w4JT2kAH+HFFpbDaJ/S39PbP0PihSE\nHr3dL41ieqW3vCRlIryKaEGbukSPtbkEJLqfqfqb/VT8T7ZpRwAAABF2YXVsdC5leGFtcG\nxlLmNvbQAAAA94cHNjYXBlcy10ZXN0QDEAAAAAAAAABnNoYTUxMgAAAToAAAArd2ViYXV0\naG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQAAAEkAAAAhANYv02Tpny\ntACkaipPstQ+ZyPhGol0nPHBfgICzJ1NRhAAAAIGvoqw6av7hOswiVf4hOBed0u9UNkHxH\n+yJhTEc04OMrBQAAAAIAAAAeaHR0cHM6Ly92YXVsdC5leGFtcGxlLmNvbTo4NDQzAAAAj3\nsidHlwZSI6IndlYmF1dGhuLmdldCIsImNoYWxsZW5nZSI6Im5OMWxKSUlBZHZBQkUzdlNw\ndW9VVnlrcnRrSGNHY3BPdVppam1nVHFwQW8iLCJvcmlnaW4iOiJodHRwczovL3ZhdWx0Lm\nV4YW1wbGUuY29tOjg0NDMiLCJjcm9zc09yaWdpbiI6ZmFsc2V9AAAAAA==\n-----END SSH SIGNATURE-----\n",
+      "flags": 5,
+      "counter": 2
+    }
+  ],
+  "refusedKeys": [
+    {
+      "name": "compressed P-256 point",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAAAhAh4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJAAAACWxvY2FsaG9zdA==",
+      "reason": "A P-256 key must have its point uncompressed: 65 bytes that start with 0x04."
+    },
+    {
+      "name": "off-curve P-256 point",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+8AAAAJbG9jYWxob3N0",
+      "reason": "The P-256 point is not on the curve."
+    },
+    {
+      "name": "wrong curve nistp384",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAzODQAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "reason": "The key uses a curve that is not allowed."
+    },
+    {
+      "name": "empty rpId",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAA",
+      "reason": "The WebAuthn key has an invalid RP ID."
+    },
+    {
+      "name": "oversized rpId (254 bytes)",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAD+YWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhLmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYmJiYi5jY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2MuZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkZGRkLmVlZWVlZWVlZWU=",
+      "reason": "The WebAuthn key has an invalid RP ID."
+    },
+    {
+      "name": "uppercase rpId",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJTE9DQUxIT1NU",
+      "reason": "The WebAuthn key has an invalid RP ID."
+    },
+    {
+      "name": "rpId with whitespace",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAKbG9jYWwgaG9zdA==",
+      "reason": "The WebAuthn key has an invalid RP ID."
+    },
+    {
+      "name": "rpId with control byte",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAKbG9jYWwAaG9zdA==",
+      "reason": "The WebAuthn key has an invalid RP ID."
+    },
+    {
+      "name": "rpId with UTF-8 BOM",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAM77u/bG9jYWxob3N0",
+      "reason": "The WebAuthn key has an invalid RP ID."
+    },
+    {
+      "name": "rpId with port",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAPbG9jYWxob3N0OjQzMTIz",
+      "reason": "The WebAuthn key has an invalid RP ID."
+    },
+    {
+      "name": "rpId with path",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAANbG9jYWxob3N0L2FwcA==",
+      "reason": "The WebAuthn key has an invalid RP ID."
+    },
+    {
+      "name": "rpId with IPv4 literal",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJMTI3LjAuMC4x",
+      "reason": "The WebAuthn key has an invalid RP ID."
+    },
+    {
+      "name": "rpId with ssh: application prefix",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAMc3NoOnhwc2NhcGVz",
+      "reason": "The WebAuthn key has an invalid RP ID."
+    },
+    {
+      "name": "trailing byte after key blob",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0AA==",
+      "reason": "The key has bytes after its end."
+    },
+    {
+      "name": "unpadded base64",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBKvIA6+sOCU9pAB/hxRaWw2if0t/T2z9D4oUhB693S+NYnqlt7wkZSK8imhBm7pEj7W5BCS6n6n6m/1U/E+2aUcAAAARdmF1bHQuZXhhbXBsZS5jb20",
+      "reason": "The key is not base64."
+    },
+    {
+      "name": "non-zero base64 padding bits",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBKvIA6+sOCU9pAB/hxRaWw2if0t/T2z9D4oUhB693S+NYnqlt7wkZSK8imhBm7pEj7W5BCS6n6n6m/1U/E+2aUcAAAARdmF1bHQuZXhhbXBsZS5jb21=",
+      "reason": "The key is not base64."
+    }
+  ],
+  "refusedSignatures": [
+    {
+      "name": "default-closed: omitted allowedWebAuthnRpIds",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAAEVAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABIAAAAIDNDBlMphUhQfzO8oS/EBb\nY9BKYfjYZtBxoOOc2gi5H9AAAAIFUg23Y8jbCzC3wCIRDrWsCPVwccpOpwYp+EUWIpiIxe\nBQAAAAcAAAAWaHR0cDovL2xvY2FsaG9zdDo0MzEyMwAAAHN7InR5cGUiOiJ3ZWJhdXRobi\n5nZXQiLCJjaGFsbGVuZ2UiOiJuTjFsSklJQWR2QUJFM3ZTcHVvVVZ5a3J0a0hjR2NwT3Va\naWptZ1RxcEFvIiwib3JpZ2luIjoiaHR0cDovL2xvY2FsaG9zdDo0MzEyMyJ9AAAAAA==\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": null,
+      "formValid": true,
+      "reason": "The WebAuthn RP ID (localhost) is not allowed."
+    },
+    {
+      "name": "default-closed: empty allowedWebAuthnRpIds",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAAEVAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABIAAAAIDNDBlMphUhQfzO8oS/EBb\nY9BKYfjYZtBxoOOc2gi5H9AAAAIFUg23Y8jbCzC3wCIRDrWsCPVwccpOpwYp+EUWIpiIxe\nBQAAAAcAAAAWaHR0cDovL2xvY2FsaG9zdDo0MzEyMwAAAHN7InR5cGUiOiJ3ZWJhdXRobi\n5nZXQiLCJjaGFsbGVuZ2UiOiJuTjFsSklJQWR2QUJFM3ZTcHVvVVZ5a3J0a0hjR2NwT3Va\naWptZ1RxcEFvIiwib3JpZ2luIjoiaHR0cDovL2xvY2FsaG9zdDo0MzEyMyJ9AAAAAA==\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": [],
+      "formValid": true,
+      "reason": "The WebAuthn RP ID (localhost) is not allowed."
+    },
+    {
+      "name": "wrong rpId in allowedWebAuthnRpIds",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAAEVAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABIAAAAIDNDBlMphUhQfzO8oS/EBb\nY9BKYfjYZtBxoOOc2gi5H9AAAAIFUg23Y8jbCzC3wCIRDrWsCPVwccpOpwYp+EUWIpiIxe\nBQAAAAcAAAAWaHR0cDovL2xvY2FsaG9zdDo0MzEyMwAAAHN7InR5cGUiOiJ3ZWJhdXRobi\n5nZXQiLCJjaGFsbGVuZ2UiOiJuTjFsSklJQWR2QUJFM3ZTcHVvVVZ5a3J0a0hjR2NwT3Va\naWptZ1RxcEFvIiwib3JpZ2luIjoiaHR0cDovL2xvY2FsaG9zdDo0MzEyMyJ9AAAAAA==\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["vault.example.com"],
+      "formValid": true,
+      "reason": "The WebAuthn RP ID (localhost) is not allowed."
+    },
+    {
+      "name": "subdomain origin spoofing (sub.example.com vs example.com)",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBCZdpVQYaRvdiqLy1Zpm/2FcxzADhV30HJo4uFnZcRKQyDF/szJj9hTW+aTUwSI4KGOZxwS9zgoExjLy3jxjlagAAAALZXhhbXBsZS5jb20=",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI8AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEJl2lVBhpG92KovLVmmb/YVzHMAOFXfQcmji4\nWdlxEpDIMX+zMmP2FNb5pNTBIjgoY5nHBL3OCgTGMvLePGOVqAAAAAtleGFtcGxlLmNvbQ\nAAAA94cHNjYXBlcy10ZXN0QDEAAAAAAAAABnNoYTUxMgAAARcAAAArd2ViYXV0aG4tc2st\nZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQAAAEgAAAAgGHRlQ47O+CrGRIdnMN\nBcR3lobOlQZTyTO/7gdeyfnhsAAAAgbQEJETr5PtOoasd1YgvKCu0Wr66IoWWBu8Tw8LIl\n0lIFAAAAAQAAABdodHRwczovL3N1Yi5leGFtcGxlLmNvbQAAAHR7InR5cGUiOiJ3ZWJhdX\nRobi5nZXQiLCJjaGFsbGVuZ2UiOiJuTjFsSklJQWR2QUJFM3ZTcHVvVVZ5a3J0a0hjR2Nw\nT3VaaWptZ1RxcEFvIiwib3JpZ2luIjoiaHR0cHM6Ly9zdWIuZXhhbXBsZS5jb20ifQAAAA\nA=\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["example.com"],
+      "formValid": true,
+      "reason": "The WebAuthn origin (https://sub.example.com) does not match the RP ID (example.com)."
+    },
+    {
+      "name": "evil origin spoofing (evil.localhost.attacker.com)",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAAEvAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABIAAAAIGmY+mGjRlNh/vNmAoNlmK\nfqWN6MAAARdTbTmWr1T3X8AAAAIHNgMFm8FGmg+ZqVbGVSL6Lyj63h2Ru4PIoJHwacgfpG\nBQAAAAEAAAAjaHR0cHM6Ly9ldmlsLmxvY2FsaG9zdC5hdHRhY2tlci5jb20AAACAeyJ0eX\nBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoibk4xbEpJSUFkdkFCRTN2U3B1b1VW\neWtydGtIY0djcE91WmlqbWdUcXBBbyIsIm9yaWdpbiI6Imh0dHBzOi8vZXZpbC5sb2NhbG\nhvc3QuYXR0YWNrZXIuY29tIn0AAAAA\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["localhost"],
+      "formValid": true,
+      "reason": "The WebAuthn origin (https://evil.localhost.attacker.com) does not match the RP ID (localhost)."
+    },
+    {
+      "name": "prefix origin spoofing (notlocalhost)",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAAEbAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABIAAAAIFbkbIG6MWW9aGSSmWz23h\nNb6mIGm+vKms6yR1p+mT7EAAAAICEBQhft4inm7BTEkT7FaE1MTc896SSwy9gR5Kq8+LaG\nBQAAAAEAAAAZaHR0cDovL25vdGxvY2FsaG9zdDo0MzEyMwAAAHZ7InR5cGUiOiJ3ZWJhdX\nRobi5nZXQiLCJjaGFsbGVuZ2UiOiJuTjFsSklJQWR2QUJFM3ZTcHVvVVZ5a3J0a0hjR2Nw\nT3VaaWptZ1RxcEFvIiwib3JpZ2luIjoiaHR0cDovL25vdGxvY2FsaG9zdDo0MzEyMyJ9AA\nAAAA==\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["localhost"],
+      "formValid": true,
+      "reason": "The WebAuthn origin (http://notlocalhost:43123) does not match the RP ID (localhost)."
+    },
+    {
+      "name": "suffix origin spoofing (localhost.evil.com)",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAAEcAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABJAAAAIQCE8lqYNIucXeiGf8WmHu\nW2jNFw1dOEXkOx5OBVb6l5eAAAACAtuQvqItrWRkToSZz7TQTVkqC7Mbn/7i0Z7xNrLrTE\ngwUAAAABAAAAGWh0dHA6Ly9sb2NhbGhvc3QuZXZpbC5jb20AAAB2eyJ0eXBlIjoid2ViYX\nV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoibk4xbEpJSUFkdkFCRTN2U3B1b1VWeWtydGtIY0dj\ncE91WmlqbWdUcXBBbyIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3QuZXZpbC5jb20ifQ\nAAAAA=\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["localhost"],
+      "formValid": true,
+      "reason": "The WebAuthn origin (http://localhost.evil.com) does not match the RP ID (localhost)."
+    },
+    {
+      "name": "plain http origin for non-localhost rpId",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBKvIA6+sOCU9pAB/hxRaWw2if0t/T2z9D4oUhB693S+NYnqlt7wkZSK8imhBm7pEj7W5BCS6n6n6m/1U/E+2aUcAAAARdmF1bHQuZXhhbXBsZS5jb20=",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAJUAAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEq8gDr6w4JT2kAH+HFFpbDaJ/S39PbP0PihSE\nHr3dL41ieqW3vCRlIryKaEGbukSPtbkEJLqfqfqb/VT8T7ZpRwAAABF2YXVsdC5leGFtcG\nxlLmNvbQAAAA94cHNjYXBlcy10ZXN0QDEAAAAAAAAABnNoYTUxMgAAARoAAAArd2ViYXV0\naG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQAAAEkAAAAhAIMZXtlvXK\nSsZKM5Uvz/tNzpGz0B+upos+kTM0j8rM3GAAAAIGl3EbDoZ8kVhyGRslRZdLR5Xnrl9Vd/\n6/vxfQEnbLJNBQAAAAEAAAAYaHR0cDovL3ZhdWx0LmV4YW1wbGUuY29tAAAAdXsidHlwZS\nI6IndlYmF1dGhuLmdldCIsImNoYWxsZW5nZSI6Im5OMWxKSUlBZHZBQkUzdlNwdW9VVnlr\ncnRrSGNHY3BPdVppam1nVHFwQW8iLCJvcmlnaW4iOiJodHRwOi8vdmF1bHQuZXhhbXBsZS\n5jb20ifQAAAAA=\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["vault.example.com"],
+      "formValid": true,
+      "reason": "The WebAuthn origin (http://vault.example.com) does not match the RP ID (vault.example.com)."
+    },
+    {
+      "name": "origin with embedded credentials",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBKvIA6+sOCU9pAB/hxRaWw2if0t/T2z9D4oUhB693S+NYnqlt7wkZSK8imhBm7pEj7W5BCS6n6n6m/1U/E+2aUcAAAARdmF1bHQuZXhhbXBsZS5jb20=",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAJUAAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEq8gDr6w4JT2kAH+HFFpbDaJ/S39PbP0PihSE\nHr3dL41ieqW3vCRlIryKaEGbukSPtbkEJLqfqfqb/VT8T7ZpRwAAABF2YXVsdC5leGFtcG\nxlLmNvbQAAAA94cHNjYXBlcy10ZXN0QDEAAAAAAAAABnNoYTUxMgAAATAAAAArd2ViYXV0\naG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQAAAEkAAAAhAPxCTjBgb/\nkelKz1DQSfuov9x+EurxYhBWByUHuYsPTEAAAAIF/H9EygOWW1qkInWu7nsndolnsnqClm\nltdFrNeLNU36BQAAAAEAAAAjaHR0cHM6Ly91c2VyOnBhc3NAdmF1bHQuZXhhbXBsZS5jb2\n0AAACAeyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoibk4xbEpJSUFkdkFC\nRTN2U3B1b1VWeWtydGtIY0djcE91WmlqbWdUcXBBbyIsIm9yaWdpbiI6Imh0dHBzOi8vdX\nNlcjpwYXNzQHZhdWx0LmV4YW1wbGUuY29tIn0AAAAA\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["vault.example.com"],
+      "formValid": true,
+      "reason": "The WebAuthn origin (https://user:pass@vault.example.com) does not match the RP ID (vault.example.com)."
+    },
+    {
+      "name": "origin with path",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBKvIA6+sOCU9pAB/hxRaWw2if0t/T2z9D4oUhB693S+NYnqlt7wkZSK8imhBm7pEj7W5BCS6n6n6m/1U/E+2aUcAAAARdmF1bHQuZXhhbXBsZS5jb20=",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAJUAAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEq8gDr6w4JT2kAH+HFFpbDaJ/S39PbP0PihSE\nHr3dL41ieqW3vCRlIryKaEGbukSPtbkEJLqfqfqb/VT8T7ZpRwAAABF2YXVsdC5leGFtcG\nxlLmNvbQAAAA94cHNjYXBlcy10ZXN0QDEAAAAAAAAABnNoYTUxMgAAAScAAAArd2ViYXV0\naG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQAAAEgAAAAgdSfu1yk0Xo\ncAXIuE+csA0H8YMv3fKnmWp+fkYQIom6gAAAAgL6r1znDJEOfRnub8EoKiGpWeaAEIJ3mo\nBqPi8AC1n5kFAAAAAQAAAB9odHRwczovL3ZhdWx0LmV4YW1wbGUuY29tL2xvZ2luAAAAfH\nsidHlwZSI6IndlYmF1dGhuLmdldCIsImNoYWxsZW5nZSI6Im5OMWxKSUlBZHZBQkUzdlNw\ndW9VVnlrcnRrSGNHY3BPdVppam1nVHFwQW8iLCJvcmlnaW4iOiJodHRwczovL3ZhdWx0Lm\nV4YW1wbGUuY29tL2xvZ2luIn0AAAAA\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["vault.example.com"],
+      "formValid": true,
+      "reason": "The WebAuthn origin (https://vault.example.com/login) does not match the RP ID (vault.example.com)."
+    },
+    {
+      "name": "origin with trailing slash",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBKvIA6+sOCU9pAB/hxRaWw2if0t/T2z9D4oUhB693S+NYnqlt7wkZSK8imhBm7pEj7W5BCS6n6n6m/1U/E+2aUcAAAARdmF1bHQuZXhhbXBsZS5jb20=",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAJUAAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEq8gDr6w4JT2kAH+HFFpbDaJ/S39PbP0PihSE\nHr3dL41ieqW3vCRlIryKaEGbukSPtbkEJLqfqfqb/VT8T7ZpRwAAABF2YXVsdC5leGFtcG\nxlLmNvbQAAAA94cHNjYXBlcy10ZXN0QDEAAAAAAAAABnNoYTUxMgAAAR4AAAArd2ViYXV0\naG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQAAAEkAAAAhAMea0A4MGE\nGzsdcw7jCLLediIOFhxRGMkwvyICsA1G6tAAAAIC/6AgevL/Ry2iJ2UJAgP8SqcBf6gdeh\nYQroPMucmbEQBQAAAAEAAAAaaHR0cHM6Ly92YXVsdC5leGFtcGxlLmNvbS8AAAB3eyJ0eX\nBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoibk4xbEpJSUFkdkFCRTN2U3B1b1VW\neWtydGtIY0djcE91WmlqbWdUcXBBbyIsIm9yaWdpbiI6Imh0dHBzOi8vdmF1bHQuZXhhbX\nBsZS5jb20vIn0AAAAA\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["vault.example.com"],
+      "formValid": true,
+      "reason": "The WebAuthn origin (https://vault.example.com/) does not match the RP ID (vault.example.com)."
+    },
+    {
+      "name": "origin with fragment",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBKvIA6+sOCU9pAB/hxRaWw2if0t/T2z9D4oUhB693S+NYnqlt7wkZSK8imhBm7pEj7W5BCS6n6n6m/1U/E+2aUcAAAARdmF1bHQuZXhhbXBsZS5jb20=",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAJUAAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEq8gDr6w4JT2kAH+HFFpbDaJ/S39PbP0PihSE\nHr3dL41ieqW3vCRlIryKaEGbukSPtbkEJLqfqfqb/VT8T7ZpRwAAABF2YXVsdC5leGFtcG\nxlLmNvbQAAAA94cHNjYXBlcy10ZXN0QDEAAAAAAAAABnNoYTUxMgAAASUAAAArd2ViYXV0\naG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQAAAEgAAAAgOC4ZHE8L0T\naKLxUGiqwqL0+0aKC0DCC5q+Pdro624ZEAAAAgF8+wDxv/FeScEGd/vwBTj/iEqa9C63uh\nWNFKtbIbBNoFAAAAAQAAAB5odHRwczovL3ZhdWx0LmV4YW1wbGUuY29tI2ZyYWcAAAB7ey\nJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoibk4xbEpJSUFkdkFCRTN2U3B1\nb1VWeWtydGtIY0djcE91WmlqbWdUcXBBbyIsIm9yaWdpbiI6Imh0dHBzOi8vdmF1bHQuZX\nhhbXBsZS5jb20jZnJhZyJ9AAAAAA==\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["vault.example.com"],
+      "formValid": true,
+      "reason": "The WebAuthn origin (https://vault.example.com#frag) does not match the RP ID (vault.example.com)."
+    },
+    {
+      "name": "origin with default port :443",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBKvIA6+sOCU9pAB/hxRaWw2if0t/T2z9D4oUhB693S+NYnqlt7wkZSK8imhBm7pEj7W5BCS6n6n6m/1U/E+2aUcAAAARdmF1bHQuZXhhbXBsZS5jb20=",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAJUAAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEq8gDr6w4JT2kAH+HFFpbDaJ/S39PbP0PihSE\nHr3dL41ieqW3vCRlIryKaEGbukSPtbkEJLqfqfqb/VT8T7ZpRwAAABF2YXVsdC5leGFtcG\nxlLmNvbQAAAA94cHNjYXBlcy10ZXN0QDEAAAAAAAAABnNoYTUxMgAAASQAAAArd2ViYXV0\naG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcGVuc3NoLmNvbQAAAEkAAAAhAP61YJh6kk\nTRUdXIDIIAWO6c09C3QQTFzKMfuUGt+tLeAAAAIFB0vCLiXpUy9XKb4maqlb6vmXCG7hiI\nOthPNSJf1fT+BQAAAAEAAAAdaHR0cHM6Ly92YXVsdC5leGFtcGxlLmNvbTo0NDMAAAB6ey\nJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoibk4xbEpJSUFkdkFCRTN2U3B1\nb1VWeWtydGtIY0djcE91WmlqbWdUcXBBbyIsIm9yaWdpbiI6Imh0dHBzOi8vdmF1bHQuZX\nhhbXBsZS5jb206NDQzIn0AAAAA\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["vault.example.com"],
+      "formValid": true,
+      "reason": "The WebAuthn origin (https://vault.example.com:443) does not match the RP ID (vault.example.com)."
+    },
+    {
+      "name": "clientDataJSON.origin mismatch vs signature origin",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAAEUAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABIAAAAIANR8Bm08629vWOjm2oaXY\nVO4ifDLmrHyJRKxaraImWNAAAAIEmzCPfpU2sEnVwOufVrAyIdacBtlHr4oDdvyWwHwpLp\nBQAAAAEAAAAWaHR0cDovL2xvY2FsaG9zdDo0MzEyMwAAAHJ7InR5cGUiOiJ3ZWJhdXRobi\n5nZXQiLCJjaGFsbGVuZ2UiOiJuTjFsSklJQWR2QUJFM3ZTcHVvVVZ5a3J0a0hjR2NwT3Va\naWptZ1RxcEFvIiwib3JpZ2luIjoiaHR0cDovL2xvY2FsaG9zdDo5OTk5In0AAAAA\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["localhost"],
+      "formValid": true,
+      "reason": "The WebAuthn clientDataJSON origin does not match the signature origin."
+    },
+    {
+      "name": "crossOrigin: true",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAAEpAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABJAAAAIQDcbrTT/AyEW3BL0GaTRE\nqMy7CSoO+IQ4G6SUZ6HN6lZwAAACBhd9W0aeYwODXfgfUAtoL2U6GpZPp2RU90wbYI7evK\njwUAAAABAAAAFmh0dHA6Ly9sb2NhbGhvc3Q6NDMxMjMAAACGeyJ0eXBlIjoid2ViYXV0aG\n4uZ2V0IiwiY2hhbGxlbmdlIjoibk4xbEpJSUFkdkFCRTN2U3B1b1VWeWtydGtIY0djcE91\nWmlqbWdUcXBBbyIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6NDMxMjMiLCJjcm9zc0\n9yaWdpbiI6dHJ1ZX0AAAAA\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["localhost"],
+      "formValid": true,
+      "reason": "The WebAuthn signature must not be cross-origin."
+    },
+    {
+      "name": "crossOrigin: non-boolean string",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAAEsAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABJAAAAIQCa1GTi/pnCeFNoEpR5Qw\n1ySvkYDveB+xmUTzdcRjVdnwAAACBFAQ/TJpv2ZcvSknVwVL8HaVguhWrrvVwfczizUMKe\n3wUAAAABAAAAFmh0dHA6Ly9sb2NhbGhvc3Q6NDMxMjMAAACJeyJ0eXBlIjoid2ViYXV0aG\n4uZ2V0IiwiY2hhbGxlbmdlIjoibk4xbEpJSUFkdkFCRTN2U3B1b1VWeWtydGtIY0djcE91\nWmlqbWdUcXBBbyIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6NDMxMjMiLCJjcm9zc0\n9yaWdpbiI6ImZhbHNlIn0AAAAA\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["localhost"],
+      "formValid": true,
+      "reason": "The WebAuthn signature must not be cross-origin."
+    },
+    {
+      "name": "wrong type webauthn.create",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAAEZAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABJAAAAIQCO6mKQAlPFFRBkLP7a4X\nZ2WHjURSsD8tf0F32zxAkldAAAACAxllQbsKe3a3DFITpyQM5mD01c4ytCnkUi5qPoM1aQ\n9QUAAAABAAAAFmh0dHA6Ly9sb2NhbGhvc3Q6NDMxMjMAAAB2eyJ0eXBlIjoid2ViYXV0aG\n4uY3JlYXRlIiwiY2hhbGxlbmdlIjoibk4xbEpJSUFkdkFCRTN2U3B1b1VWeWtydGtIY0dj\ncE91WmlqbWdUcXBBbyIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6NDMxMjMifQAAAA\nA=\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["localhost"],
+      "formValid": true,
+      "reason": "The WebAuthn clientDataJSON type must be webauthn.get."
+    },
+    {
+      "name": "wrong challenge digest",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAAEWAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABJAAAAIQDGDvPP47YCHDkWxppEtm\npXbayCGQ2+l4vFdhyjJ4b3FwAAACBaXOhvcgMkBltVOTQ2uJBKtZ7ndwBFXvfAtapGA4nT\nhAUAAAABAAAAFmh0dHA6Ly9sb2NhbGhvc3Q6NDMxMjMAAABzeyJ0eXBlIjoid2ViYXV0aG\n4uZ2V0IiwiY2hhbGxlbmdlIjoiaUJDdFdCNVo4cnc1S0xKaGNIcHhNSTktRTU2d1NDQTJi\nY1RWd1kyWUFpVSIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6NDMxMjMifQAAAAA=\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["localhost"],
+      "formValid": true,
+      "reason": "The WebAuthn challenge does not match the signed data."
+    },
+    {
+      "name": "padded base64url challenge",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAAEWAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABIAAAAIFrroLXuAJLsRKsfdZjylX\nxouGKep90HM/TFlbx+nDUAAAAAIFn3pp0gd3NKoKj/hDvOW2DExCTZVgWL0xj2XYIT2OsT\nBQAAAAEAAAAWaHR0cDovL2xvY2FsaG9zdDo0MzEyMwAAAHR7InR5cGUiOiJ3ZWJhdXRobi\n5nZXQiLCJjaGFsbGVuZ2UiOiJuTjFsSklJQWR2QUJFM3ZTcHVvVVZ5a3J0a0hjR2NwT3Va\naWptZ1RxcEFvPSIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6NDMxMjMifQAAAAA=\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["localhost"],
+      "formValid": true,
+      "reason": "The WebAuthn challenge does not match the signed data."
+    },
+    {
+      "name": "missing UP flag (flags=0x04)",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAAEWAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABJAAAAIQCh0hja+i/BdO9N9D7gxn\nzFBgfbjNg/dkqvzRTvMw5bWwAAACB/X3iUDAsxgeRddrYVUt5apD7rqJ3NrVJCiM+tl2v5\nQwQAAAABAAAAFmh0dHA6Ly9sb2NhbGhvc3Q6NDMxMjMAAABzeyJ0eXBlIjoid2ViYXV0aG\n4uZ2V0IiwiY2hhbGxlbmdlIjoibk4xbEpJSUFkdkFCRTN2U3B1b1VWeWtydGtIY0djcE91\nWmlqbWdUcXBBbyIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6NDMxMjMifQAAAAA=\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["localhost"],
+      "formValid": true,
+      "reason": "Nobody touched the key."
+    },
+    {
+      "name": "missing UV flag (flags=0x01)",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAAEVAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABIAAAAIHzKWwCwEB4Gen7XO5wPHx\nNtzEhOKMZUFREFC6+NBVbqAAAAICBe+6WFKBL/yvb6HMJ9TPsS5jBjsGLHo0WuYCA/wMkm\nAQAAAAEAAAAWaHR0cDovL2xvY2FsaG9zdDo0MzEyMwAAAHN7InR5cGUiOiJ3ZWJhdXRobi\n5nZXQiLCJjaGFsbGVuZ2UiOiJuTjFsSklJQWR2QUJFM3ZTcHVvVVZ5a3J0a0hjR2NwT3Va\naWptZ1RxcEFvIiwib3JpZ2luIjoiaHR0cDovL2xvY2FsaG9zdDo0MzEyMyJ9AAAAAA==\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["localhost"],
+      "formValid": true,
+      "reason": "The key did not check a PIN or a finger."
+    },
+    {
+      "name": "AT flag set (flags=0x45)",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAAEVAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABIAAAAIArJ0vegHRlg2YS+uypaBu\nLJNoBPys4VSVcRUMaq3mUWAAAAIAn8ugJJMU3X89JADqQ/YKRV3Vnu/TIY8txAHytvL/gh\nRQAAAAEAAAAWaHR0cDovL2xvY2FsaG9zdDo0MzEyMwAAAHN7InR5cGUiOiJ3ZWJhdXRobi\n5nZXQiLCJjaGFsbGVuZ2UiOiJuTjFsSklJQWR2QUJFM3ZTcHVvVVZ5a3J0a0hjR2NwT3Va\naWptZ1RxcEFvIiwib3JpZ2luIjoiaHR0cDovL2xvY2FsaG9zdDo0MzEyMyJ9AAAAAA==\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["localhost"],
+      "formValid": true,
+      "reason": "The WebAuthn signature must not include attested credential data."
+    },
+    {
+      "name": "ED flag set with empty extensions",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAAEWAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABJAAAAIQCV2vHBZ39otv0ERzpp8k\nujrCKyZCDnWtTAeMIsjahzegAAACAwPZ8l5RU8CN4FoDGd/4jVgqctiTQS5F80vmz2kQ0z\nwYUAAAABAAAAFmh0dHA6Ly9sb2NhbGhvc3Q6NDMxMjMAAABzeyJ0eXBlIjoid2ViYXV0aG\n4uZ2V0IiwiY2hhbGxlbmdlIjoibk4xbEpJSUFkdkFCRTN2U3B1b1VWeWtydGtIY0djcE91\nWmlqbWdUcXBBbyIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6NDMxMjMifQAAAAA=\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["localhost"],
+      "formValid": true,
+      "reason": "The WebAuthn extension flag does not match the extensions field."
+    },
+    {
+      "name": "ED flag clear with non-empty extensions",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAAEXAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABJAAAAIQCtsGrqGeVbKdM7X8aIz9\nNIkwTo2uetsZaE4A4JnDkYnQAAACAA2rzvB8RqA4faqZSEPu6Lxeuy+qX3047ugjkzMGOL\nzgUAAAABAAAAFmh0dHA6Ly9sb2NhbGhvc3Q6NDMxMjMAAABzeyJ0eXBlIjoid2ViYXV0aG\n4uZ2V0IiwiY2hhbGxlbmdlIjoibk4xbEpJSUFkdkFCRTN2U3B1b1VWeWtydGtIY0djcE91\nWmlqbWdUcXBBbyIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6NDMxMjMifQAAAAGg\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["localhost"],
+      "formValid": true,
+      "reason": "The WebAuthn extension flag does not match the extensions field."
+    },
+    {
+      "name": "high-S P-256 signature",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAAEWAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABJAAAAIHQ2Pzv6krPpWeJQwgU66m\nR+q6ecKPuZwJecQaVH+ZflAAAAIQD7jTeNUhGq4JLKyMlOH5xdIIKD7JhEFJ9RJyeJ5pG8\nlgUAAAABAAAAFmh0dHA6Ly9sb2NhbGhvc3Q6NDMxMjMAAABzeyJ0eXBlIjoid2ViYXV0aG\n4uZ2V0IiwiY2hhbGxlbmdlIjoibk4xbEpJSUFkdkFCRTN2U3B1b1VWeWtydGtIY0djcE91\nWmlqbWdUcXBBbyIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6NDMxMjMifQAAAAA=\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["localhost"],
+      "formValid": false,
+      "reason": "The signature is not in the form that ssh-keygen writes."
+    },
+    {
+      "name": "non-minimal P-256 mpint r",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAAEWAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABJAAAAIQAzQwZTKYVIUH8zvKEvxA\nW2PQSmH42GbQcaDjnNoIuR/QAAACBVINt2PI2wswt8AiEQ61rAj1cHHKTqcGKfhFFiKYiM\nXgUAAAAHAAAAFmh0dHA6Ly9sb2NhbGhvc3Q6NDMxMjMAAABzeyJ0eXBlIjoid2ViYXV0aG\n4uZ2V0IiwiY2hhbGxlbmdlIjoibk4xbEpJSUFkdkFCRTN2U3B1b1VWeWtydGtIY0djcE91\nWmlqbWdUcXBBbyIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6NDMxMjMifQAAAAA=\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["localhost"],
+      "formValid": false,
+      "reason": "The signature is not in the form that ssh-keygen writes."
+    },
+    {
+      "name": "oversized origin (257 bytes)",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAALsAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABJAAAAIQDzp0wao6Av6d3GG9l2Eu\nNhXrtG9Unv84pmqlZ1DB+EvAAAACBcCLfhwel0NsxcxDx89SkLU0uHupzAgrPYwxainy/8\nCwUAAAABAAABAWh0dHA6Ly9sb2NhbGhvc3QvYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYW\nFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh\nYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYW\nFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh\nYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYW\nFhYWFhAAABXnsidHlwZSI6IndlYmF1dGhuLmdldCIsImNoYWxsZW5nZSI6Im5OMWxKSUlB\nZHZBQkUzdlNwdW9VVnlrcnRrSGNHY3BPdVppam1nVHFwQW8iLCJvcmlnaW4iOiJodHRwOi\n8vbG9jYWxob3N0L2FhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh\nYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYW\nFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFh\nYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYW\nFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSJ9AAAAAA==\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["localhost"],
+      "formValid": false,
+      "reason": "The signature is not in the form that ssh-keygen writes."
+    },
+    {
+      "name": "oversized clientDataJSON (> 1024 bytes)",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAAUgAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABJAAAAIQCUfp3f8HjwJr/6OioelO\nkNwwcUpqsjhh1qk+vo8NzgbgAAACAIAHBnR4jZxnPfz/41wZ0uYNnsgq32yfmzxrNHoS95\nVwUAAAABAAAAFmh0dHA6Ly9sb2NhbGhvc3Q6NDMxMjMAAAR9eyJ0eXBlIjoid2ViYXV0aG\n4uZ2V0IiwiY2hhbGxlbmdlIjoibk4xbEpJSUFkdkFCRTN2U3B1b1VWeWtydGtIY0djcE91\nWmlqbWdUcXBBbyIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6NDMxMjMiLCJwYWQiOi\nJ4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4\neHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eH\nh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4\neHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eH\nh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4\neHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eH\nh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4\neHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eH\nh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4\neHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eH\nh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4\neHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eH\nh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4\neHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eH\nh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4\neHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eH\nh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4\neHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eH\nh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4\neHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eCJ9AAAAAA==\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["localhost"],
+      "formValid": false,
+      "reason": "The signature is not in the form that ssh-keygen writes."
+    },
+    {
+      "name": "oversized extensions (257 bytes)",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAAIWAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABIAAAAIGZi3sN2BeuywwNsd+sXo4\nKF4ee3PCFUwjJr8fxLUEBfAAAAICQQJ7RoqGpCPpuLxQQz7hZ8oHoIwb7lzxjJtWvRlt/6\nhQAAAAEAAAAWaHR0cDovL2xvY2FsaG9zdDo0MzEyMwAAAHN7InR5cGUiOiJ3ZWJhdXRobi\n5nZXQiLCJjaGFsbGVuZ2UiOiJuTjFsSklJQWR2QUJFM3ZTcHVvVVZ5a3J0a0hjR2NwT3Va\naWptZ1RxcEFvIiwib3JpZ2luIjoiaHR0cDovL2xvY2FsaG9zdDo0MzEyMyJ9AAABAaCgoK\nCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCg\noKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoK\nCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCg\noKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoK\nCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCg\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["localhost"],
+      "formValid": false,
+      "reason": "The signature is not in the form that ssh-keygen writes."
+    },
+    {
+      "name": "invalid UTF-8 in clientDataJSON",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAACmAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABIAAAAIAHiy5dJGfB0ytjRlY4Yh1\nkm1wbKLfaHhm6yPboYS7ltAAAAIDJREBNhsh3da2+ET1H+zxV1gm+CI+jf0AHGBQY6EaGr\nBQAAAAEAAAAWaHR0cDovL2xvY2FsaG9zdDo0MzEyMwAAAAT//nt9AAAAAA==\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["localhost"],
+      "formValid": true,
+      "reason": "The WebAuthn clientDataJSON is not valid UTF-8."
+    },
+    {
+      "name": "invalid UTF-8 in origin",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAADzAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABIAAAAIFJbH+YZYs6xHSEfMvlDfd\n1tvCrUp2tZjs8BscIoVDDqAAAAIH+2irqnPmY09SE6fKgWJQpDRTT4r3B2aXnLCcfjCMed\nBQAAAAEAAAAD//5hAAAAZHsidHlwZSI6IndlYmF1dGhuLmdldCIsImNoYWxsZW5nZSI6Im\n5OMWxKSUlBZHZBQkUzdlNwdW9VVnlrcnRrSGNHY3BPdVppam1nVHFwQW8iLCJvcmlnaW4i\nOiLvv73vv71hIn0AAAAA\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["localhost"],
+      "formValid": true,
+      "reason": "The WebAuthn origin is not valid UTF-8."
+    },
+    {
+      "name": "UTF-8 BOM prefix on clientDataJSON",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAAEYAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABIAAAAIBktDU0H6vuCtoqfWjrFYb\nlQZxQzRUAUZxB87Ryahn29AAAAIArMyVCjBE3GPFJg6cFF9lduC93GCLMeohPipOho9qWm\nBQAAAAEAAAAWaHR0cDovL2xvY2FsaG9zdDo0MzEyMwAAAHbvu797InR5cGUiOiJ3ZWJhdX\nRobi5nZXQiLCJjaGFsbGVuZ2UiOiJuTjFsSklJQWR2QUJFM3ZTcHVvVVZ5a3J0a0hjR2Nw\nT3VaaWptZ1RxcEFvIiwib3JpZ2luIjoiaHR0cDovL2xvY2FsaG9zdDo0MzEyMyJ9AAAAAA\n==\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["localhost"],
+      "formValid": true,
+      "reason": "The WebAuthn clientDataJSON is not valid JSON."
+    },
+    {
+      "name": "malformed JSON in clientDataJSON",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAAC4AAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABIAAAAIDUD+oNrl/xepQc0csbmf0\nUWb+/BmYTfaQMUfKstSgeuAAAAIFGo/0YdIBvFswqe/Wa9igWJc/19KsKN7N2ETgfa2ZYx\nBQAAAAEAAAAWaHR0cDovL2xvY2FsaG9zdDo0MzEyMwAAABZ7InR5cGUiOiJ3ZWJhdXRobi\n5nZXQiAAAAAA==\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["localhost"],
+      "formValid": true,
+      "reason": "The WebAuthn clientDataJSON is not valid JSON."
+    },
+    {
+      "name": "JSON array in clientDataJSON",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAACkAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABIAAAAIAMYweMIOVV9g+iRAN+Iv5\nspruDP4mIGliHSoZF20xSvAAAAIAGEcutc4Qqx6f+I4ohptCR/sVu8AO8KQEtYViH3nTna\nBQAAAAEAAAAWaHR0cDovL2xvY2FsaG9zdDo0MzEyMwAAAAJbXQAAAAA=\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["localhost"],
+      "formValid": true,
+      "reason": "The WebAuthn clientDataJSON is not a JSON object."
+    },
+    {
+      "name": "trailing byte after inner signature field",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAAEWAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABIAAAAIDNDBlMphUhQfzO8oS/EBb\nY9BKYfjYZtBxoOOc2gi5H9AAAAIFUg23Y8jbCzC3wCIRDrWsCPVwccpOpwYp+EUWIpiIxe\nBQAAAAcAAAAWaHR0cDovL2xvY2FsaG9zdDo0MzEyMwAAAHN7InR5cGUiOiJ3ZWJhdXRobi\n5nZXQiLCJjaGFsbGVuZ2UiOiJuTjFsSklJQWR2QUJFM3ZTcHVvVVZ5a3J0a0hjR2NwT3Va\naWptZ1RxcEFvIiwib3JpZ2luIjoiaHR0cDovL2xvY2FsaG9zdDo0MzEyMyJ9AAAAAAA=\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["localhost"],
+      "formValid": false,
+      "reason": "The signature is not in the form that ssh-keygen writes."
+    },
+    {
+      "name": "tampered message",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KXJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAAEVAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABIAAAAIDNDBlMphUhQfzO8oS/EBb\nY9BKYfjYZtBxoOOc2gi5H9AAAAIFUg23Y8jbCzC3wCIRDrWsCPVwccpOpwYp+EUWIpiIxe\nBQAAAAcAAAAWaHR0cDovL2xvY2FsaG9zdDo0MzEyMwAAAHN7InR5cGUiOiJ3ZWJhdXRobi\n5nZXQiLCJjaGFsbGVuZ2UiOiJuTjFsSklJQWR2QUJFM3ZTcHVvVVZ5a3J0a0hjR2NwT3Va\naWptZ1RxcEFvIiwib3JpZ2luIjoiaHR0cDovL2xvY2FsaG9zdDo0MzEyMyJ9AAAAAA==\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["localhost"],
+      "formValid": true,
+      "reason": "The WebAuthn challenge does not match the signed data."
+    },
+    {
+      "name": "wrong namespace",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-other@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAAEVAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABIAAAAIDNDBlMphUhQfzO8oS/EBb\nY9BKYfjYZtBxoOOc2gi5H9AAAAIFUg23Y8jbCzC3wCIRDrWsCPVwccpOpwYp+EUWIpiIxe\nBQAAAAcAAAAWaHR0cDovL2xvY2FsaG9zdDo0MzEyMwAAAHN7InR5cGUiOiJ3ZWJhdXRobi\n5nZXQiLCJjaGFsbGVuZ2UiOiJuTjFsSklJQWR2QUJFM3ZTcHVvVVZ5a3J0a0hjR2NwT3Va\naWptZ1RxcEFvIiwib3JpZ2luIjoiaHR0cDovL2xvY2FsaG9zdDo0MzEyMyJ9AAAAAA==\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["localhost"],
+      "formValid": true,
+      "reason": "The signature is for another purpose."
+    },
+    {
+      "name": "bad P-256 signature bytes",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAAEVAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABIAAAAIBERERERERERERERERERER\nERERERERERERERERERERERAAAAIBERERERERERERERERERERERERERERERERERERERERER\nBQAAAAcAAAAWaHR0cDovL2xvY2FsaG9zdDo0MzEyMwAAAHN7InR5cGUiOiJ3ZWJhdXRobi\n5nZXQiLCJjaGFsbGVuZ2UiOiJuTjFsSklJQWR2QUJFM3ZTcHVvVVZ5a3J0a0hjR2NwT3Va\naWptZ1RxcEFvIiwib3JpZ2luIjoiaHR0cDovL2xvY2FsaG9zdDo0MzEyMyJ9AAAAAA==\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["localhost"],
+      "formValid": true,
+      "reason": "The signature does not match the message."
+    },
+    {
+      "name": "counter not above counterAbove",
+      "publicKey": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBB4UVbokZtvCI8dHDt3PPnC/xYE2PPZuapSeJqwImLMJ49RVy3bSdt0tmz1gg0kN5RxRwr/xCRQxstVRHr6vL+4AAAAJbG9jYWxob3N0",
+      "namespace": "xpscapes-test@1",
+      "message": "KHJlbGVhc2UgMSA6c2NhcGUgImF1cm9yYSIgOm1hbmlmZXN0ICJzaGEyNTY6MDAiKQo=",
+      "signature": "-----BEGIN SSH SIGNATURE-----\nU1NIU0lHAAAAAQAAAI0AAAArd2ViYXV0aG4tc2stZWNkc2Etc2hhMi1uaXN0cDI1NkBvcG\nVuc3NoLmNvbQAAAAhuaXN0cDI1NgAAAEEEHhRVuiRm28Ijx0cO3c8+cL/FgTY89m5qlJ4m\nrAiYswnj1FXLdtJ23S2bPWCDSQ3lHFHCv/EJFDGy1VEevq8v7gAAAAlsb2NhbGhvc3QAAA\nAPeHBzY2FwZXMtdGVzdEAxAAAAAAAAAAZzaGE1MTIAAAEVAAAAK3dlYmF1dGhuLXNrLWVj\nZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAABIAAAAIDNDBlMphUhQfzO8oS/EBb\nY9BKYfjYZtBxoOOc2gi5H9AAAAIFUg23Y8jbCzC3wCIRDrWsCPVwccpOpwYp+EUWIpiIxe\nBQAAAAcAAAAWaHR0cDovL2xvY2FsaG9zdDo0MzEyMwAAAHN7InR5cGUiOiJ3ZWJhdXRobi\n5nZXQiLCJjaGFsbGVuZ2UiOiJuTjFsSklJQWR2QUJFM3ZTcHVvVVZ5a3J0a0hjR2NwT3Va\naWptZ1RxcEFvIiwib3JpZ2luIjoiaHR0cDovL2xvY2FsaG9zdDo0MzEyMyJ9AAAAAA==\n-----END SSH SIGNATURE-----\n",
+      "allowedWebAuthnRpIds": ["localhost"],
+      "counterAbove": 7,
+      "formValid": true,
+      "reason": "The counter of the key did not go up. The signature can be a copy."
+    }
+  ]
+}

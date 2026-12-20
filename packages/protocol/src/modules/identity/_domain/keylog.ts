@@ -263,6 +263,9 @@ export async function verifyLog(log: readonly Signed[]): Promise<LogResult> {
     // (15) and (16).
     if (signatures.length !== signers.length) return invalid('The entry has the wrong number of signatures.')
     for (const signer of signers) {
+      // Key Log v1 accepts only active `KEY_TYPES`; reserved PQ and WebAuthn suites cannot enroll or rotate here.
+      if (!(KEY_TYPES as readonly string[]).includes(readPublicKey(signer).type))
+        return invalid('A signature of the entry is missing or bad.')
       let found = false
       for (const signature of signatures) {
         const result = await verifySignature(signature, bytes, human(signer))

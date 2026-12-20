@@ -337,16 +337,30 @@ describe('attacks on the provided check of ML-DSA-44', () => {
   it('has no export that holds the check, the lock or the probe, and its exports cannot be changed', async () => {
     const module = await import('./sshsig.ts')
     const names = Object.keys(module).toSorted()
-    expect(names.filter((n) => /mldsa|provid|check/i.test(n))).toEqual([
+    expect(names.filter((n) => /mldsa|slhdsa|provid|check/i.test(n))).toEqual([
       'MLDSA44_ED25519',
+      'XPS_MLDSA65_ED25519',
+      'XPS_SLHDSA_SHAKE_192S',
       'hasMlDsa',
+      'hasMlDsa65',
+      'hasSlhDsa192',
       'provideMldsa44',
+      'providePqVerifiers',
     ])
     expect(() => {
       ;(module as Record<string, unknown>).provideMldsa44 = () => undefined
     }).toThrow(TypeError)
     expect(() => {
+      ;(module as Record<string, unknown>).providePqVerifiers = () => undefined
+    }).toThrow(TypeError)
+    expect(() => {
       ;(module as Record<string, unknown>).hasMlDsa = async () => false
+    }).toThrow(TypeError)
+    expect(() => {
+      ;(module as Record<string, unknown>).hasMlDsa65 = async () => false
+    }).toThrow(TypeError)
+    expect(() => {
+      ;(module as Record<string, unknown>).hasSlhDsa192 = async () => false
     }).toThrow(TypeError)
   })
 

@@ -21,8 +21,19 @@ export const SK_P256 = 'sk-ecdsa-sha2-nistp256@openssh.com'
 export const ED25519 = 'ssh-ed25519'
 /** The hybrid post-quantum key (ML-DSA-44 and Ed25519), as OpenSSH 10.6 and later name it. */
 export const MLDSA44_ED25519 = 'ssh-mldsa44-ed25519'
+/** Active Key Log v1 / Policy v1 key types. */
 export const KEY_TYPES = [ED25519, SK_ED25519, SK_P256, MLDSA44_ED25519] as const
 export type KeyType = (typeof KEY_TYPES)[number]
+
+/** The hybrid NIST Category 3 post-quantum key (ML-DSA-65 and Ed25519). */
+export const XPS_MLDSA65_ED25519 = 'xps-mldsa65-ed25519'
+/** The lattice-independent NIST Category 3 post-quantum key (SLH-DSA-SHAKE-192s). */
+export const XPS_SLHDSA_SHAKE_192S = 'xps-slhdsa-shake-192s'
+/** Narrow browser-mediated WebAuthn P-256 passkey (strictly separate from FIDO2 CTAP hardware keys). */
+export const WEBAUTHN_SK_P256 = 'webauthn-sk-ecdsa-sha2-nistp256@openssh.com'
+/** All key types that this SSHSIG reader can parse and verify. */
+export const ALL_KEY_TYPES = [...KEY_TYPES, XPS_MLDSA65_ED25519, XPS_SLHDSA_SHAKE_192S, WEBAUTHN_SK_P256] as const
+export type AnyKeyType = (typeof ALL_KEY_TYPES)[number]
 
 /** The one application of a hardware key that signs XP Scapes records: `ssh-keygen -O application=ssh:xpscapes`. */
 export const XPSCAPES_APPLICATION = 'ssh:xpscapes'
@@ -31,6 +42,15 @@ export const XPSCAPES_APPLICATION = 'ssh:xpscapes'
 export const PRESENT = 0x01
 /** The key checked a PIN or a finger. */
 export const VERIFIED = 0x04
+/** WebAuthn attested credential data flag (must be clear in assertions). */
+const WEBAUTHN_AT = 0x40
+/** WebAuthn extension data included flag (must match non-empty extensions). */
+const WEBAUTHN_ED = 0x80
+
+/** Strict WebAuthn field byte limits (docs/packages/protocol/suites-and-attestation.md). */
+export const MAX_WEBAUTHN_ORIGIN_BYTES = 256
+export const MAX_WEBAUTHN_CLIENT_DATA_BYTES = 1024
+export const MAX_WEBAUTHN_EXTENSIONS_BYTES = 256
 
 export type Policy = {
   /** The purpose, as `xpscapes-release@1`. A signature for another purpose fails. */
@@ -45,10 +65,15 @@ export type Policy = {
   verified?: boolean
   /** The highest counter that the reader saw for this key. A signature must have a higher one. */
   counterAbove?: number
+  /**
+   * Allowed WebAuthn RP IDs (for example `['localhost']`). Defaults to `[]` (refuses all WebAuthn passkeys unless
+   * the caller explicitly opts in).
+   */
+  allowedWebAuthnRpIds?: readonly string[]
 }
 
 export type Result =
-  | { status: 'valid'; type: KeyType; flags?: number; counter?: number }
+  | { status: 'valid'; type: AnyKeyType; flags?: number; counter?: number }
   | { status: 'invalid'; reason: string }
   /** The signature can be good, but this reader cannot check one of its parts, as ML-DSA in an older browser. */
   | { status: 'unsupported'; reason: string }
@@ -152,6 +177,11 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
+/** Standard base64url (RFC 4648 Section 5) with no `=` padding, for WebAuthn challenges. */
+function toBase64UrlNoPad(bytes: Uint8Array): string {
+  return toBase64(bytes).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
+}
+
 /**
  * The bytes of a base64 text in its one form: the standard alphabet, `=` padding, unused bits zero. Else nothing.
  * The text is encoded again and compared, so each other spelling of the same bytes is refused.
@@ -218,7 +248,47 @@ function p256Point(point: Uint8Array): void {
     throw new Error('The P-256 point is not on the curve.')
 }
 
-/** The parts of a key blob. `key` is the raw public key: the Ed25519 point, the P-256 point or the hybrid keys. */
+const WEBAUTHN_RP_ID = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/
+const ONLY_DIGITS_AND_DOTS = /^[0-9.]+$/
+
+/**
+ * Canonical WebAuthn RP ID: lowercase ASCII DNS hostname, 1 to 253 bytes, each label 1 to 63 bytes,
+ * no whitespace, no control characters, no scheme/port/path, and no IP address literal.
+ */
+function validWebAuthnRpId(rpId: string): boolean {
+  return rpId.length > 0 && rpId.length <= 253 && WEBAUTHN_RP_ID.test(rpId) && !ONLY_DIGITS_AND_DOTS.test(rpId)
+}
+
+/**
+ * Checks that a WebAuthn origin is a canonical serialized HTTP(S) origin with exact host equality to `rpId`:
+ * - no credentials, path, trailing slash, query, fragment, whitespace, control bytes, BOM, or default/zero port;
+ * - `http:` is permitted only when `rpId === 'localhost'`; all other RP IDs require `https:`;
+ * - `url.hostname === rpId` (rejects subdomains and host-spoofing variants).
+ */
+function originMatchesRpId(origin: string, rpId: string): boolean {
+  if (!validWebAuthnRpId(rpId)) return false
+  if (origin.length === 0 || origin.length > MAX_WEBAUTHN_ORIGIN_BYTES) return false
+  for (let i = 0; i < origin.length; i++) {
+    const code = origin.charCodeAt(i)
+    if (code <= 0x20 || code === 0x7f || code === 0xfeff) return false
+  }
+  let url: URL
+  try {
+    url = new URL(origin)
+  } catch {
+    return false
+  }
+  if (url.origin !== origin) return false
+  if (url.username !== '' || url.password !== '' || url.pathname !== '/' || url.search !== '' || url.hash !== '')
+    return false
+  if (url.port === '0') return false
+  const allowedProtocol =
+    rpId === 'localhost' ? url.protocol === 'http:' || url.protocol === 'https:' : url.protocol === 'https:'
+  if (!allowedProtocol) return false
+  return url.hostname === rpId
+}
+
+/** The parts of a key blob. `key` is the raw public key: the Ed25519 point, the P-256 point or the PQ keys. */
 export type KeyParts = { type: string; key: Uint8Array; application?: string }
 
 /**
@@ -228,7 +298,9 @@ export type KeyParts = { type: string; key: Uint8Array; application?: string }
  *   field;
  * - an Ed25519 point (also the Ed25519 half of a hybrid key) is canonical; a P-256 point is uncompressed and on the
  *   curve, and its curve is `nistp256`;
- * - the ML-DSA-44 half of a hybrid key has 1312 bytes, and each byte string of that size is a different key.
+ * - the ML-DSA-44 half of a hybrid key has 1312 bytes, the ML-DSA-65 half has 1952 bytes, and an SLH-DSA-SHAKE-192s
+ *   key has 48 bytes;
+ * - a WebAuthn passkey key has curve `nistp256`, an uncompressed on-curve P-256 point, and a canonical `rpId`.
  * A blob of another type gives only its type: no signature of such a key ever checks.
  */
 export function readKeyBlob(blob: Uint8Array): KeyParts {
@@ -250,11 +322,33 @@ export function readKeyBlob(blob: Uint8Array): KeyParts {
     r.end()
     return { type, key, application }
   }
+  if (type === WEBAUTHN_SK_P256) {
+    if (r.word() !== 'nistp256') throw new Error('The key uses a curve that is not allowed.')
+    const key = r.string()
+    p256Point(key)
+    const rpId = r.word()
+    r.end()
+    if (!validWebAuthnRpId(rpId)) throw new Error('The WebAuthn key has an invalid RP ID.')
+    return { type, key, application: rpId }
+  }
   if (type === MLDSA44_ED25519) {
     const key = r.string()
     r.end()
     if (key.length !== 1312 + 32) throw new Error('The hybrid key has the wrong size.')
     edwardsPoint(key.subarray(1312))
+    return { type, key }
+  }
+  if (type === XPS_MLDSA65_ED25519) {
+    const key = r.string()
+    r.end()
+    if (key.length !== 1952 + 32) throw new Error('The hybrid key has the wrong size.')
+    edwardsPoint(key.subarray(1952))
+    return { type, key }
+  }
+  if (type === XPS_SLHDSA_SHAKE_192S) {
+    const key = r.string()
+    r.end()
+    if (key.length !== 48) throw new Error('The SLH-DSA key has the wrong size.')
     return { type, key }
   }
   return { type, key: blob }
@@ -343,6 +437,11 @@ class Fields {
   string(): Uint8Array {
     return this.take(this.u32())
   }
+  rest(): Uint8Array {
+    const out = this.bytes.subarray(this.at)
+    this.at = this.bytes.length
+    return out
+  }
   end(): void {
     if (this.at !== this.bytes.length) throw new Error('long')
   }
@@ -409,6 +508,32 @@ function signatureFieldForm(field: Uint8Array): boolean {
     r.end()
     return signatures.length === 2420 + 64 && edwardsScalar(signatures.subarray(2420))
   }
+  if (isName(type, XPS_MLDSA65_ED25519)) {
+    const signatures = r.string()
+    r.end()
+    return signatures.length === 3309 + 64 && edwardsScalar(signatures.subarray(3309))
+  }
+  if (isName(type, XPS_SLHDSA_SHAKE_192S)) {
+    const signature = r.string()
+    r.end()
+    return signature.length === 16224
+  }
+  if (isName(type, WEBAUTHN_SK_P256)) {
+    const integers = r.string()
+    r.take(5) // flags (1 byte) + counter (4 bytes)
+    const origin = r.string()
+    const clientDataJSON = r.string()
+    const extensions = r.string()
+    r.end()
+    return (
+      p256Integers(integers) &&
+      origin.length > 0 &&
+      origin.length <= MAX_WEBAUTHN_ORIGIN_BYTES &&
+      clientDataJSON.length > 0 &&
+      clientDataJSON.length <= MAX_WEBAUTHN_CLIENT_DATA_BYTES &&
+      extensions.length <= MAX_WEBAUTHN_EXTENSIONS_BYTES
+    )
+  }
   return true
 }
 
@@ -469,9 +594,9 @@ export function canonicalSignature(armored: string): string {
     const fields = blobFields(blob)
     const r = new Fields(fields.signature)
     const type = r.string()
-    if (isName(type, SK_P256) || isName(type, P256)) {
+    if (isName(type, SK_P256) || isName(type, P256) || isName(type, WEBAUTHN_SK_P256)) {
       const integers = new Fields(r.string())
-      const rest = r.take(isName(type, SK_P256) ? 5 : 0)
+      const rest = isName(type, WEBAUTHN_SK_P256) ? r.rest() : r.take(isName(type, SK_P256) ? 5 : 0)
       r.end()
       const values = [integers.string(), integers.string()].map((mpint) => {
         if (mpint.length > 0 && mpint[0]! & 0x80) throw new Error('negative')
@@ -503,6 +628,38 @@ export function canonicalSignature(armored: string): string {
   return result
 }
 
+/**
+ * ASN.1 DER SubjectPublicKeyInfo prefix for FIPS 205 SLH-DSA-SHAKE-192s (OID 2.16.840.1.101.3.4.3.28)
+ * followed by a 48-byte BIT STRING (`03 31 00` + 48 raw public key bytes = 66 bytes total).
+ */
+const SLHDSA_SHAKE_192S_SPKI_PREFIX = Uint8Array.from([
+  0x30, 0x40, 0x30, 0x0b, 0x06, 0x09, 0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03, 0x1c, 0x03, 0x31, 0x00,
+])
+
+type NodeCryptoModule = {
+  createPublicKey: (input: { key: Uint8Array; format: 'der'; type: 'spki' }) => unknown
+  verify: (
+    algorithm: null,
+    data: Uint8Array,
+    key: { key: unknown; context?: Uint8Array },
+    signature: Uint8Array,
+  ) => boolean
+}
+
+function getNodeCrypto(): NodeCryptoModule | undefined {
+  const proc = (globalThis as { process?: { getBuiltinModule?: (id: string) => unknown } }).process
+  if (typeof proc?.getBuiltinModule !== 'function') return undefined
+  try {
+    const mod = proc.getBuiltinModule('node:crypto') as Partial<NodeCryptoModule> | undefined
+    if (typeof mod?.createPublicKey === 'function' && typeof mod?.verify === 'function') {
+      return mod as NodeCryptoModule
+    }
+    return undefined
+  } catch {
+    return undefined
+  }
+}
+
 let mldsa: Promise<boolean> | undefined
 /** True when this WebCrypto can check ML-DSA-44. Node 24 can. Most browsers cannot yet. */
 export function hasMlDsa(): Promise<boolean> {
@@ -515,44 +672,231 @@ export function hasMlDsa(): Promise<boolean> {
   return mldsa
 }
 
-/** A check of ML-DSA-44 that a runtime with no native check brings, as `provideMldsa44` takes it. */
-export type Mldsa44Check = (
+let mldsa65Probe: Promise<boolean> | undefined
+/** True when this WebCrypto can check ML-DSA-65. Node 24 can. Most browsers cannot yet. */
+export function hasMlDsa65(): Promise<boolean> {
+  mldsa65Probe ??= crypto.subtle
+    .generateKey({ name: 'ML-DSA-65' } as unknown as AlgorithmIdentifier, false, ['sign', 'verify'])
+    .then(
+      () => true,
+      () => false,
+    )
+  return mldsa65Probe
+}
+
+type SlhDsa192Backend = 'webcrypto' | 'node' | 'none'
+let slhdsa192Probe: Promise<SlhDsa192Backend> | undefined
+function slhDsa192Backend(): Promise<SlhDsa192Backend> {
+  slhdsa192Probe ??= crypto.subtle
+    .generateKey({ name: 'SLH-DSA-SHAKE-192s' } as unknown as AlgorithmIdentifier, false, ['sign', 'verify'])
+    .then(
+      () => 'webcrypto' as const,
+      () => {
+        const nc = getNodeCrypto()
+        if (nc === undefined) return 'none' as const
+        try {
+          const probeKey = nc.createPublicKey({
+            key: concat(SLHDSA_SHAKE_192S_SPKI_PREFIX, new Uint8Array(48)),
+            format: 'der',
+            type: 'spki',
+          }) as { asymmetricKeyType?: string }
+          return probeKey.asymmetricKeyType === 'slh-dsa-shake-192s' ? ('node' as const) : ('none' as const)
+        } catch {
+          return 'none' as const
+        }
+      },
+    )
+  return slhdsa192Probe
+}
+
+/** True when this runtime can check SLH-DSA-SHAKE-192s natively (WebCrypto or Node `node:crypto`). */
+export function hasSlhDsa192(): Promise<boolean> {
+  return slhDsa192Backend().then((mode) => mode !== 'none')
+}
+
+/** A post-quantum signature check that a runtime with no native check brings (ML-DSA-44, ML-DSA-65, or SLH-DSA-192s). */
+export type PqVerifyCheck = (
   publicKey: Uint8Array,
   message: Uint8Array,
   signature: Uint8Array,
   context: Uint8Array,
 ) => boolean | Promise<boolean>
 
-let provided: Mldsa44Check | undefined
-let checked = false
+/** A check of ML-DSA-44 that a runtime with no native check brings, as `provideMldsa44` takes it. */
+export type Mldsa44Check = PqVerifyCheck
+
+export type PqVerifiers = {
+  readonly mldsa44?: PqVerifyCheck
+  readonly mldsa65?: PqVerifyCheck
+  readonly slhdsa192?: PqVerifyCheck
+}
+
+type PqSlot = keyof PqVerifiers
+const PQ_SLOTS: readonly PqSlot[] = ['mldsa44', 'mldsa65', 'slhdsa192']
+const PQ_LABEL: Record<PqSlot, string> = {
+  mldsa44: 'ML-DSA-44',
+  mldsa65: 'ML-DSA-65',
+  slhdsa192: 'SLH-DSA-SHAKE-192s',
+}
+
+const providedPq: Partial<Record<PqSlot, PqVerifyCheck>> = {}
+const checkedPq: Record<PqSlot, boolean> = {
+  mldsa44: false,
+  mldsa65: false,
+  slhdsa192: false,
+}
+
+/**
+ * Registers fallback post-quantum signature verifiers for runtimes that lack native checks (such as browsers).
+ *
+ * Security rules:
+ * - Native checks always take precedence where available; a native failure is final.
+ * - Each algorithm slot (`mldsa44`, `mldsa65`, `slhdsa192`) is lock-once and must be provided before the first check
+ *   of a signature of that algorithm, so verification results never depend on later calls.
+ * - Validation is atomic across all provided slots: if any slot fails validation, none are registered.
+ * - Only strict `true` marks the check valid and strict `false` invalid; any other value, throw, or rejection gives
+ *   `unsupported`.
+ */
+export function providePqVerifiers(verifiers: PqVerifiers): void {
+  if (typeof verifiers !== 'object' || verifiers === null || Array.isArray(verifiers))
+    throw new TypeError('Post-quantum verifiers must be an object.')
+  for (const key of Object.keys(verifiers)) {
+    if (!(PQ_SLOTS as readonly string[]).includes(key)) throw new TypeError(`Unknown post-quantum verifier: ${key}.`)
+  }
+  const entries: [PqSlot, PqVerifyCheck][] = []
+  for (const slot of PQ_SLOTS) {
+    if (!Object.hasOwn(verifiers, slot)) continue
+    const fn: unknown = verifiers[slot]
+    if (fn === undefined) continue
+    if (typeof fn !== 'function') throw new TypeError(`A check of ${PQ_LABEL[slot]} must be a function.`)
+    entries.push([slot, fn as PqVerifyCheck])
+  }
+  if (entries.length === 0) throw new TypeError('At least one post-quantum verifier function must be provided.')
+  for (const [slot] of entries) {
+    if (providedPq[slot] !== undefined) throw new Error(`A check of ${PQ_LABEL[slot]} was provided already.`)
+  }
+  for (const [slot] of entries) {
+    if (checkedPq[slot]) throw new Error(`A check of ${PQ_LABEL[slot]} must be provided before the first check.`)
+  }
+  for (const [slot, fn] of entries) {
+    providedPq[slot] = fn
+  }
+}
 
 /**
  * Gives this reader a check of ML-DSA-44 for a runtime whose WebCrypto has none, as a page in an older browser.
- * The reader calls it only when `hasMlDsa()` is false; a native check always decides where there is one. Only a
- * result of `true` makes the post-quantum half good, and `false` makes it bad. Each other value, a throw or a
- * rejected promise gives `unsupported`. Give it one time, before the first check of a hybrid signature, so an
- * answer of this reader never depends on a later call.
+ * Thin wrapper over `providePqVerifiers({ mldsa44: verify })`.
  */
 export function provideMldsa44(verify: Mldsa44Check): void {
-  // The order of the refusals: a value that is not a function, then a second call, then a call after a check.
   if (typeof verify !== 'function') throw new TypeError('A check of ML-DSA-44 must be a function.')
-  if (provided !== undefined) throw new Error('A check of ML-DSA-44 was provided already.')
-  if (checked) throw new Error('A check of ML-DSA-44 must be provided before the first check.')
-  provided = verify
+  providePqVerifiers({ mldsa44: verify })
 }
 
-const unsupported = (): Result => ({
+const unsupported = (reason = 'This reader cannot check the post-quantum half yet.'): Result => ({
   status: 'unsupported',
-  reason: 'This reader cannot check the post-quantum half yet.',
+  reason,
 })
 
 /** Checks an armored SSHSIG signature of `message` against the policy. */
 const invalid = (reason: string): Result => ({ status: 'invalid', reason })
 
+async function runProvidedPqCheck(
+  check: PqVerifyCheck | undefined,
+  publicKey: Uint8Array,
+  message: Uint8Array,
+  signature: Uint8Array,
+  context: Uint8Array,
+  type: AnyKeyType,
+  invalidReason: string,
+  unsupportedReason?: string,
+): Promise<Result> {
+  if (check === undefined) return unsupported(unsupportedReason)
+  let good: unknown
+  try {
+    good = await check(publicKey.slice(), message.slice(), signature.slice(), context.slice())
+  } catch {
+    return unsupported(unsupportedReason)
+  }
+  // Strict: only `true` is good and only `false` is bad. Each other value says nothing about the signature.
+  if (good === true) return { status: 'valid', type }
+  if (good === false) return invalid(invalidReason)
+  return unsupported(unsupportedReason)
+}
+
+async function verifyCompositeHybrid(
+  type: typeof MLDSA44_ED25519 | typeof XPS_MLDSA65_ED25519,
+  keys: Uint8Array,
+  sigs: Uint8Array,
+  data: Uint8Array,
+  params: {
+    readonly pqKeyBytes: number
+    readonly pqSigBytes: number
+    readonly label: string
+    readonly webCryptoAlg: 'ML-DSA-44' | 'ML-DSA-65'
+    readonly hasNative: () => Promise<boolean>
+    readonly fallback: PqVerifyCheck | undefined
+  },
+): Promise<Result> {
+  // Both keys sign the same bytes: a fixed prefix, a label, an empty context and the SHA-512 of the data.
+  // This is the construction of the IETF composite signatures that OpenSSH uses.
+  const signed = concat(
+    text.encode('CompositeAlgorithmSignatures2025'),
+    text.encode(params.label),
+    new Uint8Array([0]),
+    await digest('SHA-512', data),
+  )
+  const ed = await crypto.subtle.importKey(
+    'raw',
+    keys.subarray(params.pqKeyBytes) as Uint8Array<ArrayBuffer>,
+    { name: 'Ed25519' },
+    false,
+    ['verify'],
+  )
+  if (
+    !(await crypto.subtle.verify(
+      { name: 'Ed25519' },
+      ed,
+      sigs.subarray(params.pqSigBytes) as Uint8Array<ArrayBuffer>,
+      signed as Uint8Array<ArrayBuffer>,
+    ))
+  )
+    return invalid('The classical half of the signature does not match the message.')
+  const ctx = text.encode(params.label)
+  if (!(await params.hasNative())) {
+    return runProvidedPqCheck(
+      params.fallback,
+      keys.subarray(0, params.pqKeyBytes),
+      signed,
+      sigs.subarray(0, params.pqSigBytes),
+      ctx,
+      type,
+      'The post-quantum half of the signature does not match the message.',
+    )
+  }
+  const ml = await crypto.subtle.importKey(
+    'raw-public' as 'raw',
+    keys.subarray(0, params.pqKeyBytes) as Uint8Array<ArrayBuffer>,
+    { name: params.webCryptoAlg } as unknown as AlgorithmIdentifier,
+    false,
+    ['verify'],
+  )
+  const verifyParams = { name: params.webCryptoAlg, context: ctx } as unknown as AlgorithmIdentifier
+  if (
+    !(await crypto.subtle.verify(
+      verifyParams,
+      ml,
+      sigs.subarray(0, params.pqSigBytes) as Uint8Array<ArrayBuffer>,
+      signed as Uint8Array<ArrayBuffer>,
+    ))
+  )
+    return invalid('The post-quantum half of the signature does not match the message.')
+  return { status: 'valid', type }
+}
+
 export async function verifySignature(armored: string, message: Uint8Array, policy: Policy): Promise<Result> {
   try {
     // The form comes first, with one text for each other spelling (docs/packages/protocol/policy-change.md). It is
-    // synchronous, so it never delays the lock of `provideMldsa44` below.
+    // synchronous, so it never delays the lock of `providePqVerifiers` / `provideMldsa44` below.
     const blob = formBlob(armored)
     if (blob === undefined) return invalid(SIGNATURE_FORM_TEXT)
     // Names are bytes: no field of the signature blob is decoded as text. Each name is compared with the bytes of
@@ -574,11 +918,20 @@ export async function verifySignature(armored: string, message: Uint8Array, poli
     // A second form of a key never reaches a check: the key and the type of the signature have one form each.
     const parts = readKeyBlob(publicKey)
     const type = parts.type
-    // From here each answer is an answer for a hybrid signature, also a refusal of its type, so a
-    // check of ML-DSA-44 cannot be provided after this point. The reader keeps the check that it has now. This
-    // comes before the first await: a check that started never uses a check that was provided after its start.
-    if (type === MLDSA44_ED25519) checked = true
-    const check = provided
+    // From here each answer is an answer for a post-quantum signature, also a refusal of its type, so a
+    // fallback check for that algorithm cannot be provided after this point. The reader keeps the check that it has
+    // now. This comes before the first await: a check that started never uses a check provided after its start.
+    let check: PqVerifyCheck | undefined
+    if (type === MLDSA44_ED25519) {
+      checkedPq.mldsa44 = true
+      check = providedPq.mldsa44
+    } else if (type === XPS_MLDSA65_ED25519) {
+      checkedPq.mldsa65 = true
+      check = providedPq.mldsa65
+    } else if (type === XPS_SLHDSA_SHAKE_192S) {
+      checkedPq.slhdsa192 = true
+      check = providedPq.slhdsa192
+    }
     const hashed = await digest('SHA-512', message)
     const data = concat(
       text.encode('SSHSIG'),
@@ -656,71 +1009,154 @@ export async function verifySignature(armored: string, message: Uint8Array, poli
       return { status: 'valid', type, flags, counter }
     }
 
+    if (type === WEBAUTHN_SK_P256) {
+      const rpId = parts.application!
+      const field = s.string()
+      const flags = s.byte()
+      const counter = s.u32()
+      const originBytes = s.string()
+      const clientDataBytes = s.string()
+      const extensions = s.string()
+      s.end()
+      const allowedRpIds = Array.isArray(policy.allowedWebAuthnRpIds) ? policy.allowedWebAuthnRpIds : []
+      if (!allowedRpIds.includes(rpId)) return invalid(`The WebAuthn RP ID (${rpId}) is not allowed.`)
+      if ((flags & PRESENT) === 0) return invalid('Nobody touched the key.')
+      if ((flags & VERIFIED) === 0) return invalid('The key did not check a PIN or a finger.')
+      if ((flags & WEBAUTHN_AT) !== 0)
+        return invalid('The WebAuthn signature must not include attested credential data.')
+      if (((flags & WEBAUTHN_ED) !== 0) !== extensions.length > 0)
+        return invalid('The WebAuthn extension flag does not match the extensions field.')
+      let sigOrigin: string
+      try {
+        sigOrigin = utf8.decode(originBytes)
+      } catch {
+        return invalid('The WebAuthn origin is not valid UTF-8.')
+      }
+      if (!originMatchesRpId(sigOrigin, rpId))
+        return invalid(`The WebAuthn origin (${sigOrigin}) does not match the RP ID (${rpId}).`)
+      let clientDataText: string
+      try {
+        clientDataText = utf8.decode(clientDataBytes)
+      } catch {
+        return invalid('The WebAuthn clientDataJSON is not valid UTF-8.')
+      }
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(clientDataText)
+      } catch {
+        return invalid('The WebAuthn clientDataJSON is not valid JSON.')
+      }
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed))
+        return invalid('The WebAuthn clientDataJSON is not a JSON object.')
+      const clientData = parsed as Record<string, unknown>
+      if (!Object.hasOwn(clientData, 'type') || clientData.type !== 'webauthn.get')
+        return invalid('The WebAuthn clientDataJSON type must be webauthn.get.')
+      if (
+        !Object.hasOwn(clientData, 'origin') ||
+        typeof clientData.origin !== 'string' ||
+        clientData.origin !== sigOrigin
+      )
+        return invalid('The WebAuthn clientDataJSON origin does not match the signature origin.')
+      if (Object.hasOwn(clientData, 'crossOrigin') && clientData.crossOrigin !== false)
+        return invalid('The WebAuthn signature must not be cross-origin.')
+      const expectedChallenge = toBase64UrlNoPad(await digest('SHA-256', data))
+      if (!Object.hasOwn(clientData, 'challenge') || clientData.challenge !== expectedChallenge)
+        return invalid('The WebAuthn challenge does not match the signed data.')
+      const rs = new Reader(field)
+      const sig = concat(fixed(rs.string(), 32), fixed(rs.string(), 32))
+      rs.end()
+      const key = await crypto.subtle.importKey(
+        'raw',
+        parts.key as Uint8Array<ArrayBuffer>,
+        { name: 'ECDSA', namedCurve: 'P-256' },
+        false,
+        ['verify'],
+      )
+      const signed = concat(
+        await digest('SHA-256', text.encode(rpId)),
+        new Uint8Array([flags]),
+        u32(counter),
+        extensions,
+        await digest('SHA-256', clientDataBytes),
+      )
+      const good = await crypto.subtle.verify(
+        { name: 'ECDSA', hash: 'SHA-256' },
+        key,
+        sig as Uint8Array<ArrayBuffer>,
+        signed as Uint8Array<ArrayBuffer>,
+      )
+      if (!good) return invalid('The signature does not match the message.')
+      if (policy.counterAbove !== undefined && counter <= policy.counterAbove)
+        return invalid('The counter of the key did not go up. The signature can be a copy.')
+      return { status: 'valid', type, flags, counter }
+    }
+
     if (type === MLDSA44_ED25519) {
-      const keys = parts.key
       const sigs = s.string()
       s.end()
-      // Both keys sign the same bytes: a fixed prefix, a label, an empty context and the SHA-512 of the data.
-      // This is the construction of the IETF composite signatures that OpenSSH uses.
-      const label = 'COMPSIG-MLDSA44-Ed25519-SHA512'
-      const signed = concat(
-        text.encode('CompositeAlgorithmSignatures2025'),
-        text.encode(label),
-        new Uint8Array([0]),
-        await digest('SHA-512', data),
-      )
-      const ed = await crypto.subtle.importKey(
-        'raw',
-        keys.subarray(1312) as Uint8Array<ArrayBuffer>,
-        { name: 'Ed25519' },
-        false,
-        ['verify'],
-      )
-      if (
-        !(await crypto.subtle.verify(
-          { name: 'Ed25519' },
-          ed,
-          sigs.subarray(2420) as Uint8Array<ArrayBuffer>,
-          signed as Uint8Array<ArrayBuffer>,
-        ))
-      )
-        return invalid('The classical half of the signature does not match the message.')
-      if (!(await hasMlDsa())) {
-        if (check === undefined) return unsupported()
-        // The provided check gets the four inputs of the native check below, each as a copy of its own:
-        // - the ML-DSA-44 public key: the first 1312 bytes of the hybrid key;
-        // - the message: the signed bytes of the composite construction (prefix, label, 0, SHA-512 of the data);
-        // - the signature: the first 2420 bytes of the hybrid signature;
-        // - the context: the bytes of the label.
-        let good: unknown
-        try {
-          good = await check(keys.slice(0, 1312), signed.slice(), sigs.slice(0, 2420), text.encode(label))
-        } catch {
-          return unsupported()
-        }
-        // Strict: only `true` is good and only `false` is bad. Each other value says nothing about the signature.
-        if (good === true) return { status: 'valid', type }
-        if (good === false) return invalid('The post-quantum half of the signature does not match the message.')
-        return unsupported()
+      return verifyCompositeHybrid(type, parts.key, sigs, data, {
+        pqKeyBytes: 1312,
+        pqSigBytes: 2420,
+        label: 'COMPSIG-MLDSA44-Ed25519-SHA512',
+        webCryptoAlg: 'ML-DSA-44',
+        hasNative: hasMlDsa,
+        fallback: check,
+      })
+    }
+
+    if (type === XPS_MLDSA65_ED25519) {
+      const sigs = s.string()
+      s.end()
+      return verifyCompositeHybrid(type, parts.key, sigs, data, {
+        pqKeyBytes: 1952,
+        pqSigBytes: 3309,
+        label: 'COMPSIG-MLDSA65-Ed25519-SHA512',
+        webCryptoAlg: 'ML-DSA-65',
+        hasNative: hasMlDsa65,
+        fallback: check,
+      })
+    }
+
+    if (type === XPS_SLHDSA_SHAKE_192S) {
+      const sig = s.string()
+      s.end()
+      const ctx = text.encode(XPS_SLHDSA_SHAKE_192S)
+      const backend = await slhDsa192Backend()
+      if (backend === 'none') {
+        return runProvidedPqCheck(
+          check,
+          parts.key,
+          data,
+          sig,
+          ctx,
+          type,
+          'The signature does not match the message.',
+          'This reader cannot check the post-quantum signature yet.',
+        )
       }
-      const ml = await crypto.subtle.importKey(
-        'raw-public' as 'raw',
-        keys.subarray(0, 1312) as Uint8Array<ArrayBuffer>,
-        { name: 'ML-DSA-44' } as unknown as AlgorithmIdentifier,
-        false,
-        ['verify'],
-      )
-      const params = { name: 'ML-DSA-44', context: text.encode(label) } as unknown as AlgorithmIdentifier
-      if (
-        !(await crypto.subtle.verify(
-          params,
-          ml,
-          sigs.subarray(0, 2420) as Uint8Array<ArrayBuffer>,
-          signed as Uint8Array<ArrayBuffer>,
-        ))
-      )
-        return invalid('The post-quantum half of the signature does not match the message.')
-      return { status: 'valid', type }
+      if (backend === 'webcrypto') {
+        const key = await crypto.subtle.importKey(
+          'raw-public' as 'raw',
+          parts.key as Uint8Array<ArrayBuffer>,
+          { name: 'SLH-DSA-SHAKE-192s' } as unknown as AlgorithmIdentifier,
+          false,
+          ['verify'],
+        )
+        const verifyParams = { name: 'SLH-DSA-SHAKE-192s', context: ctx } as unknown as AlgorithmIdentifier
+        const good = await crypto.subtle.verify(
+          verifyParams,
+          key,
+          sig as Uint8Array<ArrayBuffer>,
+          data as Uint8Array<ArrayBuffer>,
+        )
+        return good ? { status: 'valid', type } : invalid('The signature does not match the message.')
+      }
+      const nc = getNodeCrypto()
+      if (nc === undefined) return unsupported('This reader cannot check the post-quantum signature yet.')
+      const spki = concat(SLHDSA_SHAKE_192S_SPKI_PREFIX, parts.key)
+      const key = nc.createPublicKey({ key: spki, format: 'der', type: 'spki' })
+      const good = nc.verify(null, data, { key, context: ctx }, sig)
+      return good ? { status: 'valid', type } : invalid('The signature does not match the message.')
     }
     return invalid(`The key type ${type} is not allowed.`)
   } catch (error) {
