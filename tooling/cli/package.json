@@ -7,6 +7,7 @@
   "scripts": {
     "xpscapes": "node src/bin.ts",
     "build": "node build.ts",
+    "pack:reproducible": "node tools/pack-reproducible.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

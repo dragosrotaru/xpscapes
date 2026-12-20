@@ -50,6 +50,7 @@ Creator and repository CLIs.
 - [docs/master-plan.md](docs/master-plan.md) — architecture and security roadmap
 - [docs/network-simulations.md](docs/network-simulations.md) — unified empirical report for social discovery, Curated Venues, Friend Hosting Grants, Multi-Node Failover, and post-quantum/protocol upgrade rollouts
 - [docs/phase3-plan.md](docs/phase3-plan.md) — owner-approved Phase 3 design decisions and implementation waves (Waves 3A–3D)
+- [docs/root-ceremony.md](docs/root-ceremony.md) — ASD-STE100 owner root ceremony, reproducible CLI release, and independent seed node deployment runbook
 - [docs/weird-machines-fuzzing.md](docs/weird-machines-fuzzing.md) — ASD-STE100 guide to the deterministic weird-machines and parser-differential fuzzing suite, invariants proved, nightly seeds, and discovered parser edge cases
 - [docs/workspaces.md](docs/workspaces.md) — branches, worktrees, checks, handoffs, and Docker sandbox
 - [docs/apps/player/player.md](docs/apps/player/player.md) — player language reference, layers, and art table
