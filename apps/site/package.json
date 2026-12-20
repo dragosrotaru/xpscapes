@@ -12,7 +12,7 @@
     "lint": "oxlint src/ tools/",
     "format": "oxfmt",
     "format:check": "oxfmt --check",
-    "test": "node --test src/modules/*/*/*.test.mjs tools/*.test.mjs"
+    "test": "node --test src/lib/*.test.mjs src/modules/*/*/*.test.mjs tools/*.test.mjs"
   },
   "dependencies": {
     "@vercel/analytics": "^1.5.0",

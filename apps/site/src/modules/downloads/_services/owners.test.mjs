@@ -15,11 +15,14 @@ import {
 import { cliArtifact } from '../../../../../../packages/protocol/src/modules/release/_domain/software.ts'
 import { pack } from '../../../../../../packages/scape-core/src/modules/package/_domain/package.ts'
 import { trustToJson } from '../../../../../../packages/scape-core/src/modules/package/_domain/proof.ts'
-import { verifySoftware } from './verify.ts'
+import { scopedFiles } from '../../../lib/testing/scoped-statement.mjs'
+import { ScopeRefusal } from '../_domain/scope-report.ts'
+import { createCliOpener } from './check-cli.ts'
+import { readDescription, verifySoftware } from './verify.ts'
 
 const encode = (s) => new TextEncoder().encode(s)
 
-test('the independent software pin is the first policy even when a new owner signs the archive', async () => {
+test('a scoped software release follows an in-bounds delegate owner change from the built-in root pin', async () => {
   const project = 'software:xpscapes-cli'
   const branch = 'main'
   const jane = await Person.make('Jane'),
@@ -78,19 +81,56 @@ test('the independent software pin is the first policy even when a new owner sig
     root: null,
     heads: [],
   }
-  const files = {
+  const baseFiles = {
     file: new File([item.data], 'software.scape'),
     trust: new File([trustToJson(input)], 'trust.json'),
     proof: new File([proof], 'proof.json'),
-    pin: first.id,
   }
-  const checked = await verifySoftware(archive, files)
-  assert.equal(checked.first, first.id)
+
+  const scoped = await scopedFiles(baseFiles, {
+    rotation: { minThreshold: 1, allowedOwners: [jane.id, ben.id].toSorted() },
+    delegateTop: move.id,
+  })
+  const checked = await verifySoftware(
+    archive,
+    { file: scoped.file, proof: scoped.proof, evidence: scoped.evidence },
+    (payload) => readDescription(payload, createCliOpener(scoped.bootstrapHex)),
+  )
+  assert.equal(checked.first, scoped.first)
   assert.equal(checked.policy, next.policy.id)
   assert.equal(checked.policyVersion, 2)
   assert.equal(checked.rotation, move.id)
-  await assert.rejects(verifySoftware(archive, { ...files, pin: next.policy.id }), /different owner policy/)
+
+  // A grant that does not allow delegate rotation rejects the rotated release with D-BOUNDS.
+  const unbounded = await scopedFiles(baseFiles, { rotation: null, delegateTop: move.id })
   await assert.rejects(
-    verifySoftware(archive, { ...files, trust: new File([trustToJson({ ...input, changes: [] })], 'trust.json') }),
+    verifySoftware(archive, { file: unbounded.file, proof: unbounded.proof, evidence: unbounded.evidence }, (payload) =>
+      readDescription(payload, createCliOpener(unbounded.bootstrapHex)),
+    ),
+    (error) => error instanceof ScopeRefusal && error.problem.code === 'D-BOUNDS',
+  )
+
+  // Evidence missing the delegate rotation record cannot verify the rotated release.
+  const missingMove = JSON.parse(await scoped.evidence.text())
+  missingMove.records = missingMove.records.slice(0, 1)
+  await assert.rejects(
+    verifySoftware(
+      archive,
+      { file: scoped.file, proof: scoped.proof, evidence: new File([JSON.stringify(missingMove)], 'evidence.json') },
+      (payload) => readDescription(payload, createCliOpener(scoped.bootstrapHex)),
+    ),
+    ScopeRefusal,
+  )
+
+  // Another root bootstrap refuses the evidence and cannot verify.
+  const other = await scopedFiles(baseFiles, { issuer: 'Other owner' })
+  await assert.rejects(
+    verifySoftware(archive, { file: scoped.file, proof: scoped.proof, evidence: scoped.evidence }, (payload) =>
+      readDescription(payload, createCliOpener(other.bootstrapHex)),
+    ),
+    (error) =>
+      error instanceof ScopeRefusal &&
+      error.problem.code === 'D-NONE' &&
+      /not for the root that you pinned/.test(error.evidenceRefusal ?? ''),
   )
 })

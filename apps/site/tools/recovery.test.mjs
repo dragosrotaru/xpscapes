@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os'
 import { startNode } from '../../node/src/app.ts'
 import { ReposRepo } from '../../node/src/modules/repos/_repo/repos-repo.ts'
 import { ReleasesRepo } from '../../node/src/modules/releases/_repo/releases-repo.ts'
-import { directoryFiles, iso, jsonFile } from '../src/lib/testing/statement.mjs'
+import { iso, jsonFile } from '../src/lib/testing/statement.mjs'
+import { scopedDirectoryFiles } from '../src/lib/testing/scoped-statement.mjs'
 import { archive, iris } from '../src/modules/docs/_domain/iris.ts'
 import sample from '../src/modules/docs/_domain/sample.json' with { type: 'json' }
 import { nodeApi } from '../src/modules/explore/_services/node-api.ts'
@@ -107,8 +108,10 @@ test('recover Iris over HTTP after stopping the first of two actual nodes', asyn
   const { report, offered } = await nodeApi(b.url, signal).ownership(listing.name, listing.branches[0])
   assert.deepEqual(report, { status: 'current', version: 1, policy: policy.id, rotation: null, operatorChoices: [] })
   assert.deepEqual(offered, { changes: [], logs: [] })
-  const files = await directoryFiles([a, b].map((node) => ({ nodeKey: node.nodeKey, originHint: node.origin })))
-  const directory = await verifyRegistry(files)
+  const scoped = await scopedDirectoryFiles([a, b].map((node) => ({ nodeKey: node.nodeKey, originHint: node.origin })))
+  const opts = { bootstrap: scoped.bootstrapHex }
+  const files = { file: scoped.file, proof: scoped.proof, evidence: scoped.evidence }
+  const directory = await verifyRegistry(files, opts)
   const input = {
     files,
     registryId: directory.id,
@@ -117,13 +120,13 @@ test('recover Iris over HTTP after stopping the first of two actual nodes', asyn
     trust: jsonFile(sample.trust),
   }
   const updates = []
-  const before = await recover(input, (step) => updates.push(step))
+  const before = await recover(input, (step) => updates.push(step), opts)
   assert.equal(before.origin, a.origin)
   assert.ok(updates.every((step) => step.nodeKey === a.nodeKey))
   await a.stop()
   running.delete(a)
   updates.length = 0
-  const after = await recover(input, (step) => updates.push(step))
+  const after = await recover(input, (step) => updates.push(step), opts)
   assert.equal(updates[0].nodeKey, a.nodeKey)
   assert.equal(after.origin, b.origin)
   assert.equal(after.original.approval.id, sample.id)
@@ -185,10 +188,12 @@ test('real node ownership changes apply to later releases while a saved release 
     body: JSON.stringify({ record: offered.changes[0], logs: offered.logs }),
   })
   assert.equal(posted.status, 201, await posted.text())
-  const files = await directoryFiles([{ nodeKey: node.nodeKey, originHint: node.origin }])
+  const scoped = await scopedDirectoryFiles([{ nodeKey: node.nodeKey, originHint: node.origin }])
+  const opts = { bootstrap: scoped.bootstrapHex }
+  const files = { file: scoped.file, proof: scoped.proof, evidence: scoped.evidence }
   const input = {
     files,
-    registryId: (await verifyRegistry(files)).id,
+    registryId: (await verifyRegistry(files, opts)).id,
     keys: [node.nodeKey],
     releaseId: id,
     trust: jsonFile(trust),
@@ -199,10 +204,10 @@ test('real node ownership changes apply to later releases while a saved release 
   assert.equal(report.report.rotation, move.id)
   assert.equal(report.offered.changes.length, 1)
   assert.equal(report.offered.logs.length, 2)
-  const review = await checkServerOwners(input, () => {})
+  const review = await checkServerOwners(input, () => {}, opts)
   assert.equal(review.walk.status, 'valid')
   assert.equal(review.changes[0].id, move.id)
-  const result = await recover({ ...input, trust: review.file }, () => {})
+  const result = await recover({ ...input, trust: review.file }, () => {}, opts)
   const approval = result.original.approval
   assert.equal(approval.owners.version, 1)
   assert.equal(approval.owners.applied, first.id)

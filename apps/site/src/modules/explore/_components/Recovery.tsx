@@ -1,6 +1,14 @@
 'use client'
 import { useEffect, useRef, useState } from 'react'
-import { MAX_REPLICAS, type Attempt, type Directory, type Recovered } from '../_services/recovery'
+import {
+  MAX_REPLICAS,
+  REGISTRY_BRANCH,
+  REGISTRY_PROJECT,
+  type Attempt,
+  type Directory,
+  type Recovered,
+} from '../_services/recovery'
+import { scopeProblem } from '../../downloads/_domain/scope-report'
 import { watchDeadline } from '../../../lib/watch-deadline'
 import { download } from '@/modules/docs/_components/Tools'
 import type { OwnerReview } from '../_services/owner-review'
@@ -9,12 +17,14 @@ import { LaterProofs } from './LaterProofs'
 import { useInspection } from './useInspection'
 import s from './Recovery.module.css'
 
-type Fields = { file?: File; proof?: File; trust?: File }
+type Fields = { file?: File; proof?: File; trust?: File; evidence?: File }
 type Props = { inspect: (result: Recovered) => void; reset: () => void }
 
 export function Recovery({ inspect, reset }: Props) {
   const panel = useRef<HTMLDetailsElement>(null)
-  const { pending, error, start, clear } = useInspection()
+  const trustInput = useRef<HTMLInputElement>(null)
+  const evidenceInput = useRef<HTMLInputElement>(null)
+  const { pending, error, scopeError, start, clear } = useInspection()
   const [files, setFiles] = useState<Fields>({})
   const [later, setLater] = useState<File[]>([])
   const [directory, setDirectory] = useState<Directory>()
@@ -26,7 +36,6 @@ export function Recovery({ inspect, reset }: Props) {
   const [releaseId, setId] = useState('')
   const [scapeLater, setScapeLater] = useState<File[]>([])
   const [owners, setOwners] = useState<File>()
-  const [registryReview, setRegistryReview] = useState<OwnerReview>()
   const [review, setReview] = useState<OwnerReview>()
   const [report, setReport] = useState<Attempt[]>([])
   const [result, setResult] = useState<Recovered>()
@@ -71,7 +80,6 @@ export function Recovery({ inspect, reset }: Props) {
     setExpired(false)
     setServerEnded(false)
     resetSearch()
-    setRegistryReview(undefined)
     setDirectory(undefined)
     setKeys([])
     setId('')
@@ -101,13 +109,15 @@ export function Recovery({ inspect, reset }: Props) {
       else setServerEnded(true)
     })
   }
-  const { file, proof, trust } = files
-  const checked = file && proof && trust ? { file, proof, trust, later } : undefined
-  function input(label: string, field: keyof Fields) {
+  const { file, proof, trust, evidence } = files
+  const checked =
+    file && proof ? { file, proof, ...(trust ? { trust } : {}), ...(evidence ? { evidence } : {}), later } : undefined
+  function input(label: string, field: keyof Fields, ref?: React.RefObject<HTMLInputElement | null>) {
     return (
       <label>
         {label}
         <input
+          ref={ref}
           type="file"
           accept={field === 'file' ? '.scape' : '.json'}
           onChange={(event) => {
@@ -152,6 +162,10 @@ export function Recovery({ inspect, reset }: Props) {
     else start({ op: 'owners', input: { file: owners } }, whileCurrent(findCopy))
   }
 
+  const problemView = scopeError
+    ? scopeProblem(scopeError.problem, { project: REGISTRY_PROJECT, branch: REGISTRY_BRANCH })
+    : undefined
+
   return (
     <details
       id="recover"
@@ -170,14 +184,45 @@ export function Recovery({ inspect, reset }: Props) {
       <div className={s.step}>
         <h3>01 / Check the server list</h3>
         <p>
-          A registry is a signed list of servers. Get its package and proof from the people who maintain the list. Use a
-          trust file whose owners you checked separately. These files stay on this device.
+          A registry is a signed list of servers. Get its package and proof from the people who maintain the list.
+          Explorer starts from the built-in first policy for <code>{REGISTRY_PROJECT}</code> /{' '}
+          <code>{REGISTRY_BRANCH}</code>. You can add a saved registry trust file or one evidence file (up to 2 MiB).
+          These files stay on this device.
         </p>
         <div className={s.fields}>
           {input('Registry package (.scape)', 'file')}
           {input('Registry proof (.json)', 'proof')}
-          {input('Registry trust file (.json)', 'trust')}
+          {input('Saved registry trust file (.json, optional)', 'trust', trustInput)}
+          {input('Evidence (.json, optional)', 'evidence', evidenceInput)}
         </div>
+        {(trust || evidence) && (
+          <div className={s.clears}>
+            {trust && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (trustInput.current) trustInput.current.value = ''
+                  resetDirectory()
+                  setFiles({ ...files, trust: undefined })
+                }}
+              >
+                Clear saved trust file
+              </button>
+            )}
+            {evidence && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (evidenceInput.current) evidenceInput.current.value = ''
+                  resetDirectory()
+                  setFiles({ ...files, evidence: undefined })
+                }}
+              >
+                Clear evidence
+              </button>
+            )}
+          </div>
+        )}
         <LaterProofs
           subject="registry"
           files={later}
@@ -186,28 +231,17 @@ export function Recovery({ inspect, reset }: Props) {
             setLater(selected)
           }}
         />
-        {registryReview && (
-          <Review
-            review={registryReview}
-            busy={!!pending}
-            choose={(id) => start({ op: 'choose', input: { file: registryReview.file }, id }, download)}
-          />
-        )}
-        {pending === 'registry' || (pending === 'owners' && !directory) ? (
+        {pending === 'registry' ? (
           <button type="button" onClick={resetSearch}>
             Cancel check
           </button>
         ) : (
           <button
             type="button"
-            disabled={!checked || !!pending || !!registryReview}
+            disabled={!checked || !!pending}
             onClick={() => {
               resetDirectory()
-              if (checked)
-                start({ op: 'owners', input: { file: checked.trust } }, (reading) => {
-                  if (!readyToVerify(reading)) setRegistryReview(reading)
-                  else start({ op: 'registry', files: { ...checked, trust: reading.file } }, showDirectory)
-                })
+              if (checked) start({ op: 'registry', files: checked }, showDirectory)
             }}
           >
             {directory ? 'Check registry again' : 'Check registry'}
@@ -215,7 +249,11 @@ export function Recovery({ inspect, reset }: Props) {
         )}
         <div role="status">
           {pending === 'registry' && <p>Checking registry signatures and dates…</p>}
-          {expired && <p>The registry has expired. Check an updated list before searching again.</p>}
+          {expired && (
+            <p>Approval ended: verify again. The registry has expired. Check an updated list before searching again.</p>
+          )}
+          {directory?.trustIgnored && <p className={s.notice}>{directory.trustIgnored}</p>}
+          {directory?.evidenceRefusal && <p className={s.notice}>Evidence file ignored. {directory.evidenceRefusal}</p>}
           {directory && (
             <div className={s.receipt}>
               <strong>
@@ -223,6 +261,7 @@ export function Recovery({ inspect, reset }: Props) {
                 {directory.sequence}
               </strong>
               <span>Use until {new Date(directory.deadline).toUTCString()}</span>
+              {directory.usableUntil && <span>Permission ends at {directory.usableUntil}</span>}
               <code>{directory.id}</code>
               <VerifiedOwners
                 record={directory}
@@ -391,10 +430,33 @@ export function Recovery({ inspect, reset }: Props) {
           </div>
         </div>
       )}
-      {error && (
-        <p role="alert" className={s.error}>
-          {error}
-        </p>
+      {scopeError && problemView ? (
+        <div role="alert" className={s.scopeError}>
+          {scopeError.trustIgnored && <p className={s.notice}>{scopeError.trustIgnored}</p>}
+          {scopeError.evidenceRefusal && (
+            <p className={s.notice}>Evidence file ignored. {scopeError.evidenceRefusal}</p>
+          )}
+          <p className={s.error}>
+            <strong>
+              {scopeError.problem.code === 'D-USABLE' ? 'Approval ended: verify again' : problemView.label}
+            </strong>
+          </p>
+          <p>{problemView.note}</p>
+          <dl className={s.details}>
+            {Object.entries(problemView.values).map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      ) : (
+        error && (
+          <p role="alert" className={s.error}>
+            {error}
+          </p>
+        )
       )}
     </details>
   )

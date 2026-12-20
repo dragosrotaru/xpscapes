@@ -39,6 +39,23 @@ test('the inspection worker omits excerpts of malformed verification files from 
   const failure = messages.pop()
   assert.equal(failure.ok, false)
   assert.doesNotMatch(failure.message, /not valid JSON/)
+
+  await receive({
+    data: {
+      op: 'registry',
+      files: {
+        file: new File(['pkg'], 'registry.scape'),
+        proof: new File(['{}'], 'proof.json'),
+        evidence: new File(['{"private":"sentinel"}'], 'evidence.json'),
+      },
+    },
+  })
+  const scoped = structuredClone(messages.pop())
+  assert.equal(scoped.ok, false)
+  assert.equal(scoped.problem.status, 'cannot-verify')
+  assert.equal(scoped.problem.code, 'D-NO-ROOT')
+  assert.match(scoped.evidenceRefusal ?? '', /evidence file must have the fields/)
+  assert.doesNotMatch(JSON.stringify(scoped), /private|sentinel/i)
 })
 
 test('verification messages keep the two change IDs and give browser instructions', () => {

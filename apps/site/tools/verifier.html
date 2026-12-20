@@ -49,16 +49,22 @@
         </div>
         <div id="approval" hidden>
           <p>
-            Get the signed description and proof with the release. Bring a current trust file with the owners’ key
-            history. Confirm the first policy ID with the maintainers through a separate channel. Review any choices in
-            your trust file. The first policy tells the checker where to start. Each approved change determines who can
-            sign the next releases.
+            Choose the signed description and proof that came with your download. The checker uses the project’s first
+            policy to find out who can publish the CLI. It checks the signatures and compares your archive with the
+            signed description. Only a copy of the checker with that policy built in can verify signatures.
           </p>
           <div class="files">
             <label>Description (.scape)<input type="file" id="description" accept=".scape" /></label>
             <label>Proof (.json)<input type="file" id="proof" accept=".json" /></label>
-            <label>Trust file (.json)<input type="file" id="trust" accept=".json" /></label>
           </div>
+          <label
+            >Evidence (.json, optional)<input type="file" id="evidence" accept=".json" aria-describedby="evidence-help"
+          /></label>
+          <button type="button" id="clear-evidence">Clear evidence</button>
+          <p id="evidence-help">
+            If the checker needs more records, bring one evidence file from a connected device. It can contain
+            permissions, signatures and key histories. It cannot choose the first policy. The limit is 2 MiB.
+          </p>
           <details>
             <summary>Checking an older release after a signing device was removed?</summary>
             <p>
@@ -71,22 +77,11 @@
             <button type="button" id="clear-later">Clear later proofs</button>
             <p>Up to 1,024 files, 2 MiB each and 32 MiB in total.</p>
           </details>
-          <label
-            >First owner policy ID
-            <input
-              type="text"
-              id="pin"
-              autocapitalize="off"
-              autocomplete="off"
-              spellcheck="false"
-              placeholder="policy1:…"
-              maxlength="96"
-            />
-          </label>
         </div>
         <button type="button" id="check">Compare checksum</button>
       </section>
       <section id="result" aria-live="polite" aria-atomic="true" hidden>
+        <p id="evidence-refusal" hidden></p>
         <h2 id="verdict"></h2>
         <p id="note"></p>
         <dl id="details"></dl>

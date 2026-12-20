@@ -99,7 +99,7 @@ export async function signedStatement(project, path, statement, branch = 'main',
 
 export const iso = (offset) => new Date(Date.now() + offset).toISOString()
 
-export async function directoryFiles(entries, overrides = {}, project = 'registry:nodes', retire = false) {
+export async function directoryFiles(entries, overrides = {}, project = 'registry:xpscapes', retire = false) {
   return signedStatement(
     project,
     'statements/nodes.json',

@@ -1,5 +1,6 @@
 import '../../../../../player/src/lib/browser-mldsa.ts'
 import { verificationMessage } from '../../../lib/verification-message.ts'
+import { ScopeRefusal } from '../../downloads/_domain/scope-report.ts'
 import { compareDrafts, type CompareDrafts } from './draft-diff.ts'
 import { run, type Request } from './inspect.ts'
 
@@ -22,6 +23,16 @@ self.addEventListener(
                 : await run(data, (progress) => send({ progress }))
       send({ ok: true, result })
     } catch (error) {
+      if (error instanceof ScopeRefusal) {
+        send({
+          ok: false,
+          message: error.message,
+          problem: error.problem,
+          evidenceRefusal: error.evidenceRefusal,
+          trustIgnored: error.trustIgnored,
+        })
+        return
+      }
       // JSON.parse may include part of the selected private file in a SyntaxError.
       const message =
         error instanceof SyntaxError

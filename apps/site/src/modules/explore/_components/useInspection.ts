@@ -18,7 +18,14 @@ import type { compareDrafts, CompareDrafts } from '../_services/draft-diff'
 import type { reviewOwners, chooseRival } from '../_services/owner-review'
 
 import { comparisonTimeout } from '../../source/_domain/report'
+import type { Problem } from '../../downloads/_domain/scope-report'
 import type { compareArchive } from '../../source/_services/compare'
+
+export type ScopeError = {
+  problem: Problem
+  evidenceRefusal: string | null
+  trustIgnored: string | null
+}
 
 type Operations = {
   sourceArchive: typeof compareArchive
@@ -41,6 +48,7 @@ type Result<K extends keyof Operations> = Awaited<ReturnType<Operations[K]>>
 export function useInspection() {
   const [pending, wait] = useState<keyof Operations>()
   const [error, report] = useState('')
+  const [scopeError, reportScope] = useState<ScopeError>()
   const active = useRef<AbortController | undefined>(undefined)
   useEffect(() => () => active.current?.abort(), [])
   function clear() {
@@ -48,6 +56,7 @@ export function useInspection() {
     active.current = undefined
     wait(undefined)
     report('')
+    reportScope(undefined)
   }
   function start<K extends keyof Operations>(
     request: (Request | RecoveryRequest | CompareDrafts) & { op: K },
@@ -66,10 +75,11 @@ export function useInspection() {
       report('The browser could not start the file reader. Try reloading the page.')
       return
     }
-    function fail(message: string) {
+    function fail(message: string, problem?: ScopeError) {
       if (controller.signal.aborted) return
       clear()
       report(message)
+      if (problem) reportScope(problem)
     }
     const recovery = request.op === 'recover' || request.op === 'serverOwners'
     const timer = setTimeout(
@@ -96,7 +106,17 @@ export function useInspection() {
     worker.addEventListener('message', ({ data }) => {
       if (controller.signal.aborted) return
       if (data.progress !== undefined) return onProgress?.(data.progress)
-      if (!data.ok) return fail(data.message)
+      if (!data.ok)
+        return fail(
+          data.message,
+          data.problem
+            ? {
+                problem: data.problem,
+                evidenceRefusal: data.evidenceRefusal ?? null,
+                trustIgnored: data.trustIgnored ?? null,
+              }
+            : undefined,
+        )
       clear()
       done(data.result)
     })
@@ -106,5 +126,5 @@ export function useInspection() {
       fail('Choose the file again.')
     }
   }
-  return { pending, error, start, clear }
+  return { pending, error, scopeError, start, clear }
 }

@@ -1,4 +1,7 @@
-import '../../../../../player/src/lib/browser-mldsa.ts'
+/// <reference types="vite/client" />
+import { describeNeed, scopeProblem, ScopeRefusal } from '../_domain/scope-report.ts'
+import VerifyWorker from '../_services/verify.worker.ts?worker&inline'
+import type { Reply } from '../_services/verify.worker.ts'
 import {
   sourceCommand,
   progressLabel,
@@ -9,16 +12,63 @@ import {
 import { compareArchive } from '../../source/_services/compare.ts'
 import { verificationMessage } from '../../../lib/verification-message.ts'
 import { MAX_LATER_FILES } from '../../../lib/later-proofs.ts'
-import { checkDigest, verifySoftware } from '../_services/verify.ts'
+import { watchDeadline } from '../../../lib/watch-deadline.ts'
+import {
+  ApprovalEnded,
+  checkDigest,
+  verifySoftware,
+  type DescriptionFiles,
+  type readDescription,
+} from '../_services/verify.ts'
 
 const control = (id: string) => document.querySelector<HTMLInputElement>('#' + id)!
 const check = document.querySelector<HTMLButtonElement>('#check')!
 const result = document.querySelector<HTMLElement>('#result')!
+const refusal = document.getElementById('evidence-refusal')!
+const evidence = control('evidence')
+const removeEvidence = document.querySelector<HTMLButtonElement>('#clear-evidence')!
 const details = document.querySelector<HTMLDListElement>('#details')!
-let revision = 0
+let active: AbortController | undefined
+let validity: ReturnType<typeof watchDeadline> | undefined
+
+function inWorker(files: DescriptionFiles, signal: AbortSignal): ReturnType<typeof readDescription> {
+  return new Promise((resolve, reject) => {
+    signal.throwIfAborted()
+    const worker = new VerifyWorker()
+    function stop() {
+      worker.terminate()
+      signal.removeEventListener('abort', cancel)
+    }
+    function cancel() {
+      stop()
+      reject(signal.reason)
+    }
+    function fail() {
+      stop()
+      reject(Error('The browser could not run the offline check. Reopen this file and try again.'))
+    }
+    signal.addEventListener('abort', cancel, { once: true })
+    worker.addEventListener('message', ({ data }: MessageEvent<Reply>) => {
+      stop()
+      if (data.ok) resolve(data.description)
+      else if ('check' in data) reject(new ScopeRefusal(data.check, data.evidenceRefusal))
+      else reject(Error(data.message))
+    })
+    worker.addEventListener('error', fail)
+    worker.addEventListener('messageerror', fail)
+    try {
+      worker.postMessage(files, [files.file])
+    } catch {
+      fail()
+    }
+  })
+}
 
 function reset() {
-  ++revision
+  validity?.close()
+  validity = undefined
+  active?.abort()
+  active = undefined
   approvedTree = undefined
   stopReading()
   source.value = ''
@@ -30,8 +80,22 @@ function reset() {
   check.textContent = signed ? 'Check owner signatures' : 'Compare checksum'
   check.disabled = false
   result.hidden = true
+  refusal.hidden = true
+  refusal.textContent = ''
+  removeEvidence.disabled = !evidence.files?.length
   details.replaceChildren()
 }
+
+function reportEvidence(reason: string) {
+  refusal.textContent = 'Evidence file ignored. ' + reason
+  refusal.hidden = false
+}
+
+removeEvidence.addEventListener('click', () => {
+  evidence.value = ''
+  reset()
+  evidence.focus()
+})
 
 function report(
   state: 'error' | 'match',
@@ -55,6 +119,10 @@ function report(
   result.scrollIntoView({ block: 'nearest' })
 }
 
+function reportEnded(error: { code: string; message: string }) {
+  report('error', 'Approval ended: verify again', error.message, { 'Check code': error.code })
+}
+
 function file(id: string, name: string) {
   const chosen = control(id).files?.[0]
   if (!chosen) throw Error('Choose the ' + name + '.')
@@ -63,7 +131,8 @@ function file(id: string, name: string) {
 
 check.addEventListener('click', async () => {
   reset()
-  const current = revision
+  const task = new AbortController()
+  active = task
   check.disabled = true
   check.textContent = 'Checking…'
   const signed = control('signature').checked
@@ -71,7 +140,7 @@ check.addEventListener('click', async () => {
     const archive = file('archive', 'CLI archive')
     if (!signed) {
       const id = await checkDigest(archive, control('digest').value.trim())
-      if (current !== revision) return
+      if (task.signal.aborted) return
       report(
         'match',
         'The checksum matches',
@@ -80,42 +149,44 @@ check.addEventListener('click', async () => {
       )
       return
     }
-    const found = await verifySoftware(archive, {
-      file: file('description', 'signed description package'),
-      proof: file('proof', 'release proof'),
-      trust: file('trust', 'trust file'),
-      later: Array.from(control('later').files ?? []),
-      pin: control('pin').value.trim(),
+    const found = await verifySoftware(
+      archive,
+      {
+        file: file('description', 'signed description package'),
+        proof: file('proof', 'release proof'),
+        evidence: evidence.files?.[0],
+        later: Array.from(control('later').files ?? []),
+      },
+      (files) => inWorker(files, task.signal),
+      Date.now,
+      (reason) => {
+        if (!task.signal.aborted) reportEvidence(reason)
+      },
+    )
+    if (task.signal.aborted) return
+    // The page may have slept between the last digest check and this reply.
+    const watch = watchDeadline(found.deadline, () => {
+      reset()
+      reportEnded(new ApprovalEnded(found.usableUntil!))
     })
-    if (current !== revision) return
-    const freshness =
-      found.freshness === 'unknown'
-        ? 'Your trust file has no saved release to compare.'
-        : 'The release passed the checkpoint check in your trust file.'
+    if (!watch.current()) return
+    validity = watch
     report(
       'match',
-      'CLI download and signatures match your policy',
-      freshness + ' An offline check cannot tell you about later releases or key changes.',
+      'The approved signatures and CLI download match',
+      'This check uses the permissions available on this device. A newer release or a change of owners may exist.',
       {
         Product: found.project + ' / ' + found.branch,
         Archive: found.filename,
         'Issue date': found.issued,
+        'Approval ends at': found.usableUntil ?? undefined,
         'SHA-256': found.id,
         ['Release ' + found.sequence]: found.release,
         'First policy': found.first,
         ['Signing policy · Version ' + found.policyVersion]: found.policy,
         'Change of owners': found.rotation ?? undefined,
         ...Object.fromEntries(found.warnings.map((text, i) => ['Warning ' + (i + 1), verificationMessage(text)])),
-        ...Object.fromEntries(
-          found.need.map((item, i) => [
-            'Missing record ' + (i + 1),
-            item.kind === 'keylog'
-              ? 'Key history for ' + item.person + (item.after ? ' after ' + item.after : '')
-              : item.kind === 'record'
-                ? item.id
-                : 'Change for version ' + item.version,
-          ]),
-        ),
+        ...Object.fromEntries(found.need.map((item, i) => ['Missing record ' + (i + 1), describeNeed(item)])),
         'Git commit': found.commit,
         'Source tree named by the owners': found.sourceTree ?? noSourceId,
       },
@@ -127,12 +198,33 @@ check.addEventListener('click', async () => {
       comparison.hidden = false
     }
   } catch (error) {
-    if (current !== revision) return
+    if (task.signal.aborted) return
+    if (error instanceof ScopeRefusal) {
+      if (error.evidenceRefusal) reportEvidence(error.evidenceRefusal)
+      if (error.problem.code === 'D-USABLE') {
+        reportEnded({ code: error.problem.code, message: error.problem.reason })
+        return
+      }
+      const { label, note, values } = scopeProblem(error.problem)
+      report('error', label, 'Do not install the archive until the check passes.', {
+        'Reader message': note,
+        ...values,
+      })
+      return
+    }
+    if (error instanceof ApprovalEnded) {
+      if (error.evidenceRefusal) reportEvidence(error.evidenceRefusal)
+      reportEnded(error)
+      return
+    }
     const message =
-      error instanceof Error && !(error instanceof SyntaxError) ? error.message : 'Check the proof and trust files.'
+      error instanceof Error && !(error instanceof SyntaxError)
+        ? error.message
+        : 'Check the description and proof files.'
     report('error', 'Check failed', verificationMessage(message))
   } finally {
-    if (current === revision) {
+    if (active === task) {
+      active = undefined
       check.disabled = false
       check.textContent = signed ? 'Check owner signatures' : 'Compare checksum'
     }
@@ -142,6 +234,7 @@ const order = document.getElementById('proof-order')!
 const laterInput = control('later')
 const removeLater = document.querySelector<HTMLButtonElement>('#clear-later')!
 function showSelection() {
+  removeEvidence.disabled = !evidence.files?.length
   order.replaceChildren()
   const files = laterInput.files
   removeLater.disabled = !files?.length
@@ -181,10 +274,13 @@ stop.addEventListener('click', () => {
   source.value = ''
   source.focus()
 })
+source.addEventListener('click', () => {
+  validity?.current()
+})
 source.addEventListener('change', async () => {
   stopReading()
   const selected = source.files?.[0]
-  if (!approvedTree || !selected) return
+  if (!validity?.current() || !approvedTree || !selected) return
   const task = new AbortController()
   reading = task
   stop.hidden = false
@@ -197,14 +293,14 @@ source.addEventListener('change', async () => {
       approvedTree.commit,
       AbortSignal.any([task.signal, deadline]),
       (percent) => {
-        if (!task.signal.aborted) sourceResult.textContent = progressLabel(percent)
+        if (!task.signal.aborted && validity?.current()) sourceResult.textContent = progressLabel(percent)
       },
     )
-    if (task.signal.aborted) return
+    if (task.signal.aborted || !validity?.current()) return
     sourceResult.dataset.state = verdict.matches ? 'match' : 'error'
     sourceResult.textContent = verdict.message
   } catch (error) {
-    if (task.signal.aborted) return
+    if (task.signal.aborted || !validity?.current()) return
     sourceResult.dataset.state = 'error'
     sourceResult.textContent = deadline.aborted
       ? comparisonTimeout
@@ -219,9 +315,13 @@ source.addEventListener('change', async () => {
   }
 })
 function changed(event: Event) {
-  if (event.target !== source) reset()
+  if (event.target === source) validity?.current()
+  else reset()
 }
 document.addEventListener('input', changed)
 document.addEventListener('change', changed)
-window.addEventListener('pageshow', reset)
+window.addEventListener('pageshow', () => {
+  if (validity) validity.current()
+  else if (active) reset()
+})
 reset()

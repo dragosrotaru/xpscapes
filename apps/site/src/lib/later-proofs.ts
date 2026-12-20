@@ -16,10 +16,24 @@ export function checkLaterProofs(files: readonly File[] = []) {
   }
 }
 
+const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+
 export async function readLaterProofs(files: readonly File[] = []) {
   if (!files.length) return undefined
   checkLaterProofs(files)
-  const later = []
-  for (const file of files) later.push(await file.text())
+  const later: string[] = []
+  let total = 0
+  for (const file of files) {
+    const raw = new Uint8Array(await file.arrayBuffer())
+    if (!raw.byteLength || raw.byteLength > MAX_PROOF)
+      throw Error('Each later proof must be a nonempty file up to 2 MiB.')
+    total += raw.byteLength
+    if (total > MAX_LATER_TOTAL) throw Error('Choose up to 32 MiB of later proofs in total.')
+    try {
+      later.push(UTF8.decode(raw))
+    } catch {
+      throw Error('Choose readable UTF-8 files for later proofs.')
+    }
+  }
   return later
 }

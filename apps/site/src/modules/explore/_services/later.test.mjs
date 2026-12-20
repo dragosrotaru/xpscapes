@@ -2,6 +2,8 @@ import { test } from 'node:test'
 import { deepEqual, equal, rejects, ok } from 'node:assert/strict'
 import { generateNodeKeyPair } from '../../../../../node/src/modules/operator/_domain/node-identity.ts'
 import { directoryFiles, jsonFile, signedStatement, underRoot } from '../../../lib/testing/statement.mjs'
+import { scopedDirectoryFiles } from '../../../lib/testing/scoped-statement.mjs'
+import { ScopeRefusal } from '../../downloads/_domain/scope-report.ts'
 import { examine, selection } from './inspect.ts'
 import { recover, verifyRegistry } from './recovery.ts'
 import { reviewOwners } from './owner-review.ts'
@@ -61,31 +63,44 @@ test('recovery refuses an oversized set of Scape proofs before reading the regis
   equal(contacts, 0)
 })
 
-test('an unsupported root blocks owner review, playback and registry use before any request', async (t) => {
+test('an unsupported root or missing bootstrap blocks owner review, playback and registry use before any request', async (t) => {
   const calls = t.mock.method(globalThis, 'fetch', async () => {
     throw Error('Unexpected network request')
   })
   const { material } = generateNodeKeyPair()
   const files = await directoryFiles([{ nodeKey: material.nodeKey, originHint: 'https://example.org' }])
   const { trust } = await underRoot(files.trust)
-  const stop = { message: 'This place is under a root. This version of the program cannot check it yet.' }
-  await rejects(reviewOwners({ file: trust }), stop)
-  await rejects(examine({ file: files.file }, { proof: files.proof, trust }), stop)
-  await rejects(verifyRegistry({ ...files, trust }), stop)
+  const plainStop = { message: 'This place is under a root. This version of the program cannot check it yet.' }
+  await rejects(reviewOwners({ file: trust }), plainStop)
+  await rejects(
+    examine({ file: files.file }, { proof: files.proof, trust }),
+    /cannot-verify — This program holds no root/,
+  )
+  const scape = await signedStatement('project1:iris', 'content/glow.pal', () => 0.5)
+  const scapeRoot = await underRoot(scape.trust)
+  await rejects(examine({ file: scape.file }, { proof: scape.proof, trust: scapeRoot.trust }), /invalid — /)
+  await rejects(
+    verifyRegistry({ file: files.file, proof: files.proof, trust }),
+    (error) => error instanceof ScopeRefusal && error.problem.code === 'D-NO-ROOT',
+  )
   equal(calls.mock.callCount(), 0)
 })
 
 test('the registry checkpoint is distinct from the checkpoint for a Scape', async () => {
   const { material } = generateNodeKeyPair()
-  const files = await directoryFiles([{ nodeKey: material.nodeKey, originHint: 'https://example.org' }])
-  const report = await verifyRegistry(files)
+  const files = await scopedDirectoryFiles([{ nodeKey: material.nodeKey, originHint: 'https://example.org' }])
+  const opts = { bootstrap: files.bootstrapHex }
+  const report = await verifyRegistry({ file: files.file, proof: files.proof, evidence: files.evidence }, opts)
   const next = JSON.parse(await report.next.text())
   equal(next.checkpoint.id, report.id)
-  equal(next.project, 'registry:nodes')
+  equal(next.project, 'registry:xpscapes')
   equal(next.checkpoint.rotation, null)
-  equal(next.checkpoint.segment, null)
-  equal(next.policy.id, report.owners.applied)
-  equal((await verifyRegistry({ ...files, trust: report.next })).id, report.id)
+  equal(next.checkpoint.segment, files.grant)
+  deepEqual(next.root, files.root)
+  equal(next.policy.id, files.first)
+  const reopened = await verifyRegistry({ file: files.file, proof: files.proof, trust: report.next }, opts)
+  equal(reopened.id, report.id)
+  equal(reopened.trustIgnored, null)
   const scape = await signedStatement('project1:iris', 'content/glow.pal', () => 0.5)
   await rejects(examine({ file: scape.file }, { proof: scape.proof, trust: report.next }))
 })

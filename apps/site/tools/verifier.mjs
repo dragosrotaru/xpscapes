@@ -34,7 +34,7 @@ export async function verifierHtml() {
     hash(code) +
     '; style-src ' +
     hash(css) +
-    "; connect-src 'none'; form-action 'none'; base-uri 'none'"
+    "; worker-src blob:; connect-src 'none'; form-action 'none'; base-uri 'none'"
   return html
     .replace('__POLICY__', policy)
     .replace('__NOBLE_NOTICE__', () => nobleLicense.trim())

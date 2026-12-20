@@ -121,17 +121,24 @@ export default function Tools() {
               signatures yet.
             </p>
             <p>
-              For a signed CLI release, choose <strong>Owner signatures</strong> in the checker. Add the description
-              package, proof and your trust file. Confirm the first owner policy ID directly with the maintainers before
-              you enter it. The checker shows the first policy and the policy that approved your release. They can
-              differ if the owners changed. An old copy can still have valid signatures. Keep your last accepted release
-              in the trust file to catch older copies.
+              For a signed CLI release, choose <strong>Owner signatures</strong>. Add the description and proof. The
+              checker starts with the project’s first policy and follows any changes of owners. It checks whether those
+              owners gave the signing team permission to publish this release.
+            </p>
+            <p>
+              If records are missing, run the command shown by the checker on a connected device. Bring{' '}
+              <code>evidence.json</code> back to this device and choose it under <strong>Evidence</strong>. The file can
+              supply records. It cannot change the first policy. If the checker has no first policy, you need a new copy
+              of the checker that includes it.
+            </p>
+            <p>
+              The checker saves nothing between checks. A valid signature can belong to an older release. Use the CLI to
+              compare a download with the last release you accepted.
             </p>
             <p>
               If an owner retired a signing device, you may need proof that the owner kept a later release in the same
               history. In the checker, open <strong>Checking an older release</strong> and choose the proofs from the
-              next release through the one the owner kept. You can choose the files in any order. The checker still
-              checks your saved release.
+              next release through the one the owner kept. You can choose the files in any order.
             </p>
             <p>
               If the signed description includes a source tree ID, you can also{' '}

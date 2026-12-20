@@ -104,7 +104,7 @@ input::file-selector-button {
 }
 .files {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.875rem;
   margin-bottom: 1rem;
 }
@@ -173,6 +173,7 @@ button:disabled {
   overflow-wrap: anywhere;
   font: 0.85rem/1.5 var(--mono);
 }
+#clear-evidence,
 #clear-later {
   padding: 0;
   color: var(--acid);
@@ -181,9 +182,11 @@ button:disabled {
   min-height: 2.75rem;
   text-decoration: underline;
 }
+#clear-evidence:disabled,
 #clear-later:disabled {
   display: none;
 }
+#evidence-refusal,
 #source-command,
 #source-result {
   overflow-wrap: anywhere;
@@ -200,6 +203,7 @@ button:disabled {
 #source-result[data-state='match'] {
   color: var(--acid);
 }
+#evidence-refusal,
 #source-result[data-state='error'],
 #result[data-state='error'] h2 {
   color: #ffa6c9;

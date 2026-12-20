@@ -23,10 +23,15 @@
 .target {
   display: grid;
   gap: 1rem;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .target {
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+}
+.clears {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
 }
 .recovery .step input {
   display: block;
@@ -112,6 +117,36 @@
 .recovery p.error {
   color: #ffa6c9;
   padding-bottom: 1.5rem;
+}
+.notice {
+  color: #ffa6c9;
+  overflow-wrap: anywhere;
+}
+.scopeError {
+  display: grid;
+  gap: 0.6rem;
+  padding-bottom: 1.5rem;
+}
+.scopeError p.error {
+  padding-bottom: 0;
+  margin: 0;
+}
+.details {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+}
+.details dt {
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.details dd {
+  margin: 0.15rem 0 0;
+  overflow-wrap: anywhere;
+  font-family: var(--mono);
+  font-size: 0.85rem;
 }
 @media (max-width: 860px) {
   .fields,

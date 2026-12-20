@@ -70,11 +70,28 @@ export function packageFile(data: Bytes, name = 'copy.scape') {
   return new File([data], name, { type: 'application/octet-stream' })
 }
 
+const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+
+async function readVerificationText(file: File, label: string) {
+  if (file.size > MAX_PROOF) throw Error('Each verification file must be 2 MiB or smaller.')
+  const raw = new Uint8Array(await file.arrayBuffer())
+  if (raw.byteLength > MAX_PROOF) throw Error('Each verification file must be 2 MiB or smaller.')
+  try {
+    return UTF8.decode(raw)
+  } catch {
+    throw Error(`Choose a readable UTF-8 file for the ${label}.`)
+  }
+}
+
 async function check(data: Bytes, pin: string | undefined, evidence: Evidence) {
-  if (evidence.proof.size > MAX_PROOF || evidence.trust.size > MAX_PROOF)
-    throw Error('Each verification file must be 2 MiB or smaller.')
-  const [proof, trust] = await Promise.all([evidence.proof.text(), evidence.trust.text()])
-  const opened = await openRelease(data, proof, trust, pin, { later: await readLaterProofs(evidence.later) })
+  const [proof, trust] = await Promise.all([
+    readVerificationText(evidence.proof, 'proof'),
+    readVerificationText(evidence.trust, 'trust file'),
+  ])
+  const opened = await openRelease(data, proof, trust, pin, {
+    later: await readLaterProofs(evidence.later),
+    now: new Date(),
+  })
   const { project, branch, release, item } = opened
   if (evidence.listing && !matchesSelection(evidence.listing, opened))
     throw Error('The signed release does not match the one you selected in the catalog.')
@@ -85,7 +102,7 @@ async function check(data: Bytes, pin: string | undefined, evidence: Evidence) {
       branch,
       ...release,
       owners: appliedOwners(opened, evidence.notes),
-      next: trustFile(await acceptedTrust(trust, opened), 'trust-next.json'),
+      next: trustFile(await acceptedTrust(trust, opened, new Date()), 'trust-next.json'),
     },
   }
 }
