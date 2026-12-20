@@ -22,7 +22,7 @@ import { decodeBase64Strict, EXACT_UTF8, HttpError } from '../../../lib/http.ts'
 import type { ExpressionsService } from '../../expressions/_services/expressions-service.ts'
 import type { GrantsService } from '../../grants/_services/grants-service.ts'
 import type { IdentitiesService } from '../../identities/_services/identities-service.ts'
-import type { StoredRepoMeta } from '../../repos/_domain/policy.ts'
+import { DEFAULT_GIT_OBJECT_FORMAT, type StoredRepoMeta } from '../../repos/_domain/policy.ts'
 import type { ReposService } from '../../repos/_services/repos-service.ts'
 import type { PinnedRoot } from '../../scope/_domain/roots.ts'
 import type { RootsService } from '../../scope/_services/roots-service.ts'
@@ -92,7 +92,8 @@ export class ReleasesService {
       (current.policy?.id ?? null) !== (meta.policy?.id ?? null) ||
       (current.root?.chain ?? null) !== (meta.root?.chain ?? null) ||
       current.releaseBranch !== meta.releaseBranch ||
-      current.branch !== meta.branch
+      current.branch !== meta.branch ||
+      (current.objectFormat ?? DEFAULT_GIT_OBJECT_FORMAT) !== (meta.objectFormat ?? DEFAULT_GIT_OBJECT_FORMAT)
     )
       throw new HttpError(409, 'The repository changed while this request waited. Check it again.')
     return current

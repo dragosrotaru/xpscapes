@@ -1113,19 +1113,34 @@ async function refreshVault() {
   const unlockForm = document.getElementById('vault-unlock-form')
   const lockBtn = document.getElementById('vault-lock-btn')
   const rotateBtn = document.getElementById('vault-rotate-key-btn')
+  const upgradeWrapBtn = document.getElementById('vault-upgrade-wrap-btn')
+  const wrapHint = document.getElementById('vault-wrap-hint')
   const isUnlocked = data.initialized && !data.locked && Boolean(vaultSessionToken)
+  const weakWraps = Number(data.weakWraps ?? 0)
 
   if (setupForm) setupForm.classList.toggle('hidden', data.initialized)
   if (unlockForm) unlockForm.classList.toggle('hidden', !data.initialized || isUnlocked)
   if (lockBtn) lockBtn.classList.toggle('hidden', !isUnlocked)
   if (rotateBtn) rotateBtn.classList.toggle('hidden', !isUnlocked)
+  if (upgradeWrapBtn) upgradeWrapBtn.classList.toggle('hidden', !isUnlocked || weakWraps <= 0)
+  if (wrapHint) {
+    wrapHint.classList.toggle('hidden', !data.initialized || weakWraps <= 0)
+    wrapHint.textContent =
+      weakWraps > 0
+        ? `${weakWraps} passphrase ${weakWraps === 1 ? 'lock uses' : 'locks use'} older protection. Unlock with that passphrase or select "Strengthen Passphrase Lock" to update it.`
+        : ''
+  }
 
   if (lockStatus) {
     if (!data.initialized) {
       lockStatus.textContent =
         'Not set up yet. Choose a main passphrase and a separate recovery passphrase to lock your Backup Vault.'
     } else if (isUnlocked) {
-      lockStatus.textContent = `Unlocked with your ${data.unlockedVia?.label ?? 'passphrase'}. Lock your vault when you step away.`
+      const upgradeNote =
+        weakWraps > 0
+          ? ` ${weakWraps} other passphrase ${weakWraps === 1 ? 'lock can' : 'locks can'} be strengthened under Advanced technical options.`
+          : ''
+      lockStatus.textContent = `Unlocked with your ${data.unlockedVia?.label ?? 'passphrase'}. Lock your vault when you step away.${upgradeNote}`
     } else {
       lockStatus.textContent = 'Locked on this device. Enter your main or recovery passphrase to unlock.'
     }
@@ -1300,6 +1315,24 @@ document.getElementById('vault-lock-btn')?.addEventListener('click', async () =>
       pre.classList.add('hidden')
     }
     showToast('Backup Vault locked on this device.')
+    await refreshVault()
+  } catch (err) {
+    showToast(err.message)
+  }
+})
+
+document.getElementById('vault-upgrade-wrap-btn')?.addEventListener('click', async () => {
+  const currentSecret = window.prompt(
+    'Enter the passphrase whose lock you want to strengthen (for example, your recovery passphrase):',
+  )
+  if (!currentSecret) return
+  try {
+    const res = await api('/api/vault/upgrade-wrap', { method: 'POST', body: JSON.stringify({ currentSecret }) })
+    showToast(
+      res.upgraded > 0
+        ? `Strengthened ${res.upgraded} passphrase ${res.upgraded === 1 ? 'lock' : 'locks'}.`
+        : 'That passphrase lock is already up to date.',
+    )
     await refreshVault()
   } catch (err) {
     showToast(err.message)

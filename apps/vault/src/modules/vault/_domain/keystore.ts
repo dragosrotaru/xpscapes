@@ -1,14 +1,29 @@
-import { createCipheriv, createDecipheriv, randomBytes, randomUUID, scryptSync } from 'node:crypto'
+import { createCipheriv, createDecipheriv, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto'
 import type { VaultKemSuite } from '@xpscapes/protocol/vault'
 
 export const VAULT_KEYSTORE_FORMAT = 'xpscapes-vault-keystore@1'
 export const MIN_SECRET_LENGTH = 8
-export const DEFAULT_SCRYPT_N = 16_384
+export const DEFAULT_SCRYPT_N = 131_072
+export const MIN_SCRYPT_N = 16_384
+export const MAX_SCRYPT_N = 262_144
+export const MIN_SCRYPT_R = 1
+export const MAX_SCRYPT_R = 16
+export const MIN_SCRYPT_P = 1
+export const MAX_SCRYPT_P = 8
+export const SCRYPT_MAXMEM = 256 * 1024 * 1024
+const TEST_MIN_SCRYPT_N = 1024
 const SCRYPT_R = 8
 const SCRYPT_P = 1
 const KEY_BYTES = 32
 const NONCE_BYTES = 12
 const SALT_BYTES = 16
+
+export class InvalidScryptParamsError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'InvalidScryptParamsError'
+  }
+}
 
 export type KeystorePublicKey = {
   readonly suite: VaultKemSuite
@@ -49,6 +64,7 @@ export type PublicWrapSummary = {
   readonly kind: WrapKind
   readonly label: string
   readonly createdAt: string
+  readonly weak?: boolean
 }
 
 export type EncryptedVaultKeystore = {
@@ -110,8 +126,84 @@ function decryptAead(
   return Buffer.concat([decipher.update(ciphertext), decipher.final()])
 }
 
-function deriveWrapKey(secret: string, salt: Buffer, N: number, r: number, p: number): Buffer {
-  return scryptSync(Buffer.from(secret, 'utf8'), salt, KEY_BYTES, { N, r, p, maxmem: 128 * 1024 * 1024 })
+export function validateScryptParams(
+  params: { readonly N: unknown; readonly r: unknown; readonly p: unknown },
+  options?: { readonly minN?: number },
+): void {
+  const minN = options?.minN ?? MIN_SCRYPT_N
+  if (
+    typeof minN !== 'number' ||
+    !Number.isInteger(minN) ||
+    minN < TEST_MIN_SCRYPT_N ||
+    minN > MIN_SCRYPT_N ||
+    (minN & (minN - 1)) !== 0
+  ) {
+    throw new InvalidScryptParamsError(`Invalid minimum scrypt N bound: ${String(minN)}.`)
+  }
+  if (
+    typeof params.N !== 'number' ||
+    !Number.isInteger(params.N) ||
+    params.N < minN ||
+    params.N > MAX_SCRYPT_N ||
+    (params.N & (params.N - 1)) !== 0
+  ) {
+    throw new InvalidScryptParamsError(
+      `Invalid scrypt N parameter: must be a power of 2 in [${minN}, ${MAX_SCRYPT_N}].`,
+    )
+  }
+  if (
+    typeof params.r !== 'number' ||
+    !Number.isInteger(params.r) ||
+    params.r < MIN_SCRYPT_R ||
+    params.r > MAX_SCRYPT_R
+  ) {
+    throw new InvalidScryptParamsError(
+      `Invalid scrypt r parameter: must be an integer in [${MIN_SCRYPT_R}, ${MAX_SCRYPT_R}].`,
+    )
+  }
+  if (
+    typeof params.p !== 'number' ||
+    !Number.isInteger(params.p) ||
+    params.p < MIN_SCRYPT_P ||
+    params.p > MAX_SCRYPT_P
+  ) {
+    throw new InvalidScryptParamsError(
+      `Invalid scrypt p parameter: must be an integer in [${MIN_SCRYPT_P}, ${MAX_SCRYPT_P}].`,
+    )
+  }
+  if (128 * params.N * params.r * params.p > SCRYPT_MAXMEM) {
+    throw new InvalidScryptParamsError(`Invalid scrypt parameters: memory cost exceeds ${SCRYPT_MAXMEM} bytes.`)
+  }
+}
+
+export function isWeakWrap(wrap: EncryptedWrap, targetN = DEFAULT_SCRYPT_N): boolean {
+  return wrap.kdf === 'scrypt' && (wrap.N < targetN || wrap.r < SCRYPT_R || wrap.p < SCRYPT_P)
+}
+
+export function countWeakWraps(store: EncryptedVaultKeystore, targetN = DEFAULT_SCRYPT_N): number {
+  return store.wraps.filter((w) => isWeakWrap(w, targetN)).length
+}
+
+export function toPublicWrapSummary(wrap: EncryptedWrap, targetN = DEFAULT_SCRYPT_N): PublicWrapSummary {
+  return {
+    id: wrap.id,
+    kind: wrap.kind,
+    label: wrap.label,
+    createdAt: wrap.createdAt,
+    weak: isWeakWrap(wrap, targetN),
+  }
+}
+
+function deriveWrapKey(
+  secret: string,
+  salt: Buffer,
+  N: number,
+  r: number,
+  p: number,
+  options?: { readonly minN?: number },
+): Buffer {
+  validateScryptParams({ N, r, p }, options)
+  return scryptSync(Buffer.from(secret, 'utf8'), salt, KEY_BYTES, { N, r, p, maxmem: SCRYPT_MAXMEM })
 }
 
 export function validateSecret(secret: string, label: string): void {
@@ -130,8 +222,9 @@ export function wrapMasterKey(options: {
   validateSecret(options.secret, options.label || 'Vault unlock secret')
   const id = `wrap1:${randomUUID()}`
   const N = options.scryptN ?? DEFAULT_SCRYPT_N
+  const minN = options.scryptN !== undefined ? TEST_MIN_SCRYPT_N : MIN_SCRYPT_N
   const salt = randomBytes(SALT_BYTES)
-  const wrappingKey = deriveWrapKey(options.secret, salt, N, SCRYPT_R, SCRYPT_P)
+  const wrappingKey = deriveWrapKey(options.secret, salt, N, SCRYPT_R, SCRYPT_P, { minN })
   try {
     const aad = `xpscapes-vault-wrap@1|${id}|${options.kind}`
     const sealed = encryptAead(wrappingKey, options.masterKey, aad)
@@ -148,6 +241,42 @@ export function wrapMasterKey(options: {
       ciphertextBase64: sealed.ciphertextBase64,
       tagBase64: sealed.tagBase64,
       createdAt: new Date().toISOString(),
+    }
+  } finally {
+    wrappingKey.fill(0)
+  }
+}
+
+/** Re-wraps an existing wrap slot in place with fresh salt/nonce and upgraded scrypt cost, preserving id/kind/label. */
+export function rewrapSlot(options: {
+  existing: EncryptedWrap
+  masterKey: Buffer
+  secret: string
+  scryptN?: number
+}): EncryptedWrap {
+  if (typeof options.secret !== 'string' || !options.secret.length) {
+    throw new Error('Provide an unlock passphrase to upgrade this wrap.')
+  }
+  const N = options.scryptN ?? DEFAULT_SCRYPT_N
+  const minN = options.scryptN !== undefined ? TEST_MIN_SCRYPT_N : MIN_SCRYPT_N
+  const salt = randomBytes(SALT_BYTES)
+  const wrappingKey = deriveWrapKey(options.secret, salt, N, SCRYPT_R, SCRYPT_P, { minN })
+  try {
+    const aad = `xpscapes-vault-wrap@1|${options.existing.id}|${options.existing.kind}`
+    const sealed = encryptAead(wrappingKey, options.masterKey, aad)
+    return {
+      id: options.existing.id,
+      kind: options.existing.kind,
+      label: options.existing.label,
+      kdf: 'scrypt',
+      N,
+      r: SCRYPT_R,
+      p: SCRYPT_P,
+      saltBase64: salt.toString('base64'),
+      nonceBase64: sealed.nonceBase64,
+      ciphertextBase64: sealed.ciphertextBase64,
+      tagBase64: sealed.tagBase64,
+      createdAt: options.existing.createdAt,
     }
   } finally {
     wrappingKey.fill(0)
@@ -223,15 +352,7 @@ export function createEncryptedKeystore(options: {
   }
 }
 
-/** Unlocks an AEAD vault keystore using any valid wrap secret and returns decrypted keypairs + live masterKey. */
-export function unlockEncryptedKeystore(
-  store: EncryptedVaultKeystore,
-  secret: string,
-): {
-  masterKey: Buffer
-  payload: KeystorePayload
-  matchedWrap: PublicWrapSummary
-} {
+function assertValidKeystoreWraps(store: EncryptedVaultKeystore, minN: number): void {
   if (
     store.version !== 1 ||
     store.format !== VAULT_KEYSTORE_FORMAT ||
@@ -240,23 +361,89 @@ export function unlockEncryptedKeystore(
   ) {
     throw new Error('Unrecognized or corrupted vault keystore format.')
   }
+  for (const wrap of store.wraps) {
+    if (!wrap || typeof wrap !== 'object') {
+      throw new InvalidScryptParamsError('Malformed vault wrap entry.')
+    }
+    if (wrap.kdf !== 'scrypt') continue
+    validateScryptParams(wrap, { minN })
+    if (typeof wrap.saltBase64 !== 'string' || !wrap.saltBase64.length) {
+      throw new InvalidScryptParamsError('Malformed vault wrap salt.')
+    }
+  }
+}
+
+/** Finds every wrap slot index whose secret decrypts to `expectedMasterKey`. Enforces scrypt DoS bounds first. */
+export function findMatchingWrapIndices(
+  store: EncryptedVaultKeystore,
+  secret: string,
+  expectedMasterKey: Buffer,
+  options?: { readonly minScryptN?: number },
+): number[] {
+  const minN = options?.minScryptN ?? MIN_SCRYPT_N
+  assertValidKeystoreWraps(store, minN)
+  if (typeof secret !== 'string' || !secret.length) {
+    throw new Error('Provide an unlock passphrase.')
+  }
+  const matched: number[] = []
+  for (let i = 0; i < store.wraps.length; i += 1) {
+    const wrap = store.wraps[i]!
+    if (wrap.kdf !== 'scrypt') continue
+    const salt = Buffer.from(wrap.saltBase64, 'base64')
+    const wrappingKey = deriveWrapKey(secret, salt, wrap.N, wrap.r, wrap.p, { minN })
+    try {
+      const aad = `xpscapes-vault-wrap@1|${wrap.id}|${wrap.kind}`
+      const candidate = decryptAead(wrappingKey, wrap, aad)
+      try {
+        if (candidate.byteLength === expectedMasterKey.byteLength && timingSafeEqual(candidate, expectedMasterKey)) {
+          matched.push(i)
+        }
+      } finally {
+        candidate.fill(0)
+      }
+    } catch {
+      // Try next wrap
+    } finally {
+      wrappingKey.fill(0)
+    }
+  }
+  return matched
+}
+
+/** Unlocks an AEAD vault keystore using any valid wrap secret and returns decrypted keypairs + live masterKey. */
+export function unlockEncryptedKeystore(
+  store: EncryptedVaultKeystore,
+  secret: string,
+  options?: { readonly minScryptN?: number; readonly targetScryptN?: number },
+): {
+  masterKey: Buffer
+  payload: KeystorePayload
+  matchedWrap: PublicWrapSummary
+  matchedWrapIndex: number
+} {
+  const minN = options?.minScryptN ?? MIN_SCRYPT_N
+  const targetN = options?.targetScryptN ?? DEFAULT_SCRYPT_N
+  assertValidKeystoreWraps(store, minN)
   if (typeof secret !== 'string' || !secret.length) {
     throw new Error('Provide an unlock passphrase.')
   }
 
   let masterKey: Buffer | null = null
   let matchedWrap: PublicWrapSummary | null = null
+  let matchedWrapIndex = -1
 
-  for (const wrap of store.wraps) {
+  for (let i = 0; i < store.wraps.length; i += 1) {
+    const wrap = store.wraps[i]!
     if (wrap.kdf !== 'scrypt') continue
     const salt = Buffer.from(wrap.saltBase64, 'base64')
-    const wrappingKey = deriveWrapKey(secret, salt, wrap.N, wrap.r, wrap.p)
+    const wrappingKey = deriveWrapKey(secret, salt, wrap.N, wrap.r, wrap.p, { minN })
     try {
       const aad = `xpscapes-vault-wrap@1|${wrap.id}|${wrap.kind}`
       const candidate = decryptAead(wrappingKey, wrap, aad)
       if (candidate.byteLength === KEY_BYTES) {
         masterKey = candidate
-        matchedWrap = { id: wrap.id, kind: wrap.kind, label: wrap.label, createdAt: wrap.createdAt }
+        matchedWrap = toPublicWrapSummary(wrap, targetN)
+        matchedWrapIndex = i
         break
       }
       candidate.fill(0)
@@ -267,7 +454,7 @@ export function unlockEncryptedKeystore(
     }
   }
 
-  if (!masterKey || !matchedWrap) {
+  if (!masterKey || !matchedWrap || matchedWrapIndex < 0) {
     throw new Error('Invalid vault unlock passphrase.')
   }
 
@@ -279,7 +466,7 @@ export function unlockEncryptedKeystore(
       if (!payload?.current?.id || payload.current.id !== store.publicKey.id) {
         throw new Error('Decrypted keystore public key mismatch.')
       }
-      return { masterKey, payload, matchedWrap }
+      return { masterKey, payload, matchedWrap, matchedWrapIndex }
     } finally {
       plain.fill(0)
     }
@@ -307,6 +494,6 @@ export function reencryptKeystorePayload(
   }
 }
 
-export function summarizeWraps(store: EncryptedVaultKeystore): PublicWrapSummary[] {
-  return store.wraps.map((w) => ({ id: w.id, kind: w.kind, label: w.label, createdAt: w.createdAt }))
+export function summarizeWraps(store: EncryptedVaultKeystore, targetN = DEFAULT_SCRYPT_N): PublicWrapSummary[] {
+  return store.wraps.map((w) => toPublicWrapSummary(w, targetN))
 }

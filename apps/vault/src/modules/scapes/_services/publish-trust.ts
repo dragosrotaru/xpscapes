@@ -38,7 +38,11 @@ export async function publicationRecords(
     const cp = checkpoints.get(project, releaseBranch)
     // For an accepted rotation, branchTrust checks the exact applied policy against the signed
     // path back to this first policy. A fresh device can also reconstruct its own one-owner policy.
-    if (!cp && policy.id !== (await policyId({ owners: [person], threshold: 1 })))
+    if (
+      !cp &&
+      policy.id !== (await policyId({ owners: [person], threshold: 1 })) &&
+      policy.id !== (await policyId({ owners: [person], threshold: 1, requireSourceTree: true }))
+    )
       throw new VaultHttpError(
         409,
         'Verify the first ownership policy and accept a release from this branch in Vault before publishing.',
@@ -104,10 +108,10 @@ export async function publishTrust(
       403,
       'This release needs several owners to sign. Collect their signatures with the creator CLI.',
     )
-  if (top.policy.requireAttested || top.policy.requireSourceTree)
+  if (top.policy.requireAttested)
     throw new VaultHttpError(
       403,
-      'This policy requires evidence that Vault cannot supply. Use a publisher that supports the required attestation or source tree.',
+      'This policy requires attestation evidence that Vault cannot supply. Use a publisher that supports the required attestation.',
     )
   const trust = await trustFromJson(state.reading.trust)
   const own = trust.keylogs.get(publisher.person)

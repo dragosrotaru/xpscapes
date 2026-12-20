@@ -20,10 +20,17 @@ import {
   type VaultKeyBinding,
 } from '../_domain/key-binding.ts'
 import {
+  countWeakWraps,
   createEncryptedKeystore,
   DEFAULT_SCRYPT_N,
+  findMatchingWrapIndices,
+  InvalidScryptParamsError,
+  isWeakWrap,
+  MIN_SCRYPT_N,
   reencryptKeystorePayload,
+  rewrapSlot,
   summarizeWraps,
+  toPublicWrapSummary,
   unlockEncryptedKeystore,
   wrapMasterKey,
   type PublicWrapSummary,
@@ -69,6 +76,7 @@ export type VaultStatus = {
   readonly publicKey: SerializedVaultPublicKey | null
   readonly retiredKeyIds: readonly string[]
   readonly wraps: readonly PublicWrapSummary[]
+  readonly weakWraps: number
   readonly unlockedVia: PublicWrapSummary | null
   readonly items: readonly StoredVaultItem[]
 }
@@ -83,6 +91,7 @@ export class LocalVaultService {
   private readonly identity: IdentityService
   private readonly contacts?: ContactsRepo
   private readonly scryptN: number
+  private readonly minScryptN: number
   private unlocked: UnlockedVaultState | null = null
 
   constructor(options: { repo: LocalVaultRepo; identity: IdentityService; contacts?: ContactsRepo; scryptN?: number }) {
@@ -90,6 +99,7 @@ export class LocalVaultService {
     this.identity = options.identity
     this.contacts = options.contacts
     this.scryptN = options.scryptN ?? DEFAULT_SCRYPT_N
+    this.minScryptN = options.scryptN !== undefined && options.scryptN < MIN_SCRYPT_N ? options.scryptN : MIN_SCRYPT_N
   }
 
   private resolvePersonPublicKeys(recipientPersons?: readonly string[]): SerializedVaultPublicKey[] {
@@ -155,7 +165,8 @@ export class LocalVaultService {
       locked: !this.unlocked,
       publicKey,
       retiredKeyIds: ks?.retiredKeyIds ?? [],
-      wraps: ks ? summarizeWraps(ks) : [],
+      wraps: ks ? summarizeWraps(ks, this.scryptN) : [],
+      weakWraps: ks ? countWeakWraps(ks, this.scryptN) : 0,
       unlockedVia: this.unlocked?.unlockedVia ?? null,
       items: this.repo.listItems(),
     }
@@ -198,12 +209,7 @@ export class LocalVaultService {
       current,
       retired: [],
       sessionToken,
-      unlockedVia: {
-        id: primaryWrap.id,
-        kind: primaryWrap.kind,
-        label: primaryWrap.label,
-        createdAt: primaryWrap.createdAt,
-      },
+      unlockedVia: toPublicWrapSummary(primaryWrap, this.scryptN),
     }
     return {
       sessionToken,
@@ -211,7 +217,10 @@ export class LocalVaultService {
     }
   }
 
-  /** Unlocks the encrypted vault keystore with any registered wrap secret and mints a live session token. */
+  /**
+   * Unlocks the encrypted vault keystore with any registered wrap secret and mints a live session token.
+   * Transparently upgrades the matched wrap slot in place if its scrypt cost is weaker than `this.scryptN`.
+   */
   unlock(input: { secret: string }): { sessionToken: string; unlockedVia: PublicWrapSummary; status: VaultStatus } {
     const ks = this.repo.readKeystore()
     if (!ks) {
@@ -219,10 +228,38 @@ export class LocalVaultService {
     }
     let opened
     try {
-      opened = unlockEncryptedKeystore(ks, input.secret)
+      opened = unlockEncryptedKeystore(ks, input.secret, {
+        minScryptN: this.minScryptN,
+        targetScryptN: this.scryptN,
+      })
     } catch (err) {
-      throw new VaultHttpError(401, err instanceof Error ? err.message : 'Invalid vault unlock passphrase.')
+      const status = err instanceof InvalidScryptParamsError ? 400 : 401
+      throw new VaultHttpError(status, err instanceof Error ? err.message : 'Invalid vault unlock passphrase.')
     }
+
+    let unlockedVia = opened.matchedWrap
+    const matchedEntry = ks.wraps[opened.matchedWrapIndex]
+    if (matchedEntry && isWeakWrap(matchedEntry, this.scryptN)) {
+      try {
+        const upgraded = rewrapSlot({
+          existing: matchedEntry,
+          masterKey: opened.masterKey,
+          secret: input.secret,
+          scryptN: this.scryptN,
+        })
+        const nextWraps = ks.wraps.map((w, idx) => (idx === opened.matchedWrapIndex ? upgraded : w))
+        this.repo.saveKeystore({
+          ...ks,
+          wraps: nextWraps,
+          updatedAt: new Date().toISOString(),
+        })
+        unlockedVia = toPublicWrapSummary(upgraded, this.scryptN)
+      } catch (err) {
+        opened.masterKey.fill(0)
+        throw new VaultHttpError(500, err instanceof Error ? err.message : 'Failed to upgrade weak vault wrap.')
+      }
+    }
+
     this.lock()
     const sessionToken = randomBytes(32).toString('hex')
     this.unlocked = {
@@ -230,11 +267,76 @@ export class LocalVaultService {
       current: deserializeKeyPair(opened.payload.current),
       retired: opened.payload.retired.map(deserializeKeyPair),
       sessionToken,
-      unlockedVia: opened.matchedWrap,
+      unlockedVia,
     }
     return {
       sessionToken,
-      unlockedVia: opened.matchedWrap,
+      unlockedVia,
+      status: this.status(),
+    }
+  }
+
+  /**
+   * Upgrades every weak passphrase wrap matching `currentSecret` in place to `this.scryptN` and persists atomically.
+   * Requires an unlocked vault session and a valid existing passphrase for the target wrap(s).
+   */
+  upgradeWrap(input: { currentSecret: string }): {
+    upgraded: number
+    upgradedWrapIds: readonly string[]
+    weakWraps: number
+    status: VaultStatus
+  } {
+    const state = this.requireUnlocked()
+    const ks = this.repo.readKeystore()
+    if (!ks) throw new VaultHttpError(500, 'Vault keystore missing on disk.')
+    if (typeof input.currentSecret !== 'string' || input.currentSecret.length === 0) {
+      throw new VaultHttpError(401, 'Provide currentSecret (a vault unlock passphrase) to upgrade its wrap.')
+    }
+    let matchedIndices: number[]
+    try {
+      matchedIndices = findMatchingWrapIndices(ks, input.currentSecret, state.masterKey, {
+        minScryptN: this.minScryptN,
+      })
+    } catch (err) {
+      const status = err instanceof InvalidScryptParamsError ? 400 : 401
+      throw new VaultHttpError(status, err instanceof Error ? err.message : 'Failed to verify vault wrap passphrase.')
+    }
+    if (matchedIndices.length === 0) {
+      throw new VaultHttpError(401, 'Invalid currentSecret: passphrase did not match any vault wrap.')
+    }
+
+    const upgradedWrapIds: string[] = []
+    const matchedSet = new Set(matchedIndices)
+    const nextWraps = ks.wraps.map((wrap, idx) => {
+      if (!matchedSet.has(idx) || !isWeakWrap(wrap, this.scryptN)) return wrap
+      const upgraded = rewrapSlot({
+        existing: wrap,
+        masterKey: state.masterKey,
+        secret: input.currentSecret,
+        scryptN: this.scryptN,
+      })
+      upgradedWrapIds.push(upgraded.id)
+      return upgraded
+    })
+
+    let finalKs = ks
+    if (upgradedWrapIds.length > 0) {
+      finalKs = {
+        ...ks,
+        wraps: nextWraps,
+        updatedAt: new Date().toISOString(),
+      }
+      this.repo.saveKeystore(finalKs)
+      const upgradedCurrent = nextWraps.find((w) => w.id === state.unlockedVia.id)
+      if (upgradedCurrent) {
+        state.unlockedVia = toPublicWrapSummary(upgradedCurrent, this.scryptN)
+      }
+    }
+
+    return {
+      upgraded: upgradedWrapIds.length,
+      upgradedWrapIds,
+      weakWraps: countWeakWraps(finalKs, this.scryptN),
       status: this.status(),
     }
   }
@@ -263,9 +365,15 @@ export class LocalVaultService {
       )
     }
     try {
-      const check = unlockEncryptedKeystore(ks, currentSecret)
+      const check = unlockEncryptedKeystore(ks, currentSecret, {
+        minScryptN: this.minScryptN,
+        targetScryptN: this.scryptN,
+      })
       check.masterKey.fill(0)
-    } catch {
+    } catch (err) {
+      if (err instanceof InvalidScryptParamsError) {
+        throw new VaultHttpError(400, err.message)
+      }
       throw new VaultHttpError(401, 'Invalid currentSecret: existing vault unlock passphrase did not verify.')
     }
   }
@@ -299,8 +407,8 @@ export class LocalVaultService {
     }
     this.repo.saveKeystore(next)
     return {
-      wrap: { id: wrap.id, kind: wrap.kind, label: wrap.label, createdAt: wrap.createdAt },
-      wraps: summarizeWraps(next),
+      wrap: toPublicWrapSummary(wrap, this.scryptN),
+      wraps: summarizeWraps(next, this.scryptN),
     }
   }
 
@@ -325,7 +433,7 @@ export class LocalVaultService {
       updatedAt: new Date().toISOString(),
     }
     this.repo.saveKeystore(next)
-    return { wraps: summarizeWraps(next) }
+    return { wraps: summarizeWraps(next, this.scryptN) }
   }
 
   /**

@@ -2,7 +2,7 @@ import { readerOf } from '@xpscapes/protocol/scope'
 import type { ExpressionsService } from '../../expressions/_services/expressions-service.ts'
 import type { IdentitiesService } from '../../identities/_services/identities-service.ts'
 import type { ReleasesService } from '../../releases/_services/releases-service.ts'
-import { allRepoBranches } from '../../repos/_domain/policy.ts'
+import { allRepoBranches, DEFAULT_GIT_OBJECT_FORMAT } from '../../repos/_domain/policy.ts'
 import type { ReposService } from '../../repos/_services/repos-service.ts'
 import type { ScopeService } from '../../scope/_services/scope-service.ts'
 
@@ -89,6 +89,7 @@ export class CatalogService {
           branch: meta.branch,
           project: meta.project,
           releaseBranch: meta.releaseBranch,
+          objectFormat: meta.objectFormat ?? DEFAULT_GIT_OBJECT_FORMAT,
           policyId: primary.policyId,
           ...('scope' in primary && primary.scope ? { scope: primary.scope } : {}),
           branches,

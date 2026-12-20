@@ -12,8 +12,23 @@ export const REPO_CREATE_NAMESPACE = 'xpscapes-repo-create@1'
 export const REPO_BRANCH_NAMESPACE = 'xpscapes-repo-branch@1'
 export const ROLE_REPO_OWNER_ERROR = "Only an owner of the grant's policy can make this repository."
 export const REPO_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,62}$/
+export type GitObjectFormat = 'sha1' | 'sha256'
+export const DEFAULT_GIT_OBJECT_FORMAT: GitObjectFormat = 'sha1'
 const GIT_BRANCH_RE = /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$/
 const ISO_TIME_RE = /T.*(?:Z|[+-][0-9]{2}:[0-9]{2})$/
+
+export function validateObjectFormat(raw: unknown): GitObjectFormat {
+  if (raw === undefined) return DEFAULT_GIT_OBJECT_FORMAT
+  if (raw === 'sha1' || raw === 'sha256') return raw
+  throw new HttpError(400, 'Invalid Git objectFormat: expected "sha1" or "sha256".')
+}
+
+export function parseOptionalBodyObjectFormat(input: unknown): GitObjectFormat | undefined {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return undefined
+  const obj = input as Record<string, unknown>
+  if (!Object.hasOwn(obj, 'objectFormat') || obj.objectFormat === undefined) return undefined
+  return validateObjectFormat(obj.objectFormat)
+}
 
 export function validateGitBranchName(branch: string): string {
   if (
@@ -50,6 +65,7 @@ export type RepoCreateRecord = {
   readonly project: string
   readonly releaseBranch: string
   readonly policy?: OwnerPolicy
+  readonly objectFormat?: GitObjectFormat
 }
 
 export type RepoBranchProof = RepoCreateProof
@@ -93,6 +109,7 @@ export type StoredRepoMeta = {
   readonly branch: string
   readonly project: string
   readonly releaseBranch: string
+  readonly objectFormat?: GitObjectFormat
   readonly policy?: OwnerPolicy
   readonly root?: RootRef
   readonly createdAt: string
@@ -185,18 +202,21 @@ export async function decodeRepoCreateRecord(
     throw new HttpError(400, roleNameText(r.project))
   }
   const baseKeys = ['v', 'kind', 'node', 'issued', 'name', 'owner', 'branch', 'project', 'releaseBranch']
-  if (reader === 'scope') {
-    if (Object.hasOwn(r, 'policy')) {
-      throw new HttpError(400, 'A role project repository must not specify a policy; authority comes from its grant.')
+  if (reader === 'scope' && Object.hasOwn(r, 'policy')) {
+    throw new HttpError(400, 'A role project repository must not specify a policy; authority comes from its grant.')
+  }
+  const requiredKeys = reader === 'scope' ? baseKeys : [...baseKeys, 'policy']
+  const allowedKeys = new Set([...requiredKeys, 'objectFormat'])
+  const actualKeys = Object.keys(r)
+  if (!requiredKeys.every((k) => Object.hasOwn(r, k)) || !actualKeys.every((k) => allowedKeys.has(k))) {
+    throw new HttpError(400, 'repo-create record must contain exact required fields.')
+  }
+  let objectFormat: GitObjectFormat | undefined
+  if (Object.hasOwn(r, 'objectFormat')) {
+    if (r.objectFormat !== 'sha1' && r.objectFormat !== 'sha256') {
+      throw new HttpError(400, 'Invalid Git objectFormat: expected "sha1" or "sha256".')
     }
-    if (Object.keys(r).length !== baseKeys.length || !baseKeys.every((k) => Object.hasOwn(r, k))) {
-      throw new HttpError(400, 'repo-create record must contain exact required fields.')
-    }
-  } else {
-    const expectedKeys = [...baseKeys, 'policy']
-    if (Object.keys(r).length !== expectedKeys.length || !expectedKeys.every((k) => Object.hasOwn(r, k))) {
-      throw new HttpError(400, 'repo-create record must contain exact required fields.')
-    }
+    objectFormat = r.objectFormat
   }
   if (r.v !== 1 || r.kind !== 'repo-create') {
     throw new HttpError(400, 'Expected v:1 and kind:"repo-create".')
@@ -242,6 +262,7 @@ export async function decodeRepoCreateRecord(
       branch,
       project: r.project,
       releaseBranch: r.releaseBranch,
+      ...(objectFormat !== undefined ? { objectFormat } : {}),
     }
   }
   const policy = await parseAndVerifyPolicy(r.policy)
@@ -262,6 +283,7 @@ export async function decodeRepoCreateRecord(
     project: r.project,
     releaseBranch: r.releaseBranch,
     policy,
+    ...(objectFormat !== undefined ? { objectFormat } : {}),
   }
 }
 

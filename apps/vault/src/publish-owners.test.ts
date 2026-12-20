@@ -232,6 +232,10 @@ it('rejects a peer choice between conflicting records, incomplete changes and a 
   await ben.anchor(b)
   await expect(review([a.bytes, b.bytes])).rejects.toThrow(/Competing changes/)
   await expect(review([], await firstPolicy([jane, ben], 2))).rejects.toThrow(/several owners/)
+  const sourceTreePolicy = await firstPolicy([jane], 1, { requireSourceTree: true })
+  await expect(review([], sourceTreePolicy)).resolves.toMatchObject({ top: { policy: { requireSourceTree: true } } })
+  const attestedPolicy = await firstPolicy([jane], 1, { requireAttested: true })
+  await expect(review([], attestedPolicy)).rejects.toThrow(/attestation/)
   await expect(
     publicationRecords(checkpoints, target, { ...target, createdAt: 'now', releaseBranch: 'other' }, jane.id),
   ).rejects.toThrow(/differs/)

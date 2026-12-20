@@ -95,7 +95,11 @@ function readOfflineViewerHtml(uiDir: string, allowWorkspaceFallback: boolean): 
 
 export async function startVaultApp(options: VaultAppOptions = {}): Promise<RunningVaultApp> {
   const homeDir = resolveXpsHome(options.homeDir)
-  const host = options.host ?? process.env.XPS_VAULT_HOST ?? '127.0.0.1'
+  const requestedHost = (options.host ?? process.env.XPS_VAULT_HOST ?? '127.0.0.1').trim().toLowerCase()
+  if (requestedHost !== '127.0.0.1' && requestedHost !== 'localhost') {
+    throw new Error(`Vault companion must bind strictly to loopback (127.0.0.1), refusing host "${requestedHost}".`)
+  }
+  const bindHost = '127.0.0.1'
   const port = options.port ?? Number(process.env.XPS_VAULT_PORT ?? 4191)
   const envUiDir = process.env.XPS_VAULT_UI_DIR?.trim() || undefined
   const uiDir = options.uiDir ?? envUiDir ?? resolveDefaultUiDir()
@@ -152,7 +156,7 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
       return
     }
 
-    const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+    const url = new URL(req.url ?? '/', 'http://localhost')
     const pathname = url.pathname
 
     // Static companion UI assets (strict CSP, zero inline script/style)
@@ -890,6 +894,18 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
       )
       return
     }
+    if (req.method === 'POST' && pathname === '/api/vault/upgrade-wrap') {
+      vaultService.verifySession(vaultSessionHeader)
+      const body = await readVaultJsonBody(req)
+      const currentSecret =
+        typeof body.currentSecret === 'string' && body.currentSecret.length > 0
+          ? body.currentSecret
+          : typeof body.secret === 'string'
+            ? body.secret
+            : ''
+      sendVaultJson(res, 200, vaultService.upgradeWrap({ currentSecret }))
+      return
+    }
     if (req.method === 'POST' && pathname === '/api/vault/rotate-key') {
       vaultService.verifySession(vaultSessionHeader)
       const body = await readVaultJsonBody(req)
@@ -1002,7 +1018,7 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
 
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject)
-    server.listen(port, host, () => {
+    server.listen(port, bindHost, () => {
       server.off('error', reject)
       resolve()
     })
@@ -1013,7 +1029,7 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
     launchProof = createHmac('sha256', launchSecret).update(`xpscapes-vault-ready@${bound.port}`).digest('hex')
   }
   return {
-    url: `http://${host}:${bound.port}`,
+    url: `http://localhost:${bound.port}`,
     port: bound.port,
     homeDir,
     csrfToken,

@@ -8,7 +8,7 @@ Your Bitwarden-style local-first companion app for self-sovereign identity, veri
 pnpm vault
 ```
 
-Open `http://127.0.0.1:4191` (or `http://127.0.0.1:4191/#identity`).
+Open `http://localhost:4191` (or `http://localhost:4191/#identity`).
 
 ## Publish a downloaded Scape
 
@@ -55,8 +55,8 @@ Both actions affect the command-line client on this computer. Finish any edits t
 
 ## Security model
 
-- Listens on `127.0.0.1:4191` only (port `4190` is avoided because browsers block it as ManageSieve `ERR_UNSAFE_PORT`).
-- Emits zero CORS headers and enforces strict `Host`, `Origin`, `Sec-Fetch-Site`, per-session `X-XP-Token` CSRF checks, and a separate unlock-only `X-XP-Vault-Session` header (never served on `GET /`) on every privileged vault decryption or mutation route.
+- Binds TCP strictly to `127.0.0.1:4191` and advertises `http://localhost:4191` (port `4190` is avoided because browsers block it as ManageSieve `ERR_UNSAFE_PORT`).
+- Emits zero CORS headers and enforces strict `Host`, `Origin`, `Referer`, `Sec-Fetch-Site`, per-session `X-XP-Token` CSRF checks, and a separate unlock-only `X-XP-Vault-Session` header (never served on `GET /`) on every privileged vault decryption or mutation route.
 - Stores local state under `$XPSCAPES_HOME` (`~/.xpscapes`) with `0700` directories and `0600` files.
 - Never stores private SSH keys, passphrases, or YubiKey PINs.
 

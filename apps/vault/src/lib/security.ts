@@ -92,10 +92,11 @@ export function applyOfflineViewerHeaders(res: ServerResponse): void {
 }
 
 /**
- * Enforces Shared Contract 3 local companion boundary:
- * - Host must match listening loopback authority (`127.0.0.1:<port>` or `localhost:<port>`)
+ * Enforces local companion boundary:
+ * - Host must match listening loopback authority (`localhost:<port>`, `127.0.0.1:<port>`, or `[::1]:<port>`)
  * - Sec-Fetch-Site (when sent by a browser) must be `same-origin` or `none`
  * - Origin (required on non-GET; validated whenever present) must exactly match `http://<host>`
+ * - Referer (validated whenever present) must parse to `http://<host>` with no credentials
  * - Per-session `X-XP-Token` CSRF header required on every non-GET/HEAD request
  */
 export function verifyCompanionRequest(req: IncomingMessage, csrfToken: string): boolean {
@@ -103,7 +104,7 @@ export function verifyCompanionRequest(req: IncomingMessage, csrfToken: string):
   const hostHeader = req.headers.host?.toLowerCase()
   if (!port || !hostHeader) return false
 
-  const allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`])
+  const allowedHosts = new Set([`localhost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`])
   if (!allowedHosts.has(hostHeader)) return false
 
   const fetchSite = req.headers['sec-fetch-site']
@@ -120,6 +121,25 @@ export function verifyCompanionRequest(req: IncomingMessage, csrfToken: string):
     if (origin.toLowerCase() !== expectedOrigin) return false
   } else if (!isRead) {
     return false
+  }
+
+  const referer = req.headers.referer
+  if (referer !== undefined) {
+    if (typeof referer !== 'string') return false
+    let parsedReferer: URL
+    try {
+      parsedReferer = new URL(referer)
+    } catch {
+      return false
+    }
+    if (
+      parsedReferer.protocol !== 'http:' ||
+      parsedReferer.username !== '' ||
+      parsedReferer.password !== '' ||
+      parsedReferer.origin.toLowerCase() !== expectedOrigin
+    ) {
+      return false
+    }
   }
 
   if (!isRead) {

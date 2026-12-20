@@ -3,11 +3,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { keyLine, verifyLog, type Signed } from '@xpscapes/protocol/keylog'
+import { policyId } from '@xpscapes/protocol/policy'
+import { encodeRecord } from '@xpscapes/protocol/record'
 import { inception, testKey, type TestKey } from '@xpscapes/protocol/testing'
 import { readWorkTree } from '@xpscapes/protocol/tree-git'
 import { pack, unpack } from '@xpscapes/scape-core/package'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { startNode, type RunningNode } from '../../node/src/app.ts'
+import { REPO_CREATE_NAMESPACE } from '../../node/src/modules/repos/_domain/policy.ts'
 import { VaultHttpError } from './lib/security.ts'
 import type { SignerAdapter } from './lib/signer.ts'
 import { encodeB64 } from './lib/store.ts'
@@ -385,6 +388,64 @@ describe('ScapesPublishService 1-click end-to-end publish', () => {
     expect((await runGit(clone, ['ls-tree', '-r', '--name-only', 'HEAD'])).stdout.trim()).toBe('book.txt')
     expect(readFileSync(join(clone, 'book.txt'), 'utf8')).toBe(page)
     expect((await runGit(clone, ['log', '-1', '--format=%s'])).stdout.trim()).toBe('Publish tide (seq 0)')
+  })
+
+  it('publishes cleanly via 1-click publish to a node repository whose policy sets requireSourceTree: true', async () => {
+    const strictProject = 'project1:99998888777766665555444433332222'
+    const strictPolicyBody = { owners: [alicePerson], threshold: 1, requireSourceTree: true } as const
+    const strictPolicy = { id: await policyId(strictPolicyBody), ...strictPolicyBody }
+
+    const checked = await verifyLog(aliceLog)
+    if (checked.status !== 'valid') throw new Error('Invalid Alice key log')
+    const createBytes = encodeRecord({
+      v: 1,
+      kind: 'repo-create',
+      node: node.origin,
+      issued: new Date().toISOString(),
+      name: 'strict-tree',
+      owner: alicePerson,
+      branch: 'main',
+      project: strictProject,
+      releaseBranch: 'branch1:main',
+      policy: strictPolicy,
+    })
+    const createRes = await fetch(`${node.url}/api/v1/repos`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        recordBytesBase64: encodeB64(createBytes),
+        signer: {
+          key: aliceSk.publicKey,
+          keylog: checked.state.head,
+          signature: aliceSk.sign(createBytes, REPO_CREATE_NAMESPACE),
+        },
+      }),
+    })
+    expect(createRes.status).toBe(201)
+
+    const enc = new TextEncoder()
+    const strictPkg = await pack(
+      new Map<string, Uint8Array<ArrayBuffer>>([
+        ['scape.pal', enc.encode('(scape "Strict Tree" :language 2)\n')],
+        ['content/scene.pal', enc.encode('(scene (rings (radius 0.4)))\n')],
+      ]),
+    )
+    const published = await device1.publishService.publish({
+      repoName: 'strict-tree',
+      nodeUrl: node.url,
+      packageBase64: encodeB64(strictPkg.data),
+      gitSignKeyPath: aliceGitKeyPath,
+    })
+    expect(published.published).toBe(true)
+    expect(published.project).toBe(strictProject)
+    expect(published.sequence).toBe(0)
+    expect(published.sourceTree).toMatch(/^tree1:[0-9a-f]{64}$/)
+
+    const relIdx = (await (await fetch(`${node.url}/api/v1/repos/strict-tree/releases`)).json()) as {
+      latest: { id: string; sourceTree?: string } | null
+    }
+    expect(relIdx.latest?.id).toBe(published.releaseId)
+    expect(relIdx.latest?.sourceTree).toBe(published.sourceTree)
   })
 
   it('refuses software primaryKeyPath before invoking signer.sign() and validates repoName, nodeUrl, and package input', async () => {

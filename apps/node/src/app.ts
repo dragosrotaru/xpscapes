@@ -26,7 +26,7 @@ import { OwnersRepo } from './modules/owners/_repo/owners-repo.ts'
 import { OwnersService } from './modules/owners/_services/owners-service.ts'
 import { ReleasesRepo } from './modules/releases/_repo/releases-repo.ts'
 import { ReleasesService } from './modules/releases/_services/releases-service.ts'
-import { allRepoBranches } from './modules/repos/_domain/policy.ts'
+import { allRepoBranches, DEFAULT_GIT_OBJECT_FORMAT } from './modules/repos/_domain/policy.ts'
 import { ReposRepo } from './modules/repos/_repo/repos-repo.ts'
 import { ReposService } from './modules/repos/_services/repos-service.ts'
 import { ScopeRepo } from './modules/scope/_repo/scope-repo.ts'
@@ -251,6 +251,7 @@ export async function startNode(
           'policy-rotation',
           'source-tree',
           'scope-delegation',
+          'git-sha256',
         ],
         maxPackageBytes: config.maxPackageBytes,
         maxGitPushBytes: config.maxGitPushBytes,
@@ -511,6 +512,7 @@ export async function startNode(
         : undefined
       sendJson(res, 200, {
         ...meta,
+        objectFormat: meta.objectFormat ?? DEFAULT_GIT_OBJECT_FORMAT,
         ...(enrichedBranches ? { branches: enrichedBranches } : {}),
         ...rootPolicy,
         gitUrl: `${resolvedOrigin}/git/${meta.repoFile}`,
@@ -529,6 +531,7 @@ export async function startNode(
       const index = releasesService.getIndex(meta.name)
       sendJson(res, 200, {
         ...meta,
+        objectFormat: meta.objectFormat ?? DEFAULT_GIT_OBJECT_FORMAT,
         gitUrl: `${resolvedOrigin}/git/${meta.repoFile}`,
         mirrorUrl: `${resolvedOrigin}/mirrors/${meta.repoFile}`,
         releases: index,

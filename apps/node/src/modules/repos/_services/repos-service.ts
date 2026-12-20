@@ -15,6 +15,8 @@ import {
   allRepoOwners,
   assertUnambiguousBranches,
   decodeRepoCreateRecord,
+  DEFAULT_GIT_OBJECT_FORMAT,
+  parseOptionalBodyObjectFormat,
   parseRawRepoCreateProof,
   ROLE_REPO_OWNER_ERROR,
   validateRepoName,
@@ -281,8 +283,16 @@ export class ReposService {
   }
 
   async create(body: unknown, expectedOrigin: string, now = new Date()): Promise<StoredRepoMeta> {
+    const bodyObjectFormat = parseOptionalBodyObjectFormat(body)
     const rawParsed = parseRawRepoCreateProof(body)
     const preDecoded = await decodeRepoCreateRecord(rawParsed.recordBytes, expectedOrigin, now, this.maxClockSkewMs)
+    if (
+      preDecoded.objectFormat !== undefined &&
+      bodyObjectFormat !== undefined &&
+      preDecoded.objectFormat !== bodyObjectFormat
+    ) {
+      throw new HttpError(400, 'objectFormat in request body does not match signed repo-create record.')
+    }
     this.operator?.assertNotTombstoned('repo', preDecoded.name)
     const run = () =>
       this.withRepoLock(preDecoded.name, async () => {
@@ -298,6 +308,7 @@ export class ReposService {
         })
         this.grants?.assertWriteAllowed({ person: record.owner, surface: 'public', addRepos: 1, now })
 
+        const objectFormat = record.objectFormat ?? bodyObjectFormat ?? DEFAULT_GIT_OBJECT_FORMAT
         const repoFile = `${record.name}.git`
         if (readerOf(record.project) === 'scope') {
           if (!this.roots?.hasAnyRoots()) {
@@ -318,6 +329,7 @@ export class ReposService {
             owners: { [`refs/heads/${record.branch}`]: [...liveOwners] },
             signers,
             mirrors: [this.repo.mirrorsDir],
+            objectFormat,
           })
           const meta: StoredRepoMeta = {
             name: record.name,
@@ -326,6 +338,7 @@ export class ReposService {
             branch: record.branch,
             project: record.project,
             releaseBranch: record.releaseBranch,
+            objectFormat,
             root: live.root,
             createdAt: now.toISOString(),
             creationProof: proof,
@@ -340,6 +353,7 @@ export class ReposService {
           owners: { [`refs/heads/${record.branch}`]: [...record.policy!.owners] },
           signers,
           mirrors: [this.repo.mirrorsDir],
+          objectFormat,
         })
 
         const meta: StoredRepoMeta = {
@@ -349,6 +363,7 @@ export class ReposService {
           branch: record.branch,
           project: record.project,
           releaseBranch: record.releaseBranch,
+          objectFormat,
           policy: record.policy!,
           createdAt: now.toISOString(),
           creationProof: proof,

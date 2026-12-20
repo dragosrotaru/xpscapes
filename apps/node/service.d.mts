@@ -1,3 +1,5 @@
+export type GitObjectFormat = 'sha1' | 'sha256'
+
 export function createRepository(
   root: string,
   name: string,
@@ -5,6 +7,7 @@ export function createRepository(
     owners: Record<string, string[]>
     signers: string
     mirrors?: string[]
+    objectFormat?: GitObjectFormat
   },
 ): string
 

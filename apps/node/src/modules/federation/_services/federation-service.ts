@@ -32,6 +32,8 @@ import type { ReleasesService } from '../../releases/_services/releases-service.
 import {
   allRepoBranches,
   assertUnambiguousBranches,
+  DEFAULT_GIT_OBJECT_FORMAT,
+  type GitObjectFormat,
   type RepoBranchTarget,
   parseAndVerifyPolicy,
   ROLE_REPO_OWNER_ERROR,
@@ -128,6 +130,7 @@ type RemoteRepoMeta = {
   branch?: string
   project?: string
   releaseBranch?: string
+  objectFormat?: unknown
   policy?: unknown
   policyId?: string
   root?: RootRef
@@ -659,6 +662,13 @@ export class FederationService {
       maxClockSkewMs: null, // Historical repos may be mirrored long after initial creation
       verifyOwner: (person) => this.identities.verifyStored(person),
     })
+    let remoteObjectFormat: GitObjectFormat | undefined
+    if (remote.objectFormat !== undefined) {
+      if (remote.objectFormat !== 'sha1' && remote.objectFormat !== 'sha256') {
+        throw new HttpError(502, `Peer ${cleanPeer} reported invalid objectFormat for ${cleanRepo}.`)
+      }
+      remoteObjectFormat = remote.objectFormat
+    }
     const signedMeta = verifiedCreation.record
     if (
       signedMeta.name !== cleanRepo ||
@@ -666,13 +676,17 @@ export class FederationService {
       signedMeta.branch !== remote.branch ||
       signedMeta.project !== remote.project ||
       signedMeta.releaseBranch !== remote.releaseBranch ||
-      (!isRolePrimary && signedMeta.policy?.id !== plainPolicy!.id)
+      (!isRolePrimary && signedMeta.policy?.id !== plainPolicy!.id) ||
+      (signedMeta.objectFormat !== undefined &&
+        remoteObjectFormat !== undefined &&
+        signedMeta.objectFormat !== remoteObjectFormat)
     ) {
       throw new HttpError(
         502,
         `Peer ${cleanPeer} metadata for ${cleanRepo} does not match the owner-signed repo-create proof.`,
       )
     }
+    const repoObjectFormat: GitObjectFormat = signedMeta.objectFormat ?? remoteObjectFormat ?? DEFAULT_GIT_OBJECT_FORMAT
 
     if (isRolePrimary) {
       primaryActiveOwners = await this.assertMirroredRoleOwner(
@@ -714,7 +728,8 @@ export class FederationService {
           (existingMeta.policy?.id ?? null) !== (signedMeta.policy?.id ?? null) ||
           (existingMeta.root?.chain ?? null) !== (primaryRoot?.chain ?? null) ||
           existingMeta.project !== signedMeta.project ||
-          existingMeta.releaseBranch !== signedMeta.releaseBranch
+          existingMeta.releaseBranch !== signedMeta.releaseBranch ||
+          (existingMeta.objectFormat ?? DEFAULT_GIT_OBJECT_FORMAT) !== repoObjectFormat
         ) {
           throw new HttpError(
             409,
@@ -739,6 +754,7 @@ export class FederationService {
         owners: { [`refs/heads/${signedMeta.branch}`]: [...initialOwners] },
         signers,
         mirrors: [this.reposRepo.mirrorsDir],
+        objectFormat: repoObjectFormat,
       })
       const meta: StoredRepoMeta = isRolePrimary
         ? {
@@ -748,6 +764,7 @@ export class FederationService {
             branch: signedMeta.branch,
             project: signedMeta.project,
             releaseBranch: signedMeta.releaseBranch,
+            objectFormat: repoObjectFormat,
             root: primaryRoot!,
             createdAt: remote.createdAt ?? signedMeta.issued,
             creationProof: verifiedCreation.proof,
@@ -759,6 +776,7 @@ export class FederationService {
             branch: signedMeta.branch,
             project: signedMeta.project,
             releaseBranch: signedMeta.releaseBranch,
+            objectFormat: repoObjectFormat,
             policy: signedMeta.policy!,
             createdAt: remote.createdAt ?? signedMeta.issued,
             creationProof: verifiedCreation.proof,

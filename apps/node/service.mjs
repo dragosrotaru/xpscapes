@@ -51,10 +51,16 @@ fi
  * Makes a bare repository that accepts signed pushes. `owners` maps a ref to the principals that may change it.
  * `signers` is the text of an allowed-signers file: `principal key-type key` on each line.
  */
-export function createRepository(root, name, { owners, signers, mirrors = [] }) {
+export function createRepository(root, name, { owners, signers, mirrors = [], objectFormat = 'sha1' }) {
   if (!NAME.test(name)) throw new Error('A repository name is lower case and ends in .git.')
+  if (objectFormat !== 'sha1' && objectFormat !== 'sha256') {
+    throw new Error('Invalid Git objectFormat: expected "sha1" or "sha256".')
+  }
   const dir = join(root, name)
-  execFileSync('git', ['init', '--bare', '--quiet', '--initial-branch=main', dir])
+  const initArgs = ['init', '--bare', '--quiet', '--initial-branch=main']
+  if (objectFormat === 'sha256') initArgs.push('--object-format=sha256')
+  initArgs.push(dir)
+  execFileSync('git', initArgs)
   const config = (key, value) => execFileSync('git', ['-C', dir, 'config', key, value])
   config('http.receivepack', 'true')
   // HG-5: Keep incoming Git packs packed instead of exploding thousands of loose objects onto disk.
