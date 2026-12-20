@@ -639,6 +639,13 @@ export type OpenedRelease = {
   need: Need[]
 }
 
+/** Merged scope material (records, kept heads, key logs) bound when `openScoped` verified with an evidence offer. */
+export type BoundMerged = {
+  logs: readonly (readonly Signed[])[]
+  changes: readonly Uint8Array[]
+  heads: readonly TrustHead[]
+}
+
 /** What `acceptedTrust` reads of an answer: immutable copies bound when the release opened. */
 export type BoundOpened = {
   trust: string
@@ -647,6 +654,8 @@ export type BoundOpened = {
   checkpoint: ScopeCheckpoint
   usableUntil: string | null
   scoped: boolean
+  /** Present only when `openScoped` merged an evidence offer: already trimmed to trust limits and 2 MiB budget. */
+  merged?: BoundMerged
 }
 
 const opened = new WeakMap<object, BoundOpened>()

@@ -70,6 +70,7 @@ import {
   type ScopeCode,
   type ScopeGrant,
   type ScopeRevoke,
+  type ScopeWalk,
 } from '@xpscapes/protocol/scope'
 import { readIdeas } from './ideas.ts'
 import { unpack } from './package.ts'
@@ -88,6 +89,8 @@ import {
   LOG_BASE64,
   MAX_CHANGE_TEXT,
   MAX_PROOF,
+  MAX_TRUST_CHANGES,
+  MAX_TRUST_HEADS,
   MAX_TRUST_LOGS,
   POLICY,
   PROOF_BASE64,
@@ -100,6 +103,7 @@ import {
   trustFromJson,
   trustToJson,
   utf8ByteLength,
+  type BoundMerged,
   type LaterRelease,
   type OpenedRelease,
   type Trust,
@@ -953,6 +957,160 @@ export async function officialRegistryTrust(
 
 // ------------------------------------------------------------------ openScoped and checkScoped
 
+/**
+ * Trims merged scope material (`held.logs`, `held.records`, `held.heads`) to the trust file limits
+ * (`MAX_TRUST_LOGS` = 64, `MAX_TRUST_CHANGES` = 192, `MAX_TRUST_HEADS` = 16, and `MAX_PROOF` = 2 MiB) so
+ * `acceptedTrust` persists a self-contained trust file that re-verifies the accepted release without the evidence
+ * file. Keeps ONLY `held.heads` (never uncounted diagnostic heads) and prioritizes records essential to this
+ * verified walk (root steps, scope chain, delegate steps, resolves, and follow picks) first.
+ */
+async function fitMergedForTrust(o: {
+  trust: Trust
+  held: ScopeHeld
+  walk: ScopeWalk
+  steps: readonly Step[]
+  pin: LoadedBootstrap['pin']
+  keylogs: ReadonlyMap<string, LogState>
+  checkpoint: ScopeCheckpoint
+  releaseSigners: readonly string[]
+}): Promise<BoundMerged> {
+  const { trust, held, walk, steps, pin, keylogs, checkpoint, releaseSigners } = o
+  const root: RootRef = { project: pin.project, branch: pin.branch, chain: pin.first.id }
+  const heads = held.heads.slice(0, MAX_TRUST_HEADS).map((h) => ({
+    bytes: h.bytes.slice(),
+    signatures: h.signatures.map((s) => ({ person: s.person, key: s.key, signature: s.signature })),
+  }))
+  const logs = held.logs
+    .slice(0, MAX_TRUST_LOGS)
+    .map((log) => log.map((e) => ({ bytes: e.bytes.slice(), signatures: [...e.signatures] })))
+
+  if (held.records.length <= MAX_TRUST_CHANGES) {
+    const candidate = held.records.map((b) => b.slice())
+    try {
+      trustToJson({ ...trust, logs, changes: candidate, heads, checkpoint })
+      return { logs, changes: candidate, heads }
+    } catch {
+      // Exceeded the 2 MiB UTF-8 byte budget: fall through to priority packing below.
+    }
+  }
+
+  const essential = new Set<string>(held.follow)
+  if (walk.status === 'valid') {
+    for (const step of walk.rootSteps) if (step.rotation !== null) essential.add(step.rotation)
+    for (const id of walk.chain) essential.add(id)
+  }
+  for (const step of steps) if (step.rotation !== null) essential.add(step.rotation)
+  if (checkpoint.segment !== null) essential.add(checkpoint.segment)
+  if (checkpoint.rotation !== null) essential.add(checkpoint.rotation)
+
+  const rootOwners = new Set<string>(pin.first.owners)
+  const headOwners = new Set<string>(pin.first.headSigners?.owners ?? [])
+  const delegateOwners = new Set<string>()
+  if (walk.status === 'valid') {
+    for (const step of walk.rootSteps) {
+      for (const owner of step.policy.owners) rootOwners.add(owner)
+      for (const owner of step.policy.headSigners?.owners ?? []) headOwners.add(owner)
+    }
+    for (const seg of walk.segments) {
+      for (const owner of seg.delegate.owners) delegateOwners.add(owner)
+      for (const owner of seg.rotation?.allowedOwners ?? []) delegateOwners.add(owner)
+    }
+  }
+  for (const step of steps) for (const owner of step.policy.owners) delegateOwners.add(owner)
+
+  const essentialPersons = new Set<string>([...rootOwners, ...headOwners, ...delegateOwners, ...releaseSigners])
+  const workingLogs = [...logs]
+  let baseJson: string
+  while (true) {
+    try {
+      baseJson = trustToJson({ ...trust, logs: workingLogs, changes: [], heads, checkpoint })
+      break
+    } catch {
+      let dropAt = -1
+      for (let i = workingLogs.length - 1; i >= 0; i--) {
+        const entry0 = workingLogs[i]?.[0]
+        const person = entry0 ? await recordId('keylog1', entry0.bytes) : ''
+        if (!essentialPersons.has(person)) {
+          dropAt = i
+          break
+        }
+      }
+      if (dropAt < 0) {
+        baseJson = trustToJson({ ...trust, logs: workingLogs, changes: [], heads, checkpoint })
+        break
+      }
+      workingLogs.splice(dropAt, 1)
+    }
+  }
+
+  const anchoredBy = new Map<string, Set<string>>()
+  for (const state of keylogs.values()) {
+    for (const item of anchorItems(state)) {
+      const set = anchoredBy.get(item.id) ?? new Set<string>()
+      set.add(state.person)
+      anchoredBy.set(item.id, set)
+    }
+  }
+  const anchoredByAny = (id: string, group: ReadonlySet<string>) => {
+    const by = anchoredBy.get(id)
+    if (!by) return false
+    for (const person of by) if (group.has(person)) return true
+    return false
+  }
+
+  const originalHeldIds = new Set<string>()
+  for (const raw of trust.changes) originalHeldIds.add(await recordId('stmt1', raw))
+
+  type Entry = { id: string; raw: Uint8Array; tier: number; origOrder: number }
+  const seen = new Set<string>()
+  const entries: Entry[] = []
+  for (let i = 0; i < held.records.length; i++) {
+    const raw = held.records[i]!
+    const id = await recordId('stmt1', raw)
+    if (seen.has(id)) continue
+    seen.add(id)
+    let tier = originalHeldIds.has(id) ? 5 : 6
+    if (essential.has(id)) {
+      tier = 0
+    } else {
+      const owned = decodeOwnerRecord(raw)
+      if (owned !== undefined) {
+        if (owned.project === root.project && owned.branch === root.branch && owned.chain === root.chain) {
+          if (owned.kind === 'policy-resolve' && anchoredByAny(id, rootOwners)) tier = 0
+          else tier = anchoredByAny(id, rootOwners) ? 1 : 4
+        } else if (owned.project === held.project && owned.branch === held.branch) {
+          if (owned.kind === 'policy-resolve' && anchoredByAny(id, delegateOwners)) tier = 0
+          else if (anchoredByAny(id, delegateOwners)) tier = 3
+        }
+      } else {
+        const scoped = decodeScopeRecord(raw)
+        if (
+          scoped !== undefined &&
+          sameRoot(scoped.root, root) &&
+          scoped.project === held.project &&
+          scoped.branch === held.branch &&
+          anchoredByAny(id, rootOwners)
+        ) {
+          tier = 2
+        }
+      }
+    }
+    entries.push({ id, raw, tier, origOrder: i })
+  }
+  entries.sort((a, b) => a.tier - b.tier || (a.tier === 5 ? a.origOrder - b.origOrder : compareUtf8(a.id, b.id)))
+
+  let room = MAX_PROOF - utf8ByteLength(baseJson, MAX_PROOF)
+  const chosen: Uint8Array[] = []
+  for (const entry of entries) {
+    if (chosen.length >= MAX_TRUST_CHANGES) break
+    const cost = toBase64(entry.raw).length + 2 + (chosen.length > 0 ? 1 : 0)
+    if (cost > room) continue
+    room -= cost
+    chosen.push(entry.raw.slice())
+  }
+  return { logs: workingLogs, changes: chosen, heads }
+}
+
 /** Computes the delegate steps from the opener's delegate policy up to `rotation` (for `OpenedRelease.steps`). */
 async function delegateStepsTo(
   delegate: OwnerPolicy,
@@ -1247,6 +1405,19 @@ export async function openScoped(
     need: [] as StepNeed[],
   }
 
+  const merged = mergedWithOffer
+    ? await fitMergedForTrust({
+        trust,
+        held,
+        walk,
+        steps,
+        pin: loaded.pin,
+        keylogs,
+        checkpoint: check.checkpoint,
+        releaseSigners: claim.signers.map((s) => s.person),
+      })
+    : undefined
+
   bindOpened(answer, {
     trust: trustJSON,
     project: held.project,
@@ -1254,6 +1425,7 @@ export async function openScoped(
     checkpoint: { ...check.checkpoint },
     usableUntil: check.usableUntil,
     scoped: true,
+    ...(merged === undefined ? {} : { merged }),
   })
 
   return reply(check, answer)

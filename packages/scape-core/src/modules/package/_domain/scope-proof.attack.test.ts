@@ -35,6 +35,7 @@ import {
   rootChange,
   rootPolicy,
   rootRef,
+  stepOf,
   SW,
   type Person,
   type ReleaseRec,
@@ -48,6 +49,9 @@ import {
   EVIDENCE_TOO_LARGE,
   evidenceRootText,
   evidenceToJson,
+  MAX_TRUST_CHANGES,
+  MAX_TRUST_HEADS,
+  MAX_TRUST_LOGS,
   mergeOffer,
   mergeTrust,
   OFFICIAL_REGISTRY_BRANCH,
@@ -1662,5 +1666,263 @@ describe('attack: differential parity across SCOPE_CASES and extra adversarial w
     )
     expect(res.refused).toBe(offerLimitText('conflict.example'))
     expect(res.merged).toBe(held)
+  })
+
+  it('33. acceptedTrust persists merged evidence material (records, kept heads, logs) so re-checking saved trust alone verifies as same', async () => {
+    const w = await base()
+    const bootHex = toHex(w.boot.bytes)
+    const r0 = await signedPackage({ sequence: 0, previous: null, step: w.s1, signers: [w.Ann] })
+    const dch = await delegateChange({ before: w.s1, owners: [w.Bea], threshold: 1, from: 1, afterId: r0.rec.id })
+    await anchorAll(w.Ann, [dch])
+    const s2 = await stepOf(dch)
+    const r1 = await signedPackage({ sequence: 1, previous: r0.rec, step: s2, signers: [w.Bea] })
+    const freshHead = await w.hd(w.G, { delegateTop: dch.id, expires: FRESH })
+    const expiredHead = await w.hd(w.G, { delegateTop: dch.id, expires: day(20) })
+
+    // Software scope: start from trustFromRoot alone (NO grant, NO heads, NO delegate logs).
+    const rootOnly = await trustFromRoot(bootHex, SW, B)
+    const ev = evidenceToJson(
+      makeEvidence(w.RR, {
+        records: [w.G.bytes, dch.bytes],
+        heads: [freshHead.file, expiredHead.file],
+        logs: [w.O.snap(), w.H.snap(), w.Ann.snap(), w.Bea.snap()],
+      }),
+    )
+    const first = await openScoped(r1.pkg.data, r1.proof, rootOnly, {
+      now: NOW,
+      evidence: ev,
+      bootstrap: bootHex,
+    })
+    expect(first.evidence).toEqual({ refused: null })
+    expect(first.check.status).toBe('verified')
+    expect(first.opened).toBeDefined()
+
+    const saved = await acceptedTrust(rootOnly, first.opened!, NOW)
+    const parsed = await trustFromJson(saved)
+    expect(parsed.checkpoint).toEqual({ id: r1.rec.id, sequence: 1, rotation: dch.id, segment: w.G.id })
+    // Only the live kept head is saved; the uncounted expired diagnostic head is NOT saved.
+    expect(await Promise.all(parsed.heads.map((h) => recordId('stmt1', h.bytes)))).toEqual([freshHead.id])
+    expect(await Promise.all(parsed.changes.map((b) => recordId('stmt1', b)))).toEqual(
+      expect.arrayContaining([w.G.id, dch.id]),
+    )
+    expect(parsed.keylogs.has(w.Bea.id)).toBe(true)
+
+    // Re-check using ONLY the saved trust (NO evidence!) -> must verify as `same`!
+    const recheck = await openScoped(r1.pkg.data, r1.proof, saved, { now: NOW, bootstrap: bootHex })
+    expect(recheck.check).toEqual({
+      status: 'verified',
+      freshness: 'same',
+      checkpoint: { id: r1.rec.id, sequence: 1, rotation: dch.id, segment: w.G.id },
+      usableUntil: null,
+      policy: s2.policy,
+      warnings: [],
+    })
+
+    // Official registry scope: start from officialRegistryTrust(null) + evidence -> acceptedTrust -> re-check alone!
+    const Gr = await grant({
+      root: w.RR,
+      previous: null,
+      delegate: w.D,
+      expires: day(365),
+      project: OFFICIAL_REGISTRY_PROJECT,
+      branch: OFFICIAL_REGISTRY_BRANCH,
+    })
+    await anchorAll(w.O, [Gr])
+    const reg0 = await signedPackage({
+      sequence: 0,
+      previous: null,
+      step: w.s1,
+      signers: [w.Ann],
+      project: OFFICIAL_REGISTRY_PROJECT,
+      branch: OFFICIAL_REGISTRY_BRANCH,
+    })
+    const regHead = await head({ root: w.RR, scopes: [headScope(Gr)], expires: FRESH, by: [w.H] })
+    const regStart = await officialRegistryTrust(null, bootHex)
+    const regEv = evidenceToJson({
+      v: 1,
+      kind: 'xpscapes-scope-evidence',
+      root: w.RR,
+      project: OFFICIAL_REGISTRY_PROJECT,
+      branch: OFFICIAL_REGISTRY_BRANCH,
+      records: [Gr.bytes],
+      heads: [regHead.file],
+      logs: [w.O.snap(), w.H.snap(), w.Ann.snap()],
+      later: [],
+    })
+    const regOpen = await openScoped(reg0.pkg.data, reg0.proof, regStart.trust, {
+      now: NOW,
+      evidence: regEv,
+      bootstrap: bootHex,
+    })
+    expect(regOpen.check.status).toBe('verified')
+    const regSaved = await acceptedTrust(regStart.trust, regOpen.opened!, NOW)
+    const regRecheck = await openScoped(reg0.pkg.data, reg0.proof, regSaved, { now: NOW, bootstrap: bootHex })
+    expect(regRecheck.check).toEqual({
+      status: 'verified',
+      freshness: 'same',
+      checkpoint: { id: reg0.rec.id, sequence: 0, rotation: null, segment: Gr.id },
+      usableUntil: FRESH,
+      policy: w.D,
+      warnings: [],
+    })
+  })
+
+  it('34. acceptedTrust trims merged material to trust limits (<= 192 changes, <= 16 heads, <= 64 logs, <= 2 MiB) while keeping essential records for re-verification', async () => {
+    const w = await base()
+    const bootHex = toHex(w.boot.bytes)
+    const r0 = await signedPackage({ sequence: 0, previous: null, step: w.s1, signers: [w.Ann] })
+    const freshHead = await w.hd(w.G, { expires: FRESH })
+
+    // Existing trust holds 190 unanchored renewals (no active grant yet).
+    const heldJunk: Uint8Array[] = []
+    for (let i = 0; i < 190; i++) {
+      heldJunk.push((await renewal({ live: w.G, previous: w.G, expires: day(100 + i * 0.5) })).bytes)
+    }
+    const crowdedTrust = trustToJson({
+      project: SW,
+      branch: B,
+      policy: w.boot.pin.first,
+      logs: [w.O.snap(), w.H.snap()],
+      changes: heldJunk,
+      follow: [],
+      root: w.RR,
+      heads: [],
+    })
+
+    // Evidence adds 30 more records (29 unanchored + the real anchored grant w.G) -> 220 merged records (> 192!).
+    const extraJunk: Uint8Array[] = []
+    for (let i = 0; i < 29; i++) {
+      extraJunk.push((await renewal({ live: w.G, previous: w.G, expires: day(250 + i) })).bytes)
+    }
+    const ev = evidenceToJson(
+      makeEvidence(w.RR, {
+        records: [...extraJunk, w.G.bytes],
+        heads: [freshHead.file],
+        logs: [w.O.snap(), w.H.snap(), w.Ann.snap()],
+      }),
+    )
+
+    const opened = await openScoped(r0.pkg.data, r0.proof, crowdedTrust, {
+      now: NOW,
+      evidence: ev,
+      bootstrap: bootHex,
+    })
+    expect(opened.check.status).toBe('verified')
+
+    const saved = await acceptedTrust(crowdedTrust, opened.opened!, NOW)
+    expect(utf8(saved).byteLength).toBeLessThanOrEqual(SCOPE_LIMITS.evidenceBytes)
+    const parsed = await trustFromJson(saved)
+    expect(parsed.changes).toHaveLength(MAX_TRUST_CHANGES)
+    expect(parsed.heads.length).toBeLessThanOrEqual(MAX_TRUST_HEADS)
+    expect(parsed.logs.length).toBeLessThanOrEqual(MAX_TRUST_LOGS)
+    expect(await Promise.all(parsed.changes.map((b) => recordId('stmt1', b)))).toContain(w.G.id)
+
+    // Saved trust ALONE re-verifies as `same`!
+    const recheck = await openScoped(r0.pkg.data, r0.proof, saved, { now: NOW, bootstrap: bootHex })
+    expect(recheck.check.status).toBe('verified')
+    expect(recheck.check.status === 'verified' && recheck.check.freshness).toBe('same')
+  })
+
+  it('35. uncounted diagnostic heads in evidence never change verdict status or code on either failing or verified worlds', async () => {
+    const w = await base()
+    const bootHex = toHex(w.boot.bytes)
+    const r0 = await signedPackage({ sequence: 0, previous: null, step: w.s1, signers: [w.Ann] })
+    const rootOnly = await trustFromRoot(bootHex, SW, B)
+
+    const expired = await w.hd(w.G, { expires: day(20) })
+    const future = await w.hd(w.G, { expires: day(90) })
+    const stranger = await head({ root: w.RR, scopes: [headScope(w.G)], expires: FRESH, by: [w.Ann] })
+    const H2 = await person('DiagMissingH2', 'ed25519')
+    const ch = await rootChange({
+      before: firstStep(w.rootFirst),
+      owners: [w.O],
+      threshold: 1,
+      heads: [w.H, H2],
+      headThreshold: 1,
+      carry: [carry(w.G)],
+    })
+    await anchorAll(w.O, [ch])
+    const missingLogHead = await head({
+      root: w.RR,
+      rootTop: ch.id,
+      scopes: [headScope(w.G)],
+      expires: FRESH,
+      by: [H2],
+    })
+    const liveHead = await head({
+      root: w.RR,
+      rootTop: ch.id,
+      scopes: [headScope(w.G)],
+      expires: FRESH,
+      by: [w.H],
+    })
+
+    // 35a. Failing D-NO-HEAD world: adding any combination of uncounted heads keeps status='cannot-verify', code='D-NO-HEAD'.
+    const baselineFail = await openScoped(null, r0.proof, rootOnly, {
+      now: NOW,
+      evidence: evidenceToJson(
+        makeEvidence(w.RR, {
+          records: [w.G.bytes, ch.bytes],
+          heads: [],
+          logs: [w.O.snap(), w.H.snap(), w.Ann.snap()],
+        }),
+      ),
+      bootstrap: bootHex,
+    })
+    expect(baselineFail.check.status).toBe('cannot-verify')
+    expect(baselineFail.check.status === 'cannot-verify' && baselineFail.check.code).toBe('D-NO-HEAD')
+
+    for (const extraHeads of [
+      [expired.file],
+      [future.file],
+      [missingLogHead.file],
+      [stranger.file],
+      [expired.file, future.file, missingLogHead.file, stranger.file],
+    ]) {
+      const res = await openScoped(null, r0.proof, rootOnly, {
+        now: NOW,
+        evidence: evidenceToJson(
+          makeEvidence(w.RR, {
+            records: [w.G.bytes, ch.bytes],
+            heads: extraHeads,
+            logs: [w.O.snap(), w.H.snap(), w.Ann.snap()],
+          }),
+        ),
+        bootstrap: bootHex,
+      })
+      expect(res.check.status).toBe('cannot-verify')
+      expect(res.check.status === 'cannot-verify' && res.check.code).toBe('D-NO-HEAD')
+    }
+
+    // 35b. Verified world: adding expired, future, missing-log, and stranger heads leaves `check` deep-equal and saves ONLY liveHead!
+    const baselineOk = await openScoped(r0.pkg.data, r0.proof, rootOnly, {
+      now: NOW,
+      evidence: evidenceToJson(
+        makeEvidence(w.RR, {
+          records: [w.G.bytes, ch.bytes],
+          heads: [liveHead.file],
+          logs: [w.O.snap(), w.H.snap(), w.Ann.snap()],
+        }),
+      ),
+      bootstrap: bootHex,
+    })
+    expect(baselineOk.check.status).toBe('verified')
+
+    const withDiag = await openScoped(r0.pkg.data, r0.proof, rootOnly, {
+      now: NOW,
+      evidence: evidenceToJson(
+        makeEvidence(w.RR, {
+          records: [w.G.bytes, ch.bytes],
+          heads: [expired.file, future.file, missingLogHead.file, stranger.file, liveHead.file],
+          logs: [w.O.snap(), w.H.snap(), w.Ann.snap()],
+        }),
+      ),
+      bootstrap: bootHex,
+    })
+    expect(withDiag.check).toEqual(baselineOk.check)
+    const saved = await acceptedTrust(rootOnly, withDiag.opened!, NOW)
+    expect(await Promise.all((await trustFromJson(saved)).heads.map((h) => recordId('stmt1', h.bytes)))).toEqual([
+      liveHead.id,
+    ])
   })
 })

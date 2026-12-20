@@ -637,9 +637,11 @@ export async function openRelease(
 }
 
 /**
- * The NEXT trust file of a reader that accepts a release: the same project, branch, first policy, logs, changes,
- * follow, root and heads, with the checkpoint `{ id, sequence, rotation, segment }` of the release. A browser and
- * a tool use this one function, so that none of them writes a checkpoint by hand.
+ * The NEXT trust file of a reader that accepts a release: the same project, branch, first policy, follow and root,
+ * with the checkpoint `{ id, sequence, rotation, segment }` of the release. When `openScoped` verified the release
+ * with a merged evidence file, it also writes the merged records (up to 192, in priority order), kept heads (up to
+ * 16), and merged key logs (up to 64) within the 2 MiB limit so the saved trust can re-verify the release on its
+ * own. A browser and a tool use this one function, so that none of them writes a checkpoint by hand.
  *
  * The checkpoint comes from the VERIFIED answer that `openRelease` or `openScoped` made with this exact trust
  * text, never from mutable fields of the answer or of the old trust. For a scoped answer, `now` is required and
@@ -662,7 +664,18 @@ export async function acceptedTrust(trustJSON: string, answer: OpenedRelease, no
   // The one guard of a checkpoint (`checkpointMoves`), as the command-line tool uses it.
   const refusal = checkpointMoves(trust.checkpoint ?? null, next)
   if (refusal !== null) throw Error(refusal)
-  return trustToJson({ ...trust, checkpoint: { ...next } })
+  const carried = bound.merged
+  return trustToJson({
+    ...trust,
+    ...(carried === undefined
+      ? {}
+      : {
+          logs: carried.logs,
+          changes: carried.changes,
+          heads: carried.heads,
+        }),
+    checkpoint: { ...next },
+  })
 }
 
 /** A change of owners as a page shows it. Each field comes from a record that the walk found valid. */

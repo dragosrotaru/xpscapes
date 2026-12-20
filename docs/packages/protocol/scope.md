@@ -385,7 +385,7 @@ The `about` of the file also names the cases whose `cannot-verify` answer has a 
 5. Merge a valid evidence file once through `mergeOffer`. If `mergeOffer` refuses the offer, record the refusal in `evidence.refused` and keep the held material unchanged.
 6. Run `followScope` on the merged records, heads, logs, and `follow` list.
 7. Run `verifyScoped` with all held release bytes as `held`. When a signer's key was removed in a later log entry, select the ordered `later` chain with the same kept-chain rule as the plain reader (`keptChainsFromBytes`).
-8. Include `opened` only when `check.status` is `verified` and `data` is a package byte array. Verify `pin` when given, unpack `data` against the signed manifest digest, and read public ideas. Bind `opened` privately to the exact `trustJSON`, checkpoint, and `usableUntil` for `acceptedTrust`.
+8. Include `opened` only when `check.status` is `verified` and `data` is a package byte array. Verify `pin` when given, unpack `data` against the signed manifest digest, and read public ideas. Bind `opened` privately to the exact `trustJSON`, checkpoint, `usableUntil`, and (when an evidence file was merged) the merged material trimmed to the trust file limits for `acceptedTrust`.
 
 `checkScoped(...)` runs `openScoped(...)` and returns only `check` as plain `postMessage`-safe data.
 
@@ -453,4 +453,5 @@ Otherwise it returns the trust from the root file alone together with the exact 
 - It accepts only an `opened` object privately bound by `openRelease` or `openScoped` for that exact `trustJSON`.
 - For a scoped answer, `now` is required. When `usableUntil` is set and `now >= usableUntil`, it refuses with `usableText` (`D-USABLE`): `This result rests on a grant or a head that ended at <t>. Verify again before you keep it.`
 - It checks `checkpointMoves(stored, next)` before writing the next trust JSON text.
+- When `openScoped` verified the release with a merged evidence file, `acceptedTrust` also writes the merged records (at most 192, keeping every record of the verified walk first in priority order), kept heads (at most 16; uncounted diagnostic heads are not saved), and merged key logs (at most 64) within the 2 MiB trust file limit. The saved trust file then re-verifies the accepted release on its own without the evidence file.
 
