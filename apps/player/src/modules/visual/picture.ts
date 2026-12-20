@@ -100,11 +100,12 @@ export async function runPicture(
     usedImages: string[],
     compileOptions?: CompileOptions,
   ): CompiledPicture => {
+    const mergedOptions = typeof env.compileOptions === 'function' ? env.compileOptions(compileOptions) : compileOptions
     if (renderer.target === 'glsl') {
-      const built = compilePictureGlsl(root, scape, usedSlots, usedImages, compileOptions)
+      const built = compilePictureGlsl(root, scape, usedSlots, usedImages, mergedOptions)
       return { code: built.glsl, images: built.images, models: built.models, videos: built.videos, texts: built.texts }
     }
-    const built = compilePicture(root, scape, usedSlots, usedImages, compileOptions)
+    const built = compilePicture(root, scape, usedSlots, usedImages, mergedOptions)
     return { code: built.wgsl, images: built.images, models: built.models, videos: built.videos, texts: built.texts }
   }
 

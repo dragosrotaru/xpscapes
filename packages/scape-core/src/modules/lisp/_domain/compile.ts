@@ -1,4 +1,5 @@
 import { expandWord, wordOf } from './words.ts'
+import { expandMacros } from './macros.ts'
 import { LAYERS } from '@xpscapes/plugins'
 import type { FallbackPolicy } from '../../scape/_domain/capability-abi.ts'
 import { CONSTANTS, GLSL_PLACES, OPS, PLACES, SIGNALS } from './ops.ts'
@@ -614,8 +615,9 @@ export function compilePicture(
   images: string[],
   options: CompileOptions = {},
 ): Picture {
+  const expanded = expandMacros(root, { lookup: scape.lookup, reduceLet: true }).ast
   const compiler = new Compiler(scape, slots, images, options, 'wgsl')
-  const top = compiler.layer(root)
+  const top = compiler.layer(expanded)
   const wgsl = [...compiler.functions, `fn root(p: vec2f) -> vec3f {\n  return ${top}(p).rgb;\n}`].join('\n\n')
   return {
     wgsl,
@@ -640,8 +642,9 @@ export function compilePictureGlsl(
   images: string[],
   options: CompileOptions = {},
 ): GlslPicture {
+  const expanded = expandMacros(root, { lookup: scape.lookup, reduceLet: true }).ast
   const compiler = new Compiler(scape, slots, images, options, 'glsl')
-  const top = compiler.layer(root)
+  const top = compiler.layer(expanded)
   const glsl = [...compiler.functions, `vec3 root(vec2 p) {\n  return ${top}(p).rgb;\n}`].join('\n\n')
   return {
     glsl,

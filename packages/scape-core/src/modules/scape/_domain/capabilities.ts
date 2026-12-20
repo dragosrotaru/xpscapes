@@ -26,6 +26,14 @@ export function compatibility(data: Contract, provided: ReadonlySet<string>) {
   return { missing, optional }
 }
 
+const isVisualEntry = (entry: string) => entry === 'picture' || entry.startsWith('scene/') || entry.startsWith('look/')
+const isAudioEntry = (entry: string) =>
+  entry === 'song' ||
+  entry.startsWith('band/') ||
+  entry.startsWith('play/') ||
+  entry.startsWith('voice/') ||
+  entry.startsWith('synth/')
+
 /** Report recognized operations separately from the author's required set. */
 export function usage(texts: Readonly<Record<string, string>>, media: Iterable<{ kind: string }> = []): string[] {
   const seen = new Set<string>()
@@ -43,24 +51,31 @@ export function usage(texts: Readonly<Record<string, string>>, media: Iterable<{
   }
   if (hasMacros) seen.add('lang/macro@1')
 
-  function visit(ast: Ast) {
+  function visit(ast: Ast, entry: string, parentHead?: string) {
     if (!isList(ast)) return
     const name = ast[0]
     if (typeof name === 'string') {
-      if (Object.hasOwn(LAYERS, name)) seen.add('layer/' + name + '@1')
-      if (Object.hasOwn(VOICES, name) || name === 'sample') seen.add('voice/' + name + '@1')
-      if (name === 'synth' || name.startsWith('synth/')) seen.add('voice/synth@1')
+      const hasLayer = Object.hasOwn(LAYERS, name)
+      const hasVoice = Object.hasOwn(VOICES, name) || name === 'sample'
+      const checkLayers = !isAudioEntry(entry) && parentHead !== 'band' && parentHead !== 'voice'
+      const checkVoices =
+        !isVisualEntry(entry) &&
+        !(hasLayer && hasVoice && parentHead !== undefined && Object.hasOwn(LAYERS, parentHead))
+      if (checkLayers && hasLayer) seen.add('layer/' + name + '@1')
+      if (checkVoices && hasVoice) seen.add('voice/' + name + '@1')
+      if (checkVoices && (name === 'synth' || name.startsWith('synth/'))) seen.add('voice/synth@1')
     }
-    for (const part of ast) visit(part)
+    const nextParent = typeof name === 'string' ? name : parentHead
+    for (let i = 1; i < ast.length; i++) visit(ast[i]!, entry, nextParent)
   }
 
   const lookup = (name: string) => forms.get(name)
   for (const [name, form] of forms) {
-    visit(form)
+    visit(form, name)
     if (hasMacros && !name.startsWith('macros/')) {
       try {
         const expanded = expandMacros(form, { lookup, entry: name, reduceLet: true })
-        if (expanded.steps > 0) visit(expanded.ast)
+        if (expanded.steps > 0) visit(expanded.ast, name)
       } catch {
         /* Invalid macro expansions are reported by the inspector. */
       }

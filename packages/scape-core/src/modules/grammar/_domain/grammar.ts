@@ -199,5 +199,6 @@ export function check(raw: string, target: Target) {
   if (target === 'picture') compilePicture(ast, scape, [], [])
   if (target === 'synth') patchOf(ast, scope)
   if (target === 'number' && !Number.isFinite(evalNumber(ast, scope))) throw Error('The number must be finite at rest.')
-  return { target, source, used: usage({ entry: source }) }
+  const key = target === 'picture' ? 'picture' : target === 'synth' ? 'synth/entry' : 'entry'
+  return { target, source, used: usage({ [key]: source }) }
 }

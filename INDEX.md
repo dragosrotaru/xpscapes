@@ -55,7 +55,9 @@ Creator and repository CLIs.
 - [docs/workspaces.md](docs/workspaces.md) — branches, worktrees, checks, handoffs, and Docker sandbox
 - [docs/apps/player/player.md](docs/apps/player/player.md) — player language reference, layers, and art table
 - [docs/apps/player/live-rave.md](docs/apps/player/live-rave.md) — Live Rave setup guide for Windows, Zoom LiveTrak L-12, dual displays, MIDI, and QLC+ DMX512
+- [docs/packages/scape-core/capability-abi.md](docs/packages/scape-core/capability-abi.md) — declarative Capability ABI (`xpscapes-capability@1`), deterministic `voice/rings@1` modal resonator, conformance vectors, and optional `:used` fallbacks
 - [docs/packages/scape-core/grammar.md](docs/packages/scape-core/grammar.md) — Pal language grammar
+- [docs/packages/scape-core/macros-and-types.md](docs/packages/scape-core/macros-and-types.md) — hygienic bounded AST macros, source-span provenance, and optional `;@type` value, unit, and timing checks
 - [docs/packages/scape-core/stdlib.md](docs/packages/scape-core/stdlib.md) — Standard Library v1 signal, curve, gate, and 2D SDF operations
 - [docs/packages/protocol/policy-change.md](docs/packages/protocol/policy-change.md) — contract for a change of owners: records, checks, the walk from the first policy, and the test vectors
 - [docs/packages/protocol/scope.md](docs/packages/protocol/scope.md) — contract for scopes: grant, revoke, head and root file forms, the walk of a scope, head rules, the check of a release, live checks, all answer codes and refusal texts, limits, and test vectors

@@ -14,6 +14,7 @@
     "./lisp/types": "./src/modules/lisp/_domain/types.ts",
     "./scape/header": "./src/modules/scape/_domain/header.ts",
     "./scape/capabilities": "./src/modules/scape/_domain/capabilities.ts",
+    "./scape/capability-abi": "./src/modules/scape/_domain/capability-abi.ts",
     "./scape/inspect": "./src/modules/scape/_domain/inspect.ts",
     "./scape/edit": "./src/modules/scape/_domain/edit.ts",
     "./scape/forms": "./src/modules/scape/_domain/forms.ts",

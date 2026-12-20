@@ -85,7 +85,10 @@ The head signer must never be an owner of the root policy or of any delegate pol
 Run these commands to create the three head signer keys:
 
 ```sh
-# On the always-on head signer host (mode 0600, unattended daily signing)
+# Preferred: dedicated hardware token on the always-on host (no touch required; stolen disk cannot sign heads)
+ssh-keygen -t ed25519-sk -O no-touch-required -O application=ssh:xpscapes -f ~/.ssh/xpscapes_head_daily_sk
+
+# Fallback if no dedicated hardware token is attached (mode 0600 key file)
 ssh-keygen -t ed25519 -f ~/.ssh/xpscapes_head_daily
 
 # On an offline hardware token (backup head signing with touch)
@@ -98,7 +101,8 @@ ssh-keygen -t ed25519 -f /offline-storage/xpscapes_head_recovery
 Follow these rules for the head signer keys:
 
 - Keep the owner hardware key, the owner recovery key, and the head signer recovery key off the always-on host.
-- Set mode `0600` on `~/.ssh/xpscapes_head_daily` under a dedicated service user.
+- Prefer the `-O no-touch-required` hardware token so a copied disk or stolen file cannot sign heads.
+- If you use the fallback software key file, set mode `0600` on `~/.ssh/xpscapes_head_daily` under a dedicated service user.
 - A `scope-head` is a machine freshness signal, so readers accept a head signature without a touch flag.
 
 Run `xpscapes doctor` on your workstation before you start the ceremony.
@@ -218,10 +222,24 @@ Every app reads one shared constant named `ROOT_BOOTSTRAP` in `packages/protocol
 While `ROOT_BOOTSTRAP` stays empty, every app answers "no root" for `software:` and `registry:` projects.
 No environment variable or runtime flag overrides it.
 
-1. Place the canonical `RootBootstrap` bytes into `ROOT_BOOTSTRAP` in `packages/protocol`.
-2. Keep this commit focused on `ROOT_BOOTSTRAP` with no unrelated edits.
-3. Check that `loadBootstrap` accepts the constant and returns the exact root `policy1:` ID.
-4. Run `pnpm work:check --all` and merge after review.
+1. Convert `root-bootstrap.json` into lower-case hexadecimal canonical bytes and verify its policy ID:
+
+   ```sh
+   node --input-type=module -e '
+     import { readFileSync } from "node:fs";
+     import { encodeBootstrap, loadBootstrapHex } from "./packages/protocol/src/modules/release/_domain/scope.ts";
+     const boot = JSON.parse(readFileSync("root-bootstrap.json", "utf8"));
+     const hex = Buffer.from(encodeBootstrap(boot)).toString("hex");
+     const loaded = await loadBootstrapHex(hex);
+     console.log("ROOT_BOOTSTRAP =", hex);
+     console.log("policyId       =", loaded.pin.first.id);
+   '
+   ```
+
+2. Check that `policyId` matches the root `policy1:` ID you recorded on paper.
+3. Place that lower-case hexadecimal string into `ROOT_BOOTSTRAP` in `packages/protocol/src/modules/release/_domain/scope-records.ts`.
+4. Keep this commit focused on `ROOT_BOOTSTRAP` with no unrelated edits.
+5. Run `pnpm work:check --all` and merge after review.
 
 ### Start the `root-acts` SSH channel and daily `scope-head` job
 
