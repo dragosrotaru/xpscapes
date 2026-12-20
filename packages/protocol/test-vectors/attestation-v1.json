@@ -1,0 +1,883 @@
+{
+  "version": 1,
+  "description": "Cross-language conformance vectors for @xpscapes/protocol/attestation (ssh-sk-attest-v01 offline hardware attestation verifier). Uses synthetic test-only X.509 v3 CA chains.",
+  "roots": [
+    {
+      "name": "Test P-256 Hardware Root CA",
+      "derBase64": "MIIBXTCCAQSgAwIBAgIBATAKBggqhkjOPQQDAjAmMSQwIgYDVQQDDBtUZXN0IFAtMjU2IEhhcmR3YXJlIFJvb3QgQ0EwHhcNMjUwMTAxMDAwMDAwWhcNMzUwMTAxMDAwMDAwWjAmMSQwIgYDVQQDDBtUZXN0IFAtMjU2IEhhcmR3YXJlIFJvb3QgQ0EwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQK0XuMhHNxYm1CvPfBDLVbv1TVri+fOmu3KG3tnyrL8+I+WcuPNWWm4ELvxViMeXvx4t5d41A3FHMgOW4CRSZ7oyMwITAPBgNVHRMBAf8EBTADAQH/MA4GA1UdDwEB/wQEAwICBDAKBggqhkjOPQQDAgNHADBEAiBV8/tbJIevORR6Qs8Yx2c0IUUO/wgJeMOLff7wVcWy9AIgaqerClfxxL0jxsTHBWb6PQ7UgIYGFkuo1tUDkVXJwZY="
+    },
+    {
+      "name": "Test RSA-2048 Hardware Root CA",
+      "derBase64": "MIIC8DCCAdigAwIBAgIBAjANBgkqhkiG9w0BAQsFADApMScwJQYDVQQDDB5UZXN0IFJTQS0yMDQ4IEhhcmR3YXJlIFJvb3QgQ0EwHhcNMjUwMTAxMDAwMDAwWhcNMzUwMTAxMDAwMDAwWjApMScwJQYDVQQDDB5UZXN0IFJTQS0yMDQ4IEhhcmR3YXJlIFJvb3QgQ0EwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQClzTSKGRvsqutno22cF9Bm58eCOgslItpMTRTz98da4nrwYV/4/WfTsc06rblX16500FUhp7qAROwtfb0fjD9nwZgyKgLjXZ/lf4chDV2jt/IDxkXf5/QfpIu/g63d0kVwi5cDjEY+UAFVhV1SD9xLncNNC+sA01dLwHgq4u0R3yjnsczmO7oPP3wIY9gfAWxo06uKRSzm6fJKFcBMpQn0qEoe7ltn3lNWpAdBsAuYxqT2X5PtaYqfan9ZlQfFNWh4FY6AdksiwWqlTrsNvYC3m29Wd3srZogk7s9X+Z+TC7WzyZhWLQCtOUsY30qWT9cohyeiyFA+hevUCs8rpDfjAgMBAAGjIzAhMA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgIEMA0GCSqGSIb3DQEBCwUAA4IBAQB6l3aIYK+TCy603drsmLjpDJSZT6UDvmBMBwlg/lobYDDeZCaSUAe97yYTCPM2NOqtN8gtao0/VhlOkCZP+25WfS9YGQgBF/gptJgN3lFLR0wVlYV0/4DB4c++lUcbo483j1ozq9fQYS92fgUbGXAWfTRe+YAXD6pCSBP227H4ekmTmSUsz9dFQsQqVxHwSgSC5sGV0osbg4fPX3pCPq1Lu1+fd8XZ4ikY9g6uDrD8+X6tekL6zRP/5xGtY30JZ2hLtiy/GC5vA72gkG04SiLP9S4leFPVsz0l+xkhoGHx9UkPzmE35nPqLdc2mNoHATmyTNHj4oa6lv8zL6dzcd7v"
+    },
+    {
+      "name": "Test P-384 Hardware Root CA",
+      "derBase64": "MIIBmzCCASGgAwIBAgIBAzAKBggqhkjOPQQDAzAmMSQwIgYDVQQDDBtUZXN0IFAtMzg0IEhhcmR3YXJlIFJvb3QgQ0EwHhcNMjUwMTAxMDAwMDAwWhcNMzUwMTAxMDAwMDAwWjAmMSQwIgYDVQQDDBtUZXN0IFAtMzg0IEhhcmR3YXJlIFJvb3QgQ0EwdjAQBgcqhkjOPQIBBgUrgQQAIgNiAASy0+m6RCsM19a5qx3xR8TRBHHjiGHozUX5wFKrOQWInnS37dGfFsHoqCm4WliJkgH5AWY/GBudNuERR2JHLmGJVt98RUPDkROUKVbE9gJgxFn2v8jepYP25m6CDGWnHfOjIzAhMA8GA1UdEwEB/wQFMAMBAf8wDgYDVR0PAQH/BAQDAgIEMAoGCCqGSM49BAMDA2gAMGUCMQDFTnwVknI6lmJKOS+ZydrkAwtGcRnW2pXZiJsv1BhGs/lEJ/ZDf2QZ3WFDfRbADm4CMF+exvQ1oy6FnLOuQR2s+CR1Oqv5Jx1fbXpgjQZAH9XWMEwTDyaOHy/9FDRgmQAq2g=="
+    },
+    {
+      "name": "Test P-256 PathLen0 Root CA",
+      "derBase64": "MIIBYjCCAQegAwIBAgIBBDAKBggqhkjOPQQDAjAmMSQwIgYDVQQDDBtUZXN0IFAtMjU2IFBhdGhMZW4wIFJvb3QgQ0EwHhcNMjUwMTAxMDAwMDAwWhcNMzUwMTAxMDAwMDAwWjAmMSQwIgYDVQQDDBtUZXN0IFAtMjU2IFBhdGhMZW4wIFJvb3QgQ0EwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQGlLmruQbg5KFogKBOS4EyK3NZ23APqAYuYdkNFqmRNQ4iSPTjRVUz0aUH0PJiwR6qZLqvbHmp2PSu7uLRIS5EoyYwJDASBgNVHRMBAf8ECDAGAQH/AgEAMA4GA1UdDwEB/wQEAwICBDAKBggqhkjOPQQDAgNJADBGAiEAvZJo71F79xwsTayAde5/4pYJm2eIPFbnA6zLaw3BPrUCIQDUnpUwb2eaaRO1Ozh44THQtTbJ6VPSCr+Pp7Um0EkvLg=="
+    }
+  ],
+  "cases": [
+    {
+      "name": "valid_packed_sk_ed25519_direct_root_inception",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABijCCAYYwggEroAMCAQICAWQwCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowLTErMCkGA1UEAwwiVGVzdCBBdHRlc3RhdGlvbiBMZWFmIERpcmVjdCBQLTI1NjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjQzBBMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMCEGCysGAQQBguUcAQEEBBIEEBEiM0RVZneImaq7zN3u/wAwCgYIKoZIzj0EAwIDSQAwRgIhANnrXe8wNBCXpdOoB+bh9m/hPbuJgE+uKxbAaI8kPFuKAiEA7An5tlNG9vMi3ytdxctUjwqKTT8wiYG+4vAMbPUeR/wAAABHMEUCIQCw3gPYYVfn0Zzw6UprObghSBMtqtw3AazcG1TZ65NvyAIgAUdTRx+XLQcCkjM7NDTTnkDYaGUKgENhn/7sqbE2lBMAAABzWHFbmkoHNxMKkOpZieIT/aY/zggHS3L9I/Wbduq1zZmCbUEAAAABESIzRFVmd4iZqrvM3e7/AAAQoaKjpKWmp6ixsrO0tba3uKQBAQMnIAYhWCDcRSx8WIaubmJO4GsZzXWt+qmvL02TSbqRQruUZNr73AAAAAAAAAAA"
+      },
+      "expected": {
+        "status": "valid",
+        "aaguid": "11223344-5566-7788-99aa-bbccddeeff00",
+        "format": "packed",
+        "rootName": "Test P-256 Hardware Root CA"
+      }
+    },
+    {
+      "name": "valid_packed_sk_ed25519_via_intermediate_inception",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABZzCCAWMwggEKoAMCAQICAWUwCgYIKoZIzj0EAwIwJTEjMCEGA1UEAwwaVGVzdCBQLTI1NiBJbnRlcm1lZGlhdGUgQ0EwHhcNMjUwMTAxMDAwMDAwWhcNMzUwMTAxMDAwMDAwWjAwMS4wLAYDVQQDDCVUZXN0IEF0dGVzdGF0aW9uIExlYWYgVmlhIEludGVyIFAtMjU2MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEukQGquL2np5Kf3F8P/KxWDJBCblbxlsw2wSJnfI/FdABdsh0FFh3KN8tBA/nU1sRCHZj0d1PXxTi+njCbnKDcKMgMB4wDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCB4AwCgYIKoZIzj0EAwIDRwAwRAIgW6bFTVvW25gA3H8+x0z5sYpN889yEMFha+58pWDpARICIGsn+ChlQJSglpLBKyTCafrYuCN0PSQiXxE3nIZeQRp2AAAASDBGAiEAhGLwh2zO/nmW95Dqf3OBRZyGSfP3dC17vJlSjHBL9hkCIQCT/uWUFt71PdDLn5CFEtBWWv7GkahiMsrL/Wjzr4I4DwAAAHNYcVuaSgc3EwqQ6lmJ4hP9pj/OCAdLcv0j9Zt26rXNmYJtQQAAAAERIjNEVWZ3iJmqu8zd7v8AABChoqOkpaanqLGys7S1tre4pAEBAycgBiFYINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAAAAAAAAA=",
+        "intermediatesBase64": [
+          "MIIBXzCCAQagAwIBAgIBCjAKBggqhkjOPQQDAjAmMSQwIgYDVQQDDBtUZXN0IFAtMjU2IEhhcmR3YXJlIFJvb3QgQ0EwHhcNMjUwMTAxMDAwMDAwWhcNMzUwMTAxMDAwMDAwWjAlMSMwIQYDVQQDDBpUZXN0IFAtMjU2IEludGVybWVkaWF0ZSBDQTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABH1+D2hAR114jJDeAYZ21vDSiHvq1asa5XWws9nkJuRkOoVeugwas69OhP1k5qvfAo80cGxvrudhVi0BgrtphJGjJjAkMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/BAQDAgIEMAoGCCqGSM49BAMCA0cAMEQCIA6AMuSLCrb5eqw63PP+dZW11X+U+i+K2WJFnaI+Gt/bAiBvFdh9BNKBPhPQ1wQWR22Zujum9XSr1nM8+BJD02x7aw=="
+        ]
+      },
+      "expected": {
+        "status": "valid",
+        "aaguid": "11223344-5566-7788-99aa-bbccddeeff00",
+        "format": "packed",
+        "rootName": "Test P-256 Hardware Root CA"
+      }
+    },
+    {
+      "name": "valid_packed_sk_ed25519_via_two_intermediates",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABaTCCAWUwggELoAMCAQICAWYwCgYIKoZIzj0EAwIwKTEnMCUGA1UEAwweVGVzdCBQLTI1NiBEZWVwIEludGVybWVkaWF0ZSAwMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowLTErMCkGA1UEAwwiVGVzdCBBdHRlc3RhdGlvbiBMZWFmIFZpYSAyIEludGVyczBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjIDAeMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMAoGCCqGSM49BAMCA0gAMEUCIFBtnlKYo3b5QdcdVh77juOyUk3rLrpvvFOgPKD7wmvCAiEAopW6zDwbbe9hDmR8IkClaqWBXBhi7kHl0rbioU7RpvYAAABHMEUCIFTotrzXJ6rbJS89ZlFGmoRZjCJt53Hci0nQNVXaORLlAiEAkVRgGZNuPE53PUO453BF1Xgk1+Mafk6UIJ5lVBfpJRMAAABzWHFbmkoHNxMKkOpZieIT/aY/zggHS3L9I/Wbduq1zZmCbUEAAAABESIzRFVmd4iZqrvM3e7/AAAQoaKjpKWmp6ixsrO0tba3uKQBAQMnIAYhWCDcRSx8WIaubmJO4GsZzXWt+qmvL02TSbqRQruUZNr73AAAAAAAAAAA",
+        "intermediatesBase64": [
+          "MIIBZzCCAQ2gAwIBAgIBDDAKBggqhkjOPQQDAjApMScwJQYDVQQDDB5UZXN0IFAtMjU2IERlZXAgSW50ZXJtZWRpYXRlIDEwHhcNMjUwMTAxMDAwMDAwWhcNMzUwMTAxMDAwMDAwWjApMScwJQYDVQQDDB5UZXN0IFAtMjU2IERlZXAgSW50ZXJtZWRpYXRlIDAwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASV5Dc1HjMANUT1n0qklvkUikguBK0HLNYxEUioGClHSZ4rwvm6x2bLVuYTdoQOQ7+6VElaFVUvfw4O/1QZAlzgoyYwJDASBgNVHRMBAf8ECDAGAQH/AgEAMA4GA1UdDwEB/wQEAwICBDAKBggqhkjOPQQDAgNIADBFAiAn81QlglGeKf7LmEFWJMJwW7wwkV8Vf64enJ21jzyIDwIhAI0hdel3bm7hE9mDSKNF9ZmkeoRlwmNAQ3pun2KCSF8y",
+          "MIIBZDCCAQqgAwIBAgIBCzAKBggqhkjOPQQDAjAmMSQwIgYDVQQDDBtUZXN0IFAtMjU2IEhhcmR3YXJlIFJvb3QgQ0EwHhcNMjUwMTAxMDAwMDAwWhcNMzUwMTAxMDAwMDAwWjApMScwJQYDVQQDDB5UZXN0IFAtMjU2IERlZXAgSW50ZXJtZWRpYXRlIDEwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASluXG9IsuTM7sxx0CZ+lmWgE8HCgXyETLu65r9NDjC441F9OOGpPK9HpFIKoBLabN3YoqA3Ugt8GycfzxZkuIDoyYwJDASBgNVHRMBAf8ECDAGAQH/AgEBMA4GA1UdDwEB/wQEAwICBDAKBggqhkjOPQQDAgNIADBFAiEAjPcPlW/QTPbTPRsGjdUZJMTWapkTrVLzRg6+6Fp0Si4CID683KcT1lXNdOxR/XMVrfft+xMLSKkELvLj8ki3CbHW"
+        ]
+      },
+      "expected": {
+        "status": "valid",
+        "aaguid": "11223344-5566-7788-99aa-bbccddeeff00",
+        "format": "packed",
+        "rootName": "Test P-256 Hardware Root CA"
+      }
+    },
+    {
+      "name": "valid_packed_sk_ed25519_rotation",
+      "previousEntryId": "keylog1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABijCCAYYwggEroAMCAQICAWQwCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowLTErMCkGA1UEAwwiVGVzdCBBdHRlc3RhdGlvbiBMZWFmIERpcmVjdCBQLTI1NjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjQzBBMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMCEGCysGAQQBguUcAQEEBBIEEBEiM0RVZneImaq7zN3u/wAwCgYIKoZIzj0EAwIDSQAwRgIhANnrXe8wNBCXpdOoB+bh9m/hPbuJgE+uKxbAaI8kPFuKAiEA7An5tlNG9vMi3ytdxctUjwqKTT8wiYG+4vAMbPUeR/wAAABGMEQCIHOywglAfsYU/GrCbVlR6nXKhGzF6yBA4O3/mejFM60qAiByVm0QqGn2gs7FSse0M/7NZEK/YhcAu/K0torbRHKoygAAAHNYcVuaSgc3EwqQ6lmJ4hP9pj/OCAdLcv0j9Zt26rXNmYJtQQAAAAERIjNEVWZ3iJmqu8zd7v8AABChoqOkpaanqLGys7S1tre4pAEBAycgBiFYINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAAAAAAAAA="
+      },
+      "expected": {
+        "status": "valid",
+        "aaguid": "11223344-5566-7788-99aa-bbccddeeff00",
+        "format": "packed",
+        "rootName": "Test P-256 Hardware Root CA"
+      }
+    },
+    {
+      "name": "valid_packed_sk_p256_rsa_root",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBAF9ZhdyWHpJG2vrGseAsnUuW15//9S5r6a/bZbaVz9QkTIFTMxwwxwSMHJFxa7g4x1cnjy+zi3XiC6fuZp3d58AAAAMc3NoOnhwc2NhcGVz",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAACKDCCAiQwggEMoAMCAQICAWcwDQYJKoZIhvcNAQELBQAwKTEnMCUGA1UEAwweVGVzdCBSU0EtMjA0OCBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowKzEpMCcGA1UEAwwgVGVzdCBBdHRlc3RhdGlvbiBMZWFmIERpcmVjdCBSU0EwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAS6RAaq4vaenkp/cXw/8rFYMkEJuVvGWzDbBImd8j8V0AF2yHQUWHco3y0ED+dTWxEIdmPR3U9fFOL6eMJucoNwoyAwHjAMBgNVHRMBAf8EAjAAMA4GA1UdDwEB/wQEAwIHgDANBgkqhkiG9w0BAQsFAAOCAQEAKifsF5b74lFjorBhqgVr4uSg+hFM38AaFbEqF69IvCySj4F7T5leq6AS8DqyXvYb9rGXjGEXjy2fZc7CjNfOeXMXrrb1Rg0lok+7PcbeTGa8qjXrF4CS7iuYGGHi5/UpETNmam+E2kYgMbFzYrbv0M4fm3eRW4m/AlazG0KTHrp4yiCBusGd3/qdZiAPJgJ/u7RdW6hfkLMQSkwDDlM6a+guBcR36D31vkiOGO824Ka3g5/8x0sISf2ydntamBZIOh3xKcCf/4FpnRelUNtOk/idqgGRnmoGxtqcbtOoFDToVUubvfZgsEFn6YV/FtocOdD8nJkS7F8ge/zHkzmSSAAAAEgwRgIhAITS0dKGRVAnMuvlcqII1/aPHofdLuc3jyXalzVDeSn6AiEA52UJZaC1pLJI3EGcYRHS1sunuJBDh03/tpRoUeurUe4AAACWWJRbmkoHNxMKkOpZieIT/aY/zggHS3L9I/Wbduq1zZmCbUEAAAABESIzRFVmd4iZqrvM3e7/AAAQoaKjpKWmp6ixsrO0tba3uKUBAgMmIAEhWCABfWYXclh6SRtr6xrHgLJ1Lltef//Uua+mv22W2lc/UCJYIJEyBUzMcMMcEjByRcWu4OMdXJ48vs4t14gun7mad3efAAAAAAAAAAA="
+      },
+      "expected": {
+        "status": "valid",
+        "aaguid": "11223344-5566-7788-99aa-bbccddeeff00",
+        "format": "packed",
+        "rootName": "Test RSA-2048 Hardware Root CA"
+      }
+    },
+    {
+      "name": "valid_packed_sk_p256_via_p384_chain",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBAF9ZhdyWHpJG2vrGseAsnUuW15//9S5r6a/bZbaVz9QkTIFTMxwwxwSMHJFxa7g4x1cnjy+zi3XiC6fuZp3d58AAAAMc3NoOnhwc2NhcGVz",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABgTCCAX0wggEEoAMCAQICAWgwCgYIKoZIzj0EAwMwJTEjMCEGA1UEAwwaVGVzdCBQLTM4NCBJbnRlcm1lZGlhdGUgQ0EwHhcNMjUwMTAxMDAwMDAwWhcNMzUwMTAxMDAwMDAwWjAqMSgwJgYDVQQDDB9UZXN0IEF0dGVzdGF0aW9uIExlYWYgVmlhIFAtMzg0MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEukQGquL2np5Kf3F8P/KxWDJBCblbxlsw2wSJnfI/FdABdsh0FFh3KN8tBA/nU1sRCHZj0d1PXxTi+njCbnKDcKMgMB4wDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCB4AwCgYIKoZIzj0EAwMDZwAwZAIwd74sLtJeb2lGTAHu207rP/vjf2QAUjcKGvrvGitZ0snfvv1qSiokElWrpMz8ZWxkAjA8Cah4fmDwIN3S4Q0lWTW8qNSnY9QnuH9yHIR6WH5Eh3lFQYaFGCELt6xJE/pV/DkAAABGMEQCID5zu1Cw5lRAsixmz+zzOnhkVYSJQddkWKIYaut3SCZkAiBp4ZfvSVIjYZ1Uk8DnFLZuwo8kYexTMey0SJhj1rTDfwAAAJZYlFuaSgc3EwqQ6lmJ4hP9pj/OCAdLcv0j9Zt26rXNmYJtQQAAAAERIjNEVWZ3iJmqu8zd7v8AABChoqOkpaanqLGys7S1tre4pQECAyYgASFYIAF9ZhdyWHpJG2vrGseAsnUuW15//9S5r6a/bZbaVz9QIlggkTIFTMxwwxwSMHJFxa7g4x1cnjy+zi3XiC6fuZp3d58AAAAAAAAAAA==",
+        "intermediatesBase64": [
+          "MIIBnjCCASOgAwIBAgIBDTAKBggqhkjOPQQDAzAmMSQwIgYDVQQDDBtUZXN0IFAtMzg0IEhhcmR3YXJlIFJvb3QgQ0EwHhcNMjUwMTAxMDAwMDAwWhcNMzUwMTAxMDAwMDAwWjAlMSMwIQYDVQQDDBpUZXN0IFAtMzg0IEludGVybWVkaWF0ZSBDQTB2MBAGByqGSM49AgEGBSuBBAAiA2IABNwfYUjbtcJXzl7HIEHTfhNfiobIY5mlm9DrjyHEVkkJMv9WK0byYdo3Ldp1RuEN1w2pi08s7Yb6x3MmC3nwkI7zaWfUdayIOsx4KOAN7UTvc8O7eWaLvk5/rI8LxDDkF6MmMCQwEgYDVR0TAQH/BAgwBgEB/wIBADAOBgNVHQ8BAf8EBAMCAgQwCgYIKoZIzj0EAwMDaQAwZgIxAJICj/U5dBpPj9i/yHMEbensUNsvhGTJRVSDDQxC+5HONI5Duk4PgVlypJuyPrXC1AIxAPp9DfkJav/3tmwUGHfJEmBz9l8dgrLkQUc/DKQxzO6oqoGT2qIHQ8G/950ijbOWZQ=="
+        ]
+      },
+      "expected": {
+        "status": "valid",
+        "aaguid": "11223344-5566-7788-99aa-bbccddeeff00",
+        "format": "packed",
+        "rootName": "Test P-384 Hardware Root CA"
+      }
+    },
+    {
+      "name": "valid_fido_u2f_sk_p256_direct_root",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBAF9ZhdyWHpJG2vrGseAsnUuW15//9S5r6a/bZbaVz9QkTIFTMxwwxwSMHJFxa7g4x1cnjy+zi3XiC6fuZp3d58AAAAMc3NoOnhwc2NhcGVz",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABijCCAYYwggEroAMCAQICAWQwCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowLTErMCkGA1UEAwwiVGVzdCBBdHRlc3RhdGlvbiBMZWFmIERpcmVjdCBQLTI1NjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjQzBBMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMCEGCysGAQQBguUcAQEEBBIEEBEiM0RVZneImaq7zN3u/wAwCgYIKoZIzj0EAwIDSQAwRgIhANnrXe8wNBCXpdOoB+bh9m/hPbuJgE+uKxbAaI8kPFuKAiEA7An5tlNG9vMi3ytdxctUjwqKTT8wiYG+4vAMbPUeR/wAAABHMEUCIGYF3splDSiCcoAVYKF//0AfKiNs156N9rp3S/z30PchAiEA031I75cPiXvNZG094C7jHihLuba5CWKb1x+I7CrSfR0AAACWWJRbmkoHNxMKkOpZieIT/aY/zggHS3L9I/Wbduq1zZmCbUEAAAABESIzRFVmd4iZqrvM3e7/AAAQoaKjpKWmp6ixsrO0tba3uKUBAgMmIAEhWCABfWYXclh6SRtr6xrHgLJ1Lltef//Uua+mv22W2lc/UCJYIJEyBUzMcMMcEjByRcWu4OMdXJ48vs4t14gun7mad3efAAAAAAAAAAA="
+      },
+      "expected": {
+        "status": "valid",
+        "aaguid": "11223344-5566-7788-99aa-bbccddeeff00",
+        "format": "fido-u2f",
+        "rootName": "Test P-256 Hardware Root CA"
+      }
+    },
+    {
+      "name": "valid_archival_expired_2020_cert",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABZDCCAWAwggEFoAMCAQICAWkwCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTE5MDEwMTAwMDAwMFoXDTIwMDEwMTAwMDAwMFowKjEoMCYGA1UEAwwfVGVzdCBFeHBpcmVkIDIwMjAgQXJjaGl2YWwgTGVhZjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjIDAeMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMAoGCCqGSM49BAMCA0kAMEYCIQC6FKXukdoW9YwqL+7uR1Q965R+SHrIQosdvpErC7SRWQIhAOYjrMBH2BcW13zxm93e6YAT3a1U4wHoxrV2uykCBM+bAAAARjBEAiBQ+EDZKq24qqjgfKUWwnpHVFq7gRseBybXl8o3dUqu9AIgaHiqSwECEr8l0XntsP8S4+N56YD2u3lnWKgoJaPO7bQAAABzWHFbmkoHNxMKkOpZieIT/aY/zggHS3L9I/Wbduq1zZmCbUEAAAABESIzRFVmd4iZqrvM3e7/AAAQoaKjpKWmp6ixsrO0tba3uKQBAQMnIAYhWCDcRSx8WIaubmJO4GsZzXWt+qmvL02TSbqRQruUZNr73AAAAAAAAAAA"
+      },
+      "expected": {
+        "status": "valid",
+        "aaguid": "11223344-5566-7788-99aa-bbccddeeff00",
+        "format": "packed",
+        "rootName": "Test P-256 Hardware Root CA"
+      }
+    },
+    {
+      "name": "valid_yubico_firmware_5_7_0",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABXzCCAVswggEAoAMCAQICAWowCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowIjEgMB4GA1UEAwwXVGVzdCBZdWJpS2V5IDUuNy4wIExlYWYwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAS6RAaq4vaenkp/cXw/8rFYMkEJuVvGWzDbBImd8j8V0AF2yHQUWHco3y0ED+dTWxEIdmPR3U9fFOL6eMJucoNwoyMwITAMBgNVHRMBAf8EAjAAMBEGCisGAQQBgsQKAwMEAwUHADAKBggqhkjOPQQDAgNJADBGAiEAoNbXTazLlYhJ9qcNZw30Ffle72aqiEJyYCzOZpn317UCIQC5bc2KW6XP0eF9GwiWgGdn2LcUlLhnfa0d8+tshx3LvAAAAEcwRQIhAITYSl1yO6BJDqIhQq7G7VNuIArkYerBtQMqXntp5r/mAiA7I67p9WJHSkeHiZ+EgWGMjcMh5rFwZ2T5XgWQ0ysUTQAAAHNYcVuaSgc3EwqQ6lmJ4hP9pj/OCAdLcv0j9Zt26rXNmYJtQQAAAAERIjNEVWZ3iJmqu8zd7v8AABChoqOkpaanqLGys7S1tre4pAEBAycgBiFYINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAAAAAAAAA="
+      },
+      "expected": {
+        "status": "valid",
+        "aaguid": "11223344-5566-7788-99aa-bbccddeeff00",
+        "format": "packed",
+        "rootName": "Test P-256 Hardware Root CA"
+      }
+    },
+    {
+      "name": "valid_yubico_firmware_5_7_4",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABXjCCAVowggEAoAMCAQICAWswCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowIjEgMB4GA1UEAwwXVGVzdCBZdWJpS2V5IDUuNy40IExlYWYwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAS6RAaq4vaenkp/cXw/8rFYMkEJuVvGWzDbBImd8j8V0AF2yHQUWHco3y0ED+dTWxEIdmPR3U9fFOL6eMJucoNwoyMwITAMBgNVHRMBAf8EAjAAMBEGCisGAQQBgsQKAwMEAwUHBDAKBggqhkjOPQQDAgNIADBFAiBUSVv8ornJYV33zkwr6gdzwspeKj8WTv8r5YGHQUckCgIhALZh0JtSoEQfQT9VQu2Sk5xVCb39XPK1dzMaNV2IdEPZAAAARzBFAiAPV+uvdwbR7kGZoiOR5AtY3eF44yQ2HHp+tPszpIWQCgIhAOp2g/TWN6yKHWfsoQecPuTTdsTKY6KZ9TzFVbL96fuxAAAAc1hxW5pKBzcTCpDqWYniE/2mP84IB0ty/SP1m3bqtc2Zgm1BAAAAAREiM0RVZneImaq7zN3u/wAAEKGio6SlpqeosbKztLW2t7ikAQEDJyAGIVgg3EUsfFiGrm5iTuBrGc11rfqpry9Nk0m6kUK7lGTa+9wAAAAAAAAAAA=="
+      },
+      "expected": {
+        "status": "valid",
+        "aaguid": "11223344-5566-7788-99aa-bbccddeeff00",
+        "format": "packed",
+        "rootName": "Test P-256 Hardware Root CA"
+      }
+    },
+    {
+      "name": "valid_client_data_hash_mode_sha256",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "sha256",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABijCCAYYwggEroAMCAQICAWQwCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowLTErMCkGA1UEAwwiVGVzdCBBdHRlc3RhdGlvbiBMZWFmIERpcmVjdCBQLTI1NjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjQzBBMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMCEGCysGAQQBguUcAQEEBBIEEBEiM0RVZneImaq7zN3u/wAwCgYIKoZIzj0EAwIDSQAwRgIhANnrXe8wNBCXpdOoB+bh9m/hPbuJgE+uKxbAaI8kPFuKAiEA7An5tlNG9vMi3ytdxctUjwqKTT8wiYG+4vAMbPUeR/wAAABHMEUCIQDHaxwMhBVgG1aDWuVAhaJxAjOnzjb4X3Lp22ZeZzPvYAIgb30KCVZzgxZGwKPKRWoW/mY0GtzPF9ZjiwmeTfytDdUAAABzWHFbmkoHNxMKkOpZieIT/aY/zggHS3L9I/Wbduq1zZmCbUEAAAABESIzRFVmd4iZqrvM3e7/AAAQoaKjpKWmp6ixsrO0tba3uKQBAQMnIAYhWCDcRSx8WIaubmJO4GsZzXWt+qmvL02TSbqRQruUZNr73AAAAAAAAAAA"
+      },
+      "expected": {
+        "status": "valid",
+        "aaguid": "11223344-5566-7788-99aa-bbccddeeff00",
+        "format": "packed",
+        "rootName": "Test P-256 Hardware Root CA"
+      }
+    },
+    {
+      "name": "valid_pathlen0_root_direct_leaf",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABUTCCAU0wgfSgAwIBAgIBbjAKBggqhkjOPQQDAjAmMSQwIgYDVQQDDBtUZXN0IFAtMjU2IFBhdGhMZW4wIFJvb3QgQ0EwHhcNMjUwMTAxMDAwMDAwWhcNMzUwMTAxMDAwMDAwWjApMScwJQYDVQQDDB5UZXN0IExlYWYgRGlyZWN0IFBhdGhMZW4wIFJvb3QwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAS6RAaq4vaenkp/cXw/8rFYMkEJuVvGWzDbBImd8j8V0AF2yHQUWHco3y0ED+dTWxEIdmPR3U9fFOL6eMJucoNwoxAwDjAMBgNVHRMBAf8EAjAAMAoGCCqGSM49BAMCA0gAMEUCIFE2XpKmhda9ZOtQCTWJo/Y6BPWN1K4vlufY6gJAEiQzAiEAjtXCVcmDGAtasZke4fYXo2a28rWchVxrvBJuuNSWi+kAAABIMEYCIQCrqfx5n9THwX4lnBjT9ZjgQne0FwFLozYYyFNKdSKMxgIhAJBntbHUtasbJ+zjcyJL1ngIHbowibRMNLXBHta1p6ilAAAAc1hxW5pKBzcTCpDqWYniE/2mP84IB0ty/SP1m3bqtc2Zgm1BAAAAAREiM0RVZneImaq7zN3u/wAAEKGio6SlpqeosbKztLW2t7ikAQEDJyAGIVgg3EUsfFiGrm5iTuBrGc11rfqpry9Nk0m6kUK7lGTa+9wAAAAAAAAAAA=="
+      },
+      "expected": {
+        "status": "valid",
+        "aaguid": "11223344-5566-7788-99aa-bbccddeeff00",
+        "format": "packed",
+        "rootName": "Test P-256 PathLen0 Root CA"
+      }
+    },
+    {
+      "name": "valid_yubico_5_6_9_non_strict_policy",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": false,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABZTCCAWEwggEIoAMCAQICAWwwCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowKjEoMCYGA1UEAwwfVGVzdCBZdWJpS2V5IDUuNi45IEVVQ0xFQUsgTGVhZjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjIzAhMAwGA1UdEwEB/wQCMAAwEQYKKwYBBAGCxAoDAwQDBQYJMAoGCCqGSM49BAMCA0cAMEQCIC7HnoD90mU1gOeILWvOUQltRqzM5Ayl+8cLsJavGiSlAiAv7JU5f3eS4cxDD1ye6wTtVmpFH2EibpZncgLqeKDHqQAAAEgwRgIhAKK4nbZCaUQz/mJiIAwUisJLNjrChhYMnrPnPSbFhU8dAiEAgU7Zbf8xXyJMraeYa1Bka6PLmIoP0XOWEEjHRSf+lnIAAABzWHFbmkoHNxMKkOpZieIT/aY/zggHS3L9I/Wbduq1zZmCbUEAAAABESIzRFVmd4iZqrvM3e7/AAAQoaKjpKWmp6ixsrO0tba3uKQBAQMnIAYhWCDcRSx8WIaubmJO4GsZzXWt+qmvL02TSbqRQruUZNr73AAAAAAAAAAA"
+      },
+      "expected": {
+        "status": "valid",
+        "aaguid": "11223344-5566-7788-99aa-bbccddeeff00",
+        "format": "packed",
+        "rootName": "Test P-256 Hardware Root CA"
+      }
+    },
+    {
+      "name": "unrecognized_root_direct_leaf",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABUDCCAUwwgfKgAwIBAgIBbzAKBggqhkjOPQQDAjApMScwJQYDVQQDDB5UZXN0IFVubGlzdGVkIEhhcmR3YXJlIFJvb3QgQ0EwHhcNMjUwMTAxMDAwMDAwWhcNMzUwMTAxMDAwMDAwWjAkMSIwIAYDVQQDDBlUZXN0IExlYWYgVW5saXN0ZWQgRGlyZWN0MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEukQGquL2np5Kf3F8P/KxWDJBCblbxlsw2wSJnfI/FdABdsh0FFh3KN8tBA/nU1sRCHZj0d1PXxTi+njCbnKDcKMQMA4wDAYDVR0TAQH/BAIwADAKBggqhkjOPQQDAgNJADBGAiEA+NrwyqMTK5OZzFypU1/SO2yFsqjh2jQgHTjccfd0AmECIQDcep0AuLl+Bce1pZdPGfAF181wRMUS5yZtCzS/TsHPxQAAAEcwRQIhAOqHfoVl/rIfKDXA5PnAtT0l3ygh2wzupzNckB2GiyvWAiAvc88jrotpXoATl727y87jiWmY2RVnBx4zoxpRGyjxrAAAAHNYcVuaSgc3EwqQ6lmJ4hP9pj/OCAdLcv0j9Zt26rXNmYJtQQAAAAERIjNEVWZ3iJmqu8zd7v8AABChoqOkpaanqLGys7S1tre4pAEBAycgBiFYINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAAAAAAAAA="
+      },
+      "expected": {
+        "status": "unrecognized-root",
+        "aaguid": "11223344-5566-7788-99aa-bbccddeeff00"
+      }
+    },
+    {
+      "name": "unrecognized_root_via_intermediate",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABUjCCAU4wgfSgAwIBAgIBcDAKBggqhkjOPQQDAjAoMSYwJAYDVQQDDB1UZXN0IFVubGlzdGVkIEludGVybWVkaWF0ZSBDQTAeFw0yNTAxMDEwMDAwMDBaFw0zNTAxMDEwMDAwMDBaMCcxJTAjBgNVBAMMHFRlc3QgTGVhZiBVbmxpc3RlZCBWaWEgSW50ZXIwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAS6RAaq4vaenkp/cXw/8rFYMkEJuVvGWzDbBImd8j8V0AF2yHQUWHco3y0ED+dTWxEIdmPR3U9fFOL6eMJucoNwoxAwDjAMBgNVHRMBAf8EAjAAMAoGCCqGSM49BAMCA0kAMEYCIQDt0EZ1JkMQef4VgJdDxuZm6jP2J86GdI1uB1hMbuwDRgIhAIckIHYJAKlSTPdzLzQPaOevymFkJLUMs/+keb5F02tsAAAASDBGAiEAzceAxzVI2kYWpY7Pv3CsRJRsekaXzhoEzYiBxs/ZPI8CIQDJOl1zcgDcFFakFXDbBBWBqopsU6GEmCH9pr/YZFkt7gAAAHNYcVuaSgc3EwqQ6lmJ4hP9pj/OCAdLcv0j9Zt26rXNmYJtQQAAAAERIjNEVWZ3iJmqu8zd7v8AABChoqOkpaanqLGys7S1tre4pAEBAycgBiFYINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAAAAAAAAA=",
+        "intermediatesBase64": [
+          "MIIBZzCCAQygAwIBAgIBDjAKBggqhkjOPQQDAjApMScwJQYDVQQDDB5UZXN0IFVubGlzdGVkIEhhcmR3YXJlIFJvb3QgQ0EwHhcNMjUwMTAxMDAwMDAwWhcNMzUwMTAxMDAwMDAwWjAoMSYwJAYDVQQDDB1UZXN0IFVubGlzdGVkIEludGVybWVkaWF0ZSBDQTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABL61GCNKKaDy26k8fm+TJhbW486z4HaoIXrqjuQwpijISSzrJeyBfrIKgGJARuKovcYhSBXv9PXoO0MhkCK8PmyjJjAkMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/BAQDAgIEMAoGCCqGSM49BAMCA0kAMEYCIQDQ9DVhQo5IPawgd5ZUyytfNAYEAQt0httxyqpeL7MpNgIhAL5aRk37PGBiN1r7qNSiOvVGSB+6aomMG6uObtr+qnmH"
+        ]
+      },
+      "expected": {
+        "status": "unrecognized-root",
+        "aaguid": "11223344-5566-7788-99aa-bbccddeeff00"
+      }
+    },
+    {
+      "name": "invalid_unrecognized_root_tampered_enrollment_sig",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABUDCCAUwwgfKgAwIBAgIBbzAKBggqhkjOPQQDAjApMScwJQYDVQQDDB5UZXN0IFVubGlzdGVkIEhhcmR3YXJlIFJvb3QgQ0EwHhcNMjUwMTAxMDAwMDAwWhcNMzUwMTAxMDAwMDAwWjAkMSIwIAYDVQQDDBlUZXN0IExlYWYgVW5saXN0ZWQgRGlyZWN0MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEukQGquL2np5Kf3F8P/KxWDJBCblbxlsw2wSJnfI/FdABdsh0FFh3KN8tBA/nU1sRCHZj0d1PXxTi+njCbnKDcKMQMA4wDAYDVR0TAQH/BAIwADAKBggqhkjOPQQDAgNJADBGAiEA+NrwyqMTK5OZzFypU1/SO2yFsqjh2jQgHTjccfd0AmECIQDcep0AuLl+Bce1pZdPGfAF181wRMUS5yZtCzS/TsHPxQAAAEYwRAIgTGZCpmWYBTqd4hDTnx4KIPXvnYhXJLISBsyJYmBHFDUCIC8UsORkEt4eVtjBY2uEjBzsaxxIzwg8/jUsMBZVYz4bAAAAc1hxW5pKBzcTCpDqWYniE/2mP84IB0ty/SP1m3bqtc2Zgm1BAAAAAREiM0RVZneImaq7zN3u/wAAEKGio6SlpqeosbKztLW2t7ikAQEDJyAGIVgg3EUsfFiGrm5iTuBrGc11rfqpry9Nk0m6kUK7lGTa+9wAAAAAAAAAAA=="
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_unrecognized_root_bad_cose_key",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABUDCCAUwwgfKgAwIBAgIBbzAKBggqhkjOPQQDAjApMScwJQYDVQQDDB5UZXN0IFVubGlzdGVkIEhhcmR3YXJlIFJvb3QgQ0EwHhcNMjUwMTAxMDAwMDAwWhcNMzUwMTAxMDAwMDAwWjAkMSIwIAYDVQQDDBlUZXN0IExlYWYgVW5saXN0ZWQgRGlyZWN0MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEukQGquL2np5Kf3F8P/KxWDJBCblbxlsw2wSJnfI/FdABdsh0FFh3KN8tBA/nU1sRCHZj0d1PXxTi+njCbnKDcKMQMA4wDAYDVR0TAQH/BAIwADAKBggqhkjOPQQDAgNJADBGAiEA+NrwyqMTK5OZzFypU1/SO2yFsqjh2jQgHTjccfd0AmECIQDcep0AuLl+Bce1pZdPGfAF181wRMUS5yZtCzS/TsHPxQAAAEgwRgIhAMf8do3wdEpo8tZNSRPsC/V7s02x5qgNKmMgrkGWdV7DAiEAq3SQgzhzFD3T7KgzKeD6zY6rqwRAw2ui2PS+Yybnu8IAAABzWHFbmkoHNxMKkOpZieIT/aY/zggHS3L9I/Wbduq1zZmCbUEAAAABESIzRFVmd4iZqrvM3e7/AAAQoaKjpKWmp6ixsrO0tba3uKQBAQMnIAYhWCBG79j63dmKERzk74LaMcOjrMSHespwLOqQS2wLP96BzQAAAAAAAAAA"
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_replay_wrong_previous_entry_id",
+      "previousEntryId": "keylog1:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABijCCAYYwggEroAMCAQICAWQwCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowLTErMCkGA1UEAwwiVGVzdCBBdHRlc3RhdGlvbiBMZWFmIERpcmVjdCBQLTI1NjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjQzBBMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMCEGCysGAQQBguUcAQEEBBIEEBEiM0RVZneImaq7zN3u/wAwCgYIKoZIzj0EAwIDSQAwRgIhANnrXe8wNBCXpdOoB+bh9m/hPbuJgE+uKxbAaI8kPFuKAiEA7An5tlNG9vMi3ytdxctUjwqKTT8wiYG+4vAMbPUeR/wAAABHMEUCIFrwpSrdg42guPZ8j3/iVBVr7kE7DBzT4qUBDxeHZpoZAiEAl9qgWB44B2Ls7J9om03j44Bgts6tvB+Cu3UX+ycBPN4AAABzWHFbmkoHNxMKkOpZieIT/aY/zggHS3L9I/Wbduq1zZmCbUEAAAABESIzRFVmd4iZqrvM3e7/AAAQoaKjpKWmp6ixsrO0tba3uKQBAQMnIAYhWCDcRSx8WIaubmJO4GsZzXWt+qmvL02TSbqRQruUZNr73AAAAAAAAAAA"
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_replay_wrong_rotation_id",
+      "previousEntryId": "keylog1:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABijCCAYYwggEroAMCAQICAWQwCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowLTErMCkGA1UEAwwiVGVzdCBBdHRlc3RhdGlvbiBMZWFmIERpcmVjdCBQLTI1NjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjQzBBMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMCEGCysGAQQBguUcAQEEBBIEEBEiM0RVZneImaq7zN3u/wAwCgYIKoZIzj0EAwIDSQAwRgIhANnrXe8wNBCXpdOoB+bh9m/hPbuJgE+uKxbAaI8kPFuKAiEA7An5tlNG9vMi3ytdxctUjwqKTT8wiYG+4vAMbPUeR/wAAABHMEUCIAqpbdGVFvFVXvxpuN6/+nbT4nG/VuysC19H0dERx8GdAiEArOnALPLUS8rX/hN9dLwePKp0Cv78wM8kRo1/XXQ4eYgAAABzWHFbmkoHNxMKkOpZieIT/aY/zggHS3L9I/Wbduq1zZmCbUEAAAABESIzRFVmd4iZqrvM3e7/AAAQoaKjpKWmp6ixsrO0tba3uKQBAQMnIAYhWCDcRSx8WIaubmJO4GsZzXWt+qmvL02TSbqRQruUZNr73AAAAAAAAAAA"
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_client_data_hash_mode_mismatch",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "sha256",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABijCCAYYwggEroAMCAQICAWQwCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowLTErMCkGA1UEAwwiVGVzdCBBdHRlc3RhdGlvbiBMZWFmIERpcmVjdCBQLTI1NjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjQzBBMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMCEGCysGAQQBguUcAQEEBBIEEBEiM0RVZneImaq7zN3u/wAwCgYIKoZIzj0EAwIDSQAwRgIhANnrXe8wNBCXpdOoB+bh9m/hPbuJgE+uKxbAaI8kPFuKAiEA7An5tlNG9vMi3ytdxctUjwqKTT8wiYG+4vAMbPUeR/wAAABIMEYCIQDxO7NjCDLuOvKvJbN+6oxPLragMXDmUh7rSFiqbanv5wIhALi9nQ8WFkNsAaGwnaF4efc8EA3dGkc228hHuijjfq3rAAAAc1hxW5pKBzcTCpDqWYniE/2mP84IB0ty/SP1m3bqtc2Zgm1BAAAAAREiM0RVZneImaq7zN3u/wAAEKGio6SlpqeosbKztLW2t7ikAQEDJyAGIVgg3EUsfFiGrm5iTuBrGc11rfqpry9Nk0m6kUK7lGTa+9wAAAAAAAAAAA=="
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_tampered_enrollment_signature",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABijCCAYYwggEroAMCAQICAWQwCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowLTErMCkGA1UEAwwiVGVzdCBBdHRlc3RhdGlvbiBMZWFmIERpcmVjdCBQLTI1NjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjQzBBMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMCEGCysGAQQBguUcAQEEBBIEEBEiM0RVZneImaq7zN3u/wAwCgYIKoZIzj0EAwIDSQAwRgIhANnrXe8wNBCXpdOoB+bh9m/hPbuJgE+uKxbAaI8kPFuKAiEA7An5tlNG9vMi3ytdxctUjwqKTT8wiYG+4vAMbPUeR/wAAABIMEYCIQDWTjY2EhMKn7lPdioA7LYFz7GDMBlxok+kfT2ZyNGoOwIhAMLxURG3pEGxO5INlgR9wawlRIZvyBGyu9ynqa8S+LpIAAAAc1hxW5pKBzcTCpDqWYniE/2mP84IB0ty/SP1m3bqtc2Zgm1BAAAAAREiM0RVZneImaq7zN3u/wAAEKGio6SlpqeosbKztLW2t7ikAQEDJyAGIVgg3EUsfFiGrm5iTuBrGc11rfqpry9Nk0m6kUK7lGTa+9wAAAAAAAAAAA=="
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_wrong_rp_id_hash",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABijCCAYYwggEroAMCAQICAWQwCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowLTErMCkGA1UEAwwiVGVzdCBBdHRlc3RhdGlvbiBMZWFmIERpcmVjdCBQLTI1NjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjQzBBMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMCEGCysGAQQBguUcAQEEBBIEEBEiM0RVZneImaq7zN3u/wAwCgYIKoZIzj0EAwIDSQAwRgIhANnrXe8wNBCXpdOoB+bh9m/hPbuJgE+uKxbAaI8kPFuKAiEA7An5tlNG9vMi3ytdxctUjwqKTT8wiYG+4vAMbPUeR/wAAABHMEUCIQCfazM7HJMlAJ0QoOy7weMKe4Czi9LW+eiOqOa9sFTMGgIgMpuKAsWNBJ9BAx09FDITKKUKldz+Si1xmk5o7r0zShQAAABzWHEc4ognmeYSxHfujdmOq1nUaGlT181zpIqWl1bDPUohQUEAAAABESIzRFVmd4iZqrvM3e7/AAAQoaKjpKWmp6ixsrO0tba3uKQBAQMnIAYhWCDcRSx8WIaubmJO4GsZzXWt+qmvL02TSbqRQruUZNr73AAAAAAAAAAA"
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_missing_at_flag",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABijCCAYYwggEroAMCAQICAWQwCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowLTErMCkGA1UEAwwiVGVzdCBBdHRlc3RhdGlvbiBMZWFmIERpcmVjdCBQLTI1NjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjQzBBMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMCEGCysGAQQBguUcAQEEBBIEEBEiM0RVZneImaq7zN3u/wAwCgYIKoZIzj0EAwIDSQAwRgIhANnrXe8wNBCXpdOoB+bh9m/hPbuJgE+uKxbAaI8kPFuKAiEA7An5tlNG9vMi3ytdxctUjwqKTT8wiYG+4vAMbPUeR/wAAABGMEQCIAEcZnsobKuK6Cq8+zkM+sRgGZLhyMYJ7pQf4MZ3x2EPAiA0XCOqgt8gsLQHAQVy97E3NMdOGyLi78X1JFiXMGDtBQAAAHNYcVuaSgc3EwqQ6lmJ4hP9pj/OCAdLcv0j9Zt26rXNmYJtAQAAAAERIjNEVWZ3iJmqu8zd7v8AABChoqOkpaanqLGys7S1tre4pAEBAycgBiFYINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAAAAAAAAA="
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_missing_up_flag",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABijCCAYYwggEroAMCAQICAWQwCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowLTErMCkGA1UEAwwiVGVzdCBBdHRlc3RhdGlvbiBMZWFmIERpcmVjdCBQLTI1NjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjQzBBMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMCEGCysGAQQBguUcAQEEBBIEEBEiM0RVZneImaq7zN3u/wAwCgYIKoZIzj0EAwIDSQAwRgIhANnrXe8wNBCXpdOoB+bh9m/hPbuJgE+uKxbAaI8kPFuKAiEA7An5tlNG9vMi3ytdxctUjwqKTT8wiYG+4vAMbPUeR/wAAABHMEUCIQCEfqnstqpFyyHBu7FvAfsjm6iI51ZmCpBPEMqsB9whTQIgMPdm7BHFH/vC8xvnBCahnV8gDIKV5WUvZpN3Q6A8QpgAAABzWHFbmkoHNxMKkOpZieIT/aY/zggHS3L9I/Wbduq1zZmCbUAAAAABESIzRFVmd4iZqrvM3e7/AAAQoaKjpKWmp6ixsrO0tba3uKQBAQMnIAYhWCDcRSx8WIaubmJO4GsZzXWt+qmvL02TSbqRQruUZNr73AAAAAAAAAAA"
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_zero_aaguid",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABZzCCAWMwggEKoAMCAQICAWUwCgYIKoZIzj0EAwIwJTEjMCEGA1UEAwwaVGVzdCBQLTI1NiBJbnRlcm1lZGlhdGUgQ0EwHhcNMjUwMTAxMDAwMDAwWhcNMzUwMTAxMDAwMDAwWjAwMS4wLAYDVQQDDCVUZXN0IEF0dGVzdGF0aW9uIExlYWYgVmlhIEludGVyIFAtMjU2MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEukQGquL2np5Kf3F8P/KxWDJBCblbxlsw2wSJnfI/FdABdsh0FFh3KN8tBA/nU1sRCHZj0d1PXxTi+njCbnKDcKMgMB4wDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCB4AwCgYIKoZIzj0EAwIDRwAwRAIgW6bFTVvW25gA3H8+x0z5sYpN889yEMFha+58pWDpARICIGsn+ChlQJSglpLBKyTCafrYuCN0PSQiXxE3nIZeQRp2AAAARjBEAiAFwlgyT7KB8N8SeAsT+RMKXVzH61LE2ZRIhTryffzBVAIgWZM9zQQuMnyND/KLhhOP3Iw775Iu1PEi4lXICvMGiQUAAABzWHFbmkoHNxMKkOpZieIT/aY/zggHS3L9I/Wbduq1zZmCbUEAAAABAAAAAAAAAAAAAAAAAAAAAAAQoaKjpKWmp6ixsrO0tba3uKQBAQMnIAYhWCDcRSx8WIaubmJO4GsZzXWt+qmvL02TSbqRQruUZNr73AAAAAAAAAAA",
+        "intermediatesBase64": [
+          "MIIBXzCCAQagAwIBAgIBCjAKBggqhkjOPQQDAjAmMSQwIgYDVQQDDBtUZXN0IFAtMjU2IEhhcmR3YXJlIFJvb3QgQ0EwHhcNMjUwMTAxMDAwMDAwWhcNMzUwMTAxMDAwMDAwWjAlMSMwIQYDVQQDDBpUZXN0IFAtMjU2IEludGVybWVkaWF0ZSBDQTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABH1+D2hAR114jJDeAYZ21vDSiHvq1asa5XWws9nkJuRkOoVeugwas69OhP1k5qvfAo80cGxvrudhVi0BgrtphJGjJjAkMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/BAQDAgIEMAoGCCqGSM49BAMCA0cAMEQCIA6AMuSLCrb5eqw63PP+dZW11X+U+i+K2WJFnaI+Gt/bAiBvFdh9BNKBPhPQ1wQWR22Zujum9XSr1nM8+BJD02x7aw=="
+        ]
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_software_aaguid_1password",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABZzCCAWMwggEKoAMCAQICAWUwCgYIKoZIzj0EAwIwJTEjMCEGA1UEAwwaVGVzdCBQLTI1NiBJbnRlcm1lZGlhdGUgQ0EwHhcNMjUwMTAxMDAwMDAwWhcNMzUwMTAxMDAwMDAwWjAwMS4wLAYDVQQDDCVUZXN0IEF0dGVzdGF0aW9uIExlYWYgVmlhIEludGVyIFAtMjU2MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEukQGquL2np5Kf3F8P/KxWDJBCblbxlsw2wSJnfI/FdABdsh0FFh3KN8tBA/nU1sRCHZj0d1PXxTi+njCbnKDcKMgMB4wDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCB4AwCgYIKoZIzj0EAwIDRwAwRAIgW6bFTVvW25gA3H8+x0z5sYpN889yEMFha+58pWDpARICIGsn+ChlQJSglpLBKyTCafrYuCN0PSQiXxE3nIZeQRp2AAAARzBFAiAsttEppvLaE/32m+5Gmqovv0kKtZMOzWa99TB2vktfNAIhAND1hlmJybUDGqdmXScNnQL53iGpWgDoeaMTiqT+DMKEAAAAc1hxW5pKBzcTCpDqWYniE/2mP84IB0ty/SP1m3bqtc2Zgm1BAAAAAbraVWanqkAfvZZFYZpVEg0AEKGio6SlpqeosbKztLW2t7ikAQEDJyAGIVgg3EUsfFiGrm5iTuBrGc11rfqpry9Nk0m6kUK7lGTa+9wAAAAAAAAAAA==",
+        "intermediatesBase64": [
+          "MIIBXzCCAQagAwIBAgIBCjAKBggqhkjOPQQDAjAmMSQwIgYDVQQDDBtUZXN0IFAtMjU2IEhhcmR3YXJlIFJvb3QgQ0EwHhcNMjUwMTAxMDAwMDAwWhcNMzUwMTAxMDAwMDAwWjAlMSMwIQYDVQQDDBpUZXN0IFAtMjU2IEludGVybWVkaWF0ZSBDQTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABH1+D2hAR114jJDeAYZ21vDSiHvq1asa5XWws9nkJuRkOoVeugwas69OhP1k5qvfAo80cGxvrudhVi0BgrtphJGjJjAkMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/BAQDAgIEMAoGCCqGSM49BAMCA0cAMEQCIA6AMuSLCrb5eqw63PP+dZW11X+U+i+K2WJFnaI+Gt/bAiBvFdh9BNKBPhPQ1wQWR22Zujum9XSr1nM8+BJD02x7aw=="
+        ]
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_software_aaguid_windows_hello",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABZzCCAWMwggEKoAMCAQICAWUwCgYIKoZIzj0EAwIwJTEjMCEGA1UEAwwaVGVzdCBQLTI1NiBJbnRlcm1lZGlhdGUgQ0EwHhcNMjUwMTAxMDAwMDAwWhcNMzUwMTAxMDAwMDAwWjAwMS4wLAYDVQQDDCVUZXN0IEF0dGVzdGF0aW9uIExlYWYgVmlhIEludGVyIFAtMjU2MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEukQGquL2np5Kf3F8P/KxWDJBCblbxlsw2wSJnfI/FdABdsh0FFh3KN8tBA/nU1sRCHZj0d1PXxTi+njCbnKDcKMgMB4wDAYDVR0TAQH/BAIwADAOBgNVHQ8BAf8EBAMCB4AwCgYIKoZIzj0EAwIDRwAwRAIgW6bFTVvW25gA3H8+x0z5sYpN889yEMFha+58pWDpARICIGsn+ChlQJSglpLBKyTCafrYuCN0PSQiXxE3nIZeQRp2AAAARzBFAiBOvc7760L0yqcLFo1Kjn6GeguATFqHvfUFF+DAenyrpgIhAPQL8a8nKzt+adbUywVr6K1AMMSO9I8em9iu07G94HzWAAAAc1hxW5pKBzcTCpDqWYniE/2mP84IB0ty/SP1m3bqtc2Zgm1BAAAAAWAosBex1EwCtLOvza/Ja7IAEKGio6SlpqeosbKztLW2t7ikAQEDJyAGIVgg3EUsfFiGrm5iTuBrGc11rfqpry9Nk0m6kUK7lGTa+9wAAAAAAAAAAA==",
+        "intermediatesBase64": [
+          "MIIBXzCCAQagAwIBAgIBCjAKBggqhkjOPQQDAjAmMSQwIgYDVQQDDBtUZXN0IFAtMjU2IEhhcmR3YXJlIFJvb3QgQ0EwHhcNMjUwMTAxMDAwMDAwWhcNMzUwMTAxMDAwMDAwWjAlMSMwIQYDVQQDDBpUZXN0IFAtMjU2IEludGVybWVkaWF0ZSBDQTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABH1+D2hAR114jJDeAYZ21vDSiHvq1asa5XWws9nkJuRkOoVeugwas69OhP1k5qvfAo80cGxvrudhVi0BgrtphJGjJjAkMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/BAQDAgIEMAoGCCqGSM49BAMCA0cAMEQCIA6AMuSLCrb5eqw63PP+dZW11X+U+i+K2WJFnaI+Gt/bAiBvFdh9BNKBPhPQ1wQWR22Zujum9XSr1nM8+BJD02x7aw=="
+        ]
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_leaf_aaguid_extension_mismatch",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABcTCCAW0wggEToAMCAQICAXEwCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowJTEjMCEGA1UEAwwaVGVzdCBMZWFmIFdyb25nIEFBR1VJRCBFeHQwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAS6RAaq4vaenkp/cXw/8rFYMkEJuVvGWzDbBImd8j8V0AF2yHQUWHco3y0ED+dTWxEIdmPR3U9fFOL6eMJucoNwozMwMTAMBgNVHRMBAf8EAjAAMCEGCysGAQQBguUcAQEEBBIEECIzRFVmd4iZqrvM3e7/ABEwCgYIKoZIzj0EAwIDSAAwRQIgDJK1lOlV1qEeUbjDptFfXmqJkEOq6O2zGslmchnEcpcCIQDFEa+UlwG7cuoODcypYWJk7BRplhfP0j5Wa51Yg9djAQAAAEcwRQIgBuW2rPDdIrxx/SAEP8j843Ut/vBwwLA4yX8fNdvHtZACIQDO1JjayG+OJiXdDcIV5hrP8v20sym5Im5d/KegFkgmEQAAAHNYcVuaSgc3EwqQ6lmJ4hP9pj/OCAdLcv0j9Zt26rXNmYJtQQAAAAERIjNEVWZ3iJmqu8zd7v8AABChoqOkpaanqLGys7S1tre4pAEBAycgBiFYINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAAAAAAAAA="
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_yubico_eucleak_5_6_9",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABZTCCAWEwggEIoAMCAQICAWwwCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowKjEoMCYGA1UEAwwfVGVzdCBZdWJpS2V5IDUuNi45IEVVQ0xFQUsgTGVhZjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjIzAhMAwGA1UdEwEB/wQCMAAwEQYKKwYBBAGCxAoDAwQDBQYJMAoGCCqGSM49BAMCA0cAMEQCIC7HnoD90mU1gOeILWvOUQltRqzM5Ayl+8cLsJavGiSlAiAv7JU5f3eS4cxDD1ye6wTtVmpFH2EibpZncgLqeKDHqQAAAEcwRQIgekd7yTR0yHcdjPP9pcOp5LZNo0YC1NZ9ZxGfAsxUmGcCIQDKVU36IiQOdO3rGx1l0bar/i1hkYWIo7giaA4oC1xqdQAAAHNYcVuaSgc3EwqQ6lmJ4hP9pj/OCAdLcv0j9Zt26rXNmYJtQQAAAAERIjNEVWZ3iJmqu8zd7v8AABChoqOkpaanqLGys7S1tre4pAEBAycgBiFYINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAAAAAAAAA="
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_yubico_eucleak_4_3_7",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABXzCCAVswggEAoAMCAQICAW0wCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowIjEgMB4GA1UEAwwXVGVzdCBZdWJpS2V5IDQuMy43IExlYWYwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAS6RAaq4vaenkp/cXw/8rFYMkEJuVvGWzDbBImd8j8V0AF2yHQUWHco3y0ED+dTWxEIdmPR3U9fFOL6eMJucoNwoyMwITAMBgNVHRMBAf8EAjAAMBEGCisGAQQBgsQKAwMEAwQDBzAKBggqhkjOPQQDAgNJADBGAiEAr0n7SuP7C7g17yeV3c8LKTgyxPKo3j1tPBBilKODc6kCIQDTmALuy+Cdlgt+whh4KaQ+ouo+CMnY5TIPLfJBIMt6pQAAAEcwRQIhANQPid6ISExbHNkCsspZ/kRFTSn7LSj8sWyWqUpHLwBIAiADVY3hCV/pwEpLLOz2wKB0CJ9tXJqg4gGf8sN/C55n+AAAAHNYcVuaSgc3EwqQ6lmJ4hP9pj/OCAdLcv0j9Zt26rXNmYJtQQAAAAERIjNEVWZ3iJmqu8zd7v8AABChoqOkpaanqLGys7S1tre4pAEBAycgBiFYINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAAAAAAAAA="
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_cose_key_pubkey_mismatch",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABijCCAYYwggEroAMCAQICAWQwCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowLTErMCkGA1UEAwwiVGVzdCBBdHRlc3RhdGlvbiBMZWFmIERpcmVjdCBQLTI1NjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjQzBBMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMCEGCysGAQQBguUcAQEEBBIEEBEiM0RVZneImaq7zN3u/wAwCgYIKoZIzj0EAwIDSQAwRgIhANnrXe8wNBCXpdOoB+bh9m/hPbuJgE+uKxbAaI8kPFuKAiEA7An5tlNG9vMi3ytdxctUjwqKTT8wiYG+4vAMbPUeR/wAAABIMEYCIQDRABv97i3sfU7nNxCkvIZ8RQvyic2/ZXrTTdQLdlleFQIhAMafX29R/3oOzrWL7OMyx2vTDFUfxD7D+TpojcoqtEWzAAAAc1hxW5pKBzcTCpDqWYniE/2mP84IB0ty/SP1m3bqtc2Zgm1BAAAAAREiM0RVZneImaq7zN3u/wAAEKGio6SlpqeosbKztLW2t7ikAQEDJyAGIVggRu/Y+t3ZihEc5O+C2jHDo6zEh3rKcCzqkEtsCz/egc0AAAAAAAAAAA=="
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_fido_u2f_for_sk_ed25519",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABijCCAYYwggEroAMCAQICAWQwCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowLTErMCkGA1UEAwwiVGVzdCBBdHRlc3RhdGlvbiBMZWFmIERpcmVjdCBQLTI1NjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjQzBBMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMCEGCysGAQQBguUcAQEEBBIEEBEiM0RVZneImaq7zN3u/wAwCgYIKoZIzj0EAwIDSQAwRgIhANnrXe8wNBCXpdOoB+bh9m/hPbuJgE+uKxbAaI8kPFuKAiEA7An5tlNG9vMi3ytdxctUjwqKTT8wiYG+4vAMbPUeR/wAAABIMEYCIQCsWEiBIOFFUsHhsQclgWLZDdKDNtGSqNqI0Z8zE15+9QIhANVoIkk6/7BFFikETtsq2bPh8Pfrx85LGd1zbz8EE4x0AAAAc1hxW5pKBzcTCpDqWYniE/2mP84IB0ty/SP1m3bqtc2Zgm1BAAAAAREiM0RVZneImaq7zN3u/wAAEKGio6SlpqeosbKztLW2t7ikAQEDJyAGIVgg3EUsfFiGrm5iTuBrGc11rfqpry9Nk0m6kUK7lGTa+9wAAAAAAAAAAA=="
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_leaf_ca_true",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABRjCCAUIwgeqgAwIBAgIBcjAKBggqhkjOPQQDAjAmMSQwIgYDVQQDDBtUZXN0IFAtMjU2IEhhcmR3YXJlIFJvb3QgQ0EwHhcNMjUwMTAxMDAwMDAwWhcNMzUwMTAxMDAwMDAwWjAcMRowGAYDVQQDDBFUZXN0IExlYWYgQ0EgVHJ1ZTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjEzARMA8GA1UdEwEB/wQFMAMBAf8wCgYIKoZIzj0EAwIDRwAwRAIgaqLrdmPbQC5KG/HoaUaW6EPuBHAguUO4WY6h/nQU3acCICT0Ex//Ba53agskiEYjgr1CK9CIy2LGPWgVnlEbq+MgAAAARzBFAiEAtZgwIKsBgQJQtx+p0vcejt1luehwmMksiqLFV8JR36gCIH5Zy0XOqyndtpYDbZQDZBwKVuJQXl4PhLZC2wjkR75kAAAAc1hxW5pKBzcTCpDqWYniE/2mP84IB0ty/SP1m3bqtc2Zgm1BAAAAAREiM0RVZneImaq7zN3u/wAAEKGio6SlpqeosbKztLW2t7ikAQEDJyAGIVgg3EUsfFiGrm5iTuBrGc11rfqpry9Nk0m6kUK7lGTa+9wAAAAAAAAAAA=="
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_intermediate_missing_key_cert_sign",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABVjCCAVIwgfmgAwIBAgIBczAKBggqhkjOPQQDAjAwMS4wLAYDVQQDDCVUZXN0IEludGVybWVkaWF0ZSBNaXNzaW5nIEtleUNlcnRTaWduMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowJDEiMCAGA1UEAwwZVGVzdCBMZWFmIFVuZGVyIEJhZCBJbnRlcjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjEDAOMAwGA1UdEwEB/wQCMAAwCgYIKoZIzj0EAwIDSAAwRQIhAPl+YJVRVw7DxH19C+zHDffINAWveadOqG6ZtfYzZgUvAiACi4npoo1oLd4/7g6CyMHNf5jOENme0IyS0eHRVk8fVAAAAEYwRAIgPvZEtgTkjRL6IYLkMMxL4rtnRKDiF3OrZLUQig/8cvICIBJTGlaXaV8ISPxxEFFXdy2gXoAeOknzL6zNq+CphVhdAAAAc1hxW5pKBzcTCpDqWYniE/2mP84IB0ty/SP1m3bqtc2Zgm1BAAAAAREiM0RVZneImaq7zN3u/wAAEKGio6SlpqeosbKztLW2t7ikAQEDJyAGIVgg3EUsfFiGrm5iTuBrGc11rfqpry9Nk0m6kUK7lGTa+9wAAAAAAAAAAA==",
+        "intermediatesBase64": [
+          "MIIBazCCARGgAwIBAgIBDzAKBggqhkjOPQQDAjAmMSQwIgYDVQQDDBtUZXN0IFAtMjU2IEhhcmR3YXJlIFJvb3QgQ0EwHhcNMjUwMTAxMDAwMDAwWhcNMzUwMTAxMDAwMDAwWjAwMS4wLAYDVQQDDCVUZXN0IEludGVybWVkaWF0ZSBNaXNzaW5nIEtleUNlcnRTaWduMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEvbfebxmNVQrXNsw1XH5wNFM5hfSqR1ZQuLYdpFtvWfaftek7BrvMt2m1a1TOCYrFxm1bCHvUEECqWtINhQ9URqMmMCQwEgYDVR0TAQH/BAgwBgEB/wIBADAOBgNVHQ8BAf8EBAMCB4AwCgYIKoZIzj0EAwIDSAAwRQIgCal5Dl2b6isBskJ2mLiEhsQVLWiVFmPuJnMNCHxvQaUCIQDd3yTgKZ5qhPcFhvMsp+GKkrF8rGqjucrtUtx5ahLg9A=="
+        ]
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_pathlen0_violated_by_root",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABXjCCAVowggEBoAMCAQICAXQwCgYIKoZIzj0EAwIwMDEuMCwGA1UEAwwlVGVzdCBJbnRlcm1lZGlhdGUgVW5kZXIgUGF0aExlbjAgUm9vdDAeFw0yNTAxMDEwMDAwMDBaFw0zNTAxMDEwMDAwMDBaMCwxKjAoBgNVBAMMIVRlc3QgTGVhZiBWaW9sYXRpbmcgUm9vdCBQYXRoTGVuMDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjEDAOMAwGA1UdEwEB/wQCMAAwCgYIKoZIzj0EAwIDRwAwRAIgFEvITllfbDAeUmmG2Rws3nUTXSfQmeDgcSBnpjkQCpECIARrtYxEXw8wHO8wEO0OpMNF43dHYwu+tCWHj41TQ4XdAAAASDBGAiEA8Ep3J6Tk3CT4a2P/6XRvqvtQPT1QoZu7im/1LAuT1OYCIQCuwaMyc0kwTdm9frceZ3csdf4+z86+/viUp2mpJb0OrwAAAHNYcVuaSgc3EwqQ6lmJ4hP9pj/OCAdLcv0j9Zt26rXNmYJtQQAAAAERIjNEVWZ3iJmqu8zd7v8AABChoqOkpaanqLGys7S1tre4pAEBAycgBiFYINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAAAAAAAAA=",
+        "intermediatesBase64": [
+          "MIIBazCCARGgAwIBAgIBEDAKBggqhkjOPQQDAjAmMSQwIgYDVQQDDBtUZXN0IFAtMjU2IFBhdGhMZW4wIFJvb3QgQ0EwHhcNMjUwMTAxMDAwMDAwWhcNMzUwMTAxMDAwMDAwWjAwMS4wLAYDVQQDDCVUZXN0IEludGVybWVkaWF0ZSBVbmRlciBQYXRoTGVuMCBSb290MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEhayqCejsei0+s/EQBya6V74o7QNJFuy+Vr2+RjTEkHa87AGdl8e1jdYSe7nBMtwctZ4XPG/jpCp7JHQk33erqqMmMCQwEgYDVR0TAQH/BAgwBgEB/wIBADAOBgNVHQ8BAf8EBAMCAgQwCgYIKoZIzj0EAwIDSAAwRQIgOcp/yfDIan61Mp5nFSwZe9HOk6lPVWnYk6h6WS0mAKkCIQCXQ2+NhRIbqq7uHm8St0IyQ4e5VOi9+VSzSeCiaYsQ2g=="
+        ]
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_pathlen0_violated_by_intermediate",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABWTCCAVUwgf2gAwIBAgIBdTAKBggqhkjOPQQDAjArMSkwJwYDVQQDDCBUZXN0IEludGVybWVkaWF0ZSBQYXRoTGVuMCBMb3dlcjAeFw0yNTAxMDEwMDAwMDBaFw0zNTAxMDEwMDAwMDBaMC0xKzApBgNVBAMMIlRlc3QgTGVhZiBWaW9sYXRpbmcgSW50ZXIgUGF0aExlbjAwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAS6RAaq4vaenkp/cXw/8rFYMkEJuVvGWzDbBImd8j8V0AF2yHQUWHco3y0ED+dTWxEIdmPR3U9fFOL6eMJucoNwoxAwDjAMBgNVHRMBAf8EAjAAMAoGCCqGSM49BAMCA0cAMEQCIAx5i66OI0QBn6H2jwPL7wvBtwWUFh2ScKRHLusXRs3nAiBWbOBkWDOVVAM0xs/FWdUQNihMJ69eON1Jhqmy3pCjpAAAAEYwRAIgf3PpNwxzFk0t4qwam6Bt+o4DCnlY9l50TCWiwB2W5I8CIGOpPRItw7H3BVkn98O2WYphEIe9J6rYRYosn6KAaCjuAAAAc1hxW5pKBzcTCpDqWYniE/2mP84IB0ty/SP1m3bqtc2Zgm1BAAAAAREiM0RVZneImaq7zN3u/wAAEKGio6SlpqeosbKztLW2t7ikAQEDJyAGIVgg3EUsfFiGrm5iTuBrGc11rfqpry9Nk0m6kUK7lGTa+9wAAAAAAAAAAA==",
+        "intermediatesBase64": [
+          "MIIBbDCCARGgAwIBAgIBEjAKBggqhkjOPQQDAjArMSkwJwYDVQQDDCBUZXN0IEludGVybWVkaWF0ZSBQYXRoTGVuMCBVcHBlcjAeFw0yNTAxMDEwMDAwMDBaFw0zNTAxMDEwMDAwMDBaMCsxKTAnBgNVBAMMIFRlc3QgSW50ZXJtZWRpYXRlIFBhdGhMZW4wIExvd2VyMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEkfegBvVJ3+xTGLOaSbkUkCowUXDXUF9AFxszYIFmbmhmA0+brnLf8es/mNkDhdPYDmI8cUB767fY4LSnph9aIqMmMCQwEgYDVR0TAQH/BAgwBgEB/wIBADAOBgNVHQ8BAf8EBAMCAgQwCgYIKoZIzj0EAwIDSQAwRgIhAIblNv9PDNfw9M9YNJG2gCID3rj8S6sk6pu3zSpWvf2yAiEA64lprrFtDrag0LvovDhRmdckG+5FRoYsRpnKLp+HAzo=",
+          "MIIBZjCCAQygAwIBAgIBETAKBggqhkjOPQQDAjAmMSQwIgYDVQQDDBtUZXN0IFAtMjU2IEhhcmR3YXJlIFJvb3QgQ0EwHhcNMjUwMTAxMDAwMDAwWhcNMzUwMTAxMDAwMDAwWjArMSkwJwYDVQQDDCBUZXN0IEludGVybWVkaWF0ZSBQYXRoTGVuMCBVcHBlcjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABCvyNvAj0vvQN4OEDUrIeSZLp57W57y5cjTzT8eQ3OBPKDiXcvGsw8iQmXG4fe4traYRbosvZyXcBUZxeC1XUfKjJjAkMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/BAQDAgIEMAoGCCqGSM49BAMCA0gAMEUCIQD+zwj4qmpuTJArf+XVZWYyDFhy/dstxXvZ1jLiLBhEowIgICVew7yTp8zLQHA8i4E9TkJUjKqTYK/yrrwveB9tk8A="
+        ]
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_mismatched_outer_vs_tbs_sig_alg",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABTjCCAUowgfGgAwIBAgIBdjAKBggqhkjOPQQDAjAmMSQwIgYDVQQDDBtUZXN0IFAtMjU2IEhhcmR3YXJlIFJvb3QgQ0EwHhcNMjUwMTAxMDAwMDAwWhcNMzUwMTAxMDAwMDAwWjAmMSQwIgYDVQQDDBtUZXN0IExlYWYgTWlzbWF0Y2hlZCBTaWdBbGcwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAS6RAaq4vaenkp/cXw/8rFYMkEJuVvGWzDbBImd8j8V0AF2yHQUWHco3y0ED+dTWxEIdmPR3U9fFOL6eMJucoNwoxAwDjAMBgNVHRMBAf8EAjAAMAoGCCqGSM49BAMDA0gAMEUCIG9YTj5SkmLBEZpA2ob6ahgjZvZqsdB/HKppiwQ45MOTAiEAwUtkwVbPEkH6bhM+KQmFneMyayzPSf34brGrw4dGkrIAAABIMEYCIQCtfJdPoip847m3PdVPyck1Mp9mzUU2H4+01Dz3mkSenQIhAN27hyzEg/a+v4oN1g5vkgHm5ncvjICDlt9nyidTlPZ5AAAAc1hxW5pKBzcTCpDqWYniE/2mP84IB0ty/SP1m3bqtc2Zgm1BAAAAAREiM0RVZneImaq7zN3u/wAAEKGio6SlpqeosbKztLW2t7ikAQEDJyAGIVgg3EUsfFiGrm5iTuBrGc11rfqpry9Nk0m6kUK7lGTa+9wAAAAAAAAAAA=="
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_non_canonical_der_length_in_cert",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABPTCCATkwgeCgAwIBAgKBAXswCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowJjEkMCIGA1UEAwwbVGVzdCBOb24tQ2Fub25pY2FsIERFUiBMZWFmMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEukQGquL2np5Kf3F8P/KxWDJBCblbxlsw2wSJnfI/FdABdsh0FFh3KN8tBA/nU1sRCHZj0d1PXxTi+njCbnKDcDAKBggqhkjOPQQDAgNIADBFAiEAnHOSN6PpKd00orj7SsZK8UZxB2UG4ANrZNy53yeI3PYCIFvxG51YO7ijtZWyqh9iYZJ6g9heessg5eVkbp9VS2HVAAAARzBFAiBPI1nM+CV04BgAreO9gJ8FHgPlMHs1P3D0DUPwb5yAsgIhAMY/Rwa6l0bBWgGWuCp7+o6fg6guyYZnxutZFTbRPi2/AAAAc1hxW5pKBzcTCpDqWYniE/2mP84IB0ty/SP1m3bqtc2Zgm1BAAAAAREiM0RVZneImaq7zN3u/wAAEKGio6SlpqeosbKztLW2t7ikAQEDJyAGIVgg3EUsfFiGrm5iTuBrGc11rfqpry9Nk0m6kUK7lGTa+9wAAAAAAAAAAA=="
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_duplicate_x509_extension_oid",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABWzCCAVcwgf+gAwIBAgIBdzAKBggqhkjOPQQDAjAmMSQwIgYDVQQDDBtUZXN0IFAtMjU2IEhhcmR3YXJlIFJvb3QgQ0EwHhcNMjUwMTAxMDAwMDAwWhcNMzUwMTAxMDAwMDAwWjAmMSQwIgYDVQQDDBtUZXN0IExlYWYgRHVwbGljYXRlIEV4dCBPSUQwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAS6RAaq4vaenkp/cXw/8rFYMkEJuVvGWzDbBImd8j8V0AF2yHQUWHco3y0ED+dTWxEIdmPR3U9fFOL6eMJucoNwox4wHDAMBgNVHRMBAf8EAjAAMAwGA1UdEwEB/wQCMAAwCgYIKoZIzj0EAwIDRwAwRAIgLG39yZlvvFIm5WzXPQUQGCmeZEzLSTXvqycmmCKvzk0CIFfi+hJxJtnuhXsjkXa0ogzx37Jpn0BPOSh95WIZngpbAAAARzBFAiBpi7wefNjASEoRnkrKM4+LOpz+aRDlJRAUaXuRL9w7nAIhAL89iFPgtI1nIg2YEsW63ay6CHSBcF1rK6JD4mfnBkfZAAAAc1hxW5pKBzcTCpDqWYniE/2mP84IB0ty/SP1m3bqtc2Zgm1BAAAAAREiM0RVZneImaq7zN3u/wAAEKGio6SlpqeosbKztLW2t7ikAQEDJyAGIVgg3EUsfFiGrm5iTuBrGc11rfqpry9Nk0m6kUK7lGTa+9wAAAAAAAAAAA=="
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_non_canonical_cbor_length_authdata",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABijCCAYYwggEroAMCAQICAWQwCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowLTErMCkGA1UEAwwiVGVzdCBBdHRlc3RhdGlvbiBMZWFmIERpcmVjdCBQLTI1NjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjQzBBMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMCEGCysGAQQBguUcAQEEBBIEEBEiM0RVZneImaq7zN3u/wAwCgYIKoZIzj0EAwIDSQAwRgIhANnrXe8wNBCXpdOoB+bh9m/hPbuJgE+uKxbAaI8kPFuKAiEA7An5tlNG9vMi3ytdxctUjwqKTT8wiYG+4vAMbPUeR/wAAABHMEUCIH6SJ2CiROhqDMYTxHz4C9FZ6VBD/D26mfsRMOzpR7TvAiEAj2zjsGYYX7vJH4st5t7GaQpuxNDvZ7D6HM+ilI31W70AAAB0WQBxW5pKBzcTCpDqWYniE/2mP84IB0ty/SP1m3bqtc2Zgm1BAAAAAREiM0RVZneImaq7zN3u/wAAEKGio6SlpqeosbKztLW2t7ikAQEDJyAGIVgg3EUsfFiGrm5iTuBrGc11rfqpry9Nk0m6kUK7lGTa+9wAAAAAAAAAAA=="
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_duplicate_cbor_map_key_in_cose_key",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABijCCAYYwggEroAMCAQICAWQwCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowLTErMCkGA1UEAwwiVGVzdCBBdHRlc3RhdGlvbiBMZWFmIERpcmVjdCBQLTI1NjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjQzBBMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMCEGCysGAQQBguUcAQEEBBIEEBEiM0RVZneImaq7zN3u/wAwCgYIKoZIzj0EAwIDSQAwRgIhANnrXe8wNBCXpdOoB+bh9m/hPbuJgE+uKxbAaI8kPFuKAiEA7An5tlNG9vMi3ytdxctUjwqKTT8wiYG+4vAMbPUeR/wAAABIMEYCIQCB3ou4HqY6xbplleQUVUoesgi7P4VngqdzZ5fzdU6TpwIhAK8xl9pJoS6DuVDNyDpRXnL7OK/O65qZWb8V6VpulJXlAAAAdVhzW5pKBzcTCpDqWYniE/2mP84IB0ty/SP1m3bqtc2Zgm1BAAAAAREiM0RVZneImaq7zN3u/wAAEKGio6SlpqeosbKztLW2t7ilAQEBAQMnIAYhWCDcRSx8WIaubmJO4GsZzXWt+qmvL02TSbqRQruUZNr73AAAAAAAAAAA"
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_reserved_flags_nonzero",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABijCCAYYwggEroAMCAQICAWQwCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowLTErMCkGA1UEAwwiVGVzdCBBdHRlc3RhdGlvbiBMZWFmIERpcmVjdCBQLTI1NjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjQzBBMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMCEGCysGAQQBguUcAQEEBBIEEBEiM0RVZneImaq7zN3u/wAwCgYIKoZIzj0EAwIDSQAwRgIhANnrXe8wNBCXpdOoB+bh9m/hPbuJgE+uKxbAaI8kPFuKAiEA7An5tlNG9vMi3ytdxctUjwqKTT8wiYG+4vAMbPUeR/wAAABHMEUCICz7yQfJ0A+/2aK9xPNp/x6zABvPVh0fS3/1euAbxaTBAiEApa9RhcOqOoMzOL2RpPgJpgTinSo9h9y/5yIQKQKOmWEAAABzWHFbmkoHNxMKkOpZieIT/aY/zggHS3L9I/Wbduq1zZmCbUEAAAABESIzRFVmd4iZqrvM3e7/AAAQoaKjpKWmp6ixsrO0tba3uKQBAQMnIAYhWCDcRSx8WIaubmJO4GsZzXWt+qmvL02TSbqRQruUZNr73AAAAAEAAAAA"
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_reserved_non_empty",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABijCCAYYwggEroAMCAQICAWQwCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowLTErMCkGA1UEAwwiVGVzdCBBdHRlc3RhdGlvbiBMZWFmIERpcmVjdCBQLTI1NjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjQzBBMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMCEGCysGAQQBguUcAQEEBBIEEBEiM0RVZneImaq7zN3u/wAwCgYIKoZIzj0EAwIDSQAwRgIhANnrXe8wNBCXpdOoB+bh9m/hPbuJgE+uKxbAaI8kPFuKAiEA7An5tlNG9vMi3ytdxctUjwqKTT8wiYG+4vAMbPUeR/wAAABHMEUCIQD6ICi5sJ2fwzQr1za39sy6g+vcC0CocwNrQ3r+LuS5AgIgW7+bWc1/nmyeia4xRyRUptfljbR4T5zUp/AAd+i1wzoAAABzWHFbmkoHNxMKkOpZieIT/aY/zggHS3L9I/Wbduq1zZmCbUEAAAABESIzRFVmd4iZqrvM3e7/AAAQoaKjpKWmp6ixsrO0tba3uKQBAQMnIAYhWCDcRSx8WIaubmJO4GsZzXWt+qmvL02TSbqRQruUZNr73AAAAAAAAAABeA=="
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_blob_trailing_bytes",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABijCCAYYwggEroAMCAQICAWQwCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowLTErMCkGA1UEAwwiVGVzdCBBdHRlc3RhdGlvbiBMZWFmIERpcmVjdCBQLTI1NjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjQzBBMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMCEGCysGAQQBguUcAQEEBBIEEBEiM0RVZneImaq7zN3u/wAwCgYIKoZIzj0EAwIDSQAwRgIhANnrXe8wNBCXpdOoB+bh9m/hPbuJgE+uKxbAaI8kPFuKAiEA7An5tlNG9vMi3ytdxctUjwqKTT8wiYG+4vAMbPUeR/wAAABGMEQCIGF9x6TVBvzXKcEX+ww/WS9Z8+OuuLP950dhDqe5kUbPAiBiQZhuET0u6t3Glxbv8X2ff69RKm/iqzti+m9+fRcurwAAAHNYcVuaSgc3EwqQ6lmJ4hP9pj/OCAdLcv0j9Zt26rXNmYJtQQAAAAERIjNEVWZ3iJmqu8zd7v8AABChoqOkpaanqLGys7S1tre4pAEBAycgBiFYINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAAAAAAAAAA"
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_blob_oversized",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_too_many_intermediates",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABijCCAYYwggEroAMCAQICAWQwCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowLTErMCkGA1UEAwwiVGVzdCBBdHRlc3RhdGlvbiBMZWFmIERpcmVjdCBQLTI1NjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjQzBBMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMCEGCysGAQQBguUcAQEEBBIEEBEiM0RVZneImaq7zN3u/wAwCgYIKoZIzj0EAwIDSQAwRgIhANnrXe8wNBCXpdOoB+bh9m/hPbuJgE+uKxbAaI8kPFuKAiEA7An5tlNG9vMi3ytdxctUjwqKTT8wiYG+4vAMbPUeR/wAAABHMEUCIQCw3gPYYVfn0Zzw6UprObghSBMtqtw3AazcG1TZ65NvyAIgAUdTRx+XLQcCkjM7NDTTnkDYaGUKgENhn/7sqbE2lBMAAABzWHFbmkoHNxMKkOpZieIT/aY/zggHS3L9I/Wbduq1zZmCbUEAAAABESIzRFVmd4iZqrvM3e7/AAAQoaKjpKWmp6ixsrO0tba3uKQBAQMnIAYhWCDcRSx8WIaubmJO4GsZzXWt+qmvL02TSbqRQruUZNr73AAAAAAAAAAA",
+        "intermediatesBase64": [
+          "MIIBXzCCAQagAwIBAgIBCjAKBggqhkjOPQQDAjAmMSQwIgYDVQQDDBtUZXN0IFAtMjU2IEhhcmR3YXJlIFJvb3QgQ0EwHhcNMjUwMTAxMDAwMDAwWhcNMzUwMTAxMDAwMDAwWjAlMSMwIQYDVQQDDBpUZXN0IFAtMjU2IEludGVybWVkaWF0ZSBDQTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABH1+D2hAR114jJDeAYZ21vDSiHvq1asa5XWws9nkJuRkOoVeugwas69OhP1k5qvfAo80cGxvrudhVi0BgrtphJGjJjAkMBIGA1UdEwEB/wQIMAYBAf8CAQAwDgYDVR0PAQH/BAQDAgIEMAoGCCqGSM49BAMCA0cAMEQCIA6AMuSLCrb5eqw63PP+dZW11X+U+i+K2WJFnaI+Gt/bAiBvFdh9BNKBPhPQ1wQWR22Zujum9XSr1nM8+BJD02x7aw==",
+          "MIIBZzCCAQ2gAwIBAgIBDDAKBggqhkjOPQQDAjApMScwJQYDVQQDDB5UZXN0IFAtMjU2IERlZXAgSW50ZXJtZWRpYXRlIDEwHhcNMjUwMTAxMDAwMDAwWhcNMzUwMTAxMDAwMDAwWjApMScwJQYDVQQDDB5UZXN0IFAtMjU2IERlZXAgSW50ZXJtZWRpYXRlIDAwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASV5Dc1HjMANUT1n0qklvkUikguBK0HLNYxEUioGClHSZ4rwvm6x2bLVuYTdoQOQ7+6VElaFVUvfw4O/1QZAlzgoyYwJDASBgNVHRMBAf8ECDAGAQH/AgEAMA4GA1UdDwEB/wQEAwICBDAKBggqhkjOPQQDAgNIADBFAiAn81QlglGeKf7LmEFWJMJwW7wwkV8Vf64enJ21jzyIDwIhAI0hdel3bm7hE9mDSKNF9ZmkeoRlwmNAQ3pun2KCSF8y",
+          "MIIBZDCCAQqgAwIBAgIBCzAKBggqhkjOPQQDAjAmMSQwIgYDVQQDDBtUZXN0IFAtMjU2IEhhcmR3YXJlIFJvb3QgQ0EwHhcNMjUwMTAxMDAwMDAwWhcNMzUwMTAxMDAwMDAwWjApMScwJQYDVQQDDB5UZXN0IFAtMjU2IERlZXAgSW50ZXJtZWRpYXRlIDEwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASluXG9IsuTM7sxx0CZ+lmWgE8HCgXyETLu65r9NDjC441F9OOGpPK9HpFIKoBLabN3YoqA3Ugt8GycfzxZkuIDoyYwJDASBgNVHRMBAf8ECDAGAQH/AgEBMA4GA1UdDwEB/wQEAwICBDAKBggqhkjOPQQDAgNIADBFAiEAjPcPlW/QTPbTPRsGjdUZJMTWapkTrVLzRg6+6Fp0Si4CID683KcT1lXNdOxR/XMVrfft+xMLSKkELvLj8ki3CbHW"
+        ]
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_empty_intermediates_array",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABijCCAYYwggEroAMCAQICAWQwCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowLTErMCkGA1UEAwwiVGVzdCBBdHRlc3RhdGlvbiBMZWFmIERpcmVjdCBQLTI1NjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjQzBBMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMCEGCysGAQQBguUcAQEEBBIEEBEiM0RVZneImaq7zN3u/wAwCgYIKoZIzj0EAwIDSQAwRgIhANnrXe8wNBCXpdOoB+bh9m/hPbuJgE+uKxbAaI8kPFuKAiEA7An5tlNG9vMi3ytdxctUjwqKTT8wiYG+4vAMbPUeR/wAAABHMEUCIQCw3gPYYVfn0Zzw6UprObghSBMtqtw3AazcG1TZ65NvyAIgAUdTRx+XLQcCkjM7NDTTnkDYaGUKgENhn/7sqbE2lBMAAABzWHFbmkoHNxMKkOpZieIT/aY/zggHS3L9I/Wbduq1zZmCbUEAAAABESIzRFVmd4iZqrvM3e7/AAAQoaKjpKWmp6ixsrO0tba3uKQBAQMnIAYhWCDcRSx8WIaubmJO4GsZzXWt+qmvL02TSbqRQruUZNr73AAAAAAAAAAA",
+        "intermediatesBase64": []
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_non_canonical_base64_blob",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABijCCAYYwggEroAMCAQICAWQwCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowLTErMCkGA1UEAwwiVGVzdCBBdHRlc3RhdGlvbiBMZWFmIERpcmVjdCBQLTI1NjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjQzBBMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMCEGCysGAQQBguUcAQEEBBIEEBEiM0RVZneImaq7zN3u/wAwCgYIKoZIzj0EAwIDSQAwRgIhANnrXe8wNBCXpdOoB+bh9m/hPbuJgE+uKxbAaI8kPFuKAiEA7An5tlNG9vMi3ytdxctUjwqKTT8wiYG+4vAMbPUeR/wAAABHMEUCIQCw3gPYYVfn0Zzw6UprObghSBMtqtw3AazcG1TZ65NvyAIgAUdTRx+XLQcCkjM7NDTTnkDYaGUKgENhn/7sqbE2lBMAAABzWHFbmkoHNxMKkOpZieIT/aY/zggHS3L9I/Wbduq1zZmCbUEAAAABESIzRFVmd4iZqrvM3e7/AAAQoaKjpKWmp6ixsrO0tba3uKQBAQMnIAYhWCDcRSx8WIaubmJO4GsZzXWt+qmvL02TSbqRQruUZNr73AAAAAAAAAAA "
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_non_attested_capable_ssh_ed25519",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvc",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABijCCAYYwggEroAMCAQICAWQwCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowLTErMCkGA1UEAwwiVGVzdCBBdHRlc3RhdGlvbiBMZWFmIERpcmVjdCBQLTI1NjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjQzBBMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMCEGCysGAQQBguUcAQEEBBIEEBEiM0RVZneImaq7zN3u/wAwCgYIKoZIzj0EAwIDSQAwRgIhANnrXe8wNBCXpdOoB+bh9m/hPbuJgE+uKxbAaI8kPFuKAiEA7An5tlNG9vMi3ytdxctUjwqKTT8wiYG+4vAMbPUeR/wAAABHMEUCIQCw3gPYYVfn0Zzw6UprObghSBMtqtw3AazcG1TZ65NvyAIgAUdTRx+XLQcCkjM7NDTTnkDYaGUKgENhn/7sqbE2lBMAAABzWHFbmkoHNxMKkOpZieIT/aY/zggHS3L9I/Wbduq1zZmCbUEAAAABESIzRFVmd4iZqrvM3e7/AAAQoaKjpKWmp6ixsrO0tba3uKQBAQMnIAYhWCDcRSx8WIaubmJO4GsZzXWt+qmvL02TSbqRQruUZNr73AAAAAAAAAAA"
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_non_attested_capable_webauthn",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "webauthn-sk-ecdsa-sha2-nistp256@openssh.com AAAAK3dlYmF1dGhuLXNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBAF9ZhdyWHpJG2vrGseAsnUuW15//9S5r6a/bZbaVz9QkTIFTMxwwxwSMHJFxa7g4x1cnjy+zi3XiC6fuZp3d58AAAAJbG9jYWxob3N0",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABijCCAYYwggEroAMCAQICAWQwCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowLTErMCkGA1UEAwwiVGVzdCBBdHRlc3RhdGlvbiBMZWFmIERpcmVjdCBQLTI1NjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjQzBBMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMCEGCysGAQQBguUcAQEEBBIEEBEiM0RVZneImaq7zN3u/wAwCgYIKoZIzj0EAwIDSQAwRgIhANnrXe8wNBCXpdOoB+bh9m/hPbuJgE+uKxbAaI8kPFuKAiEA7An5tlNG9vMi3ytdxctUjwqKTT8wiYG+4vAMbPUeR/wAAABHMEUCIQCw3gPYYVfn0Zzw6UprObghSBMtqtw3AazcG1TZ65NvyAIgAUdTRx+XLQcCkjM7NDTTnkDYaGUKgENhn/7sqbE2lBMAAABzWHFbmkoHNxMKkOpZieIT/aY/zggHS3L9I/Wbduq1zZmCbUEAAAABESIzRFVmd4iZqrvM3e7/AAAQoaKjpKWmp6ixsrO0tba3uKQBAQMnIAYhWCDcRSx8WIaubmJO4GsZzXWt+qmvL02TSbqRQruUZNr73AAAAAAAAAAA"
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_key_with_comment",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw== user@host",
+        "format": "ssh-sk-attest-v01",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABijCCAYYwggEroAMCAQICAWQwCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowLTErMCkGA1UEAwwiVGVzdCBBdHRlc3RhdGlvbiBMZWFmIERpcmVjdCBQLTI1NjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjQzBBMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMCEGCysGAQQBguUcAQEEBBIEEBEiM0RVZneImaq7zN3u/wAwCgYIKoZIzj0EAwIDSQAwRgIhANnrXe8wNBCXpdOoB+bh9m/hPbuJgE+uKxbAaI8kPFuKAiEA7An5tlNG9vMi3ytdxctUjwqKTT8wiYG+4vAMbPUeR/wAAABHMEUCIQCw3gPYYVfn0Zzw6UprObghSBMtqtw3AazcG1TZ65NvyAIgAUdTRx+XLQcCkjM7NDTTnkDYaGUKgENhn/7sqbE2lBMAAABzWHFbmkoHNxMKkOpZieIT/aY/zggHS3L9I/Wbduq1zZmCbUEAAAABESIzRFVmd4iZqrvM3e7/AAAQoaKjpKWmp6ixsrO0tba3uKQBAQMnIAYhWCDcRSx8WIaubmJO4GsZzXWt+qmvL02TSbqRQruUZNr73AAAAAAAAAAA"
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    },
+    {
+      "name": "invalid_wrong_format_field",
+      "previousEntryId": null,
+      "application": "ssh:xpscapes",
+      "clientDataHashMode": "raw",
+      "strictRootPolicy": true,
+      "item": {
+        "key": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAINxFLHxYhq5uYk7gaxnNda36qa8vTZNJupFCu5Rk2vvcAAAADHNzaDp4cHNjYXBlcw==",
+        "format": "ssh-sk-attest-v00",
+        "blobBase64": "AAAAEXNzaC1zay1hdHRlc3QtdjAxAAABijCCAYYwggEroAMCAQICAWQwCgYIKoZIzj0EAwIwJjEkMCIGA1UEAwwbVGVzdCBQLTI1NiBIYXJkd2FyZSBSb290IENBMB4XDTI1MDEwMTAwMDAwMFoXDTM1MDEwMTAwMDAwMFowLTErMCkGA1UEAwwiVGVzdCBBdHRlc3RhdGlvbiBMZWFmIERpcmVjdCBQLTI1NjBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABLpEBqri9p6eSn9xfD/ysVgyQQm5W8ZbMNsEiZ3yPxXQAXbIdBRYdyjfLQQP51NbEQh2Y9HdT18U4vp4wm5yg3CjQzBBMAwGA1UdEwEB/wQCMAAwDgYDVR0PAQH/BAQDAgeAMCEGCysGAQQBguUcAQEEBBIEEBEiM0RVZneImaq7zN3u/wAwCgYIKoZIzj0EAwIDSQAwRgIhANnrXe8wNBCXpdOoB+bh9m/hPbuJgE+uKxbAaI8kPFuKAiEA7An5tlNG9vMi3ytdxctUjwqKTT8wiYG+4vAMbPUeR/wAAABHMEUCIQCw3gPYYVfn0Zzw6UprObghSBMtqtw3AazcG1TZ65NvyAIgAUdTRx+XLQcCkjM7NDTTnkDYaGUKgENhn/7sqbE2lBMAAABzWHFbmkoHNxMKkOpZieIT/aY/zggHS3L9I/Wbduq1zZmCbUEAAAABESIzRFVmd4iZqrvM3e7/AAAQoaKjpKWmp6ixsrO0tba3uKQBAQMnIAYhWCDcRSx8WIaubmJO4GsZzXWt+qmvL02TSbqRQruUZNr73AAAAAAAAAAA"
+      },
+      "expected": {
+        "status": "invalid"
+      }
+    }
+  ]
+}
