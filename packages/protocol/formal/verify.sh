@@ -3,17 +3,17 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
-echo "[1/3] Checking source files for sorry or custom axiom declarations..."
-if grep -rnE '(^|[^[:alnum:]_])(sorry|axiom)([^[:alnum:]_]|$)' XpScapes/ XpScapes.lean; then
+echo "[1/4] Checking source files for sorry or custom axiom declarations..."
+if grep -rnE '(^|[^[:alnum:]_])(sorry|axiom)([^[:alnum:]_]|$)' XpScapes/ XpScapes.lean CheckVectors.lean; then
   echo "ERROR: Found forbidden 'sorry' or 'axiom' token in Lean sources." >&2
   exit 1
 fi
 echo "OK: zero sorry / axiom declarations."
 
-echo "[2/3] Building Lean 4 verification suite with lake build..."
+echo "[2/4] Building Lean 4 verification suite with lake build..."
 lake build
 
-echo "[3/3] Auditing theorem axiom dependencies..."
+echo "[3/4] Auditing theorem axiom dependencies..."
 AXIOM_OUT="$(lake env lean VerifyAxioms.lean 2>&1)"
 printf '%s\n' "$AXIOM_OUT"
 
@@ -44,4 +44,9 @@ if [ -n "$BAD_AXIOMS" ]; then
   exit 1
 fi
 
-echo "PASS: All theorems built cleanly with zero sorry and zero custom axioms."
+THEOREM_COUNT="$(printf '%s\n' "$AXIOM_OUT" | grep -c 'depends on axioms:')"
+
+echo "[4/4] Cross-checking XpScapes.Scope against packages/protocol/test-vectors/scope-walk-v1.json..."
+node extract-vectors.mjs | lake env lean --run CheckVectors.lean
+
+echo "PASS: All ${THEOREM_COUNT} theorems built cleanly with zero sorry, zero custom axioms, and 100% vector cross-check agreement."

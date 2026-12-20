@@ -5,10 +5,10 @@ import XpScapes
 
 Prints the exact axiom dependencies of every mechanized protocol safety theorem in `XpScapes`.
 Every theorem must depend only on standard Lean 4 core axioms (at most `propext`, `Classical.choice`,
-`Quot.sound`) — NEVER `sorryAx` and NEVER any custom `axiom`.
+`Quot.sound`), never `sorryAx` and never any custom `axiom`.
 -/
 
--- XpScapes.Checkpoint
+-- XpScapes.Checkpoint (8 theorems)
 #print axioms XpScapes.Checkpoint.checkpoint_reaccept_idempotent
 #print axioms XpScapes.Checkpoint.checkpoint_sequence_monotone
 #print axioms XpScapes.Checkpoint.checkpoint_no_rollback
@@ -18,7 +18,7 @@ Every theorem must depend only on standard Lean 4 core axioms (at most `propext`
 #print axioms XpScapes.Checkpoint.checkpoint_chain_monotone
 #print axioms XpScapes.Checkpoint.checkpoint_chain_bounded_advance
 
--- XpScapes.KeyLog
+-- XpScapes.KeyLog (8 theorems)
 #print axioms XpScapes.KeyLog.keylog_genesis_pins_person_id
 #print axioms XpScapes.KeyLog.keylog_length_bounded
 #print axioms XpScapes.KeyLog.keylog_revoked_disjoint_active
@@ -28,7 +28,7 @@ Every theorem must depend only on standard Lean 4 core axioms (at most `propext`
 #print axioms XpScapes.KeyLog.keylog_device_compromise_cannot_forge_recovery
 #print axioms XpScapes.KeyLog.keylog_role_unambiguous
 
--- XpScapes.Policy
+-- XpScapes.Policy (8 theorems)
 #print axioms XpScapes.Policy.policy_threshold_bounds
 #print axioms XpScapes.Policy.policy_owners_nodup_and_bounded
 #print axioms XpScapes.Policy.policy_handover_requires_old_quorum
@@ -38,10 +38,23 @@ Every theorem must depend only on standard Lean 4 core axioms (at most `propext`
 #print axioms XpScapes.Policy.policy_chain_prev_binding
 #print axioms XpScapes.Policy.policy_step_prev_binding
 
--- XpScapes.Scope
+-- XpScapes.Scope (19 theorems)
+#print axioms XpScapes.Scope.scope_checkpoint_segment_proceeds
 #print axioms XpScapes.Scope.scope_withholding_never_resets
+#print axioms XpScapes.Scope.scope_checkpoint_partial_view_cannot_verify
+#print axioms XpScapes.Scope.scope_checkpoint_missing_record_cannot_verify
+#print axioms XpScapes.Scope.scope_checkpoint_non_scope_bytes_invalid
+#print axioms XpScapes.Scope.scope_checkpoint_only_dropped_emits_reset
 #print axioms XpScapes.Scope.scope_head_pool_one_vote_per_person
 #print axioms XpScapes.Scope.scope_single_person_cannot_meet_two_threshold
 #print axioms XpScapes.Scope.scope_shared_key_disqualified
-#print axioms XpScapes.Scope.scope_single_holder_ignores_foreign_scope
-#print axioms XpScapes.Scope.scope_foreign_fresher_cannot_outrank_own_scope
+#print axioms XpScapes.Scope.scope_missing_keylog_signer_excluded
+#print axioms XpScapes.Scope.scope_missing_keylog_never_increases_count
+#print axioms XpScapes.Scope.scope_shared_key_active_and_missing_disqualified
+#print axioms XpScapes.Scope.scope_holder_ignores_foreign_scopes
+#print axioms XpScapes.Scope.scope_foreign_scopes_preserve_keepHeads
+#print axioms XpScapes.Scope.scope_unmet_outranks_current_and_stale
+#print axioms XpScapes.Scope.scope_unmet_not_evicted_by_old_heads
+#print axioms XpScapes.Scope.scope_two_old_heads_cannot_evict_unmet
+#print axioms XpScapes.Scope.scope_keepHeads_per_set_bounded
+#print axioms XpScapes.Scope.scope_keepHeads_per_root_bounded
