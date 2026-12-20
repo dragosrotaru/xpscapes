@@ -240,9 +240,23 @@ const base: Omit<Release, 'policy' | 'signers'> = {
 
 /**
  * One signature: the key `by` signs for the person of the key log `as`. `namespace` and `bytes` sign something
- * else; `tamper` changes one byte of the signature.
+ * else; `tamper` changes one byte of the signature; `keyVariant` writes a non-canonical spelling of `key`.
  */
-type Sig = { by: string; as: string; namespace?: string; other?: true; tamper?: true }
+type KeyVariant = 'comment' | 'extra-space' | 'trailing-lf' | 'unpadded' | 'padding-bits'
+type Sig = { by: string; as: string; namespace?: string; other?: true; tamper?: true; keyVariant?: KeyVariant }
+const B64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+function spellKey(line: string, variant: KeyVariant): string {
+  const [type, data] = line.split(' ') as [string, string]
+  if (variant === 'comment') return `${line} comment`
+  if (variant === 'extra-space') return `${type}  ${data}`
+  if (variant === 'trailing-lf') return `${line}\n`
+  const body = data.replace(/=+$/, '')
+  const pad = data.slice(body.length)
+  if (!pad.length) throw new Error(`Expected padded base64 for ${variant}.`)
+  if (variant === 'unpadded') return `${type} ${body}`
+  const last = B64_ALPHABET.indexOf(body.at(-1)!)
+  return `${type} ${body.slice(0, -1) + B64_ALPHABET[last + 1] + pad}`
+}
 type Case = {
   name: string
   about: string
@@ -1288,6 +1302,72 @@ const cases: Case[] = [
     status: 'invalid',
     reason: NO_GOOD,
   },
+  {
+    name: 'a signature whose key line has a trailing comment',
+    about: 'Each signature item must carry a canonical key line with no comment.',
+    policy: 'a, 1 of 1',
+    logs: ['a'],
+    signers: [['a', 0]],
+    signatures: [{ by: 'a device', as: 'a', keyVariant: 'comment' }],
+    status: 'invalid',
+    reason: NO_GOOD,
+  },
+  {
+    name: 'a signature whose key line has extra spaces',
+    about: 'Each signature item must separate the key type and base64 with one space.',
+    policy: 'a, 1 of 1',
+    logs: ['a'],
+    signers: [['a', 0]],
+    signatures: [{ by: 'a device', as: 'a', keyVariant: 'extra-space' }],
+    status: 'invalid',
+    reason: NO_GOOD,
+  },
+  {
+    name: 'a signature whose key line has a trailing line end',
+    about: 'Each signature item must be a single line with no trailing line break.',
+    policy: 'a, 1 of 1',
+    logs: ['a'],
+    signers: [['a', 0]],
+    signatures: [{ by: 'a device', as: 'a', keyVariant: 'trailing-lf' }],
+    status: 'invalid',
+    reason: NO_GOOD,
+  },
+  {
+    name: 'a signature whose key line has unpadded base64',
+    about: 'Each signature item must carry strict padded RFC 4648 base64.',
+    policy: 'a, 1 of 1',
+    logs: ['a'],
+    signers: [['a', 0]],
+    signatures: [{ by: 'a device', as: 'a', keyVariant: 'unpadded' }],
+    status: 'invalid',
+    reason: NO_GOOD,
+  },
+  {
+    name: 'a signature whose key line has non-zero padding bits',
+    about: 'Each signature item must carry strict canonical base64 with zero unused trailing bits.',
+    policy: 'a, 1 of 1',
+    logs: ['a'],
+    signers: [['a', 0]],
+    signatures: [{ by: 'a device', as: 'a', keyVariant: 'padding-bits' }],
+    status: 'invalid',
+    reason: NO_GOOD,
+  },
+  {
+    name: 'two of two owners sign, and the second signature key line has a trailing comment',
+    about: 'The non-canonical second signature item does not count, so only one of two owners approves.',
+    policy: 'a and b, 2 of 2',
+    logs: ['a', 'b'],
+    signers: [
+      ['a', 0],
+      ['b', 0],
+    ],
+    signatures: [
+      { by: 'a device', as: 'a' },
+      { by: 'b device', as: 'b', keyVariant: 'comment' },
+    ],
+    status: 'invalid',
+    reason: counted(1, 2),
+  },
 
   // What the reader expects.
   {
@@ -1378,7 +1458,12 @@ for (const c of cases) {
   const other = encodeRelease({ ...fields, manifest: 'sha256:' + '7'.repeat(64) })
   const signatures: ReleaseSignature[] = c.signatures.map((s) => {
     const signed = key(s.by).sign(s.other ? other : record, s.namespace ?? RELEASE_NAMESPACE)
-    return { person: person(s.as), key: key(s.by).publicKey, signature: s.tamper ? tamper(signed) : signed }
+    const rawKey = key(s.by).publicKey
+    return {
+      person: person(s.as),
+      key: s.keyVariant ? spellKey(rawKey, s.keyVariant) : rawKey,
+      signature: s.tamper ? tamper(signed) : signed,
+    }
   })
   const steps = firstSteps(policy)
   const result = await verifyRelease(record, signatures, {

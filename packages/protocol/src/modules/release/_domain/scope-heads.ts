@@ -181,6 +181,7 @@ export async function countedSigners(
     } catch {
       continue
     }
+    if (line !== item.key) continue
     const log = logs.get(item.person)
     if (log === undefined) {
       if (known.has(text) || (await goodItem(item, line, bytes))) {

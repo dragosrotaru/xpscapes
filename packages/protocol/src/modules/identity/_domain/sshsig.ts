@@ -145,18 +145,33 @@ function fixed(mpint: Uint8Array, size: number): Uint8Array {
   return out
 }
 
-/** The bytes of the base64 of a key line. */
-function keyBase64(textValue: string): Uint8Array {
-  const clean = textValue.replace(/\s+/g, '')
-  let binary: string | undefined
+/** The standard base64 of `bytes`, with `=` padding. */
+function toBase64(bytes: Uint8Array): string {
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(binary)
+}
+
+/**
+ * The bytes of a base64 text in its one form: the standard alphabet, `=` padding, unused bits zero. Else nothing.
+ * The text is encoded again and compared, so each other spelling of the same bytes is refused.
+ */
+function strictBase64(value: string): Uint8Array | undefined {
+  if (value.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(value)) return undefined
+  let binary: string
   try {
-    if (/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) binary = atob(clean)
+    binary = atob(value)
   } catch {
-    // The text below names the key, never a sentence of the runtime.
+    return undefined
   }
-  if (binary === undefined) throw new Error('The key is not base64.')
-  const out = new Uint8Array(binary.length)
-  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i)
+  const out = Uint8Array.from(binary, (c) => c.charCodeAt(0))
+  return toBase64(out) === value ? out : undefined
+}
+
+/** The bytes of the base64 of a key line, in strict canonical RFC 4648 form. */
+function keyBase64(textValue: string): Uint8Array {
+  const out = strictBase64(textValue)
+  if (out === undefined) throw new Error('The key is not base64.')
   return out
 }
 
@@ -245,9 +260,11 @@ export function readKeyBlob(blob: Uint8Array): KeyParts {
   return { type, key: blob }
 }
 
-/** The key type and the blob of a `.pub` line: `ssh-ed25519 AAAA... comment`. The blob is in its one form. */
+/** The key type and the blob of a `.pub` line: `ssh-ed25519 AAAA... comment`. The base64 and blob are in their one form. */
 export function readPublicKey(line: string): { type: string; blob: Uint8Array } {
-  const [type, data] = line.trim().split(/\s+/)
+  if (typeof line !== 'string') throw new Error('A public key line has a type and a key.')
+  const trimmed = line.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '')
+  const [type, data] = trimmed ? trimmed.split(/[ \t\r\n]+/) : []
   if (!type || !data) throw new Error('A public key line has a type and a key.')
   if (type === OLD_HYBRID) throw new Error(OLD_HYBRID_TEXT)
   const blob = keyBase64(data)
@@ -280,24 +297,6 @@ const ED25519_L = 2n ** 252n + 27742317777372353535851937790883648493n
 const P256_N = 0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551n
 /** The highest s of the one form ("low s"). */
 const P256_HALF = (P256_N - 1n) / 2n
-
-/** The standard base64 of `bytes`, with `=` padding. */
-function toBase64(bytes: Uint8Array): string {
-  let binary = ''
-  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-  return btoa(binary)
-}
-
-/**
- * The bytes of a base64 text in its one form: the standard alphabet, `=` padding, unused bits zero. Else nothing.
- * The text is encoded again and compared, so each other spelling of the same bytes is refused.
- */
-function strictBase64(value: string): Uint8Array | undefined {
-  if (value.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(value)) return undefined
-  const binary = atob(value)
-  const out = Uint8Array.from(binary, (c) => c.charCodeAt(0))
-  return toBase64(out) === value ? out : undefined
-}
 
 /**
  * The armor of a signature blob, as `ssh-keygen -Y sign` writes it: the BEGIN line, the standard base64 of the

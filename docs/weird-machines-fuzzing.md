@@ -59,8 +59,9 @@ It checks these invariants:
 - Every accepted known-type key blob re-encodes byte-identically.
 - Padded `.pub` lines undergo strict base64 canonicality checks in `readPublicKey`.
 
-Status on `b0678b1`: 0 crashes and 0 signature bypasses across 1,268 cases.
-The harness discovered 1 real base64 canonicality differential in `readPublicKey` (see Discovered edge cases).
+Status: 0 crashes, 0 differentials, and 0 bypasses across 1,268 cases (`--seed 20261219 --iterations 1000`).
+The patch in [sshsig.ts](../packages/protocol/src/modules/identity/_domain/sshsig.ts) fixes the base64 canonicality differential found on `b0678b1`.
+[release.ts](../packages/protocol/src/modules/release/_domain/release.ts) also requires canonical key lines on release proof signatures.
 
 ### 3. `scape-container` (`@xpscapes/scape-core/package`)
 
@@ -151,11 +152,11 @@ To rotate seeds nightly, pass the UTC date integer (`YYYYMMDD`) or a random 32-b
 
 ## Discovered edge cases and patch status
 
-The fuzzing suite uncovered 8 genuine bugs across 3 parsers on baseline commit `b0678b1`.
-Findings 1 through 7 are now patched and verified by active passing tests in [fuzz.test.mjs](../apps/node/tools/fuzz/fuzz.test.mjs).
-Finding 8 lives in `packages/protocol` and stays queued for 3-model Triad review as a single `{ todo }` test.
+The fuzzing suite found 8 real bugs across 3 parsers on baseline commit `b0678b1`.
+Patches now fix all 8 findings.
+Active tests in [fuzz.test.mjs](../apps/node/tools/fuzz/fuzz.test.mjs) verify every fix.
 
-### Patched findings (1 through 7)
+### Patched findings (1 through 8)
 
 1. **`action-monitor.ts` whitespace-obfuscated URL schemes (High, Patched):**
    `scanActiveContent` now scans raw text, XML-decoded text, control-stripped text, and whitespace-stripped URL attribute values.
@@ -178,11 +179,7 @@ Finding 8 lives in `packages/protocol` and stays queued for 3-model Triad review
 7. **`mesh-files.ts` incomplete ASCII STL facets (Low, Patched):**
    `parseStl` requires ASCII STL vertex counts to be divisible by 3 (`corners.length % 9 === 0`).
    It throws an `Error` on incomplete triangles.
-
-### Open finding queued for 3-model Triad review (8)
-
-8. **`sshsig.ts` non-canonical base64 in `readPublicKey` (Low, Queued for Triad review):**
-   `keyBase64` calls lenient `atob` instead of `strictBase64`.
-   For padded `sk-ssh-ed25519@openssh.com` keys, `readPublicKey` accepts unpadded base64 (`...cw`) and non-zero trailing bits (`...cx==`).
-   Multiple key strings then decode to the same key blob.
-   (`keylog.ts` still enforces `key === keyLine(key)` inside key logs.)
+8. **`sshsig.ts` non-canonical base64 in `readPublicKey` and release proof key lines (Low, Patched):**
+   `keyBase64` now calls `strictBase64` instead of lenient `atob`.
+   `readPublicKey` rejects unpadded base64, non-zero trailing padding bits, URL-safe base64 characters, and UTF-8 byte-order marks.
+   `verifyRelease` in [release.ts](../packages/protocol/src/modules/release/_domain/release.ts) also requires each signature item key to equal `keyLine(item.key)`.

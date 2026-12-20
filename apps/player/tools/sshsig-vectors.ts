@@ -25,6 +25,7 @@ import { join } from 'node:path'
 import {
   armorSignature,
   canonicalSignature,
+  readPublicKey,
   signatureBlob,
   signatureForm,
   SIGNATURE_FORM_TEXT,
@@ -507,6 +508,89 @@ for (const c of notCanonical) {
 }
 
 const noPadding = FROM.filter((name) => !base64Of(vectors.find((x) => x.name === name)!.signature).endsWith('='))
+
+type RefusedKey = { name: string; from: string; publicKey: string; reason: string }
+const refusedKeys: RefusedKey[] = []
+const NOT_BASE64 = 'The key is not base64.'
+const WRONG_TYPE = 'The key does not have the type of its line.'
+const keyPartsOf = (name: string) => {
+  const v = vectors.find((x) => x.name === name)
+  if (!v) throw new Error(`The vector ${name} is missing.`)
+  return v.publicKey.split(' ') as [string, string]
+}
+for (const from of ['sk-ed25519: touch and PIN', 'sk-ed25519: another application', 'sk-p256: another application']) {
+  const [type, encoded] = keyPartsOf(from)
+  const body = encoded.replace(/=+$/, '')
+  const pad = encoded.slice(body.length)
+  if (!pad.length) throw new Error(`Expected padded base64 for ${from}.`)
+  const last = ALPHABET.indexOf(body.at(-1)!)
+  refusedKeys.push({ name: 'no padding', from, publicKey: `${type} ${body}`, reason: NOT_BASE64 })
+  if (pad === '==') {
+    refusedKeys.push({
+      name: 'single equals on double-padded key',
+      from,
+      publicKey: `${type} ${body}=`,
+      reason: NOT_BASE64,
+    })
+  }
+  refusedKeys.push({
+    name: 'padding bits not zero',
+    from,
+    publicKey: `${type} ${body.slice(0, -1) + ALPHABET[last + 1] + pad}`,
+    reason: NOT_BASE64,
+  })
+}
+{
+  const [type, encoded] = keyPartsOf('ed25519: good')
+  refusedKeys.push(
+    { name: 'extra padding', from: 'ed25519: good', publicKey: `${type} ${encoded}=`, reason: NOT_BASE64 },
+    { name: 'U+FEFF before base64', from: 'ed25519: good', publicKey: `${type} \uFEFF${encoded}`, reason: NOT_BASE64 },
+    { name: 'U+FEFF before type', from: 'ed25519: good', publicKey: `\uFEFF${type} ${encoded}`, reason: WRONG_TYPE },
+  )
+}
+{
+  const [type, encoded] = keyPartsOf('sk-p256: touch and PIN')
+  refusedKeys.push(
+    {
+      name: 'the URL alphabet',
+      from: 'sk-p256: touch and PIN',
+      publicKey: `${type} ${encoded.replaceAll('+', '-').replaceAll('/', '_')}`,
+      reason: NOT_BASE64,
+    },
+    {
+      name: 'U+FEFF after base64',
+      from: 'sk-p256: touch and PIN',
+      publicKey: `${type} ${encoded}\uFEFF`,
+      reason: NOT_BASE64,
+    },
+  )
+}
+{
+  const [type, encoded] = keyPartsOf('mldsa44-ed25519: good')
+  refusedKeys.push(
+    {
+      name: 'truncated base64',
+      from: 'mldsa44-ed25519: good',
+      publicKey: `${type} ${encoded.slice(0, -1)}`,
+      reason: NOT_BASE64,
+    },
+    {
+      name: 'the URL alphabet',
+      from: 'mldsa44-ed25519: good',
+      publicKey: `${type} ${encoded.replaceAll('+', '-').replaceAll('/', '_')}`,
+      reason: NOT_BASE64,
+    },
+  )
+}
+for (const c of refusedKeys) {
+  let reason: string | undefined
+  try {
+    readPublicKey(c.publicKey)
+  } catch (error) {
+    reason = error instanceof Error ? error.message : String(error)
+  }
+  if (reason !== c.reason) throw new Error(`The refused key ${c.from} / ${c.name} gave ${reason}, not ${c.reason}.`)
+}
 const about = [
   'Other spellings of the four valid vectors that "from" names, made from their bytes.',
   'For each case of "refused": signatureForm(signature) is false, and verifySignature of signature with the key,',
@@ -548,6 +632,7 @@ writeFileSync(
       namespace: NAMESPACE,
       checkedWith: CHECKED_WITH,
       vectors,
+      refusedKeys,
       forms: { about, text: SIGNATURE_FORM_TEXT, refused, canonical, notCanonical, later },
     },
     null,
@@ -557,6 +642,6 @@ writeFileSync(
 rmSync(work, { recursive: true, force: true })
 if (measure) process.stdout.write(JSON.stringify(measured, null, 2) + '\n')
 process.stdout.write(
-  `${vectors.length} vectors, ${vectors.filter((v) => v.openssh).length} good by OpenSSH, ${refused.length} refused, ` +
+  `${vectors.length} vectors, ${vectors.filter((v) => v.openssh).length} good by OpenSSH, ${refusedKeys.length} refused keys, ${refused.length} refused, ` +
     `${canonical.length} canonical, ${notCanonical.length} not canonical and ${later.length} later texts, written to ${out}\n`,
 )

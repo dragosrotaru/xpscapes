@@ -487,6 +487,7 @@ export async function verifyRelease(
   const looseCheck = async (s: ReleaseSignature) => {
     try {
       const key = keyLine(s.key)
+      if (key !== s.key) return
       const result = await verifySignature(s.signature, bytes, {
         namespace: RELEASE_NAMESPACE,
         key: readPublicKey(key).blob,
@@ -526,6 +527,7 @@ export async function verifyRelease(
     } catch {
       continue
     }
+    if (key !== s.key) continue
     if (!log.entries.some((e) => e.entry.devices.includes(key))) {
       if (owners.has(s.person)) {
         newKey = true

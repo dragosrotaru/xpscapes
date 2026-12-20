@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { keyLine } from './keylog.ts'
 import {
   armorSignature,
   ED25519,
@@ -26,8 +27,15 @@ type Vector = {
   signature: string
   openssh: boolean
 }
+type RefusedKey = {
+  name: string
+  from: string
+  publicKey: string
+  reason: string
+}
 const file = JSON.parse(readFileSync(join(import.meta.dirname, '../../../../test-vectors/sshsig-v1.json'), 'utf8')) as {
   vectors: Vector[]
+  refusedKeys: RefusedKey[]
 }
 const vector = (name: string) => file.vectors.find((v) => v.name === name)!
 const bytes = (base64: string) => Uint8Array.from(atob(base64), (c) => c.charCodeAt(0))
@@ -326,13 +334,81 @@ describe('one form of each key, refused at the door in each other form', () => {
     )
   })
 
-  it('gives one key line for each spelling of a line: a comment, spaces and padding never make a second key', () => {
+  it('gives one key line for each spelling of a line: comments and spaces collapse to one form', () => {
     const v = vector('ed25519: good')
     const [type, data] = v.publicKey.split(' ') as [string, string]
     expect(readPublicKey(`  ${type}\t${data}  comment `).blob).toEqual(readPublicKey(v.publicKey).blob)
+    expect(keyLine(`  ${type}\t${data}  comment `)).toBe(`${type} ${data}`)
     expect(() => readPublicKey(`${type.toUpperCase()} ${data}`)).toThrow('The key does not have the type of its line.')
     expect(KEY_TYPES).toEqual([ED25519, SK_ED25519, SK_P256, MLDSA44_ED25519])
     expect(MLDSA44_ED25519).toBe('ssh-mldsa44-ed25519')
+  })
+
+  it('refuses unpadded base64, non-zero trailing padding bits, URL alphabet, and BOM across all key types', () => {
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+    // Padded keys: sk-ed25519 (`==` and `=`) and sk-p256 (`==`).
+    for (const name of [
+      'sk-ed25519: touch and PIN',
+      'sk-ed25519: another application',
+      'sk-p256: another application',
+    ]) {
+      const [type, data] = vector(name).publicKey.split(' ') as [string, string]
+      expect(data.endsWith('='), name).toBe(true)
+      const body = data.replace(/=+$/, '')
+      const pad = data.slice(body.length)
+      const last = alphabet.indexOf(body.at(-1)!)
+      const badBits = body.slice(0, -1) + alphabet[last + 1] + pad
+      expect(() => readPublicKey(`${type} ${body}`), `${name}: unpadded`).toThrow('The key is not base64.')
+      expect(() => keyLine(`${type} ${body}`), `${name}: keyLine unpadded`).toThrow('The key is not base64.')
+      expect(() => readPublicKey(`${type} ${badBits}`), `${name}: nonzero pad bits`).toThrow('The key is not base64.')
+      expect(() => keyLine(`${type} ${badBits}`), `${name}: keyLine nonzero pad bits`).toThrow('The key is not base64.')
+      if (pad === '==') {
+        expect(() => readPublicKey(`${type} ${body}=`), `${name}: single =`).toThrow('The key is not base64.')
+      }
+    }
+    // All four key types: strict base64, BOM rejection, and canonical single-line equality via keyLine.
+    for (const name of [
+      'ed25519: good',
+      'sk-ed25519: touch and PIN',
+      'sk-p256: touch and PIN',
+      'mldsa44-ed25519: good',
+    ]) {
+      const [type, data] = vector(name).publicKey.split(' ') as [string, string]
+      const canonical = `${type} ${data}`
+      expect(keyLine(canonical)).toBe(canonical)
+      // Non-canonical whitespace / comment forms are never equal to keyLine(...).
+      for (const nonCanonical of [
+        `${canonical} comment`,
+        `${type}  ${data}`,
+        `${type}\t${data}`,
+        ` ${canonical}`,
+        `${canonical} `,
+        `${canonical}\n`,
+        `${canonical}\r\n`,
+      ]) {
+        expect(keyLine(nonCanonical)).toBe(canonical)
+        expect(keyLine(nonCanonical) === nonCanonical).toBe(false)
+      }
+      // Strict base64 & BOM checks fail right inside readPublicKey.
+      expect(() => readPublicKey(`${type} ${data.slice(0, -1)}`)).toThrow('The key is not base64.')
+      expect(() => readPublicKey(`${type} ${data}=`)).toThrow('The key is not base64.')
+      expect(() => readPublicKey(`${type} \uFEFF${data}`)).toThrow('The key is not base64.')
+      expect(() => readPublicKey(`${type} ${data}\uFEFF`)).toThrow('The key is not base64.')
+      expect(() => readPublicKey(`\uFEFF${canonical}`)).toThrow('The key does not have the type of its line.')
+      if (/[+/]/.test(data)) {
+        expect(() => readPublicKey(`${type} ${data.replaceAll('+', '-').replaceAll('/', '_')}`)).toThrow(
+          'The key is not base64.',
+        )
+      }
+    }
+  })
+
+  it('refuses every refusedKeys vector in sshsig-v1.json with its exact reason', () => {
+    expect(file.refusedKeys.length).toBeGreaterThanOrEqual(10)
+    for (const c of file.refusedKeys) {
+      expect(() => readPublicKey(c.publicKey), `${c.from}: ${c.name}`).toThrow(c.reason)
+      expect(() => keyLine(c.publicKey), `${c.from}: ${c.name}`).toThrow(c.reason)
+    }
   })
 })
 

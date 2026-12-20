@@ -136,6 +136,75 @@ describe('a release of a branch with two owners', async () => {
     ).toBe('invalid')
   })
 
+  it('refuses release proof signature items whose key is not in exact canonical single-line form', async () => {
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+    const [type, data] = bKey.publicKey.split(' ') as [string, string]
+    expect(data.endsWith('==')).toBe(true)
+    const body = data.replace(/=+$/, '')
+    const badBits = body.slice(0, -1) + alphabet[alphabet.indexOf(body.at(-1)!) + 1] + '=='
+    const validSigB = bKey.sign(bytes, RELEASE_NAMESPACE)
+    const nonCanonicalKeys = [
+      `${bKey.publicKey} comment`,
+      `${type}  ${data}`,
+      `${type}\t${data}`,
+      ` ${bKey.publicKey}`,
+      `${bKey.publicKey} `,
+      `${bKey.publicKey}\n`,
+      `${bKey.publicKey}\r\n`,
+      `${type} ${body}`,
+      `${type} ${badBits}`,
+      `\uFEFF${bKey.publicKey}`,
+      `${type} \uFEFF${data}`,
+    ]
+    for (const badKey of nonCanonicalKeys) {
+      // As the sole signature: invalid (not cannot-verify).
+      expect(
+        await verifyRelease(bytes, [{ person: b.person, key: badKey, signature: validSigB }], {
+          logs,
+          steps: firstSteps(policy),
+        }),
+        `sole: ${JSON.stringify(badKey)}`,
+      ).toMatchObject({ status: 'invalid', reason: 'No signature of a device of a known person is good.' })
+      // Alongside a valid canonical signature of owner a: counts 1 of 2, never 2 of 2.
+      expect(
+        await verifyRelease(bytes, [sign(a, aLaptop, bytes), { person: b.person, key: badKey, signature: validSigB }], {
+          logs,
+          steps: firstSteps(policy),
+        }),
+        `pair: ${JSON.stringify(badKey)}`,
+      ).toMatchObject({ status: 'invalid', reason: '1 of 2 owners approved it.' })
+    }
+    // Missing-log looseCheck also ignores non-canonical key lines, keeping monotonicity with a reader that holds the log.
+    const sharedKey = testKey('sk-ed25519')
+    const p1 = await person([sharedKey], ['sk-ssh-ed25519@openssh.com'])
+    const p2 = await person([sharedKey], ['sk-ssh-ed25519@openssh.com'])
+    const sharedPolicy = { id: 'policy1:' + 'd'.repeat(64), owners: policyOrder([p1.person, p2.person]), threshold: 1 }
+    const sharedRecord = encodeRelease({
+      ...release,
+      policy: sharedPolicy.id,
+      signers: [
+        { person: p1.person, keylog: p1.head },
+        { person: p2.person, keylog: p2.head },
+      ],
+    })
+    const sharedSig = sharedKey.sign(sharedRecord, RELEASE_NAMESPACE)
+    const sigsWithBadP2: ReleaseSignature[] = [
+      { person: p1.person, key: sharedKey.publicKey, signature: sharedSig },
+      { person: p2.person, key: `${sharedKey.publicKey} comment`, signature: sharedSig },
+    ]
+    const fullLogs = new Map([
+      [p1.person, p1],
+      [p2.person, p2],
+    ])
+    const partialLogs = new Map([[p1.person, p1]])
+    expect(
+      (await verifyRelease(sharedRecord, sigsWithBadP2, { logs: fullLogs, steps: firstSteps(sharedPolicy) })).status,
+    ).toBe('verified')
+    expect(
+      (await verifyRelease(sharedRecord, sigsWithBadP2, { logs: partialLogs, steps: firstSteps(sharedPolicy) })).status,
+    ).toBe('verified')
+  })
+
   it('refuses another policy, and cannot verify without the log of an owner', async () => {
     const other = { ...policy, id: 'policy1:other' }
     expect(

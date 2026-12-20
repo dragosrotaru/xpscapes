@@ -3,9 +3,8 @@
  * & Parser Differential Fuzzing Suite.
  *
  * Runs all 6 adversarial fuzz harnesses in-process (< 5s total), verifies CLI
- * determinism and non-zero failure exit semantics, and tracks Finding #8 (`sshsig.ts`
- * `readPublicKey` base64 canonicality, queued for 3-model Triad review in `packages/protocol`)
- * as a single executable `{ todo }` test.
+ * determinism and non-zero failure exit semantics, and verifies strict RFC 4648
+ * base64 canonicality in `readPublicKey` (Finding #8, fixed in `packages/protocol`).
  *
  * Run:
  *   node --test apps/node/tools/fuzz/fuzz.test.mjs
@@ -56,23 +55,19 @@ describe('Target 1: csexp1 canonical record and framing fuzzer', () => {
 
 describe('Target 2: SSHSIG armor and public-key fuzzer', () => {
   it('enforces strict one-form signature canonicality, key blob canonicality, and zero crashes', async () => {
-    const res = await runSshsigFuzz({ seed: SEED, iterations: 250, includePubkeyBase64Check: false })
+    const res = await runSshsigFuzz({ seed: SEED, iterations: 250, includePubkeyBase64Check: true })
     assert.ok(res.cases >= 300, `expected >= 300 cases, got ${res.cases}`)
     assert.equal(res.crashes, 0, JSON.stringify(res.findings))
     assert.equal(res.differentials, 0, JSON.stringify(res.findings))
     assert.equal(res.bypasses, 0, JSON.stringify(res.findings))
   })
 
-  it(
-    'enforces strict base64 canonicality in readPublicKey for padded sk-ed25519 keys',
-    {
-      todo: 'Queued for 3-model Triad review in packages/protocol: keyBase64() in packages/protocol/src/modules/identity/_domain/sshsig.ts uses atob() instead of strictBase64(), accepting unpadded base64 and non-zero trailing padding bits.',
-    },
-    async () => {
-      const res = await runSshsigFuzz({ seed: SEED, iterations: 10, includePubkeyBase64Check: true })
-      assert.equal(res.differentials, 0, JSON.stringify(res.findings))
-    },
-  )
+  it('enforces strict base64 canonicality in readPublicKey for padded sk-ed25519 keys', async () => {
+    const res = await runSshsigFuzz({ seed: SEED, iterations: 10, includePubkeyBase64Check: true })
+    assert.equal(res.crashes, 0, JSON.stringify(res.findings))
+    assert.equal(res.differentials, 0, JSON.stringify(res.findings))
+    assert.equal(res.bypasses, 0, JSON.stringify(res.findings))
+  })
 })
 
 describe('Target 3: .scape binary container unpacker fuzzer', () => {
@@ -116,21 +111,12 @@ describe('Target 6: Binary STL and ISO BMFF MP4 muxer / mesh reader fuzzer', () 
 })
 
 describe('CLI runner (run-fuzz.mjs) determinism and exit-code contract', () => {
-  it('emits identical deterministic JSON reports on repeated runs and exits 0 on clean targets', () => {
-    const args = [
-      RUNNER_PATH,
-      '--seed',
-      '1337',
-      '--iterations',
-      '50',
-      '--target',
-      'csexp,scape-container,pal-differential,action-monitor,media-codecs',
-      '--json',
-    ]
+  it('emits identical deterministic JSON reports on repeated runs and exits 0 on all 6 targets', () => {
+    const args = [RUNNER_PATH, '--seed', '1337', '--iterations', '50', '--target', 'all', '--json']
     const out1 = JSON.parse(execFileSync(process.execPath, args, { encoding: 'utf8' }))
     const out2 = JSON.parse(execFileSync(process.execPath, args, { encoding: 'utf8' }))
     assert.equal(out1.seed, 1337)
-    assert.equal(out1.results.length, 5)
+    assert.equal(out1.results.length, 6)
     assert.equal(out1.totals.crashes, 0)
     assert.equal(out1.totals.differentials, 0)
     assert.equal(out1.totals.bypasses, 0)
@@ -140,15 +126,14 @@ describe('CLI runner (run-fuzz.mjs) determinism and exit-code contract', () => {
     assert.equal(out1.results[0].rejected, out2.results[0].rejected)
   })
 
-  it('exits non-zero whenever any bypass or differential is detected', () => {
-    const run = spawnSync(
-      process.execPath,
-      [RUNNER_PATH, '--seed', '1337', '--iterations', '20', '--target', 'sshsig', '--json'],
-      { encoding: 'utf8' },
-    )
-    assert.equal(run.status, 1)
-    const parsed = JSON.parse(run.stdout)
-    assert.ok(parsed.totals.differentials > 0)
-    assert.ok(parsed.results[0].findings.length > 0)
+  it('exits non-zero on invalid CLI arguments', () => {
+    for (const badArgs of [
+      ['--target', 'unknown-target'],
+      ['--seed', '-1'],
+      ['--iterations', '0'],
+    ]) {
+      const run = spawnSync(process.execPath, [RUNNER_PATH, ...badArgs], { encoding: 'utf8' })
+      assert.equal(run.status, 1, `expected exit 1 for ${badArgs.join(' ')}`)
+    }
   })
 })

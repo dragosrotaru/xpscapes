@@ -100,6 +100,98 @@
       "counter": 1
     }
   ],
+  "refusedKeys": [
+    {
+      "name": "no padding",
+      "from": "sk-ed25519: touch and PIN",
+      "publicKey": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIGizhDxbJ4d1Bx2uLH8eJ9iBAwVvCsnmIYaMEGQiUtnrAAAADHNzaDp4cHNjYXBlcw",
+      "reason": "The key is not base64."
+    },
+    {
+      "name": "single equals on double-padded key",
+      "from": "sk-ed25519: touch and PIN",
+      "publicKey": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIGizhDxbJ4d1Bx2uLH8eJ9iBAwVvCsnmIYaMEGQiUtnrAAAADHNzaDp4cHNjYXBlcw=",
+      "reason": "The key is not base64."
+    },
+    {
+      "name": "padding bits not zero",
+      "from": "sk-ed25519: touch and PIN",
+      "publicKey": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIGizhDxbJ4d1Bx2uLH8eJ9iBAwVvCsnmIYaMEGQiUtnrAAAADHNzaDp4cHNjYXBlcx==",
+      "reason": "The key is not base64."
+    },
+    {
+      "name": "no padding",
+      "from": "sk-ed25519: another application",
+      "publicKey": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIGIOy0tMW2sh0cfk2XLdkVgLUOd2z6pCEKQEuqAPzrNgAAAADXNzaDplbHNld2hlcmU",
+      "reason": "The key is not base64."
+    },
+    {
+      "name": "padding bits not zero",
+      "from": "sk-ed25519: another application",
+      "publicKey": "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIGIOy0tMW2sh0cfk2XLdkVgLUOd2z6pCEKQEuqAPzrNgAAAADXNzaDplbHNld2hlcmV=",
+      "reason": "The key is not base64."
+    },
+    {
+      "name": "no padding",
+      "from": "sk-p256: another application",
+      "publicKey": "sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBGf8IRxbHIU2rHfdJZIxosWxAUnDXQxXLlJ9PBs6h4qdMjtezpiE7zJCV+KQVMjwolJ2rC1OdFZWDoffUwI6b8IAAAANc3NoOmVsc2V3aGVyZQ",
+      "reason": "The key is not base64."
+    },
+    {
+      "name": "single equals on double-padded key",
+      "from": "sk-p256: another application",
+      "publicKey": "sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBGf8IRxbHIU2rHfdJZIxosWxAUnDXQxXLlJ9PBs6h4qdMjtezpiE7zJCV+KQVMjwolJ2rC1OdFZWDoffUwI6b8IAAAANc3NoOmVsc2V3aGVyZQ=",
+      "reason": "The key is not base64."
+    },
+    {
+      "name": "padding bits not zero",
+      "from": "sk-p256: another application",
+      "publicKey": "sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBGf8IRxbHIU2rHfdJZIxosWxAUnDXQxXLlJ9PBs6h4qdMjtezpiE7zJCV+KQVMjwolJ2rC1OdFZWDoffUwI6b8IAAAANc3NoOmVsc2V3aGVyZR==",
+      "reason": "The key is not base64."
+    },
+    {
+      "name": "extra padding",
+      "from": "ed25519: good",
+      "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEpV0GvALPz2kJ9qAc7RbDYW3KkVfmJYjJJmxrPlHgzK=",
+      "reason": "The key is not base64."
+    },
+    {
+      "name": "U+FEFF before base64",
+      "from": "ed25519: good",
+      "publicKey": "ssh-ed25519 ﻿AAAAC3NzaC1lZDI1NTE5AAAAIEpV0GvALPz2kJ9qAc7RbDYW3KkVfmJYjJJmxrPlHgzK",
+      "reason": "The key is not base64."
+    },
+    {
+      "name": "U+FEFF before type",
+      "from": "ed25519: good",
+      "publicKey": "﻿ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEpV0GvALPz2kJ9qAc7RbDYW3KkVfmJYjJJmxrPlHgzK",
+      "reason": "The key does not have the type of its line."
+    },
+    {
+      "name": "the URL alphabet",
+      "from": "sk-p256: touch and PIN",
+      "publicKey": "sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBJjKZqVqkZT5znmIaacT-_l45NMG4IQdu0WuBExBOUmRb7YMDXkIu3FDgCSCudJe6votrK1b0rgp_IToXfET4OUAAAAMc3NoOnhwc2NhcGVz",
+      "reason": "The key is not base64."
+    },
+    {
+      "name": "U+FEFF after base64",
+      "from": "sk-p256: touch and PIN",
+      "publicKey": "sk-ecdsa-sha2-nistp256@openssh.com AAAAInNrLWVjZHNhLXNoYTItbmlzdHAyNTZAb3BlbnNzaC5jb20AAAAIbmlzdHAyNTYAAABBBJjKZqVqkZT5znmIaacT+/l45NMG4IQdu0WuBExBOUmRb7YMDXkIu3FDgCSCudJe6votrK1b0rgp/IToXfET4OUAAAAMc3NoOnhwc2NhcGVz﻿",
+      "reason": "The key is not base64."
+    },
+    {
+      "name": "truncated base64",
+      "from": "mldsa44-ed25519: good",
+      "publicKey": "ssh-mldsa44-ed25519 AAAAE3NzaC1tbGRzYTQ0LWVkMjU1MTkAAAVAC8tXLRYfkut6AEfKw632r6nNzMG385W4Txx5yPx281u5K1mN9RkqQxgeNYCjNee1MYU1pV+0p5Pwj2L2w+Wzn1IPXa6fx++tSO3lp3loRm8qv5kx0Hw4Php2Tlf2VPTEYgkXDfl6HcGeJxcHDroOfIHCaMLtcG46v5Z0JlJyX1JW2VPayvddldIL8Leu9BU88BEaXL7ENxtrzX0WbxEvxUHICKadpg2hEsRzgJJacp/9a74u7pzDc8meSOrBs+PJjgXGdVrj6FxTrw0pjRO9kUHqS/O5Az2mdi6Fi8S7Fp0IJ2HmqY9v8GYEkO0aDAyGDnKxPHVUOX1j/fjZ73L50Iq1eJ5GphrvPmtGSI/M1Orbh9aX86eYg2BlHWxquUnJ49ukz2Q7UDj/T9YyMAAMB/C2u5gcYlZCpBSWsNDLXjn6ZZWvc6UCjCjh6zP7t24FsipzL0ChGd95gSxTS502JONNWtOs4wrx9RkZtyXJwchncyyEqqbdlXAIEHxw8CAG0Ik3nbdAGqS0Xbu7YThh3FMi5DMsH4b1CG2l3F1aium6b7zEl9PXr69FlLfFsUCCRWGf5Rx/RXBRskz6mYxaLqSHbMtTHV70FgJ0IFQRpfpMYX0iP9M/1aNzRAgwWF2nuq4Rm0gI6QqtoeI2hUQGX08YMD1FODcX3xvEV25h5PBqi3eo+5PikQI2bxHcmD2r+bQPjlDz/jYqRMwtlljBK1x6vHvAochQsqyHgWxHOS+7VPk99h/IkFR7+a+2MVH/kXjOqryn7NjFiHwQwuf3VmQLckymNt8hSfAz2ZsqZYNyJ39xybqjHikxU0s+EBFJnlQuGt8n3Ah7TKv+GEx5U8RkZe5d7wUoFpoKu9i7mJBYpKkgeAlMXAazI4Osbl5hFs52KUHq2mQbYyKj5zBHDo5ZTs9al4y90RLc5TbPUMzoXQeU8Tdg5OwR1Pxx020wFgJkEOet4MolpT+klxNYKn6Gb4AMtEYbEZSK00oylfMkycDWO1fWBcvGwNvugw2Jd+amiCOIUiTUSs3ljCSRu7Fns2IqCvacvhGXbe7zCqgmJdpA/yUQ5l5eAYI1d2Wu7qnfwPyjhrSLWkbfjF4hhRdEXtMZEkB9VbVjQ++2farJG5gH5pt8owfXkGkWldw8nXJC7rg6TERUB1ecNMFBU0Ru6M+jTiqrCeh1ZOrcaUpOGax9tnmlA2NfF2ley8ehe551UWpYeo6Oz1eZ00GV7yl6AsND2tzNUXSs9TiFGvZBrhWR6qBzSyR1Xs/VlWhPKCeqZ69TpuEV1fXIdCKR+axCiKnK6Pf8q5MFjbUqVs1lblbs4BkDc3TFMB+H25SSKSBLkKSLLNyTiQui//JiY3wuRsuEGRbnYPej1iSwZ5da0KkWG9hceb97heFTo5WJ0fSLCn+xa6XZqrptHwmjBmmV/EMim7huFDSYqiB08+F2TFgUdlZDlM4nVV18DUwiTStf9MJZMxp1Ui46GB1ao0zf8sH1SI64xbdMFzC9IabZ3KkPei7niY/mcmW69XP70++JNMjlDZWpojfUP24R2GGb1JzBmYqzIdbDt1l3JRwSeJ+lJgLmli7PyLpdUulQMMYvGcp47GuIS6axuVqkKRbXXYRTs/k8FUZVLBUVPTfV20eWlg5S4aPakFVXxeCr8l7Ot1KRvM5iXPLWLjhwPT+ZPoSXmyBSh5TsmF4fdogpke1XNHswVXMby6M0pEMt/Or+Wq3tngBfa1dfbhwW4xRdKkOLiI3sx62DF+kAf77AnfBZgLZSqqIEJxjiGJ2",
+      "reason": "The key is not base64."
+    },
+    {
+      "name": "the URL alphabet",
+      "from": "mldsa44-ed25519: good",
+      "publicKey": "ssh-mldsa44-ed25519 AAAAE3NzaC1tbGRzYTQ0LWVkMjU1MTkAAAVAC8tXLRYfkut6AEfKw632r6nNzMG385W4Txx5yPx281u5K1mN9RkqQxgeNYCjNee1MYU1pV-0p5Pwj2L2w-Wzn1IPXa6fx--tSO3lp3loRm8qv5kx0Hw4Php2Tlf2VPTEYgkXDfl6HcGeJxcHDroOfIHCaMLtcG46v5Z0JlJyX1JW2VPayvddldIL8Leu9BU88BEaXL7ENxtrzX0WbxEvxUHICKadpg2hEsRzgJJacp_9a74u7pzDc8meSOrBs-PJjgXGdVrj6FxTrw0pjRO9kUHqS_O5Az2mdi6Fi8S7Fp0IJ2HmqY9v8GYEkO0aDAyGDnKxPHVUOX1j_fjZ73L50Iq1eJ5GphrvPmtGSI_M1Orbh9aX86eYg2BlHWxquUnJ49ukz2Q7UDj_T9YyMAAMB_C2u5gcYlZCpBSWsNDLXjn6ZZWvc6UCjCjh6zP7t24FsipzL0ChGd95gSxTS502JONNWtOs4wrx9RkZtyXJwchncyyEqqbdlXAIEHxw8CAG0Ik3nbdAGqS0Xbu7YThh3FMi5DMsH4b1CG2l3F1aium6b7zEl9PXr69FlLfFsUCCRWGf5Rx_RXBRskz6mYxaLqSHbMtTHV70FgJ0IFQRpfpMYX0iP9M_1aNzRAgwWF2nuq4Rm0gI6QqtoeI2hUQGX08YMD1FODcX3xvEV25h5PBqi3eo-5PikQI2bxHcmD2r-bQPjlDz_jYqRMwtlljBK1x6vHvAochQsqyHgWxHOS-7VPk99h_IkFR7-a-2MVH_kXjOqryn7NjFiHwQwuf3VmQLckymNt8hSfAz2ZsqZYNyJ39xybqjHikxU0s-EBFJnlQuGt8n3Ah7TKv-GEx5U8RkZe5d7wUoFpoKu9i7mJBYpKkgeAlMXAazI4Osbl5hFs52KUHq2mQbYyKj5zBHDo5ZTs9al4y90RLc5TbPUMzoXQeU8Tdg5OwR1Pxx020wFgJkEOet4MolpT-klxNYKn6Gb4AMtEYbEZSK00oylfMkycDWO1fWBcvGwNvugw2Jd-amiCOIUiTUSs3ljCSRu7Fns2IqCvacvhGXbe7zCqgmJdpA_yUQ5l5eAYI1d2Wu7qnfwPyjhrSLWkbfjF4hhRdEXtMZEkB9VbVjQ--2farJG5gH5pt8owfXkGkWldw8nXJC7rg6TERUB1ecNMFBU0Ru6M-jTiqrCeh1ZOrcaUpOGax9tnmlA2NfF2ley8ehe551UWpYeo6Oz1eZ00GV7yl6AsND2tzNUXSs9TiFGvZBrhWR6qBzSyR1Xs_VlWhPKCeqZ69TpuEV1fXIdCKR-axCiKnK6Pf8q5MFjbUqVs1lblbs4BkDc3TFMB-H25SSKSBLkKSLLNyTiQui__JiY3wuRsuEGRbnYPej1iSwZ5da0KkWG9hceb97heFTo5WJ0fSLCn-xa6XZqrptHwmjBmmV_EMim7huFDSYqiB08-F2TFgUdlZDlM4nVV18DUwiTStf9MJZMxp1Ui46GB1ao0zf8sH1SI64xbdMFzC9IabZ3KkPei7niY_mcmW69XP70--JNMjlDZWpojfUP24R2GGb1JzBmYqzIdbDt1l3JRwSeJ-lJgLmli7PyLpdUulQMMYvGcp47GuIS6axuVqkKRbXXYRTs_k8FUZVLBUVPTfV20eWlg5S4aPakFVXxeCr8l7Ot1KRvM5iXPLWLjhwPT-ZPoSXmyBSh5TsmF4fdogpke1XNHswVXMby6M0pEMt_Or-Wq3tngBfa1dfbhwW4xRdKkOLiI3sx62DF-kAf77AnfBZgLZSqqIEJxjiGJ2v",
+      "reason": "The key is not base64."
+    }
+  ],
   "forms": {
     "about": "Other spellings of the four valid vectors that \"from\" names, made from their bytes. For each case of \"refused\": signatureForm(signature) is false, and verifySignature of signature with the key, the namespace, the message and the policy of its \"from\" vector answers invalid with exactly \"text\". For each case of \"canonical\": canonicalSignature(input) equals output, output is signatureForm, and output verifies as its \"from\" vector does. For each case of \"notCanonical\": canonicalSignature(input) throws \"The signer did not write an SSH signature in a known form.\" For each case of \"later\": signatureForm(signature) is true, and verifySignature of signature with the key, the namespace, the message and the policy of its \"from\" vector answers invalid with exactly \"reason\". Each later case changes one field of the blob and keeps the signature: the reader compares each name as bytes. \"openssh\" is what ssh-keygen -Y verify said for that text (information only; \"not run\" where it did not run). The base64 of \"mldsa44-ed25519: good\" and \"sk-p256: touch and PIN\" has no padding, so these vectors have no cases \"no padding\" and \"padding bits not zero\". The P-256 vector has a sign byte before r and before s, so the cases without a sign byte exist.",
     "text": "The signature is not in the form that ssh-keygen writes.",

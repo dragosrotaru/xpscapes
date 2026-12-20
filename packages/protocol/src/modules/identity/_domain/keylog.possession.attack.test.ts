@@ -208,13 +208,7 @@ describe('a key in another spelling', () => {
     const last = data.at(-3)!
     const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
     const other = alphabet[alphabet.indexOf(last) + 1]!
-    const variants = [
-      token.publicKey + ' laptop',
-      type + '  ' + data,
-      ' ' + token.publicKey,
-      type + ' ' + data.slice(0, -3) + other + '==',
-      type + ' ' + data.replace(/=+$/, ''),
-    ]
+    const variants = [token.publicKey + ' laptop', type + '  ' + data, ' ' + token.publicKey]
     const first = await inception([laptop], [paper])
     for (const spelled of variants) {
       const bytes = await rotationBytes(first, 1, paper.publicKey, {
@@ -224,6 +218,18 @@ describe('a key in another spelling', () => {
       expect([spelled, await verifyLog([first, { bytes, signatures: sign(bytes, paper, token) }])]).toEqual([
         spelled,
         { status: 'invalid', at: 1, reason: NOT_A_LINE },
+      ])
+    }
+    for (const badBase64 of [type + ' ' + data.slice(0, -3) + other + '==', type + ' ' + data.replace(/=+$/, '')]) {
+      expect(() => readPublicKey(badBase64)).toThrow('The key is not base64.')
+      expect(() => keyLine(badBase64)).toThrow('The key is not base64.')
+      const bytes = await rotationBytes(first, 1, paper.publicKey, {
+        devices: [laptop.publicKey, badBase64],
+        next: await commit(spare),
+      })
+      expect([badBase64, await verifyLog([first, { bytes, signatures: sign(bytes, paper, token) }])]).toEqual([
+        badBase64,
+        { status: 'invalid', at: 1, reason: 'The key is not base64.' },
       ])
     }
   })
@@ -736,20 +742,25 @@ describe('one spelling of the rotation key, and no key that any person can sign 
     const body = data.replace(/=+$/, '')
     const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
     const bits = body.slice(0, -1) + alphabet[alphabet.indexOf(body.at(-1)!) + 1] + '=='
-    expect(keyLine(`${type} ${bits}`)).toBe(paper.publicKey)
     for (const spelling of [
       `${paper.publicKey} comment`,
       `${type}\t${data}`,
       `${type}  ${data}`,
       ` ${paper.publicKey}`,
       `${paper.publicKey}\n`,
-      `${type} ${body}`,
-      `${type} ${bits}`,
     ])
       expect([spelling, await withReveal(first, paper, laptop, spelling)]).toEqual([
         spelling,
         { status: 'invalid', at: 1, reason: REVEAL },
       ])
+    for (const badBase64 of [`${type} ${body}`, `${type} ${bits}`]) {
+      expect(() => readPublicKey(badBase64)).toThrow('The key is not base64.')
+      expect(() => keyLine(badBase64)).toThrow('The key is not base64.')
+      expect([badBase64, await withReveal(first, paper, laptop, badBase64)]).toEqual([
+        badBase64,
+        { status: 'invalid', at: 1, reason: 'The key is not base64.' },
+      ])
+    }
   })
 
   it('refuses a device of small order, for which any person makes a signature that checks', async () => {
