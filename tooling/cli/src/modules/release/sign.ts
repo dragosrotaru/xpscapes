@@ -8,11 +8,16 @@ import {
   GitReadFault,
   TreeFault,
   decodeRecord,
+  decodeRotation,
   encodeRelease,
   firstSteps,
+  followPolicy,
+  followScope,
+  noRootText,
   readWorkTree,
   recordId,
   releaseFields,
+  roleOf,
   staleCheckpoint,
   unpack,
   verifyRelease,
@@ -20,6 +25,7 @@ import {
   type OwnerPolicy,
   type Release,
   type ReleaseSignature,
+  type Segment,
   type Step,
   type WalkCheckpoint,
 } from '../../deps.ts'
@@ -29,10 +35,14 @@ import {
   deviceKeys,
   loadIdentity,
   readCheckpoint,
+  scopeCheckpoint,
   walkCheckpoint,
   type Identity,
 } from '../identity/_repo/home.ts'
 import { openChanges, openFolder, walkExit, warnForked, type OwnersFolder } from '../owners/_services/folder.ts'
+import { DAY_MS, segmentExpires } from '../scope/_domain/carry.ts'
+import { SCOPE_REFUSE, SCOPE_WARN } from '../scope/_domain/refusals.ts'
+import { loadScopeWorkspace, resolveScopeBootstrap } from '../scope/_services/context.ts'
 import { signChecked } from '../identity/_services/signer.ts'
 import { packFolder, packagePath, writePackage } from '../package/pack.ts'
 import { findScape, readProjectFile, writeProjectFile } from '../scape/_repo/folder.ts'
@@ -279,6 +289,89 @@ async function checkSourceTree(root: string, release: Release): Promise<void> {
     )
 }
 
+/**
+ * Loads the live grant, bounded delegate walk steps, and merged key logs for a role project
+ * (`software:<name>` or `registry:<name>`). Refuses if the live grant ended and warns under 30 days.
+ */
+async function loadRoleSigningContext(
+  env: Env,
+  rootDir: string,
+  project: Project,
+  identity: Identity,
+  explicitRoot: string | undefined,
+): Promise<{ open: Segment; steps: Step[]; logs: ReadonlyMap<string, LogState> }> {
+  const resolved = await resolveScopeBootstrap(env, project.project, project.branch, explicitRoot)
+  if (resolved === null) throw new Failure(noRootText(project.project), EXIT.unknown)
+  const ws = await loadScopeWorkspace(env, resolved.root, {
+    workspaceDir: rootDir,
+    project: project.project,
+    branch: project.branch,
+    identity,
+  })
+  for (const fork of ws.forked) env.io.err(plain(fork.reason, 2000))
+  const walk = await followScope({
+    pin: ws.pin,
+    records: ws.records,
+    heads: ws.heads,
+    logs: ws.logs,
+    project: project.project,
+    branch: project.branch,
+    follow: ws.follow,
+  })
+  if (walk.status !== 'valid') throw new Failure(plain(walk.reason, 2000), walkExit(walk.status))
+  if (walk.ended !== null) {
+    throw new Failure(SCOPE_REFUSE.chainEnded(project.project, project.branch, walk.ended))
+  }
+  const open = walk.segments.find((seg) => seg.closedBy === null)
+  if (!open) throw new Failure(SCOPE_REFUSE.alreadyEnded())
+
+  const liveExpires = segmentExpires(walk, open)
+  const nowMs = env.now().getTime()
+  const endsMs = Date.parse(liveExpires)
+  if (nowMs >= endsMs) {
+    throw new Failure(SCOPE_REFUSE.liveGrantEnded(open.live, project.project, project.branch, liveExpires))
+  }
+  if (endsMs - nowMs <= 30 * DAY_MS) {
+    env.io.err(SCOPE_WARN.grantUnder30Days(open.live, project.project, project.branch, liveExpires))
+  }
+
+  const raw = await followPolicy({
+    first: open.delegate,
+    records: ws.records,
+    logs: ws.logs,
+    project: project.project,
+    branch: project.branch,
+    follow: ws.follow,
+  })
+  if (raw.status !== 'valid') throw new Failure(plain(raw.reason, 2000), walkExit(raw.status))
+
+  const bounded: Step[] = [raw.steps[0]!]
+  for (const step of raw.steps.slice(1)) {
+    const cut = step.cut!
+    const bounds = open.rotation
+    const rawRot = step.rotation ? ws.recordsById.get(step.rotation) : undefined
+    let carries = 0
+    if (rawRot) {
+      try {
+        carries = decodeRotation(rawRot).carryDelegations.length
+      } catch {
+        carries = 1
+      }
+    }
+    const inside =
+      bounds !== null &&
+      cut.from >= open.start &&
+      step.policy.owners.every((owner) => bounds.allowedOwners.includes(owner)) &&
+      step.policy.threshold >= bounds.minThreshold &&
+      step.policy.headSigners === undefined &&
+      carries === 0
+    if (!inside) break
+    bounded.push(step)
+  }
+
+  return { open, steps: bounded, logs: ws.logs }
+}
+
 const ACCEPT_HINT = (pack: string, proof: string) =>
   `To remember it as the last release that you accepted: xpscapes verify ${pack} --proof ${proof} --accept`
 
@@ -290,34 +383,58 @@ async function signNew(args: Args, env: Env): Promise<number> {
   if (!project) throw new Failure('This Scape has no xpscapes.json. Run xpscapes new --here in its folder first.')
   const chosen = chosenKeys(args, env, identity)
   const saved = readCheckpoint(env.home, project.project, project.branch)
-  // A checkpoint of a scope stops the command here, before it writes anything.
-  const checkpoint = walkCheckpoint(saved)
-
-  // The owners are chosen before the first release. After that, each release names the same policy.
+  const isRole = roleOf(project.project) !== null
   const asksOwners = args.texts('owner').length > 0 || args.text('threshold') !== undefined
-  if (asksOwners && (saved !== undefined || hasProof(root)))
-    throw wrongUse(
-      'This project has a release already. --owner and --threshold are for the time before the first release: ' +
-        'the tool cannot change the owners of a project.',
-    )
-  const made = asksOwners || !project.policy
+
+  let checkpoint: WalkCheckpoint | undefined
+  let made = false
   let policy: OwnerPolicy
   let steps: Step[]
   let logs: ReadonlyMap<string, LogState>
   let folder: OwnersFolder | undefined
-  if (made) {
-    policy = checkPolicy(await firstPolicy(args, env, identity), me)
-    await checkpointAgrees(env.home, saved, policy, [])
-    steps = firstSteps(policy)
-    logs = (await ownerLogs(env.home, identity, policy)).states
-  } else {
-    projectPolicy(project)
-    const walked = await walkOf(env, root)
-    folder = walked.folder
-    steps = walked.steps
-    // The signers are the owners of the top step.
+  let roleSegmentStart: { sequence: number; previous: string | null } | undefined
+
+  if (isRole) {
+    if (asksOwners) throw new Failure(SCOPE_REFUSE.roleProjectOwnersFromGrant())
+    const scopedSaved = scopeCheckpoint(saved)
+    const ctx = await loadRoleSigningContext(env, root, project, identity, args.text('root'))
+    steps = ctx.steps
+    logs = ctx.logs
     policy = checkPolicy(steps.at(-1)!.policy, me)
-    logs = folder.trust.logs
+    if (scopedSaved !== undefined && scopedSaved.segment === ctx.open.opener) {
+      checkpoint = { ...scopedSaved, segment: null }
+    } else {
+      if (scopedSaved !== undefined && scopedSaved.sequence >= ctx.open.start) {
+        throw new Failure(
+          `Your last accepted release (${scopedSaved.sequence}) is at or past the start (${ctx.open.start}) of the live grant ${ctx.open.opener}. ` +
+            'Run xpscapes verify --reset first.',
+        )
+      }
+      roleSegmentStart = { sequence: ctx.open.start, previous: ctx.open.after }
+    }
+  } else {
+    // A checkpoint of a scope stops a plain command here, before it writes anything.
+    checkpoint = walkCheckpoint(saved)
+    if (asksOwners && (saved !== undefined || hasProof(root)))
+      throw wrongUse(
+        'This project has a release already. --owner and --threshold are for the time before the first release: ' +
+          'the tool cannot change the owners of a project.',
+      )
+    made = asksOwners || !project.policy
+    if (made) {
+      policy = checkPolicy(await firstPolicy(args, env, identity), me)
+      await checkpointAgrees(env.home, saved, policy, [])
+      steps = firstSteps(policy)
+      logs = (await ownerLogs(env.home, identity, policy)).states
+    } else {
+      projectPolicy(project)
+      const walked = await walkOf(env, root)
+      folder = walked.folder
+      steps = walked.steps
+      // The signers are the owners of the top step.
+      policy = checkPolicy(steps.at(-1)!.policy, me)
+      logs = folder.trust.logs
+    }
   }
 
   const packed = await packFolder(root)
@@ -341,7 +458,7 @@ async function signNew(args: Args, env: Env): Promise<number> {
   }
 
   const fields = fieldsOf(steps, checkpoint)
-  const release = nextRelease({
+  const built = nextRelease({
     project: project.project,
     branch: project.branch,
     commit: source.commit,
@@ -351,6 +468,10 @@ async function signNew(args: Args, env: Env): Promise<number> {
     fields,
     signers,
   })
+  const release: Release =
+    roleSegmentStart !== undefined
+      ? { ...built, sequence: roleSegmentStart.sequence, previous: roleSegmentStart.previous }
+      : built
   const bytes = encodeRelease(release)
   if (bytes.byteLength > MAX_RELEASE_BYTES) throw new Failure('The release record is too large.')
   const id = await recordId('stmt1', bytes)
@@ -463,10 +584,28 @@ async function countersign(args: Args, env: Env): Promise<number> {
   const root = findScape(resolve(env.cwd, args.positionals[0] ?? '.'))
   const project = readProjectFile(root)
   if (!project) throw new Failure('Run this command in your copy of the project: the folder with xpscapes.json.')
-  projectPolicy(project)
-  const { folder, steps } = await walkOf(env, root)
-  // An owner of the top step approves. The check below applies the step of the release.
-  checkPolicy(steps.at(-1)!.policy, me)
+  const isRole = roleOf(project.project) !== null
+  let steps: Step[]
+  let states: ReadonlyMap<string, LogState>
+  let saved = readCheckpoint(env.home, project.project, project.branch)
+  let checkpoint: WalkCheckpoint | undefined
+  if (isRole) {
+    const ctx = await loadRoleSigningContext(env, root, project, identity, args.text('root'))
+    steps = ctx.steps
+    states = ctx.logs
+    checkPolicy(steps.at(-1)!.policy, me)
+    const scopedSaved = scopeCheckpoint(saved)
+    checkpoint = scopedSaved && scopedSaved.segment === ctx.open.opener ? { ...scopedSaved, segment: null } : undefined
+  } else {
+    projectPolicy(project)
+    const walked = await walkOf(env, root)
+    steps = walked.steps
+    states = walked.folder.trust.logs
+    saved = walked.folder.checkpoint
+    checkpoint = walkCheckpoint(saved)
+    // An owner of the top step approves. The check below applies the step of the release.
+    checkPolicy(steps.at(-1)!.policy, me)
+  }
   const chosen = chosenKeys(args, env, identity)
 
   const proofFile = resolve(env.cwd, proofPath)
@@ -484,9 +623,6 @@ async function countersign(args: Args, env: Env): Promise<number> {
   }
 
   // Verify before parse: read the record only after a good signature of an owner that this person knows.
-  const states = folder.trust.logs
-  const saved = folder.checkpoint
-  const checkpoint = walkCheckpoint(saved)
   const plainOptions = { logs: states, steps, ...(checkpoint ? { checkpoint } : {}), expected: { manifest } }
   // The releases after this one in the folder of the proof: a removal of a device that keeps a later release
   // keeps this one too, and a later release can make a second owner of a shared device key complete. The rule of
@@ -618,6 +754,7 @@ export const run: Command = async (argv, env) => {
       key: { type: 'string', multiple: true },
       proof: { type: 'string' },
       package: { type: 'string' },
+      root: { type: 'string' },
       'allow-dirty': { type: 'boolean' },
       'allow-faults': { type: 'boolean' },
       'allow-unlisted': { type: 'boolean' },

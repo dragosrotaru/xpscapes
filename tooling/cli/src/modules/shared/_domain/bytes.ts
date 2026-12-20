@@ -3,10 +3,15 @@ import { createHash } from 'node:crypto'
 export type Bytes = Uint8Array<ArrayBuffer>
 
 const encoder = new TextEncoder()
-const decoder = new TextDecoder('utf-8', { fatal: true })
+const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 export function utf8(value: string): Bytes {
   return encoder.encode(value)
+}
+
+/** Exact UTF-8 byte length of a string. */
+export function utf8Bytes(value: string): number {
+  return Buffer.byteLength(value, 'utf8')
 }
 
 /** Reads UTF-8 and refuses bytes that are not UTF-8. */

@@ -14,6 +14,7 @@ import { readIdentityFacts } from './_services/identity.ts'
 import { readOwnersFacts } from './_services/owners.ts'
 import { probeHost } from './_services/probe.ts'
 import { locateScape, readScapeFacts } from './_services/scape.ts'
+import { readScopeDoctorChecks } from './_services/scope.ts'
 
 const USAGE = `xpscapes doctor [folder] [--strict] [--json]
 
@@ -53,6 +54,7 @@ export async function doctor(
     }
     checks.push(...scapeChecks(facts ? { value: facts } : (root as { fault: string }), person))
   }
+  checks.push(...(await readScopeDoctorChecks(env, root !== undefined && 'value' in root ? root.value : undefined)))
   const summary = summarize(checks)
   report(env.io, args.flag('json'), summary, lines(summary))
   return exitCode(summary, args.flag('strict'))

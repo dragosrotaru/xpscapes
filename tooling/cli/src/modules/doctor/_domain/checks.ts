@@ -8,6 +8,7 @@ import {
   inspect,
   parseVersion,
   playerProfile,
+  roleOf,
   type Header,
   type HostProbe,
 } from '../../../deps.ts'
@@ -470,7 +471,9 @@ export function scapeChecks(facts: Read<ScapeFacts>, person?: string): Check[] {
           'project',
           'xpscapes.json',
           'ok',
-          `${project}, branch ${branch}. The first xpscapes sign writes the owners.`,
+          roleOf(project) !== null
+            ? `${project}, branch ${branch}. Role project: owners come from its grant.`
+            : `${project}, branch ${branch}. The first xpscapes sign writes the owners.`,
         ),
       )
     else if (policyId(scape.project.value.policy!) !== policy.id)

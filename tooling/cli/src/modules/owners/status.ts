@@ -1,4 +1,15 @@
-import { approvedBy, policyStep, type Need, type Step } from '../../deps.ts'
+import { existsSync } from 'node:fs'
+import { approvedBy, delegateTeam, followScope, policyStep, type ScopeNeed, type Step } from '../../deps.ts'
+import { anchoredFile } from '../identity/_repo/home.ts'
+import { segmentExpires } from '../scope/_domain/carry.ts'
+import { evaluateScopeWarnings, type ScopeWarning } from '../scope/_domain/warnings.ts'
+import { discoverScopes } from '../scope/_repo/store.ts'
+import {
+  loadScopeWorkspace,
+  localKeyLines,
+  newestCoveringHeadExpires,
+  personDeviceMap,
+} from '../scope/_services/context.ts'
 import { readArgs } from '../shared/args.ts'
 import type { Command } from '../shared/_domain/env.ts'
 import { EXIT } from '../shared/_domain/failure.ts'
@@ -62,10 +73,13 @@ export async function rivalLines(folder: OwnersFolder, id: string, path: readonl
 }
 
 /** A need of the walk in plain words, with a command at its end. */
-function needText(need: Need, name: (id: string) => string): string {
+function needText(need: ScopeNeed, name: (id: string) => string): string {
   if (need.kind === 'keylog')
     return `The key log of ${name(need.person)}${need.after ? `, newer than ${need.after}` : ''}. Run git pull in the Scape folder, or xpscapes contact add <file>.`
   if (need.kind === 'record') return `The record ${need.id}. Run git pull in the Scape folder.`
+  if (need.kind === 'head')
+    return `A fresh scope head of ${need.root.project} ${need.root.branch}. Run xpscapes scope head.`
+  if (need.kind === 'grant') return `A grant of ${need.project} ${need.branch}. Run xpscapes scope fetch.`
   return `The change of owners to version ${need.version}. Run git pull in the Scape folder.`
 }
 
@@ -180,6 +194,68 @@ export const status: Command = async (argv, env) => {
     steps.some((step) => step.warnings.some((warning) => warning.includes(`You follow ${id} `)))
   const follow = folder.trust.follow.map((id) => ({ id, used: used(id) }))
   for (const item of follow) lines.push(`  You follow ${item.id}: ${item.used ? 'followed' : 'not used'}.`)
+
+  // Scope warnings when viewing a root place (60d/30d grant, 7d head, head signer in delegate, head key separation).
+  const scopeWarnings: ScopeWarning[] = []
+  if (folder.rootBootstrap !== undefined && top) {
+    const ws = await loadScopeWorkspace(env, folder.rootBootstrap, {
+      ...(folder.root ? { workspaceDir: folder.root } : {}),
+      ...(folder.identity ? { identity: folder.identity } : {}),
+    })
+    const localKeys = localKeyLines(folder.identity)
+    const devices = personDeviceMap(ws.logs)
+    const hasRootApprovals = existsSync(anchoredFile(env.home, ws.rootRef.project, ws.rootRef.branch))
+    const scopes = discoverScopes(ws.records, ws.rootRef)
+    for (const sc of scopes) {
+      const sw = await followScope({
+        pin: ws.pin,
+        records: ws.records,
+        heads: ws.heads,
+        logs: ws.logs,
+        project: sc.project,
+        branch: sc.branch,
+        follow: ws.follow,
+      })
+      if (sw.status !== 'valid') continue
+      const openSeg = sw.segments.find((s) => s.closedBy === null)
+      const newestHeadExpires = await newestCoveringHeadExpires(sw, ws.logs)
+      const team = openSeg ? delegateTeam(openSeg) : []
+      scopeWarnings.push(
+        ...evaluateScopeWarnings({
+          project: sc.project,
+          branch: sc.branch,
+          now: env.now(),
+          rootOwners: top.policy.owners,
+          headSigners: top.policy.headSigners?.owners ?? [],
+          delegateTeam: team,
+          liveGrant: openSeg ? { id: openSeg.live, expires: segmentExpires(sw, openSeg) } : null,
+          newestHeadExpires,
+          localKeyLines: localKeys,
+          personDevices: devices,
+          ...(folder.identity ? { localPerson: folder.identity.config.person } : {}),
+          hasLocalRootApprovals: hasRootApprovals,
+        }),
+      )
+    }
+    if (!scopes.length) {
+      scopeWarnings.push(
+        ...evaluateScopeWarnings({
+          project: folder.project,
+          branch: folder.branch,
+          now: env.now(),
+          rootOwners: top.policy.owners,
+          headSigners: top.policy.headSigners?.owners ?? [],
+          delegateTeam: [],
+          localKeyLines: localKeys,
+          personDevices: devices,
+          ...(folder.identity ? { localPerson: folder.identity.config.person } : {}),
+          hasLocalRootApprovals: hasRootApprovals,
+        }),
+      )
+    }
+    for (const w of scopeWarnings) lines.push(`  Warning: ${w.detail}`)
+  }
+
   lines.push(next)
   report(
     env.io,
@@ -206,6 +282,7 @@ export const status: Command = async (argv, env) => {
       changesIgnored: folder.trust.changesIgnored,
       logsIgnored: folder.trust.logsIgnored,
       stale,
+      ...(scopeWarnings.length ? { scopeWarnings } : {}),
       next,
     },
     lines,

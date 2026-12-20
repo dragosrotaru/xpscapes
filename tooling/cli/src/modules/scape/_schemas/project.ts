@@ -5,6 +5,9 @@ import {
   policyOrder,
   policyProblem,
   policyRecord,
+  readerOf,
+  roleNameText,
+  roleOf,
   type OwnerPolicy,
 } from '../../../deps.ts'
 import { sha256Hex } from '../../shared/_domain/bytes.ts'
@@ -138,9 +141,13 @@ export function readProject(input: unknown): Project {
   // A program that writes a later policy here must not change the owners: each reader walks from this policy.
   if (p.policy !== null && typeof p.policy === 'object' && Object.hasOwn(p.policy, 'version'))
     throw Error(FIRST_POLICY_ONLY)
+  const project = matching(p.project, 'project', ID)
+  if (readerOf(project) === 'bad') throw Error(roleNameText(project))
+  if (roleOf(project) !== null && p.policy !== undefined)
+    throw Error('A role project has no policy in xpscapes.json. Its owners come from its grant.')
   return {
     v: 1,
-    project: matching(p.project, 'project', ID),
+    project,
     branch: matching(p.branch, 'branch', ID),
     repo: matching(p.repo, 'repo', REPO, 100),
     ...(p.policy === undefined ? {} : { policy: readPolicy(p.policy) }),

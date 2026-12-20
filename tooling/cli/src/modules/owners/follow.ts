@@ -1,7 +1,7 @@
 import { resolve } from 'node:path'
 import { MAX_PROOF, MAX_VERSION } from '../../deps.ts'
 import { readFollow, writeFollow } from '../identity/_repo/home.ts'
-import { trustFromJson } from '../release/_schemas/proof.ts'
+import { plainTrustFromJson } from '../release/_schemas/proof.ts'
 import { readArgs, wholeNumber } from '../shared/args.ts'
 import type { Command } from '../shared/_domain/env.ts'
 import { EXIT, Failure, reason, wrongUse } from '../shared/_domain/failure.ts'
@@ -36,7 +36,7 @@ async function readTrust(path: string) {
     throw error
   }
   try {
-    return await trustFromJson(text)
+    return await plainTrustFromJson(text)
   } catch (error) {
     throw new Failure(`The trust file ${plain(path)} cannot be read: ${plain(reason(error))}`)
   }

@@ -1,19 +1,24 @@
 import { resolve } from 'node:path'
 import {
   MAX_LOG_ENTRIES,
+  MAX_TRUST_CHANGES,
   anchorItems,
   anchoredAt,
   approvedBy,
   checkRotation,
   encodeEntry,
+  followScope,
   policyStep,
   recordId,
+  scopeSlot,
   slotOf,
   type Anchor,
   type LogState,
   type OwnerPolicy,
   type PolicyResolve,
   type PolicyRotation,
+  type ScopeGrant,
+  type ScopeRevoke,
   type Step,
 } from '../../deps.ts'
 import { anchorEntry } from '../identity/_domain/entry.ts'
@@ -22,6 +27,19 @@ import { saveKeyLog } from '../identity/_repo/home.ts'
 import { logFromJson, logToJson } from '../identity/_schemas/keylog.ts'
 import { readRecoveryArgs } from '../identity/_services/key-args.ts'
 import { send, signEntry, type Sent } from '../identity/rotate.ts'
+import { nodeClient } from '../publish/_services/node.ts'
+import { policyId } from '../scape/_schemas/project.ts'
+import {
+  carriedTipIntoVersion,
+  isRenewalGrant,
+  latestEntryRemovedDevice,
+  scopeKey,
+  validateCarryItem,
+} from '../scope/_domain/carry.ts'
+import { SCOPE_REFUSE } from '../scope/_domain/refusals.ts'
+import { publishToChannel, resolveChannelPath } from '../scope/_repo/channel.ts'
+import { discoverScopes, readScopeRecords, writeScopeFile, writeScopeRecords } from '../scope/_repo/store.ts'
+import { loadScopeWorkspace } from '../scope/_services/context.ts'
 import { readArgs } from '../shared/args.ts'
 import type { Command } from '../shared/_domain/env.ts'
 import { EXIT, Failure, reason, wrongUse } from '../shared/_domain/failure.ts'
@@ -30,67 +48,60 @@ import { report } from '../shared/_services/io.ts'
 import { APPROVED_ALREADY, REFUSE, approveEnd, changeBlock, resolveBlock, type ResolveRole } from './_domain/plan.ts'
 import { addAnchored } from './_repo/anchored.ts'
 import { writeOwnersFile } from './_repo/history.ts'
+import { ownersFileToJson, type OwnersFile } from './_schemas/owners-file.ts'
 import {
   contextOf,
   fileOrId,
   hold,
+  joinedOwners,
   nodesOf,
   openFolder,
-  joinedOwners,
   otherInSlot,
   ownHeadCheck,
   pathOf,
   policyOf,
-  readGiven,
+  readAnyGiven,
   refuse,
   tipCheck,
   walkExit,
+  warnForked,
   withGiven,
   withLog,
-  type Given,
+  type GivenAny,
   type OwnersFolder,
-  warnForked,
 } from './_services/folder.ts'
 
 export const APPROVE_USAGE = `xpscapes owners approve <file>... --with <recovery key> [--recovery <public key file>]...
-                        [--node <address>]... [--offline] [--dry-run] [--json]
+                        [--root <file>] [--channel <path>] [--node <address>]... [--offline] [--dry-run] [--json]
 
-You are an owner of the policy before a change of owners. Approve the change (or a resolve record): your
-recovery key signs ONE new entry of your key log that anchors each record of the files. Your devices do not
-change. The command writes the entry, your key log into each file, and sends your key log to your nodes.
-An owner of the next policy of a change that a resolve record keeps or drops also approves that resolve record.
+You are an owner of the policy before a change of owners (or a root owner approving scope grants and revokes).
+Approve up to 64 records in ONE new entry of your key log signed by your recovery key. Your devices do not
+change. The command writes the entry, writes your key log into each file, pushes to the root-acts channel
+when configured, and sends your key log and scope records to your nodes.
 
   --with <file>          The recovery key that the last entry of your key log named. It signs the entry.
   --recovery <file>      The PUBLIC key of a new recovery key for the entry after this one. Without it, the
                          entry names the same recovery key again. You can give more than one.
-  --node <address>       A node to compare and to send your key log to, with the nodes of your identity.
-  --offline              Ask no node and send to no node.
+  --root <file>          Path to root.json when approving records on a root place.
+  --channel <path>       Path to the root-acts Git repository to commit and push approved records to.
+  --node <address>       A node to compare and send your key log and scope records to.
+  --offline              Ask no node, push to no channel, and send to no node.
   --dry-run              Show what you approve. Sign nothing and write nothing.
 
-Your first approval for a version counts, and only that one. To approve another change for that version,
-drop the first one with a resolve record first (xpscapes owners drop).`
+Your first approval at a position counts, and only that one.`
 
-/**
- * The reason of check 11 of `checkRotation` (docs/packages/protocol/policy-change.md): each other check of the change
- * passed.
- */
 const SHORT = /^\d+ of \d+ owners of the policy before approved the change in their key logs\./
-
-/** One entry with at most 64 anchors; the log keeps two entries to replace a lost device. */
 const FULL_AT = MAX_LOG_ENTRIES - 2
+const MAX_BATCH = 64
 
-type Item = { g: Given; record: PolicyRotation | PolicyResolve; slot: string }
+type AnyRecord = PolicyRotation | PolicyResolve | ScopeGrant | ScopeRevoke
+type Item = { g: GivenAny; record: AnyRecord; slot: string }
 
-/** A log with one more entry that is not signed: the walk reads anchors, never signatures. */
 async function withEntry(state: LogState, entry: Awaited<ReturnType<typeof anchorEntry>>): Promise<LogState> {
   const id = await recordId('keylog1', encodeEntry(entry))
   return { person: state.person, head: id, entries: [...state.entries, { id, entry }] }
 }
 
-/**
- * The owners of `policy` whose log anchors the resolve with its slot, and the others. The rule of step 4 of
- * `checkResolve`: an anchor counts with the slot of the record. Work: one look at each anchor of each owner.
- */
 function anchorsOf(
   logs: ReadonlyMap<string, LogState>,
   policy: { owners: readonly string[] },
@@ -107,16 +118,9 @@ function anchorsOf(
   return { yes, no }
 }
 
-/**
- * The role in which `me` approves the resolve `r` after the step `top`, or nothing. The groups of step 4 of
- * `checkResolve` and of the exception of rule L2: (a) the owners of the policy before, (b) the owners of the next
- * policy of the kept change, (c) the owners of the next policy of each change that the resolve excludes ('The resolve
- * record `policy-resolve`') and that the folder holds, valid or not. Work: at most 64 held changes of 16 owners.
- */
 function resolveRole(folder: OwnersFolder, top: Step, r: PolicyResolve, me: string): ResolveRole | undefined {
   if (top.policy.owners.includes(me)) return { as: 'before' }
   if (r.keep !== null && folder.changes.get(r.keep)?.next.owners.includes(me)) return { as: 'kept', id: r.keep }
-  // EXCLUDED (the resolve record): with `keep`, each other held change of its version after its policy, and `drop`.
   const others =
     r.keep === null
       ? []
@@ -128,14 +132,6 @@ function resolveRole(folder: OwnersFolder, top: Step, r: PolicyResolve, me: stri
   return undefined
 }
 
-/**
- * Why the approval of this person of `change` would not count (L2), as a refusal of `approve`. `logs` holds the
- * own log with the new entry. A resolve that the person anchored after the first approval, and that drops it,
- * excuses it only when it reaches its threshold in each group that the exception of rule L2 names: the
- * owners of the policy before, of the kept change, and of the next policy of each change that it drops (held or
- * not, valid or not). The refusal names the first group that is short, with the owners who must still approve.
- * Work: the items of the log (at most 128 x 64), and for each resolve at most 18 groups of 16 owners.
- */
 async function notCounted(
   folder: OwnersFolder,
   top: Step,
@@ -174,6 +170,36 @@ async function notCounted(
   return new Failure(r.text, r.exit)
 }
 
+function scopeRecordLines(record: ScopeGrant | ScopeRevoke, id: string): string[] {
+  if (record.kind === 'scope-grant') {
+    const cutText =
+      record.validThrough === null ? 'none' : `release ${record.validThrough.sequence} (${record.validThrough.id})`
+    const boundsText =
+      record.rotation === null
+        ? 'none (delegate cannot rotate)'
+        : `min threshold ${record.rotation.minThreshold}, ${record.rotation.allowedOwners.length} allowed owner(s)`
+    return [
+      `Scope grant ${id}`,
+      `  Scope      ${plain(record.project)} ${plain(record.branch)} (root version ${record.rootVersion})`,
+      `  Previous   ${record.previous ?? 'none'}`,
+      `  Delegate   ${policyId(record.delegate)} (${record.delegate.threshold} of ${record.delegate.owners.length} owners)`,
+      `  Bounds     ${boundsText}`,
+      `  Cut        ${cutText}`,
+      `  Expires    ${record.expires}`,
+    ]
+  }
+  const cutText =
+    record.validThrough === null
+      ? 'none (keep no release of the ended grant)'
+      : `release ${record.validThrough.sequence} (${record.validThrough.id})`
+  return [
+    `Scope revoke ${id}`,
+    `  Scope      ${plain(record.project)} ${plain(record.branch)} (root version ${record.rootVersion})`,
+    `  Previous   ${record.previous}`,
+    `  Cut        ${cutText}`,
+  ]
+}
+
 export const approve: Command = async (argv, env) => {
   const args = readArgs(
     argv,
@@ -182,53 +208,80 @@ export const approve: Command = async (argv, env) => {
     {
       with: { type: 'string' },
       recovery: { type: 'string', multiple: true },
+      root: { type: 'string' },
+      channel: { type: 'string' },
       node: { type: 'string', multiple: true },
       offline: { type: 'boolean' },
       'dry-run': { type: 'boolean' },
     },
-    { min: 1, max: 64 },
+    { min: 1, max: 1024 },
   )
   if (!args) return EXIT.ok
+  if (args.positionals.length > MAX_BATCH) throw new Failure(SCOPE_REFUSE.tooManyInEntry())
+
   const withPath = args.text('with')
   if (!withPath) throw wrongUse('Give the recovery key that signs the entry with --with <file>.\n\n' + APPROVE_USAGE)
-  const opened = await openFolder(env, true)
+  const explicitRoot = args.text('root')
+  const opened = await openFolder(env, true, undefined, explicitRoot)
   const identity = opened.identity!
   const me = identity.config.person
   const nodes = nodesOf(identity, args)
 
-  // The files: Git conflict marks, the form, the project and the branch. Each record once.
-  const given: Given[] = []
+  // Read each named owners file or scope record file; deduplicate by record ID.
+  const given: GivenAny[] = []
   for (const arg of args.positionals) {
-    const g = await readGiven(env, opened, arg)
+    const g = await readAnyGiven(env, opened, arg)
     if (!given.some((item) => item.id === g.id)) given.push(g)
   }
-  // A file outside releases/ OFFERS its key logs and its record for this run.
-  const folder = await withGiven(env, opened, given)
+  if (given.length > MAX_BATCH) throw new Failure(SCOPE_REFUSE.tooManyInEntry())
+
+  const folder = await withGiven(env, opened, given, explicitRoot)
   warnForked(env, folder)
   hold(folder, given)
+
   const records: Item[] = await Promise.all(
-    given.map(async (g) => ({ g, record: g.decoded.record, slot: await slotOf(g.decoded.record) })),
+    given.map(async (g) => {
+      const record = g.decoded.record
+      const slot =
+        record.kind === 'scope-grant' || record.kind === 'scope-revoke' ? await scopeSlot(record) : await slotOf(record)
+      return { g, record, slot }
+    }),
   )
+
+  const hasScopeRecords = records.some(({ record }) => record.kind === 'scope-grant' || record.kind === 'scope-revoke')
+  const isRootPlace = folder.rootBootstrap !== undefined || hasScopeRecords
 
   // Crash repair: each record is anchored already. No touch; the files get the log again.
   const fresh = records.filter(({ g }) => anchoredAt(identity.state, g.id) < 0)
-  const writeFiles = async (log: typeof identity.log) => {
+  const writeFiles = async (log: typeof identity.log): Promise<{ names: string[]; payloads: OwnersFile[] }> => {
     const names: string[] = []
-    for (const { g } of records)
-      names.push(await writeOwnersFile(folder.root!, { record: g.bytes, logs: await withLog(g.logs, me, log) }, false))
-    return names
+    const payloads: OwnersFile[] = []
+    for (const { g, record } of records) {
+      const payload: OwnersFile = { record: g.bytes, logs: await withLog(g.logs, me, log) }
+      payloads.push(payload)
+      if (record.kind === 'scope-grant' || record.kind === 'scope-revoke') {
+        names.push(await writeScopeFile(folder.root!, payload, false))
+      } else {
+        names.push(await writeOwnersFile(folder.root!, payload, false))
+      }
+    }
+    return { names, payloads }
   }
-  const remember = () =>
-    addAnchored(
-      env.home,
-      folder.project,
-      folder.branch,
-      records.map(({ g, record }) => ({
-        kind: record.kind === 'policy-rotate' ? 'change' : 'resolve',
-        version: record.version,
-        id: g.id,
-      })),
+  const remember = () => {
+    const droppable = records.flatMap(({ g, record }) =>
+      record.kind === 'policy-rotate' || record.kind === 'policy-resolve'
+        ? [
+            {
+              kind: (record.kind === 'policy-rotate' ? 'change' : 'resolve') as 'change' | 'resolve',
+              version: record.version,
+              id: g.id,
+            },
+          ]
+        : [],
     )
+    if (droppable.length) addAnchored(env.home, folder.project, folder.branch, droppable)
+  }
+
   if (!fresh.length) {
     if (args.flag('dry-run')) {
       report(env.io, args.flag('json'), { approved: true, signatures: 0, dryRun: true }, [
@@ -237,7 +290,7 @@ export const approve: Command = async (argv, env) => {
       ])
       return EXIT.ok
     }
-    const names = await writeFiles(identity.log)
+    const { names } = await writeFiles(identity.log)
     remember()
     report(env.io, args.flag('json'), { approved: true, signatures: 0, files: names.map((n) => `releases/${n}`) }, [
       APPROVED_ALREADY,
@@ -253,43 +306,140 @@ export const approve: Command = async (argv, env) => {
   if (!path) throw new Failure('The walk of the owners has no answer. Run xpscapes owners status.')
   const top = path.steps.at(-1)!
 
-  // L2: a change of a slot where your first approval is a change in force.
-  for (const { g, record } of fresh) {
-    if (record.kind !== 'policy-rotate') continue
-    const other = await otherInSlot(identity.state, g.id, record)
-    const inForce = other && path.steps.find((step) => step.rotation === other.id)
-    if (inForce) refuse(REFUSE.inForce(other.id, inForce.version))
-  }
-  for (const { record } of fresh) {
-    const after =
-      record.version === top.version + 1 &&
-      record.previousPolicy === top.policy.id &&
-      (record.kind === 'policy-resolve' || record.previousRotation === top.rotation)
-    if (!after) refuse(REFUSE.notAfterTop())
-  }
-  // A change: only the owners of the top step approve it. A resolve: also the owners that a change that it keeps
-  // or drops names (step 4 of `checkResolve` and the exception of rule L2).
+  // Validate position and role for every fresh record.
   const roles = new Map<string, ResolveRole>()
-  for (const { g, record } of fresh) {
+  for (const { g, record, slot } of fresh) {
     if (record.kind === 'policy-rotate') {
+      const other = await otherInSlot(identity.state, g.id, record)
+      const inForce = other && path.steps.find((step) => step.rotation === other.id)
+      if (inForce) refuse(REFUSE.inForce(other.id, inForce.version))
+      const after =
+        record.version === top.version + 1 &&
+        record.previousPolicy === top.policy.id &&
+        record.previousRotation === top.rotation
+      if (!after) refuse(REFUSE.notAfterTop())
       if (!top.policy.owners.includes(me)) refuse(REFUSE.notBeforeOwner())
-      continue
+    } else if (record.kind === 'policy-resolve') {
+      const after = record.version === top.version + 1 && record.previousPolicy === top.policy.id
+      if (!after) refuse(REFUSE.notAfterTop())
+      const role = resolveRole(folder, top, record, me)
+      if (!role) refuse(REFUSE.notResolveOwner())
+      roles.set(g.id, role)
+    } else {
+      // scope-grant or scope-revoke
+      if (!top.policy.owners.includes(me)) refuse(REFUSE.notBeforeOwner())
+      if (record.rootVersion !== top.version) refuse(REFUSE.notAfterTop())
+      const existingInSlot = anchorItems(identity.state).find((item) => item.slot === slot && item.id !== g.id)
+      if (existingInSlot) throw new Failure(SCOPE_REFUSE.duplicateSlot())
     }
-    const role = resolveRole(folder, top, record, me)
-    if (!role) refuse(REFUSE.notResolveOwner())
-    roles.set(g.id, role)
   }
+
   if (identity.state.entries.length >= FULL_AT) refuse(REFUSE.logFull(identity.state.entries.length))
-  // The OWN-HEAD CHECK comes before each rule that reads the own log: a fork of the log changes what counts.
   const others = top.policy.owners.some((owner) => owner !== me)
   await ownHeadCheck(env, folder, identity.state, nodes, others)
-  // Two changes of one slot in one entry: neither counts.
-  const slots = new Map<string, number>()
-  for (const { record, slot } of fresh) if (record.kind === 'policy-rotate') slots.set(slot, (slots.get(slot) ?? 0) + 1)
-  for (const { record, slot } of fresh)
-    if (record.kind === 'policy-rotate' && slots.get(slot)! > 1) refuse(REFUSE.twoInBatch(record.version))
 
-  // Each new owner joined with a device of each suite.
+  // Duplicate slots inside one batch.
+  const rotationSlots = new Map<string, number>()
+  const scopeSlots = new Map<string, number>()
+  for (const { record, slot } of fresh) {
+    if (record.kind === 'policy-rotate') rotationSlots.set(slot, (rotationSlots.get(slot) ?? 0) + 1)
+    if (record.kind === 'scope-grant' || record.kind === 'scope-revoke')
+      scopeSlots.set(slot, (scopeSlots.get(slot) ?? 0) + 1)
+  }
+  for (const { record, slot } of fresh) {
+    if (record.kind === 'policy-rotate' && rotationSlots.get(slot)! > 1) refuse(REFUSE.twoInBatch(record.version))
+    if ((record.kind === 'scope-grant' || record.kind === 'scope-revoke') && scopeSlots.get(slot)! > 1) {
+      throw new Failure(SCOPE_REFUSE.duplicateSlot())
+    }
+  }
+
+  // Root-specific checks: headSigners, carryDelegations validation, and renewal-after-device-removal guard.
+  const scopeWs = folder.rootBootstrap
+    ? await loadScopeWorkspace(env, folder.rootBootstrap, {
+        ...(folder.root ? { workspaceDir: folder.root } : {}),
+        identity,
+        extraRecords: fresh.map(({ g }) => g.bytes),
+      })
+    : undefined
+
+  for (const { record } of fresh) {
+    if (
+      record.kind === 'policy-rotate' &&
+      (folder.rootBootstrap !== undefined || top.policy.headSigners !== undefined)
+    ) {
+      if (!record.next.headSigners) throw new Failure(SCOPE_REFUSE.missingHeadSigners())
+      if (scopeWs) {
+        const carriedKeys = new Set(record.carryDelegations.map((c) => scopeKey(c.project, c.branch)))
+        for (const item of record.carryDelegations) {
+          const sw = await followScope({
+            pin: scopeWs.pin,
+            records: scopeWs.records,
+            heads: scopeWs.heads,
+            logs: scopeWs.logs,
+            project: item.project,
+            branch: item.branch,
+            follow: scopeWs.follow,
+          })
+          if (sw.status !== 'valid') {
+            throw new Failure(
+              `Cannot check carried scope ${plain(item.project)} ${plain(item.branch)}: ${plain(sw.reason, 400)}`,
+              sw.status === 'cannot-verify' ? EXIT.unknown : EXIT.failed,
+            )
+          }
+          const priorTip = await carriedTipIntoVersion(path.steps, scopeWs.records, item.project, item.branch)
+          const problem = await validateCarryItem({
+            item,
+            walk: sw,
+            topVersion: top.version,
+            priorTip,
+          })
+          if (problem !== null) throw new Failure(problem)
+        }
+        // Warn clearly if any live scope is omitted (ended by this root rotation).
+        for (const scope of discoverScopes(scopeWs.records, scopeWs.rootRef)) {
+          if (carriedKeys.has(scopeKey(scope.project, scope.branch))) continue
+          const sw = await followScope({
+            pin: scopeWs.pin,
+            records: scopeWs.records,
+            heads: scopeWs.heads,
+            logs: scopeWs.logs,
+            project: scope.project,
+            branch: scope.branch,
+            follow: scopeWs.follow,
+          })
+          if (sw.status === 'valid' && sw.ended === null && sw.segments.some((s) => s.closedBy === null)) {
+            env.io.err(
+              `Warning: this root change does not carry ${plain(scope.project)} ${plain(scope.branch)} (its grant will end).`,
+            )
+          }
+        }
+      }
+    }
+    if (record.kind === 'scope-grant' && scopeWs) {
+      const sw = await followScope({
+        pin: scopeWs.pin,
+        records: scopeWs.records,
+        heads: scopeWs.heads,
+        logs: scopeWs.logs,
+        project: record.project,
+        branch: record.branch,
+        follow: scopeWs.follow,
+      })
+      if (sw.status === 'valid') {
+        const open = sw.segments.find((s) => s.closedBy === null)
+        if (isRenewalGrant(open, record, policyId(record.delegate))) {
+          for (const owner of new Set([...(open?.delegate.owners ?? []), ...record.delegate.owners])) {
+            const ownerLog = scopeWs.logs.get(owner)
+            if (ownerLog && latestEntryRemovedDevice(ownerLog)) {
+              throw new Failure(SCOPE_REFUSE.renewalAfterDeviceRemoval())
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // Check joins and validity of policy-rotate records.
   const context = contextOf(folder, top)
   for (const { g, record } of fresh) {
     if (record.kind !== 'policy-rotate') continue
@@ -301,13 +451,11 @@ export const approve: Command = async (argv, env) => {
       if (owner) refuse(REFUSE.notJoined(folder.name(owner)))
       throw new Failure(plain(check.reason, 2000))
     }
-    // Only the approvals may be missing (check 11). When this reader cannot check a join (checks 8 to 10), the
-    // change can be `invalid` for each reader that can, and an approval of it would use the slot of its version.
     if (check.status === 'cannot-verify' && !SHORT.test(check.reason))
       throw new Failure(plain(check.reason, 2000), EXIT.unknown)
   }
 
-  // The recovery key and the new entry. Nothing signs yet.
+  // Build the single key log entry anchoring all fresh records.
   const key = readKeyFile(resolve(env.cwd, withPath))
   const recovery = args.texts('recovery').length ? readRecoveryArgs(args, env.cwd, APPROVE_USAGE) : undefined
   const ever = new Set(identity.state.entries.flatMap((item) => item.entry.devices))
@@ -331,7 +479,7 @@ export const approve: Command = async (argv, env) => {
     throw new Failure(`Your key log cannot take one more entry: ${reason(error)} Nothing was signed.`)
   }
 
-  // L2: the approval of each change must count with the new entry.
+  // Simulate approval for policy-rotate records (first-item-per-slot rule).
   const simulated = new Map(folder.trust.logs)
   simulated.set(me, await withEntry(identity.state, entry))
   for (const { g, record } of fresh) {
@@ -340,7 +488,7 @@ export const approve: Command = async (argv, env) => {
     if (!counted.includes(me)) throw await notCounted(folder, top, record, g.id, identity.state, simulated)
   }
 
-  // The TIP CHECK of each change.
+  // Tip check for policy-rotate records.
   const cuts = new Map<string, { id: string; sequence: number } | null>()
   for (const { record } of fresh)
     if (record.kind === 'policy-rotate')
@@ -350,7 +498,7 @@ export const approve: Command = async (argv, env) => {
       )
   for (const after of cuts.values()) await tipCheck(env, folder, after, top, nodes, args.flag('offline'))
 
-  // The plain words before the key signs.
+  // Print every record clearly before the recovery key signs.
   for (const { g, record } of fresh) {
     if (record.kind === 'policy-rotate') {
       const step = policyStep(top.policy, record.next)
@@ -369,7 +517,7 @@ export const approve: Command = async (argv, env) => {
         warnings: step.status === 'valid' ? step.warnings : [],
       }
       for (const line of changeBlock(view, folder.name)) env.io.err(line)
-    } else {
+    } else if (record.kind === 'policy-resolve') {
       const approvers = await approvedBy(g.bytes, context)
       for (const line of resolveBlock({
         project: folder.project,
@@ -382,9 +530,12 @@ export const approve: Command = async (argv, env) => {
         role: roles.get(g.id)!,
       }))
         env.io.err(line)
+    } else {
+      for (const line of scopeRecordLines(record, g.id)) env.io.err(line)
     }
   }
   env.io.err(approveEnd(recovery !== undefined))
+
   const value = { person: me, approves: anchors.map((item) => item.id), entry: entry.seq }
   if (args.flag('dry-run')) {
     report(env.io, args.flag('json'), { ...value, dryRun: true }, [
@@ -396,10 +547,50 @@ export const approve: Command = async (argv, env) => {
   env.io.err(`The recovery key ${key.path} now signs the entry.`)
   const signed = await signEntry(env, identity, key, bytes, [])
   saveKeyLog(env.home, signed.log)
-  // The approval is made. From here on the command writes what other people read.
   remember()
-  const names = await writeFiles(signed.log)
+  const { names, payloads } = await writeFiles(signed.log)
+
+  // Keep private records.json updated for root/scope places so local commands see approved records immediately.
+  if (isRootPlace) {
+    const existing = readScopeRecords(env.home, folder.project, folder.branch)
+    const byId = new Map<string, Uint8Array>()
+    for (const raw of existing) byId.set(await recordId('stmt1', raw), raw)
+    for (const { g } of records) byId.set(g.id, g.bytes)
+    if (byId.size <= MAX_TRUST_CHANGES) {
+      writeScopeRecords(env.home, folder.project, folder.branch, [...byId.values()])
+    }
+  }
+
+  // Publish to root-acts Git channel if configured and not offline.
+  let channelPublished: { path: string; committed: boolean; pushed: boolean } | undefined
+  if (!args.flag('offline') && isRootPlace) {
+    const channelPath = resolveChannelPath(env, args.text('channel'))
+    if (channelPath !== undefined) {
+      const res = await publishToChannel(env, channelPath, {
+        ...(folder.rootBootstrap ? { root: folder.rootBootstrap.bootstrap } : {}),
+        records: payloads,
+        ownerLog: { person: me, log: signed.log },
+      })
+      channelPublished = { path: channelPath, ...res }
+    }
+  }
+
   const sent: Sent[] = args.flag('offline') ? [] : await send(env, { ...identity, ...signed }, nodes)
+  const scopeSent: { node: string; status: 'stored' | 'failed'; error?: string }[] = []
+  if (!args.flag('offline') && isRootPlace && nodes.length) {
+    for (const node of nodes) {
+      const client = nodeClient(env.fetch, node)
+      try {
+        for (const payload of payloads) await client.postScope(ownersFileToJson(payload))
+        scopeSent.push({ node, status: 'stored' })
+      } catch (error) {
+        const msg = plain(reason(error), 400)
+        scopeSent.push({ node, status: 'failed', error: msg })
+        env.io.err(`Warning: could not send scope record to ${node}: ${msg}`)
+      }
+    }
+  }
+
   if (args.flag('offline')) env.io.err('No node got the key log. Send it with xpscapes rotate --send.')
   const policies: OwnerPolicy[] = fresh.flatMap(({ record }) =>
     record.kind === 'policy-rotate' ? [policyOf(record)] : [],
@@ -407,10 +598,23 @@ export const approve: Command = async (argv, env) => {
   report(
     env.io,
     args.flag('json'),
-    { ...value, head: signed.state.head, files: names.map((n) => `releases/${n}`), sent },
+    {
+      ...value,
+      head: signed.state.head,
+      files: names.map((n) => `releases/${n}`),
+      sent,
+      ...(scopeSent.length ? { scopeSent } : {}),
+      ...(channelPublished ? { channel: channelPublished } : {}),
+    },
     [
       `Your key log has ${signed.state.entries.length} entries now. Head ${signed.state.head}`,
       ...names.map((n) => `Wrote releases/${n}`),
+      ...(channelPublished
+        ? [
+            `Published to root-acts channel ${plain(channelPublished.path)}` +
+              (channelPublished.pushed ? ' (pushed to origin).' : '.'),
+          ]
+        : []),
       ...(policies.length ? ['Commit the files, or send them to the other owners. See xpscapes owners status.'] : []),
     ],
   )

@@ -4,15 +4,28 @@ import {
   approvedBy,
   decodeRotation,
   encodeRotation,
+  followScope,
   policyOrder,
   policyProblem,
   policyStep,
   recordId,
+  type Carry,
+  type HeadSigners,
   type LogState,
   type PolicyRotation,
   type Signed,
 } from '../../deps.ts'
 import { contactRecord } from '../identity/_repo/contacts.ts'
+import {
+  carriedTipIntoVersion,
+  scopeKey,
+  sortCarry,
+  validateCarryItem,
+  validateProposedCarry,
+} from '../scope/_domain/carry.ts'
+import { SCOPE_REFUSE } from '../scope/_domain/refusals.ts'
+import { discoverScopes } from '../scope/_repo/store.ts'
+import { extractPairFlag, loadScopeWorkspace, normalizeListFlags, splitListValues } from '../scope/_services/context.ts'
 import { readArgs, wholeNumber } from '../shared/args.ts'
 import type { Command } from '../shared/_domain/env.ts'
 import { EXIT, Failure, reason, wrongUse } from '../shared/_domain/failure.ts'
@@ -34,10 +47,11 @@ import {
 } from './_services/folder.ts'
 
 export const PROPOSE_USAGE = `xpscapes owners propose [--add <ID>]... [--remove <ID>]... [--threshold <n>]
+                        [--head-signers <IDs> --head-threshold <n>] [--end <project> <branch>]...
                         [--require-suite <type>]... [--no-required-suites] [--require-source-tree]
-                        [--all-must-sign] [--node <address>]... [--offline] [--dry-run] [--json]
+                        [--all-must-sign] [--root <file>] [--node <address>]... [--offline] [--dry-run] [--json]
 
-Proposes a change of owners for the branch of this Scape folder. It writes the file
+Proposes a change of owners for the branch of this Scape or root folder. It writes the file
 releases/owners-v<version>-<12 hex>.json with the change and no approval. Nothing signs. Each new owner then
 joins it (xpscapes owners join), and the owners of the policy now approve it (xpscapes owners approve).
 
@@ -45,11 +59,15 @@ joins it (xpscapes owners join), and the owners of the policy now approve it (xp
   --remove <ID>            An owner who is no longer an owner. You can give more than one.
   --threshold <n>          The number of owners who must sign each release after the change. The default
                            is the threshold now.
+  --head-signers <IDs>     On a root place: replace the head signers (keylog1: IDs, repeated or comma-separated).
+  --head-threshold <n>     On a root place: how many head signers must sign a scope head.
+  --end <project> <branch> On a root place: omit a scope from carryDelegations (ending its grants).
   --require-suite <type>   A key type that each release needs a signature of. Each owner must have a device
                            of that type.
   --no-required-suites     The policy after the change needs no key type.
   --require-source-tree    Each release must name its source tree. A change can never turn this off.
   --all-must-sign          Accept a threshold that equals the number of owners.
+  --root <file>            Path to root.json when proposing a change on a root place.
   --node <address>         A node that holds the releases of this branch, with the nodes of your identity.
   --offline                Ask no node for its last release.
   --dry-run                Show the change. Write nothing.
@@ -60,14 +78,20 @@ release must be the newest release of the folder and of each node.`
 const KNOWN = KEY_TYPES as readonly string[]
 
 export const propose: Command = async (argv, env) => {
-  const args = readArgs(argv, env.io, PROPOSE_USAGE, {
+  const { pairs: endedPairs, rest: withoutEnd } = extractPairFlag(argv, '--end')
+  const normalized = normalizeListFlags(withoutEnd, ['--head-signers'])
+  const args = readArgs(normalized, env.io, PROPOSE_USAGE, {
     add: { type: 'string', multiple: true },
     remove: { type: 'string', multiple: true },
     threshold: { type: 'string' },
+    'head-signers': { type: 'string', multiple: true },
+    'head-threshold': { type: 'string' },
+    'no-head-signers': { type: 'boolean' },
     'require-suite': { type: 'string', multiple: true },
     'no-required-suites': { type: 'boolean' },
     'require-source-tree': { type: 'boolean' },
     'all-must-sign': { type: 'boolean' },
+    root: { type: 'string' },
     node: { type: 'string', multiple: true },
     offline: { type: 'boolean' },
     'dry-run': { type: 'boolean' },
@@ -85,7 +109,12 @@ export const propose: Command = async (argv, env) => {
   if (suitesAsked.length && args.flag('no-required-suites'))
     throw wrongUse('Give --require-suite or --no-required-suites, not both.')
 
-  const folder = await openFolder(env, true)
+  const headSignersRaw = splitListValues(args.texts('head-signers'))
+  for (const id of headSignersRaw) {
+    if (!PERSON.test(id)) throw wrongUse(`${plain(id)} is not the ID of a person: keylog1: and 64 hex digits.`)
+  }
+
+  const folder = await openFolder(env, true, undefined, args.text('root'))
   warnForked(env, folder)
   const identity = folder.identity!
   const me = identity.config.person
@@ -133,6 +162,95 @@ export const propose: Command = async (argv, env) => {
   const suites = args.flag('no-required-suites')
     ? []
     : policyOrder([...new Set([...(top.policy.requiredSuites ?? []), ...suitesAsked])])
+
+  // Head signers on a root place (copied from top step unless explicitly changed).
+  // Overlap between owners and headSigners is checked by `policyProblem(next)` below.
+  const isRootPlace = folder.rootBootstrap !== undefined || top.policy.headSigners !== undefined
+  let nextHeadSigners: HeadSigners | undefined
+  if (args.flag('no-head-signers')) {
+    if (isRootPlace) throw new Failure(SCOPE_REFUSE.missingHeadSigners())
+  } else if (headSignersRaw.length > 0) {
+    const headOwners = policyOrder([...new Set(headSignersRaw)])
+    for (const signer of headOwners) {
+      if (!folder.trust.logs.has(signer) && !heads.has(signer)) {
+        const contact = await contactRecord(env.home, signer)
+        if (contact) newLogs.push(contact.log)
+      }
+    }
+    const defaultHeadThreshold =
+      top.policy.headSigners && top.policy.headSigners.threshold <= headOwners.length
+        ? top.policy.headSigners.threshold
+        : headOwners.length
+    const headThreshold =
+      wholeNumber(args.text('head-threshold'), 'head-threshold', 1, headOwners.length) ?? defaultHeadThreshold
+    nextHeadSigners = { owners: headOwners, threshold: headThreshold }
+  } else if (args.text('head-threshold') !== undefined) {
+    if (!top.policy.headSigners) throw wrongUse('--head-threshold requires --head-signers.')
+    const headOwners = [...top.policy.headSigners.owners]
+    const headThreshold = wholeNumber(args.text('head-threshold'), 'head-threshold', 1, headOwners.length)!
+    nextHeadSigners = { owners: headOwners, threshold: headThreshold }
+  } else if (top.policy.headSigners) {
+    nextHeadSigners = {
+      owners: [...top.policy.headSigners.owners],
+      threshold: top.policy.headSigners.threshold,
+    }
+  } else if (isRootPlace) {
+    throw new Failure(SCOPE_REFUSE.missingHeadSigners())
+  }
+
+  // Carry delegations for root places: auto-fill live chain tips, omitting any --end <p> <b>.
+  let carryDelegations: Carry[] = []
+  if (folder.rootBootstrap !== undefined) {
+    const ws = await loadScopeWorkspace(env, folder.rootBootstrap, {
+      ...(folder.root ? { workspaceDir: folder.root } : {}),
+      identity,
+    })
+    const endedSet = new Set(endedPairs.map((item) => scopeKey(item.project, item.branch)))
+    const liveScopes: { project: string; branch: string }[] = []
+    const builtCarry: Carry[] = []
+    for (const scope of discoverScopes(ws.records, ws.rootRef)) {
+      const sw = await followScope({
+        pin: ws.pin,
+        records: ws.records,
+        heads: ws.heads,
+        logs: ws.logs,
+        project: scope.project,
+        branch: scope.branch,
+        follow: ws.follow,
+      })
+      if (sw.status !== 'valid') {
+        throw new Failure(
+          `Cannot walk scope ${plain(scope.project)} ${plain(scope.branch)}: ${plain(sw.reason, 400)}`,
+          sw.status === 'cannot-verify' ? EXIT.unknown : EXIT.failed,
+        )
+      }
+      if (sw.ended !== null) {
+        // An ended chain is omitted from carryDelegations so a fresh grant can start after this root change.
+        continue
+      }
+      const isLive = sw.segments.some((seg) => seg.closedBy === null)
+      const tip = sw.chain.at(-1)
+      if (!isLive || tip === undefined) continue
+      liveScopes.push(scope)
+      if (endedSet.has(scopeKey(scope.project, scope.branch))) continue
+      const item: Carry = { project: scope.project, branch: scope.branch, tip }
+      const priorTip = await carriedTipIntoVersion(path.steps, ws.records, scope.project, scope.branch)
+      const problem = await validateCarryItem({
+        item,
+        walk: sw,
+        topVersion: top.version,
+        priorTip,
+      })
+      if (problem !== null) throw new Failure(problem)
+      builtCarry.push(item)
+    }
+    const missingCarry = validateProposedCarry(liveScopes, builtCarry, endedPairs)
+    if (missingCarry !== null) throw new Failure(missingCarry)
+    carryDelegations = sortCarry(builtCarry)
+  } else if (endedPairs.length > 0) {
+    throw wrongUse('--end is only for a root place with root.json.')
+  }
+
   const next: PolicyRotation['next'] = {
     owners,
     threshold,
@@ -142,8 +260,7 @@ export const propose: Command = async (argv, env) => {
     ...(top.policy.requireAttested ? { requireAttested: true } : {}),
     ...(top.policy.requireSourceTree || args.flag('require-source-tree') ? { requireSourceTree: true } : {}),
     ...(top.policy.forbidGuardians === false ? { forbidGuardians: false } : {}),
-    // The head signers of the policy before stay: a change of owners never drops them by accident.
-    ...(top.policy.headSigners ? { headSigners: top.policy.headSigners } : {}),
+    ...(nextHeadSigners ? { headSigners: nextHeadSigners } : {}),
   }
   const problem = policyProblem(next)
   if (problem !== undefined) throw new Failure(`The next policy is not valid: ${problem}`)
@@ -178,8 +295,7 @@ export const propose: Command = async (argv, env) => {
     previousPolicy: top.policy.id,
     next,
     joins: [],
-    // The scope chains that go on. The tool fills this list when it writes changes of a root place with scopes.
-    carryDelegations: [],
+    carryDelegations,
   }
   const bytes = encodeRotation(record)
   try {
@@ -211,6 +327,14 @@ export const propose: Command = async (argv, env) => {
     warnings: step.warnings,
   }
   for (const line of changeBlock(view, name)) env.io.err(line)
+  if (carryDelegations.length) {
+    env.io.err(`  Carries ${carryDelegations.length} scope(s):`)
+    for (const c of carryDelegations) env.io.err(`    ${plain(c.project)} ${plain(c.branch)} -> ${c.tip}`)
+  }
+  if (endedPairs.length) {
+    env.io.err(`  Ends ${endedPairs.length} scope(s):`)
+    for (const e of endedPairs) env.io.err(`    ${plain(e.project)} ${plain(e.branch)}`)
+  }
   const id = await recordId('stmt1', bytes)
   const value = {
     id,
@@ -218,6 +342,9 @@ export const propose: Command = async (argv, env) => {
     owners,
     threshold,
     ...(suites.length ? { requiredSuites: suites } : {}),
+    ...(nextHeadSigners ? { headSigners: nextHeadSigners } : {}),
+    ...(carryDelegations.length ? { carryDelegations } : {}),
+    ...(endedPairs.length ? { ended: endedPairs } : {}),
     cut: { effectiveAfter: record.effectiveAfter, from: record.from },
     warnings: step.warnings,
   }

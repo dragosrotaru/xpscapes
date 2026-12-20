@@ -12,6 +12,7 @@ import {
   type PolicyRotation,
   type Signed,
 } from '../../../deps.ts'
+import { utf8Bytes } from '../../shared/_domain/bytes.ts'
 import { Failure, reason } from '../../shared/_domain/failure.ts'
 import { plain } from '../../shared/_domain/plain.ts'
 import { jsonText, readText, writeNew, writeWhole } from '../../shared/_services/files.ts'
@@ -196,7 +197,7 @@ export function offeredLogs(history: History): { state: LogState; log: Signed[];
 export async function writeOwnersFile(root: string, file: OwnersFile, fresh: boolean): Promise<string> {
   const name = await ownersFileName(file.record)
   const text = jsonText(ownersFileToJson(file))
-  if (text.length > MAX_OWNERS_FILE) throw new Failure(`The owners file ${name} would be larger than 2 MiB.`)
+  if (utf8Bytes(text) > MAX_OWNERS_FILE) throw new Failure(`The owners file ${name} would be larger than 2 MiB.`)
   const folder = releasesFolder(root)
   const path = join(folder, name)
   if (fresh) {

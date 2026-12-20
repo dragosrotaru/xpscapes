@@ -1,12 +1,13 @@
 /**
- * A place under a root: this version reads its trust file and its checkpoint by their form only. Each command that
- * would give them to the plain reader stops first with one text and writes nothing.
+ * Guards between plain places and scoped places: a plain project with a root pin in a trust file,
+ * a stored checkpoint with a segment on a plain project, and a checkpoint missing required fields
+ * each stop cleanly and write nothing.
  */
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { UNDER_ROOT } from '../../deps.ts'
+import { CHECKPOINT_GRANT, noRoleText } from '../../deps.ts'
 import { start } from '../../main.ts'
 import { makeIdentity, makeScape, testEnv, type TestEnv } from '../../testing.ts'
 import { checkpointFile, readCheckpoint, type Identity } from '../identity/_repo/home.ts'
@@ -51,8 +52,8 @@ async function signed(): Promise<Signed> {
   return JSON.parse(t.takeOut()) as Signed
 }
 
-describe('a trust file under a root', () => {
-  it('stops verify and verify --accept first, with one text, and writes nothing', async () => {
+describe('a trust file with a root pin for a plain project', () => {
+  it('refuses verify and owners follow on a non-role project and writes nothing', async () => {
     const s = await signed()
     const project = readProjectFile(root)!
     const trust = join(t.dir, 'trust.json')
@@ -73,11 +74,11 @@ describe('a trust file under a root', () => {
     const before = snapshot(t.env.home, root)
     for (const more of [[], ['--accept'], ['--json']]) {
       expect(await run(t.dir, 'verify', s.package, '--proof', s.proof, '--trust', trust, ...more)).toBe(1)
-      expect(t.takeErr()).toContain(UNDER_ROOT)
+      expect(t.takeErr()).toContain(noRoleText(project.project))
       t.takeOut()
     }
     expect(await run(t.dir, 'owners', 'follow', 'stmt1:' + 'a'.repeat(64), '--trust', trust)).not.toBe(0)
-    expect(t.takeErr()).toContain(UNDER_ROOT)
+    expect(t.takeErr()).toContain(CHECKPOINT_GRANT)
     t.takeOut()
     expect(snapshot(t.env.home, root)).toEqual(before)
     expect(readCheckpoint(t.env.home, project.project, project.branch)).toBeUndefined()
@@ -87,8 +88,8 @@ describe('a trust file under a root', () => {
   })
 })
 
-describe('a stored checkpoint of a scope', () => {
-  it('stops verify, verify --accept, sign, sign --proof and publish first, with one text, and writes nothing', async () => {
+describe('a stored checkpoint of a scope on a plain project', () => {
+  it('stops verify, verify --accept, sign, sign --proof and publish with CHECKPOINT_GRANT, and writes nothing', async () => {
     const s = await signed()
     const project = readProjectFile(root)!
     const file = checkpointFile(t.env.home, project.project, project.branch)
@@ -98,7 +99,6 @@ describe('a stored checkpoint of a scope', () => {
     const stored = JSON.parse(readFileSync(file, 'utf8'))
     expect(Object.keys(stored)).toHaveLength(9)
     expect(stored.segment).toBeNull()
-    // The checkpoint as a scope writes it: the 9 fields with a segment.
     writeFileSync(file, jsonText({ ...stored, segment: 'stmt1:' + '9'.repeat(64) }))
     writeFileSync(join(root, 'content', 'tempo.pal'), '200\n')
     const before = snapshot(t.env.home, root)
@@ -114,7 +114,7 @@ describe('a stored checkpoint of a scope', () => {
       const code = await run(root, ...argv)
       const err = t.takeErr()
       t.takeOut()
-      expect(err, argv.join(' ')).toContain(UNDER_ROOT)
+      expect(err, argv.join(' ')).toContain(CHECKPOINT_GRANT)
       expect(code, argv.join(' ')).toBe(1)
     }
     expect(snapshot(t.env.home, root)).toEqual(before)
@@ -122,15 +122,14 @@ describe('a stored checkpoint of a scope', () => {
   })
 })
 
-describe('a stored checkpoint of the form before', () => {
-  it('stops each command that reads it, with the exact text, and writes nothing', async () => {
+describe('a stored checkpoint with missing fields', () => {
+  it('stops each command that reads it with the exact missing-field refusal, and writes nothing', async () => {
     const s = await signed()
     const project = readProjectFile(root)!
     const file = checkpointFile(t.env.home, project.project, project.branch)
     expect(await run(root, 'verify', s.package, '--proof', s.proof, '--accept')).toBe(0)
     t.takeOut()
     t.takeErr()
-    // The 8 fields of a checkpoint made before this change: no key segment.
     const { segment: _segment, ...before8 } = JSON.parse(readFileSync(file, 'utf8'))
     expect(Object.keys(before8)).toHaveLength(8)
     writeFileSync(file, jsonText(before8))
@@ -149,7 +148,9 @@ describe('a stored checkpoint of the form before', () => {
       const code = await run(root, ...argv)
       const err = t.takeErr()
       t.takeOut()
-      expect(err, argv.join(' ')).toContain('cannot be read: The field segment is missing.')
+      expect(err, argv.join(' ')).toContain(
+        `The file ${file} has a field that this program does not know, or lacks one.`,
+      )
       expect(code, argv.join(' ')).not.toBe(0)
     }
     expect(snapshot(t.env.home, root)).toEqual(before)

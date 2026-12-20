@@ -381,7 +381,7 @@ describe('xpscapes borrow of a signed release', () => {
     )
     const before = snapshot(host)
     expect(await run(first.file, 'control/glow', '--proof', first.proof, '--trust', trust)).toBe(1)
-    expect(errors()).toContain('This place is under a root. This version of the program cannot check it yet.')
+    expect(errors()).toContain('A checkpoint under a grant cannot become one without a grant, or the other way.')
     expect(snapshot(host)).toEqual(before)
     expect(existsSync(join(t.env.home, 'releases'))).toBe(false)
   })
@@ -405,9 +405,9 @@ describe('xpscapes borrow of a signed release', () => {
     const cases: [object, string][] = [
       [
         { ...stored, segment: 'stmt1:' + '9'.repeat(64) },
-        'This place is under a root. This version of the program cannot check it yet.',
+        'A checkpoint under a grant cannot become one without a grant, or the other way.',
       ],
-      [stored, 'The field segment is missing.'],
+      [stored, `The file ${file} has a field that this program does not know, or lacks one.`],
     ]
     for (const [content, text] of cases) {
       writeFileSync(file, JSON.stringify(content))

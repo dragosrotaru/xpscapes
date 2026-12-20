@@ -62,11 +62,13 @@ export function readLimited(path: string, limit: number, what: string): Bytes {
   }
 }
 
+const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+
 /** Reads a text file. A file that is not UTF-8 text is refused with a plain message. */
 export function readText(path: string, limit: number, what: string): string {
   const bytes = readLimited(path, limit, what)
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    return UTF8.decode(bytes)
   } catch {
     throw new Failure(`The ${what} at ${path} is not a text file.`)
   }

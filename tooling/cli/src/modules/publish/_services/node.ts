@@ -5,8 +5,11 @@ import {
   MAX_POLICY_OWNERS,
   MAX_TRUST_LOGS,
   NAME,
+  SCOPE_LIMITS,
   readBoundedBody,
-  type Need,
+  type ReleaseSignature,
+  type RootRef,
+  type ScopeNeed,
   type Signed,
 } from '../../../deps.ts'
 import type { SignedJson } from '../../identity/_schemas/keylog.ts'
@@ -16,7 +19,7 @@ import { proofFromJson, type Proof, type ProofJson } from '../../release/_schema
 import { fromBase64, type Bytes } from '../../shared/_domain/bytes.ts'
 import { Failure, reason } from '../../shared/_domain/failure.ts'
 import { hasControl } from '../../shared/_domain/plain.ts'
-import { MANIFEST, PERSON, STATEMENT } from '../../shared/_domain/shape.ts'
+import { MANIFEST, PERSON, POLICY, STATEMENT } from '../../shared/_domain/shape.ts'
 import { GIT_BRANCH, PROTOCOL } from '../_domain/request.ts'
 
 /**
@@ -117,9 +120,21 @@ export type Ticket = { upload: string; manifest: string; manifestHex: string }
 
 export type CreateRepo = { recordBytesBase64: string; signer: { key: string; keylog: string; signature: string } }
 
+/** Request body for `POST /api/v1/scope/heads`. */
+export type PostScopeHeadBody = {
+  head: { bytes: string; signatures: readonly ReleaseSignature[] }
+  records: string[]
+  logs: SignedJson[][]
+}
+
+/** Answer of `POST /api/v1/scope/heads`. */
+export type PostScopeHeadResult = { status: 'stored' } | { status: 'need'; need: ScopeNeed[]; reason: string }
+
 export type NodeClient = {
   address: string
   health(): Promise<Health>
+  /** Server clock in UTC milliseconds from `/api/v1/health` Date header or body, or undefined when absent. */
+  clock(): Promise<number | undefined>
   /** The head of the key log that the node holds for the person, or nothing when the node has no log. */
   identity(person: string): Promise<string | undefined>
   /** Sends a key log. `newer` means that the node holds a newer log or a log that conflicts with it. */
@@ -140,6 +155,18 @@ export type NodeClient = {
    * already.
    */
   postOwners(name: string, file: OwnersFileJson): Promise<'stored'>
+  /** Fetches the portable scope evidence JSON text from `GET /api/v1/scope`, or nothing on 404. */
+  getScope(query: {
+    rootProject: string
+    rootBranch: string
+    chain: string
+    project: string
+    branch: string
+  }): Promise<string | undefined>
+  /** Sends one scope or root record file (`{ record, logs }`) to `POST /api/v1/scope`. */
+  postScope(file: OwnersFileJson): Promise<'stored'>
+  /** Sends one signed scope head with supporting records and logs to `POST /api/v1/scope/heads`. */
+  postScopeHead(body: PostScopeHeadBody): Promise<PostScopeHeadResult>
   /** The proof that the node serves at an address on its origin. */
   storedProof(url: string): Promise<Proof>
   /** The first source of a shared expression, or nothing when the node has no expression with this ID. */
@@ -171,10 +198,26 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+function rootRefOf(value: unknown): RootRef | undefined {
+  if (!isObject(value)) return undefined
+  if (
+    typeof value.project !== 'string' ||
+    !value.project ||
+    value.project.length > 512 ||
+    typeof value.branch !== 'string' ||
+    !value.branch ||
+    value.branch.length > 512 ||
+    typeof value.chain !== 'string' ||
+    !POLICY.test(value.chain)
+  )
+    return undefined
+  return { project: value.project, branch: value.branch, chain: value.chain }
+}
+
 /** The needs of an answer of a node (422), in the known forms only. At most 64. */
-function needsOf(value: unknown): Need[] {
+export function needsOf(value: unknown): ScopeNeed[] {
   if (!Array.isArray(value)) return []
-  const out: Need[] = []
+  const out: ScopeNeed[] = []
   for (const item of value.slice(0, 64)) {
     if (!isObject(item)) continue
     if (item.kind === 'keylog' && typeof item.person === 'string' && PERSON.test(item.person))
@@ -187,9 +230,28 @@ function needsOf(value: unknown): Need[] {
       out.push({ kind: 'change', version: item.version as number })
     else if (item.kind === 'record' && typeof item.id === 'string' && STATEMENT.test(item.id))
       out.push({ kind: 'record', id: item.id })
+    else if (item.kind === 'head') {
+      const root = rootRefOf(item.root)
+      if (root) out.push({ kind: 'head', root })
+    } else if (item.kind === 'grant') {
+      const root = rootRefOf(item.root)
+      if (
+        root &&
+        typeof item.project === 'string' &&
+        item.project.length > 0 &&
+        item.project.length <= 512 &&
+        typeof item.branch === 'string' &&
+        item.branch.length > 0 &&
+        item.branch.length <= 512 &&
+        (item.after === null || (typeof item.after === 'string' && STATEMENT.test(item.after)))
+      )
+        out.push({ kind: 'grant', root, project: item.project, branch: item.branch, after: item.after })
+    }
   }
   return out
 }
+
+const EXACT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
 
 /**
  * The sentence for an answer that is not good: `what`, then its `error`, else its `reason` (the answers of the walk and
@@ -198,7 +260,12 @@ function needsOf(value: unknown): Need[] {
  */
 function refusal(what: string, answer: Answer): string {
   const body = isObject(answer.body) ? answer.body : {}
-  const error = typeof body.error === 'string' && body.error ? body.error : body.reason
+  const error =
+    typeof body.error === 'string' && body.error
+      ? body.error
+      : typeof body.text === 'string' && body.text
+        ? body.text
+        : body.reason
   const head = typeof error === 'string' && error ? plain(error) : `the node answers with status ${answer.status}`
   // The sentence ends before the need lines: each need line ends with its own full stop.
   return [`${what}: ${head}.`, ...needLines(needsOf(body.need), () => undefined)].join('\n')
@@ -210,7 +277,7 @@ const TOO_LARGE = 'The answer is too large.'
 function parse(bytes: Uint8Array): unknown {
   if (!bytes.byteLength) return undefined
   try {
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+    return JSON.parse(EXACT_UTF8.decode(bytes))
   } catch {
     return undefined
   }
@@ -338,7 +405,7 @@ export function nodeClient(fetch: typeof globalThis.fetch, address: string): Nod
       /** The text for a good answer over `limit`, in place of the text about the network. */
       large?: string
     } = {},
-  ): Promise<{ status: number; bytes: Bytes }> {
+  ): Promise<{ status: number; bytes: Bytes; dateHeader: string | null }> {
     const { body, timeout = TIMEOUT, limit = MAX_ANSWER, accept = 'application/json', large } = options
     const shown = url.startsWith(address) ? url.slice(address.length) : url
     const headers: Record<string, string> = { accept }
@@ -365,7 +432,11 @@ export function nodeClient(fetch: typeof globalThis.fetch, address: string): Nod
       // The shared reader of a node answer. An error body only carries a text, so it gets the limit of 1 MiB.
       const bytes = await readBoundedBody(response, good ? limit : MAX_ANSWER)
       // One buffer of its own: the package functions ask for it. The shared reader can keep spare room after the bytes.
-      return { status: response.status, bytes: bytes.byteLength === bytes.buffer.byteLength ? bytes : bytes.slice() }
+      return {
+        status: response.status,
+        bytes: bytes.byteLength === bytes.buffer.byteLength ? bytes : bytes.slice(),
+        dateHeader: response.headers.get('date'),
+      }
     } catch (error) {
       const tooLarge = error instanceof BodyTooLarge
       if (tooLarge && good && large !== undefined) throw new Failure(large)
@@ -414,6 +485,25 @@ export function nodeClient(fetch: typeof globalThis.fetch, address: string): Nod
         if (typeof requireHardware !== 'boolean') throw Error('The field requireHardware is not true or false.')
         return { origin: text(body, 'origin'), maxPackageBytes: count(body, 'maxPackageBytes'), requireHardware }
       })
+    },
+
+    async clock() {
+      const raw = await exchange('GET', api('/health'))
+      if (raw.status !== 200) return undefined
+      if (raw.dateHeader) {
+        const parsed = Date.parse(raw.dateHeader)
+        if (Number.isFinite(parsed)) return parsed
+      }
+      const body = parse(raw.bytes)
+      if (isObject(body)) {
+        const candidate =
+          typeof body.now === 'string' ? body.now : typeof body.time === 'string' ? body.time : undefined
+        if (candidate !== undefined) {
+          const parsed = Date.parse(candidate)
+          if (Number.isFinite(parsed)) return parsed
+        }
+      }
+      return undefined
     },
 
     async identity(person) {
@@ -527,6 +617,51 @@ export function nodeClient(fetch: typeof globalThis.fetch, address: string): Nod
       if (answer.status === 200 || answer.status === 201) return 'stored'
       // A 404 is a repository or a branch that the node does not hold: the plain text of the node says which.
       throw new Failure(refusal('The node refuses a change of owners', answer))
+    },
+
+    async getScope(query) {
+      const params = new URLSearchParams({
+        rootProject: query.rootProject,
+        rootBranch: query.rootBranch,
+        chain: query.chain,
+        project: query.project,
+        branch: query.branch,
+      })
+      const raw = await exchange('GET', api(`/scope?${params.toString()}`), {
+        limit: SCOPE_LIMITS.evidenceBytes,
+        large: `The offer of the node ${address} is over a limit. It is ignored.`,
+      })
+      if (raw.status === 404) return undefined
+      if (raw.status !== 200) {
+        const answer = { status: raw.status, body: parse(raw.bytes) }
+        throw new Failure(refusal(`The node does not serve scope evidence for ${plain(query.project)}`, answer))
+      }
+      try {
+        return EXACT_UTF8.decode(raw.bytes)
+      } catch {
+        throw new Failure(`The node at ${address} sent scope evidence that is not valid UTF-8 text.`)
+      }
+    },
+
+    async postScope(file) {
+      const answer = await call('POST', api('/scope'), { json: file })
+      if (answer.status === 200 || answer.status === 201) return 'stored'
+      throw new Failure(refusal('The node refuses a scope record', answer))
+    },
+
+    async postScopeHead(body) {
+      const answer = await call('POST', api('/scope/heads'), { json: body })
+      if (answer.status === 200 || answer.status === 201) return { status: 'stored' }
+      if (answer.status === 422 && isObject(answer.body) && answer.body.code === 'D-HEAD-NEED') {
+        const reasonText =
+          typeof answer.body.text === 'string'
+            ? plain(answer.body.text)
+            : typeof answer.body.reason === 'string'
+              ? plain(answer.body.reason)
+              : 'The node needs more records for this head.'
+        return { status: 'need', need: needsOf(answer.body.need), reason: reasonText }
+      }
+      throw new Failure(refusal('The node refuses the scope head', answer))
     },
 
     async storedProof(url) {

@@ -89,7 +89,7 @@ export type TrustSources = {
    * Owners files that the person names outside `releases/` (`owners approve` and `join`): their key logs
    * and their records are OFFERED for that run, as those of `releases/`.
    */
-  files?: readonly { source: string; record: Uint8Array; logs: readonly (readonly Signed[])[] }[]
+  files?: readonly { source: string; record?: Uint8Array; logs: readonly (readonly Signed[])[] }[]
   /** The last accepted release, for the walk (step 5 of the walk). */
   checkpoint?: WalkCheckpoint | null
 }
@@ -262,7 +262,9 @@ export async function folderTrust(o: TrustSources): Promise<FolderTrust> {
   const offeredRecords = [
     ...(o.history ? o.history.entries.map((entry) => ({ bytes: entry.bytes, source: `releases/${entry.file}` })) : []),
     ...(o.node?.changes ?? []).map((bytes) => ({ bytes, source: o.node!.source })),
-    ...(o.files ?? []).map((file) => ({ bytes: file.record, source: file.source })),
+    ...(o.files ?? []).flatMap((file) =>
+      file.record && file.record.byteLength > 0 ? [{ bytes: file.record, source: file.source }] : [],
+    ),
   ]
   const sources = new Map<string, Set<string>>()
   for (const item of [...own.map((raw) => ({ bytes: raw, source: 'the trust file' })), ...offeredRecords]) {

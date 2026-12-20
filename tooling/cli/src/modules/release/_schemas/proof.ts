@@ -1,11 +1,13 @@
 import {
+  CHECKPOINT_GRANT,
   MAX_FOLLOW,
   MAX_RELEASE_SIGNATURES,
-  UNDER_ROOT,
   readTrustText,
   trustText,
   type CheckedTrust,
   type ReleaseSignature,
+  type RootRef,
+  type ScopeCheckpoint,
   type TrustFile,
   type WalkCheckpoint,
 } from '../../../deps.ts'
@@ -19,10 +21,10 @@ import { Failure } from '../../shared/_domain/failure.ts'
  *
  * - The proof: the bytes of the release record and the signatures of the owners. The author gives it.
  * - The trust file `{ project, branch, policy, logs, changes, follow, root, heads, checkpoint? }`: what the READER
- *   accepts. `policy` is the first policy of the project, `logs` the key logs that the reader trusts, `changes` the
- *   changes of owners and the resolve records of the branch, `follow` the choices of the person at a conflict.
- *   `root` is null and `heads` is `[]` on a plain place; the checkpoint has `segment: null` there. A trust file
- *   from a stranger can name anyone as the owner.
+ *   accepts. `policy` is the first policy of the project (or of the root on a scope), `logs` the key logs that the
+ *   reader trusts, `changes` the changes of owners, resolve records and scope records, `follow` the choices of the
+ *   person at a conflict. `root` is null and `heads` is `[]` on a plain place; the checkpoint has `segment: null`
+ *   there. A trust file from a stranger can name anyone as the owner.
  *
  * The trust file has one form for the tool, the viewer, the vault and the site: scape-core reads and writes it
  * (`trustFromJson`, `trustToJson` of its `proof.ts`). This file only gives that form to the tool.
@@ -31,10 +33,12 @@ export type Proof = { bytes: Uint8Array; signatures: ReleaseSignature[] }
 export type ProofJson = { bytes: string; signatures: ReleaseSignature[] }
 
 /**
- * A trust file that scape-core read: each limit checked, each key log verified, one log for each person. The tool
- * holds only a trust of a plain place: no root, and a checkpoint with `segment: null`.
+ * A trust file that scape-core read: each limit checked, each key log verified, one log for each person.
+ * Covers both plain places (`root: null`) and scoped places (`root: RootRef`).
  */
-export type Trust = Omit<CheckedTrust, 'root' | 'checkpoint'> & { root: null; checkpoint?: WalkCheckpoint }
+export type Trust = CheckedTrust
+/** A trust file for a plain place (`root: null`, checkpoint `segment: null`). */
+export type PlainTrust = Omit<CheckedTrust, 'root' | 'checkpoint'> & { root: null; checkpoint?: WalkCheckpoint }
 export type { TrustFile }
 
 /** The JSON value of a trust file, as `trustToJson` writes it. */
@@ -45,9 +49,9 @@ export type TrustJson = {
   logs: SignedJson[][]
   changes: string[]
   follow: string[]
-  root: null
-  heads: []
-  checkpoint?: WalkCheckpoint
+  root: RootRef | null
+  heads: { bytes: string; signatures: ReleaseSignature[] }[]
+  checkpoint?: ScopeCheckpoint
 }
 
 export function proofToJson(proof: Proof): ProofJson {
@@ -79,14 +83,19 @@ export function trustToJson(trust: TrustFile): TrustJson {
 
 /**
  * Reads the text of a trust file with the reader of scape-core: the form and each limit, the first policy (a
- * policy with a `version` is refused) and its ID, then each key log with `verifyLog`. It throws the reason. A trust
- * file under a root stops each command here, before it writes anything (`UNDER_ROOT`): this version cannot check
- * a scope.
+ * policy with a `version` is refused) and its ID, then each key log with `verifyLog`. Supports both plain and
+ * scoped trust files.
  */
 export async function trustFromJson(text: string): Promise<Trust> {
+  return readTrustText(text)
+}
+
+/** Reads a trust file that must be for a plain place (no root pin, checkpoint segment null). */
+export async function plainTrustFromJson(text: string): Promise<PlainTrust> {
   const trust = await readTrustText(text)
-  if (trust.root !== null) throw new Failure(UNDER_ROOT)
+  if (trust.root !== null) throw new Failure(CHECKPOINT_GRANT)
   const { checkpoint, ...rest } = trust
+  if (checkpoint && checkpoint.segment !== null) throw new Failure(CHECKPOINT_GRANT)
   return {
     ...rest,
     root: null,

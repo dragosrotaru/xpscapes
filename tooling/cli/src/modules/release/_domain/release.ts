@@ -1,4 +1,4 @@
-import type { Need, OwnerPolicy, Release, ReleaseCheck, Step } from '../../../deps.ts'
+import { needKey, type OwnerPolicy, type Release, type ReleaseCheck, type ScopeNeed, type Step } from '../../../deps.ts'
 import { plain } from '../../shared/_domain/plain.ts'
 
 /** What a new release names. The owners approve exactly these facts. */
@@ -127,25 +127,37 @@ const GET_LOG = 'Run git pull in the Scape folder, or xpscapes contact add <file
 const GET_RECORD = 'Run git pull in the Scape folder.'
 
 /**
- * One line for each need of an answer (`verifyRelease`; docs/tooling/cli.md, 'After the change', `verify`): what is
- * missing, the name of a contact beside each key log ID, and a command at the end. `name` gives the name of a contact,
- * or nothing. Each text of a need passes through `plain`: a need can come from a node.
+ * One line for each need of an answer (`verifyRelease` or `verifyScoped`; docs/tooling/cli.md): what is missing, the
+ * name of a contact beside each key log ID, and a command at the end. `name` gives the name of a contact, or nothing.
+ * Each text of a need passes through `plain`: a need can come from a node.
  */
-export function needLines(needs: readonly Need[], name: (person: string) => string | undefined): string[] {
+export function needLines(needs: readonly ScopeNeed[], name: (person: string) => string | undefined): string[] {
   const seen = new Set<string>()
   const out: string[] = []
   for (const need of needs) {
+    const key = needKey(need)
+    if (seen.has(key)) continue
+    seen.add(key)
     let line: string
     if (need.kind === 'keylog') {
       const known = name(need.person)
       const who = known ? `${plain(need.person)} (${plain(known, 120)})` : plain(need.person)
       const after = need.after === undefined ? '' : `, newer than entry ${plain(need.after)}`
       line = `Need the key log of ${who}${after}. ${GET_LOG}`
-    } else if (need.kind === 'change')
+    } else if (need.kind === 'change') {
       line = `Need the change of owners to version ${need.version}, with the key logs that approve it. ${GET_RECORD}`
-    else line = `Need the record ${plain(need.id)}. ${GET_RECORD}`
-    if (seen.has(line)) continue
-    seen.add(line)
+    } else if (need.kind === 'head') {
+      line =
+        `Need a fresh head of the root ${plain(need.root.project)} ${plain(need.root.branch)} ` +
+        `(${plain(need.root.chain)}). Run xpscapes verify --fetch.`
+    } else if (need.kind === 'grant') {
+      const after = need.after === null ? '' : ` after ${plain(need.after)}`
+      line =
+        `Need a grant for ${plain(need.project)} ${plain(need.branch)} under ` +
+        `${plain(need.root.project)} ${plain(need.root.branch)}${after}. Run xpscapes verify --fetch.`
+    } else {
+      line = `Need the record ${plain(need.id)}. ${GET_RECORD}`
+    }
     out.push(line)
   }
   return out

@@ -2,10 +2,10 @@ import { existsSync, readdirSync, rmSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import {
+  CHECKPOINT_GRANT,
   MAX_PROOF,
   MAX_RECORDS,
   MAX_TRUST_LOGS,
-  UNDER_ROOT,
   checkpointMoves,
   decodeRotation,
   folderName,
@@ -14,9 +14,11 @@ import {
   type LogState,
   type OwnerPolicy,
   type PolicyRotation,
+  type ScopeCheckpoint,
   type Signed,
   type WalkCheckpoint,
 } from '../../../deps.ts'
+import { utf8Bytes } from '../../shared/_domain/bytes.ts'
 import { Failure, EXIT, reason } from '../../shared/_domain/failure.ts'
 import { MANIFEST, POLICY, STATEMENT, matching, record, string, whole } from '../../shared/_domain/shape.ts'
 import { jsonText, privateDir, readJson, writeWhole } from '../../shared/_services/files.ts'
@@ -125,12 +127,26 @@ export const checkpointDisagrees = (path: string) =>
   `The checkpoint ${path} does not agree with the changes of owners. Move it away, then run xpscapes verify ` +
   '--accept on the last release that you trust.'
 
+/** Exact refusal when a private branch file has an unknown field or lacks a required field. */
+export const fileFieldsText = (path: string) =>
+  `The file ${path} has a field that this program does not know, or lacks one.`
+
+/** Checks that a parsed JSON value is a plain object with exact keys; throws the exact file-fields refusal otherwise. */
+export function exactObject(input: unknown, keys: readonly string[], path: string): Record<string, unknown> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Failure(fileFieldsText(path))
+  const obj = input as Record<string, unknown>
+  const own = Object.keys(obj)
+  if (own.length !== keys.length || !keys.every((key) => Object.hasOwn(obj, key)))
+    throw new Failure(fileFieldsText(path))
+  return obj
+}
+
 /**
  * The private folder of a branch of a project: `releases/<project>/<branch>/`. Each name comes from `folderName` of
  * the protocol package, the one rule of every app (docs/tooling/cli.md, 'The files of a place'). A folder of the
  * rule before is not read.
  */
-function branchFolder(home: string, project: string, branch: string): string {
+export function branchFolder(home: string, project: string, branch: string): string {
   return join(home, 'releases', folderName(project), folderName(branch))
 }
 
@@ -138,22 +154,28 @@ export function checkpointFile(home: string, project: string, branch: string): s
   return join(branchFolder(home, project, branch), 'checkpoint.json')
 }
 
+export function rootFile(home: string, project: string, branch: string): string {
+  return join(branchFolder(home, project, branch), 'root.json')
+}
+
+export function headsFile(home: string, project: string, branch: string): string {
+  return join(branchFolder(home, project, branch), 'heads.json')
+}
+
+export function recordsFile(home: string, project: string, branch: string): string {
+  return join(branchFolder(home, project, branch), 'records.json')
+}
+
 export function readCheckpoint(home: string, project: string, branch: string): Checkpoint | undefined {
   const path = checkpointFile(home, project, branch)
   if (!existsSync(path)) return undefined
   let checkpoint: Checkpoint
   try {
-    const c = record(readJson(path, MAX_FILE, 'checkpoint'), [
-      'id',
-      'sequence',
-      'manifest',
-      'updatedAt',
-      'project',
-      'branch',
-      'policy',
-      'rotation',
-      'segment',
-    ])
+    const c = exactObject(
+      readJson(path, MAX_FILE, 'checkpoint'),
+      ['id', 'sequence', 'manifest', 'updatedAt', 'project', 'branch', 'policy', 'rotation', 'segment'],
+      path,
+    )
     checkpoint = {
       id: matching(c.id, 'id', STATEMENT),
       sequence: whole(c.sequence, 'sequence', 0),
@@ -213,13 +235,19 @@ export async function checkpointAgrees(
 type Accepted = Omit<Checkpoint, 'project' | 'branch'>
 
 /**
- * The checkpoint of the plain walk from a stored checkpoint. A checkpoint with a segment belongs to a scope, which
- * this version cannot check: the command stops with `UNDER_ROOT` and writes nothing.
+ * The checkpoint of the plain walk from a stored checkpoint. A checkpoint with a segment belongs to a scope and
+ * cannot be used on a plain place without a grant.
  */
 export function walkCheckpoint(stored: Checkpoint | undefined): WalkCheckpoint | undefined {
   if (!stored) return undefined
-  if (stored.segment !== null) throw new Failure(UNDER_ROOT)
+  if (stored.segment !== null) throw new Failure(CHECKPOINT_GRANT)
   return { id: stored.id, sequence: stored.sequence, rotation: stored.rotation, segment: null }
+}
+
+/** The checkpoint of a scoped walk from a stored checkpoint (segment must be set on a role place). */
+export function scopeCheckpoint(stored: Checkpoint | undefined): ScopeCheckpoint | undefined {
+  if (!stored) return undefined
+  return { id: stored.id, sequence: stored.sequence, rotation: stored.rotation, segment: stored.segment }
 }
 
 /**
@@ -247,7 +275,12 @@ export function resetCheckpoint(home: string, project: string, branch: string, t
     rmSync(checkpointFile(home, project, branch), { force: true })
     return
   }
-  if (to.sequence >= stored.sequence)
+  const isScoped = stored.segment !== null || to.segment !== null
+  const invalidMove = isScoped
+    ? to.sequence > stored.sequence ||
+      (to.sequence === stored.sequence && to.id === stored.id && to.segment === stored.segment)
+    : to.sequence >= stored.sequence
+  if (invalidMove)
     throw new Failure(
       `A reset goes back to an older release. You accepted release ${stored.sequence}, and release ${to.sequence} is not older.`,
     )
@@ -356,7 +389,7 @@ function writeLogsAt(path: string, logs: readonly (readonly Signed[])[]): void {
   const json = { logs: logsToJson(logs) }
   logsFromJson(json.logs, MAX_TRUST_LOGS)
   const text = jsonText(json)
-  if (text.length > MAX_BRANCH_FILE) throw new Failure('The key logs of this branch are larger than 2 MiB.')
+  if (utf8Bytes(text) > MAX_BRANCH_FILE) throw new Failure('The key logs of this branch are larger than 2 MiB.')
   writeWhole(path, text)
 }
 
@@ -364,7 +397,7 @@ function writeLogsAt(path: string, logs: readonly (readonly Signed[])[]): void {
  * A folder name that `folderName` gives: a hash name, or a name that comes back to itself through
  * `decodeURIComponent`. A folder of the rule before is not read again.
  */
-function ruleName(name: string): boolean {
+export function ruleName(name: string): boolean {
   if (/^sha256-[0-9a-f]{64}$/.test(name)) return true
   try {
     return folderName(decodeURIComponent(name)) === name

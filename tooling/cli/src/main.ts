@@ -63,6 +63,10 @@ export const COMMANDS: Readonly<Record<string, Entry>> = {
     summary: 'Change the owners of a project: propose, join, approve, drop, follow, status.',
     load: () => import('./modules/owners/owners.ts'),
   },
+  scope: {
+    summary: 'Manage a root place and its scopes: root, grant, renew, revoke, head, fetch, status.',
+    load: () => import('./modules/scope/scope.ts'),
+  },
   rotate: {
     summary: 'Change the keys of your identity with a recovery key.',
     load: () => import('./modules/identity/rotate.ts'),

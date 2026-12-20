@@ -22,6 +22,8 @@ import {
   type OwnerPolicy,
   type PolicyResolve,
   type PolicyRotation,
+  type ScopeGrant,
+  type ScopeRevoke,
   type Signed,
   type Step,
   type Walk,
@@ -47,6 +49,9 @@ import {
   type TrustSources,
 } from '../../release/_services/trust.ts'
 import { proofFromJson, type Trust } from '../../release/_schemas/proof.ts'
+import { decodeScopeBytes, type ParsedRootFile } from '../../scope/_schemas/files.ts'
+import { bootstrapSignedLogs, findRootWorkspace } from '../../scope/_services/context.ts'
+import { readScopeRecords } from '../../scope/_repo/store.ts'
 import { findScape, readProjectFile } from '../../scape/_repo/folder.ts'
 import { policyId } from '../../scape/_schemas/project.ts'
 import type { Args } from '../../shared/args.ts'
@@ -78,8 +83,10 @@ export const walkExit = (status: string) => (status === 'cannot-verify' ? EXIT.u
 
 /** What each action of `xpscapes owners` reads: the project, the history, the trust and the walk. */
 export type OwnersFolder = {
-  /** The Scape folder, or nothing for `follow --trust` with no folder. */
+  /** The Scape folder or root folder, or nothing for `follow --trust` with no folder. */
   root: string | undefined
+  /** The root bootstrap file when opened from a root folder (`root.json`), else undefined. */
+  rootBootstrap?: ParsedRootFile
   /** The repository on a node (`repo` of `xpscapes.json`), or nothing with no folder. */
   repo: string | undefined
   project: string
@@ -137,14 +144,35 @@ export async function openFolder(
   env: Env,
   needIdentity: boolean,
   files?: TrustSources['files'],
+  explicitRoot?: string,
 ): Promise<OwnersFolder> {
-  const root = findScape(env.cwd)
-  const project = readProjectFile(root)
-  if (!project) throw new Failure('This Scape has no xpscapes.json. Run xpscapes new --here in its folder first.')
+  if (explicitRoot !== undefined) {
+    const foundRoot = await findRootWorkspace(env.cwd, explicitRoot)
+    if (!foundRoot) throw new Failure(`No root file found at ${plain(explicitRoot)}.`)
+    return openRootWorkspace(env, foundRoot.workspaceDir, foundRoot.root, needIdentity, files)
+  }
+  let scapeRoot: string | undefined
+  let scapeError: unknown
+  try {
+    scapeRoot = findScape(env.cwd)
+  } catch (error) {
+    scapeError = error
+  }
+  if (scapeRoot === undefined) {
+    const foundRoot = await findRootWorkspace(env.cwd)
+    if (foundRoot) return openRootWorkspace(env, foundRoot.workspaceDir, foundRoot.root, needIdentity, files)
+    throw scapeError
+  }
+  const project = readProjectFile(scapeRoot)
+  if (!project) {
+    const foundRoot = await findRootWorkspace(env.cwd)
+    if (foundRoot) return openRootWorkspace(env, foundRoot.workspaceDir, foundRoot.root, needIdentity, files)
+    throw new Failure('This Scape has no xpscapes.json. Run xpscapes new --here in its folder first.')
+  }
   if (!project.policy) throw new Failure('xpscapes.json has no ownership policy. Run xpscapes sign first.')
   const first = project.policy
   const identity = needIdentity || hasIdentity(env.home) ? await loadIdentity(env.home) : undefined
-  const history = await readHistory(root, project.project, project.branch)
+  const history = await readHistory(scapeRoot, project.project, project.branch)
   const checkpoint = readCheckpoint(env.home, project.project, project.branch)
   const point = walkCheckpoint(checkpoint)
   await checkpointAgrees(env.home, checkpoint, first, historyRecords(history))
@@ -159,10 +187,58 @@ export async function openFolder(
     checkpoint: point,
   })
   return decoded({
-    root,
+    root: scapeRoot,
     repo: project.repo,
     project: project.project,
     branch: project.branch,
+    first,
+    identity,
+    history,
+    checkpoint,
+    trust,
+    name: namer(identity, trust.names),
+  })
+}
+
+async function openRootWorkspace(
+  env: Env,
+  workspaceDir: string,
+  rootBootstrap: ParsedRootFile,
+  needIdentity: boolean,
+  files?: TrustSources['files'],
+): Promise<OwnersFolder> {
+  const { pin } = rootBootstrap.loaded
+  const first = pin.first
+  const identity = needIdentity || hasIdentity(env.home) ? await loadIdentity(env.home) : undefined
+  const history = await readHistory(workspaceDir, pin.project, pin.branch)
+  const checkpoint = readCheckpoint(env.home, pin.project, pin.branch)
+  const point = walkCheckpoint(checkpoint)
+  const storedRecords = readScopeRecords(env.home, pin.project, pin.branch)
+  await checkpointAgrees(env.home, checkpoint, first, [...historyRecords(history), ...storedRecords])
+  const bootLogs = (await bootstrapSignedLogs(rootBootstrap.bootstrap)).map((item) => item.log)
+  const extraFiles: NonNullable<TrustSources['files']> = [
+    ...(bootLogs.length ? [{ source: 'root.json', logs: bootLogs }] : []),
+    ...storedRecords
+      .filter((record) => decodeOwners(record).kind !== undefined)
+      .map((record) => ({ source: 'records.json', record, logs: [] as Signed[][] })),
+    ...(files ?? []),
+  ]
+  const trust = await folderTrust({
+    home: env.home,
+    identity,
+    project: pin.project,
+    branch: pin.branch,
+    first,
+    history,
+    ...(extraFiles.length ? { files: extraFiles } : {}),
+    checkpoint: point,
+  })
+  return decoded({
+    root: workspaceDir,
+    rootBootstrap,
+    repo: undefined,
+    project: pin.project,
+    branch: pin.branch,
     first,
     identity,
     history,
@@ -459,12 +535,68 @@ export async function readGiven(env: Env, folder: OwnersFolder, arg: string): Pr
   return { arg, bytes: parsed.record, id: await recordId('stmt1', parsed.record), decoded: d, logs: parsed.logs }
 }
 
+/** One owners file or scope record file that the person names on the command line (`owners approve`). */
+export type GivenAny =
+  | Given
+  | {
+      arg: string
+      bytes: Uint8Array
+      id: string
+      decoded: { kind: 'grant'; record: ScopeGrant } | { kind: 'revoke'; record: ScopeRevoke }
+      logs: Signed[][]
+    }
+
+/**
+ * Reads an owners file OR a scope record file (`releases/scope-*.json`) for `owners approve`.
+ * Validates Git conflict marks, JSON structure, and that the record belongs to this folder's project/branch or root.
+ */
+export async function readAnyGiven(env: Env, folder: OwnersFolder, arg: string): Promise<GivenAny> {
+  const path = resolve(env.cwd, arg)
+  let content: string
+  try {
+    content = readText(path, MAX_OWNERS_FILE, 'owners file')
+  } catch (error) {
+    if (error instanceof Failure) throw new Failure(plain(error.message, 2000), error.exit)
+    throw error
+  }
+  if (hasConflictMarks(content)) throw new Failure(conflictText(plain(arg)))
+  const value = parseJson(content, `owners file ${plain(arg)}`)
+  let parsed: ReturnType<typeof ownersFileFromJson>
+  try {
+    parsed = ownersFileFromJson(value)
+  } catch (error) {
+    throw new Failure(`${plain(arg)} is not an owners file: ${plain(reason(error))}`)
+  }
+  const d = decodeOwners(parsed.record)
+  if (d.kind) {
+    if (d.record.project !== folder.project)
+      throw new Failure(
+        d.kind === 'change'
+          ? 'The change of owners is for another project.'
+          : 'The resolve record is for another project or branch.',
+      )
+    if (d.record.branch !== folder.branch) refuse(REFUSE.otherBranch(d.record.branch, folder.branch))
+    return { arg, bytes: parsed.record, id: await recordId('stmt1', parsed.record), decoded: d, logs: parsed.logs }
+  }
+  const s = decodeScopeBytes(parsed.record)
+  if (s.kind) {
+    const r = s.record.root
+    if (r.project !== folder.project || r.branch !== folder.branch || r.chain !== folder.first.id) {
+      throw new Failure(
+        `The scope record in ${plain(arg)} is for another root (${plain(r.project)} ${plain(r.branch)} ${r.chain}).`,
+      )
+    }
+    return { arg, bytes: parsed.record, id: await recordId('stmt1', parsed.record), decoded: s, logs: parsed.logs }
+  }
+  throw new Failure(`${plain(arg)} holds no change of owners, resolve record, scope grant, or scope revoke.`)
+}
+
 /** Adds the records of the given files to the maps of the folder: a file can be outside `releases/`. */
-export function hold(folder: OwnersFolder, given: readonly Given[]): void {
+export function hold(folder: OwnersFolder, given: readonly GivenAny[]): void {
   for (const g of given) {
     folder.bytes.set(g.id, g.bytes)
     if (g.decoded.kind === 'change') folder.changes.set(g.id, g.decoded.record)
-    else folder.resolves.set(g.id, g.decoded.record)
+    else if (g.decoded.kind === 'resolve') folder.resolves.set(g.id, g.decoded.record)
   }
 }
 
@@ -473,7 +605,12 @@ export function hold(folder: OwnersFolder, given: readonly Given[]): void {
  * records are OFFERED for this run and merged with rule L1 before each check. A file of `releases/` that
  * the history read is offered already. With no such file the folder stays as it is.
  */
-export async function withGiven(env: Env, folder: OwnersFolder, given: readonly Given[]): Promise<OwnersFolder> {
+export async function withGiven(
+  env: Env,
+  folder: OwnersFolder,
+  given: readonly GivenAny[],
+  explicitRoot?: string,
+): Promise<OwnersFolder> {
   const releases = folder.root === undefined ? undefined : join(folder.root, 'releases')
   const read = new Set(folder.history.entries.map((entry) => entry.file))
   const outside = given.filter((g) => {
@@ -484,7 +621,12 @@ export async function withGiven(env: Env, folder: OwnersFolder, given: readonly 
   return openFolder(
     env,
     folder.identity !== undefined,
-    outside.map((g) => ({ source: plain(g.arg), record: g.bytes, logs: g.logs })),
+    outside.map((g) => ({
+      source: plain(g.arg),
+      ...(g.decoded.kind === 'change' || g.decoded.kind === 'resolve' ? { record: g.bytes } : {}),
+      logs: g.logs,
+    })),
+    explicitRoot,
   )
 }
 

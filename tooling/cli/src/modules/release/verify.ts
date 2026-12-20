@@ -48,9 +48,10 @@ import { MANIFEST } from '../shared/_domain/shape.ts'
 import { readLimited, readText } from '../shared/_services/files.ts'
 import { report } from '../shared/_services/io.ts'
 import { FRESHNESS, acceptedFreshness, changedLines, needLines, pathPersons } from './_domain/release.ts'
-import { proofFromJson, trustFromJson, type Trust } from './_schemas/proof.ts'
+import { plainTrustFromJson, proofFromJson, type Trust } from './_schemas/proof.ts'
 import { laterProofs } from './_services/later.ts'
 import { sourcesText, trustOf, type FolderTrust, type NodeOffer } from './_services/trust.ts'
+import { detectScopedTarget, runScopedReset, runScopedVerify } from '../scope/_services/verify.ts'
 import {
   askNode,
   contactNamer,
@@ -66,17 +67,18 @@ import {
 } from './_services/walk.ts'
 
 const USAGE = `xpscapes verify <package.scape> [--pin <sha256:...>] [--json]
-xpscapes verify <package.scape> --proof <file> [--trust <file>] [--pin <sha256:...>] [--source <dir>] [--accept] [--json]
-xpscapes verify --reset [--trust <file>] [--json]
+xpscapes verify <package.scape> --proof <file> [--trust <file>] [--evidence <file>] [--fetch]
+                [--root <file>] [--node <address>]... [--pin <sha256:...>] [--source <dir>] [--accept] [--json]
+xpscapes verify --reset [--trust <file>] [--evidence <file>] [--fetch] [--root <file>] [--node <address>]... [--json]
 
 The first form checks that the package is whole. With --pin it also checks that the package is the one that a
 source you trust named. It cannot tell you who made the package.
 
-The second form checks the approval of the owners. The proof comes from the author. The trust file is YOURS:
-it names the project, the branch, the first owners and the key logs that you accept. A trust file from a
-stranger can name anyone as the owner. In the folder of a project that you own, you can leave --trust out: the
-command then uses xpscapes.json, the changes of owners in releases/, your key log and the key logs of your
-contacts. In any other folder you must give --trust.
+The second form checks the approval of the owners. The proof comes from the author. For a plain project, the
+trust file is YOURS: it names the project, the branch, the first owners and the key logs that you accept. In
+the folder of a plain project that you own, you can leave --trust out. For a role project (software:<name> or
+registry:<name>), the command checks the release under the pinned root and its grants and scope heads; pass
+--evidence <file> for an offline portable evidence file or --fetch to query nodes in memory.
 
 The command starts at the first owners and goes through each change of owners in releases/ (and in the trust
 file). It reads the key logs in the owners files and from a node as offered copies: a copy that does not
@@ -89,20 +91,24 @@ can keep this one after an owner removed the device that signed it.
 The answer is one of: verified, invalid, cannot verify. Freshness is a separate answer: a file cannot prove that
 no newer release exists.
 
-  --accept    Remember this release as the last one that you accepted for this branch. A later check then
-              accepts only this release or the next one. It also keeps the key logs of the owners for this
-              branch, and takes a newer key log of a contact.
-  --reset     Go back to an older release when a change of owners that you accepted no longer counts. It works
-              only when the check says so, and it shows the releases that stop being valid.
-  --source    Check that the folder <dir> holds the source that the owners signed. The release names a commit
-              and the digest of its source tree. When <dir> holds .git, the command reads the objects of that
-              commit with Git (a full clone that holds the commit). Else <dir> must be a copy of the commit,
-              made with:
-                git -c core.autocrlf=false -c core.eol=lf -c core.attributesFile=/dev/null archive
-                  --end-of-options <commit> | tar -x -C <dir>
-              in a clone with no file .git/info/attributes, into an empty folder on an APFS or ext4 disk. The
-              check runs after the release is verified and before --accept writes: a failed check stores
-              nothing.
+  --evidence <file>  Portable scope evidence file (<= 2 MiB) to merge in memory for a role project.
+  --fetch            Fetch scope evidence from nodes in memory (writes nothing without --accept).
+  --root <file>      Path to root.json for a non-official role project (not allowed for registry:xpscapes main).
+  --node <address>   Node address to query with --fetch.
+  --accept           Remember this release as the last one that you accepted for this branch. A later check then
+                     accepts only this release or the next one. It also keeps the key logs of the owners for this
+                     branch (and scope records and heads for a role project), and takes a newer key log of a contact.
+  --reset            Go back to an older release when a change of owners or a scope cut ends a release you accepted.
+                     It works only when the check says so, and it shows the releases that stop being valid.
+  --source           Check that the folder <dir> holds the source that the owners signed. The release names a commit
+                     and the digest of its source tree. When <dir> holds .git, the command reads the objects of that
+                     commit with Git (a full clone that holds the commit). Else <dir> must be a copy of the commit,
+                     made with:
+                       git -c core.autocrlf=false -c core.eol=lf -c core.attributesFile=/dev/null archive
+                         --end-of-options <commit> | tar -x -C <dir>
+                     in a clone with no file .git/info/attributes, into an empty folder on an APFS or ext4 disk. The
+                     check runs after the release is verified and before --accept writes: a failed check stores
+                     nothing.
 
 Exit code: 0 verified or whole, 1 invalid, 2 a wrong command line, 3 cannot verify.`
 
@@ -425,7 +431,7 @@ async function sourceOf(env: Env, trustPath: string | undefined, near: string): 
   if (trustPath !== undefined) {
     let trust: Trust
     try {
-      trust = await trustFromJson(readText(resolve(env.cwd, trustPath), MAX_PROOF, 'trust file'))
+      trust = await plainTrustFromJson(readText(resolve(env.cwd, trustPath), MAX_PROOF, 'trust file'))
     } catch (error) {
       if (error instanceof Failure) throw error
       // The message of the JSON parser can quote the file.
@@ -475,12 +481,13 @@ async function sourceOf(env: Env, trustPath: string | undefined, near: string): 
 function newer(stored: Checkpoint | undefined, given: Trust['checkpoint']): WalkCheckpoint | undefined {
   // A checkpoint of a scope stops the command here, before it writes anything.
   const kept = walkCheckpoint(stored)
-  if (!kept || !given) return kept ?? given
-  if (kept.sequence === given.sequence && kept.id !== given.id)
+  const plainGiven: WalkCheckpoint | undefined = given ? { ...given, segment: null } : undefined
+  if (!kept || !plainGiven) return kept ?? plainGiven
+  if (kept.sequence === plainGiven.sequence && kept.id !== plainGiven.id)
     throw invalid(
       `Your trust file and your private folder name two different releases ${kept.sequence} of this branch: a conflict.`,
     )
-  return given.sequence > kept.sequence ? given : kept
+  return plainGiven.sequence > kept.sequence ? plainGiven : kept
 }
 
 /** The trust of the reader and the walk, with one answer of a node when the caller gives it. */
@@ -684,8 +691,17 @@ async function verify(args: Args, env: Env, json: boolean): Promise<number> {
   const pin = args.text('pin')
   if (pin !== undefined && !MANIFEST.test(pin)) throw wrongUse('Give --pin the full digest: sha256: and 64 hex digits.')
   const proofPath = args.text('proof')
-  if (proofPath === undefined && (args.text('trust') !== undefined || args.flag('accept')))
-    throw wrongUse('--trust and --accept go with --proof: without a proof there is no approval to check.')
+  if (
+    proofPath === undefined &&
+    (args.text('trust') !== undefined ||
+      args.flag('accept') ||
+      args.flag('fetch') ||
+      args.text('evidence') !== undefined ||
+      args.text('root') !== undefined)
+  )
+    throw wrongUse(
+      '--trust, --evidence, --fetch, --root and --accept go with --proof: without a proof there is no approval to check.',
+    )
   const sourceText = args.text('source')
   if (proofPath === undefined && sourceText !== undefined)
     throw wrongUse('--source goes with --proof: without a proof there is no signed source tree.')
@@ -718,6 +734,37 @@ async function verify(args: Args, env: Env, json: boolean): Promise<number> {
 
   const proofFile = resolve(env.cwd, proofPath)
   const proofText = readText(proofFile, MAX_PROOF, 'proof')
+  const detected = await detectScopedTarget(env, args.text('trust'), proofText)
+  if (detected.scoped && detected.project !== undefined && detected.branch !== undefined) {
+    return runScopedVerify({
+      args,
+      env,
+      json,
+      data,
+      proofFile,
+      proofText,
+      pin,
+      project: detected.project,
+      branch: detected.branch,
+      trustText: detected.trustText,
+      parsedTrust: detected.parsedTrust,
+      projectNode: detected.projectNode,
+      ...(source !== undefined
+        ? {
+            checkSource: async (release, rows) => {
+              const m = await checkSource(source, release, rows)
+              return {
+                tree: m.tree,
+                line: m.line,
+                form: source.form,
+                package: m.package,
+                packageLines: m.package === null ? [] : packageLines(m.package),
+              }
+            },
+          }
+        : {}),
+    })
+  }
   const src = await sourceOf(env, args.text('trust'), dirname(proofFile))
   const stored = readCheckpoint(env.home, src.project, src.branch)
   const checkpoint = newer(stored, src.trust?.checkpoint)
@@ -843,7 +890,33 @@ async function reset(args: Args, env: Env, json: boolean): Promise<number> {
   for (const name of ['proof', 'pin', 'source'])
     if (args.text(name) !== undefined) throw wrongUse(`--reset does not go with --${name}.`)
   if (args.flag('accept')) throw wrongUse('--reset does not go with --accept.')
-  if (args.positionals.length) throw wrongUse('--reset takes no package: xpscapes verify --reset [--trust <file>].')
+  if (args.positionals.length === 1 || args.positionals.length > 2)
+    throw wrongUse('--reset takes no package: xpscapes verify --reset [--trust <file>].')
+  if (args.positionals.length === 2) {
+    return runScopedReset({
+      args,
+      env,
+      json,
+      project: args.positionals[0]!,
+      branch: args.positionals[1]!,
+      trustText: undefined,
+      parsedTrust: undefined,
+      projectNode: undefined,
+    })
+  }
+  const detected = await detectScopedTarget(env, args.text('trust'), undefined)
+  if (detected.scoped && detected.project !== undefined && detected.branch !== undefined) {
+    return runScopedReset({
+      args,
+      env,
+      json,
+      project: detected.project,
+      branch: detected.branch,
+      trustText: detected.trustText,
+      parsedTrust: detected.parsedTrust,
+      projectNode: detected.projectNode,
+    })
+  }
   const src = await sourceOf(env, args.text('trust'), env.cwd)
   const stored = readCheckpoint(env.home, src.project, src.branch)
   if (!stored) throw new Failure('You accepted no release of this branch. There is nothing to go back from.')
@@ -923,22 +996,27 @@ export const run: Command = async (argv, env) => {
     {
       proof: { type: 'string' },
       trust: { type: 'string' },
+      evidence: { type: 'string' },
+      fetch: { type: 'boolean' },
+      root: { type: 'string' },
+      node: { type: 'string', multiple: true },
       pin: { type: 'string' },
       source: { type: 'string' },
       accept: { type: 'boolean' },
       reset: { type: 'boolean' },
     },
-    { max: 1 },
+    { max: 2 },
   )
   if (!args) return 0
   const json = args.flag('json')
   try {
     if (args.flag('reset')) return await reset(args, env, json)
-    if (!args.positionals.length) throw wrongUse(USAGE)
+    if (args.positionals.length !== 1) throw wrongUse(USAGE)
     return await verify(args, env, json)
   } catch (error) {
     // A program that reads the result gets one JSON value for each answer, also for a refusal.
-    if (json && error instanceof Failure && error.exit !== EXIT.usage) {
+    const alreadyPrinted = (error as { jsonPrinted?: boolean } | null)?.jsonPrinted === true
+    if (json && !alreadyPrinted && error instanceof Failure && error.exit !== EXIT.usage) {
       const status = error.message.startsWith('conflict: ')
         ? 'conflict'
         : error.exit === EXIT.unknown

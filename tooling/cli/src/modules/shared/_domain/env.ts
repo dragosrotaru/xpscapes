@@ -15,6 +15,8 @@ export type Env = {
   terminal: boolean
   /** The environment of the programs that the tool starts, such as Git. */
   vars: Readonly<Record<string, string | undefined>>
+  /** Optional root bootstrap hex override for tests. Absent in normal CLI runs, which use ROOT_BOOTSTRAP. */
+  bootstrap?: string | null
 }
 
 /** A command reads its own arguments and gives its exit code. It throws a `Failure` to refuse. */

@@ -78,15 +78,21 @@ describe('the checkpoint (policy-change.md, The checkpoint of a reader)', () => 
     for (const rotation of [undefined, '', 'stmt1:x', 7, 'policy1:' + '1'.repeat(64)]) {
       writeFileSync(file, JSON.stringify({ ...whole, rotation }))
       expect(() => readCheckpoint(t.env.home, P, B), String(rotation)).toThrow(
-        rotation === undefined ? 'The field rotation is missing.' : 'rotation',
+        rotation === undefined
+          ? `The file ${file} has a field that this program does not know, or lacks one.`
+          : 'rotation',
       )
     }
     writeFileSync(file, JSON.stringify({ ...whole, rotation: null, more: 1 }))
-    expect(() => readCheckpoint(t.env.home, P, B)).toThrow('The field more is not known.')
+    expect(() => readCheckpoint(t.env.home, P, B)).toThrow(
+      `The file ${file} has a field that this program does not know, or lacks one.`,
+    )
     // A checkpoint made before this change has 8 fields: it does not open.
     const { segment: _segment, ...before } = whole
     writeFileSync(file, JSON.stringify(before))
-    expect(() => readCheckpoint(t.env.home, P, B)).toThrow('The field segment is missing.')
+    expect(() => readCheckpoint(t.env.home, P, B)).toThrow(
+      `The file ${file} has a field that this program does not know, or lacks one.`,
+    )
     for (const segment of ['', 'stmt1:x', 7, 'policy1:' + '1'.repeat(64)]) {
       writeFileSync(file, JSON.stringify({ ...whole, segment }))
       expect(() => readCheckpoint(t.env.home, P, B), String(segment)).toThrow('segment')
@@ -113,7 +119,7 @@ describe('the checkpoint (policy-change.md, The checkpoint of a reader)', () => 
     }
     expect(refused).toBeInstanceOf(Failure)
     expect((refused as Failure).message).toBe(
-      'This place is under a root. This version of the program cannot check it yet.',
+      'A checkpoint under a grant cannot become one without a grant, or the other way.',
     )
   })
 

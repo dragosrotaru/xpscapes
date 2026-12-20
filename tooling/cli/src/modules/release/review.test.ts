@@ -99,7 +99,7 @@ describe('the checkpoint of a branch', () => {
       const { [field]: _gone, ...rest } = whole as Record<string, unknown>
       writeFileSync(file, JSON.stringify(rest))
       expect(() => readCheckpoint(t.env.home, 'project1:p', 'branch1:main'), field).toThrow(
-        `The field ${field} is missing.`,
+        `The file ${file} has a field that this program does not know, or lacks one.`,
       )
     }
     writeFileSync(file, JSON.stringify({ ...whole, policy: '' }))

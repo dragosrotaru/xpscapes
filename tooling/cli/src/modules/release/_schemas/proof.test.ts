@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { Person, WORLD_BRANCH, WORLD_PROJECT, change, firstPolicy, firstStep, stmt } from '../../../deps.testing.ts'
-import { UNDER_ROOT } from '../../../deps.ts'
+import { CHECKPOINT_GRANT } from '../../../deps.ts'
 import { Failure } from '../../shared/_domain/failure.ts'
-import { FOLLOW_FORM, followFromJson, trustFromJson, trustToJson } from './proof.ts'
+import { FOLLOW_FORM, followFromJson, plainTrustFromJson, trustFromJson, trustToJson } from './proof.ts'
 
 describe('the trust file of the tool: the one form of scape-core', () => {
   it('writes and reads project, branch, the first policy, logs, changes, follow and a checkpoint with rotation', async () => {
@@ -83,9 +83,11 @@ describe('the trust file of the tool: the one form of scape-core', () => {
     expect(FOLLOW_FORM).toBe('The list follow is not valid. It holds at most 16 statement IDs, sorted.')
   })
 
-  it('stops at a trust file under a root with one text, as a failure of the tool', async () => {
+  it('reads a scoped trust file with trustFromJson and refuses it with plainTrustFromJson', async () => {
     const A = await Person.make('A')
     const first = await firstPolicy([A], 1)
+    const root = { project: 'xpscapes', branch: 'root', chain: first.id }
+    const checkpoint = { id: stmt('r'), sequence: 0, rotation: null, segment: stmt('grant') }
     const text = JSON.stringify({
       project: 'software:xp-cli',
       branch: WORLD_BRANCH,
@@ -93,13 +95,15 @@ describe('the trust file of the tool: the one form of scape-core', () => {
       logs: [],
       changes: [],
       follow: [],
-      root: { project: 'xpscapes', branch: 'root', chain: first.id },
+      root,
       heads: [],
-      checkpoint: { id: stmt('r'), sequence: 0, rotation: null, segment: stmt('grant') },
+      checkpoint,
     })
-    const refused = await trustFromJson(text).catch((error: unknown) => error)
+    const scoped = await trustFromJson(text)
+    expect(scoped.root).toEqual(root)
+    expect(scoped.checkpoint).toEqual(checkpoint)
+    const refused = await plainTrustFromJson(text).catch((error: unknown) => error)
     expect(refused).toBeInstanceOf(Failure)
-    expect((refused as Failure).message).toBe(UNDER_ROOT)
-    expect(UNDER_ROOT).toBe('This place is under a root. This version of the program cannot check it yet.')
+    expect((refused as Failure).message).toBe(CHECKPOINT_GRANT)
   })
 })

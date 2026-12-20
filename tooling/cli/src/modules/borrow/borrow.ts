@@ -10,7 +10,7 @@ import { findScape } from '../scape/_repo/folder.ts'
 import { checkpointAgrees, hasIdentity, loadIdentity, readCheckpoint, walkCheckpoint } from '../identity/_repo/home.ts'
 import { nodeAddress } from '../identity/_schemas/config.ts'
 import { nodeClient } from '../publish/_services/node.ts'
-import { proofFromJson, trustFromJson } from '../release/_schemas/proof.ts'
+import { plainTrustFromJson, proofFromJson } from '../release/_schemas/proof.ts'
 import { laterProofs } from '../release/_services/later.ts'
 import { trustOf } from '../release/_services/trust.ts'
 import { printForked, readerTrust } from '../release/_services/walk.ts'
@@ -133,9 +133,9 @@ async function withCheckpoint(
   trustText: string,
   records: readonly Listed[],
 ): Promise<{ text: string; project: string; branch: string; checkpoint: Mark | undefined }> {
-  let trust: Awaited<ReturnType<typeof trustFromJson>>
+  let trust: Awaited<ReturnType<typeof plainTrustFromJson>>
   try {
-    trust = await trustFromJson(trustText)
+    trust = await plainTrustFromJson(trustText)
   } catch (error) {
     if (error instanceof Failure) throw error
     // A parse fault can quote the file.
