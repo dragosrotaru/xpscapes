@@ -4,6 +4,7 @@ import { chmodSync, existsSync, lstatSync, readFileSync, readdirSync } from 'nod
 import { join, relative, resolve, sep } from 'node:path'
 import { keyLine } from '@xpscapes/protocol/keylog'
 import { policyId, readOwnerPolicy } from '@xpscapes/protocol/policy'
+import { isPqKeyFile, readPqKeyPublic } from '@xpscapes/protocol/pq-signer'
 import { decodeRecord } from '@xpscapes/protocol/record'
 import { readerOf } from '@xpscapes/protocol/scope'
 import {
@@ -16,7 +17,14 @@ import {
   type ReleaseSignature,
 } from '@xpscapes/protocol/release'
 import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
-import { hasHardwareSuite, headHasHardwareDevice, isHardwareSuite } from '@xpscapes/protocol/suites'
+import { requiredSuitesForSigner } from '@xpscapes/protocol/statement'
+import {
+  hasHardwareSuite,
+  headHasHardwareDevice,
+  isHardwareSuite,
+  suiteInfo,
+  suiteTypeOf,
+} from '@xpscapes/protocol/suites'
 import { TreeFault } from '@xpscapes/protocol/tree'
 import { GitReadFault, readBareRepository } from '@xpscapes/protocol/tree-git'
 import { MAX_BYTES, pack, unpack } from '@xpscapes/scape-core/package'
@@ -30,7 +38,7 @@ import { normalizeVaultNodeOrigin } from '../../../lib/node-url.ts'
 import { VaultHttpError } from '../../../lib/security.ts'
 import type { SignerAdapter } from '../../../lib/signer.ts'
 import { decodeB64, encodeB64, ensurePrivateDir, safeVaultJoin } from '../../../lib/store.ts'
-import { publicationRecords, publishTrust } from './publish-trust.ts'
+import { assertVaultPublishSuites, publicationRecords, publishTrust } from './publish-trust.ts'
 import type { IdentityService } from '../../identity/_services/identity-service.ts'
 import {
   buildGitFileTree,
@@ -44,8 +52,10 @@ import {
   toOwnedBytes,
   validateBase64Strict,
   validatePublishBranchName,
+  validatePublishObjectFormat,
   validatePublishRepoName,
   type CommitRef,
+  type GitObjectFormat,
   type TreeNode,
 } from '../_domain/publish.ts'
 import type { CheckpointsRepo, StoredCheckpoint } from '../_repo/checkpoints-repo.ts'
@@ -68,6 +78,8 @@ export type PublishScapeInput = {
   readonly folderPath?: string
   readonly branch?: string
   readonly gitSignKeyPath?: string
+  readonly signingKeyPaths?: readonly string[]
+  readonly objectFormat?: GitObjectFormat
 }
 
 export type PublishScapeResult = {
@@ -92,6 +104,7 @@ type NodeHealthResponse = {
   readonly origin?: unknown
   readonly maxPackageBytes?: unknown
   readonly requireHardware?: unknown
+  readonly capabilities?: unknown
 }
 
 type NodeReleaseEntry = {
@@ -117,6 +130,7 @@ type NodeRepoMetaResponse = {
   readonly project: string
   readonly releaseBranch: string
   readonly policy: unknown
+  readonly objectFormat?: unknown
   readonly createdAt?: string
   readonly branches?: readonly NodeBranchSpec[]
 }
@@ -415,6 +429,16 @@ export class ScapesPublishService {
   private async publishLocked(repoName: string, input: PublishScapeInput): Promise<PublishScapeResult> {
     const nodeUrl = normalizeVaultNodeOrigin(input.nodeUrl)
     const requestedBranch = validatePublishBranchName(input.branch)
+    const requestedObjectFormat = validatePublishObjectFormat(input.objectFormat)
+    if (input.signingKeyPaths !== undefined) {
+      if (
+        !Array.isArray(input.signingKeyPaths) ||
+        input.signingKeyPaths.length > 16 ||
+        !input.signingKeyPaths.every((p) => typeof p === 'string' && p.trim().length > 0 && !/[\0\r\n]/.test(p))
+      ) {
+        throw new VaultHttpError(400, 'signingKeyPaths must be an array of valid key file paths.')
+      }
+    }
 
     const hasBase64 = typeof input.packageBase64 === 'string' && input.packageBase64.length > 0
     const hasFolder = typeof input.folderPath === 'string' && input.folderPath.trim().length > 0
@@ -478,6 +502,95 @@ export class ScapesPublishService {
       throw new VaultHttpError(400, 'Invalid gitSignKeyPath.')
     }
 
+    const configuredPqKeyPath = idStatus.config.pqKeyPath?.trim() || undefined
+    if (configuredPqKeyPath && /[\0\r\n]/.test(configuredPqKeyPath)) {
+      throw new VaultHttpError(400, 'Configure a valid pqKeyPath in Identity settings before publishing.')
+    }
+    const configuredBackupKeyPath = idStatus.config.backupKeyPath?.trim() || undefined
+    if (configuredBackupKeyPath && /[\0\r\n]/.test(configuredBackupKeyPath)) {
+      throw new VaultHttpError(400, 'Configure a valid backupKeyPath in Identity settings before publishing.')
+    }
+
+    const candidateKeyPaths: string[] = []
+    const seenCandidatePaths = new Set<string>()
+    for (const rawPath of [
+      primaryKeyPath,
+      configuredPqKeyPath,
+      configuredBackupKeyPath,
+      ...(input.signingKeyPaths ?? []),
+    ]) {
+      if (!rawPath) continue
+      const trimmed = rawPath.trim()
+      if (!trimmed || seenCandidatePaths.has(trimmed)) continue
+      seenCandidatePaths.add(trimmed)
+      candidateKeyPaths.push(trimmed)
+    }
+
+    const resolveSigningKeysForSuites = (requiredSuites: readonly string[]): Map<string, string> => {
+      assertVaultPublishSuites(requiredSuites)
+      const suiteToKeyPath = new Map<string, string>()
+      for (const candidate of candidateKeyPaths) {
+        let pubLine: string | undefined
+        const pubPath = `${candidate}.pub`
+        if (existsSync(pubPath)) {
+          try {
+            pubLine = keyLine(readFileSync(pubPath, 'utf8'))
+          } catch {
+            continue
+          }
+        } else if (isPqKeyFile(candidate)) {
+          try {
+            pubLine = readPqKeyPublic(candidate)
+          } catch {
+            continue
+          }
+        }
+        if (!pubLine || !headEntry.devices.includes(pubLine)) continue
+        const suite = suiteTypeOf(pubLine)
+        if (suite && !suiteToKeyPath.has(suite)) {
+          suiteToKeyPath.set(suite, candidate)
+        }
+      }
+
+      // Preserve backward compatibility for mock SignerAdapter tests without on-disk `.pub` files.
+      const hwSuites = requiredSuites.filter(isHardwareSuite)
+      if (
+        hwSuites.length === 1 &&
+        !suiteToKeyPath.has(hwSuites[0]!) &&
+        !existsSync(`${primaryKeyPath}.pub`) &&
+        !isPqKeyFile(primaryKeyPath)
+      ) {
+        suiteToKeyPath.set(hwSuites[0]!, primaryKeyPath)
+      }
+      const pqSuites = requiredSuites.filter((suite) => suiteInfo(suite)?.isCoSignPq === true)
+      if (
+        pqSuites.length === 1 &&
+        !suiteToKeyPath.has(pqSuites[0]!) &&
+        configuredPqKeyPath !== undefined &&
+        configuredPqKeyPath !== primaryKeyPath &&
+        !existsSync(`${configuredPqKeyPath}.pub`) &&
+        !isPqKeyFile(configuredPqKeyPath)
+      ) {
+        suiteToKeyPath.set(pqSuites[0]!, configuredPqKeyPath)
+      }
+
+      const resolved = new Map<string, string>()
+      for (const suite of requiredSuites) {
+        const keyPath = suiteToKeyPath.get(suite)
+        if (!keyPath) {
+          const hint = suiteInfo(suite)?.isCoSignPq
+            ? 'Configure pqKeyPath in Identity settings or use the creator CLI.'
+            : 'Configure a matching hardware signing key in Identity settings or use the creator CLI.'
+          throw new VaultHttpError(403, `This release requires a ${suite} signature. ${hint}`)
+        }
+        resolved.set(suite, keyPath)
+      }
+      return resolved
+    }
+
+    // Pre-flight check of the signer's own key-log head suites BEFORE any network call or hardware touch.
+    resolveSigningKeysForSuites(requiredSuitesForSigner(headEntry.suites))
+
     const signHardware = async (bytes: Uint8Array, namespace: string): Promise<{ key: string; signature: string }> => {
       const signed = await this.signer.sign({ keyPath: primaryKeyPath, bytes, namespace })
       let normalizedKey: string
@@ -506,6 +619,63 @@ export class ScapesPublishService {
         throw new VaultHttpError(403, `Hardware signature verification failed: ${sigCheck.reason ?? sigCheck.status}`)
       }
       return { key: normalizedKey, signature: signed.signature }
+    }
+
+    const signRequiredSuites = async (
+      bytes: Uint8Array,
+      namespace: string,
+      requiredSuites: readonly string[],
+      keyPathsBySuite: ReadonlyMap<string, string>,
+    ): Promise<ReleaseSignature[]> => {
+      const signatures: ReleaseSignature[] = []
+      const seenKeys = new Set<string>()
+      for (const suite of requiredSuites) {
+        const keyPath = keyPathsBySuite.get(suite)
+        if (!keyPath) {
+          throw new VaultHttpError(
+            403,
+            `This release requires a ${suite} signature. Configure pqKeyPath in Identity settings or use the creator CLI.`,
+          )
+        }
+        const signed = await this.signer.sign({ keyPath, bytes, namespace })
+        let normalizedKey: string
+        try {
+          normalizedKey = keyLine(signed.key)
+        } catch {
+          throw new VaultHttpError(403, 'Signer returned an invalid SSH public key.')
+        }
+        if (suiteTypeOf(normalizedKey) !== suite) {
+          throw new VaultHttpError(
+            403,
+            `Signer returned a ${suiteTypeOf(normalizedKey) ?? 'unknown'} key, expected required suite ${suite}.`,
+          )
+        }
+        if (seenKeys.has(normalizedKey)) {
+          throw new VaultHttpError(403, 'Duplicate signing key returned across required suites.')
+        }
+        seenKeys.add(normalizedKey)
+        if (!headEntry.devices.includes(normalizedKey)) {
+          throw new VaultHttpError(403, 'Signing key is not an active device at the current head of your key log.')
+        }
+        const sigCheck = await verifySignature(signed.signature, bytes, {
+          namespace,
+          key: readPublicKey(normalizedKey).blob,
+          application: XPSCAPES_APPLICATION,
+          present: true,
+          verified: true,
+        })
+        if (sigCheck.status !== 'valid') {
+          throw new VaultHttpError(
+            403,
+            `Signature verification failed for ${suite}: ${sigCheck.reason ?? sigCheck.status}`,
+          )
+        }
+        signatures.push({ person, key: normalizedKey, signature: signed.signature })
+      }
+      if (!signatures.some((s) => isHardwareSuite(s.key))) {
+        throw new VaultHttpError(403, 'Release publication requires at least one FIDO2 hardware key signature.')
+      }
+      return signatures
     }
 
     // 3. Step 1 of xpscapes-node@1 sequence: GET /api/v1/health (verify protocol, origin, maxPackageBytes).
@@ -567,11 +737,19 @@ export class ScapesPublishService {
     let targetProject: string
     let targetReleaseBranch: string
     let targetPolicy: OwnerPolicy
+    let targetObjectFormat: GitObjectFormat
     let nodeLatest: NodeReleaseEntry | null = null
 
     const localMeta = this.publishedProjects.get(repoName)
 
     if (metaRes.status === 404) {
+      targetObjectFormat = requestedObjectFormat ?? localMeta?.objectFormat ?? 'sha1'
+      if (
+        targetObjectFormat === 'sha256' &&
+        (!Array.isArray(health.capabilities) || !health.capabilities.includes('git-sha256'))
+      ) {
+        throw new VaultHttpError(400, 'This node does not advertise Git SHA-256 repository support.')
+      }
       if (localMeta && localMeta.branch === requestedBranch) {
         if (
           !localMeta.policy.owners.includes(person) ||
@@ -593,6 +771,9 @@ export class ScapesPublishService {
         targetPolicy = { id: genesisId, owners: [person], threshold: 1 }
       }
 
+      // Ensure all required signing suites for this policy resolve locally before touching the hardware key.
+      resolveSigningKeysForSuites(requiredSuitesForSigner(headEntry.suites, targetPolicy.requiredSuites))
+
       const createRecordBytes = encodeRepoCreateRecord({
         node: nodeOrigin,
         issued: new Date().toISOString(),
@@ -602,6 +783,7 @@ export class ScapesPublishService {
         project: targetProject,
         releaseBranch: targetReleaseBranch,
         policy: targetPolicy,
+        ...(targetObjectFormat === 'sha256' ? { objectFormat: 'sha256' as const } : {}),
       })
       const createSig = await signHardware(createRecordBytes, REPO_CREATE_NAMESPACE)
       const createRes = await fetch(
@@ -634,10 +816,24 @@ export class ScapesPublishService {
         policy: targetPolicy,
         nodeUrl,
         createdAt: typeof created.createdAt === 'string' ? created.createdAt : new Date().toISOString(),
+        objectFormat: targetObjectFormat,
       })
     } else if (metaRes.status === 200) {
       repoExistedOnNode = true
       const remoteMeta = (await readBoundedJson(metaRes, MAX_PROOF)) as NodeRepoMetaResponse
+      if (remoteMeta.objectFormat === undefined) {
+        targetObjectFormat = 'sha1'
+      } else if (remoteMeta.objectFormat === 'sha1' || remoteMeta.objectFormat === 'sha256') {
+        targetObjectFormat = remoteMeta.objectFormat
+      } else {
+        throw new VaultHttpError(502, 'Node returned an invalid Git objectFormat for this repository.')
+      }
+      if (requestedObjectFormat !== undefined && requestedObjectFormat !== targetObjectFormat) {
+        throw new VaultHttpError(
+          409,
+          `Repository ${repoName} uses Git object format "${targetObjectFormat}", which conflicts with requested "${requestedObjectFormat}".`,
+        )
+      }
       const matches = [remoteMeta, ...(remoteMeta.branches ?? [])].filter((b) => b.branch === requestedBranch)
       const selected = matches[0]
       if (remoteMeta.name !== repoName || !selected || matches.length !== 1)
@@ -712,6 +908,9 @@ export class ScapesPublishService {
       authority = await publishTrust(this.checkpoints, target, publisher, evidence)
     }
 
+    // Resolve concrete signing keys for EVERY required suite BEFORE touching Git or the hardware signer.
+    const releaseKeyPaths = resolveSigningKeysForSuites(authority.requiredSuites)
+
     // 7. Manage hidden bare Git repo, fetch from mirror if repo existed, commit unpacked.files via pure plumbing, push --signed.
     const gitBin = resolveHostBinary('git')
     const sshKeygenBin = resolveSshKeygen()
@@ -720,11 +919,35 @@ export class ScapesPublishService {
 
     if (!existsSync(join(bareDir, 'HEAD'))) {
       ensurePrivateDir(bareDir)
-      await runGitChecked(gitBin, ['init', '--bare', '--quiet', `--initial-branch=${targetBranch}`, bareDir], {
-        env: gitEnv,
-        label: 'git init --bare',
-      })
+      await runGitChecked(
+        gitBin,
+        [
+          'init',
+          '--bare',
+          '--quiet',
+          `--object-format=${targetObjectFormat}`,
+          `--initial-branch=${targetBranch}`,
+          bareDir,
+        ],
+        {
+          env: gitEnv,
+          label: 'git init --bare',
+        },
+      )
       chmodSync(bareDir, 0o700)
+    } else {
+      const existingFormat = (
+        await runGitChecked(gitBin, ['-C', bareDir, 'rev-parse', '--show-object-format'], {
+          env: gitEnv,
+          label: 'git rev-parse --show-object-format',
+        })
+      ).trim()
+      if (existingFormat !== targetObjectFormat) {
+        throw new VaultHttpError(
+          409,
+          `Local publish repository for ${repoName} uses Git object format "${existingFormat}", expected "${targetObjectFormat}".`,
+        )
+      }
     }
 
     if (repoExistedOnNode) {
@@ -780,6 +1003,12 @@ export class ScapesPublishService {
     ]
     const commitId = (await runGitChecked(gitBin, commitArgs, { env: commitEnv, label: 'git commit-tree' })).trim()
     const commit = parseCommitAlgorithm(commitId)
+    if (commit.algorithm !== targetObjectFormat) {
+      throw new VaultHttpError(
+        500,
+        `Git commit used object format "${commit.algorithm}", expected "${targetObjectFormat}".`,
+      )
+    }
 
     const refName = `refs/heads/${targetBranch}`
     const updateRefArgs = parentCommit
@@ -856,10 +1085,15 @@ export class ScapesPublishService {
     }
     const releaseBytes = encodeRelease(releaseRecord)
     authority.state.unchanged()
-    const releaseSig = await signHardware(releaseBytes, RELEASE_NAMESPACE)
+    const releaseSigs = await signRequiredSuites(
+      releaseBytes,
+      RELEASE_NAMESPACE,
+      authority.requiredSuites,
+      releaseKeyPaths,
+    )
     const proof: WireProof = {
       bytes: encodeB64(releaseBytes),
-      signatures: [{ person, key: releaseSig.key, signature: releaseSig.signature }],
+      signatures: releaseSigs,
     }
 
     // Self-verify release proof locally before uploading to the node.
@@ -1032,6 +1266,7 @@ export class ScapesPublishService {
         policy: targetPolicy,
         nodeUrl,
         createdAt,
+        objectFormat: targetObjectFormat,
       })
 
     return {

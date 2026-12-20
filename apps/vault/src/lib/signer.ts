@@ -3,7 +3,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { keyLine } from '@xpscapes/protocol/keylog'
+import { isPqKeyFile, signWithPqKeyFile } from '@xpscapes/protocol/pq-signer'
 import { canonicalSignature, readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
+import { isHardwareSuite } from '@xpscapes/protocol/suites'
 import { resolveSshKeygen } from './host-bins.ts'
 
 export type SignedResult = {
@@ -25,14 +27,18 @@ export function normalizeLocalSignature(rawArmored: string): string {
 }
 
 /**
- * Default OpenSSH hardware signer: never holds private keys or PINs, blocks SSH_AUTH_SOCK & askpass,
- * normalizes the freshly captured signature into canonical wire form, and verifies it (UP+UV)
- * before returning it.
+ * Default local signer: delegates native Node 24 PQ key files (`xpscapes-pq-key@1`) to `signWithPqKeyFile`,
+ * otherwise runs OpenSSH `ssh-keygen -Y sign` (blocking `SSH_AUTH_SOCK` & askpass, using non-interactive stdio
+ * for software PQ OpenSSH keys so they never hang), normalizes to canonical wire form, and verifies before returning.
  */
 export const opensshSigner: SignerAdapter = {
   async sign({ keyPath, bytes, namespace }): Promise<SignedResult> {
+    if (isPqKeyFile(keyPath)) {
+      return signWithPqKeyFile({ keyPath, bytes, namespace })
+    }
     const pubText = readFileSync(`${keyPath}.pub`, 'utf8')
     const pubLine = keyLine(pubText)
+    const isHardware = isHardwareSuite(pubLine)
     const dir = mkdtempSync(join(tmpdir(), 'xps-vault-sign-'))
     const msgFile = join(dir, 'payload')
     try {
@@ -41,7 +47,7 @@ export const opensshSigner: SignerAdapter = {
       delete env.SSH_AUTH_SOCK
       execFileSync(resolveSshKeygen(), ['-Y', 'sign', '-f', keyPath, '-n', namespace, msgFile], {
         env,
-        stdio: 'inherit',
+        stdio: isHardware ? 'inherit' : ['ignore', 'ignore', 'pipe'],
       })
       const signature = normalizeLocalSignature(readFileSync(`${msgFile}.sig`, 'utf8'))
       const verified = await verifySignature(signature, bytes, {
@@ -52,7 +58,9 @@ export const opensshSigner: SignerAdapter = {
         verified: true,
       })
       if (verified.status !== 'valid') {
-        throw new Error(`Hardware signature verification failed: ${verified.reason ?? verified.status}`)
+        throw new Error(
+          `${isHardware ? 'Hardware' : 'Local'} signature verification failed: ${verified.reason ?? verified.status}`,
+        )
       }
       return { key: pubLine, signature }
     } finally {

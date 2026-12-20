@@ -1,6 +1,7 @@
 import type { IncomingMessage } from 'node:http'
 import { fileRole, MAX_BYTES } from '@xpscapes/scape-core/package'
 import { VaultHttpError } from '../../../lib/security.ts'
+import { validatePublishObjectFormat } from '../_domain/publish.ts'
 import { readPublishPackage } from '../_domain/publish-package.ts'
 import type { ScapesPublishService } from '../_services/publish-service.ts'
 
@@ -43,8 +44,17 @@ export function fileActions(publisher: Pick<ScapesPublishService, 'publish'>) {
       const nodeUrl = req.headers['x-xp-node']
       if (typeof manifest !== 'string' || typeof repoName !== 'string' || typeof nodeUrl !== 'string')
         throw new VaultHttpError(400, 'Choose the package, repository and node again.')
+      const rawObjectFormat = req.headers['x-xp-object-format']
+      if (Array.isArray(rawObjectFormat)) throw new VaultHttpError(400, 'Invalid x-xp-object-format header.')
+      const objectFormat =
+        rawObjectFormat !== undefined ? validatePublishObjectFormat(rawObjectFormat.trim()) : undefined
       const bytes = await readFileBody(req)
-      return await publisher.publish({ repoName, nodeUrl, reviewedPackage: { bytes, expectedManifest: manifest } })
+      return await publisher.publish({
+        repoName,
+        nodeUrl,
+        reviewedPackage: { bytes, expectedManifest: manifest },
+        ...(objectFormat !== undefined ? { objectFormat } : {}),
+      })
     } finally {
       busy = false
     }

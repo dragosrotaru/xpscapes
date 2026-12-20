@@ -16,7 +16,7 @@ import { IdentityRepo } from './modules/identity/_repo/identity-repo.ts'
 import { IdentityService } from './modules/identity/_services/identity-service.ts'
 import { CheckpointsRepo } from './modules/scapes/_repo/checkpoints-repo.ts'
 import { ScapesPublishService } from './modules/scapes/_services/publish-service.ts'
-import { publishTrust, publicationRecords } from './modules/scapes/_services/publish-trust.ts'
+import { assertVaultPublishSuites, publishTrust, publicationRecords } from './modules/scapes/_services/publish-trust.ts'
 import { ScapesService } from './modules/scapes/_services/scapes-service.ts'
 
 const dirs: string[] = []
@@ -236,13 +236,22 @@ it('rejects a peer choice between conflicting records, incomplete changes and a 
   await expect(review([], sourceTreePolicy)).resolves.toMatchObject({ top: { policy: { requireSourceTree: true } } })
   const attestedPolicy = await firstPolicy([jane], 1, { requireAttested: true })
   await expect(review([], attestedPolicy)).rejects.toThrow(/attestation/)
-  // Multi-suite policies (hardware + PQ co-signing) and non-hardware required suites must stay honestly refused.
+  // Hardware + PQ co-signing multi-suite policy now resolves cleanly; pure software and passkey suites fail 403.
   const multiSuitePolicy = await firstPolicy([jane], 1, {
     requiredSuites: ['sk-ssh-ed25519@openssh.com', 'ssh-mldsa44-ed25519'],
   })
-  await expect(review([], multiSuitePolicy)).rejects.toThrow(/one hardware key/)
+  await expect(review([], multiSuitePolicy)).resolves.toMatchObject({
+    requiredSuites: ['sk-ssh-ed25519@openssh.com', 'ssh-mldsa44-ed25519'],
+  })
   const softwareSuitePolicy = await firstPolicy([jane], 1, { requiredSuites: ['ssh-ed25519'] })
-  await expect(review([], softwareSuitePolicy)).rejects.toThrow(/one hardware key/)
+  await expect(review([], softwareSuitePolicy)).rejects.toMatchObject({ status: 403 })
+  expect(() => assertVaultPublishSuites(['ssh-ed25519'])).toThrow(/FIDO2 hardware key suite/)
+  expect(() => assertVaultPublishSuites(['webauthn-sk-ecdsa-sha2-nistp256@openssh.com'])).toThrow(
+    /FIDO2 hardware key suite/,
+  )
+  expect(() =>
+    assertVaultPublishSuites(['sk-ssh-ed25519@openssh.com', 'webauthn-sk-ecdsa-sha2-nistp256@openssh.com']),
+  ).toThrow(/post-quantum co-signing keys/)
   await expect(
     publicationRecords(checkpoints, target, { ...target, createdAt: 'now', releaseBranch: 'other' }, jane.id),
   ).rejects.toThrow(/differs/)

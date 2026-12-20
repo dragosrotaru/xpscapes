@@ -36,6 +36,7 @@ import { NodesRepo } from './modules/nodes/_repo/nodes-repo.ts'
 import { NodesService } from './modules/nodes/_services/nodes-service.ts'
 import { CheckpointsRepo } from './modules/scapes/_repo/checkpoints-repo.ts'
 import { fileActions } from './modules/scapes/_actions/publish-file.ts'
+import { validatePublishObjectFormat } from './modules/scapes/_domain/publish.ts'
 import { ScapesPublishService } from './modules/scapes/_services/publish-service.ts'
 import { isSelection } from '@xpscapes/protocol/node/catalog'
 import { ScapesService } from './modules/scapes/_services/scapes-service.ts'
@@ -698,6 +699,18 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
         return
       }
       const body = await readVaultJsonBody(req, 64 * 1024 * 1024)
+      const objectFormat = validatePublishObjectFormat(body.objectFormat)
+      let signingKeyPaths: string[] | undefined
+      if (body.signingKeyPaths !== undefined) {
+        if (
+          !Array.isArray(body.signingKeyPaths) ||
+          body.signingKeyPaths.length > 16 ||
+          !body.signingKeyPaths.every((p) => typeof p === 'string' && p.trim().length > 0 && !/[\0\r\n]/.test(p))
+        ) {
+          throw new VaultHttpError(400, 'signingKeyPaths must be an array of valid key file paths.')
+        }
+        signingKeyPaths = body.signingKeyPaths.map((p) => p.trim())
+      }
       const result = await scapesPublishService.publish({
         repoName: String(body.repoName ?? ''),
         nodeUrl: String(body.nodeUrl ?? ''),
@@ -709,6 +722,8 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
           typeof body.gitSignKeyPath === 'string' && body.gitSignKeyPath.trim()
             ? body.gitSignKeyPath.trim()
             : undefined,
+        ...(signingKeyPaths !== undefined ? { signingKeyPaths } : {}),
+        ...(objectFormat !== undefined ? { objectFormat } : {}),
       })
       sendVaultJson(res, 201, result)
       return

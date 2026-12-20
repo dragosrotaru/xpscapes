@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { keyLine, verifyLog, type Signed } from '@xpscapes/protocol/keylog'
 import { policyId } from '@xpscapes/protocol/policy'
 import { encodeRecord } from '@xpscapes/protocol/record'
-import { inception, testKey, webAuthnKey, type TestKey } from '@xpscapes/protocol/testing'
+import { MLDSA44_ED25519, SK_ED25519 } from '@xpscapes/protocol/sshsig'
+import { hybridKey, inception, testKey, webAuthnKey, type TestKey } from '@xpscapes/protocol/testing'
 import { readWorkTree } from '@xpscapes/protocol/tree-git'
 import { pack, unpack } from '@xpscapes/scape-core/package'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -63,6 +64,7 @@ async function initVaultDevice(options: {
   readonly log: readonly Signed[]
   readonly displayName: string
   readonly primaryKeyPath: string
+  readonly pqKeyPath?: string
   readonly signer: SignerAdapter
 }) {
   const identityRepo = new IdentityRepo(options.homeDir)
@@ -71,6 +73,7 @@ async function initVaultDevice(options: {
     log: toWire(options.log),
     displayName: options.displayName,
     primaryKeyPath: options.primaryKeyPath,
+    ...(options.pqKeyPath !== undefined ? { pqKeyPath: options.pqKeyPath } : {}),
   })
   const checkpoints = new CheckpointsRepo(options.homeDir)
   const publishService = new ScapesPublishService({
@@ -545,5 +548,351 @@ describe('ScapesPublishService 1-click end-to-end publish', () => {
         folderPath: join(workDir, 'scape-folder-1'),
       }),
     ).rejects.toMatchObject({ status: 400 })
+  })
+
+  it('publishes multi-suite hybrid PQ releases (keylog suites AND policy requiredSuites) with 2 verified signatures', async () => {
+    const pq = await hybridKey()
+    if (!pq) throw new Error('Expected native ML-DSA-44 in Node 24 test runtime')
+
+    const bobHw = testKey('sk-ed25519')
+    const bobHwPath = join(workDir, 'bob_sk_handle')
+    writeFileSync(`${bobHwPath}.pub`, `${bobHw.publicKey}\n`, { mode: 0o600 })
+
+    const bobPqPath = join(workDir, 'bob_mldsa44_key')
+    writeFileSync(`${bobPqPath}.pub`, `${pq.publicKey}\n`, { mode: 0o600 })
+
+    const bobGitPath = join(workDir, 'bob_git_ed25519')
+    execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', bobGitPath])
+    const bobGitPub = keyLine(readFileSync(`${bobGitPath}.pub`, 'utf8'))
+    const signGit = (msg: Uint8Array, ns: string): string => {
+      const f = join(workDir, `bob-msg-${Date.now()}-${Math.random().toString(16).slice(2)}`)
+      writeFileSync(f, msg)
+      execFileSync('ssh-keygen', ['-Y', 'sign', '-f', bobGitPath, '-n', ns, f])
+      const sig = readFileSync(`${f}.sig`, 'utf8')
+      rmSync(f, { force: true })
+      rmSync(`${f}.sig`, { force: true })
+      return sig
+    }
+
+    const makeMultiSuiteLog = async (suites: string[]): Promise<{ log: Signed[]; person: string; head: string }> => {
+      const placeholders: TestKey[] = [
+        { publicKey: bobHw.publicKey, sign: () => '' },
+        { publicKey: pq.publicKey, sign: () => '' },
+        { publicKey: bobGitPub, sign: () => '' },
+      ]
+      const base = await inception(placeholders, [testKey('sk-ed25519')], suites)
+      const signatures = [
+        bobHw.sign(base.bytes, 'xpscapes-keylog@1'),
+        await pq.sign(base.bytes, 'xpscapes-keylog@1'),
+        signGit(base.bytes, 'xpscapes-keylog@1'),
+      ]
+      const log = [{ bytes: base.bytes, signatures }]
+      const checked = await verifyLog(log)
+      if (checked.status !== 'valid') throw new Error(`Invalid multi-suite log: ${checked.reason}`)
+      return { log, person: checked.state.person, head: checked.state.head }
+    }
+
+    const makeRoutedSigner = (onSign?: (keyPath: string) => void): SignerAdapter => ({
+      async sign({ keyPath, bytes, namespace }) {
+        onSign?.(keyPath)
+        if (keyPath === bobHwPath) {
+          return { key: bobHw.publicKey, signature: bobHw.sign(bytes, namespace) }
+        }
+        if (keyPath === bobPqPath) {
+          return { key: pq.publicKey, signature: await pq.sign(bytes, namespace) }
+        }
+        throw new Error(`Unexpected signing keyPath: ${keyPath}`)
+      },
+    })
+
+    const enc = new TextEncoder()
+    const pkg = await pack(
+      new Map<string, Uint8Array<ArrayBuffer>>([
+        ['scape.pal', enc.encode('(scape "Hybrid Dawn" :language 2)\n')],
+        ['content/scene.pal', enc.encode('(scene (rings (radius 0.5)))\n')],
+      ]),
+    )
+    const pkgBase64 = encodeB64(pkg.data)
+
+    // Case A: Multi-suite in keylog head suites ([sk-ssh-ed25519@openssh.com, ssh-mldsa44-ed25519])
+    const idMulti = await makeMultiSuiteLog([SK_ED25519, MLDSA44_ED25519])
+    const bobHome = join(workDir, 'vault-bob-multisuite')
+    const bobDevice = await initVaultDevice({
+      homeDir: bobHome,
+      log: idMulti.log,
+      displayName: 'Bob PQ',
+      primaryKeyPath: bobHwPath,
+      pqKeyPath: bobPqPath,
+      signer: makeRoutedSigner(),
+    })
+
+    const resA = await bobDevice.publishService.publish({
+      repoName: 'hybrid-keylog-suite',
+      nodeUrl: node.url,
+      packageBase64: pkgBase64,
+      gitSignKeyPath: bobGitPath,
+    })
+    expect(resA.published).toBe(true)
+    expect(resA.sequence).toBe(0)
+    const proofA = (await (await fetch(resA.proofUrl)).json()) as {
+      signatures: Array<{ person: string; key: string; signature: string }>
+    }
+    expect(proofA.signatures).toHaveLength(2)
+    expect(proofA.signatures.map((s) => s.key)).toEqual([bobHw.publicKey, pq.publicKey])
+
+    // Case B: Single-suite keylog ([sk-ssh-ed25519@openssh.com]) publishing to a repo whose policy sets requiredSuites
+    const idSingleSuite = await makeMultiSuiteLog([SK_ED25519])
+    const regRes = await fetch(`${node.url}/api/v1/identities`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ log: toWire(idSingleSuite.log) }),
+    })
+    expect(regRes.ok).toBe(true)
+
+    const pqPolicyBody = {
+      owners: [idSingleSuite.person],
+      threshold: 1,
+      requiredSuites: [SK_ED25519, MLDSA44_ED25519],
+    } as const
+    const pqPolicy = { id: await policyId(pqPolicyBody), ...pqPolicyBody }
+    const pqProject = 'project1:11112222333344445555666677778888'
+    const createBytes = encodeRecord({
+      v: 1,
+      kind: 'repo-create',
+      node: node.origin,
+      issued: new Date().toISOString(),
+      name: 'hybrid-policy-suite',
+      owner: idSingleSuite.person,
+      branch: 'main',
+      project: pqProject,
+      releaseBranch: 'branch1:main',
+      policy: pqPolicy,
+    })
+    const createRes = await fetch(`${node.url}/api/v1/repos`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        recordBytesBase64: encodeB64(createBytes),
+        signer: {
+          key: bobHw.publicKey,
+          keylog: idSingleSuite.head,
+          signature: bobHw.sign(createBytes, REPO_CREATE_NAMESPACE),
+        },
+      }),
+    })
+    expect(createRes.status).toBe(201)
+
+    // Missing pqKeyPath for multi-suite policy -> fails 403 BEFORE touching hardware signer or pushing any commit!
+    let policyMissingCalls = 0
+    const missingPolicyHome = join(workDir, 'vault-bob-policy-missing-pq')
+    const missingPolicyDevice = await initVaultDevice({
+      homeDir: missingPolicyHome,
+      log: idSingleSuite.log,
+      displayName: 'Bob Missing Policy PQ',
+      primaryKeyPath: bobHwPath,
+      signer: makeRoutedSigner(() => {
+        policyMissingCalls += 1
+      }),
+    })
+    new PublishedProjectsRepo(missingPolicyHome).save({
+      repo: 'hybrid-policy-suite',
+      project: pqProject,
+      branch: 'main',
+      releaseBranch: 'branch1:main',
+      policy: pqPolicy,
+      nodeUrl: node.url,
+      createdAt: new Date().toISOString(),
+    })
+    await expect(
+      missingPolicyDevice.publishService.publish({
+        repoName: 'hybrid-policy-suite',
+        nodeUrl: node.url,
+        packageBase64: pkgBase64,
+        gitSignKeyPath: bobGitPath,
+      }),
+    ).rejects.toMatchObject({ status: 403 })
+    expect(policyMissingCalls).toBe(0)
+    expect(existsSync(join(missingPolicyHome, 'publish-repos', 'hybrid-policy-suite.git'))).toBe(false)
+
+    // Now configure pqKeyPath -> publishes cleanly with 2 verified signatures!
+    const okPolicyHome = join(workDir, 'vault-bob-policy-ok')
+    const okPolicyDevice = await initVaultDevice({
+      homeDir: okPolicyHome,
+      log: idSingleSuite.log,
+      displayName: 'Bob Policy PQ',
+      primaryKeyPath: bobHwPath,
+      pqKeyPath: bobPqPath,
+      signer: makeRoutedSigner(),
+    })
+    new PublishedProjectsRepo(okPolicyHome).save({
+      repo: 'hybrid-policy-suite',
+      project: pqProject,
+      branch: 'main',
+      releaseBranch: 'branch1:main',
+      policy: pqPolicy,
+      nodeUrl: node.url,
+      createdAt: new Date().toISOString(),
+    })
+    const resB = await okPolicyDevice.publishService.publish({
+      repoName: 'hybrid-policy-suite',
+      nodeUrl: node.url,
+      packageBase64: pkgBase64,
+      gitSignKeyPath: bobGitPath,
+    })
+    expect(resB.published).toBe(true)
+    const proofB = (await (await fetch(resB.proofUrl)).json()) as {
+      signatures: Array<{ person: string; key: string; signature: string }>
+    }
+    expect(proofB.signatures).toHaveLength(2)
+    expect(proofB.signatures.map((s) => s.key)).toEqual([bobHw.publicKey, pq.publicKey])
+
+    // Case C: Missing pqKeyPath for multi-suite identity fails 403 BEFORE hardware touch or repo/commit creation
+    let idMissingCalls = 0
+    const missingIdHome = join(workDir, 'vault-bob-id-missing-pq')
+    const missingIdDevice = await initVaultDevice({
+      homeDir: missingIdHome,
+      log: idMulti.log,
+      displayName: 'Bob Missing Id PQ',
+      primaryKeyPath: bobHwPath,
+      signer: makeRoutedSigner(() => {
+        idMissingCalls += 1
+      }),
+    })
+    await expect(
+      missingIdDevice.publishService.publish({
+        repoName: 'never-created-repo',
+        nodeUrl: node.url,
+        packageBase64: pkgBase64,
+        gitSignKeyPath: bobGitPath,
+      }),
+    ).rejects.toMatchObject({ status: 403 })
+    expect(idMissingCalls).toBe(0)
+    expect((await fetch(`${node.url}/api/v1/repos/never-created-repo/meta`)).status).toBe(404)
+    expect(existsSync(join(missingIdHome, 'publish-repos', 'never-created-repo.git'))).toBe(false)
+
+    // Case D: Wrong/mismatched PQ key (unenrolled ML-DSA-44 key OR wrong suite ssh-ed25519) fails 403 BEFORE hardware touch
+    const strangerPq = await hybridKey()
+    if (!strangerPq) throw new Error('Expected native ML-DSA-44 in Node 24 test runtime')
+    const strangerPqPath = join(workDir, 'stranger_mldsa44_key')
+    writeFileSync(`${strangerPqPath}.pub`, `${strangerPq.publicKey}\n`, { mode: 0o600 })
+
+    for (const [label, badPqPath] of [
+      ['unenrolled-pq', strangerPqPath],
+      ['wrong-suite-ed25519', bobGitPath],
+    ] as const) {
+      let badCalls = 0
+      const badDevice = await initVaultDevice({
+        homeDir: join(workDir, `vault-bob-${label}`),
+        log: idMulti.log,
+        displayName: `Bob ${label}`,
+        primaryKeyPath: bobHwPath,
+        pqKeyPath: badPqPath,
+        signer: makeRoutedSigner(() => {
+          badCalls += 1
+        }),
+      })
+      await expect(
+        badDevice.publishService.publish({
+          repoName: `never-created-${label}`,
+          nodeUrl: node.url,
+          packageBase64: pkgBase64,
+          gitSignKeyPath: bobGitPath,
+        }),
+        label,
+      ).rejects.toMatchObject({ status: 403 })
+      expect(badCalls).toBe(0)
+    }
+  })
+
+  it('publishes end-to-end with Git objectFormat sha256, reuses sha256 automatically, and refuses format conflicts (409)', async () => {
+    const enc = new TextEncoder()
+    const pkg0 = await pack(
+      new Map<string, Uint8Array<ArrayBuffer>>([
+        ['scape.pal', enc.encode('(scape "SHA256 Horizon" :language 2)\n')],
+        ['content/scene.pal', enc.encode('(scene (rings (radius 0.3)))\n')],
+      ]),
+    )
+    const pkg1 = await pack(
+      new Map<string, Uint8Array<ArrayBuffer>>([
+        ['scape.pal', enc.encode('(scape "SHA256 Horizon" :language 2)\n')],
+        ['content/scene.pal', enc.encode('(scene (rings (radius 0.7)))\n')],
+      ]),
+    )
+
+    // Invalid objectFormat -> 400
+    await expect(
+      device1.publishService.publish({
+        repoName: 'sha256-scape',
+        nodeUrl: node.url,
+        packageBase64: encodeB64(pkg0.data),
+        gitSignKeyPath: aliceGitKeyPath,
+        objectFormat: 'md5' as unknown as 'sha256',
+      }),
+    ).rejects.toMatchObject({ status: 400 })
+
+    // Publish seq 0 with objectFormat: 'sha256'
+    const sha0 = await device1.publishService.publish({
+      repoName: 'sha256-scape',
+      nodeUrl: node.url,
+      packageBase64: encodeB64(pkg0.data),
+      gitSignKeyPath: aliceGitKeyPath,
+      objectFormat: 'sha256',
+    })
+    expect(sha0.published).toBe(true)
+    expect(sha0.sequence).toBe(0)
+    expect(sha0.commit.algorithm).toBe('sha256')
+    expect(sha0.commit.id).toMatch(/^[0-9a-f]{64}$/)
+    expect(sha0.sourceTree).toMatch(/^tree1:[0-9a-f]{64}$/)
+    expect(new PublishedProjectsRepo(device1Home).get('sha256-scape')?.objectFormat).toBe('sha256')
+
+    // Verify mirrored repository uses sha256 object format and matches sourceTree
+    const shaClone = join(workDir, 'sha256-clone-0')
+    expect((await runGit(workDir, ['clone', `${node.url}/mirrors/sha256-scape.git`, shaClone])).status).toBe(0)
+    expect((await runGit(shaClone, ['rev-parse', '--show-object-format'])).stdout.trim()).toBe('sha256')
+    expect((await runGit(shaClone, ['rev-parse', 'HEAD'])).stdout.trim()).toBe(sha0.commit.id)
+    expect((await readWorkTree(shaClone, sha0.commit.id, { algorithm: 'sha256' })).tree).toBe(sha0.sourceTree)
+
+    // Subsequent publish (seq 1) from fresh Device 2 WITHOUT objectFormat automatically reuses sha256
+    const sha1 = await device2.publishService.publish({
+      repoName: 'sha256-scape',
+      nodeUrl: node.url,
+      packageBase64: encodeB64(pkg1.data),
+      gitSignKeyPath: aliceGitKeyPath,
+    })
+    expect(sha1.published).toBe(true)
+    expect(sha1.sequence).toBe(1)
+    expect(sha1.commit.algorithm).toBe('sha256')
+    expect(sha1.commit.id).toMatch(/^[0-9a-f]{64}$/)
+    expect(sha1.commit.id).not.toBe(sha0.commit.id)
+    expect(new PublishedProjectsRepo(device2Home).get('sha256-scape')?.objectFormat).toBe('sha256')
+
+    const shaClone1 = join(workDir, 'sha256-clone-1')
+    expect((await runGit(workDir, ['clone', `${node.url}/mirrors/sha256-scape.git`, shaClone1])).status).toBe(0)
+    expect((await runGit(shaClone1, ['rev-parse', 'HEAD'])).stdout.trim()).toBe(sha1.commit.id)
+    expect((await runGit(shaClone1, ['rev-parse', 'HEAD^'])).stdout.trim()).toBe(sha0.commit.id)
+
+    // Explicit objectFormat: 'sha1' against a 'sha256' repo -> fails 409!
+    await expect(
+      device2.publishService.publish({
+        repoName: 'sha256-scape',
+        nodeUrl: node.url,
+        packageBase64: encodeB64(pkg1.data),
+        gitSignKeyPath: aliceGitKeyPath,
+        objectFormat: 'sha1',
+      }),
+    ).rejects.toMatchObject({ status: 409 })
+
+    // Corrupted/mismatched local bare repo (sha1 bare repo on disk for a sha256 remote repo) -> fails 409!
+    const device2Bare = join(device2Home, 'publish-repos', 'sha256-scape.git')
+    rmSync(device2Bare, { recursive: true, force: true })
+    expect((await runGit(workDir, ['init', '--bare', '--quiet', '--object-format=sha1', device2Bare])).status).toBe(0)
+    await expect(
+      device2.publishService.publish({
+        repoName: 'sha256-scape',
+        nodeUrl: node.url,
+        packageBase64: encodeB64(pkg1.data),
+        gitSignKeyPath: aliceGitKeyPath,
+      }),
+    ).rejects.toMatchObject({ status: 409 })
   })
 })

@@ -2,7 +2,7 @@ import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { OwnerPolicy } from '@xpscapes/protocol/release'
 import { ensurePrivateDir, readJsonIfExists, safeVaultJoin, writePrivateJsonAtomic } from '../../../lib/store.ts'
-import { validatePublishRepoName } from '../_domain/publish.ts'
+import { validatePublishRepoName, type GitObjectFormat } from '../_domain/publish.ts'
 
 export type PublishedProjectRecord = {
   readonly repo: string
@@ -12,6 +12,7 @@ export type PublishedProjectRecord = {
   readonly policy: OwnerPolicy
   readonly nodeUrl: string
   readonly createdAt: string
+  readonly objectFormat?: GitObjectFormat
 }
 
 function isStoredRecord(raw: unknown): raw is PublishedProjectRecord {
@@ -24,6 +25,7 @@ function isStoredRecord(raw: unknown): raw is PublishedProjectRecord {
     typeof obj.releaseBranch === 'string' &&
     typeof obj.nodeUrl === 'string' &&
     typeof obj.createdAt === 'string' &&
+    (obj.objectFormat === undefined || obj.objectFormat === 'sha1' || obj.objectFormat === 'sha256') &&
     Boolean(obj.policy && typeof obj.policy === 'object' && !Array.isArray(obj.policy))
   )
 }

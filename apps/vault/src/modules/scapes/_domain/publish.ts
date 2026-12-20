@@ -9,8 +9,10 @@ export const GIT_BRANCH_RE = /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,127}$/
 export const STATEMENT_FILE_RE = /^[a-z0-9_-]+\.json$/
 const BASE64_RE = /^[A-Za-z0-9+/]+={0,2}$/
 
+export type GitObjectFormat = 'sha1' | 'sha256'
+
 export type CommitRef = {
-  readonly algorithm: 'sha1' | 'sha256'
+  readonly algorithm: GitObjectFormat
   readonly id: string
 }
 
@@ -47,6 +49,12 @@ export function validatePublishBranchName(raw?: string): string {
     throw new VaultHttpError(400, 'Invalid Git branch name.')
   }
   return branch
+}
+
+export function validatePublishObjectFormat(raw?: unknown): GitObjectFormat | undefined {
+  if (raw === undefined) return undefined
+  if (raw === 'sha1' || raw === 'sha256') return raw
+  throw new VaultHttpError(400, 'Invalid Git objectFormat: expected "sha1" or "sha256".')
 }
 
 export function validateBase64Strict(raw: string, maxBytes: number): Uint8Array<ArrayBuffer> {
@@ -107,7 +115,7 @@ export function buildGitFileTree(files: ReadonlyMap<string, Uint8Array>): TreeNo
   return root
 }
 
-/** Encodes a canonical `xpscapes-repo-create@1` record, omitting undefined optional policy fields. */
+/** Encodes a canonical `xpscapes-repo-create@1` record, omitting undefined optional fields. */
 export function encodeRepoCreateRecord(input: {
   readonly node: string
   readonly issued: string
@@ -117,6 +125,7 @@ export function encodeRepoCreateRecord(input: {
   readonly project: string
   readonly releaseBranch: string
   readonly policy: OwnerPolicy
+  readonly objectFormat?: GitObjectFormat
 }): Uint8Array {
   const policyValue: Record<string, Value> = {
     id: input.policy.id,
@@ -147,6 +156,7 @@ export function encodeRepoCreateRecord(input: {
     project: input.project,
     releaseBranch: input.releaseBranch,
     policy: policyValue,
+    ...(input.objectFormat !== undefined ? { objectFormat: input.objectFormat } : {}),
   })
 }
 

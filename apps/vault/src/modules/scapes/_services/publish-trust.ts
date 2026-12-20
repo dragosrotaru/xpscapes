@@ -2,7 +2,8 @@ import { nodeApi } from '@xpscapes/protocol/node/public-api'
 import { policyId, readOwnerPolicy } from '@xpscapes/protocol/policy'
 import type { OwnerPolicy } from '@xpscapes/protocol/release'
 import { releaseFields, type Checkpoint } from '@xpscapes/protocol/rotation'
-import { isHardwareSuite } from '@xpscapes/protocol/suites'
+import { requiredSuitesForSigner } from '@xpscapes/protocol/statement'
+import { hasHardwareSuite, isHardwareSuite, suiteInfo } from '@xpscapes/protocol/suites'
 import { trustFromJson } from '@xpscapes/scape-core/proof'
 import { VaultHttpError } from '../../../lib/security.ts'
 import type { CheckpointsRepo } from '../_repo/checkpoints-repo.ts'
@@ -66,6 +67,25 @@ export async function publicationRecords(
   }
 }
 
+/**
+ * Enforces Vault's signing capability policy: at least one FIDO2 hardware suite is mandatory, and any
+ * additional required suites must be hardware keys or registered post-quantum co-signing suites.
+ */
+export function assertVaultPublishSuites(requiredSuites: readonly string[]): void {
+  if (!requiredSuites.length || !hasHardwareSuite(requiredSuites)) {
+    throw new VaultHttpError(
+      403,
+      'Vault requires a FIDO2 hardware key suite to publish. Use the creator CLI for other key types.',
+    )
+  }
+  if (!requiredSuites.every((suite) => isHardwareSuite(suite) || suiteInfo(suite)?.isCoSignPq === true)) {
+    throw new VaultHttpError(
+      403,
+      'Vault signs with a hardware key and optional post-quantum co-signing keys. Use the creator CLI for the required key types.',
+    )
+  }
+}
+
 export async function publishTrust(
   checkpoints: CheckpointsRepo,
   target: Target,
@@ -118,9 +138,8 @@ export async function publishTrust(
   const own = trust.keylogs.get(publisher.person)
   if (!own || own.head !== publisher.head)
     throw new VaultHttpError(409, 'Your signing key history changed. Check your current identity in Vault.')
-  const suites = new Set([...own.entries.at(-1)!.entry.suites, ...(top.policy.requiredSuites ?? [])])
-  if (suites.size !== 1 || !isHardwareSuite([...suites][0]!))
-    throw new VaultHttpError(403, 'Vault signs with one hardware key. Use the creator CLI for the required key types.')
+  const requiredSuites = requiredSuitesForSigner(own.entries.at(-1)!.entry.suites, top.policy.requiredSuites)
+  assertVaultPublishSuites(requiredSuites)
   const verify = {
     steps: walk.steps,
     logs: trust.keylogs,
@@ -138,5 +157,5 @@ export async function publishTrust(
       )
     }
   }
-  return { state, top, verify, fields, checkpoint: trust.checkpoint }
+  return { state, top, verify, fields, checkpoint: trust.checkpoint, requiredSuites }
 }

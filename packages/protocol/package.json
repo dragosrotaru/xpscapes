@@ -10,6 +10,8 @@
     "./suites": "./src/modules/identity/_domain/suites.ts",
     "./attestation": "./src/modules/identity/_domain/attestation.ts",
     "./keylog": "./src/modules/identity/_domain/keylog.ts",
+    "./statement": "./src/modules/identity/_domain/statement.ts",
+    "./pq-signer": "./src/modules/identity/_services/pq-signer.ts",
     "./testing": "./src/modules/identity/_domain/testing.ts",
     "./record": "./src/modules/release/_domain/record.ts",
     "./release": "./src/modules/release/_domain/release.ts",

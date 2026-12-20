@@ -81,5 +81,33 @@ describe('local file review and publication', () => {
       await expect(handle(bad, 'review')).rejects.toMatchObject({ status: 400 })
     }
     expect(writer.publish).not.toHaveBeenCalled()
+
+    // Optional x-xp-object-format header is validated and forwarded cleanly.
+    const sha256Req = Object.assign(new Readable({ read() {} }), {
+      headers: {
+        'content-type': binary,
+        'content-length': String(data.length),
+        'x-xp-manifest': id,
+        'x-xp-repo': 'page',
+        'x-xp-node': 'http://127.0.0.1:4191',
+        'x-xp-object-format': 'sha256',
+      },
+    }) as unknown as IncomingMessage
+    sha256Req.push(data)
+    sha256Req.push(null)
+    await handle(sha256Req, 'publish')
+    expect(writer.publish).toHaveBeenCalledWith(expect.objectContaining({ objectFormat: 'sha256' }))
+
+    const badFormatReq = Object.assign(new Readable({ read() {} }), {
+      headers: {
+        'content-type': binary,
+        'content-length': String(data.length),
+        'x-xp-manifest': id,
+        'x-xp-repo': 'page',
+        'x-xp-node': 'http://127.0.0.1:4191',
+        'x-xp-object-format': 'md5',
+      },
+    }) as unknown as IncomingMessage
+    await expect(handle(badFormatReq, 'publish')).rejects.toMatchObject({ status: 400 })
   })
 })
