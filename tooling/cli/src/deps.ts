@@ -19,6 +19,20 @@ export {
   type Result as SignatureResult,
 } from '@xpscapes/protocol/sshsig'
 export {
+  SUITE_ED25519,
+  SUITE_MLDSA44_ED25519,
+  SUITE_SK_ED25519,
+  SUITE_SK_P256,
+  SUITE_WEBAUTHN_SK_P256,
+  SUITE_XPS_MLDSA65_ED25519,
+  SUITE_XPS_SLHDSA_SHAKE_192S,
+  hasHardwareSuite,
+  headHasHardwareDevice,
+  isHardwareSuite,
+  isPostQuantumSuite,
+  suiteInfo,
+} from '@xpscapes/protocol/suites'
+export {
   KEYLOG_NAMESPACE,
   MAX_ANCHORS,
   MAX_LOG_ENTRIES,

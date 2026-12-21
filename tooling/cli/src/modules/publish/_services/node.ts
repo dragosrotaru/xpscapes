@@ -20,7 +20,7 @@ import { fromBase64, type Bytes } from '../../shared/_domain/bytes.ts'
 import { Failure, reason } from '../../shared/_domain/failure.ts'
 import { hasControl } from '../../shared/_domain/plain.ts'
 import { MANIFEST, PERSON, POLICY, STATEMENT } from '../../shared/_domain/shape.ts'
-import { GIT_BRANCH, PROTOCOL } from '../_domain/request.ts'
+import { GIT_BRANCH, PROTOCOL, type ObjectFormat } from '../_domain/request.ts'
 
 /**
  * A small client of a node (`xpscapes-node@1`). The node has no accounts: each write carries a signature.
@@ -64,7 +64,12 @@ export type Expression = {
 }
 
 /** What `/api/v1/health` says about the node. */
-export type Health = { origin: string; maxPackageBytes: number; requireHardware: boolean }
+export type Health = {
+  origin: string
+  maxPackageBytes: number
+  requireHardware: boolean
+  capabilities?: string[]
+}
 
 /** A release in the index of a repository. The addresses are as the node gives them. */
 export type Entry = { id: string; manifest: string; scapeUrl: string; proofUrl: string; trustUrl: string }
@@ -78,6 +83,7 @@ export type Repo = {
   policyId: string
   gitUrl: string
   mirrorUrl: string
+  objectFormat?: ObjectFormat
 }
 
 /**
@@ -337,10 +343,30 @@ function entry(input: unknown): Entry {
   }
 }
 
+function capabilitiesOf(value: unknown): string[] | undefined {
+  if (value === undefined) return undefined
+  if (!Array.isArray(value) || value.length > 128) throw Error('The field capabilities is not a list of names.')
+  const out: string[] = []
+  for (const item of value as unknown[]) {
+    if (typeof item !== 'string' || !item || item.length > 128)
+      throw Error('An item of the list capabilities is not a name.')
+    out.push(item)
+  }
+  return out
+}
+
+function objectFormatOf(input: Record<string, unknown>): ObjectFormat | undefined {
+  const value = input.objectFormat
+  if (value === undefined) return undefined
+  if (value !== 'sha1' && value !== 'sha256') throw Error('The field objectFormat is not sha1 or sha256.')
+  return value
+}
+
 function repoOf(input: unknown, address: string): Repo {
   if (!isObject(input)) throw Error('The repository is not an object.')
   const policy = input.policy
   if (!isObject(policy)) throw Error('The repository has no policy.')
+  const objectFormat = objectFormatOf(input)
   return {
     owner: text(input, 'owner', PERSON),
     branch: text(input, 'branch', GIT_BRANCH),
@@ -349,6 +375,7 @@ function repoOf(input: unknown, address: string): Repo {
     policyId: text(policy, 'id'),
     gitUrl: onNode(text(input, 'gitUrl'), address),
     mirrorUrl: onNode(text(input, 'mirrorUrl'), address),
+    ...(objectFormat === undefined ? {} : { objectFormat }),
   }
 }
 
@@ -483,7 +510,13 @@ export function nodeClient(fetch: typeof globalThis.fetch, address: string): Nod
       return read('its health', answer, () => {
         const requireHardware = body.requireHardware
         if (typeof requireHardware !== 'boolean') throw Error('The field requireHardware is not true or false.')
-        return { origin: text(body, 'origin'), maxPackageBytes: count(body, 'maxPackageBytes'), requireHardware }
+        const capabilities = capabilitiesOf(body.capabilities)
+        return {
+          origin: text(body, 'origin'),
+          maxPackageBytes: count(body, 'maxPackageBytes'),
+          requireHardware,
+          ...(capabilities === undefined ? {} : { capabilities }),
+        }
       })
     },
 

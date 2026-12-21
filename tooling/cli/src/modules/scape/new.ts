@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { lstatSync, mkdirSync, readdirSync, rmSync, type Stats } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
-import type { OwnerPolicy } from '../../deps.ts'
+import { isPostQuantumSuite, type OwnerPolicy } from '../../deps.ts'
 import { hasIdentity, loadIdentity } from '../identity/_repo/home.ts'
 import { readArgs } from '../shared/args.ts'
 import type { Command, Env } from '../shared/_domain/env.ts'
@@ -12,7 +12,12 @@ import { GITIGNORE, STARTER, scapeText, starterFaults, titleFromName } from './_
 import { findScape, readHeader, readProjectFile, writeProjectFile } from './_repo/folder.ts'
 import { PROJECT_FILE, makePolicy, newProjectId, slug, type Project } from './_schemas/project.ts'
 
-const USAGE = `xpscapes new <folder> [--title <text>] [--no-git] [--json]
+type ObjectFormat = 'sha1' | 'sha256'
+
+const SHA256_NOTICE =
+  'Git object format: sha256. Note: GitHub does not accept sha256 repositories yet; push to an XP Scapes node or a Git host that supports sha256.'
+
+const USAGE = `xpscapes new <folder> [--title <text>] [--object-format sha1|sha256] [--no-git] [--json]
 xpscapes new --here [--json]
 
 Makes a new Scape folder that plays at once: scape.pal with the title, the starter entries in content/,
@@ -21,9 +26,11 @@ The folder must be new or empty. The default title comes from the folder name: m
 "My First Scape". A title cannot hold a double quote, a backslash or a line break.
 When you have an identity, xpscapes.json names you as the owner of the releases.
 
+--object-format <sha1|sha256> sets the Git object format (default: sha1).
+${SHA256_NOTICE}
+
 --here adds xpscapes.json to the Scape in this folder when the file is absent. It changes nothing else.`
 
-const HYBRID = 'ssh-mldsa44-ed25519'
 const GIT_TIMEOUT = 60_000
 
 type Result = { value: unknown; lines: string[] }
@@ -37,7 +44,7 @@ async function newProject(env: Env, title: string): Promise<Project> {
   if (!hasIdentity(env.home)) return project
   const identity = await loadIdentity(env.home)
   const devices = identity.state.entries.at(-1)?.entry.devices ?? []
-  const hybrid = devices.find((line) => line.startsWith(HYBRID))
+  const hybrid = devices.find(isPostQuantumSuite)
   const suite = hybrid?.slice(0, hybrid.indexOf(' '))
   let policy: OwnerPolicy
   try {
@@ -52,12 +59,13 @@ async function newProject(env: Env, title: string): Promise<Project> {
   return { ...project, policy }
 }
 
-/** Runs `git init -b main` with no shell. Gives false when Git is not installed. */
-function gitInit(folder: string, env: Env): Promise<boolean> {
+/** Runs `git init -b main` (with `--object-format=sha256` when requested) with no shell. Gives false when Git is not installed. */
+function gitInit(folder: string, env: Env, objectFormat: ObjectFormat): Promise<boolean> {
+  const gitArgs = ['init', '-q', '-b', 'main', ...(objectFormat === 'sha256' ? ['--object-format=sha256'] : [])]
   return new Promise((done, fail) => {
     execFile(
       'git',
-      ['init', '-q', '-b', 'main'],
+      gitArgs,
       { cwd: folder, env: { ...env.vars }, timeout: GIT_TIMEOUT, maxBuffer: 64 * 1024 },
       (error, _stdout, stderr) => {
         if (!error) return done(true)
@@ -89,7 +97,11 @@ function policyLines(policy: OwnerPolicy | undefined): string[] {
 }
 
 /** `new <folder>`: writes the files of a new Scape. A failure removes what this command made. */
-async function makeScape(env: Env, given: string, options: { title?: string; git: boolean }): Promise<Result> {
+async function makeScape(
+  env: Env,
+  given: string,
+  options: { title?: string; git: boolean; objectFormat: ObjectFormat },
+): Promise<Result> {
   const folder = resolve(env.cwd, given)
   const title = options.title ?? titleFromName(basename(folder))
   let header: string
@@ -135,7 +147,7 @@ async function makeScape(env: Env, given: string, options: { title?: string; git
     writeProjectFile(folder, project)
     if (options.git) {
       add('.git')
-      git = await gitInit(folder, env)
+      git = await gitInit(folder, env, options.objectFormat)
       if (!git) env.io.err('Git is not installed, so the folder has no Git repository. Install Git, then run git init.')
     }
   } catch (error) {
@@ -155,17 +167,21 @@ async function makeScape(env: Env, given: string, options: { title?: string; git
       repo: project.repo,
       policy: project.policy ?? null,
       git,
+      ...(git ? { objectFormat: options.objectFormat } : {}),
       files: files.toSorted(),
     },
     lines: [
       `Made the Scape "${title}" in ${folder}.`,
       `Project ${project.project}, branch ${project.branch}, repository ${project.repo}`,
       ...policyLines(project.policy),
+      ...(options.objectFormat === 'sha256' ? [SHA256_NOTICE] : []),
       '',
       'Next steps:',
       `  cd ${shellWord(relative(env.cwd, folder) || '.')}`,
       '  xpscapes dev',
-      ...(git ? [] : ['  git init -b main']),
+      ...(git
+        ? []
+        : [options.objectFormat === 'sha256' ? '  git init -b main --object-format=sha256' : '  git init -b main']),
       '  git add -A',
       '  git commit -m "First version"',
       '  xpscapes sign',
@@ -210,25 +226,34 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
     USAGE,
     {
       title: { type: 'string' },
+      'object-format': { type: 'string' },
       'no-git': { type: 'boolean' },
       here: { type: 'boolean' },
     },
     { max: 1 },
   )
   if (!args) return 0
+  const rawFormat = args.text('object-format')
   let result: Result
   if (args.flag('here')) {
     if (args.positionals.length || args.text('title') !== undefined)
       throw wrongUse('Give --here alone: it uses the folder and the title of the Scape here.\n' + USAGE)
     if (args.flag('no-git')) throw wrongUse('--here never runs Git, so it takes no --no-git.\n' + USAGE)
+    if (rawFormat !== undefined) throw wrongUse('--here never runs Git, so it takes no --object-format.\n' + USAGE)
     result = await adoptScape(env)
   } else {
     const given = args.positionals[0]
     if (given === undefined) throw wrongUse('Give the name of the new folder, or use --here.\n' + USAGE)
+    if (rawFormat !== undefined && args.flag('no-git'))
+      throw wrongUse('--no-git skips Git, so it takes no --object-format.\n' + USAGE)
+    if (rawFormat !== undefined && rawFormat !== 'sha1' && rawFormat !== 'sha256')
+      throw wrongUse('Give --object-format sha1 or sha256.\n' + USAGE)
+    const objectFormat: ObjectFormat = rawFormat ?? 'sha1'
     const title = args.text('title')
     result = await makeScape(env, given, {
       ...(title === undefined ? {} : { title }),
       git: !args.flag('no-git'),
+      objectFormat,
     })
   }
   report(env.io, args.flag('json'), result.value, result.lines)

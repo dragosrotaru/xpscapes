@@ -3,7 +3,7 @@ import { generateKeyPairSync } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { keyLine, verifyLog, type LogState } from '@xpscapes/protocol/keylog'
 import { headHasHardwareDevice, isHardwareSuite } from '@xpscapes/protocol/suites'
-import { evaluateHost } from '@xpscapes/scape-core/doctor'
+import { evaluateHost, REQUIRED_NODE_PQC } from '@xpscapes/scape-core/doctor'
 import { hasMacosFido2Support, resolveHostBinary, resolveSsh, resolveSshKeygen } from '../../../lib/host-bins.ts'
 import { fetchVaultNodeJson } from '../../../lib/node-fetch.ts'
 import { normalizeVaultNodeOrigin } from '../../../lib/node-url.ts'
@@ -18,13 +18,12 @@ import {
 } from '../_domain/identity.ts'
 import type { IdentityRepo } from '../_repo/identity-repo.ts'
 
-const PQC_CANDIDATES = ['ml-kem-1024', 'ml-dsa-65', 'ml-dsa-87', 'slh-dsa-shake-192f'] as const
 let cachedSupportedPqc: readonly string[] | null = null
 
 function probeSupportedPqcAlgorithms(): readonly string[] {
   if (cachedSupportedPqc) return cachedSupportedPqc
   const supported: string[] = []
-  for (const alg of PQC_CANDIDATES) {
+  for (const alg of REQUIRED_NODE_PQC) {
     try {
       ;(generateKeyPairSync as unknown as (type: string) => unknown)(alg)
       supported.push(alg)

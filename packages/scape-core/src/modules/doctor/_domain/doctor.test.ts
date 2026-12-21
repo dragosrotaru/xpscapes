@@ -36,6 +36,8 @@ describe('host preflight doctor', () => {
     expect(res.ok).toBe(true)
     expect(res.warnings).toBe(0)
     expect(res.failures).toBe(0)
+    expect(REQUIRED_NODE_PQC).toContain('slh-dsa-shake-192s')
+    expect(REQUIRED_NODE_PQC).not.toContain('slh-dsa-shake-192f')
   })
 
   it('flags Git 2.54.0 below the 2.56.1 CVE floor as warning, and blocks missing Node PQC', () => {

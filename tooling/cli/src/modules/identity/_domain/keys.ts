@@ -1,4 +1,4 @@
-import { KEY_TYPES, XPSCAPES_APPLICATION, keyLine, readPublicKey } from '../../../deps.ts'
+import { KEY_TYPES, XPSCAPES_APPLICATION, isHardwareSuite, keyLine, readPublicKey, suiteInfo } from '../../../deps.ts'
 import { text } from '../../shared/_domain/bytes.ts'
 import { Failure, reason } from '../../shared/_domain/failure.ts'
 import { plain } from '../../shared/_domain/plain.ts'
@@ -43,13 +43,13 @@ export function readKeyLine(line: string, from: string): Omit<KeyFile, 'path'> {
     const key = readPublicKey(line)
     type = key.type
     clean = keyLine(line)
-    if (type.startsWith('sk-')) application = text(fields(key.blob).at(-1)!)
+    if (suiteInfo(type)?.requiresApplication === true) application = text(fields(key.blob).at(-1)!)
   } catch (error) {
     throw new Failure(`${from} is not a public key: ${reason(error)}`)
   }
   if (!(KEY_TYPES as readonly string[]).includes(type))
     throw new Failure(`${from} has the key type ${plain(type, 80)}. Use one of: ${KEY_TYPES.join(', ')}.`)
-  const hardware = type.startsWith('sk-')
+  const hardware = isHardwareSuite(type)
   if (hardware && application !== XPSCAPES_APPLICATION)
     throw new Failure(
       `${from} is a hardware key for the application ${plain(application ?? '', 80)}. The tool takes only a hardware key for the application ${XPSCAPES_APPLICATION}. Make one with ssh-keygen -O application=${XPSCAPES_APPLICATION}.`,

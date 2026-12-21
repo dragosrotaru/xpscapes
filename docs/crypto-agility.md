@@ -77,7 +77,7 @@ Shipped `OwnerPolicy` (`packages/protocol/src/modules/release/_domain/policy.ts:
 - `OwnerPolicy` uses `requiredSuites?: readonly string[]` (up to `MAX_POLICY_SUITES = 4` sorted suite names from `KEY_TYPES`) plus `requireAttested?: boolean`, `requireSourceTree?: boolean`, and `forbidGuardians?: boolean`.
 - `NodeConfig` (`apps/node/src/lib/config.ts:18, 83`) enforces `requireHardware` (default `true` unless `XPS_NODE_ALLOW_SOFTWARE_KEYS=1`) by checking `head.entry.suites.some((s) => s.startsWith('sk-'))` (`apps/node/src/modules/identities/_domain/identity.ts:80-84`).
 
-Using `requiredSuites` instead of a binary `requireHybrid` boolean makes protocol upgrades much cleaner. A branch can move from `ssh-mldsa44-ed25519` to `ml-dsa-65` or `slh-dsa-shake-192f` without changing the policy schema.
+Using `requiredSuites` instead of a binary `requireHybrid` boolean makes protocol upgrades much cleaner. A branch can move from `ssh-mldsa44-ed25519` to `ml-dsa-65` or `slh-dsa-shake-192s` without changing the policy schema.
 
 ---
 
@@ -115,7 +115,7 @@ Code inspection shows four places where classical-only signatures still sit with
 
 Both `ML-KEM-1024` (vault) and `ML-DSA-44` (`sshsig.ts`) rely on structured lattices (Module-LWE and Module-SIS). If a mathematical or AI-assisted breakthrough weakens structured lattices, both schemes face correlated risk.
 
-Node 24+ (OpenSSL 3.5+) already ships `ml-dsa-65`, `ml-dsa-87`, and stateless hash-based `slh-dsa-shake-192f` (FIPS 205), and `packages/scape-core/src/modules/doctor/_domain/doctor.ts:39` already checks for all three. However, `sshsig.ts` currently supports only OpenSSH `ML-DSA-44` (NIST Level 2) and has no `ML-DSA-65` (Level 3) or `SLH-DSA` (hash-based, zero lattice assumptions) signature slot.
+Node 24+ (OpenSSL 3.5+) already ships `ml-dsa-65`, `ml-dsa-87`, and stateless hash-based `slh-dsa-shake-192s` (FIPS 205), and `packages/scape-core/src/modules/doctor/_domain/doctor.ts:39` already checks for all three. However, `sshsig.ts` currently supports only OpenSSH `ML-DSA-44` (NIST Level 2) and has no `ML-DSA-65` (Level 3) or `SLH-DSA` (hash-based, zero lattice assumptions) signature slot.
 
 ### 3.4 Symmetric, KDF, and hash-truncation posture
 
@@ -169,7 +169,7 @@ XP Scapes avoids global consensus through four shipped mechanisms:
 
 A shared root makes upgrades far easier than a blockchain, but it does not make them effortless. Five hard engineering constraints remain:
 
-1. **Readers must ship before writers (overlap window required):** If an author signs a release with a new suite (for example, `slh-dsa-shake-192f`) before readers upgrade, old readers return `cannot-verify` (`unsupported`). Every cryptographic migration must follow a strict 3-phase rollout:
+1. **Readers must ship before writers (overlap window required):** If an author signs a release with a new suite (for example, `slh-dsa-shake-192s`) before readers upgrade, old readers return `cannot-verify` (`unsupported`). Every cryptographic migration must follow a strict 3-phase rollout:
    - Phase 1: Ship upgraded verifiers signed with BOTH the old suite and the new suite so old verifiers authenticate the upgrade.
    - Phase 2: Enroll the new suite in key logs and co-sign releases with old + new suites during an overlap window.
    - Phase 3: Raise `requiredSuites` via `policy-rotate` and retire the old suite via signed, locally overridable `statements/suites.json`.

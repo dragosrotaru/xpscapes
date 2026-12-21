@@ -57,4 +57,19 @@ describe('the policy in a request for a repository', () => {
     expect(policy.id).toBe(policyId(content))
     expect((decodeRecord(repoCreateBytes(request(policy))) as { policy: unknown }).policy).toEqual(policy)
   })
+
+  it('omits objectFormat for default or sha1 and includes objectFormat: sha256 when requested', () => {
+    const one = makePolicy({ owners: [A], threshold: 1 })
+    const defaultRec = decodeRecord(repoCreateBytes(request(one))) as Record<string, unknown>
+    expect(Object.hasOwn(defaultRec, 'objectFormat')).toBe(false)
+
+    const sha1Rec = decodeRecord(repoCreateBytes({ ...request(one), objectFormat: 'sha1' })) as Record<string, unknown>
+    expect(Object.hasOwn(sha1Rec, 'objectFormat')).toBe(false)
+
+    const sha256Rec = decodeRecord(repoCreateBytes({ ...request(one), objectFormat: 'sha256' })) as Record<
+      string,
+      unknown
+    >
+    expect(sha256Rec.objectFormat).toBe('sha256')
+  })
 })

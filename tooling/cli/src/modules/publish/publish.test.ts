@@ -6,17 +6,22 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   KEYLOG_NAMESPACE,
   RELEASE_NAMESPACE,
+  SUITE_SK_ED25519,
+  SUITE_SK_P256,
+  SUITE_WEBAUTHN_SK_P256,
   decodeRecord,
   encodeEntry,
   encodeRelease,
+  hasHardwareSuite,
   policyOrder,
   recordId,
   verifyLog,
 } from '../../deps.ts'
-import { testKey } from '../../deps.testing.ts'
+import { hybridKey, testKey } from '../../deps.testing.ts'
 import { start } from '../../main.ts'
 import { addContact, testEnv, type TestEnv } from '../../testing.ts'
 import { inceptionEntry } from '../identity/_domain/entry.ts'
+import { logToJson } from '../identity/_schemas/keylog.ts'
 import { readKeyFile, type KeyFile } from '../identity/_domain/keys.ts'
 import { checkpointFile, saveIdentity } from '../identity/_repo/home.ts'
 import { signChecked, sshKeygenSigner, type Signer } from '../identity/_services/signer.ts'
@@ -209,6 +214,29 @@ async function gitNode(): Promise<{ node: FakeNode; gitRoot: string }> {
   const gitRoot = join(t.dir, 'served')
   mkdirSync(gitRoot)
   return { node: await fake({ gitRoot }), gitRoot }
+}
+
+async function sha256Fixture(commitChar: string): Promise<Fixture> {
+  const f = await fixture()
+  const key = readKeyFile(join(t.dir, 'keys', 'primary'))
+  const release = encodeRelease({
+    v: 1,
+    kind: 'release',
+    project: f.project.project,
+    branch: f.project.branch,
+    commit: { algorithm: 'sha256', id: commitChar.repeat(64) },
+    manifest: f.manifest,
+    previous: null,
+    sequence: 0,
+    policy: f.project.policy!.id,
+    signers: [{ person: f.person, keylog: f.person }],
+  })
+  const sig = await signChecked(t.env.signer, key, RELEASE_NAMESPACE, release)
+  writeFileSync(
+    f.proofFile,
+    JSON.stringify(proofToJson({ bytes: release, signatures: [{ person: f.person, key: key.line, signature: sig }] })),
+  )
+  return f
 }
 
 describe('xpscapes publish', () => {
@@ -716,4 +744,199 @@ describe('xpscapes publish', () => {
     expect(await bareHead(gitRoot)).toBe(f.commit)
     expect(served.repos.get(NAME)?.releases.map((r) => r.id)).toEqual([f.id])
   }, 60_000)
+
+  it('enforces FIDO2 hardware suites via the suite registry on both client and fake node', async () => {
+    // Registry side: valid FIDO2 suites accepted; WebAuthn passkey and unknown sk-* rejected.
+    expect(hasHardwareSuite([SUITE_SK_ED25519])).toBe(true)
+    expect(hasHardwareSuite([SUITE_SK_P256])).toBe(true)
+    expect(hasHardwareSuite([SUITE_WEBAUTHN_SK_P256])).toBe(false)
+    expect(hasHardwareSuite(['sk-unknown@example.com'])).toBe(false)
+
+    // Valid FIDO2 hardware identity publishes cleanly to a requireHardware node.
+    const served = await fake({ requireHardware: true })
+    const hw = await fixture()
+    expect(await publish(hw, '--no-git'), errors()).toBe(0)
+
+    // Hybrid PQ-only identity (no FIDO2 key) is refused by client before any write AND by fake node POST /identities.
+    const pq = await hybridKey()
+    if (pq) {
+      const pqKey = t.addKey('pq-only', pq.publicKey, (bytes, namespace) => pq.sign(bytes, namespace))
+      const made = await keyLog(t.env.signer, pqKey)
+      const res = await fetch(`${served.url}/api/v1/identities`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ log: logToJson(made.log) }),
+      })
+      expect(res.status).toBe(400)
+      expect(((await res.json()) as { error: string }).error).toContain('hardware key suite')
+    }
+
+    // Software-only identity is refused directly by fake node POST /identities with 400.
+    const softKey = t.software('soft-only')
+    const softLog = await keyLog(t.env.signer, softKey)
+    const softRes = await fetch(`${served.url}/api/v1/identities`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ log: logToJson(softLog.log) }),
+    })
+    expect(softRes.status).toBe(400)
+    expect(((await softRes.json()) as { error: string }).error).toContain('hardware key suite')
+  })
+
+  it('publishes an end-to-end sha256 Scape: new --object-format sha256 -> commit -> sign -> verify --source -> publish', async () => {
+    const { node: served, gitRoot } = await gitNode()
+    const keyPath = join(t.dir, 'keys', 'real-sha256')
+    await exec('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', keyPath], { env: { ...t.env.vars } })
+    const key = readKeyFile(keyPath)
+    const signer = sshKeygenSigner({ vars: t.env.vars, terminal: false, io: t.io })
+    const { log, person } = await keyLog(signer, key)
+    saveIdentity(t.env.home, { person, label: 'Test', primaryKeyPath: key.path, nodes: [] }, log)
+
+    const env: Env = { ...t.env, signer, fetch: globalThis.fetch }
+
+    // 1. xpscapes new <dir> --object-format sha256
+    expect(await start(['new', 'night-walk', '--object-format', 'sha256'], env), errors()).toBe(0)
+    const scapeDir = join(t.dir, 'night-walk')
+    expect(t.takeOut()).toContain('GitHub does not accept sha256 repositories yet')
+
+    // 2. git add -A && git commit -> 64-hex SHA-256 commit ID
+    const git = (...args: string[]) => exec('git', args, { cwd: scapeDir, env: { ...t.env.vars } })
+    expect((await git('rev-parse', '--show-object-format')).stdout.trim()).toBe('sha256')
+    await git('add', '-A')
+    await git('commit', '-q', '-m', 'First sha256 version')
+    const commitId = (await git('rev-parse', 'HEAD')).stdout.trim()
+    expect(commitId).toMatch(/^[0-9a-f]{64}$/)
+
+    // 3. xpscapes sign
+    expect(await start(['sign', '--json'], { ...env, cwd: scapeDir }), errors()).toBe(0)
+    const signed = JSON.parse(t.takeOut()) as { release: string; package: string; proof: string; manifest: string }
+    t.takeErr()
+
+    // 4. xpscapes verify --source
+    expect(
+      await start(['verify', signed.package, '--proof', signed.proof, '--source', scapeDir, '--json'], {
+        ...env,
+        cwd: scapeDir,
+      }),
+      errors(),
+    ).toBe(0)
+    const verified = JSON.parse(t.takeOut()) as {
+      status: string
+      source: { tree: string; form: string; matched: boolean }
+    }
+    expect(verified.status).toBe('verified')
+    expect(verified.source).toMatchObject({ form: 'git', matched: true })
+    expect(verified.source.tree).toMatch(/^tree1:[0-9a-f]{64}$/)
+    t.takeErr()
+
+    // 5. xpscapes publish (real signed Git push into a bare sha256 repository)
+    expect(
+      await start(['publish', signed.package, '--proof', signed.proof, '--node', served.url, '--json'], {
+        ...env,
+        cwd: scapeDir,
+      }),
+      errors(),
+    ).toBe(0)
+    const published = JSON.parse(t.takeOut()) as { release: string; state: string; commit: string }
+    expect(published).toMatchObject({ release: signed.release, state: 'created', commit: commitId })
+
+    // Verify signed repo-create record carried objectFormat: 'sha256' and bare repo is sha256 at HEAD.
+    const create = served.requests.find(is('POST', '/api/v1/repos'))!.body as { recordBytesBase64: string }
+    const record = decodeRecord(fromBase64(create.recordBytesBase64)) as Record<string, unknown>
+    expect(record.objectFormat).toBe('sha256')
+    expect(served.repos.get(NAME)?.meta.objectFormat).toBe('sha256')
+    expect(
+      (
+        await exec('git', ['-C', join(gitRoot, REPO), 'rev-parse', '--show-object-format'], {
+          env: { ...t.env.vars },
+        })
+      ).stdout.trim(),
+    ).toBe('sha256')
+    expect(await bareHead(gitRoot)).toBe(commitId)
+
+    // 6. Second publish run is idempotent with zero writes.
+    served.requests.length = 0
+    t.takeErr()
+    expect(
+      await start(['publish', signed.package, '--proof', signed.proof, '--node', served.url, '--json'], {
+        ...env,
+        cwd: scapeDir,
+      }),
+      errors(),
+    ).toBe(0)
+    expect(JSON.parse(t.takeOut()).state).toBe('present')
+    expect(writes(served)).toEqual([])
+  }, 60_000)
+
+  it('refuses creating a sha256 repository when the node does not advertise git-sha256, before any write', async () => {
+    for (const capabilities of [[], null] as const) {
+      t.io.stderr.length = 0
+      const served = await fake({ capabilities })
+      const f = await sha256Fixture('c')
+      expect(await publish(f, '--no-git')).toBe(1)
+      expect(errors()).toContain('does not support Git SHA-256 repositories yet')
+      expect(errors()).toContain('The step "repository" failed')
+      expect(writes(served)).toEqual([])
+      expect(f.signatures()).toBe(0)
+      await served.stop()
+      node = undefined
+    }
+  })
+
+  it('refuses publishing when the existing repository objectFormat conflicts with the release commit algorithm', async () => {
+    // 1. Existing sha1 repository + sha256 release -> refused before any write or git push.
+    const f1 = await sha256Fixture('d')
+    const servedSha1 = await fake()
+    servedSha1.repos.set(NAME, {
+      meta: {
+        name: NAME,
+        repoFile: REPO,
+        owner: f1.person,
+        branch: 'main',
+        project: f1.project.project,
+        releaseBranch: f1.project.branch,
+        objectFormat: 'sha1',
+        policy: f1.project.policy!,
+        createdAt: '2027-01-01T00:00:00.000Z',
+      },
+      releases: [],
+      staged: new Map(),
+      proofs: new Map(),
+      scapes: new Map(),
+      owners: new Map(),
+    })
+    expect(await publish(f1, '--no-git')).toBe(1)
+    expect(errors()).toContain('uses Git object format sha1, but this release names a sha256 commit')
+    expect(writes(servedSha1)).toEqual([])
+    expect(f1.signatures()).toBe(0)
+    await servedSha1.stop()
+    node = undefined
+
+    // 2. Existing sha256 repository + sha1 release -> refused before any write or git push.
+    t.io.stderr.length = 0
+    const f2 = await fixture()
+    const servedSha256 = await fake()
+    servedSha256.repos.set(NAME, {
+      meta: {
+        name: NAME,
+        repoFile: REPO,
+        owner: f2.person,
+        branch: 'main',
+        project: f2.project.project,
+        releaseBranch: f2.project.branch,
+        objectFormat: 'sha256',
+        policy: f2.project.policy!,
+        createdAt: '2027-01-01T00:00:00.000Z',
+      },
+      releases: [],
+      staged: new Map(),
+      proofs: new Map(),
+      scapes: new Map(),
+      owners: new Map(),
+    })
+    expect(await publish(f2, '--no-git')).toBe(1)
+    expect(errors()).toContain('uses Git object format sha256, but this release names a sha1 commit')
+    expect(writes(servedSha256)).toEqual([])
+    expect(f2.signatures()).toBe(0)
+  })
 })

@@ -1,3 +1,4 @@
+import { headHasHardwareDevice } from '../../../deps.ts'
 import { Failure } from '../../shared/_domain/failure.ts'
 import type { KeyFile } from '../_domain/keys.ts'
 import { deviceKeys, type Identity } from '../_repo/home.ts'
@@ -10,7 +11,7 @@ import { deviceKeys, type Identity } from '../_repo/home.ts'
 export function humanKey(identity: Identity): KeyFile {
   const head = identity.state.entries.at(-1)!.entry
   const keys = deviceKeys(identity)
-  if (head.devices.some((line) => line.startsWith('sk-'))) {
+  if (headHasHardwareDevice(head)) {
     const key = keys.find((candidate) => candidate.hardware)
     if (!key)
       throw new Failure(

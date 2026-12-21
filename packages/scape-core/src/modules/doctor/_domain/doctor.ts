@@ -36,7 +36,7 @@ export const FLOORS = {
   rustc: [1, 80, 0] as SemVer,
 } as const
 
-export const REQUIRED_NODE_PQC = ['ml-kem-1024', 'ml-dsa-65', 'ml-dsa-87', 'slh-dsa-shake-192f'] as const
+export const REQUIRED_NODE_PQC = ['ml-kem-1024', 'ml-dsa-65', 'ml-dsa-87', 'slh-dsa-shake-192s'] as const
 export const REQUIRED_SSH_KEYS = ['sk-ssh-ed25519@openssh.com', 'ssh-mldsa44-ed25519'] as const
 
 export function formatVer(v: SemVer): string {
@@ -99,7 +99,7 @@ export function evaluateHost(probe: HostProbe): {
     })
   }
 
-  // 2. Native Node PQC algorithms (ML-KEM-1024, ML-DSA-65/87, SLH-DSA-SHAKE-192f)
+  // 2. Native Node PQC algorithms (ML-KEM-1024, ML-DSA-65/87, SLH-DSA-SHAKE-192s)
   const missingPqc = REQUIRED_NODE_PQC.filter((alg) => !probe.nodePqcAlgorithms.includes(alg))
   checks.push({
     id: 'node-pqc',

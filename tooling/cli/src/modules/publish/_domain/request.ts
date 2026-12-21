@@ -26,6 +26,9 @@ export function repoName(repo: string): string {
   return name
 }
 
+/** The Git object format of a repository on a node. */
+export type ObjectFormat = 'sha1' | 'sha256'
+
 /** What a person asks of a node to make a repository. The person signs the record of it. */
 export type RepoCreate = {
   /** The origin of the node. The signature is good on this node only. */
@@ -44,12 +47,14 @@ export type RepoCreate = {
   releaseBranch: string
   /** The ownership policy that the node keeps for each later release. */
   policy: OwnerPolicy
+  /** The Git object format for a new repository. Omitted in the record for default `sha1`; set when `'sha256'`. */
+  objectFormat?: ObjectFormat
 }
 
 /**
- * The exact bytes of a request for a repository: a record with exactly ten fields. The policy holds each field
- * of the policy, so the node reads the same policy with the shared reader. A record holds no undefined value
- * and the node refuses null, so an absent field of the policy is left out.
+ * The exact bytes of a request for a repository: the ten required fields, plus `objectFormat: 'sha256'` only when a
+ * SHA-256 repository is requested. The policy holds each field of the policy, so the node reads the same policy with
+ * the shared reader. A record holds no undefined value and the node refuses null, so an absent field is left out.
  */
 export function repoCreateBytes(request: RepoCreate): Uint8Array {
   const pinned: { [key: string]: Value } = {}
@@ -66,5 +71,6 @@ export function repoCreateBytes(request: RepoCreate): Uint8Array {
     project: request.project,
     releaseBranch: request.releaseBranch,
     policy: pinned,
+    ...(request.objectFormat === 'sha256' ? { objectFormat: 'sha256' } : {}),
   })
 }

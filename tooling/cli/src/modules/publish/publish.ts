@@ -3,6 +3,7 @@ import {
   MAX_BYTES,
   MAX_PROOF,
   decodeRecord,
+  hasHardwareSuite,
   recordId,
   unpack,
   verifyRelease,
@@ -259,7 +260,7 @@ function chooseNode(identity: Identity, chosen: string | undefined): string {
  * Step 2: the node speaks the protocol, has the address that the person gave and takes this release. A
  * signature names the address of the node, so a host that gives another address gets no signature.
  */
-async function checkNode(node: NodeClient, local: Local): Promise<string> {
+async function checkNode(node: NodeClient, local: Local): Promise<{ origin: string; capabilities: readonly string[] }> {
   const health = await node.health()
   let origin: string | undefined
   try {
@@ -278,13 +279,13 @@ async function checkNode(node: NodeClient, local: Local): Promise<string> {
         `${health.maxPackageBytes} bytes. Make the package smaller, or use another node.`,
     )
   const head = local.identity.state.entries.at(-1)!.entry
-  if (health.requireHardware && !head.suites.some((suite) => suite.startsWith('sk-')))
+  if (health.requireHardware && !hasHardwareSuite(head.suites))
     throw new Failure(
       `The node at ${node.address} takes only a person with a hardware key. The head of your key log has no ` +
         'hardware key. Use a node that takes key files.',
     )
   // The address in its one form: the request for a repository names it, and the node compares it with its own.
-  return origin
+  return { origin, capabilities: health.capabilities ?? [] }
 }
 
 /**
@@ -304,6 +305,13 @@ async function readRepo(node: NodeClient, local: Local): Promise<{ repo: Repo; e
   )
     throw new Failure(
       `The node has a repository named ${local.name} for another project. Change repo in xpscapes.json.`,
+    )
+  const repoFormat = repo.objectFormat ?? 'sha1'
+  if (repoFormat !== local.claim.commit.algorithm)
+    throw new Failure(
+      `The repository ${local.name} on ${node.address} uses Git object format ${repoFormat}, ` +
+        `but this release names a ${local.claim.commit.algorithm} commit. ` +
+        'Use a repository with the same Git object format, or change repo in xpscapes.json.',
     )
   return { repo, entry: await node.release(local.name, local.id) }
 }
@@ -436,6 +444,7 @@ async function makeRepo(
     project: project.project,
     releaseBranch: project.branch,
     policy: project.policy,
+    ...(local.claim.commit.algorithm === 'sha256' ? { objectFormat: 'sha256' } : {}),
   })
   const signature = await signChecked(env.signer, key, REPO_CREATE_NAMESPACE, bytes)
   const made = await node.createRepo({
@@ -445,6 +454,11 @@ async function makeRepo(
   if (made === 'taken')
     throw new Failure(
       `Another person took the name ${local.name} on this node a moment ago. Change repo in xpscapes.json.`,
+    )
+  if ((made.objectFormat ?? 'sha1') !== local.claim.commit.algorithm)
+    throw new Failure(
+      `The node made the repository ${local.name} with Git object format ${made.objectFormat ?? 'sha1'}, ` +
+        `not ${local.claim.commit.algorithm}. Do not trust this node.`,
     )
   env.io.err(`The node made the repository ${local.name}.`)
   return made
@@ -567,7 +581,8 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
   // 2. The node.
   const address = await step('node', async () => chooseNode(identity, args.text('node')))
   const node = nodeClient(env.fetch, address)
-  const origin = await step('node', () => checkNode(node, local))
+  const checkedNode = await step('node', () => checkNode(node, local))
+  const origin = checkedNode.origin
   const pushUrl = `${address}/git/${name}.git`
   const gitRef = `refs/heads/${source.branch}`
 
@@ -602,7 +617,19 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
   }
 
   // 4. The repository on the node. A release that the node holds already skips the writes.
-  const found = await step('repository', () => readRepo(node, local))
+  const found = await step('repository', async () => {
+    const existing = await readRepo(node, local)
+    if (
+      existing === undefined &&
+      local.claim.commit.algorithm === 'sha256' &&
+      !checkedNode.capabilities.includes('git-sha256')
+    )
+      throw new Failure(
+        `The node at ${node.address} does not support Git SHA-256 repositories yet. ` +
+          'Use a node that supports Git SHA-256, or create a sha1 repository.',
+      )
+    return existing
+  })
   let repo: Repo
   let state: 'created' | 'present' = 'present'
   if (found && findRelease(found.entry, local)) repo = found.repo

@@ -1,4 +1,9 @@
-import type { Cut } from '../../../deps.ts'
+import {
+  SUITE_MLDSA44_ED25519,
+  SUITE_XPS_MLDSA65_ED25519,
+  SUITE_XPS_SLHDSA_SHAKE_192S,
+  type Cut,
+} from '../../../deps.ts'
 import { EXIT } from '../../shared/_domain/failure.ts'
 import { plain } from '../../shared/_domain/plain.ts'
 
@@ -256,10 +261,26 @@ export function resolveBlock(view: {
   ]
 }
 
+function signatureSize(type: string): number {
+  switch (type) {
+    case SUITE_MLDSA44_ED25519:
+      // ML-DSA-44 (2 420 bytes) and Ed25519 (64 bytes), with framing margin.
+      return 2420 + 64 + 64
+    case SUITE_XPS_MLDSA65_ED25519:
+      // ML-DSA-65 (3 309 bytes) and Ed25519 (64 bytes), with framing margin.
+      return 3309 + 64 + 64
+    case SUITE_XPS_SLHDSA_SHAKE_192S:
+      // SLH-DSA-SHAKE-192s (16 224 bytes), with framing margin.
+      return 16224 + 64
+    default:
+      // Classical suites (Ed25519, P-256, FIDO2 SK) give at most ~80 bytes, with framing margin.
+      return 160
+  }
+}
+
 /** The rough size of an armored SSHSIG of a key: the blob of the key, the signature and the frame, in base64. */
 function armorSize(type: string, keyBlobBytes: number): number {
-  // ML-DSA-44 gives 2 420 bytes and Ed25519 64 more; each other type of KEY_TYPES gives at most 80 bytes.
-  const signature = type.includes('mldsa') ? 2420 + 64 + 64 : 160
+  const signature = signatureSize(type)
   // The frame: magic, namespace, reserved, hash algorithm and the length fields.
   const blob = keyBlobBytes + signature + 2 * type.length + 128
   const base64 = Math.ceil(blob / 3) * 4

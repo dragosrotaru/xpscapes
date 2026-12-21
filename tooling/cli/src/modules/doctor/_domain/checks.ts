@@ -6,6 +6,8 @@ import {
   evaluateHost,
   formatVer,
   inspect,
+  isHardwareSuite,
+  isPostQuantumSuite,
   parseVersion,
   playerProfile,
   roleOf,
@@ -126,14 +128,11 @@ export type RepoFact =
 
 const has = <T>(read: Read<T>): read is { value: T } => 'value' in read
 
-const HYBRID = 'ssh-mldsa44-ed25519'
 /** A key log holds at most 128 entries for all projects of the person. */
 const MAX_ENTRIES = 128
 /** `owners approve` refuses at this number of entries: two entries stay to replace a lost device. */
 const ALMOST_FULL = 126
 const keyType = (line: string) => line.slice(0, line.indexOf(' ') < 0 ? line.length : line.indexOf(' '))
-const isHardware = (type: string) => type.startsWith('sk-')
-const isHybrid = (type: string) => type.startsWith(HYBRID)
 
 /** Rows of the shared host rules for programs that xpscapes never starts. */
 const NOT_USED = new Set(['git-lfs', 'rustc'])
@@ -278,7 +277,11 @@ export function identityChecks(facts: IdentityFacts, scape = false): Check[] {
     const key = fact.key.value
     const notes: string[] = []
     let status: Status = 'ok'
-    const kind = key.hardware ? 'a hardware key' : isHybrid(key.type) ? 'a hybrid post-quantum key' : 'a software key'
+    const kind = key.hardware
+      ? 'a hardware key'
+      : isPostQuantumSuite(key.type)
+        ? 'a hybrid post-quantum key'
+        : 'a software key'
     notes.push(`${fact.path}.pub is ${kind} (${key.type}).`)
     if (facts.devices.includes(key.line)) {
       signing++
@@ -300,7 +303,7 @@ export function identityChecks(facts: IdentityFacts, scape = false): Check[] {
       ),
     )
   const types = facts.devices.map(keyType)
-  const software = types.filter((type) => !isHardware(type) && !isHybrid(type))
+  const software = types.filter((type) => !isHardwareSuite(type) && !isPostQuantumSuite(type))
   rows.push(
     software.length
       ? identityRow(
@@ -312,7 +315,7 @@ export function identityChecks(facts: IdentityFacts, scape = false): Check[] {
       : identityRow('software-device', 'Device keys', 'ok', 'Each device key is a hardware key or a hybrid key.'),
   )
   rows.push(
-    types.some(isHybrid)
+    types.some(isPostQuantumSuite)
       ? identityRow('hybrid-device', 'Post-quantum device', 'ok', 'A device key is a hybrid key.')
       : identityRow(
           'hybrid-device',

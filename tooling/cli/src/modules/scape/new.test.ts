@@ -202,11 +202,54 @@ describe('xpscapes new <folder>', () => {
     expect(await run('with-git', '--json')).toBe(0)
     const folder = join(t.dir, 'with-git')
     expect(json().git).toBe(true)
+    expect(json().objectFormat).toBe('sha1')
     expect(existsSync(join(folder, '.git'))).toBe(true)
     const git = (...args: string[]) =>
       execFileSync('git', args, { cwd: folder, env: { ...t.env.vars }, encoding: 'utf8', stdio: 'pipe' })
     expect(git('symbolic-ref', 'HEAD').trim()).toBe('refs/heads/main')
+    expect(git('rev-parse', '--show-object-format').trim()).toBe('sha1')
     expect(() => git('rev-parse', '--verify', '--quiet', 'HEAD')).toThrow()
+  })
+
+  it.runIf(hasGit)('supports --object-format sha256 with the plain GitHub notice, and defaults to sha1', async () => {
+    const notice =
+      'Git object format: sha256. Note: GitHub does not accept sha256 repositories yet; push to an XP Scapes node or a Git host that supports sha256.'
+
+    // Human output for sha256 prints the exact notice and creates a sha256 Git repository.
+    expect(await run('sha256-human', '--object-format', 'sha256')).toBe(0)
+    const humanFolder = join(t.dir, 'sha256-human')
+    expect(t.io.stdout.join('\n')).toContain(notice)
+    expect(
+      execFileSync('git', ['rev-parse', '--show-object-format'], {
+        cwd: humanFolder,
+        env: { ...t.env.vars },
+        encoding: 'utf8',
+      }).trim(),
+    ).toBe('sha256')
+
+    // JSON output reports objectFormat: 'sha256'.
+    t.io.stdout.length = 0
+    expect(await run('sha256-json', '--object-format', 'sha256', '--json')).toBe(0)
+    expect(json()).toMatchObject({ git: true, objectFormat: 'sha256' })
+    expect(
+      execFileSync('git', ['rev-parse', '--show-object-format'], {
+        cwd: join(t.dir, 'sha256-json'),
+        env: { ...t.env.vars },
+        encoding: 'utf8',
+      }).trim(),
+    ).toBe('sha256')
+
+    // Explicit --object-format sha1 creates a sha1 repository and omits the sha256 notice.
+    t.io.stdout.length = 0
+    expect(await run('sha1-explicit', '--object-format', 'sha1')).toBe(0)
+    expect(t.io.stdout.join('\n')).not.toContain(notice)
+    expect(
+      execFileSync('git', ['rev-parse', '--show-object-format'], {
+        cwd: join(t.dir, 'sha1-explicit'),
+        env: { ...t.env.vars },
+        encoding: 'utf8',
+      }).trim(),
+    ).toBe('sha1')
   })
 
   it('goes on without Git when Git is not installed', async () => {
@@ -256,8 +299,21 @@ describe('xpscapes new <folder>', () => {
     expect(await run('--here', 'a')).toBe(2)
     expect(await run('--here', '--title', 'X')).toBe(2)
     expect(await run('--here', '--no-git')).toBe(2)
+    expect(await run('--here', '--object-format', 'sha256')).toBe(2)
+    expect(await run('bad-combo', '--no-git', '--object-format', 'sha256')).toBe(2)
+    expect(await run('bad-combo-1', '--no-git', '--object-format', 'sha1')).toBe(2)
+    expect(await run('bad-fmt-md5', '--object-format', 'md5')).toBe(2)
+    expect(await run('bad-fmt-case', '--object-format', 'SHA256')).toBe(2)
+    expect(await run('bad-fmt-empty', '--object-format', '')).toBe(2)
+    expect(existsSync(join(t.dir, 'bad-combo'))).toBe(false)
+    expect(existsSync(join(t.dir, 'bad-fmt-md5'))).toBe(false)
     expect(await run('--help')).toBe(0)
-    expect(t.io.stdout.join('\n')).toContain('xpscapes new <folder>')
+    const help = t.io.stdout.join('\n')
+    expect(help).toContain('xpscapes new <folder>')
+    expect(help).toContain('--object-format sha1|sha256')
+    expect(help).toContain(
+      'Git object format: sha256. Note: GitHub does not accept sha256 repositories yet; push to an XP Scapes node or a Git host that supports sha256.',
+    )
   })
 })
 

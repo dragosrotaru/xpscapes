@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs'
+import { isHardwareSuite } from '../../../deps.ts'
 import { reason } from '../../shared/_domain/failure.ts'
 import { readKeyFile } from '../../identity/_domain/keys.ts'
 import { hasIdentity, loadIdentity, type Identity } from '../../identity/_repo/home.ts'
@@ -27,7 +28,7 @@ export async function readIdentityFacts(home: string): Promise<IdentityFacts> {
   }
   // An entry that anchors a record is signed by the recovery key that it reveals: a key file proves no touch.
   const fileApprovals = state.entries.filter(
-    (item) => item.entry.anchors !== undefined && item.entry.reveal !== null && !item.entry.reveal.startsWith('sk-'),
+    (item) => item.entry.anchors !== undefined && item.entry.reveal !== null && !isHardwareSuite(item.entry.reveal),
   ).length
   return {
     state: 'loaded',

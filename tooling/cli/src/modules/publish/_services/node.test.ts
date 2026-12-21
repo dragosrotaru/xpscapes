@@ -413,6 +413,55 @@ describe('the repository and one release, with the node client', () => {
     expect(String(error)).toContain(`The node sends another release than ${RELEASE}: ${id}.`)
     expect(asked.every((path) => path === `/api/v1/repos/dawn/releases/${'c'.repeat(64)}`)).toBe(true)
   })
+
+  it('reads optional health capabilities and repo objectFormat, and refuses invalid values', async () => {
+    answer({
+      protocol: 'xpscapes-node@1',
+      origin: address,
+      maxPackageBytes: 1024,
+      requireHardware: false,
+      capabilities: ['repos-meta', 'git-sha256'],
+    })
+    expect(await client().health()).toEqual({
+      origin: address,
+      maxPackageBytes: 1024,
+      requireHardware: false,
+      capabilities: ['repos-meta', 'git-sha256'],
+    })
+
+    answer({
+      protocol: 'xpscapes-node@1',
+      origin: address,
+      maxPackageBytes: 1024,
+      requireHardware: false,
+    })
+    expect(await client().health()).toEqual({
+      origin: address,
+      maxPackageBytes: 1024,
+      requireHardware: false,
+    })
+
+    for (const bad of ['git-sha256', [42], ['']]) {
+      answer({
+        protocol: 'xpscapes-node@1',
+        origin: address,
+        maxPackageBytes: 1024,
+        requireHardware: false,
+        capabilities: bad,
+      })
+      await expect(client().health()).rejects.toThrow('capabilities')
+    }
+
+    for (const format of ['sha1', 'sha256'] as const) {
+      answer({ ...record(), objectFormat: format, latest: null, releaseCount: 0 })
+      expect((await client().repo('dawn'))?.objectFormat).toBe(format)
+    }
+
+    for (const bad of ['md5', 'SHA256', '', null, 123]) {
+      answer({ ...record(), objectFormat: bad, latest: null, releaseCount: 0 })
+      await expect(client().repo('dawn')).rejects.toThrow('The field objectFormat is not sha1 or sha256.')
+    }
+  })
 })
 
 /** An owners answer of exactly `size` bytes: no changes, no logs, and padding in a field that the client skips. */

@@ -1,10 +1,22 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { KEYLOG_NAMESPACE, REQUIRED_NODE_PQC, encodeEntry, policyOrder, recordId } from '../../deps.ts'
+import {
+  KEYLOG_NAMESPACE,
+  REQUIRED_NODE_PQC,
+  SUITE_MLDSA44_ED25519,
+  SUITE_SK_ED25519,
+  SUITE_SK_P256,
+  SUITE_WEBAUTHN_SK_P256,
+  SUITE_XPS_MLDSA65_ED25519,
+  SUITE_XPS_SLHDSA_SHAKE_192S,
+  encodeEntry,
+  policyOrder,
+  recordId,
+} from '../../deps.ts'
 import { start } from '../../main.ts'
 import { git, makeIdentity, makeScape, testEnv, type TestEnv } from '../../testing.ts'
-import { inceptionEntry } from '../identity/_domain/entry.ts'
+import { anchorEntry, inceptionEntry } from '../identity/_domain/entry.ts'
 import type { KeyFile } from '../identity/_domain/keys.ts'
 import { identityFiles, saveIdentity, writeFollow } from '../identity/_repo/home.ts'
 import type { IdentityConfig } from '../identity/_schemas/config.ts'
@@ -12,6 +24,7 @@ import { signChecked } from '../identity/_services/signer.ts'
 import { writeProjectFile } from '../scape/_repo/folder.ts'
 import { makePolicy, type Project } from '../scape/_schemas/project.ts'
 import { exitCode, hostChecks, identityChecks, summarize, type Check, type ComputerProbe } from './_domain/checks.ts'
+import { readIdentityFacts } from './_services/identity.ts'
 import { doctor } from './doctor.ts'
 
 /** A computer that meets each floor. */
@@ -575,5 +588,88 @@ describe('xpscapes doctor: the changes of owners', () => {
     expect(rows.find((check) => check.id === 'recovery-file')?.detail).toContain(
       'This approval used a key file: no touch proved it.',
     )
+  })
+
+  it('classifies FIDO2 hardware, WebAuthn passkeys, unknown sk-* prefixes, and PQ suites strictly via the suite registry', () => {
+    const base = {
+      state: 'loaded' as const,
+      person: 'keylog1:' + 'a'.repeat(64),
+      label: 'A',
+      entries: 1,
+      recovery: 1,
+      keys: [],
+      fileApprovals: 0,
+    }
+
+    // Valid FIDO2 hardware keys (Ed25519 + P-256) pass as hardware devices.
+    const fido = identityChecks({
+      ...base,
+      devices: [`${SUITE_SK_ED25519} AAAA`, `${SUITE_SK_P256} AAAA`],
+    })
+    expect(fido.find((c) => c.id === 'software-device')).toMatchObject({ status: 'ok' })
+    expect(fido.find((c) => c.id === 'hybrid-device')).toMatchObject({ status: 'warn' })
+
+    // WebAuthn passkey and unknown sk-* prefix are NEVER treated as FIDO2 hardware devices.
+    for (const nonHardware of [SUITE_WEBAUTHN_SK_P256, 'sk-unknown@example.com']) {
+      const rows = identityChecks({ ...base, devices: [`${nonHardware} AAAA`] })
+      expect(
+        rows.find((c) => c.id === 'software-device'),
+        nonHardware,
+      ).toMatchObject({ status: 'warn' })
+      expect(rows.find((c) => c.id === 'software-device')!.detail, nonHardware).toContain(nonHardware)
+    }
+
+    // Active and reserved PQ suites are recognized as post-quantum devices; legacy 10.5 name is rejected.
+    for (const pqSuite of [SUITE_MLDSA44_ED25519, SUITE_XPS_MLDSA65_ED25519, SUITE_XPS_SLHDSA_SHAKE_192S]) {
+      const line = `${pqSuite} AAAA`
+      const rows = identityChecks({
+        ...base,
+        devices: [`${SUITE_SK_ED25519} AAAA`, line],
+        keys: [{ role: 'pq', path: '/keys/pq', key: { value: { line, type: pqSuite, hardware: false } } }],
+      })
+      expect(
+        rows.find((c) => c.id === 'software-device'),
+        pqSuite,
+      ).toMatchObject({ status: 'ok' })
+      expect(
+        rows.find((c) => c.id === 'hybrid-device'),
+        pqSuite,
+      ).toMatchObject({ status: 'ok' })
+      expect(rows.find((c) => c.id === 'key-pq')!.detail, pqSuite).toContain('is a hybrid post-quantum key')
+    }
+
+    const legacyPq = 'ssh-mldsa44-ed25519@openssh.com'
+    const legacyRows = identityChecks({ ...base, devices: [`${legacyPq} AAAA`] })
+    expect(legacyRows.find((c) => c.id === 'hybrid-device')).toMatchObject({ status: 'warn' })
+    expect(legacyRows.find((c) => c.id === 'software-device')).toMatchObject({ status: 'warn' })
+  })
+
+  it('counts anchored rotations revealed by a software recovery key as fileApprovals, but not a FIDO2 hardware recovery key', async () => {
+    const anchor = [{ id: 'stmt1:' + '1'.repeat(64), slot: 'slot1:' + '2'.repeat(64) }]
+    const buildAnchoredLog = async (home: string, device: KeyFile, recovery: KeyFile) => {
+      const entry0 = await inceptionEntry([device.line], [recovery.line])
+      const bytes0 = encodeEntry(entry0)
+      const sig0 = await signChecked(t.env.signer, device, KEYLOG_NAMESPACE, bytes0)
+      const id0 = await recordId('keylog1', bytes0)
+      const entry1 = await anchorEntry({ id: id0, entry: entry0 }, recovery.line, anchor)
+      const bytes1 = encodeEntry(entry1)
+      const sig1 = await signChecked(t.env.signer, recovery, KEYLOG_NAMESPACE, bytes1)
+      saveIdentity(home, { person: id0, label: 'Test', primaryKeyPath: device.path, nodes: [] }, [
+        { bytes: bytes0, signatures: [sig0] },
+        { bytes: bytes1, signatures: [sig1] },
+      ])
+    }
+
+    const hwHome = join(t.dir, 'home-hw-recovery')
+    await buildAnchoredLog(hwHome, t.hardware('dev-hw'), t.hardware('rec-hw'))
+    const hwFacts = await readIdentityFacts(hwHome)
+    expect(hwFacts).toMatchObject({ state: 'loaded', fileApprovals: 0 })
+    expect(identityChecks(hwFacts).find((c) => c.id === 'recovery-file')).toBeUndefined()
+
+    const fileHome = join(t.dir, 'home-file-recovery')
+    await buildAnchoredLog(fileHome, t.hardware('dev-file'), t.software('rec-file'))
+    const fileFacts = await readIdentityFacts(fileHome)
+    expect(fileFacts).toMatchObject({ state: 'loaded', fileApprovals: 1 })
+    expect(identityChecks(fileFacts).find((c) => c.id === 'recovery-file')).toMatchObject({ status: 'warn' })
   })
 })

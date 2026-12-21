@@ -34,6 +34,7 @@ import {
   decodeResolve,
   decodeRotation,
   followPolicy,
+  hasHardwareSuite,
   keyLine,
   mergeLogs,
   readPublicKey,
@@ -56,7 +57,7 @@ import { ownersFileFromJson } from '../owners/_schemas/owners-file.ts'
 import { proofFromJson, proofToJson, type Proof, type ProofJson } from '../release/_schemas/proof.ts'
 import { policyId, readPolicy } from '../scape/_schemas/project.ts'
 import { fromBase64, own, toBase64, type Bytes } from '../shared/_domain/bytes.ts'
-import { GIT_BRANCH, PROTOCOL, REPO_CREATE_NAMESPACE } from './_domain/request.ts'
+import { GIT_BRANCH, PROTOCOL, REPO_CREATE_NAMESPACE, type ObjectFormat } from './_domain/request.ts'
 import { MAX_LOGS_LEFT_OUT } from './_services/node.ts'
 
 const exec = promisify(execFile)
@@ -65,7 +66,7 @@ type GitService = {
   createRepository(
     root: string,
     name: string,
-    options: { owners: Record<string, string[]>; signers: string; mirrors?: string[] },
+    options: { owners: Record<string, string[]>; signers: string; mirrors?: string[]; objectFormat?: ObjectFormat },
   ): string
   serve(root: string): Promise<{ url: string; stop(): Promise<void> }>
 }
@@ -85,6 +86,7 @@ export type Meta = {
   branch: string
   project: string
   releaseBranch: string
+  objectFormat?: ObjectFormat
   policy: OwnerPolicy
   createdAt: string
 }
@@ -141,6 +143,8 @@ export type FakeNodeOptions = {
   protocol?: string
   /** The origin on `/health` in place of the address of the stand-in. */
   origin?: string
+  /** Capabilities on `/health`. Default: `['git-sha256']`. Pass `null` to omit the field. */
+  capabilities?: readonly string[] | null
   /** Refuse a key log with no hardware suite at its head. The default is false. */
   requireHardware?: boolean
   maxPackageBytes?: number
@@ -176,6 +180,7 @@ const HEX64 = /^[0-9a-f]{64}$/
 const POLICY = /^policy1:[0-9a-f]{64}$/
 const ISO_TIME = /T.*(?:Z|[+-][0-9]{2}:[0-9]{2})$/
 const RECORD_FIELDS = ['v', 'kind', 'node', 'issued', 'name', 'owner', 'branch', 'project', 'releaseBranch', 'policy']
+const ALLOWED_RECORD_FIELDS = new Set([...RECORD_FIELDS, 'objectFormat'])
 
 class Refusal extends Error {
   readonly status: number
@@ -659,7 +664,7 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
     const check = await verifyLog(log)
     if (check.status !== 'valid') return refuse(400, `Invalid key log at entry ${check.at}: ${check.reason}`)
     const next = check.state
-    if (requireHardware && !next.entries.at(-1)!.entry.suites.some((suite) => suite.startsWith('sk-')))
+    if (requireHardware && !hasHardwareSuite(next.entries.at(-1)!.entry.suites))
       refuse(400, 'This node requires at least one FIDO2 hardware key suite (sk-*) in the head key log entry.')
     const existing = node.identities.get(next.person)
     if (existing) {
@@ -693,8 +698,18 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
     }
     if (!isObject(record)) return refuse(400, 'repo-create record must be a canonical map.')
     const keys = Object.keys(record)
-    if (keys.length !== RECORD_FIELDS.length || !RECORD_FIELDS.every((key) => Object.hasOwn(record, key)))
+    if (
+      !RECORD_FIELDS.every((key) => Object.hasOwn(record, key)) ||
+      !keys.every((key) => ALLOWED_RECORD_FIELDS.has(key))
+    )
       refuse(400, 'repo-create record must contain exact required fields.')
+    let objectFormat: ObjectFormat = 'sha1'
+    if (Object.hasOwn(record, 'objectFormat')) {
+      const rawFormat = record.objectFormat
+      if (rawFormat !== 'sha1' && rawFormat !== 'sha256')
+        return refuse(400, 'Invalid Git objectFormat: expected "sha1" or "sha256".')
+      objectFormat = rawFormat
+    }
     if (record.v !== 1 || record.kind !== 'repo-create') refuse(400, 'Expected v:1 and kind:"repo-create".')
     // Both addresses are read with the one rule before they are compared. The real node reads the address of
     // the record with a looser rule (it takes spaces around it, and plain http for each host). The tool signs
@@ -747,6 +762,7 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
       git.service.createRepository(options.gitRoot, repoFile, {
         owners: { [`refs/heads/${branch}`]: [...policy.owners] },
         signers: signers.join(''),
+        objectFormat,
       })
     const meta: Meta = {
       name,
@@ -755,6 +771,7 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
       branch,
       project,
       releaseBranch,
+      objectFormat,
       policy,
       createdAt: now().toISOString(),
     }
@@ -772,6 +789,7 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
   function described(meta: Meta) {
     return {
       ...meta,
+      objectFormat: meta.objectFormat ?? 'sha1',
       gitUrl: `${node.origin}/git/${meta.repoFile}`,
       mirrorUrl: `${node.origin}/mirrors/${meta.repoFile}`,
     }
@@ -859,6 +877,10 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
 
   async function onBranch(meta: Meta, commit: unknown): Promise<void> {
     if (!options.gitRoot) return
+    const algorithm = isObject(commit) && typeof commit.algorithm === 'string' ? commit.algorithm : ''
+    const expected = meta.objectFormat ?? 'sha1'
+    if (algorithm !== expected)
+      refuse(409, `Release commit algorithm ${algorithm} does not match repository objectFormat ${expected}.`)
     const id = isObject(commit) && typeof commit.id === 'string' ? commit.id : ''
     try {
       await exec('git', [
@@ -925,6 +947,7 @@ export async function startFakeNode(options: FakeNodeOptions = {}): Promise<Fake
           ok: true,
           protocol: options.protocol ?? PROTOCOL,
           origin: options.origin ?? node.origin,
+          ...(options.capabilities === null ? {} : { capabilities: options.capabilities ?? ['git-sha256'] }),
           maxPackageBytes,
           maxGitPushBytes: 256 * 1024 * 1024,
           maxVaultBytes: 64 * 1024 * 1024,
