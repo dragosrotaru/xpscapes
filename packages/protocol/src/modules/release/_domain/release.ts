@@ -434,6 +434,19 @@ export async function verifyRelease(
     candidates?: readonly Candidate[]
     /** The records that the walk read. Row 14 reads them only for its text when the person chose a rival. */
     records?: readonly Uint8Array[]
+    /**
+     * Gets the count of row 15, after the rule one device key, one person and with the releases in `later`.
+     * `owners`: the owners that it counted, in the order of the policy of `T`. `keys`: the items that take part in
+     * that rule (a person and a key line): each good item of a complete owner, and each good signature of a named
+     * owner whose key log or named head this reader does not have. The count reads `later` only when it can change
+     * the answer (below the threshold, or a key with signatures for two named owners): a tool that lists who
+     * approved sets the threshold of each step to its number of owners. A check that stops before row 15 does not
+     * call it. It does not change the answer.
+     */
+    counted?: (count: {
+      owners: readonly string[]
+      keys: readonly { readonly person: string; readonly key: string }[]
+    }) => void
   },
 ): Promise<ReleaseCheck> {
   // Row 1.
@@ -788,9 +801,9 @@ export async function verifyRelease(
         approved.add(person)
       }
     }
-    return { approved, shared, guardianDisqualified, unrecognizedAttestation }
+    return { approved, shared, guardianDisqualified, unrecognizedAttestation, taking: [...sure, ...doubt] }
   }
-  let { approved, shared, guardianDisqualified, unrecognizedAttestation } = count()
+  let { approved, shared, guardianDisqualified, unrecognizedAttestation, taking } = count()
   // The releases after this one are read only when they can change the answer: when the count is too low with
   // the rule of each kept ID alone, or when a good key has signatures for two or more named owners. A kept chain
   // can make a second owner complete who shares a key with the first, and the rule one device key, one person then
@@ -800,8 +813,11 @@ export async function verifyRelease(
   if ((approved.size < policy.threshold || maybeShared) && options.later !== undefined) {
     const chain = await chainAfter(id, release, options.later)
     if (chain.size)
-      ({ approved, shared, guardianDisqualified, unrecognizedAttestation } = count((retained) => chain.has(retained)))
+      ({ approved, shared, guardianDisqualified, unrecognizedAttestation, taking } = count((retained) =>
+        chain.has(retained),
+      ))
   }
+  options.counted?.({ owners: policy.owners.filter((owner) => approved.has(owner)), keys: taking })
   // One device key, one person: a sentence for each shared key. They are warnings of each answer from here on.
   const sharing = await sharedText(shared, 'owners')
   const lead = (reason: string) => [...sharing, reason].join(' ')

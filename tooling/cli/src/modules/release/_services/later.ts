@@ -7,6 +7,7 @@ import {
   MAX_RELEASE_BYTES,
   checkWithLater,
   decodeRecord,
+  laterChains,
   recordId,
   type LogState,
   type ReleaseCheck,
@@ -132,5 +133,23 @@ export async function withLater(
   } catch (error) {
     if (failed) throw failed.error
     throw new Failure(`${plain(reason(error), 300)} Move the proofs that do not belong out of the folder.`)
+  }
+}
+
+/**
+ * The chains of later releases with which `withLater` can give the answer for these signatures, as record bytes, in
+ * the order of scape-core (`laterChains`): `undefined` is the check with no chain. Empty when the proofs of the
+ * folder do not pass the limits of scape-core: then no chain is known.
+ */
+export async function chainsOf(
+  bytes: Uint8Array,
+  signatures: readonly ReleaseSignature[],
+  logs: ReadonlyMap<string, LogState>,
+  texts: readonly string[],
+): Promise<(Uint8Array[] | undefined)[]> {
+  try {
+    return (await laterChains(bytes, signatures, logs, texts)).map((chain) => chain?.map((item) => item.bytes))
+  } catch {
+    return []
   }
 }

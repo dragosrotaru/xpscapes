@@ -260,6 +260,7 @@ export {
   evidenceRootText,
   evidenceToJson,
   keptChains,
+  laterChains,
   mergeOffer,
   mergeTrust,
   officialRegistryTrust,

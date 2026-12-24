@@ -52,6 +52,7 @@ import {
   fromBase64,
   isObject,
   keptChains,
+  laterChains,
   laterLimits,
   list,
   LOG_BASE64,
@@ -86,6 +87,7 @@ import { openScoped, SCOPE_NOW_REQUIRED } from './scope-proof.ts'
 export {
   checkWithLater,
   keptChains,
+  laterChains,
   MAX_CHANGE_TEXT,
   MAX_LATER_CHAINS,
   MAX_LATER_PROOFS,

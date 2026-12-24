@@ -1,9 +1,11 @@
 import {
+  fingerprint,
   followPolicy,
   MAX_OFFERED,
   MAX_PROOF,
   MAX_TRUST_LOGS,
   mergeTrust,
+  readPublicKey,
   recordId,
   staleCheckpoint,
   trustText,
@@ -433,27 +435,94 @@ export function alone(steps: readonly Step[]): Step[] {
 type Options = Parameters<typeof verifyRelease>[2]
 
 /**
- * The owners whose approval of a release is complete: each signer checked alone (`alone`). The owners are those
- * of the step that the check applied, in the order of that policy. A proof has at most 64 signatures, so at most
- * 64 checks.
+ * The steps of a walk with the threshold of each step set to its number of owners, the IDs kept. A check reads the
+ * later releases only when they can change its answer: with these steps it reads them whenever they can add an owner.
  */
+export function everyOwner(steps: readonly Step[]): Step[] {
+  return steps.map((step) => ({ ...step, policy: { ...step.policy, threshold: step.policy.owners.length } }))
+}
+
+/**
+ * The count of the check of a release with these options and `everyOwner` (the hook `counted`): the owners whose
+ * approval counts, in the order of the policy of the step of the release, and the items (person and key line) that
+ * take part in the rule one device key, one person. So that rule and the later releases of `options` apply: a key
+ * that two owners use counts for none of them, and an approval that only a later release keeps counts also when the
+ * answer did not need it. Both lists are empty when the check stops before it counts.
+ */
+export async function countOf(
+  bytes: Uint8Array,
+  signatures: readonly ReleaseSignature[],
+  options: Options,
+): Promise<{ owners: string[]; keys: { person: string; key: string }[] }> {
+  let out: { owners: string[]; keys: { person: string; key: string }[] } = { owners: [], keys: [] }
+  await verifyRelease(bytes, signatures, {
+    ...options,
+    steps: everyOwner(options.steps),
+    counted: (count) => {
+      out = { owners: [...count.owners], keys: count.keys.map(({ person, key }) => ({ person, key })) }
+    },
+  })
+  return out
+}
+
+/** The owners whose approval of a release counts (`countOf`). */
 export async function approvers(
   bytes: Uint8Array,
   signatures: readonly ReleaseSignature[],
   options: Options,
 ): Promise<string[]> {
-  const steps = alone(options.steps)
-  const out = new Set<string>()
-  let applied: OwnerPolicy | undefined
-  for (const person of new Set(signatures.map((signature) => signature.person))) {
-    const own = signatures.filter((signature) => signature.person === person)
-    const check = await verifyRelease(bytes, own, { ...options, steps })
-    if (check.status !== 'verified' || !check.policy) continue
-    // One release is under one step: each verified check applies the same policy.
-    applied ??= check.policy
-    if (check.policy.id === applied.id && applied.owners.includes(person)) out.add(person)
+  return (await countOf(bytes, signatures, options)).owners
+}
+
+/**
+ * One device key, one person (docs/packages/protocol/policy-change.md): a key with items for two owners in that rule
+ * counts for none of them. So an approval with a key that the check counts for another owner takes that owner's
+ * approval away. The text of the refusal, or undefined. A tool checks it before the key signs, so a refusal costs no
+ * touch. `others`: the signatures of the proof without those of `me`. The check of the release itself gives the
+ * items of the rule (the hook `counted`), with `everyOwner`, for each chain of later releases that it can use
+ * (`chainsOf`). The refusal comes only when each chain counts the key for another owner: else the check after the
+ * touch decides. With no chain known it never refuses. Work: one check for each chain.
+ */
+export async function sharedRefusal(
+  bytes: Uint8Array,
+  others: readonly ReleaseSignature[],
+  o: {
+    options: Options
+    chains: readonly (readonly Uint8Array[] | undefined)[]
+    me: string
+    keys: readonly { line: string; type: string }[]
+  },
+): Promise<string | undefined> {
+  if (!o.chains.length) return undefined
+  const { later: _, ...base } = o.options
+  const taken: Map<string, Set<string>>[] = []
+  for (const chain of o.chains) {
+    const byKey = new Map<string, Set<string>>()
+    await verifyRelease(bytes, others, {
+      ...base,
+      steps: everyOwner(base.steps),
+      ...(chain ? { later: chain } : {}),
+      counted: (count) => {
+        for (const { person, key } of count.keys) {
+          if (person === o.me) continue
+          const persons = byKey.get(key) ?? new Set<string>()
+          persons.add(person)
+          byKey.set(key, persons)
+        }
+      },
+    })
+    taken.push(byKey)
   }
-  return applied ? applied.owners.filter((owner) => out.has(owner)) : []
+  for (const key of o.keys) {
+    if (!taken.every((byKey) => byKey.has(key.line))) continue
+    const who = [...taken[0]!.get(key.line)!].toSorted().join(', ')
+    return (
+      `The approval of ${who} in the proof uses your device key ${await fingerprint(readPublicKey(key.line).blob)}. ` +
+      'One device key counts for one person: with your approval it counts for none of you. Approve with another ' +
+      `device key of the type ${key.type} (--key <file>), or ask ${who} to approve with another key. Nothing was signed.`
+    )
+  }
+  return undefined
 }
 
 /** The step of the walk that a check applied: the step whose policy has the ID of `check.policy`. */

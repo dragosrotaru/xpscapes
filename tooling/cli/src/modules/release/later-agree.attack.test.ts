@@ -472,12 +472,12 @@ describe('each command gives the answer of openRelease with the later proofs of 
       const signText = C.err()
       const result = C.out()
       if (spec.c) {
-        // C's key is a device key of A too: with C's approval it counts for none, and the new proof would approve
-        // less than before. The refusal comes after the one signature of the key, and it writes nothing.
+        // C's key is a device key of A too, and A approved with it: with C's approval it counts for none, and the
+        // new proof would approve less than before. The refusal comes before the key signs: no touch, no file.
         expect({ code: signedCode, text: signText }).toMatchObject({ code: 1 })
-        expect(signText).toContain('Your approval does not pass its own check:')
-        expect(signText).toContain('It counts for none.')
-        expect(C.touches()).toEqual({ shared: 1 })
+        expect(signText).toContain(`The approval of ${w!.who('A').id} in the proof uses your device key SHA256:`)
+        expect(signText).toContain('Nothing was signed.')
+        expect(C.touches()).toEqual({})
         expect(snapshot(w!.root, C.t.env.home)).toEqual(before)
       } else if (spec.threshold === 2 ? signedCode === 0 : truth.code === 0) {
         expect(signedCode, signText).toBe(0)

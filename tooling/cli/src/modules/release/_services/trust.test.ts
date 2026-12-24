@@ -22,9 +22,11 @@ import {
   firstPolicy,
   firstStep,
   junk,
+  logsOf,
   relId,
   removedRival,
   stmt,
+  testKey,
 } from '../../../deps.testing.ts'
 import { testEnv, type TestEnv } from '../../../testing.ts'
 import { contactFile } from '../../identity/_repo/contacts.ts'
@@ -37,8 +39,10 @@ import {
   alone,
   approvers,
   appliedStep,
+  everyOwner,
   folderTrust,
   ignoredText,
+  sharedRefusal,
   sourcesText,
   trustOf,
   type FolderTrust,
@@ -228,6 +232,9 @@ describe('approvers and alone', () => {
     const steps = folder.walk.steps
     expect(steps.map((s) => s.policy.threshold)).toEqual([1, 2])
     expect(alone(steps).map((s) => [s.policy.id, s.policy.threshold])).toEqual(steps.map((s) => [s.policy.id, 1]))
+    expect(everyOwner(steps).map((s) => [s.policy.id, s.policy.threshold])).toEqual(
+      steps.map((s) => [s.policy.id, s.policy.owners.length]),
+    )
 
     const one = await released(0, steps[1]!, [A])
     const options = { steps, logs: folder.logs }
@@ -243,6 +250,56 @@ describe('approvers and alone', () => {
     // A release under the first policy after the cut: no owner approved it.
     const old = await released(0, steps[0]!, [A])
     expect(await approvers(old.bytes, old.signatures, options)).toEqual([])
+
+    // A device key that two owners use counts for none of them: the list is the count of the check.
+    const k = testKey('sk-ed25519')
+    const D = await Person.make('D', [testKey('sk-ed25519')])
+    await D.setDevices([k])
+    const E = await Person.make('E', [k])
+    const F = await Person.make('F')
+    const three = await firstPolicy([D, E, F], 2)
+    const shared = await released(0, firstStep(three), [D, E, F])
+    const logs = await logsOf(D, E, F)
+    const sharedOptions = { steps: [firstStep(three)], logs }
+    expect(await verifyRelease(shared.bytes, shared.signatures, sharedOptions)).toMatchObject({
+      status: 'invalid',
+      reason: expect.stringContaining('1 of 2 owners approved it.'),
+    })
+    expect(await approvers(shared.bytes, shared.signatures, sharedOptions)).toEqual([F.id])
+    const withoutE = shared.signatures.filter((s) => s.person !== E.id)
+    expect(await approvers(shared.bytes, withoutE, sharedOptions)).toEqual(three.owners.filter((o) => o !== E.id))
+
+    // Before E signs with k, the tool asks the check which items take part in the rule. No key signs for this.
+    const refuse = (
+      others: ReleaseSignature[],
+      o: { logs?: Awaited<ReturnType<typeof logsOf>>; chains?: (Uint8Array[] | undefined)[] } = {},
+    ) =>
+      sharedRefusal(shared.bytes, others, {
+        options: { ...sharedOptions, ...(o.logs ? { logs: o.logs } : {}) },
+        chains: o.chains ?? [undefined],
+        me: E.id,
+        keys: [{ line: k.publicKey, type: 'sk-ssh-ed25519@openssh.com' }],
+      })
+    const byD = shared.signatures.find((s) => s.person === D.id)!
+    const byF = shared.signatures.find((s) => s.person === F.id)!
+    // D is complete with k at the head that the release names: with the approval of E, k counts for none of them.
+    expect(await refuse([byD, byF])).toMatch(
+      new RegExp(`^The approval of ${D.id} in the proof uses your device key SHA256:[A-Za-z0-9+/]{43}\\. `),
+    )
+    expect(await refuse([byD, byF])).toContain('Nothing was signed.')
+    // A reader with no log of D cannot see the keys of D: k counts for none there too, as in the check.
+    expect(await refuse([byD, byF], { logs: await logsOf(E, F) })).toContain(`The approval of ${D.id} in`)
+    // These take no part in the rule, so k can count for E: a bad signature, the key in another spelling, a copy of
+    // the signature as an item of F (the key log of F never held k), and no known chain.
+    const other = await released(0, firstStep(three), [D])
+    expect(await refuse([{ ...byD, signature: other.signatures[0]!.signature }, byF])).toBeUndefined()
+    expect(await refuse([{ ...byD, key: byD.key + ' comment' }, byF])).toBeUndefined()
+    expect(await refuse([{ ...byD, person: F.id }])).toBeUndefined()
+    expect(await refuse([byD, byF], { chains: [] })).toBeUndefined()
+    // D removes k and does not keep the release: the item of D fails at the head that the release names, D is not
+    // complete, and k counts for E.
+    await D.setDevices([testKey('sk-ed25519')])
+    expect(await refuse([byD, byF], { logs: await logsOf(D, E, F) })).toBeUndefined()
 
     // The trust file for openRelease holds the first policy, both logs and the change.
     const trust = await trustFromJson(trustText(trustOf(folder)))

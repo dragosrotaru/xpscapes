@@ -340,6 +340,37 @@ describe('a release that two owners must approve', () => {
     expect(readFileSync(proof, 'utf8')).toBe(jsonText(after))
   })
 
+  it('refuses before the key signs when the proof with the approval would hold more than 64 signatures', async () => {
+    const signed = await sign('--owner', you.config.person, '--with', you.config.person)
+    cpSync(root, copy, { recursive: true })
+    const proof = join(copy, 'releases', signed.proof.split('/').at(-1)!)
+    const pack = join(copy, 'releases', signed.package.split('/').at(-1)!)
+    // The items of the author and copies of its first item, 64 in all: a proof holds at most 64 signatures, so a
+    // reader still reads this one.
+    const full = JSON.parse(readFileSync(proof, 'utf8')) as { signatures: unknown[] }
+    const padded = [
+      ...full.signatures,
+      ...Array.from({ length: 64 - full.signatures.length }, () => full.signatures[0]),
+    ]
+    writeFileSync(proof, jsonText({ ...full, signatures: padded }))
+    const text = readFileSync(proof, 'utf8')
+    let touched = 0
+    const signer = other.env.signer
+    other.env.signer = {
+      ...signer,
+      sign: (...args) => {
+        touched++
+        return signer.sign(...args)
+      },
+    }
+    expect(await theirs('sign', '--proof', proof, '--package', pack)).toBe(1)
+    expect(other.takeErr()).toMatch(
+      /The proof holds 64 signatures of other persons, and your approval adds \d\. A proof holds at most 64\. Nothing was signed\./,
+    )
+    expect(touched).toBe(0)
+    expect(readFileSync(proof, 'utf8')).toBe(text)
+  })
+
   it('never changes the approval of another owner: a text that is not in the one form counts for none', async () => {
     const signed = await sign('--owner', you.config.person, '--with', you.config.person)
     cpSync(root, copy, { recursive: true })

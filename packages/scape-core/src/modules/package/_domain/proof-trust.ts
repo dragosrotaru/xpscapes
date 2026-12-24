@@ -585,9 +585,26 @@ export function removedKey(signatures: readonly ReleaseSignature[], logs: Readon
 }
 
 /**
+ * The chains that `checkWithLater` checks a release with, in its order: each kept chain when a later entry of a key
+ * log removed the key of a signature, else one check with no chain (`undefined`).
+ */
+export async function laterChains(
+  release: Uint8Array,
+  signatures: readonly ReleaseSignature[],
+  logs: ReadonlyMap<string, LogState>,
+  later: readonly string[] | undefined,
+): Promise<(readonly LaterRelease[] | undefined)[]> {
+  if (later !== undefined && removedKey(signatures, logs)) {
+    const chains = await keptChains(release, later, keptIds(logs))
+    if (chains.length) return chains
+  }
+  return [undefined]
+}
+
+/**
  * The one rule for the proofs of later releases (step 4 of `openRelease` in docs/packages/protocol/policy-change.md):
  * which check of a release gives the answer. `check` runs `verifyRelease` on the release, with the record bytes of a
- * chain of later releases or with none.
+ * chain of later releases or with none. The first chain that verifies gives the answer, else the first chain.
  */
 export async function checkWithLater(
   release: Uint8Array,
@@ -596,16 +613,14 @@ export async function checkWithLater(
   later: readonly string[] | undefined,
   check: (chain?: readonly LaterRelease[]) => Promise<ReleaseCheck>,
 ): Promise<{ answer: ReleaseCheck; chain?: readonly LaterRelease[] }> {
-  if (later !== undefined && removedKey(signatures, logs)) {
-    let first: { answer: ReleaseCheck; chain: readonly LaterRelease[] } | undefined
-    for (const chain of await keptChains(release, later, keptIds(logs))) {
-      const answer = await check(chain)
-      if (answer.status === 'verified') return { answer, chain }
-      first ??= { answer, chain }
-    }
-    if (first) return first
+  let first: { answer: ReleaseCheck; chain?: readonly LaterRelease[] } | undefined
+  for (const chain of await laterChains(release, signatures, logs, later)) {
+    const answer = await check(chain)
+    const result = chain ? { answer, chain } : { answer }
+    if (answer.status === 'verified') return result
+    first ??= result
   }
-  return { answer: await check() }
+  return first!
 }
 
 // ------------------------------------------------------------------ verified answer type and private binding

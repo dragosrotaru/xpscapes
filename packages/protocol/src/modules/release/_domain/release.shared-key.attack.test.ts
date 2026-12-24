@@ -11,6 +11,7 @@ import {
   type Release,
   type ReleaseSignature,
 } from './release.ts'
+import { decodeRecord } from './record.ts'
 import { logsOf, Person, type Signer } from './rotation.testing.ts'
 
 /**
@@ -246,6 +247,27 @@ describe('a reader that does not have the key log of an owner who shares a key',
   })
 })
 
+/** The items of the rule as `person key` texts, sorted, as `counted` gives them below. */
+const items = (...pairs: [string, string][]) => pairs.map(([person, key]) => `${person} ${key}`).toSorted()
+
+/**
+ * A check with the hook `counted`: the answer, each list of owners that the hook got, and the items of the rule of
+ * its last call (as `person key` texts, sorted). The answer does not change.
+ */
+async function counted(...args: Parameters<typeof verifyRelease>) {
+  const got: (readonly string[])[] = []
+  let keys: string[] = []
+  const answer = await verifyRelease(args[0], args[1], {
+    ...args[2],
+    counted: (count) => {
+      got.push(count.owners)
+      keys = count.keys.map((item) => `${item.person} ${item.key}`).toSorted()
+    },
+  })
+  expect(answer).toEqual(await verifyRelease(...args))
+  return { answer, got, keys }
+}
+
 describe('who takes part in the rule one device key, one person of a release', { timeout: 120_000 }, () => {
   it('a key shared by three owners counts for none of them; a fourth owner counts', async () => {
     const k = hw()
@@ -272,6 +294,39 @@ describe('who takes part in the rule one device key, one person of a release', {
       status: 'invalid',
       reason: `${text} 1 of 2 owners approved it.`,
     })
+  })
+
+  it('gives a tool the owners that the count counted, and the answer does not change', async () => {
+    // A and B share k: it counts for none. C counts. The list is the same for each threshold and each answer.
+    const { A, B, C, bytes, signatures, steps, k } = await world()
+    const all = await logsOf(A, B, C)
+    const cKey = signatures.find((s) => s.person === C.id)!.key
+    expect(await counted(bytes, signatures, { logs: all, steps })).toMatchObject({
+      answer: { status: 'invalid' },
+      got: [[C.id]],
+      // Each good item of a complete owner takes part: k for A and for B, and the key of C.
+      keys: items([A.id, k.publicKey], [B.id, k.publicKey], [C.id, cKey]),
+    })
+    const one = firstSteps(policyOf([A.id, B.id, C.id], 1))
+    expect(await counted(bytes, signatures, { logs: all, steps: one })).toMatchObject({
+      answer: { status: 'verified' },
+      got: [[C.id]],
+    })
+    // With no log of B, the good signature of B with k still takes k from A: only C counts.
+    expect(await counted(bytes, signatures, { logs: await logsOf(A, C), steps })).toMatchObject({
+      answer: { status: 'cannot-verify' },
+      got: [[C.id]],
+      keys: items([A.id, k.publicKey], [B.id, k.publicKey], [C.id, cKey]),
+    })
+    // An item with a key that the log of its owner never held takes no part.
+    const copied = [...signatures.filter((s) => s.person !== B.id), { ...signatures[0]!, person: C.id }]
+    expect((await counted(bytes, copied, { logs: all, steps })).keys).toEqual(items([A.id, k.publicKey], [C.id, cKey]))
+    // Without the item of B, k counts for A again: the list is in the order of the policy.
+    const noB = signatures.filter((s) => s.person !== B.id)
+    expect((await counted(bytes, noB, { logs: all, steps })).got).toEqual([[A.id, C.id].toSorted()])
+    // A check that stops before the count (a release under another policy) gives no list.
+    const other = encodeRelease({ ...(decodeRecord(bytes) as unknown as Release), policy: 'policy1:' + 'd'.repeat(64) })
+    expect(await counted(other, [], { logs: all, steps })).toMatchObject({ answer: { status: 'invalid' }, got: [] })
   })
 
   it('a holder of the key that the release does not name, or that is no owner, takes no part', async () => {

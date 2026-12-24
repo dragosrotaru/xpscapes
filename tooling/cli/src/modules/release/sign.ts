@@ -4,6 +4,7 @@ import {
   MAX_BYTES,
   MAX_PROOF,
   MAX_RELEASE_BYTES,
+  MAX_RELEASE_SIGNATURES,
   RELEASE_NAMESPACE,
   GitReadFault,
   TreeFault,
@@ -58,9 +59,9 @@ import { report } from '../shared/_services/io.ts'
 import { FRESHNESS, acceptedFreshness, claimProblem, describe, nextRelease, suitesOf } from './_domain/release.ts'
 import { proofFromJson, proofToJson, type Proof } from './_schemas/proof.ts'
 import { listChanges, markRelease } from './_services/changes.ts'
-import { laterProofs, withLater } from './_services/later.ts'
+import { chainsOf, laterProofs, withLater } from './_services/later.ts'
 import { SourceFailure, dirtyText, readSource, readerText, topProblem } from './_services/source.ts'
-import { alone, appliedStep, approvers, ownerLogs } from './_services/trust.ts'
+import { alone, appliedStep, approvers, countOf, ownerLogs, sharedRefusal } from './_services/trust.ts'
 
 const USAGE = `xpscapes sign [folder] [--with <person>]... [--key <file>]... [--allow-dirty] [--allow-faults] [--allow-unlisted] [--json]
 xpscapes sign [folder] --proof <file> --package <file> [--key <file>]... [--json]
@@ -99,24 +100,30 @@ xpscapes verify with --accept, or xpscapes publish, remembers a release as the l
 const isHybrid = (type: string) => type.startsWith('ssh-mldsa44-ed25519')
 const short = (manifest: string) => manifest.slice('sha256:'.length, 'sha256:'.length + 12)
 
-/** One signature for each key type that the release needs from this person. */
-async function approve(
-  env: Env,
-  identity: Identity,
-  policy: OwnerPolicy,
-  bytes: Uint8Array,
-  chosen: readonly KeyFile[],
-): Promise<ReleaseSignature[]> {
+/** The key of each type that the release needs from this person: a key of --key first, then a device key. */
+function signingKeys(identity: Identity, policy: OwnerPolicy, chosen: readonly KeyFile[]): KeyFile[] {
   const head = identity.state.entries.at(-1)!.entry
   const keys = [...chosen, ...deviceKeys(identity)]
-  const out: ReleaseSignature[] = []
-  for (const suite of suitesOf(head.suites, policy)) {
+  return suitesOf(head.suites, policy).map((suite) => {
     const key = keys.find((candidate) => candidate.type === suite)
     if (!key)
       throw new Failure(
         `This release needs a signature of your ${suite} key, and this computer does not have its file. ` +
           'Run xpscapes init --show to see your keys.',
       )
+    return key
+  })
+}
+
+/** One signature for each key type that the release needs from this person (`signingKeys`). */
+async function approve(
+  env: Env,
+  identity: Identity,
+  keys: readonly KeyFile[],
+  bytes: Uint8Array,
+): Promise<ReleaseSignature[]> {
+  const out: ReleaseSignature[] = []
+  for (const key of keys) {
     const signature = await signChecked(env.signer, key, RELEASE_NAMESPACE, bytes)
     out.push({ person: identity.config.person, key: key.line, signature })
   }
@@ -513,7 +520,7 @@ async function signNew(args: Args, env: Env): Promise<number> {
     )
   for (const line of listed.lines) env.io.err(line)
 
-  const signatures = await approve(env, identity, policy, bytes, chosen)
+  const signatures = await approve(env, identity, signingKeys(identity, policy, chosen), bytes)
   const options = {
     logs,
     steps,
@@ -667,7 +674,15 @@ async function countersign(args: Args, env: Env): Promise<number> {
     )
 
   const shown = (file: string) => relative(env.cwd, file) || file
-  const done = await approvers(proof.bytes, proof.signatures, options)
+  // The answer of `openRelease` for the proof as it is, and the owners that its check counts, with its chain.
+  const current = await withLater(proof.bytes, proof.signatures, states, texts, (chain) =>
+    verifyRelease(proof.bytes, proof.signatures, { ...plainOptions, ...(chain ? { later: chain } : {}) }),
+  )
+  const done = await approvers(
+    proof.bytes,
+    proof.signatures,
+    current.later ? { ...plainOptions, later: current.later } : plainOptions,
+  )
   if (done.includes(me)) {
     report(
       env.io,
@@ -679,13 +694,23 @@ async function countersign(args: Args, env: Env): Promise<number> {
         proof: proofFile,
         approved: done,
         threshold: policy.threshold,
-        complete: done.length >= policy.threshold,
+        complete: current.answer.status === 'verified',
         changed: false,
       },
       ['You approved this release already. Nothing changed.'],
     )
     return 0
   }
+  const keys = signingKeys(identity, policy, chosen)
+  const others = proof.signatures.filter((signature) => signature.person !== me)
+  if (others.length + keys.length > MAX_RELEASE_SIGNATURES)
+    throw new Failure(
+      `The proof holds ${others.length} signatures of other persons, and your approval adds ${keys.length}. ` +
+        `A proof holds at most ${MAX_RELEASE_SIGNATURES}. Nothing was signed.`,
+    )
+  const chains = await chainsOf(proof.bytes, others, states, texts)
+  const refusal = await sharedRefusal(proof.bytes, others, { options: plainOptions, chains, me, keys })
+  if (refusal) throw new Failure(refusal)
   for (const line of describe(release, before.id!, undefined, policy)) env.io.err(line)
   // Here a missing old package is a warning: the person checks a package that another owner made.
   const listed = await listChanges({ root, accepted: saved, data, manifest })
@@ -696,25 +721,40 @@ async function countersign(args: Args, env: Env): Promise<number> {
     )
   for (const line of listed.lines) env.io.err(line)
 
-  const mine = await approve(env, identity, policy, proof.bytes, chosen)
+  const mine = await approve(env, identity, keys, proof.bytes)
   const own = await verifyRelease(proof.bytes, mine, { ...options, steps: alone(options.steps) })
   if (own.status !== 'verified')
     throw new Failure(`Your approval does not pass its own check: ${own.reason}. Nothing was written.`)
-  const signatures = [...proof.signatures.filter((signature) => signature.person !== me), ...mine]
-  const approved = await approvers(proof.bytes, signatures, options)
-  // The whole approval is the answer of `openRelease` for the new proof in its folder. Each owner checked alone
-  // cannot see a device key that two complete owners share: then the key counts for none, and the new proof
-  // would approve less than the count says.
-  const whole = (
-    await withLater(proof.bytes, signatures, states, texts, (chain) =>
-      verifyRelease(proof.bytes, signatures, { ...plainOptions, ...(chain ? { later: chain } : {}) }),
-    )
-  ).answer
+  const signatures = [...others, ...mine]
+  // The whole approval is the answer of `openRelease` for the new proof in its folder, and the owners that it
+  // counts are those of the same check: a device key that two complete owners share counts for none of them.
+  const run = await withLater(proof.bytes, signatures, states, texts, (chain) =>
+    verifyRelease(proof.bytes, signatures, { ...plainOptions, ...(chain ? { later: chain } : {}) }),
+  )
+  const whole = run.answer
+  const count = await countOf(proof.bytes, signatures, run.later ? { ...plainOptions, later: run.later } : plainOptions)
+  const approved = count.owners
   const complete = whole.status === 'verified'
-  if (!complete && approved.length >= policy.threshold)
-    throw new Failure(
-      `Your approval does not pass its own check: ${(whole.reason ?? whole.status).replace(/\.$/, '')}. Nothing was written.`,
-    )
+  // Your approval must count, no key of yours may count for another owner too (then it counts for none of you), and
+  // a proof that verifies must still verify with it: in a folder with two chains of later releases, an approval can
+  // move the answer to a chain where the proof does not verify. The check before the touch rules out a shared key
+  // only when each chain agrees.
+  const lines = new Set(keys.map((key) => key.line))
+  const sharing = [
+    ...new Set(count.keys.filter((item) => item.person !== me && lines.has(item.key)).map((item) => item.person)),
+  ].toSorted()
+  const broken = current.answer.status === 'verified' && !complete
+  if (!approved.includes(me) || sharing.length || broken) {
+    const answer = (whole.reason ?? whole.status).replace(/\.$/, '')
+    const why = sharing.length
+      ? `a device key of yours counts for ${sharing.join(', ')} too, so it counts for none of you`
+      : broken
+        ? `the proof verifies now, and with your approval it does not (${answer})`
+        : complete
+          ? 'the check does not count it'
+          : answer
+    throw new Failure(`Your approval does not pass its own check: ${why}. Nothing was written.`)
+  }
   // The new file holds each approval of the old one and yours: nothing is lost by the replacement.
   writeWhole(proofFile, jsonText(proofToJson({ bytes: proof.bytes, signatures })), 0o644)
   report(
