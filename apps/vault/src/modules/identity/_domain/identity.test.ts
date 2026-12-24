@@ -38,11 +38,10 @@ function makeLogState(suites: readonly string[]): LogState {
       {
         id: HEAD,
         entry: {
-          v: 1,
+          v: 2,
           kind: 'inception',
           seq: 0,
           previous: null,
-          reveal: null,
           devices: [],
           next: ['sha384:' + 'd'.repeat(96)],
           suites: [...suites],

@@ -73,7 +73,7 @@ fn missing_vote(
         let Some(log) = input.logs.get(person).filter(|log| log.person == *person) else {
             continue;
         };
-        if let Some(Some(id)) = first_choice(log, slot) {
+        if let Some(Some(id)) = first_choice(log, slot, &top.policy) {
             *votes.entry(id).or_insert(0i64) += 1;
         }
     }
@@ -386,7 +386,7 @@ fn root_needs(
         if x.logs
             .get(person)
             .filter(|log| log.person == *person)
-            .and_then(|log| first_choice(log, &slot))
+            .and_then(|log| first_choice(log, &slot, &top.policy))
             .is_none()
         {
             needs.push(Need::Keylog {

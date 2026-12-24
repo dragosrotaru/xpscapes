@@ -1,58 +1,78 @@
+import { compareUtf8 } from '../../canonical/_domain/canonical.ts'
 import { decodeRecord, encodeRecord, hex, recordId, type Value } from '../../release/_domain/record.ts'
-import { KEY_TYPES, readPublicKey, verifySignature, XPSCAPES_APPLICATION, type Policy } from './sshsig.ts'
+import {
+  readPublicKey,
+  signatureEnvelope,
+  strictBase64,
+  verifySignature,
+  XPSCAPES_APPLICATION,
+  type Policy,
+} from './sshsig.ts'
+import { isHardwareSuite, isPasskeySuite, suiteInfo, suiteStrength, suiteTypeOf } from './suites.ts'
 
 /**
- * The key log of a person: a chain of signed entries that says which device keys speak for the person.
+ * The key log of a person: a chain of signed `v: 2` entries that says which device keys speak for the person.
  *
  * - The first entry names the first device keys. The ID of the person is the hash of that entry, so it never
  *   depends on a host, a name or a key that can be lost.
  * - Device keys sign content only. They can never change the log.
  * - Each entry commits to the next rotation keys by their SHA-384 hash. To change the log, the person reveals
- *   one of them and signs with it. A thief of a device cannot rotate: the rotation key was never on the device.
- *   A key that any entry had as a device can never rotate the log, and a key that rotated the log can never be
- *   a device.
- * - Each device key of the first entry signs it. A rotation is signed by the rotation key that it reveals and by
- *   each device key that it adds, so a log can name only a device that the person holds. An entry names a device
- *   key once. Each key has one form (`readPublicKey` refuses each other form), so two keys are the same key when
- *   their key lines (`keyLine`) are equal.
- * - A log has at most `MAX_LOG_ENTRIES` entries. An entry has at most `MAX_ENTRY_BYTES` bytes,
- *   `MAX_ENTRY_SIGNATURES` signatures of at most `MAX_SIGNATURE_TEXT` characters each, `MAX_ENTRY_DEVICES` device
- *   keys and `MAX_ENTRY_NEXT` next rotation keys. `verifyLog` checks these limits before any hash or signature.
- * - Each statement of the person names the head of the log that it was signed under. A device that a later
- *   entry removes keeps only the statements that the removing entry lists as kept. So a stolen key cannot
- *   sign with an old head and an old date after its removal. A reader can also give a proof that a kept
- *   statement follows the statement under check (for releases: a chain of hashes), see `signerAt`.
- * - A rotation entry can anchor records: the person approves each of them with the rotation key. The first
+ *   at least `nextThreshold` (default 1) of them covering `nextRequiredSuites` and signs with each revealed key.
+ *   A thief of a device cannot rotate: the rotation key was never on the device. A key that any entry had as a
+ *   device can never rotate the log, and a key that rotated the log can never be a device. A removed device is
+ *   permanently revoked and can never be added again.
+ * - Each device key of the first entry signs it. A rotation is signed by each rotation key that it reveals and by
+ *   each device key that it adds, so a log can name only a device that the person holds. Each list in a `v: 2`
+ *   entry is strictly ascending by UTF-8 bytes (`compareUtf8`), guaranteeing distinctness and one canonical entry ID.
+ * - Narrow WebAuthn passkeys are isolated: they never mix with FIDO2 hardware keys, cannot replace hardware keys,
+ *   cannot be used in `reveals`, `nextRequiredSuites`, or `anchors`, and fail closed unless `allowedWebAuthnRpIds`
+ *   explicitly permits their RP ID.
+ * - A rotation entry can anchor records: the person approves each of them with the rotation key(s). The first
  *   anchor of an ID counts. `signerAt` never reads anchors, so a device removal never touches an approval.
  */
 
+export const KEYLOG_VERSION = 2
 export const KEYLOG_NAMESPACE = 'xpscapes-keylog@1'
 
-export type Entry = {
-  v: 1
-  kind: 'inception' | 'rotation'
-  seq: number
-  /** The ID of the entry before. None for the first one. */
-  previous: string | null
-  /** The device keys after this entry, as `.pub` lines with no comment. */
-  devices: string[]
-  /** `sha384:` and the hash of each next rotation key blob. */
-  next: string[]
-  /** For a rotation: the rotation key that the entry before committed to. */
-  reveal: string | null
-  /** For a rotation that removes devices: the statements of those devices that the person keeps. */
-  retain: string[]
-  /** The key types that a statement needs, one signature for each. */
-  suites: string[]
-  /**
-   * The records that the person approves with the rotation key of this entry, sorted by ID. The field is
-   * absent when the entry anchors nothing. A device key cannot write an entry, so it cannot approve.
-   */
-  anchors?: Anchor[]
+/** One hardware maker attestation item attached to an added `attestedCapable` device key. */
+export type AttestationItem = {
+  readonly key: string
+  readonly format: 'ssh-sk-attest-v01'
+  readonly blobBase64: string
+  readonly intermediatesBase64?: readonly string[]
 }
 
 /** One approval: the ID of a record and its slot, the place that the record takes (see `rotation.ts`). */
 export type Anchor = { id: string; slot: string }
+
+export type Entry = {
+  v: 2
+  kind: 'inception' | 'rotation'
+  seq: number
+  /** The ID of the entry before. None for the first one. */
+  previous: string | null
+  /** The device keys after this entry, as `.pub` lines with no comment, strictly ascending UTF-8. */
+  devices: string[]
+  /** `sha384:` and the hash of each next rotation key blob, strictly ascending UTF-8. */
+  next: string[]
+  /** For a rotation that removes devices: the statements of those devices that the person keeps, strictly ascending UTF-8. */
+  retain: string[]
+  /** The suite IDs that a statement needs, one signature for each, strictly ascending UTF-8. */
+  suites: string[]
+  /** For a rotation: the revealed rotation keys that the entry before committed to, strictly ascending UTF-8. */
+  reveals?: string[]
+  /** Optional multi-reveal threshold: safe integer `2 <= nextThreshold <= next.length`. Omitted when 1 or `next.length < 2`. */
+  nextThreshold?: number
+  /** Optional required recovery suites for the next rotation, strictly ascending UTF-8. Omitted when empty. */
+  nextRequiredSuites?: string[]
+  /** Optional hardware maker attestations for added devices of this entry, strictly ascending by `key`. */
+  attestations?: AttestationItem[]
+  /**
+   * The records that the person approves with the rotation key(s) of this entry, strictly ascending by `id`.
+   * Absent on `inception`, on entries anchoring nothing, and on any entry holding a WebAuthn passkey.
+   */
+  anchors?: Anchor[]
+}
 
 /** A key log holds at most this number of entries, for all projects of the person. */
 export const MAX_LOG_ENTRIES = 128
@@ -64,26 +84,80 @@ export const MAX_ENTRY_BYTES = 65536
 export const MAX_ENTRY_DEVICES = 16
 /** One entry names at most this number of next rotation keys. */
 export const MAX_ENTRY_NEXT = 16
-/** One entry has at most this number of signatures. So a rotation adds at most 15 devices at once. */
-export const MAX_ENTRY_SIGNATURES = 16
+/** One entry names at most this number of suites. */
+export const MAX_ENTRY_SUITES = 6
+/** One entry has at most this number of signatures (pre-decode DoS cap). */
+export const MAX_ENTRY_SIGNATURES = 112
+/** A rotation entry has at most this number of signatures (up to 16 reveals + 16 added devices). */
+export const MAX_ROTATION_SIGNATURES = 32
 /** One signature of an entry (its armored text) has at most this number of characters. */
 export const MAX_SIGNATURE_TEXT = 32768
+/** Sum of all signature texts in one entry (1 MiB), enforced before any decode or crypto check. */
+export const MAX_ENTRY_SIGNATURE_TEXT_TOTAL = 1_048_576
+/** One entry carries at most this number of hardware attestation items. */
+export const MAX_ATTESTATIONS = 16
+export const MAX_ATTESTATION_BLOB_BYTES = 8192
+export const MAX_ATTESTATION_INTERMEDIATE_BYTES = 4096
+export const MAX_ATTESTATION_INTERMEDIATES = 2
 
+const KEYLOG_ID = /^keylog1:[0-9a-f]{64}$/
+const COMMITMENT = /^sha384:[0-9a-f]{96}$/
 const STATEMENT = /^stmt1:[0-9a-f]{64}$/
 const SLOT = /^slot1:[0-9a-f]{64}$/
 
+const BASE_KEYS: readonly string[] = ['v', 'kind', 'seq', 'previous', 'devices', 'next', 'retain', 'suites']
+const ALLOWED_KEYS = new Set([
+  ...BASE_KEYS,
+  'reveals',
+  'nextThreshold',
+  'nextRequiredSuites',
+  'attestations',
+  'anchors',
+])
+
+const FORM_ERROR = 'The entry does not have the fields of a key log entry.'
+
 export type Signed = { bytes: Uint8Array; signatures: string[] }
+
+export type VerifyLogOptions = {
+  /** Allowed WebAuthn RP IDs. Defaults to `[]` (fail-closed). */
+  readonly allowedWebAuthnRpIds?: readonly string[]
+  /**
+   * Optional offline hardware attestation verifier hook.
+   * When omitted, any entry carrying `attestations` returns `cannot-verify` (fail-closed).
+   */
+  readonly verifyAttestation?: (
+    item: AttestationItem,
+    context: { readonly previous: string | null; readonly seq: number },
+  ) => Promise<'valid' | 'invalid' | 'unrecognized-root'>
+}
 
 export type LogState = {
   person: string
   head: string
   entries: { id: string; entry: Entry }[]
+  /** True iff any entry `0..head` had guardian metadata or used guardian recovery. */
+  readonly everHadGuardians?: boolean
+  /** Canonical `keyLine`s of hardware devices whose attestation verified against a pinned vendor root. */
+  readonly attestedDevices?: ReadonlySet<string>
+  /** Canonical `keyLine`s whose attestation was well-formed but chained to an unrecognized root CA. */
+  readonly unrecognizedAttestations?: ReadonlySet<string>
 }
 
 export type LogResult =
   | { status: 'valid'; state: LogState }
   | { status: 'invalid'; at: number; reason: string }
   | { status: 'cannot-verify'; at: number; reason: string }
+
+/** True iff the log state has guardian history on any entry `0..head`. */
+export function hasGuardianHistory(state: LogState): boolean {
+  return state.everHadGuardians === true
+}
+
+/** True iff `key` is an `attestedCapable` hardware device with verified attestation in `state` (`custodyTier === 3`). */
+export function isDeviceAttested(state: LogState, key: string): boolean {
+  return suiteStrength(key, { attested: state.attestedDevices?.has(key) === true })?.custodyTier === 3
+}
 
 /** The commitment to a rotation key: its blob hashed with SHA-384. */
 export async function commitment(publicKey: string): Promise<string> {
@@ -96,189 +170,386 @@ export function keyLine(publicKey: string): string {
   return type + ' ' + btoa(String.fromCharCode(...blob))
 }
 
-/** The bytes of an entry. An entry that anchors nothing has no field `anchors`, so its bytes have 9 fields. */
+/** The bytes of an entry. Optional fields whose value is `undefined` are omitted. */
 export function encodeEntry(entry: Entry): Uint8Array {
-  const { anchors, ...rest } = entry
-  return encodeRecord((anchors === undefined ? rest : { ...rest, anchors }) as unknown as Value)
+  const record: Record<string, unknown> = {
+    v: entry.v,
+    kind: entry.kind,
+    seq: entry.seq,
+    previous: entry.previous,
+    devices: entry.devices,
+    next: entry.next,
+    retain: entry.retain,
+    suites: entry.suites,
+  }
+  if (entry.reveals !== undefined) record.reveals = entry.reveals
+  if (entry.nextThreshold !== undefined) record.nextThreshold = entry.nextThreshold
+  if (entry.nextRequiredSuites !== undefined) record.nextRequiredSuites = entry.nextRequiredSuites
+  if (entry.attestations !== undefined) {
+    record.attestations = entry.attestations.map((item) => {
+      const out: Record<string, unknown> = {
+        key: item.key,
+        format: item.format,
+        blobBase64: item.blobBase64,
+      }
+      if (item.intermediatesBase64 !== undefined) out.intermediatesBase64 = item.intermediatesBase64
+      return out
+    })
+  }
+  if (entry.anchors !== undefined) record.anchors = entry.anchors
+  return encodeRecord(record as unknown as Value)
 }
 
-const strings = (list: unknown) => Array.isArray(list) && list.every((x) => typeof x === 'string')
-const textOrNull = (value: unknown) => value === null || typeof value === 'string'
-/** Strictly ascending, so also distinct. The IDs are ASCII, so this order is the order of their UTF-8 bytes. */
-const ascending = (list: readonly string[]) => list.every((x, i) => i === 0 || list[i - 1]! < x)
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const strings = (list: unknown): list is string[] => Array.isArray(list) && list.every((x) => typeof x === 'string')
+
+/** Strictly ascending by UTF-8 bytes (`compareUtf8`), so also distinct. */
+const ascending = (list: readonly string[]) => list.every((x, i) => i === 0 || compareUtf8(list[i - 1]!, x) < 0)
 
 function anchorList(value: unknown): boolean {
   if (!Array.isArray(value) || value.length < 1 || value.length > MAX_ANCHORS) return false
   for (const item of value as unknown[]) {
-    if (typeof item !== 'object' || item === null || Array.isArray(item) || Object.keys(item).length !== 2) return false
-    const { id, slot } = item as Record<string, unknown>
+    if (!isRecord(item) || Object.keys(item).length !== 2) return false
+    const { id, slot } = item
     if (typeof id !== 'string' || !STATEMENT.test(id) || typeof slot !== 'string' || !SLOT.test(slot)) return false
   }
   return ascending((value as Anchor[]).map((item) => item.id))
 }
 
+function attestationList(value: unknown): boolean {
+  if (!Array.isArray(value) || value.length < 1 || value.length > MAX_ATTESTATIONS) return false
+  for (const item of value as unknown[]) {
+    if (!isRecord(item)) return false
+    const keys = Object.keys(item)
+    const hasIntermediates = Object.hasOwn(item, 'intermediatesBase64')
+    if (keys.length !== (hasIntermediates ? 4 : 3)) return false
+    if (typeof item.key !== 'string' || item.format !== 'ssh-sk-attest-v01' || typeof item.blobBase64 !== 'string')
+      return false
+    const blob = strictBase64(item.blobBase64)
+    if (blob === undefined || blob.length < 1 || blob.length > MAX_ATTESTATION_BLOB_BYTES) return false
+    if (hasIntermediates) {
+      const intermediates = item.intermediatesBase64
+      if (
+        !Array.isArray(intermediates) ||
+        intermediates.length < 1 ||
+        intermediates.length > MAX_ATTESTATION_INTERMEDIATES
+      )
+        return false
+      for (const cert of intermediates as unknown[]) {
+        if (typeof cert !== 'string') return false
+        const der = strictBase64(cert)
+        if (der === undefined || der.length < 1 || der.length > MAX_ATTESTATION_INTERMEDIATE_BYTES) return false
+      }
+    }
+  }
+  return ascending((value as AttestationItem[]).map((item) => item.key))
+}
+
 function decodeEntry(bytes: Uint8Array): Entry {
-  const entry = decodeRecord(bytes) as unknown as Entry
+  const raw = decodeRecord(bytes)
+  if (!isRecord(raw)) throw new Error(FORM_ERROR)
+  const keys = Object.keys(raw)
+  for (const k of keys) {
+    if (!ALLOWED_KEYS.has(k)) throw new Error(FORM_ERROR)
+  }
+  for (const k of BASE_KEYS) {
+    if (!Object.hasOwn(raw, k)) throw new Error(FORM_ERROR)
+  }
+  const entry = raw as unknown as Entry
   if (
-    typeof entry !== 'object' ||
-    entry === null ||
-    Array.isArray(entry) ||
-    entry.v !== 1 ||
+    entry.v !== KEYLOG_VERSION ||
     (entry.kind !== 'inception' && entry.kind !== 'rotation') ||
     !Number.isSafeInteger(entry.seq) ||
-    !textOrNull(entry.previous) ||
-    !textOrNull(entry.reveal) ||
+    (entry.previous !== null && (typeof entry.previous !== 'string' || !KEYLOG_ID.test(entry.previous))) ||
     !strings(entry.devices) ||
+    !ascending(entry.devices) ||
     !strings(entry.next) ||
+    !entry.next.every((c) => COMMITMENT.test(c)) ||
+    !ascending(entry.next) ||
     !strings(entry.retain) ||
     !entry.retain.every((id) => STATEMENT.test(id)) ||
     !ascending(entry.retain) ||
     !strings(entry.suites) ||
-    (entry.anchors !== undefined && !anchorList(entry.anchors)) ||
-    Object.keys(entry).length !== (entry.anchors === undefined ? 9 : 10)
+    !ascending(entry.suites)
   )
-    throw new Error('The entry does not have the fields of a key log entry.')
+    throw new Error(FORM_ERROR)
+  if (entry.reveals !== undefined) {
+    if (
+      !strings(entry.reveals) ||
+      entry.reveals.length < 1 ||
+      entry.reveals.length > MAX_ENTRY_NEXT ||
+      !ascending(entry.reveals)
+    )
+      throw new Error(FORM_ERROR)
+  }
+  if (entry.nextThreshold !== undefined) {
+    if (
+      entry.next.length < 2 ||
+      typeof entry.nextThreshold !== 'number' ||
+      !Number.isSafeInteger(entry.nextThreshold) ||
+      entry.nextThreshold < 2 ||
+      entry.nextThreshold > entry.next.length
+    )
+      throw new Error(FORM_ERROR)
+  }
+  if (entry.nextRequiredSuites !== undefined) {
+    const maxReq = Math.min(entry.next.length, MAX_ENTRY_SUITES)
+    if (
+      entry.next.length === 0 ||
+      !strings(entry.nextRequiredSuites) ||
+      entry.nextRequiredSuites.length < 1 ||
+      entry.nextRequiredSuites.length > maxReq ||
+      !ascending(entry.nextRequiredSuites) ||
+      !entry.nextRequiredSuites.every((s) => {
+        const info = suiteInfo(s)
+        return info?.id === s && info.allowsRecovery === true
+      })
+    )
+      throw new Error(FORM_ERROR)
+  }
+  if (entry.attestations !== undefined && !attestationList(entry.attestations)) throw new Error(FORM_ERROR)
+  if (entry.anchors !== undefined && !anchorList(entry.anchors)) throw new Error(FORM_ERROR)
   return entry
 }
 
 /** A signature of a human act: a hardware key must show a touch and a PIN. */
-function human(key: string): Policy {
+function human(key: Uint8Array, allowedWebAuthnRpIds: readonly string[]): Policy {
   return {
     namespace: KEYLOG_NAMESPACE,
-    key: readPublicKey(key).blob,
+    key,
     application: XPSCAPES_APPLICATION,
     present: true,
     verified: true,
+    allowedWebAuthnRpIds,
   }
 }
 
+const blobHex = (blob: Uint8Array): string => {
+  let out = ''
+  for (let i = 0; i < blob.length; i++) out += blob[i]!.toString(16).padStart(2, '0')
+  return out
+}
+
 /**
- * Checks a key log from its first entry to its head. The checks of an entry run in one order, so each reader
- * gives one reason for one entry (docs/packages/protocol/policy-change.md lists them with their texts):
- * (1) bytes, (2) signatures: their number and the size of each, (3) the form, (4) the sequence, (5) no empty list,
- * (6) the number of device keys and of next rotation keys, (7) no device key twice, (8) the suites, (9) canonical
- * device lines, none a next rotation key; for a rotation: (10) the reveal is its key line and was committed, (11) it
- * is not and was not a device, (12) it is not a device of the entry, (13) no earlier reveal is a device of the
- * entry; then (14) no record anchored twice, (15) the number of signatures, (16) a good signature of each signer.
+ * Checks a `v: 2` key log from its first entry to its head in deterministic order:
+ * (0) log length, (1) entry bytes, (2) signature count, per-signature size, and total signature text size,
+ * (3) canonical form & exact field allow-list, (4) sequence & kind-scoped field rules, (5) non-empty lists,
+ * (6) list length limits, (7) suites membership & device coverage, (8) canonical device lines, next disjointness,
+ * revoked-device permanence, passkey isolation, and attestation target binding, (9) reveals commitment, threshold,
+ * and required recovery suites, (10) device/recovery lifetime separation, (11) no duplicate anchor across entries,
+ * (12) per-kind signature count, (13) O(S) pre-indexed cryptographic signature verification & attestations.
  */
-export async function verifyLog(log: readonly Signed[]): Promise<LogResult> {
-  // Before any work. `at` names the first entry over the limit.
+export async function verifyLog(log: readonly Signed[], options?: VerifyLogOptions): Promise<LogResult> {
+  // (0) Before any work. `at` names the first entry over the limit.
   if (log.length > MAX_LOG_ENTRIES)
     return { status: 'invalid', at: MAX_LOG_ENTRIES, reason: 'The key log has more than 128 entries.' }
+  const allowedWebAuthnRpIds = options?.allowedWebAuthnRpIds ?? []
   const entries: { id: string; entry: Entry }[] = []
   const anchored = new Set<string>()
-  // The key lines that any entry so far had as a device, and the key lines that rotated the log.
   const wereDevices = new Set<string>()
+  const removedDevices = new Set<string>()
   const rotated = new Set<string>()
+  const attestedDevices = new Set<string>()
+  const unrecognizedAttestations = new Set<string>()
+  let everHadHardware = false
   for (let at = 0; at < log.length; at++) {
     const { bytes, signatures } = log[at]!
     const invalid = (reason: string): LogResult => ({ status: 'invalid', at, reason })
-    // (1) and (2): the limits come before any decode, hash or signature. With them the signature loop below checks
-    // at most 16 x 16 pairs of at most 32,768 characters each.
+    // (1) and (2): pre-decode bounds before any decode, hash, or crypto call.
     if (bytes.length > MAX_ENTRY_BYTES) return invalid('An entry of the key log is too large.')
-    if (signatures.length > MAX_ENTRY_SIGNATURES) return invalid('An entry has more than 16 signatures.')
-    if (signatures.some((signature) => signature.length > MAX_SIGNATURE_TEXT))
-      return invalid('A signature of the entry is too long.')
-    // (3) The form.
+    if (signatures.length > MAX_ENTRY_SIGNATURES) return invalid('An entry has more than 112 signatures.')
+    let totalSigText = 0
+    for (const signature of signatures) {
+      if (signature.length > MAX_SIGNATURE_TEXT) return invalid('A signature of the entry is too long.')
+      totalSigText += signature.length
+    }
+    if (totalSigText > MAX_ENTRY_SIGNATURE_TEXT_TOTAL)
+      return invalid('The signatures of the entry are too large in total.')
+    // (3) Canonical decode and exact-field form.
     let entry: Entry
     try {
       entry = decodeEntry(bytes)
     } catch (error) {
       return invalid(error instanceof Error ? error.message : String(error))
     }
-    // (4) The sequence. The devices sign the first entry. An approval needs a rotation key.
+    // (4) Sequence, kind transitions & kind-scoped field bans.
     if (entry.seq !== at) return invalid('The entry has the wrong number.')
     const before = at === 0 ? undefined : entries[at - 1]!
     if (!before) {
       if (entry.anchors !== undefined)
         return invalid('The first entry cannot anchor a record. Only a rotation key can.')
-      if (entry.kind !== 'inception' || entry.previous !== null || entry.reveal !== null || entry.retain.length)
+      if (
+        entry.kind !== 'inception' ||
+        entry.previous !== null ||
+        entry.reveals !== undefined ||
+        entry.retain.length > 0
+      )
         return invalid('The first entry must be an inception with nothing before it.')
-    } else if (entry.kind !== 'rotation' || entry.previous !== before.id || entry.reveal === null)
+    } else if (entry.kind !== 'rotation' || entry.previous !== before.id || entry.reveals === undefined) {
       return invalid('A later entry must be a rotation that names the entry before it.')
-    // (5) No empty list.
+    }
+    // (5) Required non-empty lists.
     if (!entry.devices.length || !entry.next.length || !entry.suites.length)
       return invalid('An entry needs device keys, next rotation keys and suites.')
-    // (6) The limits of the lists.
+    // (6) List length limits.
     if (entry.devices.length > MAX_ENTRY_DEVICES) return invalid('An entry names more than 16 device keys.')
     if (entry.next.length > MAX_ENTRY_NEXT) return invalid('An entry names more than 16 next rotation keys.')
-    // (7) One key twice would be a signer twice, and a junk signature would fill its second place. The texts are
-    // compared as they are: (9) then refuses each text that is not the one line of its key.
+    if (entry.suites.length > MAX_ENTRY_SUITES) return invalid('An entry names more than 6 suites.')
     const named = new Set(entry.devices)
-    if (named.size !== entry.devices.length) return invalid('An entry names one device key twice.')
-    // (8) The suites.
+    // (7) Suites membership & device coverage.
     for (const suite of entry.suites) {
-      if (!(KEY_TYPES as readonly string[]).includes(suite)) return invalid(`The suite ${suite} is not known.`)
+      if (suiteInfo(suite)?.id !== suite) return invalid(`The suite ${suite} is not known.`)
       if (!entry.devices.some((d) => d.startsWith(suite + ' ')))
         return invalid(`No device can sign the suite ${suite}.`)
     }
-    // (9) Each device is the one line of its key, and a rotation key is never a device key. A key that is not in
-    // its one form gives the text of `readPublicKey`.
+    // (8) Canonical device lines, next disjointness, revoked-device permanence, passkey isolation, attestation targets.
+    const deviceBlobs = new Map<string, Uint8Array>()
     for (const device of entry.devices) {
       let line: string
+      let blob: Uint8Array
       try {
-        line = keyLine(device)
+        const parsed = readPublicKey(device)
+        blob = parsed.blob
+        line = parsed.type + ' ' + btoa(String.fromCharCode(...blob))
       } catch (error) {
         return invalid(error instanceof Error ? error.message : String(error))
       }
       if (line !== device) return invalid('A device key must be a .pub line with no comment.')
-      if (entry.next.includes(await commitment(device))) return invalid('A device key is also a next rotation key.')
+      if (suiteInfo(line) === undefined) return invalid(`The suite ${readPublicKey(line).type} is not known.`)
+      if (entry.next.includes(await commitment(line))) return invalid('A device key is also a next rotation key.')
+      if (removedDevices.has(line)) return invalid('A device key that an earlier entry removed cannot be added again.')
+      deviceBlobs.set(line, blob)
     }
+    if (entry.devices.some(isPasskeySuite)) {
+      if (entry.devices.some(isHardwareSuite))
+        return invalid('A key log entry cannot mix WebAuthn passkeys with hardware keys.')
+      if (everHadHardware) return invalid('A key log that held a hardware key cannot add a WebAuthn passkey.')
+      if (entry.anchors !== undefined) return invalid('A key log with a WebAuthn passkey cannot anchor records.')
+    }
+    const added = before ? entry.devices.filter((device) => !before.entry.devices.includes(device)) : entry.devices
+    if (entry.attestations !== undefined) {
+      for (const item of entry.attestations) {
+        if (!added.includes(item.key) || suiteInfo(item.key)?.attestedCapable !== true)
+          return invalid('An attestation must name an added hardware device of this entry.')
+      }
+    }
+    // (9) & (10) Authority validation and device/recovery lifetime separation.
+    const revealBlobs = new Map<string, Uint8Array>()
     let signers: string[]
     if (!before) {
-      // Each first device proves that the person holds it.
       signers = entry.devices
     } else {
-      // (10) A text that is not a key in its one form has no commitment. The reveal is its key line, as a device is:
-      // else one rotation would have an entry ID for each spelling of its key.
-      let reveal: string
-      try {
-        reveal = keyLine(entry.reveal!)
-      } catch (error) {
-        return invalid(error instanceof Error ? error.message : String(error))
+      const reveals = entry.reveals!
+      for (const r of reveals) {
+        let line: string
+        let blob: Uint8Array
+        try {
+          const parsed = readPublicKey(r)
+          blob = parsed.blob
+          line = parsed.type + ' ' + btoa(String.fromCharCode(...blob))
+        } catch (error) {
+          return invalid(error instanceof Error ? error.message : String(error))
+        }
+        if (line !== r) return invalid('A rotation key must be a .pub line with no comment.')
+        if (suiteInfo(line)?.allowsRecovery !== true)
+          return invalid('A rotation key uses a suite that is not allowed for recovery.')
+        if (!before.entry.next.includes(await commitment(line)))
+          return invalid('The rotation key was not committed in the entry before. A device key cannot change the log.')
+        revealBlobs.set(line, blob)
       }
-      if (reveal !== entry.reveal) return invalid('A rotation key must be a .pub line with no comment.')
-      if (!before.entry.next.includes(await commitment(reveal)))
-        return invalid('The rotation key was not committed in the entry before. A device key cannot change the log.')
-      // (11) Also a key that an older entry had as a device, and that a later entry removed. A thief of that
-      // device must never change the log, even when an entry names the key as a next rotation key by mistake.
-      if (wereDevices.has(reveal)) return invalid('A key that is or was a device key cannot rotate the log.')
-      // (12) and (13): the other direction, for the whole life of the log: a rotation key never becomes a device
-      // key. Else one signature could stand for the rotation key and for an added device.
-      if (named.has(reveal)) return invalid('The rotation key of an entry cannot be one of its device keys.')
-      for (const key of named)
+      const reqThreshold = before.entry.nextThreshold ?? 1
+      if (reveals.length < reqThreshold)
+        return invalid(`The rotation revealed ${reveals.length} of ${reqThreshold} required recovery keys.`)
+      for (const reqSuite of before.entry.nextRequiredSuites ?? []) {
+        if (!reveals.some((k) => suiteTypeOf(k) === reqSuite))
+          return invalid(`The rotation did not reveal a recovery key of suite ${reqSuite}.`)
+      }
+      for (const r of reveals) {
+        if (wereDevices.has(r)) return invalid('A key that is or was a device key cannot rotate the log.')
+        if (named.has(r)) return invalid('The rotation key of an entry cannot be one of its device keys.')
+      }
+      for (const key of named) {
         if (rotated.has(key)) return invalid('A key that rotated the log cannot be a device key.')
-      rotated.add(reveal)
-      // Each device that the entry adds proves that the person holds it, as each first device does. A key that
-      // an older entry held and a later entry removed is added again. A rotation that only removes devices adds
-      // nothing, so the rotation key alone signs it. Work: (devices of the entry) x (devices of the entry before).
-      const added = entry.devices.filter((device) => !before.entry.devices.includes(device))
-      signers = [entry.reveal!, ...added]
+      }
+      signers = [...reveals, ...added]
     }
-    // (14) An ID twice in one entry is a form error of `decodeEntry`; here an ID in two entries.
+    // (11) No duplicate anchor across entries.
     for (const item of entry.anchors ?? []) {
       if (anchored.has(item.id)) return invalid('The key log anchors one record twice.')
       anchored.add(item.id)
     }
-    // (15) and (16).
-    if (signatures.length !== signers.length) return invalid('The entry has the wrong number of signatures.')
-    for (const signer of signers) {
-      // Key Log v1 accepts only active `KEY_TYPES`; reserved PQ and WebAuthn suites cannot enroll or rotate here.
-      if (!(KEY_TYPES as readonly string[]).includes(readPublicKey(signer).type))
-        return invalid('A signature of the entry is missing or bad.')
-      let found = false
-      for (const signature of signatures) {
-        const result = await verifySignature(signature, bytes, human(signer))
-        if (result.status === 'valid') found = true
-        if (result.status === 'unsupported') return { status: 'cannot-verify', at, reason: result.reason }
-      }
-      if (!found) return invalid('A signature of the entry is missing or bad.')
+    // (12) Per-kind signature count check (before crypto).
+    if (!before) {
+      if (signatures.length !== entry.devices.length) return invalid('The entry has the wrong number of signatures.')
+    } else if (signatures.length > MAX_ROTATION_SIGNATURES || signatures.length !== signers.length) {
+      return invalid('The entry has the wrong number of signatures.')
     }
-    for (const key of named) wereDevices.add(key)
+    // (13) O(S) pre-index by (namespace, keyBlobHex) without crypto, then verify each signature at most once.
+    const index = new Map<string, number[]>()
+    for (let sigIdx = 0; sigIdx < signatures.length; sigIdx++) {
+      const env = signatureEnvelope(signatures[sigIdx]!)
+      if (env === undefined) return invalid('A signature of the entry is missing or bad.')
+      const bucketKey = env.namespace + '\0' + blobHex(env.key)
+      const list = index.get(bucketKey)
+      if (list) list.push(sigIdx)
+      else index.set(bucketKey, [sigIdx])
+    }
+    const consumed = new Set<number>()
+    for (const signer of signers) {
+      const blob = deviceBlobs.get(signer) ?? revealBlobs.get(signer)!
+      const candidates = index.get(KEYLOG_NAMESPACE + '\0' + blobHex(blob)) ?? []
+      let matched = false
+      for (const sigIdx of candidates) {
+        if (consumed.has(sigIdx)) continue
+        const result = await verifySignature(signatures[sigIdx]!, bytes, human(blob, allowedWebAuthnRpIds))
+        if (result.status === 'unsupported') return { status: 'cannot-verify', at, reason: result.reason }
+        if (result.status === 'valid') {
+          consumed.add(sigIdx)
+          matched = true
+          break
+        }
+      }
+      if (!matched) return invalid('A signature of the entry is missing or bad.')
+    }
+    if (consumed.size !== signatures.length) return invalid('A signature of the entry is missing or bad.')
+    // (13c) Hardware maker attestations (optional hook; fail-closed when omitted).
+    if (entry.attestations !== undefined) {
+      if (options?.verifyAttestation === undefined)
+        return { status: 'cannot-verify', at, reason: 'This reader cannot check hardware attestations yet.' }
+      for (const item of entry.attestations) {
+        const verdict = await options.verifyAttestation(item, { previous: entry.previous, seq: entry.seq })
+        if (verdict === 'invalid') return invalid('A hardware attestation of the entry is not valid.')
+        if (verdict === 'valid') attestedDevices.add(item.key)
+        if (verdict === 'unrecognized-root') unrecognizedAttestations.add(item.key)
+      }
+    }
+    // (14) State update.
+    if (before) {
+      for (const r of entry.reveals!) rotated.add(r)
+      for (const d of before.entry.devices) {
+        if (!named.has(d)) removedDevices.add(d)
+      }
+    }
+    for (const key of named) {
+      wereDevices.add(key)
+      if (isHardwareSuite(key)) everHadHardware = true
+    }
     entries.push({ id: await recordId('keylog1', bytes), entry })
   }
   if (!entries.length) return { status: 'invalid', at: 0, reason: 'The log is empty.' }
-  return { status: 'valid', state: { person: entries[0]!.id, head: entries.at(-1)!.id, entries } }
+  return {
+    status: 'valid',
+    state: {
+      person: entries[0]!.id,
+      head: entries.at(-1)!.id,
+      entries,
+      everHadGuardians: false,
+      attestedDevices,
+      unrecognizedAttestations,
+    },
+  }
 }
 
 /** How two copies of the log of one person relate. Two different entries at one number are a conflict. */
@@ -360,9 +631,7 @@ type Copy = { state: LogState; sources: string[] }
 /**
  * Where copies of one log differ: `at` is the lowest entry number where two of them differ, `longest` the
  * longest copy (the lowest head ID of equal lengths), `differ` the copies that have entry `at`. Nothing when
- * the copies lie on one chain. Two copies that differ at entry n each agree with `longest` up to n, and one
- * of them differs from it at n, so a comparison with `longest` alone finds the lowest n.
- * Work: (number of copies) x (entries of a copy).
+ * the copies lie on one chain.
  */
 function divergence(copies: readonly Copy[]): { at: number; longest: Copy; differ: Copy[] } | { longest: Copy } {
   let longest = copies[0]!
@@ -376,10 +645,31 @@ function divergence(copies: readonly Copy[]): { at: number; longest: Copy; diffe
   return { at, longest, differ: copies.filter((copy) => copy.state.entries.length > at) }
 }
 
-/** The first `length` entries of a verified log. They are also a verified log. */
+/** The first `length` entries of a verified log. They are also a verified log, with metadata recomputed over the prefix. */
 function prefix(state: LogState, length: number): LogState {
   const entries = state.entries.slice(0, length)
-  return { person: state.person, head: entries.at(-1)!.id, entries }
+  const attestedDevices = new Set<string>()
+  const unrecognizedAttestations = new Set<string>()
+  if (state.attestedDevices?.size || state.unrecognizedAttestations?.size) {
+    const prefixDevices = new Set<string>()
+    for (const { entry } of entries) {
+      for (const d of entry.devices) prefixDevices.add(d)
+    }
+    if (state.attestedDevices) {
+      for (const k of state.attestedDevices) if (prefixDevices.has(k)) attestedDevices.add(k)
+    }
+    if (state.unrecognizedAttestations) {
+      for (const k of state.unrecognizedAttestations) if (prefixDevices.has(k)) unrecognizedAttestations.add(k)
+    }
+  }
+  return {
+    person: state.person,
+    head: entries.at(-1)!.id,
+    entries,
+    everHadGuardians: false,
+    attestedDevices,
+    unrecognizedAttestations,
+  }
 }
 
 const sourcesOf = (copies: readonly Copy[]) => [...new Set(copies.flatMap((copy) => copy.sources))].toSorted()
@@ -387,7 +677,6 @@ const sourcesOf = (copies: readonly Copy[]) => [...new Set(copies.flatMap((copy)
 function checkCopy(state: LogState): void {
   if (state.entries.length < 1 || state.entries.length > MAX_LOG_ENTRIES)
     throw new Error(`A copy of a key log must have 1 to ${MAX_LOG_ENTRIES} entries.`)
-  // The merge keeps one copy for each head. A state of `verifyLog` always has these two IDs.
   if (state.person !== state.entries[0]!.id || state.head !== state.entries.at(-1)!.id)
     throw new Error('A copy of a key log must name its first entry as the person and its last entry as the head.')
 }
@@ -395,21 +684,10 @@ function checkCopy(state: LogState): void {
 /**
  * Merges the copies of key logs that this reader trusts with the copies that it gets from others.
  *
- * - The caller checks each copy with `verifyLog` first and gives the state of each valid copy. A copy that is
- *   not valid never comes here.
- * - `trusted` holds one copy for each person, filed under the ID of the person. TRUSTED = a copy that no
- *   program and no node can rewrite: the own log, a contact, a log that this reader accepted before.
- * - `offered` holds the copies of files, nodes and programs, each with its source. A copy of a person with a
- *   trusted copy changes the log of that person only when it continues the trusted copy.
+ * - The caller checks each copy with `verifyLog` first and gives the state of each valid copy.
+ * - `trusted` holds one copy for each person, filed under the ID of the person.
+ * - `offered` holds the copies of files, nodes and programs, each with its source.
  * - `names` gives the name of a person for the texts. Without a name the texts use the ID.
- *
- * The answer does not depend on the order of the offered copies. Nothing of an ignored copy counts. A copy
- * that continues the trusted copy is taken also after a fork: a thief of the CURRENT recovery key is the
- * person for each reader that sees the thief first (a limit). A trusted copy that ends before the entry where
- * two newer copies differ cannot tell them apart: the reader keeps the entries before the fork.
- *
- * Limits: at most `MAX_TRUSTED_LOGS` trusted and `MAX_OFFERED_LOGS` offered copies, each with 1 to
- * `MAX_LOG_ENTRIES` entries. Work: (number of copies) x (entries of a copy).
  */
 export function mergeLogs(
   trusted: ReadonlyMap<string, LogState>,
@@ -421,10 +699,8 @@ export function mergeLogs(
     throw new Error(`The reader got more than ${MAX_OFFERED_LOGS} copies of key logs. This is the limit.`)
   for (const [person, state] of trusted) {
     checkCopy(state)
-    // The relation `other-person`: a trusted copy filed under another person is an error of the caller.
     if (state.person !== person) throw new Error(`The trusted copy for ${person} is the key log of another person.`)
   }
-  // One copy for each head: entries name the entry before, so equal heads are equal copies.
   const byPerson = new Map<string, Map<string, Copy>>()
   for (const { state, source } of offered) {
     checkCopy(state)
@@ -469,7 +745,6 @@ export function mergeLogs(
         logs.set(person, split.longest.state)
         continue
       }
-      // Each ahead copy continues the trusted copy, so `at` is at or after its last entry.
       const sources = sourcesOf(split.differ)
       logs.set(person, prefix(split.longest.state, split.at))
       forked.push({

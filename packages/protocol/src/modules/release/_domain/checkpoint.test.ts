@@ -121,15 +121,14 @@ async function signer(pq: boolean): Promise<Signer> {
   if (pq && !hybrid) throw new Error('This Node has no ML-DSA-44.')
   const paper = testKey('sk-ed25519')
   const entry = encodeEntry({
-    v: 1,
+    v: 2,
     kind: 'inception',
     seq: 0,
     previous: null,
-    devices: hybrid ? [hw.publicKey, hybrid.publicKey] : [hw.publicKey],
+    devices: (hybrid ? [hw.publicKey, hybrid.publicKey] : [hw.publicKey]).toSorted(),
     next: [await commitment(paper.publicKey)],
-    reveal: null,
     retain: [],
-    suites: hybrid ? [CLASSIC, PQ] : [CLASSIC],
+    suites: (hybrid ? [CLASSIC, PQ] : [CLASSIC]).toSorted(),
   })
   const signatures = [hw.sign(entry, KEYLOG_NAMESPACE)]
   if (hybrid) signatures.push(await hybrid.sign(entry, KEYLOG_NAMESPACE))
@@ -236,11 +235,11 @@ describe('the limits of a checkpoint, before any work', async () => {
     }
   })
 
-  it('refuses required suites that are not distinct known key types, at most 4', async () => {
-    for (const requiredSuites of [['ssh-rsa'], [PQ, PQ], [CLASSIC, PQ, 'ssh-ed25519', 'x', 'y'], 'text'])
+  it('refuses required suites that are not distinct known key types, at most 6', async () => {
+    for (const requiredSuites of [['ssh-rsa'], [PQ, PQ], [CLASSIC, PQ, 'ssh-ed25519', 'x', 'y', 'z', 'w'], 'text'])
       expect(
         await verifyCheckpoint(bytes, [good], { ...options, requiredSuites: requiredSuites as string[] }),
-      ).toMatchObject({ status: 'invalid', reason: 'The required suites are not at most 4 distinct key types.' })
+      ).toMatchObject({ status: 'invalid', reason: 'The required suites are not at most 6 distinct key types.' })
   })
 })
 

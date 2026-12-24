@@ -28,7 +28,7 @@ const POLICIES: readonly [Parameters<typeof policyProblem>[0], string | undefine
   [{ owners: [B, A], threshold: 1 }, 'The owners are not sorted by their UTF-8 bytes.'],
   [
     { owners: [C, A, B], threshold: 2, requiredSuites: ['ssh-mldsa65-ed25519@xpscapes'] },
-    'The required suites are not at most 4 distinct key types.',
+    'The required suites are not at most 6 distinct key types.',
   ],
   [{ owners: [C], threshold: 1, version: 1, requiredSuites: [] }, 'A genesis policy has no version field.'],
 ]

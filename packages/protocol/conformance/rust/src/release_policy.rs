@@ -20,13 +20,13 @@ use crate::csexp1::{
 use crate::rotation::{
     decode_rotation, Candidate, Need, Step, MAX_CHANGES, MAX_RECORDS, MAX_ROTATION_BYTES,
 };
+#[cfg(test)]
+use crate::sha256::keylog_id;
 use crate::sha256::{
-    is_lower_hex, is_valid_keylog_id, is_valid_policy_id, is_valid_sha256_id, is_valid_slot_id,
-    is_valid_stmt_id, is_valid_tree_id, keylog_id, policy_id_from_bytes, statement_id,
+    is_lower_hex, is_valid_keylog_id, is_valid_policy_id, is_valid_sha256_id, is_valid_stmt_id,
+    is_valid_tree_id, policy_id_from_bytes, statement_id,
 };
-use crate::sshsig::{
-    commitment, key_line, read_public_key, verify_signature, SshSigPolicy, SshSigResult, KEY_TYPES,
-};
+use crate::sshsig::{key_line, read_public_key, verify_signature, SshSigPolicy, SshSigResult};
 
 pub const RELEASE_NAMESPACE: &str = "xpscapes-release@1";
 pub const KEYLOG_NAMESPACE: &str = "xpscapes-keylog@1";
@@ -34,10 +34,13 @@ pub const MAX_RELEASE_BYTES: usize = 64 * 1024;
 pub const MAX_RELEASE_SIGNATURES: usize = 64;
 pub const MAX_LATER: usize = 65_536;
 pub const MAX_POLICY_OWNERS: usize = 16;
-pub const MAX_POLICY_SUITES: usize = 4;
+pub const MAX_POLICY_SUITES: usize = 6;
 pub const MAX_LOG_ENTRIES: usize = 128;
 pub const MAX_ENTRY_BYTES: usize = 65_536;
-pub const MAX_ENTRY_SIGNATURES: usize = 16;
+pub const MAX_ENTRY_SIGNATURES: usize = 112;
+pub const MAX_ROTATION_SIGNATURES: usize = 32;
+pub const MAX_ENTRY_SIGNATURE_TEXT_TOTAL: usize = 1_048_576;
+pub const MAX_ENTRY_SUITES: usize = 6;
 pub const MAX_ENTRY_SIGNATURE_CHARS: usize = 32_768;
 pub const MAX_ENTRY_DEVICES: usize = 16;
 pub const MAX_ENTRY_NEXT: usize = 16;
@@ -45,6 +48,11 @@ pub const MAX_ANCHORS: usize = 64;
 pub const MAX_TRUSTED_LOGS: usize = 4096;
 pub const MAX_OFFERED_LOGS: usize = 4096;
 const MAX_SAFE_INT: i64 = (1i64 << 53) - 1;
+
+fn policy_suite(name: &str) -> bool {
+    crate::suites::suite_info(name)
+        .is_some_and(|suite| suite.id == name && suite.allows_policy_rotation())
+}
 
 fn strictly_ascending_utf8(list: &[String]) -> bool {
     list.windows(2).all(|w| w[0].as_bytes() < w[1].as_bytes())
@@ -260,9 +268,7 @@ pub fn parse_policy_content_json(content: &JsonValue) -> Result<PolicyContent, S
     }
 
     let required_suites = if let Some(suites) = content.get("requiredSuites") {
-        let Some(parsed) =
-            distinct_json_texts(suites, MAX_POLICY_SUITES, |s| KEY_TYPES.contains(&s))
-        else {
+        let Some(parsed) = distinct_json_texts(suites, MAX_POLICY_SUITES, policy_suite) else {
             return Err(format!(
                 "The required suites are not at most {MAX_POLICY_SUITES} distinct key types."
             ));
@@ -370,7 +376,7 @@ pub fn policy_problem(policy: &PolicyContent) -> Option<String> {
         }
         let mut seen = BTreeSet::new();
         for s in suites {
-            if !KEY_TYPES.contains(&s.as_str()) || !seen.insert(s.as_str()) {
+            if !policy_suite(s) || !seen.insert(s.as_str()) {
                 return Some(format!(
                     "The required suites are not at most {MAX_POLICY_SUITES} distinct key types."
                 ));
@@ -1211,380 +1217,13 @@ pub fn evaluate_freshness(
     (release_freshness(id, release, checkpoint), None)
 }
 
-/// One approval anchor inside a key log rotation entry (`keylog.ts` `Anchor`).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Anchor {
-    pub id: String,
-    pub slot: String,
-}
-
-/// Key log entry matching `keylog.ts` `Entry`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KeylogEntry {
-    pub v: i64,
-    pub kind: String,
-    pub seq: i64,
-    pub previous: Option<String>,
-    pub devices: Vec<String>,
-    pub next: Vec<String>,
-    pub reveal: Option<String>,
-    pub retain: Vec<String>,
-    pub suites: Vec<String>,
-    pub anchors: Option<Vec<Anchor>>,
-}
-
-/// Raw signed key log entry.
-#[derive(Debug, Clone)]
-pub struct SignedKeylogEntry {
-    pub bytes: Vec<u8>,
-    pub signatures: Vec<String>,
-}
-
-/// Verified key log entry with its `keylog1:` ID.
-#[derive(Debug, Clone)]
-pub struct VerifiedKeylogEntry {
-    pub id: String,
-    pub entry: KeylogEntry,
-}
-
-/// Verified key log state matching `keylog.ts` `LogState`.
-#[derive(Debug, Clone)]
-pub struct LogState {
-    pub person: String,
-    pub head: String,
-    pub entries: Vec<VerifiedKeylogEntry>,
-}
-
-/// Encode a `KeylogEntry` into canonical `csexp1` bytes (`map@1`).
-/// An entry with `anchors: None` omits the `anchors` field (9 fields), keeping exact byte compatibility.
-pub fn encode_keylog_entry(entry: &KeylogEntry) -> Result<Vec<u8>, CanonicalError> {
-    let list_of = |xs: &[String]| {
-        CanonicalValue::List(xs.iter().map(|s| CanonicalValue::Str(s.clone())).collect())
-    };
-    let mut fields: Vec<(&str, CanonicalValue)> = vec![
-        ("v", CanonicalValue::Int(entry.v)),
-        ("kind", CanonicalValue::Str(entry.kind.clone())),
-        ("seq", CanonicalValue::Int(entry.seq)),
-        (
-            "previous",
-            match &entry.previous {
-                Some(p) => CanonicalValue::Str(p.clone()),
-                None => CanonicalValue::Null,
-            },
-        ),
-        ("devices", list_of(&entry.devices)),
-        ("next", list_of(&entry.next)),
-        (
-            "reveal",
-            match &entry.reveal {
-                Some(r) => CanonicalValue::Str(r.clone()),
-                None => CanonicalValue::Null,
-            },
-        ),
-        ("retain", list_of(&entry.retain)),
-        ("suites", list_of(&entry.suites)),
-    ];
-    if let Some(anchors) = &entry.anchors {
-        let mut items = Vec::with_capacity(anchors.len());
-        for a in anchors {
-            items.push(c_record(
-                "map@1",
-                [
-                    ("id", CanonicalValue::Str(a.id.clone())),
-                    ("slot", CanonicalValue::Str(a.slot.clone())),
-                ],
-            )?);
-        }
-        fields.push(("anchors", CanonicalValue::List(items)));
-    }
-    let rec = c_record("map@1", fields)?;
-    encode_canonical(&rec)
-}
-
-/// Decode and validate a canonical `csexp1` key log entry (`keylog.ts` `decodeEntry`).
-pub fn decode_keylog_entry(bytes: &[u8]) -> Result<KeylogEntry, String> {
-    const BAD_ENTRY: &str = "The entry does not have the fields of a key log entry.";
-    let value = decode_canonical(bytes).map_err(|e| e.to_string())?;
-    let rec = read_canonical_record(&value, Some("map@1")).map_err(|e| e.to_string())?;
-
-    let v = match rec.fields.get("v") {
-        Some(CanonicalValue::Int(1)) => 1,
-        _ => return Err(BAD_ENTRY.into()),
-    };
-    let kind = match rec.fields.get("kind") {
-        Some(CanonicalValue::Str(s)) if s == "inception" || s == "rotation" => s.clone(),
-        _ => return Err(BAD_ENTRY.into()),
-    };
-    let seq = match rec.fields.get("seq") {
-        Some(CanonicalValue::Int(n)) if is_safe_int(*n) => *n,
-        _ => return Err(BAD_ENTRY.into()),
-    };
-    let previous = match rec.fields.get("previous") {
-        Some(CanonicalValue::Null) => None,
-        Some(CanonicalValue::Str(s)) => Some(s.clone()),
-        _ => return Err(BAD_ENTRY.into()),
-    };
-    let reveal = match rec.fields.get("reveal") {
-        Some(CanonicalValue::Null) => None,
-        Some(CanonicalValue::Str(s)) => Some(s.clone()),
-        _ => return Err(BAD_ENTRY.into()),
-    };
-    let read_list = |key: &str| -> Result<Vec<String>, String> {
-        let Some(CanonicalValue::List(items)) = rec.fields.get(key) else {
-            return Err(BAD_ENTRY.into());
-        };
-        let mut out = Vec::with_capacity(items.len());
-        for item in items {
-            let CanonicalValue::Str(s) = item else {
-                return Err(BAD_ENTRY.into());
-            };
-            out.push(s.clone());
-        }
-        Ok(out)
-    };
-
-    let retain = read_list("retain")?;
-    if !retain.iter().all(|id| is_valid_stmt_id(id)) || !strictly_ascending_utf8(&retain) {
-        return Err(BAD_ENTRY.into());
-    }
-
-    let anchors = match rec.fields.get("anchors") {
-        None => None,
-        Some(CanonicalValue::List(items)) if !items.is_empty() && items.len() <= MAX_ANCHORS => {
-            let mut out = Vec::with_capacity(items.len());
-            let mut ids = Vec::with_capacity(items.len());
-            for item in items {
-                let arec = read_canonical_record(item, Some("map@1")).map_err(|_| BAD_ENTRY)?;
-                if arec.keys.len() != 2 {
-                    return Err(BAD_ENTRY.into());
-                }
-                let id = match arec.fields.get("id") {
-                    Some(CanonicalValue::Str(s)) if is_valid_stmt_id(s) => s.clone(),
-                    _ => return Err(BAD_ENTRY.into()),
-                };
-                let slot = match arec.fields.get("slot") {
-                    Some(CanonicalValue::Str(s)) if is_valid_slot_id(s) => s.clone(),
-                    _ => return Err(BAD_ENTRY.into()),
-                };
-                ids.push(id.clone());
-                out.push(Anchor { id, slot });
-            }
-            if !strictly_ascending_utf8(&ids) {
-                return Err(BAD_ENTRY.into());
-            }
-            Some(out)
-        }
-        _ => return Err(BAD_ENTRY.into()),
-    };
-
-    let expected_keys = if anchors.is_some() { 10 } else { 9 };
-    if rec.keys.len() != expected_keys {
-        return Err(BAD_ENTRY.into());
-    }
-
-    let entry = KeylogEntry {
-        v,
-        kind,
-        seq,
-        previous,
-        devices: read_list("devices")?,
-        next: read_list("next")?,
-        reveal,
-        retain,
-        suites: read_list("suites")?,
-        anchors,
-    };
-    let reencoded = encode_keylog_entry(&entry).map_err(|e| e.to_string())?;
-    if reencoded != bytes {
-        return Err("The record is not in its canonical form.".into());
-    }
-    Ok(entry)
-}
-
-// All entry keys have passed the same canonical line check.
-fn rotation_signers(
-    reveal: String,
-    revealed: &mut BTreeSet<String>,
-    previous: &[String],
-    devices: &[String],
-) -> Result<Vec<String>, String> {
-    if devices.contains(&reveal) {
-        return Err("The rotation key of an entry cannot be one of its device keys.".into());
-    }
-    if devices.iter().any(|device| revealed.contains(device)) {
-        return Err("A key that rotated the log cannot be a device key.".into());
-    }
-    revealed.insert(reveal.clone());
-    // Reconnecting a removed device needs a fresh proof of possession.
-    let mut signers = vec![reveal];
-    signers.extend(
-        devices
-            .iter()
-            .filter(|key| !previous.contains(key))
-            .cloned(),
-    );
-    Ok(signers)
-}
-
-/// Cryptographically verify a complete key log from inception to head (`keylog.ts` `verifyLog`).
-pub fn verify_log(log: &[SignedKeylogEntry]) -> Result<LogState, String> {
-    if log.len() > MAX_LOG_ENTRIES {
-        return Err("The key log has more than 128 entries.".into());
-    }
-    if log.is_empty() {
-        return Err("The log is empty.".into());
-    }
-    let mut entries: Vec<VerifiedKeylogEntry> = Vec::with_capacity(log.len());
-    let mut anchored: BTreeSet<String> = BTreeSet::new();
-    let mut revealed = BTreeSet::new();
-
-    for (at, signed) in log.iter().enumerate() {
-        if signed.bytes.len() > MAX_ENTRY_BYTES {
-            return Err("An entry of the key log is too large.".into());
-        }
-        if signed.signatures.len() > MAX_ENTRY_SIGNATURES {
-            return Err("An entry has more than 16 signatures.".into());
-        }
-        // TypeScript counts UTF-16 code units. Stop once the limit is exceeded.
-        if signed
-            .signatures
-            .iter()
-            .any(|s| s.encode_utf16().nth(MAX_ENTRY_SIGNATURE_CHARS).is_some())
-        {
-            return Err("A signature of the entry is too long.".into());
-        }
-        let entry = decode_keylog_entry(&signed.bytes)?;
-        if entry.seq != at as i64 {
-            return Err("The entry has the wrong number.".into());
-        }
-        let rotation = if let Some(before) = entries.last() {
-            let Some(reveal) = &entry.reveal else {
-                return Err(
-                    "A later entry must be a rotation that names the entry before it.".into(),
-                );
-            };
-            if entry.kind != "rotation" || entry.previous.as_deref() != Some(before.id.as_str()) {
-                return Err(
-                    "A later entry must be a rotation that names the entry before it.".into(),
-                );
-            }
-            Some((before, reveal))
-        } else {
-            if entry.anchors.is_some() {
-                return Err(
-                    "The first entry cannot anchor a record. Only a rotation key can.".into(),
-                );
-            }
-            if entry.kind != "inception"
-                || entry.previous.is_some()
-                || entry.reveal.is_some()
-                || !entry.retain.is_empty()
-            {
-                return Err("The first entry must be an inception with nothing before it.".into());
-            }
-            None
-        };
-        if entry.devices.is_empty() || entry.next.is_empty() || entry.suites.is_empty() {
-            return Err("An entry needs device keys, next rotation keys and suites.".into());
-        }
-        if entry.devices.len() > MAX_ENTRY_DEVICES {
-            return Err("An entry names more than 16 device keys.".into());
-        }
-        if entry.next.len() > MAX_ENTRY_NEXT {
-            return Err("An entry names more than 16 next rotation keys.".into());
-        }
-        if entry.devices.iter().collect::<BTreeSet<_>>().len() != entry.devices.len() {
-            return Err("An entry names one device key twice.".into());
-        }
-        for suite in &entry.suites {
-            if !KEY_TYPES.contains(&suite.as_str()) {
-                return Err(format!("The suite {suite} is not known."));
-            }
-            let prefix = format!("{suite} ");
-            if !entry.devices.iter().any(|d| d.starts_with(&prefix)) {
-                return Err(format!("No device can sign the suite {suite}."));
-            }
-        }
-        for device in &entry.devices {
-            if key_line(device)? != *device {
-                return Err("A device key must be a .pub line with no comment.".into());
-            }
-            let comm = commitment(device)?;
-            if entry.next.contains(&comm) {
-                return Err("A device key is also a next rotation key.".into());
-            }
-        }
-
-        let id = keylog_id(&signed.bytes);
-        let signers = if let Some((before, reveal_str)) = rotation {
-            let reveal_line = key_line(reveal_str)?;
-            if reveal_line != *reveal_str {
-                return Err("A rotation key must be a .pub line with no comment.".into());
-            }
-            let reveal_comm = commitment(reveal_str)?;
-            if !before.entry.next.contains(&reveal_comm) {
-                return Err(
-                    "The rotation key was not committed in the entry before. A device key cannot change the log."
-                        .into(),
-                );
-            }
-            if entries
-                .iter()
-                .any(|earlier| earlier.entry.devices.contains(&reveal_line))
-            {
-                return Err("A key that is or was a device key cannot rotate the log.".into());
-            }
-            rotation_signers(
-                reveal_line,
-                &mut revealed,
-                &before.entry.devices,
-                &entry.devices,
-            )?
-        } else {
-            entry.devices.clone()
-        };
-
-        if let Some(anchors) = &entry.anchors {
-            for item in anchors {
-                if !anchored.insert(item.id.clone()) {
-                    return Err("The key log anchors one record twice.".into());
-                }
-            }
-        }
-
-        if signed.signatures.len() != signers.len() {
-            return Err("The entry has the wrong number of signatures.".into());
-        }
-        for signer in &signers {
-            let pk = read_public_key(signer)?;
-            // A reader may understand more suites than key log v1 authorizes.
-            if !KEY_TYPES.contains(&pk.key_type.as_str()) {
-                return Err("A signature of the entry is missing or bad.".into());
-            }
-            let policy = SshSigPolicy::xpscapes(KEYLOG_NAMESPACE, pk.blob);
-            let mut found = false;
-            for sig in &signed.signatures {
-                match verify_signature(sig, &signed.bytes, &policy) {
-                    SshSigResult::Valid { .. } => found = true,
-                    SshSigResult::Unsupported(reason) => return Err(reason),
-                    SshSigResult::Invalid(_) => {}
-                }
-            }
-            if !found {
-                return Err("A signature of the entry is missing or bad.".into());
-            }
-        }
-        entries.push(VerifiedKeylogEntry { id, entry });
-    }
-
-    let person = entries[0].id.clone();
-    let head = entries.last().unwrap().id.clone();
-    Ok(LogState {
-        person,
-        head,
-        entries,
-    })
-}
+pub use crate::keylog::{
+    verify_log, verify_log_with_options, KeylogError, LogState, SignedKeylogEntry,
+    VerifiedKeylogEntry, VerifyLogOptions,
+};
+pub use crate::keylog_form::{
+    decode_keylog_entry, encode_keylog_entry, Anchor, AttestationItem, KeylogEntry,
+};
 
 /// Signer authorization check matching `keylog.ts` `signerAt`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1691,9 +1330,24 @@ fn first_difference(a: &LogState, b: &LogState) -> usize {
 fn prefix_log(state: &LogState, len: usize) -> LogState {
     let entries = state.entries[..len].to_vec();
     let head = entries.last().unwrap().id.clone();
+    // A fork can discard the entry that introduced a device. Keep evidence
+    // only for devices that occur somewhere on the retained branch.
+    let devices: BTreeSet<_> = entries
+        .iter()
+        .flat_map(|row| row.entry.devices.iter())
+        .collect();
+    let retain = |keys: &BTreeSet<String>| {
+        keys.iter()
+            .filter(|key| devices.contains(key))
+            .cloned()
+            .collect()
+    };
     LogState {
         person: state.person.clone(),
         head,
+        ever_had_guardians: false, // no guardian entries in this format
+        attested_devices: retain(&state.attested_devices),
+        unrecognized_attestations: retain(&state.unrecognized_attestations),
         entries,
     }
 }
@@ -2202,6 +1856,37 @@ fn note(unknown: &mut Option<String>, reason: &str) {
     }
 }
 
+struct OwnerCount {
+    approved: Approvals,
+    guardian_disqualified: bool,
+    unrecognized_attestation: bool,
+}
+
+pub(crate) enum DeviceEvidence {
+    Attested,
+    UnrecognizedRoot,
+    Unattested,
+}
+
+// Only independent signatures count. A second device with a recognized
+// attestation can satisfy the policy even if another root is unknown.
+pub(crate) fn device_evidence(
+    log: &LogState,
+    approvals: &Approvals,
+    devices: &Devices,
+) -> DeviceEvidence {
+    let mut evidence = DeviceEvidence::Unattested;
+    for key in devices.keys().filter(|key| approvals.independent_key(key)) {
+        if log.is_device_attested(key) {
+            return DeviceEvidence::Attested;
+        }
+        if log.unrecognized_attestations.contains(key) {
+            evidence = DeviceEvidence::UnrecognizedRoot;
+        }
+    }
+    evidence
+}
+
 #[derive(Default)]
 struct CheckedSignatures {
     good: Vec<(String, String)>,
@@ -2424,7 +2109,9 @@ fn check_decoded(
     let required_suites = policy.content.required_suites.as_deref().unwrap_or(&[]);
 
     let count_approved =
-        |covers: Option<&dyn Fn(&str) -> bool>, unknown_out: &mut Option<String>| -> Approvals {
+        |covers: Option<&dyn Fn(&str) -> bool>, unknown_out: &mut Option<String>| -> OwnerCount {
+            let mut guardian_disqualified = false;
+            let mut unrecognized_attestation = false;
             let mut candidates = BTreeMap::new();
             let mut uncertain = BTreeSet::new();
             let mut unseen = |person: &str, reason: &str| {
@@ -2443,6 +2130,10 @@ fn check_decoded(
                     unseen(&signer_ref.person, NO_OWNER_LOG);
                     continue;
                 };
+                if policy.content.forbid_guardians != Some(false) && log.has_guardian_history() {
+                    guardian_disqualified = true;
+                    continue;
+                }
                 let Some(head) = log.entries.iter().find(|e| e.id == signer_ref.keylog) else {
                     unseen(&signer_ref.person, NO_NAMED_HEAD);
                     continue;
@@ -2465,10 +2156,28 @@ fn check_decoded(
                     candidates.insert(signer_ref.person.clone(), devices);
                 }
             }
-            independent_with(&candidates, uncertain)
+            let mut approved = independent_with(&candidates, uncertain);
+            if policy.content.require_attested == Some(true) {
+                for (person, devices) in &candidates {
+                    if !approved.people.contains(person) {
+                        continue;
+                    }
+                    match device_evidence(&logs[person], &approved, devices) {
+                        DeviceEvidence::Attested => continue,
+                        DeviceEvidence::UnrecognizedRoot => unrecognized_attestation = true,
+                        DeviceEvidence::Unattested => {}
+                    }
+                    approved.people.remove(person);
+                }
+            }
+            OwnerCount {
+                approved,
+                guardian_disqualified,
+                unrecognized_attestation,
+            }
         };
 
-    let mut approved = count_approved(None, &mut unknown);
+    let mut owners = count_approved(None, &mut unknown);
     // Later evidence may complete another owner and make an accepted key shared.
     let overlap = || {
         let named: BTreeSet<_> = release
@@ -2484,7 +2193,7 @@ fn check_decoded(
         )
     };
     if !reader.later.is_empty()
-        && ((approved.people.len() as i64) < policy.content.threshold || overlap())
+        && ((owners.approved.people.len() as i64) < policy.content.threshold || overlap())
     {
         let after = chain_after(
             id,
@@ -2495,20 +2204,40 @@ fn check_decoded(
         );
         if !after.is_empty() {
             let covers = |retained: &str| after.contains(retained);
-            approved = count_approved(Some(&covers), &mut unknown);
+            owners = count_approved(Some(&covers), &mut unknown);
         }
     }
 
+    let OwnerCount {
+        approved,
+        guardian_disqualified,
+        unrecognized_attestation,
+    } = owners;
     result.warnings = approved.warnings("owners");
     let count = approved.people.len();
     if (count as i64) < policy.content.threshold {
-        let cannot_check = unknown.is_some();
-        let reason = unknown.unwrap_or_else(|| {
-            format!(
-                "{count} of {} owners approved it.",
-                policy.content.threshold
-            )
-        });
+        let threshold = policy.content.threshold;
+        // Missing logs can still supply approvals. Count every owner whose
+        // history has not already ruled that possibility out.
+        let eligible = policy
+            .content
+            .owners
+            .iter()
+            .filter(|person| {
+                !logs
+                    .get(*person)
+                    .is_some_and(LogState::has_guardian_history)
+            })
+            .count();
+        let (cannot_check, reason) = if unrecognized_attestation {
+            (true, "This reader does not recognize the hardware attestation root of a required owner key.".to_owned())
+        } else if guardian_disqualified && (eligible as i64) < threshold {
+            (false, format!("Only {eligible} of {threshold} required owners are eligible because the policy forbids guardians."))
+        } else if let Some(reason) = unknown {
+            (true, reason)
+        } else {
+            (false, format!("{count} of {threshold} owners approved it."))
+        };
         let text = result
             .warnings
             .iter()
@@ -2521,9 +2250,6 @@ fn check_decoded(
         } else {
             result.invalid(text)
         };
-    }
-    if policy.content.require_attested == Some(true) {
-        return result.cannot("This reader cannot check that the keys are attested.", None);
     }
 
     // Row 16. Repeat the choice on every check, even at the same checkpoint.
@@ -2594,6 +2320,93 @@ mod history_tests {
     use super::*;
     use crate::rotation::Cut;
 
+    #[test]
+    fn retained_prefix_excludes_attestation_from_discarded_entries() {
+        let entry = |seq: i64, name: &str| VerifiedKeylogEntry {
+            id: keylog_id(name.as_bytes()),
+            entry: KeylogEntry {
+                v: 2,
+                kind: if seq == 0 {
+                    "inception".into()
+                } else {
+                    "rotation".into()
+                },
+                seq,
+                previous: (seq > 0).then(|| keylog_id(b"before")),
+                devices: vec![name.into()],
+                next: vec![format!("sha384:{}", "0".repeat(96))],
+                next_threshold: None,
+                next_required_suites: None,
+                attestations: None,
+                anchors: None,
+                reveals: (seq > 0).then(|| vec!["recovery".into()]),
+                retain: vec![],
+                suites: vec!["example".into()],
+            },
+        };
+        let state = LogState {
+            person: keylog_id(b"before"),
+            head: keylog_id(b"after"),
+            entries: vec![entry(0, "before"), entry(1, "after")],
+            ever_had_guardians: false,
+            attested_devices: BTreeSet::from(["after".into()]),
+            unrecognized_attestations: BTreeSet::from(["before".into()]),
+        };
+        let kept = prefix_log(&state, 1);
+        assert_eq!(kept.head, state.person);
+        assert!(kept.attested_devices.is_empty());
+        assert_eq!(
+            kept.unrecognized_attestations,
+            state.unrecognized_attestations
+        );
+    }
+
+    #[test]
+    fn only_an_independent_hardware_key_can_supply_attestation() {
+        use crate::devices::independent;
+        use crate::sshsig::{ED25519, SK_ED25519, SK_P256};
+        // This test starts after signature checks. Keys stand for distinct
+        // validated lines, so only their suite and equality matter here.
+        let known = format!("{SK_P256} known");
+        let unknown = format!("{SK_ED25519} unrecognized");
+        let software = format!("{ED25519} software");
+        let mut state = LogState {
+            person: keylog_id(b"first"),
+            head: keylog_id(b"last"),
+            entries: vec![],
+            ever_had_guardians: false,
+            attested_devices: BTreeSet::from([known.clone(), software.clone()]),
+            unrecognized_attestations: BTreeSet::from([unknown.clone()]),
+        };
+        assert!(!state.is_device_attested(&software));
+        let mut devices = Devices::default();
+        devices.require(ED25519);
+        for key in [&known, &unknown, &software] {
+            devices.record(key)
+        }
+        let mut people = BTreeMap::from([(state.person.clone(), devices)]);
+        let evidence = |state: &LogState, people: &BTreeMap<String, Devices>| {
+            device_evidence(state, &independent(people), &people[&state.person])
+        };
+        assert!(matches!(
+            evidence(&state, &people),
+            DeviceEvidence::Attested
+        ));
+        let mut other = Devices::default();
+        other.require(SK_P256);
+        other.record(&known);
+        people.insert(keylog_id(b"second"), other);
+        assert!(matches!(
+            evidence(&state, &people),
+            DeviceEvidence::UnrecognizedRoot
+        ));
+        state.unrecognized_attestations.clear();
+        assert!(matches!(
+            evidence(&state, &people),
+            DeviceEvidence::Unattested
+        ));
+    }
+
     fn first_step() -> Step {
         let content = PolicyContent {
             owners: vec![keylog_id(b"original")],
@@ -2615,6 +2428,33 @@ mod history_tests {
             rotation: None,
             cut: None,
             warnings: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn policy_uses_the_rotation_suites_and_excludes_passkeys() {
+        let mut policy = first_step().policy.content;
+        let mut suites: Vec<_> = crate::suites::REGISTRY
+            .into_iter()
+            .filter(|suite| suite.allows_policy_rotation())
+            .map(|suite| suite.id.to_owned())
+            .collect();
+        suites.sort();
+        assert_eq!(suites.len(), 6);
+        policy.required_suites = Some(suites);
+        assert!(policy_problem(&policy).is_none());
+        let record = policy_record(&policy).unwrap();
+        assert_eq!(decode_policy_record(&record).unwrap(), policy);
+        for invalid in [
+            crate::suites::WEBAUTHN_SK_P256,
+            "unknown",
+            "ssh-ed25519 extra",
+        ] {
+            policy.required_suites = Some(vec![invalid.to_owned()]);
+            assert_eq!(
+                policy_problem(&policy).as_deref(),
+                Some("The required suites are not at most 6 distinct key types.")
+            );
         }
     }
 
@@ -2946,29 +2786,6 @@ mod history_tests {
         assert!(ReleaseReader::new(&logs, &steps).problem().is_some());
     }
 
-    #[test]
-    fn adding_a_device_requires_fresh_consent_and_revealed_keys_stay_separate() {
-        let mut past = BTreeSet::new();
-        let both = vec![String::from("first"), String::from("second")];
-        let one = &both[..1];
-        let rotation = |past: &mut BTreeSet<String>, before: &[String], now: &[String]| {
-            rotation_signers("recovery".to_string(), past, before, now)
-        };
-        assert_eq!(rotation(&mut past, &both, one).unwrap(), ["recovery"]);
-        assert_eq!(
-            rotation(&mut past, one, &both).unwrap(),
-            ["recovery", "second"]
-        );
-        assert_eq!(rotation(&mut past, &both, &both).unwrap(), ["recovery"]);
-        assert!(rotation(&mut past, &both, &["recovery".into()]).is_err());
-        assert_eq!(
-            rotation_signers("new".into(), &mut past, &both, &["recovery".into()])
-                .err()
-                .as_deref(),
-            Some("A key that rotated the log cannot be a device key.")
-        );
-    }
-
     fn unsigned_release() -> Release {
         let person = keylog_id(b"original");
         Release {
@@ -3060,6 +2877,9 @@ mod history_tests {
                         person,
                         head,
                         entries,
+                        ever_had_guardians: false,
+                        attested_devices: BTreeSet::new(),
+                        unrecognized_attestations: BTreeSet::new(),
                     },
                 )
             })
@@ -3095,6 +2915,37 @@ mod history_tests {
             .reason
             .unwrap()
             .ends_with("It counts for none. 0 of 1 owners approved it."));
+
+        // Guardian history excludes an owner before testing for shared devices.
+        let mut guarded = logs.clone();
+        guarded.get_mut(&missing).unwrap().ever_had_guardians = true;
+        let count = |logs: &BTreeMap<String, LogState>| {
+            let mut reader = ReleaseReader::new(logs, &steps);
+            let later = [next.as_slice()];
+            reader.later = &later;
+            check_decoded(
+                &id,
+                &release,
+                &reader,
+                Some(CheckedSignatures {
+                    good: vec![
+                        (known.clone(), shared.clone()),
+                        (missing.clone(), shared.clone()),
+                    ],
+                    ..CheckedSignatures::default()
+                }),
+            )
+        };
+        let one = count(&guarded);
+        assert_eq!(one.status, "verified");
+        assert!(one.warnings.is_empty());
+        guarded.get_mut(&known).unwrap().ever_had_guardians = true;
+        let none = count(&guarded);
+        assert_eq!(none.status, "invalid");
+        assert_eq!(
+            none.reason.as_deref(),
+            Some("Only 0 of 1 required owners are eligible because the policy forbids guardians.")
+        );
 
         // The first owner's history is missing. A good signature from the
         // same device creates doubt. An unrelated entry cannot do that.

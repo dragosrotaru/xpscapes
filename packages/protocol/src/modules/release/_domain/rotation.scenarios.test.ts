@@ -494,13 +494,12 @@ describe('the attacks on a change of owners', SLOW, () => {
     const device = testKey()
     const recovery = testKey('sk-ed25519')
     const entry: Entry = {
-      v: 1,
+      v: 2,
       kind: 'inception',
       seq: 0,
       previous: null,
       devices: [device.publicKey],
       next: [await commitment(recovery.publicKey)],
-      reveal: null,
       retain: [],
       suites: ['ssh-ed25519'],
       anchors: [junk(stmt('a'))],

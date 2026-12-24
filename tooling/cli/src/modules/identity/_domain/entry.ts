@@ -1,4 +1,4 @@
-import { MAX_ANCHORS, commitment, type Anchor, type Entry } from '../../../deps.ts'
+import { compareUtf8, MAX_ANCHORS, commitment, type Anchor, type Entry } from '../../../deps.ts'
 import { Failure } from '../../shared/_domain/failure.ts'
 
 /**
@@ -18,17 +18,16 @@ export async function inceptionEntry(devices: readonly string[], recovery: reado
   if (new Set(devices).size !== devices.length) throw new Failure('You gave one device key more than once.')
   if (recovery.some((key) => devices.includes(key)))
     throw new Failure('A recovery key cannot be a device key. Use a separate key and keep it in a safe place.')
-  const next = [...new Set(await Promise.all(recovery.map((key) => commitment(key))))]
-  // One suite for each key type among the devices, in the order of the devices.
-  const suites = [...new Set(devices.map((line) => line.slice(0, line.indexOf(' '))))]
+  const next = [...new Set(await Promise.all(recovery.map((key) => commitment(key))))].toSorted(compareUtf8)
+  // One suite for each key type among the devices, sorted by UTF-8 bytes.
+  const suites = [...new Set(devices.map((line) => line.slice(0, line.indexOf(' '))))].toSorted(compareUtf8)
   return {
-    v: 1,
+    v: 2,
     kind: 'inception',
     seq: 0,
     previous: null,
-    devices: [...devices],
+    devices: [...devices].toSorted(compareUtf8),
     next,
-    reveal: null,
     retain: [],
     suites,
   }
@@ -65,15 +64,15 @@ export async function rotationEntry(
   if (recovery.some((key) => devices.includes(key)))
     throw new Failure('A recovery key cannot be a device key. Use a separate key and keep it in a safe place.')
   return {
-    v: 1,
+    v: 2,
     kind: 'rotation',
     seq: before.entry.seq + 1,
     previous: before.id,
-    devices: [...devices],
-    next: [...new Set(await Promise.all(recovery.map((key) => commitment(key))))],
-    reveal,
-    retain: [...new Set(retain)].toSorted(),
-    suites: [...new Set(devices.map((line) => line.slice(0, line.indexOf(' '))))],
+    devices: [...devices].toSorted(compareUtf8),
+    next: [...new Set(await Promise.all(recovery.map((key) => commitment(key))))].toSorted(compareUtf8),
+    retain: [...new Set(retain)].toSorted(compareUtf8),
+    suites: [...new Set(devices.map((line) => line.slice(0, line.indexOf(' '))))].toSorted(compareUtf8),
+    reveals: [reveal],
   }
 }
 
@@ -115,18 +114,18 @@ export async function anchorEntry(
       throw new Failure('A recovery key cannot be a device key. Use a separate key and keep it in a safe place.')
   }
   return {
-    v: 1,
+    v: 2,
     kind: 'rotation',
     seq: before.entry.seq + 1,
     previous: before.id,
-    devices: [...before.entry.devices],
-    next:
-      recovery === undefined
-        ? [...before.entry.next]
-        : [...new Set(await Promise.all(recovery.map((key) => commitment(key))))],
-    reveal,
+    devices: [...before.entry.devices].toSorted(compareUtf8),
+    next: (recovery === undefined
+      ? [...before.entry.next]
+      : [...new Set(await Promise.all(recovery.map((key) => commitment(key))))]
+    ).toSorted(compareUtf8),
     retain: [],
-    suites: [...before.entry.suites],
-    anchors: anchors.map(({ id, slot }) => ({ id, slot })).toSorted((a, b) => (a.id < b.id ? -1 : 1)),
+    suites: [...before.entry.suites].toSorted(compareUtf8),
+    reveals: [reveal],
+    anchors: anchors.map(({ id, slot }) => ({ id, slot })).toSorted((a, b) => compareUtf8(a.id, b.id)),
   }
 }

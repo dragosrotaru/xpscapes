@@ -314,6 +314,17 @@ pub fn signature_form(text: &str) -> bool {
     read_armor(text).is_some_and(|blob| parse_envelope(&blob).is_ok())
 }
 
+/// Extract routing information only. The caller must verify the signature
+/// against its own expected namespace, key and message before counting it.
+pub fn signature_envelope(text: &str) -> Option<(String, Vec<u8>)> {
+    let blob = read_armor(text)?;
+    let envelope = parse_envelope(&blob).ok()?;
+    Some((
+        std::str::from_utf8(envelope.namespace).ok()?.to_owned(),
+        envelope.public_key.to_vec(),
+    ))
+}
+
 const OLD_HYBRID_TEXT: &str =
     "The key type ssh-mldsa44-ed25519@openssh.com is not allowed. Make the key again with OpenSSH 10.6 or later.";
 const POINT_FORM: &str =

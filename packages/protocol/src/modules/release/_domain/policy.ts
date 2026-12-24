@@ -1,5 +1,5 @@
 import { compareUtf8 } from '../../canonical/_domain/canonical.ts'
-import { KEY_TYPES } from '../../identity/_domain/sshsig.ts'
+import { suiteInfo } from '../../identity/_domain/suites.ts'
 import { encodeRecord, hex, type Value } from './record.ts'
 import type { OwnerPolicy } from './release.ts'
 
@@ -97,7 +97,7 @@ const CONTENT_KEYS: readonly string[] = [
 const OWNER = /^keylog1:[0-9a-f]{64}$/
 const POLICY = /^policy1:[0-9a-f]{64}$/
 export const MAX_POLICY_OWNERS = 16
-export const MAX_POLICY_SUITES = 4
+export const MAX_POLICY_SUITES = 6
 /** A policy names at most this number of head signers. */
 export const MAX_HEAD_SIGNERS = 16
 
@@ -154,7 +154,10 @@ export function policyProblem(content: unknown): string | undefined {
   if (p.version !== undefined && p.chain === undefined) return 'A policy with a version must have a chain.'
   if (
     p.requiredSuites !== undefined &&
-    !distinctTexts(p.requiredSuites, MAX_POLICY_SUITES, (suite) => (KEY_TYPES as readonly string[]).includes(suite))
+    !distinctTexts(p.requiredSuites, MAX_POLICY_SUITES, (suite) => {
+      const info = suiteInfo(suite)
+      return info?.id === suite && info.allowsPolicyRotation === true
+    })
   )
     return `The required suites are not at most ${MAX_POLICY_SUITES} distinct key types.`
   if (Array.isArray(p.requiredSuites) && !p.requiredSuites.length)

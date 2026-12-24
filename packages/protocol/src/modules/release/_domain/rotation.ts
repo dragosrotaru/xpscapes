@@ -1,4 +1,11 @@
-import { keyLine, MAX_ANCHORS, MAX_LOG_ENTRIES, type LogState } from '../../identity/_domain/keylog.ts'
+import {
+  hasGuardianHistory,
+  isDeviceAttested,
+  keyLine,
+  MAX_ANCHORS,
+  MAX_LOG_ENTRIES,
+  type LogState,
+} from '../../identity/_domain/keylog.ts'
 import {
   readPublicKey,
   signatureForm,
@@ -546,7 +553,28 @@ async function joinsCheck(
         )
       unsupported ??= unchecked
     }
-    if (unsupported !== undefined) waiting[at] = cannot(unsupported, [])
+    if (unsupported !== undefined) {
+      waiting[at] = cannot(unsupported, [])
+      continue
+    }
+    if (change.next.requireAttested === true) {
+      const log = s.logs.get(p)!
+      if (!counted.some((g) => isDeviceAttested(log, g.key))) {
+        if (counted.some((g) => log.unrecognizedAttestations?.has(g.key) === true)) {
+          waiting[at] = cannot(
+            `This reader does not recognize the hardware attestation root of the new owner ${p}.`,
+            [],
+          )
+        } else {
+          return invalid(
+            [
+              ...(await sharedText(shared, 'new owners')),
+              `The new owner ${p} did not join the change with an attested hardware device.`,
+            ].join(' '),
+          )
+        }
+      }
+    }
   }
   const wait = waiting.filter((w) => w !== undefined)
   return wait.length ? cannot(wait.map((w) => w.reason).join(' '), needs(wait.flatMap((w) => w.need))) : undefined
@@ -612,11 +640,17 @@ function excuseGap(
 
 /** The owners of `policy` whose log anchors the resolve `rid` with its slot. No rule L2 for a resolve. */
 function resolveApprovals(s: Session, rid: string, slot: string, policy: PolicyContent) {
+  const forbidGuardians = policy.forbidGuardians !== false
   let count = 0
+  const disqualified: string[] = []
   const missing: string[] = []
   const need: Need[] = []
   for (const owner of sorted(new Set(policy.owners))) {
     const log = s.logs.get(owner)
+    if (log && forbidGuardians && hasGuardianHistory(log)) {
+      disqualified.push(owner)
+      continue
+    }
     const item = log ? s.index(owner, log).byId.get(rid) : undefined
     if (item && item.slot === slot) {
       count++
@@ -625,7 +659,7 @@ function resolveApprovals(s: Session, rid: string, slot: string, policy: PolicyC
     missing.push(owner)
     need.push(log ? { kind: 'keylog', person: owner, after: log.head } : { kind: 'keylog', person: owner })
   }
-  return { count, missing, need }
+  return { count, missing, disqualified, need }
 }
 
 /**
@@ -633,6 +667,7 @@ function resolveApprovals(s: Session, rid: string, slot: string, policy: PolicyC
  * of the slot up to the anchor (at most 128 x 64), each with the entries of its excuses (at most 64 x 16 in all).
  */
 async function approvals(s: Session, id: string, change: PolicyRotation, before: Step, level: Level) {
+  const forbidGuardians = before.policy.forbidGuardians !== false
   const slotOfChange = await s.slot(id, change)
   const resolveSlot = await slotHash(
     'policy-resolve',
@@ -644,6 +679,7 @@ async function approvals(s: Session, id: string, change: PolicyRotation, before:
   )
   const counted: string[] = []
   const missing: string[] = []
+  const disqualified: string[] = []
   const burned: { owner: string; other: string }[] = []
   const need: Need[] = []
   for (const owner of sorted(new Set(before.policy.owners))) {
@@ -651,6 +687,10 @@ async function approvals(s: Session, id: string, change: PolicyRotation, before:
     if (!log) {
       missing.push(owner)
       need.push({ kind: 'keylog', person: owner })
+      continue
+    }
+    if (forbidGuardians && hasGuardianHistory(log)) {
+      disqualified.push(owner)
       continue
     }
     const index = s.index(owner, log)
@@ -692,7 +732,7 @@ async function approvals(s: Session, id: string, change: PolicyRotation, before:
       need.push(...(await excuseGap(s, between.id, held, before)).need)
     }
   }
-  return { count: counted.length, counted, missing, burned, need }
+  return { count: counted.length, counted, missing, disqualified, burned, need }
 }
 
 async function rotationCheck(
@@ -723,9 +763,22 @@ async function rotationCheck(
     // wins, else `cannot-verify` with the needs of all. So the answer does not depend on the order.
     const joined = await joinsCheck(s, id, change, added)
     if (joined) return joined
-    const { count, missing, burned, need } = await approvals(s, id, change, before, level)
+    if (change.next.forbidGuardians !== false) {
+      for (const owner of change.next.owners) {
+        const log = s.logs.get(owner)
+        if (log && hasGuardianHistory(log)) {
+          return invalid(`The policy forbids guardians, and owner ${owner} has guardian history.`)
+        }
+      }
+    }
+    const { count, missing, disqualified, burned, need } = await approvals(s, id, change, before, level)
     const threshold = before.policy.threshold
     if (count < threshold) {
+      if (disqualified.length && count + missing.length < threshold) {
+        return invalid(
+          `${count} of ${threshold} eligible owners of the policy before approved the change because the policy forbids guardians.`,
+        )
+      }
       // No newer key log can help an owner whose approval does not count: the sentence names only the others.
       let reason = `${count} of ${threshold} owners of the policy before approved the change in their key logs.`
       if (missing.length) reason += ` The reader needs newer key logs of: ${missing.join(', ')}.`
@@ -794,13 +847,19 @@ async function resolveCheck(
     const slotOfResolve = await s.slot(id, resolve)
     // No rule L2 for resolves: two valid resolves that disagree are a conflict of the walk.
     for (const [label, policy] of groups) {
-      const { count, missing, need } = resolveApprovals(s, id, slotOfResolve, policy)
-      if (count < policy.threshold)
+      const { count, missing, disqualified, need } = resolveApprovals(s, id, slotOfResolve, policy)
+      if (count < policy.threshold) {
+        if (disqualified.length && count + missing.length < policy.threshold) {
+          return invalid(
+            `${count} of ${policy.threshold} eligible owners of ${label} approved the resolve record because the policy forbids guardians.`,
+          )
+        }
         return cannot(
           `${count} of ${policy.threshold} owners of ${label} approved the resolve record.` +
             (missing.length ? ` The reader needs newer key logs of: ${missing.join(', ')}.` : ''),
           needs(need),
         )
+      }
     }
     return { status: 'valid', id, version: resolve.version, keep: resolve.keep, drop: excluded }
   })

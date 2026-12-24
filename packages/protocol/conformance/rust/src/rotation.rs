@@ -11,9 +11,9 @@ use crate::csexp1::{
     CanonicalValue,
 };
 use crate::release_policy::{
-    is_valid_name, policy_content_from_canonical, policy_content_to_canonical, policy_id,
-    policy_problem, policy_step, LogState, OwnerPolicy, PolicyContent, MAX_ANCHORS,
-    MAX_LOG_ENTRIES,
+    device_evidence, is_valid_name, policy_content_from_canonical, policy_content_to_canonical,
+    policy_id, policy_problem, policy_step, DeviceEvidence, LogState, OwnerPolicy, PolicyContent,
+    MAX_ANCHORS, MAX_LOG_ENTRIES,
 };
 use crate::scope::RootRef;
 use crate::sha256::{
@@ -831,27 +831,30 @@ fn resolve_approvals(
     rid: &str,
     slot: &str,
     policy: &PolicyContent,
-) -> (usize, Vec<String>, Vec<Need>) {
-    let mut count = 0usize;
-    let mut missing = Vec::new();
-    let mut need = Vec::new();
+) -> ApprovalSummary {
+    let mut result = ApprovalSummary::default();
     let owners: BTreeSet<&str> = policy.owners.iter().map(String::as_str).collect();
     for owner in owners {
         let log = s.logs.get(owner);
+        if policy.forbid_guardians != Some(false) && log.is_some_and(LogState::has_guardian_history)
+        {
+            result.guardian_disqualified = true;
+            continue;
+        }
         let item = s.indexes.get(owner).and_then(|idx| idx.by_id.get(rid));
         if let Some((_, item_slot)) = item {
             if item_slot == slot {
-                count += 1;
+                result.count += 1;
                 continue;
             }
         }
-        missing.push(owner.to_owned());
-        need.push(Need::Keylog {
+        result.missing.push(owner.to_owned());
+        result.need.push(Need::Keylog {
             person: owner.to_owned(),
             after: log.map(|l| l.head.clone()),
         });
     }
-    (count, missing, need)
+    result
 }
 
 fn excuse_gap(s: &Session<'_>, rid: &str, resolve: &PolicyResolve) -> (bool, Vec<Need>) {
@@ -864,10 +867,10 @@ fn excuse_gap(s: &Session<'_>, rid: &str, resolve: &PolicyResolve) -> (bool, Vec
             need.push(Need::Record { id: did.clone() });
             continue;
         };
-        let (count, _, more) = resolve_approvals(s, rid, slot, &change.next);
-        if (count as i64) < change.next.threshold {
+        let approvals = resolve_approvals(s, rid, slot, &change.next);
+        if (approvals.count as i64) < change.next.threshold {
             stable = false;
-            need.extend(more);
+            need.extend(approvals.need);
         }
     }
     (stable, need)
@@ -905,11 +908,21 @@ fn excuses_for(
     map
 }
 
+#[derive(Default)]
 struct ApprovalSummary {
     count: usize,
+    guardian_disqualified: bool,
     missing: Vec<String>,
     burned: Vec<(String, String)>,
     need: Vec<Need>,
+}
+
+impl ApprovalSummary {
+    // A missing log might still provide an approval. A known guardian
+    // history cannot be erased by a later update to the same log.
+    fn blocked_by_guardians(&self, threshold: i64) -> bool {
+        self.guardian_disqualified && ((self.count + self.missing.len()) as i64) < threshold
+    }
 }
 
 fn check_approvals(
@@ -929,6 +942,7 @@ fn check_approvals(
         Some(&before.policy.id),
     );
     let mut count = 0usize;
+    let mut guardian_disqualified = false;
     let mut missing = Vec::new();
     let mut burned = Vec::new();
     let mut need = Vec::new();
@@ -949,6 +963,10 @@ fn check_approvals(
             });
             continue;
         };
+        if before.policy.content.forbid_guardians != Some(false) && log.has_guardian_history() {
+            guardian_disqualified = true;
+            continue;
+        }
         let index = s.indexes.get(owner).unwrap();
         let Some((item_at, item_slot)) = index.by_id.get(id) else {
             missing.push(owner.to_owned());
@@ -1026,6 +1044,7 @@ fn check_approvals(
 
     ApprovalSummary {
         count,
+        guardian_disqualified,
         missing,
         burned,
         need,
@@ -1122,6 +1141,26 @@ fn rotation_check_inner(
                 .entry(person.as_str())
                 .or_insert_with(|| (reason.clone(), Vec::new()));
         }
+        if change.next.require_attested != Some(true) || waiting.contains_key(person.as_str()) {
+            continue;
+        }
+        match device_evidence(&s.logs[person], &approved, devices) {
+            DeviceEvidence::Attested => {}
+            DeviceEvidence::UnrecognizedRoot => {
+                waiting.insert(person.as_str(), (format!(
+                    "This reader does not recognize the hardware attestation root of the new owner {person}."
+                ), Vec::new()));
+            }
+            DeviceEvidence::Unattested => {
+                let mut reasons = approved.warnings("new owners");
+                reasons.push(format!(
+                    "The new owner {person} did not join the change with an attested hardware device."
+                ));
+                return RotationCheck::Invalid {
+                    reason: reasons.join(" "),
+                };
+            }
+        }
     }
     if !waiting.is_empty() {
         let (reasons, needs): (Vec<_>, Vec<_>) = waiting.into_values().unzip();
@@ -1131,14 +1170,35 @@ fn rotation_check_inner(
         };
     }
 
-    let ApprovalSummary {
-        count,
-        missing,
-        burned,
-        need,
-    } = check_approvals(s, id, change, before, level);
+    if change.next.forbid_guardians != Some(false) {
+        for owner in &change.next.owners {
+            if s.logs
+                .get(owner)
+                .is_some_and(LogState::has_guardian_history)
+            {
+                return RotationCheck::Invalid {
+                    reason: format!(
+                        "The policy forbids guardians, and owner {owner} has guardian history."
+                    ),
+                };
+            }
+        }
+    }
+    let approvals = check_approvals(s, id, change, before, level);
     let threshold = before.policy.content.threshold;
+    let count = approvals.count;
     if (count as i64) < threshold {
+        if approvals.blocked_by_guardians(threshold) {
+            return RotationCheck::Invalid {
+                reason: format!("{count} of {threshold} eligible owners of the policy before approved the change because the policy forbids guardians."),
+            };
+        }
+        let ApprovalSummary {
+            missing,
+            burned,
+            need,
+            ..
+        } = approvals;
         let mut reason = format!(
             "{count} of {threshold} owners of the policy before approved the change in their key logs."
         );
@@ -1247,8 +1307,15 @@ fn resolve_check_inner(
     }
     let slot_of_resolve = s.slot(id);
     for (label, policy) in groups {
-        let (count, missing, need) = resolve_approvals(s, id, slot_of_resolve, policy);
+        let approvals = resolve_approvals(s, id, slot_of_resolve, policy);
+        let count = approvals.count;
         if (count as i64) < policy.threshold {
+            if approvals.blocked_by_guardians(policy.threshold) {
+                return ResolveCheck::Invalid {
+                    reason: format!("{count} of {} eligible owners of {label} approved the resolve record because the policy forbids guardians.", policy.threshold),
+                };
+            }
+            let ApprovalSummary { missing, need, .. } = approvals;
             let mut reason = format!(
                 "{count} of {} owners of {label} approved the resolve record.",
                 policy.threshold
@@ -1912,6 +1979,20 @@ mod delegation_tests {
             branch: branch.into(),
             tip: statement_id(b"grant"),
         }
+    }
+
+    #[test]
+    fn guardian_history_only_blocks_a_threshold_that_cannot_be_reached() {
+        let mut approvals = ApprovalSummary {
+            count: 1,
+            missing: vec![keylog_id(b"unseen")],
+            guardian_disqualified: true,
+            ..ApprovalSummary::default()
+        };
+        assert!(!approvals.blocked_by_guardians(2));
+        assert!(approvals.blocked_by_guardians(3));
+        approvals.guardian_disqualified = false;
+        assert!(!approvals.blocked_by_guardians(3));
     }
 
     #[test]

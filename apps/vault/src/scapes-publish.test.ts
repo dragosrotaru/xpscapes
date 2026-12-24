@@ -932,13 +932,12 @@ describe('ScapesPublishService 1-click end-to-end publish', () => {
           {
             id: headId,
             entry: {
-              v: 1,
+              v: 2,
               kind: 'inception',
               seq: 0,
               previous: null,
               devices: [hwKey.publicKey, pqPub],
               next: ['sha384:' + 'b'.repeat(96)],
-              reveal: null,
               retain: [],
               suites: [SK_ED25519, XPS_MLDSA65_ED25519],
             },

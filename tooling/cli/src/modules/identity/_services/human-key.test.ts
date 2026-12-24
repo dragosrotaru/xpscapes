@@ -38,13 +38,12 @@ function unknownSkLine(): string {
 function makeSyntheticIdentity(devices: string[], paths: { primary: string; backup?: string }): Identity {
   const person = 'keylog1:' + 'a'.repeat(64)
   const entry: Entry = {
-    v: 1,
+    v: 2,
     kind: 'inception',
     seq: 0,
     previous: null,
     devices,
     next: ['sha384:' + 'b'.repeat(96)],
-    reveal: null,
     retain: [],
     suites: [...new Set(devices.map((line) => line.slice(0, line.indexOf(' '))))],
   }

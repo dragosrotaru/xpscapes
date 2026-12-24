@@ -16,6 +16,8 @@ pub mod codec;
 pub mod csexp1;
 mod devices;
 pub mod ed25519;
+pub mod keylog;
+mod keylog_form;
 mod mldsa;
 #[cfg(test)]
 mod nist_vectors;

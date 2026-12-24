@@ -10,7 +10,6 @@ use xpscapes_verifier::{
         verify_log, Checkpoint, ExpectedRelease, LogState, ReleaseCommit, ReleaseSignature,
     },
     rotation::Need,
-    scope::counted_signers,
     scope::{
         format_scope_time, load_bootstrap, parse_scope_time, Accepted, CheckOptions, Expiry,
         Failure, HeadFile, Role, ScopeInput, ScopeReader, ScopeWalk,
@@ -105,8 +104,8 @@ fn check_kept(
         _ => return Err("unknown scope holder".into()),
     };
     let expected = list(row, "keptHeads")?;
-    let (group, kept) = match reader.head_retention(now, holder) {
-        HeadRetention::Counted(group, kept) => (group, kept),
+    let kept = match reader.head_retention(now, holder) {
+        HeadRetention::Counted(_, kept) => kept,
         HeadRetention::Unchanged => {
             return same(
                 expected == list(row, "heads")?,
@@ -127,7 +126,7 @@ fn check_kept(
         )?;
         let proof = signatures(wanted)?;
         same(proof == copy.signatures, "retained signatures or order")?;
-        let reopened = counted_signers(&bytes, &proof, input.logs, &group)?;
+        let reopened = reader.reopen_head(&bytes, &proof)?;
         same(
             reopened.counted == copy.counted && reopened.signatures == proof,
             "reopened head",

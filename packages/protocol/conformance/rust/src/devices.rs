@@ -36,6 +36,10 @@ impl Devices {
             .insert(key.to_owned());
     }
 
+    pub(crate) fn keys(&self) -> impl Iterator<Item = &str> {
+        self.suites.values().flatten().map(String::as_str)
+    }
+
     pub(crate) fn complete(&self) -> bool {
         !self.required.is_empty()
             && self

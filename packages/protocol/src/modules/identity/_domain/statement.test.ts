@@ -485,13 +485,12 @@ describe('verifyHumanStatementSignatures', () => {
         {
           id: headId,
           entry: {
-            v: 1,
+            v: 2,
             kind: 'inception',
             seq: 0,
             previous: null,
             devices: [passkey.publicKey],
             next: ['sha384:' + '2'.repeat(96)],
-            reveal: null,
             retain: [],
             suites: [WEBAUTHN_SK_P256],
           },

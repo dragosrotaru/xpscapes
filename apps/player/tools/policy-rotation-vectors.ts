@@ -18,10 +18,12 @@
 import { createHash, createHmac } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { compareUtf8 } from '../../../packages/protocol/src/modules/canonical/_domain/canonical.ts'
 import {
   commitment,
   encodeEntry,
   KEYLOG_NAMESPACE,
+  KEYLOG_VERSION,
   mergeLogs,
   verifyLog,
   type Anchor,
@@ -86,13 +88,12 @@ class Person {
   static async make(): Promise<Person> {
     const p = new Person()
     const entry: Entry = {
-      v: 1,
+      v: KEYLOG_VERSION,
       kind: 'inception',
       seq: 0,
       previous: null,
-      devices: p.devices.map((d) => d.publicKey),
+      devices: p.devices.map((d) => d.publicKey).toSorted(compareUtf8),
       next: [await commitment(p.nextKeys[0]!.publicKey)],
-      reveal: null,
       retain: [],
       suites: ['ssh-ed25519'],
     }
@@ -117,15 +118,15 @@ class Person {
     const reveal = this.nextKeys[at - 1]!
     const devices = o.devices ?? this.devices
     const entry: Entry = {
-      v: 1,
+      v: KEYLOG_VERSION,
       kind: 'rotation',
       seq: at,
       previous: await recordId('keylog1', this.log[at - 1]!.bytes),
-      devices: devices.map((d) => d.publicKey),
+      devices: devices.map((d) => d.publicKey).toSorted(compareUtf8),
       next: [await commitment((o.next ?? reveal).publicKey)],
-      reveal: reveal.publicKey,
       retain: [],
-      suites: o.suites ?? ['ssh-ed25519'],
+      suites: (o.suites ?? ['ssh-ed25519']).toSorted(compareUtf8),
+      reveals: [reveal.publicKey],
     }
     if (o.anchors)
       entry.anchors = o.anchors.map(({ id, slot }): Anchor => ({ id, slot })).toSorted((a, b) => (a.id < b.id ? -1 : 1))
@@ -998,11 +999,11 @@ const carryText = (list: Carry[]) => list.map((c) => [c.project, c.branch, c.tip
 {
   const [A, C, D] = (await persons(3)) as [Person, Person, Person]
   const one = firstStep(keepPolicy('chain one', await firstPolicy([A], 1)))
-  const two = firstStep(keepPolicy('chain two', await firstPolicy([A], 1, { requireAttested: true })))
+  const two = firstStep(keepPolicy('chain two', await firstPolicy([A], 1, { requireSourceTree: true })))
   const X1 = keepRecord('chain one X', await change({ before: one, owners: [C], threshold: 1, from: 13 }))
   const X2 = keepRecord(
     'chain two X',
-    await change({ before: two, owners: [D], threshold: 1, from: 13, extra: { requireAttested: true } }),
+    await change({ before: two, owners: [D], threshold: 1, from: 13, extra: { requireSourceTree: true } }),
   )
   if (X1.slot === X2.slot) throw new Error('The slot of a change names its chain.')
   await A.anchor(X1, X2)
@@ -1029,7 +1030,7 @@ const carryText = (list: Carry[]) => list.map((c) => [c.project, c.branch, c.tip
     const name = `chain two ${i}`
     keepRecord(
       name,
-      await change({ before: two, owners: [D], threshold: 1, from: 14 + i, extra: { requireAttested: true } }),
+      await change({ before: two, owners: [D], threshold: 1, from: 14 + i, extra: { requireSourceTree: true } }),
     )
     names.push(name)
   }
@@ -1226,15 +1227,14 @@ async function keepRefused(name: string, about: string, log: Signed[], reason: s
 /** A first entry with these device lines and next keys, signed by `signers`. */
 async function firstEntry(devices: string[], next: TestKey[], signers: (TestKey | string)[], suites = ['ssh-ed25519']) {
   const bytes = encodeEntry({
-    v: 1,
+    v: KEYLOG_VERSION,
     kind: 'inception',
     seq: 0,
     previous: null,
-    devices,
-    next: await Promise.all(next.map((k) => commitment(k.publicKey))),
-    reveal: null,
+    devices: [...devices].toSorted(compareUtf8),
+    next: (await Promise.all(next.map((k) => commitment(k.publicKey)))).toSorted(compareUtf8),
     retain: [],
-    suites,
+    suites: [...suites].toSorted(compareUtf8),
   })
   return { bytes, signatures: signers.map((k) => (typeof k === 'string' ? k : k.sign(bytes, KEYLOG_NAMESPACE))) }
 }
@@ -1248,15 +1248,15 @@ async function rotationEntry(
   signers: TestKey[],
 ): Promise<Signed> {
   const bytes = encodeEntry({
-    v: 1,
+    v: KEYLOG_VERSION,
     kind: 'rotation',
     seq,
     previous: await recordId('keylog1', before.bytes),
-    devices: devices.map((d) => d.publicKey),
-    next: await Promise.all(next.map((k) => commitment(k.publicKey))),
-    reveal: reveal.publicKey,
+    devices: devices.map((d) => d.publicKey).toSorted(compareUtf8),
+    next: (await Promise.all(next.map((k) => commitment(k.publicKey)))).toSorted(compareUtf8),
     retain: [],
     suites: ['ssh-ed25519'],
+    reveals: [reveal.publicKey],
   })
   return { bytes, signatures: signers.map((k) => k.sign(bytes, KEYLOG_NAMESPACE)) }
 }
@@ -1299,15 +1299,15 @@ async function rotationEntry(
   // One device key one time in an entry.
   await keepRefused(
     'a device twice in a first entry',
-    'The first entry names laptop twice, and laptop signs twice.',
+    'The first entry names laptop twice, and laptop signs twice. Duplicate devices fail the strict sorted-entry form check.',
     [await firstEntry([laptop.publicKey, laptop.publicKey], [paper], [laptop, laptop])],
-    'An entry names one device key twice.',
+    'The entry does not have the fields of a key log entry.',
   )
   await keepRefused(
     'a device twice in a rotation',
-    'Entry 1 adds phone twice, and phone signs twice.',
+    'Entry 1 adds phone twice, and phone signs twice. Duplicate devices fail the strict sorted-entry form check.',
     [e0, await rotationEntry(e0, 1, paper, [laptop, phone, phone], [spare], [paper, phone, phone])],
-    'An entry names one device key twice.',
+    'The entry does not have the fields of a key log entry.',
   )
   // The limits of an entry, one above each edge. The edges themselves are valid logs in `logs`.
   const sixteen = Array.from({ length: 16 }, () => fixedKey())
@@ -1322,16 +1322,16 @@ async function rotationEntry(
   ])
   keepLog('limit: 16 next rotation keys', [await firstEntry([laptop.publicKey], nexts.slice(0, 16), [laptop])])
   await keepRefused(
-    'an entry with 17 signatures',
-    'The first entry names 16 devices; each signs, and laptop signs once more. The number of signatures is checked before any signature.',
+    'an entry with 113 signatures',
+    'The first entry has 113 signatures, one above MAX_ENTRY_SIGNATURES (112). The number of signatures is checked before any decode or signature.',
     [
       await firstEntry(
         sixteen.map((k) => k.publicKey),
         [paper],
-        [...sixteen, laptop],
+        [...sixteen, ...Array.from({ length: 97 }, () => laptop)],
       ),
     ],
-    'An entry has more than 16 signatures.',
+    'An entry has more than 112 signatures.',
   )
   await keepRefused(
     'an entry with 17 device keys',
@@ -1412,15 +1412,15 @@ async function rotationEntry(
   // A reveal in another spelling of its key: one rotation would have one entry ID for each spelling.
   {
     const bytes = encodeEntry({
-      v: 1,
+      v: KEYLOG_VERSION,
       kind: 'rotation',
       seq: 1,
       previous: await recordId('keylog1', e0.bytes),
       devices: [laptop.publicKey],
       next: [await commitment(spare.publicKey)],
-      reveal: paper.publicKey + ' comment',
       retain: [],
       suites: ['ssh-ed25519'],
+      reveals: [paper.publicKey + ' comment'],
     })
     await keepRefused(
       'a reveal with a comment',
@@ -1435,13 +1435,12 @@ async function rotationEntry(
     identity[0] = 1
     const blob = Buffer.concat([str('ssh-ed25519'), str(identity)])
     const bytes = encodeEntry({
-      v: 1,
+      v: KEYLOG_VERSION,
       kind: 'inception',
       seq: 0,
       previous: null,
       devices: ['ssh-ed25519 ' + blob.toString('base64')],
       next: [await commitment(paper.publicKey)],
-      reveal: null,
       retain: [],
       suites: ['ssh-ed25519'],
     })
@@ -1497,9 +1496,9 @@ const logsOut = Object.fromEntries(
 const file = {
   version: 1,
   about:
-    'A project changes its owners. Each case gives a reader: the key logs that it trusts (`trusted`), the copies that it gets with their sources (`offered`), the records of changes and resolves, `follow` and a checkpoint. A reader verifies each log, merges the copies (`mergeLogs`), then walks from the first policy (`followPolicy`); some cases also check one record against the step before it (`check`). Entries and records are hex csexp1; an ID is the prefix and the hex SHA-256 of "xpscapes:<prefix>", a zero byte and the bytes. A release ID `relId(n)` is the stmt1 ID of the text "release-<n>". Anchors approve a record with its ID and slot. The slot of a record is "slot1:" and the hex SHA-256 of the csexp1 bytes of { kind, project, branch, chain, version, after }: `after` is `previousRotation` for a change and `previousPolicy` for a resolve, so two chains of one branch never share a slot. A change has exactly 13 fields; `carryDelegations` holds 0 to 64 items of exactly { project, branch, tip }: `project` is software:<name> or registry:<name> (name: 1 to 64 of a-z, 0-9, ".", "_", "-", the first a-z or 0-9), `branch` follows the name rule of a release, `tip` is a stmt1 ID, and the items are strictly ascending by project, then branch, as UTF-8 bytes; any other form gives "The record does not have the fields of a change of owners.". A walk ignores each record whose `chain` is not the ID of its first policy, before it counts its limit of 64 records. A checkpoint is exactly { id, sequence, rotation, segment }; the walk takes only `segment: null`, and any other checkpoint (also one with no key `segment`) gives "The checkpoint of the reader is not valid."; a `reset` of the walk has the same 4 keys. Each log of `logs` is valid. Each log of `refusedLogs` (name, about, log as the entries of `logs`, reason) is refused by `verifyLog` with exactly `reason`. A log of more than 128 entries is refused before any entry is read: "The key log has more than 128 entries." Else the entries are read in order, and the checks of an entry run in this order; the reason is that of the first check that fails: (1) at most 65,536 bytes: "An entry of the key log is too large."; (2) at most 16 signatures: "An entry has more than 16 signatures.", then each signature at most 32,768 characters: "A signature of the entry is too long."; (3) the fields of an entry: "The entry does not have the fields of a key log entry."; (4) seq is the number of the entry: "The entry has the wrong number."; the first entry anchors nothing: "The first entry cannot anchor a record. Only a rotation key can.", and is an inception with nothing before it: "The first entry must be an inception with nothing before it."; a later entry is a rotation that names the entry before it and reveals a key: "A later entry must be a rotation that names the entry before it."; (5) devices, next and suites are not empty: "An entry needs device keys, next rotation keys and suites."; (6) at most 16 devices: "An entry names more than 16 device keys.", then at most 16 next keys: "An entry names more than 16 next rotation keys."; (7) no device text twice: "An entry names one device key twice."; (8) each suite is a known key type: "The suite <suite> is not known.", and a device has it: "No device can sign the suite <suite>."; (9) for each device in order: the key is read (else the text of the key reader), the device is its key line: "A device key must be a .pub line with no comment.", and its commitment is not in next: "A device key is also a next rotation key."; for a rotation: (10) the reveal is read (else the text of the key reader), it is its key line: "A rotation key must be a .pub line with no comment.", and the entry before commits to it: "The rotation key was not committed in the entry before. A device key cannot change the log."; (11) it was never a device: "A key that is or was a device key cannot rotate the log."; (12) it is not a device of the entry: "The rotation key of an entry cannot be one of its device keys."; (13) no earlier reveal is a device of the entry: "A key that rotated the log cannot be a device key."; then (14) no ID anchored in two entries: "The key log anchors one record twice."; (15) the number of signatures is the number of signers: "The entry has the wrong number of signatures."; (16) each signer has a good signature among them: "A signature of the entry is missing or bad.". The signers of the first entry are its devices; the signers of a rotation are the reveal, then each device that is not a device of the entry before. A signature is an armored SSHSIG of the entry bytes in the namespace xpscapes-keylog@1 with the hash sha512; a hardware key has the application ssh:xpscapes and its flags show the touch (0x01) and the PIN (0x04). The commitment of a key is sha384: and the hex SHA-384 of its key blob. The known key types are ' +
+    'A project changes its owners. Each case gives a reader: the key logs that it trusts (`trusted`), the copies that it gets with their sources (`offered`), the records of changes and resolves, `follow` and a checkpoint. A reader verifies each log, merges the copies (`mergeLogs`), then walks from the first policy (`followPolicy`); some cases also check one record against the step before it (`check`). Entries and records are hex csexp1; an ID is the prefix and the hex SHA-256 of "xpscapes:<prefix>", a zero byte and the bytes. A release ID `relId(n)` is the stmt1 ID of the text "release-<n>". Anchors approve a record with its ID and slot. The slot of a record is "slot1:" and the hex SHA-256 of the csexp1 bytes of { kind, project, branch, chain, version, after }: `after` is `previousRotation` for a change and `previousPolicy` for a resolve, so two chains of one branch never share a slot. A change has exactly 13 fields; `carryDelegations` holds 0 to 64 items of exactly { project, branch, tip }: `project` is software:<name> or registry:<name> (name: 1 to 64 of a-z, 0-9, ".", "_", "-", the first a-z or 0-9), `branch` follows the name rule of a release, `tip` is a stmt1 ID, and the items are strictly ascending by project, then branch, as UTF-8 bytes; any other form gives "The record does not have the fields of a change of owners.". A walk ignores each record whose `chain` is not the ID of its first policy, before it counts its limit of 64 records. A checkpoint is exactly { id, sequence, rotation, segment }; the walk takes only `segment: null`, and any other checkpoint (also one with no key `segment`) gives "The checkpoint of the reader is not valid."; a `reset` of the walk has the same 4 keys. Each log of `logs` is valid. Each log of `refusedLogs` (name, about, log as the entries of `logs`, reason) is refused by `verifyLog` with exactly `reason`. A log of more than 128 entries is refused before any entry is read: "The key log has more than 128 entries." Else the entries are read in order, and the checks of an entry run in this order; the reason is that of the first check that fails: (1) at most 65,536 bytes: "An entry of the key log is too large."; (2) at most 112 signatures: "An entry has more than 112 signatures.", then each signature at most 32,768 characters: "A signature of the entry is too long.", and total signature text at most 1,048,576 characters: "The signatures of the entry are too large in total."; (3) the fields of an entry: "The entry does not have the fields of a key log entry."; (4) seq is the number of the entry: "The entry has the wrong number."; the first entry anchors nothing: "The first entry cannot anchor a record. Only a rotation key can.", and is an inception with nothing before it: "The first entry must be an inception with nothing before it."; a later entry is a rotation that names the entry before it and reveals a key: "A later entry must be a rotation that names the entry before it."; (5) devices, next and suites are not empty: "An entry needs device keys, next rotation keys and suites."; (6) at most 16 devices: "An entry names more than 16 device keys.", then at most 16 next keys: "An entry names more than 16 next rotation keys."; (7) no device text twice: "An entry names one device key twice."; (8) each suite is a known key type: "The suite <suite> is not known.", and a device has it: "No device can sign the suite <suite>."; (9) for each device in order: the key is read (else the text of the key reader), the device is its key line: "A device key must be a .pub line with no comment.", and its commitment is not in next: "A device key is also a next rotation key."; for a rotation: (10) the reveal is read (else the text of the key reader), it is its key line: "A rotation key must be a .pub line with no comment.", and the entry before commits to it: "The rotation key was not committed in the entry before. A device key cannot change the log."; (11) it was never a device: "A key that is or was a device key cannot rotate the log."; (12) it is not a device of the entry: "The rotation key of an entry cannot be one of its device keys."; (13) no earlier reveal is a device of the entry: "A key that rotated the log cannot be a device key."; then (14) no ID anchored in two entries: "The key log anchors one record twice."; (15) the number of signatures is the number of signers: "The entry has the wrong number of signatures."; (16) each signer has a good signature among them: "A signature of the entry is missing or bad.". The signers of the first entry are its devices; the signers of a rotation are the reveal, then each device that is not a device of the entry before. A signature is an armored SSHSIG of the entry bytes in the namespace xpscapes-keylog@1 with the hash sha512; a hardware key has the application ssh:xpscapes and its flags show the touch (0x01) and the PIN (0x04). The commitment of a key is sha384: and the hex SHA-384 of its key blob. The known key types are ' +
     KEY_TYPES.map((type) => `"${type}"`).join(', ') +
-    '. The key reader refuses a key in another form with its own text: the hybrid type name ssh-mldsa44-ed25519@openssh.com: "The key type ssh-mldsa44-ed25519@openssh.com is not allowed. Make the key again with OpenSSH 10.6 or later."; a P-256 point that is not uncompressed: "A P-256 key must have its point uncompressed: 65 bytes that start with 0x04."; an Ed25519 point of small order: "The Ed25519 key is a point of small order. Any person can sign for it.". A key line is the type, one space and the base64 of the key blob with padding. A key log entry after the first one is signed by the rotation key that it reveals and by each device key that it adds (a key that is not a device of the entry before it). An entry never lists as a device the rotation key that it reveals or one that an earlier entry revealed, and it names a device key once. A log has at most 128 entries; an entry at most 65,536 bytes, 16 signatures of at most 32,768 characters each, 16 device keys and 16 next rotation keys. Each key has one form: a key in another form (the hybrid type name ssh-mldsa44-ed25519@openssh.com, a compressed P-256 point) is refused where it is read, and a device or a reveal is its key line, so two keys are the same key when their lines are equal. One device key counts for one person: in check 10, a key with good joins for two or more new owners who each have a good join for each suite counts for none of them, and each new owner then needs another key for each suite. The reason starts with one sentence for each such key, in the order of the fingerprints: "The device key <SHA256 fingerprint> has signatures for <n> new owners (<IDs, sorted, joined by ", ">). It counts for none."',
+    '. The key reader refuses a key in another form with its own text: the hybrid type name ssh-mldsa44-ed25519@openssh.com: "The key type ssh-mldsa44-ed25519@openssh.com is not allowed. Make the key again with OpenSSH 10.6 or later."; a P-256 point that is not uncompressed: "A P-256 key must have its point uncompressed: 65 bytes that start with 0x04."; an Ed25519 point of small order: "The Ed25519 key is a point of small order. Any person can sign for it.". A key line is the type, one space and the base64 of the key blob with padding. A key log entry after the first one is signed by the rotation key that it reveals and by each device key that it adds (a key that is not a device of the entry before it). An entry never lists as a device the rotation key that it reveals or one that an earlier entry revealed, and it names a device key once. A log has at most 128 entries; an entry at most 65,536 bytes, 112 signatures of at most 32,768 characters each (1,048,576 total), 16 device keys and 16 next rotation keys. Each key has one form: a key in another form (the hybrid type name ssh-mldsa44-ed25519@openssh.com, a compressed P-256 point) is refused where it is read, and a device or a reveal is its key line, so two keys are the same key when their lines are equal. One device key counts for one person: in check 10, a key with good joins for two or more new owners who each have a good join for each suite counts for none of them, and each new owner then needs another key for each suite. The reason starts with one sentence for each such key, in the order of the fingerprints: "The device key <SHA256 fingerprint> has signatures for <n> new owners (<IDs, sorted, joined by ", ">). It counts for none."',
   project: PROJECT,
   branch: BRANCH,
   logs: logsOut,

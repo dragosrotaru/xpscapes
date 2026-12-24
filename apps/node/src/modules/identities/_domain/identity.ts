@@ -1,5 +1,12 @@
 import { createHash } from 'node:crypto'
-import { keyLine, type LogState, type Signed } from '@xpscapes/protocol/keylog'
+import {
+  keyLine,
+  MAX_ENTRY_SIGNATURE_TEXT_TOTAL,
+  MAX_ENTRY_SIGNATURES,
+  MAX_SIGNATURE_TEXT,
+  type LogState,
+  type Signed,
+} from '@xpscapes/protocol/keylog'
 import { decodeRecord } from '@xpscapes/protocol/record'
 import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
 import { hasHardwareSuite as hasHardwareSuiteId, meetsHumanCustody } from '@xpscapes/protocol/suites'
@@ -61,15 +68,24 @@ export function parseWireLog(input: unknown): { wire: WireSignedEntry[]; signed:
       throw new HttpError(400, 'Each key log entry must be an object with bytes and signatures.')
     }
     const obj = item as Record<string, unknown>
-    if (typeof obj.bytes !== 'string' || !Array.isArray(obj.signatures) || obj.signatures.length > 16) {
+    if (
+      typeof obj.bytes !== 'string' ||
+      !Array.isArray(obj.signatures) ||
+      obj.signatures.length > MAX_ENTRY_SIGNATURES
+    ) {
       throw new HttpError(400, 'Invalid key log entry fields.')
     }
     const signatures: string[] = []
+    let totalSigText = 0
     for (const sig of obj.signatures) {
-      if (typeof sig !== 'string' || !sig.length || sig.length > 32768) {
+      if (typeof sig !== 'string' || !sig.length || sig.length > MAX_SIGNATURE_TEXT) {
         throw new HttpError(400, 'Invalid signature string inside key log entry.')
       }
+      totalSigText += sig.length
       signatures.push(sig)
+    }
+    if (totalSigText > MAX_ENTRY_SIGNATURE_TEXT_TOTAL) {
+      throw new HttpError(400, 'Key log entry signatures are too large in total.')
     }
     const bytes = decodeBase64Strict(obj.bytes, MAX_KEYLOG_ENTRY_BYTES)
     wire.push({ bytes: obj.bytes, signatures })

@@ -18,15 +18,33 @@ pub struct HeadCount {
 
 /// The caller applies the threshold and the exclusion of delegate owners
 /// for the selected scope after this count. Never count a retained device.
+/// Without a root policy the default ban on guardian histories applies.
 pub fn counted_signers(
     bytes: &[u8],
     signatures: &[ReleaseSignature],
     logs: &BTreeMap<String, LogState>,
     eligible: &HeadSigners,
 ) -> Form<HeadCount> {
+    counted_with_policy(bytes, signatures, logs, eligible, true)
+}
+
+pub(super) fn counted_with_policy(
+    bytes: &[u8],
+    signatures: &[ReleaseSignature],
+    logs: &BTreeMap<String, LogState>,
+    eligible: &HeadSigners,
+    forbid_guardians: bool,
+) -> Form<HeadCount> {
     let head = decode_head(bytes, signatures)?;
     let items: BTreeMap<_, _> = signatures.iter().map(|s| (item_key(s), s)).collect();
-    Ok(count(head, bytes, items.into_values(), logs, eligible))
+    Ok(count(
+        head,
+        bytes,
+        items.into_values(),
+        logs,
+        eligible,
+        forbid_guardians,
+    ))
 }
 
 // Use indices into the reader's immutable input. A retained copy never
@@ -76,6 +94,10 @@ pub(super) fn counts(
     input: &super::ScopeInput<'_>,
     eligible: &HeadSigners,
 ) -> Vec<HeadCount> {
+    let forbid_guardians = w
+        .steps
+        .last()
+        .is_none_or(|top| top.policy.content.forbid_guardians != Some(false));
     w.heads
         .iter()
         .map(|pool| {
@@ -89,6 +111,7 @@ pub(super) fn counts(
                 items,
                 input.logs,
                 eligible,
+                forbid_guardians,
             )
         })
         .collect()
@@ -100,6 +123,7 @@ fn count<'a>(
     signatures: impl Iterator<Item = &'a ReleaseSignature>,
     logs: &BTreeMap<String, LogState>,
     eligible: &HeadSigners,
+    forbid_guardians: bool,
 ) -> HeadCount {
     let listed = |person: &String| eligible.owners.binary_search(person).is_ok();
     let mut missing = BTreeSet::new();
@@ -114,6 +138,7 @@ fn count<'a>(
         }
         if let Some(log) = logs.get(&sig.person) {
             if log.person != sig.person
+                || (forbid_guardians && log.has_guardian_history())
                 || !log
                     .entries
                     .last()
@@ -182,14 +207,19 @@ fn selected(
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn example() -> (Vec<u8>, Vec<ReleaseSignature>) {
+    use crate::sha256::from_hex;
+
+    fn examples() -> crate::codec::JsonValue {
         use crate::codec::parse_json;
-        use crate::scope::head_signatures;
-        use crate::sha256::from_hex;
 
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../test-vectors/scope-v1.json");
-        let doc = parse_json(&std::fs::read_to_string(path).unwrap()).unwrap();
+        parse_json(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    fn example() -> (Vec<u8>, Vec<ReleaseSignature>) {
+        use crate::scope::head_signatures;
+        let doc = examples();
         let row = doc
             .get("heads")
             .unwrap()
@@ -269,6 +299,61 @@ mod tests {
         let invalid = counted_signers(&raw, &items, &logs, &eligible).unwrap();
         assert!(invalid.missing.is_empty());
         assert!(invalid.counted.is_empty());
+    }
+
+    #[test]
+    fn guardian_history_excludes_a_head_signer_only_under_the_default_policy() {
+        use super::super::walk::first_choice;
+        use crate::scope::load_bootstrap;
+
+        let (raw, proof) = example();
+        let head = decode_head(&raw, &proof).unwrap();
+        let doc = examples();
+        let row = doc
+            .get("bootstraps")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row.get("chain").and_then(|v| v.as_str()) == Some(head.root.chain.as_str()))
+            .unwrap();
+        let pin = load_bootstrap(&from_hex(row.get("bytes").unwrap().as_str().unwrap()).unwrap())
+            .unwrap();
+        let mut policy = pin.first;
+        let group = policy.content.head_signers.as_ref().unwrap();
+        let mut logs: BTreeMap<_, _> = pin
+            .logs
+            .into_iter()
+            .map(|log| (log.person.clone(), log))
+            .collect();
+        let person = &proof[0].person;
+        assert!(counted_signers(&raw, &proof, &logs, group)
+            .unwrap()
+            .counted
+            .contains(person));
+
+        // Keep the signed proof unchanged. Only the merged history differs.
+        logs.get_mut(person).unwrap().ever_had_guardians = true;
+        let denied = counted_signers(&raw, &proof, &logs, group).unwrap();
+        assert!(
+            denied.counted.is_empty() && denied.signatures.is_empty() && denied.missing.is_empty()
+        );
+        assert_eq!(
+            first_choice(&logs[person], "unsettled", &policy),
+            Some(None)
+        );
+
+        policy.content.forbid_guardians = Some(false);
+        let accepted = counted_with_policy(
+            &raw,
+            &proof,
+            &logs,
+            group,
+            policy.content.forbid_guardians != Some(false),
+        )
+        .unwrap();
+        assert!(accepted.counted.contains(person));
+        assert_eq!(first_choice(&logs[person], "unsettled", &policy), None);
     }
 
     #[test]

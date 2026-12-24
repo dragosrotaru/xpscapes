@@ -32,11 +32,10 @@ const STATE = {
     {
       id: HEAD,
       entry: {
-        v: 1,
+        v: 2,
         kind: 'inception',
         seq: 0,
         previous: null,
-        reveal: null,
         devices: ['ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI' + 'A'.repeat(35)],
         next: ['sha384:' + 'b'.repeat(96)],
         suites: ['ssh-ed25519'],
@@ -101,11 +100,10 @@ describe('verifyVaultKeyBinding invalid key door errors', () => {
         {
           id: HEAD,
           entry: {
-            v: 1,
+            v: 2,
             kind: 'inception',
             seq: 0,
             previous: null,
-            reveal: null,
             devices: [hwKeyLine, passkeyLine, fakeSkLine],
             next: ['sha384:' + 'b'.repeat(96)],
             suites: [SUITE_SK_ED25519],

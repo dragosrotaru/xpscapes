@@ -1,4 +1,10 @@
-import { keyLine, signerAt, type LogState } from '../../identity/_domain/keylog.ts'
+import {
+  hasGuardianHistory,
+  isDeviceAttested,
+  keyLine,
+  signerAt,
+  type LogState,
+} from '../../identity/_domain/keylog.ts'
 import { decodeRecord, encodeRecord, recordId, type Value } from './record.ts'
 import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '../../identity/_domain/sshsig.ts'
 import { policyId, policyProblem } from './policy.ts'
@@ -727,19 +733,27 @@ export async function verifyRelease(
    * verifies a release that a reader with the log refuses: it gives `cannot-verify` (`unknown` is set). Work:
    * (signers) x (signatures) calls of `signerAt`, then one pass for the shared keys.
    */
+  const forbidGuardians = policy.forbidGuardians !== false
+  const requireAttested = policy.requireAttested === true
   const count = (covers?: (retained: string) => boolean) => {
     type Item = (typeof good)[number]
-    const complete: { person: string; items: Item[]; suites: string[] }[] = []
+    const complete: { person: string; items: Item[]; suites: string[]; log: LogState }[] = []
     const doubt: { person: string; key: string }[] = []
     const unseen = (person: string) => {
       for (const g of [...good, ...loose]) if (g.person === person) doubt.push(g)
     }
+    let guardianDisqualified = false
+    let unrecognizedAttestation = false
     for (const { person, keylog } of release.signers) {
       if (!policy.owners.includes(person)) continue
       const log = options.logs.get(person)
       if (!log) {
         note('The reader does not have the key log of an owner.')
         unseen(person)
+        continue
+      }
+      if (forbidGuardians && hasGuardianHistory(log)) {
+        guardianDisqualified = true
         continue
       }
       const head = log.entries.find((e) => e.id === keylog)
@@ -755,18 +769,28 @@ export async function verifyRelease(
       // that is a device at the head that the release names.
       const suites = [...new Set([...head.entry.suites, ...required])]
       if (suites.every((suite) => items.some((g) => g.key.startsWith(suite + ' '))))
-        complete.push({ person, items, suites })
+        complete.push({ person, items, suites, log })
     }
     const sure = complete.flatMap((owner) => owner.items.map((g) => ({ person: g.person, key: g.key })))
     const shared = sharedKeys(sure)
     const lost = sharedKeys([...sure, ...doubt])
     const approved = new Set<string>()
-    for (const { person, items, suites } of complete)
-      if (suites.every((suite) => items.some((g) => !lost.has(g.key) && g.key.startsWith(suite + ' '))))
+    for (const { person, items, suites, log } of complete) {
+      const unshared = items.filter((g) => !lost.has(g.key))
+      if (!suites.every((suite) => unshared.some((g) => g.key.startsWith(suite + ' ')))) continue
+      if (requireAttested) {
+        if (unshared.some((g) => isDeviceAttested(log, g.key))) {
+          approved.add(person)
+        } else if (unshared.some((g) => log.unrecognizedAttestations?.has(g.key) === true)) {
+          unrecognizedAttestation = true
+        }
+      } else {
         approved.add(person)
-    return { approved, shared }
+      }
+    }
+    return { approved, shared, guardianDisqualified, unrecognizedAttestation }
   }
-  let { approved, shared } = count()
+  let { approved, shared, guardianDisqualified, unrecognizedAttestation } = count()
   // The releases after this one are read only when they can change the answer: when the count is too low with
   // the rule of each kept ID alone, or when a good key has signatures for two or more named owners. A kept chain
   // can make a second owner complete who shares a key with the first, and the rule one device key, one person then
@@ -775,13 +799,38 @@ export async function verifyRelease(
   const maybeShared = sharedKeys(good.filter((g) => named.has(g.person))).size > 0
   if ((approved.size < policy.threshold || maybeShared) && options.later !== undefined) {
     const chain = await chainAfter(id, release, options.later)
-    if (chain.size) ({ approved, shared } = count((retained) => chain.has(retained)))
+    if (chain.size)
+      ({ approved, shared, guardianDisqualified, unrecognizedAttestation } = count((retained) => chain.has(retained)))
   }
   // One device key, one person: a sentence for each shared key. They are warnings of each answer from here on.
   const sharing = await sharedText(shared, 'owners')
   const lead = (reason: string) => [...sharing, reason].join(' ')
   if (approved.size < policy.threshold) {
     const counted = sharing.length ? { warnings: sharing } : {}
+    if (unrecognizedAttestation) {
+      return {
+        status: 'cannot-verify',
+        reason: lead('This reader does not recognize the hardware attestation root of a required owner key.'),
+        ...base,
+        ...counted,
+      }
+    }
+    if (guardianDisqualified) {
+      const eligible = policy.owners.filter((owner) => {
+        const log = options.logs.get(owner)
+        return !log || !hasGuardianHistory(log)
+      }).length
+      if (eligible < policy.threshold) {
+        return {
+          status: 'invalid',
+          reason: lead(
+            `Only ${eligible} of ${policy.threshold} required owners are eligible because the policy forbids guardians.`,
+          ),
+          ...base,
+          ...counted,
+        }
+      }
+    }
     if (unknown) return { status: 'cannot-verify', reason: lead(unknown), ...base, ...counted }
     return {
       status: 'invalid',
@@ -790,14 +839,6 @@ export async function verifyRelease(
       ...counted,
     }
   }
-  // This reader cannot check an attestation yet, so such a policy never gives `verified`.
-  if (policy.requireAttested === true)
-    return {
-      status: 'cannot-verify',
-      reason: 'This reader cannot check that the keys are attested.',
-      ...base,
-      ...(sharing.length ? { warnings: sharing } : {}),
-    }
   // Row 16: the warnings of the steps after the checkpoint up to T, then the follow warning of each step up to T,
   // so that a chosen path shows at each check, then the sentence of each shared key.
   const warnings = [

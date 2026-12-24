@@ -10,7 +10,14 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { check as checkGrammar } from '@xpscapes/scape-core/grammar'
-import { cStr, canonicalToJson, decodeCanonical, encodeCanonical, jsonToCanonical } from '@xpscapes/protocol/canonical'
+import {
+  cStr,
+  canonicalToJson,
+  compareUtf8,
+  decodeCanonical,
+  encodeCanonical,
+  jsonToCanonical,
+} from '@xpscapes/protocol/canonical'
 import { astToCanonical } from '@xpscapes/scape-core/lisp/canonical'
 import { evalNumber } from '@xpscapes/scape-core/lisp/eval'
 import { parse } from '@xpscapes/scape-core/lisp/parse'
@@ -148,15 +155,14 @@ describe('Adversarial Security, Exploit & Performance Stress Suite', () => {
     expect(hybrid).toBeDefined()
     const paper = testKey('sk-ed25519')
     const entryBytes = encodeEntry({
-      v: 1,
+      v: 2,
       kind: 'inception',
       seq: 0,
       previous: null,
-      devices: [hw.publicKey, hybrid!.publicKey],
+      devices: [hw.publicKey, hybrid!.publicKey].toSorted(compareUtf8),
       next: [await commitment(paper.publicKey)],
-      reveal: null,
       retain: [],
-      suites: ['sk-ssh-ed25519@openssh.com', 'ssh-mldsa44-ed25519'],
+      suites: ['sk-ssh-ed25519@openssh.com', 'ssh-mldsa44-ed25519'].toSorted(compareUtf8),
     })
     const verifiedLog = await verifyLog([
       {

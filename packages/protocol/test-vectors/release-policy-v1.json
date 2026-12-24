@@ -411,7 +411,7 @@
         "threshold": 2,
         "requiredSuites": ["ssh-mldsa65-ed25519@xpscapes"]
       },
-      "reason": "The required suites are not at most 4 distinct key types."
+      "reason": "The required suites are not at most 6 distinct key types."
     },
     {
       "name": "repeated suite",
@@ -423,7 +423,7 @@
         "threshold": 2,
         "requiredSuites": ["ssh-ed25519", "ssh-ed25519"]
       },
-      "reason": "The required suites are not at most 4 distinct key types."
+      "reason": "The required suites are not at most 6 distinct key types."
     },
     {
       "name": "requiredSuites []",
@@ -459,7 +459,7 @@
         "threshold": 2,
         "requiredSuites": ["ssh-mldsa44-ed25519@openssh.com"]
       },
-      "reason": "The required suites are not at most 4 distinct key types."
+      "reason": "The required suites are not at most 6 distinct key types."
     },
     {
       "name": "an owner as head signer",

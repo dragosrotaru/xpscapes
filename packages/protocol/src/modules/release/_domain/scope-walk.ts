@@ -25,7 +25,7 @@
  * All functions here are pure: no clock, no I/O. The caller verifies each key log and merges the copies first.
  */
 import { compareUtf8 } from '../../canonical/_domain/canonical.ts'
-import type { LogState } from '../../identity/_domain/keylog.ts'
+import { hasGuardianHistory, type LogState } from '../../identity/_domain/keylog.ts'
 import { policyId } from './policy.ts'
 import { recordId } from './record.ts'
 import type { OwnerPolicy, ReleaseSignature } from './release.ts'
@@ -264,11 +264,18 @@ function scopeRecord(bytes: Uint8Array): ScopeRecord | undefined {
  * holds exactly one such item, and it is this record. `missing`: the owners with no item in the slot, and the owners
  * whose log the reader lacks. A newer key log can add an approval only for them.
  */
-function approval(id: string, slot: string, owners: readonly string[], logs: ReadonlyMap<string, LogState>) {
+function approval(
+  id: string,
+  slot: string,
+  owners: readonly string[],
+  logs: ReadonlyMap<string, LogState>,
+  forbidGuardians = true,
+) {
   let count = 0
   const missing: string[] = []
   for (const owner of owners) {
     const log = logs.get(owner)
+    if (log && forbidGuardians && hasGuardianHistory(log)) continue
     let first: { id: string }[] | undefined
     for (const { entry } of log?.entries ?? []) {
       const items = (entry.anchors ?? []).filter((item) => item.slot === slot)
@@ -387,8 +394,9 @@ export async function scopeApproval(
   record: ScopeRecord,
   owners: readonly string[],
   logs: ReadonlyMap<string, LogState>,
+  forbidGuardians = true,
 ): Promise<{ count: number; missing: string[] }> {
-  return approval(id, await scopeSlot(record), owners, logs)
+  return approval(id, await scopeSlot(record), owners, logs, forbidGuardians)
 }
 
 /**
@@ -499,7 +507,9 @@ async function walkScope(input: ScopeInput): Promise<Bare> {
   let kept = [...records].filter(([, r]) => r.rootVersion === top).map(([id]) => id)
   if (kept.length > SCOPE_LIMITS.records) {
     const counted: string[] = []
-    for (const id of kept) if (approval(id, await slot(id), topStep.policy.owners, logs).count > 0) counted.push(id)
+    for (const id of kept)
+      if (approval(id, await slot(id), topStep.policy.owners, logs, topStep.policy.forbidGuardians !== false).count > 0)
+        counted.push(id)
     kept = counted
   }
   if (kept.length > SCOPE_LIMITS.records)
@@ -581,7 +591,7 @@ async function walkScope(input: ScopeInput): Promise<Bare> {
         ended = change
         break
       }
-      const { count, missing } = approval(id, await slot(id), owners.owners, logs)
+      const { count, missing } = approval(id, await slot(id), owners.owners, logs, owners.forbidGuardians !== false)
       if (count < owners.threshold) {
         if (count + missing.length < owners.threshold) {
           ended = change
@@ -606,7 +616,13 @@ async function walkScope(input: ScopeInput): Promise<Bare> {
       for (const id of kept) {
         const record = records.get(id)!
         if (record.previous !== after || !mayFollow(record, tipRecord(), segments)) continue
-        const { count, missing } = approval(id, await slot(id), topStep.policy.owners, logs)
+        const { count, missing } = approval(
+          id,
+          await slot(id),
+          topStep.policy.owners,
+          logs,
+          topStep.policy.forbidGuardians !== false,
+        )
         if (count >= topStep.policy.threshold) approved.push(id)
         else for (const person of missing) pending.push({ kind: 'keylog', person })
       }

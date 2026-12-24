@@ -347,15 +347,14 @@ type Signer = { publicKey: string; sign: (message: Uint8Array, namespace: string
 /** A key log with one first entry: each device signs it, and the log lists the suite of each device. */
 async function logOf(devices: Signer[]): Promise<LogState> {
   const entry: Entry = {
-    v: 1,
+    v: 2,
     kind: 'inception',
     seq: 0,
     previous: null,
-    devices: devices.map((d) => d.publicKey),
+    devices: devices.map((d) => d.publicKey).toSorted(),
     next: [await commitment(testKey('sk-ed25519').publicKey)],
-    reveal: null,
     retain: [],
-    suites: [...new Set(devices.map((d) => d.publicKey.split(' ')[0]!))],
+    suites: [...new Set(devices.map((d) => d.publicKey.split(' ')[0]!))].toSorted(),
   }
   const bytes = encodeEntry(entry)
   const signatures = await Promise.all(devices.map((d) => d.sign(bytes, KEYLOG_NAMESPACE)))

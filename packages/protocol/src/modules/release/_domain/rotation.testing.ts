@@ -4,11 +4,13 @@
  * Node only. The player never imports this file.
  */
 import { createHash } from 'node:crypto'
+import { compareUtf8 } from '../../canonical/_domain/canonical.ts'
 import {
   anchoredAt,
   commitment,
   encodeEntry,
   KEYLOG_NAMESPACE,
+  KEYLOG_VERSION,
   mergeLogs,
   verifyLog,
   type Anchor,
@@ -86,15 +88,14 @@ export class Person {
     const p = new Person(label, devices)
     const recovery = testKey('sk-ed25519', seed)
     const entry: Entry = {
-      v: 1,
+      v: KEYLOG_VERSION,
       kind: 'inception',
       seq: 0,
       previous: null,
-      devices: devices.map((d) => d.publicKey),
+      devices: devices.map((d) => d.publicKey).toSorted(compareUtf8),
       next: [await commitment(recovery.publicKey)],
-      reveal: null,
       retain: [],
-      suites: [...new Set(devices.map(typeOf))].toSorted(),
+      suites: [...new Set(devices.map(typeOf))].toSorted(compareUtf8),
     }
     const bytes = encodeEntry(entry)
     p.log = [{ bytes, signatures: await Promise.all(devices.map((d) => d.sign(bytes, KEYLOG_NAMESPACE))) }]
@@ -143,15 +144,15 @@ export class Person {
     const devices = options.devices ?? this.devices
     const next = options.next ?? reveal
     const entry: Entry = {
-      v: 1,
+      v: KEYLOG_VERSION,
       kind: 'rotation',
       seq: at,
       previous: await recordId('keylog1', before.bytes),
-      devices: devices.map((d) => d.publicKey),
+      devices: devices.map((d) => d.publicKey).toSorted(compareUtf8),
       next: [await commitment(next.publicKey)],
-      reveal: reveal.publicKey,
       retain: [],
-      suites: [...new Set(devices.map(typeOf))].toSorted(),
+      suites: [...new Set(devices.map(typeOf))].toSorted(compareUtf8),
+      reveals: [reveal.publicKey],
     }
     if (options.anchors !== undefined)
       entry.anchors = options.anchors.map(({ id, slot }) => ({ id, slot })).toSorted((a, b) => (a.id < b.id ? -1 : 1))

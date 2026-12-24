@@ -248,15 +248,12 @@ describe('verifyRelease with the steps of a walk: attacks', SLOW, () => {
       const X = await change({ before: s1, owners: [C], threshold: 1, from: 13, extra })
       await A.anchor(X)
       const options = await readerWith({ first, trusted: [A.snap(), C.snap()], records: [X] }, [X])
-      const T = options.steps[1]!
-      const rel = await released(13, T, [C])
-      const answer = await verifyRelease(rel.bytes, rel.signatures, options)
-      if (extra.requireAttested)
-        expect(answer).toMatchObject({
-          status: 'cannot-verify',
-          reason: 'This reader cannot check that the keys are attested.',
-        })
-      else {
+      if (extra.requireAttested) {
+        expect(options.steps).toHaveLength(1)
+      } else {
+        const T = options.steps[1]!
+        const rel = await released(13, T, [C])
+        const answer = await verifyRelease(rel.bytes, rel.signatures, options)
         expect(answer).toMatchObject({
           status: 'invalid',
           reason: 'The ownership policy needs a digest of the source tree, and the release has none.',

@@ -217,7 +217,7 @@ it('reads a policy only through the one reader of the protocol package', async (
   const attested = { ...body, requireAttested: true }
   const attestedId = await policyId(attested)
   await expect(open({ id: attestedId, ...attested }, sign({ policy: attestedId }))).rejects.toThrow(
-    /^cannot-verify — This reader cannot check that the keys are attested\.$/,
+    /^invalid — 0 of 1 owners approved it\.$/,
   )
 })
 

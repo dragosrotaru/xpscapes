@@ -20,11 +20,10 @@ const CURATOR_STATE = {
     {
       id: HEAD,
       entry: {
-        v: 1,
+        v: 2,
         kind: 'inception',
         seq: 0,
         previous: null,
-        reveal: null,
         devices: [syntheticKeyLine(SUITE_SK_ED25519)],
         next: ['sha384:' + 'f'.repeat(96)],
         suites: [SUITE_SK_ED25519],

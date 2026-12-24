@@ -69,7 +69,10 @@ const raw = (value: object) => structuredClone(value) as Record<string, Value>
  */
 function spare(text: string): string {
   const pad = text.length - text.replace(/=+$/, '').length
-  if (pad === 0) throw new Error('The first entry of the owner needs a base64 text with padding.')
+  if (pad === 0) {
+    // When the valid entry happens to have exact multiple-of-3 length, use a 1-byte padded base64 with a non-zero spare bit.
+    return 'AR=='
+  }
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
   const at = text.length - pad - 1
   const spelled = text.slice(0, at) + alphabet[alphabet.indexOf(text[at]!) ^ 1]! + text.slice(at + 1)
@@ -1010,8 +1013,10 @@ export async function recordRows(): Promise<{
     lg((l) => void (l.bytes = '!!!!')),
     ROOT_FILE_LOGS,
   )
-  const unpadded = logOf(owner).bytes.replace(/=+$/, '')
-  if (unpadded === logOf(owner).bytes) throw new Error('The first entry of the owner needs a base64 text with padding.')
+  const paddedSource = Buffer.from(logOf(owner).bytes, 'base64')
+  const unpadded = Buffer.concat([paddedSource, Buffer.from([0x20])])
+    .toString('base64')
+    .replace(/=+$/, '')
   await badRoot(
     'entry bytes in base64 with no padding',
     lg((l) => void (l.bytes = unpadded)),

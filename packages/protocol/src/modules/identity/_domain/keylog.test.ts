@@ -198,53 +198,58 @@ describe('the fields of an entry', () => {
   const spare = testKey('sk-ed25519')
   const FORM = 'The entry does not have the fields of a key log entry.'
 
-  it('keeps the bytes of an entry that anchors nothing', () => {
+  it('keeps the bytes of a v2 entry that omits optional fields', () => {
     const entry: Entry = {
-      v: 1,
+      v: 2,
       kind: 'rotation',
       seq: 1,
       previous: 'keylog1:' + '1'.repeat(64),
       devices: ['ssh-ed25519 AAAA'],
       next: ['sha384:' + '2'.repeat(96)],
-      reveal: 'ssh-ed25519 BBBB',
       retain: ['stmt1:' + '3'.repeat(64)],
       suites: ['ssh-ed25519'],
+      reveals: ['ssh-ed25519 BBBB'],
     }
-    // The bytes of this entry before entries could anchor (the encoder was `encodeRecord(entry)`).
-    const before =
-      '28363a736d6170403128383a6b646576696365732831373a747373682d656432353531392041414141292928353a6b6b696e6439' +
-      '3a74726f746174696f6e2928353a6b6e657874283130343a747368613338343a3232323232323232323232323232323232323232' +
-      '32323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232323232' +
-      '323232323232323232323232323232323232323232323232292928393a6b70726576696f757337333a746b65796c6f67313a3131' +
-      '31313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131313131' +
-      '313131313131313131312928373a6b72657461696e2837313a7473746d74313a3333333333333333333333333333333333333333' +
-      '3333333333333333333333333333333333333333333333333333333333333333333333333333333333333333292928373a6b7265' +
-      '7665616c31373a747373682d6564323535313920424242422928343a6b736571393a6900000000000000012928373a6b73756974' +
-      '65732831323a747373682d65643235353139292928323a6b76393a6900000000000000012929'
-    expect(Buffer.from(encodeEntry(entry)).toString('hex')).toBe(before)
-    expect(Buffer.from(encodeEntry({ ...entry, anchors: undefined })).toString('hex')).toBe(before)
+    expect(
+      encodeEntry({
+        ...entry,
+        anchors: undefined,
+        nextThreshold: undefined,
+        nextRequiredSuites: undefined,
+        attestations: undefined,
+      }),
+    ).toEqual(encodeEntry(entry))
     expect(encodeEntry(entry)).toEqual(encodeRecord(entry as never))
   })
 
-  it('refuses each form error of previous, reveal, retain, anchors and the count of fields', async () => {
+  it('refuses each form error of previous, reveals, retain, anchors, v1/guardian keys and the count of fields', async () => {
     const first = await inception([laptop], [paper])
     const base = {
-      v: 1,
+      v: 2,
       kind: 'rotation',
       seq: 1,
       previous: await recordId('keylog1', first.bytes),
       devices: [laptop.publicKey],
       next: [await commitment(spare.publicKey)],
-      reveal: paper.publicKey,
       retain: [] as string[],
       suites: ['ssh-ed25519'],
+      reveals: [paper.publicKey],
     }
     const many = Array.from({ length: 65 }, (_, i) => item('record ' + i))
     const bad: Record<string, unknown>[] = [
+      { ...base, v: 1 },
+      { ...base, kind: 'guardian-rotation' },
+      { ...base, reveal: paper.publicKey },
+      { ...base, guardians: { threshold: 1, members: ['keylog1:' + '1'.repeat(64)] } },
+      { ...base, guardianSigners: [{ person: 'keylog1:' + '1'.repeat(64), keylog: 'keylog1:' + '2'.repeat(64) }] },
+      { ...base, nextThreshold: 1 },
+      { ...base, nextThreshold: 2 },
+      { ...base, nextRequiredSuites: [] },
       { ...base, previous: 5 },
       { ...base, previous: [] },
-      { ...base, reveal: 7 },
-      { ...base, reveal: { key: paper.publicKey } },
+      { ...base, reveals: [] },
+      { ...base, reveals: 7 },
+      { ...base, reveals: [paper.publicKey, paper.publicKey] },
       { ...base, retain: ['stmt1:kept'] },
       { ...base, retain: [stmt('a'), stmt('b')].toSorted().toReversed() },
       { ...base, retain: [stmt('a'), stmt('a')] },
@@ -266,7 +271,8 @@ describe('the fields of an entry', () => {
     for (const [n, fields] of bad.entries())
       expect(await verifyLog([first, raw(fields)]), String(n)).toEqual({ status: 'invalid', at: 1, reason: FORM })
     // The form check also holds for the first entry.
-    expect(await verifyLog([raw({ ...base, kind: 'inception', seq: 0, previous: 0, reveal: null })])).toEqual({
+    const { reveals: _r, ...baseNoReveals } = base
+    expect(await verifyLog([raw({ ...baseNoReveals, kind: 'inception', seq: 0, previous: 0 })])).toEqual({
       status: 'invalid',
       at: 0,
       reason: FORM,
@@ -281,13 +287,12 @@ describe('the fields of an entry', () => {
 
   it('refuses an anchor in the first entry', async () => {
     const entry: Entry = {
-      v: 1,
+      v: 2,
       kind: 'inception',
       seq: 0,
       previous: null,
       devices: [laptop.publicKey],
       next: [await commitment(paper.publicKey)],
-      reveal: null,
       retain: [],
       suites: ['ssh-ed25519'],
       anchors: [item('x')],

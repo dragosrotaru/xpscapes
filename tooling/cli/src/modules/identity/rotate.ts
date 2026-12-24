@@ -622,7 +622,7 @@ export const run: Command = async (argv, env) => {
     )
   // The other direction: a key that changed the log is known. A reader refuses it as a device key.
   const revealed = new Set(
-    identity.state.entries.flatMap((item) => (item.entry.reveal === null ? [] : [keyLine(item.entry.reveal)])),
+    identity.state.entries.flatMap((item) => (item.entry.reveals ?? []).map((key) => keyLine(key))),
   )
   if (lines.some((line) => revealed.has(line)))
     throw new Failure(

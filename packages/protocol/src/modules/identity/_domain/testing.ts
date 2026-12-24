@@ -12,7 +12,17 @@ import {
   XPS_SLHDSA_SHAKE_192S,
   XPSCAPES_APPLICATION,
 } from './sshsig.ts'
-import { commitment, encodeEntry, KEYLOG_NAMESPACE, type Anchor, type Entry, type Signed } from './keylog.ts'
+import { compareUtf8 } from '../../canonical/_domain/canonical.ts'
+import {
+  commitment,
+  encodeEntry,
+  KEYLOG_NAMESPACE,
+  KEYLOG_VERSION,
+  type Anchor,
+  type AttestationItem,
+  type Entry,
+  type Signed,
+} from './keylog.ts'
 import { decodeRecord, recordId } from '../../release/_domain/record.ts'
 
 const u32 = (n: number) => {
@@ -109,32 +119,50 @@ function armor(
   return armorSignature(all)
 }
 
-/** The first entry of a test key log, signed by each device. */
-export async function inception(devices: TestKey[], next: TestKey[], suites = ['ssh-ed25519']): Promise<Signed> {
+/** The first entry of a test `v: 2` key log, signed by each device. */
+export async function inception(
+  devices: TestKey[],
+  next: TestKey[],
+  suites = ['ssh-ed25519'],
+  options: {
+    nextThreshold?: number
+    nextRequiredSuites?: string[]
+    attestations?: AttestationItem[]
+  } = {},
+): Promise<Signed> {
+  const sortedDevices = devices.map((d) => d.publicKey).toSorted(compareUtf8)
+  const sortedNext = (await Promise.all(next.map((k) => commitment(k.publicKey)))).toSorted(compareUtf8)
+  const sortedSuites = [...suites].toSorted(compareUtf8)
   const entry: Entry = {
-    v: 1,
+    v: KEYLOG_VERSION,
     kind: 'inception',
     seq: 0,
     previous: null,
-    devices: devices.map((d) => d.publicKey),
-    next: await Promise.all(next.map((k) => commitment(k.publicKey))),
-    reveal: null,
+    devices: sortedDevices,
+    next: sortedNext,
     retain: [],
-    suites,
+    suites: sortedSuites,
+    ...(options.nextThreshold === undefined ? {} : { nextThreshold: options.nextThreshold }),
+    ...(options.nextRequiredSuites === undefined
+      ? {}
+      : { nextRequiredSuites: [...options.nextRequiredSuites].toSorted(compareUtf8) }),
+    ...(options.attestations === undefined
+      ? {}
+      : { attestations: [...options.attestations].toSorted((a, b) => compareUtf8(a.key, b.key)) }),
   }
   const bytes = encodeEntry(entry)
   return { bytes, signatures: devices.map((d) => d.sign(bytes, KEYLOG_NAMESPACE)) }
 }
 
 /**
- * A rotation of a test key log. The rotation key signs, then each device that the entry adds to the devices of
- * `before`, in the order of `devices`. `signer` signs in place of the rotation key; `added` replaces the list of
+ * A rotation of a test `v: 2` key log. Each revealed rotation key signs, then each device that the entry adds
+ * to the devices of `before`. `signer` signs in place of the first rotation key; `added` replaces the list of
  * the added devices that sign.
  */
 export async function rotation(
   before: Signed,
   seq: number,
-  reveal: TestKey,
+  reveal: TestKey | TestKey[],
   devices: TestKey[],
   next: TestKey[],
   options: {
@@ -144,27 +172,47 @@ export async function rotation(
     suites?: string[]
     anchors?: Anchor[]
     added?: TestKey[]
+    nextThreshold?: number
+    nextRequiredSuites?: string[]
+    attestations?: AttestationItem[]
   } = {},
 ): Promise<Signed> {
   const held = (decodeRecord(before.bytes) as unknown as Entry).devices
+  const revealKeys = Array.isArray(reveal) ? reveal : [reveal]
   const added = options.added ?? devices.filter((d) => !held.includes(d.publicKey))
+  const sortedDevices = devices.map((d) => d.publicKey).toSorted(compareUtf8)
+  const sortedNext = (await Promise.all(next.map((k) => commitment(k.publicKey)))).toSorted(compareUtf8)
+  const sortedReveals = revealKeys.map((k) => k.publicKey).toSorted(compareUtf8)
+  const sortedRetain = [...(options.retain ?? [])].toSorted(compareUtf8)
+  const sortedSuites = [...(options.suites ?? ['ssh-ed25519'])].toSorted(compareUtf8)
+  const sortedAnchors =
+    options.anchors === undefined ? undefined : [...options.anchors].toSorted((a, b) => compareUtf8(a.id, b.id))
   const entry: Entry = {
-    v: 1,
+    v: KEYLOG_VERSION,
     kind: 'rotation',
     seq,
     previous: await recordId('keylog1', before.bytes),
-    devices: devices.map((d) => d.publicKey),
-    next: await Promise.all(next.map((k) => commitment(k.publicKey))),
-    reveal: reveal.publicKey,
-    retain: options.retain ?? [],
-    suites: options.suites ?? ['ssh-ed25519'],
-    ...(options.anchors === undefined ? {} : { anchors: options.anchors }),
+    devices: sortedDevices,
+    next: sortedNext,
+    retain: sortedRetain,
+    suites: sortedSuites,
+    reveals: sortedReveals,
+    ...(options.nextThreshold === undefined ? {} : { nextThreshold: options.nextThreshold }),
+    ...(options.nextRequiredSuites === undefined
+      ? {}
+      : { nextRequiredSuites: [...options.nextRequiredSuites].toSorted(compareUtf8) }),
+    ...(options.attestations === undefined
+      ? {}
+      : { attestations: [...options.attestations].toSorted((a, b) => compareUtf8(a.key, b.key)) }),
+    ...(sortedAnchors === undefined ? {} : { anchors: sortedAnchors }),
   }
   const bytes = encodeEntry(entry)
   return {
     bytes,
     signatures: [
-      (options.signer ?? reveal).sign(bytes, KEYLOG_NAMESPACE, options.flags),
+      ...revealKeys.map((k, i) =>
+        (i === 0 && options.signer ? options.signer : k).sign(bytes, KEYLOG_NAMESPACE, options.flags),
+      ),
       ...added.map((d) => d.sign(bytes, KEYLOG_NAMESPACE)),
     ],
   }

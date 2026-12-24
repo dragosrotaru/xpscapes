@@ -622,15 +622,15 @@ describe('a release of a branch with two owners', async () => {
     })
   })
 
-  it('never says verified when the policy needs attested keys', async () => {
+  it('refuses unattested keys when the policy needs attested keys', async () => {
     const attested = { ...policy, requireAttested: true }
     expect(await verifyRelease(bytes, signBoth(bytes), { logs, steps: firstSteps(attested) })).toMatchObject({
-      status: 'cannot-verify',
-      reason: 'This reader cannot check that the keys are attested.',
+      status: 'invalid',
+      reason: '0 of 2 owners approved it.',
     })
     expect(await verifyRelease(bytes, [sign(a, aLaptop, bytes)], { logs, steps: firstSteps(attested) })).toMatchObject({
       status: 'invalid',
-      reason: '1 of 2 owners approved it.',
+      reason: '0 of 2 owners approved it.',
     })
   })
 
@@ -849,8 +849,8 @@ describe('a release of a branch with two owners', async () => {
     // The path through each row up to the count: the attested rule still holds.
     const first = variant({ policy: v2.id, policyVersion: 2, policyRotation: ROTATION })
     expect(await verifyRelease(first, signBoth(first), { logs, steps: walk(v2) })).toMatchObject({
-      status: 'cannot-verify',
-      reason: 'This reader cannot check that the keys are attested.',
+      status: 'invalid',
+      reason: '0 of 2 owners approved it.',
     })
   })
 
@@ -1311,41 +1311,19 @@ describe('a kept release keeps each release before it in its chain', async () =>
     }
   })
 
-  it('counts the retain list of the first removal after the head, when the device comes back and goes again', async () => {
+  it('refuses adding a removed device back while still keeping statements retained at removal', async () => {
     const third = testKey('sk-ed25519')
-    const fourth = testKey('sk-ed25519')
     const second = await rotation(first, 1, paper, [laptop], [spare], { retain: [r[4]!.id], suites })
     const back = await rotation(second, 2, spare, [laptop, device], [third], { retain: [r[0]!.id], suites })
-    const backLog = await verifyLog([first, second, back])
-    if (backLog.status !== 'valid') throw new Error(backLog.reason)
-    const later = { signers: [{ person: owner.person, keylog: backLog.state.head }] }
-    const s = [await follow(r[4]!, later)]
-    for (let i = 0; i < 2; i++) s.push(await follow(s.at(-1)!, later))
-    const gone = await rotation(back, 3, third, [laptop], [fourth], { retain: [s[2]!.id], suites })
-    const result = await verifyLog([first, second, back, gone])
-    if (result.status !== 'valid') throw new Error(result.reason)
-    const state = result.state
-    // Head 0: entry 1 counts. It keeps release 5, so releases 1 to 5 stay, and release 8 of entry 3 counts nothing.
-    expect(await check(r[0]!, state, [...r.slice(1), ...s])).toBe('verified')
-    expect(await check(r[0]!, state)).toBe('invalid')
-    // Head 2: entry 3 counts. It keeps release 8, so releases 6 to 8 stay.
-    expect(await check(s[0]!, state, s.slice(1))).toBe('verified')
-    expect(await check(s[0]!, state)).toBe('invalid')
-    // The retain of entry 2 (which adds the device again) keeps nothing: entry 2 removes nothing.
-    // A forged release under head 2 on a side chain is not kept.
-    const forged = await follow(r[4]!, { ...later, manifest: 'sha256:' + 'd'.repeat(64) })
-    expect(await check(forged, state, s)).toBe('invalid')
-    // When entry 1 keeps nothing, a later removal that keeps a release after them does not keep releases 1 to 5.
-    const bare = await rotation(first, 1, paper, [laptop], [spare], { suites })
-    const bareBack = await rotation(bare, 2, spare, [laptop, device], [third], { suites })
-    const bareLog = await verifyLog([first, bare, bareBack])
-    if (bareLog.status !== 'valid') throw new Error(bareLog.reason)
-    const t = [await follow(r[4]!, { signers: [{ person: owner.person, keylog: bareLog.state.head }] })]
-    const bareGone = await rotation(bareBack, 3, third, [laptop], [fourth], { retain: [t[0]!.id], suites })
-    const bareResult = await verifyLog([first, bare, bareBack, bareGone])
-    if (bareResult.status !== 'valid') throw new Error(bareResult.reason)
-    expect(await check(r[0]!, bareResult.state, [...r.slice(1), ...t])).toBe('invalid')
-    expect(await check(t[0]!, bareResult.state)).toBe('verified')
+    expect(await verifyLog([first, second, back])).toEqual({
+      status: 'invalid',
+      at: 2,
+      reason: 'A device key that an earlier entry removed cannot be added again.',
+    })
+    const verified = await verifyLog([first, second])
+    if (verified.status !== 'valid') throw new Error(verified.reason)
+    expect(await check(r[0]!, verified.state, r.slice(1))).toBe('verified')
+    expect(await check(r[0]!, verified.state)).toBe('invalid')
   })
 
   it('stops at the highest safe whole number, and at a sequence that is no whole number', async () => {

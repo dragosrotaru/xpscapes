@@ -1,13 +1,8 @@
 import { parseIsoMs } from '../../../lib/iso.ts'
 import { keyLine, signerAt, type LogState } from '../../identity/_domain/keylog.ts'
 import { decodeRecord, encodeRecord, hex, recordId, type Value } from './record.ts'
-import {
-  KEY_TYPES,
-  readPublicKey,
-  signatureForm,
-  verifySignature,
-  XPSCAPES_APPLICATION,
-} from '../../identity/_domain/sshsig.ts'
+import { readPublicKey, signatureForm, verifySignature, XPSCAPES_APPLICATION } from '../../identity/_domain/sshsig.ts'
+import { suiteInfo } from '../../identity/_domain/suites.ts'
 import { MAX_POLICY_SUITES } from './policy.ts'
 import { MAX_RELEASE_BYTES, MAX_RELEASE_SIGNATURES } from './release.ts'
 import { sharedKeys, sharedText } from './shared.ts'
@@ -351,7 +346,10 @@ export async function verifyCheckpoint(
     !Array.isArray(required) ||
     required.length > MAX_POLICY_SUITES ||
     new Set(required).size !== required.length ||
-    !required.every((suite) => (KEY_TYPES as readonly string[]).includes(suite))
+    !required.every((suite) => {
+      const info = suiteInfo(suite)
+      return info !== undefined && info.id === suite && info.allowsPolicyRotation === true
+    })
   )
     return refuse(`The required suites are not at most ${MAX_POLICY_SUITES} distinct key types.`)
   const roster = options.roster

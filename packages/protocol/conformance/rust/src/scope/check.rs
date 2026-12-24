@@ -204,27 +204,59 @@ impl<'a> ScopeReader<'a> {
         }
     }
 
+    // A failed grant walk can still leave the root verifiable. Retention
+    // and rechecking must use the same current root, including its exceptions.
+    fn with_holder_root<T>(&self, check: impl FnOnce(&ScopeWalk) -> T) -> Option<T> {
+        match self.walk() {
+            Ok(walk) => Some(check(walk)),
+            Err(_) => super::walk::holder_root(self.input)
+                .ok()
+                .as_ref()
+                .map(check),
+        }
+    }
+
+    /// Recheck a retained head against the current root and merged logs.
+    pub fn reopen_head(
+        &self,
+        bytes: &[u8],
+        signatures: &[ReleaseSignature],
+    ) -> Result<super::HeadCount, &'static str> {
+        self.with_holder_root(|walk| {
+            let top = walk.steps.last().ok_or("Missing root policy.")?;
+            let policy = &top.policy.content;
+            let group = policy
+                .head_signers
+                .as_ref()
+                .ok_or("Missing head signers.")?;
+            let result = super::heads::counted_with_policy(
+                bytes,
+                signatures,
+                self.input.logs,
+                group,
+                policy.forbid_guardians != Some(false),
+            )?;
+            if result.head.root != walk.root {
+                return Err("The retained head belongs to another root.");
+            }
+            Ok(result)
+        })
+        .ok_or("Missing verified root.")?
+    }
+
     /// Decide what to store without treating a disputed root as approval.
     pub fn head_retention(&self, now_ms: i64, holder: super::Holder) -> super::HeadRetention {
         use super::HeadRetention;
         if self.input.pin.is_none() || self.input.heads.len() > super::walk::MAX_HEADS {
             return HeadRetention::Empty;
         }
-        let root;
-        let walk = match self.walk() {
-            Ok(walk) => walk,
-            Err(_) => {
-                let Ok(verified) = super::walk::holder_root(self.input) else {
-                    return HeadRetention::Unchanged;
-                };
-                root = verified;
-                &root
+        self.with_holder_root(|walk| {
+            match super::retention::keep_heads(walk, &self.input, now_ms, holder) {
+                Some((group, kept)) => HeadRetention::Counted(group, kept),
+                None => HeadRetention::Empty,
             }
-        };
-        match super::retention::keep_heads(walk, &self.input, now_ms, holder) {
-            Some((group, kept)) => HeadRetention::Counted(group, kept),
-            None => HeadRetention::Empty,
-        }
+        })
+        .unwrap_or(HeadRetention::Unchanged)
     }
 
     pub fn verify(
@@ -407,6 +439,9 @@ mod tests {
                 person: "b".into(),
                 head: "old".into(),
                 entries: vec![],
+                ever_had_guardians: false,
+                attested_devices: Default::default(),
+                unrecognized_attestations: Default::default(),
             },
         )]);
         let need = |person: &str| Need::Keylog {

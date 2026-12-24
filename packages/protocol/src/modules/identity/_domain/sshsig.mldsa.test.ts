@@ -371,13 +371,12 @@ describe('attacks on the provided check of ML-DSA-44', () => {
     const r = await reader(false)
     const keylog = await import('./keylog.ts')
     const entry = {
-      v: 1,
+      v: 2,
       kind: 'inception',
       seq: 0,
       previous: null,
       devices: [hybrid.publicKey],
       next: [await keylog.commitment(testKey().publicKey)],
-      reveal: null,
       retain: [],
       suites: ['ssh-mldsa44-ed25519'],
     } as const

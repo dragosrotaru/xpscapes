@@ -186,7 +186,7 @@ function toBase64UrlNoPad(bytes: Uint8Array): string {
  * The bytes of a base64 text in its one form: the standard alphabet, `=` padding, unused bits zero. Else nothing.
  * The text is encoded again and compared, so each other spelling of the same bytes is refused.
  */
-function strictBase64(value: string): Uint8Array | undefined {
+export function strictBase64(value: string): Uint8Array | undefined {
   if (value.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(value)) return undefined
   let binary: string
   try {
@@ -737,6 +737,21 @@ function formBlob(armored: string): Uint8Array | undefined {
  */
 export function signatureForm(armored: string): boolean {
   return formBlob(armored) !== undefined
+}
+
+/**
+ * Extracts the outer `namespace` and embedded public `key` blob from a one-form SSHSIG armored signature without
+ * running any cryptographic verification. Returns `undefined` when the signature fails `signatureForm`.
+ */
+export function signatureEnvelope(armored: string): { namespace: string; key: Uint8Array } | undefined {
+  const blob = formBlob(armored)
+  if (blob === undefined) return undefined
+  try {
+    const fields = blobFields(blob)
+    return { namespace: utf8.decode(fields.namespace), key: fields.key }
+  } catch {
+    return undefined
+  }
 }
 
 const refuse = () => new Error(SIGNER_FORM_TEXT)

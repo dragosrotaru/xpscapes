@@ -78,15 +78,15 @@ describe('attacks on the form of an entry', () => {
     return {
       first,
       fields: {
-        v: 1,
+        v: 2,
         kind: 'rotation',
         seq: 1,
         previous: await recordId('keylog1', first.bytes),
         devices: [laptop.publicKey],
         next: [await commitment(spare.publicKey)],
-        reveal: paper.publicKey,
         retain: [] as string[],
         suites: ['ssh-ed25519'],
+        reveals: [paper.publicKey],
       } as Record<string, unknown>,
     }
   }
@@ -137,13 +137,12 @@ describe('attacks on the form of an entry', () => {
 
   it('refuses anchors in a first entry, also signed by its device', async () => {
     const first = {
-      v: 1,
+      v: 2,
       kind: 'inception',
       seq: 0,
       previous: null,
       devices: [laptop.publicKey],
       next: [await commitment(paper.publicKey)],
-      reveal: null,
       retain: [],
       suites: ['ssh-ed25519'],
     }
@@ -195,7 +194,7 @@ describe('attacks on the form of an entry', () => {
         at: 1,
         reason: FORM,
       })
-    for (const name of ['previous', 'reveal', 'retain', 'suites', 'devices', 'next', 'seq']) {
+    for (const name of ['previous', 'retain', 'suites', 'devices', 'next', 'seq']) {
       const { [name]: _, ...rest } = fields
       expect(await verifyLog([first, signedRaw({ ...rest, anchors: [item('x')] }, paper)]), name).toEqual({
         status: 'invalid',
@@ -207,28 +206,29 @@ describe('attacks on the form of an entry', () => {
 
   it('refuses a previous or reveal that is not null or a string, in a first and a later entry', async () => {
     const { first, fields } = await base()
-    for (const value of [0, 1, true, false, [], [paper.publicKey], { key: paper.publicKey }]) {
-      for (const name of ['previous', 'reveal'])
+    for (const value of [0, 1, true, false, [], paper.publicKey, { key: paper.publicKey }]) {
+      for (const name of ['previous', 'reveals'])
         expect(await verifyLog([first, signedRaw({ ...fields, [name]: value }, paper)]), name).toEqual({
           status: 'invalid',
           at: 1,
           reason: FORM,
         })
       expect(
-        await verifyLog([signedRaw({ ...fields, kind: 'inception', seq: 0, previous: null, reveal: value })]),
+        await verifyLog([signedRaw({ ...fields, kind: 'inception', seq: 0, previous: null, reveals: value })]),
       ).toEqual({ status: 'invalid', at: 0, reason: FORM })
     }
   })
 
   it('refuses a reveal or a device that is a string but not a key, and never throws', async () => {
     const { first, fields } = await base()
+    const { reveals: _r, ...baseNoReveals } = fields
     for (const junk of ['', 'x', 'ssh-ed25519', 'ssh-ed25519 !!!', 'ssh-ed25519 AAAA', 'sk-ssh-ed25519@openssh.com']) {
-      const later = await verifyLog([first, signedRaw({ ...fields, reveal: junk }, paper)])
+      const later = await verifyLog([first, signedRaw({ ...fields, reveals: [junk] }, paper)])
       expect(later, JSON.stringify(junk)).toMatchObject({ status: 'invalid', at: 1 })
       const devices = await verifyLog([first, signedRaw({ ...fields, devices: [laptop.publicKey, junk] }, paper)])
       expect(devices, JSON.stringify(junk)).toMatchObject({ status: 'invalid', at: 1 })
       const inceptionDevice = await verifyLog([
-        signedRaw({ ...fields, kind: 'inception', seq: 0, previous: null, reveal: null, devices: [junk] }),
+        signedRaw({ ...baseNoReveals, kind: 'inception', seq: 0, previous: null, devices: [junk] }),
       ])
       expect(inceptionDevice, JSON.stringify(junk)).toMatchObject({ status: 'invalid', at: 0 })
     }
@@ -568,15 +568,15 @@ describe('entries of today', () => {
     const paper = testKey('sk-ed25519')
     const first = await inception([laptop], [paper])
     const entry: Entry = {
-      v: 1,
+      v: 2,
       kind: 'rotation',
       seq: 1,
       previous: await recordId('keylog1', first.bytes),
       devices: [laptop.publicKey],
       next: [await commitment(paper.publicKey)],
-      reveal: paper.publicKey,
       retain: [stmt('a')],
       suites: ['ssh-ed25519'],
+      reveals: [paper.publicKey],
     }
     const bytes = encodeEntry(entry)
     expect(bytes).toEqual(encodeRecord(entry as never))

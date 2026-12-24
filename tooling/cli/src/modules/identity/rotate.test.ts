@@ -395,7 +395,7 @@ describe('the proof of each added device', () => {
     expect(touches()).toEqual({ spare: 1, e: 1 })
   })
 
-  it('asks the recovery key alone when the change only removes a device, and a device that comes back signs again', async () => {
+  it('asks the recovery key alone when the change only removes a device, and refuses a removed device that tries to come back', async () => {
     // A person with a backup device `b`. The outer `afterEach` removes this test folder.
     t.cleanup()
     t = testEnv()
@@ -408,11 +408,9 @@ describe('the proof of each added device', () => {
     expect(await run(t.dir, ...remove, '--keep-nothing')).toBe(0)
     expect(touches()).toEqual({ paper: 1 })
     expect((await last()).log.at(-1)!.signatures).toHaveLength(1)
-    // The removed backup `b` is added again: it proves again that the person holds it.
+    // A removed device cannot be added back (revoked-device permanence).
     const back = ['rotate', '--with', spare.path, '--key', key('a'), '--backup', key('b'), ...more]
-    expect(await run(t.dir, ...back, '--recovery', third.path + '.pub')).toBe(0)
-    expect(touches()).toEqual({ spare: 1, b: 1 })
-    expect((await last()).log.at(-1)!.signatures).toHaveLength(2)
+    expect(await run(t.dir, ...back, '--recovery', third.path + '.pub')).toBe(1)
   })
 
   it('refuses an added device with only its public key before any key signs, and writes nothing', async () => {

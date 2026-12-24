@@ -139,7 +139,7 @@ describe('readPolicy with the shared rules', () => {
       [{ requireAttested: false }, 'requireAttested is true or absent. Absent means false.'],
       [{ requireSourceTree: false }, 'requireSourceTree is true or absent. Absent means false.'],
       [{ forbidGuardians: true }, 'forbidGuardians is false or absent. Absent means true.'],
-      [{ requiredSuites: ['ssh-ed25519', 'ssh-ed25519'] }, 'The required suites are not at most 4 distinct key types.'],
+      [{ requiredSuites: ['ssh-ed25519', 'ssh-ed25519'] }, 'The required suites are not at most 6 distinct key types.'],
       [{ headSigners: { owners: [A], threshold: 1 } }, 'headSigners: an owner cannot sign heads'],
       [{ headSigners: { owners: [], threshold: 1 } }, 'The head signers are not 1 to 16 distinct key log IDs.'],
     ]

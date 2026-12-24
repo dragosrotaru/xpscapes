@@ -18,15 +18,15 @@ describe('anchorEntry', () => {
     const { A, X, head, reveal } = await world()
     const entry = await anchorEntry(head, reveal.publicKey, [{ id: X.id, slot: X.slot }])
     expect(entry).toEqual({
-      v: 1,
+      v: 2,
       kind: 'rotation',
       seq: 1,
       previous: head.id,
       devices: head.entry.devices,
       next: head.entry.next,
-      reveal: reveal.publicKey,
       retain: [],
       suites: head.entry.suites,
+      reveals: [reveal.publicKey],
       anchors: [{ id: X.id, slot: X.slot }],
     })
     const bytes = encodeEntry(entry)

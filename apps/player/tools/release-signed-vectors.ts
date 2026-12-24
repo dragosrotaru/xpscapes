@@ -553,13 +553,13 @@ const cases: Case[] = [
   {
     name: 'a policy requires attested keys',
     about:
-      'The count reaches the threshold, but this reader cannot check an attestation, so the answer is cannot-verify.',
+      'The policy requires attested hardware keys (`custodyTier === 3`), and the owner signed with an unattested key.',
     policy: 'a, attested keys',
     logs: ['a'],
     signers: [['a', 0]],
     signatures: [{ by: 'a device', as: 'a' }],
-    status: 'cannot-verify',
-    reason: 'This reader cannot check that the keys are attested.',
+    status: 'invalid',
+    reason: '0 of 1 owners approved it.',
   },
   {
     name: 'a policy requires a source tree, and the release has none',
@@ -782,10 +782,9 @@ const cases: Case[] = [
       { by: 'x own', as: 'x' },
       { by: 'y own', as: 'y' },
     ],
-    status: 'cannot-verify',
-    reason: 'This reader cannot check that the keys are attested.',
+    status: 'invalid',
+    reason: '0 of 2 owners approved it.',
     shared: [['shared', ['x', 'y']]],
-    onlyWarnings: true,
   },
   {
     name: 'three owners sign with one shared key',

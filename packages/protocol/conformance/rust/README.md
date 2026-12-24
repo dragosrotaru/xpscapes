@@ -97,15 +97,23 @@ The signature examples include files that must fail the format check. The reader
 
 ## How the reader checks devices
 
-When Jane adds a phone, her recovery key and the phone both sign the same change to her key history. Removing a lost phone needs only the recovery signature. If she adds that phone back later, it must sign the new change. Recovery keys and device keys stay separate throughout the history.
+Each person keeps a signed list of changes to their keys. Version 2 records a list of recovery keys in `reveals` on a rotation. The first entry omits that field. The reader rejects older entry formats and guardian recovery records. The ID prefix stays `keylog1:` because the way the reader computes an ID has stayed the same.
 
-A key history can hold up to 128 entries. Each signature can use up to 32,768 UTF-16 code units. Each entry can hold up to 65,536 bytes, 16 different device keys, 16 commitments to possible next recovery keys and 16 signatures. Listing the same device twice invalidates the entry. The recovery signature uses one of the 16 places, so one change can add at most 15 devices.
+Suppose Jane wants two of her three recovery keys to approve any change. She saves a hash of each public key in `next` and sets `nextThreshold` to 2. She can also list the kinds of recovery keys she requires in `nextRequiredSuites`. When Jane adds a phone, she reveals two of the keys she committed to. Both recovery keys and the phone sign the same change. The reader checks the recovery requirements that were already in force before the change.
+
+If Jane loses the phone, her recovery keys can remove it. Nobody can add the removed device key again. If she gets the phone back, she needs a fresh key. A recovery key cannot serve as a device key.
+
+The reader accepts up to 128 entries of 65,536 bytes each. An entry can name 16 devices and 16 commitments to future recovery keys. The first entry needs a signature from each device. A rotation can have up to 32 signatures. Each revealed recovery key and each new device signs once. The reader counts the length of each signature the same way JavaScript does, in UTF-16 code units. It rejects a signature longer than 32,768 units and a set of signatures longer than 1,048,576 units before decoding an entry.
+
+An entry can use a browser passkey for everyday access. It cannot mix passkeys with hardware keys or use a passkey to recover an account or approve a record. After a person switches to hardware keys, their history cannot go back to passkeys.
 
 A release names each signer once. First the reader checks that each eligible signer supplied every required kind of signature. It then finds device keys that signed for more than one of those people. It sets those keys aside and checks which people still meet all the requirements. An extra signature can reveal a shared key even when its owner did not need that kind of signature. A second, independent key can still count. New owners joining a policy follow the same rule.
 
 If a named owner’s key history is missing, the reader can still check signatures against the public keys supplied with the release. Those signatures never add an approval. If a device also signed for that owner, the reader sets it aside until the missing history arrives. It reports confirmed sharing only when it can check both histories.
 
-The reader accepts one encoding for each key. Device and recovery key lines cannot include comments. The reader rejects Ed25519 points of small order, including in hybrid keys. P-256 hardware keys must use uncompressed points. Key log version 1 accepts only the original four suites. Its only hybrid suite is `ssh-mldsa44-ed25519`. A different spelling of the same key could otherwise count twice.
+The reader accepts one encoding for each key. Device and recovery key lines cannot include comments. The reader rejects Ed25519 points of small order, including in hybrid keys. P-256 hardware keys must use uncompressed points. A different spelling of the same key could otherwise count twice.
+
+When a policy requires hardware attestation, at least one of the owner’s independent signatures must come from a device with verified enrollment. An unknown issuer can leave the reader without enough evidence to decide. The default policy excludes people with guardian recovery anywhere in their history. A policy can explicitly allow that history, although this reader cannot accept guardian recovery records yet.
 
 The ownership examples include key histories that must fail. The checker compares the exact reason in each example, so an unrelated error cannot pass a refusal test.
 
@@ -120,6 +128,8 @@ For a browser signature, pass the allowed relying party IDs to `verify_signature
 ### How the reader checks a hardware key
 
 When you enroll a hardware key, the device can sign a statement about the key it created. This is an _attestation_. The reader compares the enrolled key with the one in that statement. It checks the application name and ties the enrollment to the previous entry in the key history. The caller must say whether the device signed the raw challenge or its SHA-256 digest. The reader never retries the other mode.
+
+Use `verify_log_with_options` to supply permitted browser sites and an enrollment policy. The default accepts no browser sites. Without an enrollment policy the reader reports that it cannot check a history containing attestations.
 
 The caller also supplies the root certificates it trusts. The reader checks each signature in the certificate chain and the device signature. It reports three different outcomes for the shared examples.
 

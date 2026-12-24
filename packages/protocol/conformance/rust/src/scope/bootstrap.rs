@@ -91,7 +91,9 @@ pub fn load_bootstrap(bytes: &[u8]) -> Result<Bootstrap, &'static str> {
         .collect::<Result<Vec<_>, _>>()?;
     for (entry, person) in signed.into_iter().zip(expected) {
         let log = verify_log(&[entry]).map_err(|_| ROOT_LOGS)?;
-        if log.person != *person {
+        if log.person != *person
+            || (content.forbid_guardians != Some(false) && log.has_guardian_history())
+        {
             return Err(ROOT_LOGS);
         }
         logs.push(log);

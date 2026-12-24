@@ -836,7 +836,13 @@ async function checkpointRows(r: Reader, cp: ScopeCheckpoint): Promise<ScopeChec
       }
       // Short of approval: newer key logs can help only when the owners with no item can reach the threshold.
       const step = walk.rootSteps[record.rootVersion - 1]!
-      const { count, missing } = await scopeApproval(grant, record, step.policy.owners, walk.input.logs)
+      const { count, missing } = await scopeApproval(
+        grant,
+        record,
+        step.policy.owners,
+        walk.input.logs,
+        step.policy.forbidGuardians !== false,
+      )
       const threshold = step.policy.threshold
       if (count < threshold && count + missing.length >= threshold)
         return cannot('D-NONE', checkpointGrantKeylogText(grant, missing.toSorted(compareUtf8)), keylogNeeds(missing))
@@ -997,7 +1003,13 @@ async function uncovered(r: Reader, sequence: number): Promise<ScopeCheck> {
     for (const [id, record] of walk.records) {
       if (record.rootVersion > top.version) more.push({ kind: 'change', version: top.version + 1 })
       if (record.rootVersion !== top.version || record.previous !== tip) continue
-      const { count, missing } = await scopeApproval(id, record, top.policy.owners, walk.input.logs)
+      const { count, missing } = await scopeApproval(
+        id,
+        record,
+        top.policy.owners,
+        walk.input.logs,
+        top.policy.forbidGuardians !== false,
+      )
       if (count < top.policy.threshold) more.push(...keylogNeeds(missing))
     }
     return cannot('D-NONE', noGrantText(project, branch, walk.root), [
@@ -1104,7 +1116,7 @@ async function liveChecks(
   // The alarm of the root, then the alarm of the scope.
   const top = walk.rootSteps.at(-1)!
   const alarm = (slot: string) => {
-    const { counts } = firstItems(top.policy.owners, logs, slot)
+    const { counts } = firstItems(top.policy.owners, logs, slot, top.policy.forbidGuardians !== false)
     return [...counts]
       .filter(([id, count]) => count >= top.policy.threshold && !r.holds(id))
       .map(([id]) => id)
@@ -1133,7 +1145,14 @@ async function liveChecks(
   const far = at + SCOPE_LIMITS.headLifeMs + SCOPE_LIMITS.skewMs
   const info: HeadInfo[] = []
   for (const head of walk.heads) {
-    const count = await countedSigners(head.head, head.signatures, logs, signers)
+    const count = await countedSigners(
+      head.head,
+      head.signatures,
+      logs,
+      signers,
+      undefined,
+      top.policy.forbidGuardians !== false,
+    )
     const threshold = signers !== undefined && count.counted.length >= signers.threshold
     const lists = head.head.scopes.some((item) => item.project === project && item.branch === branch)
     const ends = Date.parse(head.head.expires)

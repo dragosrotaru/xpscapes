@@ -55,15 +55,14 @@ async function saveTestIdentity(withHybrid: boolean): Promise<{ person: string; 
   }
   const lines = devices.map((device) => device.publicKey)
   const entry: Entry = {
-    v: 1,
+    v: 2,
     kind: 'inception',
     seq: 0,
     previous: null,
-    devices: lines,
+    devices: [...lines].toSorted(),
     next: [await commitment(testKey().publicKey)],
-    reveal: null,
     retain: [],
-    suites: [...new Set(lines.map((line) => line.slice(0, line.indexOf(' '))))],
+    suites: [...new Set(lines.map((line) => line.slice(0, line.indexOf(' '))))].toSorted(),
   }
   const bytes = encodeEntry(entry)
   const log = [{ bytes, signatures: await Promise.all(devices.map((device) => device.sign(bytes, KEYLOG_NAMESPACE))) }]

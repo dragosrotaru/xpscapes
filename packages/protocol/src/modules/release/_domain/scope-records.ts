@@ -14,6 +14,7 @@
  */
 import { compareUtf8 } from '../../canonical/_domain/canonical.ts'
 import {
+  hasGuardianHistory,
   keyLine,
   MAX_ENTRY_SIGNATURES,
   MAX_SIGNATURE_TEXT,
@@ -666,6 +667,7 @@ export async function loadBootstrap(bytes: Uint8Array): Promise<LoadedBootstrap>
   for (let i = 0; i < entries.length; i++) {
     const result = await verifyLog([entries[i]!])
     if (result.status !== 'valid' || result.state.person !== wanted[i]) throw new Error(ROOT_FILE_LOGS)
+    if (first.forbidGuardians !== false && hasGuardianHistory(result.state)) throw new Error(ROOT_FILE_LOGS)
     logs.push(result.state)
   }
   const policy = await readOwnerPolicy({ ...content(first), id: await policyId(first) })

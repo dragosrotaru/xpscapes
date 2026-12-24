@@ -149,8 +149,8 @@ describe('the list carryDelegations of a change of owners', SLOW, async () => {
 
 describe('the slot of a record holds its chain', SLOW, async () => {
   const { A, C, s1, X } = await transfer()
-  const other = firstStep(await firstPolicy([A], 1, { requireAttested: true }))
-  const Y = await change({ before: other, owners: [C], threshold: 1, from: 13, extra: { requireAttested: true } })
+  const other = firstStep(await firstPolicy([A], 1, { forbidGuardians: false }))
+  const Y = await change({ before: other, owners: [C], threshold: 1, from: 13, extra: { forbidGuardians: false } })
 
   it('gives two first policies of one branch two slots at the same place', async () => {
     expect(Y.record.chain).not.toBe(X.record.chain)
@@ -182,14 +182,14 @@ describe('the slot of a record holds its chain', SLOW, async () => {
     const member = await Person.make('M')
     const joinerNew = await Person.make('N')
     const joinerOld = await Person.make('O')
-    const oldFirst = firstStep(await firstPolicy([member], 1, { requireAttested: true }))
+    const oldFirst = firstStep(await firstPolicy([member], 1, { forbidGuardians: false }))
     const newFirst = firstStep(await firstPolicy([member], 1))
     const old = await change({
       before: oldFirst,
       owners: [joinerOld],
       threshold: 1,
       from: 3,
-      extra: { requireAttested: true },
+      extra: { forbidGuardians: false },
     })
     const fresh = await change({ before: newFirst, owners: [joinerNew], threshold: 1, from: 3 })
     expect(old.slot).not.toBe(fresh.slot)

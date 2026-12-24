@@ -5,7 +5,7 @@
  * All functions here are pure: no clock, no I/O.
  */
 import { compareUtf8 } from '../../canonical/_domain/canonical.ts'
-import type { LogState } from '../../identity/_domain/keylog.ts'
+import { hasGuardianHistory, type LogState } from '../../identity/_domain/keylog.ts'
 import { recordId } from './record.ts'
 import {
   approvedBy,
@@ -86,12 +86,19 @@ export const keylogNeeds = (persons: Iterable<string>): Need[] =>
  * an item in the slot counts only when it holds exactly one such item), with the count of each, and the owners with
  * no item in the slot (or whose log the reader lacks).
  */
-export function firstItems(owners: readonly string[], logs: ReadonlyMap<string, LogState>, slot: string) {
+export function firstItems(
+  owners: readonly string[],
+  logs: ReadonlyMap<string, LogState>,
+  slot: string,
+  forbidGuardians = true,
+) {
   const counts = new Map<string, number>()
   const none: string[] = []
   for (const owner of new Set(owners)) {
+    const log = logs.get(owner)
+    if (log && forbidGuardians && hasGuardianHistory(log)) continue
     let first: { id: string }[] | undefined
-    for (const { entry } of logs.get(owner)?.entries ?? []) {
+    for (const { entry } of log?.entries ?? []) {
       const items = (entry.anchors ?? []).filter((item) => item.slot === slot)
       if (items.length) {
         first = items
@@ -159,7 +166,7 @@ export async function rootPartOutcome(
     // The next change of the root, a key log of each top owner with no item in its slot, and the pending needs
     // of the root walk that name none of those owners (the key log of a new owner whose join it cannot check).
     const slot = await nextChangeSlot(ctx.root.project, ctx.root.branch, ctx.root.chain, top)
-    const { none } = firstItems(top.policy.owners, ctx.logs, slot)
+    const { none } = firstItems(top.policy.owners, ctx.logs, slot, top.policy.forbidGuardians !== false)
     const pending = ctx.rootPending.filter((need) => need.kind !== 'keylog' || !none.includes(need.person))
     return unmetOutcome(
       headMissingText('root', rootTop),
@@ -206,7 +213,13 @@ export async function tipPartOutcome(
   if (!(await chainAllows(first, prefix, walk.records))) return noFetch()
   // Approved, where the chain holds another record that the reader chose by `follow`: a conflict.
   const mine = chain[prefix.length]
-  const { count, missing } = await scopeApproval(firstId, first, top.policy.owners, walk.input.logs)
+  const { count, missing } = await scopeApproval(
+    firstId,
+    first,
+    top.policy.owners,
+    walk.input.logs,
+    top.policy.forbidGuardians !== false,
+  )
   const approved = count >= top.policy.threshold
   if (approved && mine !== undefined && walk.input.follow.includes(mine)) {
     const ids = [mine, firstId].toSorted(compareUtf8)

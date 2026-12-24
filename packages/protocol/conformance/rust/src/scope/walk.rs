@@ -185,7 +185,16 @@ fn root_steps(input: &ScopeInput<'_>, pin: &Bootstrap) -> Result<(Vec<Step>, Vec
 
 /// The first entry that mentions this position settles the owner's choice.
 /// Two items in that entry mean no approval, even if a later entry picks one.
-pub(super) fn first_choice<'a>(log: &'a LogState, slot: &str) -> Option<Option<&'a str>> {
+/// A forbidden guardian history is also a settled non-vote. A newer log
+/// cannot remove that history, so asking for another copy would not help.
+pub(super) fn first_choice<'a>(
+    log: &'a LogState,
+    slot: &str,
+    policy: &OwnerPolicy,
+) -> Option<Option<&'a str>> {
+    if policy.content.forbid_guardians != Some(false) && log.has_guardian_history() {
+        return Some(None);
+    }
     for entry in &log.entries {
         let mut items = entry
             .entry
@@ -222,7 +231,7 @@ pub(super) fn approvals(
     let mut votes = Votes::default();
     for person in &policy.content.owners {
         let log = logs.get(person).filter(|log| log.person == *person);
-        match log.and_then(|l| first_choice(l, &slot)) {
+        match log.and_then(|l| first_choice(l, &slot, policy)) {
             Some(Some(id)) if id == record.id => votes.count += 1,
             None => votes.missing.push(Need::Keylog {
                 person: person.clone(),

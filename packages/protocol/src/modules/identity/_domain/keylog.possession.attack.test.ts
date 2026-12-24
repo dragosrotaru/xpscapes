@@ -1,16 +1,18 @@
 import { describe, expect, it } from 'vitest'
+import { compareUtf8 } from '../../canonical/_domain/canonical.ts'
 import {
   commitment,
   compareLogs,
   keyLine,
   encodeEntry,
   KEYLOG_NAMESPACE,
+  KEYLOG_VERSION,
   MAX_ENTRY_BYTES,
   MAX_ENTRY_DEVICES,
   MAX_ENTRY_NEXT,
   MAX_ENTRY_SIGNATURES,
+  MAX_ROTATION_SIGNATURES,
   mergeLogs,
-  signerAt,
   verifyLog,
   type Anchor,
   type Entry,
@@ -38,11 +40,11 @@ import { hybridKey, inception, rotation, testKey, type TestKey } from './testing
 
 const MISSING = 'A signature of the entry is missing or bad.'
 const COUNT = 'The entry has the wrong number of signatures.'
-const TWICE = 'An entry names one device key twice.'
+const TWICE = 'The entry does not have the fields of a key log entry.'
 const TOO_LARGE = 'An entry of the key log is too large.'
 const TOO_MANY_DEVICES = 'An entry names more than 16 device keys.'
 const TOO_MANY_NEXT = 'An entry names more than 16 next rotation keys.'
-const TOO_MANY_SIGNATURES = 'An entry has more than 16 signatures.'
+const TOO_MANY_SIGNATURES = 'An entry has more than 112 signatures.'
 const NOT_A_LINE = 'A device key must be a .pub line with no comment.'
 
 type Fields = { devices: string[]; next: string[]; retain?: string[]; suites?: string[]; anchors?: Anchor[] }
@@ -50,16 +52,18 @@ type Fields = { devices: string[]; next: string[]; retain?: string[]; suites?: s
 /** The bytes of a rotation entry after `before`, with keys given as lines. */
 async function rotationBytes(before: Signed, seq: number, reveal: string, fields: Fields): Promise<Uint8Array> {
   const entry: Entry = {
-    v: 1,
+    v: KEYLOG_VERSION,
     kind: 'rotation',
     seq,
     previous: await recordId('keylog1', before.bytes),
-    devices: fields.devices,
-    next: fields.next,
-    reveal,
-    retain: fields.retain ?? [],
-    suites: fields.suites ?? ['ssh-ed25519'],
-    ...(fields.anchors === undefined ? {} : { anchors: fields.anchors }),
+    devices: [...fields.devices].toSorted(compareUtf8),
+    next: [...fields.next].toSorted(compareUtf8),
+    retain: [...(fields.retain ?? [])].toSorted(compareUtf8),
+    suites: [...(fields.suites ?? ['ssh-ed25519'])].toSorted(compareUtf8),
+    reveals: [reveal],
+    ...(fields.anchors === undefined
+      ? {}
+      : { anchors: [...fields.anchors].toSorted((a, b) => compareUtf8(a.id, b.id)) }),
   }
   return encodeEntry(entry)
 }
@@ -67,15 +71,14 @@ async function rotationBytes(before: Signed, seq: number, reveal: string, fields
 /** The bytes of a first entry with keys given as lines. */
 function inceptionBytes(devices: string[], next: string[], suites = ['ssh-ed25519']): Uint8Array {
   return encodeEntry({
-    v: 1,
+    v: KEYLOG_VERSION,
     kind: 'inception',
     seq: 0,
     previous: null,
-    devices,
-    next,
-    reveal: null,
+    devices: [...devices].toSorted(compareUtf8),
+    next: [...next].toSorted(compareUtf8),
     retain: [],
-    suites,
+    suites: [...suites].toSorted(compareUtf8),
   })
 }
 
@@ -110,7 +113,7 @@ describe('a device signature that is not for this entry of this log', () => {
     expect(await verifyLog([first, second, { bytes, signatures: [...sign(bytes, spare), replay] }])).toEqual({
       status: 'invalid',
       at: 2,
-      reason: MISSING,
+      reason: 'A device key that an earlier entry removed cannot be added again.',
     })
   })
 
@@ -129,7 +132,7 @@ describe('a device signature that is not for this entry of this log', () => {
     expect(await verifyLog([mine, { bytes, signatures }])).toMatchObject({ status: 'invalid', at: 1, reason: MISSING })
   })
 
-  it('refuses a device that one entry removes and the next adds again, with the old signature replayed', async () => {
+  it('refuses a device that one entry removes and the next tries to add again', async () => {
     const first = await inception([laptop, phone], [paper])
     const removed = await rotation(first, 1, paper, [laptop], [spare])
     const bytes = await rotationBytes(removed, 2, spare.publicKey, {
@@ -140,9 +143,13 @@ describe('a device signature that is not for this entry of this log', () => {
       expect(await verifyLog([first, removed, { bytes, signatures: [...sign(bytes, spare), old] }])).toEqual({
         status: 'invalid',
         at: 2,
-        reason: MISSING,
+        reason: 'A device key that an earlier entry removed cannot be added again.',
       })
-    expect((await verifyLog([first, removed, { bytes, signatures: sign(bytes, spare, phone) }])).status).toBe('valid')
+    expect(await verifyLog([first, removed, { bytes, signatures: sign(bytes, spare, phone) }])).toEqual({
+      status: 'invalid',
+      at: 2,
+      reason: 'A device key that an earlier entry removed cannot be added again.',
+    })
   })
 
   it('refuses the signature of the rotation key in the place of the device, in each order', async () => {
@@ -271,7 +278,7 @@ describe('a key in another spelling', () => {
     })
     expect(await verifyLog([first, { bytes, signatures: sign(bytes, paper, laptop) }])).toMatchObject({
       status: 'invalid',
-      reason: MISSING,
+      reason: 'The suite ssh-ed25519-cert-v01@openssh.com is not known.',
     })
   })
 })
@@ -498,7 +505,9 @@ describe('the limits of an entry come before any hash or signature', () => {
   const spare = testKey('sk-ed25519')
 
   it('names the limits', () => {
-    expect([MAX_ENTRY_BYTES, MAX_ENTRY_DEVICES, MAX_ENTRY_SIGNATURES, MAX_ENTRY_NEXT]).toEqual([65536, 16, 16, 16])
+    expect([MAX_ENTRY_BYTES, MAX_ENTRY_DEVICES, MAX_ENTRY_SIGNATURES, MAX_ROTATION_SIGNATURES, MAX_ENTRY_NEXT]).toEqual(
+      [65536, 16, 112, 32, 16],
+    )
   })
 
   it('accepts a first entry of 16 devices and refuses one of 17', async () => {
@@ -511,15 +520,15 @@ describe('the limits of an entry come before any hash or signature', () => {
       at: 0,
       reason: TOO_MANY_DEVICES,
     })
-    // With a signature of each of the 17 devices, step 2 (the number of signatures) comes first.
+    // With 17 signatures (below MAX_ENTRY_SIGNATURES=112), step 6 (MAX_ENTRY_DEVICES=16) catches it.
     expect(await verifyLog([{ bytes: at17, signatures: sign(at17, ...keys) }])).toEqual({
       status: 'invalid',
       at: 0,
-      reason: TOO_MANY_SIGNATURES,
+      reason: TOO_MANY_DEVICES,
     })
   })
 
-  it('accepts a rotation that adds 15 devices (16 signatures) and refuses one that adds 16 (17 signatures)', async () => {
+  it('accepts a rotation that adds 15 or 16 devices (within MAX_ROTATION_SIGNATURES=32)', async () => {
     const laptop = testKey()
     const keys = Array.from({ length: 16 }, () => testKey())
     const first = await inception([laptop], [paper])
@@ -535,17 +544,13 @@ describe('the limits of an entry come before any hash or signature', () => {
       await verifyLog([first, { bytes: add15, signatures: sign(add15, paper, ...keys.slice(0, 14)) }]),
     ).toMatchObject({ reason: COUNT })
     const add16 = await rotationBytes(first, 1, paper.publicKey, { devices: lines(...keys), next: await commit(spare) })
-    expect(await verifyLog([first, { bytes: add16, signatures: sign(add16, paper, ...keys) }])).toEqual({
-      status: 'invalid',
-      at: 1,
-      reason: TOO_MANY_SIGNATURES,
-    })
+    expect((await verifyLog([first, { bytes: add16, signatures: sign(add16, paper, ...keys) }])).status).toBe('valid')
   })
 
-  it('refuses 17 signatures before it checks one, also junk ones', async () => {
+  it('refuses 113 signatures before it checks one, also junk ones', async () => {
     const laptop = testKey()
     const bytes = inceptionBytes(lines(laptop), await commit(paper))
-    const signatures = [...sign(bytes, laptop), ...Array.from({ length: 16 }, () => 'junk')]
+    const signatures = [...sign(bytes, laptop), ...Array.from({ length: 112 }, () => 'junk')]
     expect(await verifyLog([{ bytes, signatures }])).toEqual({ status: 'invalid', at: 0, reason: TOO_MANY_SIGNATURES })
   })
 
@@ -660,19 +665,16 @@ describe('signerAt, compareLogs and mergeLogs on logs with added devices', () =>
   const spare = testKey('sk-ed25519')
   const later = testKey('sk-ed25519')
 
-  it('keeps a statement of a device that was removed and added again only when the removal kept it', async () => {
+  it('refuses re-adding a device that an earlier entry removed', async () => {
     const first = await inception([laptop, phone], [paper])
     const removed = await rotation(first, 1, paper, [laptop], [spare], { retain: [stmt('a')] })
     const again = await rotation(removed, 2, spare, [laptop, phone], [later])
     expect(again.signatures).toHaveLength(2)
-    const state = await stateOf(first, removed, again)
-    const [h0, h1, h2] = state.entries.map((e) => e.id)
-    expect(signerAt(state, h0!, phone.publicKey, stmt('a'))).toEqual({ status: 'valid', at: 0 })
-    expect(signerAt(state, h0!, phone.publicKey, stmt('b'))).toMatchObject({ status: 'invalid' })
-    expect(signerAt(state, h1!, phone.publicKey, stmt('b'))).toMatchObject({ status: 'invalid' })
-    expect(signerAt(state, h2!, phone.publicKey, stmt('b'))).toEqual({ status: 'valid', at: 2 })
-    // Another spelling of the key line finds the same device.
-    expect(signerAt(state, h2!, phone.publicKey + ' phone', stmt('b'))).toEqual({ status: 'valid', at: 2 })
+    expect(await verifyLog([first, removed, again])).toEqual({
+      status: 'invalid',
+      at: 2,
+      reason: 'A device key that an earlier entry removed cannot be added again.',
+    })
   })
 
   it('compares and merges two forks that add different devices', async () => {
@@ -695,12 +697,12 @@ describe('signerAt, compareLogs and mergeLogs on logs with added devices', () =>
     expect(await verifyLog([first, unsigned])).toMatchObject({ status: 'invalid', reason: COUNT })
   })
 
-  it('makes the helper keep the order [reveal, added devices in the order of the entry]', async () => {
+  it('makes the helper sort devices by UTF-8 and keep [reveal, added devices]', async () => {
     const first = await inception([laptop], [paper])
     const tablet = testKey()
     const second = await rotation(first, 1, paper, [tablet, laptop, phone], [spare])
     const entry = decodeRecord(second.bytes) as unknown as Entry
-    expect(entry.devices).toEqual(lines(tablet, laptop, phone))
+    expect(entry.devices).toEqual(lines(tablet, laptop, phone).toSorted(compareUtf8))
     expect(second.signatures).toEqual(sign(second.bytes, paper, tablet, phone))
   })
 })
@@ -714,15 +716,15 @@ const field = (b: Uint8Array | string) => {
 /** Entry 1 of a log with the text `reveal` in place of the line of the rotation key, signed by that key. */
 const withReveal = async (first: Signed, rotationKey: TestKey, device: TestKey, reveal: string) => {
   const entry: Entry = {
-    v: 1,
+    v: KEYLOG_VERSION,
     kind: 'rotation',
     seq: 1,
     previous: await recordId('keylog1', first.bytes),
     devices: [device.publicKey],
     next: [await commitment(testKey('ed25519', 'reveal spelling next').publicKey)],
-    reveal,
     retain: [],
     suites: ['ssh-ed25519'],
+    reveals: [reveal],
   }
   const bytes = encodeEntry(entry)
   return verifyLog([first, { bytes, signatures: [rotationKey.sign(bytes, KEYLOG_NAMESPACE)] }])
@@ -769,13 +771,12 @@ describe('one spelling of the rotation key, and no key that any person can sign 
     const device = 'ssh-ed25519 ' + btoa(String.fromCharCode(...blob))
     const paper = testKey('sk-ed25519', 'small order paper')
     const bytes = encodeEntry({
-      v: 1,
+      v: KEYLOG_VERSION,
       kind: 'inception',
       seq: 0,
       previous: null,
       devices: [device],
       next: [await commitment(paper.publicKey)],
-      reveal: null,
       retain: [],
       suites: ['ssh-ed25519'],
     })

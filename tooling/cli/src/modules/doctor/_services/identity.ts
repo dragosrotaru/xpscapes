@@ -26,9 +26,9 @@ export async function readIdentityFacts(home: string): Promise<IdentityFacts> {
     if (path === undefined) continue
     keys.push({ role, path, key: readKey(path) })
   }
-  // An entry that anchors a record is signed by the recovery key that it reveals: a key file proves no touch.
+  // An entry that anchors a record is signed by the recovery key(s) that it reveals: a key file proves no touch.
   const fileApprovals = state.entries.filter(
-    (item) => item.entry.anchors !== undefined && item.entry.reveal !== null && !isHardwareSuite(item.entry.reveal),
+    (item) => item.entry.anchors !== undefined && (item.entry.reveals ?? []).some((key) => !isHardwareSuite(key)),
   ).length
   return {
     state: 'loaded',

@@ -27,7 +27,7 @@
  * its delegates) and read no raw record again. `holderOf` builds those walks from what a holder holds.
  */
 import { compareUtf8 } from '../../canonical/_domain/canonical.ts'
-import { keyLine, type LogState } from '../../identity/_domain/keylog.ts'
+import { hasGuardianHistory, keyLine, type LogState } from '../../identity/_domain/keylog.ts'
 import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '../../identity/_domain/sshsig.ts'
 import type { HeadSigners } from './policy.ts'
 import { recordId } from './record.ts'
@@ -162,6 +162,7 @@ export async function countedSigners(
   logs: ReadonlyMap<string, LogState>,
   headSigners: HeadSigners | undefined,
   known: ReadonlySet<string> = new Set(),
+  forbidGuardians = true,
 ): Promise<HeadCount> {
   if (headSigners === undefined) return { counted: [], missing: [], kept: [] }
   const bytes = encodeHead(head)
@@ -183,6 +184,7 @@ export async function countedSigners(
     }
     if (line !== item.key) continue
     const log = logs.get(item.person)
+    if (log && forbidGuardians && hasGuardianHistory(log)) continue
     if (log === undefined) {
       if (known.has(text) || (await goodItem(item, line, bytes))) {
         doubt.push({ person: item.person, key: line })
@@ -506,7 +508,14 @@ export async function countedHeads(
   const out: CountedHead[] = []
   for (const pooled of await poolHeads(files, holder.root)) {
     if (!headLive(pooled.head, now)) continue
-    const count = await countedSigners(pooled.head, pooled.signatures, logs, signers, known)
+    const count = await countedSigners(
+      pooled.head,
+      pooled.signatures,
+      logs,
+      signers,
+      known,
+      holder.rootSteps.at(-1)!.policy.forbidGuardians !== false,
+    )
     if (!reachesThreshold(count, signers)) continue
     out.push({ id: pooled.id, head: pooled.head, bytes: pooled.bytes, signatures: count.kept, counted: count.counted })
   }
@@ -704,7 +713,14 @@ export async function nodeTakeHead(o: {
   const pooled = (await poolHeads([...copies, o.posted], o.holder.root))[0]!
   const signers = topHeadSigners(o.holder.rootSteps)
   const known = knownItems(o.stored)
-  const count = await countedSigners(pooled.head, pooled.signatures, o.logs, signers, known)
+  const count = await countedSigners(
+    pooled.head,
+    pooled.signatures,
+    o.logs,
+    signers,
+    known,
+    o.holder.rootSteps.at(-1)!.policy.forbidGuardians !== false,
+  )
   if (!reachesThreshold(count, signers)) return refuse({ result: 'short', http: 403 })
   if (!headLive(head, o.now)) return refuse({ result: 'time', http: 422 })
   if (headRank(o.holder)(head) === HEAD_UNMET)

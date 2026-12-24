@@ -1390,7 +1390,7 @@ fn keylog_limits_apply_before_decoding_or_verifying_signatures() {
 
     let mut log = log_with_device_addition();
     log.truncate(1);
-    log[0].signatures.resize(17, String::new());
+    log[0].signatures.resize(113, String::new());
     log[0].bytes.resize(65_537, 0);
     assert_eq!(
         verify_log(&log).err().as_deref(),
@@ -1399,7 +1399,7 @@ fn keylog_limits_apply_before_decoding_or_verifying_signatures() {
     log[0].bytes.pop();
     assert_eq!(
         verify_log(&log).err().as_deref(),
-        Some("An entry has more than 16 signatures.")
+        Some("An entry has more than 112 signatures.")
     );
     // At both limits the reader reaches the decoder and rejects the trailing bytes.
     log[0].signatures.pop();
@@ -1412,6 +1412,19 @@ fn keylog_limits_apply_before_decoding_or_verifying_signatures() {
     log[0].signatures[0].pop();
     let decode_error = decode_keylog_entry(&log[0].bytes).unwrap_err();
     assert_eq!(verify_log(&log).unwrap_err(), decode_error);
+    // Exactly 1 MiB passes the text budget, including surrogate pairs.
+    log[0].signatures = vec!["🎵".repeat(16_384); 32];
+    assert_eq!(verify_log(&log).unwrap_err(), decode_error);
+    log[0].signatures.push("x".into());
+    assert_eq!(
+        verify_log(&log).unwrap_err(),
+        "The signatures of the entry are too large in total."
+    );
+    log[0].signatures.push("x".repeat(32_769));
+    assert_eq!(
+        verify_log(&log).unwrap_err(),
+        "A signature of the entry is too long."
+    );
 }
 
 #[test]
@@ -1423,13 +1436,15 @@ fn inception_and_rotation_require_at_most_sixteen_distinct_devices() {
         let mut log = entries[..=at].to_vec();
         let mut entry = decode_keylog_entry(&log[at].bytes).unwrap();
         let device = entry.devices[0].clone();
-        entry.devices.resize(16, device.clone());
+        entry.devices.resize(16, device);
         log[at].bytes = encode_keylog_entry(&entry).unwrap();
         assert_eq!(
             verify_log(&log).err().as_deref(),
-            Some("An entry names one device key twice.")
+            Some("The entry does not have the fields of a key log entry.")
         );
-        entry.devices.push(device);
+        // Strict ordering is a form check. Use distinct values to exercise
+        // the separate length cap, which precedes parsing each public key.
+        entry.devices = (0..17).map(|i| format!("device-{i:02}")).collect();
         log[at].bytes = encode_keylog_entry(&entry).unwrap();
         assert_eq!(
             verify_log(&log).err().as_deref(),
@@ -1497,7 +1512,10 @@ fn rotation_devices_need_their_own_proofs_and_separate_roles() {
     entry.next = vec![format!("sha384:{}", "0".repeat(96))];
     entry
         .devices
-        .push(key_line(entry.reveal.as_deref().unwrap()).unwrap());
+        .push(key_line(&entry.reveals.as_ref().unwrap()[0]).unwrap());
+    entry.devices.sort();
+    entry.next_threshold = None;
+    entry.next_required_suites = None;
     with_addition[last].bytes = encode_keylog_entry(&entry).unwrap();
     assert_eq!(
         verify_log(&with_addition).err().as_deref(),

@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { commitment, encodeEntry, KEYLOG_NAMESPACE, verifyLog, type Entry, type Signed } from './keylog.ts'
+import { compareUtf8 } from '../../canonical/_domain/canonical.ts'
+import {
+  commitment,
+  encodeEntry,
+  KEYLOG_NAMESPACE,
+  KEYLOG_VERSION,
+  verifyLog,
+  type Entry,
+  type Signed,
+} from './keylog.ts'
 import { recordId } from '../../release/_domain/record.ts'
 import { inception, rotation, testKey, type TestKey } from './testing.ts'
 
@@ -24,15 +33,15 @@ async function entryAfter(
   next: TestKey[],
 ): Promise<Uint8Array> {
   const entry: Entry = {
-    v: 1,
+    v: KEYLOG_VERSION,
     kind: 'rotation',
     seq,
     previous: await recordId('keylog1', before.bytes),
-    devices: devices.map((d) => d.publicKey),
-    next: await Promise.all(next.map((k) => commitment(k.publicKey))),
-    reveal: reveal.publicKey,
+    devices: devices.map((d) => d.publicKey).toSorted(compareUtf8),
+    next: (await Promise.all(next.map((k) => commitment(k.publicKey)))).toSorted(compareUtf8),
     retain: [],
     suites: ['ssh-ed25519'],
+    reveals: [reveal.publicKey],
   }
   return encodeEntry(entry)
 }
@@ -119,19 +128,18 @@ describe('the proof of possession: each device that a rotation adds signs it', (
     })
   })
 
-  it('needs a signature of a device that an older entry held and a later entry removed', async () => {
+  it('refuses a device that an older entry held and a later entry removed', async () => {
     const first = await inception([laptop, phone], [paper])
     // The removal adds nothing: the rotation key alone signs it.
     const second = await rotation(first, 1, paper, [laptop], [spare])
     expect(second.signatures).toHaveLength(1)
     expect((await verifyLog([first, second])).status).toBe('valid')
     const bytes = await entryAfter(second, 2, spare, [laptop, phone], [later])
-    expect(await verifyLog([first, second, { bytes, signatures: sign(bytes, spare) }])).toMatchObject({
+    expect(await verifyLog([first, second, { bytes, signatures: sign(bytes, spare, phone) }])).toMatchObject({
       status: 'invalid',
       at: 2,
-      reason: COUNT,
+      reason: 'A device key that an earlier entry removed cannot be added again.',
     })
-    expect((await verifyLog([first, second, { bytes, signatures: sign(bytes, spare, phone) }])).status).toBe('valid')
   })
 
   it('needs only the rotation key for a rotation that only removes devices, and refuses one more signature', async () => {

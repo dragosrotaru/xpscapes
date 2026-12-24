@@ -80,7 +80,7 @@ describe('the vectors of a change of owners', { timeout: 120_000 }, () => {
       'an added device with no signature',
       'the reveal as a device of its entry',
       'a device twice in a first entry',
-      'an entry with 17 signatures',
+      'an entry with 113 signatures',
       'a log of 129 entries',
       'a reveal with a comment',
     ])

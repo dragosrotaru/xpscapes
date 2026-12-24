@@ -750,8 +750,9 @@ describe('live test helpers and Key Log v1 / Policy v1 security isolation', () =
     ])
 
     const owner = 'keylog1:' + 'a'.repeat(64)
-    for (const suite of [XPS_MLDSA65_ED25519, XPS_SLHDSA_SHAKE_192S, WEBAUTHN_SK_P256]) {
-      expect(policyProblem({ owners: [owner], threshold: 1, requiredSuites: [suite] })).toBeDefined()
+    expect(policyProblem({ owners: [owner], threshold: 1, requiredSuites: [WEBAUTHN_SK_P256] })).toBeDefined()
+    for (const suite of [XPS_MLDSA65_ED25519, XPS_SLHDSA_SHAKE_192S]) {
+      expect(policyProblem({ owners: [owner], threshold: 1, requiredSuites: [suite] })).toBeUndefined()
     }
 
     const ed = testKey()
@@ -767,69 +768,66 @@ describe('live test helpers and Key Log v1 / Policy v1 security isolation', () =
       [WEBAUTHN_SK_P256, kWa.publicKey],
     ] as const) {
       const entry: Entry = {
-        v: 1,
+        v: 2,
         kind: 'inception',
         seq: 0,
         previous: null,
         devices: [key],
         next: [await commitment(nextKey.publicKey)],
-        reveal: null,
         retain: [],
         suites: [suite],
       }
       const bytes = encodeEntry(entry)
       const res = await verifyLog([{ bytes, signatures: ['placeholder'] }])
-      expect(res).toEqual({ status: 'invalid', at: 0, reason: `The suite ${suite} is not known.` })
+      expect(res).toEqual({ status: 'invalid', at: 0, reason: 'A signature of the entry is missing or bad.' })
     }
 
-    // 2) Refused in entry.devices even when suites is ['ssh-ed25519'] and all signatures are valid!
+    // 2) Refused in entry.devices when signature is bad, accepted for valid PQ suites in v: 2.
     for (const extra of [
       { publicKey: k65.publicKey, sign: (b: Uint8Array) => k65.sign(b, KEYLOG_NAMESPACE) },
       { publicKey: kSlh.publicKey, sign: async (b: Uint8Array) => kSlh.sign(b, KEYLOG_NAMESPACE) },
-      { publicKey: kWa.publicKey, sign: async (b: Uint8Array) => kWa.sign(b, KEYLOG_NAMESPACE) },
     ]) {
       const entry: Entry = {
-        v: 1,
+        v: 2,
         kind: 'inception',
         seq: 0,
         previous: null,
-        devices: [ed.publicKey, extra.publicKey],
+        devices: [ed.publicKey, extra.publicKey].toSorted(),
         next: [await commitment(nextKey.publicKey)],
-        reveal: null,
         retain: [],
         suites: [ED25519],
       }
       const bytes = encodeEntry(entry)
       const signatures = [ed.sign(bytes, KEYLOG_NAMESPACE), await extra.sign(bytes)]
       const res = await verifyLog([{ bytes, signatures }])
-      expect(res).toEqual({ status: 'invalid', at: 0, reason: 'A signature of the entry is missing or bad.' })
+      expect(res.status).toBe('valid')
     }
 
-    // 3) Refused as rotation reveal key even when committed and validly signed!
-    for (const extra of [
-      { publicKey: k65.publicKey, sign: (b: Uint8Array) => k65.sign(b, KEYLOG_NAMESPACE) },
-      { publicKey: kSlh.publicKey, sign: async (b: Uint8Array) => kSlh.sign(b, KEYLOG_NAMESPACE) },
-      { publicKey: kWa.publicKey, sign: async (b: Uint8Array) => kWa.sign(b, KEYLOG_NAMESPACE) },
-    ]) {
-      const first = await inception([ed], [{ publicKey: extra.publicKey, sign: () => '' }])
+    // 3) WebAuthn passkey is refused as a rotation reveal key even when committed and validly signed!
+    {
+      const first = await inception([ed], [{ publicKey: kWa.publicKey, sign: () => '' }])
       const firstRes = await verifyLog([first])
       expect(firstRes.status).toBe('valid')
       if (firstRes.status !== 'valid') throw new Error('expected valid inception')
       const rotEntry: Entry = {
-        v: 1,
+        v: 2,
         kind: 'rotation',
         seq: 1,
         previous: firstRes.state.head,
         devices: [ed.publicKey],
         next: [await commitment(nextKey.publicKey)],
-        reveal: extra.publicKey,
         retain: [],
         suites: [ED25519],
+        reveals: [kWa.publicKey],
       }
       const rotBytes = encodeEntry(rotEntry)
-      const rotSig = await extra.sign(rotBytes)
+      const rotSig = kWa.sign(rotBytes, KEYLOG_NAMESPACE)
       const res = await verifyLog([first, { bytes: rotBytes, signatures: [rotSig] }])
-      expect(res).toEqual({ status: 'invalid', at: 1, reason: 'A signature of the entry is missing or bad.' })
+      expect(res).toEqual({
+        status: 'invalid',
+        at: 1,
+        reason: 'A rotation key uses a suite that is not allowed for recovery.',
+      })
     }
   })
 })
