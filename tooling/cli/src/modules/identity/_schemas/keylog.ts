@@ -1,12 +1,12 @@
-import type { Signed } from '../../../deps.ts'
+import { MAX_ENTRY_SIGNATURES, MAX_LOG_ENTRIES, MAX_SIGNATURE_TEXT, type Signed } from '../../../deps.ts'
 import { fromBase64, toBase64 } from '../../shared/_domain/bytes.ts'
 import { list, record, string } from '../../shared/_domain/shape.ts'
 
-/** A signed record in a JSON file: its exact bytes in base64 and the armored signatures. */
+/**
+ * A signed record in a JSON file: its exact bytes in base64 and the armored signatures. The limits of the file are
+ * those of the protocol (an entry of a guardian recovery has up to 112 signatures); `verifyLog` checks the rest.
+ */
 export type SignedJson = { bytes: string; signatures: string[] }
-
-const MAX_ENTRIES = 128
-const MAX_SIGNATURES = 16
 
 export function signedToJson(item: Signed): SignedJson {
   return { bytes: toBase64(item.bytes), signatures: [...item.signatures] }
@@ -16,7 +16,9 @@ export function signedFromJson(input: unknown): Signed {
   const item = record(input, ['bytes', 'signatures'])
   return {
     bytes: fromBase64(string(item.bytes, 'bytes', 262144)),
-    signatures: list(item.signatures, 'signatures', MAX_SIGNATURES).map((s) => string(s, 'A signature', 32768)),
+    signatures: list(item.signatures, 'signatures', MAX_ENTRY_SIGNATURES).map((s) =>
+      string(s, 'A signature', MAX_SIGNATURE_TEXT),
+    ),
   }
 }
 
@@ -26,7 +28,7 @@ export function logToJson(log: readonly Signed[]): SignedJson[] {
 }
 
 export function logFromJson(input: unknown): Signed[] {
-  const entries = list(input, 'A key log', MAX_ENTRIES)
+  const entries = list(input, 'A key log', MAX_LOG_ENTRIES)
   if (!entries.length) throw Error('A key log needs a first entry.')
   return entries.map(signedFromJson)
 }

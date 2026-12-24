@@ -35,7 +35,9 @@ export {
 export {
   KEYLOG_NAMESPACE,
   MAX_ANCHORS,
+  MAX_ENTRY_SIGNATURES,
   MAX_LOG_ENTRIES,
+  MAX_SIGNATURE_TEXT,
   anchorItems,
   anchoredAt,
   commitment,
