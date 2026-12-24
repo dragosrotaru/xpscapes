@@ -13,12 +13,14 @@ const YUBICO_FIRMWARE_VERSION: &[u8] = &[43, 6, 1, 4, 1, 130, 196, 10, 3, 3]; //
 const FIDO_GEN_CE_AAGUID: &[u8] = &[43, 6, 1, 4, 1, 130, 229, 28, 1, 1, 4]; // 1.3.6.1.4.1.45724.1.1.4
 const ECDSA_WITH_SHA256: &[u8] = &[42, 134, 72, 206, 61, 4, 3, 2]; // 1.2.840.10045.4.3.2
 const ECDSA_WITH_SHA384: &[u8] = &[42, 134, 72, 206, 61, 4, 3, 3]; // 1.2.840.10045.4.3.3
+const ECDSA_WITH_SHA512: &[u8] = &[42, 134, 72, 206, 61, 4, 3, 4]; // 1.2.840.10045.4.3.4
 const RSA_WITH_SHA256: &[u8] = &[42, 134, 72, 134, 247, 13, 1, 1, 11]; // 1.2.840.113549.1.1.11
 const RSA_WITH_SHA384: &[u8] = &[42, 134, 72, 134, 247, 13, 1, 1, 12]; // 1.2.840.113549.1.1.12
 const EC_PUBLIC_KEY: &[u8] = &[42, 134, 72, 206, 61, 2, 1]; // 1.2.840.10045.2.1
 const RSA_ENCRYPTION: &[u8] = &[42, 134, 72, 134, 247, 13, 1, 1, 1]; // 1.2.840.113549.1.1.1
 const SECP256R1: &[u8] = &[42, 134, 72, 206, 61, 3, 1, 7]; // 1.2.840.10045.3.1.7
 const SECP384R1: &[u8] = &[43, 129, 4, 0, 34]; // 1.3.132.0.34
+const SECP521R1: &[u8] = &[43, 129, 4, 0, 35]; // 1.3.132.0.35
 
 #[derive(Clone, Copy)]
 pub(super) enum Algorithm {
@@ -66,13 +68,15 @@ fn algorithm(node: &Node<'_>) -> Check<Algorithm> {
     )?;
     let oid = fields[0].value(6)?;
     match oid {
-        ECDSA_WITH_SHA256 | ECDSA_WITH_SHA384 => {
+        ECDSA_WITH_SHA256 | ECDSA_WITH_SHA384 | ECDSA_WITH_SHA512 => {
             ensure(fields.len() == 1, "Unexpected ECDSA parameters.")?;
-            Ok(if oid == ECDSA_WITH_SHA256 {
-                Algorithm::Ec256
-            } else {
-                Algorithm::Ec384
-            })
+            // Match the protocol's classification at parse time, including
+            // when this is a configured root and its signature is never used.
+            match oid {
+                ECDSA_WITH_SHA256 => Ok(Algorithm::Ec256),
+                ECDSA_WITH_SHA384 => Ok(Algorithm::Ec384),
+                _ => Err(Failure::Unsupported("1.2.840.10045.4.3.4")),
+            }
         }
         RSA_WITH_SHA256 | RSA_WITH_SHA384 => {
             fields
@@ -115,6 +119,7 @@ fn public_key<'a>(node: &Node<'a>) -> Check<PublicKey<'a>> {
                 ensure(p384::valid_public_key(key), "Invalid P-384 point.")?;
                 Ok(PublicKey::P384(key))
             }
+            SECP521R1 => Err(Failure::Unsupported("1.3.132.0.35")),
             _ => Err(Failure::Unsupported("EC named curve")),
         },
         RSA_ENCRYPTION => {
@@ -244,8 +249,9 @@ pub(super) fn certificate(bytes: &[u8]) -> Check<Certificate<'_>> {
     )?;
     let cert = der::parse(bytes)?;
     let [tbs, outer, sig] = cert.sequence()?;
-    let algorithm = algorithm(outer)?;
     let mut fields = tbs.fields(0x30)?;
+    let signature = sig.bits()?;
+    let algorithm = algorithm(outer)?;
     let v3 = fields.first().is_some_and(|node| node.tag == 0xa0);
     if v3 {
         ensure(fields[0].single(0xa0)?.number()? == 2, "Expected X.509 v3.")?;
@@ -281,7 +287,7 @@ pub(super) fn certificate(bytes: &[u8]) -> Check<Certificate<'_>> {
     Ok(Certificate {
         tbs: tbs.raw,
         algorithm,
-        signature: sig.bits()?,
+        signature,
         issuer: name(issuer)?,
         subject: name(subject)?,
         key: public_key(spki)?,
@@ -298,6 +304,34 @@ mod tests {
         // A well-formed unknown algorithm can omit its parameters.
         let spki = der::parse(&[0x30, 9, 0x30, 3, 6, 1, 0x2a, 3, 2, 0, 1]).unwrap();
         assert!(matches!(public_key(&spki), Err(Failure::Unsupported(_))));
+    }
+
+    #[test]
+    fn distinguish_unsupported_algorithms_from_malformed_parameters() {
+        let sha512 = [&[0x30, 10, 6, 8][..], ECDSA_WITH_SHA512].concat();
+        assert!(matches!(
+            algorithm(&der::parse(&sha512).unwrap()),
+            Err(Failure::Unsupported("1.2.840.10045.4.3.4"))
+        ));
+        let with_null = [&[0x30, 12, 6, 8][..], ECDSA_WITH_SHA512, &[5, 0]].concat();
+        assert!(matches!(
+            algorithm(&der::parse(&with_null).unwrap()),
+            Err(Failure::Invalid(_))
+        ));
+
+        // The named curve is unavailable even if the issuer used SHA-256.
+        let p521 = [
+            &[0x30, 22, 0x30, 16, 6, 7][..],
+            EC_PUBLIC_KEY,
+            &[6, 5],
+            SECP521R1,
+            &[3, 2, 0, 1],
+        ]
+        .concat();
+        assert!(matches!(
+            public_key(&der::parse(&p521).unwrap()),
+            Err(Failure::Unsupported("1.3.132.0.35"))
+        ));
     }
 
     #[test]

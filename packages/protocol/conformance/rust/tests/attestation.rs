@@ -110,3 +110,39 @@ fn a_matching_issuer_must_verify_the_signature_at_every_hop() {
         ));
     }
 }
+
+#[test]
+fn unsupported_root_stays_distinct_from_a_malformed_pin() {
+    let vectors = vectors();
+    let case = &vectors.get("cases").unwrap().as_array().unwrap()[0];
+    let item = case.get("item").unwrap();
+    let mut roots = attestation_vectors::roots(&vectors).unwrap();
+    assert!(matches!(
+        verify_sk_attestation(item, &options(case, &roots)),
+        AttestationResult::Valid { .. }
+    ));
+
+    // Use only the example root. Change both ECDSA algorithm declarations
+    // to SHA-512 so this pin has a supported curve but an unsupported hash.
+    let mut der = roots[0].der.clone();
+    let oid = [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03, 0x02];
+    let mut count = 0;
+    for i in 0..=der.len() - oid.len() {
+        if der[i..].starts_with(&oid) {
+            der[i + oid.len() - 1] = 4;
+            count += 1;
+        }
+    }
+    assert_eq!(count, 2);
+    roots.push(AttestationRoot {
+        name: "Unsupported".into(),
+        der,
+    });
+    // The preceding matching pin must not hide an unsupported pin.
+    assert!(matches!(
+        verify_sk_attestation(item, &options(case, &roots)),
+        AttestationResult::Unsupported {
+            algorithm: "1.2.840.10045.4.3.4"
+        }
+    ));
+}
