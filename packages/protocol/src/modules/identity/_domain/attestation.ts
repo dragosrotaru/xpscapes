@@ -327,11 +327,18 @@ export function parseAuthenticatorData(rawAuthData: Uint8Array): ParsedAuthentic
   }
 }
 
-async function verifyX509Signature(child: ParsedX509Certificate, issuer: ParsedX509Certificate): Promise<boolean> {
+/**
+ * The signature of `child` under the key of `issuer`. `unsupported` when the algorithm of the signature is none that
+ * this reader checks: then the answer is `cannot-verify`, never `invalid` (a genuine certificate is not a forgery).
+ */
+async function verifyX509Signature(
+  child: ParsedX509Certificate,
+  issuer: ParsedX509Certificate,
+): Promise<'valid' | 'invalid' | 'unsupported'> {
   const oid = child.outerSigAlgOid
   if (oid === OID_ECDSA_WITH_SHA256 || oid === OID_ECDSA_WITH_SHA384) {
     if (issuer.spkiAlgorithm !== 'ecdsa-p256' && issuer.spkiAlgorithm !== 'ecdsa-p384') {
-      return false
+      return 'invalid'
     }
     const namedCurve = issuer.spkiAlgorithm === 'ecdsa-p256' ? 'P-256' : 'P-384'
     const coordSize = issuer.spkiAlgorithm === 'ecdsa-p256' ? 32 : 48
@@ -340,7 +347,7 @@ async function verifyX509Signature(child: ParsedX509Certificate, issuer: ParsedX
     try {
       p1363 = ecdsaDerToP1363(child.signatureBytes, coordSize)
     } catch {
-      return false
+      return 'invalid'
     }
     try {
       const key = await crypto.subtle.importKey(
@@ -350,20 +357,21 @@ async function verifyX509Signature(child: ParsedX509Certificate, issuer: ParsedX
         false,
         ['verify'],
       )
-      return await crypto.subtle.verify(
+      const good = await crypto.subtle.verify(
         { name: 'ECDSA', hash },
         key,
         p1363 as Uint8Array<ArrayBuffer>,
         child.tbsBytes as Uint8Array<ArrayBuffer>,
       )
+      return good ? 'valid' : 'invalid'
     } catch {
-      return false
+      return 'invalid'
     }
   }
 
   if (oid === OID_RSA_WITH_SHA256 || oid === OID_RSA_WITH_SHA384) {
     if (issuer.spkiAlgorithm !== 'rsa') {
-      return false
+      return 'invalid'
     }
     const hash = oid === OID_RSA_WITH_SHA256 ? 'SHA-256' : 'SHA-384'
     try {
@@ -374,18 +382,19 @@ async function verifyX509Signature(child: ParsedX509Certificate, issuer: ParsedX
         false,
         ['verify'],
       )
-      return await crypto.subtle.verify(
+      const good = await crypto.subtle.verify(
         { name: 'RSASSA-PKCS1-v1_5' },
         key,
         child.signatureBytes as Uint8Array<ArrayBuffer>,
         child.tbsBytes as Uint8Array<ArrayBuffer>,
       )
+      return good ? 'valid' : 'invalid'
     } catch {
-      return false
+      return 'invalid'
     }
   }
 
-  return false
+  return 'unsupported'
 }
 
 const invalidResult = (reason: string) => ({ status: 'invalid' as const, reason })
@@ -394,6 +403,8 @@ const cannotVerifyResult = (algorithm: string, reason: string) => ({
   algorithm,
   reason,
 })
+const unsupportedSignature = (child: ParsedX509Certificate) =>
+  cannotVerifyResult(child.outerSigAlgOid, `Unsupported X.509 signature algorithm OID: ${child.outerSigAlgOid}.`)
 
 /**
  * Verifies an X.509 DER attestation certificate chain offline against pinned root CAs.
@@ -490,7 +501,10 @@ export async function verifyCertificateChain(
     if (!sameBytes(child.issuerDer, issuer.subjectDer)) {
       return invalidResult('The certificate chain issuer does not match the parent subject.')
     }
-    if (!(await verifyX509Signature(child, issuer))) {
+    // The first link that fails gives the answer, in the order of the chain (as the Rust reader).
+    const signature = await verifyX509Signature(child, issuer)
+    if (signature === 'unsupported') return unsupportedSignature(child)
+    if (signature === 'invalid') {
       return invalidResult('A certificate signature in the attestation chain is invalid.')
     }
   }
@@ -529,7 +543,10 @@ export async function verifyCertificateChain(
   for (const { root, cert: rootCert } of parsedRoots) {
     if (!sameBytes(top.issuerDer, rootCert.subjectDer)) continue
     matchedSubject = true
-    if (await verifyX509Signature(top, rootCert)) {
+    const signature = await verifyX509Signature(top, rootCert)
+    // The algorithm is that of the signature of `top`: no other root with this subject can check it either.
+    if (signature === 'unsupported') return unsupportedSignature(top)
+    if (signature === 'valid') {
       if (rootCert.basicConstraints === null || !rootCert.basicConstraints.ca) {
         return invalidResult('The pinned root CA certificate is missing BasicConstraints CA=true.')
       }

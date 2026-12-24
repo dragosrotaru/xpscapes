@@ -689,6 +689,72 @@ describe('X.509 certificate chain attacks (attestation.ts)', () => {
     expect((await verifyCertificateChain(leafKeyCertSign, [], roots)).status).toBe('invalid')
   })
 
+  it('gives cannot-verify, never invalid, for a signature algorithm that it does not check, in the order of the chain', async () => {
+    // Ed25519 signatures of certificates: a real algorithm that this reader does not check.
+    const UNKNOWN = derSeq(derOid('1.3.101.112'))
+    const caExts = [
+      derExt(OID_BASIC_CONSTRAINTS, derSeq(Uint8Array.of(0x01, 0x01, 0xff)), true),
+      derExt(OID_KEY_USAGE, derBitString(Uint8Array.of(0x04), 2), true),
+    ]
+    const [kpR, kpI, kpL] = [makeEcKeyPair(), makeEcKeyPair(), makeEcKeyPair()]
+    const rootDer = buildAttackCert({
+      issuer: derName('Unsupported Test Root'),
+      subject: derName('Unsupported Test Root'),
+      spkiDer: kpR.spkiDer,
+      signerPrivateKey: kpR.privateKey,
+      extensions: caExts,
+    })
+    const roots = [{ name: 'Unsupported Test Root', der: rootDer }]
+    const inter = (o: { sigAlg?: Uint8Array; signer?: typeof kpR.privateKey } = {}) =>
+      buildAttackCert({
+        issuer: derName('Unsupported Test Root'),
+        subject: derName('Unsupported Test CA'),
+        spkiDer: kpI.spkiDer,
+        signerPrivateKey: o.signer ?? kpR.privateKey,
+        extensions: caExts,
+        ...(o.sigAlg ? { sigAlg: o.sigAlg } : {}),
+      })
+    const leaf = (issuer: string, signer: typeof kpR.privateKey, sigAlg?: Uint8Array) =>
+      buildAttackCert({
+        issuer: derName(issuer),
+        subject: derName('Unsupported Test Leaf'),
+        spkiDer: kpL.spkiDer,
+        signerPrivateKey: signer,
+        ...(sigAlg ? { sigAlg } : {}),
+      })
+    // The top of the chain under the pinned root whose subject matches.
+    expect(
+      await verifyCertificateChain(leaf('Unsupported Test Root', kpR.privateKey, UNKNOWN), [], roots),
+    ).toMatchObject({
+      status: 'cannot-verify',
+      algorithm: '1.3.101.112',
+    })
+    // A link of the chain.
+    expect(
+      await verifyCertificateChain(leaf('Unsupported Test CA', kpI.privateKey, UNKNOWN), [inter()], roots),
+    ).toMatchObject({ status: 'cannot-verify', algorithm: '1.3.101.112' })
+    // The first link that fails gives the answer: a forged link before an unsupported one is invalid, and an
+    // unsupported link before a forged one is cannot-verify.
+    expect(
+      (await verifyCertificateChain(leaf('Unsupported Test CA', kpL.privateKey), [inter({ sigAlg: UNKNOWN })], roots))
+        .status,
+    ).toBe('invalid')
+    expect(
+      (
+        await verifyCertificateChain(
+          leaf('Unsupported Test CA', kpI.privateKey, UNKNOWN),
+          [inter({ signer: kpL.privateKey })],
+          roots,
+        )
+      ).status,
+    ).toBe('cannot-verify')
+    // The same chain with algorithms that it checks verifies.
+    expect(await verifyCertificateChain(leaf('Unsupported Test CA', kpI.privateKey), [inter()], roots)).toMatchObject({
+      status: 'valid',
+      rootName: 'Unsupported Test Root',
+    })
+  })
+
   it('rejects self-signed leaf pretending to be a root (both absent from and placed in roots)', async () => {
     const leafKp = makeEcKeyPair()
     const selfSignedLeaf = buildAttackCert({
