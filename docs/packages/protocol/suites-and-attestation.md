@@ -8,7 +8,9 @@ The code and test vectors are the reference:
 
 - [`suites.ts`](../../../packages/protocol/src/modules/identity/_domain/suites.ts) (`@xpscapes/protocol/suites`): the immutable `SUITE_REGISTRY`, `suiteTypeOf`, `suiteInfo`, `suiteStrength`, custody helpers, and `attestationChallengeBytes`.
 - [`sshsig.ts`](../../../packages/protocol/src/modules/identity/_domain/sshsig.ts) (`@xpscapes/protocol/sshsig`): the one-form SSHSIG armor, public-key blob reader, and signature verifier.
-- [`keylog.ts`](../../../packages/protocol/src/modules/identity/_domain/keylog.ts) (`@xpscapes/protocol/keylog`): key log entry rules, `MAX_SIGNATURE_TEXT`, and device separation.
+- [`attestation.ts`](../../../packages/protocol/src/modules/identity/_domain/attestation.ts) (`@xpscapes/protocol/attestation`): the offline `ssh-sk-attest-v01` verifier, X.509 DER chain checker, and `DEFAULT_ATTESTATION_ROOTS`.
+- [`attestation-roots.ts`](../../../packages/protocol/src/modules/identity/_domain/attestation-roots.ts): the 10 active self-signed X.509 v3 vendor roots in `VENDOR_ATTESTATION_ROOTS` and their metadata.
+- [`keylog.ts`](../../../packages/protocol/src/modules/identity/_domain/keylog.ts) (`@xpscapes/protocol/keylog`): Key Log `v: 2` entry rules, `MAX_SIGNATURE_TEXT`, `verifyAttestation` hook handling, and device separation.
 - [`policy.ts`](../../../packages/protocol/src/modules/release/_domain/policy.ts) (`@xpscapes/protocol/policy`): `requireAttested`, `forbidGuardians`, and one-way policy floors.
 - [`suites-v1.json`](../../../packages/protocol/test-vectors/suites-v1.json): cross-language conformance vectors for TypeScript and Rust.
 
@@ -265,10 +267,12 @@ Every verifier executes these steps locally with zero network access:
 
 1. **Enforce bounds:** reject any blob above `8,192` bytes, more than `2` intermediates, or any intermediate above `4,096` bytes.
 2. **Decode `ssh-sk-attest-v01`:** verify magic `"ssh-sk-attest-v01"`, `reservedFlags === 0`, `reserved.length === 0`, and zero trailing bytes.
-3. **Verify X.509 DER chain offline:** parse `attestationCert` and optional `intermediatesBase64` with a strict ASN.1 DER parser and verify cryptographic signatures up to a pinned hardware vendor root in `DEFAULT_ATTESTATION_ROOTS` (Yubico, Nitrokey, SoloKeys, Feitian, Google Titan).
-   - Check `BasicConstraints` (`CA = true` on roots and intermediates, `CA = false` on the leaf) and `KeyUsage` (`keyCertSign` on CA certificates).
+3. **Verify X.509 DER chain offline:** parse `attestationCert` and optional `intermediatesBase64` with a strict ASN.1 DER parser and verify cryptographic signatures up to a pinned hardware vendor root passed in `VerifyAttestationOptions.roots` (for example `VENDOR_ATTESTATION_ROOTS`; `DEFAULT_ATTESTATION_ROOTS` stays empty `[]` for explicit opt-in).
+   - Supported X.509 algorithms are ECDSA P-256 (`secp256r1`) with SHA-256, ECDSA P-384 (`secp384r1`) with SHA-384, and RSASSA-PKCS1-v1_5 with SHA-256 or SHA-384.
+   - Check `BasicConstraints` (`CA = true` on roots and intermediates, `CA = false` on the leaf), `KeyUsage` (`keyCertSign` on CA certificates), and `pathLenConstraint`.
    - **Do not check wall-clock `notAfter`:** archival key logs must verify deterministically ten years after enrollment.
-   - If the chain is syntactically valid and internally consistent but chains to an unrecognized root CA, classify the device as unverified against the local root set (`cannot-verify` when `requireAttested: true` requires that device).
+   - **Unsupported curves or signature algorithms return `cannot-verify`, never `invalid`:** when a syntactically valid DER X.509 certificate in the leaf, intermediate, or root list uses an unsupported curve or signature algorithm (such as `secp521r1` or `ecdsa-with-SHA512`), `verifyCertificateChain` and `verifySkAttestation` return `{ status: "cannot-verify", algorithm, reason }`. Valid future or vendor certificates are never reported as malformed or forged.
+   - If the chain is syntactically valid and internally consistent with supported algorithms, but chains to an unrecognized root CA, `verifySkAttestation` returns `{ status: "unrecognized-root", aaguid }`.
 4. **Unwrap and check `authenticatorData`:**
    - Strictly decode the single definite-length canonical CBOR byte string (`major type 2`, shortest length encoding, zero trailing bytes) to obtain `rawAuthData`.
    - Verify `rawAuthData[0..32]` equals `SHA-256("ssh:xpscapes")` byte for byte (`rpIdHash`).
@@ -285,10 +289,47 @@ Every verifier executes these steps locally with zero network access:
    - For FIDO2 CTAP2 (`packed`): verify `enrollmentSignature` over `rawAuthData || clientDataHash`.
    - For CTAP1 / U2F (`fido-u2f`, P-256 only): verify `enrollmentSignature` over `0x00 || rpIdHash[32] || clientDataHash[32] || credId || 0x04 || x[32] || y[32]`.
 6. **Propagate state and enforce `requireAttested: true`:**
-   - `verifyLog` records each verified device in `LogState.attestedDevices`.
+   - `verifyLog` accepts an optional `verifyAttestation(item, { previous, seq })` hook that returns `"valid"`, `"invalid"`, `"unrecognized-root"`, or `"cannot-verify"`.
+   - If an entry contains `attestations` and the caller omits `verifyAttestation`, `verifyLog` fails closed and returns `{ status: "cannot-verify", at, reason }`.
+   - When `verifyAttestation` returns `"invalid"`, `verifyLog` rejects the entry as `invalid`.
+   - When `verifyAttestation` returns `"valid"`, `verifyLog` records the device key in `LogState.attestedDevices`.
+   - When `verifyAttestation` returns `"unrecognized-root"` or `"cannot-verify"`, `verifyLog` records the device key in `LogState.unrecognizedAttestations` instead of `attestedDevices`. The log stays valid, and the device remains at `custodyTier: 2` rather than upgrading to `custodyTier: 3`.
    - A device keeps its attested status across later entries that keep the same `keyLine`. Once an entry removes a device key, the key log rules forbid adding that key again.
    - When `policy.requireAttested === true`, every approving owner must provide at least one valid signature from a device with `custodyTier === 3` (`attested === true`).
    - `requiredSuites` and `head.entry.suites` govern co-signing post-quantum software suites (`ssh-mldsa44-ed25519`, `xps-mldsa65-ed25519`, and `xps-slhdsa-shake-192s`). Those suites do not require hardware attestation.
+
+### Pinned vendor attestation roots (`VENDOR_ATTESTATION_ROOTS`)
+
+`DEFAULT_ATTESTATION_ROOTS` in [`attestation.ts`](../../../packages/protocol/src/modules/identity/_domain/attestation.ts) stays empty (`[]`) so verifiers stay opt-in and backward-compatible.
+Callers that verify hardware attestation against real vendor roots pass `VENDOR_ATTESTATION_ROOTS` from [`attestation-roots.ts`](../../../packages/protocol/src/modules/identity/_domain/attestation-roots.ts) in `VerifyAttestationOptions.roots`.
+
+`VENDOR_ATTESTATION_ROOTS` pins **10 active, self-signed X.509 v3 root CA certificates** (Yubico: 3, Feitian: 6, Google Titan: 1):
+
+| Vendor | Root CA name | Certificate SHA-256 | Validity window (UTC) |
+| --- | --- | --- | --- |
+| Yubico | `Yubico U2F Root CA Serial 457200631` | `0fa1386f80eb8713263ae5c1d84deb455bdf08aea50ab05503cefee82b092d42` | `2014-08-01` to `2050-09-04` |
+| Yubico | `Yubico FIDO Root CA Serial 450203556` | `35f1a54b353bfb711e6d42adbeb76c0e9dead095018e6a94783ba2192fd6faad` | `2024-05-01` to `2060-04-30` |
+| Yubico | `Yubico Attestation Root 1` | `62760c6a6ef91679f454c8902b80fd009825b3f25da90f1fbace2ec6586cd5a8` | `2024-12-01` to `9999-12-31` |
+| Feitian | `FT FIDO 0200` | `2c86cb00e189ca0431d33867bbb145cc3abbd4900508e3e26e92e35f2e22877a` | `2016-05-01` to `2050-05-01` |
+| Feitian | `Feitian FIDO Root CA (US, 2018)` | `492bfc9bb0c655f695a9447b445ec4703cd92d63fd910b5043ba3b0a3964506d` | `2018-04-01` to `2048-03-31` |
+| Feitian | `Feitian FIDO Root CA (CN, 2018)` | `925f79f4350ac09645dc71adc611badc248e837625246f11558edb3d5ee615f6` | `2018-04-01` to `2048-03-31` |
+| Feitian | `Feitian FIDO Root CA (US, 2022)` | `d6358e8e4547793345fd98c4d1f768183cc847499506ebd736634beff4793ca2` | `2022-06-08` to `2052-06-07` |
+| Feitian | `Feitian FIDO Root CA (CN, 2022)` | `2b7f7417734ad972791ac23a53c596ff67d98c02d391c09ff1c128f097d9f8cc` | `2022-06-08` to `2052-06-07` |
+| Feitian | `Feitian FIDO EA Root (US, 2023)` | `cc7dd421c2c559c30279bd9b56a90fb644377d370cfdeb6f9cd488466e4425b9` | `2023-01-01` to `2052-12-31` |
+| Google Titan | `Google Titan Security Key Root` | `198493807e92540a44a9e1cc9cb0634e27ac68eb37a442da8af9cf60f99e70a6` | `2021-12-01` to `2121-12-02` |
+
+**Provenance and offline JWS verification:**
+
+- All 10 root certificates come from FIDO Alliance Metadata Service v3 (MDS3 `no`: `312`, `nextUpdate`: `2027-01-01`, 561 entries).
+- The MDS3 JWS (`RS256`) was verified offline through the `x5c` chain `CN=mds.fidoalliance.org` -> `CN=GlobalSign GCC R46 EV TLS CA 2025` -> official self-signed `CN=GlobalSign Root R46` (SHA-256 `4fa3126d8d3a11d1c4855a4f807cbad6cf919d3a5a88b03bea2c6372d93c40c9`, valid `2019-03-20` to `2046-03-20`; `x5c[2]` is the R3 cross-sign with the same SubjectPublicKeyInfo).
+- The three active Yubico FIDO/U2F roots were also cross-checked byte-for-byte against the Yubico PKI root bundle (`yubico-ca-certs.txt`).
+
+**Explicit exclusions:**
+
+- **Nitrokey `CN=FIDO CA 4` (`a7b409e665fd918d...`):** non-self-signed intermediate certificate issued by `C=DE, O=Nitrokey GmbH, CN=Root 3`, which is absent from MDS3 v312.
+- **Feitian 2025 P-521 roots (`1d0e48061d16ad77...`, `3b0e51e8199d3d4a...`):** use `secp521r1` (`1.3.132.0.35`) and `ecdsa-with-SHA512` (`1.2.840.10045.4.3.4`). The verifier reports these as `cannot-verify` rather than `invalid`.
+- **SoloKeys Root CA (`215f6d7bfc47c8bfabaec0a21c9954aa3b3e4912b0c128d12c56d41841891ee9`, valid `2018-11-11` to `2068-10-29`):** X.509 v1 certificate without `BasicConstraints` or `KeyUsage` extensions. It stays excluded until TypeScript and Rust agree on identical RFC 5280 v1 trust-anchor handling.
+- **Expired and non-FIDO Yubico CAs:** expired Yubico Preview CAs (`2020-2021`, `2023-2024`) and Yubico PIV / OpenPGP attestation CAs are excluded.
 
 ## Whole-history `forbidGuardians` and narrow WebAuthn passkeys
 

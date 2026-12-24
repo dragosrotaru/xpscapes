@@ -66,14 +66,15 @@ All verification functions MUST be pure (zero network I/O, zero implicit wall-cl
 Limits: `MAX_LOG_ENTRIES = 128`, `MAX_ANCHORS = 64`, `MAX_TRUSTED_LOGS = 4,096`, `MAX_OFFERED_LOGS = 4,096`.
 
 1. **Sequential entry verification (`verifyLog`):**
-   - For each entry at index `at = 0 .. N-1`: decode canonical `csexp1` `map@1` (9 fields without `anchors`, 10 with `anchors`), enforce `v === 1`, `seq === at`, non-empty `devices`, `next`, `suites`, strictly ascending `stmt1:` IDs in `retain`.
-   - Every suite in `suites` MUST be in `KEY_TYPES` and have at least one matching device key in `devices`.
-   - Every device in `devices` MUST be a normalized `<type> <base64>` line with no comment, and its commitment `"sha384:" + hex(SHA-384(blob))` MUST NOT appear in `next`.
+   - For each entry at index `at = 0 .. N-1`: decode canonical `csexp1` `map@1` with the 8 base fields (`v`, `kind`, `seq`, `previous`, `devices`, `next`, `retain`, `suites`) plus optional `reveals`, `nextThreshold`, `nextRequiredSuites`, `attestations`, and `anchors`. Enforce `v === 2`, `seq === at`, non-empty `devices`, `next`, `suites`, and strictly ascending UTF-8 order on all lists.
+   - Every suite in `suites` MUST be in `SUITE_REGISTRY` and have at least one matching device key in `devices`.
+   - Every device in `devices` MUST be a normalized `<type> <base64>` line with no comment, MUST NOT have been removed by an earlier entry, and its commitment `"sha384:" + hex(SHA-384(blob))` MUST NOT appear in `next`.
    - Compute `id = keylog1:<domainSha256("xpscapes:keylog1", bytes)>`.
-   - **`at === 0`:** `kind === "inception"`, `previous === null`, `reveal === null`, `retain.length === 0`, `anchors === undefined`. Required signers = all entries of `devices`. Person ID = `id`.
-   - **`at > 0`:** `kind === "rotation"`, `previous === entries[at-1].id`, `reveal !== null`, commitment of `reveal` MUST be in `entries[at-1].next`, and `reveal` MUST NEVER have appeared in `devices` of any earlier entry `0..at-1`. Required signers = `[reveal]`.
+   - **`at === 0`:** `kind === "inception"`, `previous === null`, `reveals === undefined`, `retain.length === 0`, `anchors === undefined`. Required signers = all entries of `devices`. Person ID = `id`.
+   - **`at > 0`:** `kind === "rotation"`, `previous === entries[at-1].id`, `reveals` is a non-empty strictly ascending list of `1..16` keys whose commitments MUST be in `entries[at-1].next`, meeting `entries[at-1].nextThreshold ?? 1` and covering `entries[at-1].nextRequiredSuites ?? []`. No revealed key may ever be or have been a device key, and no key that rotated the log may become a device key. Required signers = `[...reveals, ...added devices]`.
+   - **`attestations`:** optional `1..16` items (`{ key, format: "ssh-sk-attest-v01", blobBase64, intermediatesBase64? }`) sorted ascending by `key`, each naming an added `attestedCapable` hardware device of this entry. When `verifyAttestation` is omitted, `verifyLog` fails closed with `cannot-verify`. When `verifyAttestation` returns `"valid"`, add `key` to `attestedDevices`; when `"unrecognized-root"` or `"cannot-verify"`, add `key` to `unrecognizedAttestations`; when `"invalid"`, reject the entry as `invalid`.
    - **`anchors`:** 1..64 `{ id: stmt1:, slot: slot1: }` objects sorted ascending by `id`; no `stmt1:` ID may be anchored in two different entries of the same log.
-   - `signatures.length` MUST equal `signers.length`, and every required signer MUST have a valid `xpscapes-keylog@1` signature with `UP + UV`.
+   - `signatures.length` MUST equal `signers.length` (and at most `MAX_ROTATION_SIGNATURES = 32` on rotations), and every required signer MUST have a valid `xpscapes-keylog@1` signature with `UP + UV`.
 2. **L1 first-seen merge (`mergeLogs`):**
    - Caller passes `trusted` (locally pinned logs) and verified `offered` logs.
    - An offered copy that diverges from `trusted` (`compareLogs === "conflict"`) MUST NOT overwrite `trusted` and MUST be reported in `forked` (`kept: true`).
