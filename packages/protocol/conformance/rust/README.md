@@ -32,6 +32,7 @@ Both commands work offline. They use the checked-in files and write build output
 | [SSH signatures](../../test-vectors/sshsig-v1.json)                     | The reader checks software and hardware signatures and both halves of the ML-DSA-44 and Ed25519 signature.                        |
 | [Post-quantum signatures](../../test-vectors/sshsig-pq-v1.json)         | The reader checks ML-DSA-65 with Ed25519 and SLH-DSA-SHAKE-192s. It compares encoded sizes and reasons for refusal.               |
 | [Browser signatures](../../test-vectors/sshsig-webauthn-v1.json)        | The browser must use an allowed host. The assertion must bind the origin and message and show user presence and verification.     |
+| [Hardware enrollment](../../test-vectors/attestation-v1.json)           | The reader checks which device signed the enrollment, how it connects to a trusted issuer, and which evidence to reject.          |
 | [Ownership changes](../../test-vectors/policy-rotation-v1.json)         | Key histories, decisions and changes lead to the expected ownership path or conflict, including with the inputs in reverse order. |
 | [Publication rules](../../test-vectors/scope-v1.json)                   | Project roles, folder names, checkpoints, deadlines and the format of permission records agree.                                   |
 | [Signed permissions](../../test-vectors/scope-walk-v1.json)             | Both readers accept the same releases, keep the same proofs and ask for the same missing records.                                 |
@@ -115,6 +116,18 @@ The reader checks key use. Two different keys can belong to the same person or l
 A hybrid signature combines Ed25519 with ML-DSA. Both signatures must verify the same message with the suite’s label. The reader also checks SLH-DSA-SHAKE-192s as a separate signature. The implementations follow [FIPS 202](https://doi.org/10.6028/NIST.FIPS.202), [FIPS 204](https://doi.org/10.6028/NIST.FIPS.204) and [FIPS 205](https://doi.org/10.6028/NIST.FIPS.205).
 
 For a browser signature, pass the allowed relying party IDs to `verify_signature_with_rp_ids`. A relying party ID is the site name the authenticator associates with the key. The default list is empty. The reader checks the signed client data in its original byte form. It accepts the project's narrow ASCII host and origin format. It does not implement a general browser URL parser.
+
+### How the reader checks a hardware key
+
+When you enroll a hardware key, the device can sign a statement about the key it created. This is an _attestation_. The reader compares the enrolled key with the one in that statement. It checks the application name and ties the enrollment to the previous entry in the key history. The caller must say whether the device signed the raw challenge or its SHA-256 digest. The reader never retries the other mode.
+
+The caller also supplies the root certificates it trusts. The reader checks each signature in the certificate chain and the device signature. It reports three different outcomes for the shared examples.
+
+- **Valid** means the device passed the checks and its certificate chain ends at a trusted root.
+- **Unrecognized root** means the available evidence passed the checks, but the reader has no matching trusted issuer. This cannot establish trust.
+- **Invalid** means a check failed. A bad signature from a known issuer is invalid even when the issuer name matches.
+
+An unsupported algorithm also prevents approval. The reader handles the narrow OpenSSH enrollment format in these examples. It checks the structure of certificate dates without using today's date to judge an archived enrollment. It has no built-in manufacturer list and makes no network requests.
 
 ### Optional NIST examples
 

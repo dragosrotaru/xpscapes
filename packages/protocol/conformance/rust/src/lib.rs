@@ -10,6 +10,7 @@
 //! - Ownership policies (`policy1:`), releases (`stmt1:`), key logs (`keylog1:`), freshness/conflict rules, and kept-chain `chain_after`
 //! - Strict RFC 8259 JSON parser and RFC 4648 Base64 codec
 
+pub mod attestation;
 pub mod closure2;
 pub mod codec;
 pub mod csexp1;
@@ -19,9 +20,11 @@ mod mldsa;
 #[cfg(test)]
 mod nist_vectors;
 pub mod p256;
+mod p384;
 pub mod pal;
 pub mod release_policy;
 pub mod rotation;
+mod rsa;
 pub mod scope;
 pub mod sha256;
 pub mod sha512;

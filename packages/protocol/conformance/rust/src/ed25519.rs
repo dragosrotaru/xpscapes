@@ -452,6 +452,12 @@ pub(crate) fn small_order(bytes: &[u8; 32]) -> bool {
     y.is_zero() || y.sq().eq_canonical(Fe::ONE) || y.eq_canonical(y8) || y.eq_canonical(y8.neg())
 }
 
+pub(crate) fn valid_public_key(bytes: &[u8; 32]) -> bool {
+    canonical_encoding(bytes)
+        && !small_order(bytes)
+        && ExtPoint::decompress(bytes, edwards_d(), sqrt_minus_one()).is_some()
+}
+
 /// Verify an RFC 8032 pure Ed25519 signature (`[S]B == R + [k]A`).
 pub fn verify(public_key: &[u8; 32], message: &[u8], signature: &[u8; 64]) -> bool {
     let r_bytes: [u8; 32] = signature[0..32].try_into().unwrap();

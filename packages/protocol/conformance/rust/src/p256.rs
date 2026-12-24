@@ -378,6 +378,15 @@ pub(crate) fn canonical_pair(r: &[u8; 32], s: &[u8; 32]) -> bool {
 /// - `public_key`: 65-byte uncompressed SEC1 point (`0x04 || x(32) || y(32)`).
 /// - `signature_rs`: 64-byte fixed-width `r(32) || s(32)` big-endian pair.
 pub fn verify_sha256(public_key: &[u8; 65], message: &[u8], signature_rs: &[u8; 64]) -> bool {
+    verify_digest(public_key, &sha256(message), signature_rs)
+}
+
+/// X.509 can also use a longer digest truncated to the P-256 order size.
+pub(crate) fn verify_digest(
+    public_key: &[u8; 65],
+    digest: &[u8; 32],
+    signature_rs: &[u8; 64],
+) -> bool {
     let fp = MontCtx::new(P256_P);
     let Some((qx_m, qy_m)) = checked_point(public_key, &fp) else {
         return false;
@@ -390,8 +399,7 @@ pub fn verify_sha256(public_key: &[u8; 65], message: &[u8], signature_rs: &[u8; 
         return false;
     }
 
-    let digest = sha256(message);
-    let mut z = U256::from_be_bytes(&digest);
+    let mut z = U256::from_be_bytes(digest);
     if z.ge(P256_N) {
         z = z.sbb(P256_N).0;
     }
