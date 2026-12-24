@@ -1,11 +1,12 @@
 /-!
-# Key Log L1/L2/L3 & Recovery Key Isolation
+# Key Log L1/L2/L3 & Recovery Key Isolation (v: 2)
 
-Formalizes the person key log state machine of XP Scapes:
+Formalizes the canonical `v: 2` person key log state machine of XP Scapes:
 - TypeScript: `packages/protocol/src/modules/identity/_domain/keylog.ts`
-  (`MAX_LOG_ENTRIES = 128`, `verifyLog`, `signerAt`, `mergeLogs`).
+  (`KEYLOG_VERSION = 2`, `MAX_LOG_ENTRIES = 128`, `MAX_ENTRY_DEVICES = 16`,
+   `MAX_ENTRY_NEXT = 16`, `MAX_ENTRY_SUITES = 6`, `verifyLog`, `signerAt`, `mergeLogs`).
 - Rust: `packages/protocol/conformance/rust/src/release_policy.rs`
-  (`MAX_LOG_ENTRIES = 128`, `verify_log`, `signer_at`, `merge_logs`).
+  (`KEYLOG_VERSION = 2`, `MAX_LOG_ENTRIES = 128`, `verify_log`, `signer_at`, `merge_logs`).
 
 Key invariants completely machine-checked in pure Lean 4 core:
 1. `keylog_genesis_pins_person_id`: valid extensions never alter `personId`.
@@ -29,8 +30,20 @@ abbrev PersonId := String
 /-- Canonical key log entry identifier (`keylog1:<64 hex>`). -/
 abbrev EntryId := String
 
+/-- Canonical key log format version (`KEYLOG_VERSION` in `keylog.ts`). -/
+def KEYLOG_VERSION : Nat := 2
+
 /-- Maximum number of entries in a person's key log (`MAX_LOG_ENTRIES` in `keylog.ts`). -/
 def MAX_KEYLOG_ENTRIES : Nat := 128
+
+/-- Maximum number of device keys per entry (`MAX_ENTRY_DEVICES` in `keylog.ts`). -/
+def MAX_ENTRY_DEVICES : Nat := 16
+
+/-- Maximum number of committed next rotation keys per entry (`MAX_ENTRY_NEXT` in `keylog.ts`). -/
+def MAX_ENTRY_NEXT : Nat := 16
+
+/-- Maximum number of suites per entry (`MAX_ENTRY_SUITES` in `keylog.ts`). -/
+def MAX_ENTRY_SUITES : Nat := 6
 
 /-- Exclusive key role within a person's key log. -/
 inductive KeyRole where
@@ -44,15 +57,18 @@ inductive EntryKind where
   | rotation
   deriving DecidableEq, Repr
 
-/-- Decoded key log entry with pre-verified signer key lines. -/
+/-- Decoded canonical `v: 2` key log entry with pre-verified signer key lines. -/
 structure KeyLogEntry where
   id : EntryId
+  v : Nat
   kind : EntryKind
   seq : Nat
   prev : Option EntryId
   devices : List KeyId
   nextRecovery : List KeyId
-  reveal : Option KeyId
+  retain : List String
+  suites : List String
+  reveals : List KeyId
   signers : List KeyId
   deriving DecidableEq, Repr
 
@@ -71,9 +87,12 @@ structure KeyLogState where
 inductive KeyLogError where
   | emptyLog
   | lengthLimitExceeded
+  | invalidVersion
   | invalidInception
   | invalidRotationLink
   | emptyKeyList
+  | listLimitExceeded
+  | unsortedList
   | duplicateDeviceKey
   | recoveryDeviceOverlap
   | missingReveal
@@ -94,6 +113,108 @@ theorem allDistinct_iff_nodup (l : List KeyId) : allDistinct l = true ↔ l.Nodu
   | cons k rest ih =>
     simp [allDistinct, ih]
 
+/-- Strict lexicographical ordering on unsigned UTF-8 byte lists. -/
+def byteListLt : List UInt8 → List UInt8 → Bool
+  | [], _ :: _ => true
+  | _, [] => false
+  | a :: as, b :: bs => if a < b then true else if a == b then byteListLt as bs else false
+
+private theorem byteListLt_irrefl (xs : List UInt8) : byteListLt xs xs = false := by
+  induction xs with
+  | nil => rfl
+  | cons a rest ih =>
+    simp [byteListLt, ih]
+
+private theorem byteListLt_trans :
+    ∀ {xs ys zs : List UInt8}, byteListLt xs ys = true → byteListLt ys zs = true → byteListLt xs zs = true
+  | [], _ :: _, _ :: _, _, _ => rfl
+  | [], [], _, h, _ => by cases h
+  | [], _ :: _, [], _, h => by cases h
+  | _ :: _, [], _, h, _ => by cases h
+  | _ :: _, _ :: _, [], _, h => by cases h
+  | a :: as, b :: bs, c :: cs, h1, h2 => by
+    simp only [byteListLt] at h1 h2 ⊢
+    by_cases hab : a < b
+    · by_cases hbc : b < c
+      · have hac : a < c := by
+          change a.toBitVec < c.toBitVec
+          exact BitVec.lt_trans hab hbc
+        simp [hac]
+      · simp only [hbc, ↓reduceIte] at h2
+        by_cases hbeq : (b == c) = true
+        · have hbe : b = c := eq_of_beq hbeq
+          subst hbe
+          simp [hab]
+        · simp [hbeq] at h2
+    · simp only [hab, ↓reduceIte] at h1
+      by_cases haeq : (a == b) = true
+      · have hae : a = b := eq_of_beq haeq
+        subst hae
+        simp only [haeq, ↓reduceIte] at h1
+        by_cases hbc : a < c
+        · simp [hbc]
+        · simp only [hbc, ↓reduceIte] at h2 ⊢
+          by_cases hceq : (a == c) = true
+          · simp only [hceq, ↓reduceIte] at h2 ⊢
+            exact byteListLt_trans h1 h2
+          · simp [hceq] at h2
+      · simp [haeq] at h1
+
+/-- Strict ascending UTF-8 byte order (matching `compareUtf8` in `keylog.ts`). -/
+def utf8Lt (a b : String) : Bool :=
+  byteListLt a.toUTF8.toList b.toUTF8.toList
+
+private theorem utf8Lt_trans {a b c : String} (hab : utf8Lt a b = true) (hbc : utf8Lt b c = true) :
+    utf8Lt a c = true :=
+  byteListLt_trans hab hbc
+
+private theorem utf8Lt_irrefl (a : String) : utf8Lt a a = false :=
+  byteListLt_irrefl a.toUTF8.toList
+
+/-- Decidable check that a string list is strictly ascending by UTF-8 bytes (`compareUtf8`). -/
+def strictlySorted : List String → Bool
+  | [] => true
+  | [_] => true
+  | a :: b :: rest => utf8Lt a b && strictlySorted (b :: rest)
+
+private theorem strictlySorted_head_lt_mem {a : String} {rest : List String}
+    (h : strictlySorted (a :: rest) = true) : ∀ x, x ∈ rest → utf8Lt a x = true := by
+  induction rest generalizing a with
+  | nil =>
+    intro x hx
+    cases hx
+  | cons b tl ih =>
+    simp [strictlySorted] at h
+    rcases h with ⟨hab, htl⟩
+    intro x hx
+    rw [List.mem_cons] at hx
+    cases hx with
+    | inl hEq =>
+      subst hEq
+      exact hab
+    | inr hInTl =>
+      exact utf8Lt_trans hab (ih htl x hInTl)
+
+/-- Strictly ascending string lists are automatically duplicate-free (`Nodup`). -/
+theorem strictlySorted_implies_nodup {l : List String}
+    (h : strictlySorted l = true) : l.Nodup := by
+  induction l with
+  | nil => simp
+  | cons a rest ih =>
+    have hHeadLt : ∀ x, x ∈ rest → utf8Lt a x = true := strictlySorted_head_lt_mem h
+    have hNotMem : a ∉ rest := by
+      intro hMem
+      have hSelf := hHeadLt a hMem
+      rw [utf8Lt_irrefl] at hSelf
+      cases hSelf
+    have hTailSorted : strictlySorted rest = true := by
+      cases rest with
+      | nil => simp [strictlySorted]
+      | cons b tl =>
+        simp [strictlySorted] at h
+        exact h.2
+    exact List.nodup_cons.mpr ⟨hNotMem, ih hTailSorted⟩
+
 /-- Decidable check that two key lists share no key. -/
 def disjointList (xs ys : List KeyId) : Bool :=
   xs.all (fun x => !decide (x ∈ ys))
@@ -111,22 +232,35 @@ theorem subsetList_iff (xs ys : List KeyId) :
   simp [subsetList, List.all_eq_true]
 
 /--
-Initialize a key log state from its genesis `inception` entry (entry 0).
+Initialize a canonical `v: 2` key log state from its genesis `inception` entry (entry 0).
 
-Matches `verifyLog` checks (4)-(9) and (15)-(16) for `at = 0` in `keylog.ts`:
-- `kind = .inception`, `seq = 0`, `prev = none`, `reveal = none`.
-- Non-empty, duplicate-free `devices`; non-empty `nextRecovery`.
-- No device key is also a committed recovery key (rule 9).
+Matches `verifyLog` checks for `at = 0` in `keylog.ts`:
+- `v = KEYLOG_VERSION` (2).
+- `kind = .inception`, `seq = 0`, `prev = none`, `reveals = []`, `retain = []`.
+- Non-empty `devices` (1..16), `nextRecovery` (1..16), and `suites` (1..6).
+- Strictly ascending `devices`, `nextRecovery`, `retain`, `suites`, and `reveals`.
+- No device key is also a committed recovery key.
 - Every initial device key signs the inception entry, and no other key signs it.
 - Pins `personId := entry.id`.
 -/
 def initKeyLog (entry : KeyLogEntry) : Except KeyLogError KeyLogState :=
-  if entry.kind ≠ .inception ∨ entry.seq ≠ 0 ∨ entry.prev ≠ none ∨ entry.reveal ≠ none then
+  if entry.v ≠ KEYLOG_VERSION then
+    .error .invalidVersion
+  else if entry.kind ≠ .inception ∨ entry.seq ≠ 0 ∨ entry.prev ≠ none ∨
+          entry.reveals ≠ [] ∨ entry.retain ≠ [] then
     .error .invalidInception
-  else if entry.devices.isEmpty || entry.nextRecovery.isEmpty then
+  else if entry.devices.isEmpty || entry.nextRecovery.isEmpty || entry.suites.isEmpty then
     .error .emptyKeyList
-  else if !allDistinct entry.devices then
-    .error .duplicateDeviceKey
+  else if entry.devices.length > MAX_ENTRY_DEVICES ∨
+          entry.nextRecovery.length > MAX_ENTRY_NEXT ∨
+          entry.suites.length > MAX_ENTRY_SUITES then
+    .error .listLimitExceeded
+  else if !strictlySorted entry.devices ||
+          !strictlySorted entry.nextRecovery ||
+          !strictlySorted entry.retain ||
+          !strictlySorted entry.suites ||
+          !strictlySorted entry.reveals then
+    .error .unsortedList
   else if !disjointList entry.devices entry.nextRecovery then
     .error .recoveryDeviceOverlap
   else if !subsetList entry.devices entry.signers then
@@ -145,64 +279,77 @@ def initKeyLog (entry : KeyLogEntry) : Except KeyLogError KeyLogState :=
     }
 
 /--
-Advance a verified key log state by one `rotation` entry.
+Advance a verified canonical `v: 2` key log state by one `rotation` entry.
 
-Matches `verifyLog` checks (4)-(16) for `at ≥ 1` in `keylog.ts`, with strict revocation finality:
+Matches `verifyLog` checks for `at ≥ 1` in `keylog.ts`, with strict revocation finality:
 - Rejects when `state.count ≥ MAX_KEYLOG_ENTRIES` (128).
+- Requires `v = KEYLOG_VERSION` (2).
 - Requires `kind = .rotation`, `seq = state.count`, `prev = some state.head`.
-- Requires a revealed recovery key `rev ∈ state.recoveryKeys` that signs the entry (rule 10).
-- Enforces full recovery/device role separation across all past and current keys (rules 9, 11-13).
+- Requires non-empty `devices` (1..16), `nextRecovery` (1..16), `suites` (1..6),
+  and non-empty `reveals` (1..16).
+- Requires strictly ascending `devices`, `nextRecovery`, `retain`, `suites`, and `reveals`.
+- Requires every revealed key in `entry.reveals` to be committed in `state.recoveryKeys`.
+- Enforces full recovery/device role separation across all past and current keys.
 - Records removed devices in `revokedDevices` and forbids reactivating any revoked device key.
-- Requires every newly added device key to sign the entry, and rejects any signer other than
-  `rev` and the newly added device keys.
+- Requires every revealed recovery key and every newly added device key to sign the entry,
+  and rejects any other signer.
 - Preserves `state.personId` unchanged.
 -/
 def stepKeyLog (state : KeyLogState) (entry : KeyLogEntry) : Except KeyLogError KeyLogState :=
   if state.count ≥ MAX_KEYLOG_ENTRIES then
     .error .lengthLimitExceeded
+  else if entry.v ≠ KEYLOG_VERSION then
+    .error .invalidVersion
   else if entry.kind ≠ .rotation ∨ entry.seq ≠ state.count ∨ entry.prev ≠ some state.head then
     .error .invalidRotationLink
-  else if entry.devices.isEmpty || entry.nextRecovery.isEmpty then
+  else if entry.devices.isEmpty || entry.nextRecovery.isEmpty || entry.suites.isEmpty then
     .error .emptyKeyList
-  else if !allDistinct entry.devices then
-    .error .duplicateDeviceKey
+  else if entry.devices.length > MAX_ENTRY_DEVICES ∨
+          entry.nextRecovery.length > MAX_ENTRY_NEXT ∨
+          entry.suites.length > MAX_ENTRY_SUITES ∨
+          entry.reveals.length > MAX_ENTRY_NEXT then
+    .error .listLimitExceeded
+  else if entry.reveals.isEmpty then
+    .error .missingReveal
+  else if !strictlySorted entry.devices ||
+          !strictlySorted entry.nextRecovery ||
+          !strictlySorted entry.retain ||
+          !strictlySorted entry.suites ||
+          !strictlySorted entry.reveals then
+    .error .unsortedList
+  else if !subsetList entry.reveals state.recoveryKeys then
+    .error .uncommittedReveal
+  else if !disjointList entry.reveals state.activeDevices ||
+          !disjointList entry.reveals state.revokedDevices then
+    .error .recoveryDeviceOverlap
+  else if !disjointList entry.devices entry.nextRecovery then
+    .error .recoveryDeviceOverlap
+  else if !disjointList entry.devices (entry.reveals ++ state.allRecoveryKeys) then
+    .error .recoveryDeviceOverlap
+  else if !disjointList entry.nextRecovery state.activeDevices ||
+          !disjointList entry.nextRecovery state.revokedDevices then
+    .error .recoveryDeviceOverlap
+  else if !disjointList entry.devices state.revokedDevices then
+    .error .revokedKeyReused
   else
-    match entry.reveal with
-    | none => .error .missingReveal
-    | some rev =>
-      if !(rev ∈ state.recoveryKeys) then
-        .error .uncommittedReveal
-      else if rev ∈ state.activeDevices ∨ rev ∈ state.revokedDevices then
-        .error .recoveryDeviceOverlap
-      else if !disjointList entry.devices entry.nextRecovery then
-        .error .recoveryDeviceOverlap
-      else if !disjointList entry.devices (rev :: state.allRecoveryKeys) then
-        .error .recoveryDeviceOverlap
-      else if !disjointList entry.nextRecovery state.activeDevices ||
-              !disjointList entry.nextRecovery state.revokedDevices then
-        .error .recoveryDeviceOverlap
-      else if !disjointList entry.devices state.revokedDevices then
-        .error .revokedKeyReused
-      else if !subsetList
-          (rev :: entry.devices.filter (fun k => !decide (k ∈ state.activeDevices)))
-          entry.signers then
-        .error .missingRequiredSignature
-      else if !subsetList
-          entry.signers
-          (rev :: entry.devices.filter (fun k => !decide (k ∈ state.activeDevices))) then
-        .error .unauthorizedSigner
-      else
-        .ok {
-          personId := state.personId
-          head := entry.id
-          activeDevices := entry.devices
-          revokedDevices :=
-            state.revokedDevices ++
-              state.activeDevices.filter (fun k => !decide (k ∈ entry.devices))
-          recoveryKeys := entry.nextRecovery
-          allRecoveryKeys := state.allRecoveryKeys ++ entry.nextRecovery
-          count := state.count + 1
-        }
+    let reqSigners :=
+      entry.reveals ++ entry.devices.filter (fun k => !decide (k ∈ state.activeDevices))
+    if !subsetList reqSigners entry.signers then
+      .error .missingRequiredSignature
+    else if !subsetList entry.signers reqSigners then
+      .error .unauthorizedSigner
+    else
+      .ok {
+        personId := state.personId
+        head := entry.id
+        activeDevices := entry.devices
+        revokedDevices :=
+          state.revokedDevices ++
+            state.activeDevices.filter (fun k => !decide (k ∈ entry.devices))
+        recoveryKeys := entry.nextRecovery
+        allRecoveryKeys := state.allRecoveryKeys ++ entry.nextRecovery
+        count := state.count + 1
+      }
 
 /-- Apply a list of rotation entries sequentially from an initial state. -/
 def applyRotations : KeyLogState → List KeyLogEntry → Except KeyLogError KeyLogState
@@ -260,49 +407,67 @@ private structure InitSpec (e : KeyLogEntry) (st : KeyLogState) : Prop where
 private theorem initKeyLog_spec {e : KeyLogEntry} {st : KeyLogState}
     (h : initKeyLog e = .ok st) : InitSpec e st := by
   unfold initKeyLog at h
-  by_cases h1 : e.kind ≠ .inception ∨ e.seq ≠ 0 ∨ e.prev ≠ none ∨ e.reveal ≠ none
-  · simp [h1] at h
-  · simp only [h1, ↓reduceIte] at h
-    by_cases h2 : (e.devices.isEmpty || e.nextRecovery.isEmpty) = true
-    · simp [h2] at h
-    · simp only [h2] at h
-      by_cases h3 : (!allDistinct e.devices) = true
-      · simp [h3] at h
-      · simp only [h3] at h
-        by_cases h4 : (!disjointList e.devices e.nextRecovery) = true
-        · simp [h4] at h
-        · simp only [h4] at h
-          by_cases h5 : (!subsetList e.devices e.signers) = true
-          · simp [h5] at h
-          · simp only [h5] at h
-            by_cases h6 : (!subsetList e.signers e.devices) = true
-            · simp [h6] at h
-            · simp only [h6] at h
-              injection h with hEq
-              have hDist : allDistinct e.devices = true := by
-                cases hb : allDistinct e.devices <;> simp [hb] at h3 ⊢
-              have hDisj : disjointList e.devices e.nextRecovery = true := by
-                cases hb : disjointList e.devices e.nextRecovery <;> simp [hb] at h4 ⊢
-              exact {
-                stEq := hEq.symm
-                activeNodup := (allDistinct_iff_nodup e.devices).mp hDist
-                devDisjNext := (disjointList_iff e.devices e.nextRecovery).mp hDisj
-              }
+  by_cases hv : e.v ≠ KEYLOG_VERSION
+  · simp [hv] at h
+  · simp only [hv, ↓reduceIte] at h
+    by_cases h1 : e.kind ≠ .inception ∨ e.seq ≠ 0 ∨ e.prev ≠ none ∨
+        e.reveals ≠ [] ∨ e.retain ≠ []
+    · simp [h1] at h
+    · simp only [h1, ↓reduceIte] at h
+      by_cases h2 : (e.devices.isEmpty || e.nextRecovery.isEmpty || e.suites.isEmpty) = true
+      · simp [h2] at h
+      · simp only [h2] at h
+        by_cases hLim : e.devices.length > MAX_ENTRY_DEVICES ∨
+            e.nextRecovery.length > MAX_ENTRY_NEXT ∨
+            e.suites.length > MAX_ENTRY_SUITES
+        · simp [hLim] at h
+        · simp only [hLim, ↓reduceIte] at h
+          by_cases hSort : (!strictlySorted e.devices ||
+              !strictlySorted e.nextRecovery ||
+              !strictlySorted e.retain ||
+              !strictlySorted e.suites ||
+              !strictlySorted e.reveals) = true
+          · simp [hSort] at h
+          · simp only [hSort] at h
+            by_cases h4 : (!disjointList e.devices e.nextRecovery) = true
+            · simp [h4] at h
+            · simp only [h4] at h
+              by_cases h5 : (!subsetList e.devices e.signers) = true
+              · simp [h5] at h
+              · simp only [h5] at h
+                by_cases h6 : (!subsetList e.signers e.devices) = true
+                · simp [h6] at h
+                · simp only [h6] at h
+                  injection h with hEq
+                  have hDevSorted : strictlySorted e.devices = true := by
+                    cases hb : strictlySorted e.devices <;> simp [hb] at hSort ⊢
+                  have hDisj : disjointList e.devices e.nextRecovery = true := by
+                    cases hb : disjointList e.devices e.nextRecovery <;> simp [hb] at h4 ⊢
+                  exact {
+                    stEq := hEq.symm
+                    activeNodup := strictlySorted_implies_nodup hDevSorted
+                    devDisjNext := (disjointList_iff e.devices e.nextRecovery).mp hDisj
+                  }
 
 /-- Exact specification of a successful `stepKeyLog` call. -/
-private structure StepSpec (st next : KeyLogState) (e : KeyLogEntry) (rev : KeyId) : Prop where
+private structure StepSpec (st next : KeyLogState) (e : KeyLogEntry) : Prop where
   countLt : st.count < MAX_KEYLOG_ENTRIES
-  revealEq : e.reveal = some rev
-  revInRecovery : rev ∈ st.recoveryKeys
-  revNotDevice : rev ∉ st.activeDevices ∧ rev ∉ st.revokedDevices
+  revealsNonEmpty : e.reveals ≠ []
+  revealsSubRecovery : ∀ k, k ∈ e.reveals → k ∈ st.recoveryKeys
+  revealsDisjOldAct : ∀ k, k ∈ e.reveals → k ∉ st.activeDevices
+  revealsDisjOldRev : ∀ k, k ∈ e.reveals → k ∉ st.revokedDevices
   activeNodup : e.devices.Nodup
   devDisjNext : ∀ k, k ∈ e.devices → k ∉ e.nextRecovery
-  devDisjAllRec : ∀ k, k ∈ e.devices → k ∉ rev :: st.allRecoveryKeys
+  devDisjAllRec : ∀ k, k ∈ e.devices → k ∉ e.reveals ++ st.allRecoveryKeys
   nextDisjOldAct : ∀ k, k ∈ e.nextRecovery → k ∉ st.activeDevices
   nextDisjOldRev : ∀ k, k ∈ e.nextRecovery → k ∉ st.revokedDevices
   devDisjOldRev : ∀ k, k ∈ e.devices → k ∉ st.revokedDevices
-  reqSigned : ∀ k, k ∈ rev :: e.devices.filter (fun d => !decide (d ∈ st.activeDevices)) → k ∈ e.signers
-  onlyAuthSigned : ∀ k, k ∈ e.signers → k ∈ rev :: e.devices.filter (fun d => !decide (d ∈ st.activeDevices))
+  reqSigned :
+    ∀ k, k ∈ e.reveals ++ e.devices.filter (fun d => !decide (d ∈ st.activeDevices)) →
+      k ∈ e.signers
+  onlyAuthSigned :
+    ∀ k, k ∈ e.signers →
+      k ∈ e.reveals ++ e.devices.filter (fun d => !decide (d ∈ st.activeDevices))
   nextEq : next = {
     personId := st.personId
     head := e.id
@@ -316,99 +481,126 @@ private structure StepSpec (st next : KeyLogState) (e : KeyLogEntry) (rev : KeyI
   }
 
 private theorem stepKeyLog_spec {st next : KeyLogState} {e : KeyLogEntry}
-    (h : stepKeyLog st e = .ok next) : ∃ rev, StepSpec st next e rev := by
+    (h : stepKeyLog st e = .ok next) : StepSpec st next e := by
   unfold stepKeyLog at h
   by_cases h1 : st.count ≥ MAX_KEYLOG_ENTRIES
   · simp [h1] at h
   · simp only [h1, ↓reduceIte] at h
-    by_cases h2 : e.kind ≠ .rotation ∨ e.seq ≠ st.count ∨ e.prev ≠ some st.head
-    · simp [h2] at h
-    · simp only [h2, ↓reduceIte] at h
-      by_cases h3 : (e.devices.isEmpty || e.nextRecovery.isEmpty) = true
-      · simp [h3] at h
-      · simp only [h3] at h
-        by_cases h4 : (!allDistinct e.devices) = true
-        · simp [h4] at h
-        · simp only [h4] at h
-          cases hRv : e.reveal with
-          | none => simp [hRv] at h
-          | some rev =>
-            simp only [hRv] at h
-            by_cases h5 : !(rev ∈ st.recoveryKeys)
-            · simp [h5] at h
-            · simp only [h5] at h
-              by_cases h6 : rev ∈ st.activeDevices ∨ rev ∈ st.revokedDevices
-              · simp [h6] at h
-              · simp only [h6, ↓reduceIte] at h
-                by_cases h7 : (!disjointList e.devices e.nextRecovery) = true
-                · simp [h7] at h
-                · simp only [h7] at h
-                  by_cases h8 : (!disjointList e.devices (rev :: st.allRecoveryKeys)) = true
-                  · simp [h8] at h
-                  · simp only [h8] at h
-                    by_cases h9 : ((!disjointList e.nextRecovery st.activeDevices) ||
-                        (!disjointList e.nextRecovery st.revokedDevices)) = true
-                    · simp [h9] at h
-                    · simp only [h9] at h
-                      by_cases h10 : (!disjointList e.devices st.revokedDevices) = true
-                      · simp [h10] at h
-                      · simp only [h10] at h
-                        by_cases h11 : (!subsetList
-                            (rev :: e.devices.filter (fun k => !decide (k ∈ st.activeDevices)))
-                            e.signers) = true
-                        · simp [h11] at h
-                        · simp only [h11] at h
-                          by_cases h12 : (!subsetList
-                              e.signers
-                              (rev :: e.devices.filter (fun k => !decide (k ∈ st.activeDevices)))) = true
-                          · simp [h12] at h
-                          · simp only [h12] at h
-                            injection h with hEq
-                            have hDist : allDistinct e.devices = true := by
-                              cases hb : allDistinct e.devices <;> simp [hb] at h4 ⊢
-                            have hD7 : disjointList e.devices e.nextRecovery = true := by
-                              cases hb : disjointList e.devices e.nextRecovery <;> simp [hb] at h7 ⊢
-                            have hD8 : disjointList e.devices (rev :: st.allRecoveryKeys) = true := by
-                              cases hb : disjointList e.devices (rev :: st.allRecoveryKeys) <;>
-                                simp [hb] at h8 ⊢
-                            have hD9a : disjointList e.nextRecovery st.activeDevices = true := by
-                              cases hb : disjointList e.nextRecovery st.activeDevices <;>
-                                simp [hb] at h9 ⊢
-                            have hD9b : disjointList e.nextRecovery st.revokedDevices = true := by
-                              cases hb : disjointList e.nextRecovery st.revokedDevices <;>
-                                simp [hb] at h9 ⊢
-                            have hD10 : disjointList e.devices st.revokedDevices = true := by
-                              cases hb : disjointList e.devices st.revokedDevices <;>
-                                simp [hb] at h10 ⊢
-                            have hS11 : subsetList
-                                (rev :: e.devices.filter (fun k => !decide (k ∈ st.activeDevices)))
-                                e.signers = true := by
-                              cases hb : subsetList
-                                  (rev :: e.devices.filter (fun k => !decide (k ∈ st.activeDevices)))
-                                  e.signers <;>
-                                simp [hb] at h11 ⊢
-                            have hS12 : subsetList
-                                e.signers
-                                (rev :: e.devices.filter (fun k => !decide (k ∈ st.activeDevices))) = true := by
-                              cases hb : subsetList
+    by_cases hv : e.v ≠ KEYLOG_VERSION
+    · simp [hv] at h
+    · simp only [hv, ↓reduceIte] at h
+      by_cases h2 : e.kind ≠ .rotation ∨ e.seq ≠ st.count ∨ e.prev ≠ some st.head
+      · simp [h2] at h
+      · simp only [h2, ↓reduceIte] at h
+        by_cases h3 : (e.devices.isEmpty || e.nextRecovery.isEmpty || e.suites.isEmpty) = true
+        · simp [h3] at h
+        · simp only [h3] at h
+          by_cases hLim : e.devices.length > MAX_ENTRY_DEVICES ∨
+              e.nextRecovery.length > MAX_ENTRY_NEXT ∨
+              e.suites.length > MAX_ENTRY_SUITES ∨
+              e.reveals.length > MAX_ENTRY_NEXT
+          · simp [hLim] at h
+          · simp only [hLim, ↓reduceIte] at h
+            by_cases hRvEmpty : e.reveals.isEmpty = true
+            · simp [hRvEmpty] at h
+            · simp only [hRvEmpty] at h
+              by_cases hSort : (!strictlySorted e.devices ||
+                  !strictlySorted e.nextRecovery ||
+                  !strictlySorted e.retain ||
+                  !strictlySorted e.suites ||
+                  !strictlySorted e.reveals) = true
+              · simp [hSort] at h
+              · simp only [hSort] at h
+                by_cases h5 : (!subsetList e.reveals st.recoveryKeys) = true
+                · simp [h5] at h
+                · simp only [h5] at h
+                  by_cases h6 : ((!disjointList e.reveals st.activeDevices) ||
+                      (!disjointList e.reveals st.revokedDevices)) = true
+                  · simp [h6] at h
+                  · simp only [h6] at h
+                    by_cases h7 : (!disjointList e.devices e.nextRecovery) = true
+                    · simp [h7] at h
+                    · simp only [h7] at h
+                      by_cases h8 : (!disjointList e.devices (e.reveals ++ st.allRecoveryKeys)) = true
+                      · simp [h8] at h
+                      · simp only [h8] at h
+                        by_cases h9 : ((!disjointList e.nextRecovery st.activeDevices) ||
+                            (!disjointList e.nextRecovery st.revokedDevices)) = true
+                        · simp [h9] at h
+                        · simp only [h9] at h
+                          by_cases h10 : (!disjointList e.devices st.revokedDevices) = true
+                          · simp [h10] at h
+                          · simp only [h10] at h
+                            by_cases h11 : (!subsetList
+                                (e.reveals ++ e.devices.filter (fun k => !decide (k ∈ st.activeDevices)))
+                                e.signers) = true
+                            · simp [h11] at h
+                            · simp only [h11] at h
+                              by_cases h12 : (!subsetList
                                   e.signers
-                                  (rev :: e.devices.filter (fun k => !decide (k ∈ st.activeDevices))) <;>
-                                simp [hb] at h12 ⊢
-                            exact ⟨rev, {
-                              countLt := by omega
-                              revealEq := hRv
-                              revInRecovery := by simpa using h5
-                              revNotDevice := ⟨fun ha => h6 (Or.inl ha), fun hr => h6 (Or.inr hr)⟩
-                              activeNodup := (allDistinct_iff_nodup e.devices).mp hDist
-                              devDisjNext := (disjointList_iff _ _).mp hD7
-                              devDisjAllRec := (disjointList_iff _ _).mp hD8
-                              nextDisjOldAct := (disjointList_iff _ _).mp hD9a
-                              nextDisjOldRev := (disjointList_iff _ _).mp hD9b
-                              devDisjOldRev := (disjointList_iff _ _).mp hD10
-                              reqSigned := (subsetList_iff _ _).mp hS11
-                              onlyAuthSigned := (subsetList_iff _ _).mp hS12
-                              nextEq := hEq.symm
-                            }⟩
+                                  (e.reveals ++ e.devices.filter (fun k => !decide (k ∈ st.activeDevices)))) = true
+                              · simp [h12] at h
+                              · simp only [h12] at h
+                                injection h with hEq
+                                have hRvNE : e.reveals ≠ [] := by
+                                  intro hNil
+                                  simp [hNil] at hRvEmpty
+                                have hDevSorted : strictlySorted e.devices = true := by
+                                  cases hb : strictlySorted e.devices <;> simp [hb] at hSort ⊢
+                                have hSub5 : subsetList e.reveals st.recoveryKeys = true := by
+                                  cases hb : subsetList e.reveals st.recoveryKeys <;>
+                                    simp [hb] at h5 ⊢
+                                have hD6a : disjointList e.reveals st.activeDevices = true := by
+                                  cases hb : disjointList e.reveals st.activeDevices <;>
+                                    simp [hb] at h6 ⊢
+                                have hD6b : disjointList e.reveals st.revokedDevices = true := by
+                                  cases hb : disjointList e.reveals st.revokedDevices <;>
+                                    simp [hb] at h6 ⊢
+                                have hD7 : disjointList e.devices e.nextRecovery = true := by
+                                  cases hb : disjointList e.devices e.nextRecovery <;>
+                                    simp [hb] at h7 ⊢
+                                have hD8 : disjointList e.devices (e.reveals ++ st.allRecoveryKeys) = true := by
+                                  cases hb : disjointList e.devices (e.reveals ++ st.allRecoveryKeys) <;>
+                                    simp [hb] at h8 ⊢
+                                have hD9a : disjointList e.nextRecovery st.activeDevices = true := by
+                                  cases hb : disjointList e.nextRecovery st.activeDevices <;>
+                                    simp [hb] at h9 ⊢
+                                have hD9b : disjointList e.nextRecovery st.revokedDevices = true := by
+                                  cases hb : disjointList e.nextRecovery st.revokedDevices <;>
+                                    simp [hb] at h9 ⊢
+                                have hD10 : disjointList e.devices st.revokedDevices = true := by
+                                  cases hb : disjointList e.devices st.revokedDevices <;>
+                                    simp [hb] at h10 ⊢
+                                have hS11 : subsetList
+                                    (e.reveals ++ e.devices.filter (fun k => !decide (k ∈ st.activeDevices)))
+                                    e.signers = true := by
+                                  cases hb : subsetList
+                                      (e.reveals ++ e.devices.filter (fun k => !decide (k ∈ st.activeDevices)))
+                                      e.signers <;>
+                                    simp [hb] at h11 ⊢
+                                have hS12 : subsetList
+                                    e.signers
+                                    (e.reveals ++ e.devices.filter (fun k => !decide (k ∈ st.activeDevices))) = true := by
+                                  cases hb : subsetList
+                                      e.signers
+                                      (e.reveals ++ e.devices.filter (fun k => !decide (k ∈ st.activeDevices))) <;>
+                                    simp [hb] at h12 ⊢
+                                exact {
+                                  countLt := by omega
+                                  revealsNonEmpty := hRvNE
+                                  revealsSubRecovery := (subsetList_iff _ _).mp hSub5
+                                  revealsDisjOldAct := (disjointList_iff _ _).mp hD6a
+                                  revealsDisjOldRev := (disjointList_iff _ _).mp hD6b
+                                  activeNodup := strictlySorted_implies_nodup hDevSorted
+                                  devDisjNext := (disjointList_iff _ _).mp hD7
+                                  devDisjAllRec := (disjointList_iff _ _).mp hD8
+                                  nextDisjOldAct := (disjointList_iff _ _).mp hD9a
+                                  nextDisjOldRev := (disjointList_iff _ _).mp hD9b
+                                  devDisjOldRev := (disjointList_iff _ _).mp hD10
+                                  reqSigned := (subsetList_iff _ _).mp hS11
+                                  onlyAuthSigned := (subsetList_iff _ _).mp hS12
+                                  nextEq := hEq.symm
+                                }
 
 theorem initKeyLog_invariant {e : KeyLogEntry} {st : KeyLogState}
     (h : initKeyLog e = .ok st) : KeyLogInvariant st := by
@@ -426,13 +618,13 @@ theorem initKeyLog_invariant {e : KeyLogEntry} {st : KeyLogState}
 
 theorem stepKeyLog_preserves_personId {st next : KeyLogState} {e : KeyLogEntry}
     (h : stepKeyLog st e = .ok next) : next.personId = st.personId := by
-  rcases stepKeyLog_spec h with ⟨_, hs⟩
+  have hs := stepKeyLog_spec h
   rw [hs.nextEq]
 
 theorem stepKeyLog_preserves_invariant {st next : KeyLogState} {e : KeyLogEntry}
     (hInv : KeyLogInvariant st) (h : stepKeyLog st e = .ok next) :
     KeyLogInvariant next := by
-  rcases stepKeyLog_spec h with ⟨rev, hs⟩
+  have hs := stepKeyLog_spec h
   rw [hs.nextEq]
   exact {
     countPos := by have := hInv.countPos; dsimp; omega
@@ -456,7 +648,7 @@ theorem stepKeyLog_preserves_invariant {st next : KeyLogState} {e : KeyLogEntry}
       rw [List.mem_append] at hk
       cases hk with
       | inl hOldRec =>
-        exact hs.devDisjAllRec k hAct (List.mem_cons_of_mem rev hOldRec)
+        exact hs.devDisjAllRec k hAct (List.mem_append_right _ hOldRec)
       | inr hNewRec =>
         exact hs.devDisjNext k hAct hNewRec
     allRecoveryDisjointRevoked := by
@@ -565,7 +757,7 @@ theorem keylog_revoked_never_reactivated
     | ok mid =>
       simp [hStep] at hRun
       have hMidRev : k ∈ mid.revokedDevices := by
-        rcases stepKeyLog_spec hStep with ⟨_, hs⟩
+        have hs := stepKeyLog_spec hStep
         rw [hs.nextEq]
         exact List.mem_append_left _ hRev
       exact ih mid (stepKeyLog_preserves_invariant hInv hStep) hRun hMidRev
@@ -576,14 +768,13 @@ theorem keylog_revoked_cannot_sign_later
     (hStep : stepKeyLog st e = .ok next)
     (k : KeyId) (hRev : k ∈ st.revokedDevices) :
     k ∉ e.signers := by
-  rcases stepKeyLog_spec hStep with ⟨rev, hs⟩
+  have hs := stepKeyLog_spec hStep
   intro hInSig
   have hMem := hs.onlyAuthSigned k hInSig
-  rw [List.mem_cons] at hMem
+  rw [List.mem_append] at hMem
   cases hMem with
-  | inl hEqRev =>
-    subst hEqRev
-    exact hs.revNotDevice.2 hRev
+  | inl hInRev =>
+    exact hs.revealsDisjOldRev k hInRev hRev
   | inr hInAdded =>
     simp [List.mem_filter] at hInAdded
     exact hs.devDisjOldRev k hInAdded.1 hRev
@@ -633,15 +824,21 @@ theorem keylog_device_compromise_cannot_forge_recovery
     (hSignedByCompromised : ∀ s, s ∈ entry.signers → s ∈ compromised) :
     ∀ next, stepKeyLog st entry ≠ .ok next := by
   intro next hStep
-  rcases stepKeyLog_spec hStep with ⟨rev, hs⟩
+  have hs := stepKeyLog_spec hStep
   have hDisj := (keylog_recovery_disjoint_devices entries st hValid).1
-  have hRevSigned : rev ∈ entry.signers := hs.reqSigned rev (List.mem_cons_self ..)
-  have hRevComp : rev ∈ compromised := hSignedByCompromised rev hRevSigned
-  have hRevIsDev := hOnlyDevices rev hRevComp
-  have hRecNotDev := hDisj rev hs.revInRecovery
-  cases hRevIsDev with
-  | inl hAct => exact hRecNotDev.1 hAct
-  | inr hRevMem => exact hRecNotDev.2 hRevMem
+  cases hRv : entry.reveals with
+  | nil => exact hs.revealsNonEmpty hRv
+  | cons rev tl =>
+    have hRevMem : rev ∈ entry.reveals := by rw [hRv]; exact List.mem_cons_self ..
+    have hRevInRec : rev ∈ st.recoveryKeys := hs.revealsSubRecovery rev hRevMem
+    have hRevSigned : rev ∈ entry.signers :=
+      hs.reqSigned rev (List.mem_append_left _ hRevMem)
+    have hRevComp : rev ∈ compromised := hSignedByCompromised rev hRevSigned
+    have hRevIsDev := hOnlyDevices rev hRevComp
+    have hRecNotDev := hDisj rev hRevInRec
+    cases hRevIsDev with
+    | inl hAct => exact hRecNotDev.1 hAct
+    | inr hRevDev => exact hRecNotDev.2 hRevDev
 
 /-- Every key in a valid key log has an unambiguous role (`keyRoleOf`). -/
 theorem keylog_role_unambiguous
