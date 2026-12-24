@@ -13,6 +13,14 @@
 
 #[path = "../src/reader_vectors.rs"]
 mod reader_vectors;
+#[path = "../src/suite_vectors.rs"]
+mod suite_vectors;
+
+#[test]
+fn signature_suite_registry_matches_the_shared_examples() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+    assert!(suite_vectors::run(&root).unwrap() >= 100);
+}
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;

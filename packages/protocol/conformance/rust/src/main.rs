@@ -4,6 +4,7 @@
 //!   xpscapes-verifier [repo_root]
 
 mod reader_vectors;
+mod suite_vectors;
 mod tree_vectors;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -1267,9 +1268,16 @@ fn main() -> ExitCode {
         eprintln!("FAIL tree1-v1 suite: {err}");
         return ExitCode::FAILURE;
     }
+    let suites = match suite_vectors::run(&root) {
+        Ok(count) => count,
+        Err(why) => {
+            eprintln!("FAIL suites-v1: {why}");
+            return ExitCode::FAILURE;
+        }
+    };
     let elapsed_us = started.elapsed().as_micros();
     println!(
-        "PASS closure2 ({} vectors, {} relations) | pal-v2 ({} conformance, {} corpus blobs) | release-policy-v1 ({} checks) | kept-chain-v1 ({} checks) | release-signed-v1 ({} checks) | sshsig-v1 ({} vectors, {} refusal checks) | policy-rotation-v1 ({} logs, {} records, {} cases, {} refused logs) | scope-v1 ({} folders, {} roles, {} checkpoint moves, {} registry deadlines, {} record forms) | scope-walk-v1 ({} cases) in {} us",
+        "PASS closure2 ({} vectors, {} relations) | pal-v2 ({} conformance, {} corpus blobs) | release-policy-v1 ({} checks) | kept-chain-v1 ({} checks) | release-signed-v1 ({} checks) | sshsig-v1 ({} vectors, {} refusal checks) | policy-rotation-v1 ({} logs, {} records, {} cases, {} refused logs) | scope-v1 ({} folders, {} roles, {} checkpoint moves, {} registry deadlines, {} record forms) | scope-walk-v1 ({} cases) | suites-v1 ({suites} cases) in {} us",
         closure.0, closure.1, pal.0, pal.1, rp, kc, signed, sig.0, sig.1, pr.0, pr.1, pr.2, pr.3, scope.0, scope.1, scope.2, scope.3, scope.4, walks, elapsed_us
     );
     ExitCode::SUCCESS

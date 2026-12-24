@@ -23,4 +23,5 @@ pub mod scope;
 pub mod sha256;
 pub mod sha512;
 pub mod sshsig;
+pub mod suites;
 pub mod tree;

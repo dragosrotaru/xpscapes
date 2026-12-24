@@ -28,6 +28,7 @@ Both commands work offline. They use the checked-in files and write build output
 | [Release policies](../../test-vectors/release-policy-v1.json)           | Policy and release bytes, IDs, rejection reasons, missing evidence and the effect of saved releases agree.                        |
 | [Signed releases](../../test-vectors/release-signed-v1.json)            | The same evidence must give the same decision, policy, change ID, reason and warnings in the same order.                          |
 | [Retained releases](../../test-vectors/kept-chain-v1.json)              | A signed key history and later release proofs determine which releases survive the removal of a signing device.                   |
+| [Signature suites](../../test-vectors/suites-v1.json)                   | Both readers classify the same keys, apply the same device rules and derive the same attestation challenge.                       |
 | [Signature examples](../../test-vectors/sshsig-v1.json)                 | The reader checks the supported SSH signatures and the expected result for an unsupported signature.                              |
 | [Ownership changes](../../test-vectors/policy-rotation-v1.json)         | Key histories, decisions and changes lead to the expected ownership path or conflict, including with the inputs in reverse order. |
 | [Publication rules](../../test-vectors/scope-v1.json)                   | Project roles, folder names, checkpoints, deadlines and the format of permission records agree.                                   |
