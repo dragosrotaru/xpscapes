@@ -1,21 +1,29 @@
 /**
  * Pinned active, self-signed hardware vendor attestation root CA certificates.
  *
- * Sources:
- * - Yubico PKI (`yubico-ca-certs.txt`, updated 2025-02-03; FIDO/U2F roots only, cross-checked byte-for-byte with FIDO MDS3 v312).
- * - FIDO Alliance Metadata Service v3 (MDS3 no. 312, nextUpdate 2027-01-01).
+ * Sources and verification:
+ * - FIDO Alliance Metadata Service v3 (MDS3 `no`: `312`, `nextUpdate`: `2027-01-01`, 561 entries).
+ *   JWS authenticity verified offline (`RS256` valid) with the `x5c` chain
+ *   `CN=mds.fidoalliance.org` -> `CN=GlobalSign GCC R46 EV TLS CA 2025` -> official self-signed
+ *   `CN=GlobalSign Root R46` (SHA-256: `4fa3126d8d3a11d1c4855a4f807cbad6cf919d3a5a88b03bea2c6372d93c40c9`,
+ *   valid 2019-03-20..2046-03-20; `x5c[2]` is the R3 cross-sign sharing the identical SPKI).
+ * - Yubico PKI (`https://developers.yubico.com/PKI/yubico-ca-certs.txt`, updated 2025-02-03):
+ *   the three active FIDO/U2F roots (`0fa1386f...`, `35f1a54b...`, `62760c6a...`) cross-checked
+ *   byte-for-byte against MDS3 v312; PIV (`63ece914...`) and OpenPGP (`6937cfa2...`) are absent from MDS3.
  *
  * Intentionally excluded:
  * - Expired Yubico Preview CAs (2020-2021, 2023-2024).
  * - Yubico PIV and OpenPGP attestation CAs (not FIDO2/U2F).
  * - Nitrokey `CN=FIDO CA 4` (`sha256: a7b409e665fd918d...`): non-self-signed intermediate issued by
  *   `C=DE, O=Nitrokey GmbH, CN=Root 3`, which is not present in MDS3 v312.
- * - Feitian 2025 P-521 roots (`1d0e48061d16ad77...`, `3b0e51e8199d3d4a...`): use secp521r1 (`1.3.132.0.35`),
- *   which `parseX509Certificate` does not currently support.
- *
- * Note on SoloKeys Root CA (`215f6d7bfc47c8bf...`): X.509 v1 certificate with no BasicConstraints or KeyUsage
- * extensions. It parses cleanly with `parseX509Certificate`, though `verifyCertificateChain` currently requires
- * `BasicConstraints CA=true` and `KeyUsage keyCertSign` on matched roots.
+ * - Feitian 2025 P-521 roots (`1d0e48061d16ad77...`, `3b0e51e8199d3d4a...`): use `secp521r1`
+ *   (`1.3.132.0.35`) and `ecdsa-with-SHA512` (`1.2.840.10045.4.3.4`), which this verifier reports as
+ *   `cannot-verify` (`UnsupportedAlgorithmError`) rather than `invalid`.
+ * - SoloKeys Root CA (`215f6d7bfc47c8bfabaec0a21c9954aa3b3e4912b0c128d12c56d41841891ee9`,
+ *   valid 2018-11-11..2068-10-29): X.509 v1 certificate with no BasicConstraints or KeyUsage extensions.
+ *   Excluded from active roots until RFC 5280 v1 trust-anchor handling is agreed identically in both
+ *   TypeScript and Rust (`verifyCertificateChain` currently requires `BasicConstraints CA=true` and
+ *   `KeyUsage keyCertSign` on matched roots).
  *
  * Zero external dependencies, zero network access, zero wall-clock checks.
  */
@@ -98,12 +106,6 @@ export const VENDOR_ATTESTATION_ROOT_METADATA: readonly PinnedAttestationRootMet
     sha256: '198493807e92540a44a9e1cc9cb0634e27ac68eb37a442da8af9cf60f99e70a6',
     notBefore: '2021-12-01T15:23:51Z',
     notAfter: '2121-12-02T15:23:51Z',
-  }),
-  Object.freeze({
-    name: 'SoloKeys Root CA',
-    sha256: '215f6d7bfc47c8bfabaec0a21c9954aa3b3e4912b0c128d12c56d41841891ee9',
-    notBefore: '2018-11-11T12:51:42Z',
-    notAfter: '2068-10-29T12:51:42Z',
   }),
 ])
 
@@ -299,23 +301,6 @@ export const VENDOR_ATTESTATION_ROOTS: readonly AttestationRoot[] = Object.freez
         'HQ4EFgQU2d6JrFCoEZAe/LUpIMybltDsMh0wHwYDVR0jBBgwFoAU2d6JrFCoEZAe/LUpIMybltDs' +
         'Mh0wFQYLKwYBBAGC5RwCAQEEBgQEAwIAADAKBggqhkjOPQQDAgNHADBEAiANIQ48/nMp2KfYNiov' +
         'cyxWXJLiul4Sv+zcRJezrd/WWAIgVucQ531fqzY7ODoK+dIDykRudvlW/yBqza/AdS0Sq6Q=',
-    ),
-  }),
-  // SoloKeys Root CA
-  // sha256: 215f6d7bfc47c8bfabaec0a21c9954aa3b3e4912b0c128d12c56d41841891ee9
-  // valid:  2018-11-11T12:51:42Z .. 2068-10-29T12:51:42Z
-  Object.freeze({
-    name: 'SoloKeys Root CA',
-    der: decodeBase64(
-      'MIIB9DCCAZoCCQDER2OSj/S+jDAKBggqhkjOPQQDAjCBgDELMAkGA1UEBhMCVVMxETAPBgNVBAgM' +
-        'CE1hcnlsYW5kMRIwEAYDVQQKDAlTb2xvIEtleXMxEDAOBgNVBAsMB1Jvb3QgQ0ExFTATBgNVBAMM' +
-        'DHNvbG9rZXlzLmNvbTEhMB8GCSqGSIb3DQEJARYSaGVsbG9Ac29sb2tleXMuY29tMCAXDTE4MTEx' +
-        'MTEyNTE0MloYDzIwNjgxMDI5MTI1MTQyWjCBgDELMAkGA1UEBhMCVVMxETAPBgNVBAgMCE1hcnls' +
-        'YW5kMRIwEAYDVQQKDAlTb2xvIEtleXMxEDAOBgNVBAsMB1Jvb3QgQ0ExFTATBgNVBAMMDHNvbG9r' +
-        'ZXlzLmNvbTEhMB8GCSqGSIb3DQEJARYSaGVsbG9Ac29sb2tleXMuY29tMFkwEwYHKoZIzj0CAQYI' +
-        'KoZIzj0DAQcDQgAEWHAN0CCJVZdMs0oktZ5m93uxmB1iyq8ELRLtqVFLSOiHQEab56qRTB/QzrpG' +
-        'AY++Y2mw+vRuQMNhBiU0KzwjBjAKBggqhkjOPQQDAgNIADBFAiEAz9SlrAXIlEu87vra54rICPs+' +
-        '4b0qhp3PdzcTg7rvnP0CIGjxzlteQQx+jQGd7rwSZuE5RWUPVygYhUstQO9zNUOs',
     ),
   }),
 ])

@@ -14,6 +14,7 @@ import {
   OID_ECDSA_WITH_SHA384,
   OID_RSA_WITH_SHA256,
   OID_RSA_WITH_SHA384,
+  UnsupportedAlgorithmError,
   ecdsaDerToP1363,
   parseX509Certificate,
   type ParsedX509Certificate,
@@ -85,6 +86,7 @@ export type ParsedAuthenticatorData = {
 export type CertificateChainResult =
   | { readonly status: 'valid'; readonly leaf: ParsedX509Certificate; readonly rootName: string }
   | { readonly status: 'unrecognized-root'; readonly leaf: ParsedX509Certificate }
+  | { readonly status: 'cannot-verify'; readonly algorithm: string; readonly reason: string }
   | { readonly status: 'invalid'; readonly reason: string }
 
 export type AttestationItem = {
@@ -115,6 +117,7 @@ export type AttestationResult =
       readonly rootName: string
     }
   | { readonly status: 'unrecognized-root'; readonly aaguid: string }
+  | { readonly status: 'cannot-verify'; readonly algorithm: string; readonly reason: string }
   | { readonly status: 'invalid'; readonly reason: string }
 
 const FLAG_AT = 0x40
@@ -386,6 +389,11 @@ async function verifyX509Signature(child: ParsedX509Certificate, issuer: ParsedX
 }
 
 const invalidResult = (reason: string) => ({ status: 'invalid' as const, reason })
+const cannotVerifyResult = (algorithm: string, reason: string) => ({
+  status: 'cannot-verify' as const,
+  algorithm,
+  reason,
+})
 
 /**
  * Verifies an X.509 DER attestation certificate chain offline against pinned root CAs.
@@ -420,6 +428,9 @@ export async function verifyCertificateChain(
   try {
     leaf = parseX509Certificate(leafDer)
   } catch (error) {
+    if (error instanceof UnsupportedAlgorithmError) {
+      return cannotVerifyResult(error.algorithm, error.message)
+    }
     return invalidResult(error instanceof Error ? error.message : 'The attestation leaf certificate is malformed.')
   }
 
@@ -446,6 +457,9 @@ export async function verifyCertificateChain(
     try {
       cert = parseX509Certificate(intermediatesDer[j]!)
     } catch (error) {
+      if (error instanceof UnsupportedAlgorithmError) {
+        return cannotVerifyResult(error.algorithm, error.message)
+      }
       return invalidResult(error instanceof Error ? error.message : 'An intermediate certificate is malformed.')
     }
     if (sameBytes(cert.issuerDer, cert.subjectDer)) {
@@ -504,6 +518,9 @@ export async function verifyCertificateChain(
     try {
       parsedRoots.push({ root, cert: parseX509Certificate(root.der) })
     } catch (error) {
+      if (error instanceof UnsupportedAlgorithmError) {
+        return cannotVerifyResult(error.algorithm, error.message)
+      }
       return invalidResult(error instanceof Error ? error.message : 'A pinned root CA certificate is malformed.')
     }
   }
@@ -534,7 +551,7 @@ export async function verifyCertificateChain(
   }
 
   if (!SUPPORTED_X509_SIG_OIDS.has(top.outerSigAlgOid)) {
-    return invalidResult(`Unsupported X.509 signature algorithm OID: ${top.outerSigAlgOid}.`)
+    return cannotVerifyResult(top.outerSigAlgOid, `Unsupported X.509 signature algorithm OID: ${top.outerSigAlgOid}.`)
   }
   if (top.outerSigAlgOid === OID_ECDSA_WITH_SHA256 || top.outerSigAlgOid === OID_ECDSA_WITH_SHA384) {
     try {
@@ -756,6 +773,9 @@ export async function verifySkAttestation(
   const chainResult = await verifyCertificateChain(decoded.attestationCert, intermediatesDer, roots)
   if (chainResult.status === 'invalid') {
     return invalidResult(chainResult.reason)
+  }
+  if (chainResult.status === 'cannot-verify') {
+    return cannotVerifyResult(chainResult.algorithm, chainResult.reason)
   }
   const { leaf } = chainResult
 

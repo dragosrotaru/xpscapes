@@ -1238,14 +1238,14 @@ describe('deterministic seeded mutation fuzzing (2,000 mutations)', () => {
       assertThrowsErrorOnly(() => decodeSkAttestation(m))
     }
 
-    // 500 mutations on full end-to-end verifySkAttestation (MUST 100% fail closed to 'invalid'!)
+    // 500 mutations on full end-to-end verifySkAttestation (MUST 100% fail closed to 'invalid' or 'cannot-verify'!)
     for (let i = 0; i < 500; i++) {
       const mutatedBlob = mutateBytes(validBlob, i % 5)
       const res = await verifySkAttestation(
         { ...interCase.item, blobBase64: toBase64(mutatedBlob) },
         { previousEntryId: null, roots: vectorRoots, clientDataHashMode: 'raw' },
       )
-      expect(res.status, `mutation #${i} (kind ${i % 5})`).toBe('invalid')
+      expect(['invalid', 'cannot-verify'], `mutation #${i} (kind ${i % 5})`).toContain(res.status)
     }
 
     // Sanity: unmutated original still passes as 'valid', confirming the fuzzer started from a live valid blob

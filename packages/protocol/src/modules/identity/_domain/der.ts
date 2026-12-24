@@ -14,6 +14,7 @@ export const OID_FIDO_GEN_CE_AAGUID = '1.3.6.1.4.1.45724.1.1.4'
 
 export const OID_ECDSA_WITH_SHA256 = '1.2.840.10045.4.3.2'
 export const OID_ECDSA_WITH_SHA384 = '1.2.840.10045.4.3.3'
+export const OID_ECDSA_WITH_SHA512 = '1.2.840.10045.4.3.4'
 export const OID_RSA_WITH_SHA256 = '1.2.840.113549.1.1.11'
 export const OID_RSA_WITH_SHA384 = '1.2.840.113549.1.1.12'
 
@@ -21,6 +22,24 @@ export const OID_EC_PUBLIC_KEY = '1.2.840.10045.2.1'
 export const OID_RSA_ENCRYPTION = '1.2.840.113549.1.1.1'
 export const OID_SECP256R1 = '1.2.840.10045.3.1.7'
 export const OID_SECP384R1 = '1.3.132.0.34'
+export const OID_SECP521R1 = '1.3.132.0.35'
+
+/**
+ * Thrown when a syntactically valid DER X.509 certificate uses a cryptographic algorithm or EC curve
+ * that this verifier does not implement (for example `secp521r1` or `ecdsa-with-SHA512`).
+ *
+ * Callers must map this to `cannot-verify` rather than `invalid` so valid future or vendor certificates
+ * are never misreported as malformed or forged.
+ */
+export class UnsupportedAlgorithmError extends Error {
+  readonly algorithm: string
+
+  constructor(algorithm: string, message?: string) {
+    super(message ?? `Unsupported algorithm: ${algorithm}.`)
+    this.name = 'UnsupportedAlgorithmError'
+    this.algorithm = algorithm
+  }
+}
 
 const TAG_BOOLEAN = 0x01
 const TAG_INTEGER = 0x02
@@ -438,6 +457,11 @@ function validateSignatureAlgorithmParams(alg: { oid: string; param: DerElement 
     if (alg.param !== undefined) {
       throw new Error('ECDSA signatureAlgorithm must omit parameters.')
     }
+  } else if (alg.oid === OID_ECDSA_WITH_SHA512) {
+    if (alg.param !== undefined) {
+      throw new Error('ECDSA signatureAlgorithm must omit parameters.')
+    }
+    throw new UnsupportedAlgorithmError(alg.oid, `Unsupported X.509 signature algorithm OID: ${alg.oid}.`)
   } else if (alg.oid === OID_RSA_WITH_SHA256 || alg.oid === OID_RSA_WITH_SHA384) {
     expectTag(alg.param, TAG_NULL, 'RSA signatureAlgorithm NULL parameter')
   }
@@ -542,7 +566,7 @@ function parseSpkiAlgorithm(bytes: Uint8Array, spkiElem: DerElement): SpkiAlgori
       validateWeierstrassPoint(rawKey, 48, P384_P, P384_B, 'P-384')
       return 'ecdsa-p384'
     }
-    throw new Error(`Unsupported EC curve OID: ${curveOid}.`)
+    throw new UnsupportedAlgorithmError(curveOid, `Unsupported EC curve OID: ${curveOid}.`)
   }
 
   if (alg.oid === OID_RSA_ENCRYPTION) {
@@ -576,7 +600,7 @@ function parseSpkiAlgorithm(bytes: Uint8Array, spkiElem: DerElement): SpkiAlgori
     return 'rsa'
   }
 
-  throw new Error(`Unsupported SubjectPublicKeyInfo algorithm OID: ${alg.oid}.`)
+  throw new UnsupportedAlgorithmError(alg.oid, `Unsupported SubjectPublicKeyInfo algorithm OID: ${alg.oid}.`)
 }
 
 function parseBasicConstraints(ext: X509Extension): BasicConstraints {
