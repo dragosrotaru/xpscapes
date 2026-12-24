@@ -61,7 +61,7 @@ import { proofFromJson, proofToJson, type Proof } from './_schemas/proof.ts'
 import { listChanges, markRelease } from './_services/changes.ts'
 import { chainsOf, laterProofs, withLater } from './_services/later.ts'
 import { SourceFailure, dirtyText, readSource, readerText, topProblem } from './_services/source.ts'
-import { alone, appliedStep, approvers, countOf, ownerLogs, sharedRefusal } from './_services/trust.ts'
+import { alone, appliedStep, approvers, countOf, ownerLogs, readerLogs, sharedRefusal } from './_services/trust.ts'
 
 const USAGE = `xpscapes sign [folder] [--with <person>]... [--key <file>]... [--allow-dirty] [--allow-faults] [--allow-unlisted] [--json]
 xpscapes sign [folder] --proof <file> --package <file> [--key <file>]... [--json]
@@ -440,7 +440,7 @@ async function signNew(args: Args, env: Env): Promise<number> {
       steps = walked.steps
       // The signers are the owners of the top step.
       policy = checkPolicy(steps.at(-1)!.policy, me)
-      logs = folder.trust.logs
+      logs = readerLogs(folder.trust)
     }
   }
 
@@ -607,7 +607,7 @@ async function countersign(args: Args, env: Env): Promise<number> {
     projectPolicy(project)
     const walked = await walkOf(env, root)
     steps = walked.steps
-    states = walked.folder.trust.logs
+    states = readerLogs(walked.folder.trust)
     saved = walked.folder.checkpoint
     checkpoint = walkCheckpoint(saved)
     // An owner of the top step approves. The check below applies the step of the release.

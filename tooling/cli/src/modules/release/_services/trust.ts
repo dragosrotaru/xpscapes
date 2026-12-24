@@ -185,7 +185,14 @@ function walkPersons(o: { project: string; branch: string; first: OwnerPolicy; m
   for (const bytes of records) {
     const decoded = decodeOwners(bytes)
     if (decoded.kind !== 'change') continue
-    if (decoded.record.project !== o.project || decoded.record.branch !== o.branch) continue
+    // A change of another place or chain is never in the walk nor in the trust file (`trustOf`): the key logs of
+    // its owners would only add the releases that they keep (`keptIds`) to the chains of a check.
+    if (
+      decoded.record.project !== o.project ||
+      decoded.record.branch !== o.branch ||
+      decoded.record.chain !== o.first.id
+    )
+      continue
     for (const owner of decoded.record.next.owners) persons.add(owner)
   }
   return persons
@@ -388,17 +395,16 @@ function named(fork: Forked, names: ReadonlyMap<string, string>): Forked {
 }
 
 /**
- * The trust file for `openRelease` from the trust of a folder: the first policy, the merged log of each person
- * that the first policy or a change of owners of this branch names, the changes and resolves of this branch, the
- * follow and the checkpoint. scape-core throws its limit text when they are more than a trust file holds.
+ * The records of this place and chain, and the persons whose key logs the trust file for `openRelease` holds
+ * (`trustOf`): the first owners and the next owners of each change. A record of another place or chain is never in
+ * the trust: the walk does not count it either.
  */
-export function trustOf(folder: FolderTrust, checkpoint?: WalkCheckpoint): TrustFile {
+function trustRecords(folder: FolderTrust): { persons: Set<string>; changes: Uint8Array[] } {
   const persons = new Set(folder.first.owners)
   const changes: Uint8Array[] = []
   for (const bytes of folder.records) {
     const decoded = decodeOwners(bytes)
     if (decoded.kind === undefined) continue
-    // A record of another place or chain is never in the trust: the walk does not count it either.
     if (
       decoded.record.project !== folder.project ||
       decoded.record.branch !== folder.branch ||
@@ -408,6 +414,27 @@ export function trustOf(folder: FolderTrust, checkpoint?: WalkCheckpoint): Trust
     changes.push(bytes)
     if (decoded.kind === 'change') for (const owner of decoded.record.next.owners) persons.add(owner)
   }
+  return { persons, changes }
+}
+
+/**
+ * The key logs that `openRelease` gets for this folder (`trustOf`), as states. A check that must give the answer of
+ * `openRelease` (`withLater`, `chainsOf`, `countOf`) uses them and no other log: the log of any other person, also
+ * the person of this computer when it is no owner, can keep later releases (`keptIds`), and then the check tries
+ * chains that `openRelease` never tries.
+ */
+export function readerLogs(folder: FolderTrust): Map<string, LogState> {
+  const { persons } = trustRecords(folder)
+  return new Map([...folder.logs].filter(([person]) => persons.has(person)))
+}
+
+/**
+ * The trust file for `openRelease` from the trust of a folder: the first policy, the merged log of each person
+ * that the first policy or a change of owners of this branch names, the changes and resolves of this branch, the
+ * follow and the checkpoint. scape-core throws its limit text when they are more than a trust file holds.
+ */
+export function trustOf(folder: FolderTrust, checkpoint?: WalkCheckpoint): TrustFile {
+  const { persons, changes } = trustRecords(folder)
   const logs = [...persons]
     .toSorted()
     .flatMap((person) => (folder.signed.has(person) ? [folder.signed.get(person)!] : []))

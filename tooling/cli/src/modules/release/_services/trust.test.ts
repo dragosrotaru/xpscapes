@@ -42,6 +42,7 @@ import {
   everyOwner,
   folderTrust,
   ignoredText,
+  readerLogs,
   sharedRefusal,
   sourcesText,
   trustOf,
@@ -209,6 +210,30 @@ describe('the offered logs of the owners files', () => {
     // The walk of main ignores the change of dev.
     expect(folder.walk.status).toBe('valid')
     if (folder.walk.status === 'valid') expect(folder.walk.steps).toHaveLength(1)
+  })
+  it('gives no log from a change of another chain, and the reader logs are those of the trust file', async () => {
+    const A = await Person.make('A')
+    const M = await Person.make('M')
+    const X = await Person.make('X')
+    const first = await firstPolicy([A], 1)
+    const other = await firstPolicy([A, X], 1)
+    const theirs = await change({ before: firstStep(other), owners: [X], threshold: 1, from: 0 })
+    expect(theirs.record.chain).not.toBe(first.id)
+    addContact(A, A.snap())
+    await writeOwnersFile(root, { record: theirs.bytes, logs: [X.snap()] }, true)
+    // M runs the command and is no owner: the folder holds the log of M, and the trust file does not.
+    const folder = await folderTrust({
+      home: t.env.home,
+      identity: await identityOf(M, M.snap()),
+      project: P,
+      branch: B,
+      first,
+      history: await readHistory(root, P, B),
+    })
+    // X is a next owner of another chain only: the walk and the trust file of this chain never read its log.
+    expect([...folder.logs.keys()].toSorted()).toEqual([A.id, M.id].toSorted())
+    expect([...readerLogs(folder).keys()]).toEqual([A.id])
+    expect(trustOf(folder).logs.map((log) => log[0]!)).toHaveLength(1)
   })
 })
 

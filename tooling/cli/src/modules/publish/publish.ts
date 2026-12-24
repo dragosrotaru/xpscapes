@@ -25,6 +25,7 @@ import { laterProofs, withLater } from '../release/_services/later.ts'
 import { ownRepository } from '../release/_services/source.ts'
 import { shownNeeds } from '../release/_services/walk.ts'
 import { proofFromJson, proofToJson, type Proof, type ProofJson } from '../release/_schemas/proof.ts'
+import { readerLogs } from '../release/_services/trust.ts'
 import { findScape, readProjectFile } from '../scape/_repo/folder.ts'
 import type { Project } from '../scape/_schemas/project.ts'
 import { readArgs } from '../shared/args.ts'
@@ -145,7 +146,7 @@ async function checkLocal(env: Env, packageFile: string, proofFile: string): Pro
     throw new Failure(`The proof at ${proofPath} cannot be read: ${reason(error)}`)
   }
 
-  const logs = folder.trust.logs
+  const logs = readerLogs(folder.trust)
   const saved = folder.checkpoint
   const checkpoint = walkCheckpoint(saved)
   // The proofs of the later releases in the folder of the proof: the rule of `openRelease` decides which check
