@@ -1,6 +1,6 @@
 /**
  * The scenarios of the model of the change of owners, with real keys, real key logs and real record bytes.
- * Each test has the name of its scenario and checks the outcome that the specification promises, with
+ * Each test says its scenario in plain words and checks the outcome that the specification promises, with
  * `verifyRelease` (docs/packages/protocol/policy-change.md) where the scenario reads a release.
  */
 import { describe, expect, it } from 'vitest'
@@ -127,7 +127,7 @@ async function check(
 }
 
 describe('the attacks on a change of owners', SLOW, () => {
-  it('A1 device thief writes a change', async () => {
+  it('a thief of a device writes a change', async () => {
     const device = testKey()
     const A = await Person.make('A', [device])
     const C = await Person.make('C')
@@ -142,7 +142,7 @@ describe('the attacks on a change of owners', SLOW, () => {
     expect(steps(walk)).toBe(1)
   })
 
-  it('A2 later device removal', async () => {
+  it('a device removed later', async () => {
     const { A, C, first, X } = await transfer()
     await A.anchor(X)
     await A.setDevices([testKey()])
@@ -151,7 +151,7 @@ describe('the attacks on a change of owners', SLOW, () => {
     expect(top(walk)).toBe(X.id)
   })
 
-  it('A3 thief of one rotation key, 2 of 3', async () => {
+  it('a thief of one rotation key under 2 of 3', async () => {
     const [A, B, D, E] = await make('A', 'B', 'D', 'E')
     const first = await firstPolicy([A!, B!, D!], 2)
     const Y = await change({ before: firstStep(first), owners: [E!], threshold: 1, from: 5 })
@@ -180,7 +180,7 @@ describe('the attacks on a change of owners', SLOW, () => {
     expect(r2.merged.forked).toMatchObject([{ person: A!.id, at: 1, kept: true }])
   })
 
-  it('A4 replay on another project or branch', async () => {
+  it('a replay on another project or branch', async () => {
     const { A, C, first, s1 } = await transfer()
     const Xp = await change({ before: s1, owners: [C], threshold: 1, from: 13, project: 'project1:other' })
     const Xb = await change({ before: s1, owners: [C], threshold: 1, from: 13, branch: 'dev' })
@@ -199,7 +199,7 @@ describe('the attacks on a change of owners', SLOW, () => {
     expect(walk).toEqual({ status: 'valid', steps: [s1], pending: [], candidates: [] })
   })
 
-  it('A5 reorder, floors, no-op', async () => {
+  it('a reorder, the floors of a policy, and a change of nothing', async () => {
     const [A, C] = await make('A', 'C')
     const first = await firstPolicy([A!], 1, { requireAttested: true })
     const s1 = firstStep(first)
@@ -232,7 +232,7 @@ describe('the attacks on a change of owners', SLOW, () => {
     expect(walk).toEqual({ status: 'valid', steps: [s1], pending: [], candidates: [] })
   })
 
-  it('A6 quiet threshold drop', async () => {
+  it('a quiet drop of the threshold', async () => {
     const [A, B] = await make('A', 'B')
     const first = await firstPolicy([A!, B!], 2)
     const X = await change({ before: firstStep(first), owners: [A!, B!], threshold: 1, from: 5 })
@@ -248,7 +248,7 @@ describe('the attacks on a change of owners', SLOW, () => {
     expect(await check(r, rel, [X])).toMatchObject({ status: 'verified', warnings: [drop] })
   })
 
-  it('A7 removed owner signs under the policy before after the cut', async () => {
+  it('a removed owner signs under the policy before, after the cut', async () => {
     const { A, B, C, first, s1, X } = await removedRival()
     const r = await read({ first, trusted: [A.snap(), B.snap(), C.snap()], records: [X] })
     const { walk } = r
@@ -261,7 +261,7 @@ describe('the attacks on a change of owners', SLOW, () => {
     expect(await check(r, rel, [X], at(12, null))).toMatchObject({ status: 'invalid', reason: row10 })
   })
 
-  it('A8 first release skips, names another change, later release names one', async () => {
+  it('the first release skips a change or names another, and a later release names one', async () => {
     const { A, C, first, X } = await transfer()
     await A.anchor(X)
     const r = await read({ first, trusted: [A.snap(), C.snap()], records: [X] })
@@ -285,7 +285,7 @@ describe('the attacks on a change of owners', SLOW, () => {
     expect(await check(r, await released(13, T, [C]), [X])).toMatchObject({ status: 'verified' })
   })
 
-  it('A9 release signed only by new owners', async () => {
+  it('a release signed only by new owners', async () => {
     const { A, C, first, X } = await transfer()
     await A.anchor(X)
     const r = await read({ first, trusted: [A.snap(), C.snap()], records: [X] })
@@ -295,7 +295,7 @@ describe('the attacks on a change of owners', SLOW, () => {
     expect(await check(r, rel, [X])).toMatchObject({ status: 'verified', rotation: X.id })
   })
 
-  it('A10 forged high policyVersion', async () => {
+  it('a forged high policyVersion', async () => {
     const { A, B, C, first, s1, X } = await removedRival()
     const E = await Person.make('E')
     const r = await read({ first, trusted: [A.snap(), B.snap(), C.snap()], records: [X] })
@@ -310,7 +310,7 @@ describe('the attacks on a change of owners', SLOW, () => {
     }
   })
 
-  it('A11 new owner withholds a join', async () => {
+  it('a new owner withholds a join', async () => {
     const { A, C, s1 } = await transfer()
     const proposal = await change({ before: s1, owners: [C], threshold: 1, from: 13, joiners: [] })
     await A.anchor(proposal)
@@ -329,7 +329,7 @@ describe('the attacks on a change of owners', SLOW, () => {
     })
   })
 
-  it('A12 two honest proposals', async () => {
+  it('two honest proposals', async () => {
     const r = await removedRival()
     const all = () => [r.A.snap(), r.B.snap(), r.C.snap(), r.D.snap()]
     const a1 = await read({ first: r.first, trusted: all(), records: [r.X, r.Y] })
@@ -353,7 +353,7 @@ describe('the attacks on a change of owners', SLOW, () => {
     expect(top(a3.walk)).toBe(t.X.id)
   })
 
-  it('A13 old threshold anchors a rival', async () => {
+  it('the old threshold anchors a rival', async () => {
     const t = await transfer()
     const D = await Person.make('D')
     const Y = await change({ before: t.s1, owners: [D], threshold: 1, from: 13 })
@@ -369,7 +369,7 @@ describe('the attacks on a change of owners', SLOW, () => {
     expect(top(b2.walk)).toBe(r.X.id)
   })
 
-  it('A14 old owner drops a change in use (transfer reclaim)', async () => {
+  it('an old owner drops a change in use (a reclaim after a transfer)', async () => {
     const t = await transfer()
     const D = await Person.make('D')
     const Y = await change({ before: t.s1, owners: [D], threshold: 1, from: 13 })
@@ -386,7 +386,7 @@ describe('the attacks on a change of owners', SLOW, () => {
     expect(top(a.walk)).toBe(t.X.id)
   })
 
-  it('A15 resolve drops the accepted change', async () => {
+  it('a resolve drops the accepted change', async () => {
     const r = await removedRival()
     const R = await resolve({ before: r.s1, keep: null, drop: [r.X.id] })
     await r.A.anchor(R)
@@ -405,7 +405,7 @@ describe('the attacks on a change of owners', SLOW, () => {
     })
   })
 
-  it('A16 stale change: checkpoint past the cut', async () => {
+  it('a stale change: the checkpoint is past the cut', async () => {
     const { A, C, first, X } = await transfer()
     await A.anchor(X)
     const r = await read({ first, trusted: [A.snap(), C.snap()], records: [X], checkpoint: at(14, null) })
@@ -415,7 +415,7 @@ describe('the attacks on a change of owners', SLOW, () => {
     expect(await check(r, rel, [X], at(14, null))).toMatchObject({ status: 'invalid', freshness: 'conflict' })
   })
 
-  it('A17 node withholds the change', async () => {
+  it('a node withholds the change', async () => {
     const { A, C, first, X } = await transfer()
     await A.anchor(X)
     const r0 = await read({ first, trusted: [A.snap(), C.snap()], records: [] })
@@ -430,7 +430,7 @@ describe('the attacks on a change of owners', SLOW, () => {
     expect(await check(r1, v1, [X], at(13, null))).toMatchObject({ status: 'invalid', freshness: 'conflict' })
   })
 
-  it('A18 node withholds a newer approver log', async () => {
+  it('a node withholds a newer key log of an approver', async () => {
     const { A, C, first, X } = await transfer()
     const old = A.snap()
     const head = await A.head()
@@ -449,7 +449,7 @@ describe('the attacks on a change of owners', SLOW, () => {
     expect(v.warnings!.some((w) => w.includes('may start'))).toBe(true)
   })
 
-  it('A19 junk records', async () => {
+  it('junk records', async () => {
     const { A, C, first, s1, X } = await transfer()
     await A.anchor(X)
     const junkRecords = Array.from({ length: 100 }, (_, i) =>
@@ -470,7 +470,7 @@ describe('the attacks on a change of owners', SLOW, () => {
     })
   })
 
-  it('A20 a program writes a policy with a version, or an unanchored change', async () => {
+  it('a program writes a policy with a version, or an unanchored change', async () => {
     const { A, C, first, X } = await transfer()
     const a = await followPolicy({
       first: { ...first, version: 2, chain: first.id },
@@ -485,12 +485,12 @@ describe('the attacks on a change of owners', SLOW, () => {
     expect(b.walk.status === 'valid' && [b.walk.steps.length, b.walk.pending.length]).toEqual([1, 1])
   })
 
-  it('A21 agent statement of kind policy-rotate', () => {
+  it('an agent statement of kind policy-rotate', () => {
     // Out of the model; the protocol expresses it in the list of kinds that an agent can never sign.
     expect(NEVER_FOR_AGENTS).toEqual(expect.arrayContaining(['policy-rotate', 'policy-resolve']))
   })
 
-  it('A22 anchor in inception, twice, unsorted; join replayed', async () => {
+  it('an anchor in an inception, two times, unsorted; a join replayed', async () => {
     const device = testKey()
     const recovery = testKey('sk-ed25519')
     const entry: Entry = {
@@ -536,7 +536,7 @@ describe('the attacks on a change of owners', SLOW, () => {
 
   it.todo('A23 plain recovery key file; public re-committed key (a limit of key storage, no rule of the walk)')
 
-  it('A24 128-entry limit', async () => {
+  it('the limit of 128 entries', async () => {
     const [A, B] = await make('A', 'B')
     for (let i = 1; i < 128; i++) await A!.append()
     expect(mergeLogs(new Map([[A!.id, await A!.state()]]), []).logs.get(A!.id)!.entries).toHaveLength(128)
@@ -565,7 +565,7 @@ describe('the attacks on a change of owners', SLOW, () => {
     })
   })
 
-  it('A25 a person forks their own log', async () => {
+  it('a person forks their own log', async () => {
     const { A, C, first, X } = await transfer()
     const c1 = await A.fork(1, { anchors: [X] })
     const c2 = await A.fork(1)
@@ -576,7 +576,7 @@ describe('the attacks on a change of owners', SLOW, () => {
     expect(top(r2.walk)).toBe(null)
   })
 
-  it('A26 thief of a removed device signs a join at an old head', async () => {
+  it('a thief of a removed device signs a join at an old head', async () => {
     const [A, C] = await make('A', 'C')
     const first = await firstPolicy([A!], 1)
     // The join names the head of C at entry 0. C removes that device later.
@@ -587,7 +587,7 @@ describe('the attacks on a change of owners', SLOW, () => {
     expect(top(r.walk)).toBe(X.id)
   })
 
-  it('A27 threshold raised to all owners', async () => {
+  it('a threshold raised to all owners', async () => {
     const [A, B] = await make('A', 'B')
     const first = await firstPolicy([A!, B!], 1)
     const X = await change({ before: firstStep(first), owners: [A!, B!], threshold: 2, from: 3 })
@@ -598,7 +598,7 @@ describe('the attacks on a change of owners', SLOW, () => {
 
   it.todo('A28 removed owner adds a branch on the node (a route of the node, not of the walk)')
 
-  it("A30 / LEAD: thief of an OLD recovery key after A -> C writes k+1'", async () => {
+  it("a thief of an OLD recovery key after A -> C writes k+1'", async () => {
     const { A, C, first, X } = await transfer()
     await A.anchor(X)
     const thief = await A.rotateRecovery()
@@ -613,7 +613,7 @@ describe('the attacks on a change of owners', SLOW, () => {
     expect(r2.merged.logs.has(A.id)).toBe(false)
   })
 
-  it('A31 a new reader gets only the forked copy first', async () => {
+  it('a new reader gets only the forked copy first', async () => {
     const { A, C, first, s1, X } = await transfer()
     const D = await Person.make('D')
     const Y = await change({ before: s1, owners: [D], threshold: 1, from: 13 })
@@ -625,7 +625,7 @@ describe('the attacks on a change of owners', SLOW, () => {
     expect(top(r2.walk)).toBe(null)
   })
 
-  it("A32 burn another person's approval; anchor Y then X", async () => {
+  it('a burned approval of another person; an anchor of Y, then of X', async () => {
     const r = await removedRival()
     // B anchors X after Y in the log of B: the approval of A does not change.
     await r.B.anchor(r.X)
@@ -648,7 +648,7 @@ describe('the attacks on a change of owners', SLOW, () => {
     expect(top(holds.walk)).toBe(Y.id)
   })
 
-  it('A33 a program or a node writes follow', async () => {
+  it('a program or a node writes follow', async () => {
     // Out of the model. A field `follow` in a record makes junk: the walk reads `follow` only from its argument.
     const r = await removedRival()
     const written = encodeRecord({ ...r.Y.record, follow: [r.Y.id] } as unknown as Value)
@@ -662,7 +662,7 @@ describe('the attacks on a change of owners', SLOW, () => {
 
   it.todo('A34 social engineering of a pick (a human limit)')
 
-  it('A35 bad follow lists; a later resolve against the pick', async () => {
+  it('bad follow lists; a later resolve against the pick', async () => {
     const r = await removedRival()
     const trusted = () => [r.A.snap(), r.B.snap(), r.C.snap(), r.D.snap()]
     const go = (follow: string[]) => read({ first: r.first, trusted: trusted(), records: [r.X, r.Y], follow })
@@ -680,7 +680,7 @@ describe('the attacks on a change of owners', SLOW, () => {
     expect(top(against.walk)).toBe(r.X.id)
   })
 
-  it('A36 accepted releases under Y, then follows X', async () => {
+  it('releases accepted under Y, then the reader follows X', async () => {
     const r = await removedRival()
     const trusted = () => [r.A.snap(), r.B.snap(), r.C.snap(), r.D.snap()]
     const a = await read({
@@ -713,188 +713,192 @@ describe('the attacks on a change of owners', SLOW, () => {
   })
 })
 
-describe('LEAD.md: the three rules', SLOW, () => {
-  it("L1a transfer, later second copy of the old owner's log (A itself forks at k+1)", async () => {
-    const { A, C, first, X } = await transfer()
-    await A.anchor(X)
-    const f = await A.fork(1)
-    const r = await read({ first, trusted: [A.snap(), C.snap()], offered: [f], records: [X] })
-    expect(top(r.walk)).toBe(X.id)
-    expect(r.merged.forked).toHaveLength(1)
-    expect(r.merged.forked[0]!.reason.startsWith('You hold a copy')).toBe(true)
-  })
-
-  it('L1b two offered copies at first contact', async () => {
-    const { A, C, first, X } = await transfer()
-    await A.anchor(X)
-    const f = await A.fork(1)
-    const r = await read({ first, trusted: [], offered: [A.snap(), f, C.snap()], records: [X] })
-    expect(steps(r.walk)).toBe(1)
-    expect(r.walk.status === 'valid' && r.walk.pending).toEqual([{ kind: 'keylog', person: A.id }])
-    expect(r.merged.forked).toMatchObject([{ person: A.id, at: 1, kept: false }])
-    expect(r.merged.forked[0]!.reason.startsWith('You got two copies of the key log of')).toBe(true)
-  })
-
-  it('L1c no freeze: a continuation after a fork is taken', async () => {
-    const { A, C, first, X } = await transfer()
-    await A.anchor(X)
-    const trustedA = A.snap()
-    const f = await A.fork(1)
-    await A.setDevices([testKey()])
-    const r = await read({ first, trusted: [trustedA, C.snap()], offered: [f, A.snap()], records: [X] })
-    expect(top(r.walk)).toBe(X.id)
-    expect(r.merged.logs.get(A.id)!.entries).toHaveLength(3)
-  })
-
-  it('L2a the same owner anchors X then Y', async () => {
-    const t = await transfer()
-    const D = await Person.make('D')
-    const Y = await change({ before: t.s1, owners: [D], threshold: 1, from: 13 })
-    await t.A.anchor(t.X)
-    await t.A.anchor(Y)
-    const r = await read({ first: t.first, trusted: [t.A.snap(), t.C.snap(), D.snap()], records: [t.X, Y] })
-    expect(top(r.walk)).toBe(t.X.id)
-    const y = await checkRotation(Y.bytes, context(t.s1, r.merged.logs, [t.X, Y]))
-    expect(y).toMatchObject({ status: 'cannot-verify' })
-    expect(y.status === 'cannot-verify' && y.reason).toBe(
-      '0 of 1 owners of the policy before approved the change in their key logs. ' +
-        `${t.A.id} approved another change for version 2 first: ${t.X.id}. That approval counts, not this one.`,
-    )
-  })
-
-  it('L2b two rivals in one entry', async () => {
-    const t = await transfer()
-    const D = await Person.make('D')
-    const Y = await change({ before: t.s1, owners: [D], threshold: 1, from: 13 })
-    await t.A.anchor(t.X, Y)
-    const r = await read({ first: t.first, trusted: [t.A.snap(), t.C.snap(), D.snap()], records: [t.X, Y] })
-    expect(r.walk).toMatchObject({ status: 'valid', steps: [t.s1] })
-    expect(r.walk.status === 'valid' && r.walk.candidates.map((c) => c.id)).toEqual([t.X.id, Y.id].toSorted())
-  })
-
-  it('L2c abandoned change dropped, then a new one at that version with the same approver', async () => {
-    const [A, B, C] = await make('A', 'B', 'C')
-    const first = await firstPolicy([A!, B!], 2)
-    const s1 = firstStep(first)
-    const W = await change({ before: s1, owners: [A!, B!, C!], threshold: 2, from: 13 })
-    await A!.anchor(W)
-    const R = await resolve({ before: s1, keep: null, drop: [W.id] })
-    await A!.anchor(R)
-    await B!.anchor(R)
-    const X = await change({ before: s1, owners: [A!, C!], threshold: 1, from: 13 })
-    await A!.anchor(X)
-    await B!.anchor(X)
-    const r = await read({ first, trusted: [A!.snap(), B!.snap(), C!.snap()], records: [W, R, X] })
-    expect(top(r.walk)).toBe(X.id)
-  })
-
-  it('L3a removed owner of 1-of-n who never approved X anchors Y', async () => {
-    const r = await removedRival()
-    const a = await read({
-      first: r.first,
-      trusted: [r.A.snap(), r.B.snap(), r.C.snap(), r.D.snap()],
-      records: [r.X, r.Y],
+describe(
+  'the three rules of the walk: trusted logs, the first approval in a slot, the choice of the person',
+  SLOW,
+  () => {
+    it('a transfer, then a second copy of the log of the old owner (A forks its own log at k+1)', async () => {
+      const { A, C, first, X } = await transfer()
+      await A.anchor(X)
+      const f = await A.fork(1)
+      const r = await read({ first, trusted: [A.snap(), C.snap()], offered: [f], records: [X] })
+      expect(top(r.walk)).toBe(X.id)
+      expect(r.merged.forked).toHaveLength(1)
+      expect(r.merged.forked[0]!.reason.startsWith('You hold a copy')).toBe(true)
     })
-    expect(a.walk).toEqual({
-      status: 'conflict',
-      version: 2,
-      ids: [r.X.id, r.Y.id].toSorted(),
-      reason: conflictText([r.X.id, r.Y.id]),
-    })
-  })
 
-  it('L3b follow one rival / none / both / not a rival', async () => {
-    const r = await removedRival()
-    const trusted = [r.A.snap(), r.B.snap(), r.C.snap(), r.D.snap()]
-    const go = async (follow: string[]) => (await read({ first: r.first, trusted, records: [r.X, r.Y], follow })).walk
-    const one = await go([r.X.id])
-    expect(one.status === 'valid' && one.steps[1]!.warnings).toEqual([followText([r.X.id, r.Y.id], r.X.id)])
-    expect((await go([])).status).toBe('conflict')
-    expect((await go([r.X.id, r.Y.id].toSorted())).status).toBe('conflict')
-    expect((await go([stmt('not a rival')])).status).toBe('conflict')
-  })
-
-  it('L3c owners follow command preconditions', async () => {
-    // The command `owners follow` is of the CLI (cli.md, 'Two changes for one version'). The walk gives what it checks:
-    // the rivals of a conflict, and no conflict with one change.
-    const r = await removedRival()
-    const trusted = [r.A.snap(), r.B.snap(), r.C.snap(), r.D.snap()]
-    const both = await read({ first: r.first, trusted, records: [r.X, r.Y] })
-    expect(both.walk).toMatchObject({ status: 'conflict', version: 2, ids: [r.X.id, r.Y.id].toSorted() })
-    expect(both.walk.status === 'conflict' && both.walk.ids.includes(stmt('not a rival'))).toBe(false)
-    const one = await read({ first: r.first, trusted, records: [r.X] })
-    expect(top(one.walk)).toBe(r.X.id)
-  })
-
-  it('L3d follow with a checkpoint under the other rival', async () => {
-    const r = await removedRival()
-    const a = await read({
-      first: r.first,
-      trusted: [r.A.snap(), r.B.snap(), r.C.snap(), r.D.snap()],
-      records: [r.X, r.Y],
-      follow: [r.X.id],
-      checkpoint: at(15, r.Y.id),
+    it('two offered copies at the first contact', async () => {
+      const { A, C, first, X } = await transfer()
+      await A.anchor(X)
+      const f = await A.fork(1)
+      const r = await read({ first, trusted: [], offered: [A.snap(), f, C.snap()], records: [X] })
+      expect(steps(r.walk)).toBe(1)
+      expect(r.walk.status === 'valid' && r.walk.pending).toEqual([{ kind: 'keylog', person: A.id }])
+      expect(r.merged.forked).toMatchObject([{ person: A.id, at: 1, kept: false }])
+      expect(r.merged.forked[0]!.reason.startsWith('You got two copies of the key log of')).toBe(true)
     })
-    expect(a.walk).toEqual({
-      status: 'cannot-verify',
-      reason:
-        `You accepted a release under the change of owners ${r.Y.id}, but you chose to follow ${r.X.id}.` + tail(12),
-      need: [],
-      reset: at(12, null),
-    })
-  })
 
-  it('L3e a resolve that arrives after follow', async () => {
-    const r = await removedRival()
-    const trusted = () => [r.A.snap(), r.B.snap(), r.C.snap(), r.D.snap()]
-    const Rfor = await resolve({ before: r.s1, keep: r.X.id, drop: [r.Y.id] })
-    await r.A.anchor(Rfor)
-    await r.C.anchor(Rfor)
-    const a = await read({ first: r.first, trusted: trusted(), records: [r.X, r.Y, Rfor], follow: [r.X.id] })
-    expect(top(a.walk)).toBe(r.X.id)
-    const Ragainst = await resolve({ before: r.s1, keep: r.Y.id, drop: [r.X.id] })
-    for (const p of [r.A, r.B, r.C, r.D]) await p.anchor(Ragainst)
-    const b = await read({
-      first: r.first,
-      trusted: trusted(),
-      records: [r.X, r.Y, Ragainst],
-      follow: [r.X.id],
-      checkpoint: at(14, r.X.id),
+    it('no freeze: a continuation after a fork is taken', async () => {
+      const { A, C, first, X } = await transfer()
+      await A.anchor(X)
+      const trustedA = A.snap()
+      const f = await A.fork(1)
+      await A.setDevices([testKey()])
+      const r = await read({ first, trusted: [trustedA, C.snap()], offered: [f, A.snap()], records: [X] })
+      expect(top(r.walk)).toBe(X.id)
+      expect(r.merged.logs.get(A.id)!.entries).toHaveLength(3)
     })
-    expect(b.walk).toEqual({
-      status: 'cannot-verify',
-      reason: `A resolve record drops the change of owners ${r.X.id} that you accepted.` + tail(12),
-      need: [],
-      reset: at(12, null),
-    })
-  })
 
-  it('L3f a third rival after the pick', async () => {
-    const r = await removedRival()
-    const E = await Person.make('E')
-    const Z = await change({ before: r.s1, owners: [r.B, E], threshold: 1, from: 13 })
-    await r.B.anchor(Z)
-    const a = await read({
-      first: r.first,
-      trusted: [r.A.snap(), r.B.snap(), r.C.snap(), r.D.snap(), E.snap()],
-      records: [r.X, r.Y, Z],
-      follow: [r.X.id],
+    it('the same owner anchors X, then Y', async () => {
+      const t = await transfer()
+      const D = await Person.make('D')
+      const Y = await change({ before: t.s1, owners: [D], threshold: 1, from: 13 })
+      await t.A.anchor(t.X)
+      await t.A.anchor(Y)
+      const r = await read({ first: t.first, trusted: [t.A.snap(), t.C.snap(), D.snap()], records: [t.X, Y] })
+      expect(top(r.walk)).toBe(t.X.id)
+      const y = await checkRotation(Y.bytes, context(t.s1, r.merged.logs, [t.X, Y]))
+      expect(y).toMatchObject({ status: 'cannot-verify' })
+      expect(y.status === 'cannot-verify' && y.reason).toBe(
+        '0 of 1 owners of the policy before approved the change in their key logs. ' +
+          `${t.A.id} approved another change for version 2 first: ${t.X.id}. That approval counts, not this one.`,
+      )
     })
-    expect(top(a.walk)).toBe(r.X.id)
-  })
 
-  it('L3g reader holds only Y first, then gets X (Y by a removed owner B)', async () => {
-    const r = await removedRival()
-    const trusted = () => [r.A.snap(), r.B.snap(), r.C.snap(), r.D.snap()]
-    const a = await read({ first: r.first, trusted: trusted(), records: [r.Y] })
-    expect(top(a.walk)).toBe(r.Y.id)
-    const b = await read({ first: r.first, trusted: trusted(), records: [r.X, r.Y], checkpoint: at(14, r.Y.id) })
-    expect(b.walk.status).toBe('conflict')
-  })
-})
+    it('two rivals in one entry', async () => {
+      const t = await transfer()
+      const D = await Person.make('D')
+      const Y = await change({ before: t.s1, owners: [D], threshold: 1, from: 13 })
+      await t.A.anchor(t.X, Y)
+      const r = await read({ first: t.first, trusted: [t.A.snap(), t.C.snap(), D.snap()], records: [t.X, Y] })
+      expect(r.walk).toMatchObject({ status: 'valid', steps: [t.s1] })
+      expect(r.walk.status === 'valid' && r.walk.candidates.map((c) => c.id)).toEqual([t.X.id, Y.id].toSorted())
+    })
+
+    it('an abandoned change is dropped, then a new one at that version with the same approver', async () => {
+      const [A, B, C] = await make('A', 'B', 'C')
+      const first = await firstPolicy([A!, B!], 2)
+      const s1 = firstStep(first)
+      const W = await change({ before: s1, owners: [A!, B!, C!], threshold: 2, from: 13 })
+      await A!.anchor(W)
+      const R = await resolve({ before: s1, keep: null, drop: [W.id] })
+      await A!.anchor(R)
+      await B!.anchor(R)
+      const X = await change({ before: s1, owners: [A!, C!], threshold: 1, from: 13 })
+      await A!.anchor(X)
+      await B!.anchor(X)
+      const r = await read({ first, trusted: [A!.snap(), B!.snap(), C!.snap()], records: [W, R, X] })
+      expect(top(r.walk)).toBe(X.id)
+    })
+
+    it('a removed owner of 1 of n who never approved X anchors Y', async () => {
+      const r = await removedRival()
+      const a = await read({
+        first: r.first,
+        trusted: [r.A.snap(), r.B.snap(), r.C.snap(), r.D.snap()],
+        records: [r.X, r.Y],
+      })
+      expect(a.walk).toEqual({
+        status: 'conflict',
+        version: 2,
+        ids: [r.X.id, r.Y.id].toSorted(),
+        reason: conflictText([r.X.id, r.Y.id]),
+      })
+    })
+
+    it('follow one rival, none, both, or a record that is no rival', async () => {
+      const r = await removedRival()
+      const trusted = [r.A.snap(), r.B.snap(), r.C.snap(), r.D.snap()]
+      const go = async (follow: string[]) => (await read({ first: r.first, trusted, records: [r.X, r.Y], follow })).walk
+      const one = await go([r.X.id])
+      expect(one.status === 'valid' && one.steps[1]!.warnings).toEqual([followText([r.X.id, r.Y.id], r.X.id)])
+      expect((await go([])).status).toBe('conflict')
+      expect((await go([r.X.id, r.Y.id].toSorted())).status).toBe('conflict')
+      expect((await go([stmt('not a rival')])).status).toBe('conflict')
+    })
+
+    it('the preconditions of the owners follow command', async () => {
+      // The command `owners follow` is of the CLI (cli.md, 'Two changes for one version'). The walk gives what it checks:
+      // the rivals of a conflict, and no conflict with one change.
+      const r = await removedRival()
+      const trusted = [r.A.snap(), r.B.snap(), r.C.snap(), r.D.snap()]
+      const both = await read({ first: r.first, trusted, records: [r.X, r.Y] })
+      expect(both.walk).toMatchObject({ status: 'conflict', version: 2, ids: [r.X.id, r.Y.id].toSorted() })
+      expect(both.walk.status === 'conflict' && both.walk.ids.includes(stmt('not a rival'))).toBe(false)
+      const one = await read({ first: r.first, trusted, records: [r.X] })
+      expect(top(one.walk)).toBe(r.X.id)
+    })
+
+    it('follow with a checkpoint under the other rival', async () => {
+      const r = await removedRival()
+      const a = await read({
+        first: r.first,
+        trusted: [r.A.snap(), r.B.snap(), r.C.snap(), r.D.snap()],
+        records: [r.X, r.Y],
+        follow: [r.X.id],
+        checkpoint: at(15, r.Y.id),
+      })
+      expect(a.walk).toEqual({
+        status: 'cannot-verify',
+        reason:
+          `You accepted a release under the change of owners ${r.Y.id}, but you chose to follow ${r.X.id}.` + tail(12),
+        need: [],
+        reset: at(12, null),
+      })
+    })
+
+    it('a resolve that arrives after follow', async () => {
+      const r = await removedRival()
+      const trusted = () => [r.A.snap(), r.B.snap(), r.C.snap(), r.D.snap()]
+      const Rfor = await resolve({ before: r.s1, keep: r.X.id, drop: [r.Y.id] })
+      await r.A.anchor(Rfor)
+      await r.C.anchor(Rfor)
+      const a = await read({ first: r.first, trusted: trusted(), records: [r.X, r.Y, Rfor], follow: [r.X.id] })
+      expect(top(a.walk)).toBe(r.X.id)
+      const Ragainst = await resolve({ before: r.s1, keep: r.Y.id, drop: [r.X.id] })
+      for (const p of [r.A, r.B, r.C, r.D]) await p.anchor(Ragainst)
+      const b = await read({
+        first: r.first,
+        trusted: trusted(),
+        records: [r.X, r.Y, Ragainst],
+        follow: [r.X.id],
+        checkpoint: at(14, r.X.id),
+      })
+      expect(b.walk).toEqual({
+        status: 'cannot-verify',
+        reason: `A resolve record drops the change of owners ${r.X.id} that you accepted.` + tail(12),
+        need: [],
+        reset: at(12, null),
+      })
+    })
+
+    it('a third rival after the pick', async () => {
+      const r = await removedRival()
+      const E = await Person.make('E')
+      const Z = await change({ before: r.s1, owners: [r.B, E], threshold: 1, from: 13 })
+      await r.B.anchor(Z)
+      const a = await read({
+        first: r.first,
+        trusted: [r.A.snap(), r.B.snap(), r.C.snap(), r.D.snap(), E.snap()],
+        records: [r.X, r.Y, Z],
+        follow: [r.X.id],
+      })
+      expect(top(a.walk)).toBe(r.X.id)
+    })
+
+    it('the reader holds only Y first, then gets X (Y by a removed owner B)', async () => {
+      const r = await removedRival()
+      const trusted = () => [r.A.snap(), r.B.snap(), r.C.snap(), r.D.snap()]
+      const a = await read({ first: r.first, trusted: trusted(), records: [r.Y] })
+      expect(top(a.walk)).toBe(r.Y.id)
+      const b = await read({ first: r.first, trusted: trusted(), records: [r.X, r.Y], checkpoint: at(14, r.Y.id) })
+      expect(b.walk.status).toBe('conflict')
+    })
+  },
+)
 
 describe('the findings of the reviews', SLOW, () => {
-  it('F1 (vs A13/A14 "Takeover is not possible (step 4c of checkResolve)") removed owner takes over after the honest drop flow', async () => {
+  it('a removed owner and a takeover after the honest drop flow', async () => {
     const [A, B, C, D] = await make('A', 'B', 'C', 'D')
     const first = await firstPolicy([A!, B!], 1)
     const s1 = firstStep(first)
@@ -918,7 +922,7 @@ describe('the findings of the reviews', SLOW, () => {
     expect(later.walk.status).toBe('conflict')
   })
 
-  it('F2: seller pre-anchors a hidden rival Y, then X', async () => {
+  it('the seller anchors a hidden rival Y before X', async () => {
     const t = await transfer()
     const D = await Person.make('D')
     const Y = await change({ before: t.s1, owners: [D], threshold: 1, from: 13 })
@@ -935,7 +939,7 @@ describe('the findings of the reviews', SLOW, () => {
     )
   })
 
-  it('F2c: the seller drops the hidden rival Y with a resolve before X; X never counts', async () => {
+  it('the seller drops the hidden rival Y with a resolve before X; X never counts', async () => {
     // A (1 of 1) anchors Y (for D, a second identity of A), then a resolve R that drops Y, then X (for C). Without
     // Y, R needs only A, so it would excuse Y and X would count; when A shows Y later, R also needs D. The excuse
     // must not depend on a record that the reader does not hold: X never counts, at every reader, from the start.
@@ -957,7 +961,7 @@ describe('the findings of the reviews', SLOW, () => {
     expect(top(shown.walk)).toBe(Y.id)
   })
 
-  it('F3: a change on a dropped path does not burn a later approval (other slot)', async () => {
+  it('a change on a dropped path does not burn a later approval (another slot)', async () => {
     const [A, B, C, E] = await make('A', 'B', 'C', 'E')
     const first = await firstPolicy([A!], 1)
     const s1 = firstStep(first)
@@ -983,7 +987,7 @@ describe('the findings of the reviews', SLOW, () => {
     expect(cv.status).toBe('valid')
   })
 
-  it("F4: reader holds only Y (A's later rival) first, then gets X", async () => {
+  it('the reader holds only Y (a later rival of A) first, then gets X', async () => {
     const t = await transfer()
     const D = await Person.make('D')
     const Y = await change({ before: t.s1, owners: [D], threshold: 1, from: 13 })
@@ -1003,7 +1007,7 @@ describe('the findings of the reviews', SLOW, () => {
     expect(top(b2.walk)).toBe(t.X.id)
   })
 
-  it('F5 / OPS-9: at a resolve conflict the person picks a resolve', async () => {
+  it('at a conflict of resolves the person picks a resolve', async () => {
     const r = await removedRival()
     const E = await Person.make('E')
     const Z = await change({ before: r.s1, owners: [r.A, E], threshold: 1, from: 13 })
@@ -1031,7 +1035,7 @@ describe('the findings of the reviews', SLOW, () => {
     expect(w3.status === 'valid' && w3.pending.length).toBeGreaterThan(0)
   })
 
-  it('F2b: one approver of 2-of-2 anchored a hidden junk change before X', async () => {
+  it('one approver of 2 of 2 anchored a hidden junk change before X', async () => {
     const [A, B, C] = await make('A', 'B', 'C')
     const first = await firstPolicy([A!, B!], 2)
     const s1 = firstStep(first)
@@ -1047,7 +1051,7 @@ describe('the findings of the reviews', SLOW, () => {
     expect(top(fresh.walk)).toBe(null)
   })
 
-  it('F8: a resolve drops an ANCESTOR (X2) of the accepted change X3', async () => {
+  it('a resolve drops an ANCESTOR (X2) of the accepted change X3', async () => {
     const [A, C, E] = await make('A', 'C', 'E')
     const first = await firstPolicy([A!], 1)
     const s1 = firstStep(first)
@@ -1080,7 +1084,7 @@ describe('the findings of the reviews', SLOW, () => {
     })
   })
 
-  it('F9: a removed owner drops an OLDER step of the path', async () => {
+  it('a removed owner drops an OLDER step of the path', async () => {
     const [A, C] = await make('A', 'C')
     const first = await firstPolicy([A!], 1)
     const s1 = firstStep(first)
@@ -1113,7 +1117,7 @@ describe('the findings of the reviews', SLOW, () => {
     })
   })
 
-  it('F7, a limit: thief of an OLD recovery key vs a reader whose trusted copy is older than the anchor', async () => {
+  it('a limit: a thief of an OLD recovery key against a reader whose trusted copy is older than the anchor', async () => {
     const { A, C, first, X } = await transfer()
     const contact = A.snap()
     await A.anchor(X)
@@ -1134,7 +1138,7 @@ describe('the findings of the reviews', SLOW, () => {
     expect(top(acc.walk)).toBe(X.id)
   })
 
-  it('F6: two newer offered copies that share entry 1 (the anchor of X) and differ at entry 2', async () => {
+  it('two newer offered copies that share entry 1 (the anchor of X) and differ at entry 2', async () => {
     const { A, C, first, X } = await transfer()
     const trustedA = A.snap()
     await A.anchor(X)
