@@ -242,6 +242,12 @@ describe('the one form of a key log entry, without guardians', () => {
       at: 0,
       reason: 'A hardware attestation of the entry is not valid.',
     })
+    // cannot-verify verdict -> treated like unrecognized-root (never invalid, never attested).
+    const cv = await verifyLog([e0], { verifyAttestation: async () => 'cannot-verify' })
+    expect(cv.status).toBe('valid')
+    if (cv.status !== 'valid') return
+    expect(isDeviceAttested(cv.state, hw1.publicKey)).toBe(false)
+    expect(cv.state.unrecognizedAttestations?.has(hw1.publicKey)).toBe(true)
     // Valid verdict -> attestedDevices populated.
     const ok = await verifyLog([e0], { verifyAttestation: async () => 'valid' })
     expect(ok.status).toBe('valid')

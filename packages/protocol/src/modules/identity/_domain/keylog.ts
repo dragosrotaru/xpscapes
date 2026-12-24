@@ -129,7 +129,7 @@ export type VerifyLogOptions = {
   readonly verifyAttestation?: (
     item: AttestationItem,
     context: { readonly previous: string | null; readonly seq: number },
-  ) => Promise<'valid' | 'invalid' | 'unrecognized-root'>
+  ) => Promise<'valid' | 'invalid' | 'unrecognized-root' | 'cannot-verify'>
 }
 
 export type LogState = {
@@ -522,7 +522,7 @@ export async function verifyLog(log: readonly Signed[], options?: VerifyLogOptio
         const verdict = await options.verifyAttestation(item, { previous: entry.previous, seq: entry.seq })
         if (verdict === 'invalid') return invalid('A hardware attestation of the entry is not valid.')
         if (verdict === 'valid') attestedDevices.add(item.key)
-        if (verdict === 'unrecognized-root') unrecognizedAttestations.add(item.key)
+        if (verdict === 'unrecognized-root' || verdict === 'cannot-verify') unrecognizedAttestations.add(item.key)
       }
     }
     // (14) State update.
