@@ -3,6 +3,7 @@ import {
   chainAllows,
   compareUtf8,
   decodeRotation,
+  firstItems,
   recordId,
   scopeSlot,
   slotOf,
@@ -193,35 +194,9 @@ export async function validateCarryItem(o: {
 }
 
 /**
- * Counts first-item anchors in a slot across `owners` using merged `logs`, following the exact
- * first-item-per-slot rule: an owner's first entry with an item in `slot` counts only when that
- * entry holds exactly one item for `slot`.
- */
-export function firstSlotCounts(
-  owners: readonly string[],
-  logs: ReadonlyMap<string, LogState>,
-  slot: string,
-): Map<string, number> {
-  const counts = new Map<string, number>()
-  for (const owner of new Set(owners)) {
-    let first: { id: string }[] | undefined
-    for (const { entry } of logs.get(owner)?.entries ?? []) {
-      const items = (entry.anchors ?? []).filter((item) => item.slot === slot)
-      if (items.length) {
-        first = items
-        break
-      }
-    }
-    if (first !== undefined && first.length === 1) {
-      const id = first[0]!.id
-      counts.set(id, (counts.get(id) ?? 0) + 1)
-    }
-  }
-  return counts
-}
-
-/**
- * Returns the smallest unheld record ID anchored at `threshold` in `slot`, or undefined if no alarm fires.
+ * Returns the smallest unheld record ID anchored at `threshold` in `slot`, or undefined if no alarm fires. The count
+ * is that of the reader's alarm (`firstItems` of the protocol): the first item of each owner in the slot, and no
+ * owner with guardian history when the policy of the owners forbids guardians (`forbidGuardians`).
  */
 export function unheldAlarmId(
   owners: readonly string[],
@@ -229,8 +204,9 @@ export function unheldAlarmId(
   logs: ReadonlyMap<string, LogState>,
   slot: string,
   heldIds: ReadonlySet<string>,
+  forbidGuardians: boolean,
 ): string | undefined {
-  const counts = firstSlotCounts(owners, logs, slot)
+  const { counts } = firstItems(owners, logs, slot, forbidGuardians)
   return [...counts]
     .filter(([id, count]) => count >= threshold && !heldIds.has(id))
     .map(([id]) => id)

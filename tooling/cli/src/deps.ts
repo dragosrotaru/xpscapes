@@ -211,6 +211,7 @@ export {
   type Segment,
   type Through,
   type WalkHead,
+  firstItems,
 } from '@xpscapes/protocol/scope'
 export { nodeOrigin, sameNodeOrigin } from '@xpscapes/protocol/node/address'
 // The one reader of a node answer with a byte limit, which the website and the companion app use too.

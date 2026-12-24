@@ -23,6 +23,7 @@ export * from './scope-records.ts'
 export * from './scope-walk.ts'
 export * from './scope-heads.ts'
 export * from './scope-check.ts'
+export { firstItems } from './scope-head-needs.ts'
 
 /**
  * The last release that a reader accepted for one place: exactly 4 keys. `rotation` is the change of owners of its

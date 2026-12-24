@@ -216,7 +216,14 @@ export const head: Command = async (argv, env) => {
   // Root alarm: if root owners anchored a next root change at threshold that this computer does not hold, refuse!
   const heldIds = new Set<string>(ws.recordsById.keys())
   const nextRootSlot = await nextRotationSlot(ws.rootRef.project, ws.rootRef.branch, ws.rootRef.chain, topRoot)
-  const rootAlarm = unheldAlarmId(topRoot.policy.owners, topRoot.policy.threshold, ws.logs, nextRootSlot, heldIds)
+  const rootAlarm = unheldAlarmId(
+    topRoot.policy.owners,
+    topRoot.policy.threshold,
+    ws.logs,
+    nextRootSlot,
+    heldIds,
+    topRoot.policy.forbidGuardians !== false,
+  )
   if (rootAlarm !== undefined) {
     throw new Failure(SCOPE_REFUSE.rootAlarm())
   }
@@ -320,6 +327,7 @@ export const head: Command = async (argv, env) => {
         finalWs.logs,
         scopeNextSlot,
         finalHeldIds,
+        topRoot.policy.forbidGuardians !== false,
       )
       if (scopeAlarm !== undefined) {
         const why = `Root owners approved scope record ${scopeAlarm}, which this computer does not hold.`
@@ -355,6 +363,7 @@ export const head: Command = async (argv, env) => {
           finalWs.logs,
           nextDelSlot,
           finalHeldIds,
+          topDel.policy.forbidGuardians !== false,
         )
         if (delAlarm !== undefined) {
           const why = `Delegate owners approved change ${delAlarm}, which this computer does not hold.`
