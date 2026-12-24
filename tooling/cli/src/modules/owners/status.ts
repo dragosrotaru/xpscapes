@@ -113,7 +113,7 @@ export const status: Command = async (argv, env) => {
       const where = plain(fileOrId(folder, item.id))
       const added = change.next.owners.filter((owner) => !top.policy.owners.includes(owner))
       // 'joined: yes' only when the joins of the person pass checks 8 to 10 of `checkRotation`.
-      const joinState = await joinedOwners(change, top.policy, folder.trust.logs)
+      const joinState = await joinedOwners(item.bytes, contextOf(folder, top))
       const joined = added.filter((owner) => joinState.get(owner) === true)
       const approvers = await approvedBy(item.bytes, contextOf(folder, top))
       const waiting = top.policy.owners.filter((owner) => !approvers.includes(owner))

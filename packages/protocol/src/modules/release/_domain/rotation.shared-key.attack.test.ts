@@ -2,7 +2,7 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { armorSignature, fingerprint, readPublicKey, XPSCAPES_APPLICATION } from '../../identity/_domain/sshsig.ts'
 import { p256Body, testKey } from '../../identity/_domain/testing.ts'
-import { checkRotation } from './rotation.ts'
+import { checkRotation, joinAnswers } from './rotation.ts'
 import { change, context, firstPolicy, firstStep, ids, logsOf, Person, type Signer } from './rotation.testing.ts'
 
 /**
@@ -151,6 +151,57 @@ describe('one device key in two spellings, in the joins', { timeout: 120_000 }, 
         reason: 'The record does not have the fields of a change of owners.',
       })
     })
+})
+
+/** Join items as `person key` texts, sorted. */
+const items = (...pairs: [Person, Signer][]) => pairs.map(([p, key]) => `${p.id} ${key.publicKey}`).toSorted()
+
+describe('the answer of each new owner (joinAnswers)', { timeout: 120_000 }, () => {
+  it('gives each new owner the answer of check 10, and the items of the rule', async () => {
+    const k = hw()
+    const dKey = hw()
+    const A = await Person.make('A')
+    const [B, C, D] = [await holder('B', [k]), await holder('C', [k]), await holder('D', [dKey])]
+    const E = await Person.make('E')
+    const step = firstStep(await firstPolicy([A], 1))
+    // B and C join with k, D with its own key, and E does not join.
+    const X = await change({ before: step, owners: [A, B, C, D, E], threshold: 1, from: 0, joiners: [B, C, D] })
+    const text = await sentence(k.publicKey, [B.id, C.id])
+    const all = await joinAnswers(X.bytes, context(step, await logsOf(A, B, C, D, E)))
+    expect([...all.owners.keys()]).toEqual([B.id, C.id, D.id, E.id].toSorted())
+    expect(all.owners.get(B.id)).toEqual({
+      status: 'invalid',
+      reason: `${text} The new owner ${B.id} did not sign the change with a device for each suite.`,
+    })
+    expect(all.owners.get(C.id)).toEqual({
+      status: 'invalid',
+      reason: `${text} The new owner ${C.id} did not sign the change with a device for each suite.`,
+    })
+    expect(all.owners.get(D.id)).toBe(true)
+    expect(all.owners.get(E.id)).toEqual({
+      status: 'invalid',
+      reason: `The new owner ${E.id} did not join the change.`,
+    })
+    expect(all.keys.map((item) => `${item.person} ${item.key}`).toSorted()).toEqual(items([B, k], [C, k], [D, dKey]))
+    // A reader with no log of C: C waits and takes no part, so k counts for B.
+    const noC = await joinAnswers(X.bytes, context(step, await logsOf(A, B, D, E)))
+    expect(noC.owners.get(B.id)).toBe(true)
+    expect(noC.owners.get(C.id)).toEqual({
+      status: 'cannot-verify',
+      reason: `The reader does not have the key log of the new owner ${C.id}.`,
+    })
+    expect(noC.keys.map((item) => `${item.person} ${item.key}`).toSorted()).toEqual(items([B, k], [D, dKey]))
+    // When each new owner joined, checkRotation gives the answer of the lowest owner ID that fails.
+    const Y = await change({ before: step, owners: [A, B, C, D], threshold: 1, from: 0 })
+    const answers = await joinAnswers(Y.bytes, context(step, await logsOf(A, B, C, D)))
+    const lowest = [B.id, C.id].toSorted()[0]!
+    expect(await checkRotation(Y.bytes, context(step, await logsOf(A, B, C, D)))).toEqual(answers.owners.get(lowest))
+    // A record that does not decode gives no answer.
+    expect(await joinAnswers(new Uint8Array([1, 2, 3]), context(step, await logsOf(A)))).toEqual({
+      owners: new Map(),
+      keys: [],
+    })
+  })
 })
 
 describe('the cost of the joins at their limit', { timeout: 600_000 }, () => {

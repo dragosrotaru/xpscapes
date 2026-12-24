@@ -114,6 +114,7 @@ export {
   MAX_VERSION,
   ROTATION_NAMESPACE,
   approvedBy,
+  joinAnswers,
   checkResolve,
   checkRotation,
   decodeResolve,

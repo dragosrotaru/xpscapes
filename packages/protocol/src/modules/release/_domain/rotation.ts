@@ -510,12 +510,84 @@ function ownerJoin(s: Session, id: string, change: PolicyRotation, p: string): P
 }
 
 /**
- * Check 10 for each new owner, in the order of their IDs, with the rule one device key, one person. A new owner is
- * COMPLETE with a good join for each suite of the head and of `next.requiredSuites`. A key with good joins for two
- * or more complete new owners counts for none of them; then each new owner needs, for each suite, a good join with
- * another key. The first `invalid` (the lowest owner ID) wins; its text starts with the sentence of each shared
- * key. Else `cannot-verify` with the needs of all. A new owner who is not complete never takes part, so one key
- * still counts for one new owner at most. Work: at most MAX_JOINS items.
+ * Checks 8 to 10 for each new owner, by its place in `added` (the order of the IDs), with the rule one device key,
+ * one person. A new owner is COMPLETE with a good join for each suite of the head and of `next.requiredSuites`. A
+ * key with good joins for two or more complete new owners counts for none of them; then each new owner needs, for
+ * each suite, a good join with another key. A new owner who is not complete, or whose key log or named head this
+ * reader does not have, never takes part, so one key still counts for one new owner at most. `keys`: the items of
+ * that rule (each good join of a complete new owner). A new owner with no join gets the text of check 7b. Work: at
+ * most MAX_JOINS items.
+ */
+async function joinStates(
+  s: Session,
+  id: string,
+  change: PolicyRotation,
+  added: readonly string[],
+): Promise<{ answers: (true | Invalid | CannotVerify)[]; keys: { person: string; key: string }[] }> {
+  const answers: (true | Invalid | CannotVerify)[] = []
+  const ready: { at: number; p: string; join: Ready }[] = []
+  for (const [at, p] of added.entries()) {
+    if (!change.joins.some((join) => join.person === p)) {
+      answers[at] = invalid(`The new owner ${p} did not join the change.`)
+      continue
+    }
+    const join = await ownerJoin(s, id, change, p)
+    if (join.status === 'cannot-verify') answers[at] = join
+    else ready.push({ at, p, join })
+  }
+  const covers = (good: Ready['good'], suite: string) => good.some((g) => g.suite === suite)
+  const keys = ready
+    .filter(({ join }) => join.suites.every((suite) => covers(join.good, suite)))
+    .flatMap(({ p, join }) => join.good.map((g) => ({ person: p, key: g.key })))
+  const shared = sharedKeys(keys)
+  for (const { at, p, join } of ready) answers[at] = await joinAnswer(s, change, p, join, shared)
+  return { answers, keys }
+}
+
+/** The answer of check 10 for the new owner `p`, with the keys that count for none (`shared`). */
+async function joinAnswer(
+  s: Session,
+  change: PolicyRotation,
+  p: string,
+  join: Ready,
+  shared: ReadonlyMap<string, readonly string[]>,
+): Promise<true | Invalid | CannotVerify> {
+  const covers = (good: Ready['good'], suite: string) => good.some((g) => g.suite === suite)
+  const counted = join.good.filter((g) => !shared.has(g.key))
+  // A suite with no good join is `invalid`, also when another suite cannot be checked here.
+  let unsupported: string | undefined
+  for (const suite of join.suites) {
+    if (covers(counted, suite)) continue
+    const unchecked = join.unchecked.get(suite)
+    if (unchecked === undefined)
+      return invalid(
+        [
+          ...(await sharedText(shared, 'new owners')),
+          `The new owner ${p} did not sign the change with a device for each suite.`,
+        ].join(' '),
+      )
+    unsupported ??= unchecked
+  }
+  if (unsupported !== undefined) return cannot(unsupported, [])
+  if (change.next.requireAttested === true) {
+    const log = s.logs.get(p)!
+    if (!counted.some((g) => isDeviceAttested(log, g.key))) {
+      if (counted.some((g) => log.unrecognizedAttestations?.has(g.key) === true))
+        return cannot(`This reader does not recognize the hardware attestation root of the new owner ${p}.`, [])
+      return invalid(
+        [
+          ...(await sharedText(shared, 'new owners')),
+          `The new owner ${p} did not join the change with an attested hardware device.`,
+        ].join(' '),
+      )
+    }
+  }
+  return true
+}
+
+/**
+ * Check 10 for each new owner, in the order of their IDs (`joinStates`). The first `invalid` (the lowest owner ID)
+ * wins; its text starts with the sentence of each shared key. Else `cannot-verify` with the needs of all.
  */
 async function joinsCheck(
   s: Session,
@@ -523,60 +595,11 @@ async function joinsCheck(
   change: PolicyRotation,
   added: readonly string[],
 ): Promise<Invalid | CannotVerify | undefined> {
-  // The answer of each new owner that waits, by its place in `added`: the text keeps the order of the IDs.
-  const waiting: (CannotVerify | undefined)[] = []
-  const ready: { at: number; p: string; join: Ready }[] = []
-  for (const [at, p] of added.entries()) {
-    const join = await ownerJoin(s, id, change, p)
-    if (join.status === 'cannot-verify') waiting[at] = join
-    else ready.push({ at, p, join })
-  }
-  const covers = (good: Ready['good'], suite: string) => good.some((g) => g.suite === suite)
-  const shared = sharedKeys(
-    ready
-      .filter(({ join }) => join.suites.every((suite) => covers(join.good, suite)))
-      .flatMap(({ p, join }) => join.good.map((g) => ({ person: p, key: g.key }))),
-  )
-  for (const { at, p, join } of ready) {
-    const counted = join.good.filter((g) => !shared.has(g.key))
-    // A suite with no good join is `invalid`, also when another suite cannot be checked here.
-    let unsupported: string | undefined
-    for (const suite of join.suites) {
-      if (covers(counted, suite)) continue
-      const unchecked = join.unchecked.get(suite)
-      if (unchecked === undefined)
-        return invalid(
-          [
-            ...(await sharedText(shared, 'new owners')),
-            `The new owner ${p} did not sign the change with a device for each suite.`,
-          ].join(' '),
-        )
-      unsupported ??= unchecked
-    }
-    if (unsupported !== undefined) {
-      waiting[at] = cannot(unsupported, [])
-      continue
-    }
-    if (change.next.requireAttested === true) {
-      const log = s.logs.get(p)!
-      if (!counted.some((g) => isDeviceAttested(log, g.key))) {
-        if (counted.some((g) => log.unrecognizedAttestations?.has(g.key) === true)) {
-          waiting[at] = cannot(
-            `This reader does not recognize the hardware attestation root of the new owner ${p}.`,
-            [],
-          )
-        } else {
-          return invalid(
-            [
-              ...(await sharedText(shared, 'new owners')),
-              `The new owner ${p} did not join the change with an attested hardware device.`,
-            ].join(' '),
-          )
-        }
-      }
-    }
-  }
-  const wait = waiting.filter((w) => w !== undefined)
+  const { answers } = await joinStates(s, id, change, added)
+  const failed = answers.filter((answer) => answer !== true)
+  const first = failed.find((answer) => answer.status === 'invalid')
+  if (first) return first
+  const wait = failed.filter((answer) => answer.status === 'cannot-verify')
   return wait.length ? cannot(wait.map((w) => w.reason).join(' '), needs(wait.flatMap((w) => w.need))) : undefined
 }
 
@@ -922,6 +945,41 @@ export async function approvedBy(bytes: Uint8Array, context: Context): Promise<s
   if (decoded.kind === 'policy-rotate') return (await approvals(s, id, decoded, context.before, 'full')).counted
   const { missing } = resolveApprovals(s, id, await s.slot(id, decoded), context.before.policy)
   return sorted(new Set(context.before.policy.owners)).filter((owner) => !missing.includes(owner))
+}
+
+/**
+ * The answer of checks 8 to 10 for each new owner of a change (`joinStates`), by ID: `true` when the joins of the
+ * owner count, after the rule one device key, one person and `requireAttested`, else its status and its reason in
+ * one line (`invalid` with the text of check 7b when the owner has no join). `keys`: the items of that rule, each good join of a complete new
+ * owner. A tool shows the answer for each new owner, and reads `keys` before a device of a new owner signs a join:
+ * a key in `keys` for another new owner would count for none of them. It checks no other rule, so it never says
+ * that the change is valid. A record that does not decode gives no answer. Work: as check 10 of one record.
+ */
+export async function joinAnswers(
+  bytes: Uint8Array,
+  context: Context,
+): Promise<{
+  owners: Map<string, true | { status: 'invalid' | 'cannot-verify'; reason: string }>
+  keys: { person: string; key: string }[]
+}> {
+  let change: PolicyRotation
+  try {
+    change = decodeRotation(bytes)
+  } catch {
+    return { owners: new Map(), keys: [] }
+  }
+  const s = new Session(context)
+  const added = sorted(new Set(change.next.owners.filter((owner) => !context.before.policy.owners.includes(owner))))
+  const { answers, keys } = await joinStates(s, await recordId('stmt1', bytes), change, added)
+  return {
+    owners: new Map(
+      added.map((p, at) => {
+        const answer = answers[at]!
+        return [p, answer === true ? true : { status: answer.status, reason: answer.reason }]
+      }),
+    ),
+    keys,
+  }
 }
 
 /** A change or a resolve, by its `kind`. It throws the reason of the refusal. */

@@ -1,7 +1,16 @@
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { KEYLOG_NAMESPACE, encodeEntry, encodeRotation, recordId, slotOf, type Signed } from '../../deps.ts'
+import {
+  KEYLOG_NAMESPACE,
+  ROTATION_NAMESPACE,
+  encodeEntry,
+  encodeRotation,
+  joinBytes,
+  recordId,
+  slotOf,
+  type Signed,
+} from '../../deps.ts'
 import { oneFormText, stmt } from '../../deps.testing.ts'
 import { anchorEntry } from '../identity/_domain/entry.ts'
 import { readKeyFile } from '../identity/_domain/keys.ts'
@@ -10,7 +19,7 @@ import { anchoredFile, followFile, writeCheckpoint } from '../identity/_repo/hom
 import { logToJson } from '../identity/_schemas/keylog.ts'
 import { jsonText } from '../shared/_services/files.ts'
 import { ownersFileToJson } from './_schemas/owners-file.ts'
-import { edited, ownersFiles, readOwners, snapshot, world, type Who } from './testing.ts'
+import { contact as addContact, edited, ownersFiles, readOwners, snapshot, world, type Who } from './testing.ts'
 
 let done: (() => void)[] = []
 afterEach(() => {
@@ -88,7 +97,109 @@ async function refusedBy(w: Awaited<ReturnType<typeof make>>, p: Who, argv: stri
 /** A signature text in the one form of at most `n` characters: the form of a join, not a signature. */
 const armor = (n: number) => oneFormText(n)
 
+/** Gives `to` the device key `a` of `from`: the signer of `to` signs through the signer of `from`. */
+function share(from: Who, to: Who): string {
+  const key = readKeyFile(join(from.t.dir, 'keys', 'a'))
+  const [type, data] = readFileSync(key.path + '.pub', 'utf8').split(' ')
+  return to.t.addKey('shared', `${type} ${data}`, (bytes, namespace) => from.t.env.signer.sign(key, namespace, bytes))
+    .path
+}
+
+/**
+ * A world where C holds the device key `a` of B too (C added it with its signature), and A proposes B, C and each
+ * person of `more` as new owners. B joins.
+ */
+async function sharedJoinWorld(more: string[] = []) {
+  const w = await make(['A', 'B', 'C', ...more], ['A'], 1)
+  const [A, B, C] = [w.who('A'), w.who('B'), w.who('C')]
+  const shared = share(B, C)
+  const own = join(C.t.dir, 'keys', 'a')
+  const spare = C.t.software('spare').path + '.pub'
+  expect((await run(C, 'rotate', '--with', C.paper, '--key', own, '--backup', shared, '--recovery', spare)).code).toBe(
+    0,
+  )
+  for (const p of w.people) if (p !== C) await addContact(p, C)
+  const x = await propose(A, ...[B, C, ...more.map((label) => w.who(label))].flatMap((p) => ['--add', p.id]))
+  expect((await run(B, 'owners', 'join', `releases/${x}`)).code).toBe(0)
+  for (const p of [A, B, C]) p.touches()
+  return { w, A, B, C, shared, own, x }
+}
+
 describe('attacks on xpscapes owners', () => {
+  it('a device key of another new owner never joins: the refusal comes before a touch', async () => {
+    const { w, A, B, C, shared, own, x } = await sharedJoinWorld()
+    const before = snapshot(w.root, C.t.env.home)
+    const r = await run(C, 'owners', 'join', `releases/${x}`, '--key', shared)
+    expect(r.code).toBe(1)
+    expect(r.err).toContain(`The join of ${B.id} in the change uses your device key SHA256:`)
+    expect(r.err).toContain('Nothing was signed.')
+    expect(C.touches()).toEqual({})
+    expect(snapshot(w.root, C.t.env.home)).toEqual(before)
+    // With its own key, C joins, and A approves the change.
+    const ok = await run(C, 'owners', 'join', `releases/${x}`, '--key', own)
+    expect(ok.code, ok.err).toBe(0)
+    expect(C.touches()).toEqual({ a: 1 })
+    expect((await approve(A, x)).code).toBe(0)
+  })
+
+  it('a join run again never writes an approved change with other joins: that record would lose its approvals', async () => {
+    const w = await make(['A', 'C'], ['A'], 1)
+    const [A, C] = [w.who('A'), w.who('C')]
+    const x = await propose(A, '--add', C.id)
+    expect((await run(C, 'owners', 'join', `releases/${x}`)).code).toBe(0)
+    // A program adds a join of C with a key that is no device of C: it does not count, and the change is good.
+    const file = readOwners(w.root, x)
+    if (file.decoded.kind !== 'change') throw Error('Not a change.')
+    const other = readKeyFile(C.t.software('other').path)
+    const signature = await C.t.env.signer.sign(other, ROTATION_NAMESPACE, joinBytes(file.decoded.record))
+    const item = { person: C.id, keylog: (await C.identity()).state.head, key: other.line, signature }
+    const y = await edited(w.root, x, (c) => ({
+      ...c,
+      joins: [...c.joins, item].toSorted((a, b) => (a.key < b.key ? -1 : 1)),
+    }))
+    expect(y).toBe(x)
+    expect((await approve(A, y)).code).toBe(0)
+    C.touches()
+    const before = snapshot(w.root, C.t.env.home)
+    const r = await run(C, 'owners', 'join', `releases/${y}`)
+    expect(r.code).toBe(1)
+    expect(r.err).toContain(`The owners ${A.id} approved this change as it is.`)
+    expect(r.err).toContain('Nothing was written.')
+    expect(C.touches()).toEqual({})
+    expect(snapshot(w.root, C.t.env.home)).toEqual(before)
+  })
+
+  it('a join with a key that counts for none is no join: status says so, and the new owner joins again', async () => {
+    const { w, A, B, C, shared, own, x } = await sharedJoinWorld(['D'])
+    const D = w.who('D')
+    // A program adds a join of C with the key of B: that key now counts for none of B and C. D has not joined, so
+    // the change is still open.
+    const file = readOwners(w.root, x)
+    if (file.decoded.kind !== 'change') throw Error('Not a change.')
+    const signature = await C.t.env.signer.sign(readKeyFile(shared), ROTATION_NAMESPACE, joinBytes(file.decoded.record))
+    const head = (await C.identity()).state.head
+    const item = { person: C.id, keylog: head, key: readKeyFile(shared).line, signature }
+    const y = await edited(w.root, x, (c) => ({
+      ...c,
+      joins: [...c.joins, item].toSorted((a, b) =>
+        a.person < b.person ? -1 : a.person > b.person ? 1 : a.key < b.key ? -1 : 1,
+      ),
+    }))
+    // The joins are not in the name of the file: the program changed the file in place.
+    expect(y).toBe(x)
+    C.touches()
+    const status = await run(A, 'owners', 'status', '--json')
+    expect(JSON.parse(status.out).open[0].joined).toEqual({ [B.id]: false, [C.id]: false, [D.id]: false })
+    // C joins again with its own key: its join with the key of B goes, and the change is good again.
+    const again = await run(C, 'owners', 'join', `releases/${y}`, '--key', own)
+    expect(again.code, again.err).toBe(0)
+    expect(C.touches()).toEqual({ a: 1 })
+    const after = await run(A, 'owners', 'status', '--json')
+    expect(JSON.parse(after.out).open[0].joined).toEqual({ [B.id]: true, [C.id]: true, [D.id]: false })
+    expect((await run(D, 'owners', 'join', `releases/${y}`)).code).toBe(0)
+    expect((await approve(A, y)).code).toBe(0)
+  })
+
   it('a seller who gave the project away cannot approve a rival, and an anchor by hand does not count (L2)', async () => {
     const w = await make(['A', 'C'], ['A'], 1)
     const [A, C] = [w.who('A'), w.who('C')]

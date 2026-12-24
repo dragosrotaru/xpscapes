@@ -4,20 +4,16 @@ import { basename, dirname, join, resolve } from 'node:path'
 import {
   MAX_CHANGES,
   MAX_PROOF,
-  ROTATION_NAMESPACE,
-  XPSCAPES_APPLICATION,
   anchorItems,
   checkResolve,
   checkRotation,
   compareLogs,
   decodeRecord,
   followPolicy,
-  joinBytes,
-  readPublicKey,
+  joinAnswers,
   recordId,
   slotOf,
   verifyLog,
-  verifySignature,
   type LogState,
   type OwnerPolicy,
   type PolicyResolve,
@@ -392,71 +388,17 @@ export type OpenChange = {
 const WAITS_FOR_JOIN = /^The new owner keylog1:[0-9a-f]{64} did not join the change\.$/
 
 /**
- * Whether each new owner of a change JOINED: `true` when the joins of the person pass checks 8 to 10 of
- * `checkRotation`, else the reason of the check that fails, in one line (7b when the person has no join). The rules are
- * those of `checkRotation`, for one person at a time: `checkRotation` answers for the whole record only, and `owners
- * status` and the plain words show each new owner. Work: at most one signature check for each join.
+ * Whether each new owner of a change JOINED, by ID: `true` when the joins of the person count (`joinAnswers` of the
+ * protocol: checks 8 to 10 of `checkRotation`, with the rule one device key, one person and `requireAttested`), else
+ * the reason in one line (7b when the person has no join). `owners status`, `owners approve` and the plain words of
+ * `owners join` show it for each new owner. Work: as check 10 of one record.
  */
 export async function joinedOwners(
-  change: PolicyRotation,
-  before: OwnerPolicy,
-  logs: ReadonlyMap<string, LogState>,
+  bytes: Uint8Array,
+  context: ReturnType<typeof contextOf>,
 ): Promise<Map<string, true | string>> {
-  const out = new Map<string, true | string>()
-  const bytes = joinBytes(change)
-  for (const p of [...new Set(change.next.owners.filter((owner) => !before.owners.includes(owner)))].toSorted()) {
-    const joins = change.joins.filter((one) => one.person === p)
-    if (!joins.length) {
-      out.set(p, `The new owner ${p} did not join the change.`)
-      continue
-    }
-    const log = logs.get(p)
-    if (!log) {
-      out.set(p, `The reader does not have the key log of the new owner ${p}.`)
-      continue
-    }
-    const head = log.entries.find((item) => item.id === joins[0]!.keylog)
-    if (!head) {
-      out.set(p, `A join names a head of the key log of ${p} that this reader does not have.`)
-      continue
-    }
-    const suites = [...new Set([...head.entry.suites, ...(change.next.requiredSuites ?? [])])].toSorted()
-    let answer: true | string = true
-    for (const suite of suites) {
-      let found = false
-      let unchecked: string | undefined
-      for (const item of joins) {
-        let key: ReturnType<typeof readPublicKey>
-        try {
-          key = readPublicKey(item.key)
-        } catch {
-          continue
-        }
-        if (key.type !== suite || !head.entry.devices.includes(item.key)) continue
-        const result = await verifySignature(item.signature, bytes, {
-          namespace: ROTATION_NAMESPACE,
-          key: key.blob,
-          application: XPSCAPES_APPLICATION,
-          present: true,
-          verified: true,
-        })
-        if (result.status === 'valid') {
-          found = true
-          break
-        }
-        if (result.status === 'unsupported') unchecked ??= result.reason
-      }
-      if (found) continue
-      // A suite with no good join wins over a suite that this computer cannot check (as in `checkRotation`).
-      if (unchecked === undefined) {
-        answer = `The new owner ${p} did not sign the change with a device for each suite.`
-        break
-      }
-      if (answer === true) answer = unchecked
-    }
-    out.set(p, answer)
-  }
-  return out
+  const { owners } = await joinAnswers(bytes, context)
+  return new Map([...owners].map(([person, answer]) => [person, answer === true ? true : answer.reason]))
 }
 
 /** The words of `joined` for one new owner: 'yes', or 'no.' and the reason in one line. */

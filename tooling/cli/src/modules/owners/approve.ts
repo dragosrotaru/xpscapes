@@ -503,7 +503,7 @@ export const approve: Command = async (argv, env) => {
     if (record.kind === 'policy-rotate') {
       const step = policyStep(top.policy, record.next)
       const approvers = await approvedBy(g.bytes, context)
-      const joinState = await joinedOwners(record, top.policy, folder.trust.logs)
+      const joinState = await joinedOwners(g.bytes, context)
       const view = {
         project: folder.project,
         branch: folder.branch,
