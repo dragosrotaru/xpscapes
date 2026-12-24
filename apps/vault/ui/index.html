@@ -173,6 +173,21 @@
                   <button type="button" id="export-card-btn" class="btn">Copy Public Identity &amp; Vault Card</button>
                 </div>
 
+                <form id="pq-key-config-form" class="stack">
+                  <label>
+                    Post-Quantum Co-Signing Key File (optional)
+                    <span class="field-hint">
+                      Path to your encrypted PQ key file (<code>xps-mldsa65-ed25519</code>,
+                      <code>xps-slhdsa-shake-192s</code>, or OpenSSH <code>ssh-mldsa44-ed25519</code>). Unencrypted
+                      native PQ key files are refused by Vault.
+                    </span>
+                    <input name="pqKeyPath" type="text" placeholder="~/.ssh/xpscapes_pq" />
+                  </label>
+                  <div>
+                    <button type="submit" class="btn">Save PQ Key Path</button>
+                  </div>
+                </form>
+
                 <form id="import-identity-form" class="stack">
                   <label>
                     Import Key Log JSON (from <code>xpscapes init</code> or <code>keylog.json</code>)
@@ -236,6 +251,36 @@
               <span class="field-hint">Choose a folder that contains your Scape files (including scape.pal).</span>
               <input name="folderPath" type="text" placeholder="~/my-scape" />
             </label>
+            <details class="advanced-drawer compact-drawer">
+              <summary>Advanced technical options</summary>
+              <div class="advanced-body stack">
+                <label>
+                  Post-Quantum Key Passphrase (folder publish only)
+                  <span class="field-hint">
+                    Used once in memory to unlock your encrypted PQ key file. Never saved or logged.
+                  </span>
+                  <input
+                    id="publish-pq-passphrase"
+                    name="pqKeyPassphrase"
+                    type="password"
+                    autocomplete="off"
+                    placeholder="Only needed for encrypted PQ key files"
+                  />
+                </label>
+                <label>
+                  Git Object Format (new repositories)
+                  <span class="field-hint">
+                    Default is SHA-1. GitHub does not accept SHA-256 repositories yet; choose SHA-256 only for XP Scapes
+                    nodes that advertise SHA-256 support.
+                  </span>
+                  <select id="publish-object-format" name="objectFormat">
+                    <option value="">Default (SHA-1)</option>
+                    <option value="sha1">SHA-1</option>
+                    <option value="sha256">SHA-256 (opt-in)</option>
+                  </select>
+                </label>
+              </div>
+            </details>
             <div class="row action-row">
               <button type="submit" class="btn primary">Publish Scape</button>
             </div>

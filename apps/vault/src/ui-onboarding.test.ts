@@ -428,7 +428,10 @@ describe('apps/vault consumer UX, 6-tab navigation, and 3-step onboarding', () =
     for (const advancedId of [
       'identity-summary',
       'export-card-btn',
+      'pq-key-config-form',
       'import-identity-form',
+      'publish-pq-passphrase',
+      'publish-object-format',
       'nodes-status-box',
       'personal-nodes-form',
       'check-repo-form',
@@ -471,6 +474,10 @@ describe('apps/vault consumer UX, 6-tab navigation, and 3-step onboarding', () =
     expect(appJs).toContain('sourceTree')
     expect(appJs).toContain('policyVersion')
     expect(appJs).toContain('resolves')
+    // Passphrase must never be stored in localStorage and must clear in finally.
+    expect(appJs).toContain("if (pqPassphraseInput) pqPassphraseInput.value = ''")
+    expect(appJs).toContain('X-XP-Object-Format')
+    expect(appJs).toContain('pqKeyPassphrase')
 
     // Every critical existing DOM ID must remain intact
     for (const requiredId of [

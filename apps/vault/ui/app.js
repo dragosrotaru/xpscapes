@@ -578,6 +578,10 @@ async function refreshIdentity() {
     form.elements.primaryKeyPath.value = id.config.primaryKeyPath ?? ''
     form.elements.defaultNode.value = id.config.defaultNode ?? defaultNodeUrl
   }
+  const pqForm = document.getElementById('pq-key-config-form')
+  if (pqForm) {
+    pqForm.elements.pqKeyPath.value = id.config.pqKeyPath ?? ''
+  }
 
   const docList = document.getElementById('doctor-list')
   if (docList) {
@@ -1370,6 +1374,23 @@ document.getElementById('config-form')?.addEventListener('submit', async (e) => 
   }
 })
 
+document.getElementById('pq-key-config-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const fd = new FormData(e.currentTarget)
+  try {
+    await api('/api/identity/config', {
+      method: 'POST',
+      body: JSON.stringify({
+        pqKeyPath: String(fd.get('pqKeyPath') ?? '').trim(),
+      }),
+    })
+    showToast('Saved your post-quantum key path on this device.')
+    await refreshIdentity()
+  } catch (err) {
+    showToast(err.message)
+  }
+})
+
 document.getElementById('register-node-btn')?.addEventListener('click', async () => {
   const form = document.getElementById('config-form')
   const nodeUrl = form?.elements.defaultNode.value || defaultNodeUrl
@@ -1587,12 +1608,14 @@ document.getElementById('import-identity-form')?.addEventListener('submit', asyn
     const parsed = JSON.parse(rawText)
     const log = Array.isArray(parsed) ? parsed : parsed?.log
     const configForm = document.getElementById('config-form')
+    const pqForm = document.getElementById('pq-key-config-form')
     await api('/api/identity/import', {
       method: 'POST',
       body: JSON.stringify({
         log,
         displayName: configForm?.elements.displayName.value || undefined,
         primaryKeyPath: configForm?.elements.primaryKeyPath.value || undefined,
+        pqKeyPath: pqForm?.elements.pqKeyPath.value.trim() || undefined,
         defaultNode: configForm?.elements.defaultNode.value || undefined,
       }),
     })
@@ -2298,6 +2321,8 @@ async function refreshPublishedScapes() {
 
 const publishForm = document.getElementById('publish-scape-form')
 const packageInput = document.getElementById('publish-scape-file')
+const pqPassphraseInput = document.getElementById('publish-pq-passphrase')
+const objectFormatSelect = document.getElementById('publish-object-format')
 const publishButton = publishForm?.querySelector('button[type="submit"]')
 const fileReview = document.getElementById('publish-file-review')
 const fileInventory = document.getElementById('publish-file-inventory')
@@ -2322,6 +2347,10 @@ packageInput?.addEventListener('change', async () => {
   if (fileReview) fileReview.textContent = ''
   if (clearPackage) clearPackage.hidden = !file
   if (publishForm) publishForm.elements.folderPath.disabled = !!file
+  if (pqPassphraseInput) {
+    pqPassphraseInput.disabled = !!file
+    if (file) pqPassphraseInput.value = ''
+  }
   if (publishButton) publishButton.disabled = !!file
   if (!file) return
   packageInput.disabled = true
@@ -2357,6 +2386,8 @@ publishForm?.addEventListener('submit', async (e) => {
   const repoName = String(fd.get('repoName') ?? '').trim()
   const nodeUrl = String(fd.get('nodeUrl') ?? '').trim()
   const folderPath = String(fd.get('folderPath') ?? '').trim()
+  const pqKeyPassphrase = pqPassphraseInput?.value ?? ''
+  const objectFormat = objectFormatSelect?.value ?? ''
   const file = packageInput?.files[0]
   const box = document.getElementById('publish-result-box')
   if (!!file === !!folderPath) return showToast('Choose one .scape file or one folder.')
@@ -2368,15 +2399,22 @@ publishForm?.addEventListener('submit', async (e) => {
       box.classList.remove('hidden')
       box.textContent = 'Publishing your Scape… Touch your security key if prompted.'
     }
+    const headers = {
+      'X-XP-Manifest': reviewedFile?.manifest ?? '',
+      'X-XP-Repo': repoName,
+      'X-XP-Node': nodeUrl,
+      ...(objectFormat === 'sha1' || objectFormat === 'sha256' ? { 'X-XP-Object-Format': objectFormat } : {}),
+    }
+    const jsonBody = {
+      repoName,
+      nodeUrl,
+      folderPath,
+      ...(pqKeyPassphrase.length > 0 ? { pqKeyPassphrase } : {}),
+      ...(objectFormat === 'sha1' || objectFormat === 'sha256' ? { objectFormat } : {}),
+    }
     const res = await api(
       '/api/scapes/publish',
-      file
-        ? {
-            method: 'POST',
-            body: file,
-            headers: { 'X-XP-Manifest': reviewedFile.manifest, 'X-XP-Repo': repoName, 'X-XP-Node': nodeUrl },
-          }
-        : { method: 'POST', body: JSON.stringify({ repoName, nodeUrl, folderPath }) },
+      file ? { method: 'POST', body: file, headers } : { method: 'POST', body: JSON.stringify(jsonBody) },
     )
     if (box) box.textContent = `Published ${res.repo} (version #${res.sequence}) to ${nodeUrl}`
     showToast(`Published ${res.repo} (version #${res.sequence})!`)
@@ -2385,6 +2423,7 @@ publishForm?.addEventListener('submit', async (e) => {
     if (box) box.textContent = `Publish failed: ${err.message}`
     showToast(err.message)
   } finally {
+    if (pqPassphraseInput) pqPassphraseInput.value = ''
     for (const field of fields) field.disabled = false
   }
 })
