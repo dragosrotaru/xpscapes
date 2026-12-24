@@ -7,6 +7,7 @@ import {
   MAX_RELEASE_SIGNATURES,
   RELEASE_NAMESPACE,
   GitReadFault,
+  boundsText,
   TreeFault,
   decodeRecord,
   decodeRotation,
@@ -43,7 +44,7 @@ import {
 import { openChanges, openFolder, walkExit, warnForked, type OwnersFolder } from '../owners/_services/folder.ts'
 import { DAY_MS, segmentExpires } from '../scope/_domain/carry.ts'
 import { SCOPE_REFUSE, SCOPE_WARN } from '../scope/_domain/refusals.ts'
-import { loadScopeWorkspace, resolveAuthorBootstrap } from '../scope/_services/context.ts'
+import { loadScopeWorkspace, resolveAuthorBootstrap, trustMaterial } from '../scope/_services/context.ts'
 import { signChecked } from '../identity/_services/signer.ts'
 import { packFolder, packagePath, writePackage } from '../package/pack.ts'
 import { findScape, readProjectFile, writeProjectFile } from '../scape/_repo/folder.ts'
@@ -306,7 +307,7 @@ async function loadRoleSigningContext(
   project: Project,
   identity: Identity,
   explicitRoot: string | undefined,
-): Promise<{ open: Segment; steps: Step[]; logs: ReadonlyMap<string, LogState> }> {
+): Promise<{ open: Segment; steps: Step[]; banned: Step | null; logs: ReadonlyMap<string, LogState> }> {
   const resolved = await resolveAuthorBootstrap(env, project.project, project.branch, explicitRoot)
   if (resolved === null) throw new Failure(noRootText(project.project), EXIT.unknown)
   const ws = await loadScopeWorkspace(env, resolved.root, {
@@ -316,11 +317,19 @@ async function loadRoleSigningContext(
     identity,
   })
   for (const fork of ws.forked) env.io.err(plain(fork.reason, 2000))
+  // The logs of the trust file that `verify` gives openScoped (`trustMaterial`): the walks and the counts of this
+  // command use them and no other log, so `sign` and `verify` give the same answer.
+  const material = await trustMaterial(ws, project.project, project.branch)
+  const logs = new Map<string, LogState>()
+  for (const person of material.persons) {
+    const state = ws.logs.get(person)
+    if (state) logs.set(person, state)
+  }
   const walk = await followScope({
     pin: ws.pin,
     records: ws.records,
     heads: ws.heads,
-    logs: ws.logs,
+    logs,
     project: project.project,
     branch: project.branch,
     follow: ws.follow,
@@ -345,14 +354,17 @@ async function loadRoleSigningContext(
   const raw = await followPolicy({
     first: open.delegate,
     records: ws.records,
-    logs: ws.logs,
+    logs,
     project: project.project,
     branch: project.branch,
     follow: ws.follow,
   })
   if (raw.status !== 'valid') throw new Failure(plain(raw.reason, 2000), walkExit(raw.status))
 
+  // The bounded walk of row 10 of the scope check (`verifyScoped`): `banned` is the first step outside the bounds
+  // of the live grant. It refuses each release from its cut on, whatever policy version the release claims.
   const bounded: Step[] = [raw.steps[0]!]
+  let banned: Step | null = null
   for (const step of raw.steps.slice(1)) {
     const cut = step.cut!
     const bounds = open.rotation
@@ -372,11 +384,25 @@ async function loadRoleSigningContext(
       step.policy.threshold >= bounds.minThreshold &&
       step.policy.headSigners === undefined &&
       carries === 0
-    if (!inside) break
+    if (!inside) {
+      banned = step
+      break
+    }
     bounded.push(step)
   }
 
-  return { open, steps: bounded, logs: ws.logs }
+  return { open, steps: bounded, banned, logs }
+}
+
+/** A stored checkpoint of another grant at or past the start of the live grant: the way back is verify --reset. */
+const pastStart = (sequence: number, open: Segment) =>
+  `Your last accepted release (${sequence}) is at or past the start (${open.start}) of the live grant ${open.opener}. ` +
+  'Run xpscapes verify --reset first.'
+
+/** Row 10 of the scope check (D-BOUNDS), before a key signs. */
+function checkBounds(sequence: number, banned: Step | null, open: Segment): void {
+  if (banned !== null && sequence >= banned.cut!.from)
+    throw new Failure(`${boundsText(banned.rotation!, open.opener)} Nothing was signed.`)
 }
 
 const ACCEPT_HINT = (pack: string, proof: string) =>
@@ -400,6 +426,7 @@ async function signNew(args: Args, env: Env): Promise<number> {
   let logs: ReadonlyMap<string, LogState>
   let folder: OwnersFolder | undefined
   let roleSegmentStart: { sequence: number; previous: string | null } | undefined
+  let role: { open: Segment; banned: Step | null } | undefined
 
   if (isRole) {
     if (asksOwners) throw new Failure(SCOPE_REFUSE.roleProjectOwnersFromGrant())
@@ -407,16 +434,13 @@ async function signNew(args: Args, env: Env): Promise<number> {
     const ctx = await loadRoleSigningContext(env, root, project, identity, args.text('root'))
     steps = ctx.steps
     logs = ctx.logs
+    role = { open: ctx.open, banned: ctx.banned }
     policy = checkPolicy(steps.at(-1)!.policy, me)
     if (scopedSaved !== undefined && scopedSaved.segment === ctx.open.opener) {
       checkpoint = { ...scopedSaved, segment: null }
     } else {
-      if (scopedSaved !== undefined && scopedSaved.sequence >= ctx.open.start) {
-        throw new Failure(
-          `Your last accepted release (${scopedSaved.sequence}) is at or past the start (${ctx.open.start}) of the live grant ${ctx.open.opener}. ` +
-            'Run xpscapes verify --reset first.',
-        )
-      }
+      if (scopedSaved !== undefined && scopedSaved.sequence >= ctx.open.start)
+        throw new Failure(pastStart(scopedSaved.sequence, ctx.open))
       roleSegmentStart = { sequence: ctx.open.start, previous: ctx.open.after }
     }
   } else {
@@ -464,7 +488,14 @@ async function signNew(args: Args, env: Env): Promise<number> {
     signers.push({ person, keylog: state.head })
   }
 
-  const fields = fieldsOf(steps, checkpoint)
+  // The first release of a segment that starts after release `after`: the steps read it as the release after that
+  // one, as the scope check does. A change of the delegate at the start of the segment is then not one to accept
+  // first.
+  const atStart: WalkCheckpoint | undefined =
+    roleSegmentStart !== undefined && roleSegmentStart.previous !== null
+      ? { id: roleSegmentStart.previous, sequence: roleSegmentStart.sequence - 1, rotation: null, segment: null }
+      : undefined
+  const fields = fieldsOf(steps, checkpoint ?? atStart)
   const built = nextRelease({
     project: project.project,
     branch: project.branch,
@@ -479,6 +510,7 @@ async function signNew(args: Args, env: Env): Promise<number> {
     roleSegmentStart !== undefined
       ? { ...built, sequence: roleSegmentStart.sequence, previous: roleSegmentStart.previous }
       : built
+  if (role) checkBounds(release.sequence, role.banned, role.open)
   const bytes = encodeRelease(release)
   if (bytes.byteLength > MAX_RELEASE_BYTES) throw new Failure('The release record is too large.')
   const id = await recordId('stmt1', bytes)
@@ -596,12 +628,17 @@ async function countersign(args: Args, env: Env): Promise<number> {
   let states: ReadonlyMap<string, LogState>
   let saved = readCheckpoint(env.home, project.project, project.branch)
   let checkpoint: WalkCheckpoint | undefined
+  let role: { open: Segment; banned: Step | null } | undefined
   if (isRole) {
     const ctx = await loadRoleSigningContext(env, root, project, identity, args.text('root'))
     steps = ctx.steps
     states = ctx.logs
+    role = { open: ctx.open, banned: ctx.banned }
     checkPolicy(steps.at(-1)!.policy, me)
     const scopedSaved = scopeCheckpoint(saved)
+    // As `sign` does: a checkpoint of another grant at or past the start of the live grant goes back first.
+    if (scopedSaved && scopedSaved.segment !== ctx.open.opener && scopedSaved.sequence >= ctx.open.start)
+      throw new Failure(pastStart(scopedSaved.sequence, ctx.open))
     checkpoint = scopedSaved && scopedSaved.segment === ctx.open.opener ? { ...scopedSaved, segment: null } : undefined
   } else {
     projectPolicy(project)
@@ -649,6 +686,7 @@ async function countersign(args: Args, env: Env): Promise<number> {
   if (before.status !== 'verified')
     throw new Failure(`No owner that you know approved this release of this package: ${before.reason}`, EXIT.failed)
   const release = decodeRecord(proof.bytes) as unknown as Release
+  if (role) checkBounds(release.sequence, role.banned, role.open)
   // The policy of the step of the release: the one that the check applied.
   // `alone` keeps the IDs and sets each threshold to 1: the step with the ID of the applied policy is the one.
   const policy = checkPolicy(appliedStep(steps, before.policy)!.policy, me)

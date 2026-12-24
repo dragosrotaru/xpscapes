@@ -6,10 +6,14 @@ import {
   CHECKPOINT_GRANT,
   OFFICIAL_REGISTRY_BRANCH,
   OFFICIAL_REGISTRY_PROJECT,
+  ROTATION_NAMESPACE,
+  boundsText,
+  decodeRelease,
   decodeRotation,
   encodeEntry,
   encodeGrant,
   encodeRotation,
+  joinBytes,
   policyOrder,
   recordId,
   scopeSlot,
@@ -36,6 +40,7 @@ import {
 import { logToJson } from '../identity/_schemas/keylog.ts'
 import { signEntry } from '../identity/rotate.ts'
 import { ownersFileFromJson, ownersFileToJson } from '../owners/_schemas/owners-file.ts'
+import { snapshot } from '../owners/testing.ts'
 import { readProjectFile, writeProjectFile } from '../scape/_repo/folder.ts'
 import { policyId } from '../scape/_schemas/project.ts'
 import { jsonText } from '../shared/_services/files.ts'
@@ -2032,6 +2037,567 @@ describe('xpscapes scope root, grant, renew, revoke, head, fetch, status, sign, 
     ])
     expect(endedGrant.code).toBe(1)
     expect(endedGrant.err).toContain(SCOPE_REFUSE.chainEnded('software:resetapp', 'main', brokenRotId))
+  })
+})
+
+/** The JSON answer of `xpscapes sign --json`, in part. */
+type SignedRelease = { release: string; sequence: number; package: string; proof: string; complete: boolean }
+
+/** Counts each signature that the signer of `actor` makes from now on. */
+function countSignatures(actor: Actor): () => number {
+  let count = 0
+  const inner = actor.t.env.signer
+  actor.t.env.signer = {
+    ...inner,
+    sign: (key, namespace, bytes) => {
+      count++
+      return inner.sign(key, namespace, bytes)
+    },
+  }
+  return () => count
+}
+
+describe('xpscapes sign and sign --proof in a role project after a change of the delegate owners', () => {
+  it('refuses sign and sign --proof from the cut of a change of owners that a grant with no bounds does not allow, and signs and writes nothing', async () => {
+    const rootOwner = await makeActor('bounds-root')
+    const headSigner = await makeActor('bounds-head')
+    const ann = await makeActor('bounds-ann')
+    const bea = await makeActor('bounds-bea')
+    const project = 'software:bounded'
+    const rootDir = join(rootOwner.t.dir, 'root')
+    mkdirSync(rootDir, { recursive: true })
+    const channel = makeGitChannel(rootOwner.t.dir)
+
+    const rootRes = await runActor(rootOwner, rootDir, [
+      'scope',
+      'root',
+      'xpscapes',
+      'root',
+      '--heads',
+      headSigner.keylogFile,
+    ])
+    expect(rootRes.code, rootRes.err).toBe(0)
+    const rootJsonPath = join(rootDir, 'root.json')
+    const parsedRoot = await parseRootJson(readFileSync(rootJsonPath, 'utf8'), rootJsonPath)
+
+    // A grant with no --bounds-min and no --bounds-owners: its bounds are null, so it allows no change of the owners
+    // of the delegate, not even a change that only asks for more signatures.
+    const team = policyOrder([ann.id.config.person, bea.id.config.person])
+    const teamPath = join(rootDir, 'team.json')
+    writeFileSync(teamPath, jsonText({ owners: team, threshold: 1 }))
+    const grantRes = await runActor(rootOwner, rootDir, [
+      'scope',
+      'grant',
+      project,
+      'main',
+      '--delegate',
+      teamPath,
+      '--days',
+      '180',
+      '--offline',
+      '--json',
+    ])
+    expect(grantRes.code, grantRes.err).toBe(0)
+    const grant = JSON.parse(grantRes.out) as { id: string; file: string }
+    const approveRes = await runActor(rootOwner, rootDir, [
+      'owners',
+      'approve',
+      grant.file,
+      '--with',
+      rootOwner.paper,
+      '--channel',
+      channel.worktree,
+    ])
+    expect(approveRes.code, approveRes.err).toBe(0)
+    const headRes = await runActor(headSigner, headSigner.t.dir, [
+      'scope',
+      'head',
+      '--channel',
+      channel.worktree,
+      '--offline',
+    ])
+    expect(headRes.code, headRes.err).toBe(0)
+    const grantFile = ownersFileFromJson(JSON.parse(readFileSync(join(rootDir, grant.file), 'utf8')))
+    const heads = readScopeHeads(headSigner.t.env.home, 'xpscapes', 'root')
+
+    // Ann and Bea own the delegate. Both work in the one Scape folder of the role project.
+    const scape = makeRoleScape(ann, project, 'main', 'bounded-scape')
+    for (const actor of [ann, bea]) {
+      await writeStoredRoot(actor.t.env.home, project, 'main', parsedRoot.bootstrap)
+      writeScopeRecords(actor.t.env.home, project, 'main', [grantFile.record])
+      writeScopeHeads(actor.t.env.home, project, 'main', heads)
+      writeFileSync(
+        join(actor.t.env.home, 'releases', encodeURIComponent(project), 'main', 'logs.json'),
+        jsonText({
+          logs: [
+            logToJson(grantFile.logs[0]!),
+            logToJson(headSigner.id.log),
+            logToJson(ann.id.log),
+            logToJson(bea.id.log),
+          ],
+        }),
+      )
+    }
+
+    // Ann signs release 0 and accepts it. Then she signs release 1 and names Bea, who approves it later.
+    const rel0Res = await runActor(ann, scape.root, ['sign', '--json'])
+    expect(rel0Res.code, rel0Res.err).toBe(0)
+    const rel0 = JSON.parse(rel0Res.out) as { release: string; sequence: number; package: string; proof: string }
+    expect(rel0.sequence).toBe(0)
+    const acceptRes = await runActor(ann, scape.root, ['verify', rel0.package, '--proof', rel0.proof, '--accept'], {
+      bootstrap: parsedRoot.hex,
+    })
+    expect(acceptRes.code, acceptRes.err).toBe(0)
+    writeFileSync(join(scape.root, 'content', 'tempo.pal'), '120\n')
+    git(scape.root, ['add', '-A'])
+    git(scape.root, ['commit', '-q', '-m', 'second release'])
+    const rel1Res = await runActor(ann, scape.root, ['sign', '--with', bea.id.config.person, '--json'])
+    expect(rel1Res.code, rel1Res.err).toBe(0)
+    const rel1 = JSON.parse(rel1Res.out) as { release: string; sequence: number; package: string; proof: string }
+    expect(rel1.sequence).toBe(1)
+
+    // Bea approves a change of the owners of the delegate: from release 1 on, both owners must sign. The owners
+    // commands need the policy in xpscapes.json, which a role project does not have, so the test writes the change
+    // and Bea's approval in her key log as `owners propose` and `owners approve` write them.
+    const first = policyId({ owners: team, threshold: 1 })
+    const change: PolicyRotation = {
+      v: 1,
+      kind: 'policy-rotate',
+      project,
+      branch: 'main',
+      effectiveAfter: rel0.release,
+      from: 1,
+      chain: first,
+      version: 2,
+      previousRotation: null,
+      previousPolicy: first,
+      next: { owners: team, threshold: 2, version: 2, chain: first },
+      joins: [],
+      carryDelegations: [],
+    }
+    const changeBytes = encodeRotation(change)
+    const changeId = await recordId('stmt1', changeBytes)
+    const beaPaper = readKeyFile(bea.paper)
+    const beaAnchor = await anchorEntry(bea.id.state.entries.at(-1)!, beaPaper.line, [
+      { id: changeId, slot: await slotOf(change) },
+    ])
+    const beaApproved = await signEntry(bea.t.env, bea.id, beaPaper, encodeEntry(beaAnchor), [])
+    saveKeyLog(bea.t.env.home, beaApproved.log)
+    writeFileSync(
+      join(scape.root, 'releases', `owners-v2-${changeId.slice(6, 18)}.json`),
+      jsonText(ownersFileToJson({ record: changeBytes, logs: [beaApproved.log] })),
+    )
+    const refusal = `${boundsText(changeId, grant.id)} Nothing was signed.`
+
+    // `sign`: the next release is release 1, at the cut of the change. Nothing signs, and no package or proof is
+    // written.
+    writeFileSync(join(scape.root, 'content', 'tempo.pal'), '132\n')
+    git(scape.root, ['add', '-A'])
+    git(scape.root, ['commit', '-q', '-m', 'third edit'])
+    const annSignatures = countSignatures(ann)
+    const annBefore = snapshot(scape.root, ann.t.env.home)
+    const signRes = await runActor(ann, scape.root, ['sign', '--json'])
+    expect(signRes.code).toBe(1)
+    expect(signRes.err).toContain(refusal)
+    expect(signRes.out).toBe('')
+    expect(annSignatures()).toBe(0)
+    expect(snapshot(scape.root, ann.t.env.home)).toEqual(annBefore)
+
+    // `sign --proof`: Bea gets release 1 of Ann. The owners that Bea knows approved it under the first policy, but its
+    // number is at the cut of the change. Nothing signs, and the proof stays as it was.
+    const beaSignatures = countSignatures(bea)
+    const beaBefore = snapshot(scape.root, bea.t.env.home)
+    const proofRes = await runActor(bea, scape.root, [
+      'sign',
+      '--proof',
+      rel1.proof,
+      '--package',
+      rel1.package,
+      '--json',
+    ])
+    expect(proofRes.code).toBe(1)
+    expect(proofRes.err).toContain(refusal)
+    expect(proofRes.out).toBe('')
+    expect(beaSignatures()).toBe(0)
+    expect(snapshot(scape.root, bea.t.env.home)).toEqual(beaBefore)
+  })
+
+  it('refuses sign --proof while the last accepted release of another grant is at or past the start of the live grant, and signs and writes nothing', async () => {
+    const rootOwner = await makeActor('handover-root')
+    const headSigner = await makeActor('handover-head')
+    const ann = await makeActor('handover-ann')
+    const bea = await makeActor('handover-bea')
+    const project = 'software:handover'
+    const rootDir = join(rootOwner.t.dir, 'root')
+    mkdirSync(rootDir, { recursive: true })
+    const channel = makeGitChannel(rootOwner.t.dir)
+
+    const rootRes = await runActor(rootOwner, rootDir, [
+      'scope',
+      'root',
+      'xpscapes',
+      'root',
+      '--heads',
+      headSigner.keylogFile,
+      '--json',
+    ])
+    expect(rootRes.code, rootRes.err).toBe(0)
+    const rootRef: RootRef = {
+      project: 'xpscapes',
+      branch: 'root',
+      chain: (JSON.parse(rootRes.out) as { chain: string }).chain,
+    }
+    const rootJsonPath = join(rootDir, 'root.json')
+    const parsedRoot = await parseRootJson(readFileSync(rootJsonPath, 'utf8'), rootJsonPath)
+
+    // The first grant names Ann alone.
+    const annPath = join(rootDir, 'ann.json')
+    writeFileSync(annPath, jsonText({ owners: [ann.id.config.person], threshold: 1 }))
+    const firstRes = await runActor(rootOwner, rootDir, [
+      'scope',
+      'grant',
+      project,
+      'main',
+      '--delegate',
+      annPath,
+      '--days',
+      '180',
+      '--offline',
+      '--json',
+    ])
+    expect(firstRes.code, firstRes.err).toBe(0)
+    const firstGrant = JSON.parse(firstRes.out) as { id: string; file: string }
+    const approveFirst = await runActor(rootOwner, rootDir, [
+      'owners',
+      'approve',
+      firstGrant.file,
+      '--with',
+      rootOwner.paper,
+      '--channel',
+      channel.worktree,
+    ])
+    expect(approveFirst.code, approveFirst.err).toBe(0)
+    const headRes = await runActor(headSigner, headSigner.t.dir, [
+      'scope',
+      'head',
+      '--channel',
+      channel.worktree,
+      '--offline',
+    ])
+    expect(headRes.code, headRes.err).toBe(0)
+    const firstFile = ownersFileFromJson(JSON.parse(readFileSync(join(rootDir, firstGrant.file), 'utf8')))
+    const heads = readScopeHeads(headSigner.t.env.home, 'xpscapes', 'root')
+
+    // Ann signs release 0, accepts it, and signs release 1 under the first grant.
+    const scape = makeRoleScape(ann, project, 'main', 'handover-scape')
+    await writeStoredRoot(ann.t.env.home, project, 'main', parsedRoot.bootstrap)
+    writeScopeRecords(ann.t.env.home, project, 'main', [firstFile.record])
+    writeScopeHeads(ann.t.env.home, project, 'main', heads)
+    writeFileSync(
+      join(ann.t.env.home, 'releases', encodeURIComponent(project), 'main', 'logs.json'),
+      jsonText({
+        logs: [
+          logToJson(firstFile.logs[0]!),
+          logToJson(headSigner.id.log),
+          logToJson(ann.id.log),
+          logToJson(bea.id.log),
+        ],
+      }),
+    )
+    const rel0Res = await runActor(ann, scape.root, ['sign', '--json'])
+    expect(rel0Res.code, rel0Res.err).toBe(0)
+    const rel0 = JSON.parse(rel0Res.out) as SignedRelease
+    const annAccept = await runActor(ann, scape.root, ['verify', rel0.package, '--proof', rel0.proof, '--accept'], {
+      bootstrap: parsedRoot.hex,
+    })
+    expect(annAccept.code, annAccept.err).toBe(0)
+    writeFileSync(join(scape.root, 'content', 'tempo.pal'), '120\n')
+    git(scape.root, ['add', '-A'])
+    git(scape.root, ['commit', '-q', '-m', 'second release'])
+    const rel1Res = await runActor(ann, scape.root, ['sign', '--json'])
+    expect(rel1Res.code, rel1Res.err).toBe(0)
+    const rel1 = JSON.parse(rel1Res.out) as SignedRelease
+    expect(rel1.sequence).toBe(1)
+
+    // Bea reads the releases of Ann and accepts releases 0 and 1.
+    const evidence = await packScopeEvidence({
+      root: rootRef,
+      project,
+      branch: 'main',
+      records: [firstFile.record],
+      heads,
+      logs: [...firstFile.logs, headSigner.id.log, ann.id.log],
+      later: [],
+    })
+    const evidencePath = join(bea.t.dir, 'evidence.json')
+    writeFileSync(evidencePath, evidence.json)
+    for (const rel of [rel0, rel1]) {
+      const accepted = await runActor(
+        bea,
+        bea.t.dir,
+        ['verify', rel.package, '--proof', rel.proof, '--evidence', evidencePath, '--accept'],
+        { bootstrap: parsedRoot.hex },
+      )
+      expect(accepted.code, accepted.err).toBe(0)
+    }
+    expect(readCheckpoint(bea.t.env.home, project, 'main')).toMatchObject({ sequence: 1, segment: firstGrant.id })
+
+    // The root keeps release 0 and names Ann and Bea from release 1 on. The new grant goes to the Scape folder with
+    // the key log of the root owner who approved it.
+    writeFileSync(join(rootDir, 'releases', 'kept-r0.proof.json'), readFileSync(rel0.proof))
+    const teamPath = join(rootDir, 'team.json')
+    writeFileSync(
+      teamPath,
+      jsonText({ owners: policyOrder([ann.id.config.person, bea.id.config.person]), threshold: 1 }),
+    )
+    const secondRes = await runActor(rootOwner, rootDir, [
+      'scope',
+      'grant',
+      project,
+      'main',
+      '--delegate',
+      teamPath,
+      '--days',
+      '90',
+      '--through',
+      rel0.release,
+      '--offline',
+      '--json',
+    ])
+    expect(secondRes.code, secondRes.err).toBe(0)
+    const secondGrant = JSON.parse(secondRes.out) as { id: string; file: string }
+    const approveSecond = await runActor(rootOwner, rootDir, [
+      'owners',
+      'approve',
+      secondGrant.file,
+      '--with',
+      rootOwner.paper,
+      '--offline',
+    ])
+    expect(approveSecond.code, approveSecond.err).toBe(0)
+    writeFileSync(join(scape.root, secondGrant.file), readFileSync(join(rootDir, secondGrant.file)))
+
+    // Ann signs the first release of the new grant, release 1, and names Bea.
+    writeFileSync(join(scape.root, 'content', 'tempo.pal'), '132\n')
+    git(scape.root, ['add', '-A'])
+    git(scape.root, ['commit', '-q', '-m', 'first release of the team'])
+    const nextRes = await runActor(ann, scape.root, ['sign', '--with', bea.id.config.person, '--json'])
+    expect(nextRes.code, nextRes.err).toBe(0)
+    const next = JSON.parse(nextRes.out) as SignedRelease
+    expect(next.sequence).toBe(1)
+
+    // Bea's last accepted release is release 1 of the first grant: she resets first. Nothing signs, and the proof
+    // stays as it was.
+    const beaSignatures = countSignatures(bea)
+    const beaBefore = snapshot(scape.root, bea.t.env.home)
+    const proofRes = await runActor(bea, scape.root, [
+      'sign',
+      '--proof',
+      next.proof,
+      '--package',
+      next.package,
+      '--json',
+    ])
+    expect(proofRes.code).toBe(1)
+    expect(proofRes.err).toContain(
+      `Your last accepted release (1) is at or past the start (1) of the live grant ${secondGrant.id}. ` +
+        'Run xpscapes verify --reset first.',
+    )
+    expect(proofRes.out).toBe('')
+    expect(beaSignatures()).toBe(0)
+    expect(snapshot(scape.root, bea.t.env.home)).toEqual(beaBefore)
+  })
+
+  it('signs the first release of a new grant under a change of owners that starts with the grant, after the person accepted the last kept release', async () => {
+    const rootOwner = await makeActor('start-root')
+    const headSigner = await makeActor('start-head')
+    const ann = await makeActor('start-ann')
+    const bea = await makeActor('start-bea')
+    const cy = await makeActor('start-cy')
+    const project = 'software:fresh-start'
+    const rootDir = join(rootOwner.t.dir, 'root')
+    mkdirSync(rootDir, { recursive: true })
+    const channel = makeGitChannel(rootOwner.t.dir)
+
+    const rootRes = await runActor(rootOwner, rootDir, [
+      'scope',
+      'root',
+      'xpscapes',
+      'root',
+      '--heads',
+      headSigner.keylogFile,
+    ])
+    expect(rootRes.code, rootRes.err).toBe(0)
+    const rootJsonPath = join(rootDir, 'root.json')
+    const parsedRoot = await parseRootJson(readFileSync(rootJsonPath, 'utf8'), rootJsonPath)
+
+    // The first grant names Ann alone.
+    const annPath = join(rootDir, 'ann.json')
+    writeFileSync(annPath, jsonText({ owners: [ann.id.config.person], threshold: 1 }))
+    const firstRes = await runActor(rootOwner, rootDir, [
+      'scope',
+      'grant',
+      project,
+      'main',
+      '--delegate',
+      annPath,
+      '--days',
+      '180',
+      '--offline',
+      '--json',
+    ])
+    expect(firstRes.code, firstRes.err).toBe(0)
+    const firstGrant = JSON.parse(firstRes.out) as { id: string; file: string }
+    const approveFirst = await runActor(rootOwner, rootDir, [
+      'owners',
+      'approve',
+      firstGrant.file,
+      '--with',
+      rootOwner.paper,
+      '--channel',
+      channel.worktree,
+    ])
+    expect(approveFirst.code, approveFirst.err).toBe(0)
+    const headRes = await runActor(headSigner, headSigner.t.dir, [
+      'scope',
+      'head',
+      '--channel',
+      channel.worktree,
+      '--offline',
+    ])
+    expect(headRes.code, headRes.err).toBe(0)
+    const firstFile = ownersFileFromJson(JSON.parse(readFileSync(join(rootDir, firstGrant.file), 'utf8')))
+
+    // Ann signs release 0 and accepts it: her last accepted release is release 0 of the first grant.
+    const scape = makeRoleScape(ann, project, 'main', 'fresh-start-scape')
+    await writeStoredRoot(ann.t.env.home, project, 'main', parsedRoot.bootstrap)
+    writeScopeRecords(ann.t.env.home, project, 'main', [firstFile.record])
+    writeScopeHeads(ann.t.env.home, project, 'main', readScopeHeads(headSigner.t.env.home, 'xpscapes', 'root'))
+    writeFileSync(
+      join(ann.t.env.home, 'releases', encodeURIComponent(project), 'main', 'logs.json'),
+      jsonText({ logs: [logToJson(firstFile.logs[0]!), logToJson(headSigner.id.log), logToJson(ann.id.log)] }),
+    )
+    const rel0Res = await runActor(ann, scape.root, ['sign', '--json'])
+    expect(rel0Res.code, rel0Res.err).toBe(0)
+    const rel0 = JSON.parse(rel0Res.out) as SignedRelease
+    const annAccept = await runActor(ann, scape.root, ['verify', rel0.package, '--proof', rel0.proof, '--accept'], {
+      bootstrap: parsedRoot.hex,
+    })
+    expect(annAccept.code, annAccept.err).toBe(0)
+    expect(readCheckpoint(ann.t.env.home, project, 'main')).toMatchObject({ sequence: 0, segment: firstGrant.id })
+
+    // The root keeps release 0 and names Ann and Bea from release 1 on. The bounds allow Ann, Bea and Cy. The new
+    // grant goes to the Scape folder with the key log of the root owner who approved it.
+    writeFileSync(join(rootDir, 'releases', 'kept-r0.proof.json'), readFileSync(rel0.proof))
+    const team = policyOrder([ann.id.config.person, bea.id.config.person])
+    const teamPath = join(rootDir, 'team.json')
+    writeFileSync(teamPath, jsonText({ owners: team, threshold: 1 }))
+    const secondRes = await runActor(rootOwner, rootDir, [
+      'scope',
+      'grant',
+      project,
+      'main',
+      '--delegate',
+      teamPath,
+      '--days',
+      '90',
+      '--through',
+      rel0.release,
+      '--bounds-min',
+      '1',
+      '--bounds-owners',
+      policyOrder([ann.id.config.person, bea.id.config.person, cy.id.config.person]).join(','),
+      '--offline',
+      '--json',
+    ])
+    expect(secondRes.code, secondRes.err).toBe(0)
+    const secondGrant = JSON.parse(secondRes.out) as { id: string; file: string }
+    const approveSecond = await runActor(rootOwner, rootDir, [
+      'owners',
+      'approve',
+      secondGrant.file,
+      '--with',
+      rootOwner.paper,
+      '--offline',
+    ])
+    expect(approveSecond.code, approveSecond.err).toBe(0)
+    writeFileSync(join(scape.root, secondGrant.file), readFileSync(join(rootDir, secondGrant.file)))
+
+    // Before the first release of the new grant, the team adds Cy from release 1 on: the cut is the start of the new
+    // grant, inside its bounds. Cy joins with his device key and Bea approves the change in her key log, as
+    // `owners join` and `owners approve` do. Those commands need the policy in xpscapes.json, which a role project
+    // does not have.
+    const first = policyId({ owners: team, threshold: 1 })
+    const unjoined: PolicyRotation = {
+      v: 1,
+      kind: 'policy-rotate',
+      project,
+      branch: 'main',
+      effectiveAfter: rel0.release,
+      from: 1,
+      chain: first,
+      version: 2,
+      previousRotation: null,
+      previousPolicy: first,
+      next: {
+        owners: policyOrder([ann.id.config.person, bea.id.config.person, cy.id.config.person]),
+        threshold: 1,
+        version: 2,
+        chain: first,
+      },
+      joins: [],
+      carryDelegations: [],
+    }
+    const cyKey = readKeyFile(join(cy.t.dir, 'keys', 'a'))
+    const cyJoin = {
+      person: cy.id.config.person,
+      keylog: cy.id.state.head,
+      key: cyKey.line,
+      signature: await cy.t.env.signer.sign(cyKey, ROTATION_NAMESPACE, joinBytes(unjoined)),
+    }
+    const change: PolicyRotation = { ...unjoined, joins: [cyJoin] }
+    const changeBytes = encodeRotation(change)
+    const changeId = await recordId('stmt1', changeBytes)
+    const beaPaper = readKeyFile(bea.paper)
+    const beaAnchor = await anchorEntry(bea.id.state.entries.at(-1)!, beaPaper.line, [
+      { id: changeId, slot: await slotOf(change) },
+    ])
+    const beaApproved = await signEntry(bea.t.env, bea.id, beaPaper, encodeEntry(beaAnchor), [])
+    saveKeyLog(bea.t.env.home, beaApproved.log)
+    writeFileSync(
+      join(scape.root, 'releases', `owners-v2-${changeId.slice(6, 18)}.json`),
+      jsonText(ownersFileToJson({ record: changeBytes, logs: [beaApproved.log, cy.id.log] })),
+    )
+
+    // Ann signs the first release of the new grant: release 1, the first release under the change, after release 0.
+    writeFileSync(join(scape.root, 'content', 'tempo.pal'), '132\n')
+    git(scape.root, ['add', '-A'])
+    git(scape.root, ['commit', '-q', '-m', 'first release of the team'])
+    const nextRes = await runActor(ann, scape.root, ['sign', '--json'])
+    expect(nextRes.code, nextRes.err).toBe(0)
+    const next = JSON.parse(nextRes.out) as SignedRelease
+    expect(next.sequence).toBe(1)
+    expect(next.complete).toBe(true)
+    const proof = JSON.parse(readFileSync(next.proof, 'utf8')) as { bytes: string }
+    expect(decodeRelease(new Uint8Array(Buffer.from(proof.bytes, 'base64')))).toMatchObject({
+      sequence: 1,
+      previous: rel0.release,
+      policyVersion: 2,
+      policyRotation: changeId,
+    })
+
+    // The reader check of the release verifies it in the new grant, under the change.
+    const verifyRes = await runActor(ann, scape.root, ['verify', next.package, '--proof', next.proof, '--json'], {
+      bootstrap: parsedRoot.hex,
+    })
+    expect(verifyRes.code, verifyRes.err).toBe(0)
+    expect(JSON.parse(verifyRes.out)).toMatchObject({
+      status: 'verified',
+      sequence: 1,
+      version: 2,
+      rotation: changeId,
+      segment: secondGrant.id,
+    })
   })
 })
 

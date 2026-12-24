@@ -73,7 +73,7 @@ import { report } from '../../shared/_services/io.ts'
 import { packScopeEvidence } from '../_domain/evidence.ts'
 import { writeScopeHeads, writeScopeRecords, writeStoredRoot } from '../_repo/store.ts'
 import { type ParsedRootFile } from '../_schemas/files.ts'
-import { loadScopeWorkspace, nodesForScope, resolveReaderBootstrap } from './context.ts'
+import { loadScopeWorkspace, nodesForScope, resolveReaderBootstrap, trustMaterial } from './context.ts'
 
 /**
  * Scoped verification (`xpscapes verify` and `xpscapes verify --reset`) for role projects
@@ -284,27 +284,42 @@ async function buildScopedTrustJson(o: {
     heads = ws.heads.slice(0, MAX_TRUST_HEADS)
   }
 
-  const logs = [...ws.signed.values()].slice(0, MAX_TRUST_LOGS)
-  const changes = ws.records.slice(0, MAX_TRUST_CHANGES)
-
-  const trustFile: TrustFile = {
+  // The logs and records that the walk needs come first (`trustMaterial`), so the limits of a trust file never
+  // drop them; a role `sign` counts with the same logs.
+  const material = await trustMaterial(ws, project, branch)
+  let persons = material.persons
+  let changes = material.records
+  const trustFile = (): TrustFile => ({
     project,
     branch,
     policy: ws.pin.first,
-    logs,
+    logs: persons.map((person) => ws.signed.get(person)!),
     changes,
     follow,
     root: expectedRoot,
     heads,
     ...(checkpoint ? { checkpoint } : {}),
-  }
+  })
 
-  let trustJson: string
-  try {
-    trustJson = trustText(trustFile)
-  } catch {
-    // Fallback to minimal root trust if local records/logs exceed 2 MiB; caller's evidence/fetch still applies.
-    trustJson = await trustFromRoot(root.hex, project, branch)
+  let trustJson: string | undefined
+  while (trustJson === undefined) {
+    try {
+      trustJson = trustText(trustFile())
+    } catch {
+      // Over 2 MiB: drop the last log, then the last record, that the walk does not need.
+      const person = persons.findLastIndex((p) => !material.essentialPersons.has(p))
+      if (person >= 0) {
+        persons = persons.toSpliced(person, 1)
+        continue
+      }
+      const record = changes.findLastIndex((bytes) => !material.essentialRecords.has(bytes))
+      if (record >= 0) {
+        changes = changes.toSpliced(record, 1)
+        continue
+      }
+      // What the walk needs does not fit: the minimal root trust; the evidence or a fetch still applies.
+      trustJson = await trustFromRoot(root.hex, project, branch)
+    }
   }
 
   return { trustJson, ignoredNote, names: ws.names }

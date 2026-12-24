@@ -213,6 +213,7 @@ export {
   type Segment,
   type Through,
   type WalkHead,
+  boundsText,
   firstItems,
 } from '@xpscapes/protocol/scope'
 export { nodeOrigin, sameNodeOrigin } from '@xpscapes/protocol/node/address'

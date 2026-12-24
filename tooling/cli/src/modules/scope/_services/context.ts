@@ -7,11 +7,15 @@ import {
   OFFICIAL_REGISTRY_PROJECT,
   ROOT_BOOTSTRAP,
   XPSCAPES_APPLICATION,
+  MAX_TRUST_CHANGES,
+  MAX_TRUST_LOGS,
   countedSigners,
   coversScope,
   decodeBootstrapHex,
   decodeRecord,
   decodeRelease,
+  decodeRotation,
+  followScope,
   loadBootstrapHex,
   mergeLogs,
   readPublicKey,
@@ -742,4 +746,81 @@ export async function readRootInDir(dir: string): Promise<ParsedRootFile | undef
   const path = join(dir, 'root.json')
   if (!existsSync(path)) return undefined
   return parseRootJson(readText(path, 4 * 1024 * 1024, 'root file'), path)
+}
+
+/**
+ * The key logs and the records of a scoped trust file of `project` `branch`, within the limits of a trust file
+ * (MAX_TRUST_LOGS logs, MAX_TRUST_CHANGES records), with the ones that the walk needs first: the owners and head
+ * signers of the root and of each root step, the owners of the delegate and the bounds of each grant, the owners of
+ * each change of owners of the root and of this place, and `signers` (the signers of a release). Then the others:
+ * the logs in the order of the person IDs, the records as the workspace holds them. `verify` builds its trust file
+ * with them, and a role `sign` counts with the same logs, so both give the same answer. `essential` says which
+ * ones a trust file may never drop to fit its size.
+ */
+export async function trustMaterial(
+  ws: ScopeWorkspace,
+  project: string,
+  branch: string,
+  signers: readonly string[] = [],
+): Promise<{
+  persons: string[]
+  records: Uint8Array[]
+  essentialPersons: Set<string>
+  essentialRecords: Set<Uint8Array>
+}> {
+  const persons = new Set<string>([...ws.pin.first.owners, ...(ws.pin.first.headSigners?.owners ?? []), ...signers])
+  const ids = new Set<string>(ws.follow)
+  const walk = await followScope({
+    pin: ws.pin,
+    records: ws.records,
+    heads: ws.heads,
+    logs: ws.logs,
+    project,
+    branch,
+    follow: ws.follow,
+  })
+  if (walk.status === 'valid') {
+    for (const step of walk.rootSteps) {
+      for (const owner of step.policy.owners) persons.add(owner)
+      for (const owner of step.policy.headSigners?.owners ?? []) persons.add(owner)
+      if (step.rotation !== null) ids.add(step.rotation)
+    }
+    for (const id of walk.chain) ids.add(id)
+    for (const segment of walk.segments) {
+      for (const owner of segment.delegate.owners) persons.add(owner)
+      for (const owner of segment.rotation?.allowedOwners ?? []) persons.add(owner)
+    }
+  }
+  const places = new Set([`${ws.rootRef.project} ${ws.rootRef.branch}`, `${project} ${branch}`])
+  for (const [id, bytes] of ws.recordsById) {
+    let change: ReturnType<typeof decodeRotation>
+    try {
+      change = decodeRotation(bytes)
+    } catch {
+      continue
+    }
+    if (!places.has(`${change.project} ${change.branch}`)) continue
+    ids.add(id)
+    for (const owner of change.next.owners) persons.add(owner)
+    for (const owner of change.next.headSigners?.owners ?? []) persons.add(owner)
+  }
+  const held = [...ws.signed.keys()]
+  const orderedPersons = [...held.filter((p) => persons.has(p)), ...held.filter((p) => !persons.has(p))]
+  const idOf = new Map<Uint8Array, string>()
+  for (const [id, bytes] of ws.recordsById) idOf.set(bytes, id)
+  const essentialRecords = new Set<Uint8Array>()
+  for (const bytes of ws.records) {
+    const id = idOf.get(bytes) ?? (await recordId('stmt1', bytes))
+    if (ids.has(id)) essentialRecords.add(bytes)
+  }
+  const orderedRecords = [
+    ...ws.records.filter((bytes) => essentialRecords.has(bytes)),
+    ...ws.records.filter((bytes) => !essentialRecords.has(bytes)),
+  ]
+  return {
+    persons: orderedPersons.slice(0, MAX_TRUST_LOGS),
+    records: orderedRecords.slice(0, MAX_TRUST_CHANGES),
+    essentialPersons: persons,
+    essentialRecords,
+  }
 }
