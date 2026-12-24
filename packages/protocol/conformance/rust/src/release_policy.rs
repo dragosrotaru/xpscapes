@@ -1557,6 +1557,10 @@ pub fn verify_log(log: &[SignedKeylogEntry]) -> Result<LogState, String> {
         }
         for signer in &signers {
             let pk = read_public_key(signer)?;
+            // A reader may understand more suites than key log v1 authorizes.
+            if !KEY_TYPES.contains(&pk.key_type.as_str()) {
+                return Err("A signature of the entry is missing or bad.".into());
+            }
             let policy = SshSigPolicy::xpscapes(KEYLOG_NAMESPACE, pk.blob);
             let mut found = false;
             for sig in &signed.signatures {

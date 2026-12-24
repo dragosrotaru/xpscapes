@@ -29,7 +29,9 @@ Both commands work offline. They use the checked-in files and write build output
 | [Signed releases](../../test-vectors/release-signed-v1.json)            | The same evidence must give the same decision, policy, change ID, reason and warnings in the same order.                          |
 | [Retained releases](../../test-vectors/kept-chain-v1.json)              | A signed key history and later release proofs determine which releases survive the removal of a signing device.                   |
 | [Signature suites](../../test-vectors/suites-v1.json)                   | Both readers classify the same keys, apply the same device rules and derive the same attestation challenge.                       |
-| [Signature examples](../../test-vectors/sshsig-v1.json)                 | The reader checks the supported SSH signatures and the expected result for an unsupported signature.                              |
+| [SSH signatures](../../test-vectors/sshsig-v1.json)                     | The reader checks software and hardware signatures and both halves of the ML-DSA-44 and Ed25519 signature.                        |
+| [Post-quantum signatures](../../test-vectors/sshsig-pq-v1.json)         | The reader checks ML-DSA-65 with Ed25519 and SLH-DSA-SHAKE-192s. It compares encoded sizes and reasons for refusal.               |
+| [Browser signatures](../../test-vectors/sshsig-webauthn-v1.json)        | The browser must use an allowed host. The assertion must bind the origin and message and show user presence and verification.     |
 | [Ownership changes](../../test-vectors/policy-rotation-v1.json)         | Key histories, decisions and changes lead to the expected ownership path or conflict, including with the inputs in reverse order. |
 | [Publication rules](../../test-vectors/scope-v1.json)                   | Project roles, folder names, checkpoints, deadlines and the format of permission records agree.                                   |
 | [Signed permissions](../../test-vectors/scope-walk-v1.json)             | Both readers accept the same releases, keep the same proofs and ask for the same missing records.                                 |
@@ -102,15 +104,46 @@ A release names each signer once. First the reader checks that each eligible sig
 
 If a named owner’s key history is missing, the reader can still check signatures against the public keys supplied with the release. Those signatures never add an approval. If a device also signed for that owner, the reader sets it aside until the missing history arrives. It reports confirmed sharing only when it can check both histories.
 
-The reader accepts one encoding for each key. Device and recovery key lines cannot include comments. The reader rejects Ed25519 points of small order, including in hybrid keys. P-256 hardware keys must use uncompressed points. Hybrid keys must use `ssh-mldsa44-ed25519`. A different spelling of the same key could otherwise count twice.
+The reader accepts one encoding for each key. Device and recovery key lines cannot include comments. The reader rejects Ed25519 points of small order, including in hybrid keys. P-256 hardware keys must use uncompressed points. Key log version 1 accepts only the original four suites. Its only hybrid suite is `ssh-mldsa44-ed25519`. A different spelling of the same key could otherwise count twice.
 
 The ownership examples include key histories that must fail. The checker compares the exact reason in each example, so an unrelated error cannot pass a refusal test.
 
 The reader checks key use. Two different keys can belong to the same person or live on the same physical device.
 
+## Signature checks
+
+A hybrid signature combines Ed25519 with ML-DSA. Both signatures must verify the same message with the suite’s label. The reader also checks SLH-DSA-SHAKE-192s as a separate signature. The implementations follow [FIPS 202](https://doi.org/10.6028/NIST.FIPS.202), [FIPS 204](https://doi.org/10.6028/NIST.FIPS.204) and [FIPS 205](https://doi.org/10.6028/NIST.FIPS.205).
+
+For a browser signature, pass the allowed relying party IDs to `verify_signature_with_rp_ids`. A relying party ID is the site name the authenticator associates with the key. The default list is empty. The reader checks the signed client data in its original byte form. It accepts the project's narrow ASCII host and origin format. It does not implement a general browser URL parser.
+
+### Optional NIST examples
+
+The normal tests use the files in this repository. One extra test reads the published [NIST ACVP signature verification samples](https://github.com/usnistgov/ACVP-Server/tree/3adf0837732eab0f801b387692b2db2166687208/gen-val/json-files). From the Rust package directory, download the four public files once.
+
+```sh
+revision=3adf0837732eab0f801b387692b2db2166687208
+base="https://raw.githubusercontent.com/usnistgov/ACVP-Server/$revision/gen-val/json-files"
+mkdir -p target/nist-acvp
+for suite in ML-DSA-sigVer-FIPS204 SLH-DSA-sigVer-FIPS205
+do
+  for file in prompt expectedResults
+  do
+    curl --fail --location "$base/$suite/$file.json" --output "target/nist-acvp/$suite-$file.json"
+  done
+done
+```
+
+Run the test offline. It checks each file’s SHA-256 digest before reading the examples.
+
+```sh
+cargo test --locked --offline --lib nist_acvp_verification -- --ignored
+```
+
+The test compares 88 results across ML-DSA-44, ML-DSA-65 and SLH-DSA-SHAKE-192s. These groups cover the pure signature interface and its internal message format. They exclude prehashed messages and caller-supplied ML-DSA message representatives. Passing the examples is a compatibility check. It gives no certification.
+
 ## Limits
 
-Use this code only to test compatibility with the public examples. The apps use the shared TypeScript protocol. This test implementation has no production security review. For hybrid signatures it can check the Ed25519 part only. It reports the post-quantum check as unsupported. If a bootstrap needs a hybrid signature to establish a key history, this reader cannot accept that bootstrap. Passing these tests gives no assurance about other inputs or a particular live Scape.
+Use this code only to test compatibility with the public examples. The apps use the shared TypeScript protocol. This test implementation has no production security review. Passing these tests gives no assurance about other inputs or a particular live Scape.
 
 The Rust reader compares a release with a saved checkpoint in the ownership history. A signed archive checkpoint is a different record. Only the [TypeScript reader](../../src/modules/release/_domain/checkpoint.ts) checks its author and witnesses.
 

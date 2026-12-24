@@ -4,6 +4,7 @@
 //!   xpscapes-verifier [repo_root]
 
 mod reader_vectors;
+mod signature_vectors;
 mod suite_vectors;
 mod tree_vectors;
 
@@ -469,9 +470,9 @@ fn verify_sshsig_suite(root: &Path) -> Result<(usize, usize), String> {
                 return Err(format!("sshsig '{name}': expected Valid, got {res:?}"));
             }
         } else if name == "mldsa44-ed25519: good" {
-            if pk.key_type != MLDSA44_ED25519 || !matches!(res, SshSigResult::Unsupported(_)) {
+            if pk.key_type != MLDSA44_ED25519 || !matches!(res, SshSigResult::Valid { .. }) {
                 return Err(format!(
-                    "sshsig '{name}': expected Unsupported (classical Ed25519 valid), got {res:?}"
+                    "sshsig '{name}': expected both halves valid, got {res:?}"
                 ));
             }
         } else if name.ends_with("touch only") {
@@ -1268,6 +1269,13 @@ fn main() -> ExitCode {
         eprintln!("FAIL tree1-v1 suite: {err}");
         return ExitCode::FAILURE;
     }
+    let (pq, web) = match signature_vectors::run(&root) {
+        Ok(count) => count,
+        Err(why) => {
+            eprintln!("FAIL signature examples: {why}");
+            return ExitCode::FAILURE;
+        }
+    };
     let suites = match suite_vectors::run(&root) {
         Ok(count) => count,
         Err(why) => {
@@ -1277,7 +1285,7 @@ fn main() -> ExitCode {
     };
     let elapsed_us = started.elapsed().as_micros();
     println!(
-        "PASS closure2 ({} vectors, {} relations) | pal-v2 ({} conformance, {} corpus blobs) | release-policy-v1 ({} checks) | kept-chain-v1 ({} checks) | release-signed-v1 ({} checks) | sshsig-v1 ({} vectors, {} refusal checks) | policy-rotation-v1 ({} logs, {} records, {} cases, {} refused logs) | scope-v1 ({} folders, {} roles, {} checkpoint moves, {} registry deadlines, {} record forms) | scope-walk-v1 ({} cases) | suites-v1 ({suites} cases) in {} us",
+        "PASS closure2 ({} vectors, {} relations) | pal-v2 ({} conformance, {} corpus blobs) | release-policy-v1 ({} checks) | kept-chain-v1 ({} checks) | release-signed-v1 ({} checks) | sshsig-v1 ({} vectors, {} refusal checks) | policy-rotation-v1 ({} logs, {} records, {} cases, {} refused logs) | scope-v1 ({} folders, {} roles, {} checkpoint moves, {} registry deadlines, {} record forms) | scope-walk-v1 ({} cases) | suites-v1 ({suites} cases) | sshsig-pq-v1 ({pq} cases) | sshsig-webauthn-v1 ({web} cases) in {} us",
         closure.0, closure.1, pal.0, pal.1, rp, kc, signed, sig.0, sig.1, pr.0, pr.1, pr.2, pr.3, scope.0, scope.1, scope.2, scope.3, scope.4, walks, elapsed_us
     );
     ExitCode::SUCCESS

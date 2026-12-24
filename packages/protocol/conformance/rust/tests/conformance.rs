@@ -9,7 +9,16 @@
 //! - `packages/protocol/test-vectors/policy-rotation-v1.json` (ownership changes and conflicts)
 //! - `packages/protocol/test-vectors/release-signed-v1.json` (multi-owner approvals and reader decisions)
 //! - `packages/protocol/test-vectors/kept-chain-v1.json` (keylog + SHA-384 commitment + SK-Ed25519 SSHSIG + kept-chain cases + `chain_after`)
-//! - `packages/protocol/test-vectors/sshsig-v1.json` (`sha512`-only, `ssh:xpscapes` application, UP/UV/counter, Ed25519 + SK-Ed25519 + SK-P256 + hybrid Ed25519 half)
+//! - `packages/protocol/test-vectors/sshsig-v1.json` (`sha512`-only, `ssh:xpscapes` application, UP/UV/counter, Ed25519 + SK-Ed25519 + SK-P256 + ML-DSA-44 hybrid)
+
+#[path = "../src/signature_vectors.rs"]
+mod signature_vectors;
+
+#[test]
+fn post_quantum_and_browser_signatures() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+    signature_vectors::run(&root).unwrap();
+}
 
 #[path = "../src/reader_vectors.rs"]
 mod reader_vectors;
@@ -1102,11 +1111,12 @@ fn verifies_all_sshsig_v1_vectors_and_policy_enforcement() {
         )
     };
 
-    // 4a. Good signatures for each classical/SK key type + classical Ed25519 half of ML-DSA-44 hybrid
+    // 4a. Good signatures for each classical/SK key type + both halves of ML-DSA-44 hybrid
     for name in [
         "ed25519: good",
         "sk-ed25519: touch and PIN",
         "sk-p256: touch and PIN",
+        "mldsa44-ed25519: good",
     ] {
         let v = find(name);
         let res = check_with(v, None, None, None, None, true, true, None);
@@ -1120,21 +1130,6 @@ fn verifies_all_sshsig_v1_vectors_and_policy_enforcement() {
             }
         }
     }
-    let hybrid = check_with(
-        find("mldsa44-ed25519: good"),
-        None,
-        None,
-        None,
-        None,
-        true,
-        true,
-        None,
-    );
-    assert_eq!(
-        hybrid,
-        SshSigResult::Unsupported("This reader cannot check the post-quantum half yet.".into())
-    );
-
     // 4b. Tampered message, wrong namespace, wrong key rejected on all good vectors
     for name in [
         "ed25519: good",
@@ -1305,10 +1300,24 @@ fn verifies_all_sshsig_v1_vectors_and_policy_enforcement() {
         verify_signature(
             &armor_signature(&damaged),
             &hyb_msg,
-            &SshSigPolicy::xpscapes("xpscapes-test@1", hyb_pk.blob)
+            &SshSigPolicy::xpscapes("xpscapes-test@1", hyb_pk.blob.clone())
         ),
         SshSigResult::Invalid(
             "The classical half of the signature does not match the message.".into()
+        )
+    );
+
+    // Check the other half independently with the classical signature intact.
+    damaged[last] ^= 1;
+    damaged[last - 64] ^= 1;
+    assert_eq!(
+        verify_signature(
+            &armor_signature(&damaged),
+            &hyb_msg,
+            &SshSigPolicy::xpscapes("xpscapes-test@1", hyb_pk.blob)
+        ),
+        SshSigResult::Invalid(
+            "The post-quantum half of the signature does not match the message.".into()
         )
     );
 

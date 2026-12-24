@@ -6,10 +6,13 @@
 //! - Strict hardware-key flags enforcement: UP (`0x01`, user present/touch) and UV (`0x04`, PIN/finger),
 //!   plus monotonic `counterAbove` checks.
 //! - Cryptographically verifies Ed25519 (`ssh-ed25519`), FIDO/SK Ed25519 (`sk-ssh-ed25519@openssh.com`),
-//!   FIDO/SK P-256 (`sk-ecdsa-sha2-nistp256@openssh.com`), and the classical Ed25519 half of hybrid
-//!   post-quantum signatures (`ssh-mldsa44-ed25519`).
+//!   FIDO/SK P-256 (`sk-ecdsa-sha2-nistp256@openssh.com`), both halves of each hybrid
+//!   signature (ML-DSA-44 or ML-DSA-65 with Ed25519), and SLH-DSA-SHAKE-192s.
+//! - WebAuthn assertions require an explicit list of permitted relying parties.
 //!
 //! Zero external dependencies (`std` only).
+
+mod webauthn;
 
 use crate::codec::{decode_base64, encode_base64, encode_base64_no_pad};
 use crate::ed25519;
@@ -21,6 +24,7 @@ pub const ED25519: &str = "ssh-ed25519";
 pub const SK_ED25519: &str = "sk-ssh-ed25519@openssh.com";
 pub const SK_P256: &str = "sk-ecdsa-sha2-nistp256@openssh.com";
 pub const MLDSA44_ED25519: &str = "ssh-mldsa44-ed25519";
+pub use crate::suites::{WEBAUTHN_SK_P256, XPS_MLDSA65_ED25519, XPS_SLHDSA_SHAKE_192S};
 const OLD_HYBRID_NAME: &str = "ssh-mldsa44-ed25519@openssh.com";
 
 /// The allowed key suites matching `sshsig.ts` `KEY_TYPES`.
@@ -206,7 +210,8 @@ fn read_ed_signature(bytes: &[u8]) -> Result<[u8; 64], String> {
     Ok(signature)
 }
 
-enum Body {
+enum Body<'a> {
+    WebAuthn(webauthn::Assertion<'a>),
     Ed25519([u8; 64]),
     Hardware {
         signature: [u8; 64],
@@ -215,7 +220,10 @@ enum Body {
     },
     Hybrid {
         ed: [u8; 64],
+        pq: &'a [u8],
+        label: &'static [u8],
     },
+    SlhDsa192(&'a [u8]),
     Other,
 }
 
@@ -225,7 +233,7 @@ struct Envelope<'a> {
     reserved: &'a [u8],
     hash_name: &'a [u8],
     signature_type: &'a [u8],
-    body: Body,
+    body: Body<'a>,
 }
 
 // A join is part of a record ID. Check its entire representation before
@@ -246,6 +254,7 @@ fn parse_envelope(blob: &[u8]) -> Result<Envelope<'_>, String> {
     // even if a text decoder would reject it.
     let signature_type = s.string()?;
     let body = match signature_type {
+        name if name == WEBAUTHN_SK_P256.as_bytes() => Body::WebAuthn(webauthn::read(&mut s)?),
         name if name == ED25519.as_bytes() => Body::Ed25519(read_ed_signature(s.string()?)?),
         name if name == SK_ED25519.as_bytes() || name == SK_P256.as_bytes() => {
             let field = s.string()?;
@@ -260,10 +269,23 @@ fn parse_envelope(blob: &[u8]) -> Result<Envelope<'_>, String> {
                 counter: s.u32()?,
             }
         }
-        name if name == MLDSA44_ED25519.as_bytes() => {
-            let both = s.string()?;
-            let ed = read_ed_signature(both.get(2420..).ok_or(SIGNATURE_FORM)?)?;
-            Body::Hybrid { ed }
+        name if name == MLDSA44_ED25519.as_bytes() || name == XPS_MLDSA65_ED25519.as_bytes() => {
+            let (prefix, label) = if name == MLDSA44_ED25519.as_bytes() {
+                (2420, b"COMPSIG-MLDSA44-Ed25519-SHA512")
+            } else {
+                (3309, b"COMPSIG-MLDSA65-Ed25519-SHA512")
+            };
+            // The classical signature occupies the entire suffix of exactly 64 bytes.
+            let (pq, suffix) = s.string()?.split_at_checked(prefix).ok_or(SIGNATURE_FORM)?;
+            let ed = read_ed_signature(suffix)?;
+            Body::Hybrid { ed, pq, label }
+        }
+        name if name == XPS_SLHDSA_SHAKE_192S.as_bytes() => {
+            let sig = s.string()?;
+            if sig.len() != 16_224 {
+                return Err(SIGNATURE_FORM.into());
+            }
+            Body::SlhDsa192(sig)
         }
         // Validate the wire form even though the key policy excludes software P-256.
         b"ecdsa-sha2-nistp256" => {
@@ -342,7 +364,7 @@ fn read_key_blob(blob: &[u8]) -> Result<KeyParts<'_>, String> {
             }
             reader.end()?;
         }
-        SK_P256 => {
+        SK_P256 | WEBAUTHN_SK_P256 => {
             if reader.word()? != "nistp256" {
                 return Err("The key uses a curve that is not allowed.".into());
             }
@@ -354,16 +376,28 @@ fn read_key_blob(blob: &[u8]) -> Result<KeyParts<'_>, String> {
             if !p256::valid_public_key(point) {
                 return Err("The P-256 point is not on the curve.".into());
             }
-            parts.application = Some(reader.word()?);
+            let application = reader.word()?;
             reader.end()?;
+            if kind == WEBAUTHN_SK_P256 && !webauthn::valid_rp_id(application) {
+                return Err("The WebAuthn key has an invalid RP ID.".into());
+            }
+            parts.application = Some(application);
         }
-        MLDSA44_ED25519 => {
+        MLDSA44_ED25519 | XPS_MLDSA65_ED25519 => {
             parts.key = reader.string()?;
             reader.end()?;
-            if parts.key.len() != 1312 + 32 {
+            let prefix = if kind == MLDSA44_ED25519 { 1312 } else { 1952 };
+            if parts.key.len() != prefix + 32 {
                 return Err("The hybrid key has the wrong size.".into());
             }
-            edwards_point(&parts.key[1312..])?;
+            edwards_point(&parts.key[prefix..])?;
+        }
+        XPS_SLHDSA_SHAKE_192S => {
+            parts.key = reader.string()?;
+            reader.end()?;
+            if parts.key.len() != 48 {
+                return Err("The SLH-DSA key has the wrong size.".into());
+            }
         }
         // Unknown suites never verify. The caller may still need the name.
         _ => {}
@@ -414,7 +448,18 @@ pub fn commitment(public_key_line: &str) -> Result<String, String> {
 
 /// Parse and cryptographically verify an armored `SSHSIG` signature against `policy`.
 pub fn verify_signature(armored: &str, message: &[u8], policy: &SshSigPolicy) -> SshSigResult {
-    match verify_inner(armored, message, policy) {
+    verify_signature_with_rp_ids(armored, message, policy, &[])
+}
+
+/// Only callers that permit passkeys supply relying party IDs. Accepting
+/// an assertion here does not grant recovery or publishing rights.
+pub fn verify_signature_with_rp_ids(
+    armored: &str,
+    message: &[u8],
+    policy: &SshSigPolicy,
+    allowed_rp_ids: &[&str],
+) -> SshSigResult {
+    match verify_inner(armored, message, policy, allowed_rp_ids) {
         Ok(res) => res,
         Err(reason) => SshSigResult::Invalid(reason),
     }
@@ -424,6 +469,7 @@ fn verify_inner(
     armored: &str,
     message: &[u8],
     policy: &SshSigPolicy,
+    allowed_rp_ids: &[&str],
 ) -> Result<SshSigResult, String> {
     let raw = read_armor(armored).ok_or(SIGNATURE_FORM)?;
     let Envelope {
@@ -474,6 +520,10 @@ fn verify_inner(
         return Ok(SshSigResult::Invalid(
             "The signature and the key have different types.".into(),
         ));
+    }
+
+    if let Body::WebAuthn(assertion) = body {
+        return assertion.verify(&parts, &data, allowed_rp_ids, policy.counter_above);
     }
 
     if let Body::Ed25519(sig) = body {
@@ -557,9 +607,22 @@ fn verify_inner(
         });
     }
 
-    if let Body::Hybrid { ed: ed_sig } = body {
-        let keys = parts.key;
-        let label = b"COMPSIG-MLDSA44-Ed25519-SHA512";
+    let valid = || SshSigResult::Valid {
+        key_type: key_type.to_owned(),
+        flags: None,
+        counter: None,
+    };
+    if let Body::SlhDsa192(sig) = body {
+        return Ok(
+            if crate::slhdsa::verify(parts.key, sig, &data, key_type.as_bytes()) {
+                valid()
+            } else {
+                SshSigResult::Invalid("The signature does not match the message.".into())
+            },
+        );
+    }
+
+    if let Body::Hybrid { ed, pq, label } = body {
         let data_hash = sha512(&data);
         let mut signed = Vec::with_capacity(32 + label.len() + 1 + 64);
         signed.extend_from_slice(b"CompositeAlgorithmSignatures2025");
@@ -567,15 +630,22 @@ fn verify_inner(
         signed.push(0);
         signed.extend_from_slice(&data_hash);
 
-        let ed_pk: [u8; 32] = keys[1312..].try_into().unwrap();
-        if !ed25519::verify(&ed_pk, &signed, &ed_sig) {
+        let (pq_pk, ed_pk) = parts
+            .key
+            .split_last_chunk::<32>()
+            .expect("checked hybrid key");
+        if !ed25519::verify(ed_pk, &signed, &ed) {
             return Ok(SshSigResult::Invalid(
                 "The classical half of the signature does not match the message.".into(),
             ));
         }
-        return Ok(SshSigResult::Unsupported(
-            "This reader cannot check the post-quantum half yet.".into(),
-        ));
+        return Ok(if crate::mldsa::verify(pq_pk, pq, &signed, label) {
+            valid()
+        } else {
+            SshSigResult::Invalid(
+                "The post-quantum half of the signature does not match the message.".into(),
+            )
+        });
     }
 
     Ok(SshSigResult::Invalid(format!(
