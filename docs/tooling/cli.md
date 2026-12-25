@@ -61,7 +61,7 @@ With two hardware tokens you have two choices.
 
 ## Change your keys
 
-Use `rotate` when a device is lost or stolen, or to add a device. Your ID stays the same: the command adds one entry to your key log. Only a recovery key can make this entry. A device key can never change the log.
+Use `rotate` when a device is lost or stolen, or to add a device. Your ID stays the same: the command adds one entry to your key log. For this command, use the recovery key named in your last entry. A device key alone cannot authorize the change. If your guardians already approved a recovery, see [Check a completed guardian recovery](#check-a-completed-guardian-recovery).
 
 ```sh
 xpscapes rotate --with ~/.ssh/recovery --key ~/.ssh/new_sk --pq ~/.ssh/xpscapes_pq \
@@ -94,6 +94,18 @@ xpscapes contact list
 2. A key log file is the file `identity/keylog.json` of the private folder of the person.
 3. When a contact changes their keys, run `xpscapes contact add` again with their new key log. The command needs no ID then. It takes only a key log that continues the one that you hold. It refuses an older key log, and it refuses a key log that does not agree with yours. To replace such a key log, see [A second copy of a key log](#a-second-copy-of-a-key-log).
 4. Each form of `contact add` prints the head of the key log (the ID of its last entry) and the number of entries. Compare the head with the person on a channel that you trust. When a new entry approves a change of owners, the command prints `Approves: <ID of the record>`.
+
+### Check a completed guardian recovery
+
+An identity can name people who can approve a change of keys together. These people are its **guardians**. For example, Jane might require two of three guardians to sign. Each approval names the exact entry in that guardian’s key log that lists the signing device. The tool uses that entry to check who could sign at the time.
+
+The command line can check a completed recovery. It cannot collect the approvals yet.
+
+1. [Add each guardian who signed as a contact](#add-a-contact), or update the contact. Keep those key logs on this computer. The tool needs them again when you reopen the account or a saved branch.
+2. For your own account, run [`xpscapes rotate --fetch`](#a-second-copy-of-a-key-log) with your node’s address. For someone else’s account, update their contact with `xpscapes contact add`.
+3. If the command reports a pending recovery, check with the guardians on a channel you trust. A pending notice alone changes no keys. If the change is complete, compare the last entry ID with the people who approved it.
+
+If a required entry is missing, the command exits with code 3 and keeps your local copy. Update the guardian’s contact and try again. This check goes one level deep. If a guardian’s own history needs another recovery to verify the signing device, the tool stops. A later change to that guardian’s devices does not affect the earlier approval.
 
 ## Start a Scape
 
@@ -467,13 +479,16 @@ xpscapes contact add their-keylog.json --person keylog1:<their ID> --replace --h
 
 The command prints both copies from the first entry that differs. It replaces the contact and the copy of the person in each `logs.json` of your private folder. This is the one way to change a trusted copy.
 
-When your own key log differs from the copy on your nodes, `approve` refuses with `Another copy of your key log differs from entry <n>, and the nodes keep that copy. ...`. Take the copy of the node:
+When your own key log differs from the copy on your nodes, `approve` refuses with `Another copy of your key log differs from entry <n>, and the nodes keep that copy. ...`. Review the replacement rules below before you fetch the node’s copy.
 
 ```sh
 xpscapes rotate --fetch https://node.example.org
 ```
 
-The command takes the copy of the node when it continues your copy or differs from it. It lists each entry of this computer that is lost and the records that the entry approved. Approve those changes again. It signs nothing. It refuses an older copy and a copy of another person.
+The command signs nothing. It accepts a verified continuation of your log. It refuses an older copy and a log for someone else.
+
+- When the copies disagree and either side includes a [guardian recovery](#check-a-completed-guardian-recovery) after the last shared entry, the command keeps your copy and stops. It also stops if the node reports a conflict and the tool verifies two conflicting signed histories. Compare the histories with your guardians before you continue.
+- For other conflicts, the command lists and **replaces your local entries** from the first difference onward. It lists the records those entries approved. Approve those changes again.
 
 ### After the change
 

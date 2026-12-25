@@ -12,17 +12,17 @@ import {
   keyLine,
   readPublicKey,
   recordId,
-  verifyLog,
   verifySignature,
   type LogState,
   type Signed,
 } from '../../deps.ts'
-import { logField } from './_repo/contacts.ts'
+import { localLogReader, logField } from './_repo/contacts.ts'
+import { checkGuardianNotice } from '../contacts/guardian-notice.ts'
 import { proofFromJson } from '../release/_schemas/proof.ts'
 import { nodeClient } from '../publish/_services/node.ts'
 import { readArgs, type Args } from '../shared/args.ts'
 import type { Command, Env } from '../shared/_domain/env.ts'
-import { Failure, reason, wrongUse } from '../shared/_domain/failure.ts'
+import { EXIT, Failure, reason, wrongUse } from '../shared/_domain/failure.ts'
 import { plain } from '../shared/_domain/plain.ts'
 import { text } from '../shared/_domain/bytes.ts'
 import { STATEMENT } from '../shared/_domain/shape.ts'
@@ -71,9 +71,10 @@ device. Your ID stays the same: the command adds one entry to your key log.
   --offline              Send the new key log to no node.
   --send                 Change nothing. Send the key log that you have to the nodes.
   --fetch <address>      Sign nothing. Take the copy of your key log that the node stores in place of the copy
-                         on this computer, when it continues your copy, or when the two copies differ. When
-                         they differ, the entries of this computer from the first entry that differs are lost:
-                         the command lists them. Approve those changes of owners again.
+                         on this computer. To check a guardian recovery, first add the guardians as contacts.
+                         If the copies disagree about a guardian recovery, the command keeps your copy and stops.
+                         For other conflicts, it lists and replaces all local entries from the first difference.
+                         Approve those changes of owners again.
 
 Name every device key that you want after the change. A device that you do not name is removed. Each device that
 the change adds signs the entry once, before the recovery key, as at init: a hardware key asks for its PIN and a
@@ -448,8 +449,8 @@ const MAX_LOG_ANSWER = 4 * 1024 * 1024
 /**
  * `rotate --fetch <node>` (docs/tooling/cli.md, 'A second copy of a key log'): the copy of the own key log that the
  * node stores replaces the local copy when it continues the local copy (`ahead`) or differs from it (`conflict`, the
- * case that `owners approve` refuses). In the second case the local entries from the first entry that differs are lost;
- * the command lists them before it writes. It signs nothing: 0 touches.
+ * case that `owners approve` refuses). Keep the local copy if the conflict involves a guardian recovery.
+ * For other conflicts the command lists the entries it will replace. It signs nothing.
  */
 async function fetchLog(env: Env, args: Args, identity: Identity): Promise<number> {
   for (const name of ['with', 'key', 'backup', 'pq', 'recovery', 'keep', 'keep-proofs', 'node'])
@@ -467,15 +468,20 @@ async function fetchLog(env: Env, args: Args, identity: Identity): Promise<numbe
   const what = `your key log on ${address}`
   const bytes = await node.download('/api/v1/identities/' + encodeURIComponent(person), what, MAX_LOG_ANSWER, 30_000)
   let found: Signed[]
-  // The node answers `{ log }` beside the head of the log. The tool reads only `log`. `parseJson` never
-  // shows an excerpt of the answer: a node must not write on the terminal.
+  // Check any reported split against the signed histories before replacing the local copy.
   const answer = parseJson(text(bytes), `answer of ${address}`)
+  await checkGuardianNotice(env, node, person, answer)
   try {
     found = logField(answer)
   } catch (error) {
     throw new Failure(`The node did not send a key log: ${plain(reason(error))}. Nothing changed.`)
   }
-  const checked = await verifyLog(found)
+  const checked = await localLogReader(env.home)(found)
+  if (checked.status === 'cannot-verify')
+    throw new Failure(
+      `This computer cannot check the key log on ${address}: ${plain(checked.reason)}. Nothing changed.`,
+      EXIT.unknown,
+    )
   if (checked.status !== 'valid')
     throw new Failure(`The key log on ${address} is not valid: ${plain(checked.reason)}. Nothing changed.`)
   const theirs = checked.state
@@ -497,6 +503,14 @@ async function fetchLog(env: Env, args: Args, identity: Identity): Promise<numbe
   // `ahead` or `conflict`: the first entry where the two copies differ. For `ahead` nothing is lost.
   let at = 0
   while (at < mine.entries.length && mine.entries[at]!.id === theirs.entries[at]?.id) at++
+  // The node may have seen only one side. A guardian recovery in the shared prefix is not a conflict.
+  if (
+    relation === 'conflict' &&
+    [mine, theirs].some((state) => state.entries.slice(at).some(({ entry }) => entry.kind === 'guardian-rotation'))
+  )
+    throw new Failure(
+      `A guardian recovery conflicts with another signed change at entry ${at}. Check both histories with your guardians. Nothing changed.`,
+    )
   const lost = mine.entries.slice(at).map(({ id, entry }) => ({
     entry: entry.seq,
     id,
@@ -544,10 +558,15 @@ export async function signEntry(
   for (const device of added) devices.push(await signChecked(env.signer, device, KEYLOG_NAMESPACE, bytes))
   const signatures = [await signChecked(env.signer, key, KEYLOG_NAMESPACE, bytes), ...devices]
   const log: Signed[] = [...identity.log, { bytes, signatures }]
-  const result = await verifyLog(log)
+  const result = await localLogReader(env.home)(log)
+  if (result.status === 'cannot-verify')
+    throw new Failure(
+      `This computer cannot check the new key log: ${plain(result.reason)}. Nothing was written.`,
+      EXIT.unknown,
+    )
   if (result.status !== 'valid' || result.state.person !== identity.config.person)
     throw new Failure(
-      `The new key log does not pass its own check: ${result.status === 'valid' ? 'another person' : result.reason}. Nothing was written.`,
+      `The new key log does not pass its own check: ${result.status === 'valid' ? 'another person' : plain(result.reason)}. Nothing was written.`,
     )
   return { log, state: result.state }
 }

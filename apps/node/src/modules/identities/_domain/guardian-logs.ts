@@ -46,14 +46,14 @@ export async function verifyWithLocalGuardians(
   lookup: (person: string) => StoredIdentity | null,
 ): Promise<LogResult> {
   const checked = await verifyLog(signed)
-  if (checked.status !== 'cannot-verify') return checked
+  if (checked.status !== 'cannot-verify' || !checked.missingGuardians?.length) return checked
   const pins = requestedPins(signed, checked.at)
   if (!pins?.size) return checked
 
   const guardianLogs = new Map<string, LogState>()
   for (const [person, heads] of pins) {
     const record = lookup(person)
-    if (!record || record.person !== person) return checked
+    if (!record || record.person !== person) continue
     const { signed: history } = parseWireLog(record.log)
     // A later recovery by this guardian must not invalidate an earlier, independently verifiable pin.
     let end = 0
@@ -62,10 +62,12 @@ export async function verifyWithLocalGuardians(
       heads.delete(await recordId('keylog1', item.bytes))
       if (!heads.size) break
     }
-    if (heads.size) return checked
+    if (heads.size) continue
     const guardian = await verifyLog(history.slice(0, end))
-    if (guardian.status !== 'valid' || guardian.state.person !== person) return checked
+    if (guardian.status !== 'valid' || guardian.state.person !== person) continue
     guardianLogs.set(person, guardian.state)
   }
-  return verifyLog(signed, { guardianLogs })
+  // Preserve every verified prefix. The first pass had no local evidence, so
+  // its list also includes guardians whose histories we found on this node.
+  return guardianLogs.size ? verifyLog(signed, { guardianLogs }) : checked
 }

@@ -5,13 +5,13 @@ import { Worker } from 'node:worker_threads'
 import { mergeLogs, verifyLog, type LogState, type OfferedLog } from '@xpscapes/protocol/keylog'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { HttpError } from './lib/http.ts'
-import { parseWireLog } from './modules/identities/_domain/identity.ts'
+import { parseWireLog, PERSON_ID_RE } from './modules/identities/_domain/identity.ts'
 import { IdentitiesRepo } from './modules/identities/_repo/identities-repo.ts'
 import { IdentitiesService } from './modules/identities/_services/identities-service.ts'
 
 type History = { bytesBase64: string; signatures: string[] }[]
 type Scenario = { id: string; guardianLogs: Record<string, History>; unsupportedSuites?: string[] } & (
-  | { log: History; expected: { status: 'valid' | 'invalid' | 'cannot-verify' } }
+  | { log: History; expected: { status: 'valid' | 'invalid' | 'cannot-verify'; reasonContains?: string[] } }
   | {
       trusted: History
       offered: { source: string; log: History }[]
@@ -102,6 +102,19 @@ describe('node publication of the shared guardian vectors', () => {
         expect(scenario.expected.status).toBe('cannot-verify')
         await checkLimitedReader(dir, scenario.log, limited)
         expect(node.list()).toHaveLength(before)
+      }
+      if (scenario.expected.status === 'cannot-verify' && !limited?.length) {
+        const missing = scenario.expected.reasonContains?.filter((value) => PERSON_ID_RE.test(value))
+        const log = scenario.log.map(({ bytesBase64: bytes, signatures }) => ({ bytes, signatures }))
+        const result = await node.verifyOffered(parseWireLog(log).signed)
+        if (result.status !== 'cannot-verify') throw new Error('Expected an unresolved recovery.')
+        expect(result.missingGuardians).toEqual(missing)
+        await expect(node.register({ log })).rejects.toMatchObject({
+          status: 400,
+          details: { missingGuardians: missing },
+        })
+        expect(node.list()).toHaveLength(before)
+        return
       }
       const status = await submit(scenario.log)
       expect(node.list()).toHaveLength(before)

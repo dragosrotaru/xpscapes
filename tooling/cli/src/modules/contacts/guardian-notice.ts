@@ -46,7 +46,7 @@ export async function checkGuardianNotice(env: Env, node: NodeClient, person: st
     env.io.err(
       'Unverified notice. The node reports a pending guardian recovery for ' +
         person +
-        '. Check the recovery with this person on a channel you trust.',
+        '. Confirm the recovery with the account owner or their guardians on a channel you trust.',
     )
   }
   if (typeof conflictAt !== 'number' || !Number.isSafeInteger(conflictAt) || conflictAt < 0) return
@@ -60,6 +60,6 @@ export async function checkGuardianNotice(env: Env, node: NodeClient, person: st
   }
   throw new Failure(
     `Two signed key histories for ${person} disagree at entry ${fork.at}. ` +
-      'Check with this person on a channel you trust before accepting a release. Nothing was changed.',
+      'Check both histories with the account owner or their guardians on a channel you trust. Nothing was changed.',
   )
 }

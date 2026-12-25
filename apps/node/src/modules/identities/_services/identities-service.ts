@@ -92,6 +92,11 @@ export class IdentitiesService {
 
     const { wire, signed } = parseWireLog(rawLog)
     const verified = await this.verify(signed)
+    if (verified.status === 'cannot-verify' && verified.missingGuardians?.length) {
+      throw new HttpError(400, `Cannot verify key log at entry ${verified.at}: ${verified.reason}`, {
+        missingGuardians: verified.missingGuardians,
+      })
+    }
     if (verified.status !== 'valid') {
       throw new HttpError(400, `Invalid key log at entry ${verified.at}: ${verified.reason}`)
     }

@@ -10,7 +10,6 @@ import {
   decodeRotation,
   folderName,
   recordId,
-  verifyLog,
   type LogState,
   type OwnerPolicy,
   type PolicyRotation,
@@ -22,6 +21,7 @@ import { utf8Bytes } from '../../shared/_domain/bytes.ts'
 import { Failure, EXIT, reason } from '../../shared/_domain/failure.ts'
 import { MANIFEST, POLICY, STATEMENT, matching, record, string, whole } from '../../shared/_domain/shape.ts'
 import { jsonText, privateDir, readJson, writeWhole } from '../../shared/_services/files.ts'
+import { localLogReader } from './contacts.ts'
 import { readKeyFile, type KeyFile } from '../_domain/keys.ts'
 import { readConfig, type IdentityConfig } from '../_schemas/config.ts'
 import { logFromJson, logToJson } from '../_schemas/keylog.ts'
@@ -67,10 +67,11 @@ export async function loadIdentity(home: string): Promise<Identity> {
     if (error instanceof Failure) throw error
     throw new Failure(`The identity in ${home} cannot be read: ${reason(error)}`)
   }
-  const result = await verifyLog(log)
+  const result = await localLogReader(home)(log)
   if (result.status === 'cannot-verify')
-    throw new Failure(`This computer cannot check your key log: ${result.reason}`, EXIT.unknown)
-  if (result.status !== 'valid') throw new Failure(`Your key log is not valid at entry ${result.at}: ${result.reason}`)
+    throw new Failure(`This computer cannot check your key log: ${plain(result.reason)}`, EXIT.unknown)
+  if (result.status !== 'valid')
+    throw new Failure(`Your key log is not valid at entry ${result.at}: ${plain(result.reason)}`)
   if (result.state.person !== config.person)
     throw new Failure('The identity file and the key log are of different persons.')
   return { config, log, state: result.state }
@@ -351,10 +352,10 @@ export async function readBranchLogs(
   project: string,
   branch: string,
 ): Promise<{ log: Signed[]; state: LogState }[]> {
-  return readLogsAt(branchLogsFile(home, project, branch))
+  return readLogsAt(home, branchLogsFile(home, project, branch))
 }
 
-async function readLogsAt(path: string): Promise<{ log: Signed[]; state: LogState }[]> {
+async function readLogsAt(home: string, path: string): Promise<{ log: Signed[]; state: LogState }[]> {
   if (!existsSync(path)) return []
   let logs: Signed[][]
   try {
@@ -365,7 +366,9 @@ async function readLogsAt(path: string): Promise<{ log: Signed[]; state: LogStat
   }
   const out: { log: Signed[]; state: LogState }[] = []
   for (const log of logs) {
-    const result = await verifyLog(log)
+    const result = await localLogReader(home)(log)
+    if (result.status === 'cannot-verify')
+      throw new Failure(`This computer cannot check a key log in ${path}: ${plain(result.reason)}`, EXIT.unknown)
     if (result.status !== 'valid')
       throw new Failure(`A key log in ${path} is not valid at entry ${result.at}: ${plain(result.reason)}`)
     if (out.some((item) => item.state.person === result.state.person))
@@ -432,7 +435,7 @@ export async function replaceBranchLogs(home: string, person: string, log: reado
   }
   let changed = 0
   for (const path of paths) {
-    const held = await readLogsAt(path)
+    const held = await readLogsAt(home, path)
     if (!held.some((item) => item.state.person === person)) continue
     writeLogsAt(
       path,
