@@ -1,6 +1,13 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { anchorItems, compareLogs, verifyLog, type LogState, type Signed } from '@xpscapes/protocol/keylog'
+import {
+  anchorItems,
+  compareLogs,
+  localGuardianReader,
+  verifyLog,
+  type LogState,
+  type Signed,
+} from '@xpscapes/protocol/keylog'
 import { recordId } from '@xpscapes/protocol/record'
 import { CHECKPOINT_GRANT, noRoleText, noRootText, readerOf, roleNameText } from '@xpscapes/protocol/scope'
 import { decodeRotation } from '@xpscapes/protocol/rotation'
@@ -78,6 +85,7 @@ type LocalHistory = { entries: readonly Signed[]; state: LogState }
 /** The first policy is local trust. Names from offered changes must never overflow that trust. */
 async function readHistories(
   local: Trust,
+  evidence: ReadonlyMap<string, readonly Signed[]>,
   copies: ReadonlyMap<string, LocalHistory>,
   savedCopies: ReadonlyMap<string, OfferedCopy>,
   successors: ReadonlyMap<string, readonly string[]>,
@@ -87,7 +95,10 @@ async function readHistories(
 ): Promise<TrustReading> {
   const distinct = [...new Map(logs.map((copy) => [JSON.stringify(copy.log), copy])).values()]
   const base = new Set(local.policy.owners.filter((id) => copies.has(id)))
-  const baseText = () => trustToJson({ ...local, logs: [...base].map((id) => copies.get(id)!.entries) })
+  // Keep required saved evidence in the base, even when optional offered copies fill the budget.
+  for (const person of evidence.keys()) base.add(person)
+  const baseText = () =>
+    trustToJson({ ...local, logs: [...base].map((id) => copies.get(id)?.entries ?? evidence.get(id)!) })
   const others = [...copies.keys()].filter((person) => !base.has(person)).toSorted()
   const costs = new Map(others.map((person) => [person, JSON.stringify(wire(copies.get(person)!.entries)).length + 1]))
   const initial = baseText()
@@ -247,6 +258,8 @@ export async function branchTrust(
     }
   }
 
+  const savedLogs = new Map([...local.keylogs.keys()].map((id, i) => [id, local.logs[i]!]))
+  const checkLog = policy.forbidGuardians === false ? localGuardianReader((id) => savedLogs.get(id)) : verifyLog
   const identity = new IdentityRepo(checkpoints.homeDir)
   const contacts = new ContactsRepo(checkpoints.homeDir)
   const mine = identity.readKeylog()
@@ -256,7 +269,7 @@ export async function branchTrust(
   let me: string | undefined
   if (mine) {
     const own = decodeWireLog(mine)
-    const result = await verifyLog(own)
+    const result = await checkLog(own)
     if (result.status !== 'valid') throw new VaultHttpError(409, 'Check your own key history before continuing.')
     me = result.state.person
     if (people.has(me)) copies.set(me, { entries: own, state: result.state })
@@ -271,7 +284,7 @@ export async function branchTrust(
       continue
     }
     const entries = decodeWireLog(contact.log)
-    const checked = await verifyLog(entries)
+    const checked = await checkLog(entries)
     if (
       checked.status !== 'valid' ||
       checked.state.person !== person ||
@@ -282,9 +295,7 @@ export async function branchTrust(
     held.set(person, { contact, state: checked.state })
     copies.set(person, { entries, state: checked.state })
   }
-  let index = 0
-  for (const person of local.keylogs.keys()) {
-    const entries = local.logs[index++]!
+  for (const [person, entries] of savedLogs) {
     if (!people.has(person)) continue
     if (copies.has(person)) savedCopies.set(person, { log: wire(entries), source: 'the saved branch history' })
     else copies.set(person, { entries, state: local.keylogs.get(person)! })
@@ -293,7 +304,29 @@ export async function branchTrust(
     ...remote.logs.map((entries) => ({ log: wire(entries), source: 'the release trust file' })),
     ...(node?.offered.logs ?? []).map((log) => ({ log, source: 'the server' })),
   ]
-  const reading = await readHistories(local, copies, savedCopies, successors, logs, changes, first)
+  // Keep only the branch's own signed prefixes named by a relevant recovery. A name in a
+  // downloaded log must never import a guardian from the address book or the server.
+  const evidence = new Map<string, readonly Signed[]>()
+  function keepPins(state: LogState | undefined) {
+    if (!state) return
+    for (const { entry } of state.entries) {
+      for (const pin of entry.guardianSigners ?? []) {
+        const signed = savedLogs.get(pin.person)
+        const savedState = local.keylogs.get(pin.person)
+        if (!signed || !savedState) continue
+        const end = savedState.entries.findIndex((e) => e.id === pin.keylog) + 1
+        if (end > (evidence.get(pin.person)?.length ?? 0)) evidence.set(pin.person, signed.slice(0, end))
+      }
+    }
+  }
+  if (policy.forbidGuardians === false) {
+    for (const person of people) {
+      keepPins(local.keylogs.get(person))
+      keepPins(copies.get(person)?.state)
+      keepPins(remote.keylogs.get(person))
+    }
+  }
+  const reading = await readHistories(local, evidence, copies, savedCopies, successors, logs, changes, first)
 
   function unchanged() {
     if (

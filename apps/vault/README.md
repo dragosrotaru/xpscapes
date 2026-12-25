@@ -20,7 +20,13 @@ For an account with guardians, an import must match or continue the history on t
 
 The same local checks apply when you add or refresh a contact, check a curator’s signed venue, or review two conflicting copies of a contact’s history. If Vault cannot verify the saved copy, it keeps it. Restore the missing guardian records before you try again.
 
-Vault does not collect guardian approvals. These checks cover accounts and contacts. A release or branch can require additional evidence.
+Vault does not collect guardian approvals.
+
+### Verify a release after an owner recovers
+
+A regular Scape must explicitly allow guardians in its first ownership policy (`forbidGuardians: false`). Vault can use the guardian histories already saved for that branch. It checks them up to the entries named by the owner’s recovery. The check still needs the owner’s signature on the release.
+
+A new download cannot supply its own missing evidence in the same step. Vault does not copy unrelated contacts into the branch. If the branch has no saved evidence, Vault cannot verify the recovered owner from that download alone. The default policy and the rules for software and registry releases stay the same.
 
 ## Publish a downloaded Scape
 
