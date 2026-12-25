@@ -47,7 +47,8 @@ All verification functions MUST be pure (zero network I/O, zero implicit wall-cl
 
 | Namespace | Record Kind | Human Flags (`UP` + `UV`) |
 | --- | --- | --- |
-| `xpscapes-keylog@1` | Key-log `inception` / `rotation` | Required (`0x01 \| 0x04`) |
+| `xpscapes-keylog@1` | Key-log `inception` / `rotation`, and added-device possession on `guardian-rotation` | Required (`0x01 \| 0x04`) |
+| `xpscapes-guardian-recover@1` | Key-log `guardian-rotation` guardian approval | Required (`0x01 \| 0x04`) |
 | `xpscapes-release@1` | Scape `release` | Required |
 | `xpscapes-policy-rotate@1` | New-owner `join` inside `policy-rotate` | Required |
 | `xpscapes-checkpoint@1` | Witnessed `checkpoint` | Required |
@@ -63,27 +64,33 @@ All verification functions MUST be pure (zero network I/O, zero implicit wall-cl
 
 ### A.2 Key Log Verification and L1 First-Seen Merge (`keylog.ts`)
 
-Limits: `MAX_LOG_ENTRIES = 128`, `MAX_ANCHORS = 64`, `MAX_TRUSTED_LOGS = 4,096`, `MAX_OFFERED_LOGS = 4,096`.
+Limits: `MAX_LOG_ENTRIES = 128`, `MAX_ANCHORS = 64`, `MAX_ENTRY_GUARDIANS = 16`, `MAX_ENTRY_SIGNATURES = 112`, `MAX_ENTRY_SIGNATURE_TEXT_TOTAL = 1 MiB`, `MAX_TRUSTED_LOGS = 4,096`, `MAX_OFFERED_LOGS = 4,096`.
 
 1. **Sequential entry verification (`verifyLog`):**
-   - For each entry at index `at = 0 .. N-1`: decode canonical `csexp1` `map@1` with the 8 base fields (`v`, `kind`, `seq`, `previous`, `devices`, `next`, `retain`, `suites`) plus optional `reveals`, `nextThreshold`, `nextRequiredSuites`, `attestations`, and `anchors`. Enforce `v === 2`, `seq === at`, non-empty `devices`, `next`, `suites`, and strictly ascending UTF-8 order on all lists.
+   - For each entry at index `at = 0 .. N-1`: decode canonical `csexp1` `map@1` with the 8 base fields (`v`, `kind`, `seq`, `previous`, `devices`, `next`, `retain`, `suites`) plus optional `reveals`, `guardians`, `guardianSigners`, `nextThreshold`, `nextRequiredSuites`, `attestations`, and `anchors`. Enforce `v === 2`, `seq === at`, non-empty `devices` and `suites`, `next: []` allowed only when `guardians` is set on that entry, and strictly ascending UTF-8 order on all lists.
+   - **`guardians`:** optional `{ threshold, members }` with `2..16` distinct `keylog1:` IDs sorted ascending by UTF-8 bytes and safe integer `2 <= threshold <= members.length`. After inception (`at > 0`), `members` MUST NOT include `entries[0].id`.
    - Every suite in `suites` MUST be in `SUITE_REGISTRY` and have at least one matching device key in `devices`.
    - Every device in `devices` MUST be a normalized `<type> <base64>` line with no comment, MUST NOT have been removed by an earlier entry, and its commitment `"sha384:" + hex(SHA-384(blob))` MUST NOT appear in `next`.
    - Compute `id = keylog1:<domainSha256("xpscapes:keylog1", bytes)>`.
-   - **`at === 0`:** `kind === "inception"`, `previous === null`, `reveals === undefined`, `retain.length === 0`, `anchors === undefined`. Required signers = all entries of `devices`. Person ID = `id`.
-   - **`at > 0`:** `kind === "rotation"`, `previous === entries[at-1].id`, `reveals` is a non-empty strictly ascending list of `1..16` keys whose commitments MUST be in `entries[at-1].next`, meeting `entries[at-1].nextThreshold ?? 1` and covering `entries[at-1].nextRequiredSuites ?? []`. No revealed key may ever be or have been a device key, and no key that rotated the log may become a device key. Required signers = `[...reveals, ...added devices]`.
+   - **`at === 0`:** `kind === "inception"`, `previous === null`, `reveals === undefined`, `guardianSigners === undefined`, `retain.length === 0`, `anchors === undefined`. Required signers = all entries of `devices`. Person ID = `id`.
+   - **`at > 0` (`kind === "rotation"`):** `previous === entries[at-1].id`, `guardianSigners === undefined`, `reveals` is a non-empty strictly ascending list of `1..16` keys whose commitments MUST be in `entries[at-1].next`, meeting `entries[at-1].nextThreshold ?? 1` and covering `entries[at-1].nextRequiredSuites ?? []`. No revealed key may ever be or have been a device key, and no key that rotated the log may become a device key. Required signers = `[...reveals, ...added devices]`.
+   - **`at > 0` (`kind === "guardian-rotation"`):** `previous === entries[at-1].id`, `reveals === undefined`, `anchors === undefined`, and `entries[at-1].guardians` MUST exist. `guardianSigners` lists `2..16` `{ person, keylog }` items sorted ascending by `person`, meeting `entries[at-1].guardians.threshold`, with every `person` in `entries[at-1].guardians.members`. Look up each guardian's verified log in `options.guardianLogs` (missing log or pinned `keylog` entry -> `cannot-verify` with `missingGuardians`). Each guardian signs under `xpscapes-guardian-recover@1` (`UP + UV`) for every suite in their pinned `head.suites` (unknown suite -> `cannot-verify`; `allowsRecovery: false` -> `invalid`) plus at least one hardware key if their pinned `head.devices` holds a hardware device. Only guardian keys with `allowsRecovery: true` that never belonged to the recovering person's log (past device, current device, or past rotation key) can fill slots; holding an ineligible key on a guardian head does not invalidate the recovery, but a device key shared between two or more guardians in the same recovery receives zero credit for all of them. Each added device proves possession under `xpscapes-keylog@1` (`UP + UV`). Exact signature count MUST equal `added.length + expectedGuardianSigs`.
+   - **Opt-in `localGuardianReader(lookup)`:** wraps `verifyLog` for local stores using raw `Signed[]` lookups only (no network fetch, no pre-trusted `LogState`), depth-one verification (no recursive guardians of guardians), and a 32-source local budget per reader instance. In `packages/scape-core` (`proof-trust.ts`, `proof.ts`), `readLocalTrust` applies `localGuardianReader` only to plain, rootless (`root === null`) trust bundles with explicit `forbidGuardians: false`, using only the signed histories already bundled in the original `trust.logs` (depth-one, zero network; offered logs cannot bootstrap their own merge, and publishers do not automatically assemble guardian histories into every bundle).
    - **`attestations`:** optional `1..16` items (`{ key, format: "ssh-sk-attest-v01", blobBase64, intermediatesBase64? }`) sorted ascending by `key`, each naming an added `attestedCapable` hardware device of this entry. When `verifyAttestation` is omitted, `verifyLog` fails closed with `cannot-verify`. When `verifyAttestation` returns `"valid"`, add `key` to `attestedDevices`; when `"unrecognized-root"` or `"cannot-verify"`, add `key` to `unrecognizedAttestations`; when `"invalid"`, reject the entry as `invalid`.
    - **`anchors`:** 1..64 `{ id: stmt1:, slot: slot1: }` objects sorted ascending by `id`; no `stmt1:` ID may be anchored in two different entries of the same log.
-   - `signatures.length` MUST equal `signers.length` (and at most `MAX_ROTATION_SIGNATURES = 32` on rotations), and every required signer MUST have a valid `xpscapes-keylog@1` signature with `UP + UV`.
+   - For `inception` and `rotation`, `signatures.length` MUST equal `signers.length` (and at most `MAX_ROTATION_SIGNATURES = 32` on rotations), and every required signer MUST have a valid `xpscapes-keylog@1` signature with `UP + UV`. Every entry checks `<= 112` signatures, `<= 32 KiB` per signature, `<= 1 MiB` total signature text, and zero duplicate signature texts before crypto verification.
 2. **L1 first-seen merge (`mergeLogs`):**
    - Caller passes `trusted` (locally pinned logs) and verified `offered` logs.
    - An offered copy that diverges from `trusted` (`compareLogs === "conflict"`) MUST NOT overwrite `trusted` and MUST be reported in `forked` (`kept: true`).
    - If multiple offered copies extend `trusted` (`ahead`) and diverge from each other at index `at`, retain only their common verified prefix `0..at-1` and report `forked`.
    - If no `trusted` copy exists and offered copies diverge, store neither (`kept: false`) and report `forked`.
+   - **Guardian fork freeze:** when any conflicting copy at divergence index `at` has `kind === "guardian-rotation"` or sets `guardians`, the fork reason reports a frozen key log (`Key log frozen for ...`). There is no in-log unfreeze: to recover from a freeze, create a new key log and move the owners' policy to it.
 3. **Historical signer validity (`signerAt`):**
    - Find `head` in `log.entries`; if absent -> `cannot-verify`.
    - `device` MUST be in `entries[head].devices`; else `invalid`.
    - Scan `later = head + 1 .. len - 1` for the **first** entry where `device` is absent. If none -> `valid`. If found, valid ONLY if `entry.retain` contains `statement` OR `covers(retained)` returns `true` for some `retained` in `entry.retain`.
+
+See [suites-and-attestation.md](../packages/protocol/suites-and-attestation.md) for the complete `guardian-rotation` contract, `forbidGuardians` policy floor (`hasGuardianHistory`), and `GUARDIAN_CONSENT_WARNING`.
 
 ### A.3 Ownership Policy and `followPolicy` Walk (`policy.ts`, `rotation.ts`)
 
@@ -142,11 +149,12 @@ Limits: `MAX_RELEASE_BYTES = 65,536`, `MAX_RELEASE_SIGNATURES = 64`, `MAX_LATER 
 
 ### A.6 Conformance Test Vector Catalog
 
-Every clean-room verifier MUST pass all five vector suites under [`packages/protocol/test-vectors/`](../../packages/protocol/test-vectors/):
+Every clean-room verifier MUST pass the shared conformance vector suites under [`packages/protocol/test-vectors/`](../../packages/protocol/test-vectors/):
 
 | Vector File | Coverage & Verified Case Counts |
 | --- | --- |
 | `sshsig-v1.json` | `10` vectors across Ed25519, FIDO2 `sk-ed25519`, FIDO2 `sk-ecdsa-nistp256` (`0x04` 65B point), hybrid `mldsa44-ed25519`, namespace mismatch, reserved bytes, flag (`UP`/`UV`) refusal, and counter checks (`checkedWith: OpenSSH_10.5p1`) |
+| `guardian-rotation-v1.json` | `49` cases (`10` valid, `32` invalid, `4` `cannot-verify`, `3` `merge`) covering `xpscapes-guardian-recover@1`, roster bounds (`2..16`), pinned `{ person, keylog }` heads, full-suite + hardware floor, hold-vs-sign eligibility, zero-credit shared keys, `next: []`, `missingGuardians`, unsupported suites, and `mergeLogs` guardian fork freezes |
 | `release-policy-v1.json` | `8` canonical policies (`policy1:`), `26` `policyProblem` rejections, `11` valid releases (`stmt1:`), `10` refused releases, `19` `policyVersions` checks, freshness matrix, reader checks, and UTF-8 `keyOrder` |
 | `kept-chain-v1.json` | `5` chained releases, `10` device-removal kept-chain `verifyRelease` cases, and `4` `chainAfter` unit cases |
 | `policy-rotation-v1.json` | `41` end-to-end `mergeLogs` + `followPolicy` + `checkRotation`/`checkResolve` cases (L1/L2/L3, excuses, contested resolves, rivals, stale checkpoints, cut races) |
@@ -180,6 +188,7 @@ Reference implementation: [`apps/node/src/`](../../apps/node/src/) and [`apps/no
 | Upload ticket TTL (single-use) | `5 minutes` (`300,000` ms) | `UPLOAD_TICKET_TTL_MS` |
 | Signed timestamp clock skew | `15 minutes` (`900,000` ms) | `DEFAULT_MAX_CLOCK_SKEW_MS` |
 | Hardware FIDO2 requirement (`sk-*`) | `true` (`XPS_NODE_ALLOW_SOFTWARE_KEYS=1` disables) | `requireHardware` |
+| Guardian advisory cooling-off hold | `48 hours` (range `48..72` h) | `guardianHoldHours` (`XPS_NODE_GUARDIAN_HOLD_HOURS`) |
 | Per-IP write rate limit (`POST`/`PUT`) | `120 / min` (`16,384` LRU buckets, `0` disables) | `DEFAULT_RATE_LIMIT_PER_MINUTE` |
 | Proxy IP trust modes (`trustProxy`) | `'none'` (TCP peer), `'forwarded'` (rightmost XFF), `'cloudflare'` (`CF-Connecting-IP`) | `XPS_NODE_TRUST_PROXY` |
 
@@ -219,8 +228,20 @@ The 14 capabilities advertised by `GET /api/v1/health` are: `repos-meta`, `relea
 | Method & Path | Request / Rules | Status Codes |
 | --- | --- | --- |
 | `GET /api/v1/identities` | Lists stored verified identities | `200` |
-| `GET /api/v1/identities/:person` | Returns stored identity by `keylog1:<64hex>` | `200`, `400`, `404` |
-| `POST /api/v1/identities` | `{ log, vaultKeyBinding? }`; `1..128` entries (`<= 64 KiB` each, `<= 16` sigs each, sig `<= 32 KiB`); runs `verifyLog`; enforces `sk-*` when `requireHardware`; verifies optional `xpscapes-vault-key@1` binding | `201` (new), `200` (same / ahead update), `400` (invalid log/hardware missing), `409` (rollback or fork; forks saved as local L1 operator evidence, never overwriting stored log) |
+| `GET /api/v1/identities/:person` | Returns stored identity by `keylog1:<64hex>`; includes `guardianHold: { url, pendingHead, finalAt, conflictAt }` when a pending recovery or guardian conflict exists (also included in `404` details when no identity is published yet) | `200`, `400`, `404` |
+| `GET /api/v1/identities/:person/guardian-hold` | Returns `{ person, pending, conflict }` for a pending guardian recovery or recorded guardian conflict | `200`, `400`, `404` |
+| `POST /api/v1/identities` | `{ log, vaultKeyBinding? }`; `1..128` entries (`<= 64 KiB` each, `<= 112` sigs each, sig `<= 32 KiB`, `<= 1 MiB` total sig text); verifies with `localGuardianReader` over locally stored identities; enforces `sk-*` when `requireHardware`; verifies optional `xpscapes-vault-key@1` binding | `201` (new), `200` (same / ahead update), `400` (invalid log, missing hardware, or `missingGuardians`), `409` (rollback, fork, or competing guardian recoveries), `423` (guardian recovery under advisory cooling-off hold) |
+
+##### Node 48–72 h Advisory Cooling-Off Hold (`guardian-hold.ts`, `guardian-publication.ts`)
+
+The node applies a **48 to 72 hour** advisory cooling-off hold (`DEFAULT_GUARDIAN_HOLD_HOURS = 48`, range `48..72`, configured via `guardianHoldHours` or `XPS_NODE_GUARDIAN_HOLD_HOURS`) before publishing any new `guardian-rotation` entry:
+
+1. **Server-side publication advice only:** the hold is strictly a local node publication policy, never a core protocol or offline reader clock rule. Offline verifiers validate signed `guardian-rotation` histories immediately without consulting any wall clock.
+2. **Pinned recovery deadline and HTTP `423`:** all identity publication paths (`POST /api/v1/identities`, federation sync, and operator evidence replacement) pass through `GuardianPublication.publish`. When a verified history adds one or more `guardian-rotation` entries (even if followed by ordinary rotations), the node pins a deadline `{ person, head, seq, submittedAt, finalAt, holdHours }` to each new recovery entry's exact ID, saves the signed prefix in the person's guardian notice without publishing it as the active identity, and returns HTTP `423` with `{ pendingGuardianRotation: { person, head, seq, submittedAt, finalAt, holdHours } }`. Re-submitting the same recovery keeps its original deadline; adding another `guardian-rotation` starts a new deadline bound to its own entry ID. Submitting the signed history again at or after `finalAt` publishes it (`200` or `201`) and clears `pending`.
+3. **Public status inspection:** `GET /api/v1/identities/:person/guardian-hold` returns `{ person, pending, conflict }` (`404` when neither exists) so the owner, contacts, and monitors can inspect pending recoveries and forks before publication. `GET /api/v1/identities/:person` attaches a `guardianHold` summary pointer whenever a notice is active.
+4. **Immediate owner preemption and public dual-history conflict:** if the owner submits a valid competing ordinary `rotation` that forks the pending recovery (`fork >= 0`, `recovery < fork`), the node publishes the owner's rotation **immediately**, clears `pending`, archives the pending branch as local operator evidence (`source: "guardian-hold"`), and publishes **both signed branches** in `conflict: { at, left, right }` on `GET /api/v1/identities/:person/guardian-hold`. Exposing both signed histories lets every reader detect the fork and freeze the key log under Rule L1.
+5. **Competing guardian recoveries:** if two `guardian-rotation` paths fork each other (`recovery >= fork`), the node records both signed histories in `conflict` and operator evidence (`source: "guardian-conflict"`), marks `contestedAt`, and rejects with HTTP `409` unless an operator explicitly selects a branch after the hold expires.
+6. **Bundled evidence gate (`verifyOffered`):** requests that bundle offered key logs (such as `/owners` or releases) accept a `guardian-rotation` only if the node has already published that exact recovery entry; otherwise verification fails with `cannot-verify` so bundled uploads cannot bypass the hold.
 
 #### Repositories, Multi-Branch, and Owner Policy Rotation API
 

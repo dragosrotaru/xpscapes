@@ -1,6 +1,6 @@
 # Signature suites, post-quantum wire forms, and hardware attestation
 
-This page is the protocol contract for signature suites, post-quantum wire forms, hardware attestation, guardian bans, and WebAuthn passkeys.
+This page is the protocol contract for signature suites, post-quantum wire forms, hardware attestation, social guardian recovery (`guardian-rotation`), guardian bans, and WebAuthn passkeys.
 Every reader and writer in TypeScript, Rust, the creator CLI, the companion app, the node, and the website will follow these exact rules across the staged rollout.
 At the registry landing, `@xpscapes/protocol/suites` and `people/_domain/records.ts` implement the registry in TypeScript while the remaining CLI, site, node, vault, and Rust consumers migrate in the follow-up landings, and the three `reserved` suites stay rejected by verifiers until reader rollout completes.
 
@@ -10,9 +10,10 @@ The code and test vectors are the reference:
 - [`sshsig.ts`](../../../packages/protocol/src/modules/identity/_domain/sshsig.ts) (`@xpscapes/protocol/sshsig`): the one-form SSHSIG armor, public-key blob reader, and signature verifier.
 - [`attestation.ts`](../../../packages/protocol/src/modules/identity/_domain/attestation.ts) (`@xpscapes/protocol/attestation`): the offline `ssh-sk-attest-v01` verifier, X.509 DER chain checker, and `DEFAULT_ATTESTATION_ROOTS`.
 - [`attestation-roots.ts`](../../../packages/protocol/src/modules/identity/_domain/attestation-roots.ts): the 10 active self-signed X.509 v3 vendor roots in `VENDOR_ATTESTATION_ROOTS` and their metadata.
-- [`keylog.ts`](../../../packages/protocol/src/modules/identity/_domain/keylog.ts) (`@xpscapes/protocol/keylog`): Key Log `v: 2` entry rules, `MAX_SIGNATURE_TEXT`, `verifyAttestation` hook handling, and device separation.
+- [`keylog.ts`](../../../packages/protocol/src/modules/identity/_domain/keylog.ts) (`@xpscapes/protocol/keylog`): Key Log `v: 2` entry rules, `guardian-rotation`, `localGuardianReader`, `MAX_SIGNATURE_TEXT`, `verifyAttestation` hook handling, and device separation.
 - [`policy.ts`](../../../packages/protocol/src/modules/release/_domain/policy.ts) (`@xpscapes/protocol/policy`): `requireAttested`, `forbidGuardians`, and one-way policy floors.
-- [`suites-v1.json`](../../../packages/protocol/test-vectors/suites-v1.json): cross-language conformance vectors for TypeScript and Rust.
+- [`suites-v1.json`](../../../packages/protocol/test-vectors/suites-v1.json): cross-language conformance vectors for signature suites and attestation challenges.
+- [`guardian-rotation-v1.json`](../../../packages/protocol/test-vectors/guardian-rotation-v1.json): 49 cross-language conformance vectors for `guardian-rotation` and guardian fork freezes.
 
 ## Suite registry and orthogonal security axes
 
@@ -331,6 +332,61 @@ Callers that verify hardware attestation against real vendor roots pass `VENDOR_
 - **SoloKeys Root CA (`215f6d7bfc47c8bfabaec0a21c9954aa3b3e4912b0c128d12c56d41841891ee9`, valid `2018-11-11` to `2068-10-29`):** X.509 v1 certificate without `BasicConstraints` or `KeyUsage` extensions. It stays excluded until TypeScript and Rust agree on identical RFC 5280 v1 trust-anchor handling.
 - **Expired and non-FIDO Yubico CAs:** expired Yubico Preview CAs (`2020-2021`, `2023-2024`) and Yubico PIV / OpenPGP attestation CAs are excluded.
 
+## Social guardian recovery (`guardian-rotation`)
+
+Social guardian recovery lets a threshold of trusted contacts replace every device and rotation key in a person's key log when the person loses their own keys.
+Because guardians hold full takeover power over an account that opts in, tools that configure guardians must display `GUARDIAN_CONSENT_WARNING`:
+
+> "Guardians who agree can replace every key in your identity at once. The only defense is your own recovery key used in time, which freezes the account on a fork."
+
+### Roster bounds and `next: []`
+
+Any Key Log `v: 2` entry may include an optional `guardians` object with two exact fields:
+
+- `members`: `2` to `16` (`MAX_ENTRY_GUARDIANS`) distinct `keylog1:<64 hex>` IDs sorted strictly ascending by UTF-8 bytes (`compareUtf8`).
+- `threshold`: a safe integer with `2 <= threshold <= members.length`.
+
+Additional entry rules:
+
+1. **No self-guardianship:** after inception (`seq > 0`), `guardians.members` must not contain the person's own key log ID (`entries[0].id`).
+2. **`next: []` only with `guardians`:** an entry may set `next: []` only when `guardians` is present on that same entry. Otherwise `next` must contain `1` to `16` SHA-384 commitments. When `next` is empty, `nextThreshold` and `nextRequiredSuites` must be omitted.
+
+### Pinned guardian signers (`guardianSigners`) and namespace separation
+
+A `guardian-rotation` entry (`seq > 0`, `previous === before.id`) replaces keys using the guardian set declared in the entry immediately before it (`before.entry.guardians`):
+
+1. **Kind-scoped fields:** a `guardian-rotation` entry must include `guardianSigners`, must omit `reveals`, and must omit `anchors`.
+2. **Pinned head references:** `guardianSigners` holds `2` to `16` `{ person, keylog }` objects sorted strictly ascending by `person`, with count at least `before.entry.guardians.threshold`. Every `person` must appear in `before.entry.guardians.members`, and `keylog` pins the exact `keylog1:<64 hex>` entry ID in that guardian's verified key log at signing time.
+3. **Separate signing namespaces:**
+   - Guardians sign the raw `csexp1` entry bytes under `GUARDIAN_RECOVERY_NAMESPACE` (`xpscapes-guardian-recover@1`) with `application = "ssh:xpscapes"` and human flags (`UP` and `UV`).
+   - Each added device key proves possession under `KEYLOG_NAMESPACE` (`xpscapes-keylog@1`) with `UP` and `UV`.
+4. **Pre-decode and exact signature bounds:** one entry holds at most `MAX_ENTRY_SIGNATURES` (`112`) signatures and at most `MAX_ENTRY_SIGNATURE_TEXT_TOTAL` (`1,048,576` characters) in total, with no duplicate signature texts. The exact required signature count is `added.length` plus the sum of required guardian signatures across all pinned guardian heads.
+5. **Missing guardian logs fail closed:** callers pass pre-verified guardian logs in `VerifyLogOptions.guardianLogs`. If a guardian's log is absent or does not contain the pinned `signer.keylog` entry, `verifyLog` returns `{ status: "cannot-verify", at, reason, missingGuardians }`. Filing a guardian log under the wrong person ID throws a caller error.
+
+### Full-suite requirement, hardware floor, eligibility, and shared keys
+
+For each `{ person, keylog }` in `guardianSigners`, `verifyLog` checks the guardian's pinned `head` entry:
+
+1. **Full suite coverage:** the guardian must provide a valid `xpscapes-guardian-recover@1` signature for every suite in `head.suites`. An unknown suite returns `cannot-verify`; a suite with `allowsRecovery: false` (such as a WebAuthn passkey) makes the entry `invalid`.
+2. **Hardware floor:** if the guardian's pinned `head.devices` includes any FIDO2 hardware key (`isHardwareSuite`), the guardian must provide at least one valid hardware-key signature. If `head.suites` does not already include a hardware suite, this adds one extra required signature slot for that guardian.
+3. **Hold-vs-sign eligibility:** a device key on the guardian's pinned head is eligible to sign only when its suite has `allowsRecovery: true` and the key is not currently a device, was never a device, and never rotated the recovering person's log. Holding an ineligible key (such as a passkey or a key shared with the recovering person) on the guardian's head does not invalidate the recovery; that key simply cannot fill a signature slot.
+4. **Zero-credit shared keys:** one device key belongs to one person. If the same device key produces a valid signature matching two or more guardians in the same `guardian-rotation`, that key receives zero credit for every guardian, and the entry fails as `invalid`.
+
+### `mergeLogs` fork-freeze exit limit
+
+When `mergeLogs` finds two conflicting key-log copies at entry `at`, and any conflicting copy at entry `at` has `entry.kind === "guardian-rotation"` or sets `entry.guardians`, the reader freezes the key log on that fork (`Key log frozen for ...`).
+The reader keeps only its locally pinned copy (or the verified common prefix `0..at-1` when newer offered copies split, or no copy when untrusted copies split).
+A frozen key log has no in-log unfreeze operation. To recover from a freeze, the owner must create a new key log and move the owners' policy to the new key log.
+
+### Opt-in `localGuardianReader`
+
+`localGuardianReader(lookup)` in [`keylog.ts`](../../../packages/protocol/src/modules/identity/_domain/keylog.ts) wraps `verifyLog` for local stores that want automatic guardian resolution without network I/O:
+
+1. **Raw signed entries only:** `lookup(person)` returns local `readonly Signed[] | undefined`, never pre-trusted `LogState`, URLs, or remote fetches.
+2. **Depth-one verification:** the reader verifies each needed guardian log with plain `verifyLog` from inception through the last pinned entry needed by the subject log (falling back to an earlier valid pin if the guardian's local copy fails after that pin). It never looks up guardians of guardians recursively.
+3. **32-source local budget:** one reader instance caches and verifies at most `32` distinct guardian logs across related copies. If a log requires more than `32` guardian sources, the reader returns the initial `cannot-verify` result with `missingGuardians`. This budget bounds local work and is not a protocol limit.
+4. **Plain trust-bundle reader (`packages/scape-core`):** in [`proof-trust.ts`](../../../packages/scape-core/src/modules/package/_domain/proof-trust.ts) and [`proof.ts`](../../../packages/scape-core/src/modules/package/_domain/proof.ts), `readLocalTrust` enables `localGuardianReader` only for plain, rootless (`root === null`) trust bundles whose policy explicitly sets `forbidGuardians: false`. It reads only the signed histories already bundled in the original `trust.logs` (depth-one, zero network). Offered logs in `mergeTrust` and `readTrust` cannot bootstrap their own guardian evidence during a merge, and publishers do not automatically assemble guardian histories into every trust file.
+
 ## Whole-history `forbidGuardians` and narrow WebAuthn passkeys
 
 ### Whole-history `forbidGuardians` enforcement
@@ -341,7 +397,7 @@ Setting `forbidGuardians: false` is an explicit opt-in for consumer projects.
 
 When `policy.forbidGuardians !== false`, every verifier enforces a whole-history ban on each owner's key log:
 
-1. Scan every entry `0` through `head` in the owner's verified key log.
+1. Scan every entry `0` through `head` in the owner's verified key log (`hasGuardianHistory(state)` checks both `state.everHadGuardians === true` and every entry `0..head`, so a caller-built `LogState` cannot hide guardian history by omitting the flag).
 2. Reject the owner if any entry sets `entry.guardians !== undefined` or has `entry.kind === "guardian-rotation"`.
 3. Removing `guardians` in a later entry does not clear prior guardian history.
 
@@ -390,10 +446,12 @@ string  extensions     // CBOR extension bytes (at most 256 bytes; empty when un
 
 ## Conformance test vectors
 
-[`packages/protocol/test-vectors/suites-v1.json`](../../../packages/protocol/test-vectors/suites-v1.json) fixes the shared conformance cases for every implementation:
+[`packages/protocol/test-vectors/suites-v1.json`](../../../packages/protocol/test-vectors/suites-v1.json) fixes the shared conformance cases for signature suites and attestation challenges:
 
 1. `suites`: the exact 7 `SuiteInfo` records in canonical order.
 2. `parseCases`: bare suite IDs, OpenSSH `.pub` lines, and strict refusal inputs (empty, leading whitespace, bare trailing whitespace, multi-line smuggling, BOM, legacy OpenSSH 10.5 hybrid name, unknown `sk-*`, and prototype keys).
 3. `strengthCases`: `suiteStrength` with `attested` omitted, `false`, and `true` across all 7 suites and unknown inputs.
 4. `custodyCases`: `headHasHardwareDevice`, `hasHardwareSuite`, `hasPostQuantumSuite`, and `meetsHumanCustody` across hardware, software, PQ, passkey, empty, and unknown device sets.
 5. `attestationChallengeCases`: exact preimage hex and SHA-256 hex for inception and `keylog1:` rotations, plus invalid ID rejections.
+
+[`packages/protocol/test-vectors/guardian-rotation-v1.json`](../../../packages/protocol/test-vectors/guardian-rotation-v1.json) fixes **49 shared conformance cases** (`10` `valid`, `32` `invalid`, `4` `cannot-verify`, and `3` `merge` cases) covering `xpscapes-guardian-recover@1`, roster bounds (`members: 2..16`, `threshold: 2..members.length`), pinned `{ person, keylog }` heads, full-suite and hardware-floor enforcement, hold-vs-sign eligibility, zero-credit shared keys, `next: []`, `missingGuardians`, unsupported suites, and `mergeLogs` guardian fork freezes.
