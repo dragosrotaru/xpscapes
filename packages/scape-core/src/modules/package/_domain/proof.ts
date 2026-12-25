@@ -2,7 +2,7 @@ import {
   anchorItems,
   MAX_LOG_ENTRIES,
   mergeLogs,
-  verifyLog,
+  type LogResult,
   type Forked,
   type LogState,
   type OfferedLog,
@@ -70,6 +70,7 @@ import {
   PROOF_BASE64,
   read,
   readSignature,
+  readLocalTrust,
   signed,
   toBase64,
   TRUST_FIELDS,
@@ -268,7 +269,11 @@ const logText = (entries: readonly Signed[]) =>
  * The answer is a trust whose logs and records are the merged ones: a reader that accepts a release under it
  * trusts them from then on. It does not depend on the order of the offered lists.
  */
-async function merged(trust: Trust, offered: Offered): Promise<Merged> {
+async function merged(
+  trust: Trust,
+  offered: Offered,
+  checkLog: (entries: readonly Signed[]) => Promise<LogResult>,
+): Promise<Merged> {
   if (!isObject(offered)) throw Error('The offered logs and changes are not an object.')
   const offeredLogs: unknown = offered.logs === undefined ? [] : offered.logs
   if (!Array.isArray(offeredLogs)) throw Error('The offered key logs are not a list.')
@@ -319,7 +324,7 @@ async function merged(trust: Trust, offered: Offered): Promise<Merged> {
         continue
       }
       checked += item.entries.length
-      const result = await verifyLog(item.entries)
+      const result = await checkLog(item.entries)
       state = result.status === 'valid' ? result.state : null
       done.set(key, state)
     }
@@ -483,9 +488,9 @@ export async function mergeTrust(
   trustJSON: string,
   offered: Offered,
 ): Promise<{ trust: string; forked: Forked[]; changesAdded: number; changesIgnored: number; logsIgnored: number }> {
-  const trust = await trustFromJson(trustJSON)
+  const { trust, checkLog } = await readLocalTrust(trustJSON)
   plainOnly(trust)
-  const result = await merged(trust, offered)
+  const result = await merged(trust, offered, checkLog)
   return {
     trust: trustToJson(result.trust),
     forked: result.forked,
@@ -773,7 +778,8 @@ export async function readTrust(
   trustJSON: string,
   options: { first?: string; offered?: Offered; chosenHere?: readonly string[] } = {},
 ): Promise<TrustReading> {
-  let trust = await trustFromJson(trustJSON)
+  const { trust: initial, checkLog } = await readLocalTrust(trustJSON)
+  let trust = initial
   plainOnly(trust)
   if (options.first !== undefined && trust.policy.id !== options.first)
     throw Error(
@@ -794,7 +800,7 @@ export async function readTrust(
       changesIgnored,
       logsIgnored,
       sources: offeredSources,
-    } = await merged(trust, options.offered))
+    } = await merged(trust, options.offered, checkLog))
   const sourcesOf = (id: string) =>
     [...new Set([...(own.has(id) ? ['trust'] : []), ...(offeredSources.get(id) ?? [])])].toSorted()
   const walk = await walkOf(trust, options.chosenHere)

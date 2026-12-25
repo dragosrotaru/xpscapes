@@ -4,7 +4,15 @@
  *
  * All functions here are pure: no clock, no I/O.
  */
-import { keyLine, MAX_LOG_ENTRIES, verifyLog, type LogState, type Signed } from '@xpscapes/protocol/keylog'
+import {
+  keyLine,
+  localGuardianReader,
+  MAX_ENTRY_BYTES,
+  MAX_LOG_ENTRIES,
+  verifyLog,
+  type LogState,
+  type Signed,
+} from '@xpscapes/protocol/keylog'
 import { readOwnerPolicy } from '@xpscapes/protocol/policy'
 import { decodeRecord, recordId } from '@xpscapes/protocol/record'
 import {
@@ -15,7 +23,7 @@ import {
   type ReleaseSignature,
 } from '@xpscapes/protocol/release'
 import { checkpointForm, MAX_CHANGES, MAX_FOLLOW, MAX_RECORDS, type Need, type Step } from '@xpscapes/protocol/rotation'
-import type { RootRef, ScopeCheckpoint } from '@xpscapes/protocol/scope'
+import { readerOf, type RootRef, type ScopeCheckpoint } from '@xpscapes/protocol/scope'
 import type { readIdeas } from './ideas.ts'
 import type { unpack } from './package.ts'
 
@@ -335,18 +343,35 @@ export type Trust = TrustFile & {
  * It throws the reason.
  */
 export async function trustFromJson(text: string): Promise<Trust> {
+  return (await readLocalTrust(text)).trust
+}
+
+/** Only signed histories in the original trust file can supply guardian evidence during a merge. */
+export async function readLocalTrust(text: string) {
   const form = trustForm(read(text, 'trust'))
   const policy = await readPolicy(form.policy)
   if (form.root !== null && policy.id !== form.root.chain) throw Error(TRUST_ROOT_POLICY)
+  let checkLog: typeof verifyLog = verifyLog
+  if (form.root === null && readerOf(form.project) === 'plain' && policy.forbidGuardians === false) {
+    // Index by inception, independent of file order. The index is only a lookup hint.
+    // The reader verifies the entire signed prefix up to each pin without another lookup.
+    const histories = new Map<string, readonly Signed[]>()
+    for (const entries of form.logs) {
+      const first = entries[0]
+      if (first && first.bytes.length <= MAX_ENTRY_BYTES) histories.set(await recordId('keylog1', first.bytes), entries)
+    }
+    checkLog = localGuardianReader((person) => histories.get(person))
+  }
   const keylogs = new Map<string, LogState>()
   for (const entries of form.logs) {
-    const result = await verifyLog(entries)
+    const result = await checkLog(entries)
     if (result.status !== 'valid') throw Error(result.status + ' — ' + result.reason)
     const log = result.state
     if (keylogs.has(log.person)) throw Error('Unexpected or duplicate key log.')
     keylogs.set(log.person, log)
   }
-  return { ...form, policy, keylogs }
+  const trust: Trust = { ...form, policy, keylogs }
+  return { trust, checkLog }
 }
 
 /** The fields of a policy in one order: the ID, then the fields of `PolicyContent` that it has. */
