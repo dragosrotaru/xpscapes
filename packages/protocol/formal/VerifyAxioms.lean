@@ -18,7 +18,7 @@ Every theorem must depend only on standard Lean 4 core axioms (at most `propext`
 #print axioms XpScapes.Checkpoint.checkpoint_chain_monotone
 #print axioms XpScapes.Checkpoint.checkpoint_chain_bounded_advance
 
--- XpScapes.KeyLog (8 theorems)
+-- XpScapes.KeyLog (15 theorems)
 #print axioms XpScapes.KeyLog.keylog_genesis_pins_person_id
 #print axioms XpScapes.KeyLog.keylog_length_bounded
 #print axioms XpScapes.KeyLog.keylog_revoked_disjoint_active
@@ -27,6 +27,13 @@ Every theorem must depend only on standard Lean 4 core axioms (at most `propext`
 #print axioms XpScapes.KeyLog.keylog_recovery_disjoint_devices
 #print axioms XpScapes.KeyLog.keylog_device_compromise_cannot_forge_recovery
 #print axioms XpScapes.KeyLog.keylog_role_unambiguous
+#print axioms XpScapes.KeyLog.keylog_ever_had_guardians_monotone
+#print axioms XpScapes.KeyLog.keylog_ever_had_guardians_iff_history
+#print axioms XpScapes.KeyLog.keylog_empty_next_requires_guardians
+#print axioms XpScapes.KeyLog.keylog_guardian_roster_valid_and_no_self
+#print axioms XpScapes.KeyLog.keylog_guardian_rotation_requires_quorum
+#print axioms XpScapes.KeyLog.keylog_guardian_rotation_cannot_reactivate_revoked
+#print axioms XpScapes.KeyLog.keylog_empty_recovery_blocks_key_rotation
 
 -- XpScapes.Policy (8 theorems)
 #print axioms XpScapes.Policy.policy_threshold_bounds
