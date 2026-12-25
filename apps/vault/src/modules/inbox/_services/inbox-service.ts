@@ -5,13 +5,14 @@ import {
   type VenueHint,
 } from '@xpscapes/protocol/people/venue-pages'
 import { nodeApi, NodeHttpError } from '@xpscapes/protocol/node/public-api'
-import { compareLogs, verifyLog, type LogState } from '@xpscapes/protocol/keylog'
+import { compareLogs, type LogState } from '@xpscapes/protocol/keylog'
 import { venueStatus, MAX_VENUE_HISTORY } from '@xpscapes/protocol/people/venue'
 import { choose } from '@xpscapes/protocol/people/attention'
 import { readVaultCatalog } from '../../../lib/node-catalog.ts'
 import { normalizeVaultNodeOrigin } from '../../../lib/node-url.ts'
 import { VaultHttpError } from '../../../lib/security.ts'
 import type { ContactsRepo } from '../../contacts/_repo/contacts-repo.ts'
+import { vaultLogReader } from '../../identity/_repo/local-guardians.ts'
 import { decodeWireLog, type WireLogEntry } from '../../identity/_domain/identity.ts'
 import {
   chooseVenues,
@@ -126,17 +127,28 @@ export class InboxService {
     load?: LoadVenueData,
   ): Promise<LogState> {
     const curatorHex = curator.slice('keylog1:'.length)
+    const verify = vaultLogReader(this.contacts.homeDir)
     const storedContact = this.contacts.getContact(curatorHex)
+    if (!storedContact && this.contacts.hasContactFile(curatorHex))
+      throw new VaultHttpError(409, 'Check the saved curator contact before continuing.')
     let trustedState: LogState | null = null
     if (storedContact) {
-      const checkedContact = await verifyLog(decodeWireLog(storedContact.log))
-      if (checkedContact.status === 'valid' && checkedContact.state.person === curator) {
-        trustedState = checkedContact.state
-      }
+      const checkedContact = await verify(decodeWireLog(storedContact.log))
+      if (
+        checkedContact.status !== 'valid' ||
+        checkedContact.state.person !== curator ||
+        storedContact.person !== curator ||
+        storedContact.personHex !== curatorHex
+      )
+        throw new VaultHttpError(
+          409,
+          'Cannot check the saved curator. Check their key history and guardian records before continuing.',
+        )
+      trustedState = checkedContact.state
     }
 
     if (explicitLog && Array.isArray(explicitLog) && explicitLog.length > 0) {
-      const checked = await verifyLog(decodeWireLog(explicitLog))
+      const checked = await verify(decodeWireLog(explicitLog))
       if (checked.status !== 'valid') {
         throw new VaultHttpError(403, `Curator key log invalid: ${checked.reason}`)
       }
@@ -170,7 +182,7 @@ export class InboxService {
         try {
           const idJson = await remote(cleanNode)
           if (Array.isArray(idJson.log) && idJson.log.length > 0) {
-            const checkedRemote = await verifyLog(decodeWireLog(idJson.log))
+            const checkedRemote = await verify(decodeWireLog(idJson.log))
             if (
               checkedRemote.status === 'valid' &&
               checkedRemote.state.person === curator &&
@@ -189,7 +201,7 @@ export class InboxService {
     if (cleanNode) {
       const idJson = await remote(cleanNode)
       if (Array.isArray(idJson.log) && idJson.log.length > 0) {
-        const checkedRemote = await verifyLog(decodeWireLog(idJson.log))
+        const checkedRemote = await verify(decodeWireLog(idJson.log))
         if (checkedRemote.status !== 'valid') {
           throw new VaultHttpError(403, `Curator key log invalid: ${checkedRemote.reason}`)
         }

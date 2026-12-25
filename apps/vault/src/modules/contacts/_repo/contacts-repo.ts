@@ -4,12 +4,14 @@ import { ensurePrivateDir, readJsonIfExists, safeVaultJoin, writePrivateJsonAtom
 import type { StoredContact, StoredDiscoveryRecord, StoredMetRecord, StoredWithdrawRecord } from '../_domain/social.ts'
 
 export class ContactsRepo {
+  readonly homeDir: string
   readonly contactsDir: string
   readonly metDir: string
   readonly withdrawDir: string
   readonly discoveryDir: string
 
   constructor(homeDir: string) {
+    this.homeDir = homeDir
     this.contactsDir = join(homeDir, 'contacts')
     this.metDir = join(homeDir, 'records', 'met')
     this.withdrawDir = join(homeDir, 'records', 'withdraw')
@@ -57,6 +59,11 @@ export class ContactsRepo {
 
   getContact(personHex: string): StoredContact | null {
     return this.normalizeContact(readJsonIfExists<unknown>(safeVaultJoin(this.contactsDir, `${personHex}.json`)))
+  }
+
+  /** A damaged saved copy is not an invitation to substitute an untrusted one. */
+  hasContactFile(personHex: string): boolean {
+    return existsSync(safeVaultJoin(this.contactsDir, `${personHex}.json`))
   }
 
   saveContact(contact: StoredContact): void {

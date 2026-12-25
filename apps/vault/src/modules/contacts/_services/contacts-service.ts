@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { compareLogs, verifyLog, type LogState } from '@xpscapes/protocol/keylog'
+import { compareLogs, type LogState } from '@xpscapes/protocol/keylog'
 import {
   encode,
   MAX_DAYS,
@@ -19,6 +19,7 @@ import { fetchVaultNodeJson } from '../../../lib/node-fetch.ts'
 import { normalizeVaultNodeOrigin } from '../../../lib/node-url.ts'
 import { VaultHttpError } from '../../../lib/security.ts'
 import { decodeB64, encodeB64 } from '../../../lib/store.ts'
+import { vaultLogReader } from '../../identity/_repo/local-guardians.ts'
 import { decodeWireLog, type WireLogEntry } from '../../identity/_domain/identity.ts'
 import type { IdentityService } from '../../identity/_services/identity-service.ts'
 import { verifyVaultKeyBinding, type VaultKeyBinding } from '../../vault/_domain/key-binding.ts'
@@ -56,8 +57,10 @@ export class ContactsService {
     if (!/^keylog1:[0-9a-f]{64}$/.test(person)) return undefined
     const contact = this.repo.getContact(person.slice('keylog1:'.length))
     if (!contact) return undefined
-    const checked = await verifyLog(decodeWireLog(contact.log))
-    return checked.status === 'valid' ? checked.state : undefined
+    const checked = await vaultLogReader(this.repo.homeDir)(decodeWireLog(contact.log))
+    return checked.status === 'valid' && checked.state.person === person && contact.person === person
+      ? checked.state
+      : undefined
   }
 
   async listAll() {
@@ -100,7 +103,13 @@ export class ContactsService {
         )
       }
     }
-    const checked = await verifyLog(decodeWireLog(input.log))
+    const verify = vaultLogReader(this.repo.homeDir)
+    const checked = await verify(decodeWireLog(input.log))
+    if (checked.status === 'cannot-verify' && checked.missingGuardians?.length)
+      throw new VaultHttpError(
+        409,
+        'Cannot verify this recovery. Add or update the guardians’ local contacts and try again.',
+      )
     if (checked.status !== 'valid') {
       throw new VaultHttpError(400, `Contact key log invalid: ${checked.reason}`)
     }
@@ -153,14 +162,23 @@ export class ContactsService {
     }
     const personHex = person.slice('keylog1:'.length)
     const existing = this.repo.getContact(personHex)
+    if (!existing && this.repo.hasContactFile(personHex))
+      throw new VaultHttpError(409, 'Check the saved contact before replacing its key history.')
     if (existing) {
-      const oldVerified = await verifyLog(decodeWireLog(existing.log))
-      if (oldVerified.status === 'valid') {
-        const rel = compareLogs(checked.state, oldVerified.state)
-        if (rel === 'behind' || rel === 'conflict') {
-          throw new VaultHttpError(409, `Contact key log ${rel}: refusing rollback or fork.`)
-        }
-      }
+      const oldVerified = await verify(decodeWireLog(existing.log))
+      if (
+        oldVerified.status !== 'valid' ||
+        oldVerified.state.person !== person ||
+        existing.person !== person ||
+        existing.personHex !== personHex
+      )
+        throw new VaultHttpError(
+          409,
+          'Cannot check the saved contact. Check its key history and guardian records before updating it.',
+        )
+      const rel = compareLogs(checked.state, oldVerified.state)
+      if (rel === 'behind' || rel === 'conflict')
+        throw new VaultHttpError(409, `Contact key log ${rel}: refusing rollback or fork.`)
       if (
         input.vaultPublicKey &&
         existing.vaultPublicKey &&
@@ -188,6 +206,8 @@ export class ContactsService {
       ...(vaultPublicKey ? { vaultPublicKey } : {}),
       addedAt: existing?.addedAt ?? new Date().toISOString(),
     }
+    if (existing && JSON.stringify(this.repo.getContact(personHex)) !== JSON.stringify(existing))
+      throw new VaultHttpError(409, 'The saved contact changed during this import. Check the new copy and try again.')
     this.repo.saveContact(contact)
     return contact
   }
@@ -468,9 +488,10 @@ export class ContactsService {
     const self = await this.identity.loadVerified()
     const candidates: LogState[] = []
     if (self) candidates.push(self.state)
+    const verify = vaultLogReader(this.repo.homeDir)
     for (const c of this.repo.listContacts()) {
-      const checked = await verifyLog(decodeWireLog(c.log))
-      if (checked.status === 'valid') candidates.push(checked.state)
+      const checked = await verify(decodeWireLog(c.log))
+      if (checked.status === 'valid' && checked.state.person === c.person) candidates.push(checked.state)
     }
     for (const state of candidates) {
       // If the signer's key-log head has a FIDO2 hardware device, only a hardware key may sign met records.

@@ -18,7 +18,9 @@ Vault checks each guardian’s history up to the entry named in the approval. A 
 
 For an account with guardians, an import must match or continue the history on this computer. If the histories disagree, compare them with your guardians before you continue. In **Identity**, select a device listed in the current history before you sign.
 
-This support covers your own account. Vault does not collect guardian approvals here.
+The same local checks apply when you add or refresh a contact, check a curator’s signed venue, or review two conflicting copies of a contact’s history. If Vault cannot verify the saved copy, it keeps it. Restore the missing guardian records before you try again.
+
+Vault does not collect guardian approvals. These checks cover accounts and contacts. A release or branch can require additional evidence.
 
 ## Publish a downloaded Scape
 

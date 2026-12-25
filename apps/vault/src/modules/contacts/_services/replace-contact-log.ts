@@ -1,13 +1,14 @@
 import { join } from 'node:path'
-import { MAX_LOG_ENTRIES, compareLogs, verifyLog, type LogState } from '@xpscapes/protocol/keylog'
+import { MAX_LOG_ENTRIES, compareLogs, type LogState } from '@xpscapes/protocol/keylog'
 import { MAX_TRUST_LOGS } from '@xpscapes/scape-core/proof'
 import { VaultHttpError } from '../../../lib/security.ts'
 import { encodeB64 } from '../../../lib/store.ts'
 import { decodeWireLog } from '../../identity/_domain/identity.ts'
+import { vaultLogReader } from '../../identity/_repo/local-guardians.ts'
 import { IdentityRepo } from '../../identity/_repo/identity-repo.ts'
 import { applyChanges, digest, logFiles, revised, snapshot } from '../_repo/contact-history.ts'
 
-async function checked(raw: unknown) {
+async function checked(raw: unknown, verify: ReturnType<typeof vaultLogReader>) {
   if (
     !Array.isArray(raw) ||
     !raw.length ||
@@ -23,7 +24,7 @@ async function checked(raw: unknown) {
   )
     throw new VaultHttpError(409, 'The key history has an invalid format.')
   const log = decodeWireLog(raw)
-  const result = await verifyLog(log)
+  const result = await verify(log)
   if (result.status !== 'valid' || log.some((entry, i) => encodeB64(entry.bytes) !== raw[i].bytes))
     throw new VaultHttpError(409, 'The signatures on a key history could not be verified.')
   return result.state
@@ -45,18 +46,19 @@ async function replace(home: string, input: Record<string, unknown>) {
   const preview = confirm === undefined && review === undefined && head === undefined
   if (!preview && (confirm !== true || typeof review !== 'string' || typeof head !== 'string'))
     throw new VaultHttpError(400, 'Review the two copies and enter the full confirmed head.')
-  const next = await checked(log)
+  const verify = vaultLogReader(home)
+  const next = await checked(log, verify)
   if (next.person !== person) throw new VaultHttpError(409, 'The file belongs to a different person.')
   if (!preview && head !== next.head)
     throw new VaultHttpError(409, 'The full head you confirmed differs from the new copy. Check with the person again.')
   const identity = new IdentityRepo(home)
   const mine = identity.readKeylog()
-  if (identity.readConfig().person === person || (mine && (await checked(mine)).person === person))
+  if (identity.readConfig().person === person || (mine && (await checked(mine, verify)).person === person))
     throw new VaultHttpError(409, 'You cannot replace your own key history here.')
   const hex = person.slice(8)
   const path = join(home, 'contacts', hex + '.json')
   const contact = snapshot(path)
-  const old = await checked(contact.raw.log)
+  const old = await checked(contact.raw.log, verify)
   if (
     old.person !== person ||
     contact.raw.person !== person ||
@@ -83,7 +85,7 @@ async function replace(home: string, input: Record<string, unknown>) {
     const owners = new Set<string>()
     let slot = -1
     for (const [i, copy] of logs.entries()) {
-      const state = await checked(copy)
+      const state = await checked(copy, verify)
       if (owners.has(state.person)) throw new VaultHttpError(409, 'One branch holds two histories for the same person.')
       owners.add(state.person)
       if (state.person === person && state.head !== next.head) slot = i
