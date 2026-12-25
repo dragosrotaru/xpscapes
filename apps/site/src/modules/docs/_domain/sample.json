@@ -4,9 +4,7 @@
     "branch": "branch1:iris",
     "policy": {
       "id": "policy1:572ef2e38f4c2cfe2f8b985c5bc9021561547d5ec46d3a93d3529565b384c391",
-      "owners": [
-        "keylog1:6dab08d36173a884d4376a5345747ac5634750735b0d4b13997a2fec13460ec4"
-      ],
+      "owners": ["keylog1:6dab08d36173a884d4376a5345747ac5634750735b0d4b13997a2fec13460ec4"],
       "threshold": 1
     },
     "logs": [

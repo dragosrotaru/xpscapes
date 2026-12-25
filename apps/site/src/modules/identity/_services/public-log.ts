@@ -1,6 +1,8 @@
 import {
   compareLogs,
+  MAX_ENTRY_SIGNATURES,
   MAX_LOG_ENTRIES,
+  MAX_SIGNATURE_TEXT,
   verifyLog,
   type Signed,
 } from '../../../../../../packages/protocol/src/modules/identity/_domain/keylog.ts'
@@ -18,8 +20,8 @@ function entry(row: unknown): Signed {
     bytes.length > 262144 ||
     !Array.isArray(signatures) ||
     !signatures.length ||
-    signatures.length > 16 ||
-    signatures.some((s) => typeof s !== 'string' || s.length > 32768)
+    signatures.length > MAX_ENTRY_SIGNATURES ||
+    signatures.some((s) => typeof s !== 'string' || s.length > MAX_SIGNATURE_TEXT)
   )
     throw invalid()
   const raw = atob(bytes)
@@ -40,7 +42,15 @@ async function read(text: string) {
     throw invalid()
   }
   const result = await verifyLog(entries)
-  if (result.status === 'cannot-verify') throw Error('This browser cannot check one of the signature types.')
+  if (result.status === 'cannot-verify') {
+    const count = result.missingGuardians?.length
+    if (count)
+      throw Error(
+        `This browser needs the public key logs for ${count} ${count === 1 ? 'guardian' : 'guardians'} to check this recovery. ` +
+          'Check the account in Vault with those contacts saved.',
+      )
+    throw Error('This browser cannot verify all the evidence in this key log.')
+  }
   if (result.status !== 'valid') throw Error('The signatures or the order of the entries could not be verified.')
   return result.state
 }

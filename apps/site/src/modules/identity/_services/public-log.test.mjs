@@ -4,8 +4,12 @@ import {
   testKey,
   inception,
   rotation,
+  guardianRotation,
 } from '../../../../../../packages/protocol/src/modules/identity/_domain/testing.ts'
 import { SK_ED25519 } from '../../../../../../packages/protocol/src/modules/identity/_domain/sshsig.ts'
+import { MAX_ENTRY_SIGNATURES } from '../../../../../../packages/protocol/src/modules/identity/_domain/keylog.ts'
+import { recordId } from '../../../../../../packages/protocol/src/modules/release/_domain/record.ts'
+import { verifyPerson } from '../../explore/_domain/public-record.ts'
 import { checkPublicLog } from './public-log.ts'
 
 const device = testKey('sk-ed25519'),
@@ -13,6 +17,53 @@ const device = testKey('sk-ed25519'),
 const first = await inception([device], [backup], [SK_ED25519])
 const wire = (entry) => ({ bytes: Buffer.from(entry.bytes).toString('base64'), signatures: entry.signatures })
 const check = (entries) => checkPublicLog(JSON.stringify(entries))
+test('the identity page and Explorer both verify a change with 16 new devices and one recovery signature', async () => {
+  const prior = testKey()
+  const start = await inception([testKey()], [prior])
+  const person = await recordId('keylog1', start.bytes)
+  const large = await rotation(
+    start,
+    1,
+    prior,
+    Array.from({ length: 16 }, () => testKey()),
+    [testKey()],
+  )
+  const head = await recordId('keylog1', large.bytes)
+  const log = [wire(start), wire(large)]
+  assert.equal(large.signatures.length, 17)
+  assert.equal((await check(log)).head, head)
+  assert.equal((await verifyPerson({ person, head, log }, person)).head, head)
+  const excess = [wire(start), { ...wire(large), signatures: Array(MAX_ENTRY_SIGNATURES + 1).fill('x') }]
+  await assert.rejects(check(excess), /Choose the signed public/)
+  await assert.rejects(verifyPerson({ person, head, log: excess }, person), /invalid signed record/)
+})
+
+async function makeGuardian() {
+  const deviceKey = testKey()
+  const item = await inception([deviceKey], [testKey()])
+  const person = await recordId('keylog1', item.bytes)
+  return { person, keylog: person, keys: [deviceKey] }
+}
+test('a recovery without guardian histories is inconclusive in both readers and when comparing files', async () => {
+  const guardians = [await makeGuardian(), await makeGuardian()]
+  const start = await inception([testKey()], [testKey()], undefined, {
+    guardians: { threshold: 2, members: guardians.map((g) => g.person).toSorted() },
+  })
+  const person = await recordId('keylog1', start.bytes)
+  const recovered = await guardianRotation(start, 1, guardians, [testKey()], [testKey()])
+  const head = await recordId('keylog1', recovered.bytes)
+  const log = [wire(start), wire(recovered)]
+  const before = await check([wire(start)])
+  const missing = /public key logs? (for|of|from) 2 guardians/i
+  await assert.rejects(check(log), missing)
+  await assert.rejects(before.compare(JSON.stringify(log)), missing)
+  await assert.rejects(
+    verifyPerson({ person, head, log, guardianLogs: {}, url: 'https://invalid.invalid' }, person),
+    missing,
+  )
+  assert.equal((await before.compare(JSON.stringify([wire(start)]))).status, 'same')
+})
+
 test('a signed public log keeps its identity through a key change', async () => {
   const before = await check([wire(first)])
   assert.match(before.person, /^keylog1:[a-f0-9]{64}$/)
