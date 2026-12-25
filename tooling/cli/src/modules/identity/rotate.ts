@@ -28,7 +28,7 @@ import { text } from '../shared/_domain/bytes.ts'
 import { STATEMENT } from '../shared/_domain/shape.ts'
 import { jsonText, parseJson, readJson, writeWhole } from '../shared/_services/files.ts'
 import { report } from '../shared/_services/io.ts'
-import { rotationEntry } from './_domain/entry.ts'
+import { guardianNotice, rotationEntry } from './_domain/entry.ts'
 import { readKeyFile, type KeyFile } from './_domain/keys.ts'
 import { identityFiles, loadIdentity, readCheckpoint, saveKeyLog, type Identity } from './_repo/home.ts'
 import { nodeAddress, readConfig, type IdentityConfig } from './_schemas/config.ts'
@@ -45,7 +45,7 @@ device. Your ID stays the same: the command adds one entry to your key log.
 
   --with <file>          The recovery key that signs the change: one that the last entry of your key log named.
                          A device key can never change the log.
-  --key <file>           Your hardware key after the change.
+  --key <file>           Your hardware key after the change. You cannot add a removed key again.
   --backup <file>        A second hardware key after the change.
   --pq <file>            The hybrid post-quantum key file after the change.
   --recovery <file>      The PUBLIC key of the recovery key for the NEXT change. Use a new key: the one that
@@ -72,7 +72,8 @@ device. Your ID stays the same: the command adds one entry to your key log.
   --send                 Change nothing. Send the key log that you have to the nodes.
   --fetch <address>      Sign nothing. Take the copy of your key log that the node stores in place of the copy
                          on this computer. To check a guardian recovery, first add the guardians as contacts.
-                         If the copies disagree about a guardian recovery, the command keeps your copy and stops.
+                         The command keeps your copy if it verifies a split reported by the node, or if the
+                         two copies disagree about a guardian recovery.
                          For other conflicts, it lists and replaces all local entries from the first difference.
                          Approve those changes of owners again.
 
@@ -637,6 +638,10 @@ export const run: Command = async (argv, env) => {
     )
   // A device can be stolen. A thief who holds a key that is, or was, a device must never change the log.
   const devicesEver = new Set(identity.state.entries.flatMap((item) => item.entry.devices))
+  if (added.some((line) => devicesEver.has(line)))
+    throw new Failure(
+      'A device key that an earlier entry removed cannot be added again. Use a new device key. Nothing was signed.',
+    )
   if (next.keys.some((key) => devicesEver.has(key.line)))
     throw new Failure(
       'A recovery key cannot be a device key, also not a device key that you remove or removed. A thief of the ' +
@@ -726,6 +731,7 @@ export const run: Command = async (argv, env) => {
       `  ${added.includes(key.line) ? 'Add   ' : 'Keep  '}  ${key.type}  ${await print(key.line)}  ${plain(key.path)}`,
     )
   for (const line of removed) env.io.err(`  Remove  ${line.slice(0, line.indexOf(' '))}  ${await print(line)}`)
+  if (entry.guardians) env.io.err(guardianNotice(entry.guardians))
   for (const key of next.keys) env.io.err(`  Next recovery  ${key.type}  ${await print(key.line)}`)
   if (removed.length) {
     env.io.err(`  Statements of removed devices that you keep: ${entry.retain.length + chained}`)

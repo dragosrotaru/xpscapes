@@ -1,4 +1,12 @@
-import { compareUtf8, MAX_ANCHORS, commitment, type Anchor, type Entry } from '../../../deps.ts'
+import {
+  compareUtf8,
+  MAX_ANCHORS,
+  GUARDIAN_CONSENT_WARNING,
+  commitment,
+  suiteInfo,
+  type Anchor,
+  type Entry,
+} from '../../../deps.ts'
 import { Failure } from '../../shared/_domain/failure.ts'
 
 /**
@@ -31,6 +39,39 @@ export async function inceptionEntry(devices: readonly string[], recovery: reado
     retain: [],
     suites,
   }
+}
+
+/** A device change or an approval must not quietly change who can recover the account.
+ * Only the current policy carries over. An earlier guardian signature approves one entry only.
+ */
+function recoveryRules(
+  before: Entry,
+  reveal: string,
+  replacements?: readonly string[],
+): Pick<Entry, 'guardians' | 'nextRequiredSuites'> {
+  if ((before.nextThreshold ?? 1) > 1 || (before.nextRequiredSuites?.length ?? 0) > 1)
+    throw new Failure(
+      'This change needs more than one recovery key. This command can sign with only one. Nothing was signed.',
+    )
+  const rules: Pick<Entry, 'guardians' | 'nextRequiredSuites'> = {}
+  if (before.guardians) {
+    const { threshold, members } = before.guardians
+    rules.guardians = { threshold, members: [...members] }
+  }
+  if (before.nextRequiredSuites) {
+    for (const suite of before.nextRequiredSuites) {
+      if (suiteInfo(reveal)?.id !== suite)
+        throw new Failure(`Use a signing key from the required recovery suite ${suite}. Nothing was signed.`)
+      if (replacements && !replacements.some((key) => suiteInfo(key)?.id === suite))
+        throw new Failure(`Give a new key from the required recovery suite ${suite}. Nothing was signed.`)
+    }
+    rules.nextRequiredSuites = [...before.nextRequiredSuites]
+  }
+  return rules
+}
+
+export function guardianNotice(guardians: NonNullable<Entry['guardians']>): string {
+  return `The guardian list stays the same. Recovery still needs ${guardians.threshold} of ${guardians.members.length} guardians. ${GUARDIAN_CONSENT_WARNING}`
 }
 
 /**
@@ -73,6 +114,7 @@ export async function rotationEntry(
     retain: [...new Set(retain)].toSorted(compareUtf8),
     suites: [...new Set(devices.map((line) => line.slice(0, line.indexOf(' '))))].toSorted(compareUtf8),
     reveals: [reveal],
+    ...recoveryRules(before.entry, reveal, recovery),
   }
 }
 
@@ -126,6 +168,7 @@ export async function anchorEntry(
     retain: [],
     suites: [...before.entry.suites].toSorted(compareUtf8),
     reveals: [reveal],
+    ...recoveryRules(before.entry, reveal, recovery),
     anchors: anchors.map(({ id, slot }) => ({ id, slot })).toSorted((a, b) => compareUtf8(a.id, b.id)),
   }
 }

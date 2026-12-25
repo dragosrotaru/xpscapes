@@ -21,7 +21,7 @@ import {
   type ScopeRevoke,
   type Step,
 } from '../../deps.ts'
-import { anchorEntry } from '../identity/_domain/entry.ts'
+import { anchorEntry, guardianNotice } from '../identity/_domain/entry.ts'
 import { readKeyFile } from '../identity/_domain/keys.ts'
 import { saveKeyLog } from '../identity/_repo/home.ts'
 import { logFromJson, logToJson } from '../identity/_schemas/keylog.ts'
@@ -534,6 +534,7 @@ export const approve: Command = async (argv, env) => {
       for (const line of scopeRecordLines(record, g.id)) env.io.err(line)
     }
   }
+  if (entry.guardians) env.io.err(guardianNotice(entry.guardians))
   env.io.err(approveEnd(recovery !== undefined))
 
   const value = { person: me, approves: anchors.map((item) => item.id), entry: entry.seq }

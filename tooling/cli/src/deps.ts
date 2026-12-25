@@ -33,6 +33,7 @@ export {
   suiteInfo,
 } from '@xpscapes/protocol/suites'
 export {
+  GUARDIAN_CONSENT_WARNING,
   KEYLOG_NAMESPACE,
   MAX_ANCHORS,
   MAX_ENTRY_SIGNATURES,

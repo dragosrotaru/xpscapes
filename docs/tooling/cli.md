@@ -101,6 +101,8 @@ An identity can name people who can approve a change of keys together. These peo
 
 The command line can check a completed recovery. It cannot collect the approvals yet.
 
+A normal device change or an approval of a change of owners keeps the current guardians and the number of approvals needed. It also keeps any required recovery key type. These commands can sign with one recovery key. If the account requires several, the command stops before asking for a signature. A device key removed in an earlier entry cannot return.
+
 1. [Add each guardian who signed as a contact](#add-a-contact), or update the contact. Keep those key logs on this computer. The tool needs them again when you reopen the account or a saved branch.
 2. For your own account, run [`xpscapes rotate --fetch`](#a-second-copy-of-a-key-log) with your node’s address. For someone else’s account, update their contact with `xpscapes contact add`.
 3. If the command reports a pending recovery, check with the guardians on a channel you trust. A pending notice alone changes no keys. If the change is complete, compare the last entry ID with the people who approved it.
