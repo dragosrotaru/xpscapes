@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { MAX_ENTRY_SIGNATURES } from '../../../deps.ts'
 import { Person, change, firstPolicy, firstStep } from '../../../deps.testing.ts'
 import { toBase64 } from '../../shared/_domain/bytes.ts'
 import { logToJson } from '../../identity/_schemas/keylog.ts'
@@ -53,8 +54,9 @@ describe('the owners file', () => {
     expect(() => ownersFileFromJson({ record: 'AAAA', logs: [Array(129).fill(one[0])] })).toThrow(
       'A key log of the list logs holds more than 128 entries.',
     )
-    const many = { ...one[0]!, signatures: Array(17).fill(one[0]!.signatures[0]) }
-    expect(() => ownersFileFromJson({ record: 'AAAA', logs: [[many]] })).toThrow('at most 16')
+    // An entry holds at most as many signatures as the protocol allows (a guardian recovery has the most).
+    const many = { ...one[0]!, signatures: Array(MAX_ENTRY_SIGNATURES + 1).fill(one[0]!.signatures[0]) }
+    expect(() => ownersFileFromJson({ record: 'AAAA', logs: [[many]] })).toThrow(`at most ${MAX_ENTRY_SIGNATURES}`)
     expect(() => ownersFileFromJson({ record: 'AAAA', logs: [[{ ...one[0], extra: 1 }]] })).toThrow('not known')
   })
 })
