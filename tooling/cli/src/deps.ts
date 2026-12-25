@@ -45,6 +45,7 @@ export {
   compareLogs,
   encodeEntry,
   keyLine,
+  localGuardianReader,
   mergeLogs,
   signerAt,
   verifyLog,

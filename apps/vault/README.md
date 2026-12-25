@@ -10,6 +10,16 @@ pnpm vault
 
 Open `http://localhost:4191` (or `http://localhost:4191/#identity`).
 
+## Open an account after guardian recovery
+
+If your guardians helped you change devices, Vault can check the completed recovery when you open or import your account. It reads the same contact files as the [command line](../../docs/tooling/cli.md#check-a-completed-guardian-recovery). Add or update each guardian who signed. Keep those contacts with the account when you move to a new computer.
+
+Vault checks each guardian’s history up to the entry named in the approval. A later device change does not cancel an earlier approval. This check works offline and goes one level deep. If the evidence is missing or needs another recovery to verify it, Vault stops. It ignores guardian histories supplied in the import request.
+
+For an account with guardians, an import must match or continue the history on this computer. If the histories disagree, compare them with your guardians before you continue. In **Identity**, select a device listed in the current history before you sign.
+
+This support covers your own account. Vault does not collect guardian approvals here.
+
 ## Publish a downloaded Scape
 
 In Explorer, keep your edits, check **Package ID and file list**, then download the `.scape` file. In the companion, open **Scapes** and choose the file under **Option A**. The local companion checks the package and shows its ID. Compare that ID with Explorer and open **Files to publish**. Check the files, enter the repository name and the address of the node, then select **Publish Scape**. Use **Clear file** to switch to a folder. Publishing needs a configured signing identity and a hardware key. Compare the manifest ID in the result with the package ID in Explorer.

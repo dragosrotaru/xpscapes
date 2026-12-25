@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, readdirSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { decodeRecord, recordId, verifyLog, type LogState, type Signed } from '../../../deps.ts'
+import { localGuardianReader, type LogState, type Signed } from '../../../deps.ts'
 import { Failure, reason } from '../../shared/_domain/failure.ts'
 import { plain } from '../../shared/_domain/plain.ts'
 import { PERSON } from '../../shared/_domain/shape.ts'
@@ -44,58 +44,13 @@ export function logField(value: unknown): Signed[] {
 
 /** Share local source files only for this read. Each history has to prove the exact entries it names. */
 export function localLogReader(home: string) {
-  const sources = new Map<string, Signed[] | undefined>()
-  return async (log: Signed[]) => {
-    const initial = await verifyLog(log)
-    if (initial.status !== 'cannot-verify') return initial
-    const pins = new Map<string, Set<string>>()
-    for (const { bytes } of log.slice(initial.at)) {
-      let entry
-      try {
-        entry = decodeRecord(bytes)
-      } catch {
-        return initial
-      }
-      if (!entry || typeof entry !== 'object' || !('kind' in entry) || entry.kind !== 'guardian-rotation') continue
-      if (!('guardianSigners' in entry) || !Array.isArray(entry.guardianSigners) || entry.guardianSigners.length > 16)
-        return initial
-      for (const signer of entry.guardianSigners) {
-        if (!signer || typeof signer.person !== 'string' || !PERSON.test(signer.person)) return initial
-        if (typeof signer.keylog !== 'string' || !PERSON.test(signer.keylog)) return initial
-        const required = pins.get(signer.person) ?? new Set<string>()
-        required.add(signer.keylog)
-        pins.set(signer.person, required)
-        if (pins.size > 32) return initial
-      }
+  return localGuardianReader((person) => {
+    try {
+      return contactSource(home, person)?.found
+    } catch {
+      return undefined
     }
-    const guardianLogs = new Map<string, LogState>()
-    for (const [person, required] of pins) {
-      if (!sources.has(person)) {
-        if (sources.size >= 32) return initial
-        try {
-          sources.set(person, contactSource(home, person)?.found)
-        } catch {
-          sources.set(person, undefined)
-        }
-      }
-      const local = sources.get(person)
-      if (!local) continue
-      // Check through the last named entry in the local file. A later recovery cannot change an old approval.
-      let end = 0
-      for (const entry of local) {
-        end++
-        required.delete(await recordId('keylog1', entry.bytes))
-        if (!required.size) break
-      }
-      if (required.size) continue
-      // Plain verification, with no further lookups. A recovery inside this prefix still needs evidence.
-      const checked = await verifyLog(local.slice(0, end))
-      if (checked.status === 'valid' && checked.state.person === person) guardianLogs.set(person, checked.state)
-    }
-    if (!guardianLogs.size) return initial
-    const options = { allowedWebAuthnRpIds: [], guardianLogs }
-    return verifyLog(log, options)
-  }
+  })
 }
 
 /** Checks a key log and gives its state. */

@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { generateKeyPairSync } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
-import { keyLine, verifyLog, type LogState } from '@xpscapes/protocol/keylog'
+import { compareLogs, hasGuardianHistory, keyLine, type LogState } from '@xpscapes/protocol/keylog'
 import { headHasHardwareDevice, isHardwareSuite } from '@xpscapes/protocol/suites'
 import { evaluateHost, REQUIRED_NODE_PQC } from '@xpscapes/scape-core/doctor'
 import { hasMacosFido2Support, resolveHostBinary, resolveSsh, resolveSshKeygen } from '../../../lib/host-bins.ts'
@@ -16,7 +16,23 @@ import {
   type LocalIdentityConfig,
   type WireLogEntry,
 } from '../_domain/identity.ts'
+import { vaultLogReader } from '../_repo/local-guardians.ts'
 import type { IdentityRepo } from '../_repo/identity-repo.ts'
+
+function missingRecovery() {
+  return new VaultHttpError(
+    409,
+    'Cannot verify this recovery. Add or update the guardians’ local contacts and try again.',
+  )
+}
+
+function activeDevice(line: string, state: LogState): boolean {
+  try {
+    return state.entries.at(-1)!.entry.devices.includes(keyLine(line))
+  } catch {
+    return false
+  }
+}
 
 let cachedSupportedPqc: readonly string[] | null = null
 
@@ -53,7 +69,8 @@ export class IdentityService {
   async loadVerified(): Promise<{ state: LogState; wire: WireLogEntry[] } | null> {
     const wire = this.repo.readKeylog()
     if (!wire || !wire.length) return null
-    const checked = await verifyLog(decodeWireLog(wire))
+    const checked = await vaultLogReader(this.repo.homeDir)(decodeWireLog(wire))
+    if (checked.status === 'cannot-verify' && checked.missingGuardians?.length) throw missingRecovery()
     if (checked.status !== 'valid') {
       throw new VaultHttpError(500, `Local keylog.json is invalid: ${checked.reason}`)
     }
@@ -99,14 +116,33 @@ export class IdentityService {
     if (!Array.isArray(input.log) || !input.log.length) {
       throw new VaultHttpError(400, 'Expected a non-empty key log array.')
     }
-    const checked = await verifyLog(decodeWireLog(input.log))
+    const saved = this.repo.readKeylog()
+    const verify = vaultLogReader(this.repo.homeDir)
+    const checked = await verify(decodeWireLog(input.log))
+    if (checked.status === 'cannot-verify' && checked.missingGuardians?.length) throw missingRecovery()
     if (checked.status !== 'valid') {
       throw new VaultHttpError(400, `Key log verification failed: ${checked.reason}`)
+    }
+    // An import must not undo a recovery or choose between competing signed changes.
+    if (saved?.length) {
+      const current = await verify(decodeWireLog(saved))
+      if (current.status !== 'valid') throw new VaultHttpError(409, 'Check the saved key history before replacing it.')
+      if (hasGuardianHistory(current.state) || hasGuardianHistory(checked.state)) {
+        const relation = compareLogs(checked.state, current.state)
+        if (relation !== 'same' && relation !== 'ahead')
+          throw new VaultHttpError(
+            409,
+            'This key history does not continue the one saved for your account. Nothing changed.',
+          )
+      }
     }
     const normalizedNode =
       input.defaultNode !== undefined && input.defaultNode.trim()
         ? normalizeVaultNodeOrigin(input.defaultNode)
         : input.defaultNode
+    // Verification can yield to another import. Check again before the synchronous write.
+    if (JSON.stringify(this.repo.readKeylog()) !== JSON.stringify(saved))
+      throw new VaultHttpError(409, 'Your saved key history changed during this import. Review it and try again.')
     this.repo.saveKeylog(input.log)
     const prev = this.repo.readConfig()
     const nextConfig: LocalIdentityConfig = {
@@ -158,25 +194,24 @@ export class IdentityService {
     const headEntry = loaded.state.entries.at(-1)?.entry
     const headRequiresHardware = headEntry !== undefined && headHasHardwareDevice(headEntry)
     const pubPath = `${config.primaryKeyPath}.pub`
-    if (headRequiresHardware && existsSync(pubPath)) {
+    if (existsSync(pubPath)) {
       const rawPub = readFileSync(pubPath, 'utf8').trim()
-      if (!isHardwareSuite(rawPub)) {
+      if (!activeDevice(rawPub, loaded.state))
         throw new VaultHttpError(
           403,
-          'Your key log includes a FIDO2 hardware key; configure primaryKeyPath to your hardware key before signing.',
+          'The configured key is not an active device on this account. Choose a current key before signing.',
         )
-      }
-      const pubLine = keyLine(rawPub)
-      if (!isHardwareSuite(pubLine)) {
-        throw new VaultHttpError(
-          403,
-          'Your key log includes a FIDO2 hardware key; configure primaryKeyPath to your hardware key before signing.',
-        )
+      if (headRequiresHardware && !isHardwareSuite(rawPub)) {
+        throw new VaultHttpError(403, 'Your key log includes a FIDO2 hardware key. Choose that key before signing.')
       }
     }
 
     const signed = await this.signer.sign({ keyPath: config.primaryKeyPath, bytes, namespace })
     // Post-sign belt-and-suspenders guard (also covers mock signers without on-disk .pub files).
+    if (!activeDevice(signed.key, loaded.state))
+      throw new VaultHttpError(403, 'The signer returned a key that is not an active device on this account.')
+    if (JSON.stringify(this.repo.readKeylog()) !== JSON.stringify(loaded.wire))
+      throw new VaultHttpError(409, 'Your key history changed while signing. Review it and try again.')
     if (headRequiresHardware && !isHardwareSuite(signed.key)) {
       throw new VaultHttpError(
         403,

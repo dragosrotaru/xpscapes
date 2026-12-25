@@ -800,6 +800,68 @@ export async function verifyLog(log: readonly Signed[], options?: VerifyLogOptio
   }
 }
 
+/**
+ * Make a reader for one operation on local histories. The caller supplies signed entries only.
+ * A lookup never supplies a trusted state, a URL or another reader. Each history is checked from
+ * inception through its last required entry, without recursively looking up more guardians.
+ * The 32-source limit bounds local work across related copies. It is not a protocol limit.
+ */
+export function localGuardianReader(lookup: (person: string) => readonly Signed[] | undefined) {
+  const limit = 32
+  const sources = new Map<string, readonly Signed[] | undefined>()
+  return async (log: readonly Signed[]): Promise<LogResult> => {
+    const initial = await verifyLog(log)
+    if (initial.status !== 'cannot-verify' || !initial.missingGuardians?.length) return initial
+
+    // These are lookup hints only. Use the same exact-field and ID checks as the verifier.
+    const pins = new Map<string, Set<string>>()
+    for (const { bytes } of log.slice(initial.at)) {
+      if (bytes.length > MAX_ENTRY_BYTES) break
+      let entry: Entry
+      try {
+        entry = decodeEntry(bytes)
+      } catch {
+        break
+      }
+      if (entry.kind !== 'guardian-rotation') continue
+      for (const signer of entry.guardianSigners ?? []) {
+        const heads = pins.get(signer.person) ?? new Set<string>()
+        heads.add(signer.keylog)
+        pins.set(signer.person, heads)
+        if (pins.size > limit) return initial
+      }
+    }
+    const guardianLogs = new Map<string, LogState>()
+    for (const [person, heads] of pins) {
+      if (!sources.has(person)) {
+        if (sources.size >= limit) return initial
+        sources.set(person, lookup(person))
+      }
+      const history = sources.get(person)
+      if (!history || history.length > MAX_LOG_ENTRIES) continue
+      const ends: number[] = []
+      for (const [index, item] of history.entries()) {
+        if (item.bytes.length > MAX_ENTRY_BYTES) break
+        if (heads.delete(await recordId('keylog1', item.bytes))) ends.push(index + 1)
+        if (!heads.size) break
+      }
+      const end = ends.at(-1)
+      if (!end) continue
+      // Keep an earlier valid approval if the local history stops or fails before a later pin.
+      // A second check needs only the last requested prefix before the failure, never another lookup.
+      let result = await verifyLog(history.slice(0, end))
+      if (result.status !== 'valid') {
+        const at = result.at
+        const earlier = ends.findLast((n) => n <= at)
+        if (earlier) result = await verifyLog(history.slice(0, earlier))
+      }
+      if (result.status === 'valid' && result.state.person === person) guardianLogs.set(person, result.state)
+    }
+    // Partial evidence still lets the verifier identify exactly which guardians are missing.
+    return guardianLogs.size ? verifyLog(log, { guardianLogs }) : initial
+  }
+}
+
 /** How two copies of the log of one person relate. Two different entries at one number are a conflict. */
 export function compareLogs(a: LogState, b: LogState): 'same' | 'ahead' | 'behind' | 'conflict' | 'other-person' {
   if (a.person !== b.person) return 'other-person'
