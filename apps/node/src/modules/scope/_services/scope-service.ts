@@ -1,5 +1,5 @@
 import { compareUtf8 } from '@xpscapes/protocol/canonical'
-import { mergeLogs, verifyLog, type LogState, type OfferedLog } from '@xpscapes/protocol/keylog'
+import { mergeLogs, type LogState, type OfferedLog } from '@xpscapes/protocol/keylog'
 import { recordId } from '@xpscapes/protocol/record'
 import type { OwnerPolicy, ReleaseSignature } from '@xpscapes/protocol/release'
 import {
@@ -322,7 +322,7 @@ export class ScopeService {
     const out: VerifiedOfferedLog[] = []
     for (let i = 0; i < offered.length; i += 1) {
       const entry = offered[i]!
-      const checked = await verifyLog(entry.signed)
+      const checked = await this.identities.verifyOffered(entry.signed)
       if (checked.status !== 'valid') {
         throw new HttpError(400, `Offered key log #${i} invalid at entry ${checked.at}: ${checked.reason}`)
       }

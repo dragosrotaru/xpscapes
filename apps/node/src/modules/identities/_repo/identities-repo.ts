@@ -1,6 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { ensureDir, readJsonOrNull, safeJoin, writeJsonAtomic } from '../../../lib/atomic-fs.ts'
+import type { GuardianNotice } from '../_domain/guardian-hold.ts'
 import { personHexOf, type StoredIdentity, type WireSignedEntry } from '../_domain/identity.ts'
 
 export type StoredForkedEvidence = {
@@ -25,6 +26,18 @@ export class IdentitiesRepo {
 
   private pathFor(person: string): string {
     return safeJoin(this.dir, `${personHexOf(person)}.json`)
+  }
+
+  private noticePath(person: string): string {
+    return safeJoin(this.dir, 'guardian-holds', `${personHexOf(person)}.json`)
+  }
+
+  getNotice(person: string): GuardianNotice | null {
+    return readJsonOrNull<GuardianNotice>(this.noticePath(person))
+  }
+
+  saveNotice(person: string, notice: GuardianNotice): void {
+    writeJsonAtomic(this.noticePath(person), notice, 0o600)
   }
 
   private evidencePersonDir(person: string): string {

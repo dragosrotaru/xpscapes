@@ -11,6 +11,15 @@
 //! - `packages/protocol/test-vectors/kept-chain-v1.json` (keylog + SHA-384 commitment + SK-Ed25519 SSHSIG + kept-chain cases + `chain_after`)
 //! - `packages/protocol/test-vectors/sshsig-v1.json` (`sha512`-only, `ssh:xpscapes` application, UP/UV/counter, Ed25519 + SK-Ed25519 + SK-P256 + ML-DSA-44 hybrid)
 
+#[path = "../src/guardian_vectors.rs"]
+mod guardian_vectors;
+
+#[test]
+fn shared_guardian_recovery_and_merge_examples() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../..");
+    guardian_vectors::run(&root).unwrap();
+}
+
 #[path = "../src/signature_vectors.rs"]
 mod signature_vectors;
 

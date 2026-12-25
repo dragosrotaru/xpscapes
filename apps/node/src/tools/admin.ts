@@ -1,4 +1,5 @@
 import { resolve } from 'node:path'
+import { configuredGuardianHoldHours } from '../lib/config.ts'
 import { IdentitiesRepo } from '../modules/identities/_repo/identities-repo.ts'
 import { IdentitiesService } from '../modules/identities/_services/identities-service.ts'
 import { OperatorService } from '../modules/operator/_services/operator-service.ts'
@@ -26,6 +27,7 @@ export async function runNodeAdminCommand(argv: readonly string[], options: Node
   const identitiesService = new IdentitiesService({
     repo: identitiesRepo,
     requireHardware: false,
+    guardianHoldHours: configuredGuardianHoldHours(),
     onUpdated: async (person) => {
       await reposService?.syncOwnerSignersAsync(person)
     },

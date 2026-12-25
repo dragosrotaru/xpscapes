@@ -47,8 +47,8 @@ describe('xpscapes init', () => {
     if (checked.status !== 'valid') return
     expect(printed.person).toBe(checked.state.person)
     expect(log[0]!.signatures).toHaveLength(pq ? 3 : 2)
-    expect(checked.state.entries[0]!.entry.devices).toEqual([a.line, b.line, ...(pq ? [pq.line] : [])])
-    expect(checked.state.entries[0]!.entry.suites).toEqual([a.type, ...(pq ? [pq.type] : [])])
+    expect(checked.state.entries[0]!.entry.devices).toEqual([a.line, b.line, ...(pq ? [pq.line] : [])].toSorted())
+    expect(checked.state.entries[0]!.entry.suites).toEqual([a.type, ...(pq ? [pq.type] : [])].toSorted())
     // The recovery key is only a hash in the log, and it is no device.
     expect(JSON.stringify(checked.state.entries[0]!.entry)).not.toContain(paper.line.split(' ')[1])
     expect(JSON.parse(readFileSync(files.config, 'utf8'))).toMatchObject({

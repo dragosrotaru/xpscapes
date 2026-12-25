@@ -26,7 +26,7 @@ import { SUITE_ED25519, SUITE_SK_ED25519, SUITE_WEBAUTHN_SK_P256 } from './suite
 const FORM_ERROR = 'The entry does not have the fields of a key log entry.'
 
 describe('the one form of a key log entry, without guardians', () => {
-  it('refuses v: 1, guardian-rotation, reveal, guardians, and guardianSigners', async () => {
+  it('refuses v: 1, reveal, malformed guardians, malformed guardianSigners, and guardian-rotation at seq 0', async () => {
     const dev = testKey()
     const next = testKey('sk-ed25519')
     const base = {
@@ -39,17 +39,22 @@ describe('the one form of a key log entry, without guardians', () => {
       retain: [],
       suites: [SUITE_ED25519],
     }
-    const cases: Record<string, unknown>[] = [
+    const formCases: Record<string, unknown>[] = [
       { ...base, v: 1 },
-      { ...base, kind: 'guardian-rotation' },
       { ...base, reveal: next.publicKey },
       { ...base, guardians: { threshold: 1, members: ['keylog1:' + 'a'.repeat(64)] } },
       { ...base, guardianSigners: [{ person: 'keylog1:' + 'a'.repeat(64), keylog: 'keylog1:' + 'b'.repeat(64) }] },
     ]
-    for (const bad of cases) {
+    for (const bad of formCases) {
       const bytes = encodeRecord(bad as never)
       expect(await verifyLog([{ bytes, signatures: [] }])).toEqual({ status: 'invalid', at: 0, reason: FORM_ERROR })
     }
+    const guardianAtZero = encodeRecord({ ...base, kind: 'guardian-rotation' } as never)
+    expect(await verifyLog([{ bytes: guardianAtZero, signatures: [] }])).toEqual({
+      status: 'invalid',
+      at: 0,
+      reason: 'The first entry must be an inception with nothing before it.',
+    })
   })
 
   it('refuses next: [] when guardians are not enabled', async () => {

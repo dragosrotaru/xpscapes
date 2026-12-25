@@ -1,4 +1,4 @@
-import { mergeLogs, verifyLog, type LogState, type OfferedLog } from '@xpscapes/protocol/keylog'
+import { mergeLogs, type LogState, type OfferedLog } from '@xpscapes/protocol/keylog'
 import { recordId } from '@xpscapes/protocol/record'
 import {
   followPolicy,
@@ -429,7 +429,7 @@ export class OwnersService {
       const verifiedOffered: { state: LogState; wire: readonly WireSignedEntry[] }[] = []
       for (let i = 0; i < offeredLogs.length; i += 1) {
         const entry = offeredLogs[i]!
-        const checked = await verifyLog(entry.signed)
+        const checked = await this.identities.verifyOffered(entry.signed)
         if (checked.status !== 'valid') {
           throw new HttpError(400, `Offered key log #${i} invalid at entry ${checked.at}: ${checked.reason}`)
         }

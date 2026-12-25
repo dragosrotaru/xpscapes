@@ -1,5 +1,6 @@
 /** Test keys from the shared code. Only tests import this file. */
 export {
+  guardianRotation,
   hybrid65Key,
   hybridKey,
   inception,

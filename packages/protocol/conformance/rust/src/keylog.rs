@@ -1,6 +1,10 @@
 //! Verify a single version 2 key history. The form parser runs before any
 //! authorization checks. Each accepted entry supplies the rules for the next.
 
+mod guardians;
+
+pub const GUARDIAN_RECOVER_NAMESPACE: &str = "xpscapes-guardian-recover@1";
+
 use crate::attestation::{
     verify_sk_attestation, AttestationOptions, AttestationResult, AttestationRoot,
     ClientDataHashMode,
@@ -43,9 +47,15 @@ pub struct LogState {
     pub unrecognized_attestations: BTreeSet<String>,
 }
 
+pub(crate) fn guardian_history(entries: &[VerifiedKeylogEntry]) -> bool {
+    entries
+        .iter()
+        .any(|row| row.entry.guardians.is_some() || row.entry.kind == "guardian-rotation")
+}
+
 impl LogState {
     pub fn has_guardian_history(&self) -> bool {
-        self.ever_had_guardians
+        self.ever_had_guardians || guardian_history(&self.entries)
     }
     pub fn is_device_attested(&self, key: &str) -> bool {
         suite_info(key)
@@ -64,18 +74,42 @@ pub struct EnrollmentPolicy<'a> {
 pub struct VerifyLogOptions<'a> {
     pub allowed_webauthn_rp_ids: &'a [&'a str],
     pub enrollment: Option<EnrollmentPolicy<'a>>,
+    /// Verified guardian histories, indexed by person. The reader never
+    /// obtains a new history from the recovery record itself.
+    pub guardian_logs: Option<&'a BTreeMap<String, LogState>>,
+    /// Locally unavailable guardian signature providers. A missing provider
+    /// can only turn a check into CannotVerify, never authorize a recovery.
+    pub unsupported_guardian_suites: &'a [&'a str],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeylogError {
-    Invalid { at: usize, reason: String },
-    CannotVerify { at: usize, reason: String },
+    /// A caller filed a verified history under the wrong person.
+    Caller(String),
+    Invalid {
+        at: usize,
+        reason: String,
+    },
+    CannotVerify {
+        at: usize,
+        reason: String,
+        missing_guardians: Vec<String>,
+    },
 }
 
 impl KeylogError {
+    fn unavailable(at: usize, reason: impl Into<String>) -> Self {
+        Self::CannotVerify {
+            at,
+            reason: reason.into(),
+            missing_guardians: Vec::new(),
+        }
+    }
     pub fn reason(&self) -> &str {
         match self {
-            Self::Invalid { reason, .. } | Self::CannotVerify { reason, .. } => reason,
+            Self::Caller(reason)
+            | Self::Invalid { reason, .. }
+            | Self::CannotVerify { reason, .. } => reason,
         }
     }
 }
@@ -128,17 +162,35 @@ fn device_blob(line: &str, refusal: &str) -> Result<Vec<u8>, String> {
 fn check_entry(
     entry: &KeylogEntry,
     at: usize,
-    before: Option<&VerifiedKeylogEntry>,
+    history: &[VerifiedKeylogEntry],
 ) -> Result<(), String> {
     if entry.seq != at as i64 {
         return Err("The entry has the wrong number.".into());
     }
-    if let Some(prev) = before {
-        if entry.kind != "rotation"
+    if let Some(prev) = history.last() {
+        if entry.kind == "guardian-rotation" {
+            if entry.previous.as_ref() != Some(&prev.id)
+                || entry.reveals.is_some()
+                || entry.guardian_signers.is_none()
+            {
+                return Err("A guardian rotation must name the entry before it and list guardianSigners without reveals.".into());
+            }
+            if entry.anchors.is_some() {
+                return Err("A guardian rotation cannot anchor records.".into());
+            }
+        } else if entry.kind != "rotation"
             || entry.previous.as_ref() != Some(&prev.id)
             || entry.reveals.is_none()
+            || entry.guardian_signers.is_some()
         {
             return Err("A later entry must be a rotation that names the entry before it.".into());
+        }
+        if entry
+            .guardians
+            .as_ref()
+            .is_some_and(|g| g.members.contains(&history[0].id))
+        {
+            return Err("A person cannot name themselves as a guardian.".into());
         }
     } else {
         if entry.anchors.is_some() {
@@ -147,12 +199,16 @@ fn check_entry(
         if entry.kind != "inception"
             || entry.previous.is_some()
             || entry.reveals.is_some()
+            || entry.guardian_signers.is_some()
             || !entry.retain.is_empty()
         {
             return Err("The first entry must be an inception with nothing before it.".into());
         }
     }
-    if entry.devices.is_empty() || entry.next.is_empty() || entry.suites.is_empty() {
+    if entry.devices.is_empty()
+        || (entry.next.is_empty() && entry.guardians.is_none())
+        || entry.suites.is_empty()
+    {
         return Err("An entry needs device keys, next rotation keys and suites.".into());
     }
     if entry.devices.len() > MAX_ENTRY_DEVICES {
@@ -229,6 +285,28 @@ impl History {
         let Some(before) = self.entries.last() else {
             return Ok(vec![]);
         };
+        if let Some(signers) = &entry.guardian_signers {
+            let roster = before
+                .entry
+                .guardians
+                .as_ref()
+                .ok_or("A guardian rotation needs a guardian set in the entry before.")?;
+            if let Some(signer) = signers.iter().find(|s| !roster.members.contains(&s.person)) {
+                return Err(format!(
+                    "The guardian {} is not a member of the guardian set.",
+                    signer.person
+                ));
+            }
+            if signers.len() < roster.threshold {
+                return Err(format!(
+                    "The guardian rotation has {} of {} required guardians.",
+                    signers.len(),
+                    roster.threshold
+                ));
+            }
+            self.check_device_roles(entry)?;
+            return Ok(Vec::new());
+        }
         let reveals = entry.reveals.as_deref().unwrap_or_default();
         let mut blobs = Vec::with_capacity(reveals.len());
         for key in reveals {
@@ -268,10 +346,15 @@ impl History {
                 );
             }
         }
+        self.check_device_roles(entry)?;
+        Ok(blobs)
+    }
+
+    fn check_device_roles(&self, entry: &KeylogEntry) -> Result<(), String> {
         if entry.devices.iter().any(|key| self.rotated.contains(key)) {
             return Err("A key that rotated the log cannot be a device key.".into());
         }
-        Ok(blobs)
+        Ok(())
     }
 
     fn apply(
@@ -282,7 +365,7 @@ impl History {
         let at = self.entries.len();
         let invalid = |reason: String| KeylogError::Invalid { at, reason };
         let entry = read_entry(signed).map_err(invalid)?;
-        check_entry(&entry, at, self.entries.last()).map_err(invalid)?;
+        check_entry(&entry, at, &self.entries).map_err(invalid)?;
         let added = self.added_devices(&entry).map_err(invalid)?;
         let mut signers = self.recovery_keys(&entry).map_err(invalid)?;
         signers.extend(added);
@@ -291,13 +374,13 @@ impl History {
                 return Err(invalid("The key log anchors one record twice.".into()));
             }
         }
-        check_signatures(at, signed, signers, options.allowed_webauthn_rp_ids)?;
+        self.check_signatures(signed, &entry, signers, options)?;
         for item in entry.attestations.iter().flatten() {
             let Some(policy) = &options.enrollment else {
-                return Err(KeylogError::CannotVerify {
+                return Err(KeylogError::unavailable(
                     at,
-                    reason: "This reader cannot check hardware attestations yet.".into(),
-                });
+                    "This reader cannot check hardware attestations yet.",
+                ));
             };
             let settings = AttestationOptions {
                 previous_entry_id: entry.previous.as_deref(),
@@ -310,19 +393,16 @@ impl History {
                 AttestationResult::Valid { .. } => {
                     self.attested.insert(item.key.clone());
                 }
-                AttestationResult::UnrecognizedRoot { .. } => {
+                // A configured reader that cannot establish the issuer
+                // keeps the device usable but cannot count it as attested.
+                AttestationResult::UnrecognizedRoot { .. }
+                | AttestationResult::Unsupported { .. } => {
                     self.unknown.insert(item.key.clone());
                 }
                 AttestationResult::Invalid { .. } => {
                     return Err(invalid(
                         "A hardware attestation of the entry is not valid.".into(),
                     ))
-                }
-                AttestationResult::Unsupported { .. } => {
-                    return Err(KeylogError::CannotVerify {
-                        at,
-                        reason: "This reader cannot check hardware attestations yet.".into(),
-                    })
                 }
             }
         }
@@ -338,53 +418,108 @@ impl History {
         }
         self.devices.extend(entry.devices.iter().cloned());
         self.ever_had_hardware |= has_hardware(&entry.devices);
-        self.entries.push(VerifiedKeylogEntry {
-            id: keylog_id(&signed.bytes),
-            entry,
-        });
+        let id = keylog_id(&signed.bytes);
+        if at == 0
+            && entry
+                .guardians
+                .as_ref()
+                .is_some_and(|set| set.members.contains(&id))
+        {
+            return Err(invalid(
+                "A person cannot name themselves as a guardian.".into(),
+            ));
+        }
+        self.entries.push(VerifiedKeylogEntry { id, entry });
         Ok(())
     }
-}
 
-fn check_signatures(
-    at: usize,
-    signed: &SignedKeylogEntry,
-    signers: Vec<Vec<u8>>,
-    allowed: &[&str],
-) -> Result<(), KeylogError> {
-    if signed.signatures.len() != signers.len()
-        || (at > 0 && signed.signatures.len() > MAX_ROTATION_SIGNATURES)
-    {
-        return Err(KeylogError::Invalid {
+    fn check_signatures(
+        &self,
+        signed: &SignedKeylogEntry,
+        entry: &KeylogEntry,
+        signers: Vec<Vec<u8>>,
+        options: &VerifyLogOptions<'_>,
+    ) -> Result<(), KeylogError> {
+        let at = self.entries.len();
+        let count = signed.signatures.len();
+        let wrong_count = || KeylogError::Invalid {
             at,
             reason: "The entry has the wrong number of signatures.".into(),
-        });
-    }
-    let bad = || KeylogError::Invalid {
-        at,
-        reason: "A signature of the entry is missing or bad.".into(),
-    };
-    // All signer blobs are distinct after canonical form and role checks.
-    // A repeated key necessarily leaves some other signer without proof.
-    let mut index = BTreeMap::new();
-    for signature in &signed.signatures {
-        let (namespace, blob) = signature_envelope(signature).ok_or_else(bad)?;
-        if namespace != KEYLOG_NAMESPACE || index.insert(blob, signature).is_some() {
+        };
+        // Only a lower bound is known until the pinned guardian heads are available.
+        if let Some(pins) = &entry.guardian_signers {
+            if count < signers.len() + pins.len() {
+                return Err(wrong_count());
+            }
+        } else if count != signers.len()
+            || (entry.kind == "rotation" && count > MAX_ROTATION_SIGNATURES)
+        {
+            return Err(wrong_count());
+        }
+        let bad = || KeylogError::Invalid {
+            at,
+            reason: "A signature of the entry is missing or bad.".into(),
+        };
+        if signed.signatures.iter().collect::<BTreeSet<_>>().len() != count {
             return Err(bad());
         }
-    }
-    for blob in signers {
-        let signature = index.remove(&blob).ok_or_else(bad)?;
-        let policy = SshSigPolicy::xpscapes(KEYLOG_NAMESPACE, blob);
-        match verify_signature_with_rp_ids(signature, &signed.bytes, &policy, allowed) {
-            SshSigResult::Valid { .. } => {}
-            SshSigResult::Invalid(_) => return Err(bad()),
-            SshSigResult::Unsupported(reason) => {
-                return Err(KeylogError::CannotVerify { at, reason })
+
+        // Parse every envelope first. Use indices so each signature can be
+        // consumed once, independently of the order it arrived in.
+        let mut ordinary = BTreeMap::<Vec<u8>, Vec<usize>>::new();
+        let mut envelopes = Vec::with_capacity(count);
+        for (i, text) in signed.signatures.iter().enumerate() {
+            let (namespace, blob) = signature_envelope(text).ok_or_else(bad)?;
+            if namespace == KEYLOG_NAMESPACE {
+                ordinary.entry(blob.clone()).or_default().push(i);
+            }
+            envelopes.push((namespace, blob));
+        }
+        // Check added devices before requesting any missing guardian evidence.
+        let mut consumed = vec![false; count];
+        let required = signers.len();
+        for blob in signers {
+            let candidates = ordinary.remove(&blob).ok_or_else(bad)?;
+            let policy = SshSigPolicy::xpscapes(KEYLOG_NAMESPACE, blob);
+            let mut matched = false;
+            for i in candidates {
+                match verify_signature_with_rp_ids(
+                    &signed.signatures[i],
+                    &signed.bytes,
+                    &policy,
+                    options.allowed_webauthn_rp_ids,
+                ) {
+                    SshSigResult::Valid { .. } => {
+                        consumed[i] = true;
+                        matched = true;
+                        break;
+                    }
+                    SshSigResult::Invalid(_) => continue,
+                    SshSigResult::Unsupported(reason) => {
+                        return Err(KeylogError::unavailable(at, reason))
+                    }
+                }
+            }
+            if !matched {
+                return Err(bad());
             }
         }
+        if entry.guardian_signers.is_some() {
+            let recovery = self.resolve_guardians(entry, options)?;
+            if count != required + recovery.slots() {
+                return Err(wrong_count());
+            }
+            let remaining =
+                envelopes
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(i, (namespace, blob))| {
+                        (!consumed[i]).then_some((namespace, blob, signed.signatures[i].as_str()))
+                    });
+            recovery.verify(at, remaining, &signed.bytes, options)?;
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 pub fn verify_log_with_options(
@@ -410,8 +545,8 @@ pub fn verify_log_with_options(
     Ok(LogState {
         person: history.entries[0].id.clone(),
         head: last.id.clone(),
+        ever_had_guardians: guardian_history(&history.entries),
         entries: history.entries,
-        ever_had_guardians: false,
         attested_devices: history.attested,
         unrecognized_attestations: history.unknown,
     })
@@ -454,6 +589,8 @@ mod tests {
             retain: vec![],
             suites: vec![suite_info(device).unwrap().id.into()],
             reveals: None,
+            guardians: None,
+            guardian_signers: None,
             next_threshold: None,
             next_required_suites: None,
             attestations: None,
@@ -463,6 +600,39 @@ mod tests {
 
     const SSH: &str = include_str!("../../../test-vectors/sshsig-v1.json");
     const BROWSER: &str = include_str!("../../../test-vectors/sshsig-webauthn-v1.json");
+
+    #[test]
+    fn guardian_map_errors_belong_to_the_caller_even_if_another_pin_is_missing() {
+        use crate::keylog_form::GuardianSigner;
+        let mut entry = first(&sample(SSH, ED25519));
+        let people = ["a", "b"].map(|letter| format!("keylog1:{}", letter.repeat(64)));
+        entry.guardian_signers = Some(
+            people
+                .iter()
+                .map(|person| GuardianSigner {
+                    person: person.clone(),
+                    keylog: person.clone(),
+                })
+                .collect(),
+        );
+        let wrong = LogState {
+            person: people[0].clone(),
+            head: people[0].clone(),
+            entries: vec![],
+            ever_had_guardians: false,
+            attested_devices: BTreeSet::new(),
+            unrecognized_attestations: BTreeSet::new(),
+        };
+        let logs = BTreeMap::from([(people[1].clone(), wrong)]);
+        let options = VerifyLogOptions {
+            guardian_logs: Some(&logs),
+            ..Default::default()
+        };
+        assert!(
+            matches!(History::default().resolve_guardians(&entry,&options),
+          Err(KeylogError::Caller(why)) if why.contains(&people[0]) && why.contains(&people[1]))
+        );
+    }
 
     #[test]
     fn removed_devices_cannot_rejoin_even_with_a_fresh_proof() {

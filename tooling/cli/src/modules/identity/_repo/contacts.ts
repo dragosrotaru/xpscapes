@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, readdirSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
-import { verifyLog, type LogState, type Signed } from '../../../deps.ts'
+import { decodeRecord, recordId, verifyLog, type LogState, type Signed } from '../../../deps.ts'
 import { Failure, reason } from '../../shared/_domain/failure.ts'
 import { plain } from '../../shared/_domain/plain.ts'
 import { PERSON } from '../../shared/_domain/shape.ts'
@@ -42,9 +42,69 @@ export function logField(value: unknown): Signed[] {
   return logFromJson(log)
 }
 
+/** Share local source files only for this read. Each history has to prove the exact entries it names. */
+export function localLogReader(home: string) {
+  const sources = new Map<string, Signed[] | undefined>()
+  return async (log: Signed[]) => {
+    const initial = await verifyLog(log)
+    if (initial.status !== 'cannot-verify') return initial
+    const pins = new Map<string, Set<string>>()
+    for (const { bytes } of log.slice(initial.at)) {
+      let entry
+      try {
+        entry = decodeRecord(bytes)
+      } catch {
+        return initial
+      }
+      if (!entry || typeof entry !== 'object' || !('kind' in entry) || entry.kind !== 'guardian-rotation') continue
+      if (!('guardianSigners' in entry) || !Array.isArray(entry.guardianSigners) || entry.guardianSigners.length > 16)
+        return initial
+      for (const signer of entry.guardianSigners) {
+        if (!signer || typeof signer.person !== 'string' || !PERSON.test(signer.person)) return initial
+        if (typeof signer.keylog !== 'string' || !PERSON.test(signer.keylog)) return initial
+        const required = pins.get(signer.person) ?? new Set<string>()
+        required.add(signer.keylog)
+        pins.set(signer.person, required)
+        if (pins.size > 32) return initial
+      }
+    }
+    const guardianLogs = new Map<string, LogState>()
+    for (const [person, required] of pins) {
+      if (!sources.has(person)) {
+        if (sources.size >= 32) return initial
+        try {
+          sources.set(person, contactSource(home, person)?.found)
+        } catch {
+          sources.set(person, undefined)
+        }
+      }
+      const local = sources.get(person)
+      if (!local) continue
+      // Check through the last named entry in the local file. A later recovery cannot change an old approval.
+      let end = 0
+      for (const entry of local) {
+        end++
+        required.delete(await recordId('keylog1', entry.bytes))
+        if (!required.size) break
+      }
+      if (required.size) continue
+      // Plain verification, with no further lookups. A recovery inside this prefix still needs evidence.
+      const checked = await verifyLog(local.slice(0, end))
+      if (checked.status === 'valid' && checked.state.person === person) guardianLogs.set(person, checked.state)
+    }
+    if (!guardianLogs.size) return initial
+    const options = { allowedWebAuthnRpIds: [], guardianLogs }
+    return verifyLog(log, options)
+  }
+}
+
 /** Checks a key log and gives its state. */
-export async function checkedLog(log: Signed[], what: string): Promise<{ log: Signed[]; state: LogState }> {
-  const result = await verifyLog(log)
+export async function checkedLog(
+  log: Signed[],
+  what: string,
+  home: string,
+): Promise<{ log: Signed[]; state: LogState }> {
+  const result = await localLogReader(home)(log)
   // The reason can quote a field of the entry: a key log of another person must not write on the terminal.
   if (result.status === 'cannot-verify')
     throw new Failure(`This computer cannot check ${what}: ${plain(result.reason)}`, 3)
@@ -53,8 +113,8 @@ export async function checkedLog(log: Signed[], what: string): Promise<{ log: Si
   return { log, state: result.state }
 }
 
-/** The contact with this ID. Nothing when the person is not a contact. */
-export async function contactRecord(home: string, person: string): Promise<Contact | undefined> {
+/** Read a local contact without granting its keys any authority. */
+function contactSource(home: string, person: string) {
   if (!PERSON.test(person)) return undefined
   const path = contactFile(home, person)
   if (!existsSync(path)) return undefined
@@ -72,7 +132,15 @@ export async function contactRecord(home: string, person: string): Promise<Conta
     if (error instanceof Failure) throw error
     throw new Failure(`The contact file ${path} cannot be read: ${plain(reason(error))}`)
   }
-  const { log, state } = await checkedLog(found, `The key log in ${path}`)
+  return { path, found, name }
+}
+
+/** The contact with this ID. Nothing when the person is not a contact. */
+export async function contactRecord(home: string, person: string): Promise<Contact | undefined> {
+  const source = contactSource(home, person)
+  if (!source) return undefined
+  const { path, found, name } = source
+  const { log, state } = await checkedLog(found, `The key log in ${path}`, home)
   if (state.person !== person) throw new Failure(`The key log in ${path} is not a valid log of ${person}.`)
   return { person, name, log, state }
 }

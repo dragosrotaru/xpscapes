@@ -18,6 +18,8 @@ const BAD_ENTRY: &str = "The entry does not have the fields of a key log entry."
 const NONCANONICAL: &str = "The record is not in its canonical form.";
 const WHOLE_NUMBERS: &str = "A record holds whole numbers only.";
 const MAX_SAFE: i64 = (1_i64 << 53) - 1;
+const MIN_GUARDIANS: usize = 2;
+const MAX_GUARDIANS: usize = 16;
 const MAX_ATTESTATIONS: usize = 16;
 const MAX_BLOB_BYTES: usize = 8192;
 const MAX_CERT_BYTES: usize = 4096;
@@ -65,6 +67,19 @@ impl AttestationItem {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Guardians {
+    pub threshold: usize,
+    pub members: Vec<String>,
+}
+
+/// A guardian names both the person and the exact head used for recovery.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuardianSigner {
+    pub person: String,
+    pub keylog: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeylogEntry {
     pub v: i64,
     pub kind: String,
@@ -77,6 +92,8 @@ pub struct KeylogEntry {
     pub reveals: Option<Vec<String>>,
     pub next_threshold: Option<usize>,
     pub next_required_suites: Option<Vec<String>>,
+    pub guardians: Option<Guardians>,
+    pub guardian_signers: Option<Vec<GuardianSigner>>,
     pub attestations: Option<Vec<AttestationItem>>,
     pub anchors: Option<Vec<Anchor>>,
 }
@@ -111,6 +128,34 @@ pub fn encode_keylog_entry(entry: &KeylogEntry) -> Result<Vec<u8>, String> {
     }
     if let Some(suites) = &entry.next_required_suites {
         fields.push(("nextRequiredSuites", list(suites)));
+    }
+    if let Some(group) = &entry.guardians {
+        let threshold = i64::try_from(group.threshold).map_err(|_| WHOLE_NUMBERS)?;
+        let record = c_record(
+            "map@1",
+            [
+                ("threshold", Value::Int(threshold)),
+                ("members", list(&group.members)),
+            ],
+        )
+        .map_err(record_error)?;
+        fields.push(("guardians", record));
+    }
+    if let Some(signers) = &entry.guardian_signers {
+        let values = signers
+            .iter()
+            .map(|signer| {
+                c_record(
+                    "map@1",
+                    [
+                        ("person", Value::Str(signer.person.clone())),
+                        ("keylog", Value::Str(signer.keylog.clone())),
+                    ],
+                )
+            })
+            .collect::<Result<_, _>>()
+            .map_err(record_error)?;
+        fields.push(("guardianSigners", Value::List(values)));
     }
     if let Some(items) = &entry.attestations {
         let items = items
@@ -301,6 +346,50 @@ fn attestations(value: &Value) -> Form<Vec<AttestationItem>> {
     Ok(result)
 }
 
+fn guardians(value: &Value) -> Form<Guardians> {
+    let map = fields(value)?;
+    let Some(Value::Int(n)) = map.get("threshold") else {
+        return Err(BAD_ENTRY);
+    };
+    let members = strings(map.get("members").ok_or(BAD_ENTRY)?)?;
+    let threshold = usize::try_from(*n).map_err(|_| BAD_ENTRY)?;
+    if map.len() != 2
+        || !(MIN_GUARDIANS..=MAX_GUARDIANS).contains(&members.len())
+        || !(MIN_GUARDIANS..=members.len()).contains(&threshold)
+        || !members.iter().all(|id| is_valid_keylog_id(id))
+    {
+        return Err(BAD_ENTRY);
+    }
+    Ok(Guardians { threshold, members })
+}
+
+fn guardian_signers(value: &Value) -> Form<Vec<GuardianSigner>> {
+    let items = array(value)?;
+    if !(MIN_GUARDIANS..=MAX_GUARDIANS).contains(&items.len()) {
+        return Err(BAD_ENTRY);
+    }
+    let mut result: Vec<GuardianSigner> = Vec::with_capacity(items.len());
+    for item in items {
+        let map = fields(item)?;
+        let person = text(&map, "person")?;
+        let keylog = text(&map, "keylog")?;
+        if map.len() != 2
+            || !is_valid_keylog_id(person)
+            || !is_valid_keylog_id(keylog)
+            || result
+                .last()
+                .is_some_and(|prev| prev.person.as_str() >= person)
+        {
+            return Err(BAD_ENTRY);
+        }
+        result.push(GuardianSigner {
+            person: person.into(),
+            keylog: keylog.into(),
+        });
+    }
+    Ok(result)
+}
+
 fn anchors(value: &Value) -> Form<Vec<Anchor>> {
     let items = array(value)?;
     if !(1..=MAX_ANCHORS).contains(&items.len()) {
@@ -341,6 +430,8 @@ fn entry_form(value: &Value) -> Form<KeylogEntry> {
                 | "reveals"
                 | "nextThreshold"
                 | "nextRequiredSuites"
+                | "guardians"
+                | "guardianSigners"
                 | "attestations"
                 | "anchors"
         )
@@ -348,7 +439,9 @@ fn entry_form(value: &Value) -> Form<KeylogEntry> {
         return Err(BAD_ENTRY);
     }
     let kind = text(&map, "kind")?;
-    if !matches!(map.get("v"), Some(Value::Int(2))) || !matches!(kind, "inception" | "rotation") {
+    if !matches!(map.get("v"), Some(Value::Int(2)))
+        || !matches!(kind, "inception" | "rotation" | "guardian-rotation")
+    {
         return Err(BAD_ENTRY);
     }
     let Some(Value::Int(seq)) = map.get("seq") else {
@@ -409,6 +502,11 @@ fn entry_form(value: &Value) -> Form<KeylogEntry> {
         reveals,
         next_threshold,
         next_required_suites,
+        guardians: map.get("guardians").map(|v| guardians(v)).transpose()?,
+        guardian_signers: map
+            .get("guardianSigners")
+            .map(|v| guardian_signers(v))
+            .transpose()?,
         attestations: map
             .get("attestations")
             .map(|v| attestations(v))
@@ -451,6 +549,8 @@ mod tests {
             reveals: None,
             next_threshold: None,
             next_required_suites: None,
+            guardians: None,
+            guardian_signers: None,
             attestations: None,
             anchors: None,
         }
@@ -523,7 +623,7 @@ mod tests {
         for update in [
             KeylogEntry { v: 1, ..entry() },
             KeylogEntry {
-                kind: "guardian-rotation".into(),
+                kind: "other-rotation".into(),
                 ..entry()
             },
             KeylogEntry {
@@ -565,6 +665,127 @@ mod tests {
         ] {
             assert_eq!(roundtrip(&update).unwrap_err(), BAD_ENTRY);
         }
+    }
+
+    fn log_id(n: usize) -> String {
+        format!("keylog1:{n:064x}")
+    }
+
+    fn signer(n: usize) -> GuardianSigner {
+        // Heads are deliberately in the reverse order of their owners.
+        GuardianSigner {
+            person: log_id(n),
+            keylog: log_id(100 - n),
+        }
+    }
+
+    #[test]
+    fn guardian_rosters_and_pinned_heads_roundtrip_at_both_limits() {
+        for count in [2, 16] {
+            let e = KeylogEntry {
+                kind: "guardian-rotation".into(),
+                seq: 1,
+                previous: Some(log_id(77)),
+                next: vec![],
+                guardians: Some(Guardians {
+                    threshold: count,
+                    members: (0..count).map(log_id).collect(),
+                }),
+                guardian_signers: Some((0..count).map(signer).collect()),
+                ..entry()
+            };
+            assert_eq!(roundtrip(&e).unwrap(), e);
+        }
+    }
+
+    #[test]
+    fn guardian_threshold_and_roster_are_bounded_and_distinct() {
+        for (threshold, members) in [
+            (1, vec![log_id(1), log_id(2)]),
+            (3, vec![log_id(1), log_id(2)]),
+            (2, vec![log_id(1)]),
+            (2, (0..17).map(log_id).collect()),
+            (2, vec![log_id(1), log_id(1)]),
+            (2, vec![log_id(2), log_id(1)]),
+            (2, vec![log_id(1), "wrong".into()]),
+        ] {
+            let e = KeylogEntry {
+                guardians: Some(Guardians { threshold, members }),
+                ..entry()
+            };
+            assert_eq!(roundtrip(&e).unwrap_err(), BAD_ENTRY);
+        }
+    }
+
+    #[test]
+    fn signer_order_and_uniqueness_use_person_alone() {
+        for signers in [
+            vec![signer(1)],
+            (0..17).map(signer).collect(),
+            vec![signer(2), signer(1)],
+            vec![
+                signer(1),
+                GuardianSigner {
+                    person: log_id(1),
+                    keylog: log_id(100),
+                },
+            ],
+            vec![
+                signer(1),
+                GuardianSigner {
+                    person: "wrong".into(),
+                    ..signer(2)
+                },
+            ],
+            vec![
+                signer(1),
+                GuardianSigner {
+                    keylog: "wrong".into(),
+                    ..signer(2)
+                },
+            ],
+        ] {
+            let e = KeylogEntry {
+                kind: "guardian-rotation".into(),
+                guardian_signers: Some(signers),
+                ..entry()
+            };
+            assert_eq!(roundtrip(&e).unwrap_err(), BAD_ENTRY);
+        }
+    }
+
+    #[test]
+    fn guardian_fields_require_exact_record_shapes() {
+        let id = |n| Value::Str(log_id(n));
+        let first = c_record("map@1", [("person", id(1)), ("keylog", id(99))]).unwrap();
+        for bad in [
+            id(2),
+            c_record("map@1", [("person", id(2))]).unwrap(),
+            c_record(
+                "map@1",
+                [
+                    ("person", id(2)),
+                    ("keylog", id(98)),
+                    ("extra", Value::Null),
+                ],
+            )
+            .unwrap(),
+        ] {
+            assert_eq!(
+                guardian_signers(&Value::List(vec![first.clone(), bad])).unwrap_err(),
+                BAD_ENTRY
+            );
+        }
+        let extra = c_record(
+            "map@1",
+            [
+                ("threshold", Value::Int(2)),
+                ("members", Value::List(vec![id(1), id(2)])),
+                ("extra", Value::Null),
+            ],
+        )
+        .unwrap();
+        assert_eq!(guardians(&extra).unwrap_err(), BAD_ENTRY);
     }
 
     #[test]

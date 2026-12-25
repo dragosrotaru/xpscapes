@@ -28,7 +28,10 @@ Makes your identity. Its ID is the hash of the first entry of your key log, so i
   --show              Print the identity that this computer holds.
 
 Each device key signs the first entry once. A hardware key asks for its PIN and a touch. The tool never sees a
-key or a PIN, and the private folder ($XPSCAPES_HOME, or .xpscapes in your home folder) holds neither.`
+key or a PIN, and the private folder ($XPSCAPES_HOME, or .xpscapes in your home folder) holds neither.
+
+Note on social guardians: guardians who agree can replace every key in your identity at once. The only defense
+is your own recovery key used in time, which freezes the account on a fork.`
 
 const MAX_LABEL = 100
 

@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { compareUtf8 } from '@xpscapes/protocol/canonical'
-import { verifyLog, type LogState, type Signed } from '@xpscapes/protocol/keylog'
+import { type LogState, type Signed } from '@xpscapes/protocol/keylog'
 import { recordId } from '@xpscapes/protocol/record'
 import { decodeResolve, decodeRotation, type PolicyResolve, type PolicyRotation } from '@xpscapes/protocol/rotation'
 import {
@@ -328,7 +328,7 @@ export class FederationService {
 
     const verifiedLogs = new Map<string, { readonly state: LogState; readonly wire: WireSignedEntry[] }>()
     for (const signedLog of evidence.logs) {
-      const checked = await verifyLog(signedLog)
+      const checked = await this.identities.verifyOffered(signedLog)
       if (checked.status !== 'valid') continue
       verifiedLogs.set(checked.state.person, {
         state: checked.state,
@@ -528,7 +528,7 @@ export class FederationService {
     } catch {
       throw new HttpError(502, `Peer ${cleanPeer} returned malformed JSON for owners of ${cleanRepo}.`)
     }
-    const { files, verified } = await ownerFiles(cleanRepo, target, body)
+    const { files, verified } = await ownerFiles(cleanRepo, target, body, (log) => this.identities.verifyOffered(log))
     for (const file of files) {
       const result = await this.owners.registerOwnersRecord(cleanRepo, file)
       // A held record returns 200 without processing the logs. An owner who joined in an earlier

@@ -1222,7 +1222,8 @@ pub use crate::keylog::{
     VerifiedKeylogEntry, VerifyLogOptions,
 };
 pub use crate::keylog_form::{
-    decode_keylog_entry, encode_keylog_entry, Anchor, AttestationItem, KeylogEntry,
+    decode_keylog_entry, encode_keylog_entry, Anchor, AttestationItem, GuardianSigner, Guardians,
+    KeylogEntry,
 };
 
 /// Signer authorization check matching `keylog.ts` `signerAt`.
@@ -1345,7 +1346,7 @@ fn prefix_log(state: &LogState, len: usize) -> LogState {
     LogState {
         person: state.person.clone(),
         head,
-        ever_had_guardians: false, // no guardian entries in this format
+        ever_had_guardians: crate::keylog::guardian_history(&entries),
         attested_devices: retain(&state.attested_devices),
         unrecognized_attestations: retain(&state.unrecognized_attestations),
         entries,
@@ -1365,6 +1366,26 @@ fn check_copy(state: &LogState) -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+const FREEZE_EXIT: &str =
+    "To recover from a freeze, create a new key log and move the owners' policy to it.";
+
+/// Report the actual entries at the split, even when a copy has a newer
+/// head. An offer that splits later can share the held entry at this index.
+fn guardian_fork_ids<'a>(
+    at: usize,
+    held: Option<&'a LogState>,
+    copies: impl Iterator<Item = &'a LogState>,
+) -> Option<String> {
+    let mut guardian = false;
+    let mut ids = BTreeSet::new();
+    for copy in held.into_iter().chain(copies) {
+        let row = &copy.entries[at];
+        guardian |= row.entry.kind == "guardian-rotation" || row.entry.guardians.is_some();
+        ids.insert(row.id.as_str());
+    }
+    guardian.then(|| ids.into_iter().collect::<Vec<_>>().join(", "))
 }
 
 /// Pure-Rust implementation of `keylog.ts` `mergeLogs` (first-seen trusted logs win on fork).
@@ -1488,18 +1509,28 @@ pub fn merge_logs(
                     .min()
                     .unwrap();
                 let sources = sources_of(&conflicts);
-                forked.push(ForkedLog {
-                    person: person.clone(),
-                    at,
-                    kept: true,
-                    reason: format!(
+                let reason = if let Some(ids) =
+                    guardian_fork_ids(at, Some(mine), conflicts.iter().map(|copy| &copy.state))
+                {
+                    format!(
+                        "Key log frozen for {display_name} ({person}): conflicting entries {ids} at entry {at} from {}. You hold a copy of the key log of {display_name} ({} entries, head {}). You keep your copy; you need not do anything. If you own a project with this person, tell its owners: a recovery key leaked, a guardian rotation conflicted with a rotation, or the person made two logs. {FREEZE_EXIT}",
+                        sources.join(", "), mine.entries.len(), mine.head
+                    )
+                } else {
+                    format!(
                         "You hold a copy of the key log of {} ({} entries, head {}). Another copy from {} differs from entry {}. You keep your copy; you need not do anything. If you own a project with this person, tell its owners: a recovery key leaked, or the person made two logs.",
                         display_name,
                         mine.entries.len(),
                         mine.head,
                         sources.join(", "),
                         at
-                    ),
+                    )
+                };
+                forked.push(ForkedLog {
+                    person: person.clone(),
+                    at,
+                    kept: true,
+                    reason,
                     sources,
                 });
             }
@@ -1518,17 +1549,27 @@ pub fn merge_logs(
                         differ_idxs.into_iter().map(|i| ahead[i]).collect();
                     let sources = sources_of(&differ_items);
                     logs.insert(person.clone(), prefix_log(&ahead[longest_idx].state, at));
-                    forked.push(ForkedLog {
-                        person,
-                        at,
-                        kept: true,
-                        reason: format!(
+                    let reason = if let Some(ids) =
+                        guardian_fork_ids(at, None, differ_items.iter().map(|copy| &copy.state))
+                    {
+                        format!(
+                            "Key log frozen for {display_name} ({person}): conflicting entries {ids} at entry {at} ({}). You keep entries 0 to {}. {FREEZE_EXIT}",
+                            sources.join(", "), at - 1
+                        )
+                    } else {
+                        format!(
                             "You got two newer copies of the key log of {} that differ from entry {} ({}). You keep entries 0 to {}.",
                             display_name,
                             at,
                             sources.join(", "),
                             at - 1
-                        ),
+                        )
+                    };
+                    forked.push(ForkedLog {
+                        person,
+                        at,
+                        kept: true,
+                        reason,
                         sources,
                     });
                 }
@@ -1553,17 +1594,27 @@ pub fn merge_logs(
                     }
                 }
                 let sources = sources_of(&differ_items);
-                forked.push(ForkedLog {
-                    person: person.clone(),
-                    at,
-                    kept: false,
-                    reason: format!(
+                let reason = if let Some(ids) =
+                    guardian_fork_ids(at, None, differ_items.iter().map(|copy| &copy.state))
+                {
+                    format!(
+                        "Key log frozen for {display_name} ({person}): conflicting entries {ids} at entry {at}: {}. {FREEZE_EXIT}",
+                        heads.join(", ")
+                    )
+                } else {
+                    format!(
                         "You got two copies of the key log of {} that differ from entry {}: {}. Remove the owners file that does not belong (xpscapes doctor lists it), or ask the person for the head of their log on a channel that you trust and add it: xpscapes contact add {} --node <address> --name <name>.",
                         display_name,
                         at,
                         heads.join(", "),
                         person
-                    ),
+                    )
+                };
+                forked.push(ForkedLog {
+                    person,
+                    at,
+                    kept: false,
+                    reason,
                     sources,
                 });
             }
@@ -2320,8 +2371,9 @@ mod history_tests {
     use super::*;
     use crate::rotation::Cut;
 
-    #[test]
-    fn retained_prefix_excludes_attestation_from_discarded_entries() {
+    // The merge function receives verified states. These fixtures model
+    // the identities, entry IDs and device history seen at that boundary.
+    fn two_entry_log() -> LogState {
         let entry = |seq: i64, name: &str| VerifiedKeylogEntry {
             id: keylog_id(name.as_bytes()),
             entry: KeylogEntry {
@@ -2337,6 +2389,8 @@ mod history_tests {
                 next: vec![format!("sha384:{}", "0".repeat(96))],
                 next_threshold: None,
                 next_required_suites: None,
+                guardians: None,
+                guardian_signers: None,
                 attestations: None,
                 anchors: None,
                 reveals: (seq > 0).then(|| vec!["recovery".into()]),
@@ -2344,14 +2398,19 @@ mod history_tests {
                 suites: vec!["example".into()],
             },
         };
-        let state = LogState {
+        LogState {
             person: keylog_id(b"before"),
             head: keylog_id(b"after"),
             entries: vec![entry(0, "before"), entry(1, "after")],
             ever_had_guardians: false,
             attested_devices: BTreeSet::from(["after".into()]),
             unrecognized_attestations: BTreeSet::from(["before".into()]),
-        };
+        }
+    }
+
+    #[test]
+    fn retained_prefix_excludes_attestation_from_discarded_entries() {
+        let state = two_entry_log();
         let kept = prefix_log(&state, 1);
         assert_eq!(kept.head, state.person);
         assert!(kept.attested_devices.is_empty());
@@ -2359,6 +2418,148 @@ mod history_tests {
             kept.unrecognized_attestations,
             state.unrecognized_attestations
         );
+    }
+
+    fn roster() -> Guardians {
+        let mut members = vec![keylog_id(b"first guardian"), keylog_id(b"second guardian")];
+        members.sort();
+        Guardians {
+            threshold: 2,
+            members,
+        }
+    }
+
+    fn rival_rotations() -> (LogState, LogState) {
+        let mut owner = two_entry_log();
+        owner.entries[0].entry.guardians = Some(roster());
+        owner.ever_had_guardians = true;
+        let mut recovery = owner.clone();
+        recovery.head = keylog_id(b"recovery");
+        recovery.entries[1].id = recovery.head.clone();
+        let entry = &mut recovery.entries[1].entry;
+        entry.kind = "guardian-rotation".into();
+        entry.reveals = None;
+        entry.guardian_signers = Some(
+            roster()
+                .members
+                .into_iter()
+                .map(|person| GuardianSigner {
+                    keylog: person.clone(),
+                    person,
+                })
+                .collect(),
+        );
+        (owner, recovery)
+    }
+
+    fn merge_copies(held: Option<&LogState>, offers: &[&LogState]) -> MergeLogsResult {
+        let trusted = held
+            .into_iter()
+            .map(|state| (state.person.clone(), state.clone()))
+            .collect();
+        let copies = offers
+            .iter()
+            .map(|state| OfferedLog {
+                source: "relay".into(),
+                state: (*state).clone(),
+            })
+            .collect::<Vec<_>>();
+        let names = BTreeMap::from([(offers[0].person.clone(), "Jane".into())]);
+        merge_logs(&trusted, &copies, &names).unwrap()
+    }
+
+    #[test]
+    fn guardian_history_only_survives_a_split_if_it_appears_in_the_prefix() {
+        let mut log = two_entry_log();
+        log.entries[1].entry.guardians = Some(roster());
+        log.ever_had_guardians = true;
+        assert!(!prefix_log(&log, 1).ever_had_guardians);
+        assert!(prefix_log(&log, 2).ever_had_guardians);
+        let (_, mut recovered) = rival_rotations();
+        // Isolate the second predicate from the cached whole-log flag.
+        recovered.entries[0].entry.guardians = None;
+        recovered.ever_had_guardians = false;
+        assert!(prefix_log(&recovered, 2).ever_had_guardians);
+    }
+
+    #[test]
+    fn guardian_recovery_alone_advances_but_rival_rotations_keep_only_the_prefix() {
+        let (owner, recovery) = rival_rotations();
+        let prefix = prefix_log(&owner, 1);
+        let single = merge_copies(Some(&prefix), &[&recovery]);
+        assert_eq!(single.logs[&owner.person].head, recovery.head);
+        assert!(single.forked.is_empty());
+
+        for held in [None, Some(&prefix)] {
+            let result = merge_copies(held, &[&owner, &recovery]);
+            let reverse = merge_copies(held, &[&recovery, &owner]);
+            assert_eq!(result.forked, reverse.forked);
+            assert_eq!(result.forked.len(), 1);
+            let report = &result.forked[0];
+            assert_eq!(report.at, 1);
+            assert_eq!(report.kept, held.is_some());
+            let mut split_ids = [owner.head.as_str(), recovery.head.as_str()];
+            split_ids.sort();
+            let action = if held.is_some() {
+                " (relay). You keep entries 0 to 0.".to_owned()
+            } else {
+                format!(
+                    ": head {} from relay, head {} from relay.",
+                    split_ids[0], split_ids[1]
+                )
+            };
+            assert_eq!(report.reason, format!(
+                "Key log frozen for Jane ({}): conflicting entries {} at entry 1{action} {FREEZE_EXIT}",
+                owner.person, split_ids.join(", ")
+            ));
+            if let Some(prior) = held {
+                let kept = &result.logs[&owner.person];
+                assert_eq!(kept.head, prior.head);
+                assert!(kept.ever_had_guardians);
+                assert!(kept.attested_devices.is_empty());
+            } else {
+                assert!(result.logs.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn either_trusted_rotation_survives_a_later_conflicting_copy() {
+        let (owner, recovery) = rival_rotations();
+        for (held, other) in [(&owner, &recovery), (&recovery, &owner)] {
+            let result = merge_copies(Some(held), &[other]);
+            assert_eq!(result.logs[&owner.person].head, held.head);
+            let conflict = &result.forked[0];
+            assert!(conflict.kept);
+            let mut split_ids = [held.head.as_str(), other.head.as_str()];
+            split_ids.sort();
+            assert_eq!(conflict.reason, format!(
+                "Key log frozen for Jane ({}): conflicting entries {} at entry 1 from relay. You hold a copy of the key log of Jane (2 entries, head {}). You keep your copy; you need not do anything. If you own a project with this person, tell its owners: a recovery key leaked, a guardian rotation conflicted with a rotation, or the person made two logs. {FREEZE_EXIT}",
+                owner.person, split_ids.join(", "), held.head
+            ));
+        }
+    }
+
+    #[test]
+    fn guardian_report_names_distinct_rivals_at_the_first_difference() {
+        let (owner, recovery) = rival_rotations();
+        let ids = guardian_fork_ids(1, Some(&owner), [&owner, &recovery, &recovery].into_iter());
+        let mut split_ids = [owner.head.as_str(), recovery.head.as_str()];
+        split_ids.sort();
+        assert_eq!(ids.unwrap(), split_ids.join(", "));
+        // A prior nomination does not make two ordinary rotations a guardian split.
+        let mut other = owner.clone();
+        other.head = keylog_id(b"other owner rotation");
+        other.entries[1].id = other.head.clone();
+        let conflict = merge_copies(Some(&owner), &[&other]);
+        assert!(!conflict.forked[0].reason.contains(FREEZE_EXIT));
+        // A roster at the split triggers the diagnostic even if both
+        // entries use the owner's recovery keys.
+        other.entries[1].entry.guardians = Some(roster());
+        for (held, offered) in [(&owner, &other), (&other, &owner)] {
+            let conflict = merge_copies(Some(held), &[offered]);
+            assert!(conflict.forked[0].reason.contains(FREEZE_EXIT));
+        }
     }
 
     #[test]

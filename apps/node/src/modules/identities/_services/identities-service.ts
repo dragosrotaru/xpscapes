@@ -1,4 +1,7 @@
-import { compareLogs, verifyLog, type LogState } from '@xpscapes/protocol/keylog'
+import { compareLogs, type LogResult, type LogState, type Signed } from '@xpscapes/protocol/keylog'
+import { latestRecovery } from '../_domain/guardian-hold.ts'
+import { verifyWithLocalGuardians } from '../_domain/guardian-logs.ts'
+import { GuardianPublication } from './guardian-publication.ts'
 import { HttpError } from '../../../lib/http.ts'
 import {
   hasHardwareSuite,
@@ -14,26 +17,55 @@ import type { IdentitiesRepo, StoredForkedEvidence } from '../_repo/identities-r
 
 export class IdentitiesService {
   private readonly repo: IdentitiesRepo
+  private readonly publication: GuardianPublication
   private readonly requireHardware: boolean
   private readonly onUpdated?: (person: string) => void | Promise<void>
 
   constructor(options: {
     repo: IdentitiesRepo
     requireHardware: boolean
+    guardianHoldHours?: number
     onUpdated?: (person: string) => void | Promise<void>
   }) {
     this.repo = options.repo
+    this.publication = new GuardianPublication(options.repo, options.guardianHoldHours)
     this.requireHardware = options.requireHardware
     this.onUpdated = options.onUpdated
+  }
+
+  guardianNotice(person: string) {
+    return this.publication.notice(person)
+  }
+
+  private verify(signed: readonly Signed[]) {
+    return verifyWithLocalGuardians(signed, (person) => this.repo.get(person))
+  }
+
+  /** Evidence bundled with another request may rely on an already published recovery.
+   * New recoveries must first complete the node's identity registration path.
+   */
+  async verifyOffered(signed: readonly Signed[]): Promise<LogResult> {
+    const checked = await this.verify(signed)
+    if (checked.status !== 'valid') return checked
+    const at = latestRecovery(checked.state, 0)
+    if (at < 0) return checked
+    const current = await this.verifyStored(checked.state.person)
+    if (current?.state.entries[at]?.id !== checked.state.entries[at]!.id) {
+      return { status: 'cannot-verify', at, reason: 'Register the guardian recovery on this node before using it.' }
+    }
+    return checked
   }
 
   async verifyStored(person: string): Promise<{ record: StoredIdentity; state: LogState } | null> {
     const record = this.repo.get(person)
     if (!record) return null
     const { signed } = parseWireLog(record.log)
-    const checked = await verifyLog(signed)
+    const checked = await this.verify(signed)
     if (checked.status !== 'valid') {
       throw new HttpError(500, `Stored key log for ${person} failed verification: ${checked.reason}`)
+    }
+    if (checked.state.person !== person || checked.state.head !== record.head) {
+      throw new HttpError(500, 'Stored identity does not match its signed history.')
     }
     return { record, state: checked.state }
   }
@@ -59,7 +91,7 @@ export class IdentitiesService {
     const rawVaultKeyBinding = bodyObj.vaultKeyBinding
 
     const { wire, signed } = parseWireLog(rawLog)
-    const verified = await verifyLog(signed)
+    const verified = await this.verify(signed)
     if (verified.status !== 'valid') {
       throw new HttpError(400, `Invalid key log at entry ${verified.at}: ${verified.reason}`)
     }
@@ -95,7 +127,7 @@ export class IdentitiesService {
           vaultPublicKey: verifiedBinding.vaultPublicKey,
           vaultKeyBinding: verifiedBinding.vaultKeyBinding,
         }
-        this.repo.save(updatedWithCard)
+        this.publication.publish(nextState, updatedWithCard, existing, nextState.entries.length)
         return { status: 200, identity: updatedWithCard }
       }
       if (relation === 'behind') {
@@ -125,7 +157,7 @@ export class IdentitiesService {
           }
         : {}),
     }
-    this.repo.save(identity)
+    this.publication.publish(nextState, identity, existing, existing?.state.entries.length ?? 0)
     await this.onUpdated?.(identity.person)
     return { status: existing ? 200 : 201, identity }
   }
@@ -156,6 +188,19 @@ export class IdentitiesService {
       recordedAt: new Date().toISOString(),
       log: wire,
     }
+    const recovery = latestRecovery(conflicting, at)
+    const trustedRecovery = latestRecovery(trusted, at)
+    if (at < Math.min(trusted.entries.length, conflicting.entries.length) && (recovery >= 0 || trustedRecovery >= 0)) {
+      const current = this.repo.get(trusted.person)
+      if (current?.head === trusted.head) {
+        this.publication.recordConflict(
+          trusted.person,
+          current.log.slice(0, Math.max(at, trustedRecovery) + 1),
+          wire.slice(0, Math.max(at, recovery) + 1),
+          at,
+        )
+      }
+    }
     this.repo.saveEvidence(evidence)
     return evidence
   }
@@ -170,6 +215,13 @@ export class IdentitiesService {
     wire: readonly WireSignedEntry[],
     options: { allowNew?: boolean; skipHardwareCheck?: boolean } = {},
   ): Promise<{ changed: boolean; identity: StoredIdentity | null }> {
+    if (latestRecovery(state, 0) >= 0) {
+      const checked = await this.verify(parseWireLog(wire).signed)
+      if (checked.status !== 'valid' || checked.state.head !== state.head || checked.state.person !== state.person) {
+        throw new HttpError(400, 'Cannot verify the imported recovery with local guardian histories.')
+      }
+      state = checked.state
+    }
     const existing = await this.verifyStored(state.person)
     if (!existing) {
       if (!options.allowNew) return { changed: false, identity: null }
@@ -189,12 +241,13 @@ export class IdentitiesService {
         suites: [...head.entry.suites],
         log: wire,
       }
-      this.repo.save(identity)
+      this.publication.publish(state, identity, null, 0)
       await this.onUpdated?.(identity.person)
       return { changed: true, identity }
     }
     const relation = compareLogs(state, existing.state)
     if (relation !== 'ahead') {
+      if (relation === 'conflict') this.recordForkedEvidence(existing.state, state, wire, 'advance-if-ahead')
       return { changed: false, identity: existing.record }
     }
     if (this.requireHardware && !options.skipHardwareCheck && !hasHardwareSuite(state)) {
@@ -205,7 +258,7 @@ export class IdentitiesService {
     }
     const head = state.entries.at(-1)!
     const updated: StoredIdentity = {
-      ...existing.record,
+      person: state.person,
       head: state.head,
       seq: head.entry.seq,
       updatedAt: new Date().toISOString(),
@@ -213,7 +266,7 @@ export class IdentitiesService {
       suites: [...head.entry.suites],
       log: wire,
     }
-    this.repo.save(updated)
+    this.publication.publish(state, updated, existing, existing.state.entries.length)
     await this.onUpdated?.(updated.person)
     return { changed: true, identity: updated }
   }
@@ -259,7 +312,7 @@ export class IdentitiesService {
       throw new HttpError(404, `No stored key-log evidence for ${person} with head ${expectedHead}.`)
     }
     const { wire, signed } = parseWireLog(evidence.log)
-    const verified = await verifyLog(signed)
+    const verified = await this.verify(signed)
     if (verified.status !== 'valid') {
       throw new HttpError(400, `Stored evidence log failed verification: ${verified.reason}`)
     }
@@ -285,7 +338,7 @@ export class IdentitiesService {
       suites: [...head.entry.suites],
       log: wire,
     }
-    this.repo.save(replacement)
+    this.publication.publish(verified.state, replacement, existing, firstDifferingEntry, true)
     await this.onUpdated?.(replacement.person)
     return {
       person,

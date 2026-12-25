@@ -18,7 +18,12 @@ function invalid(): never {
 }
 
 /** Prepare the entire reply before registering anything. Only signed evidence travels between nodes. */
-export async function ownerFiles(repo: string, target: RepoBranchTarget, body: unknown) {
+export async function ownerFiles(
+  repo: string,
+  target: RepoBranchTarget,
+  body: unknown,
+  verify: typeof verifyLog = verifyLog,
+) {
   if (!target.policy) invalid()
   if (!body || typeof body !== 'object' || Array.isArray(body)) invalid()
   const answer = body as Record<string, unknown>
@@ -59,7 +64,7 @@ export async function ownerFiles(repo: string, target: RepoBranchTarget, body: u
   const offered = new Map<string, { wire: WireSignedEntry[]; anchors: Map<string, string> }>()
   for (const raw of logs) {
     const { wire, signed } = parseWireLog(raw)
-    const checked = await verifyLog(signed)
+    const checked = await verify(signed)
     if (checked.status !== 'valid' || offered.has(checked.state.person)) invalid()
     const anchors = new Map(anchorItems(checked.state).map(({ id, slot }) => [id, slot]))
     verified.set(wire, checked.state)

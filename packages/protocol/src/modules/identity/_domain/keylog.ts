@@ -33,6 +33,15 @@ import { isHardwareSuite, isPasskeySuite, suiteInfo, suiteStrength, suiteTypeOf 
 
 export const KEYLOG_VERSION = 2
 export const KEYLOG_NAMESPACE = 'xpscapes-keylog@1'
+export const GUARDIAN_RECOVERY_NAMESPACE = 'xpscapes-guardian-recover@1'
+
+/** One pinned guardian signer: the guardian's key log ID and the entry ID pinned at signing time. */
+export type GuardianSigner = {
+  /** Key log ID (`keylog1:<64 lowercase hex>`). */
+  person: string
+  /** Pinned entry ID (`keylog1:<64 lowercase hex>`) in that guardian's verified key log. */
+  keylog: string
+}
 
 /** One hardware maker attestation item attached to an added `attestedCapable` device key. */
 export type AttestationItem = {
@@ -45,15 +54,28 @@ export type AttestationItem = {
 /** One approval: the ID of a record and its slot, the place that the record takes (see `rotation.ts`). */
 export type Anchor = { id: string; slot: string }
 
+/** Optional social guardian recovery set on a `v: 2` key log entry. */
+export type Guardians = {
+  /** Safe integer `2 <= threshold <= members.length`. */
+  threshold: number
+  /** Key log IDs (`keylog1:...`), `2 <= members.length <= MAX_ENTRY_GUARDIANS`, strictly ascending UTF-8. */
+  members: string[]
+}
+
+/** Plain-English consent notice to display whenever guardians are configured. */
+export const GUARDIAN_CONSENT_WARNING =
+  'Guardians who agree can replace every key in your identity at once. ' +
+  'The only defense is your own recovery key used in time, which freezes the account on a fork.'
+
 export type Entry = {
   v: 2
-  kind: 'inception' | 'rotation'
+  kind: 'inception' | 'rotation' | 'guardian-rotation'
   seq: number
   /** The ID of the entry before. None for the first one. */
   previous: string | null
   /** The device keys after this entry, as `.pub` lines with no comment, strictly ascending UTF-8. */
   devices: string[]
-  /** `sha384:` and the hash of each next rotation key blob, strictly ascending UTF-8. */
+  /** `sha384:` and the hash of each next rotation key blob, strictly ascending UTF-8. May be empty only when `guardians` is set. */
   next: string[]
   /** For a rotation that removes devices: the statements of those devices that the person keeps, strictly ascending UTF-8. */
   retain: string[]
@@ -61,6 +83,10 @@ export type Entry = {
   suites: string[]
   /** For a rotation: the revealed rotation keys that the entry before committed to, strictly ascending UTF-8. */
   reveals?: string[]
+  /** Optional social guardian set for the next guardian rotation. */
+  guardians?: Guardians
+  /** For a guardian-rotation: pinned guardian signers `{ person, keylog }`, strictly ascending UTF-8 by `person`. */
+  guardianSigners?: GuardianSigner[]
   /** Optional multi-reveal threshold: safe integer `2 <= nextThreshold <= next.length`. Omitted when 1 or `next.length < 2`. */
   nextThreshold?: number
   /** Optional required recovery suites for the next rotation, strictly ascending UTF-8. Omitted when empty. */
@@ -84,6 +110,8 @@ export const MAX_ENTRY_BYTES = 65536
 export const MAX_ENTRY_DEVICES = 16
 /** One entry names at most this number of next rotation keys. */
 export const MAX_ENTRY_NEXT = 16
+/** One entry names at most this number of social guardians. */
+export const MAX_ENTRY_GUARDIANS = 16
 /** One entry names at most this number of suites. */
 export const MAX_ENTRY_SUITES = 6
 /** One entry has at most this number of signatures (pre-decode DoS cap). */
@@ -109,6 +137,8 @@ const BASE_KEYS: readonly string[] = ['v', 'kind', 'seq', 'previous', 'devices',
 const ALLOWED_KEYS = new Set([
   ...BASE_KEYS,
   'reveals',
+  'guardians',
+  'guardianSigners',
   'nextThreshold',
   'nextRequiredSuites',
   'attestations',
@@ -122,6 +152,11 @@ export type Signed = { bytes: Uint8Array; signatures: string[] }
 export type VerifyLogOptions = {
   /** Allowed WebAuthn RP IDs. Defaults to `[]` (fail-closed). */
   readonly allowedWebAuthnRpIds?: readonly string[]
+  /**
+   * Optional offline verified logs for guardian key log IDs.
+   * Required when verifying a `guardian-rotation` entry; missing or incomplete entries fail closed with `cannot-verify`.
+   */
+  readonly guardianLogs?: ReadonlyMap<string, LogState>
   /**
    * Optional offline hardware attestation verifier hook.
    * When omitted, any entry carrying `attestations` returns `cannot-verify` (fail-closed).
@@ -147,11 +182,30 @@ export type LogState = {
 export type LogResult =
   | { status: 'valid'; state: LogState }
   | { status: 'invalid'; at: number; reason: string }
-  | { status: 'cannot-verify'; at: number; reason: string }
+  | {
+      status: 'cannot-verify'
+      at: number
+      reason: string
+      /** The guardians whose key log, or whose pinned entry, this reader does not have. */
+      missingGuardians?: readonly string[]
+    }
 
-/** True iff the log state has guardian history on any entry `0..head`. */
+/**
+ * True iff an entry `0..head` of the log names guardians or is a guardian recovery. It reads the entries, never only
+ * the flag `everHadGuardians`, so a state that a caller built without the flag cannot hide its guardians.
+ */
 export function hasGuardianHistory(state: LogState): boolean {
-  return state.everHadGuardians === true
+  return (
+    state.everHadGuardians === true ||
+    state.entries.some(({ entry }) => entry.guardians !== undefined || entry.kind === 'guardian-rotation')
+  )
+}
+
+/** The keys with items for two or more persons (one device key, one person). */
+function sharedKeysOf(items: readonly { person: string; key: string }[]): Set<string> {
+  const persons = new Map<string, Set<string>>()
+  for (const { person, key } of items) persons.set(key, (persons.get(key) ?? new Set()).add(person))
+  return new Set([...persons].filter(([, who]) => who.size > 1).map(([key]) => key))
 }
 
 /** True iff `key` is an `attestedCapable` hardware device with verified attestation in `state` (`custodyTier === 3`). */
@@ -183,6 +237,15 @@ export function encodeEntry(entry: Entry): Uint8Array {
     suites: entry.suites,
   }
   if (entry.reveals !== undefined) record.reveals = entry.reveals
+  if (entry.guardians !== undefined) {
+    record.guardians = { threshold: entry.guardians.threshold, members: entry.guardians.members }
+  }
+  if (entry.guardianSigners !== undefined) {
+    record.guardianSigners = entry.guardianSigners.map((signer) => ({
+      person: signer.person,
+      keylog: signer.keylog,
+    }))
+  }
   if (entry.nextThreshold !== undefined) record.nextThreshold = entry.nextThreshold
   if (entry.nextRequiredSuites !== undefined) record.nextRequiredSuites = entry.nextRequiredSuites
   if (entry.attestations !== undefined) {
@@ -247,6 +310,37 @@ function attestationList(value: unknown): boolean {
   return ascending((value as AttestationItem[]).map((item) => item.key))
 }
 
+function guardianSet(value: unknown): boolean {
+  if (!isRecord(value) || Object.keys(value).length !== 2) return false
+  if (!Object.hasOwn(value, 'threshold') || !Object.hasOwn(value, 'members')) return false
+  const { threshold, members } = value
+  if (
+    !strings(members) ||
+    members.length < 2 ||
+    members.length > MAX_ENTRY_GUARDIANS ||
+    !members.every((id) => KEYLOG_ID.test(id)) ||
+    !ascending(members)
+  )
+    return false
+  return (
+    typeof threshold === 'number' && Number.isSafeInteger(threshold) && threshold >= 2 && threshold <= members.length
+  )
+}
+
+function guardianSignerList(value: unknown): boolean {
+  if (!Array.isArray(value) || value.length < 2 || value.length > MAX_ENTRY_GUARDIANS) return false
+  const people: string[] = []
+  for (const item of value as unknown[]) {
+    if (!isRecord(item) || Object.keys(item).length !== 2) return false
+    if (!Object.hasOwn(item, 'person') || !Object.hasOwn(item, 'keylog')) return false
+    const { person, keylog } = item
+    if (typeof person !== 'string' || !KEYLOG_ID.test(person)) return false
+    if (typeof keylog !== 'string' || !KEYLOG_ID.test(keylog)) return false
+    people.push(person)
+  }
+  return ascending(people)
+}
+
 function decodeEntry(bytes: Uint8Array): Entry {
   const raw = decodeRecord(bytes)
   if (!isRecord(raw)) throw new Error(FORM_ERROR)
@@ -260,7 +354,7 @@ function decodeEntry(bytes: Uint8Array): Entry {
   const entry = raw as unknown as Entry
   if (
     entry.v !== KEYLOG_VERSION ||
-    (entry.kind !== 'inception' && entry.kind !== 'rotation') ||
+    (entry.kind !== 'inception' && entry.kind !== 'rotation' && entry.kind !== 'guardian-rotation') ||
     !Number.isSafeInteger(entry.seq) ||
     (entry.previous !== null && (typeof entry.previous !== 'string' || !KEYLOG_ID.test(entry.previous))) ||
     !strings(entry.devices) ||
@@ -284,6 +378,8 @@ function decodeEntry(bytes: Uint8Array): Entry {
     )
       throw new Error(FORM_ERROR)
   }
+  if (entry.guardians !== undefined && !guardianSet(entry.guardians)) throw new Error(FORM_ERROR)
+  if (entry.guardianSigners !== undefined && !guardianSignerList(entry.guardianSigners)) throw new Error(FORM_ERROR)
   if (entry.nextThreshold !== undefined) {
     if (
       entry.next.length < 2 ||
@@ -315,9 +411,9 @@ function decodeEntry(bytes: Uint8Array): Entry {
 }
 
 /** A signature of a human act: a hardware key must show a touch and a PIN. */
-function human(key: Uint8Array, allowedWebAuthnRpIds: readonly string[]): Policy {
+function human(key: Uint8Array, allowedWebAuthnRpIds: readonly string[], namespace = KEYLOG_NAMESPACE): Policy {
   return {
-    namespace: KEYLOG_NAMESPACE,
+    namespace,
     key,
     application: XPSCAPES_APPLICATION,
     present: true,
@@ -354,6 +450,7 @@ export async function verifyLog(log: readonly Signed[], options?: VerifyLogOptio
   const attestedDevices = new Set<string>()
   const unrecognizedAttestations = new Set<string>()
   let everHadHardware = false
+  let everHadGuardians = false
   for (let at = 0; at < log.length; at++) {
     const { bytes, signatures } = log[at]!
     const invalid = (reason: string): LogResult => ({ status: 'invalid', at, reason })
@@ -384,14 +481,24 @@ export async function verifyLog(log: readonly Signed[], options?: VerifyLogOptio
         entry.kind !== 'inception' ||
         entry.previous !== null ||
         entry.reveals !== undefined ||
+        entry.guardianSigners !== undefined ||
         entry.retain.length > 0
       )
         return invalid('The first entry must be an inception with nothing before it.')
-    } else if (entry.kind !== 'rotation' || entry.previous !== before.id || entry.reveals === undefined) {
+    } else if (entry.kind === 'rotation') {
+      if (entry.previous !== before.id || entry.reveals === undefined || entry.guardianSigners !== undefined)
+        return invalid('A later entry must be a rotation that names the entry before it.')
+    } else if (entry.kind === 'guardian-rotation') {
+      if (entry.previous !== before.id || entry.reveals !== undefined || entry.guardianSigners === undefined)
+        return invalid('A guardian rotation must name the entry before it and list guardianSigners without reveals.')
+      if (entry.anchors !== undefined) return invalid('A guardian rotation cannot anchor records.')
+    } else {
       return invalid('A later entry must be a rotation that names the entry before it.')
     }
-    // (5) Required non-empty lists.
-    if (!entry.devices.length || !entry.next.length || !entry.suites.length)
+    if (before && entry.guardians !== undefined && entry.guardians.members.includes(entries[0]!.id))
+      return invalid('A person cannot name themselves as a guardian.')
+    // (5) Required non-empty lists. `next: []` is allowed only when `guardians` is set.
+    if (!entry.devices.length || (!entry.next.length && entry.guardians === undefined) || !entry.suites.length)
       return invalid('An entry needs device keys, next rotation keys and suites.')
     // (6) List length limits.
     if (entry.devices.length > MAX_ENTRY_DEVICES) return invalid('An entry names more than 16 device keys.')
@@ -437,10 +544,10 @@ export async function verifyLog(log: readonly Signed[], options?: VerifyLogOptio
     }
     // (9) & (10) Authority validation and device/recovery lifetime separation.
     const revealBlobs = new Map<string, Uint8Array>()
-    let signers: string[]
+    let signers: string[] = []
     if (!before) {
       signers = entry.devices
-    } else {
+    } else if (entry.kind === 'rotation') {
       const reveals = entry.reveals!
       for (const r of reveals) {
         let line: string
@@ -474,6 +581,23 @@ export async function verifyLog(log: readonly Signed[], options?: VerifyLogOptio
         if (rotated.has(key)) return invalid('A key that rotated the log cannot be a device key.')
       }
       signers = [...reveals, ...added]
+    } else {
+      const guardianSetBefore = before.entry.guardians
+      if (!guardianSetBefore) return invalid('A guardian rotation needs a guardian set in the entry before.')
+      const guardianSigners = entry.guardianSigners!
+      for (const signer of guardianSigners) {
+        if (!guardianSetBefore.members.includes(signer.person))
+          return invalid(`The guardian ${signer.person} is not a member of the guardian set.`)
+      }
+      if (guardianSigners.length < guardianSetBefore.threshold)
+        return invalid(
+          `The guardian rotation has ${guardianSigners.length} of ${guardianSetBefore.threshold} required guardians.`,
+        )
+      for (const key of named) {
+        if (rotated.has(key)) return invalid('A key that rotated the log cannot be a device key.')
+      }
+      // The keys of the key-log namespace (13a): each added device. The guardians sign later (13b).
+      signers = added
     }
     // (11) No duplicate anchor across entries.
     for (const item of entry.anchors ?? []) {
@@ -483,20 +607,35 @@ export async function verifyLog(log: readonly Signed[], options?: VerifyLogOptio
     // (12) Per-kind signature count check (before crypto).
     if (!before) {
       if (signatures.length !== entry.devices.length) return invalid('The entry has the wrong number of signatures.')
+    } else if (entry.kind === 'guardian-rotation') {
+      // The lower bound: one signature for each guardian and each added device. The exact count comes in 13b, when
+      // the pinned heads of the guardians give their suites.
+      if (signatures.length < entry.guardianSigners!.length + added.length)
+        return invalid('The entry has the wrong number of signatures.')
     } else if (signatures.length > MAX_ROTATION_SIGNATURES || signatures.length !== signers.length) {
       return invalid('The entry has the wrong number of signatures.')
     }
+    // Reject duplicate signature texts before any crypto check.
+    const seenSigTexts = new Set<string>()
+    for (const sigText of signatures) {
+      if (seenSigTexts.has(sigText)) return invalid('A signature of the entry is missing or bad.')
+      seenSigTexts.add(sigText)
+    }
     // (13) O(S) pre-index by (namespace, keyBlobHex) without crypto, then verify each signature at most once.
     const index = new Map<string, number[]>()
+    const envelopes: NonNullable<ReturnType<typeof signatureEnvelope>>[] = []
     for (let sigIdx = 0; sigIdx < signatures.length; sigIdx++) {
       const env = signatureEnvelope(signatures[sigIdx]!)
       if (env === undefined) return invalid('A signature of the entry is missing or bad.')
+      envelopes.push(env)
       const bucketKey = env.namespace + '\0' + blobHex(env.key)
       const list = index.get(bucketKey)
       if (list) list.push(sigIdx)
       else index.set(bucketKey, [sigIdx])
     }
     const consumed = new Set<number>()
+    // (13a) The key-log namespace: each device of an inception, each revealed key and added device of a rotation,
+    // each added device of a guardian rotation.
     for (const signer of signers) {
       const blob = deviceBlobs.get(signer) ?? revealBlobs.get(signer)!
       const candidates = index.get(KEYLOG_NAMESPACE + '\0' + blobHex(blob)) ?? []
@@ -513,6 +652,114 @@ export async function verifyLog(log: readonly Signed[], options?: VerifyLogOptio
       }
       if (!matched) return invalid('A signature of the entry is missing or bad.')
     }
+    // (13b) The guardians, at the heads that they pinned (section 2.2 of the design).
+    if (entry.kind === 'guardian-rotation') {
+      const guardianLogs = options?.guardianLogs
+      const missingGuardians: string[] = []
+      const heads: { person: string; head: Entry }[] = []
+      for (const signer of entry.guardianSigners!) {
+        const gState = guardianLogs?.get(signer.person)
+        // A map that files a key log under another person is a fault of the caller, never a fault of this log.
+        if (gState !== undefined && gState.person !== signer.person)
+          throw new Error(`The guardian logs file the key log of ${gState.person} under ${signer.person}.`)
+        const pinned = gState?.entries.find((e) => e.id === signer.keylog)
+        if (pinned === undefined) missingGuardians.push(signer.person)
+        else heads.push({ person: signer.person, head: pinned.entry })
+      }
+      if (missingGuardians.length)
+        return {
+          status: 'cannot-verify',
+          at,
+          reason: `The reader does not have the required key log head for guardian(s): ${missingGuardians.join(', ')}.`,
+          missingGuardians,
+        }
+      // The eligible keys of each guardian: a key of a suite that allows recovery that never was a device or a
+      // rotation key of this log and is not one of its devices now. Another key of the head is not eligible: its
+      // signature fills no slot, and it does not make the recovery invalid.
+      type Eligible = { line: string; blob: Uint8Array; suite: string }
+      type Requirement = { person: string; suites: string[]; hardware: boolean; eligible: Map<string, Eligible> }
+      const requirements: Requirement[] = []
+      let expected = 0
+      for (const { person, head } of heads) {
+        for (const suite of head.suites) {
+          const info = suiteInfo(suite)
+          if (info === undefined)
+            return {
+              status: 'cannot-verify',
+              at,
+              reason: `Guardian ${person} requires a suite this reader does not support: ${suite}.`,
+            }
+          if (info.allowsRecovery === false)
+            return invalid(`Guardian ${person} uses a suite that is not allowed for recovery: ${suite}.`)
+        }
+        const eligible = new Map<string, Eligible>()
+        let headHasHardware = false
+        for (const device of head.devices) {
+          let parsed: { type: string; blob: Uint8Array }
+          try {
+            parsed = readPublicKey(device)
+          } catch {
+            continue
+          }
+          const line = parsed.type + ' ' + btoa(String.fromCharCode(...parsed.blob))
+          if (isHardwareSuite(line)) headHasHardware = true
+          if (suiteInfo(line)?.allowsRecovery !== true) continue
+          if (wereDevices.has(line) || named.has(line) || rotated.has(line)) continue
+          eligible.set(blobHex(parsed.blob), { line, blob: parsed.blob, suite: parsed.type })
+        }
+        // The hardware floor reads each device of the head: a guardian with a hardware key signs with one.
+        const extraHardware = headHasHardware && !head.suites.some(isHardwareSuite)
+        expected += head.suites.length + (extraHardware ? 1 : 0)
+        requirements.push({ person, suites: [...head.suites], hardware: headHasHardware, eligible })
+      }
+      if (signatures.length !== added.length + expected) return invalid('The entry has the wrong number of signatures.')
+      // Each signature that is left is checked once. It counts for each guardian whose eligible keys hold its key.
+      const holders = new Map<string, string[]>()
+      for (const requirement of requirements)
+        for (const keyHex of requirement.eligible.keys())
+          holders.set(keyHex, [...(holders.get(keyHex) ?? []), requirement.person])
+      const matches: { person: string; key: string; suite: string; hardware: boolean }[] = []
+      for (let sigIdx = 0; sigIdx < signatures.length; sigIdx++) {
+        if (consumed.has(sigIdx)) continue
+        const env = envelopes[sigIdx]!
+        const keyHex = blobHex(env.key)
+        const persons = holders.get(keyHex)
+        if (env.namespace !== GUARDIAN_RECOVERY_NAMESPACE || persons === undefined)
+          return invalid('A signature of the entry is missing or bad.')
+        const device = requirements.find((r) => r.person === persons[0])!.eligible.get(keyHex)!
+        const result = await verifySignature(
+          signatures[sigIdx]!,
+          bytes,
+          human(device.blob, allowedWebAuthnRpIds, GUARDIAN_RECOVERY_NAMESPACE),
+        )
+        if (result.status === 'unsupported') return { status: 'cannot-verify', at, reason: result.reason }
+        if (result.status !== 'valid') return invalid('A signature of the entry is missing or bad.')
+        consumed.add(sigIdx)
+        for (const person of persons)
+          matches.push({ person, key: device.line, suite: device.suite, hardware: isHardwareSuite(device.line) })
+      }
+      // One device key, one person: a key with signatures for two guardians counts for none of them.
+      const shared = sharedKeysOf(matches)
+      for (const requirement of requirements) {
+        const all = matches.filter((m) => m.person === requirement.person)
+        const usable = all.filter((m) => !shared.has(m.key))
+        const lost = (test: (m: (typeof all)[number]) => boolean) => all.some(test) && !usable.some(test)
+        for (const suite of requirement.suites) {
+          if (usable.some((m) => m.suite === suite)) continue
+          return invalid(
+            lost((m) => m.suite === suite)
+              ? `A key is shared between guardians and cannot sign for ${requirement.person}.`
+              : `A signature from guardian ${requirement.person} for suite ${suite} is missing or bad.`,
+          )
+        }
+        if (requirement.hardware && !usable.some((m) => m.hardware))
+          return invalid(
+            lost((m) => m.hardware)
+              ? `A key is shared between guardians and cannot sign for ${requirement.person}.`
+              : `A hardware signature from guardian ${requirement.person} is missing or bad.`,
+          )
+      }
+    }
     if (consumed.size !== signatures.length) return invalid('A signature of the entry is missing or bad.')
     // (13c) Hardware maker attestations (optional hook; fail-closed when omitted).
     if (entry.attestations !== undefined) {
@@ -527,11 +774,12 @@ export async function verifyLog(log: readonly Signed[], options?: VerifyLogOptio
     }
     // (14) State update.
     if (before) {
-      for (const r of entry.reveals!) rotated.add(r)
+      for (const r of entry.reveals ?? []) rotated.add(r)
       for (const d of before.entry.devices) {
         if (!named.has(d)) removedDevices.add(d)
       }
     }
+    if (entry.guardians !== undefined || entry.kind === 'guardian-rotation') everHadGuardians = true
     for (const key of named) {
       wereDevices.add(key)
       if (isHardwareSuite(key)) everHadHardware = true
@@ -545,7 +793,7 @@ export async function verifyLog(log: readonly Signed[], options?: VerifyLogOptio
       person: entries[0]!.id,
       head: entries.at(-1)!.id,
       entries,
-      everHadGuardians: false,
+      everHadGuardians,
       attestedDevices,
       unrecognizedAttestations,
     },
@@ -666,7 +914,7 @@ function prefix(state: LogState, length: number): LogState {
     person: state.person,
     head: entries.at(-1)!.id,
     entries,
-    everHadGuardians: false,
+    everHadGuardians: entries.some(({ entry }) => entry.guardians !== undefined || entry.kind === 'guardian-rotation'),
     attestedDevices,
     unrecognizedAttestations,
   }
@@ -717,6 +965,13 @@ export function mergeLogs(
     const copies = [...(byPerson.get(person)?.values() ?? [])].toSorted((a, b) =>
       a.state.head < b.state.head ? -1 : 1,
     )
+    const hasGuardianAt = (states: readonly LogState[], at: number): boolean =>
+      states.some(
+        (state) =>
+          state.entries[at]?.entry.kind === 'guardian-rotation' || state.entries[at]?.entry.guardians !== undefined,
+      )
+    const distinctIdsAt = (states: readonly LogState[], at: number): string[] =>
+      [...new Set(states.map((state) => state.entries[at]?.id).filter((id): id is string => Boolean(id)))].toSorted()
     const mine = trusted.get(person)
     if (mine) {
       const conflicts = copies.filter((copy) => compareLogs(copy.state, mine) === 'conflict')
@@ -724,17 +979,19 @@ export function mergeLogs(
       if (conflicts.length) {
         const at = Math.min(...conflicts.map((copy) => firstDifference(copy.state, mine)))
         const sources = sourcesOf(conflicts)
-        forked.push({
-          person,
-          at,
-          kept: true,
-          sources,
-          reason:
+        const conflictStates = [mine, ...conflicts.map((copy) => copy.state)]
+        const reason = hasGuardianAt(conflictStates, at)
+          ? `Key log frozen for ${name} (${person}): conflicting entries ` +
+            `${distinctIdsAt(conflictStates, at).join(', ')} at entry ${at} from ${sources.join(', ')}. ` +
             `You hold a copy of the key log of ${name} (${mine.entries.length} entries, head ${mine.head}). ` +
+            'You keep your copy; you need not do anything. If you own a project with this person, tell its owners: ' +
+            'a recovery key leaked, a guardian rotation conflicted with a rotation, or the person made two logs. ' +
+            "To recover from a freeze, create a new key log and move the owners' policy to it."
+          : `You hold a copy of the key log of ${name} (${mine.entries.length} entries, head ${mine.head}). ` +
             `Another copy from ${sources.join(', ')} differs from entry ${at}. You keep your copy; you need not do ` +
             'anything. If you own a project with this person, tell its owners: a recovery key leaked, or the ' +
-            'person made two logs.',
-        })
+            'person made two logs.'
+        forked.push({ person, at, kept: true, sources, reason })
       }
       if (!ahead.length) {
         logs.set(person, mine)
@@ -746,16 +1003,16 @@ export function mergeLogs(
         continue
       }
       const sources = sourcesOf(split.differ)
+      const differStates = split.differ.map((copy) => copy.state)
+      const reason = hasGuardianAt(differStates, split.at)
+        ? `Key log frozen for ${name} (${person}): conflicting entries ` +
+          `${distinctIdsAt(differStates, split.at).join(', ')} at entry ${split.at} (${sources.join(', ')}). ` +
+          `You keep entries 0 to ${split.at - 1}. ` +
+          "To recover from a freeze, create a new key log and move the owners' policy to it."
+        : `You got two newer copies of the key log of ${name} that differ from entry ${split.at} ` +
+          `(${sources.join(', ')}). You keep entries 0 to ${split.at - 1}.`
       logs.set(person, prefix(split.longest.state, split.at))
-      forked.push({
-        person,
-        at: split.at,
-        kept: true,
-        sources,
-        reason:
-          `You got two newer copies of the key log of ${name} that differ from entry ${split.at} ` +
-          `(${sources.join(', ')}). You keep entries 0 to ${split.at - 1}.`,
-      })
+      forked.push({ person, at: split.at, kept: true, sources, reason })
       continue
     }
     const split = divergence(copies)
@@ -763,21 +1020,20 @@ export function mergeLogs(
       logs.set(person, split.longest.state)
       continue
     }
+    const differStates = split.differ.map((copy) => copy.state)
     const heads = split.differ
       .flatMap((copy) =>
         [...new Set(copy.sources)].toSorted().map((source) => `head ${copy.state.head} from ${source}`),
       )
       .join(', ')
-    forked.push({
-      person,
-      at: split.at,
-      kept: false,
-      sources: sourcesOf(split.differ),
-      reason:
-        `You got two copies of the key log of ${name} that differ from entry ${split.at}: ${heads}. Remove the ` +
+    const reason = hasGuardianAt(differStates, split.at)
+      ? `Key log frozen for ${name} (${person}): conflicting entries ` +
+        `${distinctIdsAt(differStates, split.at).join(', ')} at entry ${split.at}: ${heads}. ` +
+        "To recover from a freeze, create a new key log and move the owners' policy to it."
+      : `You got two copies of the key log of ${name} that differ from entry ${split.at}: ${heads}. Remove the ` +
         'owners file that does not belong (xpscapes doctor lists it), or ask the person for the head of their log ' +
-        `on a channel that you trust and add it: xpscapes contact add ${person} --node <address> --name <name>.`,
-    })
+        `on a channel that you trust and add it: xpscapes contact add ${person} --node <address> --name <name>.`
+    forked.push({ person, at: split.at, kept: false, sources: sourcesOf(split.differ), reason })
   }
   return { logs, forked }
 }

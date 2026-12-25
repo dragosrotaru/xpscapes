@@ -232,6 +232,97 @@ describe('xpscapes contact add, from a node', () => {
     expect(stored()).toMatchObject({ head: you.state.head })
   })
 
+  it('reports an unverified pending recovery separately from the accepted active update', async () => {
+    addContact(t.env.home, you)
+    const next = await theyRotate()
+    const requests: string[] = []
+    const address = await node((person) => {
+      requests.push(person)
+      return {
+        status: 200,
+        body: {
+          log: logToJson(next.log),
+          guardianHold: {
+            pendingHead: me.state.head,
+            finalAt: 'untrusted time',
+            url: 'https://invalid.invalid',
+            conflictAt: null,
+          },
+        },
+      }
+    })
+    expect(await online('contact', 'add', you.config.person, '--node', address, '--json')).toBe(0)
+    expect(requests).toEqual([you.config.person])
+    expect(JSON.parse(t.takeOut())).toMatchObject({ state: 'updated', head: next.state.head })
+    const warning = t.takeErr()
+    expect(warning).toContain('Unverified notice')
+    expect(warning).toContain('pending guardian recovery')
+    expect(warning).not.toContain('untrusted time')
+    expect(stored().head).toBe(next.state.head)
+  })
+
+  it.each(['bad signature', 'wrong person', 'missing evidence', 'no split'])(
+    'keeps an unproven conflict advisory only: %s',
+    async (kind) => {
+      addContact(t.env.home, you)
+      const next = await theyRotate()
+      const right = logToJson(kind === 'wrong person' ? me.log : next.log)
+      if (kind === 'bad signature') right.at(-1)!.signatures = []
+      const requests: string[] = []
+      const target = you.config.person
+      const address = await node((person) => {
+        requests.push(person)
+        if (person === target)
+          return { status: 200, body: { log: logToJson(next.log), guardianHold: { conflictAt: 1, url: '/untrusted' } } }
+        if (kind === 'missing evidence') return { status: 404, body: { error: 'untrusted message' } }
+        return { status: 200, body: { person: target, conflict: { left: logToJson(you.log), right } } }
+      })
+      expect(await online('contact', 'add', target, '--node', address)).toBe(0)
+      expect(requests).toEqual([target, target + '/guardian-hold'])
+      expect(t.takeErr()).toContain('could not confirm the conflict')
+      expect(stored().head).toBe(next.state.head)
+    },
+  )
+
+  it.each([true, false])(
+    'uses any two valid copies and reports the actual split, complete evidence = %s',
+    async (complete) => {
+      const person = await Person.make('Jane')
+      const initial = person.snap()
+      const original = join(t.dir, 'initial.json')
+      writeFileSync(original, JSON.stringify(logToJson(initial)))
+      expect(await mine('contact', 'add', original, '--person', person.id, '--name', 'Jane')).toBe(0)
+      const fork = await person.fork(1, { anchors: [junk(stmt('another change'))] })
+      await person.append()
+      const active = logToJson(person.snap())
+      const file = contactFile(t.env.home, person.id)
+      const before = readFileSync(file)
+      const address = await node((target) => ({
+        status: 200,
+        body:
+          target === person.id
+            ? { log: active, guardianHold: { conflictAt: 77, url: 'https://invalid.invalid' } }
+            : { person: person.id, conflict: { at: 77, left: complete ? active : [], right: logToJson(fork) } },
+      }))
+      expect(
+        await online(
+          'contact',
+          'add',
+          person.id,
+          '--node',
+          address,
+          '--replace',
+          '--person',
+          person.id,
+          '--head',
+          await person.head(),
+        ),
+      ).toBe(1)
+      expect(t.takeErr()).toContain('disagree at entry 1.')
+      expect(readFileSync(file).equals(before)).toBe(true)
+    },
+  )
+
   it('refuses a node that sends the key log of another person, and a node with no log', async () => {
     const stranger = testEnv()
     try {

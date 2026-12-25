@@ -85,6 +85,7 @@ export async function startNode(
   const identitiesService = new IdentitiesService({
     repo: identitiesRepo,
     requireHardware: config.requireHardware,
+    guardianHoldHours: config.guardianHoldHours,
     onUpdated: (person) => reposService?.syncOwnerSignersAsync(person),
   })
   const operatorService = new OperatorService({
@@ -425,12 +426,31 @@ export async function startNode(
       sendJson(res, result.status, result.identity)
       return
     }
+    const holdMatch = /^\/api\/v1\/identities\/([^/]+)\/guardian-hold$/.exec(pathname)
+    if (req.method === 'GET' && holdMatch) {
+      const person = decodeSegment(holdMatch[1]!)
+      const notice = identitiesService.guardianNotice(person)
+      if (!notice) throw new HttpError(404, 'No pending guardian recovery or guardian conflict.')
+      sendJson(res, 200, { person, ...notice })
+      return
+    }
     const idMatch = /^\/api\/v1\/identities\/([^/]+)$/.exec(pathname)
     if (req.method === 'GET' && idMatch) {
       const person = decodeSegment(idMatch[1]!)
       const identity = identitiesService.get(person)
-      if (!identity) throw new HttpError(404, 'Identity not found.')
-      sendJson(res, 200, identity)
+      const notice = identitiesService.guardianNotice(person)
+      const details = notice
+        ? {
+            guardianHold: {
+              url: `/api/v1/identities/${encodeURIComponent(person)}/guardian-hold`,
+              pendingHead: notice.pending?.head ?? null,
+              finalAt: notice.pending?.finalAt ?? null,
+              conflictAt: notice.conflict?.at ?? null,
+            },
+          }
+        : {}
+      if (!identity) throw new HttpError(404, 'Identity not found.', details)
+      sendJson(res, 200, { ...identity, ...details })
       return
     }
 

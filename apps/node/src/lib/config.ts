@@ -17,6 +17,8 @@ export type NodeConfig = {
   readonly maxGitPushBytes: number
   /** Require at least one FIDO2 hardware sk-* suite in registered key logs (default true in production). */
   readonly requireHardware: boolean
+  /** Local wait before publishing a guardian recovery, in hours (48 to 72). */
+  readonly guardianHoldHours?: number
   /** Maximum clock skew allowed on signed `issued` timestamps in milliseconds (default 15 minutes). */
   readonly maxClockSkewMs: number
   /** Per-IP write requests (POST/PUT) allowed per minute; 0 disables rate limiting (default 120). */
@@ -69,6 +71,11 @@ export function normalizeNodeOrigin(raw: string): string {
   }
 }
 
+export function configuredGuardianHoldHours(): number | undefined {
+  const raw = process.env.XPS_NODE_GUARDIAN_HOLD_HOURS
+  return raw === undefined ? undefined : Number(raw)
+}
+
 export function resolveNodeConfig(partial: Partial<NodeConfig> = {}): NodeConfig {
   const rawOrigin = partial.origin ?? process.env.XPS_NODE_ORIGIN
   const rawRootsPath = partial.rootsPath ?? process.env.XPS_NODE_ROOTS
@@ -92,6 +99,7 @@ export function resolveNodeConfig(partial: Partial<NodeConfig> = {}): NodeConfig
     maxVaultBytes: partial.maxVaultBytes ?? DEFAULT_MAX_VAULT_BYTES,
     maxGitPushBytes: partial.maxGitPushBytes ?? DEFAULT_MAX_GIT_PUSH_BYTES,
     requireHardware: partial.requireHardware ?? process.env.XPS_NODE_ALLOW_SOFTWARE_KEYS !== '1',
+    guardianHoldHours: partial.guardianHoldHours ?? configuredGuardianHoldHours(),
     maxClockSkewMs: partial.maxClockSkewMs ?? DEFAULT_MAX_CLOCK_SKEW_MS,
     rateLimitPerMinute: parseNonNegativeInt(
       partial.rateLimitPerMinute ?? process.env.XPS_NODE_RATE_LIMIT,

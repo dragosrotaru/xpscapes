@@ -238,7 +238,6 @@ describe('the fields of an entry', () => {
     const many = Array.from({ length: 65 }, (_, i) => item('record ' + i))
     const bad: Record<string, unknown>[] = [
       { ...base, v: 1 },
-      { ...base, kind: 'guardian-rotation' },
       { ...base, reveal: paper.publicKey },
       { ...base, guardians: { threshold: 1, members: ['keylog1:' + '1'.repeat(64)] } },
       { ...base, guardianSigners: [{ person: 'keylog1:' + '1'.repeat(64), keylog: 'keylog1:' + '2'.repeat(64) }] },
@@ -270,6 +269,12 @@ describe('the fields of an entry', () => {
     ]
     for (const [n, fields] of bad.entries())
       expect(await verifyLog([first, raw(fields)]), String(n)).toEqual({ status: 'invalid', at: 1, reason: FORM })
+    // A guardian-rotation cannot carry reveals.
+    expect(await verifyLog([first, raw({ ...base, kind: 'guardian-rotation' })])).toEqual({
+      status: 'invalid',
+      at: 1,
+      reason: 'A guardian rotation must name the entry before it and list guardianSigners without reveals.',
+    })
     // The form check also holds for the first entry.
     const { reveals: _r, ...baseNoReveals } = base
     expect(await verifyLog([raw({ ...baseNoReveals, kind: 'inception', seq: 0, previous: 0 })])).toEqual({

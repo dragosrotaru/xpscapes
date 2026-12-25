@@ -30,6 +30,21 @@ For TLS behind a custom domain or directly in Node, set `XPS_NODE_ORIGIN=https:/
 docker compose -f apps/node/docker-compose.yml up --build
 ```
 
+## How a guardian recovery reaches this node
+
+A guardian is a person you choose to help you recover your identity. At least two guardians must approve a recovery. Your signed key history sets the exact number. The node can check their signatures immediately. It waits before it gives the new devices access.
+
+1. Register each signing guardian's public key history on this node. Each signature names the exact entry the guardian used. A later device change does not invalidate an earlier approval.
+2. Send the person's full signed history to `POST /api/v1/identities`. The node checks the signatures and the hardware policy. HTTP 423 means the node started a wait or an earlier wait still applies. The reply gives the recovery ID in `pendingGuardianRotation.head` and the deadline in `finalAt`.
+3. Check `GET /api/v1/identities/:person/guardian-hold`. Replace `:person` with the person's ID. The reply includes the signed history through the pending recovery. The normal identity endpoint continues to show the active devices. If the person has no active identity here, it returns 404 with a link to the pending recovery.
+4. Submit the full history again at or after the deadline. Include any vault binding for the new head. The node checks the evidence again before it updates access. The clock alone never activates a device.
+
+The default wait is 48 hours. Set `XPS_NODE_GUARDIAN_HOLD_HOURS` to a value from 48 through 72 for the node and its administration tool. Each recovery has its own deadline. Restarts, retries, and later device changes preserve it. Other nodes set their own deadlines. Offline readers can check the signatures without waiting.
+
+If a valid owner rotation competes with a pending recovery, the node publishes the owner rotation immediately. The status endpoint shows both signed histories in `conflict.left` and `conflict.right`. Compare them at `conflict.at` before trusting either. Two competing guardian recoveries require local review. The administration tool also observes the wait. The node keeps vault bindings and private operator notes out of the public notice.
+
+The node looks up at most 32 distinct signing guardians per history. It checks each guardian's history through the last required entry. If that check itself needs guardian evidence, the node cannot verify the recovery. It does not fetch missing histories from peers. Register the recovery before using it in an ownership or scope request.
+
 ## How a branch changes hands
 
 Jane publishes release 0 and transfers her branch to Ben. The transfer starts at release 1 and names release 0 by its signed ID. The next release must link back to that same ID. A change of owners can also start at 0 if the branch has no releases yet.

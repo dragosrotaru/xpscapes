@@ -85,7 +85,10 @@ old date. A reader with your old key log does not know of the change.
 After the change the command sends the new key log to each node of your identity and to each --node, so that a
 node stops accepting the removed device at once. --offline sends it to no node. Give your key log (the file
 identity/keylog.json of your private folder) to each person who checks your releases: they add it with
-xpscapes contact add.`
+xpscapes contact add.
+
+Note on social guardians: guardians who agree can replace every key in your identity at once. The only defense
+is your own recovery key used in time, which freezes the account on a fork.`
 
 /** A key log entry must stay small enough for a node to take it. */
 const MAX_ENTRY_BYTES = 64 * 1024

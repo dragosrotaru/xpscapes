@@ -16,11 +16,14 @@ import { compareUtf8 } from '../../canonical/_domain/canonical.ts'
 import {
   commitment,
   encodeEntry,
+  GUARDIAN_RECOVERY_NAMESPACE,
   KEYLOG_NAMESPACE,
   KEYLOG_VERSION,
   type Anchor,
   type AttestationItem,
   type Entry,
+  type Guardians,
+  type GuardianSigner,
   type Signed,
 } from './keylog.ts'
 import { decodeRecord, recordId } from '../../release/_domain/record.ts'
@@ -121,13 +124,14 @@ function armor(
 
 /** The first entry of a test `v: 2` key log, signed by each device. */
 export async function inception(
-  devices: TestKey[],
-  next: TestKey[],
+  devices: { publicKey: string; sign: (message: Uint8Array, namespace: string) => string | Promise<string> }[],
+  next: { publicKey: string; sign?: (message: Uint8Array, namespace: string) => string | Promise<string> }[],
   suites = ['ssh-ed25519'],
   options: {
     nextThreshold?: number
     nextRequiredSuites?: string[]
     attestations?: AttestationItem[]
+    guardians?: Guardians
   } = {},
 ): Promise<Signed> {
   const sortedDevices = devices.map((d) => d.publicKey).toSorted(compareUtf8)
@@ -142,6 +146,14 @@ export async function inception(
     next: sortedNext,
     retain: [],
     suites: sortedSuites,
+    ...(options.guardians === undefined
+      ? {}
+      : {
+          guardians: {
+            threshold: options.guardians.threshold,
+            members: options.guardians.members.toSorted(compareUtf8),
+          },
+        }),
     ...(options.nextThreshold === undefined ? {} : { nextThreshold: options.nextThreshold }),
     ...(options.nextRequiredSuites === undefined
       ? {}
@@ -151,7 +163,11 @@ export async function inception(
       : { attestations: [...options.attestations].toSorted((a, b) => compareUtf8(a.key, b.key)) }),
   }
   const bytes = encodeEntry(entry)
-  return { bytes, signatures: devices.map((d) => d.sign(bytes, KEYLOG_NAMESPACE)) }
+  const signatures: string[] = []
+  for (const d of devices) {
+    signatures.push(await d.sign(bytes, KEYLOG_NAMESPACE))
+  }
+  return { bytes, signatures }
 }
 
 /**
@@ -175,6 +191,7 @@ export async function rotation(
     nextThreshold?: number
     nextRequiredSuites?: string[]
     attestations?: AttestationItem[]
+    guardians?: Guardians
   } = {},
 ): Promise<Signed> {
   const held = (decodeRecord(before.bytes) as unknown as Entry).devices
@@ -197,6 +214,14 @@ export async function rotation(
     retain: sortedRetain,
     suites: sortedSuites,
     reveals: sortedReveals,
+    ...(options.guardians === undefined
+      ? {}
+      : {
+          guardians: {
+            threshold: options.guardians.threshold,
+            members: options.guardians.members.toSorted(compareUtf8),
+          },
+        }),
     ...(options.nextThreshold === undefined ? {} : { nextThreshold: options.nextThreshold }),
     ...(options.nextRequiredSuites === undefined
       ? {}
@@ -215,6 +240,87 @@ export async function rotation(
       ),
       ...added.map((d) => d.sign(bytes, KEYLOG_NAMESPACE)),
     ],
+  }
+}
+
+/** A social guardian rotation entry for tests. */
+export type TestGuardianSigner = {
+  person: string
+  keylog: string
+  keys: Array<{ sign: (message: Uint8Array, namespace: string) => string | Promise<string> }>
+}
+
+export async function guardianRotation(
+  before: Signed,
+  seq: number,
+  guardianSigners: TestGuardianSigner[],
+  devices: { publicKey: string; sign: (message: Uint8Array, namespace: string) => string | Promise<string> }[],
+  next: { publicKey: string; sign?: (message: Uint8Array, namespace: string) => string | Promise<string> }[],
+  options: {
+    retain?: string[]
+    suites?: string[]
+    anchors?: Anchor[]
+    added?: { publicKey: string; sign: (message: Uint8Array, namespace: string) => string | Promise<string> }[]
+    guardians?: Guardians
+    nextThreshold?: number
+    nextRequiredSuites?: string[]
+    attestations?: AttestationItem[]
+    guardianNamespace?: string
+  } = {},
+): Promise<Signed> {
+  const held = (decodeRecord(before.bytes) as unknown as Entry).devices
+  const added = options.added ?? devices.filter((d) => !held.includes(d.publicKey))
+  const sortedDevices = devices.map((d) => d.publicKey).toSorted(compareUtf8)
+  const sortedNext = (await Promise.all(next.map((k) => commitment(k.publicKey)))).toSorted(compareUtf8)
+  const sortedSigners: GuardianSigner[] = guardianSigners
+    .map((g) => ({ person: g.person, keylog: g.keylog }))
+    .toSorted((a, b) => compareUtf8(a.person, b.person))
+  const sortedRetain = [...(options.retain ?? [])].toSorted(compareUtf8)
+  const sortedSuites = [...(options.suites ?? ['ssh-ed25519'])].toSorted(compareUtf8)
+  const sortedAnchors =
+    options.anchors === undefined ? undefined : [...options.anchors].toSorted((a, b) => compareUtf8(a.id, b.id))
+  const entry: Entry = {
+    v: KEYLOG_VERSION,
+    kind: 'guardian-rotation',
+    seq,
+    previous: await recordId('keylog1', before.bytes),
+    devices: sortedDevices,
+    next: sortedNext,
+    retain: sortedRetain,
+    suites: sortedSuites,
+    guardianSigners: sortedSigners,
+    ...(options.guardians === undefined
+      ? {}
+      : {
+          guardians: {
+            threshold: options.guardians.threshold,
+            members: options.guardians.members.toSorted(compareUtf8),
+          },
+        }),
+    ...(options.nextThreshold === undefined ? {} : { nextThreshold: options.nextThreshold }),
+    ...(options.nextRequiredSuites === undefined
+      ? {}
+      : { nextRequiredSuites: [...options.nextRequiredSuites].toSorted(compareUtf8) }),
+    ...(options.attestations === undefined
+      ? {}
+      : { attestations: [...options.attestations].toSorted((a, b) => compareUtf8(a.key, b.key)) }),
+    ...(sortedAnchors === undefined ? {} : { anchors: sortedAnchors }),
+  }
+  const bytes = encodeEntry(entry)
+  const gNamespace = options.guardianNamespace ?? GUARDIAN_RECOVERY_NAMESPACE
+  const guardianSigs: string[] = []
+  for (const g of guardianSigners) {
+    for (const k of g.keys) {
+      guardianSigs.push(await k.sign(bytes, gNamespace))
+    }
+  }
+  const addedSigs: string[] = []
+  for (const d of added) {
+    addedSigs.push(await d.sign(bytes, KEYLOG_NAMESPACE))
+  }
+  return {
+    bytes,
+    signatures: [...guardianSigs, ...addedSigs],
   }
 }
 

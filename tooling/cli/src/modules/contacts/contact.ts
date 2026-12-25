@@ -20,6 +20,7 @@ import { hasControl, plain } from '../shared/_domain/plain.ts'
 import { PERSON } from '../shared/_domain/shape.ts'
 import { parseJson, readJson } from '../shared/_services/files.ts'
 import { report } from '../shared/_services/io.ts'
+import { checkGuardianNotice } from './guardian-notice.ts'
 
 const USAGE = `xpscapes contact add <key log file> --person <ID> --name <name>
 xpscapes contact add <ID> --node <address> --name <name>
@@ -36,6 +37,8 @@ its owners: yours and those of your contacts. The companion app reads and writes
          the first entry of the key log, so a file or a node cannot give you the log of another person.
          For a person that you have, the command takes only a log that continues the one that you hold. It
          refuses an older log, and it refuses a log that does not agree with yours.
+         A node can report a pending guardian recovery. An unverified notice does not change your contacts.
+         If two signed histories for this person disagree, the command stops before it writes a change.
          Each form shows the head of the log and its number of entries: compare the head with the person on a
          channel that you trust.
   list   Shows your contacts.
@@ -106,15 +109,14 @@ async function source(env: Env, args: Args, target: string): Promise<{ found: Si
     const node = nodeClient(env.fetch, address)
     const what = `the key log of ${target}`
     const bytes = await node.download('/api/v1/identities/' + encodeURIComponent(target), what, MAX_FILE, 30_000)
-    // The node answers `{ log }` beside the head of the log. The tool reads only `log`. A text that is not
-    // JSON gets a plain refusal: the message of the parser quotes the answer, and a node must not write on the
-    // terminal.
+    // Never print a parser error that could quote arbitrary text from a node.
     let answer: unknown
     try {
       answer = parseJson(text(bytes), 'answer of the node')
     } catch {
       throw new Failure(`The node did not send a key log of ${target}: its answer is not valid JSON.`)
     }
+    await checkGuardianNotice(env, node, target, answer)
     try {
       return { found: logField(answer), expected: target }
     } catch (error) {
@@ -166,7 +168,7 @@ async function add(env: Env, args: Args, target: string): Promise<number> {
   if (replace && args.text('person') === undefined)
     throw wrongUse('Give --replace the ID of the person with --person <ID>.')
   const { found, expected } = await source(env, args, target)
-  const { log, state } = await checkedLog(found, 'The key log')
+  const { log, state } = await checkedLog(found, 'The key log', env.home)
   if (expected !== undefined && state.person !== expected)
     throw new Failure(`This is the key log of ${state.person}, not of ${expected}. Nothing was changed.`)
   if (hasIdentity(env.home) && (await loadIdentity(env.home)).config.person === state.person)

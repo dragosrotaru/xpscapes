@@ -33,6 +33,7 @@ Both commands work offline. They use the checked-in files and write build output
 | [Post-quantum signatures](../../test-vectors/sshsig-pq-v1.json)         | The reader checks ML-DSA-65 with Ed25519 and SLH-DSA-SHAKE-192s. It compares encoded sizes and reasons for refusal.               |
 | [Browser signatures](../../test-vectors/sshsig-webauthn-v1.json)        | The browser must use an allowed host. The assertion must bind the origin and message and show user presence and verification.     |
 | [Hardware enrollment](../../test-vectors/attestation-v1.json)           | The reader checks which device signed the enrollment, how it connects to a trusted issuer, and which evidence to reject.          |
+| [Guardian recovery](../../test-vectors/guardian-rotation-v1.json)       | Both readers must agree on who can replace lost keys, which approvals count and how much history to keep when copies disagree.    |
 | [Ownership changes](../../test-vectors/policy-rotation-v1.json)         | Key histories, decisions and changes lead to the expected ownership path or conflict, including with the inputs in reverse order. |
 | [Publication rules](../../test-vectors/scope-v1.json)                   | Project roles, folder names, checkpoints, deadlines and the format of permission records agree.                                   |
 | [Signed permissions](../../test-vectors/scope-walk-v1.json)             | Both readers accept the same releases, keep the same proofs and ask for the same missing records.                                 |
@@ -97,13 +98,13 @@ The signature examples include files that must fail the format check. The reader
 
 ## How the reader checks devices
 
-Each person keeps a signed list of changes to their keys. Version 2 records a list of recovery keys in `reveals` on a rotation. The first entry omits that field. The reader rejects older entry formats and guardian recovery records. The ID prefix stays `keylog1:` because the way the reader computes an ID has stayed the same.
+Each person keeps a signed list of changes to their keys. A version 2 entry can name recovery keys, trusted people called guardians, or both. When you recover with your own keys, you list them in `reveals`. A guardian recovery uses a separate list of approvals. The ID prefix stays `keylog1:` because the way the reader computes an ID has stayed the same.
 
 Suppose Jane wants two of her three recovery keys to approve any change. She saves a hash of each public key in `next` and sets `nextThreshold` to 2. She can also list the kinds of recovery keys she requires in `nextRequiredSuites`. When Jane adds a phone, she reveals two of the keys she committed to. Both recovery keys and the phone sign the same change. The reader checks the recovery requirements that were already in force before the change.
 
 If Jane loses the phone, her recovery keys can remove it. Nobody can add the removed device key again. If she gets the phone back, she needs a fresh key. A recovery key cannot serve as a device key.
 
-The reader accepts up to 128 entries of 65,536 bytes each. An entry can name 16 devices and 16 commitments to future recovery keys. The first entry needs a signature from each device. A rotation can have up to 32 signatures. Each revealed recovery key and each new device signs once. The reader counts the length of each signature the same way JavaScript does, in UTF-16 code units. It rejects a signature longer than 32,768 units and a set of signatures longer than 1,048,576 units before decoding an entry.
+The reader accepts up to 128 entries of 65,536 bytes each. An entry can name 16 devices and 16 commitments to future recovery keys. The first entry needs a signature from each device. A rotation with your own recovery keys can have up to 32 signatures. A guardian recovery can have up to 112. Each revealed recovery key and each new device signs once. The reader counts the length of each signature the same way JavaScript does, in UTF-16 code units. It rejects a signature longer than 32,768 units and a set of signatures longer than 1,048,576 units before decoding an entry.
 
 An entry can use a browser passkey for everyday access. It cannot mix passkeys with hardware keys or use a passkey to recover an account or approve a record. After a person switches to hardware keys, their history cannot go back to passkeys.
 
@@ -113,11 +114,30 @@ If a named owner’s key history is missing, the reader can still check signatur
 
 The reader accepts one encoding for each key. Device and recovery key lines cannot include comments. The reader rejects Ed25519 points of small order, including in hybrid keys. P-256 hardware keys must use uncompressed points. A different spelling of the same key could otherwise count twice.
 
-When a policy requires hardware attestation, at least one of the owner’s independent signatures must come from a device with verified enrollment. An unknown issuer can leave the reader without enough evidence to decide. The default policy excludes people with guardian recovery anywhere in their history. A policy can explicitly allow that history, although this reader cannot accept guardian recovery records yet.
+When a policy requires hardware attestation, at least one of the owner’s independent signatures must come from a device with verified enrollment. An unknown issuer can leave the reader without enough evidence to decide. The default policy excludes people with guardian recovery anywhere in their history. A policy can explicitly allow that history. Removing the guardian list later does not erase the earlier choice.
 
 The ownership examples include key histories that must fail. The checker compares the exact reason in each example, so an unrelated error cannot pass a refusal test.
 
 The reader checks key use. Two different keys can belong to the same person or live on the same physical device.
+
+## How guardian recovery works
+
+Suppose Jane loses all her devices. Earlier, she chose three people she trusts and required two of them to agree. Those two people can replace **every key in her account**. Jane can use her own recovery keys as another way back in if she also set them up. Without either a working recovery key set or enough guardians, she cannot recover this identity.
+
+A guardian list has 2 to 16 people. The minimum number who must approve is 2. The reader always checks the list in force **before** the recovery. Jane cannot approve her own guardian recovery. A device key alone cannot change the list.
+
+1. Each guardian names a signed entry in their own key history. Think of a Git commit ID that stays the same when a branch moves on. The reader checks the guardian’s keys at that entry. If entries are missing, the reader names all the guardians whose entries it needs, in the order listed in the signed record.
+2. A guardian must sign once for each required signature type. If they have a hardware key, they must also use it. A hardware signature that already satisfies one of the required types counts for both checks. A passkey cannot approve a recovery.
+3. The reader compares all the signing guardians’ device keys. A key held by two guardians counts for neither. Guardians can still approve with their independent keys. A guardian can hold a key Jane uses or used for a device or for rotation. That key cannot approve Jane’s recovery. The guardian must sign with a different eligible key. The hardware requirement still applies if the excluded key is a hardware key.
+4. Each new device separately signs the same entry to prove it holds its key. The two kinds of signatures have different purposes. The reader rejects duplicates and extra signatures. Guardians cannot approve a project record as part of recovery.
+
+To check a recovery, pass the independently verified histories in `VerifyLogOptions.guardian_logs`, indexed by person. Filing a history under the wrong person returns a caller error. If the reader lacks a signature provider, the result is `CannotVerify`. The reader does not fetch histories or use a clock. A host can delay publication, but that delay does not affect offline verification.
+
+### When two copies disagree
+
+If Jane and her guardians publish different changes at the same point, a reader that already accepted one change keeps its copy. A reader that trusted only the earlier entries keeps the common history. A reader seeing both versions for the first time accepts neither. The conflict report names the person and the competing entry IDs.
+
+A freeze has no automatic winner. To leave it, Jane can start a new key history. The project owners must then approve replacing her old identity in their policy.
 
 ## Signature checks
 
