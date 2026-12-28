@@ -38,6 +38,10 @@ pub enum ClientDataHashMode {
     Sha256,
 }
 
+/// Empirically verified `ClientDataHashMode` for OpenSSH `ssh-keygen -O challenge=<file>`
+/// (`10.6p2` + `libfido2`, verified on real YubiKey 5C NFC against `Yubico U2F Root CA Serial 457200631`).
+pub const OPENSSH_CLIENT_DATA_HASH_MODE: ClientDataHashMode = ClientDataHashMode::Sha256;
+
 pub struct AttestationRoot {
     pub name: String,
     pub der: Vec<u8>,

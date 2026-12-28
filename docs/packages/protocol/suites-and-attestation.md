@@ -281,14 +281,15 @@ Every verifier executes these steps locally with zero network access:
    - Read 4-byte `signCount` (`rawAuthData[33..37]`), 16-byte `AAGUID` (`rawAuthData[37..53]`), 2-byte big-endian `credIdLen` (`rawAuthData[53..55]`), and `credId` (`rawAuthData[55..55 + credIdLen]`).
    - Reject the all-zero `AAGUID` (`00000000-0000-0000-0000-000000000000`) and any known software or virtual authenticator `AAGUID`.
    - Under strict root policy, reject YubiKey certificates whose firmware OID identifies pre-5.7 firmware affected by EUCLEAK.
-   - Parse the trailing canonical CBOR `COSE_Key` starting at `55 + credIdLen` with zero trailing bytes and verify byte-exact equality with `readPublicKey(item.key).key`:
+   - Parse the canonical CBOR `COSE_Key` starting at `55 + credIdLen` and verify byte-exact equality with `readPublicKey(item.key).key`:
      - For `sk-ecdsa-sha2-nistp256@openssh.com`: `kty = 2 (EC2)`, `alg = -7 (ES256)`, `crv = 1 (P-256)`, `x` (32 bytes), `y` (32 bytes), matching `0x04 || x || y`.
      - For `sk-ssh-ed25519@openssh.com`: `kty = 1 (OKP)`, `alg = -8 (EdDSA)`, `crv = 6 (Ed25519)`, `x` (32 bytes), matching the 32-byte Ed25519 public key.
+   - If the `ED` (`0x80`, extension data) flag is clear, require zero trailing bytes after `COSE_Key`. If `ED` is set (as OpenSSH `10.6p2` emits for `verify-required` CTAP2 extensions such as `credProtect` / `hmac-secret`), require a non-empty canonical RFC 8949 CBOR map (`1..256` bytes, non-empty UTF-8 text keys in deterministic order, zero trailing bytes) and reject CTAP1 `fido-u2f` fallback so all extension bytes remain signed under `packed`.
 5. **Verify `enrollmentSignature` with the leaf certificate public key:**
    - Recompute `challenge = SHA-256(attestationChallengeBytes(entry.previous))`.
-   - Compute `clientDataHash` exactly as OpenSSH `ssh-keygen -O challenge=<file>` passes it to `libfido2` (verified against OpenSSH `10.6p2` `sk-usbhid.c` and a real hardware key enrollment vector before activating the verifier; `fido_cred_set_clientdata` hashes the 32-byte challenge file once more with SHA-256, whereas `fido_cred_set_clientdata_hash` uses the 32 bytes directly).
+   - Compute `clientDataHash = SHA-256(challenge)` (`OPENSSH_CLIENT_DATA_HASH_MODE = "sha256"`). Empirically locked on OpenSSH `10.6p2` + real YubiKey 5C NFC (`AAGUID a25342c0-3cdc-4414-8e46-f4807fca511c`, `packed` format, verified against `Yubico U2F Root CA Serial 457200631`): OpenSSH passes the 32-byte challenge file through `fido_cred_set_clientdata`, which hashes it once more with SHA-256.
    - For FIDO2 CTAP2 (`packed`): verify `enrollmentSignature` over `rawAuthData || clientDataHash`.
-   - For CTAP1 / U2F (`fido-u2f`, P-256 only): verify `enrollmentSignature` over `0x00 || rpIdHash[32] || clientDataHash[32] || credId || 0x04 || x[32] || y[32]`.
+   - For CTAP1 / U2F (`fido-u2f`, P-256 only, `ED` clear): verify `enrollmentSignature` over `0x00 || rpIdHash[32] || clientDataHash[32] || credId || 0x04 || x[32] || y[32]`.
 6. **Propagate state and enforce `requireAttested: true`:**
    - `verifyLog` accepts an optional `verifyAttestation(item, { previous, seq })` hook that returns `"valid"`, `"invalid"`, `"unrecognized-root"`, or `"cannot-verify"`.
    - If an entry contains `attestations` and the caller omits `verifyAttestation`, `verifyLog` fails closed and returns `{ status: "cannot-verify", at, reason }`.

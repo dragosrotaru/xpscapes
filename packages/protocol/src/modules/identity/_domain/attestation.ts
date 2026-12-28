@@ -69,6 +69,14 @@ export const DEFAULT_ATTESTATION_ROOTS: readonly AttestationRoot[] = Object.free
 
 export type ClientDataHashMode = 'raw' | 'sha256'
 
+/**
+ * Empirically verified `clientDataHashMode` for OpenSSH `ssh-keygen -O challenge=<file>` (`10.6p2` +
+ * `libfido2`, verified on real YubiKey 5C NFC `a25342c0-3cdc-4414-8e46-f4807fca511c` against
+ * `Yubico U2F Root CA Serial 457200631`): OpenSSH passes the 32-byte challenge via
+ * `fido_cred_set_clientdata`, which hashes it once more with SHA-256 (`'sha256'`).
+ */
+export const OPENSSH_CLIENT_DATA_HASH_MODE: ClientDataHashMode = 'sha256'
+
 export type DecodedSkAttestation = {
   readonly format: typeof SK_ATTEST_FORMAT
   readonly attestationCert: Uint8Array
