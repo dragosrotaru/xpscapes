@@ -1122,10 +1122,31 @@ describe('authenticatorData and envelope attacks (attestation.ts)', () => {
     clearAt[32]! &= ~0x40
     expect(() => parseAuthenticatorData(clearAt)).toThrow(/AT/)
 
-    // ED flag set with appended CBOR extension map { "hmac-secret": 1 }
-    const edSmuggle = concat(validAuthData, Uint8Array.of(0xa1, 0x61, 0x61, 0x01))
-    edSmuggle[32]! |= 0x80
-    expect(() => parseAuthenticatorData(edSmuggle)).toThrow(/ED/)
+    // ED flag set with valid canonical extension map { "a": 1 } is accepted (CTAP2 credProtect / hmac-secret)
+    const edValid = concat(validAuthData, Uint8Array.of(0xa1, 0x61, 0x61, 0x01))
+    edValid[32]! |= 0x80
+    expect(parseAuthenticatorData(edValid).extensionsBytes).toEqual(Uint8Array.of(0xa1, 0x61, 0x61, 0x01))
+
+    // ED flag set with empty extension map, missing bytes, non-text key, non-canonical order, or trailing bytes -> rejected
+    const edEmptyMap = concat(validAuthData, Uint8Array.of(0xa0))
+    edEmptyMap[32]! |= 0x80
+    expect(() => parseAuthenticatorData(edEmptyMap)).toThrow(/empty/)
+
+    const edNonTextKey = concat(validAuthData, Uint8Array.of(0xa1, 0x01, 0x01))
+    edNonTextKey[32]! |= 0x80
+    expect(() => parseAuthenticatorData(edNonTextKey)).toThrow(/text/)
+
+    const edOutOfOrder = concat(validAuthData, Uint8Array.of(0xa2, 0x61, 0x62, 0x01, 0x61, 0x61, 0x02))
+    edOutOfOrder[32]! |= 0x80
+    expect(() => parseAuthenticatorData(edOutOfOrder)).toThrow(/canonical/)
+
+    const edTrailing = concat(validAuthData, Uint8Array.of(0xa1, 0x61, 0x61, 0x01, 0x00))
+    edTrailing[32]! |= 0x80
+    expect(() => parseAuthenticatorData(edTrailing)).toThrow(/trailing/)
+
+    const edNullVal = concat(validAuthData, Uint8Array.of(0xa1, 0x61, 0x61, 0xf6))
+    edNullVal[32]! |= 0x80
+    expect(() => parseAuthenticatorData(edNullVal)).toThrow(/simple/)
 
     // Extension bytes smuggled after COSE_Key with ED clear -> caught as CBOR trailing bytes
     const trailingExt = concat(validAuthData, Uint8Array.of(0xa1, 0x61, 0x61, 0x01))

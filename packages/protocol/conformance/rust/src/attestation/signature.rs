@@ -118,7 +118,10 @@ pub(super) fn enrollment(
         return Ok("packed");
     }
 
-    if matches!(key, PublicKey::P256(_)) && device_point.len() == 65 {
+    if matches!(key, PublicKey::P256(_))
+        && device_point.len() == 65
+        && auth_data.get(32).is_some_and(|flags| flags & 0x80 == 0)
+    {
         let rp_id_hash = auth_data.get(..32).ok_or("Truncated application digest.")?;
         let u2f = [
             &[0][..],

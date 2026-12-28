@@ -277,8 +277,8 @@ fn authenticator<'a>(
     const AT: u8 = 0x40;
     const ED: u8 = 0x80;
     ensure(
-        flags & (AT | ED | PRESENT) == (AT | PRESENT),
-        "Expected user presence and attested credential data without extensions.",
+        flags & (AT | PRESENT) == (AT | PRESENT),
+        "Expected user presence and attested credential data.",
     )?;
     let id = &data[37..53];
     let hex = to_hex(id);
@@ -311,8 +311,13 @@ fn authenticator<'a>(
         size != 0 && size < data.len() - 55,
         "Invalid credential ID size.",
     )?;
-    let (credential_id, cose) = data[55..].split_at(size);
-    cbor::match_cose(cose, point)?;
+    let (credential_id, cose_and_ext) = data[55..].split_at(size);
+    let trailing = cbor::match_cose_prefix(cose_and_ext, point)?;
+    if flags & ED != 0 {
+        cbor::check_extensions(trailing)?;
+    } else {
+        ensure(trailing.is_empty(), "Unexpected trailing bytes after COSE key.")?;
+    }
     Ok((aaguid, credential_id))
 }
 

@@ -20,6 +20,7 @@ import {
   SK_ATTEST_FORMAT,
   verifySkAttestation,
 } from '../src/modules/identity/_domain/attestation.ts'
+import { VENDOR_ATTESTATION_ROOTS } from '../src/modules/identity/_domain/attestation-roots.ts'
 import { keyLine } from '../src/modules/identity/_domain/keylog.ts'
 import { XPSCAPES_APPLICATION } from '../src/modules/identity/_domain/sshsig.ts'
 import { attestationChallenge } from '../src/modules/identity/_domain/suites.ts'
@@ -185,7 +186,7 @@ async function runCli(argv) {
       publicKeyLine,
       blobBytes,
       challengeBytes,
-      roots: DEFAULT_ATTESTATION_ROOTS,
+      roots: VENDOR_ATTESTATION_ROOTS,
     })
 
     if (asJson) {
@@ -196,7 +197,8 @@ async function runCli(argv) {
           `Verified clientDataHashMode : ${report.verifiedMode}`,
           `Ambiguous                   : ${report.ambiguous}`,
           `AAGUID                      : ${report.aaguid ?? '(none)'}`,
-          `Vendor root matched         : ${report.rootName ?? (report.verifiedMode === 'raw' || report.verifiedMode === 'sha256' ? '(unrecognized-root; DEFAULT_ATTESTATION_ROOTS is empty)' : '(none)')}`,
+          `Attestation format          : ${report.format ?? '(none)'}`,
+          `Vendor root matched         : ${report.rootName ?? (report.verifiedMode === 'raw' || report.verifiedMode === 'sha256' ? '(unrecognized-root)' : '(none)')}`,
           `Raw mode status             : ${report.raw.status}${report.raw.status === 'invalid' ? ` (${report.raw.reason})` : ''}`,
           `SHA-256 mode status         : ${report.sha256.status}${report.sha256.status === 'invalid' ? ` (${report.sha256.reason})` : ''}`,
         ].join('\n') + '\n',

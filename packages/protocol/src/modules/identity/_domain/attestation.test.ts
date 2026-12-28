@@ -469,7 +469,7 @@ describe('offline hardware attestation verifier (attestation.ts)', () => {
     expect(resMismatch.status).toBe('invalid')
   })
 
-  it('exposes parseAuthenticatorData and rejects ED flag or short buffers directly', () => {
+  it('exposes parseAuthenticatorData and enforces ED extension rules and minimum length', () => {
     const directCase = vectorFile.cases.find((c) => c.name === 'valid_packed_sk_ed25519_direct_root_inception')!
     const decoded = decodeSkAttestation(fromBase64(directCase.item.blobBase64))
     const rawAuth = decodeCborByteString(decoded.authenticatorDataCbor)
@@ -477,11 +477,30 @@ describe('offline hardware attestation verifier (attestation.ts)', () => {
     expect(parsed.aaguid).toBe('11223344-5566-7788-99aa-bbccddeeff00')
     expect(parsed.coseKey.kind).toBe('ed25519')
     expect(parsed.signCount).toBe(1)
+    expect(parsed.extensionsBytes).toBeUndefined()
 
-    // Set ED flag (0x80)
-    const withEd = rawAuth.slice()
-    withEd[32]! |= 0x80
-    expect(() => parseAuthenticatorData(withEd)).toThrow(/ED/)
+    // Set ED flag (0x80) without extension bytes -> rejected
+    const withEdMissing = rawAuth.slice()
+    withEdMissing[32]! |= 0x80
+    expect(() => parseAuthenticatorData(withEdMissing)).toThrow(/ED/)
+
+    // Set ED flag (0x80) with valid canonical CTAP2 credProtect + hmac-secret extensions -> accepted
+    // { "credProtect": 3, "hmac-secret": true } (both 11-byte text keys, sorted bytewise: "credProtect" < "hmac-secret")
+    const extBytes = Uint8Array.from([
+      0xa2,
+      0x6b,
+      ...new TextEncoder().encode('credProtect'),
+      0x03,
+      0x6b,
+      ...new TextEncoder().encode('hmac-secret'),
+      0xf5,
+    ])
+    const withEdValid = new Uint8Array(rawAuth.length + extBytes.length)
+    withEdValid.set(rawAuth, 0)
+    withEdValid.set(extBytes, rawAuth.length)
+    withEdValid[32]! |= 0x80
+    const parsedWithEd = parseAuthenticatorData(withEdValid)
+    expect(parsedWithEd.extensionsBytes).toEqual(extBytes)
 
     // Short buffer
     expect(() => parseAuthenticatorData(new Uint8Array(54))).toThrow(/too short/)

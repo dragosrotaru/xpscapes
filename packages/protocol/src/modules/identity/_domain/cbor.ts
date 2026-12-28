@@ -9,8 +9,17 @@
  */
 
 export const MAX_CBOR_DEPTH = 6
+export const MAX_ATTESTATION_EXTENSIONS_BYTES = 256
+const MAX_EXTENSION_CBOR_DEPTH = 3
 
 export type CborValue = number | Uint8Array | string | CborValue[] | Map<CborValue, CborValue>
+export type CborExtensionValue =
+  | number
+  | boolean
+  | Uint8Array
+  | string
+  | CborExtensionValue[]
+  | Map<CborExtensionValue, CborExtensionValue>
 
 export type CosePublicKey =
   | { readonly kind: 'p256'; readonly uncompressedPoint: Uint8Array }
@@ -122,7 +131,13 @@ function readUintArg(bytes: Uint8Array, pos: number, ai: number): { value: numbe
   throw new Error('Reserved CBOR additional information is not allowed.')
 }
 
-function decodeItem(bytes: Uint8Array, pos: number, depth: number): { value: CborValue; next: number } {
+function decodeItem(
+  bytes: Uint8Array,
+  pos: number,
+  depth: number,
+  maxDepth: number,
+  allowBooleans: boolean,
+): { value: CborExtensionValue; next: number } {
   if (pos >= bytes.length) throw new Error('The CBOR input is cut short.')
   const initial = bytes[pos++]!
   const major = initial >> 5
@@ -132,6 +147,8 @@ function decodeItem(bytes: Uint8Array, pos: number, depth: number): { value: Cbo
     throw new Error('CBOR tags are not allowed.')
   }
   if (major === 7) {
+    if (allowBooleans && ai === 20) return { value: false, next: pos }
+    if (allowBooleans && ai === 21) return { value: true, next: pos }
     throw new Error('CBOR floats and simple values are not allowed.')
   }
 
@@ -167,14 +184,14 @@ function decodeItem(bytes: Uint8Array, pos: number, depth: number): { value: Cbo
 
   if (major === 4) {
     const nextDepth = depth + 1
-    if (nextDepth > MAX_CBOR_DEPTH) {
-      throw new Error(`CBOR nesting depth exceeds maximum (${MAX_CBOR_DEPTH}).`)
+    if (nextDepth > maxDepth) {
+      throw new Error(`CBOR nesting depth exceeds maximum (${maxDepth}).`)
     }
     if (arg > bytes.length - next) throw new Error('The CBOR array is cut short.')
-    const out: CborValue[] = []
+    const out: CborExtensionValue[] = []
     let at = next
     for (let i = 0; i < arg; i++) {
-      const item = decodeItem(bytes, at, nextDepth)
+      const item = decodeItem(bytes, at, nextDepth, maxDepth, allowBooleans)
       out.push(item.value)
       at = item.next
     }
@@ -183,16 +200,16 @@ function decodeItem(bytes: Uint8Array, pos: number, depth: number): { value: Cbo
 
   // major === 5 (map)
   const nextDepth = depth + 1
-  if (nextDepth > MAX_CBOR_DEPTH) {
-    throw new Error(`CBOR nesting depth exceeds maximum (${MAX_CBOR_DEPTH}).`)
+  if (nextDepth > maxDepth) {
+    throw new Error(`CBOR nesting depth exceeds maximum (${maxDepth}).`)
   }
   if (arg > Math.floor((bytes.length - next) / 2)) throw new Error('The CBOR map is cut short.')
-  const out = new Map<CborValue, CborValue>()
+  const out = new Map<CborExtensionValue, CborExtensionValue>()
   let prevKeyBytes: Uint8Array | null = null
   let at = next
   for (let i = 0; i < arg; i++) {
     const keyStart = at
-    const keyItem = decodeItem(bytes, at, nextDepth)
+    const keyItem = decodeItem(bytes, at, nextDepth, maxDepth, allowBooleans)
     const rawKeyBytes = bytes.subarray(keyStart, keyItem.next)
     if (prevKeyBytes !== null) {
       const cmp = compareBytes(prevKeyBytes, rawKeyBytes)
@@ -204,7 +221,7 @@ function decodeItem(bytes: Uint8Array, pos: number, depth: number): { value: Cbo
       }
     }
     prevKeyBytes = rawKeyBytes
-    const valItem = decodeItem(bytes, keyItem.next, nextDepth)
+    const valItem = decodeItem(bytes, keyItem.next, nextDepth, maxDepth, allowBooleans)
     out.set(keyItem.value, valItem.value)
     at = valItem.next
   }
@@ -218,11 +235,11 @@ export function decodeCanonicalCbor(bytes: Uint8Array): CborValue {
   if (!(bytes instanceof Uint8Array) || bytes.length === 0) {
     throw new Error('Empty CBOR input.')
   }
-  const { value, next } = decodeItem(bytes, 0, 0)
+  const { value, next } = decodeItem(bytes, 0, 0, MAX_CBOR_DEPTH, false)
   if (next !== bytes.length) {
     throw new Error('The CBOR input has trailing bytes.')
   }
-  return value
+  return value as CborValue
 }
 
 /**
@@ -243,15 +260,7 @@ export function decodeCborByteString(bytes: Uint8Array): Uint8Array {
   return decoded
 }
 
-/**
- * Strictly decodes a canonical CBOR `COSE_Key` with zero trailing bytes.
- *
- * Accepts only the two FIDO2 CTAP hardware key suites used by XP Scapes:
- * - EC2 P-256 (`kty: 2, alg: -7, crv: 1, x: 32 bytes, y: 32 bytes`)
- * - OKP Ed25519 (`kty: 1, alg: -8, crv: 6, x: 32 bytes`)
- */
-export function decodeCoseKey(bytes: Uint8Array): CosePublicKey {
-  const decoded = decodeCanonicalCbor(bytes)
+function validateCoseKeyMap(decoded: CborExtensionValue): CosePublicKey {
   if (!(decoded instanceof Map)) {
     throw new Error('COSE_Key must be a CBOR map.')
   }
@@ -289,4 +298,65 @@ export function decodeCoseKey(bytes: Uint8Array): CosePublicKey {
   }
 
   throw new Error('Unsupported COSE_Key key type.')
+}
+
+/**
+ * Strictly decodes a canonical CBOR `COSE_Key` at the start of `bytes`, returning the decoded key
+ * and the exact number of bytes consumed so callers can verify either zero trailing bytes (when
+ * `ED` is clear) or canonical trailing CTAP2 extensions (when `ED` is set).
+ */
+export function decodeCoseKeyPrefix(bytes: Uint8Array): { coseKey: CosePublicKey; bytesConsumed: number } {
+  if (!(bytes instanceof Uint8Array) || bytes.length === 0) {
+    throw new Error('Empty CBOR input.')
+  }
+  const { value, next } = decodeItem(bytes, 0, 0, MAX_CBOR_DEPTH, false)
+  return { coseKey: validateCoseKeyMap(value), bytesConsumed: next }
+}
+
+/**
+ * Strictly decodes a canonical CBOR `COSE_Key` with zero trailing bytes.
+ *
+ * Accepts only the two FIDO2 CTAP hardware key suites used by XP Scapes:
+ * - EC2 P-256 (`kty: 2, alg: -7, crv: 1, x: 32 bytes, y: 32 bytes`)
+ * - OKP Ed25519 (`kty: 1, alg: -8, crv: 6, x: 32 bytes`)
+ */
+export function decodeCoseKey(bytes: Uint8Array): CosePublicKey {
+  const { coseKey, bytesConsumed } = decodeCoseKeyPrefix(bytes)
+  if (bytesConsumed !== bytes.length) {
+    throw new Error('The CBOR input has trailing bytes.')
+  }
+  return coseKey
+}
+
+/**
+ * Strictly decodes canonical CTAP2 `authenticatorData` extension bytes when the `ED` (`0x80`) flag is set.
+ * Requires a non-empty RFC 8949 canonical CBOR map (`1..256` bytes) whose top-level keys are non-empty
+ * UTF-8 text strings, with bounded nesting depth (`<= 3`), booleans (`false`/`true`) allowed for
+ * standard FIDO2 extensions (`credProtect`, `hmac-secret`, `minPinLength`), and zero trailing bytes.
+ */
+export function decodeAuthenticatorExtensions(bytes: Uint8Array): Map<string, CborExtensionValue> {
+  if (!(bytes instanceof Uint8Array) || bytes.length === 0) {
+    throw new Error('The authenticatorData ED flag is set but extension data is missing.')
+  }
+  if (bytes.length > MAX_ATTESTATION_EXTENSIONS_BYTES) {
+    throw new Error(`The authenticatorData extension data exceeds ${MAX_ATTESTATION_EXTENSIONS_BYTES} bytes.`)
+  }
+  if (bytes[0]! >> 5 !== 5) {
+    throw new Error('The authenticatorData extension data must be a CBOR map.')
+  }
+  const { value, next } = decodeItem(bytes, 0, 0, MAX_EXTENSION_CBOR_DEPTH, true)
+  if (next !== bytes.length) {
+    throw new Error('The authenticatorData extension data has trailing bytes.')
+  }
+  if (!(value instanceof Map) || value.size === 0) {
+    throw new Error('The authenticatorData extension map must not be empty.')
+  }
+  const out = new Map<string, CborExtensionValue>()
+  for (const [k, v] of value) {
+    if (typeof k !== 'string' || k.length === 0) {
+      throw new Error('The authenticatorData extension keys must be non-empty UTF-8 text strings.')
+    }
+    out.set(k, v)
+  }
+  return out
 }

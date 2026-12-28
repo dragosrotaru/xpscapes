@@ -8,7 +8,13 @@
  * (`Derived-challenge hardware attestation (ssh-sk-attest-v01)`).
  */
 
-import { decodeCborByteString, decodeCoseKey, type CosePublicKey } from './cbor.ts'
+import {
+  decodeAuthenticatorExtensions,
+  decodeCborByteString,
+  decodeCoseKeyPrefix,
+  MAX_ATTESTATION_EXTENSIONS_BYTES,
+  type CosePublicKey,
+} from './cbor.ts'
 import {
   OID_ECDSA_WITH_SHA256,
   OID_ECDSA_WITH_SHA384,
@@ -72,6 +78,8 @@ export type DecodedSkAttestation = {
   readonly reserved: Uint8Array
 }
 
+export { MAX_ATTESTATION_EXTENSIONS_BYTES }
+
 export type ParsedAuthenticatorData = {
   readonly rpIdHash: Uint8Array
   readonly flags: number
@@ -81,6 +89,7 @@ export type ParsedAuthenticatorData = {
   readonly credId: Uint8Array
   readonly coseKeyBytes: Uint8Array
   readonly coseKey: CosePublicKey
+  readonly extensionsBytes?: Uint8Array
 }
 
 export type CertificateChainResult =
@@ -287,7 +296,8 @@ export function decodeSkAttestation(blob: Uint8Array): DecodedSkAttestation {
 
 /**
  * Strictly parses raw FIDO2 CTAP2 `authenticatorData` bytes, requiring both `AT` (`0x40`) and
- * `UP` (`0x01`) flags and decoding the trailing canonical CBOR `COSE_Key` with zero trailing bytes.
+ * `UP` (`0x01`) flags, decoding the canonical CBOR `COSE_Key`, and enforcing either zero trailing
+ * bytes (when `ED` is clear) or a strictly canonical CTAP2 CBOR extensions map (when `ED` is set).
  */
 export function parseAuthenticatorData(rawAuthData: Uint8Array): ParsedAuthenticatorData {
   if (!(rawAuthData instanceof Uint8Array) || rawAuthData.length < 55) {
@@ -301,9 +311,6 @@ export function parseAuthenticatorData(rawAuthData: Uint8Array): ParsedAuthentic
   if ((flags & PRESENT) === 0) {
     throw new Error('The authenticatorData UP (user present) flag is not set.')
   }
-  if ((flags & FLAG_ED) !== 0) {
-    throw new Error('The authenticatorData ED (extension data) flag is not supported.')
-  }
   const view = new DataView(rawAuthData.buffer, rawAuthData.byteOffset, rawAuthData.byteLength)
   const signCount = view.getUint32(33)
   const aaguidBytes = rawAuthData.subarray(37, 53)
@@ -313,8 +320,17 @@ export function parseAuthenticatorData(rawAuthData: Uint8Array): ParsedAuthentic
     throw new Error('The authenticatorData credentialId length is invalid.')
   }
   const credId = rawAuthData.subarray(55, 55 + credIdLen)
-  const coseKeyBytes = rawAuthData.subarray(55 + credIdLen)
-  const coseKey = decodeCoseKey(coseKeyBytes)
+  const afterCredId = rawAuthData.subarray(55 + credIdLen)
+  const { coseKey, bytesConsumed } = decodeCoseKeyPrefix(afterCredId)
+  const coseKeyBytes = afterCredId.subarray(0, bytesConsumed)
+  const trailing = afterCredId.subarray(bytesConsumed)
+  let extensionsBytes: Uint8Array | undefined
+  if ((flags & FLAG_ED) !== 0) {
+    decodeAuthenticatorExtensions(trailing)
+    extensionsBytes = trailing
+  } else if (trailing.length !== 0) {
+    throw new Error('The CBOR input has trailing bytes.')
+  }
   return {
     rpIdHash,
     flags,
@@ -324,6 +340,7 @@ export function parseAuthenticatorData(rawAuthData: Uint8Array): ParsedAuthentic
     credId,
     coseKeyBytes,
     coseKey,
+    ...(extensionsBytes !== undefined ? { extensionsBytes } : {}),
   }
 }
 
@@ -644,9 +661,9 @@ async function verifyEnrollmentSignature(
     return null
   }
 
-  // 2. CTAP1 / FIDO U2F attestation (P-256 credential + P-256 leaf cert only):
+  // 2. CTAP1 / FIDO U2F attestation (P-256 credential + P-256 leaf cert, no CTAP2 extensions):
   //    0x00 || rpIdHash[32] || clientDataHash[32] || credId || 0x04 || x[32] || y[32]
-  if (authData.coseKey.kind === 'p256' && leaf.spkiAlgorithm === 'ecdsa-p256') {
+  if ((authData.flags & FLAG_ED) === 0 && authData.coseKey.kind === 'p256' && leaf.spkiAlgorithm === 'ecdsa-p256') {
     const u2fSigned = concat(
       Uint8Array.of(0x00),
       authData.rpIdHash,
