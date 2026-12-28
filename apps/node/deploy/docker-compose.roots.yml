@@ -1,0 +1,24 @@
+# Hardened Docker Compose override that mounts pinned roots.json read-only
+# strictly outside /data so xpscapes-node@1 can serve role projects
+# (software:<name> and registry:<name>).
+#
+# Usage (from repository root):
+#   docker compose \
+#     -f apps/node/deploy/docker-compose.homelab.yml \
+#     -f apps/node/deploy/docker-compose.roots.yml \
+#     up -d --build
+#
+# Host file preparation (mode 0444, owned by root, outside any /data volume):
+#   sudo install -d -m 0755 /etc/xpscapes
+#   sudo install -m 0444 -o root -g root ./roots.json /etc/xpscapes/roots.json
+
+services:
+  xpscapes-node:
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      XPS_NODE_ROOTS: /etc/xpscapes/roots.json
+    volumes:
+      - ${XPS_NODE_ROOTS_HOST_PATH:-/etc/xpscapes/roots.json}:/etc/xpscapes/roots.json:ro

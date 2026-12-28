@@ -209,6 +209,8 @@ export async function verifyNodeOperatorStatement(
   options: {
     expectedNodeKey?: string
     previousStatement?: { readonly id: string; readonly sequence: number; readonly operator: string } | null
+    /** Opt-in for stateless read-only verifiers (e.g., live node probing) that inspect the latest renewed statement without history. */
+    allowAnySequence?: boolean
     verifyOperator: (person: string) => Promise<{ state: LogState } | null>
     now?: Date
   },
@@ -379,7 +381,7 @@ export async function verifyNodeOperatorStatement(
         `node-operator sequence conflict: expected sequence ${options.previousStatement.sequence + 1} with previous ${options.previousStatement.id}.`,
       )
     }
-  } else if (r.sequence !== 0 || r.previous !== null) {
+  } else if (!options.allowAnySequence && (r.sequence !== 0 || r.previous !== null)) {
     throw new HttpError(409, 'First node-operator statement must have sequence 0 and previous: null.')
   }
 

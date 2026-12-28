@@ -301,7 +301,18 @@ Build the CLI from the exact same Git commit on two independent computers (Compu
 
 Publish the signed release under `software:xpscapes-cli` on branch `main` after both computers match:
 
-1. Update `statements/software.json` in the `software:xpscapes-cli` repository with the exact fields from `xpscapes-cli.json`:
+1. Generate `statements/software.json` in the `software:xpscapes-cli` repository directly from the verified tarball:
+
+   ```sh
+   node apps/node/deploy/prepare-statements.mjs \
+     --software \
+     --tarball ../downloads/xpscapes-cli-0.3.0.tgz \
+     --version 0.3.0 \
+     --sequence 0 \
+     --out statements/software.json
+   ```
+
+   Check that `statements/software.json` matches this canonical form:
 
    ```json
    {
@@ -355,7 +366,15 @@ Deploy at least two seed nodes on independent network providers before you publi
 Each node loads pinned root bootstraps once at startup from `XPS_NODE_ROOTS`.
 No HTTP request can modify or add a pinned root.
 
-1. Create `/etc/xpscapes/roots.json` on each node host with the canonical `RootBootstrap` object from the ceremony:
+1. Build `/etc/xpscapes/roots.json` from `root-bootstrap.json` using [`prepare-statements.mjs`](../apps/node/deploy/prepare-statements.mjs):
+
+   ```sh
+   node apps/node/deploy/prepare-statements.mjs \
+     --roots root-bootstrap.json \
+     --out roots.json
+   ```
+
+   The file wraps 1 to 16 `RootBootstrap` objects in `{ "v": 1, "roots": [...] }` sorted in strictly ascending `first.id` order:
 
    ```json
    {
@@ -372,16 +391,16 @@ No HTTP request can modify or add a pinned root.
    }
    ```
 
-2. If you pin multiple roots (up to 16), sort `roots` in strictly ascending `first.id` order.
-3. Set file permissions on `/etc/xpscapes/roots.json` to `0444`, owned by `root`.
-4. Mount `/etc/xpscapes/roots.json` read-only at `/etc/xpscapes/roots.json:ro` and set `XPS_NODE_ROOTS=/etc/xpscapes/roots.json`.
-5. Keep both `/etc/xpscapes/roots.json` and `/keys/node-key.pem` strictly outside `/data`.
+2. Install `roots.json` at `/etc/xpscapes/roots.json` on each node host with mode `0444`, owned by `root`.
+3. Pass [`apps/node/deploy/docker-compose.roots.yml`](../apps/node/deploy/docker-compose.roots.yml) alongside your base compose file.
+   It mounts `${XPS_NODE_ROOTS_HOST_PATH:-/etc/xpscapes/roots.json}` read-only at `/etc/xpscapes/roots.json:ro` and sets `XPS_NODE_ROOTS=/etc/xpscapes/roots.json`.
+4. Keep both `/etc/xpscapes/roots.json` and `/keys/node-key.pem` strictly outside `/data`.
    The node refuses to start if either path or symlink resolves inside `/data`.
 
 ### Node 1: Homelab Docker with Cloudflare Tunnel
 
 1. Create a Cloudflare Tunnel in Cloudflare Zero Trust pointing `https://homelab.node.example.com` to `http://xpscapes-node:4180`.
-2. Add the read-only `/etc/xpscapes/roots.json:ro` volume and `XPS_NODE_ROOTS` in an override file next to [`docker-compose.homelab.yml`](../apps/node/deploy/docker-compose.homelab.yml).
+2. Layer [`apps/node/deploy/docker-compose.roots.yml`](../apps/node/deploy/docker-compose.roots.yml) onto [`docker-compose.homelab.yml`](../apps/node/deploy/docker-compose.homelab.yml) so `/etc/xpscapes/roots.json` mounts read-only outside `/data`.
 3. Keep `XPS_NODE_TRUST_PROXY=cloudflare` and never expose port `4180` directly to the internet.
 4. Start the node with `XPS_NODE_OPERATOR` set on first launch:
 
@@ -389,9 +408,11 @@ No HTTP request can modify or add a pinned root.
    XPS_NODE_ORIGIN=https://homelab.node.example.com \
    XPS_NODE_OPERATOR=keylog1:<owner-id> \
    XPS_NODE_PEERS="https://gcp.node.example.com" \
-   XPS_NODE_ROOTS=/etc/xpscapes/roots.json \
    CLOUDFLARE_TUNNEL_TOKEN="<tunnel-token>" \
-   docker compose -f apps/node/deploy/docker-compose.homelab.yml -f docker-compose.roots.yml up -d --build
+   docker compose \
+     -f apps/node/deploy/docker-compose.homelab.yml \
+     -f apps/node/deploy/docker-compose.roots.yml \
+     up -d --build
    ```
 
 5. Check health, capabilities, and live Ed25519 challenge signing:
@@ -408,7 +429,7 @@ No HTTP request can modify or add a pinned root.
 1. Create a Debian or Ubuntu VM (for example `e2-small`) with a persistent disk.
 2. Open TCP ports `80` and `443` and keep port `4180` closed on the VM firewall.
 3. Point an `A` DNS record (`gcp.node.example.com`) to the VM IP address.
-4. Add the read-only `/etc/xpscapes/roots.json:ro` volume and `XPS_NODE_ROOTS` in an override file next to [`docker-compose.gcp.yml`](../apps/node/deploy/docker-compose.gcp.yml).
+4. Layer [`apps/node/deploy/docker-compose.roots.yml`](../apps/node/deploy/docker-compose.roots.yml) onto [`docker-compose.gcp.yml`](../apps/node/deploy/docker-compose.gcp.yml) so `/etc/xpscapes/roots.json` mounts read-only outside `/data`.
 5. Keep `XPS_NODE_TRUST_PROXY=forwarded` behind Caddy.
    Never enable `XPS_NODE_TRUST_PROXY` when port `4180` accepts direct internet traffic.
 6. Start the node:
@@ -418,8 +439,10 @@ No HTTP request can modify or add a pinned root.
    XPS_NODE_ORIGIN=https://gcp.node.example.com \
    XPS_NODE_OPERATOR=keylog1:<owner-id> \
    XPS_NODE_PEERS="https://homelab.node.example.com" \
-   XPS_NODE_ROOTS=/etc/xpscapes/roots.json \
-   docker compose -f apps/node/deploy/docker-compose.gcp.yml -f docker-compose.roots.yml up -d --build
+   docker compose \
+     -f apps/node/deploy/docker-compose.gcp.yml \
+     -f apps/node/deploy/docker-compose.roots.yml \
+     up -d --build
    ```
 
 7. Check liveness and record the GCP node `nodekey1:<64 hex>` ID:
@@ -432,8 +455,20 @@ No HTTP request can modify or add a pinned root.
 
 ### Publish the signed Node Registry (`registry:xpscapes` / `main`)
 
-1. Write `statements/nodes.json` in the `registry:xpscapes` repository.
-   Match `sequence` to the release sequence and keep `expires` within 180 days of `issued`:
+1. Probe both live seed nodes and generate `statements/nodes.json` in the `registry:xpscapes` repository.
+   [`prepare-statements.mjs`](../apps/node/deploy/prepare-statements.mjs) checks `/api/v1/health`, runs a live Ed25519 `/api/v1/challenge`, reads `/api/v1/operator`, requires at least two distinct `nodeKey`s, and enforces the 180-day expiry limit:
+
+   ```sh
+   node apps/node/deploy/prepare-statements.mjs \
+     --registry \
+     --node https://homelab.node.example.com \
+     --node https://gcp.node.example.com \
+     --sequence 0 \
+     --ttl-days 180 \
+     --out statements/nodes.json
+   ```
+
+   Check that `statements/nodes.json` matches `sequence` and keeps `expires` within 180 days of `issued`:
 
    ```json
    {
@@ -495,10 +530,25 @@ No HTTP request can modify or add a pinned root.
 
 2. Never put a signing key in GitHub Actions or any CI runner.
 3. Mirror published Scape branches only after `main` mirroring passes checks on both seed nodes.
+4. Optional: publish a read-only static edge copy of `mirrors/`, `releases/`, `expressions/`, and `vault/` to Cloudflare R2 with [`sync-r2-mirror.mjs`](../apps/node/deploy/sync-r2-mirror.mjs):
+
+   ```sh
+   # Dry-run first (default) to inspect the upload plan and write mirror-manifest.json
+   node apps/node/deploy/sync-r2-mirror.mjs --data /path/to/data --manifest ./mirror-manifest.json
+
+   # Upload to R2 via Wrangler (or --tool rclone --remote <name>)
+   node apps/node/deploy/sync-r2-mirror.mjs --data /path/to/data --bucket xpscapes-mirror --execute
+   ```
 
 ### Failover and backup drill
 
-Run this drill before you announce the seed nodes:
+Run the automated two-node failover and offline verification drill first in your checkout:
+
+```sh
+pnpm --dir apps/node exec vitest run src/seed-failover.test.ts src/deploy-tools.test.ts
+```
+
+Then run this live drill before you announce the seed nodes:
 
 1. Publish a test release to Node 1.
 2. Wait one mirror cycle (`XPS_NODE_MIRROR_INTERVAL_SEC`) and check that Node 2 pulled and checked every signature.
