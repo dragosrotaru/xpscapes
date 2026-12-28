@@ -27,8 +27,10 @@ import { ContactsRepo } from './modules/contacts/_repo/contacts-repo.ts'
 import { replaceContactLog } from './modules/contacts/_services/replace-contact-log.ts'
 import { ContactsService } from './modules/contacts/_services/contacts-service.ts'
 import type { WireLogEntry } from './modules/identity/_domain/identity.ts'
+import type { WebAuthnAssertionInput } from './modules/identity/_domain/passkey-recovery.ts'
 import { IdentityRepo } from './modules/identity/_repo/identity-repo.ts'
 import { IdentityService } from './modules/identity/_services/identity-service.ts'
+import { RecoveryService } from './modules/identity/_services/recovery-service.ts'
 import type { ReleaseSignature } from '@xpscapes/protocol/release'
 import { InboxRepo, type StoredOffer } from './modules/inbox/_repo/inbox-repo.ts'
 import { InboxService } from './modules/inbox/_services/inbox-service.ts'
@@ -115,6 +117,12 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
   const identityRepo = new IdentityRepo(homeDir)
   const identityService = new IdentityService({ repo: identityRepo, signer })
   const contactsRepo = new ContactsRepo(homeDir)
+  const recoveryService = new RecoveryService({
+    identity: identityService,
+    identityRepo,
+    contactsRepo,
+    signer,
+  })
   const contactsService = new ContactsService({ repo: contactsRepo, identity: identityService })
   const inboxRepo = new InboxRepo(homeDir)
   const inboxService = new InboxService({ repo: inboxRepo, contacts: contactsRepo })
@@ -345,6 +353,100 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
       }
       const vaultKeyBinding = await vaultService.readValidKeyBinding()
       sendVaultJson(res, 200, await identityService.registerOnNode(body.nodeUrl.trim(), vaultKeyBinding ?? undefined))
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/identity/passkey/prepare') {
+      const body = await readVaultJsonBody(req)
+      sendVaultJson(
+        res,
+        200,
+        await recoveryService.preparePasskey({
+          publicKeyLine: typeof body.publicKeyLine === 'string' ? body.publicKeyLine : undefined,
+          publicKeyRawBase64: typeof body.publicKeyRawBase64 === 'string' ? body.publicKeyRawBase64 : undefined,
+          rpId: typeof body.rpId === 'string' ? body.rpId : undefined,
+          guardians:
+            body.guardians && typeof body.guardians === 'object'
+              ? (body.guardians as { threshold: number; members: string[] })
+              : undefined,
+          recoveryPublicKeys: Array.isArray(body.recoveryPublicKeys)
+            ? (body.recoveryPublicKeys as string[])
+            : undefined,
+        }),
+      )
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/identity/passkey/create') {
+      const body = await readVaultJsonBody(req)
+      sendVaultJson(
+        res,
+        200,
+        await recoveryService.createPasskey({
+          entryBytesBase64: String(body.entryBytesBase64 ?? ''),
+          signature: typeof body.signature === 'string' ? body.signature : undefined,
+          assertion:
+            body.assertion && typeof body.assertion === 'object'
+              ? (body.assertion as WebAuthnAssertionInput)
+              : undefined,
+          authenticatorDataBase64:
+            typeof body.authenticatorDataBase64 === 'string' ? body.authenticatorDataBase64 : undefined,
+          clientDataJsonBase64: typeof body.clientDataJsonBase64 === 'string' ? body.clientDataJsonBase64 : undefined,
+          signatureDerBase64: typeof body.signatureDerBase64 === 'string' ? body.signatureDerBase64 : undefined,
+          origin: typeof body.origin === 'string' ? body.origin : undefined,
+          publicKeyLine: typeof body.publicKeyLine === 'string' ? body.publicKeyLine : undefined,
+          displayName: typeof body.displayName === 'string' ? body.displayName : undefined,
+          defaultNode: typeof body.defaultNode === 'string' ? body.defaultNode : undefined,
+          credentialIdBase64Url:
+            typeof body.credentialIdBase64Url === 'string' ? body.credentialIdBase64Url : undefined,
+        }),
+      )
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/identity/recovery/draft') {
+      const body = await readVaultJsonBody(req, 2 * 1024 * 1024)
+      sendVaultJson(
+        res,
+        200,
+        await recoveryService.draftRecovery({
+          log: Array.isArray(body.log) ? (body.log as WireLogEntry[]) : [],
+          newDevicePublicKeyLines: Array.isArray(body.newDevicePublicKeyLines)
+            ? (body.newDevicePublicKeyLines as string[])
+            : [],
+          guardianPersons: Array.isArray(body.guardianPersons) ? (body.guardianPersons as string[]) : [],
+          recoveryPublicKeys: Array.isArray(body.recoveryPublicKeys)
+            ? (body.recoveryPublicKeys as string[])
+            : undefined,
+          deviceSignatures: Array.isArray(body.deviceSignatures) ? (body.deviceSignatures as string[]) : undefined,
+          assertions: Array.isArray(body.assertions) ? (body.assertions as WebAuthnAssertionInput[]) : undefined,
+          newDeviceKeyPaths: Array.isArray(body.newDeviceKeyPaths) ? (body.newDeviceKeyPaths as string[]) : undefined,
+        }),
+      )
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/identity/recovery/approve') {
+      const body = await readVaultJsonBody(req, 2 * 1024 * 1024)
+      sendVaultJson(res, 200, await recoveryService.approveRecovery({ request: body.request ?? body }))
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/identity/recovery/finish') {
+      const body = await readVaultJsonBody(req, 2 * 1024 * 1024)
+      sendVaultJson(
+        res,
+        200,
+        await recoveryService.finishRecovery({
+          request: body.request,
+          approvals: Array.isArray(body.approvals) ? body.approvals : [],
+          deviceSignatures: Array.isArray(body.deviceSignatures) ? (body.deviceSignatures as string[]) : undefined,
+          assertions: Array.isArray(body.assertions) ? (body.assertions as WebAuthnAssertionInput[]) : undefined,
+          save: Boolean(body.save),
+          displayName: typeof body.displayName === 'string' ? body.displayName : undefined,
+          defaultNode: typeof body.defaultNode === 'string' ? body.defaultNode : undefined,
+          primaryKeyPath: typeof body.primaryKeyPath === 'string' ? body.primaryKeyPath : undefined,
+          backupKeyPath: typeof body.backupKeyPath === 'string' ? body.backupKeyPath : undefined,
+          pqKeyPath: typeof body.pqKeyPath === 'string' ? body.pqKeyPath : undefined,
+          credentialIdBase64Url:
+            typeof body.credentialIdBase64Url === 'string' ? body.credentialIdBase64Url : undefined,
+        }),
+      )
       return
     }
 

@@ -71,6 +71,10 @@ export const COMMANDS: Readonly<Record<string, Entry>> = {
     summary: 'Change the keys of your identity with a recovery key.',
     load: () => import('./modules/identity/rotate.ts'),
   },
+  recover: {
+    summary: 'Recover an identity with social guardians: draft, approve, finish.',
+    load: () => import('./modules/identity/recover.ts'),
+  },
   contact: {
     summary: 'Add a person whose key log you accept, or show your contacts.',
     load: () => import('./modules/contacts/contact.ts'),

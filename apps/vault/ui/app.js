@@ -532,11 +532,18 @@ async function refreshIdentity() {
   const overview = document.getElementById('identity-overview')
   if (overview) {
     overview.replaceChildren()
+    const isPasskey = Array.isArray(id.suites) && id.suites.includes('webauthn-sk-ecdsa-sha2-nistp256@openssh.com')
     const chips = [
       ['Name', id.config.displayName || (id.initialized ? 'Not named yet' : 'Not set up yet')],
       [
         'Security Key',
-        id.initialized ? (id.hasHardwareKey ? 'Hardware key ready' : 'Device key ready') : 'Not set up yet',
+        id.initialized
+          ? id.hasHardwareKey
+            ? 'Hardware key ready'
+            : isPasskey
+              ? 'Passkey ready'
+              : 'Device key ready'
+          : 'Not set up yet',
       ],
       ['Home Server', id.config.defaultNode || defaultNodeUrl],
     ]
@@ -794,6 +801,8 @@ async function refreshContacts() {
   }
 
   const contactNameMap = new Map(contacts.map((c) => [c.person, c.displayName]))
+  renderGuardianCheckboxes('passkey-guardians-list', contacts)
+  renderGuardianCheckboxes('recovery-guardians-list', contacts)
 
   const peerSelect = document.getElementById('discovery-peer-select')
   if (peerSelect) {
@@ -2498,6 +2507,323 @@ document.getElementById('create-backup-btn')?.addEventListener('click', async ()
 
 document.getElementById('refresh-backups-btn')?.addEventListener('click', () => {
   void refreshBackups()
+})
+
+function uint8ToBase64(bytes) {
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  }
+  return btoa(binary)
+}
+
+function uint8ToBase64Url(bytes) {
+  return uint8ToBase64(bytes).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
+}
+
+function base64UrlToUint8Array(b64url) {
+  const padded = b64url.replaceAll('-', '+').replaceAll('_', '/') + '='.repeat((4 - (b64url.length % 4)) % 4)
+  return base64ToUint8Array(padded)
+}
+
+function renderGuardianCheckboxes(containerId, contacts) {
+  const el = document.getElementById(containerId)
+  if (!el) return
+  el.replaceChildren()
+  if (!contacts.length) {
+    const empty = document.createElement('div')
+    empty.className = 'muted'
+    empty.textContent = 'Add trusted friends in the Friends tab to select them as guardians.'
+    el.append(empty)
+    return
+  }
+  for (const c of contacts) {
+    const label = document.createElement('label')
+    label.className = 'row'
+    const cb = document.createElement('input')
+    cb.type = 'checkbox'
+    cb.name = 'guardianPerson'
+    cb.value = c.person
+    const text = document.createElement('span')
+    text.textContent = `${c.displayName} (${c.person.slice(0, 18)}…)`
+    label.append(cb, text)
+    el.append(label)
+  }
+}
+
+function selectedGuardianIds(containerId) {
+  const el = document.getElementById(containerId)
+  if (!el) return []
+  const out = []
+  for (const input of el.querySelectorAll('input[type="checkbox"]')) {
+    if (input.checked) out.push(input.value)
+  }
+  return out
+}
+
+async function createBrowserPasskeyCredential(displayName) {
+  if (!navigator.credentials || typeof navigator.credentials.create !== 'function') {
+    throw new Error('This browser does not support WebAuthn passkeys.')
+  }
+  const userId = new Uint8Array(16)
+  crypto.getRandomValues(userId)
+  const regChallenge = new Uint8Array(32)
+  crypto.getRandomValues(regChallenge)
+  const cred = await navigator.credentials.create({
+    publicKey: {
+      rp: { id: 'localhost', name: 'XP Scapes' },
+      user: {
+        id: userId,
+        name: displayName || 'XP Scapes User',
+        displayName: displayName || 'XP Scapes User',
+      },
+      challenge: regChallenge,
+      pubKeyCredParams: [{ type: 'public-key', alg: -7 }],
+      authenticatorSelection: {
+        residentKey: 'preferred',
+        userVerification: 'required',
+      },
+      attestation: 'none',
+    },
+  })
+  if (!cred || !cred.response || typeof cred.response.getPublicKey !== 'function') {
+    throw new Error('Browser did not return a P-256 public key for the new passkey.')
+  }
+  if (typeof cred.response.getPublicKeyAlgorithm === 'function' && cred.response.getPublicKeyAlgorithm() !== -7) {
+    throw new Error('Passkey must use ES256 (P-256) algorithm (-7).')
+  }
+  const spki = new Uint8Array(cred.response.getPublicKey())
+  let rawPoint
+  try {
+    const importedKey = await crypto.subtle.importKey('spki', spki, { name: 'ECDSA', namedCurve: 'P-256' }, true, [
+      'verify',
+    ])
+    rawPoint = new Uint8Array(await crypto.subtle.exportKey('raw', importedKey))
+  } catch {
+    throw new Error('Passkey returned an invalid P-256 SPKI public key.')
+  }
+  if (rawPoint.length !== 65 || rawPoint[0] !== 0x04) {
+    throw new Error('Unexpected passkey public key format; expected uncompressed P-256 point.')
+  }
+  const rawId = new Uint8Array(cred.rawId)
+  return {
+    publicKeyRawBase64: uint8ToBase64(rawPoint),
+    rawId,
+    credentialIdBase64Url: uint8ToBase64Url(rawId),
+  }
+}
+
+async function signChallengeWithBrowserPasskey(challengeBase64Url, rawId, publicKeyLine) {
+  if (!navigator.credentials || typeof navigator.credentials.get !== 'function') {
+    throw new Error('This browser does not support WebAuthn passkey signing.')
+  }
+  const assertion = await navigator.credentials.get({
+    publicKey: {
+      rpId: 'localhost',
+      challenge: base64UrlToUint8Array(challengeBase64Url),
+      allowCredentials: [{ type: 'public-key', id: rawId }],
+      userVerification: 'required',
+    },
+  })
+  if (!assertion || !assertion.response) {
+    throw new Error('Passkey signing was cancelled.')
+  }
+  return {
+    publicKeyLine,
+    authenticatorDataBase64: uint8ToBase64(new Uint8Array(assertion.response.authenticatorData)),
+    clientDataJsonBase64: uint8ToBase64(new Uint8Array(assertion.response.clientDataJSON)),
+    signatureDerBase64: uint8ToBase64(new Uint8Array(assertion.response.signature)),
+    origin: window.location.origin,
+  }
+}
+
+document.getElementById('passkey-create-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const form = e.currentTarget
+  const statusBox = document.getElementById('passkey-status-box')
+  const fd = new FormData(form)
+  const displayName = String(fd.get('displayName') ?? '').trim() || undefined
+  const recoveryKey = String(fd.get('recoveryPublicKey') ?? '').trim()
+  const guardianMembers = selectedGuardianIds('passkey-guardians-list')
+  const threshold = Number(fd.get('guardianThreshold') ?? 2)
+  if (guardianMembers.length < 2 && !recoveryKey) {
+    showToast('Choose at least 2 trusted friends as guardians (or provide an optional recovery public key).')
+    return
+  }
+  if (statusBox) {
+    statusBox.classList.remove('hidden')
+    statusBox.textContent = 'Follow your device Touch ID / Face ID prompt to create your passkey…'
+  }
+  try {
+    const created = await createBrowserPasskeyCredential(displayName ?? 'XP Scapes')
+    const prepared = await api('/api/identity/passkey/prepare', {
+      method: 'POST',
+      body: JSON.stringify({
+        publicKeyRawBase64: created.publicKeyRawBase64,
+        rpId: 'localhost',
+        ...(guardianMembers.length >= 2 ? { guardians: { threshold, members: guardianMembers } } : {}),
+        ...(recoveryKey ? { recoveryPublicKeys: [recoveryKey] } : {}),
+      }),
+    })
+    if (statusBox) {
+      statusBox.textContent = 'Confirm with Touch ID / Face ID once more to sign your new identity…'
+    }
+    const assertion = await signChallengeWithBrowserPasskey(
+      prepared.challengeBase64Url,
+      created.rawId,
+      prepared.publicKeyLine,
+    )
+    const status = await api('/api/identity/passkey/create', {
+      method: 'POST',
+      body: JSON.stringify({
+        entryBytesBase64: prepared.entryBytesBase64,
+        assertion,
+        displayName,
+        defaultNode: defaultNodeUrl,
+        credentialIdBase64Url: created.credentialIdBase64Url,
+      }),
+    })
+    if (statusBox) statusBox.textContent = `Passkey identity ready: ${status.person}`
+    showToast('Passkey identity created and verified on this device!')
+    await refreshIdentity()
+  } catch (err) {
+    if (statusBox) statusBox.textContent = `Passkey setup failed: ${err.message}`
+    showToast(err.message)
+  }
+})
+
+let latestRecoveryDraftJson = ''
+document.getElementById('recovery-draft-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const form = e.currentTarget
+  const fd = new FormData(form)
+  const rawLogText = String(fd.get('oldLogJson') ?? '').trim()
+  const newDevicePublicKey = String(fd.get('newDevicePublicKey') ?? '').trim()
+  const guardianPersons = selectedGuardianIds('recovery-guardians-list')
+  const outEl = document.getElementById('recovery-draft-output')
+  const copyBtn = document.getElementById('copy-recovery-draft-btn')
+  try {
+    const parsed = JSON.parse(rawLogText)
+    const oldLog = Array.isArray(parsed) ? parsed : parsed?.log
+    if (!Array.isArray(oldLog) || !oldLog.length) throw new Error('Paste a valid account history JSON.')
+    if (guardianPersons.length < 2) throw new Error('Select at least 2 guardian friends.')
+
+    let publicKeyLines = newDevicePublicKey ? [newDevicePublicKey] : []
+    let passkeyCred = null
+    if (!publicKeyLines.length) {
+      passkeyCred = await createBrowserPasskeyCredential('Recovered Passkey')
+      const prep = await api('/api/identity/passkey/prepare', {
+        method: 'POST',
+        body: JSON.stringify({
+          publicKeyRawBase64: passkeyCred.publicKeyRawBase64,
+          rpId: 'localhost',
+          guardians: { threshold: 2, members: guardianPersons },
+        }),
+      })
+      publicKeyLines = [prep.publicKeyLine]
+    }
+
+    let draftRes = await api('/api/identity/recovery/draft', {
+      method: 'POST',
+      body: JSON.stringify({
+        log: oldLog,
+        newDevicePublicKeyLines: publicKeyLines,
+        guardianPersons,
+      }),
+    })
+
+    if (passkeyCred && draftRes.needsDeviceSignatures) {
+      const assertion = await signChallengeWithBrowserPasskey(
+        draftRes.challengeBase64Url,
+        passkeyCred.rawId,
+        publicKeyLines[0],
+      )
+      draftRes = await api('/api/identity/recovery/draft', {
+        method: 'POST',
+        body: JSON.stringify({
+          log: oldLog,
+          newDevicePublicKeyLines: publicKeyLines,
+          guardianPersons,
+          assertions: [assertion],
+        }),
+      })
+    }
+
+    latestRecoveryDraftJson = JSON.stringify(draftRes.request, null, 2)
+    if (outEl) {
+      outEl.textContent = latestRecoveryDraftJson
+      outEl.classList.remove('hidden')
+    }
+    copyBtn?.classList.remove('hidden')
+    showToast('Recovery request drafted. Send it to your selected guardians.')
+  } catch (err) {
+    showToast(err.message)
+  }
+})
+
+document.getElementById('copy-recovery-draft-btn')?.addEventListener('click', async () => {
+  if (!latestRecoveryDraftJson) return
+  await navigator.clipboard?.writeText(latestRecoveryDraftJson)
+  showToast('Copied recovery request JSON.')
+})
+
+let latestRecoveryApprovalJson = ''
+document.getElementById('recovery-approve-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const form = e.currentTarget
+  const fd = new FormData(form)
+  const outEl = document.getElementById('recovery-approve-output')
+  const copyBtn = document.getElementById('copy-recovery-approval-btn')
+  try {
+    const request = JSON.parse(String(fd.get('requestJson') ?? '').trim())
+    const res = await api('/api/identity/recovery/approve', {
+      method: 'POST',
+      body: JSON.stringify({ request }),
+    })
+    latestRecoveryApprovalJson = JSON.stringify(res.approval, null, 2)
+    if (outEl) {
+      outEl.textContent = latestRecoveryApprovalJson
+      outEl.classList.remove('hidden')
+    }
+    copyBtn?.classList.remove('hidden')
+    showToast('Recovery approved. Send this approval JSON back to your friend.')
+  } catch (err) {
+    showToast(err.message)
+  }
+})
+
+document.getElementById('copy-recovery-approval-btn')?.addEventListener('click', async () => {
+  if (!latestRecoveryApprovalJson) return
+  await navigator.clipboard?.writeText(latestRecoveryApprovalJson)
+  showToast('Copied guardian approval JSON.')
+})
+
+document.getElementById('recovery-finish-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const form = e.currentTarget
+  const fd = new FormData(form)
+  const statusEl = document.getElementById('recovery-finish-status')
+  try {
+    const request = JSON.parse(String(fd.get('requestJson') ?? '').trim())
+    const parsedApprovals = JSON.parse(String(fd.get('approvalsJson') ?? '').trim())
+    const approvals = Array.isArray(parsedApprovals) ? parsedApprovals : [parsedApprovals]
+    const res = await api('/api/identity/recovery/finish', {
+      method: 'POST',
+      body: JSON.stringify({ request, approvals, save: true }),
+    })
+    if (statusEl) {
+      statusEl.textContent = `Recovered and saved identity ${res.person} (head ${res.head}).`
+      statusEl.classList.remove('hidden')
+    }
+    showToast('Identity recovered and saved!')
+    await refreshIdentity()
+  } catch (err) {
+    if (statusEl) {
+      statusEl.textContent = `Recovery failed: ${err.message}`
+      statusEl.classList.remove('hidden')
+    }
+    showToast(err.message)
+  }
 })
 
 renderOnboarding()

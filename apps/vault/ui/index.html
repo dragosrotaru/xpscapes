@@ -219,6 +219,123 @@
             <ul class="check-list" id="doctor-list"></ul>
           </article>
         </div>
+
+        <div class="grid-two">
+          <article class="card" id="passkey-identity-card">
+            <h2>Create Passkey Identity (Touch ID / Face ID)</h2>
+            <p class="muted">
+              Start an identity using Touch ID, Face ID, or your device passkey — no extra security key needed.
+            </p>
+            <p class="field-hint">
+              Guardians who agree can replace every key in your identity at once. The only defense is your own recovery
+              key used in time, which freezes the account on a fork.
+            </p>
+            <form id="passkey-create-form" class="stack">
+              <label>
+                Display Name
+                <input name="displayName" type="text" placeholder="e.g. Peyton" />
+              </label>
+              <div class="stack">
+                <span class="field-hint">Trusted Friends for Recovery (choose 2 or more from Friends)</span>
+                <div id="passkey-guardians-list" class="list"></div>
+              </div>
+              <label>
+                Friends Required to Recover
+                <input name="guardianThreshold" type="number" min="2" max="16" value="2" />
+              </label>
+              <details class="advanced-drawer compact-drawer">
+                <summary>Optional offline recovery public key</summary>
+                <div class="advanced-body stack">
+                  <label>
+                    Recovery Public Key (optional if 2+ guardians are selected)
+                    <textarea name="recoveryPublicKey" rows="2" placeholder="Optional .pub line"></textarea>
+                  </label>
+                </div>
+              </details>
+              <div class="row action-row">
+                <button type="submit" id="create-passkey-btn" class="btn primary">
+                  Create Passkey Identity (Touch ID / Face ID)
+                </button>
+              </div>
+            </form>
+            <div id="passkey-status-box" class="preview-box muted hidden" role="status"></div>
+          </article>
+
+          <article class="card" id="social-recovery-card">
+            <h2>Social Recovery (Guardians)</h2>
+            <p class="muted">
+              Recover your account with trusted friends if you lose your device, or approve a friend’s recovery request.
+            </p>
+            <p class="field-hint">
+              Guardians who agree can replace every key in your identity at once. The only defense is your own recovery
+              key used in time, which freezes the account on a fork.
+            </p>
+
+            <div class="stack">
+              <form id="recovery-draft-form" class="stack">
+                <h3 class="drawer-heading">1. Draft Recovery</h3>
+                <label>
+                  Saved Account History JSON
+                  <textarea
+                    name="oldLogJson"
+                    rows="2"
+                    placeholder="Paste your saved account history JSON array or public card"
+                  ></textarea>
+                </label>
+                <div class="stack">
+                  <span class="field-hint">Choose Guardian Friends to Ask</span>
+                  <div id="recovery-guardians-list" class="list"></div>
+                </div>
+                <label>
+                  New Device Public Key (leave blank to create a new Touch ID / Face ID passkey)
+                  <input name="newDevicePublicKey" type="text" placeholder="Leave blank for new passkey" />
+                </label>
+                <div class="row">
+                  <button type="submit" id="recovery-draft-btn" class="btn accent">Draft Recovery Request</button>
+                  <button type="button" id="copy-recovery-draft-btn" class="btn hidden">Copy Request JSON</button>
+                </div>
+                <pre id="recovery-draft-output" class="mono-box hidden"></pre>
+              </form>
+
+              <form id="recovery-approve-form" class="stack">
+                <h3 class="drawer-heading">2. Approve a Friend’s Recovery</h3>
+                <label>
+                  Friend’s Recovery Request JSON
+                  <textarea
+                    name="requestJson"
+                    rows="2"
+                    placeholder="Paste the recovery request JSON from your friend"
+                  ></textarea>
+                </label>
+                <div class="row">
+                  <button type="submit" id="recovery-approve-btn" class="btn accent">Approve Friend’s Recovery</button>
+                  <button type="button" id="copy-recovery-approval-btn" class="btn hidden">Copy Approval JSON</button>
+                </div>
+                <pre id="recovery-approve-output" class="mono-box hidden"></pre>
+              </form>
+
+              <form id="recovery-finish-form" class="stack">
+                <h3 class="drawer-heading">3. Finish Recovery</h3>
+                <label>
+                  Your Recovery Request JSON
+                  <textarea name="requestJson" rows="2" placeholder="Paste your recovery request JSON"></textarea>
+                </label>
+                <label>
+                  Guardian Approvals JSON (JSON array of friend approval objects)
+                  <textarea
+                    name="approvalsJson"
+                    rows="2"
+                    placeholder='[{"v":1,"kind":"xpscapes-guardian-approval",...}]'
+                  ></textarea>
+                </label>
+                <div class="row">
+                  <button type="submit" id="recovery-finish-btn" class="btn primary">Finish &amp; Save Recovery</button>
+                </div>
+                <div id="recovery-finish-status" class="preview-box muted hidden" role="status"></div>
+              </form>
+            </div>
+          </article>
+        </div>
       </section>
 
       <!-- TAB 2: MY SCAPES -->

@@ -1,4 +1,12 @@
-import { KEYLOG_NAMESPACE, encodeEntry, fingerprint, readPublicKey, verifyLog, type Signed } from '../../deps.ts'
+import {
+  GUARDIAN_CONSENT_WARNING,
+  KEYLOG_NAMESPACE,
+  encodeEntry,
+  fingerprint,
+  readPublicKey,
+  verifyLog,
+  type Signed,
+} from '../../deps.ts'
 import { readArgs } from '../shared/args.ts'
 import type { Command, Env } from '../shared/_domain/env.ts'
 import { Failure, reason, wrongUse } from '../shared/_domain/failure.ts'
@@ -7,25 +15,29 @@ import { report } from '../shared/_services/io.ts'
 import { inceptionEntry } from './_domain/entry.ts'
 import { deviceKeys, hasIdentity, identityFiles, loadIdentity, saveIdentity } from './_repo/home.ts'
 import { nodeAddress, readConfig, type IdentityConfig } from './_schemas/config.ts'
-import { keyNotes, readDeviceArgs, readRecoveryArgs } from './_services/key-args.ts'
+import { keyNotes, readDeviceArgs, readGuardianArgs, readRecoveryArgs } from './_services/key-args.ts'
 import { signChecked } from './_services/signer.ts'
 
 const USAGE = `xpscapes init --key <file> --recovery <public key file> [options]
+xpscapes init --key <file> --guardian <keylog1:...> --guardian <keylog1:...> [--guardian-threshold <k>] [options]
 xpscapes init --show [--json]
 
 Makes your identity. Its ID is the hash of the first entry of your key log, so it depends on no host and no name.
 
-  --key <file>        Your hardware key: the file that ssh-keygen made for it. Make it with
-                      ssh-keygen -t ed25519-sk -O verify-required -O application=ssh:xpscapes -f <file>
-  --backup <file>     A second hardware key that can also sign for you.
-  --pq <file>         A hybrid post-quantum key file (ssh-keygen -t mldsa44-ed25519 -f <file>).
-  --recovery <file>   The PUBLIC key of a key that you keep away from this computer. Only this key can change
-                      your key log later, for example after you lose a device. You can give more than one.
-  --label <text>      A name for you on this computer: 1 to 100 characters on one line.
-  --node <address>    A node that you publish to. You can give more than one.
-  --software          Accept a key file in place of a hardware key. Such an identity cannot prove that a
-                      person signed.
-  --show              Print the identity that this computer holds.
+  --key <file>                Your hardware key: the file that ssh-keygen made for it. Make it with
+                              ssh-keygen -t ed25519-sk -O verify-required -O application=ssh:xpscapes -f <file>
+  --backup <file>             A second hardware key that can also sign for you.
+  --pq <file>                 A hybrid post-quantum key file (ssh-keygen -t mldsa44-ed25519 -f <file>).
+  --recovery <file>           The PUBLIC key of a key that you keep away from this computer. Only this key can
+                              change your key log later, for example after you lose a device. You can give more
+                              than one. May be omitted only when --guardian is set.
+  --guardian <keylog1:...>    A trusted person who can help recover your identity. Give at least 2.
+  --guardian-threshold <k>    How many guardians must agree to recover your identity (2 <= k <= guardians).
+  --label <text>              A name for you on this computer: 1 to 100 characters on one line.
+  --node <address>            A node that you publish to. You can give more than one.
+  --software                  Accept a key file in place of a hardware key. Such an identity cannot prove that a
+                              person signed.
+  --show                      Print the identity that this computer holds.
 
 Each device key signs the first entry once. A hardware key asks for its PIN and a touch. The tool never sees a
 key or a PIN, and the private folder ($XPSCAPES_HOME, or .xpscapes in your home folder) holds neither.
@@ -77,6 +89,7 @@ async function show(env: Env, json: boolean): Promise<number> {
       suites: head.suites,
       devices,
       recoveryKeys: head.next.length,
+      ...(head.guardians ? { guardians: head.guardians } : {}),
       nodes: identity.config.nodes,
     },
     [
@@ -88,6 +101,11 @@ async function show(env: Env, json: boolean): Promise<number> {
           `  Device  ${d.type}  ${d.fingerprint}  ${d.file === null ? '(its file is not on this computer)' : plain(d.file)}`,
       ),
       `  Recovery keys committed: ${head.next.length}`,
+      ...(head.guardians
+        ? [
+            `  Guardians: ${head.guardians.threshold} of ${head.guardians.members.length} (${head.guardians.members.join(', ')})`,
+          ]
+        : []),
       ...identity.config.nodes.map((node) => `  Node  ${node}`),
     ],
   )
@@ -100,6 +118,8 @@ export const run: Command = async (argv, env) => {
     backup: { type: 'string' },
     pq: { type: 'string' },
     recovery: { type: 'string', multiple: true },
+    guardian: { type: 'string', multiple: true },
+    'guardian-threshold': { type: 'string' },
     label: { type: 'string' },
     node: { type: 'string', multiple: true },
     software: { type: 'boolean' },
@@ -115,8 +135,11 @@ export const run: Command = async (argv, env) => {
         'Run xpscapes init --show to see it.',
     )
   }
-  const { primary, backup, pq, devices } = readDeviceArgs(args, env.cwd, USAGE)
-  const recovered = readRecoveryArgs(args, env.cwd, USAGE)
+  const guardians = readGuardianArgs(args)
+  const { primary, backup, pq, devices } = readDeviceArgs(args, env.cwd, USAGE, {
+    requireRecovery: guardians === undefined,
+  })
+  const recovered = readRecoveryArgs(args, env.cwd, USAGE, { required: guardians === undefined })
   const recovery = recovered.keys
   const nodes = args.texts('node').map((node) => {
     try {
@@ -145,12 +168,18 @@ export const run: Command = async (argv, env) => {
   const entry = await inceptionEntry(
     devices.map((key) => key.line),
     recovery.map((key) => key.line),
+    guardians ? { guardians } : undefined,
   )
   const bytes = encodeEntry(entry)
 
   env.io.err('You make a new identity with these keys.')
   for (const key of devices) env.io.err(`  Device    ${key.type}  ${await print(key.line)}  ${plain(key.path)}`)
   for (const key of recovery) env.io.err(`  Recovery  ${key.type}  ${await print(key.line)}`)
+  if (guardians) {
+    env.io.err(`  Guardians (${guardians.threshold} of ${guardians.members.length}):`)
+    for (const member of guardians.members) env.io.err(`    ${member}`)
+    env.io.err(`  Warning: ${GUARDIAN_CONSENT_WARNING}`)
+  }
   for (const note of keyNotes(recovered, pq)) env.io.err(note)
   // The same early refusals as rotate: each device signs, so each must be on this computer, and a hardware key
   // needs a person at a terminal. A refusal here costs no touch and writes nothing.

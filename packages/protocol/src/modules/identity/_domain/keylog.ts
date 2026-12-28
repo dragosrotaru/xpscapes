@@ -341,7 +341,7 @@ function guardianSignerList(value: unknown): boolean {
   return ascending(people)
 }
 
-function decodeEntry(bytes: Uint8Array): Entry {
+export function decodeEntry(bytes: Uint8Array): Entry {
   const raw = decodeRecord(bytes)
   if (!isRecord(raw)) throw new Error(FORM_ERROR)
   const keys = Object.keys(raw)
@@ -806,11 +806,24 @@ export async function verifyLog(log: readonly Signed[], options?: VerifyLogOptio
  * inception through its last required entry, without recursively looking up more guardians.
  * The 32-source limit bounds local work across related copies. It is not a protocol limit.
  */
-export function localGuardianReader(lookup: (person: string) => readonly Signed[] | undefined) {
+export function localGuardianReader(
+  lookup: (person: string) => readonly Signed[] | undefined,
+  options?: Omit<VerifyLogOptions, 'guardianLogs'>,
+) {
   const limit = 32
   const sources = new Map<string, readonly Signed[] | undefined>()
+  // Explicitly whitelist ONLY non-guardian options so a runtime JS caller can never smuggle `guardianLogs`.
+  const allowedWebAuthnRpIds = options?.allowedWebAuthnRpIds ? [...options.allowedWebAuthnRpIds] : undefined
+  const verifyAttestation = options?.verifyAttestation
+  const baseOptions: VerifyLogOptions | undefined =
+    allowedWebAuthnRpIds !== undefined || verifyAttestation !== undefined
+      ? {
+          ...(allowedWebAuthnRpIds !== undefined ? { allowedWebAuthnRpIds } : {}),
+          ...(verifyAttestation !== undefined ? { verifyAttestation } : {}),
+        }
+      : undefined
   return async (log: readonly Signed[]): Promise<LogResult> => {
-    const initial = await verifyLog(log)
+    const initial = await verifyLog(log, baseOptions)
     if (initial.status !== 'cannot-verify' || !initial.missingGuardians?.length) return initial
 
     // These are lookup hints only. Use the same exact-field and ID checks as the verifier.
@@ -849,16 +862,16 @@ export function localGuardianReader(lookup: (person: string) => readonly Signed[
       if (!end) continue
       // Keep an earlier valid approval if the local history stops or fails before a later pin.
       // A second check needs only the last requested prefix before the failure, never another lookup.
-      let result = await verifyLog(history.slice(0, end))
+      let result = await verifyLog(history.slice(0, end), baseOptions)
       if (result.status !== 'valid') {
         const at = result.at
         const earlier = ends.findLast((n) => n <= at)
-        if (earlier) result = await verifyLog(history.slice(0, earlier))
+        if (earlier) result = await verifyLog(history.slice(0, earlier), baseOptions)
       }
       if (result.status === 'valid' && result.state.person === person) guardianLogs.set(person, result.state)
     }
     // Partial evidence still lets the verifier identify exactly which guardians are missing.
-    return guardianLogs.size ? verifyLog(log, { guardianLogs }) : initial
+    return guardianLogs.size ? verifyLog(log, { ...baseOptions, guardianLogs }) : initial
   }
 }
 

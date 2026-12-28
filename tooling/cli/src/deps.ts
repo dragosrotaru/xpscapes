@@ -34,8 +34,11 @@ export {
 } from '@xpscapes/protocol/suites'
 export {
   GUARDIAN_CONSENT_WARNING,
+  GUARDIAN_RECOVERY_NAMESPACE,
   KEYLOG_NAMESPACE,
   MAX_ANCHORS,
+  MAX_ENTRY_BYTES,
+  MAX_ENTRY_GUARDIANS,
   MAX_ENTRY_SIGNATURES,
   MAX_LOG_ENTRIES,
   MAX_SIGNATURE_TEXT,
@@ -43,6 +46,7 @@ export {
   anchoredAt,
   commitment,
   compareLogs,
+  decodeEntry,
   encodeEntry,
   keyLine,
   localGuardianReader,
@@ -53,6 +57,8 @@ export {
   type AnchorItem,
   type Entry,
   type Forked,
+  type Guardians,
+  type GuardianSigner,
   type LogState,
   type OfferedLog,
   type Signed,

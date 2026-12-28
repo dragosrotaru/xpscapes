@@ -17,6 +17,7 @@ export type LocalIdentityConfig = {
   readonly primaryKeyPath?: string
   readonly backupKeyPath?: string
   readonly pqKeyPath?: string
+  readonly passkeyCredentialId?: string
 }
 
 export type IdentityStatus = {
@@ -31,6 +32,7 @@ export type IdentityStatus = {
   readonly suites: readonly string[]
   readonly hasHardwareKey: boolean
   readonly hasPostQuantumSuite: boolean
+  readonly guardians: { readonly threshold: number; readonly members: readonly string[] } | null
 }
 
 export function decodeWireLog(wire: readonly WireLogEntry[]): Signed[] {
@@ -59,5 +61,8 @@ export function summarizeIdentity(
     suites,
     hasHardwareKey: hasHardwareSuite(suites),
     hasPostQuantumSuite: hasPostQuantumSuite(suites),
+    guardians: head?.entry.guardians
+      ? { threshold: head.entry.guardians.threshold, members: [...head.entry.guardians.members] }
+      : null,
   }
 }

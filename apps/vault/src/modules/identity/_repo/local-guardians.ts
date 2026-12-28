@@ -44,6 +44,10 @@ function contactHistory(home: string, person: string): Signed[] | undefined {
   }
 }
 
+export const VAULT_WEBAUTHN_RP_IDS: readonly string[] = Object.freeze(['localhost'])
+
 export function vaultLogReader(home: string) {
-  return localGuardianReader((person) => contactHistory(home, person))
+  return localGuardianReader((person) => contactHistory(home, person), {
+    allowedWebAuthnRpIds: VAULT_WEBAUTHN_RP_IDS,
+  })
 }

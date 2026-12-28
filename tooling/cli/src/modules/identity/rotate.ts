@@ -33,7 +33,7 @@ import { readKeyFile, type KeyFile } from './_domain/keys.ts'
 import { identityFiles, loadIdentity, readCheckpoint, saveKeyLog, type Identity } from './_repo/home.ts'
 import { nodeAddress, readConfig, type IdentityConfig } from './_schemas/config.ts'
 import { logFromJson, logToJson } from './_schemas/keylog.ts'
-import { isHybrid, keyNotes, readDeviceArgs, readRecoveryArgs } from './_services/key-args.ts'
+import { isHybrid, keyNotes, readDeviceArgs, readGuardianArgs, readRecoveryArgs } from './_services/key-args.ts'
 import { signChecked } from './_services/signer.ts'
 
 const USAGE = `xpscapes rotate --with <recovery key file> --key <file> --recovery <public key file> [options]
@@ -50,7 +50,11 @@ device. Your ID stays the same: the command adds one entry to your key log.
   --pq <file>            The hybrid post-quantum key file after the change.
   --recovery <file>      The PUBLIC key of the recovery key for the NEXT change. Use a new key: the one that
                          signs now is known from now on. A key that is or was a device key is refused.
-                         You can give more than one.
+                         You can give more than one. May be omitted only when guardians are set.
+  --guardian <id>        Replace the social guardian list (give at least 2 keylog1:... IDs).
+  --guardian-threshold <k>
+                         How many guardians must agree to recover your identity (2 <= k <= guardians).
+  --clear-guardians      Remove social guardian recovery from the next entry (requires --recovery).
   --keep-proofs <path>   A proof file, or a folder with proof files (*.proof.json; the command does not read
                          the folders in it). The command keeps the releases that a removed device of yours
                          signed. You can give more than one. A proof with no good signature of that device is
@@ -454,9 +458,20 @@ const MAX_LOG_ANSWER = 4 * 1024 * 1024
  * For other conflicts the command lists the entries it will replace. It signs nothing.
  */
 async function fetchLog(env: Env, args: Args, identity: Identity): Promise<number> {
-  for (const name of ['with', 'key', 'backup', 'pq', 'recovery', 'keep', 'keep-proofs', 'node'])
+  for (const name of [
+    'with',
+    'key',
+    'backup',
+    'pq',
+    'recovery',
+    'guardian',
+    'guardian-threshold',
+    'keep',
+    'keep-proofs',
+    'node',
+  ])
     if (args.texts(name).length) throw wrongUse(`--fetch signs nothing: it does not go with --${name}.`)
-  for (const name of ['keep-nothing', 'software', 'dry-run', 'offline', 'send'])
+  for (const name of ['keep-nothing', 'clear-guardians', 'software', 'dry-run', 'offline', 'send'])
     if (args.flag(name)) throw wrongUse(`--fetch signs nothing: it does not go with --${name}.`)
   let address: string
   try {
@@ -579,6 +594,9 @@ export const run: Command = async (argv, env) => {
     backup: { type: 'string' },
     pq: { type: 'string' },
     recovery: { type: 'string', multiple: true },
+    guardian: { type: 'string', multiple: true },
+    'guardian-threshold': { type: 'string' },
+    'clear-guardians': { type: 'boolean' },
     'keep-proofs': { type: 'string', multiple: true },
     keep: { type: 'string', multiple: true },
     'keep-nothing': { type: 'boolean' },
@@ -597,9 +615,19 @@ export const run: Command = async (argv, env) => {
     throw wrongUse('--offline does not go with --send or --node.')
   const nodes = nodesOf(identity, args)
   if (args.flag('send')) {
-    for (const name of ['with', 'key', 'backup', 'pq', 'recovery', 'keep', 'keep-proofs'])
+    for (const name of [
+      'with',
+      'key',
+      'backup',
+      'pq',
+      'recovery',
+      'guardian',
+      'guardian-threshold',
+      'keep',
+      'keep-proofs',
+    ])
       if (args.texts(name).length) throw wrongUse(`--send changes nothing: it does not go with --${name}.`)
-    for (const name of ['keep-nothing', 'software', 'dry-run'])
+    for (const name of ['keep-nothing', 'clear-guardians', 'software', 'dry-run'])
       if (args.flag(name)) throw wrongUse(`--send changes nothing: it does not go with --${name}.`)
     if (!nodes.length) throw wrongUse('Give the node that gets your key log with --node <address>.')
     const sent = await send(env, identity, nodes)
@@ -611,11 +639,20 @@ export const run: Command = async (argv, env) => {
   }
   const before = identity.state.entries.at(-1)!
 
+  const clearGuardians = args.flag('clear-guardians')
+  if (clearGuardians && (args.texts('guardian').length || args.text('guardian-threshold') !== undefined))
+    throw wrongUse('--clear-guardians does not go with --guardian or --guardian-threshold.')
+  const givenGuardians = readGuardianArgs(args, person)
+  const guardiansOption = clearGuardians ? null : givenGuardians
+  const effectiveGuardians = clearGuardians ? undefined : (givenGuardians ?? before.entry.guardians)
+
   const withPath = args.text('with')
   if (!withPath) throw wrongUse('Give the recovery key that signs the change with --with <file>.\n\n' + USAGE)
   const recoveryKey = readKeyFile(resolve(env.cwd, withPath))
-  const { primary, backup, pq, devices } = readDeviceArgs(args, env.cwd, USAGE)
-  const next = readRecoveryArgs(args, env.cwd, USAGE)
+  const { primary, backup, pq, devices } = readDeviceArgs(args, env.cwd, USAGE, {
+    requireRecovery: effectiveGuardians === undefined,
+  })
+  const next = readRecoveryArgs(args, env.cwd, USAGE, { required: effectiveGuardians === undefined })
   for (const id of args.texts('keep'))
     if (!STATEMENT.test(id)) throw wrongUse('Give --keep the ID of a statement: stmt1: and 64 hex digits.')
 
@@ -689,6 +726,7 @@ export const run: Command = async (argv, env) => {
     lines,
     next.keys.map((key) => key.line),
     removed.length ? [...args.texts('keep'), ...covered.keys()] : [],
+    guardiansOption !== undefined ? { guardians: guardiansOption } : undefined,
   )
   const bytes = encodeEntry(entry)
   if (bytes.byteLength > MAX_ENTRY_BYTES)
@@ -731,7 +769,8 @@ export const run: Command = async (argv, env) => {
       `  ${added.includes(key.line) ? 'Add   ' : 'Keep  '}  ${key.type}  ${await print(key.line)}  ${plain(key.path)}`,
     )
   for (const line of removed) env.io.err(`  Remove  ${line.slice(0, line.indexOf(' '))}  ${await print(line)}`)
-  if (entry.guardians) env.io.err(guardianNotice(entry.guardians))
+  if (entry.guardians) env.io.err(guardianNotice(entry.guardians, givenGuardians !== undefined))
+  else if (clearGuardians && before.entry.guardians) env.io.err('Social guardian recovery is cleared in this entry.')
   for (const key of next.keys) env.io.err(`  Next recovery  ${key.type}  ${await print(key.line)}`)
   if (removed.length) {
     env.io.err(`  Statements of removed devices that you keep: ${entry.retain.length + chained}`)

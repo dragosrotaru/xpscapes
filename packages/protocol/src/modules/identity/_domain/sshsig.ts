@@ -265,7 +265,7 @@ function validWebAuthnRpId(rpId: string): boolean {
  * - `http:` is permitted only when `rpId === 'localhost'`; all other RP IDs require `https:`;
  * - `url.hostname === rpId` (rejects subdomains and host-spoofing variants).
  */
-function originMatchesRpId(origin: string, rpId: string): boolean {
+export function originMatchesRpId(origin: string, rpId: string): boolean {
   if (!validWebAuthnRpId(rpId)) return false
   if (origin.length === 0 || origin.length > MAX_WEBAUTHN_ORIGIN_BYTES) return false
   for (let i = 0; i < origin.length; i++) {

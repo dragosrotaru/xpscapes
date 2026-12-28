@@ -77,6 +77,9 @@ export class IdentityRepo {
         primaryKeyPath: typeof cli.primaryKeyPath === 'string' ? cli.primaryKeyPath : fallback?.primaryKeyPath,
         backupKeyPath: typeof cli.backupKeyPath === 'string' ? cli.backupKeyPath : fallback?.backupKeyPath,
         pqKeyPath: typeof cli.pqKeyPath === 'string' ? cli.pqKeyPath : fallback?.pqKeyPath,
+        ...(typeof fallback?.passkeyCredentialId === 'string'
+          ? { passkeyCredentialId: fallback.passkeyCredentialId }
+          : {}),
       }
     }
 

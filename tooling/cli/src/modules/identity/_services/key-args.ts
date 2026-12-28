@@ -1,8 +1,10 @@
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
+import type { Guardians } from '../../../deps.ts'
 import type { Args } from '../../shared/args.ts'
-import { Failure } from '../../shared/_domain/failure.ts'
+import { Failure, wrongUse } from '../../shared/_domain/failure.ts'
 import { plain } from '../../shared/_domain/plain.ts'
+import { parseGuardianSet } from '../_domain/entry.ts'
 import { readKeyFile, readPublicFile, type KeyFile } from '../_domain/keys.ts'
 
 /** The device keys that a person names on the command line, for a new identity and for a change of the key log. */
@@ -19,15 +21,44 @@ const NO_RECOVERY = 'Give the public part of a recovery key with --recovery <fil
 export const isHybrid = (key: { type: string }) => key.type === 'ssh-mldsa44-ed25519'
 
 /**
+ * Reads --guardian and --guardian-threshold. Returns `undefined` when neither is provided.
+ * Throws a usage/validation failure if threshold is given without guardians, or if any member/threshold rule fails.
+ */
+export function readGuardianArgs(args: Args, selfPerson?: string): Guardians | undefined {
+  const members = args.texts('guardian')
+  const thresholdText = args.text('guardian-threshold')
+  if (!members.length) {
+    if (thresholdText !== undefined)
+      throw wrongUse('Give at least 2 --guardian <keylog1:...> IDs with --guardian-threshold.')
+    return undefined
+  }
+  let threshold: number
+  if (thresholdText === undefined) {
+    threshold = members.length
+  } else {
+    if (!/^[0-9]+$/.test(thresholdText)) {
+      throw wrongUse(`--guardian-threshold must be a whole number, not ${plain(thresholdText, 40)}.`)
+    }
+    threshold = Number(thresholdText)
+  }
+  return parseGuardianSet(members, threshold, selfPerson)
+}
+
+/**
  * Reads --key, --backup and --pq. A key file in the place of a hardware key is refused unless the person adds
  * --software: such a key can sign with no person present.
  */
-export function readDeviceArgs(args: Args, cwd: string, usage: string): DeviceArgs {
+export function readDeviceArgs(
+  args: Args,
+  cwd: string,
+  usage: string,
+  options: { requireRecovery?: boolean } = {},
+): DeviceArgs {
   const at = (path: string) => resolve(cwd, path)
   const primaryPath = args.text('key')
   if (!primaryPath) throw new Failure('Give your key with --key <file>.\n\n' + usage, 2)
-  // Each command that names devices also needs --recovery. A missing option is a wrong use before a file is read.
-  if (!args.texts('recovery').length) throw new Failure(NO_RECOVERY + usage, 2)
+  // Unless guardians allow empty next[], each command that names devices also needs --recovery.
+  if (options.requireRecovery !== false && !args.texts('recovery').length) throw new Failure(NO_RECOVERY + usage, 2)
   const software = args.flag('software')
   const primary = readKeyFile(at(primaryPath))
   const backupPath = args.text('backup')
@@ -70,8 +101,16 @@ export type RecoveryArgs = {
   handles: string[]
 }
 
-export function readRecoveryArgs(args: Args, cwd: string, usage: string): RecoveryArgs {
-  if (!args.texts('recovery').length) throw new Failure(NO_RECOVERY + usage, 2)
+export function readRecoveryArgs(
+  args: Args,
+  cwd: string,
+  usage: string,
+  options: { required?: boolean } = {},
+): RecoveryArgs {
+  if (!args.texts('recovery').length) {
+    if (options.required === false) return { keys: [], exposed: [], handles: [] }
+    throw new Failure(NO_RECOVERY + usage, 2)
+  }
   const exposed: string[] = []
   const handles: string[] = []
   const keys = args.texts('recovery').map((path) => {
