@@ -1,6 +1,6 @@
 import { CheckLog } from '@/modules/identity/_components/CheckLog'
 import { Icon } from '../Icons'
-export const metadata = { title: 'Create and check an identity' }
+export const metadata = { title: 'Your creative identity' }
 
 export default function Identity() {
   return (
@@ -9,112 +9,112 @@ export default function Identity() {
         <Icon name="key" />
         Identity
       </p>
-      <h1>Sign your work.</h1>
+      <h1>Your creative identity — owned by you.</h1>
       <p className="lead">
-        A signature lets other people check which version of a Scape you approved. You can play and edit a Scape without
-        a signing key.
+        No accounts, no passwords, no company holding your keys. Sign your Scapes so friends and players know they’re
+        really yours.
       </p>
+
       <section className="row">
-        <p className="eyebrow">01 / Create your identity</p>
+        <p className="eyebrow">01 / Recommended</p>
         <div>
-          <h2>Start on your device.</h2>
-          <p>Install the XP Scapes command line client. Open a terminal and check which tools your computer has.</p>
-          <pre>{`xpscapes doctor
-xpscapes init --help`}</pre>
+          <h2>Start with the Companion App.</h2>
           <p>
-            For this example, you need a physical security key that supports FIDO2. You also need a separate key for
-            recovery. The recovery key lets you replace a lost device.
+            The easiest way to create an identity is the desktop Companion App. You can always explore, play, and remix
+            Scapes without an identity — create one whenever you’re ready to sign and share your own work.
+          </p>
+          <ul className="step-list">
+            <li>
+              <strong>Sign with your device</strong> — Use Touch ID, Face ID, or a hardware security key. Your private
+              key never leaves your device.
+            </li>
+            <li>
+              <strong>Official nodes built in</strong> — Automatically connects to the official XP Scapes nodes (
+              <strong>Ulysses</strong> &amp; <strong>Odysseus</strong>) so friends can find and verify your Scapes.
+            </li>
+            <li id="meet">
+              <strong>Share in person with a Meet QR code</strong> — Open <strong>Identity</strong> in the companion app
+              and select <strong>Show Meet QR</strong> (or <strong>Copy Meet URI</strong>). Compare your full IDs face
+              to face so you both know you’re connected to the right person.
+            </li>
+          </ul>
+          <p>Never enter your PIN or share private keys on this website.</p>
+          <div className="action-row">
+            <a className="button green" href="/tools#companion">
+              Get the Companion App <Icon name="next" size={17} />
+            </a>
+            <a className="text-link" href="/docs#people">
+              How keys work <Icon name="next" size={18} />
+            </a>
+            <a className="text-link" href="/docs#network">
+              Add a contact offline <Icon name="next" size={18} />
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <section className="row" id="check">
+        <p className="eyebrow">02 / Check an identity</p>
+        <div>
+          <h2>Verify a public identity file.</h2>
+          <p>
+            Choose a public <code>keylog.json</code> file below to verify its signatures and read its permanent public
+            ID — everything stays on your device. You can also drop a second copy to compare histories and spot any
+            device updates or conflicts.
+          </p>
+          <CheckLog />
+          <details>
+            <summary>Where to find keylog.json</summary>
+            <p>
+              By default, the Companion App and CLI keep your public log at{' '}
+              <code>~/.xpscapes/identity/keylog.json</code> (or inside <code>XPSCAPES_HOME/identity/</code> if you set a
+              custom folder).
+            </p>
+          </details>
+        </div>
+      </section>
+
+      <section className="row">
+        <p className="eyebrow">03 / Developers</p>
+        <div>
+          <h2>Prefer the terminal?</h2>
+          <p>
+            Power users and developers can create and manage signing keys directly from the command line using{' '}
+            <code>xpscapes-cli</code> and OpenSSH FIDO2 keys.
           </p>
           <details>
-            <summary>Use your keys to create an ID</summary>
+            <summary>Set up from the command line</summary>
+            <p>Install the XP Scapes command line client, then check which tools your computer has:</p>
+            <pre>{`xpscapes doctor
+xpscapes init --help`}</pre>
             <p>
-              When you create the key with OpenSSH, include <code>-O verify-required</code> and{' '}
-              <code>-O application=ssh:xpscapes</code>. OpenSSH creates a file called a key handle. The client uses that
-              file to ask the device to sign.
+              For a hardware-backed identity, use a FIDO2 security key plus a separate offline recovery key. When
+              creating the key with OpenSSH, include <code>-O verify-required</code> and{' '}
+              <code>-O application=ssh:xpscapes</code> so OpenSSH generates a key handle file.
             </p>
             <p>
               If you want to add a post-quantum signature,{' '}
               <a className="text-link" href="/docs#security">
                 check which key you need
               </a>{' '}
-              before you run <code>init</code>.
+              before running <code>init</code>.
             </p>
             <p>
-              Replace the first path with the path to your key handle. For the second path, use the{' '}
-              <strong>public</strong> file for your recovery key. Keep the private recovery key offline.
+              Pass your key handle and your <strong>public</strong> recovery key (keep the private recovery key
+              offline):
             </p>
             <pre>{`xpscapes init --key ./device-handle --recovery ./recovery.pub
 xpscapes init --show`}</pre>
             <p>
-              The first command creates your signed list of keys. We call this list a key log. The second command shows
-              your ID. You can keep that ID when you change devices.
+              The first command writes your signed public key log to <code>~/.xpscapes/identity/keylog.json</code>. The
+              second prints your permanent public ID, which stays the same even if you rotate devices later.
             </p>
+            <div className="action-row">
+              <a className="button glass" href="/tools#cli">
+                Get the CLI <Icon name="next" size={17} />
+              </a>
+            </div>
           </details>
-          <p>Never enter your PIN or share private keys on this site.</p>
-          <a className="button green" href="/tools#cli">
-            Get the client <Icon name="next" size={17} />
-          </a>
-          <a className="text-link" href="/docs#people">
-            How keys work <Icon name="next" size={18} />
-          </a>
-        </div>
-      </section>
-      <section className="row">
-        <p className="eyebrow" id="check">
-          02 / Check your ID
-        </p>
-        <div>
-          <h2>Compare the full ID.</h2>
-          <p>
-            Choose the public key log below. Your browser checks the signatures on this computer. It calculates the ID
-            from the first signed entry. You can check a log signed with a software key or a security key.
-          </p>
-          <p>
-            To check your own file, compare the result with <code>xpscapes init --show</code>. To check a friend’s file,
-            ask them to show you their ID in person. Compare every character. If the IDs differ, stop and ask your
-            friend to check their file.
-          </p>
-          <details>
-            <summary>Where to find the file</summary>
-            <p>
-              By default, the client and companion read your public log from{' '}
-              <code>~/.xpscapes/identity/keylog.json</code>. The <code>~</code> means your home folder. If you set{' '}
-              <code>XPSCAPES_HOME</code>, look in the <code>identity</code> folder there.
-            </p>
-          </details>
-          <p>
-            To compare two copies, start with the public key log you already know. Select the second file when prompted.
-            The ID stays the same when someone changes devices. The ID of the last entry changes with each update. Both
-            files stay on this device.
-          </p>
-          <CheckLog />
-        </div>
-      </section>
-      <section className="row" id="meet">
-        <p className="eyebrow">03 / Share your ID</p>
-        <div>
-          <h2>Show a friend your Meet QR code.</h2>
-          <p>
-            Open <strong>Identity</strong> in the{' '}
-            <a className="text-link" href="/tools#companion">
-              companion app
-            </a>
-            . Set <strong>Default Node Address</strong> to a node that holds your current public key log. Select{' '}
-            <strong>Save Local Settings</strong>. If you want to publish the log there for the first time, select{' '}
-            <strong>Register Key Log on Node</strong>.
-          </p>
-          <p>
-            Select <strong>Show Meet QR</strong> or use <strong>Copy Meet URI</strong> under the code. The link starts
-            with <code>xpscapes://meet</code>. It gives your friend the node address, your person ID and a hash to check
-            the copy they fetch. It can also include your display name.
-          </p>
-          <p>
-            Compare your full IDs with each other. Sharing a code does not record a meeting or give permission for
-            introductions.
-          </p>
-          <a className="text-link" href="/docs#network">
-            Check a contact or exchange a receipt offline <Icon name="next" />
-          </a>
         </div>
       </section>
     </main>

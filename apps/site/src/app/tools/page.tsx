@@ -3,6 +3,7 @@ import { cliDownload } from '@/modules/downloads/_domain/manifest'
 import { desktopRelease } from '@/modules/downloads/_domain/downloads'
 import { Icon, Star } from '../Icons'
 export const metadata = { title: 'Tools' }
+
 export default function Tools() {
   const cli = cliDownload()
   const desktop = desktopRelease(process.env)
@@ -12,160 +13,242 @@ export default function Tools() {
         <Star />
         Tools
       </p>
-      <h1>Take it with you.</h1>
+      <h1>Take XP Scapes with you.</h1>
       <p className="lead">
-        A Scape can travel as a single file. Play it offline, take a sound apart or make your own version.
+        Play any Scape offline, manage your identity and friends in the Companion App, or build from the terminal.
       </p>
-      <section className="row">
-        <p className="eyebrow">01 / Play</p>
-        <div>
-          <h2>Offline viewer</h2>
+
+      <section className="pick-grid" aria-label="Quick pick tools">
+        <article className="pick-card pick-card-featured">
+          <p className="eyebrow">01 / Play Offline</p>
+          <h2>Offline Viewer</h2>
+          <p>Download the standalone viewer and sample Mirage Scape. Double-click to open in Chrome — zero setup.</p>
+          <div className="pick-actions">
+            <a className="button green" href="/viewer.html" download="viewer.html">
+              Download viewer.html <Icon name="download" size={17} />
+            </a>
+            <a className="text-link" href="/mirage.scape" download>
+              Get Mirage .scape <Icon name="download" size={16} />
+            </a>
+          </div>
+        </article>
+
+        <article className="pick-card">
+          <p className="eyebrow">02 / Companion App</p>
+          <h2>Vault Companion</h2>
           <p>
-            Save the viewer and a Scape. Open <code>viewer.html</code> in Chrome, then choose the Scape. The controls
-            change the session. Your original stays intact.
+            Your local identity, friends, encrypted backups, and automatic connection to the official nodes (
+            <strong>Ulysses</strong> &amp; <strong>Odysseus</strong>).
           </p>
-          <a className="button green" href="/viewer.html" download="viewer.html">
-            Download viewer <Icon name="download" size={18} />
-          </a>
-          <a className="text-link" href="/mirage.scape" download>
-            Get Mirage <Icon name="download" size={18} />
-          </a>
+          <div className="pick-actions">
+            {desktop ? (
+              <a className="button glass" href={desktop.url} rel="noreferrer">
+                Download Desktop App <Icon name="download" size={17} />
+              </a>
+            ) : (
+              <a className="button glass" href="#companion">
+                Companion setup <Icon name="down" size={16} />
+              </a>
+            )}
+            <a className="text-link" href="/identity">
+              Your identity <Icon name="next" size={16} />
+            </a>
+          </div>
+        </article>
+
+        <article className="pick-card">
+          <p className="eyebrow">03 / Command Line</p>
+          <h2>CLI &amp; Offline Checker</h2>
+          <p>
+            Create, preview, and package Scapes from your terminal, or verify signed downloads with the network off.
+          </p>
+          <div className="pick-actions">
+            {cli ? (
+              <a className="button glass" href={'/cli/' + cli.file} download>
+                Download CLI {cli.version} <Icon name="download" size={17} />
+              </a>
+            ) : (
+              <a className="button glass" href="#cli">
+                CLI details <Icon name="down" size={16} />
+              </a>
+            )}
+            <a className="text-link" href="/verify.html">
+              Offline Checker <Icon name="next" size={16} />
+            </a>
+          </div>
+        </article>
+      </section>
+
+      <section className="row">
+        <p className="eyebrow">01 / Play Offline</p>
+        <div>
+          <h2>Standalone viewer</h2>
+          <p>
+            Save <code>viewer.html</code> and any <code>.scape</code> file to your device, then open the viewer in
+            Chrome to play without an internet connection. Your original file stays untouched.
+          </p>
+          <div className="action-row">
+            <a className="button green" href="/viewer.html" download="viewer.html">
+              Download viewer <Icon name="download" size={18} />
+            </a>
+            <a className="text-link" href="/mirage.scape" download>
+              Get Mirage <Icon name="download" size={18} />
+            </a>
+            <a className="text-link" href="/explore#recover">
+              Recover a Scape from another server <Icon name="next" size={16} />
+            </a>
+          </div>
           <details>
-            <summary>How to check a release</summary>
+            <summary>Verify who approved a .scape file</summary>
             <p>
-              If you only want to play the file, you can skip this check. To check who approved a release, get the
-              owner’s proof file. You also need a trust file. It lists the owners and approval rules you expect.
-            </p>
-            <p>
-              Confirm those owners with someone you know. If a stranger supplies both files, they could name themselves
-              as the owner.
-            </p>
-            <p>
-              Open <strong>Verify owner approval</strong>. Select <strong>Your trust file</strong> and{' '}
-              <strong>Release proof</strong> first. Then select the <code>.scape</code> file.{' '}
+              To play a file, you can skip verification. To confirm who signed a release, open{' '}
+              <strong>Verify owner approval</strong> inside the viewer and select your trust file, the release proof,
+              and the <code>.scape</code> file.{' '}
               <a className="text-link" href="/docs#releases">
                 Try the three sample files
               </a>
               .
             </p>
           </details>
-          <p>
-            Server offline? With a signed server list and the release ID, you can{' '}
-            <a className="text-link" href="/explore#recover">
-              look for a verified copy
-            </a>{' '}
-            on another server.
-          </p>
         </div>
       </section>
-      <section className="row" id="cli">
-        <p className="eyebrow">02 / Make</p>
+
+      <section className="row" id="companion">
+        <p className="eyebrow">02 / Companion App</p>
         <div>
-          <h2>Command line</h2>
+          <h2>Desktop companion (Vault)</h2>
           <p>
-            The command line client runs in your terminal. Use it to make a project, test changes and put the files into
-            a package.
+            Keep your identity keys and encrypted backups on your own device, add friends in person with a{' '}
+            <a className="text-link" href="/identity#meet">
+              Meet QR code
+            </a>
+            , and connect automatically to the official XP Scapes nodes (<strong>Ulysses</strong> &amp;{' '}
+            <strong>Odysseus</strong>).
           </p>
-          {cli ? (
+          {desktop ? (
             <>
-              <a className="button glass" href={'/cli/' + cli.file} download>
-                Download CLI {cli.version} <Icon name="download" size={18} />
-              </a>
-              <a className="text-link" download href={'/cli/' + cli.file + '.sha256'}>
-                Checksum <Icon name="download" size={18} />
-              </a>
+              <div className="action-row">
+                <a className="button glass" href={desktop.url} rel="noreferrer">
+                  Download desktop app <Icon name="download" size={18} />
+                </a>
+                <a className="text-link" href="/identity">
+                  Set up your identity <Icon name="next" size={16} />
+                </a>
+              </div>
               <details>
-                <summary>Install with Node.js 24.7 or later</summary>
-                <p>
-                  Save both files in the same folder. On macOS or Linux, open that folder in a terminal. Check that the
-                  download matches the checksum.
-                </p>
-                <pre>shasum -a 256 -c {cli.file}.sha256</pre>
-                <p>
-                  Continue only if you see <code>OK</code> and trust the download site. A checksum can detect a damaged
-                  file. Anyone who can change both files can also change the checksum.
-                </p>
-                <pre>
-                  npm install -g ./{cli.file}
-                  {'\n'}xpscapes doctor
-                </pre>
-                <code>SHA-256 {cli.sha256}</code>
+                <summary>Check the installer SHA-256</summary>
+                <code>SHA-256 {desktop.sha256}</code>
               </details>
             </>
           ) : (
-            <p className="availability">
-              This build has no client download. You can{' '}
-              <a className="text-link" href="/docs#source">
-                build the client from source
-              </a>{' '}
-              if you have the project files.
-            </p>
+            <>
+              <p className="availability">No prebuilt desktop installer is bundled in this website build.</p>
+              <div className="action-row">
+                <a className="text-link" href="/identity">
+                  Create your identity <Icon name="next" size={16} />
+                </a>
+                <a className="text-link" href="/docs#network">
+                  How contacts work <Icon name="next" size={16} />
+                </a>
+              </div>
+            </>
           )}
-          <h3>Check a CLI archive offline</h3>
-          <p>
-            Save the checker on a device you trust. Open the file in Chrome with the network off. Choose your{' '}
-            <code>.tgz</code> file and enter a SHA-256 checksum you got separately. The checker compares the bytes
-            without running the program.
-          </p>
-          <a className="button glass" href="/verify.html" download="verify.html">
-            Download offline checker <Icon name="download" size={18} />
-          </a>
-          <a className="text-link" href="/verify.html">
-            Open checker
-          </a>
           <details>
-            <summary>What do owner signatures prove?</summary>
+            <summary>Start the companion from source (Developers)</summary>
             <p>
-              A checksum can tell you if a file changed. A signed release also tells you whether the owners you trust
-              approved those bytes. The current website build comes with a checksum. It has no published owner
-              signatures yet.
+              Follow the{' '}
+              <a className="text-link" href="/docs#source">
+                source setup instructions
+              </a>
+              , then run this command from the repository folder and open the local address it prints:
+            </p>
+            <pre>node apps/vault/src/server.ts</pre>
+          </details>
+          <details>
+            <summary>Share the same identity between the Companion App and CLI</summary>
+            <p>
+              Both apps use <code>~/.xpscapes</code> by default (or the folder in <code>XPSCAPES_HOME</code>). Run{' '}
+              <code>xpscapes init --show</code> and confirm the full public ID matches what appears under{' '}
+              <strong>Identity</strong> in the companion. To import an existing public log, select{' '}
+              <code>identity/keylog.json</code> under <strong>Import Key Log JSON</strong>.
+            </p>
+          </details>
+        </div>
+      </section>
+
+      <section className="row" id="cli">
+        <p className="eyebrow">03 / Command Line</p>
+        <div>
+          <h2>CLI &amp; Offline Checker</h2>
+          <p>
+            Use <code>xpscapes-cli</code> to create, preview, test, and package Scapes from your terminal. Official XP
+            Scapes releases are signed by the XP Scapes root and served on the official nodes (<strong>Ulysses</strong>{' '}
+            &amp; <strong>Odysseus</strong>), and the offline checker (<code>verify.html</code>) has the official root
+            built in.
+          </p>
+          <div className="action-row">
+            {cli ? (
+              <>
+                <a className="button glass" href={'/cli/' + cli.file} download>
+                  Download CLI {cli.version} <Icon name="download" size={18} />
+                </a>
+                <a className="text-link" download href={'/cli/' + cli.file + '.sha256'}>
+                  Checksum <Icon name="download" size={18} />
+                </a>
+              </>
+            ) : (
+              <p className="availability">
+                This build has no bundled CLI archive. You can{' '}
+                <a className="text-link" href="/docs#source">
+                  build the client from source
+                </a>
+                .
+              </p>
+            )}
+            <a className="button glass" href="/verify.html" download="verify.html">
+              Download offline checker <Icon name="download" size={18} />
+            </a>
+            <a className="text-link" href="/verify.html">
+              Open checker <Icon name="next" size={16} />
+            </a>
+          </div>
+          {cli && (
+            <details>
+              <summary>Install CLI with Node.js 24.7 or later</summary>
+              <p>Save the archive and checksum in the same folder, verify the digest, then install globally:</p>
+              <pre>{`shasum -a 256 -c ${cli.file}.sha256
+npm install -g ./${cli.file}
+xpscapes doctor`}</pre>
+              <code>SHA-256 {cli.sha256}</code>
+            </details>
+          )}
+          <details>
+            <summary>How offline checksum, signature, and source verification work</summary>
+            <p>
+              Save <code>verify.html</code> on a trusted device and open it in Chrome with the network turned off. You
+              can verify a <code>.tgz</code> archive against a SHA-256 checksum, or choose{' '}
+              <strong>Owner signatures</strong> to verify the signed release description and proof against the built-in
+              XP Scapes root policy.
             </p>
             <p>
-              For a signed CLI release, choose <strong>Owner signatures</strong>. Add the description and proof. The
-              checker starts with the project’s first policy and follows any changes of owners. It checks whether those
-              owners gave the signing team permission to publish this release.
+              If records are missing while offline, run the command shown by the checker on a connected device
+              (optionally passing <code>--node &lt;address&gt;</code>) and load the resulting <code>evidence.json</code>{' '}
+              under <strong>Evidence</strong>. If an owner retired a signing device, open{' '}
+              <strong>Checking an older release</strong> and supply the later proofs in any order.
             </p>
             <p>
-              If records are missing, run the command shown by the checker on a connected device. If you have no node
-              configured, add <code>--node &lt;address&gt;</code> with the address of a node you trust.
-            </p>
-            <p>
-              Bring <code>evidence.json</code> back to this device and choose it under <strong>Evidence</strong>. The
-              file can supply records. It cannot change the first policy. If the checker has no first policy, you need a
-              new copy of the checker that includes it.
-            </p>
-            <p>
-              The checker saves nothing between checks. A valid signature can belong to an older release. Use the CLI to
-              compare a download with the last release you accepted.
-            </p>
-            <p>
-              If an owner retired a signing device, you may need proof that the owner kept a later release in the same
-              history. In the checker, open <strong>Checking an older release</strong> and choose the proofs from the
-              next release through the one the owner kept. You can choose the files in any order.
-            </p>
-            <p>
-              If the signed description includes a source tree ID, you can also{' '}
+              When a release includes a signed source tree ID, you can also{' '}
               <a className="text-link" href="/docs#source-files">
                 compare the source files
-              </a>
-              . Use a separate uncompressed Git archive (<code>.tar</code>) for this step. The CLI download ends in{' '}
-              <code>.tgz</code>.
+              </a>{' '}
+              against a separate uncompressed Git archive (<code>.tar</code>).
             </p>
           </details>
           <details id="live-mcp">
-            <summary>Edit a live Scape with your AI</summary>
+            <summary>Connect an AI app to a live Scape folder (xpscapes mcp)</summary>
             <p>
-              Client 0.3.0 introduced <code>xpscapes mcp</code>. It lets an AI app read, change and delete entries in
-              one Scape folder. For suggestions you can review before applying, use the{' '}
-              <a className="text-link" href="#package-mcp">
-                package tools
-              </a>{' '}
-              instead.
-            </p>
-            <p>
-              Add a local Model Context Protocol (MCP) server in your AI app. Choose standard input and output (stdio).
-              If the app accepts JSON, use this example. Replace the example path with the full path to your Scape
-              folder.
+              Run <code>xpscapes dev</code> in a Scape folder to preview live edits, and add this stdio MCP server to
+              your AI app (replacing the example path with your Scape folder):
             </p>
             <pre>
               {JSON.stringify(
@@ -177,142 +260,70 @@ export default function Tools() {
               )}
             </pre>
             <p>
-              Run <code>xpscapes dev</code> in that folder to see edits as they happen. The player keeps the edit
-              history in <code>.scape-live/</code>. The label helps you find changes. Any program can use that label.
-              These tools cannot sign a release.
+              Edit history stays in <code>.scape-live/</code>. For review-before-apply suggestions on a packed{' '}
+              <code>.scape</code> file, use the{' '}
+              <a className="text-link" href="#package-mcp">
+                package tools
+              </a>{' '}
+              below.
             </p>
           </details>
           <a className="text-link" href="/docs#local">
-            Make your first Scape <Icon name="next" />
+            Make your first Scape <Icon name="next" size={16} />
           </a>
         </div>
       </section>
-      <section className="row" id="companion">
-        <p className="eyebrow">03 / Contacts</p>
-        <div>
-          <h2>Desktop companion</h2>
-          <p>
-            Exchange contact details with a{' '}
-            <a className="text-link" href="/identity#meet">
-              Meet QR code
-            </a>
-            , find your contacts’ work on a server and keep encrypted files on your computer.{' '}
-            <a className="text-link" href="/docs#network">
-              See how to add a contact
-            </a>
-            .
-          </p>
-          {desktop ? (
-            <>
-              <a className="button glass" href={desktop.url} rel="noreferrer">
-                Download desktop app <Icon name="download" size={18} />
-              </a>
-              <details>
-                <summary>Check the download</summary>
-                <code>SHA-256 {desktop.sha256}</code>
-              </details>
-            </>
-          ) : (
-            <p className="availability">No desktop installer is available in this build.</p>
-          )}
-          <a className="text-link" href="/identity">
-            Create your identity <Icon name="next" />
-          </a>
-          <details>
-            <summary>Start the companion from source</summary>
-            <p>
-              Follow the{' '}
-              <a className="text-link" href="/docs#source">
-                source setup instructions
-              </a>
-              . If your copy includes <code>apps/vault</code>, run this command from the project folder.
-            </p>
-            <pre>node apps/vault/src/server.ts</pre>
-            <p>Open the local address that the companion prints in your terminal. Use the same computer.</p>
-          </details>
-          <details>
-            <summary>Can I sign with the same identity as the client?</summary>
-            <p>
-              Yes. Start both programs with the same data folder. By default they use <code>~/.xpscapes</code>. If you
-              set <code>XPSCAPES_HOME</code>, set it to the same folder for both. Run <code>xpscapes init --show</code>.
-              Compare the full person ID with the one under <strong>Identity</strong> in the companion.
-            </p>
-            <p>
-              If the companion has no identity, check the folder first. To bring a log from another folder, select only
-              the public <code>identity/keylog.json</code> file under <strong>Import Key Log JSON</strong>. Choose{' '}
-              <strong>Import &amp; Verify Key Log</strong>. Check the ID again. Stop if the IDs differ.
-            </p>
-            <p>
-              To sign, connect your security key. Check the full path under <strong>Primary Security Key Handle</strong>
-              . The matching public <code>.pub</code> file must sit beside the handle. If you change this path and
-              select <strong>Save Local Settings</strong>, the client uses the new setting too.
-            </p>
-          </details>
-        </div>
-      </section>
+
       <section className="row" id="package-mcp">
-        <p className="eyebrow">04 / Edit</p>
+        <p className="eyebrow">04 / Create with AI</p>
         <div>
-          <h2>Build a Scape with your AI</h2>
+          <h2>Collaborate with your own AI</h2>
           <p>
-            In{' '}
+            Bring any chat app, a local model on your computer, or a desktop{' '}
+            <a className="text-link" href="/docs#agents">
+              MCP client
+            </a>{' '}
+            to draft melodies, visuals, and tweaks in{' '}
             <a className="text-link" href="/explore">
               Explorer
             </a>
-            , select <strong>New Scape</strong> and
-            <strong> Pal expressions</strong>. Give it a title. Choose <strong>Create in this tab</strong> and then
-            <strong> Ask your AI for a new expression</strong>.
-          </p>
-          <p>
-            Try “Write a quiet plucked melody with a pause after every third note.” Copy the prompt into your chat.
-            Paste the JSON reply into Explorer. Choose <strong>Review suggestion</strong> to see the file your AI
-            proposed. Select <strong>Preview copy</strong> to listen. Choose <strong>Keep change</strong> to add the
-            melody.
-          </p>
-          <p>
-            Try another request to add a picture. Each request uses the current package ID. The prompt leaves out your
-            title, other entries and files. Select <strong>Download draft</strong> to keep your work.
-          </p>
-          <h3>Ask for a change to one control</h3>
-          <p>
-            In{' '}
-            <a className="text-link" href="/explore">
-              Explorer
+            ,{' '}
+            <a className="text-link" href="/sandbox">
+              Sandbox
             </a>
-            , open a package or select <strong>Try Iris</strong>. Select a part, then a numeric control. In Iris, try{' '}
-            <code>synth/prism</code> and <code>cutoff</code>.
+            , or{' '}
+            <a className="text-link" href="/">
+              Mirage
+            </a>
+            . Nothing is applied until you preview and keep it.
           </p>
-          <p>
-            Open <strong>Ask your AI about this control</strong>. Try “Set the cutoff to 1740 Hz. Use the shared input
-            so the eye opens too.” Copy the prompt into your chat and paste its JSON reply. Select{' '}
-            <strong>Review suggestion</strong>.
-          </p>
-          <p>
-            Check which files the edit affects. Select <strong>Preview copy</strong> to try it, then{' '}
-            <strong>Keep change</strong> and <strong>Download copy</strong>. You can discard the suggestion at any time
-            before you keep it.
-          </p>
+
           <details>
-            <summary>Use a model on this computer</summary>
+            <summary>Edit parts or controls in Explorer using any chat or local model</summary>
             <p>
-              Choose an installed browser model if your browser offers one. Or start a local model that supports OpenAI
-              chat completions and tool calls. Choose <strong>Model on this computer</strong>. Enter the port and model
-              name.
+              In{' '}
+              <a className="text-link" href="/explore">
+                Explorer
+              </a>
+              , start a new Scape or open <strong>Try Iris</strong>. Choose{' '}
+              <strong>Ask your AI for a new expression</strong> or select a numeric control (like <code>cutoff</code> in{' '}
+              <code>synth/prism</code>) and choose <strong>Ask your AI about this control</strong>.
             </p>
             <p>
-              The browser sends the prompt and the tool description to <code>127.0.0.1</code> on that port when you
-              press <strong>Send to local model</strong>. The server must accept requests from this site. Check whether
-              the model forwards requests to another service.
+              Copy the prompt into any chat app and paste back the JSON reply to review and preview it — or select{' '}
+              <strong>Model on this computer</strong> to send requests to a local OpenAI-compatible server on{' '}
+              <code>127.0.0.1</code>.
             </p>
           </details>
+
           <details>
-            <summary>Give a desktop MCP client access to one package</summary>
+            <summary>Connect a desktop MCP client to a single .scape package</summary>
             <p>
               Install the{' '}
               <a href="/docs#source" className="text-link">
                 source files
               </a>
-              . In your AI app, add a local MCP server. Replace both paths with full paths on your computer.
+              , then add this stdio MCP server in your AI app (using absolute paths on your computer):
             </p>
             <pre>
               {JSON.stringify(
@@ -333,62 +344,19 @@ export default function Tools() {
               )}
             </pre>
             <p>
-              This server reads the file once. Your AI can see the package ID, Pal version, control names, values and
-              limits across that package. It cannot use these tools to open other files, write to disk or publish your
-              work. For a single control, use the copy and paste method above.
-            </p>
-            <p>
-              To start from an empty package, use <strong>Download draft</strong> and give the server the path to it.
-              Ask “Get the package ID with scape_controls. Call scape_suggest_expression to propose a plucked melody.
-              Give me the JSON result.” Paste it under <strong>Ask your AI for a new expression</strong>.
-            </p>
-            <p>
-              Try “Use scape_controls to find cutoff. Use scape_propose to suggest 1740 Hz in shared mode. Show me the
-              JSON result.” Paste that result under the same control in Explorer. A different package ID means the file
-              changed. Restart the server with the new file before asking again.
+              This server reads the selected package once so your AI can inspect controls and suggest edits with{' '}
+              <code>scape_controls</code>, <code>scape_propose</code>, and <code>scape_suggest_expression</code> without
+              writing to disk or publishing.
             </p>
           </details>
-        </div>
-      </section>
-      <section className="row" id="mcp">
-        <p className="eyebrow">05 / Create</p>
-        <div>
-          <h2>Try AI with Mirage</h2>
-          <p>
-            Mirage is the Scape on the homepage. Its editor can ask an AI to change a draft. The tools below belong to
-            Mirage. Each Scape can define its own tools.
-          </p>
-          <p>
-            Choose{' '}
-            <a className="text-link" href="/">
-              Create with AI
-            </a>{' '}
-            on the home page. Copy a prompt into any chat, then paste the reply for review. You decide whether to
-            include the current draft.
-          </p>
-          <p>
-            You can also choose an installed browser model when available. For a local model, run an OpenAI-compatible
-            server with tool support. Enter the model name and port. The browser sends the prompt to 127.0.0.1 on your
-            device. The server must allow requests from this site.
-          </p>
-          <details open>
-            <summary>Connect an MCP client</summary>
+
+          <details id="mcp">
+            <summary>Connect a desktop MCP client to Mirage</summary>
             <p>
-              The{' '}
-              <a className="text-link" href="/docs#agents">
-                Model Context Protocol (MCP)
-              </a>{' '}
-              lets your AI app call Mirage’s editing tools. Follow the{' '}
-              <a className="text-link" href="/docs#source">
-                source setup instructions
-              </a>
-              . Start the website on port 3492.
+              Start the site locally on port 3492, then register the Mirage MCP server in your AI app to draft scenes
+              and return a preview link:
             </p>
             <pre>pnpm --dir apps/site dev -H 127.0.0.1 -p 3492</pre>
-            <p>
-              Leave the site running. In your AI app, add a local MCP server. Replace the example path below with the
-              full path to <code>mcp.mjs</code> on your computer. This example uses standard input and output.
-            </p>
             <pre>
               {JSON.stringify(
                 {
@@ -400,21 +368,13 @@ export default function Tools() {
                 2,
               )}
             </pre>
-            <p>
-              Try “Use scape_create to build a pirate radio station in a drowned city. Change the rhythm as the water
-              rises. Return a scape_link so I can play it.”
-            </p>
-            <p>
-              The server keeps one draft in memory. Anyone with the preview link can read the complete draft. Open the
-              link on the same computer. Save your work before you close the session.
-            </p>
           </details>
+
           <details id="example">
-            <summary>Try a Mirage tool call here</summary>
+            <summary>Try a Mirage AI tool call right here</summary>
             <p>
-              Change the text or tempo and choose <strong>Run locally</strong>. This example starts from the same draft
-              each time. It uses the homepage validator without contacting an AI. Try a tempo of 171 to see Mirage
-              reject a value outside its range.
+              Change the text or tempo and choose <strong>Run locally</strong> to see Mirage’s validator run right in
+              your browser (try a tempo of 171 to see it reject an out-of-range value).
             </p>
             <MirageLab />
           </details>

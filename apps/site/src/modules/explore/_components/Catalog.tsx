@@ -147,45 +147,56 @@ export function Catalog() {
   return (
     <>
       <div className={s.panel} ref={panel} tabIndex={-1}>
-        <div className={s.actions}>
-          <input
-            hidden
-            ref={input}
-            type="file"
-            aria-label="Choose a Scape"
-            accept=".scape"
-            onChange={(event) => {
-              const file = event.target.files?.[0]
-              event.target.value = ''
-              if (file) requestFile({ file })
-            }}
-          />
-          <button type="button" className="button green" onClick={() => input.current?.click()}>
-            <Icon name="folder" />
-            Open a file
+        <input
+          hidden
+          ref={input}
+          type="file"
+          aria-label="Choose a Scape"
+          accept=".scape"
+          onChange={(event) => {
+            const file = event.target.files?.[0]
+            event.target.value = ''
+            if (file) requestFile({ file })
+          }}
+        />
+        <div className={s.quickGrid} role="region" aria-label="Quick start actions">
+          <a href="#official-nodes" className={`${s.quickCard} ${s.quickCardPrimary}`}>
+            <span className={s.quickCardHead}>
+              <Icon name="bars" size={18} />
+              <strong>Browse Official Network</strong>
+            </span>
+            <span className={s.quickCardDesc}>Explore live Scapes hosted on Ulysses &amp; Odysseus.</span>
+          </a>
+          <button type="button" className={s.quickCard} onClick={() => requestFile('iris')}>
+            <span className={s.quickCardHead}>
+              <Icon name="mix" size={18} />
+              <strong>Try Iris (Interactive Demo)</strong>
+            </span>
+            <span className={s.quickCardDesc}>Open a ready-made musical and visual Scape right away.</span>
           </button>
-          <button type="button" className="button glass" onClick={() => requestFile('iris')}>
-            Try Iris <Icon name="mix" />
+          <button type="button" className={s.quickCard} onClick={() => input.current?.click()}>
+            <span className={s.quickCardHead}>
+              <Icon name="folder" size={18} />
+              <strong>Open a .scape file</strong>
+            </span>
+            <span className={s.quickCardDesc}>Play, inspect, or remix a file saved on your computer.</span>
           </button>
           <button
             type="button"
-            className="button glass"
+            className={s.quickCard}
             aria-expanded={creating}
             onClick={() => {
               cancel()
               form(!creating)
             }}
           >
-            New Scape
+            <span className={s.quickCardHead}>
+              <Icon name="enter" size={16} />
+              <strong>Create a new Scape</strong>
+            </span>
+            <span className={s.quickCardDesc}>Start fresh with words, sound, or visuals in this tab.</span>
           </button>
-          <a href="#node" className={s.nodeLink}>
-            Connect to a node <Icon name="down" size={16} />
-          </a>
         </div>
-        <p className={s.hint}>
-          Start a Scape or open an existing one. Save a version in this browser or download a copy before closing the
-          tab.
-        </p>
         <Drafts
           open={(info) => requestFile({ saved: info })}
           revision={revision}
@@ -235,30 +246,25 @@ export function Catalog() {
           />
         )}
       </div>
-      <h2 className={s.heading} id="node">
-        Explore a node.
-      </h2>
-      <p className={s.intro}>
-        A node is a server where people share Scapes. Enter its address to see the projects it hosts. You can play a
-        release or inspect its files here.
-      </p>
-      <Explorer
-        recovery={
-          <Recovery
-            inspect={(recovered) => requestFile({ recovered })}
-            reset={() => {
-              // An IndexedDB check may still be deciding whether it is safe to replace the editor.
-              if (openingRecovery.current) cancel()
-              else
-                ask((previous) =>
-                  previous && typeof previous !== 'string' && 'recovered' in previous ? undefined : previous,
-                )
-            }}
-          />
-        }
-        open={(file, proof, pin, listing) => play({ file, proof, pin, listing })}
-        inspect={(file, proof, pin, listing, part) => requestFile({ file, proof, pin, listing, part })}
-      />
+      <div id="node" className={s.networkWrap}>
+        <Explorer
+          recovery={
+            <Recovery
+              inspect={(recovered) => requestFile({ recovered })}
+              reset={() => {
+                // An IndexedDB check may still be deciding whether it is safe to replace the editor.
+                if (openingRecovery.current) cancel()
+                else
+                  ask((previous) =>
+                    previous && typeof previous !== 'string' && 'recovered' in previous ? undefined : previous,
+                  )
+              }}
+            />
+          }
+          open={(file, proof, pin, listing) => play({ file, proof, pin, listing })}
+          inspect={(file, proof, pin, listing, part) => requestFile({ file, proof, pin, listing, part })}
+        />
+      </div>
       {player && (
         <Player
           source={player}

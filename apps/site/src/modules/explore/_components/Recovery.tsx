@@ -179,7 +179,8 @@ export function Recovery({ inspect, reset }: Props) {
       }}
     >
       <summary>
-        <strong>Recover a Scape from another server</strong>
+        <strong>Recover a Scape from a backup server list</strong>
+        <span>Backup recovery</span>
       </summary>
       <div className={s.step}>
         <h3>01 / Check the server list</h3>

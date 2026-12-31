@@ -582,6 +582,86 @@ input::file-selector-button {
 .row details[open] summary {
   margin-bottom: 1.1rem;
 }
+.pick-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17.5rem), 1fr));
+  gap: 1rem;
+  margin-bottom: clamp(2.5rem, 5vw, 4rem);
+}
+.pick-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.7rem;
+  padding: 1.4rem 1.45rem;
+  border-radius: 14px;
+  background: var(--carbon);
+  border: 1px solid var(--line);
+}
+.pick-card-featured {
+  border-color: #c1ff0055;
+  background: linear-gradient(155deg, #1d2214 0%, #18191d 100%);
+}
+.pick-card .eyebrow {
+  color: var(--acid-green);
+}
+.pick-card h2 {
+  font-size: clamp(1.35rem, 2.2vw, 1.75rem);
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+}
+.pick-card p:not(.eyebrow) {
+  color: var(--dim);
+  font-size: 0.96rem;
+  line-height: 1.5;
+}
+.pick-actions {
+  margin-top: auto;
+  padding-top: 0.65rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.15rem;
+}
+.pick-actions .button {
+  min-height: 44px;
+  padding: 0 18px;
+  font-size: 0.9rem;
+}
+.pick-actions .text-link {
+  margin: 0;
+  font-size: 0.9rem;
+}
+.step-list {
+  margin: 1.3rem 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+.step-list li {
+  padding: 0.9rem 1.1rem;
+  border-radius: 10px;
+  background: var(--carbon);
+  border: 1px solid var(--line);
+  color: var(--dim);
+  font-size: 1rem;
+  line-height: 1.5;
+}
+.step-list strong {
+  color: var(--soft-white);
+}
+.action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.85rem 1.35rem;
+  margin-top: 1.4rem;
+}
+.row .action-row .button,
+.row .action-row .text-link {
+  margin: 0;
+}
 .row code,
 .row pre {
   font: 0.91em/1.6 var(--mono);
@@ -733,6 +813,13 @@ input::file-selector-button {
   border: 1px solid var(--line);
   border-radius: 999px;
   padding: 3px;
+}
+.sandbox-starters-label {
+  padding: 0 0.35rem 0 0.75rem;
+  font: 500 0.72rem/1 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--dim);
 }
 .sandbox-pill {
   padding: 0.42rem 0.9rem;

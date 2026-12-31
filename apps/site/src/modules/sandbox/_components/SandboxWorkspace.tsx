@@ -630,6 +630,7 @@ export function SandboxWorkspace() {
 
       <div className="sandbox-toolbar" role="toolbar" aria-label="Sandbox workspace actions">
         <div className="sandbox-starters" role="group" aria-label="Starter Scapes">
+          <span className="sandbox-starters-label">Starter</span>
           {(['first-light', 'blank'] as const).map((starterId) => {
             const preset = STARTERS[starterId]
             const active = ws.starterId === starterId
@@ -679,11 +680,12 @@ export function SandboxWorkspace() {
                     : ''
                 : '')
             }
+            title="Run deterministic WGSL + GLSL shader and control check"
             disabled={busy !== null}
             onClick={handleRunQaSweep}
           >
             <Icon name="tick" size={15} />
-            Run QA Sweep (WGSL + GLSL)
+            Check Shaders
           </button>
 
           <button
@@ -694,7 +696,7 @@ export function SandboxWorkspace() {
             onClick={() => setAiOpen((open) => !open)}
           >
             <Star />
-            AI Remix &amp; Variants
+            Remix with AI
           </button>
 
           <button
@@ -704,7 +706,7 @@ export function SandboxWorkspace() {
             onClick={() => void runPreview()}
           >
             <Icon name="enter" size={15} />
-            {busy === 'preview' ? 'Packing…' : 'Run in Preview'}
+            {busy === 'preview' ? 'Opening…' : 'Play Preview'}
           </button>
 
           <button
@@ -714,7 +716,7 @@ export function SandboxWorkspace() {
             onClick={() => void handleDownload()}
           >
             <Icon name="download" size={16} />
-            {busy === 'download' ? 'Exporting…' : 'Download .scape'}
+            {busy === 'download' ? 'Saving…' : 'Save .scape'}
           </button>
 
           <button
@@ -737,8 +739,8 @@ export function SandboxWorkspace() {
           </span>
           <span className={'sandbox-meta-status' + (isClean ? ' sandbox-meta-ok' : ' sandbox-meta-bad')}>
             {isClean
-              ? 'No faults'
-              : `${analysis.faultCount} fault${analysis.faultCount === 1 ? '' : 's'} · ${analysis.missingCount} missing`}
+              ? 'Ready to play'
+              : `${analysis.faultCount} issue${analysis.faultCount === 1 ? '' : 's'} · ${analysis.missingCount} missing`}
           </span>
         </div>
 
@@ -1340,7 +1342,7 @@ export function SandboxWorkspace() {
 
           <div className="sandbox-subsection">
             <div className="sandbox-pane-head">
-              <h3 className="sandbox-subhead">Capabilities</h3>
+              <h3 className="sandbox-subhead">Features used</h3>
               <span className="sandbox-pane-count">{analysis.requiredCapabilities.length}</span>
             </div>
             {analysis.requiredCapabilities.length > 0 ? (
@@ -1352,7 +1354,7 @@ export function SandboxWorkspace() {
                 ))}
               </ul>
             ) : (
-              <p className="sandbox-muted">No recognized plugin operations detected yet.</p>
+              <p className="sandbox-muted">Edit any file to see which visual and audio features this Scape uses.</p>
             )}
           </div>
         </section>
@@ -1465,7 +1467,7 @@ export function SandboxWorkspace() {
             {isClean ? (
               <p className="sandbox-diag-line">
                 <Icon name="tick" size={15} />
-                No faults · ready to pack
+                Everything looks good — ready to play or save
               </p>
             ) : (
               <div className="sandbox-diag-body">
@@ -1535,24 +1537,24 @@ export function SandboxWorkspace() {
               }
             >
               {analysis.headerFault
-                ? 'Header fault'
+                ? 'Fix header first'
                 : editsPending
-                  ? 'Edits pending — click Update Preview'
+                  ? 'Changes ready — click Update Preview'
                   : preview
-                    ? 'Preview synced'
-                    : 'Not launched'}
+                    ? 'Up to date'
+                    : 'Ready'}
             </span>
           </div>
 
           <div className="sandbox-preview-stage">
             <p className="eyebrow">
               <Icon name="bars" size={14} />
-              Isolated Player Sandbox
+              Live Player
             </p>
             <h3 className="sandbox-preview-title">{analysis.title}</h3>
             <p className="sandbox-preview-desc">
-              Packs your edits into a deterministic <code>.scape</code> file and hands it over a one-use{' '}
-              <code>MessageChannel</code> into an opaque <code>sandbox=&quot;allow-scripts&quot;</code> iframe.
+              Hear and see your edits right away inside a safe, isolated player. Everything stays in your browser —
+              nothing is uploaded or run on a server.
             </p>
 
             <div className="sandbox-preview-cta">
@@ -1563,7 +1565,7 @@ export function SandboxWorkspace() {
                 onClick={() => void runPreview()}
               >
                 <Icon name="enter" size={16} />
-                {busy === 'preview' ? 'Packing…' : preview ? 'Update Preview' : 'Launch Preview'}
+                {busy === 'preview' ? 'Opening…' : preview ? 'Update Preview' : 'Play Preview'}
               </button>
               {preview && !editsPending && (
                 <button
@@ -1581,13 +1583,13 @@ export function SandboxWorkspace() {
             {preview && (
               <dl className="sandbox-preview-meta">
                 <div>
-                  <dt>Last pack</dt>
+                  <dt>Last build</dt>
                   <dd>
                     {preview.fileName} · {preview.fileCount} files · {formatBytes(preview.byteLength)}
                   </dd>
                 </div>
                 <div>
-                  <dt>Manifest ID</dt>
+                  <dt>Package ID</dt>
                   <dd>
                     <code>{preview.id}</code>
                   </dd>
@@ -1596,14 +1598,14 @@ export function SandboxWorkspace() {
             )}
 
             <p className="sandbox-isolation-note">
-              WebGPU &amp; WebGL 2 · Full Screen · MP4/WAV Clip Export · Zero server execution
+              Runs locally in your browser · Full screen · Export video or audio clips
             </p>
           </div>
 
           {activeEntry && (
             <div className="sandbox-subsection sandbox-inspector">
               <div className="sandbox-pane-head">
-                <h3 className="sandbox-subhead">Entry inspector · {activeEntry.name}</h3>
+                <h3 className="sandbox-subhead">Selected file · {activeEntry.name}</h3>
               </div>
 
               <div className="sandbox-links-group">

@@ -5,7 +5,7 @@ import { Star } from '../Icons'
 export const metadata: Metadata = {
   title: 'Sandbox',
   description:
-    'Open a starter Scape or drop a local .scape archive, edit Pal Lisp entries live with real-time diagnostics, preview inside an isolated player and download a deterministic .scape archive.',
+    'Pick a starter Scape or drop a .scape file. Edit live, hear and see changes right away, and save your own copy — everything runs in your browser.',
 }
 
 export default function SandboxPage() {
@@ -17,8 +17,8 @@ export default function SandboxPage() {
       </p>
       <h1>Remix a Scape.</h1>
       <p className="lead">
-        Open a starter or drop a local <code>.scape</code> file. Edit Pal entries live, inspect required capabilities,
-        preview inside an isolated player and export a deterministic archive — completely in your browser.
+        Pick a starter Scape or drop a <code>.scape</code> file. Edit live, hear and see changes right away, and save
+        your own copy — everything runs in your browser.
       </p>
       <SandboxWorkspace />
     </main>

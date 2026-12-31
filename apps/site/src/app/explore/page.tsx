@@ -9,9 +9,10 @@ export default function Explore() {
         <Star />
         Explorer
       </p>
-      <h1>Inside a Scape.</h1>
+      <h1>Explore Scapes.</h1>
       <p className="lead">
-        Start with your own words or code. Open a Scape to see how it works, change a copy or borrow a part.
+        Browse live worlds from the official XP Scapes nodes, try an interactive demo, open a <code>.scape</code> file,
+        or start your own — right in your browser.
       </p>
       <Catalog />
     </main>

@@ -1,6 +1,8 @@
 .explorer {
-  --edge: #484a50;
+  --edge: #383942;
   --muted: #b5b7bf;
+  --surface: #18191d;
+  --card: #1f2026;
   --type: ui-monospace, 'SFMono-Regular', Consolas, monospace;
   color: #e9eaee;
   font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
@@ -8,13 +10,224 @@
   overflow-wrap: anywhere;
 }
 
+.officialSection {
+  scroll-margin-top: 2rem;
+  padding-bottom: 1.5rem;
+}
+
+.officialHead {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1.25rem;
+}
+
+.sectionEyebrow {
+  font: 500 0.74rem/1.4 var(--type);
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: #c1ff00;
+  margin: 0 0 0.45rem;
+}
+
+.sectionHeading {
+  font-size: clamp(1.75rem, 3.6vw, 2.75rem);
+  font-weight: 550;
+  letter-spacing: -0.045em;
+  line-height: 1.1;
+  margin: 0 0 0.5rem;
+  color: #e9eaee;
+}
+
+.sectionIntro {
+  color: var(--muted);
+  max-width: 66ch;
+  font-size: 0.98rem;
+  margin: 0;
+}
+
+.nodeGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: 1rem;
+}
+
+.explorer .nodeCard {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.6rem;
+  padding: 1.2rem 1.3rem;
+  border-radius: 12px;
+  background: var(--card);
+  border: 1px solid var(--edge);
+  color: #e9eaee;
+  text-align: left;
+  font-weight: 400;
+  white-space: normal;
+  min-height: 0;
+  transition:
+    border-color 0.18s,
+    background-color 0.18s;
+}
+
+.explorer .nodeCard:hover {
+  background: #252730;
+  border-color: #88a820;
+}
+
+.explorer .nodeCardActive {
+  border-color: #c1ff00;
+  background: linear-gradient(160deg, #1f2515 0%, #191a20 100%);
+  box-shadow: 0 0 0 1px #c1ff0033;
+}
+
+.explorer .nodeCardActive:hover {
+  background: linear-gradient(160deg, #252d17 0%, #1e2027 100%);
+  border-color: #c1ff00;
+}
+
+.nodeCardTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.nodeCardTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+}
+
+.nodeCardTitle strong {
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  color: #ffffff;
+}
+
+.activeTag {
+  font: 600 0.68rem/1.2 var(--type);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  padding: 0.18rem 0.5rem;
+  border-radius: 999px;
+  background: #c1ff00;
+  color: #111207;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font: 600 0.72rem/1.2 var(--type);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 0.24rem 0.6rem;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.badgeDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.badgeVerified {
+  background: #c1ff001a;
+  border: 1px solid #c1ff0066;
+  color: #c1ff00;
+}
+
+.badgeVerified .badgeDot {
+  background: #c1ff00;
+  box-shadow: 0 0 8px #c1ff00aa;
+}
+
+.badgeChecking {
+  background: #246bff1a;
+  border: 1px solid #246bff55;
+  color: #9ec0ff;
+}
+
+.badgeChecking .badgeDot {
+  background: #9ec0ff;
+}
+
+.badgeOffline {
+  background: #ff168f18;
+  border: 1px solid #ff168f55;
+  color: #ff9fcc;
+}
+
+.badgeOffline .badgeDot {
+  background: #ff9fcc;
+}
+
+.nodeCardDesc {
+  color: var(--muted);
+  font-size: 0.92rem;
+  line-height: 1.4;
+}
+
+.nodeCardMeta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  margin-top: 0.15rem;
+  padding-top: 0.55rem;
+  border-top: 1px solid #2f313b;
+}
+
+.nodeCardMeta code {
+  font: 0.8rem/1.3 var(--type);
+  color: #d6d8e0;
+}
+
+.regionChip {
+  font: 500 0.7rem/1.2 var(--type);
+  color: var(--muted);
+  background: #14151a;
+  border: 1px solid #32343f;
+  padding: 0.15rem 0.48rem;
+  border-radius: 999px;
+}
+
+.connectStatus {
+  margin-top: 0.85rem;
+}
+
+.loadingRow,
+.errorRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+  padding: 0.85rem 1.05rem;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+}
+
+.catalogSection {
+  margin-top: 0.5rem;
+}
+
 .connect {
   display: grid;
   grid-template-columns: minmax(0, 1.8fr) minmax(16rem, 1fr);
   align-items: end;
-  gap: clamp(1.5rem, 5vw, 5rem);
-  border-block: 1px solid var(--edge);
-  padding-block: clamp(1.5rem, 4vw, 3rem);
+  gap: clamp(1rem, 4vw, 3rem);
+  padding: 1rem 0 1.4rem;
 }
 
 .explorer p {
@@ -24,8 +237,10 @@
   margin: 0;
 }
 
-.explorer > p {
-  margin-block: 1.5rem;
+.explorer > p,
+.emptyNotice,
+.catalogHint {
+  margin-block: 1rem;
 }
 
 .explorer p.error {
@@ -33,7 +248,7 @@
 }
 
 .explorer [role='status'] p {
-  margin-top: 0.75rem;
+  margin-top: 0;
 }
 
 .explorer label,
@@ -67,44 +282,67 @@
 
 .explorer input,
 .explorer button {
-  min-height: 3.25rem;
-  border-radius: 3px;
-  padding: 0.75rem 1.1rem;
+  min-height: 2.75rem;
+  border-radius: 999px;
+  padding: 0.55rem 1.15rem;
   font: inherit;
 }
 
 .explorer input {
   min-width: 0;
   flex: 1 1 16rem;
-  background: #212226;
+  border-radius: 8px;
+  background: #14151a;
   color: inherit;
-  border: 1px solid #64666e;
+  border: 1px solid #555863;
 }
 
 .explorer input::placeholder {
-  color: #a8aab2;
+  color: #9396a2;
 }
 
 .explorer button {
   cursor: pointer;
   background: #c1ff00;
-  color: #18191d;
-  border: 0;
+  color: #111207;
+  border: 1px solid #c1ff00;
   font-weight: 600;
+  font-size: 0.9rem;
   white-space: nowrap;
 }
 
 .explorer button span {
-  margin-left: 1.25rem;
+  margin-left: 0;
 }
 
 .explorer button:hover {
-  background: #e9eaee;
+  background: #dcff6e;
+  border-color: #dcff6e;
 }
 
 .explorer button:disabled {
   cursor: wait;
   opacity: 0.6;
+}
+
+.explorer .secondaryBtn,
+.explorer .refreshBtn {
+  background: #23242d;
+  color: #e9eaee;
+  border: 1px solid #4e505e;
+}
+
+.explorer .secondaryBtn:hover,
+.explorer .refreshBtn:hover {
+  background: #2d2f3a;
+  border-color: #c1ff00;
+  color: #c1ff00;
+}
+
+.explorer .refreshBtn {
+  min-height: 2.15rem;
+  padding: 0.3rem 0.85rem;
+  font-size: 0.78rem;
 }
 
 .explorer :is(button, a, summary, input):focus-visible {
@@ -113,32 +351,41 @@
 }
 
 .summary {
-  padding-block: 1.25rem;
+  padding: 1rem 1.15rem;
   flex-wrap: wrap;
-  gap: 0.75rem 1.75rem;
-  border-bottom: 1px solid var(--edge);
+  gap: 0.65rem 1.4rem;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.summaryIdentity {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-right: auto;
 }
 
 .summary strong {
-  color: #c1ff00;
-  margin-right: auto;
+  color: #ffffff;
   text-transform: none;
   letter-spacing: 0;
-  font-size: 0.9rem;
+  font-size: 0.92rem;
 }
 
 .repo {
-  border-top: 1px solid var(--edge);
-}
-
-.repo:last-child {
-  border-bottom: 1px solid var(--edge);
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 0 1.2rem;
+  margin-bottom: 0.9rem;
 }
 
 .explorer summary {
   list-style: none;
   cursor: pointer;
-  padding: 1.25rem 0;
+  padding: 1.05rem 0;
 }
 
 .explorer summary::-webkit-details-marker {
@@ -146,10 +393,11 @@
 }
 
 .explorer summary strong {
-  font-size: clamp(1.25rem, 3vw, 2rem);
-  font-weight: 500;
-  letter-spacing: -0.035em;
+  font-size: clamp(1.1rem, 2.2vw, 1.45rem);
+  font-weight: 550;
+  letter-spacing: -0.025em;
   margin-right: auto;
+  color: #ffffff;
 }
 
 .explorer summary span {
@@ -159,13 +407,14 @@
 .explorer summary::after {
   content: '+';
   color: #c1ff00;
-  font: 1.5rem/1 var(--type);
+  font: 1.35rem/1 var(--type);
 }
 
 .explorer details[open] > summary::after {
   content: '−';
 }
 
+.explorer summary:hover strong,
 .explorer summary:hover,
 .explorer a {
   color: #c1ff00;
@@ -177,9 +426,9 @@
 }
 
 .explorer dl {
-  margin: 0 0 1.5rem;
+  margin: 0 0 1rem;
   display: grid;
-  gap: 0.75rem 1rem;
+  gap: 0.6rem 1rem;
   grid-template-columns: max-content minmax(0, 1fr);
 }
 
@@ -194,21 +443,62 @@
   user-select: all;
 }
 
-.branch {
-  border-top: 1px solid var(--edge);
-  padding-inline: clamp(0.65rem, 2.5vw, 1.5rem);
-  background: #18191d;
+.branchGroup {
+  border-top: 1px solid #2b2d36;
+  padding-top: 0.85rem;
 }
 
-.branch > summary strong {
-  font: 1rem/1.4 var(--type);
-  color: #c1ff00;
-  overflow-wrap: anywhere;
-  letter-spacing: 0;
+.emptyBranch {
+  padding: 0.5rem 0 0.8rem;
+}
+
+.releaseCard {
+  padding: 1rem 1.1rem;
+  border-radius: 10px;
+  background: #212229;
+  border: 1px solid #32343e;
+  margin-bottom: 0.8rem;
+}
+
+.releaseHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.releaseTitle {
+  margin: 0 0 0.25rem;
+  font-size: 1.18rem;
+  font-weight: 560;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+}
+
+.releaseMeta {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.techDetails {
+  border-top: 1px solid #2e303a;
+  margin-top: 0.75rem;
+}
+
+.techDetails > summary {
+  padding: 0.7rem 0;
+}
+
+.techDetails > summary strong {
+  font-size: 0.92rem;
+  font-weight: 500;
+  color: #d4d6e0;
+  letter-spacing: -0.01em;
 }
 
 .ownership {
-  margin-bottom: 1.5rem;
+  margin-bottom: 1rem;
 }
 
 .ownership dl {
@@ -218,31 +508,30 @@
 .ownership button {
   max-width: 100%;
   white-space: normal;
-  min-height: 2.75rem;
+  min-height: 2.5rem;
   background: transparent;
   color: #ccff33;
   border: 1px solid var(--edge);
   border-radius: 99px;
-  font-size: 0.93rem;
+  font-size: 0.88rem;
 }
 
 .ownership button:hover {
   background: #33333c;
 }
 
-.release {
+.advancedTools,
+.moreTools {
+  margin-top: 1.5rem;
   border-top: 1px solid var(--edge);
-  padding-inline: clamp(1rem, 3vw, 2rem);
-  background: #212226;
 }
 
-.release summary strong {
-  font-size: 1.2rem;
-  letter-spacing: -0.02em;
+.customNode {
+  border-bottom: 1px solid var(--edge);
 }
 
-.release .controls {
-  padding-bottom: 1.5rem;
+.customNode > summary strong {
+  font-size: 1.1rem;
 }
 
 @media (max-width: 760px) {
@@ -265,15 +554,6 @@
 
   .explorer dd {
     margin-bottom: 0.6rem;
-  }
-
-  .release summary {
-    flex-wrap: wrap;
-  }
-
-  .release summary code {
-    flex-basis: 100%;
-    order: 1;
   }
 }
 

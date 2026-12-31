@@ -2,12 +2,15 @@
 
 import '../../../../../player/src/lib/browser-mldsa.ts'
 import { useEffect, useRef, useState } from 'react'
+import type { OfficialNode } from '../_domain/official-nodes'
 import type { Catalog, Release } from '../_services/catalog'
 import { nodeApi } from '../_services/node-api'
 import { nodeStatus } from '../_services/status'
 import { readVenues, type Venue } from '../_services/venues'
 import styles from './Explorer.module.css'
 import s from './NodePanel.module.css'
+
+type ProofData = Awaited<ReturnType<typeof nodeStatus>>
 
 function useRead<T>() {
   const current = useRef<AbortController | null>(null)
@@ -58,23 +61,35 @@ function useRead<T>() {
   return { data, error, pending, reset, run }
 }
 
-function Proof({ origin }: { origin: string }) {
-  const [key, setKey] = useState('')
-  const { data, error, pending, reset, run } = useRead<Awaited<ReturnType<typeof nodeStatus>>>()
+function Proof({
+  origin,
+  officialNode,
+  initialProof,
+}: {
+  origin: string
+  officialNode?: OfficialNode
+  initialProof?: ProofData
+}) {
+  const [key, setKey] = useState(officialNode?.nodeKey ?? '')
+  const [manual, setManual] = useState(false)
+  const { data, error, pending, reset, run } = useRead<ProofData>()
+  const displayed = manual ? data : (data ?? initialProof)
+
   return (
     <details className={s.panel}>
       <summary>
-        <strong>Check this node</strong>
-        <span>Identity</span>
+        <strong>Verify node signature &amp; details</strong>
+        <span>{displayed?.live.matched ? 'Verified' : 'Ed25519 check'}</span>
       </summary>
       <p>
-        Your browser asks the node to sign a new random value, then checks its operator and removal notices. To confirm
-        a specific node, enter a key ID you received separately.
+        Your browser asks this node to sign a fresh random challenge, then checks its operator statement and removal
+        notices. For official nodes, the pinned key is filled in automatically.
       </p>
       <form
         className={s.check}
         onSubmit={(e) => {
           e.preventDefault()
+          setManual(true)
           void run((signal) => nodeStatus(origin, key, signal))
         }}
       >
@@ -88,6 +103,7 @@ function Proof({ origin }: { origin: string }) {
             autoComplete="off"
             placeholder="nodekey1:…"
             onChange={(e) => {
+              setManual(true)
               reset()
               setKey(e.target.value)
             }}
@@ -98,54 +114,54 @@ function Proof({ origin }: { origin: string }) {
             Cancel check
           </button>
         ) : (
-          <button type="submit">Check signature</button>
+          <button type="submit">{displayed ? 'Re-check signature' : 'Check signature'}</button>
         )}
       </form>
       <div role="status">
         {pending && <p>Checking signed records…</p>}
         {error && <p className={styles.error}>{error}</p>}
-        {data && (
+        {displayed && (
           <>
             <p>
               <strong className={s.good}>
-                {data.live.matched ? 'Expected key matched.' : 'Signature valid. No expected key supplied.'}
+                {displayed.live.matched ? 'Expected key matched.' : 'Signature valid. No expected key supplied.'}
               </strong>{' '}
-              This checks the response at the time shown. Check each release separately.
+              This confirms the node’s identity right now. Check individual releases separately.
             </p>
             <dl>
               <dt>Node ID</dt>
               <dd>
-                <code>{data.live.nodeKey}</code>
+                <code>{displayed.live.nodeKey}</code>
               </dd>
               <dt>Signed at</dt>
-              <dd>{data.live.issued}</dd>
-              {data.info && (
+              <dd>{displayed.live.issued}</dd>
+              {displayed.info && (
                 <>
                   <dt>Operator ID</dt>
                   <dd>
-                    <code>{data.info.person}</code>
+                    <code>{displayed.info.person}</code>
                   </dd>
                   <dt>Statement</dt>
-                  <dd>Signature checked · expires {data.info.expires}</dd>
+                  <dd>Signature checked · expires {displayed.info.expires}</dd>
                   <dt>Region</dt>
                   <dd>
-                    <bdi>{data.info.region}</bdi>
+                    <bdi>{displayed.info.region}</bdi>
                   </dd>
                   <dt>Roles</dt>
-                  <dd>{data.info.roles.join(', ')}</dd>
+                  <dd>{displayed.info.roles.join(', ')}</dd>
                 </>
               )}
             </dl>
-            {data.warning && <p className={s.notice}>{data.warning}</p>}
-            {data.removed && (
+            {displayed.warning && <p className={s.notice}>{displayed.warning}</p>}
+            {displayed.removed && (
               <>
                 <p>
-                  Signed removal notices returned by this node: {data.removed.length}. The node can withhold newer
+                  Signed removal notices returned by this node: {displayed.removed.length}. The node can withhold newer
                   records.
                 </p>
-                {data.removed.length > 0 && (
+                {displayed.removed.length > 0 && (
                   <ul className={s.list}>
-                    {data.removed.map((n) => (
+                    {displayed.removed.map((n) => (
                       <li key={n.id}>
                         <strong>{n.targetKind}</strong> · {n.issued}
                         <code>{n.targetId}</code>
@@ -169,6 +185,8 @@ function Proof({ origin }: { origin: string }) {
 
 type Props = {
   catalog: Catalog
+  officialNode?: OfficialNode
+  initialProof?: ProofData
   busy: boolean
   inspect: (release: Release) => void
   active?: Release
@@ -273,28 +291,28 @@ export function NodePanel(props: Props) {
   }
   return (
     <>
-      <Proof origin={origin} />
+      <Proof origin={origin} officialNode={props.officialNode} initialProof={props.initialProof} />
       <details className={s.panel}>
         <summary>
-          <strong>Curated venues</strong>
-          <span>Discovery</span>
+          <strong>Curated collections</strong>
+          <span>Venues</span>
         </summary>
         <p>
-          A venue is a collection of releases. Explorer checks up to 12 collections at a time. It verifies the curator’s
-          signature on every issue, starting with the first. Check each release separately to confirm the author.
+          Browse signed collections curated on this node. Explorer verifies the curator’s signature on every issue and
+          hides expired or unverified lists.
         </p>
         {pending ? (
           <button onClick={reset}>Cancel</button>
         ) : (
           <>
             <button onClick={() => browse()}>
-              {!data ? 'Browse venues' : data.first ? 'Refresh venues' : 'Back to first page'}
+              {!data ? 'Browse collections' : data.first ? 'Refresh collections' : 'Back to first page'}
             </button>
             {data?.nextCursor && <button onClick={() => browse(data.nextCursor ?? undefined)}>Next collections</button>}
           </>
         )}
         <div role="status">
-          {pending && <p>Checking venue signatures…</p>}
+          {pending && <p>Checking collection signatures…</p>}
           {error && <p className={styles.error}>{error}</p>}
           {data && (
             <p>
