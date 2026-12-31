@@ -20,6 +20,9 @@ export type SerializedVaultPublicKey = {
   readonly mlkemSpkiBase64: string
 }
 
+export type VaultItemKind = 'note' | 'scape'
+export type VaultItemVisibility = 'private' | 'shared'
+
 export type StoredVaultItem = {
   readonly id: string
   readonly label: string
@@ -31,6 +34,18 @@ export type StoredVaultItem = {
   readonly syncedNodes: readonly string[]
   readonly createdAt: string
   readonly rekeyedFrom?: string
+  readonly kind?: VaultItemKind
+  readonly visibility?: VaultItemVisibility
+  readonly scapeTitle?: string
+  readonly manifest?: string
+  readonly recipientPersons?: readonly string[]
+}
+
+export type VaultSessionFile = {
+  readonly sessionToken: string
+  readonly port: number | null
+  readonly homeDir: string
+  readonly updatedAt: string
 }
 
 export function serializePublicKey(pk: VaultPublicKey): SerializedVaultPublicKey {
@@ -68,15 +83,29 @@ export function deserializeKeyPair(raw: KeystoreKeyPair): VaultKeyPair {
 }
 
 export class LocalVaultRepo {
+  readonly homeDir: string
   readonly dir: string
   readonly blobsDir: string
 
   constructor(homeDir: string) {
+    this.homeDir = homeDir
     this.dir = join(homeDir, 'vault')
     this.blobsDir = join(this.dir, 'blobs')
     ensurePrivateDir(this.dir)
     ensurePrivateDir(join(this.blobsDir, 'cipher1'))
     ensurePrivateDir(join(this.blobsDir, 'env1'))
+  }
+
+  private sessionPath(): string {
+    return join(this.homeDir, 'vault-session.json')
+  }
+
+  writeSessionFile(session: VaultSessionFile): void {
+    writePrivateJsonAtomic(this.sessionPath(), session)
+  }
+
+  clearSessionFile(): void {
+    rmSync(this.sessionPath(), { force: true })
   }
 
   private keystorePath(): string {

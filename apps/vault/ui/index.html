@@ -447,6 +447,13 @@
             <h3>Published From This Device</h3>
             <div id="published-projects-list" class="list"></div>
           </div>
+          <div class="subsection">
+            <div class="row between subsection-head">
+              <h3>Private &amp; Shared Scapes</h3>
+              <button type="button" id="scapes-new-private-btn" class="btn btn-sm">Add Private Scape</button>
+            </div>
+            <div id="private-scapes-list" class="list"></div>
+          </div>
         </section>
 
         <div class="settings-group">
@@ -454,72 +461,180 @@
             <summary class="action-drawer-summary">
               <span class="action-drawer-copy">
                 <span class="action-drawer-title">Publish a Scape</span>
-                <span class="action-drawer-desc">Share a .scape package or folder to a Home Server</span>
+                <span class="action-drawer-desc"
+                  >Keep private, share with friends, or publish publicly to a Home Server</span
+                >
               </span>
             </summary>
             <div class="action-drawer-body">
-              <p class="muted">Published files are public. Confirm your Scape name and server before signing.</p>
-              <form id="publish-scape-form" class="stack">
-                <div class="field-pair">
-                  <label>
-                    Scape Name
-                    <input name="repoName" type="text" placeholder="e.g. first-light" required />
-                  </label>
-                  <label>
-                    Home Server
-                    <input name="nodeUrl" type="url" placeholder="https://ulysses.xpscapes.net" required />
-                  </label>
-                </div>
-                <label>
-                  Choose a <code>.scape</code> File
-                  <input id="publish-scape-file" type="file" accept=".scape,application/octet-stream" />
-                </label>
-                <div><button type="button" id="clear-publish-file" class="btn" hidden>Clear file</button></div>
-                <div id="publish-file-review" role="status" class="muted mono"></div>
-                <details class="hidden">
-                  <summary>Files to publish</summary>
-                  <pre id="publish-file-inventory" class="mono-box"></pre>
-                </details>
-                <label>
-                  Or Enter a Folder Path
-                  <span class="field-hint">Folder containing your Scape files and scape.pal.</span>
-                  <input name="folderPath" type="text" placeholder="~/my-scape" />
-                </label>
-                <details class="advanced-drawer compact-drawer">
-                  <summary>Advanced technical options</summary>
-                  <div class="advanced-body stack">
+              <div
+                class="visibility-picker"
+                id="scape-visibility-picker"
+                role="radiogroup"
+                aria-label="Scape visibility"
+              >
+                <button
+                  type="button"
+                  id="visibility-opt-private"
+                  class="visibility-option"
+                  data-visibility="private"
+                  role="radio"
+                  aria-checked="false"
+                >
+                  <span class="visibility-option-head">
+                    <span class="visibility-dot" aria-hidden="true"></span>
+                    <span class="visibility-option-title">Private (Only Me)</span>
+                  </span>
+                  <span class="visibility-option-desc">Encrypted on this device. Only you can open it.</span>
+                </button>
+                <button
+                  type="button"
+                  id="visibility-opt-shared"
+                  class="visibility-option"
+                  data-visibility="shared"
+                  role="radio"
+                  aria-checked="false"
+                >
+                  <span class="visibility-option-head">
+                    <span class="visibility-dot" aria-hidden="true"></span>
+                    <span class="visibility-option-title">Shared with People</span>
+                  </span>
+                  <span class="visibility-option-desc">Encrypted for you and chosen friends by identity.</span>
+                </button>
+                <button
+                  type="button"
+                  id="visibility-opt-public"
+                  class="visibility-option is-active"
+                  data-visibility="public"
+                  role="radio"
+                  aria-checked="true"
+                >
+                  <span class="visibility-option-head">
+                    <span class="visibility-dot" aria-hidden="true"></span>
+                    <span class="visibility-option-title">Public (Signed Release)</span>
+                  </span>
+                  <span class="visibility-option-desc">Public on Home Servers and eligible for Curated Venues.</span>
+                </button>
+              </div>
+
+              <div id="publish-public-panel">
+                <p class="muted">
+                  Public on your Home Server and eligible for Curated Venues. Anyone can view and verify it.
+                </p>
+                <form id="publish-scape-form" class="stack">
+                  <div class="field-pair">
                     <label>
-                      Post-Quantum Key Passphrase (folder publish only)
-                      <span class="field-hint">
-                        Used once in memory to unlock your encrypted PQ key file. Never saved or logged.
-                      </span>
-                      <input
-                        id="publish-pq-passphrase"
-                        name="pqKeyPassphrase"
-                        type="password"
-                        autocomplete="off"
-                        placeholder="Only needed for encrypted PQ key files"
-                      />
+                      Scape Name
+                      <input name="repoName" type="text" placeholder="e.g. first-light" required />
                     </label>
                     <label>
-                      Git Object Format (new repositories)
-                      <span class="field-hint">
-                        Default is SHA-1. GitHub does not accept SHA-256 repositories yet; choose SHA-256 only for XP
-                        Scapes nodes that advertise SHA-256 support.
-                      </span>
-                      <select id="publish-object-format" name="objectFormat">
-                        <option value="">Default (SHA-1)</option>
-                        <option value="sha1">SHA-1</option>
-                        <option value="sha256">SHA-256 (opt-in)</option>
-                      </select>
+                      Home Server
+                      <input name="nodeUrl" type="url" placeholder="https://ulysses.xpscapes.net" required />
                     </label>
                   </div>
-                </details>
-                <div class="row action-row">
-                  <button type="submit" class="btn primary">Publish Scape</button>
+                  <label>
+                    Choose a <code>.scape</code> File
+                    <input id="publish-scape-file" type="file" accept=".scape,application/octet-stream" />
+                  </label>
+                  <div><button type="button" id="clear-publish-file" class="btn" hidden>Clear file</button></div>
+                  <div id="publish-file-review" role="status" class="muted mono"></div>
+                  <details class="hidden">
+                    <summary>Files to publish</summary>
+                    <pre id="publish-file-inventory" class="mono-box"></pre>
+                  </details>
+                  <label>
+                    Or Enter a Folder Path
+                    <span class="field-hint">Folder containing your Scape files and scape.pal.</span>
+                    <input name="folderPath" type="text" placeholder="~/my-scape" />
+                  </label>
+                  <details class="advanced-drawer compact-drawer">
+                    <summary>Advanced technical options</summary>
+                    <div class="advanced-body stack">
+                      <label>
+                        Post-Quantum Key Passphrase (folder publish only)
+                        <span class="field-hint">
+                          Used once in memory to unlock your encrypted PQ key file. Never saved or logged.
+                        </span>
+                        <input
+                          id="publish-pq-passphrase"
+                          name="pqKeyPassphrase"
+                          type="password"
+                          autocomplete="off"
+                          placeholder="Only needed for encrypted PQ key files"
+                        />
+                      </label>
+                      <label>
+                        Git Object Format (new repositories)
+                        <span class="field-hint">
+                          Default is SHA-1. GitHub does not accept SHA-256 repositories yet; choose SHA-256 only for XP
+                          Scapes nodes that advertise SHA-256 support.
+                        </span>
+                        <select id="publish-object-format" name="objectFormat">
+                          <option value="">Default (SHA-1)</option>
+                          <option value="sha1">SHA-1</option>
+                          <option value="sha256">SHA-256 (opt-in)</option>
+                        </select>
+                      </label>
+                    </div>
+                  </details>
+                  <div class="row action-row">
+                    <button type="submit" class="btn primary">Publish Scape</button>
+                  </div>
+                </form>
+                <div id="publish-result-box" class="preview-box muted hidden"></div>
+              </div>
+
+              <div id="publish-private-panel" class="hidden">
+                <p id="private-scape-mode-note" class="muted">
+                  Encrypted on this device before anything is saved. Only you can open it.
+                </p>
+                <div id="private-scape-locked-notice" class="warning-box private-locked-notice hidden" role="status">
+                  <span>Unlock your Backup Vault first to encrypt a private Scape.</span>
+                  <button type="button" id="private-scape-unlock-link" class="btn btn-sm">Open Backup Vault</button>
                 </div>
-              </form>
-              <div id="publish-result-box" class="preview-box muted hidden"></div>
+                <form id="seal-scape-form" class="stack">
+                  <label>
+                    Choose a <code>.scape</code> File
+                    <input id="private-scape-file" type="file" accept=".scape,application/octet-stream" />
+                  </label>
+                  <div>
+                    <button type="button" id="clear-private-scape-file" class="btn btn-sm" hidden>Clear file</button>
+                  </div>
+                  <label>
+                    Or Enter a Local <code>.scape</code> File Path
+                    <span class="field-hint">Reads the archive directly from disk on this device.</span>
+                    <input name="filePath" type="text" placeholder="~/my-scape/my-scape.scape" />
+                  </label>
+                  <label>
+                    Optional Title
+                    <input name="label" type="text" placeholder="Leave blank to use the Scape title" />
+                  </label>
+                  <div id="private-scape-recipients-wrap" class="stack hidden">
+                    <div class="muted">Share with friends (by verified identity):</div>
+                    <div id="private-scape-recipients-list" class="list"></div>
+                  </div>
+                  <div id="private-scape-sync-wrap" class="stack">
+                    <div class="muted">
+                      Optional: sync locked copy to Official Network servers (nothing readable leaves this device):
+                    </div>
+                    <div id="private-scape-sync-list" class="sync-nodes-list"></div>
+                  </div>
+                  <details class="advanced-drawer compact-drawer">
+                    <summary>Advanced technical options</summary>
+                    <div class="advanced-body">
+                      <p class="field-hint">
+                        Sealed locally with ML-KEM-1024 + X25519 hybrid encryption and ChaCha20-Poly1305 STREAM. Synced
+                        nodes store only opaque <code>cipher1:</code> and <code>env1:</code> blobs — never plaintext or
+                        public repository metadata.
+                      </p>
+                    </div>
+                  </details>
+                  <div class="row action-row">
+                    <button type="submit" id="seal-scape-submit-btn" class="btn primary">Save Private Scape</button>
+                  </div>
+                </form>
+                <div id="private-scape-result-box" class="preview-box muted hidden" role="status"></div>
+              </div>
             </div>
           </details>
         </div>
@@ -837,8 +952,13 @@
 
         <section class="section-block">
           <div class="section-head">
-            <h2>Private Notes</h2>
-            <p class="muted">Locked locally for you and any friends you select.</p>
+            <div class="row between section-head-row">
+              <div>
+                <h2>Private Scapes &amp; Notes</h2>
+                <p class="muted">Locked locally for you and any friends you select.</p>
+              </div>
+              <button type="button" id="vault-add-private-scape-btn" class="btn btn-sm">Add Private Scape</button>
+            </div>
           </div>
           <form id="seal-form" class="stack">
             <label>
@@ -860,7 +980,10 @@
 
           <div class="subsection">
             <h3>Saved Items</h3>
-            <p class="muted">Open items locally or back up locked copies. Downloaded copies cannot be recalled.</p>
+            <p class="muted">
+              Play private Scapes offline, open notes locally, or back up locked copies. Downloaded copies cannot be
+              recalled.
+            </p>
             <div id="vault-items" class="list"></div>
             <pre id="vault-opened" class="mono-box hidden"></pre>
           </div>

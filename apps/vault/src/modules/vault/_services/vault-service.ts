@@ -1,4 +1,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, isAbsolute, join, parse, resolve } from 'node:path'
 import { encodeRecord } from '@xpscapes/protocol/record'
 import {
   generateVaultKeyPair,
@@ -6,7 +9,10 @@ import {
   rewrapVaultEnvelope,
   sealVaultObject,
   type VaultKeyPair,
+  type VaultPublicKey,
 } from '@xpscapes/protocol/vault'
+import { unpack } from '@xpscapes/scape-core/package'
+import { header } from '@xpscapes/scape-core/scape/header'
 import { fetchVaultNodeBytes, fetchVaultNodeJson } from '../../../lib/node-fetch.ts'
 import { normalizeVaultNodeOrigin } from '../../../lib/node-url.ts'
 import { VaultHttpError } from '../../../lib/security.ts'
@@ -44,11 +50,198 @@ import {
   type LocalVaultRepo,
   type SerializedVaultPublicKey,
   type StoredVaultItem,
+  type VaultItemVisibility,
 } from '../_repo/vault-repo.ts'
 
 const VAULT_PUT_NAMESPACE = 'xpscapes-vault-put@1'
 const MAX_REMOTE_CIPHER_BYTES = 64 * 1024 * 1024
 const MAX_REMOTE_ENVELOPE_BYTES = 4 * 1024 * 1024
+const MAX_VAULT_SCAPE_BYTES = 64 * 1024 * 1024
+const EXACT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+const SAFE_PLAY_FILENAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}\.scape$/
+
+function sanitizePlayFileStem(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^[-_]+|[-_]+$/g, '')
+    .slice(0, 64)
+    .replace(/[-_]+$/g, '')
+}
+
+function safePlayFileName(title: string, fallback: string): string {
+  const stem = sanitizePlayFileStem(title) || sanitizePlayFileStem(fallback) || 'scape'
+  const candidate = `${stem}.scape`
+  return SAFE_PLAY_FILENAME_RE.test(candidate) ? candidate : 'scape.scape'
+}
+
+function toOwnedBytes(buf: Uint8Array): Uint8Array<ArrayBuffer> {
+  const ab = new ArrayBuffer(buf.byteLength)
+  const out = new Uint8Array(ab)
+  out.set(buf)
+  return out
+}
+
+function assertNoSymlinkAncestors(resolvedPath: string): void {
+  // On macOS, /var and /tmp are OS-level symlinks to /private/var and /private/tmp
+  // (and os.tmpdir() returns /var/folders/...). Allow only those two macOS OS root links.
+  const darwinRootAliases = process.platform === 'darwin' ? new Set(['/var', '/tmp']) : null
+  const parentDir = dirname(resolvedPath)
+  const parsed = parse(parentDir)
+  const rel = parentDir.slice(parsed.root.length)
+  const parts = rel.split(/[\\/]+/).filter(Boolean)
+  let current = parsed.root
+  for (const part of parts) {
+    current = join(current, part)
+    if (darwinRootAliases?.has(current)) continue
+    const st = lstatSync(current, { throwIfNoEntry: false })
+    if (!st) {
+      throw new VaultHttpError(404, `Parent directory not found for filePath: ${resolvedPath}`)
+    }
+    if (st.isSymbolicLink() || !st.isDirectory()) {
+      throw new VaultHttpError(400, 'filePath must not traverse symbolic link directories.')
+    }
+  }
+}
+
+function readVerifiedScapeFile(rawPath: string): Uint8Array<ArrayBuffer> {
+  const trimmed = rawPath.trim()
+  if (!trimmed || /[\0\r\n]/.test(trimmed)) {
+    throw new VaultHttpError(400, 'Invalid filePath.')
+  }
+  const rawSegments = trimmed.split(/[\\/]+/)
+  if (rawSegments.includes('..')) {
+    throw new VaultHttpError(400, 'filePath must not contain ".." path traversal segments.')
+  }
+  const expanded = trimmed.startsWith('~/') || trimmed.startsWith('~\\') ? join(homedir(), trimmed.slice(2)) : trimmed
+  if (!isAbsolute(expanded)) {
+    throw new VaultHttpError(400, 'filePath must be an absolute path to a .scape file.')
+  }
+  const resolvedPath = resolve(expanded)
+  if (!resolvedPath.toLowerCase().endsWith('.scape')) {
+    throw new VaultHttpError(400, 'filePath must point to a .scape file.')
+  }
+  assertNoSymlinkAncestors(resolvedPath)
+
+  const preStat = lstatSync(resolvedPath, { throwIfNoEntry: false })
+  if (!preStat) {
+    throw new VaultHttpError(404, `Scape file not found: ${resolvedPath}`)
+  }
+  if (preStat.isSymbolicLink() || !preStat.isFile()) {
+    throw new VaultHttpError(400, 'filePath must point to an existing regular (non-symlink) .scape file.')
+  }
+  if (preStat.size > MAX_VAULT_SCAPE_BYTES) {
+    throw new VaultHttpError(413, 'Scape file exceeds the 64 MiB private vault limit.')
+  }
+
+  let fd: number
+  try {
+    fd = openSync(resolvedPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT') throw new VaultHttpError(404, `Scape file not found: ${resolvedPath}`)
+    if (code === 'ELOOP' || code === 'EISDIR') {
+      throw new VaultHttpError(400, 'filePath must point to an existing regular (non-symlink) .scape file.')
+    }
+    throw new VaultHttpError(
+      400,
+      `Could not open Scape file: ${error instanceof Error ? error.message : String(error)}`,
+    )
+  }
+  try {
+    const info = fstatSync(fd)
+    if (!info.isFile()) {
+      throw new VaultHttpError(400, 'filePath must point to an existing regular (non-symlink) .scape file.')
+    }
+    if (info.size <= 0) {
+      throw new VaultHttpError(400, 'Scape file is empty.')
+    }
+    if (info.size > MAX_VAULT_SCAPE_BYTES) {
+      throw new VaultHttpError(413, 'Scape file exceeds the 64 MiB private vault limit.')
+    }
+    const chunks: Buffer[] = []
+    let length = 0
+    while (length <= MAX_VAULT_SCAPE_BYTES) {
+      const remaining = MAX_VAULT_SCAPE_BYTES + 1 - length
+      const stepSize = Math.min(remaining, chunks.length ? 64 * 1024 : Math.min(info.size + 1, 1024 * 1024))
+      const chunk = Buffer.alloc(stepSize)
+      const count = readSync(fd, chunk, 0, chunk.length, length)
+      if (count === 0) break
+      chunks.push(chunk.subarray(0, count))
+      length += count
+    }
+    if (length === 0) {
+      throw new VaultHttpError(400, 'Scape file is empty.')
+    }
+    if (length > MAX_VAULT_SCAPE_BYTES) {
+      throw new VaultHttpError(413, 'Scape file exceeds the 64 MiB private vault limit.')
+    }
+    return toOwnedBytes(Buffer.concat(chunks, length))
+  } finally {
+    closeSync(fd)
+  }
+}
+
+async function inspectScapeArchive(
+  bytes: Uint8Array<ArrayBuffer>,
+  expectedManifest?: string,
+  fallbackTitle = 'Private Scape',
+): Promise<{
+  readonly manifest: string
+  readonly scapeTitle: string
+  readonly fileCount: number
+}> {
+  let unpacked: Awaited<ReturnType<typeof unpack>>
+  try {
+    unpacked = await unpack(bytes, expectedManifest)
+  } catch (err) {
+    throw new VaultHttpError(400, `Invalid .scape archive: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  let scapeTitle = fallbackTitle
+  const scapePal = unpacked.files.get('scape.pal')
+  if (scapePal) {
+    try {
+      scapeTitle = header(EXACT_UTF8.decode(scapePal)).title
+    } catch (err) {
+      throw new VaultHttpError(
+        400,
+        `Invalid scape.pal in .scape archive: ${err instanceof Error ? err.message : String(err)}`,
+      )
+    }
+  } else if (unpacked.book === undefined) {
+    throw new VaultHttpError(400, 'Scape archive must contain scape.pal.')
+  }
+  return {
+    manifest: unpacked.id,
+    scapeTitle,
+    fileCount: unpacked.files.size,
+  }
+}
+
+export type SealScapeInput = {
+  readonly filePath?: string
+  readonly scapeBase64?: string
+  readonly label?: string
+  readonly visibility?: VaultItemVisibility
+  readonly recipientPersons?: readonly string[]
+  readonly extraRecipients?: readonly SerializedVaultPublicKey[]
+  readonly syncNodeUrls?: readonly string[]
+}
+
+export type OpenedVaultScape = {
+  readonly viewerUrl: '/viewer.html'
+  readonly fileName: string
+  readonly title: string
+  readonly manifest: string
+  readonly packageBase64: string
+  readonly ciphertextId: string
+  readonly envelopeId: string
+  readonly fileCount: number
+  readonly visibility: VaultItemVisibility
+  readonly itemId?: string
+  readonly label?: string
+  readonly recipientPersons?: readonly string[]
+}
 
 function verifyVaultBlobDigest(expectedId: string, bytes: Uint8Array): void {
   const match = /^(cipher1|env1):([0-9a-f]{64})$/.exec(expectedId)
@@ -94,6 +287,7 @@ export class LocalVaultService {
   private readonly contacts?: ContactsRepo
   private readonly scryptN: number
   private readonly minScryptN: number
+  private boundPort: number | null = null
   private unlocked: UnlockedVaultState | null = null
 
   constructor(options: { repo: LocalVaultRepo; identity: IdentityService; contacts?: ContactsRepo; scryptN?: number }) {
@@ -102,6 +296,19 @@ export class LocalVaultService {
     this.contacts = options.contacts
     this.scryptN = options.scryptN ?? DEFAULT_SCRYPT_N
     this.minScryptN = options.scryptN !== undefined && options.scryptN < MIN_SCRYPT_N ? options.scryptN : MIN_SCRYPT_N
+  }
+
+  /** Binds the daemon's listening loopback port into the local 0600 session file metadata. */
+  setBoundPort(port: number): void {
+    this.boundPort = port
+    if (this.unlocked) {
+      this.repo.writeSessionFile({
+        sessionToken: this.unlocked.sessionToken,
+        port,
+        homeDir: this.repo.homeDir,
+        updatedAt: new Date().toISOString(),
+      })
+    }
   }
 
   private resolvePersonPublicKeys(recipientPersons?: readonly string[]): SerializedVaultPublicKey[] {
@@ -215,6 +422,12 @@ export class LocalVaultService {
       unlockedVia: toPublicWrapSummary(primaryWrap, this.scryptN),
       wrapUpgradeError: null,
     }
+    this.repo.writeSessionFile({
+      sessionToken,
+      port: this.boundPort,
+      homeDir: this.repo.homeDir,
+      updatedAt: new Date().toISOString(),
+    })
     return {
       sessionToken,
       status: this.status(),
@@ -275,6 +488,12 @@ export class LocalVaultService {
       unlockedVia,
       wrapUpgradeError,
     }
+    this.repo.writeSessionFile({
+      sessionToken,
+      port: this.boundPort,
+      homeDir: this.repo.homeDir,
+      updatedAt: new Date().toISOString(),
+    })
     return {
       sessionToken,
       unlockedVia,
@@ -358,6 +577,7 @@ export class LocalVaultService {
       for (const old of this.unlocked.retired) zeroKeyPair(old)
       this.unlocked = null
     }
+    this.repo.clearSessionFile()
     return { locked: true }
   }
 
@@ -562,6 +782,102 @@ export class LocalVaultService {
     return item
   }
 
+  /**
+   * Seals a verified `.scape` archive locally using ML-KEM-1024 + X25519 + ChaCha20-Poly1305 STREAM.
+   * Supports Private (Only Me) and Shared with People (By Identity), plus optional encrypted blob sync to nodes.
+   */
+  async sealScape(input: SealScapeInput): Promise<StoredVaultItem> {
+    const state = this.requireUnlocked()
+    const hasFilePath = typeof input.filePath === 'string' && input.filePath.trim().length > 0
+    const hasBase64 = typeof input.scapeBase64 === 'string' && input.scapeBase64.trim().length > 0
+    if (hasFilePath === hasBase64) {
+      throw new VaultHttpError(400, 'Provide either filePath or scapeBase64 for the .scape archive.')
+    }
+
+    let scapeBytes: Uint8Array<ArrayBuffer>
+    if (hasFilePath) {
+      scapeBytes = readVerifiedScapeFile(input.filePath!)
+    } else {
+      scapeBytes = decodeB64(input.scapeBase64!.trim())
+      if (scapeBytes.byteLength === 0) {
+        throw new VaultHttpError(400, 'scapeBase64 decoded to empty bytes.')
+      }
+      if (scapeBytes.byteLength > MAX_VAULT_SCAPE_BYTES) {
+        throw new VaultHttpError(413, 'Scape archive exceeds the 64 MiB private vault limit.')
+      }
+    }
+
+    const uniqueRecipientPersons = [
+      ...new Set((input.recipientPersons ?? []).map((p) => String(p).trim()).filter(Boolean)),
+    ]
+    const extraRecipients = input.extraRecipients ?? []
+
+    if (input.visibility !== undefined && input.visibility !== 'private' && input.visibility !== 'shared') {
+      throw new VaultHttpError(400, 'visibility must be "private" or "shared".')
+    }
+    const visibility: VaultItemVisibility =
+      input.visibility ?? (uniqueRecipientPersons.length > 0 || extraRecipients.length > 0 ? 'shared' : 'private')
+
+    if (visibility === 'shared' && uniqueRecipientPersons.length === 0 && extraRecipients.length === 0) {
+      throw new VaultHttpError(400, 'Shared visibility requires at least one recipient person.')
+    }
+    if (visibility === 'private' && (uniqueRecipientPersons.length > 0 || extraRecipients.length > 0)) {
+      throw new VaultHttpError(
+        400,
+        'Private (Only Me) visibility cannot include other recipients. Choose visibility: "shared" to share with people.',
+      )
+    }
+
+    const syncUrls = [...new Set((input.syncNodeUrls ?? []).map((u) => String(u).trim()).filter(Boolean))].map((u) =>
+      normalizeVaultNodeOrigin(u),
+    )
+
+    const inspected = await inspectScapeArchive(scapeBytes, undefined, input.label?.trim() || 'Private Scape')
+    const label = input.label?.trim() || inspected.scapeTitle
+
+    const contactKeys = visibility === 'shared' ? this.resolvePersonPublicKeys(uniqueRecipientPersons) : []
+    const recipientCandidates: VaultPublicKey[] = [
+      state.current.publicKey,
+      ...(visibility === 'shared' ? [...extraRecipients, ...contactKeys].map(deserializePublicKey) : []),
+    ]
+    const seenIds = new Set<string>()
+    const recipients: VaultPublicKey[] = []
+    for (const r of recipientCandidates) {
+      if (seenIds.has(r.id)) continue
+      seenIds.add(r.id)
+      recipients.push(r)
+    }
+
+    const sealed = sealVaultObject(scapeBytes, recipients)
+    this.repo.saveBlob(sealed.ciphertextId, sealed.ciphertextBlob)
+    this.repo.saveBlob(sealed.envelopeId, sealed.keyEnvelope)
+
+    let item: StoredVaultItem = {
+      id: randomUUID(),
+      label,
+      scope: visibility === 'shared' ? 'shared-scape' : 'private-scape',
+      kind: 'scape',
+      visibility,
+      scapeTitle: inspected.scapeTitle,
+      manifest: inspected.manifest,
+      recipientPersons: visibility === 'shared' ? uniqueRecipientPersons : [],
+      ciphertextId: sealed.ciphertextId,
+      envelopeId: sealed.envelopeId,
+      cipherBytes: sealed.ciphertextBlob.byteLength,
+      recipients: recipients.map((r) => r.id),
+      syncedNodes: [],
+      createdAt: new Date().toISOString(),
+    }
+    this.repo.saveItems([item, ...this.repo.listItems()])
+
+    for (const nodeUrl of syncUrls) {
+      const synced = await this.syncToNode({ itemId: item.id, nodeUrl })
+      item = synced.item
+    }
+
+    return item
+  }
+
   private openWithAnyUnlockedKey(cipherBlob: Uint8Array, envBlob: Uint8Array, state: UnlockedVaultState): Uint8Array {
     const candidates = [state.current, ...state.retired]
     let lastErr: unknown
@@ -578,21 +894,26 @@ export class LocalVaultService {
     )
   }
 
-  /** Opens a local or remote private item, verifying ciphertext hash, AEAD tags, and key commitment. */
-  async open(input: {
+  private async openRaw(input: {
     itemId?: string
     ciphertextId?: string
     envelopeId?: string
     nodeUrl?: string
-  }): Promise<{ plaintextBase64: string; plaintextText: string; ciphertextId: string; envelopeId: string }> {
+  }): Promise<{
+    readonly plaintext: Uint8Array<ArrayBuffer>
+    readonly ciphertextId: string
+    readonly envelopeId: string
+    readonly item?: StoredVaultItem
+  }> {
     const state = this.requireUnlocked()
     let ciphertextId = input.ciphertextId
     let envelopeId = input.envelopeId
+    let foundItem: StoredVaultItem | undefined
     if (input.itemId) {
-      const found = this.repo.listItems().find((i) => i.id === input.itemId)
-      if (!found) throw new VaultHttpError(404, 'Vault item not found.')
-      ciphertextId = found.ciphertextId
-      envelopeId = found.envelopeId
+      foundItem = this.repo.listItems().find((i) => i.id === input.itemId)
+      if (!foundItem) throw new VaultHttpError(404, 'Vault item not found.')
+      ciphertextId = foundItem.ciphertextId
+      envelopeId = foundItem.envelopeId
     }
     if (!ciphertextId || !envelopeId) {
       throw new VaultHttpError(400, 'Provide itemId or both ciphertextId and envelopeId.')
@@ -623,12 +944,65 @@ export class LocalVaultService {
       throw new VaultHttpError(404, 'Missing ciphertext or key envelope locally; supply nodeUrl to fetch.')
     }
 
-    const plaintext = this.openWithAnyUnlockedKey(cipherBlob, envBlob, state)
+    const plaintext = toOwnedBytes(this.openWithAnyUnlockedKey(cipherBlob, envBlob, state))
+    return {
+      plaintext,
+      ciphertextId,
+      envelopeId,
+      ...(foundItem ? { item: foundItem } : {}),
+    }
+  }
+
+  /** Opens a local or remote private item, verifying ciphertext hash, AEAD tags, and key commitment. */
+  async open(input: {
+    itemId?: string
+    ciphertextId?: string
+    envelopeId?: string
+    nodeUrl?: string
+  }): Promise<{ plaintextBase64: string; plaintextText: string; ciphertextId: string; envelopeId: string }> {
+    const { plaintext, ciphertextId, envelopeId } = await this.openRaw(input)
     return {
       ciphertextId,
       envelopeId,
       plaintextBase64: encodeB64(plaintext),
       plaintextText: new TextDecoder().decode(plaintext),
+    }
+  }
+
+  /**
+   * Decrypts a private or shared `.scape` vault item, verifies its `.scape` archive integrity via `unpack()`,
+   * and returns the viewer handoff payload for one-click isolated offline playback.
+   */
+  async openScape(input: {
+    itemId?: string
+    ciphertextId?: string
+    envelopeId?: string
+    nodeUrl?: string
+  }): Promise<OpenedVaultScape> {
+    const { plaintext, ciphertextId, envelopeId, item } = await this.openRaw(input)
+    const inspected = await inspectScapeArchive(
+      plaintext,
+      item?.manifest,
+      item?.scapeTitle ?? item?.label ?? 'Private Scape',
+    )
+    const title = inspected.scapeTitle
+    return {
+      viewerUrl: '/viewer.html',
+      fileName: safePlayFileName(title, item?.label ?? 'private-scape'),
+      title,
+      manifest: inspected.manifest,
+      packageBase64: encodeB64(plaintext),
+      ciphertextId,
+      envelopeId,
+      fileCount: inspected.fileCount,
+      visibility: item?.visibility ?? 'private',
+      ...(item
+        ? {
+            itemId: item.id,
+            label: item.label,
+            recipientPersons: item.recipientPersons ?? [],
+          }
+        : {}),
     }
   }
 
@@ -682,10 +1056,23 @@ export class LocalVaultService {
     }
 
     this.repo.saveBlob(rewrapped.envelopeId, rewrapped.keyEnvelope)
+    const nextRecipientPersons =
+      item.kind === 'scape'
+        ? [...new Set([...(item.recipientPersons ?? []), ...(input.recipientPersons ?? [])].filter(Boolean))]
+        : item.recipientPersons
+    const nextRecipients = [...new Set(targetRecipients.map((r) => r.id))]
+    const nextVisibility: VaultItemVisibility = nextRecipients.length > 1 ? 'shared' : 'private'
     const updated: StoredVaultItem = {
       ...item,
       envelopeId: rewrapped.envelopeId,
-      recipients: [...new Set(targetRecipients.map((r) => r.id))],
+      recipients: nextRecipients,
+      ...(item.kind === 'scape'
+        ? {
+            scope: nextVisibility === 'shared' ? 'shared-scape' : 'private-scape',
+            recipientPersons: nextRecipientPersons,
+            visibility: nextVisibility,
+          }
+        : {}),
     }
     const next = [...items]
     next[idx] = updated
@@ -724,14 +1111,25 @@ export class LocalVaultService {
     this.repo.saveBlob(sealed.ciphertextId, sealed.ciphertextBlob)
     this.repo.saveBlob(sealed.envelopeId, sealed.keyEnvelope)
 
+    const nextRecipientPersons =
+      item.kind === 'scape' ? [...new Set((input.recipientPersons ?? []).filter(Boolean))] : item.recipientPersons
+    const nextRecipients = [...new Set(targetRecipients.map((r) => r.id))]
+    const nextVisibility: VaultItemVisibility = nextRecipients.length > 1 ? 'shared' : 'private'
     const updated: StoredVaultItem = {
       ...item,
       ciphertextId: sealed.ciphertextId,
       envelopeId: sealed.envelopeId,
       cipherBytes: sealed.ciphertextBlob.byteLength,
-      recipients: [...new Set(targetRecipients.map((r) => r.id))],
+      recipients: nextRecipients,
       syncedNodes: [],
       rekeyedFrom: item.ciphertextId,
+      ...(item.kind === 'scape'
+        ? {
+            scope: nextVisibility === 'shared' ? 'shared-scape' : 'private-scape',
+            recipientPersons: nextRecipientPersons,
+            visibility: nextVisibility,
+          }
+        : {}),
     }
     const next = [...items]
     next[idx] = updated

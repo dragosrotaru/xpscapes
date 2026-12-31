@@ -930,6 +930,135 @@ h3 {
   color: var(--warn-text);
 }
 
+.status-pill.is-private::before,
+.status-pill.is-synced::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--acid-green);
+  flex: 0 0 5px;
+}
+
+.status-pill.is-shared::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: var(--text);
+  flex: 0 0 5px;
+}
+
+.subsection-head {
+  margin-bottom: 10px;
+}
+
+.subsection-head h3 {
+  margin: 0;
+}
+
+.item-head {
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.item-badges {
+  gap: 6px;
+}
+
+/* 3-level Scape visibility picker */
+.visibility-picker {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin: 14px 0 16px;
+}
+
+.visibility-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  width: 100%;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  border: 1px solid var(--hairline-card);
+  color: var(--text);
+  font-family: inherit;
+  cursor: pointer;
+  transition:
+    border-color 0.14s ease,
+    background-color 0.14s ease;
+}
+
+.visibility-option:hover {
+  background: var(--surface-raised);
+  border-color: var(--hairline-strong);
+}
+
+.visibility-option:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.visibility-option.is-active {
+  background: var(--surface-raised);
+  border-color: var(--text);
+}
+
+.visibility-option-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.visibility-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--text-tertiary);
+  flex: 0 0 6px;
+  transition: background-color 0.14s ease;
+}
+
+.visibility-option.is-active .visibility-dot {
+  background: var(--acid-green);
+}
+
+.visibility-option-title {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: -0.01em;
+}
+
+.visibility-option-desc {
+  font-size: 0.76rem;
+  color: var(--text-secondary);
+  line-height: 1.35;
+}
+
+.sync-nodes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.private-locked-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+#clear-private-scape-file[hidden] {
+  display: none;
+}
+
 /* System & protocol releases collapsed drawer */
 .system-releases-drawer {
   margin-top: 14px;
@@ -1579,7 +1708,8 @@ textarea:focus-visible {
 
   .choice-list,
   .field-pair,
-  .grid-three {
+  .grid-three,
+  .visibility-picker {
     grid-template-columns: 1fr;
   }
 

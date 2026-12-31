@@ -7,6 +7,8 @@ let currentReceiptQrUri = ''
 let pendingMeetImport = null
 let toastTimer = null
 let latestIdentityState = null
+let latestVaultUnlocked = false
+let scapeVisibilityMode = 'public'
 let identityDrawersInitialized = false
 let doctorDrawerInitialized = false
 
@@ -380,6 +382,48 @@ function createPlayButton(options) {
     void playRemoteScape(options, btn)
   })
   return btn
+}
+
+async function playVaultScape(item, triggerButton) {
+  const label = item.scapeTitle || item.label || 'Private Scape'
+  const requestId = ++playHandoffRequestSeq
+  if (triggerButton) triggerButton.disabled = true
+  showToast(`Decrypting & opening "${label}"...`)
+  try {
+    const playable = await api('/api/vault/play-scape', {
+      method: 'POST',
+      body: JSON.stringify({ itemId: item.id }),
+    })
+    if (requestId !== playHandoffRequestSeq) return
+
+    const scapeBytes = base64ToUint8Array(playable.packageBase64)
+    const file = new File([scapeBytes], playable.fileName, { type: 'application/octet-stream' })
+    const title = playable.title || label
+
+    setPlayStatus(`Opening "${title}" privately in the isolated viewer...`)
+    activateTab('play', { skipAutoMount: true })
+    if (window.location.hash !== '#play') {
+      window.location.hash = 'play'
+    }
+
+    const outcome = await ensurePlayViewer(true, {
+      file,
+      pin: playable.manifest,
+    })
+    if (requestId !== playHandoffRequestSeq || outcome?.cancelled) return
+
+    setPlayStatus(`Playing "${title}" · Decrypted privately on this device`)
+    showToast(`Playing "${title}" privately on this device.`)
+  } catch (err) {
+    if (requestId !== playHandoffRequestSeq) return
+    const msg = err instanceof Error ? err.message : String(err)
+    if (document.getElementById('tab-play')?.classList.contains('active')) {
+      setPlayStatus(`Could not open "${label}": ${msg}`, true)
+    }
+    showToast(`Could not play "${label}": ${msg}`)
+  } finally {
+    if (triggerButton) triggerButton.disabled = false
+  }
 }
 
 function activateTab(name, options = {}) {
@@ -1259,6 +1303,34 @@ async function refreshContacts() {
       }
     }
   }
+
+  const scapeRecipEl = document.getElementById('private-scape-recipients-list')
+  if (scapeRecipEl) {
+    const prevSelected = new Set(
+      [...scapeRecipEl.querySelectorAll('input[name="scapeRecipientPerson"]:checked')].map((el) => el.value),
+    )
+    scapeRecipEl.replaceChildren()
+    const pqContacts = contacts.filter((c) => Boolean(c.vaultPublicKey))
+    if (!pqContacts.length) {
+      const empty = document.createElement('div')
+      empty.className = 'muted'
+      empty.textContent =
+        'No friends with private sharing keys yet. Connect a friend on the Friends tab to share private Scapes.'
+      scapeRecipEl.append(empty)
+    } else {
+      for (const c of pqContacts) {
+        const label = document.createElement('label')
+        label.className = 'row'
+        const cb = document.createElement('input')
+        cb.type = 'checkbox'
+        cb.name = 'scapeRecipientPerson'
+        cb.value = c.person
+        cb.checked = prevSelected.has(c.person)
+        label.append(cb, document.createTextNode(` ${c.displayName}`))
+        scapeRecipEl.append(label)
+      }
+    }
+  }
 }
 
 function renderOfferList(targetId, items) {
@@ -1356,6 +1428,155 @@ async function refreshInbox() {
   }
 }
 
+function pickSyncTargetForItem(item) {
+  const synced = new Set((item.syncedNodes ?? []).map((u) => String(u).replace(/\/+$/, '')))
+  const cleanDefault = defaultNodeUrl.replace(/\/+$/, '')
+  if (!synced.has(cleanDefault)) return cleanDefault
+  for (const node of officialNetworkState.officialNodes) {
+    const clean = String(node.origin || '').replace(/\/+$/, '')
+    if (clean && !synced.has(clean)) return clean
+  }
+  return cleanDefault
+}
+
+function buildVaultScapeCard(item, options = {}) {
+  const div = document.createElement('div')
+  div.className = 'item'
+
+  const head = document.createElement('div')
+  head.className = 'row between item-head'
+  const title = document.createElement('div')
+  title.className = 'item-title'
+  title.textContent = item.scapeTitle || item.label
+
+  const badges = document.createElement('div')
+  badges.className = 'row item-badges'
+  const sharedCount =
+    Array.isArray(item.recipientPersons) && item.recipientPersons.length > 0
+      ? item.recipientPersons.length
+      : Math.max(0, (item.recipients?.length ?? 1) - 1)
+  const isShared = item.visibility === 'shared' || sharedCount > 0
+  const visBadge = document.createElement('span')
+  visBadge.className = isShared ? 'status-pill is-shared' : 'status-pill is-private'
+  visBadge.textContent = isShared ? `Shared · ${sharedCount} ${sharedCount === 1 ? 'person' : 'people'}` : 'Private'
+
+  const syncedNodes = Array.isArray(item.syncedNodes) ? item.syncedNodes : []
+  const syncBadge = document.createElement('span')
+  syncBadge.className = syncedNodes.length > 0 ? 'status-pill is-synced' : 'status-pill'
+  syncBadge.textContent =
+    syncedNodes.length > 0 ? `Synced · ${syncedNodes.map(friendlyServerName).join(', ')}` : 'Local only'
+
+  badges.append(visBadge, syncBadge)
+  head.append(title, badges)
+
+  const recipientCount = item.recipients?.length ?? 1
+  const meta = document.createElement('div')
+  meta.className = 'muted'
+  meta.textContent = `Private Scape · ${formatBytes(item.cipherBytes)} · Accessible by ${recipientCount} ${recipientCount === 1 ? 'person' : 'people'}`
+
+  const row = document.createElement('div')
+  row.className = 'row'
+  const playBtn = document.createElement('button')
+  playBtn.className = 'btn primary'
+  playBtn.type = 'button'
+  playBtn.dataset.action = 'play-vault-scape'
+  playBtn.textContent = 'Play'
+  playBtn.addEventListener('click', () => {
+    void playVaultScape(item, playBtn)
+  })
+
+  const syncTarget = pickSyncTargetForItem(item)
+  const alreadySyncedTarget = syncedNodes.map((u) => String(u).replace(/\/+$/, '')).includes(syncTarget)
+  const syncBtn = document.createElement('button')
+  syncBtn.className = 'btn'
+  syncBtn.type = 'button'
+  syncBtn.dataset.action = 'sync-vault-item'
+  syncBtn.textContent = alreadySyncedTarget
+    ? `Re-sync to ${friendlyServerName(syncTarget)}`
+    : `Sync to ${friendlyServerName(syncTarget)}`
+  syncBtn.addEventListener('click', async () => {
+    syncBtn.disabled = true
+    try {
+      await api('/api/vault/sync-node', {
+        method: 'POST',
+        body: JSON.stringify({ itemId: item.id, nodeUrl: syncTarget }),
+      })
+      showToast(`Synced locked copy of "${item.scapeTitle || item.label}" to ${friendlyServerName(syncTarget)}.`)
+      await refreshVault()
+    } catch (err) {
+      showToast(err.message)
+    } finally {
+      syncBtn.disabled = false
+    }
+  })
+  row.append(playBtn, syncBtn)
+  div.append(head, meta, row)
+
+  if (options.includeAdvanced !== false) {
+    const advanced = document.createElement('details')
+    advanced.className = 'advanced-drawer item-advanced'
+    const advSummary = document.createElement('summary')
+    advSummary.textContent = 'Advanced sharing & technical details'
+    const advBody = document.createElement('div')
+    advBody.className = 'advanced-body stack'
+    if (item.manifest) {
+      const manifestLine = document.createElement('div')
+      manifestLine.className = 'muted mono'
+      manifestLine.textContent = `Manifest: ${item.manifest}`
+      advBody.append(manifestLine)
+    }
+    const techLine = document.createElement('div')
+    techLine.className = 'muted mono'
+    techLine.textContent = `Ciphertext: ${item.ciphertextId} · Envelope: ${item.envelopeId}`
+    const advRow = document.createElement('div')
+    advRow.className = 'row'
+    const rewrapBtn = document.createElement('button')
+    rewrapBtn.className = 'btn'
+    rewrapBtn.type = 'button'
+    rewrapBtn.textContent = 'Share with Checked Friends'
+    rewrapBtn.addEventListener('click', async () => {
+      try {
+        const checked = [...document.querySelectorAll('#vault-recipients-list input[name="recipientPerson"]:checked')]
+          .map((input) => input.value)
+          .filter(Boolean)
+        await api('/api/vault/rewrap', {
+          method: 'POST',
+          body: JSON.stringify({ itemId: item.id, recipientPersons: checked }),
+        })
+        showToast(`Updated sharing access (${checked.length} friend(s) selected).`)
+        await refreshVault()
+      } catch (err) {
+        showToast(err.message)
+      }
+    })
+    const rekeyBtn = document.createElement('button')
+    rekeyBtn.className = 'btn warn'
+    rekeyBtn.type = 'button'
+    rekeyBtn.textContent = 'Lock with New Key for Checked Friends Only'
+    rekeyBtn.addEventListener('click', async () => {
+      try {
+        const checked = [...document.querySelectorAll('#vault-recipients-list input[name="recipientPerson"]:checked')]
+          .map((input) => input.value)
+          .filter(Boolean)
+        const res = await api('/api/vault/rekey', {
+          method: 'POST',
+          body: JSON.stringify({ itemId: item.id, recipientPersons: checked }),
+        })
+        showToast(res.note ?? 'Locked item with a fresh key for the selected friends only.')
+        await refreshVault()
+      } catch (err) {
+        showToast(err.message)
+      }
+    })
+    advRow.append(rewrapBtn, rekeyBtn)
+    advBody.append(techLine, advRow)
+    advanced.append(advSummary, advBody)
+    div.append(advanced)
+  }
+
+  return div
+}
+
 async function refreshVault() {
   const data = await api('/api/vault')
   onboardingState.vaultLoaded = true
@@ -1370,7 +1591,13 @@ async function refreshVault() {
   const upgradeWrapBtn = document.getElementById('vault-upgrade-wrap-btn')
   const wrapHint = document.getElementById('vault-wrap-hint')
   const isUnlocked = data.initialized && !data.locked && Boolean(vaultSessionToken)
+  latestVaultUnlocked = isUnlocked
   const weakWraps = Number(data.weakWraps ?? 0)
+
+  const privateLockedNotice = document.getElementById('private-scape-locked-notice')
+  if (privateLockedNotice) {
+    privateLockedNotice.classList.toggle('hidden', isUnlocked)
+  }
 
   if (setupForm) setupForm.classList.toggle('hidden', data.initialized)
   if (unlockForm) unlockForm.classList.toggle('hidden', !data.initialized || isUnlocked)
@@ -1405,22 +1632,50 @@ async function refreshVault() {
       ? `Vault Key: ${data.publicKey.id} (${data.publicKey.suite})${data.locked ? ' · LOCKED' : ' · UNLOCKED'}`
       : 'Vault Key: Not set up yet'
   }
+
+  const items = Array.isArray(data.items) ? data.items : []
+  const privateScapes = items.filter((item) => item.kind === 'scape')
+  const privateScapesEl = document.getElementById('private-scapes-list')
+  if (privateScapesEl) {
+    privateScapesEl.replaceChildren()
+    if (!privateScapes.length) {
+      const empty = document.createElement('div')
+      empty.className = 'muted'
+      empty.textContent = 'No private or shared Scapes yet. Use Publish a Scape below and choose Private or Shared.'
+      privateScapesEl.append(empty)
+    } else {
+      for (const item of privateScapes) {
+        privateScapesEl.append(buildVaultScapeCard(item, { includeAdvanced: false }))
+      }
+    }
+  }
+
   const el = document.getElementById('vault-items')
   if (!el) return
   el.replaceChildren()
-  if (!data.items.length) {
+  if (!items.length) {
     const empty = document.createElement('div')
     empty.className = 'muted'
     empty.textContent = 'No private items saved yet.'
     el.append(empty)
     return
   }
-  for (const item of data.items) {
+  for (const item of items) {
+    if (item.kind === 'scape') {
+      el.append(buildVaultScapeCard(item, { includeAdvanced: true }))
+      continue
+    }
     const div = document.createElement('div')
     div.className = 'item'
+    const head = document.createElement('div')
+    head.className = 'row between item-head'
     const title = document.createElement('div')
     title.className = 'item-title'
     title.textContent = item.label
+    const noteBadge = document.createElement('span')
+    noteBadge.className = 'status-pill'
+    noteBadge.textContent = 'Note'
+    head.append(title, noteBadge)
     const recipientCount = item.recipients.length
     const meta = document.createElement('div')
     meta.className = 'muted'
@@ -1514,7 +1769,7 @@ async function refreshVault() {
     advBody.append(techLine, advRow)
     advanced.append(advSummary, advBody)
 
-    div.append(title, meta, row, advanced)
+    div.append(head, meta, row, advanced)
     el.append(div)
   }
 }
@@ -2644,6 +2899,44 @@ function applyNodesStatus(data) {
   }
   updateHeaderAndStatus()
   renderOfficialNetwork()
+  renderPrivateSyncNodeChoices()
+}
+
+function renderPrivateSyncNodeChoices() {
+  const container = document.getElementById('private-scape-sync-list')
+  if (!container) return
+  const prevChecked = new Set(
+    [...container.querySelectorAll('input[name="syncNodeUrl"]:checked')].map((el) => el.value),
+  )
+  container.replaceChildren()
+  const candidates = []
+  const seen = new Set()
+  const addCandidate = (origin, name) => {
+    const clean = String(origin || '').replace(/\/+$/, '')
+    if (!clean || seen.has(clean)) return
+    seen.add(clean)
+    candidates.push({ origin: clean, name: name || friendlyServerName(clean) })
+  }
+  for (const node of officialNetworkState.officialNodes) {
+    addCandidate(node.origin, node.name)
+  }
+  if (!candidates.length) {
+    addCandidate('https://ulysses.xpscapes.net', 'Ulysses')
+    addCandidate('https://odysseus.xpscapes.org', 'Odysseus')
+  }
+  addCandidate(defaultNodeUrl, friendlyServerName(defaultNodeUrl))
+
+  for (const entry of candidates) {
+    const label = document.createElement('label')
+    label.className = 'row'
+    const cb = document.createElement('input')
+    cb.type = 'checkbox'
+    cb.name = 'syncNodeUrl'
+    cb.value = entry.origin
+    cb.checked = prevChecked.has(entry.origin)
+    label.append(cb, document.createTextNode(` ${entry.name} (${entry.origin})`))
+    container.append(label)
+  }
 }
 
 async function syncOfficialNetwork({ silent = false } = {}) {
@@ -2962,6 +3255,170 @@ publishForm?.addEventListener('submit', async (e) => {
     for (const field of fields) field.disabled = false
   }
 })
+
+function setScapeVisibilityMode(mode) {
+  scapeVisibilityMode = mode === 'private' || mode === 'shared' ? mode : 'public'
+  const options = document.querySelectorAll('#scape-visibility-picker .visibility-option')
+  for (const btn of options) {
+    const active = btn.dataset.visibility === scapeVisibilityMode
+    btn.classList.toggle('is-active', active)
+    btn.setAttribute('aria-checked', active ? 'true' : 'false')
+  }
+  const publicPanel = document.getElementById('publish-public-panel')
+  const privatePanel = document.getElementById('publish-private-panel')
+  const recipientsWrap = document.getElementById('private-scape-recipients-wrap')
+  const modeNote = document.getElementById('private-scape-mode-note')
+  const submitBtn = document.getElementById('seal-scape-submit-btn')
+  const lockedNotice = document.getElementById('private-scape-locked-notice')
+
+  if (publicPanel) publicPanel.classList.toggle('hidden', scapeVisibilityMode !== 'public')
+  if (privatePanel) privatePanel.classList.toggle('hidden', scapeVisibilityMode === 'public')
+  if (recipientsWrap) recipientsWrap.classList.toggle('hidden', scapeVisibilityMode !== 'shared')
+  if (lockedNotice) lockedNotice.classList.toggle('hidden', scapeVisibilityMode === 'public' || latestVaultUnlocked)
+  if (modeNote) {
+    modeNote.textContent =
+      scapeVisibilityMode === 'shared'
+        ? 'Encrypted on this device for you and the friends you select below.'
+        : 'Encrypted on this device before anything is saved. Only you can open it.'
+  }
+  if (submitBtn) {
+    submitBtn.textContent = scapeVisibilityMode === 'shared' ? 'Encrypt & Share Scape' : 'Save Private Scape'
+  }
+}
+
+for (const btn of document.querySelectorAll('#scape-visibility-picker .visibility-option')) {
+  btn.addEventListener('click', () => {
+    setScapeVisibilityMode(btn.dataset.visibility)
+  })
+}
+
+function openPrivateScapeFlow(mode = 'private') {
+  window.location.hash = 'scapes'
+  activateTab('scapes')
+  const drawer = document.getElementById('publish-scape-drawer')
+  if (drawer) drawer.open = true
+  setScapeVisibilityMode(mode)
+  renderPrivateSyncNodeChoices()
+  document.getElementById('private-scape-file')?.focus()
+}
+
+document.getElementById('scapes-new-private-btn')?.addEventListener('click', () => {
+  openPrivateScapeFlow('private')
+})
+
+document.getElementById('vault-add-private-scape-btn')?.addEventListener('click', () => {
+  openPrivateScapeFlow('private')
+})
+
+document.getElementById('private-scape-unlock-link')?.addEventListener('click', () => {
+  window.location.hash = 'vault'
+  activateTab('vault')
+  const setupInput = document.querySelector('#vault-setup-form:not(.hidden) input[name="primarySecret"]')
+  const unlockInput = document.querySelector('#vault-unlock-form:not(.hidden) input[name="secret"]')
+  ;(setupInput ?? unlockInput)?.focus()
+})
+
+const sealScapeForm = document.getElementById('seal-scape-form')
+const privateScapeFileInput = document.getElementById('private-scape-file')
+const clearPrivateScapeFileBtn = document.getElementById('clear-private-scape-file')
+
+clearPrivateScapeFileBtn?.addEventListener('click', () => {
+  if (!privateScapeFileInput) return
+  privateScapeFileInput.value = ''
+  privateScapeFileInput.dispatchEvent(new Event('change'))
+})
+
+privateScapeFileInput?.addEventListener('change', () => {
+  const file = privateScapeFileInput.files?.[0]
+  if (clearPrivateScapeFileBtn) clearPrivateScapeFileBtn.hidden = !file
+  if (sealScapeForm?.elements?.filePath) {
+    sealScapeForm.elements.filePath.disabled = Boolean(file)
+  }
+})
+
+sealScapeForm?.addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const form = e.currentTarget
+  const fd = new FormData(form)
+  const file = privateScapeFileInput?.files?.[0]
+  const filePath = String(fd.get('filePath') ?? '').trim()
+  const label = String(fd.get('label') ?? '').trim()
+  const visibility = scapeVisibilityMode === 'shared' ? 'shared' : 'private'
+  const recipientPersons =
+    visibility === 'shared'
+      ? [...document.querySelectorAll('#private-scape-recipients-list input[name="scapeRecipientPerson"]:checked')]
+          .map((input) => input.value)
+          .filter(Boolean)
+      : []
+  const syncNodeUrls = [...document.querySelectorAll('#private-scape-sync-list input[name="syncNodeUrl"]:checked')]
+    .map((input) => input.value)
+    .filter(Boolean)
+  const resultBox = document.getElementById('private-scape-result-box')
+
+  if (Boolean(file) === Boolean(filePath)) {
+    showToast('Choose a .scape file or enter a local .scape file path.')
+    return
+  }
+  if (visibility === 'shared' && recipientPersons.length === 0) {
+    showToast('Select at least one friend to share this Scape with.')
+    return
+  }
+
+  const fields = [...form.elements].filter((field) => !field.disabled)
+  for (const field of fields) field.disabled = true
+  let attemptedSeal = false
+  try {
+    if (resultBox) {
+      resultBox.classList.remove('hidden')
+      resultBox.textContent = 'Encrypting your Scape locally on this device…'
+    }
+    let scapeBase64
+    if (file) {
+      if (file.size <= 0 || file.size > 64 * 1024 * 1024) {
+        throw new Error('Choose a nonempty .scape file up to 64 MiB.')
+      }
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      scapeBase64 = uint8ToBase64(bytes)
+    }
+
+    attemptedSeal = true
+    const sealed = await api('/api/vault/seal-scape', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...(scapeBase64 ? { scapeBase64 } : { filePath }),
+        ...(label ? { label } : {}),
+        visibility,
+        recipientPersons,
+        syncNodeUrls,
+      }),
+    })
+
+    const syncedText =
+      Array.isArray(sealed.syncedNodes) && sealed.syncedNodes.length > 0
+        ? `Synced locked copy to ${sealed.syncedNodes.map(friendlyServerName).join(', ')}.`
+        : 'Saved locally on this device.'
+    if (resultBox) {
+      resultBox.textContent = `Saved "${sealed.scapeTitle || sealed.label}" (${visibility === 'shared' ? `Shared · ${recipientPersons.length} ${recipientPersons.length === 1 ? 'person' : 'people'}` : 'Private'}). ${syncedText}`
+    }
+    form.reset()
+    if (clearPrivateScapeFileBtn) clearPrivateScapeFileBtn.hidden = true
+    if (sealScapeForm.elements?.filePath) sealScapeForm.elements.filePath.disabled = false
+    showToast(`Saved "${sealed.scapeTitle || sealed.label}" privately!`)
+  } catch (err) {
+    if (resultBox) resultBox.textContent = `Could not save private Scape: ${err.message}`
+    showToast(err.message)
+  } finally {
+    for (const field of fields) field.disabled = false
+    if (privateScapeFileInput?.files?.[0] && sealScapeForm.elements?.filePath) {
+      sealScapeForm.elements.filePath.disabled = true
+    }
+    if (attemptedSeal) {
+      await refreshVault().catch(() => {})
+    }
+  }
+})
+
+renderPrivateSyncNodeChoices()
 
 async function refreshBackups() {
   const listEl = document.getElementById('backups-list')

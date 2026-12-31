@@ -54,19 +54,30 @@ import { freshnessProblem, readClaim, type Claim } from './_domain/claim.ts'
 import { GIT_BRANCH, REPO_CREATE_NAMESPACE, repoCreateBytes, repoName } from './_domain/request.ts'
 import { createGitBundle, currentBranch, pushSigned, readSource } from './_services/git.ts'
 import { nodeClient, onNode, plain, type Entry, type NodeClient, type Repo } from './_services/node.ts'
+import {
+  DEFAULT_VAULT_URL,
+  MAX_VAULT_SCAPE_BYTES,
+  normalizeLocalVaultOrigin,
+  sealScapeViaVault,
+} from './_services/vault.ts'
 
 const USAGE = `xpscapes publish <package.scape> --proof <file> [--node <address>] [--no-git] [--dry-run] [--json]
+xpscapes publish <package.scape> --private [--share <person-id>...] [--node <address>] [--vault <url>] [--dry-run] [--json]
 
-Sends one signed release to a node: your key log, the repository, a signed Git push of the source, the
-package and the proof. Run it in the Scape folder. The folder needs xpscapes.json with a policy. This
-computer needs your identity.
+Sends one signed public release to a node, or encrypts a private/shared .scape through your local Vault.
 
-The tool checks the release before it sends anything. The node says how large a package can be. After the
-upload, the tool checks what the node stores. The node has no accounts and no passwords: each write carries
-a signature.
+Public mode sends your key log, the repository, a signed Git push of the source, the package and the proof.
+Run it in the Scape folder. The folder needs xpscapes.json with a policy. This computer needs your identity.
 
-  --proof <file>      The proof that xpscapes sign wrote.
-  --node <address>    The node. The default is the first node of your identity.
+Private mode (--private or --share) seals <package.scape> locally via your unlocked Vault daemon using
+ML-KEM-1024 + X25519 and never publishes plaintext or touches /api/v1/repos. Pass --node to also sync the
+opaque encrypted blobs to a node's private vault store.
+
+  --proof <file>      The proof that xpscapes sign wrote (public mode).
+  --private           Seal <package.scape> privately (Only Me) in your local Vault.
+  --share <person-id> Wrap <package.scape> for one or more contact identities (repeatable or comma-separated).
+  --vault <url>       Local Vault daemon URL (default: ${DEFAULT_VAULT_URL}).
+  --node <address>    The node. Public mode defaults to your identity's first node; private mode syncs only if given.
   --no-git            Do not push the source. The node must hold the commit of the release already.
   --dry-run           Show what the command sends. Send nothing.
   --json              Print the result as JSON.
@@ -676,6 +687,112 @@ async function confirm(node: NodeClient, local: Local): Promise<Addresses> {
   return addresses
 }
 
+const PERSON_ID_RE = /^keylog1:[0-9a-f]{64}$/
+
+async function publishPrivate(
+  env: Env,
+  options: {
+    readonly packageFile: string
+    readonly shareList: readonly string[]
+    readonly nodeUrl: string | undefined
+    readonly vaultUrl: string | undefined
+    readonly dryRun: boolean
+    readonly json: boolean
+  },
+): Promise<number> {
+  const vaultOrigin = normalizeLocalVaultOrigin(options.vaultUrl)
+  let syncNode: string | undefined
+  if (options.nodeUrl !== undefined) {
+    try {
+      syncNode = nodeAddress(options.nodeUrl)
+    } catch (error) {
+      throw wrongUse(reason(error))
+    }
+  }
+  const syncNodeUrls = syncNode ? [syncNode] : []
+  const visibility: 'private' | 'shared' = options.shareList.length > 0 ? 'shared' : 'private'
+
+  const packagePath = resolve(env.cwd, options.packageFile)
+  const data = readLimited(packagePath, MAX_VAULT_SCAPE_BYTES, 'package')
+  let manifest: string
+  try {
+    manifest = (await unpack(own(data))).id
+  } catch (error) {
+    throw new Failure(
+      `The package at ${packagePath} cannot be read: ${reason(error)} Pack it again with xpscapes pack.`,
+    )
+  }
+
+  if (options.dryRun) {
+    report(
+      env.io,
+      options.json,
+      {
+        dryRun: true,
+        vault: vaultOrigin,
+        filePath: packagePath,
+        visibility,
+        manifest,
+        bytes: data.byteLength,
+        recipientPersons: options.shareList,
+        syncNodeUrls,
+      },
+      [
+        `Dry run: nothing is sealed or sent to ${vaultOrigin}.`,
+        `File        ${packagePath}`,
+        `Manifest    ${manifest}`,
+        `Package     ${data.byteLength} bytes`,
+        `Visibility  ${visibility === 'shared' ? `shared (${options.shareList.length} ${options.shareList.length === 1 ? 'person' : 'people'} + you)` : 'private (Only Me)'}`,
+        `Sync nodes  ${syncNodeUrls.length ? syncNodeUrls.join(', ') : 'local only'}`,
+      ],
+    )
+    return EXIT.ok
+  }
+
+  const sealed = await step('private vault', () =>
+    sealScapeViaVault(env, {
+      vaultOrigin,
+      scapeBase64: toBase64(data),
+      visibility,
+      recipientPersons: options.shareList,
+      syncNodeUrls,
+    }),
+  )
+
+  const effectiveVisibility = sealed.visibility ?? visibility
+  const title = sealed.scapeTitle ?? sealed.label
+  const effectiveManifest = sealed.manifest ?? manifest
+  const recipientCount = sealed.recipients.length
+  const recipientPersons = sealed.recipientPersons ?? options.shareList
+
+  report(
+    env.io,
+    options.json,
+    {
+      id: sealed.id,
+      visibility: effectiveVisibility,
+      scapeTitle: title,
+      manifest: effectiveManifest,
+      ciphertextId: sealed.ciphertextId,
+      envelopeId: sealed.envelopeId,
+      cipherBytes: sealed.cipherBytes,
+      recipientCount,
+      recipientPersons,
+      syncedNodes: sealed.syncedNodes,
+    },
+    [
+      `Sealed ${effectiveVisibility === 'shared' ? 'shared' : 'private'} Scape "${title}".`,
+      `Ciphertext  ${sealed.ciphertextId}`,
+      `Envelope    ${sealed.envelopeId}`,
+      `Manifest    ${effectiveManifest}`,
+      `Visibility  ${effectiveVisibility === 'shared' ? `shared (${recipientPersons.length} ${recipientPersons.length === 1 ? 'person' : 'people'} + you)` : 'private (Only Me)'}`,
+      `Recipients  ${recipientCount}`,
+      `Synced      ${sealed.syncedNodes.length ? sealed.syncedNodes.join(', ') : 'local only'}`,
+    ],
+  )
+  return EXIT.ok
+}
+
 export const run: Command = async (argv: readonly string[], env: Env) => {
   const args = readArgs(
     argv,
@@ -686,14 +803,54 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
       node: { type: 'string' },
       'no-git': { type: 'boolean' },
       'dry-run': { type: 'boolean' },
+      private: { type: 'boolean' },
+      share: { type: 'string', multiple: true },
+      vault: { type: 'string' },
     },
     { min: 1, max: 1 },
   )
   if (!args) return EXIT.ok
+
+  const rawShare = args.texts('share')
+  const shareList = [
+    ...new Set(
+      rawShare
+        .flatMap((entry) => entry.split(','))
+        .map((item) => item.trim())
+        .filter(Boolean),
+    ),
+  ]
+  if (rawShare.length > 0 && shareList.length === 0) {
+    throw wrongUse('Name at least one person ID with --share <person-id>.\n' + USAGE)
+  }
+  for (const person of shareList) {
+    if (!PERSON_ID_RE.test(person)) {
+      throw wrongUse(`Invalid person ID for --share: ${person}. Expected keylog1:<64 hex>.\n` + USAGE)
+    }
+  }
+
+  const isPrivateMode = args.flag('private') || shareList.length > 0
+  const json = args.flag('json')
+  if (isPrivateMode) {
+    if (args.text('proof') !== undefined) {
+      throw wrongUse('Omit --proof when using --private or --share.\n' + USAGE)
+    }
+    return publishPrivate(env, {
+      packageFile: args.positionals[0]!,
+      shareList,
+      nodeUrl: args.text('node'),
+      vaultUrl: args.text('vault'),
+      dryRun: args.flag('dry-run'),
+      json,
+    })
+  }
+  if (args.text('vault') !== undefined) {
+    throw wrongUse('--vault applies only with --private or --share.\n' + USAGE)
+  }
+
   const proofFile = args.text('proof')
   if (proofFile === undefined) throw wrongUse('Name the proof with --proof <file>.\n' + USAGE)
   const noGit = args.flag('no-git')
-  const json = args.flag('json')
 
   // 1. The local check. Nothing goes out before the release passes it.
   const local = await step('local check', () => checkLocal(env, args.positionals[0]!, proofFile))

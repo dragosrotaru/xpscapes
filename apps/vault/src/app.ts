@@ -151,6 +151,7 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
     ...(options.officialSeedNodes !== undefined ? { officialSeedNodes: options.officialSeedNodes } : {}),
   })
   const vaultRepo = new LocalVaultRepo(homeDir)
+  vaultRepo.clearSessionFile()
   const vaultService = new LocalVaultService({
     repo: vaultRepo,
     identity: identityService,
@@ -1061,6 +1062,39 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
       sendVaultJson(res, 201, item)
       return
     }
+    if (req.method === 'POST' && pathname === '/api/vault/seal-scape') {
+      vaultService.verifySession(vaultSessionHeader)
+      // Accommodate .scape archives up to the 64 MiB vault limit (~86 MiB base64 JSON) as well as local filePath.
+      const body = await readVaultJsonBody(req, 92 * 1024 * 1024)
+      if (body.visibility !== undefined && body.visibility !== 'private' && body.visibility !== 'shared') {
+        throw new VaultHttpError(400, 'visibility must be "private" or "shared".')
+      }
+      const item = await vaultService.sealScape({
+        filePath: typeof body.filePath === 'string' ? body.filePath : undefined,
+        scapeBase64: typeof body.scapeBase64 === 'string' ? body.scapeBase64 : undefined,
+        label: typeof body.label === 'string' ? body.label : undefined,
+        visibility: body.visibility,
+        extraRecipients: Array.isArray(body.extraRecipients)
+          ? (body.extraRecipients as SerializedVaultPublicKey[])
+          : undefined,
+        recipientPersons: Array.isArray(body.recipientPersons) ? body.recipientPersons.map(String) : undefined,
+        syncNodeUrls: Array.isArray(body.syncNodeUrls) ? body.syncNodeUrls.map(String) : undefined,
+      })
+      sendVaultJson(res, 201, item)
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/vault/play-scape') {
+      vaultService.verifySession(vaultSessionHeader)
+      const body = await readVaultJsonBody(req)
+      const playable = await vaultService.openScape({
+        itemId: typeof body.itemId === 'string' ? body.itemId : undefined,
+        ciphertextId: typeof body.ciphertextId === 'string' ? body.ciphertextId : undefined,
+        envelopeId: typeof body.envelopeId === 'string' ? body.envelopeId : undefined,
+        nodeUrl: typeof body.nodeUrl === 'string' ? body.nodeUrl : undefined,
+      })
+      sendVaultJson(res, 200, playable)
+      return
+    }
     if (req.method === 'POST' && pathname === '/api/vault/open') {
       vaultService.verifySession(vaultSessionHeader)
       const body = await readVaultJsonBody(req)
@@ -1158,6 +1192,7 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
   })
 
   const bound = server.address() as AddressInfo
+  vaultService.setBoundPort(bound.port)
   if (launchSecret && launchSecret.length > 0) {
     launchProof = createHmac('sha256', launchSecret).update(`xpscapes-vault-ready@${bound.port}`).digest('hex')
   }
