@@ -100,9 +100,9 @@ export function createOutputManager(options: OutputManagerOptions): OutputManage
   resolutionSelect.title = 'Output render resolution mode'
   resolutionSelect.setAttribute('aria-label', 'Output resolution')
   for (const [value, text] of [
-    ['native', 'Native (Auto 4K / DPR)'],
-    ['1920', '1080p cap (1920px)'],
-    ['1280', '720p cap (1280px)'],
+    ['native', 'Native resolution'],
+    ['1920', '1080p (1920px)'],
+    ['1280', '720p (1280px)'],
   ] as const) {
     const opt = el('option', '', text)
     opt.value = value
@@ -121,11 +121,11 @@ export function createOutputManager(options: OutputManagerOptions): OutputManage
   )
   const detectStatus = el('span', 'output-detect-note')
 
-  const launchBtn = el('button', 'tv-open', 'Open Output')
+  const launchBtn = el('button', 'btn-primary tv-open', 'Open Output')
   launchBtn.type = 'submit'
 
-  const closeDrawerBtn = button('✕', 'live-btn', 'Close Output Manager', () => setDrawerOpen(false))
-  closeDrawerBtn.setAttribute('aria-label', 'Close Output Manager')
+  const closeDrawerBtn = button('×', 'live-btn output-close-btn', 'Close Display Outputs', () => setDrawerOpen(false))
+  closeDrawerBtn.setAttribute('aria-label', 'Close Display Outputs')
 
   const createForm = el(
     'form',
@@ -175,11 +175,11 @@ export function createOutputManager(options: OutputManagerOptions): OutputManage
 
   function rebuildEntryOptions(): void {
     const current = entrySelect.value
-    const defaultOpt = el('option', '', 'Scene: Default (picture)')
+    const defaultOpt = el('option', '', 'View: Default (Stage)')
     defaultOpt.value = ''
     const opts = [defaultOpt]
     for (const spec of scapeOutputs) {
-      const opt = el('option', '', `Scene: ${spec.entry ?? `output/${spec.id}`}`)
+      const opt = el('option', '', `View: ${spec.entry ?? `output/${spec.id}`}`)
       opt.value = spec.entry ?? `output/${spec.id}`
       opts.push(opt)
     }

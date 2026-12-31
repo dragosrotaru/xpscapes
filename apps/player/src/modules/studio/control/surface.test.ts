@@ -51,10 +51,10 @@ describe('controls from a Scape', () => {
     })
     expect(view.groups).toEqual([
       { title: 'Layers', names: ['picture'] },
-      { title: 'Entries', names: ['post/glow'] },
+      { title: 'Files', names: ['post/glow'] },
     ])
   })
-  it('treats midi, dmx, and output entries as handled so they do not clutter Entries', () => {
+  it('treats midi, dmx, and output entries as handled so they do not clutter Files', () => {
     const view = inventory({
       picture: '(mosaic)',
       midi: '(midi)',
@@ -66,7 +66,7 @@ describe('controls from a Scape', () => {
     })
     expect(view.groups).toEqual([
       { title: 'Layers', names: ['picture'] },
-      { title: 'Entries', names: ['custom/note'] },
+      { title: 'Files', names: ['custom/note'] },
     ])
   })
   it('only lists present slots and active tracks, including after a file change', () => {

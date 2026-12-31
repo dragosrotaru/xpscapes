@@ -64,6 +64,7 @@ import { createDirectorDialog } from './director-dialog.ts'
 import { createExportDialog } from './export-dialog.ts'
 import { canFullScreen, isFullScreen, toggleFullScreen } from './fullscreen.ts'
 import { button, el } from './ui.ts'
+import { createWorkspaceLayout, type WorkspaceLayoutController } from './workspace-layout.ts'
 
 /**
  * The control window: it makes the sound, and it is one editor of the Scape.
@@ -120,6 +121,7 @@ export async function start(source: ContentSource): Promise<void> {
   let dmxPanel: DmxPanelHandle | null = null
   let dmxSender: DmxSender | null = null
   let reloadDmxPatch: (() => void) | null = null
+  let workspace: WorkspaceLayoutController | null = null
 
   const audioInput = new AudioInput(() => engine?.ctx ?? null)
   const beatClock = new BeatClock({ bpm: sound.bpm, mode: 'tap' })
@@ -610,7 +612,7 @@ export async function start(source: ContentSource): Promise<void> {
   }
 
   function paintTransport(): void {
-    playButton.textContent = isPlaying() ? '⏸ Pause' : '▶ Play'
+    playButton.textContent = isPlaying() ? 'Pause' : 'Play'
     playButton.classList.toggle('on', isPlaying())
     playButton.classList.toggle('paused', isPaused())
     paintScrubber()
@@ -690,7 +692,14 @@ export async function start(source: ContentSource): Promise<void> {
     remoteBox.classList.remove('hidden')
   }
 
-  const header = el('header', 'top', el('h1', '', env.title), transport, slots, outputManager.toolbarNode)
+  const brandMark = el(
+    'div',
+    'studio-brand',
+    el('span', 'brand-mark', 'XP SCAPES'),
+    el('span', 'brand-sep', '/'),
+    el('h1', 'scape-title', env.title),
+  )
+  const header = el('header', 'top', brandMark, transport, slots, outputManager.toolbarNode)
   if (env.unsupported.length) header.append(el('span', 'notice', 'Unavailable here: ' + env.unsupported.join(', ')))
   if (env.viewer) header.append(el('span', 'notice', 'Changes last for this session.'))
 
@@ -1029,7 +1038,10 @@ export async function start(source: ContentSource): Promise<void> {
     )
     bandRows.set(name, { cells, mute, level })
     const open = button('✎', 'tool', 'Open this instrument in the code box', () => openEntry(name))
-    const settings = button('≡', 'tool', 'Show settings for ' + name, () => controls.reveal(name))
+    const settings = button('≡', 'tool', 'Show settings for ' + name, () => {
+      workspace?.openPanel('controls')
+      controls.reveal(name)
+    })
     settings.setAttribute('aria-label', 'Show settings for ' + name)
     return el(
       'div',
@@ -1285,10 +1297,10 @@ export async function start(source: ContentSource): Promise<void> {
     if (document.visibilityState === 'visible' && isFullScreen(previewBox)) void syncWakeLock(true)
   })
 
+  const previewStatsPill = el('span', 'preview-stats-pill', '—')
   const picture = el(
     'section',
     'visuals panel',
-    el('h2', '', 'Picture'),
     previewBox,
     sceneBox,
     paletteBox,
@@ -1336,6 +1348,7 @@ export async function start(source: ContentSource): Promise<void> {
   function openEntry(name: string): void {
     codeText.blur()
     openName = name
+    workspace?.openPanel('code')
     paintCode()
     codeText.scrollIntoView({ block: 'nearest' })
   }
@@ -1365,17 +1378,17 @@ export async function start(source: ContentSource): Promise<void> {
   const wordStatus = el('div', 'word-status')
   wordStatus.setAttribute('role', 'status')
   const wordName = el('input', 'word-name')
-  wordName.placeholder = 'Word name, e.g. swell'
-  wordName.setAttribute('aria-label', 'Word name')
+  wordName.placeholder = 'Modulator name, e.g. swell'
+  wordName.setAttribute('aria-label', 'Modulator name')
   wordName.autocomplete = 'off'
-  const addWord = el('button', 'tool wide', 'Create word')
+  const addWord = el('button', 'tool wide', 'Create modulator')
   addWord.type = 'submit'
   const wordForm = el(
     'form',
     'code-bar',
     wordName,
     addWord,
-    button('Cancel', 'tool wide', 'Close the new word form', () => {
+    button('Cancel', 'tool wide', 'Close the new modulator form', () => {
       wordForm.hidden = true
       wordStatus.textContent = ''
     }),
@@ -1393,8 +1406,11 @@ export async function start(source: ContentSource): Promise<void> {
       wordForm.hidden = true
       wordName.value = ''
       openEntry(entry)
-      wordStatus.textContent = 'Use (' + entry.slice(6) + ') in any number field. Change its defaults in Words.'
-      requestAnimationFrame(() => controls.reveal(entry))
+      wordStatus.textContent = 'Use (' + entry.slice(6) + ') in any number field. Change its defaults in Modulators.'
+      requestAnimationFrame(() => {
+        workspace?.openPanel('controls')
+        controls.reveal(entry)
+      })
     } catch (e) {
       wordStatus.textContent = e instanceof Error ? e.message : String(e)
     }
@@ -1403,7 +1419,7 @@ export async function start(source: ContentSource): Promise<void> {
     const file = wordFile.files?.[0]
     if (file)
       void createWord(() => {
-        if (file.size > 65536) throw new Error('A word file can contain up to 64 KB.')
+        if (file.size > 65536) throw new Error('A modulator file can contain up to 64 KB.')
         return file.text()
       })
     wordFile.value = ''
@@ -1411,27 +1427,26 @@ export async function start(source: ContentSource): Promise<void> {
   const code = el(
     'section',
     'code panel',
-    el('h2', '', 'Code'),
     el(
       'div',
       'code-bar',
       fileSelect,
-      button('New', 'tool wide', 'Make a new entry of the Scape', () => {
-        const name = prompt('The name of the new entry, for example: scene/temple')?.trim().toLowerCase()
+      button('New', 'tool wide', 'Make a new file in this Scape', () => {
+        const name = prompt('The name of the new file, for example: scene/temple')?.trim().toLowerCase()
         if (!name) return
         if (!ENTRY_NAME.test(name))
           return showFault(`"${name}" is not a name. Use small letters, numbers, "-" and "/".`)
         if (env.text(name) === undefined) env.set(name, name.startsWith('scene/') ? '(garden)' : '0')
         openEntry(name)
       }),
-      button('New word', 'tool wide', 'Create a reusable movement', () => {
+      button('New modulator', 'tool wide', 'Create a reusable modulator', () => {
         wordStatus.textContent = ''
         wordForm.hidden = false
         wordName.focus()
       }),
-      button('Import word', 'tool wide', 'Add a .pal definition to this Scape', () => wordFile.click()),
-      button('Delete', 'tool wide', 'Delete the entry that shows', () => {
-        if (openName && confirm(`Delete the entry "${openName}"?`)) env.remove(openName)
+      button('Import modulator', 'tool wide', 'Add a .pal modulator definition to this Scape', () => wordFile.click()),
+      button('Delete', 'tool wide', 'Delete the file shown below', () => {
+        if (openName && confirm(`Delete "${openName}"?`)) env.remove(openName)
       }),
     ),
     wordFile,
@@ -1779,22 +1794,58 @@ export async function start(source: ContentSource): Promise<void> {
 
   // ------------------------------------------------------------------ page
 
+  if (dmxPanel) {
+    const dmxHeading = dmxPanel.node.querySelector('h2')
+    if (dmxHeading) dmxHeading.textContent = 'Lighting'
+  }
+
+  const rigPatchbaySlot = el(
+    'div',
+    'rig-patchbay-slot',
+    el(
+      'div',
+      'rig-placeholder',
+      el('div', 'rig-placeholder-head', el('strong', '', 'Rig Patchbay'), el('span', 'rig-placeholder-pill', 'Ready')),
+      el(
+        'p',
+        'rig-placeholder-copy',
+        'Route live signals from hardware rigs, controllers, sensors, and audio bands into this Scape.',
+      ),
+    ),
+  )
+  rigPatchbaySlot.id = 'rig-patchbay-slot'
+
+  const controlsBody = el('div', 'controls-pane-stack', controls.rails, controls.node, midiPanel.node)
+
+  const workspaceMounts = [
+    {
+      id: 'preview' as const,
+      content: picture,
+      headerExtra: previewStatsPill,
+      canHide: () => !isFullScreen(previewBox),
+    },
+    { id: 'rig' as const, content: rigPatchbaySlot },
+    { id: 'controls' as const, content: controlsBody },
+    { id: 'audio' as const, content: livePanel.node },
+    { id: 'sequencer' as const, content: sequencer },
+    ...(env.viewer ? [] : [{ id: 'code' as const, content: code }]),
+    ...(dmxPanel ? [{ id: 'lighting' as const, content: dmxPanel.node }] : []),
+  ]
+  workspace = createWorkspaceLayout({ panels: workspaceMounts })
+
   const help = el('footer', 'help')
-  const side = el('div', 'side monitor', picture, ...(dmxPanel ? [dmxPanel.node] : []), controls.rails)
-  const main = el('main', '', el('div', 'side', sequencer, controls.node, midiPanel.node, code), side)
   app.append(
     header,
+    workspace.switcherNode,
     faultBox,
     outputManager.drawerNode,
-    livePanel.node,
-    main,
+    workspace.gridNode,
     help,
     remoteBox,
     exportDialog.node,
     directorDialog.node,
   )
   if (env.viewer) {
-    code.remove()
     outputManager.toolbarNode.remove()
     outputManager.drawerNode.remove()
   }
@@ -1803,6 +1854,7 @@ export async function start(source: ContentSource): Promise<void> {
     surface = surfaceOf(env, slot())
     const { clock, audio, tracks, slots: available, band, players, picture: visual } = surface
     const hasSamples = !!(players.length || (audio && env.soundNames().length))
+    const hasSequencer = tracks.length > 0 || band.length > 0 || hasSamples
     if (!clock && (transportState.status !== 'stopped' || transportState.step !== 0)) stop()
     rewindButton.classList.toggle('hidden', !clock)
     playButton.classList.toggle('hidden', !clock)
@@ -1813,22 +1865,22 @@ export async function start(source: ContentSource): Promise<void> {
     directorButton.classList.toggle('hidden', !visual && !audio)
     slots.classList.toggle('hidden', !available.length)
     samples.classList.toggle('hidden', !hasSamples)
-    sequencer.classList.toggle('hidden', !tracks.length && !band.length && !hasSamples)
+    sequencer.classList.toggle('hidden', !hasSequencer)
     if (!env.viewer) {
       outputManager.syncScapeTargets(discoverScapeOutputs(env.names()), surface.screens, visual)
     }
     // Never apply display:none (.hidden) to an ancestor of an active fullscreen preview during transient edits.
     const previewFullscreen = isFullScreen(previewBox)
     picture.classList.toggle('hidden', !visual && !previewFullscreen)
-    const sidebar =
-      visual ||
-      previewFullscreen ||
-      Boolean(dmxPanel) ||
-      surface.looks.length ||
-      surface.sound.length ||
-      surface.shared.length
-    side.classList.toggle('hidden', !sidebar)
-    main.classList.toggle('solo', !sidebar)
+    workspace?.setAvailability({
+      preview: visual || previewFullscreen,
+      rig: true,
+      controls: true,
+      audio: true,
+      sequencer: hasSequencer,
+      code: !env.viewer,
+      lighting: Boolean(dmxPanel),
+    })
     if (visual && !previewStarted) {
       previewStarted = true
       void runPicture(preview, env, driver, (message) => (previewFault.textContent = message), {
@@ -1935,6 +1987,7 @@ export async function start(source: ContentSource): Promise<void> {
       if (event.shiftKey) resyncDownbeat()
       else tapTempo()
     } else if (event.key === 'm' || event.key === 'M') {
+      workspace?.openPanel('controls')
       midiPanel.toggleLearn()
     }
   })
@@ -1946,8 +1999,32 @@ export async function start(source: ContentSource): Promise<void> {
 
   // The loudness of the mix (or live external audio feed), for the picture. It runs on each frame of this window.
   let lastFrame = performance.now()
+  let fpsFrames = 0
+  let fpsSince = lastFrame
+  function updatePreviewStats(now: number): void {
+    if (!previewStarted) {
+      previewStatsPill.textContent = '—'
+      return
+    }
+    if (!previewPaused) fpsFrames += 1
+    const elapsed = now - fpsSince
+    if (elapsed < 500) return
+    const fps = previewPaused ? 0 : Math.round((fpsFrames * 1000) / elapsed)
+    fpsFrames = 0
+    fpsSince = now
+    const dpr = window.devicePixelRatio || 1
+    const width = preview.width || Math.round(preview.clientWidth * dpr)
+    const height = preview.height || Math.round(preview.clientHeight * dpr)
+    const res = width > 0 && height > 0 ? `${width}×${height}` : ''
+    if (previewPaused) {
+      previewStatsPill.textContent = res ? `Paused · ${res}` : 'Paused'
+    } else {
+      previewStatsPill.textContent = res ? `${fps} fps · ${res}` : `${fps} fps`
+    }
+  }
   function sendLevels(): void {
     const now = performance.now()
+    updatePreviewStats(now)
     if (!previewStarted || previewFault.textContent) driver.frame(1, 1, Math.min(0.1, (now - lastFrame) / 1000))
     lastFrame = now
     if (liveAudioActive && audioInput.active) {

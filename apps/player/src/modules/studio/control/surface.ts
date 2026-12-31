@@ -86,14 +86,14 @@ export function surfaceOf(env: Pick<LiveEnv, 'names' | 'form'>, slot: number) {
   }
   const other = names.filter((n) => !handled.has(n) && !n.startsWith('pattern/'))
   const groups = [
-    { title: 'Words', names: words },
+    { title: 'Modulators', names: words },
     { title: 'Synths', names: synths },
     { title: 'Instruments', names: instruments },
     { title: 'Arrangement', names: ['song', 'journey'].filter((n) => entries.has(n)) },
     { title: 'Layers', names: [...(picture ? ['picture'] : []), ...scenes] },
     { title: 'Colours', names: palettes },
     { title: 'Patterns', names: under('pattern') },
-    { title: 'Entries', names: other },
+    { title: 'Files', names: other },
   ].filter((section) => section.names.length)
   return {
     names,

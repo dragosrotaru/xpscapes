@@ -84,8 +84,8 @@ export function inspector(env: LiveEnv, signals?: Scope['signals']) {
     state()
   })
   const discard = button('Cancel', '', 'Discard the preview', () => reset())
-  const keep = button('Keep edit', 'keep-edit', 'Write this edit to the live folder', () => void save(false))
-  const revert = button('Undo', '', 'Undo the last kept edit', () => void save(true))
+  const keep = button('Save', 'keep-edit', 'Save this edit to the live Scape', () => void save(false))
+  const revert = button('Undo', '', 'Undo the last saved edit', () => void save(true))
   const capture = button('Record move', '', 'Record this control in musical time', () => record())
   const source = button('Shared', '', 'Change the value feeding this expression', () => switchMode(true))
   const local = button('This use', '', 'Adjust this use and keep its formula', () => switchMode(false))
@@ -110,8 +110,8 @@ export function inspector(env: LiveEnv, signals?: Scope['signals']) {
         ? 'Recording · move the slider'
         : active
           ? signals
-            ? 'Local preview · Keep to save'
-            : 'Preview only · Keep to send the edit'
+            ? 'Live preview · click Save to apply'
+            : 'Preview only · click Save to apply'
           : 'Original settings'
     if (busy) output.textContent = 'Saving…'
   }
@@ -153,7 +153,7 @@ export function inspector(env: LiveEnv, signals?: Scope['signals']) {
       originalKey = ''
       busy = false
       refresh()
-      output.textContent = (back ? 'Undid edit · ' : 'Kept in live · ') + edit.name
+      output.textContent = (back ? 'Undid edit · ' : 'Saved · ') + edit.name
     } catch (e) {
       busy = false
       fail(e)
@@ -340,7 +340,7 @@ export function inspector(env: LiveEnv, signals?: Scope['signals']) {
       const c = fields[option.index]!
       option.textContent = c.timing === 'input' ? c.entry : c.entry + ' · ' + c.group + ' · ' + c.key
     }
-    heading.replaceChildren(el('strong', '', signals ? 'Audition' : 'Explore'), select)
+    heading.replaceChildren(el('strong', '', signals ? 'Live Edit' : 'Preview'), select)
     configure()
     if (cancelled) output.textContent = 'Source changed. The preview stopped.'
   }

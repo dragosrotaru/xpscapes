@@ -91,7 +91,7 @@ function makeView(host: Host, name: string, compact: boolean): View {
     box.append(summary)
     if ((path || name.startsWith('control/')) && number(value) !== undefined)
       box.append(
-        button('Audition', 'formula', 'Compare changes to ' + key, () =>
+        button('Preview', 'formula', 'Compare changes to ' + key, () =>
           host.inspector.focus(name, path, path ? key : 'value'),
         ),
       )
@@ -243,7 +243,7 @@ function makeView(host: Host, name: string, compact: boolean): View {
     )
     if (name.startsWith('control/'))
       node.append(
-        button('Explore links', 'formula', 'See what this control changes', () =>
+        button('Connected controls', 'formula', 'See what this control changes', () =>
           host.inspector.focus(name, '', 'value'),
         ),
       )
@@ -358,7 +358,7 @@ export function board(env: LiveEnv, open?: Open, signals?: Scope['signals']) {
   const jump = el('div', 'jump')
   const panel = el('section', 'panel board', listening.node, tabs, jump, rack.node)
   const rails = el('div', 'rails')
-  const sections = ['Shared controls', 'Sound', 'Picture controls'].map((title) => {
+  const sections = ['Shared controls', 'Sound', 'Stage controls'].map((title) => {
     const part = region(host, el('div', 'sliders'), true)
     const node = el('section', 'panel', el('h2', '', title), part.node)
     rails.append(node)
@@ -390,7 +390,7 @@ export function board(env: LiveEnv, open?: Open, signals?: Scope['signals']) {
       indexKey = names.join('|')
       jump.replaceChildren()
       if (names.length > 5) {
-        const select = pick('Find entry', ['Find entry…', ...names], 'Find entry…', (name) => {
+        const select = pick('Jump to control', ['Jump to…', ...names], 'Jump to…', (name) => {
           reveal(name)
           select.selectedIndex = 0
         })

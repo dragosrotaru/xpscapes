@@ -60,8 +60,7 @@ export function wordPanel(
     }
   }
   if (!defaults) footer.append(button('Definition ↗', 'formula', 'Go to words/' + word, () => reveal('words/' + word)))
-  if (fields.length)
-    footer.append(button('Audition', 'formula', 'Preview a change to ' + word, () => focus(fields[0]!)))
+  if (fields.length) footer.append(button('Preview', 'formula', 'Preview a change to ' + word, () => focus(fields[0]!)))
   if (defaults)
     footer.append(
       button('Download .pal', 'formula', 'Save this definition as a Lisp file', () => {

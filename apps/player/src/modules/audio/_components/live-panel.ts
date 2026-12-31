@@ -51,21 +51,21 @@ export function createLiveAudioPanel(audioInput: AudioInput, callbacks: LiveAudi
   let clipHoldUntil = 0
   let deviceKey = ''
 
-  const toggleBtn = button('Live Audio: Off', 'live-toggle', 'Enable live line/mic audio feed for VJ-Only mode', () => {
+  const toggleBtn = button('Audio Input: Off', 'live-toggle', 'Enable external line or microphone audio input', () => {
     callbacks.onToggleActive(!lastActive)
   })
 
   const deviceSelect = el('select', 'live-device')
   deviceSelect.title = 'Audio input device (USB mixer / line-in)'
-  deviceSelect.setAttribute('aria-label', 'Live audio input device')
+  deviceSelect.setAttribute('aria-label', 'Audio input device')
   deviceSelect.addEventListener('change', () => {
     callbacks.onSelectDevice(deviceSelect.value)
   })
 
   const synthBadge = button(
-    'SYNTH LIVE',
+    'Internal Synth: On',
     'synth-badge',
-    'Toggle internal synth mute (VJ-Only mode mutes internal synths automatically)',
+    'Turn the built-in synth on or off (turns off automatically when Audio Input is active)',
     () => callbacks.onToggleSynthMuted(),
   )
 
@@ -93,8 +93,8 @@ export function createLiveAudioPanel(audioInput: AudioInput, callbacks: LiveAudi
   })
 
   const sensSlider = slider({
-    label: 'Onset Sens',
-    title: 'Spectral-flux onset sensitivity (kick / clap / hat)',
+    label: 'Sensitivity',
+    title: 'Beat and transient onset sensitivity (kick / clap / hat)',
     min: 0,
     max: 1,
     step: 0.01,
@@ -155,7 +155,7 @@ export function createLiveAudioPanel(audioInput: AudioInput, callbacks: LiveAudi
   const node = el(
     'section',
     'panel live-audio',
-    el('h2', '', 'Live Audio · VJ Mode'),
+    el('h2', '', 'Audio Input'),
     topRow,
     knobRow,
     meterRow,
@@ -175,12 +175,12 @@ export function createLiveAudioPanel(audioInput: AudioInput, callbacks: LiveAudi
     lastActive = status.state === 'active' || status.state === 'starting' || status.state === 'reconnecting'
     toggleBtn.textContent =
       status.state === 'active'
-        ? 'Live Audio: On'
+        ? 'Audio Input: On'
         : status.state === 'starting'
-          ? 'Live Audio: Starting…'
+          ? 'Audio Input: Starting…'
           : status.state === 'reconnecting'
-            ? 'Live Audio: Reconnecting…'
-            : 'Live Audio: Off'
+            ? 'Audio Input: Reconnecting…'
+            : 'Audio Input: Off'
     toggleBtn.classList.toggle('on', status.state === 'active')
 
     const nextKey = status.devices.map((d) => `${d.deviceId}:${d.label}`).join('|')
@@ -221,7 +221,7 @@ export function createLiveAudioPanel(audioInput: AudioInput, callbacks: LiveAudi
   }
 
   function syncSynthMuted(muted: boolean): void {
-    synthBadge.textContent = muted ? 'SYNTH MUTED' : 'SYNTH LIVE'
+    synthBadge.textContent = muted ? 'Internal Synth: Off' : 'Internal Synth: On'
     synthBadge.classList.toggle('muted', muted)
   }
 
