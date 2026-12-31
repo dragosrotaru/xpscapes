@@ -29,6 +29,7 @@ import { createDmxPanel, DmxSender, EMPTY_DMX_PATCH, type DmxPanelHandle } from 
 import { createMidiPanel } from '../../midi/_components/panel.ts'
 import { createOutputManager } from '../../output/_components/output-manager.ts'
 import { buildHelloHandshakeMessages, discoverScapeOutputs } from '../../output/_domain/outputs.ts'
+import { mountRigPatchbay, RigRuntime, type RigLevelsInput } from '../../rig/index.ts'
 import {
   CHRISTIAAN_NYE_PATCH,
   formatDmxPatch,
@@ -1799,21 +1800,10 @@ export async function start(source: ContentSource): Promise<void> {
     if (dmxHeading) dmxHeading.textContent = 'Lighting'
   }
 
-  const rigPatchbaySlot = el(
-    'div',
-    'rig-patchbay-slot',
-    el(
-      'div',
-      'rig-placeholder',
-      el('div', 'rig-placeholder-head', el('strong', '', 'Rig Patchbay'), el('span', 'rig-placeholder-pill', 'Ready')),
-      el(
-        'p',
-        'rig-placeholder-copy',
-        'Route live signals from hardware rigs, controllers, sensors, and audio bands into this Scape.',
-      ),
-    ),
-  )
+  const rigPatchbaySlot = el('div', 'rig-patchbay-slot')
   rigPatchbaySlot.id = 'rig-patchbay-slot'
+  const rigRuntime = new RigRuntime(env)
+  const rigPatchbay = mountRigPatchbay({ container: rigPatchbaySlot, env, runtime: rigRuntime })
 
   const controlsBody = el('div', 'controls-pane-stack', controls.rails, controls.node, midiPanel.node)
 
@@ -1869,6 +1859,7 @@ export async function start(source: ContentSource): Promise<void> {
     if (!env.viewer) {
       outputManager.syncScapeTargets(discoverScapeOutputs(env.names()), surface.screens, visual)
     }
+    rigPatchbay.refreshTargets()
     // Never apply display:none (.hidden) to an ancestor of an active fullscreen preview during transient edits.
     const previewFullscreen = isFullScreen(previewBox)
     picture.classList.toggle('hidden', !visual && !previewFullscreen)
@@ -2024,9 +2015,11 @@ export async function start(source: ContentSource): Promise<void> {
   }
   function sendLevels(): void {
     const now = performance.now()
+    const dt = Math.min(0.1, Math.max(0.001, (now - lastFrame) / 1000))
     updatePreviewStats(now)
-    if (!previewStarted || previewFault.textContent) driver.frame(1, 1, Math.min(0.1, (now - lastFrame) / 1000))
+    if (!previewStarted || previewFault.textContent) driver.frame(1, 1, dt)
     lastFrame = now
+    let rigLevels: RigLevelsInput | null = null
     if (liveAudioActive && audioInput.active) {
       const wall = wallNow()
       const analysis = audioInput.sample(now)
@@ -2064,9 +2057,34 @@ export async function start(source: ContentSource): Promise<void> {
         bpm: beatClock.bpm,
       })
       livePanel.updateMeters(analysis, beatClock.bpm, beatClock.confidence, beatClock.mode, now)
+      rigLevels = {
+        rms: analysis.rms,
+        low: analysis.low,
+        mid: analysis.mid,
+        high: analysis.high,
+        kickHit: analysis.kickHit,
+        clapHit: analysis.clapHit,
+        hatHit: analysis.hatHit,
+        onset: analysis.onset,
+      }
     } else if (engine) {
-      emit({ type: 'levels', ...engine.levels() })
+      const levels = engine.levels()
+      emit({ type: 'levels', ...levels })
+      rigLevels = levels
     }
+    const stepIdx = broadcastStep()
+    const beatPhase = ((stepIdx % 4) + 0) / 4
+    const barPhase = ((stepIdx % STEPS_PER_BAR) + 0) / STEPS_PER_BAR
+    rigRuntime.step({
+      dt,
+      levels: rigLevels,
+      beatPhase,
+      barPhase,
+      bpm: activeBpm(),
+      playing: transportState.status === 'playing' || liveAudioActive,
+      nowMs: now,
+    })
+    rigPatchbay.updateMeters()
     requestAnimationFrame(sendLevels)
   }
   requestAnimationFrame(sendLevels)
@@ -2079,6 +2097,8 @@ export async function start(source: ContentSource): Promise<void> {
     directorDialog.dispose()
     audioInput.dispose()
     midiPanel.dispose()
+    rigPatchbay.destroy()
+    rigRuntime.dispose()
     if (dmxSender) {
       const wasStreaming = dmxSender.getStats().streaming
       dmxSender.stop()
