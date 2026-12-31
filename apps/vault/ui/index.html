@@ -4,41 +4,38 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="xp-csrf" content="__XP_CSRF_TOKEN__" />
-    <title>XP SCAPES — Your Local Companion</title>
+    <title>XP SCAPES — Vault</title>
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
     <header class="topbar">
       <div class="brand">
         <span class="brand-mark">XP SCAPES</span>
-        <span class="badge">Local Companion</span>
+        <span class="brand-caption">Vault</span>
       </div>
       <div class="topbar-right">
         <button
           type="button"
           id="header-network-pill"
           class="network-pill"
-          title="Verify and connect to the Official XP Scapes Network"
+          title="Refresh Official XP Scapes Network status"
         >
           <span id="header-network-dot" class="status-dot is-idle" aria-hidden="true"></span>
-          <span id="header-network-text">Connect Official Network</span>
+          <span id="header-network-text">Official Network</span>
         </button>
-        <div class="status-strip" id="status-strip">Checking this device...</div>
+        <div class="status-strip" id="status-strip">Checking device…</div>
       </div>
     </header>
 
     <section id="onboarding-banner" class="onboarding-wrap" aria-label="Getting Started">
-      <div id="onboarding-card" class="card onboarding-card">
+      <div id="onboarding-card" class="onboarding-card">
         <div class="row between onboarding-header">
           <div class="row onboarding-title-group">
             <h2>Getting Started</h2>
-            <span id="onboarding-progress" class="progress-pill">Checking setup...</span>
+            <span id="onboarding-progress" class="progress-pill">Checking setup…</span>
           </div>
           <button type="button" id="onboarding-dismiss-btn" class="btn btn-quiet">Hide guide</button>
         </div>
-        <p class="muted onboarding-subtitle">
-          Set up your private studio in three quick steps. Everything stays on your device.
-        </p>
         <div class="onboarding-steps">
           <button
             type="button"
@@ -50,7 +47,7 @@
             <span class="step-badge" data-step-badge="identity">1</span>
             <span class="step-body">
               <span class="step-title">Set up your Identity</span>
-              <span class="step-desc">Add your name and security key file</span>
+              <span class="step-desc">Name and security key</span>
             </span>
             <span class="step-status" data-step-status="identity">To do</span>
           </button>
@@ -65,7 +62,7 @@
             <span class="step-badge" data-step-badge="friend">2</span>
             <span class="step-body">
               <span class="step-title">Connect a Friend</span>
-              <span class="step-desc">Scan a Meet QR or paste an invite link</span>
+              <span class="step-desc">QR code or invite link</span>
             </span>
             <span class="step-status" data-step-status="friend">To do</span>
           </button>
@@ -80,7 +77,7 @@
             <span class="step-badge" data-step-badge="vault">3</span>
             <span class="step-body">
               <span class="step-title">Lock your Backup Vault</span>
-              <span class="step-desc">Protect your private notes and backups</span>
+              <span class="step-desc">Protect notes and backups</span>
             </span>
             <span class="step-status" data-step-status="vault">To do</span>
           </button>
@@ -88,7 +85,7 @@
       </div>
 
       <div id="onboarding-collapsed-bar" class="onboarding-collapsed hidden">
-        <span id="onboarding-collapsed-text" class="muted">Setup complete · All 3 steps done</span>
+        <span id="onboarding-collapsed-text" class="onboarding-collapsed-text">Setup complete · All 3 steps done</span>
         <button type="button" id="onboarding-toggle-btn" class="btn btn-quiet">Show setup guide</button>
       </div>
     </section>
@@ -126,44 +123,34 @@
 
       <!-- TAB 1: IDENTITY -->
       <section class="panel active" id="tab-identity" role="tabpanel">
-        <!-- Hero Profile Card (calm, scannable primary surface) -->
-        <article class="card hero-card" id="identity-hero-card">
-          <div class="hero-top">
-            <div class="hero-identity-row">
-              <div id="identity-avatar" class="avatar-circle" aria-hidden="true">XP</div>
-              <div class="hero-title-block">
-                <span class="eyebrow">Your Identity</span>
-                <h1 id="identity-hero-name" class="hero-name">Welcome to XP Scapes</h1>
-                <p id="identity-hero-subtitle" class="muted">
-                  Your identity lives on this device and your security key. No account server controls your name or
-                  keys.
-                </p>
-              </div>
+        <header class="profile-header" id="identity-hero-card">
+          <div class="profile-top">
+            <div id="identity-avatar" class="avatar-circle" aria-hidden="true">XP</div>
+            <div class="profile-copy">
+              <span class="eyebrow">Your Identity</span>
+              <h1 id="identity-hero-name" class="page-title">Welcome to XP Scapes</h1>
+              <div id="identity-badges" class="profile-meta"></div>
+              <p id="identity-hero-subtitle" class="page-subtitle">
+                Private to this device. No central account controls your name or keys.
+              </p>
             </div>
-            <div id="identity-badges" class="badge-row"></div>
           </div>
 
-          <div id="identity-hero-actions" class="row action-row hero-actions">
+          <div id="identity-hero-actions" class="row action-row profile-actions">
             <button type="button" id="show-meet-qr-btn" class="btn primary">Show Meet QR</button>
             <button type="button" id="hero-copy-invite-btn" class="btn accent">Copy Invite Link</button>
-            <button type="button" id="hero-sync-network-btn" class="btn">Sync Official Network</button>
           </div>
 
-          <!-- Two-option welcome chooser shown when no identity exists yet -->
           <div id="identity-welcome-chooser" class="welcome-chooser hidden">
-            <p class="welcome-prompt">Choose how you want to create your identity on this device:</p>
-            <div class="grid-two">
+            <p class="welcome-prompt">Choose how to start on this device.</p>
+            <div class="choice-list">
               <button type="button" id="welcome-passkey-btn" class="choice-card">
-                <span class="choice-title">Start with Touch ID / Face ID</span>
-                <span class="choice-desc">
-                  Fastest way to begin. Uses your device passkey with trusted friends for recovery.
-                </span>
+                <span class="choice-title">Touch ID / Face ID</span>
+                <span class="choice-desc">Quick start using a device passkey and trusted friend recovery.</span>
               </button>
               <button type="button" id="welcome-hwkey-btn" class="choice-card">
-                <span class="choice-title">Use a Hardware Security Key</span>
-                <span class="choice-desc">
-                  Connect a YubiKey or local security key file. Your private key never leaves this device.
-                </span>
+                <span class="choice-title">Hardware Security Key</span>
+                <span class="choice-desc">Use a YubiKey or local key file. Private keys stay on this device.</span>
               </button>
             </div>
           </div>
@@ -172,10 +159,10 @@
 
           <div id="meet-qr-panel" class="qr-panel hidden">
             <div class="row between">
-              <h3 class="branch-worlds">Your Meet QR Code</h3>
-              <button type="button" id="hide-meet-qr-btn" class="btn btn-quiet">Hide QR</button>
+              <h3 class="section-label">Meet QR Code</h3>
+              <button type="button" id="hide-meet-qr-btn" class="btn btn-quiet">Hide</button>
             </div>
-            <p class="muted">Let a friend scan this code in person, or copy the invite link below.</p>
+            <p class="muted">Have a friend scan this in person, or copy the invite link.</p>
             <div id="meet-qr-svg" class="qr-frame"></div>
             <div id="meet-qr-meta" class="muted"></div>
             <div class="row">
@@ -186,15 +173,14 @@
               <div id="meet-qr-uri" class="mono-box"></div>
             </details>
           </div>
-        </article>
+        </header>
 
-        <!-- Identity Settings (collapsed cleanly when already configured) & Compact Device Check -->
-        <div class="grid-two">
-          <details class="action-drawer" id="identity-settings-drawer">
+        <div class="settings-group" aria-label="Identity settings">
+          <details class="action-drawer settings-row" id="identity-settings-drawer">
             <summary class="action-drawer-summary">
               <span class="action-drawer-copy">
                 <span class="action-drawer-title">Profile, Security Key &amp; Home Server</span>
-                <span class="action-drawer-desc">Edit your display name, security key file, or Home Server</span>
+                <span class="action-drawer-desc">Display name, key file, and preferred server</span>
               </span>
             </summary>
             <div class="action-drawer-body">
@@ -210,93 +196,39 @@
                 </label>
                 <label>
                   Home Server
-                  <span class="field-hint">The server that helps share your Scapes and connect with friends.</span>
+                  <span class="field-hint">Hosts your published Scapes and friend updates.</span>
                   <input name="defaultNode" type="url" placeholder="https://ulysses.xpscapes.net" />
                 </label>
                 <div class="row action-row">
-                  <button type="submit" class="btn primary">Save Settings</button>
+                  <button type="submit" class="btn primary">Save</button>
                   <button type="button" id="register-node-btn" class="btn">Connect to Home Server</button>
                 </div>
               </form>
-
-              <details class="advanced-drawer">
-                <summary>Advanced technical options</summary>
-                <div class="advanced-body stack">
-                  <div>
-                    <h3 class="drawer-heading">Technical Identity Details</h3>
-                    <dl class="kv" id="identity-summary"></dl>
-                    <p class="field-hint">
-                      Social recovery note: guardians who agree can replace every key in your identity at once. The only
-                      defense is your own recovery key used in time, which freezes the account on a fork.
-                    </p>
-                  </div>
-
-                  <div class="row">
-                    <button type="button" id="export-card-btn" class="btn">
-                      Copy Public Identity &amp; Vault Card
-                    </button>
-                  </div>
-
-                  <form id="pq-key-config-form" class="stack">
-                    <label>
-                      Post-Quantum Co-Signing Key File (optional)
-                      <span class="field-hint">
-                        Path to your encrypted PQ key file (<code>xps-mldsa65-ed25519</code>,
-                        <code>xps-slhdsa-shake-192s</code>, or OpenSSH <code>ssh-mldsa44-ed25519</code>). Unencrypted
-                        native PQ key files are refused by Vault.
-                      </span>
-                      <input name="pqKeyPath" type="text" placeholder="~/.ssh/xpscapes_pq" />
-                    </label>
-                    <div>
-                      <button type="submit" class="btn">Save PQ Key Path</button>
-                    </div>
-                  </form>
-
-                  <form id="import-identity-form" class="stack">
-                    <label>
-                      Import Key Log JSON (from <code>xpscapes init</code> or <code>keylog.json</code>)
-                      <input id="import-keylog-file" type="file" accept=".json,application/json" />
-                    </label>
-                    <label>
-                      Or paste keylog.json directly
-                      <textarea
-                        name="logJson"
-                        rows="3"
-                        placeholder='[{"bytes":"...","signatures":["-----BEGIN SSH SIGNATURE-----..."]}]'
-                      ></textarea>
-                    </label>
-                    <div>
-                      <button type="submit" class="btn accent">Import &amp; Verify Key Log</button>
-                    </div>
-                  </form>
-                </div>
-              </details>
             </div>
           </details>
 
-          <article class="card doctor-card" id="doctor-card">
-            <div class="row between">
-              <h2>Device Check</h2>
-              <span id="doctor-summary" class="status-pill">Checking...</span>
+          <details class="settings-row doctor-card" id="doctor-card">
+            <summary class="action-drawer-summary">
+              <span class="action-drawer-copy">
+                <span class="action-drawer-title">Device Check</span>
+                <span class="action-drawer-desc">Verifies local signing and storage tools</span>
+              </span>
+              <span id="doctor-summary" class="row-summary-meta">Checking…</span>
+            </summary>
+            <div class="action-drawer-body">
+              <ul class="check-list" id="doctor-list"></ul>
             </div>
-            <p class="muted">Makes sure this computer has everything needed to sign and protect your work.</p>
-            <ul class="check-list" id="doctor-list"></ul>
-          </article>
-        </div>
+          </details>
 
-        <!-- Collapsible Passkey & Social Recovery Drawers (collapsed cleanly when identity exists) -->
-        <div class="grid-two">
-          <details class="action-drawer" id="passkey-drawer">
+          <details class="action-drawer settings-row" id="passkey-drawer">
             <summary class="action-drawer-summary">
               <span class="action-drawer-copy">
                 <span class="action-drawer-title">Create Passkey Identity (Touch ID / Face ID)</span>
-                <span class="action-drawer-desc">Start an identity with your device passkey — no extra key needed</span>
+                <span class="action-drawer-desc">Start with your device passkey — no extra hardware needed</span>
               </span>
             </summary>
             <div class="action-drawer-body" id="passkey-identity-card">
-              <p class="muted">
-                Start an identity using Touch ID, Face ID, or your device passkey — no extra security key needed.
-              </p>
+              <p class="muted">Create a local identity backed by Touch ID, Face ID, or your device passkey.</p>
               <p class="field-hint">
                 Guardians who agree can replace every key in your identity at once. The only defense is your own
                 recovery key used in time, which freezes the account on a fork.
@@ -307,11 +239,11 @@
                   <input name="displayName" type="text" placeholder="e.g. Peyton" />
                 </label>
                 <div class="stack">
-                  <span class="field-hint">Trusted Friends for Recovery (choose 2 or more from Friends)</span>
+                  <span class="field-hint">Trusted friends for recovery (choose 2 or more)</span>
                   <div id="passkey-guardians-list" class="list"></div>
                 </div>
                 <label>
-                  Friends Required to Recover
+                  Friends required to recover
                   <input name="guardianThreshold" type="number" min="2" max="16" value="2" />
                 </label>
                 <details class="advanced-drawer compact-drawer">
@@ -324,28 +256,23 @@
                   </div>
                 </details>
                 <div class="row action-row">
-                  <button type="submit" id="create-passkey-btn" class="btn primary">
-                    Create Passkey Identity (Touch ID / Face ID)
-                  </button>
+                  <button type="submit" id="create-passkey-btn" class="btn primary">Create Passkey Identity</button>
                 </div>
               </form>
               <div id="passkey-status-box" class="preview-box muted hidden" role="status"></div>
             </div>
           </details>
 
-          <details class="action-drawer" id="social-recovery-drawer">
+          <details class="action-drawer settings-row" id="social-recovery-drawer">
             <summary class="action-drawer-summary">
               <span class="action-drawer-copy">
                 <span class="action-drawer-title">Social Recovery (Guardians)</span>
-                <span class="action-drawer-desc">
-                  Recover a lost device with trusted friends or approve a friend's request
-                </span>
+                <span class="action-drawer-desc">Recover a lost device or approve a friend's request</span>
               </span>
             </summary>
             <div class="action-drawer-body" id="social-recovery-card">
               <p class="muted">
-                Recover your account with trusted friends if you lose your device, or approve a friend’s recovery
-                request.
+                Recover access with trusted friends if you lose a device, or approve a friend’s recovery request.
               </p>
               <p class="field-hint">
                 Guardians who agree can replace every key in your identity at once. The only defense is your own
@@ -364,34 +291,28 @@
                     ></textarea>
                   </label>
                   <div class="stack">
-                    <span class="field-hint">Choose Guardian Friends to Ask</span>
+                    <span class="field-hint">Choose guardian friends to ask</span>
                     <div id="recovery-guardians-list" class="list"></div>
                   </div>
                   <label>
-                    New Device Public Key (leave blank to create a new Touch ID / Face ID passkey)
+                    New device public key (leave blank for a new passkey)
                     <input name="newDevicePublicKey" type="text" placeholder="Leave blank for new passkey" />
                   </label>
                   <div class="row">
-                    <button type="submit" id="recovery-draft-btn" class="btn accent">Draft Recovery Request</button>
+                    <button type="submit" id="recovery-draft-btn" class="btn accent">Draft Request</button>
                     <button type="button" id="copy-recovery-draft-btn" class="btn hidden">Copy Request JSON</button>
                   </div>
                   <pre id="recovery-draft-output" class="mono-box hidden"></pre>
                 </form>
 
                 <form id="recovery-approve-form" class="stack">
-                  <h3 class="drawer-heading">2. Approve a Friend’s Recovery</h3>
+                  <h3 class="drawer-heading">2. Approve a Friend’s Request</h3>
                   <label>
                     Friend’s Recovery Request JSON
-                    <textarea
-                      name="requestJson"
-                      rows="2"
-                      placeholder="Paste the recovery request JSON from your friend"
-                    ></textarea>
+                    <textarea name="requestJson" rows="2" placeholder="Paste the recovery request JSON"></textarea>
                   </label>
                   <div class="row">
-                    <button type="submit" id="recovery-approve-btn" class="btn accent">
-                      Approve Friend’s Recovery
-                    </button>
+                    <button type="submit" id="recovery-approve-btn" class="btn accent">Approve Recovery</button>
                     <button type="button" id="copy-recovery-approval-btn" class="btn hidden">Copy Approval JSON</button>
                   </div>
                   <pre id="recovery-approve-output" class="mono-box hidden"></pre>
@@ -404,7 +325,7 @@
                     <textarea name="requestJson" rows="2" placeholder="Paste your recovery request JSON"></textarea>
                   </label>
                   <label>
-                    Guardian Approvals JSON (JSON array of friend approval objects)
+                    Guardian Approvals JSON
                     <textarea
                       name="approvalsJson"
                       rows="2"
@@ -412,9 +333,7 @@
                     ></textarea>
                   </label>
                   <div class="row">
-                    <button type="submit" id="recovery-finish-btn" class="btn primary">
-                      Finish &amp; Save Recovery
-                    </button>
+                    <button type="submit" id="recovery-finish-btn" class="btn primary">Finish &amp; Save</button>
                   </div>
                   <div id="recovery-finish-status" class="preview-box muted hidden" role="status"></div>
                 </form>
@@ -422,151 +341,198 @@
             </div>
           </details>
         </div>
+
+        <details class="advanced-drawer settings-footer-drawer">
+          <summary>Advanced technical options</summary>
+          <div class="advanced-body stack">
+            <div>
+              <h3 class="drawer-heading">Technical Identity Details</h3>
+              <dl class="kv" id="identity-summary"></dl>
+              <p class="field-hint">
+                Social recovery note: guardians who agree can replace every key in your identity at once. The only
+                defense is your own recovery key used in time, which freezes the account on a fork.
+              </p>
+            </div>
+
+            <div class="row">
+              <button type="button" id="export-card-btn" class="btn">Copy Public Identity &amp; Vault Card</button>
+            </div>
+
+            <form id="pq-key-config-form" class="stack">
+              <label>
+                Post-Quantum Co-Signing Key File (optional)
+                <span class="field-hint">
+                  Path to your encrypted PQ key file (<code>xps-mldsa65-ed25519</code>,
+                  <code>xps-slhdsa-shake-192s</code>, or OpenSSH <code>ssh-mldsa44-ed25519</code>). Unencrypted native
+                  PQ key files are refused by Vault.
+                </span>
+                <input name="pqKeyPath" type="text" placeholder="~/.ssh/xpscapes_pq" />
+              </label>
+              <div>
+                <button type="submit" class="btn">Save PQ Key Path</button>
+              </div>
+            </form>
+
+            <form id="import-identity-form" class="stack">
+              <label>
+                Import Key Log JSON (from <code>xpscapes init</code> or <code>keylog.json</code>)
+                <input id="import-keylog-file" type="file" accept=".json,application/json" />
+              </label>
+              <label>
+                Or paste keylog.json directly
+                <textarea
+                  name="logJson"
+                  rows="3"
+                  placeholder='[{"bytes":"...","signatures":["-----BEGIN SSH SIGNATURE-----..."]}]'
+                ></textarea>
+              </label>
+              <div>
+                <button type="submit" class="btn accent">Import &amp; Verify Key Log</button>
+              </div>
+            </form>
+          </div>
+        </details>
       </section>
 
       <!-- TAB 2: MY SCAPES & OFFICIAL NETWORK -->
       <section class="panel" id="tab-scapes" role="tabpanel">
-        <!-- Official XP Scapes Network Card right at the top -->
-        <article class="card official-network-card" id="official-network-card">
+        <header class="page-header">
+          <h1 class="page-title">My Scapes</h1>
+          <p class="page-subtitle">Browse verified servers, inspect saved versions, and publish your work.</p>
+        </header>
+
+        <article class="surface-card official-network-card" id="official-network-card">
           <div class="row between official-network-header">
-            <div>
-              <h2>Official XP Scapes Network</h2>
-              <p class="muted">
-                Verified community servers ready to browse, verify, and publish to — checked directly on your device.
-              </p>
+            <div class="row official-network-title-row">
+              <h2>Official Network</h2>
+              <span id="official-network-badge" class="status-pill">Checking…</span>
             </div>
-            <span id="official-network-badge" class="status-pill">Checking...</span>
+            <div class="row official-network-actions">
+              <button type="button" id="browse-official-catalog-btn" class="btn btn-quiet">Browse</button>
+              <button type="button" id="sync-official-network-btn" class="btn btn-sm">Refresh</button>
+            </div>
           </div>
 
-          <div class="row action-row official-network-actions">
-            <button type="button" id="sync-official-network-btn" class="btn primary">
-              Sync &amp; Verify Official Network
-            </button>
-            <button type="button" id="browse-official-catalog-btn" class="btn accent">Browse Live Catalog</button>
-          </div>
-
-          <div id="official-nodes-list" class="official-nodes-grid"></div>
+          <div id="official-nodes-list" class="official-nodes-list"></div>
           <p id="official-network-message" class="muted official-network-message hidden" role="status"></p>
         </article>
 
-        <div class="grid-two">
-          <article class="card">
-            <h2>Saved Scapes</h2>
-            <p class="muted">
-              Once you accept a Scape, your device remembers its version so no server can swap in an older copy.
-            </p>
-            <div id="checkpoints-list" class="list"></div>
-            <div class="subsection">
-              <h3>Published From This Device</h3>
-              <div id="published-projects-list" class="list"></div>
-            </div>
-          </article>
-
-          <article class="card">
+        <section class="section-block">
+          <div class="section-head">
             <h2>Browse a Home Server</h2>
-            <p class="muted">Look up published Scapes and shared words from Ulysses, Odysseus, or any Home Server.</p>
-            <form id="catalog-form" class="row form-inline">
-              <input
-                name="nodeUrl"
-                type="url"
-                aria-label="Home Server address"
-                placeholder="https://ulysses.xpscapes.net"
-                required
-              />
-              <button type="submit" class="btn primary">Browse Scapes</button>
-              <button type="button" id="load-expressions-btn" class="btn">Browse Shared Words</button>
-            </form>
-            <div id="catalog-list" class="list"></div>
-            <div id="expressions-list" class="list"></div>
-          </article>
-        </div>
+            <p class="muted">Inspect published Scapes and shared words from any Home Server.</p>
+          </div>
+          <form id="catalog-form" class="row form-inline">
+            <input
+              name="nodeUrl"
+              type="url"
+              aria-label="Home Server address"
+              placeholder="https://ulysses.xpscapes.net"
+              required
+            />
+            <button type="submit" class="btn primary">Browse Scapes</button>
+            <button type="button" id="load-expressions-btn" class="btn">Shared Words</button>
+          </form>
+          <div id="catalog-list" class="list"></div>
+          <div id="expressions-list" class="list"></div>
+        </section>
 
-        <!-- Expandable Publish a Scape Drawer -->
-        <details class="action-drawer" id="publish-scape-drawer">
-          <summary class="action-drawer-summary">
-            <span class="action-drawer-copy">
-              <span class="action-drawer-title">Publish a Scape</span>
-              <span class="action-drawer-desc">Share a .scape package or local folder to a Home Server</span>
-            </span>
-          </summary>
-          <div class="action-drawer-body">
-            <p class="muted">
-              Check your files and Home Server first. Publishing makes these files public. You need your identity and
-              security key ready.
-            </p>
-            <form id="publish-scape-form" class="stack">
-              <div class="field-pair">
-                <label>
-                  Scape Name
-                  <input name="repoName" type="text" placeholder="e.g. first-light" required />
-                </label>
-                <label>
-                  Home Server
-                  <input name="nodeUrl" type="url" placeholder="https://ulysses.xpscapes.net" required />
-                </label>
-              </div>
-              <label>
-                Choose a <code>.scape</code> File
-                <input id="publish-scape-file" type="file" accept=".scape,application/octet-stream" />
-              </label>
-              <div><button type="button" id="clear-publish-file" class="btn" hidden>Clear file</button></div>
-              <div id="publish-file-review" role="status" class="muted mono"></div>
-              <details class="hidden">
-                <summary>Files to publish</summary>
-                <pre id="publish-file-inventory" class="mono-box"></pre>
-              </details>
-              <label>
-                Or Enter a Folder on This Computer
-                <span class="field-hint">Choose a folder that contains your Scape files (including scape.pal).</span>
-                <input name="folderPath" type="text" placeholder="~/my-scape" />
-              </label>
-              <details class="advanced-drawer compact-drawer">
-                <summary>Advanced technical options</summary>
-                <div class="advanced-body stack">
+        <section class="section-block">
+          <div class="section-head">
+            <h2>Saved Scapes</h2>
+            <p class="muted">Accepted versions are pinned locally so servers cannot roll them back.</p>
+          </div>
+          <div id="checkpoints-list" class="list"></div>
+          <div class="subsection">
+            <h3>Published From This Device</h3>
+            <div id="published-projects-list" class="list"></div>
+          </div>
+        </section>
+
+        <div class="settings-group">
+          <details class="action-drawer settings-row" id="publish-scape-drawer">
+            <summary class="action-drawer-summary">
+              <span class="action-drawer-copy">
+                <span class="action-drawer-title">Publish a Scape</span>
+                <span class="action-drawer-desc">Share a .scape package or folder to a Home Server</span>
+              </span>
+            </summary>
+            <div class="action-drawer-body">
+              <p class="muted">Published files are public. Confirm your Scape name and server before signing.</p>
+              <form id="publish-scape-form" class="stack">
+                <div class="field-pair">
                   <label>
-                    Post-Quantum Key Passphrase (folder publish only)
-                    <span class="field-hint">
-                      Used once in memory to unlock your encrypted PQ key file. Never saved or logged.
-                    </span>
-                    <input
-                      id="publish-pq-passphrase"
-                      name="pqKeyPassphrase"
-                      type="password"
-                      autocomplete="off"
-                      placeholder="Only needed for encrypted PQ key files"
-                    />
+                    Scape Name
+                    <input name="repoName" type="text" placeholder="e.g. first-light" required />
                   </label>
                   <label>
-                    Git Object Format (new repositories)
-                    <span class="field-hint">
-                      Default is SHA-1. GitHub does not accept SHA-256 repositories yet; choose SHA-256 only for XP
-                      Scapes nodes that advertise SHA-256 support.
-                    </span>
-                    <select id="publish-object-format" name="objectFormat">
-                      <option value="">Default (SHA-1)</option>
-                      <option value="sha1">SHA-1</option>
-                      <option value="sha256">SHA-256 (opt-in)</option>
-                    </select>
+                    Home Server
+                    <input name="nodeUrl" type="url" placeholder="https://ulysses.xpscapes.net" required />
                   </label>
                 </div>
-              </details>
-              <div class="row action-row">
-                <button type="submit" class="btn primary">Publish Scape</button>
-              </div>
-            </form>
-            <div id="publish-result-box" class="preview-box muted hidden"></div>
-          </div>
-        </details>
+                <label>
+                  Choose a <code>.scape</code> File
+                  <input id="publish-scape-file" type="file" accept=".scape,application/octet-stream" />
+                </label>
+                <div><button type="button" id="clear-publish-file" class="btn" hidden>Clear file</button></div>
+                <div id="publish-file-review" role="status" class="muted mono"></div>
+                <details class="hidden">
+                  <summary>Files to publish</summary>
+                  <pre id="publish-file-inventory" class="mono-box"></pre>
+                </details>
+                <label>
+                  Or Enter a Folder Path
+                  <span class="field-hint">Folder containing your Scape files and scape.pal.</span>
+                  <input name="folderPath" type="text" placeholder="~/my-scape" />
+                </label>
+                <details class="advanced-drawer compact-drawer">
+                  <summary>Advanced technical options</summary>
+                  <div class="advanced-body stack">
+                    <label>
+                      Post-Quantum Key Passphrase (folder publish only)
+                      <span class="field-hint">
+                        Used once in memory to unlock your encrypted PQ key file. Never saved or logged.
+                      </span>
+                      <input
+                        id="publish-pq-passphrase"
+                        name="pqKeyPassphrase"
+                        type="password"
+                        autocomplete="off"
+                        placeholder="Only needed for encrypted PQ key files"
+                      />
+                    </label>
+                    <label>
+                      Git Object Format (new repositories)
+                      <span class="field-hint">
+                        Default is SHA-1. GitHub does not accept SHA-256 repositories yet; choose SHA-256 only for XP
+                        Scapes nodes that advertise SHA-256 support.
+                      </span>
+                      <select id="publish-object-format" name="objectFormat">
+                        <option value="">Default (SHA-1)</option>
+                        <option value="sha1">SHA-1</option>
+                        <option value="sha256">SHA-256 (opt-in)</option>
+                      </select>
+                    </label>
+                  </div>
+                </details>
+                <div class="row action-row">
+                  <button type="submit" class="btn primary">Publish Scape</button>
+                </div>
+              </form>
+              <div id="publish-result-box" class="preview-box muted hidden"></div>
+            </div>
+          </details>
+        </div>
 
-        <article class="card">
-          <h2>Extra Home Servers</h2>
-          <p class="muted">
-            Add servers run by friends so your device can double-check Scapes across more than one server.
-          </p>
+        <section class="section-block section-quiet">
+          <div class="section-head">
+            <h2>Extra Home Servers</h2>
+            <p class="muted">Cross-check Scapes against servers run by friends.</p>
+          </div>
           <details class="advanced-drawer">
             <summary>Advanced technical options</summary>
             <div class="advanced-body stack">
-              <div id="nodes-status-box" class="preview-box muted">Loading server list...</div>
+              <div id="nodes-status-box" class="preview-box muted">Loading server list…</div>
               <form id="personal-nodes-form" class="stack">
                 <label>
                   Personal &amp; Friend Node URLs (one per line)
@@ -586,221 +552,219 @@
               <div id="nodes-probe-list" class="list"></div>
             </div>
           </details>
-        </article>
+        </section>
       </section>
 
       <!-- TAB 3: PLAY -->
       <section class="panel" id="tab-play" role="tabpanel">
-        <article class="card player-card">
-          <div class="row between player-header">
-            <div>
-              <h2>Play a Scape</h2>
-              <p class="muted">
-                Open any <code>.scape</code> file offline inside a locked sandbox. Press <strong>F</strong> or
-                double-click the canvas for full screen.
-              </p>
-            </div>
-            <div class="row">
-              <button type="button" id="play-reload-btn" class="btn">Reload player</button>
-              <a id="play-open-tab-link" class="btn accent" href="/viewer.html" target="_blank" rel="noopener">
-                Open in browser tab
-              </a>
-            </div>
+        <header class="page-header row between player-header">
+          <div>
+            <h1 class="page-title">Play a Scape</h1>
+            <p class="page-subtitle">
+              Open any <code>.scape</code> file offline. Press <strong>F</strong> for full screen.
+            </p>
           </div>
-          <div id="play-handoff-status" class="play-status hidden" role="status"></div>
-          <div id="play-unavailable-notice" class="warning-box hidden" role="alert"></div>
-          <div id="play-stage" class="player-stage"></div>
-        </article>
+          <div class="row">
+            <button type="button" id="play-reload-btn" class="btn">Reload</button>
+            <a id="play-open-tab-link" class="btn accent" href="/viewer.html" target="_blank" rel="noopener">
+              Open in tab
+            </a>
+          </div>
+        </header>
+        <div id="play-handoff-status" class="play-status hidden" role="status"></div>
+        <div id="play-unavailable-notice" class="warning-box hidden" role="alert"></div>
+        <div id="play-stage" class="player-stage"></div>
       </section>
 
       <!-- TAB 4: FRIENDS -->
       <section class="panel" id="tab-people" role="tabpanel">
-        <div class="grid-two">
-          <article class="card">
+        <header class="page-header">
+          <h1 class="page-title">Friends</h1>
+          <p class="page-subtitle">Private by default. Mutual introductions require in-person consent.</p>
+        </header>
+
+        <section class="section-block">
+          <div class="section-head">
             <h2>Your Friends</h2>
-            <p class="muted">
-              Private by default. Friends-of-friends can only find you when you meet in person and both agree.
-            </p>
-            <form id="import-meet-uri-form" class="stack">
-              <label>
-                Add a Friend With an Invite Link or Offline Code
-                <span class="field-hint">Paste a Meet QR link or offline proof code shared by a friend.</span>
-                <textarea name="uri" rows="2" placeholder="Paste invite link here (xpscapes://meet?...)"></textarea>
-              </label>
-              <div class="row action-row">
-                <button type="submit" class="btn primary">Check Invite Link</button>
-                <button type="button" id="friends-show-meet-qr-btn" class="btn">Show My Meet QR</button>
-              </div>
-            </form>
-
-            <div class="subsection">
-              <h3>Saved Friends</h3>
-              <div id="contacts-list" class="list"></div>
+            <p class="muted">Paste an invite link or offline code to verify and add someone.</p>
+          </div>
+          <form id="import-meet-uri-form" class="stack">
+            <label>
+              Invite link or offline code
+              <textarea name="uri" rows="2" placeholder="xpscapes://meet?…"></textarea>
+            </label>
+            <div class="row action-row">
+              <button type="submit" class="btn primary">Check Invite Link</button>
+              <button type="button" id="friends-show-meet-qr-btn" class="btn">Show My Meet QR</button>
             </div>
+          </form>
 
-            <div class="subsection">
-              <h3 class="branch-live">In-Person Meetings</h3>
-              <div id="mets-list" class="list"></div>
-            </div>
+          <div class="subsection">
+            <h3>Saved Friends</h3>
+            <div id="contacts-list" class="list"></div>
+          </div>
 
-            <details class="advanced-drawer">
-              <summary>Advanced technical options</summary>
-              <div class="advanced-body stack">
-                <form id="fetch-contact-form" class="stack">
-                  <h3 class="drawer-heading">Fetch Contact by Server &amp; ID</h3>
-                  <label>
-                    Home Server
-                    <input name="nodeUrl" type="url" placeholder="https://ulysses.xpscapes.net" required />
-                  </label>
-                  <label>
-                    Person ID (keylog1:...)
-                    <input name="person" type="text" placeholder="keylog1:..." required />
-                  </label>
-                  <label>
-                    Name You Know Them By
-                    <input name="displayName" type="text" placeholder="e.g. Peyton" required />
-                  </label>
-                  <div>
-                    <button type="submit" class="btn primary">Fetch &amp; Verify Contact</button>
-                  </div>
-                </form>
+          <div class="subsection">
+            <h3>In-Person Meetings</h3>
+            <div id="mets-list" class="list"></div>
+          </div>
+        </section>
 
-                <form id="import-card-form" class="stack">
-                  <h3 class="drawer-heading">Import Identity &amp; Vault Card JSON</h3>
-                  <label>
-                    Paste a Friend's Identity &amp; Vault Card JSON
-                    <textarea
-                      name="cardJson"
-                      rows="3"
-                      placeholder='{"version":1,"displayName":"Peyton","person":"keylog1:...","log":[...],"vaultPublicKey":{...}}'
-                    ></textarea>
-                  </label>
-                  <label>
-                    Optional Name Override
-                    <input name="displayName" type="text" placeholder="Leave blank to use card name" />
-                  </label>
-                  <div>
-                    <button type="submit" class="btn accent">Import Identity Card</button>
-                  </div>
-                </form>
-
-                <form id="import-receipt-form" class="stack">
-                  <h3 class="drawer-heading">Import Signed Receipt JSON</h3>
-                  <label>
-                    Paste a Meeting, Introduction, or Removal Receipt JSON
-                    <textarea
-                      name="receiptJson"
-                      rows="3"
-                      placeholder='{"kind":"met","bytesBase64":"...","signer":{...}}'
-                    ></textarea>
-                  </label>
-                  <div>
-                    <button type="submit" class="btn accent">Verify &amp; Import Receipt</button>
-                  </div>
-                </form>
-
-                <div class="subsection">
-                  <h3 class="branch-signal">Removed Meeting Records</h3>
-                  <div id="withdraws-list" class="list"></div>
-                </div>
-              </div>
-            </details>
-          </article>
-
-          <article class="card">
+        <section class="section-block">
+          <div class="section-head">
             <h2>Friend Introductions</h2>
-            <p class="muted">See exactly who could find you through a mutual friend before you agree.</p>
-            <form id="discovery-preview-form" class="stack">
+            <p class="muted">Preview who could discover you through a mutual friend before agreeing.</p>
+          </div>
+          <form id="discovery-preview-form" class="stack">
+            <label>
+              Choose a friend
+              <select name="peer" id="discovery-peer-select" required>
+                <option value="">Choose a friend…</option>
+              </select>
+            </label>
+            <div id="discovery-exclude-wrap" class="stack">
+              <div class="muted">Hide yourself from specific people (optional):</div>
+              <div id="discovery-exclude-list" class="list"></div>
+            </div>
+            <div class="row action-row">
+              <button type="submit" class="btn">Preview Audience</button>
+              <button type="button" id="issue-discovery-btn" class="btn primary">Allow Introductions</button>
+            </div>
+          </form>
+          <div id="discovery-preview-box" class="preview-box muted">
+            Select a friend above to preview who could reach you.
+          </div>
+          <div class="subsection">
+            <h3>Active Introductions</h3>
+            <div id="discoveries-list" class="list"></div>
+          </div>
+        </section>
+
+        <details class="advanced-drawer settings-footer-drawer">
+          <summary>Advanced technical options</summary>
+          <div class="advanced-body stack">
+            <form id="fetch-contact-form" class="stack">
+              <h3 class="drawer-heading">Fetch Contact by Server &amp; ID</h3>
               <label>
-                Choose a Friend
-                <select name="peer" id="discovery-peer-select" required>
-                  <option value="">Choose a friend...</option>
-                </select>
+                Home Server
+                <input name="nodeUrl" type="url" placeholder="https://ulysses.xpscapes.net" required />
               </label>
-              <div id="discovery-exclude-wrap" class="stack">
-                <div class="muted">Hide yourself from specific people (optional):</div>
-                <div id="discovery-exclude-list" class="list"></div>
-              </div>
-              <div class="row action-row">
-                <button type="submit" class="btn">Preview Audience</button>
-                <button type="button" id="issue-discovery-btn" class="btn primary">Allow Mutual Introductions</button>
+              <label>
+                Person ID (keylog1:...)
+                <input name="person" type="text" placeholder="keylog1:..." required />
+              </label>
+              <label>
+                Name You Know Them By
+                <input name="displayName" type="text" placeholder="e.g. Peyton" required />
+              </label>
+              <div>
+                <button type="submit" class="btn primary">Fetch &amp; Verify Contact</button>
               </div>
             </form>
-            <div id="discovery-preview-box" class="preview-box muted">
-              Choose a friend above to preview who could reach you.
-            </div>
+
+            <form id="import-card-form" class="stack">
+              <h3 class="drawer-heading">Import Identity &amp; Vault Card JSON</h3>
+              <label>
+                Paste a Friend's Identity &amp; Vault Card JSON
+                <textarea
+                  name="cardJson"
+                  rows="3"
+                  placeholder='{"version":1,"displayName":"Peyton","person":"keylog1:...","log":[...],"vaultPublicKey":{...}}'
+                ></textarea>
+              </label>
+              <label>
+                Optional Name Override
+                <input name="displayName" type="text" placeholder="Leave blank to use card name" />
+              </label>
+              <div>
+                <button type="submit" class="btn accent">Import Identity Card</button>
+              </div>
+            </form>
+
+            <form id="import-receipt-form" class="stack">
+              <h3 class="drawer-heading">Import Signed Receipt JSON</h3>
+              <label>
+                Paste a Meeting, Introduction, or Removal Receipt JSON
+                <textarea
+                  name="receiptJson"
+                  rows="3"
+                  placeholder='{"kind":"met","bytesBase64":"...","signer":{...}}'
+                ></textarea>
+              </label>
+              <div>
+                <button type="submit" class="btn accent">Verify &amp; Import Receipt</button>
+              </div>
+            </form>
+
             <div class="subsection">
-              <h3 class="branch-live">Active Introductions</h3>
-              <div id="discoveries-list" class="list"></div>
+              <h3>Removed Meeting Records</h3>
+              <div id="withdraws-list" class="list"></div>
             </div>
-          </article>
-        </div>
+          </div>
+        </details>
       </section>
 
       <!-- TAB 5: INBOX -->
       <section class="panel" id="tab-inbox" role="tabpanel">
-        <article class="card">
-          <div class="row between inbox-header">
+        <header class="page-header row between inbox-header">
+          <div>
+            <h1 class="page-title">Inbox</h1>
+            <p class="page-subtitle">Sorted locally on this device. No feed algorithm, no tracking.</p>
+          </div>
+          <form id="pull-inbox-form" class="row form-inline">
+            <input
+              name="nodeUrl"
+              type="url"
+              aria-label="Home Server address"
+              placeholder="https://ulysses.xpscapes.net"
+              required
+            />
+            <button type="submit" class="btn primary">Refresh</button>
+          </form>
+        </header>
+
+        <div class="grid-three" id="inbox-columns">
+          <div class="inbox-col">
+            <h3>Following</h3>
+            <div id="inbox-follow" class="list"></div>
+          </div>
+          <div class="inbox-col">
+            <h3>Introduced</h3>
+            <div id="inbox-introduced" class="list"></div>
+          </div>
+          <div class="inbox-col">
+            <h3>Showcase</h3>
+            <div id="inbox-showcase" class="list"></div>
+          </div>
+        </div>
+
+        <section class="section-block">
+          <div class="row between section-head-row">
             <div>
-              <h2>Your Inbox</h2>
-              <p class="muted">
-                Sorted strictly on your device. No feed algorithm, no engagement score, and muted people never leave
-                your computer.
-              </p>
+              <h2>Curated Picks</h2>
+              <p class="muted">Human-curated selections balanced on your device.</p>
             </div>
-            <form id="pull-inbox-form" class="row form-inline">
-              <input
-                name="nodeUrl"
-                type="url"
-                aria-label="Home Server address"
-                placeholder="https://ulysses.xpscapes.net"
-                required
-              />
-              <button type="submit" class="btn primary">Check for Updates</button>
-            </form>
-          </div>
-          <div class="grid-three" id="inbox-columns">
-            <div class="inbox-col">
-              <h3 class="branch-worlds">Following</h3>
-              <div id="inbox-follow" class="list"></div>
-            </div>
-            <div class="inbox-col">
-              <h3 class="branch-live">Introduced by Friends</h3>
-              <div id="inbox-introduced" class="list"></div>
-            </div>
-            <div class="inbox-col">
-              <h3 class="branch-signal">Open Showcase</h3>
-              <div id="inbox-showcase" class="list"></div>
+            <div class="row">
+              <button type="button" id="pull-venues-btn" class="btn">Load Picks</button>
+              <button type="button" id="pull-next-venues-btn" class="btn hidden">Load More</button>
             </div>
           </div>
-          <div class="inbox-curated-section">
-            <div class="row between">
-              <div>
-                <h3 class="branch-live">Curated Picks</h3>
-                <p class="muted">
-                  Hand-picked Scapes from human curators you choose. Balanced on your device with no hype boost and
-                  local-only mute.
-                </p>
-              </div>
-              <div class="row">
-                <button type="button" id="pull-venues-btn" class="btn accent">Load Curated Picks</button>
-                <button type="button" id="pull-next-venues-btn" class="btn hidden">Load More Picks</button>
-              </div>
-            </div>
-            <div id="inbox-venues" class="list"></div>
-          </div>
-        </article>
+          <div id="inbox-venues" class="list"></div>
+        </section>
       </section>
 
       <!-- TAB 6: BACKUP -->
       <section class="panel" id="tab-vault" role="tabpanel">
-        <article class="card" id="vault-lock-card">
+        <header class="page-header">
+          <h1 class="page-title">Backup</h1>
+          <p class="page-subtitle">Encrypted notes, local snapshots, and recovery passphrases.</p>
+        </header>
+
+        <article class="surface-card" id="vault-lock-card">
           <div class="row between">
             <div>
               <h2>Your Backup Vault</h2>
-              <p class="muted" id="vault-lock-status">
-                Your private notes and backup keys stay locked on this device with two separate passphrases.
-              </p>
+              <p class="muted" id="vault-lock-status">Protected on this device with two separate passphrases.</p>
             </div>
             <div class="row">
               <button type="button" id="vault-lock-btn" class="btn warn hidden">Lock Vault</button>
@@ -814,13 +778,11 @@
             </label>
             <label>
               Recovery Passphrase (at least 8 characters, different from main)
-              <span class="field-hint">
-                Keep this second passphrase in a safe place offline so you can always recover access.
-              </span>
+              <span class="field-hint">Store this offline so you can always regain access.</span>
               <input name="recoverySecret" type="password" minlength="8" autocomplete="new-password" required />
             </label>
             <div>
-              <button type="submit" class="btn primary">Set Up &amp; Lock Backup Vault</button>
+              <button type="submit" class="btn primary">Set Up &amp; Lock Vault</button>
             </div>
           </form>
 
@@ -829,16 +791,16 @@
               name="secret"
               type="password"
               aria-label="Vault passphrase"
-              placeholder="Enter your main or recovery passphrase..."
+              placeholder="Enter main or recovery passphrase…"
               required
             />
-            <button type="submit" class="btn primary">Unlock Vault</button>
+            <button type="submit" class="btn primary">Unlock</button>
           </form>
 
           <details class="advanced-drawer">
             <summary>Advanced technical options</summary>
             <div class="advanced-body stack">
-              <div class="mono-box" id="vault-pubkey-box">Loading vault key...</div>
+              <div class="mono-box" id="vault-pubkey-box">Loading vault key…</div>
               <div id="vault-wrap-hint" class="muted hidden"></div>
               <div class="row">
                 <button type="button" id="vault-upgrade-wrap-btn" class="btn accent hidden">
@@ -852,16 +814,17 @@
           </details>
         </article>
 
-        <article class="card">
-          <h2>Save a Backup Copy</h2>
-          <p class="muted">
-            Save a checked copy of your identity, friends, saved Scapes, inbox, and locked vault on this computer.
-            Protect the backup folder — some records can be read without a passphrase. Restore a copy and unlock it to
-            test your passphrase.
-          </p>
+        <section class="section-block">
+          <div class="section-head">
+            <h2>Backups</h2>
+            <p class="muted">
+              Save a verified snapshot of your identity, friends, saved Scapes, inbox, and locked vault. Keep the folder
+              private — some records are readable without a passphrase.
+            </p>
+          </div>
           <div class="row action-row">
-            <button type="button" id="create-backup-btn" class="btn primary">Create Backup Now</button>
-            <button type="button" id="refresh-backups-btn" class="btn">Refresh List</button>
+            <button type="button" id="create-backup-btn" class="btn primary">Create Backup</button>
+            <button type="button" id="refresh-backups-btn" class="btn">Refresh</button>
           </div>
           <div id="backups-list" class="list"></div>
           <details class="advanced-drawer">
@@ -870,49 +833,38 @@
               <div id="backups-dir-note" class="muted mono"></div>
             </div>
           </details>
-        </article>
+        </section>
 
-        <div class="grid-two">
-          <article class="card">
-            <h2>Save a Private Note</h2>
-            <p class="muted">
-              Locked on your device before anything leaves this computer. Only you and the friends you choose can read
-              it.
-            </p>
-            <form id="seal-form" class="stack">
-              <label>
-                Title
-                <input name="label" type="text" placeholder="e.g. Unreleased Draft Notes" required />
-              </label>
-              <label>
-                Private Note
-                <textarea
-                  name="plaintextText"
-                  rows="5"
-                  placeholder="Write something private. It stays locked on your device..."
-                  required
-                ></textarea>
-              </label>
-              <div id="vault-recipients-wrap" class="stack">
-                <div class="muted">Share a private copy with friends (optional):</div>
-                <div id="vault-recipients-list" class="list"></div>
-              </div>
-              <div>
-                <button type="submit" class="btn primary">Lock &amp; Save Locally</button>
-              </div>
-            </form>
-          </article>
+        <section class="section-block">
+          <div class="section-head">
+            <h2>Private Notes</h2>
+            <p class="muted">Locked locally for you and any friends you select.</p>
+          </div>
+          <form id="seal-form" class="stack">
+            <label>
+              Title
+              <input name="label" type="text" placeholder="e.g. Draft notes" required />
+            </label>
+            <label>
+              Note
+              <textarea name="plaintextText" rows="4" placeholder="Write something private…" required></textarea>
+            </label>
+            <div id="vault-recipients-wrap" class="stack">
+              <div class="muted">Share with friends (optional):</div>
+              <div id="vault-recipients-list" class="list"></div>
+            </div>
+            <div>
+              <button type="submit" class="btn primary">Save Privately</button>
+            </div>
+          </form>
 
-          <article class="card">
-            <h2>Saved Private Items</h2>
-            <p class="muted">
-              Open a saved note on this device, save a locked copy on your Home Server, or manage who can read it.
-              Previously downloaded copies cannot be recalled.
-            </p>
+          <div class="subsection">
+            <h3>Saved Items</h3>
+            <p class="muted">Open items locally or back up locked copies. Downloaded copies cannot be recalled.</p>
             <div id="vault-items" class="list"></div>
             <pre id="vault-opened" class="mono-box hidden"></pre>
-          </article>
-        </div>
+          </div>
+        </section>
       </section>
     </main>
 
@@ -923,17 +875,17 @@
       aria-modal="true"
       aria-labelledby="meet-confirm-title"
     >
-      <div class="card modal-card stack">
+      <div class="surface-card modal-card stack">
         <h2 id="meet-confirm-title">Confirm Friend Invite</h2>
         <div id="meet-confirm-warning" class="warning-box"></div>
         <dl class="kv" id="meet-confirm-details"></dl>
         <label id="meet-confirm-name-wrap">
           Name You Know Them By
-          <input id="meet-confirm-name" type="text" placeholder="Optional name for your friends list" />
+          <input id="meet-confirm-name" type="text" placeholder="Optional name" />
         </label>
         <div class="row between">
           <button type="button" id="meet-confirm-cancel-btn" class="btn">Cancel</button>
-          <button type="button" id="meet-confirm-accept-btn" class="btn primary">Confirm &amp; Add Friend</button>
+          <button type="button" id="meet-confirm-accept-btn" class="btn primary">Confirm &amp; Add</button>
         </div>
       </div>
     </div>
@@ -945,7 +897,7 @@
       aria-modal="true"
       aria-labelledby="receipt-qr-title"
     >
-      <div class="card modal-card stack">
+      <div class="surface-card modal-card stack">
         <h2 id="receipt-qr-title">Offline Proof QR Code</h2>
         <p id="receipt-qr-subtitle" class="muted"></p>
         <div id="receipt-qr-svg" class="qr-frame"></div>
