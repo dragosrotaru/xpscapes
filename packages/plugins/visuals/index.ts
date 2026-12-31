@@ -338,12 +338,91 @@ const forms: Record<string, LayerForm> = {
     count(args, name, 1)
     return `return ${c.layer(args.plain[0]!)}(${vec2(c, 'abs(p.x)', 'p.y')});`
   },
+  /** `(bloom layer :amount 0.5 :threshold 0.6 :radius 0.03)`: soft radial glow bloom around bright regions. */
+  bloom: (c, args, name) => {
+    count(args, name, 1)
+    const child = c.layer(args.plain[0]!)
+    const n = options(c, args, name, layerDefaults.bloom)
+    const tap = (dx: string, dy: string) => `bloomExtract(${child}(p + ${vec2(c, dx, dy)} * rad).rgb, thr)`
+    return [
+      decl(c, 'vec4', 'let', 'base', `${child}(p)`),
+      decl(c, 'float', 'let', 'amt', `max(${n.amount}, 0.0)`),
+      decl(c, 'float', 'let', 'thr', `max(${n.threshold}, 0.0)`),
+      decl(c, 'float', 'let', 'rad', `clamp(${n.radius}, 0.0, 0.5)`),
+      decl(c, 'vec3', 'var', 'glow', `bloomExtract(base.rgb, thr) * 2.0`),
+      `glow += ${tap('1.0', '0.0')};`,
+      `glow += ${tap('0.7071', '0.7071')};`,
+      `glow += ${tap('0.0', '1.0')};`,
+      `glow += ${tap('-0.7071', '0.7071')};`,
+      `glow += ${tap('-1.0', '0.0')};`,
+      `glow += ${tap('-0.7071', '-0.7071')};`,
+      `glow += ${tap('0.0', '-1.0')};`,
+      `glow += ${tap('0.7071', '-0.7071')};`,
+      `glow *= 0.1 * amt;`,
+      decl(
+        c,
+        'float',
+        'let',
+        'bloomAlpha',
+        `clamp(base.a + dot(glow, ${vec3(c, '0.2126', '0.7152', '0.0722')}) * 0.5, 0.0, 1.0)`,
+      ),
+      `return ${vec4(c, 'base.rgb + glow', 'bloomAlpha')};`,
+    ].join('\n  ')
+  },
+  /** `(aberration layer :amount 0.02 :angle 0)`: radial/directional RGB chromatic split. */
+  aberration: (c, args, name) => {
+    count(args, name, 1)
+    const child = c.layer(args.plain[0]!)
+    const n = options(c, args, name, layerDefaults.aberration)
+    return [
+      decl(
+        c,
+        'vec2',
+        'let',
+        'shift',
+        `(rot(${n.angle}) * ${vec2(c, '1.0', '0.0')}) * ${n.amount} * (0.35 + 0.65 * length(p))`,
+      ),
+      decl(c, 'vec4', 'let', 'rTap', `${child}(p + shift)`),
+      decl(c, 'vec4', 'let', 'gTap', `${child}(p)`),
+      decl(c, 'vec4', 'let', 'bTap', `${child}(p - shift)`),
+      `return ${vec4(c, 'rTap.r', 'gTap.g', 'bTap.b', 'max(gTap.a, max(rTap.a, bTap.a))')};`,
+    ].join('\n  ')
+  },
+  /** `(vignette layer :amount 0.6 :softness 0.5)`: cinematic edge darkening around its child layer. */
+  vignette: (c, args, name) => {
+    count(args, name, 1)
+    const child = c.layer(args.plain[0]!)
+    const n = options(c, args, name, layerDefaults.vignette)
+    return `return fxVignette(${child}(p), p, ${n.amount}, ${n.softness});`
+  },
+  /** `(grade layer :contrast 1 :saturation 1 :lift 0 :gamma 1 :gain 1)`: color grading pass. */
+  grade: (c, args, name) => {
+    count(args, name, 1)
+    const child = c.layer(args.plain[0]!)
+    const n = options(c, args, name, layerDefaults.grade)
+    return `return fxGrade(${child}(p), ${n.contrast}, ${n.saturation}, ${n.lift}, ${n.gamma}, ${n.gain});`
+  },
+  /** `(strobe layer :amount 0.8 :rate 8)`: crisp flash/strobe modulation on its child layer. */
+  strobe: (c, args, name) => {
+    count(args, name, 1)
+    const child = c.layer(args.plain[0]!)
+    const n = options(c, args, name, layerDefaults.strobe)
+    return `return fxStrobe(${child}(p), ${n.amount}, ${n.rate});`
+  },
+}
+
+const postFxMetadata: Readonly<Record<string, Pick<LayerSpec, 'capability' | 'fallback'>>> = {
+  bloom: { capability: 'layer/bloom@1', fallback: { mode: 'passthrough-child', childIndex: 0 } },
+  aberration: { capability: 'layer/aberration@1', fallback: { mode: 'passthrough-child', childIndex: 0 } },
+  vignette: { capability: 'layer/vignette@1', fallback: { mode: 'passthrough-child', childIndex: 0 } },
+  grade: { capability: 'layer/grade@1', fallback: { mode: 'passthrough-child', childIndex: 0 } },
+  strobe: { capability: 'layer/strobe@1', fallback: { mode: 'passthrough-child', childIndex: 0 } },
 }
 
 const defaults: Record<string, Record<string, Ast>> = layerDefaults
 export const layers: Record<string, LayerSpec> = Object.fromEntries(
   Object.entries(forms).map(([name, compile]) => [
     name,
-    { compile, defaults: defaults[name], amount: layerAmount[name] },
+    { compile, defaults: defaults[name], amount: layerAmount[name], ...postFxMetadata[name] },
   ]),
 )

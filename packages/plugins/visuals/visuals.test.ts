@@ -242,3 +242,132 @@ describe('procedural GPU visual layers (particles, stars, ribbons, grid)', () =>
     }
   })
 })
+
+const POST_FX_LAYERS = ['bloom', 'aberration', 'vignette', 'grade', 'strobe'] as const
+
+describe('composable post-FX visual layers (bloom, aberration, vignette, grade, strobe)', () => {
+  it('registers all 5 post-FX layers with explicit layer/*@1 capabilities while keeping all 42 existing layers intact', () => {
+    expect(Object.keys(LAYERS).length).toBe(47)
+    for (const legacy of [
+      'stack',
+      'oculus',
+      'rings',
+      'mosaic',
+      'caldarium',
+      'garden',
+      'particles',
+      'stars',
+      'ribbons',
+      'grid',
+      'hue',
+      'tint',
+      'fade',
+    ]) {
+      expect(legacy in LAYERS).toBe(true)
+    }
+
+    for (const name of POST_FX_LAYERS) {
+      expect(name in layers).toBe(true)
+      expect(name in LAYERS).toBe(true)
+      expect(LAYERS[name]!.capability).toBe(`layer/${name}@1`)
+      expect(LAYERS[name]!.fallback).toEqual({ mode: 'passthrough-child', childIndex: 0 })
+      expect(name in VOICES).toBe(false)
+      expect(name in OPS).toBe(false)
+      expect(name in SIGNALS).toBe(false)
+      expect(name in PLACES).toBe(false)
+      expect(name in CONSTANTS).toBe(false)
+      expect(playerProfile('full').has(`layer/${name}@1`)).toBe(true)
+    }
+
+    expect(layerDefaults.bloom).toEqual({ amount: 0.5, threshold: 0.6, radius: 0.03 })
+    expect(layerDefaults.aberration).toEqual({ amount: 0.02, angle: 0 })
+    expect(layerDefaults.vignette).toEqual({ amount: 0.6, softness: 0.5 })
+    expect(layerDefaults.grade).toEqual({ contrast: 1, saturation: 1, lift: 0, gamma: 1, gain: 1 })
+    expect(layerDefaults.strobe).toEqual({ amount: 0.8, rate: 8 })
+  })
+
+  it.each([
+    ['bloom', '(bloom (oculus))', 'bloomExtract('],
+    ['aberration', '(aberration (oculus))', 'rTap.r'],
+    ['vignette', '(vignette (oculus))', 'fxVignette('],
+    ['grade', '(grade (oculus))', 'fxGrade('],
+    ['strobe', '(strobe (oculus))', 'fxStrobe('],
+  ])('compiles %s cleanly to both WGSL and GLSL ES 3.00 with defaults', (name, code, expectedMarker) => {
+    const ast = parse(code)
+    const wgslPic = compilePicture(ast, EMPTY_SCAPE, [], [])
+    expect(wgslPic.missing).toEqual([])
+    expect(wgslPic.degraded).toEqual([])
+    expect(wgslPic.wgsl).toContain(expectedMarker)
+    expect(wgslPic.wgsl).toContain('oculus(p,')
+    expect(wgslPic.wgsl).toContain('fn root(p: vec2f) -> vec3f')
+    expect(isBalanced(`${LIB_WGSL}\n${wgslPic.wgsl}\n${POST_WGSL}`)).toBe(true)
+
+    const glslPic = compilePictureGlsl(ast, EMPTY_SCAPE, [], [])
+    expect(glslPic.missing).toEqual([])
+    expect(glslPic.degraded).toEqual([])
+    expect(glslPic.glsl).toContain(expectedMarker)
+    expect(glslPic.glsl).toContain('oculus(p,')
+    expect(glslPic.glsl).toContain('vec3 root(vec2 p)')
+    expect(glslPic.glsl).not.toMatch(/\b(?:vec[234]f|let|var|fn|select|atan2)\b/)
+    expect(isBalanced(`${LIB_GLSL}\n${glslPic.glsl}`)).toBe(true)
+
+    const inv = inspect({ picture: code })
+    expect(inv.entries.picture?.fault).toBeUndefined()
+    expect(inv.entries.picture?.missing).toEqual([])
+    expect(usage({ picture: code })).toContain(`layer/${name}@1`)
+    const controlKeys = controlsOf(inv).map((c) => c.key)
+    for (const key of Object.keys(layerDefaults[name as (typeof POST_FX_LAYERS)[number]])) {
+      expect(controlKeys).toContain(key)
+    }
+  })
+
+  it('compiles nested chains of all 5 post-FX layers with reactive signals in both WGSL and GLSL', () => {
+    const code = `(vignette
+      (grade
+        (bloom
+          (aberration
+            (strobe (stack (shade 0.05) (oculus) (rings :glow (+ 0.4 kick))) :amount (* 0.3 drop) :rate 12)
+            :amount (+ 0.01 (* 0.03 kick)) :angle (* 0.5 time))
+          :amount (+ 0.4 (* 0.6 level)) :threshold 0.55 :radius 0.035)
+        :contrast 1.15 :saturation 1.25 :lift 0.02 :gamma 1.05 :gain 1.1)
+      :amount 0.55 :softness 0.6)`
+
+    const ast = parse(code)
+    const wgslPic = compilePicture(ast, EMPTY_SCAPE, [], [])
+    const glslPic = compilePictureGlsl(ast, EMPTY_SCAPE, [], [])
+
+    for (const marker of ['fxStrobe(', 'rTap.r', 'bloomExtract(', 'fxGrade(', 'fxVignette(']) {
+      expect(wgslPic.wgsl).toContain(marker)
+      expect(glslPic.glsl).toContain(marker)
+    }
+    expect(isBalanced(`${LIB_WGSL}\n${wgslPic.wgsl}\n${POST_WGSL}`)).toBe(true)
+    expect(isBalanced(`${LIB_GLSL}\n${glslPic.glsl}`)).toBe(true)
+    expect(glslPic.glsl).not.toMatch(/\b(?:vec[234]f|let|var|fn|select|atan2)\b/)
+
+    const used = usage({ picture: code })
+    for (const name of POST_FX_LAYERS) {
+      expect(used).toContain(`layer/${name}@1`)
+    }
+  })
+
+  it('degrades optional unsupported post-FX layers cleanly via passthrough-child in both WGSL and GLSL', () => {
+    for (const name of POST_FX_LAYERS) {
+      const ast = parse(`(${name} (mosaic))`)
+      const options = { optionalUnsupported: new Set([`layer/${name}@1`]) }
+      const wgslPic = compilePicture(ast, EMPTY_SCAPE, [], [], options)
+      const glslPic = compilePictureGlsl(ast, EMPTY_SCAPE, [], [], options)
+      expect(wgslPic.degraded).toEqual([`layer/${name}@1`])
+      expect(glslPic.degraded).toEqual([`layer/${name}@1`])
+      expect(wgslPic.wgsl).toContain('mosaic(p,')
+      expect(glslPic.glsl).toContain('mosaic(p,')
+    }
+  })
+
+  it.each(POST_FX_LAYERS)('rejects missing child layer, extra positional args, and unknown :options on %s', (name) => {
+    expect(() => compilePicture(parse(`(${name})`), EMPTY_SCAPE, [], [])).toThrow(LispError)
+    expect(() => compilePicture(parse(`(${name} (oculus) (garden))`), EMPTY_SCAPE, [], [])).toThrow(LispError)
+    expect(() => compilePicture(parse(`(${name} (oculus) :bogus 1)`), EMPTY_SCAPE, [], [])).toThrow(
+      `"${name}" has no ":bogus"`,
+    )
+  })
+})

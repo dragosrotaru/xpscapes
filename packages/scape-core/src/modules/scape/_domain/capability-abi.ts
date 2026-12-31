@@ -19,7 +19,7 @@ export const CAPABILITY_CONTRACT_ID_RE = /^cap1:[0-9a-f]{64}$/
 
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/
 
-export const CAPABILITY_DOMAINS = ['voice', 'layer', 'media', 'lang', 'io'] as const
+export const CAPABILITY_DOMAINS = ['voice', 'layer', 'sig', 'media', 'lang', 'io'] as const
 export type CapabilityDomain = (typeof CAPABILITY_DOMAINS)[number]
 
 export const CAPABILITY_PROFILES = ['full', 'audio-only', 'headless', 'hardware'] as const

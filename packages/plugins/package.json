@@ -7,6 +7,7 @@
   "exports": {
     ".": "./index.ts",
     "./rings": "./rings.ts",
+    "./signals": "./signals/index.ts",
     "./synthesis": "./synthesis/index.ts",
     "./synthesis/patch": "./synthesis/patch.ts",
     "./dmx": "./dmx/index.ts"

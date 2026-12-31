@@ -1372,3 +1372,45 @@ fn gridLayer(p: vec2f, scale: f32, tilt: f32, speed: f32, glow: f32, width: f32)
   let alpha = clamp(max(gridLine * distFade, lineHalo * distFade * 0.65) + horizonBand * 0.55 + 0.16 * floorGlaze, 0.0, 1.0);
   return vec4f(col, alpha);
 }
+
+// ---------------------------------------------------------------- Post-FX helpers
+// Composable per-layer post-FX primitives (layer/bloom@1, layer/aberration@1, layer/vignette@1, layer/grade@1, layer/strobe@1).
+
+fn bloomExtract(c: vec3f, threshold: f32) -> vec3f {
+  let luma = dot(c, vec3f(0.2126, 0.7152, 0.0722));
+  let thr = max(threshold, 0.0);
+  let knee = max(thr * 0.25, 0.05);
+  let contrib = smoothstep(max(thr - knee, 0.0), thr + knee, luma);
+  return c * contrib;
+}
+
+fn fxVignette(c: vec4f, p: vec2f, amount: f32, softness: f32) -> vec4f {
+  let amt = clamp(amount, 0.0, 1.0);
+  let soft = clamp(softness, 0.05, 2.0);
+  let dist = length(p);
+  let inner = max(1.0 - soft * 0.85, 0.0);
+  let outer = inner + soft * 1.35 + 0.05;
+  let mask = 1.0 - amt * smoothstep(inner, outer, dist);
+  return vec4f(c.rgb * mask, c.a);
+}
+
+fn fxGrade(c: vec4f, contrast: f32, saturation: f32, lift: f32, gamma: f32, gain: f32) -> vec4f {
+  let invA = 1.0 / max(c.a, 1.0e-4);
+  var col = select(vec3f(0.0), c.rgb * invA, c.a > 1.0e-4);
+  col = max(col * max(gain, 0.0) + vec3f(lift), vec3f(0.0));
+  let gPow = 1.0 / max(gamma, 0.05);
+  col = pow(col, vec3f(gPow));
+  col = max((col - vec3f(0.5)) * max(contrast, 0.0) + vec3f(0.5), vec3f(0.0));
+  let luma = dot(col, vec3f(0.2126, 0.7152, 0.0722));
+  col = max(mix(vec3f(luma), col, max(saturation, 0.0)), vec3f(0.0));
+  return vec4f(col * c.a, c.a);
+}
+
+fn fxStrobe(c: vec4f, amount: f32, rate: f32) -> vec4f {
+  let amt = clamp(amount, 0.0, 1.0);
+  let hz = max(rate, 0.0);
+  let pulse = step(0.5, fract(u.res_time.w * hz));
+  let flashCol = u.col3.rgb * 1.25 * c.a;
+  let outRgb = mix(c.rgb, max(c.rgb, flashCol), amt * pulse);
+  return vec4f(outRgb, c.a);
+}

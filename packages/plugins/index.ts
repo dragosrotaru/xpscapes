@@ -14,3 +14,5 @@ const ringsLayer = {
 }
 
 export const { VOICES, LAYERS } = registerPlugins({ voices }, { layers }, ringsLayer)
+
+export * from './signals/index.ts'

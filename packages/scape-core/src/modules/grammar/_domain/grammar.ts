@@ -84,9 +84,14 @@ function numbers(defs: Definitions, words: ReturnType<typeof vocabulary>, pixel:
 function picture(defs: Definitions, n: Rule): Rule {
   const anyOf: Rule[] = []
   for (const name of Object.keys(LAYERS).toSorted()) {
-    const { defaults, amount } = LAYERS[name]!
+    const { defaults, amount, fallback } = LAYERS[name]!
     // Layers with mandatory media, string literal, or child layers need a different input grammar.
-    if ((!defaults && amount === undefined) || ['image', 'video', 'model', 'text'].includes(name)) continue
+    if (
+      (!defaults && amount === undefined) ||
+      fallback?.mode === 'passthrough-child' ||
+      ['image', 'video', 'model', 'text'].includes(name)
+    )
+      continue
     const fields: Definitions = { layer: { enum: [name] } }
     if (amount !== undefined) fields.amount = n
     if (defaults) fields.options = record(describe(defaults, () => n))

@@ -182,7 +182,7 @@ function layerRange(title: string, key: string, value: number): [number, number]
   if (['panels', 'tiles', 'seed'].includes(key)) {
     min = 1
     max = 100
-  } else if (['turn', 'tilt', 'roll', 'spin', 'rotate', 'twist'].includes(key) || title === 'rotate') {
+  } else if (['turn', 'tilt', 'roll', 'spin', 'rotate', 'twist', 'angle'].includes(key) || title === 'rotate') {
     min = -6.284
     max = 6.284
   } else if (['along', 'out', 'forward'].includes(key)) {
@@ -209,6 +209,30 @@ function layerRange(title: string, key: string, value: number): [number, number]
   } else if (title === 'text' && key === 'size') {
     min = 0.02
     max = 1
+  } else if (title === 'bloom' && key === 'radius') {
+    min = 0
+    max = 0.5
+  } else if (title === 'bloom' && (key === 'amount' || key === 'threshold')) {
+    min = 0
+    max = 2
+  } else if (title === 'aberration' && key === 'amount') {
+    min = 0
+    max = 0.25
+  } else if (title === 'vignette' && key === 'softness') {
+    min = 0.05
+    max = 2
+  } else if (title === 'grade' && key === 'lift') {
+    min = -1
+    max = 1
+  } else if (title === 'grade' && key === 'gamma') {
+    min = 0.1
+    max = 4
+  } else if (title === 'grade' && (key === 'contrast' || key === 'saturation' || key === 'gain')) {
+    min = 0
+    max = 4
+  } else if (title === 'strobe' && key === 'rate') {
+    min = 0
+    max = 30
   } else if (['glow', 'heat', 'peaks', 'swell', 'speed'].includes(key) || title === 'bright') max = 4
   return [Math.min(min, value), Math.max(max, value)]
 }

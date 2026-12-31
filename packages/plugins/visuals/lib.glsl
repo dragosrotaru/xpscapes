@@ -1404,3 +1404,45 @@ vec4 gridLayer(vec2 p, float scale, float tilt, float speed, float glow, float w
   float alpha = clamp(max(gridLine * distFade, lineHalo * distFade * 0.65) + horizonBand * 0.55 + 0.16 * floorGlaze, 0.0, 1.0);
   return vec4(col, alpha);
 }
+
+// ---------------------------------------------------------------- Post-FX helpers
+// Composable per-layer post-FX primitives (layer/bloom@1, layer/aberration@1, layer/vignette@1, layer/grade@1, layer/strobe@1).
+
+vec3 bloomExtract(vec3 c, float threshold) {
+  float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  float thr = max(threshold, 0.0);
+  float knee = max(thr * 0.25, 0.05);
+  float contrib = smoothstep(max(thr - knee, 0.0), thr + knee, luma);
+  return c * contrib;
+}
+
+vec4 fxVignette(vec4 c, vec2 p, float amount, float softness) {
+  float amt = clamp(amount, 0.0, 1.0);
+  float soft = clamp(softness, 0.05, 2.0);
+  float dist = length(p);
+  float inner = max(1.0 - soft * 0.85, 0.0);
+  float outer = inner + soft * 1.35 + 0.05;
+  float mask = 1.0 - amt * smoothstep(inner, outer, dist);
+  return vec4(c.rgb * mask, c.a);
+}
+
+vec4 fxGrade(vec4 c, float contrast, float saturation, float lift, float gamma, float gain) {
+  float invA = 1.0 / max(c.a, 1.0e-4);
+  vec3 col = (c.a > 1.0e-4) ? (c.rgb * invA) : vec3(0.0);
+  col = max(col * max(gain, 0.0) + vec3(lift), vec3(0.0));
+  float gPow = 1.0 / max(gamma, 0.05);
+  col = pow(max(col, vec3(0.0)), vec3(gPow));
+  col = max((col - vec3(0.5)) * max(contrast, 0.0) + vec3(0.5), vec3(0.0));
+  float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+  col = max(mix(vec3(luma), col, max(saturation, 0.0)), vec3(0.0));
+  return vec4(col * c.a, c.a);
+}
+
+vec4 fxStrobe(vec4 c, float amount, float rate) {
+  float amt = clamp(amount, 0.0, 1.0);
+  float hz = max(rate, 0.0);
+  float pulse = step(0.5, fract(u.res_time.w * hz));
+  vec3 flashCol = u.col3.rgb * 1.25 * c.a;
+  vec3 outRgb = mix(c.rgb, max(c.rgb, flashCol), amt * pulse);
+  return vec4(outRgb, c.a);
+}

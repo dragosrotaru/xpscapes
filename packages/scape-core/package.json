@@ -27,6 +27,7 @@
     "./scape/inventory": "./src/modules/scape/_services/inventory.ts",
     "./scape/assets": "./src/modules/scape/_services/assets.ts",
     "./live/history": "./src/modules/live/_domain/history.ts",
+    "./live/signal-bus": "./src/modules/live/_domain/signal-bus.ts",
     "./live/store": "./src/modules/live/_services/store.ts",
     "./package": "./src/modules/package/_domain/package.ts",
     "./proof": "./src/modules/package/_domain/proof.ts",

@@ -629,6 +629,11 @@ describe('compilePictureGlsl — full OPS, SIGNALS, PLACES, CONSTANTS, and LAYER
       pixel: '(pixel 32 (garden))',
       move: '(move 0.1 -0.2 (image assets/warrior))',
       mirror: '(mirror (ribbons))',
+      bloom: '(bloom (oculus) :amount (+ 0.4 look/glow) :threshold 0.55 :radius 0.03)',
+      aberration: '(aberration (mosaic) :amount (+ 0.01 (* 0.02 kick)) :angle (* 0.5 time))',
+      vignette: '(vignette (caldarium) :amount 0.6 :softness 0.5)',
+      grade: '(grade (garden) :contrast 1.15 :saturation 1.2 :lift 0.02 :gamma 1.05 :gain 1.1)',
+      strobe: '(strobe (ribbons) :amount (* 0.5 kick) :rate 10)',
       rings: '(rings :speed 0.5 :glow look/glow)',
     }
 

@@ -54,6 +54,11 @@ export const layerDefaults = {
   stars: { density: 1.0, speed: 0.4, twinkle: 0.6, warp: 0.0, seed: 0 },
   ribbons: { count: 5, amp: 0.35, freq: 2.2, speed: 0.7, width: 0.025, glow: 0.8 },
   grid: { scale: 6.0, tilt: 0.65, speed: 0.5, glow: 0.8, width: 0.03 },
+  bloom: { amount: 0.5, threshold: 0.6, radius: 0.03 },
+  aberration: { amount: 0.02, angle: 0 },
+  vignette: { amount: 0.6, softness: 0.5 },
+  grade: { contrast: 1, saturation: 1, lift: 0, gamma: 1, gain: 1 },
+  strobe: { amount: 0.8, rate: 8 },
 } satisfies Record<string, Record<string, Ast>>
 
 /** Optional positional amounts accepted by the picture compiler. */
