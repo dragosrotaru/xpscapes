@@ -566,6 +566,16 @@ input::file-selector-button {
 .row .text-link {
   margin: 1.25rem 0 0;
 }
+.row p .text-link {
+  display: inline;
+  margin: 0;
+  text-decoration: underline;
+  text-decoration-color: rgba(193, 255, 0, 0.35);
+  text-underline-offset: 0.2em;
+}
+.row p .text-link:hover {
+  text-decoration-color: currentColor;
+}
 .row details,
 .log-check {
   margin-top: 1.6rem;

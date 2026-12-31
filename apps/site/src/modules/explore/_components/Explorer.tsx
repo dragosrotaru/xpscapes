@@ -27,6 +27,14 @@ type OfficialVerification =
   | { state: 'verified'; data: NodeStatusData }
   | { state: 'offline'; error: string }
 
+function isSystemRepo(repo: Catalog['repos'][number]): boolean {
+  return (
+    repo.name === 'registry-xpscapes' ||
+    repo.name === 'software-xpscapes-cli' ||
+    repo.branches.some((b) => b.project.startsWith('registry:') || b.project.startsWith('software:'))
+  )
+}
+
 function Field({ label, value }: { label: string; value?: string }) {
   if (!value) return null
   return (
@@ -329,137 +337,168 @@ export default function Explorer({ open, inspect, recovery }: Props) {
             </button>
           </div>
 
-          {catalog.repos.length === 0 ? (
-            <p className={styles.emptyNotice}>This node lists no repositories yet.</p>
-          ) : (
-            <p className={styles.catalogHint}>
-              Pick any release below to play it right away or inspect its files locally.
-            </p>
-          )}
+          {(() => {
+            const playableRepos = catalog.repos.filter((repo) => !isSystemRepo(repo))
+            const systemRepos = catalog.repos.filter(isSystemRepo)
+            const renderRepo = (repo: Catalog['repos'][number], openByDefault: boolean, isSystem: boolean) => (
+              <details className={styles.repo} key={repo.name} open={openByDefault}>
+                <summary>
+                  <strong>
+                    <bdi>{repo.title ?? repo.name}</bdi>
+                  </strong>
+                  <span>
+                    {isSystem ? 'Official XP Scapes · ' : ''}
+                    {repo.releases.length} {repo.releases.length === 1 ? 'release' : 'releases'}
+                  </span>
+                </summary>
 
-          {catalog.repos.map((repo, index) => (
-            <details className={styles.repo} key={repo.name} open={index === 0}>
-              <summary>
-                <strong>
-                  <bdi>{repo.title ?? repo.name}</bdi>
-                </strong>
-                <span>
-                  {repo.releases.length} {repo.releases.length === 1 ? 'release' : 'releases'}
-                </span>
-              </summary>
-
-              {repo.branches.map((branch) => (
-                <div key={branch.branch} className={styles.branchGroup}>
-                  {branch.releases.length === 0 ? (
-                    <p className={styles.emptyBranch}>No releases on branch {branch.branch} yet.</p>
-                  ) : (
-                    branch.releases.map((release) => (
-                      <div key={release.id} className={styles.releaseCard}>
-                        <div className={styles.releaseHead}>
-                          <div>
-                            <h3 className={styles.releaseTitle}>
-                              <bdi>{release.title ?? release.project}</bdi>
-                            </h3>
-                            <p className={styles.releaseMeta}>
-                              <code>
-                                <bdi>{release.branch}</bdi>
-                              </code>{' '}
-                              · Release #{release.sequence}
-                              {release.publishedAt ? ` · ${release.publishedAt}` : ''}
-                              {release.id === repo.latestReleaseId && release.manifest === repo.latestManifest
-                                ? ' · Latest'
-                                : ''}
+                {repo.branches.map((branch) => (
+                  <div key={branch.branch} className={styles.branchGroup}>
+                    {branch.releases.length === 0 ? (
+                      <p className={styles.emptyBranch}>No releases on branch {branch.branch} yet.</p>
+                    ) : (
+                      branch.releases.map((release) => (
+                        <div key={release.id} className={styles.releaseCard}>
+                          <div className={styles.releaseHead}>
+                            <div>
+                              <h3 className={styles.releaseTitle}>
+                                <bdi>{release.title ?? release.project}</bdi>
+                              </h3>
+                              <p className={styles.releaseMeta}>
+                                <code>
+                                  <bdi>{release.branch}</bdi>
+                                </code>{' '}
+                                · Release #{release.sequence}
+                                {release.publishedAt ? ` · ${release.publishedAt}` : ''}
+                                {release.id === repo.latestReleaseId && release.manifest === repo.latestManifest
+                                  ? ' · Latest'
+                                  : ''}
+                              </p>
+                            </div>
+                            <div className={styles.controls}>
+                              {!partTarget && pending === release ? (
+                                <>
+                                  <p role="status">Loading…</p>
+                                  <button type="button" className={styles.secondaryBtn} onClick={cancel}>
+                                    Cancel
+                                  </button>
+                                </>
+                              ) : (
+                                <>
+                                  {!isSystem && (
+                                    <button
+                                      disabled={!!pending}
+                                      type="button"
+                                      onClick={() => void loadRelease(release)}
+                                    >
+                                      Open in player <span aria-hidden="true">→</span>
+                                    </button>
+                                  )}
+                                  <button
+                                    disabled={!!pending}
+                                    type="button"
+                                    className={isSystem ? undefined : styles.secondaryBtn}
+                                    onClick={() => void loadRelease(release, inspect)}
+                                  >
+                                    Inspect files
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                          {!partTarget && error?.target === release && (
+                            <p className={styles.error} role="alert">
+                              {error.message}
                             </p>
-                          </div>
-                          <div className={styles.controls}>
-                            {!partTarget && pending === release ? (
-                              <>
-                                <p role="status">Loading Scape…</p>
-                                <button type="button" className={styles.secondaryBtn} onClick={cancel}>
-                                  Cancel
-                                </button>
-                              </>
-                            ) : (
-                              <>
-                                <button disabled={!!pending} type="button" onClick={() => void loadRelease(release)}>
-                                  Open in player <span aria-hidden="true">→</span>
-                                </button>
-                                <button
-                                  disabled={!!pending}
-                                  type="button"
-                                  className={styles.secondaryBtn}
-                                  onClick={() => void loadRelease(release, inspect)}
-                                >
-                                  Inspect files
-                                </button>
-                              </>
-                            )}
-                          </div>
+                          )}
+                          <details className={styles.techDetails}>
+                            <summary>
+                              <strong>Technical release details</strong>
+                              <span>IDs &amp; signatures</span>
+                            </summary>
+                            <dl>
+                              <Field label="Project" value={release.project} />
+                              <Field label="Published" value={release.publishedAt} />
+                              <Field label="Release" value={release.id} />
+                              <Field label="Manifest" value={release.manifest} />
+                              <Field label="Commit" value={release.commit} />
+                              <Field label="Policy listed by the server" value={release.policy} />
+                              {release.previewUrl && (
+                                <>
+                                  <dt>Key records</dt>
+                                  <dd>
+                                    <a href={release.previewUrl} target="_blank" rel="noopener noreferrer">
+                                      Node preview <span aria-hidden="true">↗</span>
+                                    </a>
+                                    <p>
+                                      The node supplies this preview. Use your own trusted records for verification.
+                                    </p>
+                                  </dd>
+                                </>
+                              )}
+                            </dl>
+                          </details>
                         </div>
-                        {!partTarget && error?.target === release && (
-                          <p className={styles.error} role="alert">
-                            {error.message}
-                          </p>
-                        )}
-                        <details className={styles.techDetails}>
-                          <summary>
-                            <strong>Technical release details</strong>
-                            <span>IDs &amp; signatures</span>
-                          </summary>
-                          <dl>
-                            <Field label="Project" value={release.project} />
-                            <Field label="Published" value={release.publishedAt} />
-                            <Field label="Release" value={release.id} />
-                            <Field label="Manifest" value={release.manifest} />
-                            <Field label="Commit" value={release.commit} />
-                            <Field label="Policy listed by the server" value={release.policy} />
-                            {release.previewUrl && (
-                              <>
-                                <dt>Key records</dt>
-                                <dd>
-                                  <a href={release.previewUrl} target="_blank" rel="noopener noreferrer">
-                                    Node preview <span aria-hidden="true">↗</span>
-                                  </a>
-                                  <p>The node supplies this preview. Use your own trusted records for verification.</p>
-                                </dd>
-                              </>
-                            )}
-                          </dl>
-                        </details>
-                      </div>
-                    ))
-                  )}
+                      ))
+                    )}
 
+                    <details className={styles.techDetails}>
+                      <summary>
+                        <strong>Ownership history &amp; branch policy ({branch.branch})</strong>
+                        <span>{branch.isPrimary ? 'Primary branch' : 'Branch'}</span>
+                      </summary>
+                      <dl>
+                        <Field label="Project" value={branch.project} />
+                        <Field label="Release branch" value={branch.releaseBranch} />
+                        <Field label="Listed policy" value={branch.policyId} />
+                      </dl>
+                      <Ownership origin={catalog.origin} repo={repo.name} branch={branch} />
+                    </details>
+                  </div>
+                ))}
+
+                <details className={styles.techDetails}>
+                  <summary>
+                    <strong>Repository details &amp; Git links</strong>
+                    <span>Source</span>
+                  </summary>
+                  <dl>
+                    <Source label="Git" url={repo.gitUrl} />
+                    <Source label="Mirror" url={repo.mirrorUrl} />
+                    <Field label="Listed owner" value={repo.owner} />
+                    <Field label="Head" value={repo.head} />
+                    <Field label="Updated" value={repo.updatedAt} />
+                  </dl>
+                </details>
+              </details>
+            )
+            return (
+              <>
+                {playableRepos.length === 0 ? (
+                  <p className={styles.emptyNotice}>
+                    No creative Scapes are published on this node yet. Try the interactive Iris demo above, or publish
+                    your first Scape from the Companion App.
+                  </p>
+                ) : (
+                  <>
+                    <p className={styles.catalogHint}>Pick a Scape to play it right away or inspect its files.</p>
+                    {playableRepos.map((repo, index) => renderRepo(repo, index === 0, false))}
+                  </>
+                )}
+                {systemRepos.length > 0 && (
                   <details className={styles.techDetails}>
                     <summary>
-                      <strong>Ownership history &amp; branch policy ({branch.branch})</strong>
-                      <span>{branch.isPrimary ? 'Primary branch' : 'Branch'}</span>
+                      <strong>System &amp; protocol releases</strong>
+                      <span>
+                        {systemRepos.length} official {systemRepos.length === 1 ? 'package' : 'packages'}
+                      </span>
                     </summary>
-                    <dl>
-                      <Field label="Project" value={branch.project} />
-                      <Field label="Release branch" value={branch.releaseBranch} />
-                      <Field label="Listed policy" value={branch.policyId} />
-                    </dl>
-                    <Ownership origin={catalog.origin} repo={repo.name} branch={branch} />
+                    {systemRepos.map((repo) => renderRepo(repo, false, true))}
                   </details>
-                </div>
-              ))}
-
-              <details className={styles.techDetails}>
-                <summary>
-                  <strong>Repository details &amp; Git links</strong>
-                  <span>Source</span>
-                </summary>
-                <dl>
-                  <Source label="Git" url={repo.gitUrl} />
-                  <Source label="Mirror" url={repo.mirrorUrl} />
-                  <Field label="Listed owner" value={repo.owner} />
-                  <Field label="Head" value={repo.head} />
-                  <Field label="Updated" value={repo.updatedAt} />
-                </dl>
-              </details>
-            </details>
-          ))}
+                )}
+              </>
+            )
+          })()}
 
           <div className={styles.advancedTools}>
             <NodePanel
