@@ -11,7 +11,7 @@ export default function Identity() {
       </p>
       <h1>Your creative identity — owned by you.</h1>
       <p className="lead">
-        No accounts, no passwords, no company holding your keys. Sign your Scapes so friends and players know they’re
+        No accounts, no passwords, no company holding your keys. Sign your Scapes so friends and guests know they’re
         really yours.
       </p>
 
