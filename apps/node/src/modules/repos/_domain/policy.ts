@@ -1,7 +1,15 @@
 import { keyLine, signerAt, type LogState } from '@xpscapes/protocol/keylog'
 import { readOwnerPolicy } from '@xpscapes/protocol/policy'
 import { decodeRecord, recordId } from '@xpscapes/protocol/record'
-import type { OwnerPolicy } from '@xpscapes/protocol/release'
+import {
+  firstSteps,
+  MAX_RELEASE_BYTES,
+  MAX_RELEASE_SIGNATURES,
+  verifyRelease,
+  type OwnerPolicy,
+  type Release,
+  type ReleaseSignature,
+} from '@xpscapes/protocol/release'
 import { readerOf, roleNameText, type RootRef } from '@xpscapes/protocol/scope'
 import { readPublicKey, verifySignature, XPSCAPES_APPLICATION } from '@xpscapes/protocol/sshsig'
 import { normalizeNodeOrigin } from '../../../lib/config.ts'
@@ -52,6 +60,29 @@ export type RepoCreateProof = {
     readonly keylog: string
     readonly signature: string
   }
+}
+
+export type ReleaseRepoCreateProof = {
+  readonly kind: 'release-v1'
+  readonly name: string
+  readonly owner: string
+  readonly branch: string
+  readonly project: string
+  readonly releaseBranch: string
+  readonly objectFormat?: GitObjectFormat
+  readonly policy?: OwnerPolicy
+  readonly proof: {
+    readonly bytes: string
+    readonly signatures: readonly ReleaseSignature[]
+  }
+}
+
+export type RepoCreationProof = RepoCreateProof | ReleaseRepoCreateProof
+
+export function isReleaseRepoCreateProof(input: unknown): input is ReleaseRepoCreateProof {
+  return Boolean(
+    input && typeof input === 'object' && !Array.isArray(input) && (input as { kind?: unknown }).kind === 'release-v1',
+  )
 }
 
 export type RepoCreateRecord = {
@@ -113,7 +144,7 @@ export type StoredRepoMeta = {
   readonly policy?: OwnerPolicy
   readonly root?: RootRef
   readonly createdAt: string
-  readonly creationProof: RepoCreateProof
+  readonly creationProof: RepoCreationProof
   readonly branches?: readonly StoredBranchSpec[]
 }
 
@@ -373,6 +404,167 @@ export async function verifyRepoCreateProof(
         signature: parsed.signer.signature,
       },
     },
+  }
+}
+
+/**
+ * Cryptographically verifies a release-authorized repository creation proof (`kind: "release-v1"`).
+ * Reuses the owner's already-signed release proof (hardware UP+UV + any required post-quantum suite)
+ * so publishing a brand-new Scape never forces a redundant second YubiKey signature.
+ */
+export async function verifyReleaseRepoCreateProof(
+  rawProof: unknown,
+  options: {
+    verifyOwner: (person: string) => Promise<{ state: LogState } | null>
+    requireHardware?: boolean
+  },
+): Promise<{
+  record: {
+    readonly name: string
+    readonly owner: string
+    readonly branch: string
+    readonly project: string
+    readonly releaseBranch: string
+    readonly objectFormat?: GitObjectFormat
+    readonly policy?: OwnerPolicy
+  }
+  proof: ReleaseRepoCreateProof
+}> {
+  if (!isReleaseRepoCreateProof(rawProof)) {
+    throw new HttpError(400, 'Expected release-v1 repository creation proof.')
+  }
+  const obj = rawProof as Record<string, unknown>
+  const name = validateRepoName(typeof obj.name === 'string' ? obj.name : '')
+  if (typeof obj.owner !== 'string' || !PERSON_ID_RE.test(obj.owner)) {
+    throw new HttpError(400, 'Invalid owner identity in release-v1 repository creation proof.')
+  }
+  const owner = obj.owner
+  const branch = validateGitBranchName(typeof obj.branch === 'string' ? obj.branch : '')
+  if (typeof obj.project !== 'string' || !obj.project) {
+    throw new HttpError(400, 'Missing project in release-v1 repository creation proof.')
+  }
+  const project = obj.project
+  if (typeof obj.releaseBranch !== 'string' || !obj.releaseBranch) {
+    throw new HttpError(400, 'Missing releaseBranch in release-v1 repository creation proof.')
+  }
+  const releaseBranch = obj.releaseBranch
+  const objectFormat = obj.objectFormat !== undefined ? validateObjectFormat(obj.objectFormat) : undefined
+
+  const rawWire = obj.proof as Record<string, unknown> | undefined
+  if (
+    !rawWire ||
+    typeof rawWire !== 'object' ||
+    Array.isArray(rawWire) ||
+    typeof rawWire.bytes !== 'string' ||
+    !Array.isArray(rawWire.signatures) ||
+    rawWire.signatures.length === 0 ||
+    rawWire.signatures.length > MAX_RELEASE_SIGNATURES
+  ) {
+    throw new HttpError(400, 'Invalid proof inside release-v1 repository creation proof.')
+  }
+  const recordBytes = decodeBase64Strict(rawWire.bytes, MAX_RELEASE_BYTES)
+  if (recordBytes.byteLength === 0 || recordBytes.byteLength > MAX_RELEASE_BYTES) {
+    throw new HttpError(400, 'Invalid proof.bytes size in release-v1 repository creation proof.')
+  }
+  const signatures: ReleaseSignature[] = []
+  for (const rawSig of rawWire.signatures) {
+    if (!rawSig || typeof rawSig !== 'object' || Array.isArray(rawSig)) {
+      throw new HttpError(400, 'Invalid signature entry in release-v1 creation proof.')
+    }
+    const s = rawSig as Record<string, unknown>
+    if (typeof s.person !== 'string' || typeof s.key !== 'string' || typeof s.signature !== 'string') {
+      throw new HttpError(400, 'Signature entry must have person, key, and signature strings.')
+    }
+    signatures.push({
+      person: s.person,
+      key: s.key,
+      signature: s.signature,
+    })
+  }
+
+  let decoded: unknown
+  try {
+    decoded = decodeRecord(recordBytes)
+  } catch (error) {
+    throw new HttpError(400, `Malformed release record: ${error instanceof Error ? error.message : String(error)}`)
+  }
+  if (!decoded || typeof decoded !== 'object' || (decoded as { kind?: unknown }).kind !== 'release') {
+    throw new HttpError(400, 'Creation proof bytes must be a release record.')
+  }
+  const claim = decoded as Release
+  if (claim.project !== project || claim.branch !== releaseBranch) {
+    throw new HttpError(400, 'Release record project/branch does not match repository creation metadata.')
+  }
+  if (objectFormat !== undefined && claim.commit.algorithm !== objectFormat) {
+    throw new HttpError(400, 'Release commit algorithm does not match objectFormat.')
+  }
+
+  const projectKind = readerOf(project)
+  if (projectKind === 'bad') throw new HttpError(400, roleNameText(project))
+  if (projectKind === 'scope') {
+    throw new HttpError(400, 'Scoped role repositories must use signed repo-create records.')
+  }
+
+  const policy = await parseAndVerifyPolicy(obj.policy)
+  if (!policy.owners.includes(owner)) {
+    throw new HttpError(403, 'Repository creator must be listed in the owner policy.')
+  }
+
+  const logs = new Map<string, LogState>()
+  for (const person of policy.owners) {
+    const verified = await options.verifyOwner(person)
+    if (!verified) {
+      throw new HttpError(403, `Policy owner ${person} is not registered on this node yet.`)
+    }
+    logs.set(person, verified.state)
+  }
+
+  const checked = await verifyRelease(recordBytes, signatures, {
+    logs,
+    steps: firstSteps(policy),
+    expected: { project, branch: releaseBranch },
+  })
+  if (checked.status !== 'verified') {
+    throw new HttpError(
+      403,
+      `Release-authorized repository creation failed (${checked.status}): ${checked.reason ?? 'invalid proof'}`,
+    )
+  }
+
+  if (options.requireHardware !== false) {
+    const ownerState = logs.get(owner)!
+    const hasHuman = signatures.some((sig) => {
+      if (sig.person !== owner) return false
+      try {
+        const line = keyLine(sig.key)
+        assertHumanHardwareDevice(ownerState, ownerState.head, line)
+        return true
+      } catch {
+        return false
+      }
+    })
+    if (!hasHuman) {
+      throw new HttpError(
+        403,
+        'Release-authorized repository creation requires a hardware-key signature from the owner.',
+      )
+    }
+  }
+
+  const normalizedProof: ReleaseRepoCreateProof = {
+    kind: 'release-v1',
+    name,
+    owner,
+    branch,
+    project,
+    releaseBranch,
+    ...(objectFormat ? { objectFormat } : {}),
+    policy,
+    proof: { bytes: rawWire.bytes, signatures },
+  }
+  return {
+    record: { name, owner, branch, project, releaseBranch, ...(objectFormat ? { objectFormat } : {}), policy },
+    proof: normalizedProof,
   }
 }
 

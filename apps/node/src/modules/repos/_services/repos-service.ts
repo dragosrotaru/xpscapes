@@ -20,8 +20,10 @@ import {
   parseRawRepoCreateProof,
   ROLE_REPO_OWNER_ERROR,
   validateRepoName,
+  verifyReleaseRepoCreateProof,
   verifyRepoBranchProof,
   verifyRepoCreateProof,
+  type GitObjectFormat,
   type RepoBranchTarget,
   type StoredBranchSpec,
   type StoredRepoMeta,
@@ -76,6 +78,10 @@ export class ReposService {
 
   barePath(meta: StoredRepoMeta): string {
     return safeJoin(this.repo.gitDir, meta.repoFile)
+  }
+
+  mirrorPath(meta: StoredRepoMeta): string {
+    return safeJoin(this.repo.mirrorsDir, meta.repoFile)
   }
 
   private collectOwnerIdentities(owners: readonly string[]): StoredIdentity[] {
@@ -255,7 +261,7 @@ export class ReposService {
     return this.withRepoLock(meta.name, async () => {
       // A local branch may have been added while the mirror fetched and checked the peer's evidence.
       const current = this.get(meta.name)
-      if (!current || current.creationProof.recordBytesBase64 !== meta.creationProof.recordBytesBase64)
+      if (!current || JSON.stringify(current.creationProof) !== JSON.stringify(meta.creationProof))
         throw new HttpError(409, `Repository ${meta.name} changed during mirroring.`)
       const targets = allRepoBranches(current)
       assertUnambiguousBranches(targets)
@@ -372,5 +378,85 @@ export class ReposService {
         return meta
       })
     return this.grants ? this.grants.withGuestLock(preDecoded.owner, run) : run()
+  }
+
+  /**
+   * Creates a plain repository authorized directly by a verified release proof (`kind: "release-v1"`),
+   * or returns the existing repository when it already matches the same `(project, branch, releaseBranch, policy)`.
+   */
+  async createFromRelease(
+    input: {
+      name: string
+      owner: string
+      branch: string
+      project: string
+      releaseBranch: string
+      objectFormat?: GitObjectFormat
+      policy?: unknown
+      proof: unknown
+    },
+    now = new Date(),
+  ): Promise<StoredRepoMeta> {
+    const cleanName = validateRepoName(input.name)
+    this.operator?.assertNotTombstoned('repo', cleanName)
+    const run = () =>
+      this.withRepoLock(cleanName, async () => {
+        const { record, proof } = await verifyReleaseRepoCreateProof(
+          {
+            kind: 'release-v1',
+            name: cleanName,
+            owner: input.owner,
+            branch: input.branch,
+            project: input.project,
+            releaseBranch: input.releaseBranch,
+            ...(input.objectFormat ? { objectFormat: input.objectFormat } : {}),
+            policy: input.policy,
+            proof: input.proof,
+          },
+          {
+            verifyOwner: (person) => this.identities.verifyStored(person),
+            requireHardware: this.identities.requireHardware,
+          },
+        )
+        const existing = this.repo.get(cleanName)
+        if (existing) {
+          if (
+            existing.project !== record.project ||
+            existing.branch !== record.branch ||
+            existing.releaseBranch !== record.releaseBranch ||
+            (existing.policy?.id ?? null) !== (record.policy?.id ?? null)
+          ) {
+            throw new HttpError(409, `Repository ${cleanName} already exists with a different project or policy.`)
+          }
+          return existing
+        }
+
+        this.grants?.assertWriteAllowed({ person: record.owner, surface: 'public', addRepos: 1, now })
+        const objectFormat = record.objectFormat ?? DEFAULT_GIT_OBJECT_FORMAT
+        const repoFile = `${record.name}.git`
+        const ownerIdentities = this.collectOwnerIdentities(record.policy!.owners)
+        const signers = formatAllowedSigners(ownerIdentities)
+        createRepository(this.repo.gitDir, repoFile, {
+          owners: { [`refs/heads/${record.branch}`]: [...record.policy!.owners] },
+          signers,
+          mirrors: [this.repo.mirrorsDir],
+          objectFormat,
+        })
+        const meta: StoredRepoMeta = {
+          name: record.name,
+          repoFile,
+          owner: record.owner,
+          branch: record.branch,
+          project: record.project,
+          releaseBranch: record.releaseBranch,
+          objectFormat,
+          policy: record.policy!,
+          createdAt: now.toISOString(),
+          creationProof: proof,
+        }
+        this.repo.save(meta)
+        return meta
+      })
+    return this.grants ? this.grants.withGuestLock(input.owner, run) : run()
   }
 }

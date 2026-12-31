@@ -2,7 +2,10 @@ import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { createWriteStream, readFileSync, renameSync, rmSync } from 'node:fs'
 import type { IncomingMessage } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { verifyRelease } from '@xpscapes/protocol/release'
+import { mirror } from '../../../../service.mjs'
 import { staleCheckpoint } from '@xpscapes/protocol/rotation'
 import {
   checkpointMoves,
@@ -22,7 +25,12 @@ import { decodeBase64Strict, EXACT_UTF8, HttpError } from '../../../lib/http.ts'
 import type { ExpressionsService } from '../../expressions/_services/expressions-service.ts'
 import type { GrantsService } from '../../grants/_services/grants-service.ts'
 import type { IdentitiesService } from '../../identities/_services/identities-service.ts'
-import { DEFAULT_GIT_OBJECT_FORMAT, type StoredRepoMeta } from '../../repos/_domain/policy.ts'
+import {
+  DEFAULT_GIT_OBJECT_FORMAT,
+  validateGitBranchName,
+  validateObjectFormat,
+  type StoredRepoMeta,
+} from '../../repos/_domain/policy.ts'
 import type { ReposService } from '../../repos/_services/repos-service.ts'
 import type { PinnedRoot } from '../../scope/_domain/roots.ts'
 import type { RootsService } from '../../scope/_services/roots-service.ts'
@@ -49,6 +57,14 @@ type UploadTicket = {
   readonly expiresAt: number
 }
 
+type SourceUploadTicket = {
+  readonly repo: string
+  readonly gitBranch: string
+  readonly commit: { readonly algorithm: 'sha1' | 'sha256'; readonly id: string }
+  readonly sourceTree: string
+  readonly expiresAt: number
+}
+
 export class ReleasesService {
   private readonly repo: ReleasesRepo
   private readonly repos: ReposService
@@ -58,7 +74,9 @@ export class ReleasesService {
   private readonly roots?: RootsService
   private readonly scope?: ScopeService
   private readonly maxPackageBytes: number
+  private readonly maxGitPushBytes: number
   private readonly uploadTickets = new Map<string, UploadTicket>()
+  private readonly sourceUploadTickets = new Map<string, SourceUploadTicket>()
   private readonly owners: OwnersService
 
   constructor(options: {
@@ -71,6 +89,7 @@ export class ReleasesService {
     roots?: RootsService
     scope?: ScopeService
     maxPackageBytes: number
+    maxGitPushBytes?: number
   }) {
     this.owners = options.owners
     this.repo = options.repo
@@ -81,6 +100,7 @@ export class ReleasesService {
     this.roots = options.roots
     this.scope = options.scope
     this.maxPackageBytes = options.maxPackageBytes
+    this.maxGitPushBytes = options.maxGitPushBytes ?? options.maxPackageBytes
   }
 
   private current(meta: StoredRepoMeta) {
@@ -427,6 +447,223 @@ export class ReleasesService {
     const expiresAt = now + UPLOAD_TICKET_TTL_MS
     this.uploadTickets.set(upload, { repo: meta.name, manifestHex, expiresAt })
     return { upload, manifest, manifestHex, expiresAt: new Date(expiresAt).toISOString() }
+  }
+
+  /**
+   * Authorizes a release-backed Git source bundle upload (and auto-creates a plain repository when absent),
+   * eliminating redundant `repo-create` and `git push --signed` hardware-key touches.
+   */
+  async createSourceUploadTicket(
+    repoName: string,
+    body: unknown,
+  ): Promise<{
+    alreadyPresent: boolean
+    upload?: string
+    repo: string
+    branch: string
+    commit: string
+    expiresAt?: string
+  }> {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      throw new HttpError(400, 'Expected JSON body { proof, gitBranch?, owner?, policy?, objectFormat? }.')
+    }
+    const obj = body as Record<string, unknown>
+    const parsedProof = parseWireProof(obj.proof)
+    const later = obj.later !== undefined ? parseWireLater(obj.later) : undefined
+    const claim = decodeVerifiedRelease(parsedProof.recordBytes)
+    if (!claim.sourceTree) {
+      throw new HttpError(422, 'The release names no digest of its source tree.')
+    }
+
+    let meta = this.repos.get(repoName)
+    if (!meta) {
+      if (readerOf(claim.project) === 'scope') {
+        throw new HttpError(404, `Repository ${repoName} not found.`)
+      }
+      if (typeof obj.owner !== 'string' || !obj.policy) {
+        throw new HttpError(404, `Repository ${repoName} not found (supply owner and policy to auto-create).`)
+      }
+      const requestedBranch = validateGitBranchName(typeof obj.gitBranch === 'string' ? obj.gitBranch : 'main')
+      const requestedFormat =
+        obj.objectFormat !== undefined ? validateObjectFormat(obj.objectFormat) : claim.commit.algorithm
+      meta = await this.repos.createFromRelease({
+        name: repoName,
+        owner: obj.owner,
+        branch: requestedBranch,
+        project: claim.project,
+        releaseBranch: claim.branch,
+        objectFormat: requestedFormat,
+        policy: obj.policy,
+        proof: obj.proof,
+      })
+    }
+
+    const verified = await this.owners.withRepoLock(meta.name, () =>
+      this.verifyFreshUploadProof(this.current(meta), parsedProof, { later }),
+    )
+    const gitBranch = verified.target.branch
+    this.grants?.assertWriteAllowed({ person: meta.owner, surface: 'public' })
+
+    const bareDir = this.repos.barePath(meta)
+    const branchRef = `refs/heads/${gitBranch}`
+    const already = spawnSync('git', ['-C', bareDir, 'merge-base', '--is-ancestor', claim.commit.id, branchRef], {
+      encoding: 'utf8',
+      timeout: 30_000,
+    })
+    if (already.status === 0) {
+      return { alreadyPresent: true, repo: meta.name, branch: gitBranch, commit: claim.commit.id }
+    }
+
+    const now = Date.now()
+    for (const [k, t] of this.sourceUploadTickets) {
+      if (t.expiresAt <= now) this.sourceUploadTickets.delete(k)
+    }
+    const upload = randomBytes(16).toString('hex')
+    const expiresAt = now + UPLOAD_TICKET_TTL_MS
+    this.sourceUploadTickets.set(upload, {
+      repo: meta.name,
+      gitBranch,
+      commit: claim.commit,
+      sourceTree: claim.sourceTree,
+      expiresAt,
+    })
+    return {
+      alreadyPresent: false,
+      upload,
+      repo: meta.name,
+      branch: gitBranch,
+      commit: claim.commit.id,
+      expiresAt: new Date(expiresAt).toISOString(),
+    }
+  }
+
+  /**
+   * Streams a standard `git bundle` authorized by a short-lived source upload ticket, verifies exact commit SHA,
+   * exact `tree1:` source digest, and fast-forward ancestry, then updates `refs/heads/<branch>` and refreshes the mirror.
+   */
+  async applySourceBundleStream(
+    repoName: string,
+    ticketId: string,
+    req: IncomingMessage,
+  ): Promise<{ ok: true; repo: string; branch: string; commit: string }> {
+    const meta = this.repos.get(repoName)
+    if (!meta) throw new HttpError(404, `Repository ${repoName} not found.`)
+    const ticket = this.sourceUploadTickets.get(ticketId)
+    if (!ticket || ticket.expiresAt <= Date.now()) {
+      this.sourceUploadTickets.delete(ticketId)
+      throw new HttpError(403, 'Source upload ticket is missing or expired.')
+    }
+    if (ticket.repo !== meta.name) {
+      throw new HttpError(403, 'Source upload ticket is bound to a different repository.')
+    }
+    this.sourceUploadTickets.delete(ticketId)
+
+    const runApply = async (): Promise<{ ok: true; repo: string; branch: string; commit: string }> => {
+      const allowance = this.grants?.assertWriteAllowed({ person: meta.owner, surface: 'public' })
+      const effectiveMaxBytes = Math.min(this.maxGitPushBytes, allowance?.remainingBytes ?? this.maxGitPushBytes)
+      const tempBundle = join(tmpdir(), `xps-bundle-${process.pid}-${randomBytes(8).toString('hex')}.bundle`)
+      let written = 0
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const out = createWriteStream(tempBundle, { mode: 0o600 })
+          let finished = false
+          const fail = (err: Error) => {
+            if (finished) return
+            finished = true
+            req.unpipe(out)
+            out.destroy()
+            reject(err)
+          }
+          req.on('data', (chunk: Buffer) => {
+            if (finished) return
+            written += chunk.byteLength
+            if (written > effectiveMaxBytes) {
+              req.pause()
+              fail(new HttpError(413, `Git bundle exceeds ${effectiveMaxBytes} byte limit.`))
+            }
+          })
+          req.on('error', fail)
+          out.on('error', fail)
+          out.on('finish', () => {
+            if (finished) return
+            finished = true
+            resolve()
+          })
+          req.pipe(out)
+        })
+
+        return await this.repos.withRepoLock(meta.name, async () => {
+          const current = this.current(meta)
+          const bareDir = this.repos.barePath(current)
+          const stageRef = `refs/xpscapes-staging/${ticketId}`
+          const branchRef = `refs/heads/${ticket.gitBranch}`
+          try {
+            const fetched = spawnSync(
+              'git',
+              ['--git-dir', bareDir, 'fetch', '--no-tags', tempBundle, `+HEAD:${stageRef}`],
+              { encoding: 'utf8', timeout: 120_000 },
+            )
+            if (fetched.status !== 0) {
+              throw new HttpError(400, `Git bundle fetch failed: ${(fetched.stderr || '').trim().slice(0, 200)}`)
+            }
+            const rev = spawnSync('git', ['--git-dir', bareDir, 'rev-parse', '--verify', `${stageRef}^{commit}`], {
+              encoding: 'utf8',
+              timeout: 30_000,
+            })
+            const tip = rev.status === 0 ? rev.stdout.trim() : ''
+            if (tip !== ticket.commit.id) {
+              throw new HttpError(
+                409,
+                `Git bundle HEAD (${tip || 'none'}) does not match signed release commit ${ticket.commit.id}.`,
+              )
+            }
+
+            // Verify canonical tree1 digest BEFORE advancing the branch ref
+            await this.verifySourceTree(current, ticket.commit, ticket.sourceTree)
+
+            // Enforce fast-forward-only if the branch already has a commit
+            const oldRev = spawnSync('git', ['--git-dir', bareDir, 'rev-parse', '--verify', `${branchRef}^{commit}`], {
+              encoding: 'utf8',
+              timeout: 30_000,
+            })
+            if (oldRev.status === 0 && oldRev.stdout.trim()) {
+              const oldTip = oldRev.stdout.trim()
+              if (oldTip !== ticket.commit.id) {
+                const ff = spawnSync(
+                  'git',
+                  ['--git-dir', bareDir, 'merge-base', '--is-ancestor', oldTip, ticket.commit.id],
+                  { encoding: 'utf8', timeout: 30_000 },
+                )
+                if (ff.status !== 0) {
+                  throw new HttpError(
+                    409,
+                    `Non-fast-forward update refused for ${branchRef}: ${oldTip} is not an ancestor of ${ticket.commit.id}.`,
+                  )
+                }
+              }
+            }
+
+            const upd = spawnSync('git', ['--git-dir', bareDir, 'update-ref', branchRef, ticket.commit.id], {
+              encoding: 'utf8',
+              timeout: 30_000,
+            })
+            if (upd.status !== 0) {
+              throw new HttpError(500, `Failed to update ${branchRef}: ${(upd.stderr || '').trim().slice(0, 200)}`)
+            }
+            mirror(bareDir, this.repos.mirrorPath(current))
+            return { ok: true as const, repo: current.name, branch: ticket.gitBranch, commit: ticket.commit.id }
+          } finally {
+            spawnSync('git', ['--git-dir', bareDir, 'update-ref', '-d', stageRef], {
+              encoding: 'utf8',
+              timeout: 15_000,
+            })
+          }
+        })
+      } finally {
+        rmSync(tempBundle, { force: true })
+      }
+    }
+    return this.grants ? this.grants.withGuestLock(meta.owner, runApply) : runApply()
   }
 
   private verifyCommitReachable(

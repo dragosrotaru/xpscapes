@@ -140,6 +140,7 @@ export async function startNode(
     roots: rootsService,
     scope: scopeService,
     maxPackageBytes: config.maxPackageBytes,
+    maxGitPushBytes: config.maxGitPushBytes,
   })
   const vaultService = new VaultService({
     repo: vaultRepo,
@@ -253,6 +254,7 @@ export async function startNode(
           'source-tree',
           'scope-delegation',
           'git-sha256',
+          'release-source-bundle',
         ],
         maxPackageBytes: config.maxPackageBytes,
         maxGitPushBytes: config.maxGitPushBytes,
@@ -566,6 +568,24 @@ export async function startNode(
       const body = await readJsonBody(req, config.maxJsonBytes)
       const ticket = await releasesService.createUploadTicket(repoName, body)
       sendJson(res, 201, ticket)
+      return
+    }
+
+    // Release-authorized Git source bundle tickets & uploads (one-touch atomic publish)
+    const sourceTicketMatch = /^\/api\/v1\/repos\/([^/]+)\/source-tickets$/.exec(pathname)
+    if (req.method === 'POST' && sourceTicketMatch) {
+      const repoName = decodeSegment(sourceTicketMatch[1]!)
+      const body = await readJsonBody(req, config.maxJsonBytes)
+      const ticket = await releasesService.createSourceUploadTicket(repoName, body)
+      sendJson(res, 201, ticket)
+      return
+    }
+    const sourceBundleMatch = /^\/api\/v1\/repos\/([^/]+)\/source-bundle\/([0-9a-f]{32})$/.exec(pathname)
+    if (req.method === 'PUT' && sourceBundleMatch) {
+      const repoName = decodeSegment(sourceBundleMatch[1]!)
+      const ticketId = sourceBundleMatch[2]!
+      const result = await releasesService.applySourceBundleStream(repoName, ticketId, req)
+      sendJson(res, 200, result)
       return
     }
 

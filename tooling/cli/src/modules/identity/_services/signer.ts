@@ -66,13 +66,17 @@ export function findSshKeygen(vars: Vars): string {
 }
 
 /**
- * The environment of `ssh-keygen`. It never reaches an agent that holds keys, and it never asks another
- * program for the PIN: the person types it at the terminal.
+ * The environment of `ssh-keygen`. Hardware keys never reach an agent so the physical token always verifies the
+ * person directly; software keys (such as the post-quantum hybrid key) may optionally use `SSH_AUTH_SOCK` when
+ * loaded in `ssh-agent` to avoid repeated passphrase prompts.
  */
-export function signingVars(vars: Vars): NodeJS.ProcessEnv {
+export function signingVars(vars: Vars, options?: { allowAgent?: boolean }): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {}
+  const blocked = options?.allowAgent
+    ? ['SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE']
+    : ['SSH_AUTH_SOCK', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE']
   for (const [name, value] of Object.entries(vars)) {
-    if (value === undefined || ['SSH_AUTH_SOCK', 'SSH_ASKPASS', 'SSH_ASKPASS_REQUIRE'].includes(name)) continue
+    if (value === undefined || blocked.includes(name)) continue
     out[name] = value
   }
   out.SSH_ASKPASS_REQUIRE = 'never'
@@ -107,6 +111,23 @@ export function sshKeygenSigner(options: { vars: Vars; terminal: boolean; io: Io
       try {
         const message = join(dir, 'message')
         writeFileSync(message, bytes, { flag: 'wx', mode: 0o600 })
+        // For non-hardware keys (e.g. post-quantum hybrid key), try ssh-agent first when SSH_AUTH_SOCK is set
+        // so the person does not re-type the software passphrase on every sign. Hardware keys NEVER use an agent.
+        if (!key.hardware && options.vars.SSH_AUTH_SOCK) {
+          const pubFile = join(dir, 'key.pub')
+          writeFileSync(pubFile, `${key.line}\n`, { flag: 'wx', mode: 0o600 })
+          const agentOk = await new Promise<boolean>((resolve) => {
+            const agentChild = spawn(program!, ['-Y', 'sign', '-U', '-f', pubFile, '-n', namespace, message], {
+              env: signingVars(options.vars, { allowAgent: true }),
+              stdio: ['ignore', 'ignore', 'ignore'],
+            })
+            agentChild.once('error', () => resolve(false))
+            agentChild.once('close', (code) => resolve(code === 0))
+          })
+          if (agentOk) {
+            return oneForm(readFileSync(message + '.sig', 'utf8'))
+          }
+        }
         if (key.hardware) options.io.err(`Sign with ${plain(key.path)}: give the PIN, then touch the key.`)
         const failure = await new Promise<string | undefined>((resolve) => {
           const child = spawn(program!, ['-Y', 'sign', '-f', key.path, '-n', namespace, message], {

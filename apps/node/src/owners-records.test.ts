@@ -240,7 +240,13 @@ describe('Ownership evidence on one release branch', () => {
       store.save({
         ...meta,
         branches: [
-          { ...extra, project: 'elsewhere', policy: meta.policy, proof: meta.creationProof, addedAt: meta.createdAt },
+          {
+            ...extra,
+            project: 'elsewhere',
+            policy: meta.policy,
+            proof: meta.creationProof as never,
+            addedAt: meta.createdAt,
+          },
         ],
       })
       await expect(get()).rejects.toMatchObject({ status: 409 })

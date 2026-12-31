@@ -125,6 +125,19 @@ export function logsLeftOutOf(value: unknown): string[] {
 /** The upload ticket: one use, for one repository and one manifest. */
 export type Ticket = { upload: string; manifest: string; manifestHex: string }
 
+/** Release-authorized Git source bundle upload ticket. */
+export type SourceTicket =
+  | { alreadyPresent: true; repo: string; branch: string; commit: string }
+  | { alreadyPresent: false; upload: string; repo: string; branch: string; commit: string }
+
+export type SourceTicketRequest = {
+  proof: ProofJson
+  gitBranch: string
+  owner?: string
+  policy?: unknown
+  objectFormat?: ObjectFormat
+}
+
 export type CreateRepo = { recordBytesBase64: string; signer: { key: string; keylog: string; signature: string } }
 
 /** Request body for `POST /api/v1/scope/heads`. */
@@ -154,6 +167,8 @@ export type NodeClient = {
   release(name: string, id: string): Promise<Entry | undefined>
   uploadTicket(name: string, proof: ProofJson): Promise<Ticket>
   uploadPackage(name: string, ticket: Ticket, data: Bytes): Promise<{ manifest: string; bytes: number }>
+  sourceTicket(name: string, request: SourceTicketRequest): Promise<SourceTicket>
+  uploadSourceBundle(name: string, upload: string, data: Bytes): Promise<{ commit: string; branch: string }>
   publishRelease(name: string, proof: ProofJson): Promise<{ state: 'created' | 'same'; entry: Entry }>
   /** The changes of owners of a branch and the logs of its path, or nothing when the node holds no such repository or branch. */
   owners(name: string, branch: string): Promise<Owners | undefined>
@@ -611,6 +626,36 @@ export function nodeClient(fetch: typeof globalThis.fetch, address: string): Nod
       return read('the stored package', answer, (body) => {
         if (!isObject(body)) throw Error('It is not an object.')
         return { manifest: text(body, 'manifest', MANIFEST), bytes: count(body, 'bytes') }
+      })
+    },
+
+    async sourceTicket(name, request) {
+      const answer = await call('POST', api(repoPath(name) + '/source-tickets'), { json: request })
+      if (answer.status !== 201) throw new Failure(refusal('The node gives no source upload ticket', answer))
+      return read('a source upload ticket', answer, (body) => {
+        if (!isObject(body)) throw Error('It is not an object.')
+        const alreadyPresent = body.alreadyPresent === true
+        const repo = text(body, 'repo', REPO_NAME)
+        const branch = text(body, 'branch', GIT_BRANCH)
+        const commit = text(body, 'commit')
+        if (alreadyPresent) return { alreadyPresent: true as const, repo, branch, commit }
+        return {
+          alreadyPresent: false as const,
+          upload: text(body, 'upload', TICKET),
+          repo,
+          branch,
+          commit,
+        }
+      })
+    },
+
+    async uploadSourceBundle(name, upload, data) {
+      const path = `${repoPath(name)}/source-bundle/${encodeURIComponent(upload)}`
+      const answer = await call('PUT', api(path), { bytes: data }, UPLOAD_TIMEOUT)
+      if (answer.status !== 200) throw new Failure(refusal('The node does not take the Git source bundle', answer))
+      return read('the stored Git source', answer, (body) => {
+        if (!isObject(body)) throw Error('It is not an object.')
+        return { commit: text(body, 'commit'), branch: text(body, 'branch', GIT_BRANCH) }
       })
     },
 

@@ -18,7 +18,7 @@ import type { IdentitiesRepo, StoredForkedEvidence } from '../_repo/identities-r
 export class IdentitiesService {
   private readonly repo: IdentitiesRepo
   private readonly publication: GuardianPublication
-  private readonly requireHardware: boolean
+  readonly requireHardware: boolean
   private readonly onUpdated?: (person: string) => void | Promise<void>
 
   constructor(options: {

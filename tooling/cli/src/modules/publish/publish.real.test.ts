@@ -29,7 +29,14 @@ type RealNode = {
     port: number
     requireHardware: boolean
     rootsPath?: string
-  }): Promise<{ url: string; origin: string; stop(): Promise<void> }>
+  }): Promise<{
+    url: string
+    origin: string
+    syncAllFromPeer(
+      peerUrl: string,
+    ): Promise<{ results: readonly { repo: string; syncedReleases: number }[]; errors: readonly unknown[] }>
+    stop(): Promise<void>
+  }>
 }
 
 let t: TestEnv
@@ -330,4 +337,82 @@ describe.runIf(existsSync(app))('xpscapes publish against the real node', () => 
       await node.stop()
     }
   }, 120_000)
+
+  it('publishes with zero extra signing prompts during publish and federates release-created repos to a peer mirror', async () => {
+    let signCalls = 0
+    const baseSigner = sshKeygenSigner({ vars: t.env.vars, terminal: false, io: t.io })
+    const countingSigner = {
+      holds: (k: Parameters<typeof baseSigner.holds>[0]) => baseSigner.holds(k),
+      refusal: baseSigner.refusal,
+      async sign(k: Parameters<typeof baseSigner.sign>[0], ns: string, bytes: Uint8Array) {
+        signCalls++
+        return baseSigner.sign(k, ns, bytes)
+      },
+    }
+    const env: Env = {
+      ...t.env,
+      signer: countingSigner,
+      now: () => new Date(),
+      fetch: globalThis.fetch,
+    }
+    const run = async (argv: string[], cwd: string) => {
+      t.io.stdout.length = 0
+      t.io.stderr.length = 0
+      return start(argv, { ...env, cwd })
+    }
+    const out = () => JSON.parse(t.io.stdout.join('\n'))
+    const errors = () => t.io.stderr.join('\n')
+
+    const keys = join(t.dir, 'keys')
+    for (const name of ['device', 'paper'])
+      await exec('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'test', '-f', join(keys, name)])
+    expect(
+      await run(['init', '--software', '--key', join(keys, 'device'), '--recovery', join(keys, 'paper.pub')], t.dir),
+      errors(),
+    ).toBe(0)
+    const { root } = makeScape(t, 'one-touch-scape')
+    expect(await run(['sign', '--json'], root), errors()).toBe(0)
+    const signed = out() as { release: string; package: string; proof: string }
+
+    const { startNode } = (await import(app)) as RealNode
+    const primary = await startNode({
+      dataDir: join(t.dir, 'node-primary'),
+      host: '127.0.0.1',
+      port: 0,
+      requireHardware: false,
+    })
+    const mirrorNode = await startNode({
+      dataDir: join(t.dir, 'node-mirror'),
+      host: '127.0.0.1',
+      port: 0,
+      requireHardware: false,
+    })
+    try {
+      // Reset sign counter right before publish: publish MUST require 0 additional signatures!
+      signCalls = 0
+      expect(
+        await run(['publish', signed.package, '--proof', signed.proof, '--node', primary.url, '--json'], root),
+        errors(),
+      ).toBe(0)
+      expect(signCalls).toBe(0)
+      const pub = out() as { release: string; state: string; repo: string }
+      expect(pub).toMatchObject({ release: signed.release, state: 'created', repo: 'one-touch-scape' })
+
+      // Verify peer mirror independently validates kind:"release-v1" creationProof and syncs the full repo & release!
+      const sync = await mirrorNode.syncAllFromPeer(primary.url)
+      expect(sync.errors).toEqual([])
+      expect(sync.results.some((r) => r.repo === 'one-touch-scape' && r.syncedReleases === 1)).toBe(true)
+
+      const mirroredReleases = await fetch(`${mirrorNode.origin}/api/v1/repos/one-touch-scape/releases`)
+      expect(mirroredReleases.status).toBe(200)
+      const body = (await mirroredReleases.json()) as { releases: { id: string; scapeUrl: string }[] }
+      expect(body.releases.map((r) => r.id)).toEqual([signed.release])
+      const mirroredScape = await fetch(new URL(body.releases[0]!.scapeUrl, mirrorNode.origin))
+      expect(mirroredScape.status).toBe(200)
+      expect(Buffer.from(await mirroredScape.arrayBuffer()).equals(readFileSync(signed.package))).toBe(true)
+    } finally {
+      await mirrorNode.stop()
+      await primary.stop()
+    }
+  }, 60_000)
 })

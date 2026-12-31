@@ -52,7 +52,7 @@ import { readJson, readLimited } from '../shared/_services/files.ts'
 import { report } from '../shared/_services/io.ts'
 import { freshnessProblem, readClaim, type Claim } from './_domain/claim.ts'
 import { GIT_BRANCH, REPO_CREATE_NAMESPACE, repoCreateBytes, repoName } from './_domain/request.ts'
-import { currentBranch, pushSigned, readSource } from './_services/git.ts'
+import { createGitBundle, currentBranch, pushSigned, readSource } from './_services/git.ts'
 import { nodeClient, onNode, plain, type Entry, type NodeClient, type Repo } from './_services/node.ts'
 
 const USAGE = `xpscapes publish <package.scape> --proof <file> [--node <address>] [--no-git] [--dry-run] [--json]
@@ -760,15 +760,46 @@ export const run: Command = async (argv: readonly string[], env: Env) => {
   else {
     // 5. The key logs.
     await step('identities', () => sendIdentities(node, local, found === undefined, env))
-    // 6. The repository, when it is absent.
-    repo = found?.repo ?? (await step('repository', () => makeRepo(node, local, origin, key, source.branch, env)))
-    // 6b. The changes of owners of the path, before the release that names them.
-    await step('owners', () => sendOwners(node, local, env))
-    // 7. The source.
-    if (!noGit) await step('source', () => pushSource(env, local, key, pushUrl, repo.branch, source))
+    const proofJson = proofToJson(local.proof)
+    const useReleaseBundle = !noGit && !local.scoped && checkedNode.capabilities.includes('release-source-bundle')
+    if (useReleaseBundle) {
+      // 6+7 (One-Touch): auto-create repository if absent & push verified Git bundle using the already-signed release proof.
+      if (found) await step('owners', () => sendOwners(node, local, env))
+      const srcTicket = await step('source', () =>
+        node.sourceTicket(local.name, {
+          proof: proofJson,
+          gitBranch: found?.repo.branch ?? source.branch,
+          owner: person,
+          ...(found ? {} : { policy: project.policy }),
+          objectFormat: local.claim.commit.algorithm,
+        }),
+      )
+      if (!found) {
+        env.io.err(`The node made the repository ${local.name} from your signed release proof.`)
+        await step('owners', () => sendOwners(node, local, env))
+      }
+      if (!srcTicket.alreadyPresent) {
+        const bundle = await step('source', () => createGitBundle(local.root, env.vars))
+        await step('source', () => node.uploadSourceBundle(local.name, srcTicket.upload, bundle))
+      }
+      repo =
+        found?.repo ??
+        (await step('repository', async () => {
+          const created = await node.repo(local.name)
+          if (!created) throw new Failure(`The node did not store repository ${local.name}.`)
+          return created
+        }))
+    } else {
+      // Legacy fallback: separate signed repo-create and signed Git push.
+      // 6. The repository, when it is absent.
+      repo = found?.repo ?? (await step('repository', () => makeRepo(node, local, origin, key, source.branch, env)))
+      // 6b. The changes of owners of the path, before the release that names them.
+      await step('owners', () => sendOwners(node, local, env))
+      // 7. The source.
+      if (!noGit) await step('source', () => pushSource(env, local, key, pushUrl, repo.branch, source))
+    }
     // 8. The package and the release.
-    if ((await step('release', () => sendRelease(node, local, proofToJson(local.proof)))) === 'created')
-      state = 'created'
+    if ((await step('release', () => sendRelease(node, local, proofJson))) === 'created') state = 'created'
   }
 
   // 9. Confirm what the node stores, then remember the release.

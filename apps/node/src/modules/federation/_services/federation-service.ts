@@ -34,14 +34,16 @@ import {
   assertUnambiguousBranches,
   DEFAULT_GIT_OBJECT_FORMAT,
   type GitObjectFormat,
+  isReleaseRepoCreateProof,
   type RepoBranchTarget,
+  type RepoCreationProof,
   parseAndVerifyPolicy,
   ROLE_REPO_OWNER_ERROR,
   validateRepoName,
+  verifyReleaseRepoCreateProof,
   verifyRepoBranchProof,
   verifyRepoCreateProof,
   type RepoBranchProof,
-  type RepoCreateProof,
   type StoredBranchSpec,
   type StoredRepoMeta,
 } from '../../repos/_domain/policy.ts'
@@ -136,7 +138,7 @@ type RemoteRepoMeta = {
   root?: RootRef
   scope?: RemoteScopeDisplay
   createdAt?: string
-  creationProof?: RepoCreateProof
+  creationProof?: RepoCreationProof
   branches?: readonly RemoteBranchSpec[]
 }
 
@@ -655,13 +657,18 @@ export class FederationService {
       }
     }
 
-    // 2. Cryptographically verify the owner's signed `xpscapes-repo-create@1` proof and confirm it matches EVERY reported field!
-    const verifiedCreation = await verifyRepoCreateProof(remote.creationProof, {
-      expectedOrigin: null, // Multi-hop mirrors preserve the owner's original signed creation origin
-      now: new Date(),
-      maxClockSkewMs: null, // Historical repos may be mirrored long after initial creation
-      verifyOwner: (person) => this.identities.verifyStored(person),
-    })
+    // 2. Cryptographically verify the owner's signed creation proof (`repo-create` or `release-v1`) and confirm it matches EVERY reported field!
+    const verifiedCreation = isReleaseRepoCreateProof(remote.creationProof)
+      ? await verifyReleaseRepoCreateProof(remote.creationProof, {
+          verifyOwner: (person) => this.identities.verifyStored(person),
+          requireHardware: this.identities.requireHardware,
+        })
+      : await verifyRepoCreateProof(remote.creationProof, {
+          expectedOrigin: null, // Multi-hop mirrors preserve the owner's original signed creation origin
+          now: new Date(),
+          maxClockSkewMs: null, // Historical repos may be mirrored long after initial creation
+          verifyOwner: (person) => this.identities.verifyStored(person),
+        })
     let remoteObjectFormat: GitObjectFormat | undefined
     if (remote.objectFormat !== undefined) {
       if (remote.objectFormat !== 'sha1' && remote.objectFormat !== 'sha256') {
@@ -766,7 +773,7 @@ export class FederationService {
             releaseBranch: signedMeta.releaseBranch,
             objectFormat: repoObjectFormat,
             root: primaryRoot!,
-            createdAt: remote.createdAt ?? signedMeta.issued,
+            createdAt: remote.createdAt ?? ('issued' in signedMeta ? signedMeta.issued : new Date().toISOString()),
             creationProof: verifiedCreation.proof,
           }
         : {
@@ -778,7 +785,7 @@ export class FederationService {
             releaseBranch: signedMeta.releaseBranch,
             objectFormat: repoObjectFormat,
             policy: signedMeta.policy!,
-            createdAt: remote.createdAt ?? signedMeta.issued,
+            createdAt: remote.createdAt ?? ('issued' in signedMeta ? signedMeta.issued : new Date().toISOString()),
             creationProof: verifiedCreation.proof,
           }
       this.reposRepo.save(meta)

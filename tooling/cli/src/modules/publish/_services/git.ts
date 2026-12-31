@@ -1,6 +1,10 @@
 import { execFile, spawn } from 'node:child_process'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { signingVars } from '../../identity/_services/signer.ts'
+import { own, type Bytes } from '../../shared/_domain/bytes.ts'
 import { Failure } from '../../shared/_domain/failure.ts'
 import { plain } from './node.ts'
 
@@ -128,4 +132,26 @@ export async function pushSigned(push: Push): Promise<string[]> {
     ? ' Touch the key at once when it blinks: the server allows only a short time.'
     : ''
   throw new Failure(`Git did not push the source: ${plain(detail)}.${hint}`)
+}
+
+/**
+ * Packs HEAD into a portable Git bundle with zero signing prompts (used with release-proof-authorized uploads).
+ */
+export async function createGitBundle(folder: string, environment: Vars): Promise<Bytes> {
+  const dir = mkdtempSync(join(tmpdir(), 'xpscapes-bundle-'))
+  const bundlePath = join(dir, 'source.bundle')
+  try {
+    await run('git', ['bundle', 'create', bundlePath, 'HEAD'], {
+      cwd: folder,
+      env: { ...vars(environment), GIT_TERMINAL_PROMPT: '0' },
+      encoding: 'utf8',
+      maxBuffer: MAX_OUTPUT,
+    })
+    return own(readFileSync(bundlePath))
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error)
+    throw new Failure(`Git could not build the source bundle: ${plain(msg)}.`)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 }
