@@ -2566,7 +2566,7 @@ function renderOfficialNetwork() {
     } else {
       const useBtn = document.createElement('button')
       useBtn.type = 'button'
-      useBtn.className = 'btn btn-quiet'
+      useBtn.className = 'btn'
       useBtn.textContent = 'Set as home'
       useBtn.addEventListener('click', async () => {
         defaultNodeUrl = cleanOrigin
@@ -2603,7 +2603,7 @@ function renderOfficialNetwork() {
 
     const browseBtn = document.createElement('button')
     browseBtn.type = 'button'
-    browseBtn.className = 'btn btn-quiet'
+    browseBtn.className = 'btn'
     browseBtn.textContent = 'Browse'
     browseBtn.addEventListener('click', () => {
       void loadCatalogFromNode(cleanOrigin)
