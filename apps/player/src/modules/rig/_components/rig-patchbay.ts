@@ -156,7 +156,7 @@ const PATCHBAY_CSS = `
 .rig-bay {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(210px, 1.15fr) minmax(110px, 1fr) minmax(210px, 1.15fr);
+  grid-template-columns: minmax(0, 1.25fr) minmax(44px, 0.55fr) minmax(0, 1.1fr);
   gap: 0;
   align-items: start;
   min-height: 220px;
@@ -164,13 +164,14 @@ const PATCHBAY_CSS = `
 
 @media (max-width: 720px) {
   .rig-bay {
-    grid-template-columns: minmax(150px, 1fr) minmax(64px, 0.65fr) minmax(150px, 1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(36px, 0.45fr) minmax(0, 1fr);
   }
 }
 
 .rig-col {
   position: relative;
   z-index: 2;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 10px;
