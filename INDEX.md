@@ -43,6 +43,7 @@ Creator and repository CLIs.
 - [docs/concept.md](docs/concept.md) — terms, layers, and mental model
 - [docs/architecture.md](docs/architecture.md) — system architecture diagrams, trust boundaries, protocol flows, and deployment topology
 - [docs/architecture/os-layers.md](docs/architecture/os-layers.md) — strict 5-layer XP Scapes OS boundary map (Protocol / Language & Core / Standard Library & Gear Library / Rig OS & Studio / Scape Content), hardcoded-glue audit hit list, and `apps/site` compatibility contract
+- [docs/architecture/distribution-and-ecosystem.md](docs/architecture/distribution-and-ecosystem.md) — Distribution × Functionality Matrix, dual TypeScript (`@xpscapes/*`) & Rust (`xpscapes-*`) package architecture, 3 distribution pathways, `xpscapes-pkg@1` manifest/registry/skills/prompts blueprint, 18-Scape migration plan, and first live Curated Venue plan
 - [docs/ai-interoperability.md](docs/ai-interoperability.md) — model-agnostic AI interoperability (Gemini Helium Interactions API, Local AI, Browser AI, WebMCP, MCP), tiered `thinking_level` routing, `>= 4,096`-token prompt caching, Out-of-Model Action Monitor, parallel variant remixing, WGSL+GLSL QA sweep, and human-only signing boundary
 - [docs/capabilities-delta.md](docs/capabilities-delta.md) — audit of all 15 `origin/scape/*` branches and top shared platform capabilities
 - [docs/crypto-agility.md](docs/crypto-agility.md) — post-quantum crypto-agility audit, shared-root protocol upgrades, and legacy-base Scape branch analysis
