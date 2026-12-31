@@ -80,7 +80,8 @@ export type Repo = {
   branch: string
   project: string
   releaseBranch: string
-  policyId: string
+  policyId?: string
+  root?: RootRef
   gitUrl: string
   mirrorUrl: string
   objectFormat?: ObjectFormat
@@ -365,14 +366,20 @@ function objectFormatOf(input: Record<string, unknown>): ObjectFormat | undefine
 function repoOf(input: unknown, address: string): Repo {
   if (!isObject(input)) throw Error('The repository is not an object.')
   const policy = input.policy
-  if (!isObject(policy)) throw Error('The repository has no policy.')
+  const root = input.root
+  const policyId = isObject(policy) ? text(policy, 'id') : undefined
+  const rootRef: RootRef | undefined = isObject(root)
+    ? { project: text(root, 'project'), branch: text(root, 'branch'), chain: text(root, 'chain', POLICY) }
+    : undefined
+  if (policyId === undefined && rootRef === undefined) throw Error('The repository has no policy.')
   const objectFormat = objectFormatOf(input)
   return {
     owner: text(input, 'owner', PERSON),
     branch: text(input, 'branch', GIT_BRANCH),
     project: text(input, 'project'),
     releaseBranch: text(input, 'releaseBranch'),
-    policyId: text(policy, 'id'),
+    ...(policyId === undefined ? {} : { policyId }),
+    ...(rootRef === undefined ? {} : { root: rootRef }),
     gitUrl: onNode(text(input, 'gitUrl'), address),
     mirrorUrl: onNode(text(input, 'mirrorUrl'), address),
     ...(objectFormat === undefined ? {} : { objectFormat }),

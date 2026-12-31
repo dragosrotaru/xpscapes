@@ -45,21 +45,24 @@ export type RepoCreate = {
   project: string
   /** The ID of the line of releases. It is not a Git ref. */
   releaseBranch: string
-  /** The ownership policy that the node keeps for each later release. */
-  policy: OwnerPolicy
+  /** The ownership policy that the node keeps for each later release. Omitted for role projects (`software:`/`registry:`). */
+  policy?: OwnerPolicy
   /** The Git object format for a new repository. Omitted in the record for default `sha1`; set when `'sha256'`. */
   objectFormat?: ObjectFormat
 }
 
 /**
- * The exact bytes of a request for a repository: the ten required fields, plus `objectFormat: 'sha256'` only when a
- * SHA-256 repository is requested. The policy holds each field of the policy, so the node reads the same policy with
- * the shared reader. A record holds no undefined value and the node refuses null, so an absent field is left out.
+ * The exact bytes of a request for a repository: the required fields, plus `policy` for plain projects (omitted for
+ * scoped role projects whose owners come from their grant) and `objectFormat: 'sha256'` only when a SHA-256
+ * repository is requested. A record holds no undefined value and the node refuses null, so absent fields are left out.
  */
 export function repoCreateBytes(request: RepoCreate): Uint8Array {
-  const pinned: { [key: string]: Value } = {}
-  for (const [key, value] of Object.entries(request.policy) as [string, Value | undefined][])
-    if (value !== undefined) pinned[key] = Array.isArray(value) ? [...(value as readonly Value[])] : value
+  let pinned: { [key: string]: Value } | undefined
+  if (request.policy !== undefined) {
+    pinned = {}
+    for (const [key, value] of Object.entries(request.policy) as [string, Value | undefined][])
+      if (value !== undefined) pinned[key] = Array.isArray(value) ? [...(value as readonly Value[])] : value
+  }
   return encodeRecord({
     v: 1,
     kind: 'repo-create',
@@ -70,7 +73,7 @@ export function repoCreateBytes(request: RepoCreate): Uint8Array {
     branch: request.branch,
     project: request.project,
     releaseBranch: request.releaseBranch,
-    policy: pinned,
+    ...(pinned === undefined ? {} : { policy: pinned }),
     ...(request.objectFormat === 'sha256' ? { objectFormat: 'sha256' } : {}),
   })
 }
