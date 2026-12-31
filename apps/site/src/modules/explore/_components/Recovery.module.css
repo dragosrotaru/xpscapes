@@ -1,20 +1,36 @@
 .recovery {
-  border-bottom: 1px solid var(--edge);
+  --rule: var(--hairline, rgba(255, 255, 255, 0.08));
+  --rule-strong: var(--hairline-strong, rgba(255, 255, 255, 0.16));
+  --mono-font: var(--type, ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace);
+  --dim-text: var(--muted, #9b9da8);
   scroll-margin-top: 6rem;
+}
+.eyebrow {
+  margin: 0 0 0.35rem;
+  font: 500 0.7rem/1.4 var(--mono-font);
+  text-transform: uppercase;
+  letter-spacing: 0.11em;
+  color: #c1ff00;
+}
+.heading {
+  margin: 0 0 0.5rem;
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: #ffffff;
 }
 .recovery .step {
   display: grid;
   gap: 1rem;
   grid-template-columns: minmax(0, 1fr);
-  padding: 1rem 0 1.75rem;
+  padding: 0.9rem 0 1.4rem;
 }
 .recovery .step + .step {
-  border-top: 1px solid var(--edge);
-  padding-top: 1.75rem;
+  border-top: 1px solid var(--rule);
+  padding-top: 1.4rem;
 }
 .step h3 {
-  font: 0.86rem/1.4 var(--type);
-  letter-spacing: 0.04em;
+  font: 500 0.76rem/1.4 var(--mono-font);
+  letter-spacing: 0.08em;
   color: #c1ff00;
   text-transform: uppercase;
   margin: 0;
@@ -31,61 +47,93 @@
 .clears {
   display: flex;
   flex-wrap: wrap;
-  gap: 1rem;
+  gap: 0.75rem;
 }
 .recovery .step input {
   display: block;
   width: 100%;
-  margin-top: 0.5rem;
+  margin-top: 0.45rem;
   box-sizing: border-box;
-  font: 0.86rem/1.5 var(--type);
+  font: 0.84rem/1.5 var(--mono-font);
   text-transform: none;
   letter-spacing: 0;
   color: #e9eaee;
 }
+.recovery .step input[type='text'] {
+  min-height: 2.35rem;
+  padding: 0.4rem 0.75rem;
+  border-radius: 10px;
+  background: #0c0c10;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
 .step input::file-selector-button {
-  background: transparent;
-  color: #c1ff00;
+  background: rgba(255, 255, 255, 0.05);
+  color: #e9eaee;
   cursor: pointer;
-  padding: 0 0.8rem 0 0;
-  margin-right: 0.8rem;
-  border: 0;
-  border-right: 1px solid var(--edge);
+  padding: 0.4rem 0.85rem;
+  margin-right: 0.75rem;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  font:
+    500 0.8rem/1.2 'Helvetica Neue',
+    Helvetica,
+    Arial,
+    sans-serif;
+}
+.step input::file-selector-button:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
 }
 .recovery .step button {
   justify-self: start;
   white-space: normal;
   max-width: 100%;
+  min-height: 2.25rem;
+  padding: 0.35rem 0.95rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #e9eaee;
+  font-size: 0.84rem;
+  font-weight: 550;
+  cursor: pointer;
+}
+.recovery .step button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
 }
 .recovery .step button:disabled {
+  opacity: 0.45;
   cursor: not-allowed;
 }
 .servers {
   max-height: 24rem;
   overflow: auto;
   margin: 0 0 1.25rem;
-  border-block: 1px solid var(--edge);
+  border-block: 1px solid var(--rule);
 }
 .recovery .servers label {
   display: flex;
   align-items: center;
   gap: 1rem;
-  padding: 1rem 0.5rem;
+  padding: 0.9rem 0.5rem;
   margin: 0;
   cursor: pointer;
   letter-spacing: 0;
   text-transform: none;
 }
 .servers label + label {
-  border-top: 1px solid var(--edge);
+  border-top: 1px solid var(--rule);
 }
 .servers label:has(:checked) {
-  background: #c1ff000c;
+  background: rgba(255, 255, 255, 0.04);
 }
 .recovery .servers input {
   flex: none;
-  width: 1.25rem;
-  height: 1.25rem;
+  width: 1.15rem;
+  height: 1.15rem;
   min-height: unset;
   padding: 0;
   margin: 0;
@@ -96,36 +144,38 @@
 .receipt {
   display: grid;
   min-width: 0;
-  gap: 0.4rem;
+  gap: 0.35rem;
 }
 .servers strong {
   color: #e9eaee;
-  font-size: 0.94rem;
+  font-size: 0.92rem;
 }
 .receipt {
-  padding: 0.5rem 0 0.5rem 1rem;
+  padding: 0.65rem 0.85rem 0.65rem 1rem;
   border-left: 2px solid #c1ff00;
-  margin-top: 1rem;
-  color: var(--muted);
+  background: #0c0c10;
+  border-radius: 0 10px 10px 0;
+  margin-top: 0.75rem;
+  color: var(--dim-text);
 }
 .receipt strong {
-  color: #c1ff00;
+  color: #f0f1f4;
 }
 .receipt button {
-  margin-top: 0.75rem;
+  margin-top: 0.5rem;
 }
 .recovery p.error {
-  color: #ffa6c9;
-  padding-bottom: 1.5rem;
+  color: #ffb8d6;
+  padding-bottom: 1rem;
 }
 .notice {
-  color: #ffa6c9;
+  color: #ffb8d6;
   overflow-wrap: anywhere;
 }
 .scopeError {
   display: grid;
   gap: 0.6rem;
-  padding-bottom: 1.5rem;
+  padding-bottom: 1rem;
 }
 .scopeError p.error {
   padding-bottom: 0;
@@ -137,16 +187,16 @@
   margin: 0;
 }
 .details dt {
-  font-size: 0.8rem;
+  font-size: 0.76rem;
   text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--muted);
+  letter-spacing: 0.06em;
+  color: var(--dim-text);
 }
 .details dd {
   margin: 0.15rem 0 0;
   overflow-wrap: anywhere;
-  font-family: var(--mono);
-  font-size: 0.85rem;
+  font-family: var(--mono-font);
+  font-size: 0.82rem;
 }
 @media (max-width: 860px) {
   .fields,

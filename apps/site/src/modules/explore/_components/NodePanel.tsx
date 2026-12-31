@@ -3,10 +3,7 @@
 import '../../../../../player/src/lib/browser-mldsa.ts'
 import { useEffect, useRef, useState } from 'react'
 import type { OfficialNode } from '../_domain/official-nodes'
-import type { Catalog, Release } from '../_services/catalog'
-import { nodeApi } from '../_services/node-api'
 import { nodeStatus } from '../_services/status'
-import { readVenues, type Venue } from '../_services/venues'
 import styles from './Explorer.module.css'
 import s from './NodePanel.module.css'
 
@@ -61,29 +58,25 @@ function useRead<T>() {
   return { data, error, pending, reset, run }
 }
 
-function Proof({
-  origin,
-  officialNode,
-  initialProof,
-}: {
+type Props = {
   origin: string
   officialNode?: OfficialNode
   initialProof?: ProofData
-}) {
+}
+
+export function NodePanel({ origin, officialNode, initialProof }: Props) {
   const [key, setKey] = useState(officialNode?.nodeKey ?? '')
   const [manual, setManual] = useState(false)
   const { data, error, pending, reset, run } = useRead<ProofData>()
   const displayed = manual ? data : (data ?? initialProof)
 
   return (
-    <details className={s.panel}>
-      <summary>
-        <strong>Verify node signature &amp; details</strong>
-        <span>{displayed?.live.matched ? 'Verified' : 'Ed25519 check'}</span>
-      </summary>
-      <p>
+    <section className={s.panel} aria-label="Node Ed25519 signature verification">
+      <p className={s.eyebrow}>Node Signature Check</p>
+      <h3 className={s.heading}>Verify node identity ({officialNode ? officialNode.name : origin})</h3>
+      <p className={s.intro}>
         Your browser asks this node to sign a fresh random challenge, then checks its operator statement and removal
-        notices. For official nodes, the pinned key is filled in automatically.
+        notices. For official nodes, the pinned Ed25519 key is filled in automatically.
       </p>
       <form
         className={s.check}
@@ -110,14 +103,16 @@ function Proof({
           />
         </label>
         {pending ? (
-          <button type="button" onClick={reset}>
+          <button type="button" className={styles.secondaryBtn} onClick={reset}>
             Cancel check
           </button>
         ) : (
-          <button type="submit">{displayed ? 'Re-check signature' : 'Check signature'}</button>
+          <button type="submit" className={styles.primaryBtn}>
+            {displayed ? 'Re-check signature' : 'Check signature'}
+          </button>
         )}
       </form>
-      <div role="status">
+      <div role="status" className={s.status}>
         {pending && <p>Checking signed records…</p>}
         {error && <p className={styles.error}>{error}</p>}
         {displayed && (
@@ -126,7 +121,7 @@ function Proof({
               <strong className={s.good}>
                 {displayed.live.matched ? 'Expected key matched.' : 'Signature valid. No expected key supplied.'}
               </strong>{' '}
-              This confirms the node’s identity right now. Check individual releases separately.
+              This confirms the node’s identity right now. Individual releases are verified separately.
             </p>
             <dl>
               <dt>Node ID</dt>
@@ -179,152 +174,6 @@ function Proof({
           </>
         )}
       </div>
-    </details>
-  )
-}
-
-type Props = {
-  catalog: Catalog
-  officialNode?: OfficialNode
-  initialProof?: ProofData
-  busy: boolean
-  inspect: (release: Release) => void
-  active?: Release
-  error?: string
-  cancel: () => void
-}
-
-function Shelf({ venue, props }: { venue: Venue; props: Props }) {
-  const releases = props.catalog.repos.flatMap((repo) => repo.releases)
-  return (
-    <details className={s.shelf}>
-      <summary>
-        <strong>
-          <bdi>{venue.title}</bdi>
-        </strong>
-        <span>{venue.items.length} picks</span>
-      </summary>
-      {venue.description && (
-        <p>
-          <bdi>{venue.description}</bdi>
-        </p>
-      )}
-      <p>
-        Issue {venue.sequence + 1} · Curator signature checked · expires {venue.expires}
-      </p>
-      <dl>
-        <dt>Curator</dt>
-        <dd>
-          <code>{venue.curator}</code>
-        </dd>
-        <dt>Venue</dt>
-        <dd>
-          <code>{venue.id}</code>
-        </dd>
-      </dl>
-      <ul className={s.list}>
-        {venue.items.map((item) => {
-          const release = releases.find(
-            (r) =>
-              r.id === item.release &&
-              r.manifest === item.manifest &&
-              r.project === item.project &&
-              r.branch === item.branch,
-          )
-          return (
-            <li key={item.release}>
-              <strong>
-                <bdi>{item.title ?? item.project}</bdi>
-              </strong>
-              {item.topic && (
-                <>
-                  {' '}
-                  · <bdi>{item.topic}</bdi>
-                </>
-              )}
-              {item.note && (
-                <p>
-                  <bdi>{item.note}</bdi>
-                </p>
-              )}
-              {!item.ownershipConfirmed && <p className={s.notice}>Curator’s pick · Author unconfirmed</p>}
-              <p>Listed author</p>
-              <code>{item.author}</code>
-              <p>
-                Release on <bdi>{item.branch}</bdi>
-              </p>
-              <code>{item.release}</code>
-              {release ? (
-                <>
-                  {props.active === release && props.busy ? (
-                    <button onClick={props.cancel}>Cancel download</button>
-                  ) : (
-                    <button disabled={props.busy} onClick={() => props.inspect(release)}>
-                      Inspect release
-                    </button>
-                  )}
-                  {props.active === release && props.error && (
-                    <p role="alert" className={styles.error}>
-                      {props.error}
-                    </p>
-                  )}
-                </>
-              ) : (
-                <p>This catalog has no matching release.</p>
-              )}
-            </li>
-          )
-        })}
-      </ul>
-    </details>
-  )
-}
-
-export function NodePanel(props: Props) {
-  const { data, error, pending, reset, run } = useRead<Awaited<ReturnType<typeof readVenues>> & { first: boolean }>()
-  const origin = props.catalog.origin
-  function browse(cursor?: string) {
-    void run(async (signal) => ({
-      ...(await readVenues(nodeApi(origin, signal, 'venues').read, Date.now(), cursor)),
-      first: cursor === undefined,
-    }))
-  }
-  return (
-    <>
-      <Proof origin={origin} officialNode={props.officialNode} initialProof={props.initialProof} />
-      <details className={s.panel}>
-        <summary>
-          <strong>Curated collections</strong>
-          <span>Venues</span>
-        </summary>
-        <p>
-          Browse signed collections curated on this node. Explorer verifies the curator’s signature on every issue and
-          hides expired or unverified lists.
-        </p>
-        {pending ? (
-          <button onClick={reset}>Cancel</button>
-        ) : (
-          <>
-            <button onClick={() => browse()}>
-              {!data ? 'Browse collections' : data.first ? 'Refresh collections' : 'Back to first page'}
-            </button>
-            {data?.nextCursor && <button onClick={() => browse(data.nextCursor ?? undefined)}>Next collections</button>}
-          </>
-        )}
-        <div role="status">
-          {pending && <p>Checking collection signatures…</p>}
-          {error && <p className={styles.error}>{error}</p>}
-          {data && (
-            <p>
-              {data.venues.length} shown · {data.omitted} skipped. Explorer hides expired collections and any history it
-              cannot verify.
-            </p>
-          )}
-        </div>
-        {data?.venues.map((v) => (
-          <Shelf key={v.id} venue={v} props={props} />
-        ))}
-      </details>
-    </>
+    </section>
   )
 }

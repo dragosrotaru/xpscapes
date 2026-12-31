@@ -364,9 +364,11 @@ export function Review({ review, choose, busy }: { review: OwnerReview; choose: 
 export function VerifiedOwners({
   record,
   saveRegistry,
+  allowSaveTrust = true,
 }: {
   record: { owners: Applied; next: File }
   saveRegistry?: (file: File) => void
+  allowSaveTrust?: boolean
 }) {
   const { owners } = record
   return (
@@ -399,13 +401,17 @@ export function VerifiedOwners({
           </div>
         ))}
       </details>
-      <p>
-        Keep this release as your checkpoint. Next time, load the new trust file so Explorer can detect an older or
-        conflicting release. Keep it private.
-      </p>
-      <button type="button" className={s.action} onClick={() => (saveRegistry ?? download)(record.next)}>
-        {saveRegistry ? 'Save your next registry trust file' : 'Save your next trust file'}
-      </button>
+      {allowSaveTrust && (
+        <>
+          <p>
+            Keep this release as your checkpoint. Next time, load the new trust file so Explorer can detect an older or
+            conflicting release. Keep it private.
+          </p>
+          <button type="button" className={s.action} onClick={() => (saveRegistry ?? download)(record.next)}>
+            {saveRegistry ? 'Save your next registry trust file' : 'Save your next trust file'}
+          </button>
+        </>
+      )}
     </div>
   )
 }

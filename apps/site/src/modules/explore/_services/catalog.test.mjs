@@ -1,6 +1,13 @@
 import { strict as assert } from 'node:assert'
 import test from 'node:test'
-import { parseExpressions, readExpressions, parseCatalog, readCatalog, readRelease } from './catalog.ts'
+import {
+  parseExpressions,
+  readExpressions,
+  parseCatalog,
+  readCatalog,
+  readRelease,
+  readReleaseTrustPreview,
+} from './catalog.ts'
 
 const origin = 'https://example.org'
 const repo = 'sun.git'
@@ -432,4 +439,35 @@ test('checks the last page too, including its size and the order across pages', 
   t.mock.method(globalThis, 'fetch', async () => Response.json(pages.shift()))
   for (let i = 0; i < 3; i++) await assert.rejects(read(), /invalid expression list/)
   assert.deepEqual(await read(), { matches: [], omitted: 0 })
+})
+
+test('readReleaseTrustPreview returns undefined only when absent and fails closed on HTTP/size/network errors', async (t) => {
+  const signal = new AbortController().signal
+  const withPreview = parseCatalog(origin, catalog).repos[0].releases[0]
+  const withoutPreview = parseCatalog(origin, {
+    ...catalog,
+    releases: [{ ...release, trustUrl: undefined }],
+  }).repos[0].releases[0]
+
+  assert.equal(await readReleaseTrustPreview(withoutPreview, signal), undefined)
+
+  const responses = [
+    () => Promise.resolve(new Response('{"ok":true}')),
+    () => Promise.resolve(new Response(null, { status: 500 })),
+    () => Promise.resolve(new Response(null, { status: 404 })),
+    () => Promise.resolve(new Response(new Uint8Array(0))),
+    () => Promise.resolve(new Response(new Uint8Array(2 * 1024 * 1024 + 1))),
+    () => Promise.reject(new TypeError('network down')),
+  ]
+  t.mock.method(globalThis, 'fetch', () => responses.shift()())
+
+  const previewFile = await readReleaseTrustPreview(withPreview, signal)
+  assert.ok(previewFile)
+  assert.equal(await previewFile.text(), '{"ok":true}')
+
+  await assert.rejects(readReleaseTrustPreview(withPreview, signal), /HTTP 500/)
+  await assert.rejects(readReleaseTrustPreview(withPreview, signal), /HTTP 404/)
+  await assert.rejects(readReleaseTrustPreview(withPreview, signal), /empty file/)
+  await assert.rejects(readReleaseTrustPreview(withPreview, signal), /2 MiB/)
+  await assert.rejects(readReleaseTrustPreview(withPreview, signal), TypeError)
 })

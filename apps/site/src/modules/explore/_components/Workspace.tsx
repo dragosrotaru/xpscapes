@@ -14,6 +14,7 @@ import { Icon } from '@/app/Icons'
 import type { Selection } from '@/modules/player/_components/Player'
 import { download } from '@/modules/docs/_components/Tools'
 import type { Release, ListedPart } from '../_services/catalog'
+import type { TrustSource } from '../_domain/venues-view'
 import type { Inspection, Edit, change } from '../_services/inspect'
 import { useInspection } from './useInspection'
 import { Parts, Reuse } from './Parts'
@@ -22,6 +23,7 @@ import s from './Inspect.module.css'
 type Props = {
   original: Inspection
   source: Selection & { created?: boolean; restored?: string; listing?: Release; part?: ListedPart }
+  trustSource?: TrustSource
   play: (value: Selection) => void
   changed: (value: boolean, id?: string) => void
   saved: (id: string) => void
@@ -49,10 +51,12 @@ const asFile = (file: File, name: string) => new File([file], name, { type: 'app
 function Proof({
   view,
   source,
+  trustSource,
   verified,
 }: {
   view: Inspection
   source: Selection & { listing?: Release }
+  trustSource: TrustSource
   verified: (source: Selection, view: Inspection) => void
 }) {
   const [later, chooseLater] = useState<File[]>([])
@@ -85,178 +89,196 @@ function Proof({
     clear()
     start({ op: 'owners', input: { file: trust, expected: source.listing, from: useNode ? from : undefined } }, checked)
   }
-  if (view.approval) {
-    const record = view.approval
-    return (
-      <div className={s.verified}>
-        <b role="status">
-          <Icon name="tick" size={16} /> Owner approval verified against your trust file
-        </b>
-        <p>
-          <bdi>{record.project}</bdi> · <bdi>{record.branch}</bdi> · Release {record.sequence}
-        </p>
-        <p>{FRESHNESS[record.freshness]} A newer release may exist.</p>
-        <VerifiedOwners record={record} />
-        <details className={s.signed}>
-          <summary>Signed release details</summary>
-          <dl>
-            <dt>Release ID</dt>
-            <dd>
-              <code>{record.id}</code>
-            </dd>
-            <dt>Git commit</dt>
-            <dd>
-              <code>{record.commit.id}</code>
-            </dd>
-            <dt>Source tree named by the owners</dt>
-            <dd>
-              {record.sourceTree ? (
-                <>
-                  <code>{record.sourceTree}</code>
-                  <SourceFiles
-                    key={record.id}
-                    expected={record.sourceTree}
-                    commit={record.commit.id}
-                    rows={view.sourceRows}
-                  />
-                </>
-              ) : (
-                noSourceId
-              )}
-            </dd>
-            <dt>First ownership policy</dt>
-            <dd>
-              <code>{record.owners.first}</code>
-            </dd>
-            <dt>Policy that approved this release</dt>
-            <dd>
-              <code>{record.owners.applied}</code>
-            </dd>
-            {record.owners.rotation && (
-              <>
-                <dt>Policy change</dt>
-                <dd>
-                  <code>{record.owners.rotation}</code>
-                </dd>
-              </>
-            )}
-            {record.previous && (
-              <>
-                <dt>Previous release</dt>
-                <dd>
-                  <code>{record.previous}</code>
-                </dd>
-              </>
-            )}
-            {record.resolves && (
-              <>
-                <dt>Releases named in the resolution</dt>
-                {record.resolves.map((id) => (
-                  <dd key={id}>
-                    <code>{id}</code>
-                  </dd>
-                ))}
-              </>
-            )}
-          </dl>
-        </details>
-      </div>
-    )
-  }
+  const record = view.approval
+  const isPersonalTrust = !!record && trustSource === 'user-trust'
+  const isNodePreview = !!record && trustSource === 'node-preview'
+
   return (
-    <details
-      className={s.disclosure}
-      onToggle={(event) => {
-        if (!event.currentTarget.open && pending) cancel()
-      }}
-    >
-      <summary>Check owner approval</summary>
-      <p>
-        The file checks passed. You still need to check who approved these files. Get the proof with the Scape. Use a
-        trust file that lists owners you have checked separately.
-      </p>
-      <p>
-        <a href="/docs#releases" target="_blank" rel="noreferrer">
-          How to check a release ↗
-        </a>
-      </p>
-      <div className={s.pair}>
-        {source.proof ? (
-          <span>The node supplied a proof. Check it against your own records.</span>
-        ) : (
-          <label>
-            Release proof{' '}
-            <input
-              type="file"
-              accept=".json"
-              onChange={(e) => {
-                clear()
-                chooseProof(e.target.files?.[0])
-              }}
-            />
-          </label>
-        )}
-        <label>
-          Your trust file{' '}
-          <input
-            type="file"
-            accept=".json"
-            onChange={(e) => {
-              clear()
-              chooseTrust(e.target.files?.[0])
-            }}
-          />
-        </label>
-      </div>
-      {from && (
-        <div className={s.signed}>
-          <label>
-            <input
-              type="checkbox"
-              checked={useNode}
-              onChange={(event) => {
-                clear()
-                askNode(event.target.checked)
-              }}
-            />{' '}
-            Check public ownership records from <bdi>{from.origin}</bdi>
-          </label>
+    <>
+      {record && (
+        <div className={s.verified}>
+          <b role="status">
+            <Icon name="tick" size={16} />{' '}
+            {isPersonalTrust
+              ? 'Owner approval verified against your trust file'
+              : 'Signed release verified (node preview)'}
+          </b>
           <p>
-            The server can see which branch you ask about. Your trust file stays here. Explorer checks new records
-            against it and keeps your own choices.
+            <bdi>{record.project}</bdi> · <bdi>{record.branch}</bdi> · Release {record.sequence}
           </p>
+          {isPersonalTrust ? (
+            <p>{FRESHNESS[record.freshness]} A newer release may exist.</p>
+          ) : (
+            <p>
+              Verified against the preview trust record supplied by this node. Supply your own trust file below to
+              confirm owner approval independently.
+            </p>
+          )}
+          <VerifiedOwners record={record} allowSaveTrust={isPersonalTrust} />
+          <details className={s.signed}>
+            <summary>Signed release details</summary>
+            <dl>
+              <dt>Release ID</dt>
+              <dd>
+                <code>{record.id}</code>
+              </dd>
+              <dt>Git commit</dt>
+              <dd>
+                <code>{record.commit.id}</code>
+              </dd>
+              <dt>Source tree named by the owners</dt>
+              <dd>
+                {record.sourceTree ? (
+                  <>
+                    <code>{record.sourceTree}</code>
+                    <SourceFiles
+                      key={record.id}
+                      expected={record.sourceTree}
+                      commit={record.commit.id}
+                      rows={view.sourceRows}
+                    />
+                  </>
+                ) : (
+                  noSourceId
+                )}
+              </dd>
+              <dt>First ownership policy</dt>
+              <dd>
+                <code>{record.owners.first}</code>
+              </dd>
+              <dt>Policy that approved this release</dt>
+              <dd>
+                <code>{record.owners.applied}</code>
+              </dd>
+              {record.owners.rotation && (
+                <>
+                  <dt>Policy change</dt>
+                  <dd>
+                    <code>{record.owners.rotation}</code>
+                  </dd>
+                </>
+              )}
+              {record.previous && (
+                <>
+                  <dt>Previous release</dt>
+                  <dd>
+                    <code>{record.previous}</code>
+                  </dd>
+                </>
+              )}
+              {record.resolves && (
+                <>
+                  <dt>Releases named in the resolution</dt>
+                  {record.resolves.map((id) => (
+                    <dd key={id}>
+                      <code>{id}</code>
+                    </dd>
+                  ))}
+                </>
+              )}
+            </dl>
+          </details>
         </div>
       )}
-      <LaterProofs
-        subject="Scape"
-        files={later}
-        choose={(files) => {
-          clear()
-          chooseLater(files)
-        }}
-      />
-      <div className={s.actions}>
-        <button className={s.action} type="button" disabled={!trust || !!pending} onClick={() => check(false)}>
-          Review ownership
-        </button>
-        <button
-          className={s.action}
-          type="button"
-          disabled={!trust || !proof || !!pending || (!!review && !readyToVerify(review))}
-          onClick={() => check(true)}
+      {(!record || isNodePreview) && (
+        <details
+          className={s.disclosure}
+          onToggle={(event) => {
+            if (!event.currentTarget.open && pending) cancel()
+          }}
         >
-          {pending ? 'Checking…' : 'Check signature'}
-        </button>
-      </div>
-      {review && (
-        <OwnershipReview
-          review={review}
-          busy={!!pending}
-          choose={(id) => start({ op: 'choose', input: { file: review.file, expected: source.listing }, id }, download)}
-        />
+          <summary>{isNodePreview ? 'Verify with your own trust file' : 'Check owner approval'}</summary>
+          <p>
+            {isNodePreview
+              ? 'The node supplied a preview trust record. To confirm owner identity independently, choose your own trust file below.'
+              : 'The file checks passed. You still need to check who approved these files. Get the proof with the Scape. Use a trust file that lists owners you have checked separately.'}
+          </p>
+          <p>
+            <a href="/docs#releases" target="_blank" rel="noreferrer">
+              How to check a release ↗
+            </a>
+          </p>
+          <div className={s.pair}>
+            {source.proof ? (
+              <span>The node supplied a proof. Check it against your own records.</span>
+            ) : (
+              <label>
+                Release proof{' '}
+                <input
+                  type="file"
+                  accept=".json"
+                  onChange={(e) => {
+                    clear()
+                    chooseProof(e.target.files?.[0])
+                  }}
+                />
+              </label>
+            )}
+            <label>
+              Your trust file{' '}
+              <input
+                type="file"
+                accept=".json"
+                onChange={(e) => {
+                  clear()
+                  chooseTrust(e.target.files?.[0])
+                }}
+              />
+            </label>
+          </div>
+          {from && (
+            <div className={s.signed}>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={useNode}
+                  onChange={(event) => {
+                    clear()
+                    askNode(event.target.checked)
+                  }}
+                />{' '}
+                Check public ownership records from <bdi>{from.origin}</bdi>
+              </label>
+              <p>
+                The server can see which branch you ask about. Your trust file stays here. Explorer checks new records
+                against it and keeps your own choices.
+              </p>
+            </div>
+          )}
+          <LaterProofs
+            subject="Scape"
+            files={later}
+            choose={(files) => {
+              clear()
+              chooseLater(files)
+            }}
+          />
+          <div className={s.actions}>
+            <button className={s.action} type="button" disabled={!trust || !!pending} onClick={() => check(false)}>
+              Review ownership
+            </button>
+            <button
+              className={s.action}
+              type="button"
+              disabled={!trust || !proof || !!pending || (!!review && !readyToVerify(review))}
+              onClick={() => check(true)}
+            >
+              {pending ? 'Checking…' : 'Check signature'}
+            </button>
+          </div>
+          {review && (
+            <OwnershipReview
+              review={review}
+              busy={!!pending}
+              choose={(id) =>
+                start({ op: 'choose', input: { file: review.file, expected: source.listing }, id }, download)
+              }
+            />
+          )}
+          {error && <p role="alert">Owner approval failed. {error}</p>}
+        </details>
       )}
-      {error && <p role="alert">Owner approval failed. {error}</p>}
-    </details>
+    </>
   )
 }
 
@@ -426,8 +448,9 @@ function Screens({ view }: { view: Inspection }) {
   )
 }
 
-export function Workspace({ source, original, play, changed, saved, stored }: Props) {
+export function Workspace({ source, original, trustSource: initialTrustSource, play, changed, saved, stored }: Props) {
   const [base, verify] = useState(original)
+  const [trustSource, setTrustSource] = useState<TrustSource>(initialTrustSource ?? 'user-trust')
   const [evidence, saveEvidence] = useState(source)
   const [revisions, update] = useState<Inspection[]>([])
   const [proposal, show] = useState<Revision>()
@@ -508,7 +531,9 @@ export function Workspace({ source, original, play, changed, saved, stored }: Pr
               : edited
                 ? 'Edited copy · Unsigned'
                 : approved
-                  ? 'Original · Approval checked'
+                  ? trustSource === 'node-preview'
+                    ? 'Original · Signed release verified (node preview)'
+                    : 'Original · Approval checked'
                   : source.restored
                     ? 'Reopened draft · Owner not verified'
                     : 'Original · Owner not verified'}
@@ -591,8 +616,10 @@ export function Workspace({ source, original, play, changed, saved, stored }: Pr
             <Proof
               view={view}
               source={source}
+              trustSource={trustSource}
               verified={(inputs, verified) => {
                 saveEvidence(inputs)
+                setTrustSource('user-trust')
                 verify(verified)
               }}
             />

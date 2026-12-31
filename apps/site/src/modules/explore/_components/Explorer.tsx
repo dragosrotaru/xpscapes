@@ -1,25 +1,23 @@
 'use client'
 
 import '../../../../../player/src/lib/browser-mldsa.ts'
+import Link from 'next/link'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { OFFICIAL_NODES, findOfficialNode } from '../_domain/official-nodes'
-import {
-  readCatalog,
-  readRelease,
-  withReportSource,
-  type Catalog,
-  type Release,
-  type ListedPart,
-} from '../_services/catalog'
+import { findRepoSlugForRelease, repoSlug, scapeHref } from '../_domain/scape-route'
+import { formatVenueExpiry, isSystemRepo, matchVenueRelease, mergeVenues, shortCuratorId } from '../_domain/venues-view'
+import { readCatalog, type Catalog } from '../_services/catalog'
+import { nodeApi } from '../_services/node-api'
 import { nodeStatus } from '../_services/status'
+import { readVenues, type Venue } from '../_services/venues'
 import styles from './Explorer.module.css'
 import { NodePanel } from './NodePanel'
-import { Expressions } from './Expressions'
-import { Ownership } from './Ownership'
 
-type Action = (file: File, proof: File, pin: string, listing: Release, part?: ListedPart) => void
-type Props = { open: Action; inspect: Action; recovery: React.ReactNode }
-type Target = 'catalog' | Release
+type Props = {
+  recovery: React.ReactNode
+  showRecovery: boolean
+  toggleRecovery: () => void
+}
 
 type NodeStatusData = Awaited<ReturnType<typeof nodeStatus>>
 type OfficialVerification =
@@ -27,40 +25,22 @@ type OfficialVerification =
   | { state: 'verified'; data: NodeStatusData }
   | { state: 'offline'; error: string }
 
-function isSystemRepo(repo: Catalog['repos'][number]): boolean {
-  return (
-    repo.name === 'registry-xpscapes' ||
-    repo.name === 'software-xpscapes-cli' ||
-    repo.branches.some((b) => b.project.startsWith('registry:') || b.project.startsWith('software:'))
-  )
+type VenuesState = {
+  origin: string
+  status: 'idle' | 'loading' | 'ready'
+  venues: Venue[]
+  omitted: number
+  nextCursor: string | null
+  loadingMore: boolean
 }
 
-function Field({ label, value }: { label: string; value?: string }) {
-  if (!value) return null
-  return (
-    <>
-      <dt>{label}</dt>
-      <dd>
-        <code>
-          <bdi>{value}</bdi>
-        </code>
-      </dd>
-    </>
-  )
-}
-
-function Source({ label, url }: { label: string; url: string }) {
-  return (
-    <>
-      <dt>{label}</dt>
-      <dd>
-        <code>{url}</code>
-        <a href={url + '/info/refs'} rel="noopener noreferrer" target="_blank">
-          {label} refs <span aria-hidden="true">↗</span>
-        </a>
-      </dd>
-    </>
-  )
+const EMPTY_VENUES: VenuesState = {
+  origin: '',
+  status: 'idle',
+  venues: [],
+  omitted: 0,
+  nextCursor: null,
+  loadingMore: false,
 }
 
 function describeError(cause: unknown, aborted: boolean): string {
@@ -71,15 +51,33 @@ function describeError(cause: unknown, aborted: boolean): string {
   return 'Cannot read this response.'
 }
 
-export default function Explorer({ open, inspect, recovery }: Props) {
+async function readVenuesSoft(
+  address: string,
+  signal: AbortSignal,
+  after?: string,
+): Promise<{ venues: Venue[]; omitted: number; nextCursor: string | null }> {
+  try {
+    return await readVenues(nodeApi(address, signal, 'venues').read, Date.now(), after)
+  } catch (cause) {
+    if (signal.aborted || (cause instanceof Error && (cause.name === 'AbortError' || cause.name === 'TimeoutError'))) {
+      throw cause
+    }
+    return { venues: [], omitted: 0, nextCursor: null }
+  }
+}
+
+export default function Explorer({ recovery, showRecovery, toggleRecovery }: Props) {
   const inputId = useId()
   const active = useRef<AbortController | null>(null)
+  const venuesActive = useRef<AbortController | null>(null)
   const [selectedOrigin, setSelectedOrigin] = useState<string>(OFFICIAL_NODES[0]?.origin ?? '')
+  const [customOpen, setCustomOpen] = useState(false)
   const [customAddress, setCustomAddress] = useState('')
   const [catalog, setCatalog] = useState<Catalog>()
-  const [partTarget, targetPart] = useState<Release>()
-  const [pending, setPending] = useState<Target>()
-  const [error, setError] = useState<{ target: Target; message: string }>()
+  const [venuesState, setVenuesState] = useState<VenuesState>(EMPTY_VENUES)
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState<string>()
+  const [showNodeVerify, setShowNodeVerify] = useState(false)
   const [verifications, setVerifications] = useState<Record<string, OfficialVerification>>(() =>
     Object.fromEntries(OFFICIAL_NODES.map((node) => [node.origin, { state: 'checking' as const }])),
   )
@@ -87,9 +85,61 @@ export default function Explorer({ open, inspect, recovery }: Props) {
   const cancel = useCallback(() => {
     active.current?.abort()
     active.current = null
-    setPending(undefined)
+    venuesActive.current?.abort()
+    venuesActive.current = null
+    setPending(false)
     setError(undefined)
-    targetPart(undefined)
+  }, [])
+
+  const startVenuesFetch = useCallback((address: string) => {
+    venuesActive.current?.abort()
+    const controller = new AbortController()
+    venuesActive.current = controller
+    setVenuesState({
+      origin: address,
+      status: 'loading',
+      venues: [],
+      omitted: 0,
+      nextCursor: null,
+      loadingMore: false,
+    })
+    let timedOut = false
+    const timeout = setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, 15000)
+
+    void (async () => {
+      try {
+        const result = await readVenuesSoft(address, controller.signal)
+        if (venuesActive.current !== controller) return
+        setVenuesState({
+          origin: address,
+          status: 'ready',
+          venues: result.venues,
+          omitted: result.omitted,
+          nextCursor: result.nextCursor,
+          loadingMore: false,
+        })
+      } catch {
+        if (venuesActive.current !== controller) return
+        if (timedOut || controller.signal.aborted) {
+          setVenuesState({
+            origin: address,
+            status: 'ready',
+            venues: [],
+            omitted: 0,
+            nextCursor: null,
+            loadingMore: false,
+          })
+        }
+      } finally {
+        clearTimeout(timeout)
+        if (venuesActive.current === controller) venuesActive.current = null
+      }
+    })()
+
+    return controller
   }, [])
 
   const connectCatalog = useCallback(
@@ -98,8 +148,9 @@ export default function Explorer({ open, inspect, recovery }: Props) {
       const controller = new AbortController()
       active.current = controller
       setSelectedOrigin(address)
-      setPending('catalog')
+      setPending(true)
       setCatalog(undefined)
+      const venueController = startVenuesFetch(address)
       const timeout = setTimeout(() => controller.abort(), 15000)
       try {
         const result = await readCatalog(address, controller.signal)
@@ -107,17 +158,50 @@ export default function Explorer({ open, inspect, recovery }: Props) {
         setCatalog(result)
       } catch (cause) {
         if (active.current !== controller) return
-        setError({ target: 'catalog', message: describeError(cause, controller.signal.aborted) })
+        venueController.abort()
+        setVenuesState(EMPTY_VENUES)
+        setError(describeError(cause, controller.signal.aborted))
       } finally {
         clearTimeout(timeout)
         if (active.current === controller) {
           active.current = null
-          setPending(undefined)
+          setPending(false)
         }
       }
     },
-    [cancel],
+    [cancel, startVenuesFetch],
   )
+
+  const loadMoreVenues = useCallback(() => {
+    if (!catalog || !venuesState.nextCursor || venuesState.loadingMore) return
+    const cursor = venuesState.nextCursor
+    const origin = catalog.origin
+    venuesActive.current?.abort()
+    const controller = new AbortController()
+    venuesActive.current = controller
+    setVenuesState((prev) => ({ ...prev, loadingMore: true }))
+    const timeout = setTimeout(() => controller.abort(), 15000)
+    void (async () => {
+      try {
+        const result = await readVenuesSoft(origin, controller.signal, cursor)
+        if (venuesActive.current !== controller) return
+        setVenuesState((prev) => ({
+          origin,
+          status: 'ready',
+          venues: mergeVenues(prev.venues, result.venues),
+          omitted: prev.omitted + result.omitted,
+          nextCursor: result.nextCursor,
+          loadingMore: false,
+        }))
+      } catch {
+        if (venuesActive.current !== controller) return
+        setVenuesState((prev) => ({ ...prev, loadingMore: false }))
+      } finally {
+        clearTimeout(timeout)
+        if (venuesActive.current === controller) venuesActive.current = null
+      }
+    })()
+  }, [catalog, venuesState.loadingMore, venuesState.nextCursor])
 
   // Verify every official seed node against its pinned Ed25519 key in parallel on mount.
   useEffect(() => {
@@ -154,14 +238,14 @@ export default function Explorer({ open, inspect, recovery }: Props) {
     }
   }, [])
 
-  // Auto-connect to Ulysses on page load, falling back to Odysseus if unreachable.
+  // Auto-connect to Ulysses on page load (fetching venues in parallel), falling back to Odysseus if unreachable.
   useEffect(() => {
     const controller = new AbortController()
     active.current = controller
     let cancelled = false
 
     void (async () => {
-      setPending('catalog')
+      setPending(true)
       setError(undefined)
       let lastError = 'Could not reach the official XP Scapes nodes.'
       for (const node of OFFICIAL_NODES) {
@@ -171,14 +255,19 @@ export default function Explorer({ open, inspect, recovery }: Props) {
         const onParentAbort = () => attempt.abort()
         controller.signal.addEventListener('abort', onParentAbort, { once: true })
         const timer = setTimeout(() => attempt.abort(), 10000)
+        const venueAttempt = startVenuesFetch(node.origin)
         try {
           const result = await readCatalog(node.origin, attempt.signal)
-          if (cancelled || active.current !== controller) return
+          if (cancelled || active.current !== controller) {
+            venueAttempt.abort()
+            return
+          }
           setCatalog(result)
-          setPending(undefined)
+          setPending(false)
           active.current = null
           return
         } catch (cause) {
+          venueAttempt.abort()
           lastError = describeError(cause, attempt.signal.aborted)
         } finally {
           clearTimeout(timer)
@@ -187,401 +276,441 @@ export default function Explorer({ open, inspect, recovery }: Props) {
       }
       if (!cancelled && active.current === controller) {
         active.current = null
-        setPending(undefined)
-        setError({ target: 'catalog', message: lastError })
+        setPending(false)
+        setVenuesState(EMPTY_VENUES)
+        setError(lastError)
       }
     })()
 
     return () => {
       cancelled = true
       controller.abort()
+      venuesActive.current?.abort()
       if (active.current === controller) active.current = null
     }
-  }, [])
+  }, [startVenuesFetch])
 
-  async function loadRelease(target: Release, action: Action = open, part?: ListedPart) {
-    cancel()
-    const controller = new AbortController()
-    active.current = controller
-    setPending(target)
-    if (part) targetPart(target)
-    const timeout = setTimeout(() => controller.abort(), 120000)
-    try {
-      const { file, proof } = await readRelease(target, controller.signal)
-      controller.signal.throwIfAborted()
-      if (!catalog) throw Error('Open the catalog again.')
-      action(file, proof, target.manifest, withReportSource(catalog, target), part)
-    } catch (cause) {
-      if (active.current !== controller) return
-      setError({ target, message: describeError(cause, controller.signal.aborted) })
-    } finally {
-      clearTimeout(timeout)
-      if (active.current === controller) {
-        active.current = null
-        setPending(undefined)
-      }
-    }
-  }
-
-  const activeOfficial = findOfficialNode(catalog?.origin ?? selectedOrigin)
+  const activeOrigin = catalog?.origin ?? selectedOrigin
+  const activeOfficial = findOfficialNode(activeOrigin)
   const activeVerification = activeOfficial ? verifications[activeOfficial.origin] : undefined
   const activeVerifiedData = activeVerification?.state === 'verified' ? activeVerification.data : undefined
 
+  const activeVenues = catalog && venuesState.origin === catalog.origin ? venuesState : EMPTY_VENUES
+  const playableRepos = catalog ? catalog.repos.filter((repo) => !isSystemRepo(repo)) : []
+  const systemRepos = catalog ? catalog.repos.filter(isSystemRepo) : []
+
   return (
     <div className={styles.explorer}>
-      <section id="official-nodes" className={styles.officialSection} aria-label="Official XP Scapes Nodes">
-        <div className={styles.officialHead}>
-          <div>
-            <p className={styles.sectionEyebrow}>Official Network</p>
-            <h2 className={styles.sectionHeading}>Official XP Scapes Nodes</h2>
-            <p className={styles.sectionIntro}>
-              Select a node to browse live Scapes. Your browser automatically runs an Ed25519 signature check against
-              each official node’s pinned key.
-            </p>
-          </div>
-        </div>
-
-        <div className={styles.nodeGrid}>
-          {OFFICIAL_NODES.map((node) => {
-            const status = verifications[node.origin] ?? { state: 'checking' as const }
-            const isSelected = (catalog?.origin ?? selectedOrigin) === node.origin
-            return (
-              <button
-                key={node.origin}
-                type="button"
-                className={`${styles.nodeCard} ${isSelected ? styles.nodeCardActive : ''}`}
-                aria-pressed={isSelected}
-                onClick={() => void connectCatalog(node.origin)}
-              >
-                <span className={styles.nodeCardTop}>
-                  <span className={styles.nodeCardTitle}>
-                    <strong>{node.name}</strong>
-                    {isSelected && <span className={styles.activeTag}>Active</span>}
-                  </span>
+      <section id="official-nodes" className={styles.nodeBarSection} aria-label="XP Scapes nodes">
+        <div className={styles.nodeBar}>
+          <div className={styles.nodePills} role="group" aria-label="Select a node">
+            <span className={styles.nodeBarLabel}>Node</span>
+            {OFFICIAL_NODES.map((node) => {
+              const status = verifications[node.origin] ?? { state: 'checking' as const }
+              const isSelected = activeOrigin === node.origin
+              return (
+                <button
+                  key={node.origin}
+                  type="button"
+                  className={`${styles.nodePill} ${isSelected ? styles.nodePillActive : ''}`}
+                  aria-pressed={isSelected}
+                  onClick={() => {
+                    setCustomOpen(false)
+                    void connectCatalog(node.origin)
+                  }}
+                >
                   <span
                     className={
-                      styles.badge +
+                      styles.statusDot +
                       ' ' +
                       (status.state === 'verified'
-                        ? styles.badgeVerified
+                        ? styles.dotVerified
                         : status.state === 'offline'
-                          ? styles.badgeOffline
-                          : styles.badgeChecking)
+                          ? styles.dotOffline
+                          : styles.dotChecking)
                     }
-                  >
-                    <span className={styles.badgeDot} aria-hidden="true" />
-                    {status.state === 'verified'
-                      ? 'Verified · Online'
-                      : status.state === 'offline'
-                        ? 'Offline'
-                        : 'Checking…'}
-                  </span>
-                </span>
-                <span className={styles.nodeCardDesc}>{node.description}</span>
-                <span className={styles.nodeCardMeta}>
-                  <code>{node.origin}</code>
-                  <span className={styles.regionChip}>{node.region}</span>
-                </span>
-              </button>
-            )
-          })}
-        </div>
+                    aria-hidden="true"
+                  />
+                  <span>{node.name}</span>
+                </button>
+              )
+            })}
+            <button
+              type="button"
+              className={`${styles.nodePill} ${customOpen || (!activeOfficial && !!catalog) ? styles.nodePillActive : ''}`}
+              aria-expanded={customOpen}
+              onClick={() => setCustomOpen((open) => !open)}
+            >
+              Custom node
+            </button>
+          </div>
 
-        <div role="status" className={styles.connectStatus}>
-          {pending === 'catalog' && (
-            <div className={styles.loadingRow}>
-              <p>Connecting to {activeOfficial ? activeOfficial.name : selectedOrigin || 'node'}…</p>
-              <button type="button" className={styles.secondaryBtn} onClick={cancel}>
-                Cancel
-              </button>
-            </div>
-          )}
-          {error?.target === 'catalog' && (
-            <div className={styles.errorRow}>
-              <p className={styles.error}>{error.message}</p>
-              <button
-                type="button"
-                className={styles.secondaryBtn}
-                onClick={() => void connectCatalog(selectedOrigin || OFFICIAL_NODES[0]!.origin)}
-              >
-                Retry
-              </button>
-            </div>
-          )}
-        </div>
-      </section>
-
-      {catalog && (
-        <section className={styles.catalogSection} aria-label="Node catalog">
-          <div className={styles.summary} role="status">
-            <div className={styles.summaryIdentity}>
-              <strong>{activeOfficial ? `${activeOfficial.name} · ${catalog.origin}` : catalog.origin}</strong>
-              {activeVerification?.state === 'verified' && (
-                <span className={`${styles.badge} ${styles.badgeVerified}`}>
-                  <span className={styles.badgeDot} aria-hidden="true" />
-                  Verified · Online
-                </span>
-              )}
-            </div>
-            <span>Repositories {catalog.repos.length}</span>
-            <span>Releases {catalog.repos.reduce((total, repo) => total + repo.releases.length, 0)}</span>
-            <span>Identities {catalog.identities}</span>
-            <span>Expressions {catalog.expressions}</span>
+          <div className={styles.nodeBarMeta}>
+            {activeVerification?.state === 'verified' && (
+              <span className={styles.verifiedMeta}>
+                <span className={`${styles.statusDot} ${styles.dotVerified}`} aria-hidden="true" />
+                Verified · Online
+              </span>
+            )}
+            {catalog && (
+              <span className={styles.countMeta}>
+                {playableRepos.length} {playableRepos.length === 1 ? 'Scape' : 'Scapes'}
+                {activeVenues.venues.length > 0 &&
+                  ` · ${activeVenues.venues.length} ${activeVenues.venues.length === 1 ? 'venue' : 'venues'}`}
+              </span>
+            )}
             <button
               type="button"
               className={styles.refreshBtn}
-              disabled={!!pending}
-              onClick={() => void connectCatalog(catalog.origin)}
+              disabled={pending}
+              onClick={() => void connectCatalog(activeOrigin || OFFICIAL_NODES[0]!.origin)}
             >
               Refresh
             </button>
           </div>
+        </div>
 
-          {(() => {
-            const playableRepos = catalog.repos.filter((repo) => !isSystemRepo(repo))
-            const systemRepos = catalog.repos.filter(isSystemRepo)
-            const renderRepo = (repo: Catalog['repos'][number], openByDefault: boolean, isSystem: boolean) => (
-              <details className={styles.repo} key={repo.name} open={openByDefault}>
-                <summary>
-                  <strong>
-                    <bdi>{repo.title ?? repo.name}</bdi>
-                  </strong>
-                  <span>
-                    {isSystem ? 'Official XP Scapes · ' : ''}
-                    {repo.releases.length} {repo.releases.length === 1 ? 'release' : 'releases'}
-                  </span>
-                </summary>
+        {customOpen && (
+          <form
+            className={styles.customForm}
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (customAddress.trim()) {
+                setCustomOpen(false)
+                void connectCatalog(customAddress.trim())
+              }
+            }}
+          >
+            <label htmlFor={inputId} className={styles.customLabel}>
+              Connect to another node
+            </label>
+            <div className={styles.customRow}>
+              <input
+                id={inputId}
+                type="text"
+                inputMode="url"
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                required
+                maxLength={2048}
+                value={customAddress}
+                placeholder="https://node.example.org or http://127.0.0.1:4180"
+                onChange={(event) => setCustomAddress(event.target.value)}
+              />
+              <button type="submit" className={styles.primaryBtn} disabled={pending}>
+                Connect →
+              </button>
+              <button type="button" className={styles.secondaryBtn} onClick={() => setCustomOpen(false)}>
+                Close
+              </button>
+            </div>
+            <p className={styles.customPrivacy}>
+              Your browser contacts the node directly and shares your IP address and requested releases with that
+              server.
+            </p>
+          </form>
+        )}
 
-                {repo.branches.map((branch) => (
-                  <div key={branch.branch} className={styles.branchGroup}>
-                    {branch.releases.length === 0 ? (
-                      <p className={styles.emptyBranch}>No releases on branch {branch.branch} yet.</p>
-                    ) : (
-                      branch.releases.map((release) => (
-                        <div key={release.id} className={styles.releaseCard}>
-                          <div className={styles.releaseHead}>
-                            <div>
-                              <h3 className={styles.releaseTitle}>
-                                <bdi>{release.title ?? release.project}</bdi>
-                              </h3>
-                              <p className={styles.releaseMeta}>
-                                <code>
-                                  <bdi>{release.branch}</bdi>
-                                </code>{' '}
-                                · Release #{release.sequence}
-                                {release.publishedAt ? ` · ${release.publishedAt}` : ''}
-                                {release.id === repo.latestReleaseId && release.manifest === repo.latestManifest
-                                  ? ' · Latest'
-                                  : ''}
-                              </p>
-                            </div>
-                            <div className={styles.controls}>
-                              {!partTarget && pending === release ? (
-                                <>
-                                  <p role="status">Loading…</p>
-                                  <button type="button" className={styles.secondaryBtn} onClick={cancel}>
-                                    Cancel
-                                  </button>
-                                </>
+        {pending && (
+          <div className={styles.statusStrip} role="status">
+            <span>Connecting to {activeOfficial ? activeOfficial.name : selectedOrigin || 'node'}…</span>
+            <button type="button" className={styles.secondaryBtn} onClick={cancel}>
+              Cancel
+            </button>
+          </div>
+        )}
+
+        {error && (
+          <div className={styles.errorStrip} role="alert">
+            <span>{error}</span>
+            <button
+              type="button"
+              className={styles.secondaryBtn}
+              onClick={() => void connectCatalog(selectedOrigin || OFFICIAL_NODES[0]!.origin)}
+            >
+              Retry
+            </button>
+          </div>
+        )}
+      </section>
+
+      {catalog && (
+        <>
+          <section id="curated-venues" className={styles.section} aria-label="Featured Curated Venues">
+            <div className={styles.sectionHead}>
+              <div>
+                <p className={styles.eyebrow}>Curated Venues</p>
+                <h2 className={styles.sectionTitle}>Featured Curated Venues</h2>
+                <p className={styles.sectionLead}>
+                  Signed collections assembled by independent curators. Your browser checks every curator signature
+                  before showing a venue.
+                </p>
+              </div>
+            </div>
+
+            {activeVenues.status === 'loading' && (
+              <div className={styles.calmNote} role="status">
+                Verifying curator signatures on {activeOfficial ? activeOfficial.name : catalog.origin}…
+              </div>
+            )}
+
+            {activeVenues.status === 'ready' && activeVenues.venues.length === 0 && (
+              <div className={styles.calmNote}>
+                No curated venues are active on {activeOfficial ? activeOfficial.name : 'this node'} yet. Browse
+                published public Scapes below.
+              </div>
+            )}
+
+            {activeVenues.venues.length > 0 && (
+              <div className={styles.venueStack}>
+                {activeVenues.venues.map((venue) => (
+                  <article key={venue.id} className={styles.venueCard}>
+                    <header className={styles.venueHeader}>
+                      <div className={styles.venueTitleWrap}>
+                        <h3 className={styles.venueTitle}>
+                          <bdi>{venue.title}</bdi>
+                        </h3>
+                        {venue.description && (
+                          <p className={styles.venueDescription}>
+                            <bdi>{venue.description}</bdi>
+                          </p>
+                        )}
+                      </div>
+                      <div className={styles.venueBadges}>
+                        <span className={styles.verifiedBadge} title={`Curator key log: ${venue.curator}`}>
+                          <span className={`${styles.statusDot} ${styles.dotVerified}`} aria-hidden="true" />
+                          <span>Curator verified</span>
+                          <code>{shortCuratorId(venue.curator)}</code>
+                        </span>
+                        <span className={styles.expiryChip}>Active until {formatVenueExpiry(venue.expires)}</span>
+                      </div>
+                    </header>
+
+                    <div className={styles.venueItemGrid}>
+                      {venue.items.map((item) => {
+                        const matched = matchVenueRelease(catalog, item)
+                        const slug = matched ? findRepoSlugForRelease(catalog, matched.release) : undefined
+                        const matchedRepo = slug ? catalog.repos.find((r) => repoSlug(r) === slug) : undefined
+                        const releaseParam =
+                          matched && matchedRepo && matched.release.id !== matchedRepo.latestReleaseId
+                            ? matched.release.id
+                            : undefined
+                        const playUrl = slug
+                          ? scapeHref({ slug, origin: catalog.origin, mode: 'play', releaseId: releaseParam })
+                          : undefined
+                        const inspectUrl = slug
+                          ? scapeHref({ slug, origin: catalog.origin, mode: 'inspect', releaseId: releaseParam })
+                          : undefined
+
+                        return (
+                          <div key={item.release} className={styles.venueItemCard}>
+                            <div className={styles.cardTopRow}>
+                              {item.topic ? (
+                                <span className={styles.topicPill}>
+                                  <bdi>{item.topic}</bdi>
+                                </span>
                               ) : (
+                                <span className={styles.branchChip}>
+                                  <bdi>{item.branch}</bdi>
+                                </span>
+                              )}
+                              {matched && <span className={styles.seqMeta}>Release #{matched.release.sequence}</span>}
+                            </div>
+
+                            <h4 className={styles.cardTitle}>
+                              <bdi>{item.title ?? matched?.release.title ?? item.project}</bdi>
+                            </h4>
+
+                            {item.note && (
+                              <p className={styles.editorialNote}>
+                                <bdi>{item.note}</bdi>
+                              </p>
+                            )}
+
+                            <p className={styles.cardMetaLine}>
+                              Curator’s pick · <code>{shortCuratorId(item.author)}</code>
+                            </p>
+
+                            <div className={styles.cardActions}>
+                              {matched && playUrl && inspectUrl ? (
                                 <>
-                                  {!isSystem && (
-                                    <button
-                                      disabled={!!pending}
-                                      type="button"
-                                      onClick={() => void loadRelease(release)}
-                                    >
-                                      Open in player <span aria-hidden="true">→</span>
-                                    </button>
+                                  {!matched.isSystem && (
+                                    <Link href={playUrl} className={styles.primaryBtn}>
+                                      Open in player →
+                                    </Link>
                                   )}
-                                  <button
-                                    disabled={!!pending}
-                                    type="button"
-                                    className={isSystem ? undefined : styles.secondaryBtn}
-                                    onClick={() => void loadRelease(release, inspect)}
+                                  <Link
+                                    href={inspectUrl}
+                                    className={matched.isSystem ? styles.primaryBtn : styles.secondaryBtn}
                                   >
                                     Inspect files
-                                  </button>
+                                  </Link>
                                 </>
+                              ) : (
+                                <span className={styles.unavailableChip}>Not hosted on this node</span>
                               )}
                             </div>
                           </div>
-                          {!partTarget && error?.target === release && (
-                            <p className={styles.error} role="alert">
-                              {error.message}
-                            </p>
-                          )}
-                          <details className={styles.techDetails}>
-                            <summary>
-                              <strong>Technical release details</strong>
-                              <span>IDs &amp; signatures</span>
-                            </summary>
-                            <dl>
-                              <Field label="Project" value={release.project} />
-                              <Field label="Published" value={release.publishedAt} />
-                              <Field label="Release" value={release.id} />
-                              <Field label="Manifest" value={release.manifest} />
-                              <Field label="Commit" value={release.commit} />
-                              <Field label="Policy listed by the server" value={release.policy} />
-                              {release.previewUrl && (
-                                <>
-                                  <dt>Key records</dt>
-                                  <dd>
-                                    <a href={release.previewUrl} target="_blank" rel="noopener noreferrer">
-                                      Node preview <span aria-hidden="true">↗</span>
-                                    </a>
-                                    <p>
-                                      The node supplies this preview. Use your own trusted records for verification.
-                                    </p>
-                                  </dd>
-                                </>
-                              )}
-                            </dl>
-                          </details>
-                        </div>
-                      ))
-                    )}
-
-                    <details className={styles.techDetails}>
-                      <summary>
-                        <strong>Ownership history &amp; branch policy ({branch.branch})</strong>
-                        <span>{branch.isPrimary ? 'Primary branch' : 'Branch'}</span>
-                      </summary>
-                      <dl>
-                        <Field label="Project" value={branch.project} />
-                        <Field label="Release branch" value={branch.releaseBranch} />
-                        <Field label="Listed policy" value={branch.policyId} />
-                      </dl>
-                      <Ownership origin={catalog.origin} repo={repo.name} branch={branch} />
-                    </details>
-                  </div>
+                        )
+                      })}
+                    </div>
+                  </article>
                 ))}
 
-                <details className={styles.techDetails}>
-                  <summary>
-                    <strong>Repository details &amp; Git links</strong>
-                    <span>Source</span>
-                  </summary>
-                  <dl>
-                    <Source label="Git" url={repo.gitUrl} />
-                    <Source label="Mirror" url={repo.mirrorUrl} />
-                    <Field label="Listed owner" value={repo.owner} />
-                    <Field label="Head" value={repo.head} />
-                    <Field label="Updated" value={repo.updatedAt} />
-                  </dl>
-                </details>
-              </details>
-            )
-            return (
-              <>
-                {playableRepos.length === 0 ? (
-                  <p className={styles.emptyNotice}>
-                    No creative Scapes are published on this node yet. Try the interactive Iris demo above, or publish
-                    your first Scape from the Companion App.
+                {activeVenues.nextCursor && (
+                  <div className={styles.loadMoreRow}>
+                    <button
+                      type="button"
+                      className={styles.secondaryBtn}
+                      disabled={activeVenues.loadingMore}
+                      onClick={loadMoreVenues}
+                    >
+                      {activeVenues.loadingMore ? 'Loading more venues…' : 'Load more venues'}
+                    </button>
+                  </div>
+                )}
+
+                {activeVenues.omitted > 0 && (
+                  <p className={styles.omittedNote}>
+                    {activeVenues.omitted} expired or unverified {activeVenues.omitted === 1 ? 'venue' : 'venues'}{' '}
+                    hidden.
                   </p>
-                ) : (
-                  <>
-                    <p className={styles.catalogHint}>Pick a Scape to play it right away or inspect its files.</p>
-                    {playableRepos.map((repo, index) => renderRepo(repo, index === 0, false))}
-                  </>
-                )}
-                {systemRepos.length > 0 && (
-                  <details className={styles.techDetails}>
-                    <summary>
-                      <strong>System &amp; protocol releases</strong>
-                      <span>
-                        {systemRepos.length} official {systemRepos.length === 1 ? 'package' : 'packages'}
-                      </span>
-                    </summary>
-                    {systemRepos.map((repo) => renderRepo(repo, false, true))}
-                  </details>
-                )}
-              </>
-            )
-          })()}
-
-          <div className={styles.advancedTools}>
-            <NodePanel
-              key={catalog.origin}
-              catalog={catalog}
-              officialNode={activeOfficial}
-              initialProof={activeVerifiedData}
-              busy={!!pending}
-              inspect={(release) => void loadRelease(release, inspect)}
-              active={
-                pending && pending !== 'catalog' ? pending : error?.target !== 'catalog' ? error?.target : undefined
-              }
-              error={error?.message}
-              cancel={cancel}
-            />
-            {catalog.expressions > 0 && (
-              <Expressions
-                key={catalog.origin}
-                catalog={catalog}
-                busy={!!pending}
-                active={partTarget && (pending === partTarget || error?.target === partTarget) ? partTarget : undefined}
-                error={error?.target === partTarget ? error?.message : undefined}
-                cancel={cancel}
-                inspect={({ id, entry, language, release }) =>
-                  void loadRelease(release, inspect, { id, entry, language })
-                }
-              />
-            )}
-          </div>
-        </section>
-      )}
-
-      <div className={styles.moreTools}>
-        <details className={styles.customNode}>
-          <summary>
-            <strong>Connect to another node</strong>
-            <span>Custom server or localhost</span>
-          </summary>
-          <form
-            className={styles.connect}
-            onSubmit={(event) => {
-              event.preventDefault()
-              if (customAddress.trim()) void connectCatalog(customAddress.trim())
-            }}
-          >
-            <div>
-              <label htmlFor={inputId}>Node address</label>
-              <div className={styles.controls}>
-                <input
-                  id={inputId}
-                  type="text"
-                  inputMode="url"
-                  autoComplete="off"
-                  autoCapitalize="none"
-                  spellCheck={false}
-                  required
-                  maxLength={2048}
-                  value={customAddress}
-                  placeholder="https://node.example.org or http://127.0.0.1:4180"
-                  aria-describedby={inputId + '-privacy'}
-                  aria-invalid={error?.target === 'catalog' && selectedOrigin === customAddress}
-                  onChange={(event) => setCustomAddress(event.target.value)}
-                />
-                {pending === 'catalog' ? (
-                  <button type="button" onClick={cancel}>
-                    Cancel
-                  </button>
-                ) : (
-                  <button disabled={!!pending} type="submit">
-                    Connect <span aria-hidden="true">→</span>
-                  </button>
                 )}
               </div>
-            </div>
-            <p id={inputId + '-privacy'}>
-              Connect to a friend’s server or a local node such as <code>http://127.0.0.1:4180</code>. Your browser
-              contacts the node directly and shares your IP address and requested releases with that server.
-            </p>
-          </form>
-        </details>
+            )}
+          </section>
 
-        {recovery}
-      </div>
+          <section id="public-scapes" className={styles.section} aria-label="Public Scapes">
+            <div className={styles.sectionHead}>
+              <div>
+                <p className={styles.eyebrow}>Public Node Directory</p>
+                <h2 className={styles.sectionTitle}>
+                  Public Scapes <span className={styles.titleCount}>{playableRepos.length}</span>
+                </h2>
+              </div>
+            </div>
+
+            <aside className={styles.visibilityNote} aria-label="Visibility model">
+              <p>
+                <strong>Only Public Scapes</strong> appear on nodes and in Curated Venues. <strong>Private</strong> and{' '}
+                <strong>Shared</strong> Scapes are end-to-end encrypted to specific identities in your Vault and never
+                appear here.
+              </p>
+            </aside>
+
+            {playableRepos.length === 0 ? (
+              <div className={styles.calmNote}>
+                No public Scapes are published on this node yet. Try the interactive Iris demo above, or publish your
+                first Scape from the Companion App.
+              </div>
+            ) : (
+              <div className={styles.scapeGrid}>
+                {playableRepos.map((repo) => {
+                  const slug = repoSlug(repo)
+                  const latest = repo.latest ?? repo.releases.at(-1)
+                  const playUrl = scapeHref({ slug, origin: catalog.origin, mode: 'play' })
+                  const inspectUrl = scapeHref({ slug, origin: catalog.origin, mode: 'inspect' })
+                  return (
+                    <article key={repo.name} className={styles.scapeCard}>
+                      <div className={styles.cardTopRow}>
+                        <span className={styles.branchChip}>
+                          <bdi>{repo.branch}</bdi>
+                        </span>
+                        <span className={styles.seqMeta}>
+                          {latest ? `Release #${latest.sequence}` : 'No releases yet'}
+                        </span>
+                      </div>
+
+                      <h3 className={styles.cardTitle}>
+                        <bdi>{repo.title ?? latest?.title ?? slug}</bdi>
+                      </h3>
+
+                      <p className={styles.cardMetaLine}>
+                        <code title={repo.owner}>{shortCuratorId(repo.owner)}</code>
+                        {latest?.publishedAt && ` · ${formatVenueExpiry(latest.publishedAt)}`}
+                        {repo.latest?.expressionCount !== undefined &&
+                          ` · ${repo.latest.expressionCount} ${repo.latest.expressionCount === 1 ? 'expression' : 'expressions'}`}
+                      </p>
+
+                      <div className={styles.cardActions}>
+                        {latest ? (
+                          <>
+                            <Link href={playUrl} className={styles.primaryBtn}>
+                              Open in player →
+                            </Link>
+                            <Link href={inspectUrl} className={styles.secondaryBtn}>
+                              Inspect files
+                            </Link>
+                          </>
+                        ) : (
+                          <span className={styles.unavailableChip}>Awaiting first release</span>
+                        )}
+                      </div>
+                    </article>
+                  )
+                })}
+              </div>
+            )}
+          </section>
+
+          <footer className={styles.utilityFooter} aria-label="Node tools and system packages">
+            {systemRepos.length > 0 && (
+              <div className={styles.systemRow}>
+                <span className={styles.footerLabel}>System &amp; protocol packages</span>
+                <div className={styles.systemLinks}>
+                  {systemRepos.map((repo) => {
+                    const slug = repoSlug(repo)
+                    return (
+                      <Link
+                        key={repo.name}
+                        href={scapeHref({ slug, origin: catalog.origin, mode: 'inspect' })}
+                        className={styles.footerLinkPill}
+                      >
+                        <bdi>{repo.title ?? slug}</bdi> ↗
+                      </Link>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
+            <div className={styles.utilityLinks}>
+              <button
+                type="button"
+                className={styles.footerLinkBtn}
+                aria-expanded={showNodeVerify}
+                onClick={() => setShowNodeVerify((open) => !open)}
+              >
+                {showNodeVerify ? 'Hide node signature check' : 'Verify node signature'}
+              </button>
+              <button
+                type="button"
+                className={styles.footerLinkBtn}
+                aria-expanded={showRecovery}
+                onClick={toggleRecovery}
+              >
+                {showRecovery ? 'Hide backup recovery' : 'Recover from backup list'}
+              </button>
+            </div>
+
+            {showNodeVerify && (
+              <div className={styles.utilityDrawer}>
+                <NodePanel
+                  key={catalog.origin}
+                  origin={catalog.origin}
+                  officialNode={activeOfficial}
+                  initialProof={activeVerifiedData}
+                />
+              </div>
+            )}
+
+            {showRecovery && <div className={styles.utilityDrawer}>{recovery}</div>}
+          </footer>
+        </>
+      )}
+
+      {!catalog && showRecovery && <div className={styles.utilityDrawer}>{recovery}</div>}
     </div>
   )
 }

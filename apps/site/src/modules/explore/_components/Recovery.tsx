@@ -18,9 +18,9 @@ import { useInspection } from './useInspection'
 import s from './Recovery.module.css'
 
 type Fields = { file?: File; proof?: File; trust?: File; evidence?: File }
-type Props = { inspect: (result: Recovered) => void; reset: () => void }
+type Props = { inspect: (result: Recovered) => void; reset: () => void; embedded?: boolean }
 
-export function Recovery({ inspect, reset }: Props) {
+export function Recovery({ inspect, reset, embedded = false }: Props) {
   const panel = useRef<HTMLDetailsElement>(null)
   const trustInput = useRef<HTMLInputElement>(null)
   const evidenceInput = useRef<HTMLInputElement>(null)
@@ -166,22 +166,8 @@ export function Recovery({ inspect, reset }: Props) {
     ? scopeProblem(scopeError.problem, { project: REGISTRY_PROJECT, branch: REGISTRY_BRANCH })
     : undefined
 
-  return (
-    <details
-      id="recover"
-      ref={panel}
-      className={s.recovery}
-      onToggle={(event) => {
-        if (!event.currentTarget.open) {
-          if (pending) clearResult()
-          else reset()
-        }
-      }}
-    >
-      <summary>
-        <strong>Recover a Scape from a backup server list</strong>
-        <span>Backup recovery</span>
-      </summary>
+  const content = (
+    <>
       <div className={s.step}>
         <h3>01 / Check the server list</h3>
         <p>
@@ -459,6 +445,36 @@ export function Recovery({ inspect, reset }: Props) {
           </p>
         )
       )}
+    </>
+  )
+
+  if (embedded) {
+    return (
+      <section id="recover" className={s.recovery} aria-label="Recover a Scape from a backup server list">
+        <p className={s.eyebrow}>Backup recovery</p>
+        <h3 className={s.heading}>Recover a Scape from a backup server list</h3>
+        {content}
+      </section>
+    )
+  }
+
+  return (
+    <details
+      id="recover"
+      ref={panel}
+      className={s.recovery}
+      onToggle={(event) => {
+        if (!event.currentTarget.open) {
+          if (pending) clearResult()
+          else reset()
+        }
+      }}
+    >
+      <summary>
+        <strong>Recover a Scape from a backup server list</strong>
+        <span>Backup recovery</span>
+      </summary>
+      {content}
     </details>
   )
 }

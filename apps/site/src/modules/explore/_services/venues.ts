@@ -25,7 +25,7 @@ import { recordId } from '../../../../../../packages/protocol/src/modules/releas
 import { verifyPerson, base64, fields } from '../_domain/public-record.ts'
 
 type Load = (path: string) => Promise<unknown>
-type VenueItem = {
+export type VenueItem = {
   release: string
   project: string
   branch: string

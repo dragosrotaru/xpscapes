@@ -1,0 +1,131 @@
+.topActions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.verifyToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 2rem;
+  padding: 0.25rem 0.75rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #d6d8e0;
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
+.verifyToggle:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+.verifiedDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #c1ff00;
+  flex-shrink: 0;
+}
+
+.drawer {
+  padding: 1rem 1.4rem 1.2rem;
+  background: #0c0c10;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  color: #d6d8e0;
+  font-size: 0.88rem;
+  line-height: 1.5;
+}
+
+.drawerInner {
+  max-width: 44rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.drawer p {
+  margin: 0;
+  color: #a8aab6;
+  font-size: 0.86rem;
+}
+
+.drawer label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.82rem;
+  color: #e9eaee;
+}
+
+.drawer input[type='file'] {
+  font-size: 0.82rem;
+  color: #9b9da8;
+}
+
+.drawer input[type='file']::file-selector-button {
+  cursor: pointer;
+  padding: 0.42rem 0.9rem;
+  margin-right: 0.75rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #e9eaee;
+  font:
+    500 0.8rem/1.2 'Helvetica Neue',
+    Helvetica,
+    Arial,
+    sans-serif;
+}
+
+.drawer input[type='file']::file-selector-button:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+.drawerActions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.primaryBtn {
+  min-height: 2.25rem;
+  padding: 0.35rem 1rem;
+  border-radius: 999px;
+  background: #f3f4f6;
+  color: #0c0c10;
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+
+.primaryBtn:hover:not(:disabled) {
+  background: #ffffff;
+  color: #0c0c10;
+}
+
+.primaryBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.secondaryBtn {
+  min-height: 2.25rem;
+  padding: 0.35rem 0.9rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #e9eaee;
+  font-size: 0.84rem;
+}
+
+.secondaryBtn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+}

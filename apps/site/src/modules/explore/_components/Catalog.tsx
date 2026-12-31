@@ -1,5 +1,6 @@
 'use client'
-import { useRef, useState } from 'react'
+
+import { useEffect, useRef, useState } from 'react'
 import { Icon } from '@/app/Icons'
 import { Player, type Selection } from '@/modules/player/_components/Player'
 import type { Release, ListedPart } from '../_services/catalog'
@@ -13,6 +14,7 @@ import { Recovery } from './Recovery'
 import type { Recovered } from '../_services/recovery'
 import { useInspection } from './useInspection'
 import { Workspace } from './Workspace'
+import styles from './Explorer.module.css'
 import s from './Inspect.module.css'
 
 type LocalOrNode = Selection & { created?: boolean; restored?: string; listing?: Release; part?: ListedPart }
@@ -22,12 +24,24 @@ type Session = { key: number; start: LocalOrNode; original: Inspection }
 export function Catalog() {
   const [player, play] = useState<Selection & { listing?: Release }>()
   const [session, setSession] = useState<Session>()
-  const [creating, form] = useState(false)
+  const [creating, setCreating] = useState(false)
+  const [showDrafts, setShowDrafts] = useState(false)
+  const [showRecovery, setShowRecovery] = useState(false)
   const [work, mark] = useState<string>()
   const [saved, remember] = useState(() => new Set<string>())
   const [revision, refresh] = useState(0)
   const edits = useRef(0)
   const dirty = !!work && !saved.has(work)
+
+  useEffect(() => {
+    const syncHash = () => {
+      if (window.location.hash === '#recover') setShowRecovery(true)
+    }
+    syncHash()
+    window.addEventListener('hashchange', syncHash)
+    return () => window.removeEventListener('hashchange', syncHash)
+  }, [])
+
   function changed(modified: boolean, id?: string) {
     edits.current++
     mark(modified ? (id ?? 'uncommitted') : undefined)
@@ -44,15 +58,18 @@ export function Catalog() {
       return next
     })
   }
+
   const [replace, ask] = useState<Start>()
   const [loading, sample] = useState(false)
   const [message, warn] = useState('')
   const selection = useRef(0)
   const openingRecovery = useRef(false)
-  const input = useRef<HTMLInputElement>(null)
+  const playFileInput = useRef<HTMLInputElement>(null)
+  const inspectFileInput = useRef<HTMLInputElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const { start, error, pending, clear } = useInspection()
   const playback = useInspection()
+
   function focus() {
     requestAnimationFrame(() => panel.current?.focus())
   }
@@ -64,6 +81,24 @@ export function Catalog() {
     warn('')
     ask(undefined)
   }
+
+  async function playIrisNow() {
+    cancel()
+    const current = selection.current
+    sample(true)
+    try {
+      const { archive, iris } = await import('../../docs/_domain/iris')
+      const { data, id } = await archive(iris())
+      if (current !== selection.current) return
+      play({ file: new File([data], 'iris.scape', { type: 'application/octet-stream' }), pin: id })
+    } catch {
+      if (current === selection.current)
+        warn('Cannot load Iris. Check that this page is open over HTTPS or on localhost.')
+    } finally {
+      if (current === selection.current) sample(false)
+    }
+  }
+
   async function read(request: Start) {
     cancel()
     const current = selection.current
@@ -77,13 +112,12 @@ export function Catalog() {
         sample(false)
         if (!kept) removedVersion(work)
       }
-      // A slow file read must not replace an edit made after the visitor chose to open it.
       if (edits.current !== before) {
         ask(request)
         focus()
         return
       }
-      form(false)
+      setCreating(false)
       if (source.restored) savedVersion(original.id)
       setSession({ key: current, start: source, original })
       changed(!!source.created || !!source.restored, original.id)
@@ -132,26 +166,40 @@ export function Catalog() {
       }
     } else source = request
     if (current !== selection.current) return
-    // Check downloaded files and any selected part locally. Never send local files back to a node.
     start({ op: 'open', source: { file: source.file, pin: source.pin }, part: source.part }, (original) =>
       opened(source, original),
     )
   }
+
   function requestFile(source: Start) {
     cancel()
     if (dirty) ask(source)
     else void read(source)
     focus()
   }
+
   const busy = pending || loading
+
   return (
     <>
       <div className={s.panel} ref={panel} tabIndex={-1}>
         <input
           hidden
-          ref={input}
+          ref={playFileInput}
           type="file"
-          aria-label="Choose a Scape"
+          aria-label="Open a local Scape file"
+          accept=".scape"
+          onChange={(event) => {
+            const file = event.target.files?.[0]
+            event.target.value = ''
+            if (file) play({ file })
+          }}
+        />
+        <input
+          hidden
+          ref={inspectFileInput}
+          type="file"
+          aria-label="Inspect a local Scape file"
           accept=".scape"
           onChange={(event) => {
             const file = event.target.files?.[0]
@@ -159,67 +207,81 @@ export function Catalog() {
             if (file) requestFile({ file })
           }}
         />
-        <div className={s.quickGrid} role="region" aria-label="Quick start actions">
-          <a href="#official-nodes" className={`${s.quickCard} ${s.quickCardPrimary}`}>
-            <span className={s.quickCardHead}>
-              <Icon name="bars" size={18} />
-              <strong>Browse Official Network</strong>
-            </span>
-            <span className={s.quickCardDesc}>Explore live Scapes hosted on Ulysses &amp; Odysseus.</span>
-          </a>
-          <button type="button" className={s.quickCard} onClick={() => requestFile('iris')}>
-            <span className={s.quickCardHead}>
-              <Icon name="mix" size={18} />
-              <strong>Try Iris (Interactive Demo)</strong>
-            </span>
-            <span className={s.quickCardDesc}>Open a ready-made musical and visual Scape right away.</span>
+
+        <div className={styles.localBar} role="region" aria-label="Local Scape actions">
+          <button type="button" className={styles.localPillPrimary} onClick={() => playFileInput.current?.click()}>
+            <Icon name="folder" size={15} />
+            Open local .scape file
           </button>
-          <button type="button" className={s.quickCard} onClick={() => input.current?.click()}>
-            <span className={s.quickCardHead}>
-              <Icon name="folder" size={18} />
-              <strong>Open a .scape file</strong>
-            </span>
-            <span className={s.quickCardDesc}>Play, inspect, or remix a file saved on your computer.</span>
+          <button type="button" className={styles.localPill} onClick={() => void playIrisNow()}>
+            <Icon name="mix" size={15} />
+            Try Iris demo
           </button>
           <button
             type="button"
-            className={s.quickCard}
+            className={styles.localPill}
             aria-expanded={creating}
             onClick={() => {
               cancel()
-              form(!creating)
+              setCreating((open) => !open)
             }}
           >
-            <span className={s.quickCardHead}>
-              <Icon name="enter" size={16} />
-              <strong>Create a new Scape</strong>
-            </span>
-            <span className={s.quickCardDesc}>Start fresh with words, sound, or visuals in this tab.</span>
+            <Icon name="enter" size={14} />
+            Create new Scape
+          </button>
+          <button type="button" className={styles.localTextBtn} onClick={() => inspectFileInput.current?.click()}>
+            Inspect local file
+          </button>
+          <button
+            type="button"
+            className={styles.localTextBtn}
+            aria-expanded={showDrafts}
+            onClick={() => setShowDrafts((open) => !open)}
+          >
+            Saved drafts
           </button>
         </div>
-        <Drafts
-          open={(info) => requestFile({ saved: info })}
-          revision={revision}
-          onRemove={removedVersion}
-          onList={(rows) => remember((known) => retainSaved(known, rows))}
-        />
-        {creating && (
-          <Create
-            submit={(draft) => requestFile({ draft })}
-            close={() => {
-              cancel()
-              form(false)
-            }}
-            busy={!!busy || !!replace}
-          />
-        )}
-        {busy && (
-          <div className={s.actions}>
-            <span role="status">Reading files…</span>
-            <button onClick={cancel}>Cancel</button>
+
+        {showDrafts && (
+          <div className={styles.localDrawer}>
+            <Drafts
+              embedded
+              open={(info) => requestFile({ saved: info })}
+              revision={revision}
+              onRemove={removedVersion}
+              onList={(rows) => remember((known) => retainSaved(known, rows))}
+            />
           </div>
         )}
-        {(error || message) && <p role="alert">{error || message}</p>}
+
+        {creating && (
+          <div className={styles.localDrawer}>
+            <Create
+              submit={(draft) => requestFile({ draft })}
+              close={() => {
+                cancel()
+                setCreating(false)
+              }}
+              busy={!!busy || !!replace}
+            />
+          </div>
+        )}
+
+        {busy && (
+          <div className={styles.localStatus} role="status">
+            <span>Reading local Scape…</span>
+            <button type="button" className={styles.secondaryBtn} onClick={cancel}>
+              Cancel
+            </button>
+          </div>
+        )}
+
+        {(error || message) && (
+          <p className={styles.error} role="alert">
+            {error || message}
+          </p>
+        )}
+
         {replace && (
           <div className={s.notice} role="alert">
             {typeof replace !== 'string' && 'recovered' in replace && (
@@ -234,25 +296,44 @@ export function Catalog() {
             </div>
           </div>
         )}
+
         {session && (
-          <Workspace
-            key={session.key}
-            original={session.original}
-            source={session.start}
-            play={play}
-            changed={changed}
-            saved={savedVersion}
-            stored={saved}
-          />
+          <div className={styles.localWorkspaceWrap}>
+            <div className={styles.localWorkspaceHead}>
+              <span>Local Scape workbench</span>
+              <button
+                type="button"
+                className={styles.secondaryBtn}
+                onClick={() => {
+                  setSession(undefined)
+                  mark(undefined)
+                }}
+              >
+                Close workbench
+              </button>
+            </div>
+            <Workspace
+              key={session.key}
+              original={session.original}
+              source={session.start}
+              play={play}
+              changed={changed}
+              saved={savedVersion}
+              stored={saved}
+            />
+          </div>
         )}
       </div>
-      <div id="node" className={s.networkWrap}>
+
+      <div id="node" className={styles.networkWrap}>
         <Explorer
+          showRecovery={showRecovery}
+          toggleRecovery={() => setShowRecovery((open) => !open)}
           recovery={
             <Recovery
+              embedded
               inspect={(recovered) => requestFile({ recovered })}
               reset={() => {
-                // An IndexedDB check may still be deciding whether it is safe to replace the editor.
                 if (openingRecovery.current) cancel()
                 else
                   ask((previous) =>
@@ -261,10 +342,9 @@ export function Catalog() {
               }}
             />
           }
-          open={(file, proof, pin, listing) => play({ file, proof, pin, listing })}
-          inspect={(file, proof, pin, listing, part) => requestFile({ file, proof, pin, listing, part })}
         />
       </div>
+
       {player && (
         <Player
           source={player}

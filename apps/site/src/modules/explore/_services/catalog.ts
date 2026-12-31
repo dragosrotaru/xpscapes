@@ -88,6 +88,21 @@ export async function readRelease(release: Release, signal: AbortSignal, request
   return { file, proof }
 }
 
+/**
+ * Fetch the node's advertised preview trust file (`trustUrl`) for automatic background signature verification.
+ * Returns `undefined` ONLY when the release advertises no `previewUrl`. When `previewUrl` IS advertised,
+ * any HTTP error, empty body, size violation, or network failure propagates so callers fail closed instead of
+ * silently downgrading to manifest-only verification.
+ */
+export async function readReleaseTrustPreview(
+  release: Release,
+  signal: AbortSignal,
+  request: typeof fetch = fetch,
+): Promise<File | undefined> {
+  if (!release.previewUrl) return undefined
+  return download(release.previewUrl, 2, signal, request)
+}
+
 export type ListedPart = { id: string; entry: string; language: number }
 export type Match = ListedPart & { repo: string; release: Release }
 

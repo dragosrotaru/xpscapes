@@ -72,13 +72,15 @@ export function Drafts({
   onRemove,
   onList,
   revision,
+  embedded = false,
 }: {
   open: (info: DraftInfo) => void
   onRemove: (id: string) => void
   onList: (rows: DraftInfo[]) => void
   revision: number
+  embedded?: boolean
 }) {
-  const [expanded, expand] = useState(false)
+  const [expanded, expand] = useState(embedded)
   const [items, setItems] = useState<DraftInfo[]>([])
   const [pending, wait] = useState(false)
   const [error, report] = useState('')
@@ -103,8 +105,9 @@ export function Drafts({
     }
   }
   useEffect(() => {
-    if (panel.current?.open) void refresh()
-  }, [revision])
+    if (embedded || panel.current?.open) void refresh()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revision, embedded])
   async function forget(id: string) {
     wait(true)
     report('')
@@ -119,29 +122,21 @@ export function Drafts({
       wait(false)
     }
   }
-  return (
-    <details
-      className={s.drafts}
-      ref={panel}
-      onToggle={(event) => {
-        if (event.target !== event.currentTarget) return
-        expand(event.currentTarget.open)
-        if (event.currentTarget.open) void refresh()
-      }}
-    >
-      <summary>Saved drafts</summary>
+
+  const body = (
+    <>
       <p className={s.hint}>
         These copies live in this browser profile. Clearing site data removes them. Open a version to check its files
         and download a separate copy.
       </p>
-      <button disabled={pending} onClick={refresh}>
+      <button className={s.action} disabled={pending} onClick={refresh}>
         Refresh drafts
       </button>
       {error && <p role="alert">{error}</p>}
       <div role="status">
         {pending ? 'Updating saved drafts…' : !error && !items.length ? 'No saved drafts in this browser.' : ''}
       </div>
-      {expanded && !pending && !error && items.length > 1 && <DraftComparison items={items} />}
+      {(embedded || expanded) && !pending && !error && items.length > 1 && <DraftComparison items={items} />}
       <ul className={s.versions}>
         {items.map((item) => (
           <li key={item.id}>
@@ -179,6 +174,30 @@ export function Drafts({
           </li>
         ))}
       </ul>
+    </>
+  )
+
+  if (embedded) {
+    return (
+      <section aria-label="Saved drafts">
+        <strong>Saved drafts</strong>
+        {body}
+      </section>
+    )
+  }
+
+  return (
+    <details
+      className={s.drafts}
+      ref={panel}
+      onToggle={(event) => {
+        if (event.target !== event.currentTarget) return
+        expand(event.currentTarget.open)
+        if (event.currentTarget.open) void refresh()
+      }}
+    >
+      <summary>Saved drafts</summary>
+      {body}
     </details>
   )
 }
