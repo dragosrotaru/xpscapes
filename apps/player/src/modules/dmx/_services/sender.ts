@@ -1,5 +1,4 @@
 import {
-  CHRISTIAAN_NYE_PATCH,
   encodeFrameBatch,
   renderBlankUniverses,
   renderDmxUniverses,
@@ -7,6 +6,7 @@ import {
   type DmxRenderInput,
   type LaserSafetyChannel,
 } from '@xpscapes/plugins/dmx'
+import { EMPTY_DMX_PATCH } from '../_domain/default-patch.ts'
 
 export type DmxRemoteProtocol = 'artnet' | 'sacn'
 
@@ -81,7 +81,7 @@ export class DmxSender {
   private droppedFrames = 0
 
   constructor(options: DmxSenderOptions) {
-    this.getPatch = options.getPatch ?? (() => CHRISTIAAN_NYE_PATCH)
+    this.getPatch = options.getPatch ?? (() => EMPTY_DMX_PATCH)
     this.getFrameInput = options.getFrameInput
     this.framesEndpoint = options.framesEndpoint ?? '/live/dmx/frames'
     this.blackoutEndpoint = options.blackoutEndpoint ?? '/live/dmx/blackout'
@@ -135,7 +135,7 @@ export class DmxSender {
     const universes = renderDmxUniverses(patch, input)
     this.onFrame?.(universes, patch, input)
 
-    if (this.streaming) {
+    if (this.streaming && universes.size > 0) {
       const batch = encodeFrameBatch(universes)
       this.enqueue(batch)
     }

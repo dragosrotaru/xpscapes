@@ -157,4 +157,37 @@ describe('VisualDriver injectable virtual clock', () => {
 
     expect(dateNowSpy).not.toHaveBeenCalled()
   })
+
+  it('reads LiveEnv live signal overrides directly into GPU uniform slots and resyncs drifted playing steps', () => {
+    let t = 20_000
+    let liveGlow: number | undefined = 0.91
+    const env = {
+      word: (_name: string, fallback: string) => fallback,
+      texts4: () => undefined,
+      text: () => undefined,
+      form: (name: string) => (name === 'control/glow' ? 0.2 : undefined),
+      number: (name: string, _signals: Record<string, number>, fallback: number) =>
+        name === 'control/glow' ? (liveGlow ?? 0.2) : fallback,
+      liveSignal: (name: string) => (name === 'control/glow' ? liveGlow : undefined),
+    } as unknown as LiveEnv
+
+    const driver = new VisualDriver(env, { now: () => t })
+    driver.slots = ['control/glow']
+
+    // Starts playing at step 0
+    driver.handle({ type: 'transport', playing: true, bpm: 120, step: 0 })
+    const u1 = driver.frame(1920, 1080, 0.016)
+    expect(u1[SLOTS_AT]).toBeCloseTo(0.91, 6)
+
+    // Updating live signal override immediately updates uniform slot with zero structural change
+    liveGlow = 0.37
+    const u2 = driver.frame(1920, 1080, 0.016)
+    expect(u2[SLOTS_AT]).toBeCloseTo(0.37, 6)
+
+    // While already playing, a transport heartbeat whose step drifted by >1 step resyncs phase cleanly
+    driver.handle({ type: 'transport', playing: true, bpm: 120, step: 8 })
+    const u3 = driver.frame(1920, 1080, 0.016)
+    expect(u3[5]).toBeCloseTo(0.5, 4) // bar = 8 / 16
+    expect(u3[7]).toBeCloseTo(0.5, 4) // bars = 8 / 16
+  })
 })

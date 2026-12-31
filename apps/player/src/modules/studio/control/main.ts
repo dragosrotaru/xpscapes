@@ -25,9 +25,17 @@ import {
 } from '../../audio/_domain/transport.ts'
 import { createLiveAudioPanel } from '../../audio/_components/live-panel.ts'
 import { SampleBank } from '../../audio/samples.ts'
-import { createDmxPanel, DmxSender, type DmxPanelHandle } from '../../dmx/index.ts'
+import { createDmxPanel, DmxSender, EMPTY_DMX_PATCH, type DmxPanelHandle } from '../../dmx/index.ts'
 import { createMidiPanel } from '../../midi/_components/panel.ts'
-import { CHRISTIAAN_NYE_PATCH, getLaserSafetyChannels, parseDmxPatch, type DmxPatch } from '@xpscapes/plugins/dmx'
+import { createOutputManager } from '../../output/_components/output-manager.ts'
+import { buildHelloHandshakeMessages, discoverScapeOutputs } from '../../output/_domain/outputs.ts'
+import {
+  CHRISTIAAN_NYE_PATCH,
+  formatDmxPatch,
+  getLaserSafetyChannels,
+  parseDmxPatch,
+  type DmxPatch,
+} from '@xpscapes/plugins/dmx'
 import { REST } from '@xpscapes/scape-core/lisp/eval'
 import { isList, showNumber } from '@xpscapes/scape-core/lisp/parse'
 import { LiveEnv } from '../live/env.ts'
@@ -63,21 +71,6 @@ import { button, el } from './ui.ts'
  * so a control, the code box and a file on disk always agree.
  */
 
-type ScreenDetailed = Screen & { availLeft: number; availTop: number }
-declare global {
-  interface Window {
-    /** Window Management API (Chrome). Absent in other browsers. */
-    getScreenDetails?: () => Promise<{ screens: ScreenDetailed[]; currentScreen: ScreenDetailed }>
-  }
-}
-
-const TV_GONE_AFTER_MS = 5000
-const TV_MUST_ANSWER_MS = 5000
-const TV_NOT_LINKED =
-  'The TV window did not connect. The two windows must be in the same browser. ' +
-  'Close the TV window, open ' +
-  location.origin +
-  ' in Google Chrome, and click "Open TV window" there.'
 const CODE_APPLIES_AFTER_MS = 250
 /** A control that a form computes shows its value this often. */
 const COMPUTED_SHOWS_EVERY_MS = 150
@@ -117,7 +110,8 @@ export async function start(source: ContentSource): Promise<void> {
   /** The part of the song whose scene the journey showed last. */
   let journeyPart: string | undefined
   const fx = { strobe: false, blackout: false }
-  const outputs = new Map<string, { seenAt: number; frames: number }>()
+  let lastRiseLevel = 0
+  let lastLevels: Extract<Message, { type: 'levels' }> | null = null
   let liveAudioActive = false
   let synthMuted = false
   let previewPaused = false
@@ -145,27 +139,96 @@ export async function start(source: ContentSource): Promise<void> {
     return total > 0 ? total : undefined
   }
 
+  const outputManager = createOutputManager({
+    onIdentify: (id, label) => bus.send({ type: 'identify', out: id, label }),
+    onFullscreen: (id) => bus.send({ type: 'fullscreen', out: id }),
+    onClose: (id) => bus.send({ type: 'close', out: id }),
+    onFault: showFault,
+    clearFaultIf: (expected) => {
+      if (faultBox.textContent === expected) showFault('')
+    },
+  })
+
   const bus = env.viewer
-    ? { send: (_message: Message) => {} }
+    ? { send: (_message: Message) => {}, close: () => {} }
     : openBus((message) => {
         if (message.type !== 'hello') return
-        const id = message.out || 'tv'
-        outputs.set(id, { seenAt: performance.now(), frames: message.frames })
-        if (faultBox.textContent === TV_NOT_LINKED) showFault('')
-        bus.send({ type: 'fx', ...fx })
-        bus.send({
-          type: 'transport',
-          playing: isPlaying() || liveAudioActive,
-          paused: isPaused() && !liveAudioActive,
-          bpm: activeBpm(),
-          step: broadcastStep(),
+        const isInitial = outputManager.recordHello({
+          id: message.out || 'main',
+          ...(message.label !== undefined ? { label: message.label } : {}),
+          frames: message.frames,
+          ...(message.width !== undefined ? { width: message.width } : {}),
+          ...(message.height !== undefined ? { height: message.height } : {}),
+          ...(message.fullscreen !== undefined ? { fullscreen: message.fullscreen } : {}),
         })
+        const handshake = buildHelloHandshakeMessages({
+          fx,
+          transport: {
+            playing: isPlaying() || liveAudioActive,
+            paused: isPaused() && !liveAudioActive,
+            bpm: activeBpm(),
+            step: broadcastStep(),
+          },
+          isInitial,
+          riseLevel: lastRiseLevel,
+          ...(lastLevels
+            ? {
+                levels: {
+                  rms: lastLevels.rms,
+                  low: lastLevels.low,
+                  mid: lastLevels.mid,
+                  high: lastLevels.high,
+                  ...(lastLevels.bass !== undefined ? { bass: lastLevels.bass } : {}),
+                  ...(lastLevels.onset !== undefined ? { onset: lastLevels.onset } : {}),
+                  ...(lastLevels.bpm !== undefined ? { bpm: lastLevels.bpm } : {}),
+                },
+              }
+            : {}),
+          session: [
+            { name: 'scene', value: env.word('scene', '') || null },
+            { name: 'look/palette', value: env.word('look/palette', '') || null },
+            { name: 'look/change', value: env.word('look/change', '') || null },
+          ],
+          liveSignals: env.liveSignals(),
+        })
+        for (const reply of handshake) bus.send(reply)
       })
 
-  env.onFast((name, text) => bus.send({ type: 'entry', name, text }))
+  env.onFast((name, text, meta) => bus.send({ type: 'entry', name, text, version: meta.version, at: meta.at }))
+
+  // Batch high-rate 60 Hz in-memory signal overrides per microtask and broadcast over BroadcastChannel (<1 ms).
+  let pendingSignals: Record<string, number> | null = null
+  let signalClearPending = false
+  let signalFlushScheduled = false
+  env.onSignal((name, value) => {
+    if (value === undefined) {
+      signalClearPending = true
+    } else {
+      pendingSignals ??= {}
+      pendingSignals[name] = value
+    }
+    if (signalFlushScheduled) return
+    signalFlushScheduled = true
+    queueMicrotask(() => {
+      signalFlushScheduled = false
+      if (signalClearPending) {
+        signalClearPending = false
+        pendingSignals = null
+        bus.send({ type: 'signals', values: env.liveSignals(), replace: true })
+        return
+      }
+      if (!pendingSignals) return
+      const batch = pendingSignals
+      pendingSignals = null
+      bus.send({ type: 'signals', values: batch })
+    })
+  })
 
   /** Sends a message to all output windows and to the preview in this window. */
   function emit(message: Message): void {
+    if (message.type === 'levels') lastLevels = message
+    else if (message.type === 'rise') lastRiseLevel = message.level
+    else if (message.type === 'drop' || (message.type === 'transport' && !message.playing)) lastRiseLevel = 0
     bus.send(message)
     driver.handle(message)
   }
@@ -619,61 +682,6 @@ export async function start(source: ContentSource): Promise<void> {
     })
   }
 
-  const tvStatus = el('span', 'tv-status')
-  function paintTvStatus(): void {
-    const now = performance.now()
-    const active: string[] = []
-    for (const [id, info] of outputs) {
-      if (now - info.seenAt >= TV_GONE_AFTER_MS) continue
-      const label = id === 'tv' ? 'TV' : id === 'ceiling' ? 'Ceiling' : id
-      const fps = Math.round(info.frames / 2)
-      active.push(fps > 0 ? `${label}: ${fps} fps` : `${label}: hidden`)
-    }
-    tvStatus.textContent = active.length > 0 ? active.join(' · ') : 'TV window: off'
-    tvStatus.classList.toggle('on', active.length > 0)
-  }
-  setInterval(paintTvStatus, 1000)
-
-  type OutputTarget = { url: string; id: string; label: string; screenIndex: number; checkLink?: boolean }
-
-  async function openTv(target: OutputTarget | string = '/output.html?out=tv&maxw=1920'): Promise<void> {
-    const spec: OutputTarget =
-      typeof target === 'string'
-        ? {
-            url: target,
-            id: target.startsWith('/output.html') ? 'tv' : target.replace(/[^a-z0-9]+/gi, '-'),
-            label: 'TV',
-            screenIndex: 0,
-            checkLink: target.startsWith('/output.html'),
-          }
-        : target
-    let features =
-      spec.screenIndex > 0
-        ? `popup,left=${80 * spec.screenIndex},top=${80 * spec.screenIndex},width=1280,height=720`
-        : 'popup,width=1280,height=720'
-    try {
-      // With permission, Chrome tells us where external displays are so TV and Ceiling open on distinct screens.
-      const details = await window.getScreenDetails?.()
-      const others = details?.screens.filter((screen) => screen !== details.currentScreen) ?? []
-      const screen = others[spec.screenIndex] ?? others[0]
-      if (screen) {
-        const offset = others.length === 1 && spec.screenIndex > 0 ? 48 * spec.screenIndex : 0
-        features = `popup,left=${screen.availLeft + offset},top=${screen.availTop + offset},width=${screen.availWidth},height=${screen.availHeight}`
-      }
-    } catch {
-      // Permission refused: the window opens on this display, and the user moves it.
-    }
-    const openedAt = performance.now()
-    const opened = window.open(spec.url, `rave-output-${spec.id}`, features)
-    showFault(opened ? '' : `The browser blocked the ${spec.label} window. Click "Open ${spec.label}" again.`)
-    if (!spec.checkLink) return
-    // A window that opened in another browser cannot hear this one. This happens when this page is not in Chrome.
-    window.setTimeout(() => {
-      const seen = outputs.get(spec.id)?.seenAt ?? -TV_GONE_AFTER_MS
-      if (seen < openedAt) showFault(TV_NOT_LINKED)
-    }, TV_MUST_ANSWER_MS)
-  }
-
   // The server knows the addresses on the local network.
   const remoteBox = el('div', 'remote-link hidden')
   remoteBox.title = 'Open this address on a phone or a second laptop on the same network.'
@@ -682,29 +690,7 @@ export async function start(source: ContentSource): Promise<void> {
     remoteBox.classList.remove('hidden')
   }
 
-  const outputButton = button(
-    'Open TV',
-    'tv-open',
-    'Open TV output (max 1920px wide) on external screen 1',
-    () => void openTv({ url: '/output.html?out=tv&maxw=1920', id: 'tv', label: 'TV', screenIndex: 0, checkLink: true }),
-  )
-  const ceilingButton = button(
-    'Open Ceiling',
-    'tv-open',
-    'Open Ceiling Projector output (max 1280px wide, optional content/output/ceiling.pal) on external screen 2',
-    () =>
-      void openTv({
-        url: '/output.html?out=ceiling&maxw=1280',
-        id: 'ceiling',
-        label: 'Ceiling',
-        screenIndex: 1,
-        checkLink: true,
-      }),
-  )
-  const screenButtons = el('div', 'tv')
-  let lastScreens = ''
-  const tv = el('div', 'tv', outputButton, ceilingButton, screenButtons, tvStatus)
-  const header = el('header', 'top', el('h1', '', env.title), transport, slots, tv)
+  const header = el('header', 'top', el('h1', '', env.title), transport, slots, outputManager.toolbarNode)
   if (env.unsupported.length) header.append(el('span', 'notice', 'Unavailable here: ' + env.unsupported.join(', ')))
   if (env.viewer) header.append(el('span', 'notice', 'Changes last for this session.'))
 
@@ -1190,7 +1176,7 @@ export async function start(source: ContentSource): Promise<void> {
     dmxSender?.tick()
     midiPanel.syncLeds()
   }
-  const blackoutButton = button('Blackout', 'choice', 'Fade the TV to black, and back (key B)', () =>
+  const blackoutButton = button('Blackout', 'choice', 'Fade outputs to black, and back (key B)', () =>
     setFx({ blackout: !fx.blackout }),
   )
   blackoutButton.dataset.midiKind = 'action'
@@ -1631,7 +1617,7 @@ export async function start(source: ContentSource): Promise<void> {
   // ------------------------------------------------------------------ dmx lighting (studio only)
 
   if (!env.viewer) {
-    let dmxPatch: DmxPatch = CHRISTIAAN_NYE_PATCH
+    let dmxPatch: DmxPatch = EMPTY_DMX_PATCH
     let dmxPatchText: string | undefined
 
     const loadDmxPatch = (syncSafety: boolean): void => {
@@ -1639,7 +1625,7 @@ export async function start(source: ContentSource): Promise<void> {
       if (raw === dmxPatchText) return
       dmxPatchText = raw
       if (raw === undefined || raw.trim() === '') {
-        dmxPatch = CHRISTIAAN_NYE_PATCH
+        dmxPatch = EMPTY_DMX_PATCH
         env.clear('dmx')
         dmxPanel?.setStatusText('', false)
         dmxPanel?.setControls({ layout: dmxPatch.layout })
@@ -1709,6 +1695,10 @@ export async function start(source: ContentSource): Promise<void> {
       },
       onControlsChange: () => {
         midiPanel.syncLeds()
+      },
+      onLoadSamplePatch: () => {
+        env.set('dmx', formatDmxPatch(CHRISTIAAN_NYE_PATCH))
+        openEntry('dmx')
       },
     })
     dmxPanel = panel
@@ -1792,10 +1782,21 @@ export async function start(source: ContentSource): Promise<void> {
   const help = el('footer', 'help')
   const side = el('div', 'side monitor', picture, ...(dmxPanel ? [dmxPanel.node] : []), controls.rails)
   const main = el('main', '', el('div', 'side', sequencer, controls.node, midiPanel.node, code), side)
-  app.append(header, faultBox, livePanel.node, main, help, remoteBox, exportDialog.node, directorDialog.node)
+  app.append(
+    header,
+    faultBox,
+    outputManager.drawerNode,
+    livePanel.node,
+    main,
+    help,
+    remoteBox,
+    exportDialog.node,
+    directorDialog.node,
+  )
   if (env.viewer) {
     code.remove()
-    tv.remove()
+    outputManager.toolbarNode.remove()
+    outputManager.drawerNode.remove()
   }
   let previewStarted = false
   function refreshAll(): void {
@@ -1813,22 +1814,19 @@ export async function start(source: ContentSource): Promise<void> {
     slots.classList.toggle('hidden', !available.length)
     samples.classList.toggle('hidden', !hasSamples)
     sequencer.classList.toggle('hidden', !tracks.length && !band.length && !hasSamples)
-    const screenKey = JSON.stringify(surface.screens)
-    if (!env.viewer && lastScreens !== screenKey) {
-      lastScreens = screenKey
-      screenButtons.replaceChildren(
-        ...surface.screens.map(({ title, url }) =>
-          button('Open ' + title, 'tv-open', 'Open ' + title + ' on a second screen', () => void openTv(url)),
-        ),
-      )
+    if (!env.viewer) {
+      outputManager.syncScapeTargets(discoverScapeOutputs(env.names()), surface.screens, visual)
     }
-    screenButtons.classList.toggle('hidden', !surface.screens.length)
-    outputButton.classList.toggle('hidden', !visual)
-    ceilingButton.classList.toggle('hidden', !visual)
-    tvStatus.classList.toggle('hidden', !visual)
-    tv.classList.toggle('hidden', env.viewer || (!visual && !surface.screens.length))
-    picture.classList.toggle('hidden', !visual)
-    const sidebar = visual || Boolean(dmxPanel) || surface.looks.length || surface.sound.length || surface.shared.length
+    // Never apply display:none (.hidden) to an ancestor of an active fullscreen preview during transient edits.
+    const previewFullscreen = isFullScreen(previewBox)
+    picture.classList.toggle('hidden', !visual && !previewFullscreen)
+    const sidebar =
+      visual ||
+      previewFullscreen ||
+      Boolean(dmxPanel) ||
+      surface.looks.length ||
+      surface.sound.length ||
+      surface.shared.length
     side.classList.toggle('hidden', !sidebar)
     main.classList.toggle('solo', !sidebar)
     if (visual && !previewStarted) {
@@ -1857,7 +1855,7 @@ export async function start(source: ContentSource): Promise<void> {
     paintNoteNames()
     paintChoices()
     paintTransport()
-    paintTvStatus()
+    outputManager.paint()
     paintCode()
     midiPanel.refresh()
   }
@@ -2009,7 +2007,9 @@ export async function start(source: ContentSource): Promise<void> {
       dmxSender.stop()
       if (wasStreaming) void fetch('/live/dmx/blackout', { method: 'PUT', keepalive: true }).catch(() => {})
     }
+    outputManager.dispose()
     dmxPanel?.destroy()
     bus.send({ type: 'transport', playing: false, paused: false, bpm: sound.bpm, step: 0 })
+    bus.close()
   })
 }

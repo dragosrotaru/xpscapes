@@ -1,11 +1,11 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { compilePicture, compilePictureGlsl, type Scape } from '@xpscapes/scape-core/lisp/compile'
 import { playerProfile } from '@xpscapes/scape-core/scape/capabilities'
 import { header } from '@xpscapes/scape-core/scape/header'
-import { memorySource } from '@xpscapes/scape-core/scape/source'
+import { memorySource, type Change, type ContentSource } from '@xpscapes/scape-core/scape/source'
 import type { Sound } from '@xpscapes/scape-core/scape/state'
 import { hitAt, noteOf, readInstrument } from './band.ts'
-import { LiveEnv, MissingCapabilityError } from './env.ts'
+import { LiveEnv, MissingCapabilityError, listSignalTargets } from './env.ts'
 
 const SOUND = { root: 0, scale: 'aeolian' } as Sound
 
@@ -106,5 +106,111 @@ describe('LiveEnv capability contract enforcement and optional degradation', () 
     expect(degradedRings.capability).toBe('voice/rings@1')
     expect(hitAt(degradedRings, 0, { signals: {}, lookup: headlessEnv.form })).toBeUndefined()
     headlessEnv.close()
+  })
+})
+
+describe('LiveEnv fast in-memory live signals, signal targets, and SSE stale-echo rejection', () => {
+  it('setLiveSignal never writes to disk or fires slow onChange, while firing onSignal immediately', async () => {
+    const hdr = header('(scape "Signal Test" :language 2)')
+    const setSpy = vi.fn(async () => {})
+    const source: ContentSource = {
+      mode: 'editor',
+      all: async () => ({
+        ...hdr,
+        texts: {
+          'control/glow': '0.25',
+          'control/energy': '0.5',
+          'look/intensity': '0.8',
+          'look/palette': 'wine',
+        },
+        media: {},
+      }),
+      set: setSpy,
+      create: async () => {},
+      keep: async () => {},
+      remove: async () => {},
+      events: () => () => {},
+    }
+
+    const env = await LiveEnv.connect(source, playerProfile('full'), 'full')
+    const onChangeSpy = vi.fn()
+    const onSignalSpy = vi.fn()
+    env.onChange(onChangeSpy)
+    const unsubSignal = env.onSignal(onSignalSpy)
+
+    const initialRevision = env.revision
+    env.setLiveSignal('control/glow', 0.92)
+
+    expect(setSpy).not.toHaveBeenCalled()
+    expect(onChangeSpy).not.toHaveBeenCalled()
+    expect(env.revision).toBe(initialRevision)
+    expect(onSignalSpy).toHaveBeenCalledWith('control/glow', 0.92)
+    expect(env.liveSignal('control/glow')).toBe(0.92)
+    expect(env.liveSignals()).toEqual({ 'control/glow': 0.92 })
+    expect(env.number('control/glow', {})).toBe(0.92)
+    // Authored text on disk remains untouched
+    expect(env.text('control/glow')).toBe('0.25')
+
+    // Clearing reverts seamlessly to authored value without touching disk or slow onChange
+    env.clearLiveSignal('control/glow')
+    expect(setSpy).not.toHaveBeenCalled()
+    expect(onChangeSpy).not.toHaveBeenCalled()
+    expect(onSignalSpy).toHaveBeenLastCalledWith('control/glow', undefined)
+    expect(env.number('control/glow', {})).toBe(0.25)
+
+    // listSignalTargets never produces a 'control/control/' double prefix
+    const targets = listSignalTargets(env)
+    expect(targets).toContain('control/glow')
+    expect(targets).toContain('control/energy')
+    expect(targets).toContain('look/intensity')
+    expect(targets.some((t) => t.startsWith('control/control/'))).toBe(false)
+    expect(targets).not.toContain('look/palette')
+
+    unsubSignal()
+    env.close()
+  })
+
+  it('rejects out-of-order transient versions and ignores stale delayed SSE echoes during hold window', async () => {
+    const hdr = header('(scape "Sync Test" :language 2)')
+    let emitChange: ((change: Change) => void) | undefined
+    const source: ContentSource = {
+      mode: 'editor',
+      all: async () => ({
+        ...hdr,
+        texts: { 'control/glow': '0.1' },
+        media: {},
+      }),
+      set: async () => {},
+      create: async () => {},
+      keep: async () => {},
+      remove: async () => {},
+      events: (handlers) => {
+        emitChange = handlers.change
+        return () => {}
+      },
+    }
+
+    const env = await LiveEnv.connect(source, playerProfile('full'), 'full')
+    const now = Date.now()
+
+    // Receive newer BroadcastChannel fast entry (version 5)
+    expect(env.applyTransient('control/glow', '0.9', { version: 5, at: now, holdMs: 500 })).toBe(true)
+    expect(env.text('control/glow')).toBe('0.9')
+
+    // Older out-of-order BroadcastChannel packet (version 3) must be rejected
+    expect(env.applyTransient('control/glow', '0.4', { version: 3, at: now - 10, holdMs: 500 })).toBe(false)
+    expect(env.text('control/glow')).toBe('0.9')
+
+    // Delayed 180ms SSE echo from an earlier disk write ('0.5') must NOT snap value backwards!
+    emitChange?.({ name: 'control/glow', text: '0.5', from: null })
+    expect(env.text('control/glow')).toBe('0.9')
+
+    // Once disk catches up with matching text ('0.9'), the hold clears and subsequent edits apply normally
+    emitChange?.({ name: 'control/glow', text: '0.9', from: null })
+    expect(env.text('control/glow')).toBe('0.9')
+    emitChange?.({ name: 'control/glow', text: '0.77', from: null })
+    expect(env.text('control/glow')).toBe('0.77')
+
+    env.close()
   })
 })

@@ -3,13 +3,11 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   ARTNET_PORT,
-  CHRISTIAAN_NYE_PATCH,
   DMX_UNIVERSE_CHANNELS,
   SACN_PORT,
   decodeFrameBatch,
   encodeArtDmx,
   encodeSacn,
-  getLaserSafetyChannels,
   type LaserSafetyChannel,
 } from '@xpscapes/plugins/dmx'
 
@@ -63,7 +61,7 @@ export const DEFAULT_DMX_BRIDGE_CONFIG: DmxBridgeConfig = {
   host: '127.0.0.1',
   port: ARTNET_PORT,
   universeOffset: 0,
-  laserSafetyChannels: getLaserSafetyChannels(CHRISTIAAN_NYE_PATCH),
+  laserSafetyChannels: [],
 }
 
 const IPV4_OCTET = /^(?:0|[1-9]\d{0,2})$/

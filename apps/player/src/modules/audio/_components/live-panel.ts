@@ -72,7 +72,7 @@ export function createLiveAudioPanel(audioInput: AudioInput, callbacks: LiveAudi
   const pausePreviewBtn = button(
     'Pause Preview',
     'live-btn',
-    'Pause the studio preview canvas to save GPU for TV + Ceiling outputs',
+    'Pause the studio preview canvas to save GPU for external outputs',
     () => callbacks.onTogglePausePreview(),
   )
 

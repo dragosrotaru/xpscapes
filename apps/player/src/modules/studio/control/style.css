@@ -1373,3 +1373,140 @@ main.solo {
   opacity: 0.45;
   cursor: not-allowed;
 }
+
+/* ---------------------------------------------------------------- output manager */
+
+.output-status-btn {
+  border-color: var(--line);
+  background: transparent;
+  padding: 5px 9px;
+  font-size: 11px;
+  text-transform: none;
+  letter-spacing: 0.04em;
+}
+
+.output-status-btn.on {
+  background: rgb(200 146 58 / 0.14);
+  border-color: var(--gold);
+  color: var(--gold-bright);
+}
+
+.output-manager {
+  margin-top: 10px;
+}
+
+.output-manager-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.output-manager-head h2 {
+  flex: 1;
+  margin: 4px 0;
+}
+
+.output-detect-note {
+  color: var(--dim);
+  font: 11px var(--mono);
+}
+
+.output-create-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.output-input {
+  flex: 1 1 180px;
+  min-width: 140px;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: var(--panel);
+  color: var(--text);
+  font: 12px var(--mono);
+}
+
+.output-select {
+  flex: 0 1 200px;
+  min-width: 140px;
+  font: 12px var(--mono);
+}
+
+.output-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.output-presets-label {
+  color: var(--dim);
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.output-list {
+  display: grid;
+  gap: 6px;
+}
+
+.output-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  background: rgb(255 255 255 / 0.02);
+}
+
+.output-row-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.output-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--dim);
+  flex-shrink: 0;
+}
+
+.output-dot.live {
+  background: #34d399;
+  box-shadow: 0 0 6px rgb(52 211 153 / 0.65);
+}
+
+.output-row-name {
+  color: var(--gold-bright);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.output-row-meta {
+  color: var(--dim);
+  font: 11px var(--mono);
+}
+
+.output-row-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.output-empty {
+  color: var(--dim);
+  font-size: 12px;
+  padding: 4px 0;
+}

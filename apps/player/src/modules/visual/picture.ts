@@ -23,6 +23,22 @@ const SCENE = 'scene'
 const SCENE_FADE_SECONDS = CHANGE_SECONDS * 0.7
 const EDIT_FADE_SECONDS = 0.35
 const FALLBACK = ['mosaic'] as const
+const MAX_RECOVERY_ATTEMPTS = 3
+const RECOVERY_BASE_DELAY_MS = 150
+
+/** Built-in look uniforms read directly on every frame by `VisualDriver` (never embedded as shader literals). */
+const DIRECT_LOOK_UNIFORMS = new Set([
+  'look/intensity',
+  'look/colour',
+  'look/warp',
+  'look/flash',
+  'look/speed',
+  'look/delay',
+  'look/trail',
+  'look/melt',
+  'look/trail-zoom',
+  'look/trail-turn',
+])
 
 type CompiledPicture = {
   code: string
@@ -53,9 +69,9 @@ function arrange(old: readonly string[], needed: readonly string[], shown: reado
 }
 
 export type PictureOptions = {
-  /** Caps backing GPU texture width (e.g. 1920 for TV, 1280 for ceiling projector). */
+  /** Optional cap on backing GPU texture width (omit for native display resolution / 4K DPR). */
   maxWidth?: number
-  /** Optional output-specific root entry (e.g. `output/ceiling`), falling back to `'picture'` when absent. */
+  /** Optional output-specific root entry (e.g. `output/projector`), falling back to `'picture'` when absent. */
   entry?: string
   /** Optional pause check: skips GPU drawing while still ticking driver signals. */
   isPaused?: () => boolean
@@ -63,9 +79,9 @@ export type PictureOptions = {
 
 /**
  * Draws the picture of the Scape on `canvas` for as long as the page lives.
- * When an entry changes, it compiles the picture again and fades the new one in. A picture with a fault never
- * shows: the old one stays, and the fault goes in the faults of the Scape, under the active root entry.
- * `onFault` gets a message when the graphics itself cannot start or stops.
+ * When a structural entry changes, it compiles the picture again and fades the new one in. Plain numeric uniform
+ * slot changes and 60 Hz live signal overrides update GPU uniforms directly without recompiling shaders.
+ * On WebGPU/WebGL2 context loss, it automatically attempts clean renderer recreation without dropping fullscreen.
  */
 export async function runPicture(
   canvas: HTMLCanvasElement,
@@ -81,10 +97,10 @@ export async function runPicture(
     onFault(error instanceof Error ? error.message : String(error))
     return
   }
-  const store = new ImageStore(renderer, env)
-  const models = new ModelStore(renderer, env)
-  const videos = new VideoStore(renderer, env)
-  const texts = new TextStore(renderer, env)
+  let store = new ImageStore(renderer, env)
+  let models = new ModelStore(renderer, env)
+  let videos = new VideoStore(renderer, env)
+  let texts = new TextStore(renderer, env)
   const scape: Scape = {
     lookup: env.form,
     isImage: (name) => env.image(name) !== undefined,
@@ -112,16 +128,33 @@ export async function runPicture(
   // An entry keeps its slot and an image keeps its texture place from one picture to the next, so the two
   // pictures of a fade read the same numbers and the same images.
   let slots: string[] = []
+  /** Entries that were plain numbers during the last compile and are already bound to uniform slots. */
+  let plainNumericSlots = new Set<string>()
   /** The image or the model in each texture place. '' is a free place. */
   let places: string[] = []
   /** The images and the models of the picture that is on the screen now. */
   let shown: readonly string[] = []
   let wanted = ''
   let scene = env.word(SCENE, '')
+  let recovering = false
+  let recoveryAttempt = 0
+  let running = true
 
   const rootName = (): string => (options?.entry && env.form(options.entry) !== undefined ? options.entry : PICTURE)
 
+  const recordPlainSlots = (): void => {
+    const next = new Set<string>()
+    for (const slot of slots) {
+      if (typeof env.form(slot) === 'number') next.add(slot)
+    }
+    for (const uniform of DIRECT_LOOK_UNIFORMS) {
+      if (typeof env.form(uniform) === 'number') next.add(uniform)
+    }
+    plainNumericSlots = next
+  }
+
   const build = (): void => {
+    if (recovering) return
     const entry = rootName()
     const root = env.form(entry)
     let picture: CompiledPicture
@@ -159,6 +192,7 @@ export async function runPicture(
     }
     const { code } = picture
     driver.slots = slots
+    recordPlainSlots()
     // A file can change with no change of the picture code, so look at the images and the models on each build.
     store.sync(places)
     models.sync(picture.models)
@@ -185,7 +219,11 @@ export async function runPicture(
   }
 
   let scheduled = false
-  env.onChange(() => {
+  env.onChange((changedName) => {
+    // Plain numeric uniform-slot edits update GPU uniforms on the next frame with zero shader recompile.
+    if (wanted !== '' && plainNumericSlots.has(changedName) && typeof env.form(changedName) === 'number') {
+      return
+    }
     if (scheduled) return
     scheduled = true
     queueMicrotask(() => {
@@ -195,18 +233,60 @@ export async function runPicture(
   })
   build()
 
-  let running = true
-  void renderer.lost.then((reason) => {
-    running = false
-    onFault(`The graphics device stopped (${reason}). Load the page again.`)
-  })
+  const watchLost = (target: VisualRenderer): void => {
+    void target.lost.then((reason) => {
+      if (target !== renderer || !running) return
+      recovering = true
+      onFault(`The graphics device stopped (${reason}). Attempting automatic recovery…`)
+      const tryRecover = (): void => {
+        if (!running) return
+        recoveryAttempt += 1
+        if (recoveryAttempt > MAX_RECOVERY_ATTEMPTS) {
+          running = false
+          recovering = false
+          onFault(`The graphics device stopped (${reason}). Load the page again.`)
+          return
+        }
+        const delayMs = RECOVERY_BASE_DELAY_MS * 2 ** (recoveryAttempt - 1)
+        const timer = setTimeout(() => {
+          void createRenderer(canvas, { maxWidth: options?.maxWidth }).then(
+            (recreated) => {
+              if (!running) return
+              renderer = recreated
+              store = new ImageStore(renderer, env)
+              models = new ModelStore(renderer, env)
+              videos = new VideoStore(renderer, env)
+              texts = new TextStore(renderer, env)
+              places = []
+              shown = []
+              wanted = ''
+              recovering = false
+              recoveryAttempt = 0
+              onFault('')
+              watchLost(renderer)
+              build()
+            },
+            () => {
+              tryRecover()
+            },
+          )
+        }, delayMs)
+        if (typeof timer === 'object' && timer !== null && 'unref' in timer && typeof timer.unref === 'function') {
+          timer.unref()
+        }
+      }
+      tryRecover()
+    })
+  }
+  watchLost(renderer)
+
   let last = performance.now()
   const loop = (time: number): void => {
     if (!running) return
     // A hidden window gets no frames. The limit keeps the first frame after that from a large jump.
     const dt = Math.min(0.1, (time - last) / 1000)
     last = time
-    if (options?.isPaused?.() || env.form(rootName()) === undefined) {
+    if (recovering || options?.isPaused?.() || (env.form(rootName()) === undefined && wanted === '')) {
       driver.frame(1, 1, dt)
       requestAnimationFrame(loop)
       return

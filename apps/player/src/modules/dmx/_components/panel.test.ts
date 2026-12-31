@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { CHRISTIAAN_NYE_PATCH, renderBlankUniverses, renderDmxUniverses } from '@xpscapes/plugins/dmx'
+import { EMPTY_DMX_PATCH, describeDmxPatch, isDmxPatchEmpty } from '../_domain/default-patch.ts'
 import { drawDmxMonitor } from './panel.ts'
 
 function createMockContext() {
@@ -90,5 +91,19 @@ describe('drawDmxMonitor 168-zone live canvas renderer', () => {
 
     expect(mock.texts).toContain('LASER SAFE')
     expect(mock.texts).toContain('DMX BLACKOUT ACTIVE')
+  })
+
+  it('defaults cleanly to an empty generic DMX universe with no hardcoded personal rig text', () => {
+    expect(isDmxPatchEmpty(EMPTY_DMX_PATCH)).toBe(true)
+    expect(describeDmxPatch(EMPTY_DMX_PATCH)).toContain('Empty universe')
+    expect(describeDmxPatch(EMPTY_DMX_PATCH)).not.toContain('160 px')
+
+    const mock = createMockContext()
+    drawDmxMonitor(mock.ctx, 336, 138, EMPTY_DMX_PATCH, new Map(), {
+      laserArmed: false,
+      dmxBlackout: false,
+    })
+    expect(mock.texts).toContain('Empty DMX universe')
+    expect(mock.texts).not.toContain('B1')
   })
 })

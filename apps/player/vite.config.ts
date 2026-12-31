@@ -37,7 +37,7 @@ export default defineConfig({
     ...address,
     cors: false,
     fs: { strict: true, allow: readable },
-    watch: { ignored: ['**/content/**', '**/.scape-live/**'] },
+    watch: { ignored: ['**/content/**', '**/.scape-live/**', '**/scape.pal', '**/rig.pal'] },
   },
   preview: { ...address, cors: false },
 })

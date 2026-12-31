@@ -1,12 +1,12 @@
 import type { ShaderTarget } from '@xpscapes/scape-core/lisp/compile'
 
-/** The most pixels across that the canvas gets. More costs frame rate and shows no more detail on a TV. */
-export const MAX_WIDTH = 2560
+/** Maximum canvas pixel width by default (supports full native 4K UHD/DCI displays without forced downscaling). */
+export const MAX_WIDTH = 4096
 
 export type RendererBackend = 'webgpu' | 'webgl2'
 
 export type RendererOptions = {
-  /** Caps the canvas pixel width so dual outputs (TV + ceiling projector) hold 60 fps on laptop GPUs. */
+  /** Optional cap on canvas pixel width (e.g. 1920 or 1280 for constrained GPUs). Omit for native resolution. */
   maxWidth?: number
 }
 

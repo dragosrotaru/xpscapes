@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>XP Scapes: TV</title>
+    <title>XP Scapes · Output</title>
     <style>
       html,
       body {
@@ -27,7 +27,7 @@
         transform: translateX(-50%);
         padding: 0.8em 1.4em;
         border: 1px solid #c8923a;
-        background: rgb(11 4 8 / 0.8);
+        background: rgb(11 4 8 / 0.85);
         color: #ffe6b0;
         font:
           18px/1.4 'Iowan Old Style',
@@ -42,11 +42,65 @@
         opacity: 0;
         pointer-events: none;
       }
+      #fs-btn {
+        position: fixed;
+        right: 16px;
+        bottom: 16px;
+        padding: 8px 14px;
+        border: 1px solid rgb(200 146 58 / 0.65);
+        border-radius: 3px;
+        background: rgb(11 4 8 / 0.72);
+        color: #ffe6b0;
+        font:
+          12px/1.2 ui-sans-serif,
+          system-ui,
+          -apple-system,
+          sans-serif;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        cursor: pointer;
+        opacity: 0.85;
+        transition: opacity 0.35s;
+      }
+      #fs-btn:hover {
+        opacity: 1;
+        border-color: #ffe6b0;
+      }
+      body.idle #fs-btn,
+      #fs-btn.hidden {
+        opacity: 0;
+        pointer-events: none;
+      }
+      #identify {
+        position: fixed;
+        top: 50%;
+        left: 50%;
+        transform: translate(-50%, -50%);
+        padding: 20px 34px;
+        border: 2px solid #c8923a;
+        border-radius: 6px;
+        background: rgb(10 6 9 / 0.88);
+        color: #ffe6b0;
+        font:
+          600 28px/1.35 ui-sans-serif,
+          system-ui,
+          -apple-system,
+          sans-serif;
+        letter-spacing: 0.06em;
+        text-align: center;
+        pointer-events: none;
+        transition: opacity 0.35s;
+      }
+      #identify.hidden {
+        opacity: 0;
+      }
     </style>
   </head>
   <body>
     <canvas id="stage"></canvas>
     <div id="note"></div>
+    <div id="identify" class="hidden"></div>
+    <button id="fs-btn" type="button" aria-label="Toggle full screen">Full screen</button>
     <script type="module" src="/src/modules/output/main.ts"></script>
   </body>
 </html>

@@ -151,12 +151,18 @@ export class VisualDriver {
             this.barAt = now - (this.step % STEPS) * stepMs
           }
           this.writeSignals(now)
-        } else if (!wasPlaying && hasStep) {
-          this.step = clampStep(message.step!)
-          this.stepAt = now
-          this.beatAt = now - (this.step % 4) * stepMs
-          this.barAt = now - (this.step % STEPS) * stepMs
-          this.writeSignals(now)
+        } else if (hasStep) {
+          const targetStep = clampStep(message.step!)
+          const elapsedSteps = wasPlaying ? (now - this.stepAt) / stepMs : 0
+          const estimatedStep = wasPlaying ? this.step + Math.max(0, Math.min(STEPS, elapsedSteps)) : targetStep
+          const drift = Math.abs(targetStep - estimatedStep)
+          if (!wasPlaying || drift > 1) {
+            this.step = targetStep
+            this.stepAt = now
+            this.beatAt = now - (this.step % 4) * stepMs
+            this.barAt = now - (this.step % STEPS) * stepMs
+            this.writeSignals(now)
+          }
         }
         break
       }
@@ -180,6 +186,11 @@ export class VisualDriver {
         break
       case 'hello':
       case 'entry':
+      case 'session':
+      case 'signals':
+      case 'identify':
+      case 'fullscreen':
+      case 'close':
         break
     }
   }
@@ -323,9 +334,15 @@ export class VisualDriver {
     u.set([this.strobe ? 1 : 0, this.blackout, this.rise, this.drop], 28)
     u.set(this.colors, 32)
     for (let i = 0; i < this.slots.length; i++) {
-      // A slot is an entry of the Scape, or a number that only this driver knows, as the part of the song.
+      // A slot is an entry of the Scape, a live signal override, or a number that only this driver knows.
       const name = this.slots[i]!
-      u[SLOTS_AT + i] = env.form(name) === undefined ? (s[name] ?? 0) : env.number(name, s, 0)
+      const liveOverride = typeof env.liveSignal === 'function' ? env.liveSignal(name) : undefined
+      u[SLOTS_AT + i] =
+        liveOverride !== undefined
+          ? liveOverride
+          : env.form(name) === undefined
+            ? (s[name] ?? 0)
+            : env.number(name, s, 0)
     }
     const trail = [env.number('look/trail', s, 0), env.number('look/melt', s, 0)]
     u.set([...trail, env.number('look/trail-zoom', s, 0), env.number('look/trail-turn', s, 0)], 20)

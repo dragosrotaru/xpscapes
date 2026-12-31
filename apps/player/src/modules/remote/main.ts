@@ -102,7 +102,7 @@ function section(title: string, ...children: Node[]): HTMLElement {
 }
 
 function run(env: LiveEnv, app: HTMLElement): void {
-  const linkBox = el('div', 'notice hidden', 'No link to the Scape. The page starts again when the link is back.')
+  const linkBox = el('div', 'notice hidden', 'No link to the Scape. Reconnecting automatically…')
   const sceneBox = el('div', 'scenes')
   const paletteBox = el('div', 'palettes')
   const controls = board(env)
@@ -185,12 +185,10 @@ function run(env: LiveEnv, app: HTMLElement): void {
     if (!frame) frame = requestAnimationFrame(paint)
   })
 
-  let dropped = false
   env.onLink((up) => {
-    // The changes that the page did not get while the link was down are lost, so the page reads the Scape again.
-    if (up && dropped) location.reload()
-    if (!up) dropped = true
+    // On reconnect, the live server sends a fresh snapshot event so state updates cleanly without reloading.
     linkBox.classList.toggle('hidden', up)
+    if (up && !frame) frame = requestAnimationFrame(paint)
   })
 
   paint()

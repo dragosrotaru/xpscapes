@@ -1,8 +1,8 @@
 /**
- * Standalone multi-universe DMX512 soundcheck CLI for Christiaan's Windows + QLC+ setup.
+ * Standalone multi-universe DMX512 soundcheck CLI (Art-Net 4 / sACN E1.31).
  *
  * Usage:
- *   node apps/player/tools/dmx-bridge.ts --test-chase --protocol artnet|sacn --host 127.0.0.1 --universes 2
+ *   node apps/player/tools/dmx-bridge.ts --test-chase --patch content/dmx.pal --protocol artnet|sacn --host 127.0.0.1
  */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -21,6 +21,7 @@ import {
   type DmxPatch,
   type RgbColor,
 } from '@xpscapes/plugins/dmx'
+import { EMPTY_DMX_PATCH } from '../src/modules/dmx/_domain/default-patch.ts'
 import { DmxBridge, isAllowedDmxHost, type DmxProtocol } from '../src/modules/dmx/_server/bridge.ts'
 
 type CliOptions = {
@@ -33,6 +34,7 @@ type CliOptions = {
   fps: number
   armLaser: boolean
   patchPath: string | null
+  samplePatch: boolean
 }
 
 const USAGE = `XP Scapes DMX512 Soundcheck CLI (Art-Net 4 / sACN E1.31)
@@ -42,7 +44,7 @@ Usage:
   node apps/player/tools/dmx-bridge.ts --blackout [options]
 
 Options:
-  --test-chase           Run 10s 4-stage soundcheck chase (4x121ch bars + 8 PARs + U2 laser)
+  --test-chase           Run 10s 4-stage soundcheck chase against your DMX patch
   --blackout             Transmit safe zeroed LEDs + laser blanking frames and exit
   --protocol artnet|sacn UDP lighting protocol (default: artnet)
   --host <ipv4>          Loopback or RFC1918 LAN IPv4 address (default: 127.0.0.1)
@@ -50,8 +52,9 @@ Options:
   --universes <1..16>    Number of DMX universes to transmit (default: 2)
   --duration <seconds>   Total chase duration in seconds (default: 10)
   --fps <1..44>          Frame rate in Hz (default: 35)
-  --arm-laser            Arm Universe 2 laser during stage 4 (OFF by default)
-  --patch <path>         Optional custom content/dmx.pal patch file
+  --arm-laser            Arm laser output during stage 4 (OFF by default)
+  --patch <path>         Path to a content/dmx.pal patch file
+  --sample-patch         Use the built-in multi-fixture sample rig patch
   -h, --help             Show this help message
 `
 
@@ -79,6 +82,7 @@ function parseArgs(argv: readonly string[]): CliOptions {
   let fps = 35
   let armLaser = false
   let patchPath: string | null = null
+  let samplePatch = false
 
   const needValue = (flag: string, i: number): string => {
     const val = argv[i + 1]
@@ -160,13 +164,16 @@ function parseArgs(argv: readonly string[]): CliOptions {
         i += 1
         break
       }
+      case '--sample-patch':
+        samplePatch = true
+        break
       default:
         throw new Error(`Unknown option "${arg}". Pass --help for usage.`)
     }
   }
 
   const port = explicitPort ?? (protocol === 'sacn' ? SACN_PORT : ARTNET_PORT)
-  return { mode, protocol, host, port, universes, durationSec, fps, armLaser, patchPath }
+  return { mode, protocol, host, port, universes, durationSec, fps, armLaser, patchPath, samplePatch }
 }
 
 function fitUniverses(rendered: Map<number, Uint8Array>, count: number): Map<number, Uint8Array> {
@@ -266,7 +273,9 @@ async function run(): Promise<void> {
 
   const patch: DmxPatch = opts.patchPath
     ? parseDmxPatch(readFileSync(resolve(opts.patchPath), 'utf8'))
-    : CHRISTIAAN_NYE_PATCH
+    : opts.samplePatch
+      ? CHRISTIAAN_NYE_PATCH
+      : EMPTY_DMX_PATCH
 
   const safetyChannels = getLaserSafetyChannels(patch).filter((ch) => ch.universe <= opts.universes)
   const bridge = new DmxBridge({

@@ -1,12 +1,6 @@
 import './dmx.css'
-import {
-  ARTNET_PORT,
-  CHRISTIAAN_NYE_PATCH,
-  SACN_PORT,
-  inspectLasers,
-  type DmxBarLayout,
-  type DmxPatch,
-} from '@xpscapes/plugins/dmx'
+import { ARTNET_PORT, SACN_PORT, inspectLasers, type DmxBarLayout, type DmxPatch } from '@xpscapes/plugins/dmx'
+import { EMPTY_DMX_PATCH, describeDmxPatch, isDmxPatchEmpty } from '../_domain/default-patch.ts'
 import type { DmxRemoteProtocol } from '../_services/sender.ts'
 
 export type DmxPanelControls = {
@@ -25,6 +19,7 @@ export type DmxPanelOptions = {
   onConfigChange?: (partial: { enabled?: boolean; protocol?: DmxRemoteProtocol; host?: string }) => void
   onBlackout?: (active: boolean) => void
   onControlsChange?: (controls: DmxPanelControls) => void
+  onLoadSamplePatch?: () => void
 }
 
 export type DmxPanelHandle = {
@@ -96,6 +91,25 @@ export function drawDmxMonitor(
 ): void {
   ctx.fillStyle = '#080407'
   ctx.fillRect(0, 0, width, height)
+
+  if (isDmxPatchEmpty(patch)) {
+    ctx.fillStyle = '#8d7567'
+    ctx.font = '11px ui-monospace, Menlo, monospace'
+    ctx.textAlign = 'center'
+    ctx.textBaseline = 'middle'
+    ctx.fillText('Empty DMX universe', width / 2, height / 2 - 9)
+    ctx.fillStyle = '#6b5649'
+    ctx.font = '9px ui-monospace, Menlo, monospace'
+    ctx.fillText('Add content/dmx.pal or load a sample patch', width / 2, height / 2 + 10)
+    if (state.dmxBlackout) {
+      ctx.fillStyle = 'rgba(18, 4, 6, 0.72)'
+      ctx.fillRect(0, 0, width, height)
+      ctx.fillStyle = '#ff8a80'
+      ctx.font = 'bold 12px ui-monospace, Menlo, monospace'
+      ctx.fillText('DMX BLACKOUT ACTIVE', width / 2, height / 2)
+    }
+    return
+  }
 
   const padX = 8
   const labelW = 20
@@ -228,7 +242,7 @@ export function createDmxPanel(options: DmxPanelOptions = {}): DmxPanelHandle {
     enabled: options.initial?.enabled ?? false,
     protocol: options.initial?.protocol ?? 'artnet',
     host: options.initial?.host ?? '127.0.0.1',
-    layout: options.initial?.layout ?? CHRISTIAAN_NYE_PATCH.layout,
+    layout: options.initial?.layout ?? EMPTY_DMX_PATCH.layout,
     dimmer: options.initial?.dimmer ?? 1,
     dmxBlackout: options.initial?.dmxBlackout ?? false,
     dmxStrobe: options.initial?.dmxStrobe ?? false,
@@ -238,7 +252,7 @@ export function createDmxPanel(options: DmxPanelOptions = {}): DmxPanelHandle {
 
   let currentPort = controls.protocol === 'sacn' ? SACN_PORT : ARTNET_PORT
   let watchdogTripped = false
-  let lastPatch: DmxPatch = CHRISTIAAN_NYE_PATCH
+  let lastPatch: DmxPatch = EMPTY_DMX_PATCH
   let lastUniverses: ReadonlyMap<number, Uint8Array> = new Map()
 
   const pill = makeEl('span', 'dmx-pill', 'OFF')
@@ -322,6 +336,13 @@ export function createDmxPanel(options: DmxPanelOptions = {}): DmxPanelHandle {
   laserBtn.dataset.midiKind = 'action'
   laserBtn.dataset.midiTarget = 'laser-arm'
 
+  const samplePatchBtn = makeEl('button', 'choice', 'Load Sample Patch')
+  samplePatchBtn.type = 'button'
+  samplePatchBtn.title = 'Write an opt-in starter DMX fixture patch into content/dmx.pal'
+  samplePatchBtn.addEventListener('click', () => {
+    options.onLoadSamplePatch?.()
+  })
+
   const statusLine = makeEl('div', 'dmx-status')
 
   function repaintCanvas(): void {
@@ -373,8 +394,10 @@ export function createDmxPanel(options: DmxPanelOptions = {}): DmxPanelHandle {
 
     if (!statusLine.classList.contains('error')) {
       const protoLabel = controls.protocol === 'sacn' ? 'sACN' : 'Art-Net'
-      statusLine.textContent = `${protoLabel} ${controls.host}:${currentPort} · 160 px + 8 PAR · Laser U2`
+      statusLine.textContent = `${protoLabel} ${controls.host}:${currentPort} · ${describeDmxPatch(lastPatch)}`
     }
+
+    samplePatchBtn.classList.toggle('hidden', !options.onLoadSamplePatch || !isDmxPatchEmpty(lastPatch))
 
     repaintCanvas()
   }
@@ -447,6 +470,7 @@ export function createDmxPanel(options: DmxPanelOptions = {}): DmxPanelHandle {
     layoutRow,
     dimmerRow,
     makeEl('div', 'dmx-row', dmxStrobeBtn, laserBtn),
+    ...(options.onLoadSamplePatch ? [makeEl('div', 'dmx-row', samplePatchBtn)] : []),
     statusLine,
   )
 
@@ -467,10 +491,15 @@ export function createDmxPanel(options: DmxPanelOptions = {}): DmxPanelHandle {
       paintState()
     },
     updateMonitor(patch, universes) {
-      const fpsChanged = patch.fps !== lastPatch.fps
+      const summaryChanged =
+        patch.fps !== lastPatch.fps ||
+        patch.pixelBars.length !== lastPatch.pixelBars.length ||
+        patch.rgbPars.length !== lastPatch.rgbPars.length ||
+        patch.lasers.length !== lastPatch.lasers.length ||
+        patch.triggers.length !== lastPatch.triggers.length
       lastPatch = patch
       lastUniverses = universes
-      if (fpsChanged) paintState()
+      if (summaryChanged) paintState()
       else repaintCanvas()
     },
     setStatusText(text, isError = false) {

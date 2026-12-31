@@ -12,11 +12,42 @@ import { mediaKind, type Media, type MediaKind } from '@xpscapes/scape-core/scap
 export { MissingCapabilityError }
 
 const WRITE_AFTER_MS = 60
+/** Window during which stale delayed SSE echoes cannot overwrite a newer fast BroadcastChannel update. */
+const SSE_ECHO_GUARD_MS = 500
+
+export type FastEntryMeta = {
+  readonly version: number
+  readonly at: number
+}
+
+export type TransientEntryMeta = {
+  readonly version?: number
+  readonly at?: number
+  readonly holdMs?: number
+}
+
+export type SignalListener = (name: string, value: number | undefined) => void
+
+/**
+ * Returns the deduplicated list of signal-routable target entries in a Scape (`control/*`, `look/*`, `sound/*`).
+ * Note: `env.names('control')` already returns `'control/<x>'` — never double-prefix `'control/'`.
+ */
+export function listSignalTargets(env: Pick<LiveEnv, 'names'>): string[] {
+  const targets = new Set<string>()
+  for (const name of env.names('control')) targets.add(name)
+  for (const name of env.names('look')) {
+    if (name !== 'look/palette' && name !== 'look/change') targets.add(name)
+  }
+  for (const name of env.names('sound')) targets.add(name)
+  return [...targets].toSorted()
+}
 
 export class LiveEnv {
   private readonly texts = new Map<string, string>()
   private readonly playback = new Map<string, string>()
   private readonly forms = new Map<string, Ast>()
+  /** In-memory 60 Hz live signal overrides (zero disk writes, zero slow onChange / shader recompiles). */
+  private readonly liveSignalOverrides = new Map<string, number>()
   /** The file entries: the address of each image, 3D model and sound file of the Scape, by name. */
   private readonly files = new Map<string, Media>()
   /** The faults of the entries, by name: a form that does not read, or a value that does not compute. */
@@ -24,9 +55,12 @@ export class LiveEnv {
   /** The entries whose text does not read. */
   private readonly broken = new Set<string>()
   private readonly listeners = new Set<(name: string) => void>()
-  private readonly fastListeners = new Set<(name: string, text: string) => void>()
+  private readonly signalListeners = new Set<SignalListener>()
+  private readonly fastListeners = new Set<(name: string, text: string, meta: FastEntryMeta) => void>()
   private readonly writes = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly lastSavedAt = new Map<string, number>()
+  private readonly transientState = new Map<string, { version?: number; at: number; text: string; holdUntil: number }>()
+  private fastSeq = 0
   private readonly linkListeners = new Set<(up: boolean) => void>()
   private unsubscribe?: () => void
 
@@ -118,7 +152,9 @@ export class LiveEnv {
       change: (change) => {
         if (change.session !== undefined) env.applySession(change.name, change.session)
         else if (change.media !== undefined) env.applyMedia(change.name, change.media)
-        else if (!env.writes.has(change.name)) env.apply(change.name, change.text ?? null)
+        else if (!env.writes.has(change.name) && !env.shouldIgnoreStaleChange(change.name, change.text ?? null)) {
+          env.apply(change.name, change.text ?? null)
+        }
       },
       link: (up) => env.tellLink(up),
     })
@@ -140,7 +176,8 @@ export class LiveEnv {
       return
     }
     for (const name of new Set([...this.texts.keys(), ...Object.keys(all.texts)])) {
-      if (!this.writes.has(name)) this.apply(name, Object.hasOwn(all.texts, name) ? all.texts[name]! : null)
+      const next = Object.hasOwn(all.texts, name) ? all.texts[name]! : null
+      if (!this.writes.has(name) && !this.shouldIgnoreStaleChange(name, next)) this.apply(name, next)
     }
     for (const name of new Set([...this.playback.keys(), ...Object.keys(all.session ?? {})]))
       this.applySession(name, all.session?.[name] ?? null)
@@ -266,8 +303,92 @@ export class LiveEnv {
     if (!this.texts.has(name)) this.apply(name, text.trim())
   }
 
+  /**
+   * Returns true when an incoming disk/SSE change is a stale echo of an earlier throttled `PUT`
+   * while a newer transient BroadcastChannel update is still within its hold window.
+   */
+  private shouldIgnoreStaleChange(name: string, incoming: string | null): boolean {
+    const state = this.transientState.get(name)
+    if (!state) return false
+    const now = Date.now()
+    if (now >= state.holdUntil) {
+      this.transientState.delete(name)
+      return false
+    }
+    if (incoming !== null && incoming.trim() === state.text) {
+      // Disk caught up to the latest transient value: release the hold cleanly.
+      this.transientState.delete(name)
+      return false
+    }
+    return true
+  }
+
+  /**
+   * Updates an in-memory live signal override (e.g. 60 Hz audio/MIDI/LFO modulation).
+   * NEVER writes to disk, NEVER fires slow `onChange` listeners, NEVER recompiles shaders,
+   * and NEVER triggers Studio DOM rebuilds.
+   */
+  setLiveSignal(name: string, value: number): void {
+    if (!Number.isFinite(value)) return
+    if (this.liveSignalOverrides.get(name) === value) return
+    this.liveSignalOverrides.set(name, value)
+    for (const listener of this.signalListeners) listener(name, value)
+  }
+
+  /** Removes an in-memory live signal override, returning the entry to its authored value. */
+  clearLiveSignal(name: string): void {
+    if (!this.liveSignalOverrides.delete(name)) return
+    for (const listener of this.signalListeners) listener(name, undefined)
+  }
+
+  /** Clears all in-memory live signal overrides. */
+  clearAllLiveSignals(): void {
+    if (this.liveSignalOverrides.size === 0) return
+    const cleared = [...this.liveSignalOverrides.keys()]
+    this.liveSignalOverrides.clear()
+    for (const name of cleared) {
+      for (const listener of this.signalListeners) listener(name, undefined)
+    }
+  }
+
+  /** Reads a single live signal override, if active. */
+  liveSignal(name: string): number | undefined {
+    return this.liveSignalOverrides.get(name)
+  }
+
+  /** Returns a shallow snapshot of all active live signal overrides. */
+  liveSignals(): Record<string, number> {
+    return Object.fromEntries(this.liveSignalOverrides)
+  }
+
+  /**
+   * Batch-applies incoming live signal overrides in memory (e.g. from `{ type: 'signals' }` over BroadcastChannel).
+   * When `replace` is true, any previous overrides omitted from `values` are cleared.
+   */
+  applyLiveSignals(values: Readonly<Record<string, number>>, replace = false): void {
+    if (replace) {
+      for (const existing of this.liveSignalOverrides.keys()) {
+        if (!Object.hasOwn(values, existing)) this.clearLiveSignal(existing)
+      }
+    }
+    for (const [name, value] of Object.entries(values)) {
+      this.setLiveSignal(name, value)
+    }
+  }
+
+  /** Subscribes to high-rate in-memory live signal updates (`setLiveSignal` / `clearLiveSignal`). */
+  onSignal(listener: SignalListener): () => void {
+    this.signalListeners.add(listener)
+    return () => this.signalListeners.delete(listener)
+  }
+
+  /** Applies an incoming playback session word (`scene`, `look/palette`, `look/change`) in memory. */
+  applySessionTransient(name: 'scene' | 'look/change' | 'look/palette', value: string | null): void {
+    this.applySession(name, value)
+  }
+
   /** `listener` gets fast transient entry writes (e.g. rapid MIDI CC sweeps) for `<1 ms` BroadcastChannel broadcast. */
-  onFast(listener: (name: string, text: string) => void): () => void {
+  onFast(listener: (name: string, text: string, meta: FastEntryMeta) => void): () => void {
     this.fastListeners.add(listener)
     return () => this.fastListeners.delete(listener)
   }
@@ -281,7 +402,9 @@ export class LiveEnv {
   /** The editor groups slider changes. A viewer only changes its memory session. */
   set(name: string, text: string): void {
     if (this.files.has(name)) return this.fault(name, 'A media file uses this name.')
-    this.apply(name, text.trim())
+    const trimmed = text.trim()
+    this.transientState.delete(name)
+    this.apply(name, trimmed)
     clearTimeout(this.writes.get(name))
     if (this.viewer) this.save(name)
     else
@@ -299,15 +422,24 @@ export class LiveEnv {
   setFast(name: string, text: string, throttleMs = 180): void {
     if (this.files.has(name)) return this.fault(name, 'A media file uses this name.')
     const trimmed = text.trim()
+    const version = ++this.fastSeq
+    const at = Date.now()
+    const meta: FastEntryMeta = { version, at }
+    this.transientState.set(name, {
+      version,
+      at,
+      text: trimmed,
+      holdUntil: at + Math.max(SSE_ECHO_GUARD_MS, throttleMs * 2),
+    })
     this.apply(name, trimmed)
-    for (const listener of this.fastListeners) listener(name, trimmed)
+    for (const listener of this.fastListeners) listener(name, trimmed, meta)
     if (this.viewer) {
       this.save(name)
       return
     }
     if (this.writes.has(name)) return
     const waitMs = Math.max(0, throttleMs)
-    const elapsed = Date.now() - (this.lastSavedAt.get(name) ?? 0)
+    const elapsed = at - (this.lastSavedAt.get(name) ?? 0)
     if (waitMs === 0 || elapsed >= waitMs) {
       this.save(name)
     } else {
@@ -320,11 +452,28 @@ export class LiveEnv {
 
   /**
    * Applies an incoming fast-path `{ type: 'entry' }` update in-memory only (zero disk or network writes).
-   * Used by output windows receiving `<1 ms` BroadcastChannel updates from the control window.
+   * Rejects out-of-order packets with older monotonic version/timestamp and guards against stale SSE echoes.
    */
-  applyTransient(name: string, text: string): void {
-    if (this.files.has(name)) return
-    this.apply(name, text.trim())
+  applyTransient(name: string, text: string, meta?: TransientEntryMeta): boolean {
+    if (this.files.has(name)) return false
+    const trimmed = text.trim()
+    const now = Date.now()
+    const prev = this.transientState.get(name)
+    const version = meta?.version
+    const at = meta?.at ?? now
+    if (prev) {
+      if (version !== undefined && prev.version !== undefined && version < prev.version) return false
+      if (version === undefined && meta?.at !== undefined && meta.at < prev.at) return false
+    }
+    const holdMs = meta?.holdMs ?? SSE_ECHO_GUARD_MS
+    this.transientState.set(name, {
+      ...(version !== undefined ? { version } : {}),
+      at,
+      text: trimmed,
+      holdUntil: now + Math.max(0, holdMs),
+    })
+    this.apply(name, trimmed)
+    return true
   }
 
   remove(name: string): void {
@@ -339,8 +488,10 @@ export class LiveEnv {
     return typeof this.forms.get(name) === 'number'
   }
 
-  /** The value of a number entry now. A fault gives `fallback` and goes in `faults`. */
+  /** The value of a number entry now. Live signal overrides take precedence in memory. A fault gives `fallback`. */
   number(name: string, signals: Scope['signals'], fallback = 0): number {
+    const liveOverride = this.liveSignalOverrides.get(name)
+    if (liveOverride !== undefined) return liveOverride
     const form = this.form(name)
     if (form === undefined) return fallback
     // A sample player is a number that the caller has under its name: 1 when its sound starts, then it falls.
