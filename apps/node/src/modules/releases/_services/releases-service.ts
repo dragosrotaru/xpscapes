@@ -817,7 +817,7 @@ export class ReleasesService {
   async publish(
     repoName: string,
     body: unknown,
-    options?: { later?: readonly Uint8Array[] },
+    options?: { later?: readonly Uint8Array[]; packageBytes?: Uint8Array<ArrayBuffer> },
   ): Promise<{ status: 200 | 201; release: StoredReleaseEntry }> {
     const meta = this.repos.get(repoName)
     if (!meta) throw new HttpError(404, `Repository ${repoName} not found.`)
@@ -829,7 +829,7 @@ export class ReleasesService {
   private async publishLocked(
     meta: StoredRepoMeta,
     body: unknown,
-    options?: { later?: readonly Uint8Array[] },
+    options?: { later?: readonly Uint8Array[]; packageBytes?: Uint8Array<ArrayBuffer> },
   ): Promise<{ status: 200 | 201; release: StoredReleaseEntry }> {
     if (!body || typeof body !== 'object' || Array.isArray(body)) {
       throw new HttpError(400, 'Expected JSON body with proof (and optional packageBase64 for packages under 16 MiB).')
@@ -879,7 +879,12 @@ export class ReleasesService {
 
     const manifestHex = check.manifest.slice('sha256:'.length)
     let packageBytes: Uint8Array<ArrayBuffer>
-    if (typeof obj.packageBase64 === 'string' && obj.packageBase64.length > 0) {
+    if (options?.packageBytes) {
+      if (options.packageBytes.byteLength > this.maxPackageBytes) {
+        throw new HttpError(413, `Package exceeds ${this.maxPackageBytes} byte limit.`)
+      }
+      packageBytes = options.packageBytes
+    } else if (typeof obj.packageBase64 === 'string' && obj.packageBase64.length > 0) {
       packageBytes = decodeBase64Strict(obj.packageBase64, MAX_INLINE_PACKAGE_BYTES)
     } else {
       const staged = this.repo.readStagedPackage(meta.name, manifestHex)

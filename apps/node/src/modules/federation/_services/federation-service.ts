@@ -1015,11 +1015,8 @@ export class FederationService {
         const later = pending.slice(i + 1).map((p) => p.recordBytes)
         await this.releases.publish(
           cleanRepo,
-          {
-            proof: item.proof,
-            packageBase64: encodeBase64(scapeBytes),
-          },
-          later.length > 0 ? { later } : undefined,
+          { proof: item.proof },
+          { ...(later.length > 0 ? { later } : {}), packageBytes: scapeBytes },
         )
         syncedReleases += 1
       }
