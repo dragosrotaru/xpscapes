@@ -19,6 +19,12 @@ const FIRST_IMAGE_BINDING = 2
 const LAST_FRAME_BINDING = FIRST_IMAGE_BINDING + MAX_IMAGES
 /** The picture is drawn into a frame of this format, and then copied to the screen. */
 const FRAME_FORMAT: GPUTextureFormat = 'rgba8unorm'
+/** Number of compiled picture pipelines kept in memory for instant repeat scene switches. */
+const MAX_CACHED_PIPELINES = 16
+
+function isVideoElement(source: TextureSource): source is HTMLVideoElement {
+  return typeof HTMLVideoElement !== 'undefined' && source instanceof HTMLVideoElement
+}
 
 const COPY_SHADER = /* wgsl */ `
 @group(0) @binding(0) var frame: texture_2d<f32>;
@@ -47,6 +53,12 @@ export class WebGpuRenderer implements WebGpuVisualRenderer {
   private mix = 0
   private fadeSeconds = 1
   private loads = 0
+  private pendingCompile: Promise<void> = Promise.resolve()
+  private readonly pipelineCache = new Map<string, GPURenderPipeline>()
+  /** Firefox's WebGPU `copyExternalImageToTexture` rejects `HTMLVideoElement`; lazily stage via a reused 2D canvas. */
+  private videoNeedsStaging = false
+  private stagingCanvas: OffscreenCanvas | HTMLCanvasElement | null = null
+  private stagingCtx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null = null
   private readonly textures: (GPUTexture | null)[] = Array.from({ length: MAX_IMAGES }, () => null)
   /** For each image: width / height, and the number of frames. The picture reads them as `u.img`. */
   private readonly imageInfo = new Float32Array(MAX_IMAGES * 4)
@@ -184,6 +196,70 @@ export class WebGpuRenderer implements WebGpuVisualRenderer {
     this.setImage(index, { texture, aspect, frames: count })
   }
 
+  private stageToCanvas(source: TextureSource, width: number, height: number): OffscreenCanvas | HTMLCanvasElement {
+    let canvas = this.stagingCanvas
+    let ctx = this.stagingCtx
+    if (!canvas || !ctx) {
+      if (typeof OffscreenCanvas !== 'undefined') {
+        const offscreen = new OffscreenCanvas(width, height)
+        const offscreenCtx = offscreen.getContext('2d')
+        if (offscreenCtx) {
+          canvas = offscreen
+          ctx = offscreenCtx
+        }
+      }
+      if (!canvas || !ctx) {
+        const element = document.createElement('canvas')
+        element.width = width
+        element.height = height
+        const elementCtx = element.getContext('2d')
+        if (!elementCtx) throw new Error('Canvas 2D context is unavailable for WebGPU video texture staging.')
+        canvas = element
+        ctx = elementCtx
+      }
+      this.stagingCanvas = canvas
+      this.stagingCtx = ctx
+    }
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width
+      canvas.height = height
+    }
+    ctx.clearRect(0, 0, width, height)
+    ctx.drawImage(source as CanvasImageSource, 0, 0, width, height)
+    return canvas
+  }
+
+  private copySourceToTexture(
+    source: TextureSource,
+    texture: GPUTexture,
+    frame: number,
+    width: number,
+    height: number,
+  ): void {
+    const isVideo = isVideoElement(source)
+    if (!isVideo || !this.videoNeedsStaging) {
+      try {
+        this.device.queue.copyExternalImageToTexture(
+          { source },
+          { texture, origin: [0, 0, frame], premultipliedAlpha: true },
+          [width, height],
+        )
+        return
+      } catch (error) {
+        if (!isVideo || !(error instanceof TypeError)) throw error
+        // Gecko / Firefox WebGPU does not accept HTMLVideoElement in GPUCopyExternalImageSourceInfo:
+        // switch permanently to the reused 2D canvas staging path for all subsequent video frames.
+        this.videoNeedsStaging = true
+      }
+    }
+    const staged = this.stageToCanvas(source, width, height)
+    this.device.queue.copyExternalImageToTexture(
+      { source: staged },
+      { texture, origin: [0, 0, frame], premultipliedAlpha: true },
+      [width, height],
+    )
+  }
+
   updateTextureFrame(index: number, frame: number, source: TextureSource, width?: number, height?: number): void {
     let texture = this.textures[index]
     if (!texture) return
@@ -195,11 +271,7 @@ export class WebGpuRenderer implements WebGpuVisualRenderer {
       texture = this.textures[index]
       if (!texture) return
     }
-    this.device.queue.copyExternalImageToTexture(
-      { source },
-      { texture, origin: [0, 0, frame], premultipliedAlpha: true },
-      [w, h],
-    )
+    this.copySourceToTexture(source, texture, frame, w, h)
   }
 
   uploadTextureArray(
@@ -218,11 +290,7 @@ export class WebGpuRenderer implements WebGpuVisualRenderer {
       usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
     })
     for (let frame = 0; frame < sources.length; frame++) {
-      this.device.queue.copyExternalImageToTexture(
-        { source: sources[frame]! },
-        { texture, origin: [0, 0, frame], premultipliedAlpha: true },
-        [w, h],
-      )
+      this.copySourceToTexture(sources[frame]!, texture, frame, w, h)
     }
     this.setImage(index, { texture, aspect, frames })
   }
@@ -236,26 +304,17 @@ export class WebGpuRenderer implements WebGpuVisualRenderer {
     return this.device.lost.then((info) => info.message || info.reason)
   }
 
-  /**
-   * Compiles a picture (the code from [[../lisp/compile.ts]]) and fades it in over `fadeSeconds`.
-   * Throws an Error when the code has a fault. The picture that shows stays.
-   */
-  async load(picture: string, fadeSeconds: number): Promise<void> {
-    const id = ++this.loads
-    const { device } = this
-    const module = device.createShaderModule({ code: `${library}\n${picture}\n${lastStep}` })
-    const info = await module.getCompilationInfo()
-    const faults = info.messages.filter((m) => m.type === 'error')
-    if (faults.length > 0) throw new Error(`The graphics card refused the picture: ${faults[0]!.message}`)
-    // The mix of the two pictures is the blend constant: 1 draws over all, 0.3 lets 70% of the old one stay.
-    const part: GPUBlendComponent = { srcFactor: 'constant', dstFactor: 'one-minus-constant' }
-    const pipeline = await device.createRenderPipelineAsync({
-      layout: device.createPipelineLayout({ bindGroupLayouts: [this.layout] }),
-      vertex: { module, entryPoint: 'vs' },
-      fragment: { module, entryPoint: 'fs', targets: [{ format: FRAME_FORMAT, blend: { color: part, alpha: part } }] },
-    })
-    // A newer picture started to load while this one compiled: drop this one.
-    if (id !== this.loads) return
+  private cachePipeline(picture: string, pipeline: GPURenderPipeline): void {
+    this.pipelineCache.delete(picture)
+    this.pipelineCache.set(picture, pipeline)
+    while (this.pipelineCache.size > MAX_CACHED_PIPELINES) {
+      const oldest = this.pipelineCache.keys().next().value
+      if (oldest === undefined) break
+      this.pipelineCache.delete(oldest)
+    }
+  }
+
+  private activate(pipeline: GPURenderPipeline, fadeSeconds: number): void {
     if (!this.current) {
       this.current = pipeline
       return
@@ -264,6 +323,59 @@ export class WebGpuRenderer implements WebGpuVisualRenderer {
     this.next = pipeline
     this.mix = 0
     this.fadeSeconds = Math.max(0.01, fadeSeconds)
+  }
+
+  /**
+   * Compiles a picture (the code from [[../lisp/compile.ts]]) and fades it in over `fadeSeconds`.
+   * Throws an Error when the code has a fault. The picture that shows stays.
+   */
+  async load(picture: string, fadeSeconds: number): Promise<void> {
+    const id = ++this.loads
+    const cached = this.pipelineCache.get(picture)
+    if (cached) {
+      this.cachePipeline(picture, cached)
+      this.activate(cached, fadeSeconds)
+      return
+    }
+    // Serialize shader compilation so rapid scene clicks coalesce to the latest scene
+    // instead of queuing overlapping pipeline builds in the GPU process.
+    const previous = this.pendingCompile
+    let release!: () => void
+    this.pendingCompile = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    try {
+      await previous
+      if (id !== this.loads) return
+      const warm = this.pipelineCache.get(picture)
+      if (warm) {
+        this.cachePipeline(picture, warm)
+        this.activate(warm, fadeSeconds)
+        return
+      }
+      const { device } = this
+      const module = device.createShaderModule({ code: `${library}\n${picture}\n${lastStep}` })
+      const info = await module.getCompilationInfo()
+      const faults = info.messages.filter((m) => m.type === 'error')
+      if (faults.length > 0) throw new Error(`The graphics card refused the picture: ${faults[0]!.message}`)
+      // The mix of the two pictures is the blend constant: 1 draws over all, 0.3 lets 70% of the old one stay.
+      const part: GPUBlendComponent = { srcFactor: 'constant', dstFactor: 'one-minus-constant' }
+      const pipeline = await device.createRenderPipelineAsync({
+        layout: device.createPipelineLayout({ bindGroupLayouts: [this.layout] }),
+        vertex: { module, entryPoint: 'vs' },
+        fragment: {
+          module,
+          entryPoint: 'fs',
+          targets: [{ format: FRAME_FORMAT, blend: { color: part, alpha: part } }],
+        },
+      })
+      this.cachePipeline(picture, pipeline)
+      // A newer picture started to load while this one compiled: keep it cached, do not activate it.
+      if (id !== this.loads) return
+      this.activate(pipeline, fadeSeconds)
+    } finally {
+      release()
+    }
   }
 
   /** Makes the canvas as sharp as its place on the screen, and returns its size in pixels. */

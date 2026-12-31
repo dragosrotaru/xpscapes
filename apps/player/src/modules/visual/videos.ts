@@ -30,12 +30,15 @@ export class VideoStore {
   ) {}
 
   private close(player: Player): void {
-    player.element?.pause()
-    player.element?.removeAttribute('src')
-    player.element?.load()
+    const element = player.element
+    // Detach before calling `load()` so synchronous `error` events from clearing `src` never report a false fault.
     player.element = null
     // The renderer owns the texture and destroys it when another picture takes the place.
     player.ready = false
+    if (!element) return
+    element.pause()
+    element.removeAttribute('src')
+    element.load()
   }
 
   private open(index: number, player: Player, address: string): void {
@@ -46,8 +49,8 @@ export class VideoStore {
     element.preload = 'auto'
     element.src = address
     player.element = element
-    element.addEventListener('loadeddata', () => {
-      if (player.element !== element) return
+    const markReady = (): void => {
+      if (player.element !== element || player.ready) return
       if (element.videoWidth <= 0 || element.videoHeight <= 0) return
       this.renderer.allocateTextureArray(
         index,
@@ -58,7 +61,9 @@ export class VideoStore {
       )
       player.ready = true
       this.env.clear(player.use.name)
-    })
+    }
+    element.addEventListener('loadeddata', markReady)
+    element.addEventListener('canplay', markReady)
     element.addEventListener('error', () => {
       if (player.element === element) {
         this.env.fault(player.use.name, new Error('The browser cannot play this video file.'))

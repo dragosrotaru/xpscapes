@@ -694,7 +694,7 @@ describe('WebGl2Renderer shader loading, UBO/sampler bindings, textures, ping-po
     expect(mock.draws[4]!.tex2dUnits.get(12)).toBe(tex1)
   })
 
-  it('crossfades programs with smoothstep CONSTANT_ALPHA blending and deletes completed/superseded programs', async () => {
+  it('crossfades programs with smoothstep CONSTANT_ALPHA blending, caches recent scenes, and deletes evicted/disposed programs', async () => {
     const mock = createMockWebGl2()
     const { canvas } = createMockCanvas(mock.gl, { width: 640, height: 360 })
     const renderer = WebGl2Renderer.create(canvas)
@@ -725,21 +725,186 @@ describe('WebGl2Renderer shader loading, UBO/sampler bindings, textures, ping-po
     expect(nextDraw.blendColor[3]).toBeCloseTo(0.84375, 6)
     expect(progA.deleted).toBe(false)
 
-    // At dt = 0.3 -> mix >= 1.0: progA is deleted and progB becomes current (single draw + copy).
+    // At dt = 0.3 -> mix >= 1.0: progB becomes current (single draw + copy), while progA stays cached for instant switch-back.
     renderer.draw(uniforms, 0.3)
-    expect(progA.deleted).toBe(true)
+    expect(progA.deleted).toBe(false)
     expect(progB.deleted).toBe(false)
     const finalMainDraw = mock.draws.at(-2)!
     expect(finalMainDraw.program).toBe(progB)
     expect(finalMainDraw.blendEnabled).toBe(false)
 
-    // Loading progC then superseding it before mix > 0.5 deletes progC without leaking.
+    // Switching back to fallbackGlsl() hits the LRU cache without compiling a new WebGLProgram!
+    const countBeforeCacheHit = mock.programs.length
     await renderer.load(fallbackGlsl(), 1.0)
-    const progC = mock.programs[3]!
-    renderer.draw(uniforms, 0.2)
-    await renderer.load(firstLightGlsl(), 1.0)
-    expect(progC.deleted).toBe(true)
-    expect(progB.deleted).toBe(false)
+    expect(mock.programs).toHaveLength(countBeforeCacheHit)
+
+    // Loading > 16 distinct shaders evicts and deletes the least recently used inactive program.
+    for (let i = 0; i < 18; i++) {
+      await renderer.load(`vec3 root(vec2 p) { return vec3(${(i / 20).toFixed(2)}); }`, 0)
+      renderer.draw(uniforms, 1.0)
+    }
+    expect(progB.deleted).toBe(true)
+
+    // dispose() deletes all remaining cached and active programs cleanly.
+    renderer.dispose()
+    expect(mock.programs.slice(1).every((p) => p.deleted)).toBe(true)
+  })
+
+  it('polls KHR_parallel_shader_compile asynchronously across frames and aborts superseded programs cleanly', async () => {
+    const COMPLETION_STATUS_KHR = 0x91b1
+    const rafQueue: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      rafQueue.push(cb)
+      return rafQueue.length
+    })
+
+    const mock = createMockWebGl2()
+    let polls = 0
+    const origGetProgramParam = mock.raw.getProgramParameter
+    mock.raw.getProgramParameter = vi.fn((program: MockProgram, pname: number) => {
+      if (pname === COMPLETION_STATUS_KHR) {
+        polls += 1
+        return polls >= 3
+      }
+      return origGetProgramParam(program, pname)
+    })
+    ;(mock.raw as Record<string, unknown>).getExtension = vi.fn((name: string) =>
+      name === 'KHR_parallel_shader_compile' ? { COMPLETION_STATUS_KHR } : null,
+    )
+
+    const { canvas } = createMockCanvas(mock.gl, { width: 640, height: 360 })
+    const renderer = WebGl2Renderer.create(canvas)
+    renderer.fit()
+
+    const loading = renderer.load(firstLightGlsl(), 0.5)
+    expect(rafQueue).toHaveLength(1)
+    rafQueue.shift()!(16)
+    await Promise.resolve()
+    expect(rafQueue).toHaveLength(1)
+    rafQueue.shift()!(32)
+    await loading
+
+    expect(polls).toBe(3)
+    const compiledProgram = mock.programs[1]!
+    expect(compiledProgram.linked).toBe(true)
+    expect(compiledProgram.deleted).toBe(false)
+  })
+
+  it('aborts KHR_parallel_shader_compile polling cleanly on context loss and dispose() without hanging or leaking', async () => {
+    const COMPLETION_STATUS_KHR = 0x91b1
+    const rafQueue: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      rafQueue.push(cb)
+      return rafQueue.length
+    })
+
+    // Case 1: context lost mid-poll (getProgramParameter returns null while lost).
+    const mockLost = createMockWebGl2()
+    let lost = false
+    const origParamLost = mockLost.raw.getProgramParameter
+    mockLost.raw.getProgramParameter = vi.fn((program: MockProgram, pname: number) => {
+      if (pname === COMPLETION_STATUS_KHR) return lost ? null : false
+      return origParamLost(program, pname)
+    })
+    ;(mockLost.raw as Record<string, unknown>).isContextLost = vi.fn(() => lost)
+    ;(mockLost.raw as Record<string, unknown>).getExtension = vi.fn((name: string) =>
+      name === 'KHR_parallel_shader_compile' ? { COMPLETION_STATUS_KHR } : null,
+    )
+
+    const { canvas: canvasLost } = createMockCanvas(mockLost.gl, { width: 640, height: 360 })
+    const rendererLost = WebGl2Renderer.create(canvasLost)
+    const loadLost = rendererLost.load(firstLightGlsl(), 0.5)
+    expect(rafQueue).toHaveLength(1)
+    lost = true
+    rafQueue.shift()!(16)
+    await loadLost
+    expect(rafQueue).toHaveLength(0)
+    expect(mockLost.programs[1]!.deleted).toBe(true)
+
+    // Case 2: dispose() called mid-poll aborts cleanly without caching or activating.
+    const mockDisposed = createMockWebGl2()
+    const origParamDisp = mockDisposed.raw.getProgramParameter
+    mockDisposed.raw.getProgramParameter = vi.fn((program: MockProgram, pname: number) => {
+      if (pname === COMPLETION_STATUS_KHR) return false
+      return origParamDisp(program, pname)
+    })
+    ;(mockDisposed.raw as Record<string, unknown>).getExtension = vi.fn((name: string) =>
+      name === 'KHR_parallel_shader_compile' ? { COMPLETION_STATUS_KHR } : null,
+    )
+
+    const { canvas: canvasDisp } = createMockCanvas(mockDisposed.gl, { width: 640, height: 360 })
+    const rendererDisp = WebGl2Renderer.create(canvasDisp)
+    const loadDisp = rendererDisp.load(firstLightGlsl(), 0.5)
+    expect(rafQueue).toHaveLength(1)
+    rendererDisp.dispose()
+    rafQueue.shift()!(16)
+    await loadDisp
+    expect(rafQueue).toHaveLength(0)
+    expect(mockDisposed.programs[1]!.deleted).toBe(true)
+  })
+
+  it('detaches shaders strictly before calling deleteProgram on compile failure, link failure, and superseded loads', async () => {
+    const COMPLETION_STATUS_KHR = 0x91b1
+    const rafQueue: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      rafQueue.push(cb)
+      return rafQueue.length
+    })
+
+    const events: string[] = []
+    const mock = createMockWebGl2({
+      failCompileWhen: (source) => (source.includes('BAD_COMPILE') ? 'compile boom' : null),
+      failLinkWhen: (program) => (program.shaders.some((s) => s.source.includes('BAD_LINK')) ? 'link boom' : null),
+    })
+    const origDetach = mock.raw.detachShader
+    mock.raw.detachShader = vi.fn((program: MockProgram, shader: MockShader) => {
+      events.push(`detach:${program.id}`)
+      return origDetach(program, shader)
+    })
+    const origDelete = mock.raw.deleteProgram
+    mock.raw.deleteProgram = vi.fn((program: MockProgram) => {
+      events.push(`delete:${program.id}`)
+      return origDelete(program)
+    })
+    const origParam = mock.raw.getProgramParameter
+    mock.raw.getProgramParameter = vi.fn((program: MockProgram, pname: number) => {
+      if (pname === COMPLETION_STATUS_KHR) {
+        return !program.shaders.some((s) => s.source.includes('SLOW_SCENE'))
+      }
+      return origParam(program, pname)
+    })
+    ;(mock.raw as Record<string, unknown>).getExtension = vi.fn((name: string) =>
+      name === 'KHR_parallel_shader_compile' ? { COMPLETION_STATUS_KHR } : null,
+    )
+
+    const { canvas } = createMockCanvas(mock.gl, { width: 640, height: 360 })
+    const renderer = WebGl2Renderer.create(canvas)
+
+    // 1. Compile failure: detachShader runs before deleteProgram.
+    events.length = 0
+    await expect(renderer.load('vec3 root(vec2 p) { return BAD_COMPILE; }', 0)).rejects.toThrow(/compile boom/)
+    const compileProgId = mock.programs.at(-1)!.id
+    expect(events.indexOf(`detach:${compileProgId}`)).toBeGreaterThanOrEqual(0)
+    expect(events.lastIndexOf(`detach:${compileProgId}`)).toBeLessThan(events.indexOf(`delete:${compileProgId}`))
+
+    // 2. Link failure: detachShader runs before deleteProgram.
+    events.length = 0
+    await expect(renderer.load('vec3 root(vec2 p) { /* BAD_LINK */ return vec3(0.0); }', 0)).rejects.toThrow(
+      /link boom/,
+    )
+    const linkProgId = mock.programs.at(-1)!.id
+    expect(events.indexOf(`detach:${linkProgId}`)).toBeGreaterThanOrEqual(0)
+    expect(events.lastIndexOf(`detach:${linkProgId}`)).toBeLessThan(events.indexOf(`delete:${linkProgId}`))
+
+    // 3. Superseded parallel compile: detachShader runs before deleteProgram.
+    events.length = 0
+    const slow = renderer.load('vec3 root(vec2 p) { /* SLOW_SCENE */ return vec3(0.1); }', 0)
+    const slowProgId = mock.programs.at(-1)!.id
+    const fast = renderer.load(fallbackGlsl(), 0)
+    while (rafQueue.length > 0) rafQueue.shift()!(16)
+    await Promise.all([slow, fast])
+    expect(events.indexOf(`detach:${slowProgId}`)).toBeGreaterThanOrEqual(0)
+    expect(events.lastIndexOf(`detach:${slowProgId}`)).toBeLessThan(events.indexOf(`delete:${slowProgId}`))
   })
 
   it('recreates ping-pong FBOs cleanly on resize without leaks and respects maxWidth', async () => {

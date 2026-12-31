@@ -14,6 +14,21 @@ import lastStep from './post.glsl?raw'
 const UBO_BINDING = 0
 /** Texture unit for `lastFrame` (`tex0..tex11` occupy units `0..11`). */
 const LAST_FRAME_UNIT = MAX_IMAGES
+/** Number of linked picture programs kept in memory for instant repeat scene switches. */
+const MAX_CACHED_PROGRAMS = 16
+
+type ParallelShaderCompileExt = { readonly COMPLETION_STATUS_KHR: number }
+
+function nextAnimationFrame(): Promise<void> {
+  if (typeof requestAnimationFrame === 'function') {
+    return new Promise((resolve) => {
+      requestAnimationFrame(() => resolve())
+    })
+  }
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0)
+  })
+}
 
 const FULLSCREEN_VERTEX_SHADER = `#version 300 es
 precision highp float;
@@ -95,6 +110,9 @@ export class WebGl2Renderer implements WebGl2VisualRenderer {
   private mix = 0
   private fadeSeconds = 1
   private loads = 0
+  private disposed = false
+  private readonly programCache = new Map<string, WebGLProgram>()
+  private readonly cachedPrograms = new Set<WebGLProgram>()
   private readonly textures: (WebGl2TextureSlot | null)[] = Array.from({ length: MAX_IMAGES }, () => null)
   /** For each image: width / height, and the number of frames. The picture reads them as `u.img`. */
   private readonly imageInfo = new Float32Array(MAX_IMAGES * 4)
@@ -115,6 +133,7 @@ export class WebGl2Renderer implements WebGl2VisualRenderer {
     /** What a picture reads where it has no image: one 1×1×1 transparent sRGB pixel. */
     private readonly noImage: WebGLTexture,
     private readonly maxWidth: number,
+    private readonly parallelCompile: ParallelShaderCompileExt | null,
   ) {
     this.lost = new Promise<string>((resolve) => {
       canvas.addEventListener?.(
@@ -182,6 +201,10 @@ export class WebGl2Renderer implements WebGl2VisualRenderer {
     if (copyFrameLoc !== null) gl.uniform1i(copyFrameLoc, LAST_FRAME_UNIT)
     gl.useProgram(null)
 
+    const parallelCompile = (
+      typeof gl.getExtension === 'function' ? gl.getExtension('KHR_parallel_shader_compile') : null
+    ) as ParallelShaderCompileExt | null
+
     return new WebGl2Renderer(
       canvas,
       gl,
@@ -191,6 +214,7 @@ export class WebGl2Renderer implements WebGl2VisualRenderer {
       copyProgram,
       noImage,
       resolveMaxWidth(options),
+      parallelCompile,
     )
   }
 
@@ -302,19 +326,120 @@ export class WebGl2Renderer implements WebGl2VisualRenderer {
     this.setTexture(index, null)
   }
 
+  private releaseProgramIfUnused(program: WebGLProgram | null): void {
+    if (!program || program === this.current || program === this.next || this.cachedPrograms.has(program)) return
+    this.gl.deleteProgram(program)
+  }
+
+  private cacheProgram(picture: string, program: WebGLProgram): void {
+    const existing = this.programCache.get(picture)
+    if (existing && existing !== program) {
+      this.programCache.delete(picture)
+      this.cachedPrograms.delete(existing)
+      this.releaseProgramIfUnused(existing)
+    } else {
+      this.programCache.delete(picture)
+    }
+    this.programCache.set(picture, program)
+    this.cachedPrograms.add(program)
+    while (this.programCache.size > MAX_CACHED_PROGRAMS) {
+      const oldestKey = this.programCache.keys().next().value
+      if (oldestKey === undefined) break
+      const evicted = this.programCache.get(oldestKey)!
+      this.programCache.delete(oldestKey)
+      this.cachedPrograms.delete(evicted)
+      this.releaseProgramIfUnused(evicted)
+    }
+  }
+
+  private activate(program: WebGLProgram, fadeSeconds: number): void {
+    if (!this.current) {
+      this.current = program
+      return
+    }
+    if (this.next) {
+      if (this.mix > 0.5) {
+        const prev = this.current
+        this.current = this.next
+        this.next = null
+        this.releaseProgramIfUnused(prev)
+      } else {
+        const prevNext = this.next
+        this.next = null
+        this.releaseProgramIfUnused(prevNext)
+      }
+    }
+    this.next = program
+    this.mix = 0
+    this.fadeSeconds = Math.max(0.01, fadeSeconds)
+  }
+
   /**
    * Compiles a GLSL ES 3.00 picture (`compilePictureGlsl(...).glsl`) and fades it in over `fadeSeconds`.
+   * Uses `KHR_parallel_shader_compile` when available so shader compilation does not stall the main thread,
+   * and caches recently compiled programs for instant repeat scene switches.
    * Rejects with a descriptive Error when the shader has a fault, leaving the currently shown picture intact.
    */
   async load(picture: string, fadeSeconds: number): Promise<void> {
-    const id = ++this.loads
     const { gl } = this
-    const fragmentShader = compileShader(gl, gl.FRAGMENT_SHADER, `${library}\n${picture}\n${lastStep}`, 'picture')
-    let program: WebGLProgram
-    try {
-      program = linkProgram(gl, this.vertexShader, fragmentShader)
-    } finally {
+    if (this.disposed || gl.isContextLost?.()) return
+    const id = ++this.loads
+    const cached = this.programCache.get(picture)
+    if (cached) {
+      this.cacheProgram(picture, cached)
+      this.activate(cached, fadeSeconds)
+      return
+    }
+
+    const fragmentShader = gl.createShader(gl.FRAGMENT_SHADER)
+    if (!fragmentShader) throw new Error('WebGL 2 could not create picture shader.')
+    const program = gl.createProgram()
+    if (!program) {
       gl.deleteShader(fragmentShader)
+      throw new Error('WebGL 2 could not create shader program.')
+    }
+
+    gl.shaderSource(fragmentShader, `${library}\n${picture}\n${lastStep}`)
+    gl.compileShader(fragmentShader)
+    gl.attachShader(program, this.vertexShader)
+    gl.attachShader(program, fragmentShader)
+    gl.linkProgram(program)
+
+    let keepProgram = false
+    try {
+      if (this.parallelCompile) {
+        while (!this.disposed && id === this.loads && !gl.isContextLost?.()) {
+          if (gl.getProgramParameter(program, this.parallelCompile.COMPLETION_STATUS_KHR)) break
+          await nextAnimationFrame()
+        }
+        if (this.disposed || id !== this.loads || gl.isContextLost?.()) return
+      }
+
+      if (this.disposed || gl.isContextLost?.()) return
+
+      const compiled = Boolean(gl.getShaderParameter(fragmentShader, gl.COMPILE_STATUS))
+      if (!compiled) {
+        const log = gl.getShaderInfoLog(fragmentShader) || 'Failed to compile picture shader.'
+        throw new Error(`The graphics card refused the picture: ${log}`)
+      }
+      const linked = Boolean(gl.getProgramParameter(program, gl.LINK_STATUS))
+      if (!linked) {
+        const log = gl.getProgramInfoLog(program) || 'Failed to link shader program.'
+        throw new Error(`The graphics card refused the picture: ${log}`)
+      }
+      keepProgram = true
+    } finally {
+      if (!this.disposed && !gl.isContextLost?.()) {
+        gl.detachShader(program, this.vertexShader)
+        gl.detachShader(program, fragmentShader)
+      }
+      gl.deleteShader(fragmentShader)
+      if (!keepProgram) gl.deleteProgram(program)
+    }
+
+    if (this.disposed || gl.isContextLost?.()) {
+      gl.deleteProgram(program)
+      return
     }
 
     const blockIndex = gl.getUniformBlockIndex(program, 'U')
@@ -331,24 +456,12 @@ export class WebGl2Renderer implements WebGl2VisualRenderer {
     gl.useProgram(null)
 
     if (id !== this.loads) {
-      gl.deleteProgram(program)
+      if (this.programCache.has(picture)) gl.deleteProgram(program)
+      else this.cacheProgram(picture, program)
       return
     }
-    if (!this.current) {
-      this.current = program
-      return
-    }
-    if (this.next) {
-      if (this.mix > 0.5) {
-        gl.deleteProgram(this.current)
-        this.current = this.next
-      } else {
-        gl.deleteProgram(this.next)
-      }
-    }
-    this.next = program
-    this.mix = 0
-    this.fadeSeconds = Math.max(0.01, fadeSeconds)
+    this.cacheProgram(picture, program)
+    this.activate(program, fadeSeconds)
   }
 
   /** Makes the canvas as sharp as its place on the screen, and returns its size in pixels. */
@@ -375,9 +488,10 @@ export class WebGl2Renderer implements WebGl2VisualRenderer {
     if (this.next) {
       this.mix += dt / this.fadeSeconds
       if (this.mix >= 1) {
-        if (this.current) gl.deleteProgram(this.current)
+        const prev = this.current
         this.current = this.next
         this.next = null
+        this.releaseProgramIfUnused(prev)
       }
     }
 
@@ -433,9 +547,16 @@ export class WebGl2Renderer implements WebGl2VisualRenderer {
 
   /** Frees all owned WebGL 2 programs, shaders, buffers, VAO, textures, and FBOs. */
   dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    this.loads++
     const { gl } = this
-    if (this.current) gl.deleteProgram(this.current)
-    if (this.next) gl.deleteProgram(this.next)
+    const toDelete = new Set<WebGLProgram>(this.cachedPrograms)
+    if (this.current) toDelete.add(this.current)
+    if (this.next) toDelete.add(this.next)
+    for (const program of toDelete) gl.deleteProgram(program)
+    this.programCache.clear()
+    this.cachedPrograms.clear()
     this.current = null
     this.next = null
     for (let i = 0; i < this.textures.length; i++) {

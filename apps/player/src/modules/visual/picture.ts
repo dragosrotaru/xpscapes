@@ -281,22 +281,35 @@ export async function runPicture(
   watchLost(renderer)
 
   let last = performance.now()
+  let frameFault = ''
   const loop = (time: number): void => {
     if (!running) return
     // A hidden window gets no frames. The limit keeps the first frame after that from a large jump.
     const dt = Math.min(0.1, (time - last) / 1000)
     last = time
-    if (recovering || options?.isPaused?.() || (env.form(rootName()) === undefined && wanted === '')) {
-      driver.frame(1, 1, dt)
-      requestAnimationFrame(loop)
-      return
+    try {
+      if (recovering || options?.isPaused?.() || (env.form(rootName()) === undefined && wanted === '')) {
+        driver.frame(1, 1, dt)
+        return
+      }
+      const [width, height] = renderer.fit()
+      const numbers = driver.frame(width, height, dt)
+      videos.copy(driver.signals)
+      texts.update(driver.signals)
+      renderer.draw(numbers, dt, (context) => models.draw(context, driver.signals))
+      if (frameFault !== '') {
+        frameFault = ''
+        onFault('')
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (message !== frameFault) {
+        frameFault = message
+        onFault(message)
+      }
+    } finally {
+      if (running) requestAnimationFrame(loop)
     }
-    const [width, height] = renderer.fit()
-    const numbers = driver.frame(width, height, dt)
-    videos.copy(driver.signals)
-    texts.update(driver.signals)
-    renderer.draw(numbers, dt, (context) => models.draw(context, driver.signals))
-    requestAnimationFrame(loop)
   }
   requestAnimationFrame(loop)
 }
