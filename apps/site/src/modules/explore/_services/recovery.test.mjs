@@ -90,15 +90,19 @@ function network(t, change = () => undefined) {
   return calls
 }
 
-test('default registry pin equals ROOT_BOOTSTRAP and refuses with D-NO-ROOT without network calls', async (t) => {
+test('default registry pin equals ROOT_BOOTSTRAP and refuses synthetic or null root without network calls', async (t) => {
   assert.equal(REGISTRY_BOOTSTRAP, ROOT_BOOTSTRAP)
-  assert.equal(ROOT_BOOTSTRAP, null)
+  assert.equal(typeof ROOT_BOOTSTRAP, 'string')
   const calls = network(t)
   const scoped = await scopedDirectoryFiles(entries)
   await assert.rejects(
-    verifyRegistry(registryInput(scoped)),
+    verifyRegistry(registryInput(scoped), { bootstrap: null }),
     (error) =>
       error instanceof ScopeRefusal && error.problem.status === 'cannot-verify' && error.problem.code === 'D-NO-ROOT',
+  )
+  await assert.rejects(
+    verifyRegistry(registryInput(scoped)),
+    (error) => error instanceof ScopeRefusal && error.problem.status !== 'verified',
   )
   assert.equal(calls.length, 0)
 })

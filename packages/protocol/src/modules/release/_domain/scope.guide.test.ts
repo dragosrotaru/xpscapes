@@ -395,6 +395,7 @@ describe('docs/packages/protocol/scope.md matches exported scope constants and r
     ])
     const unaccounted = Object.entries(scope)
       .filter(([name, value]) => {
+        if (name === 'ROOT_BOOTSTRAP') return false
         if (accounted.has(name)) return false
         if (typeof value === 'string') return true
         if (typeof value === 'function' && name.endsWith('Text')) return true

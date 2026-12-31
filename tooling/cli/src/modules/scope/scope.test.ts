@@ -74,6 +74,7 @@ afterEach(() => {
 async function makeActor(label: string, now: Date = NOW): Promise<Actor> {
   const t = testEnv()
   t.env.now = () => now
+  t.env.bootstrap = null
   cleanups.push(() => t.cleanup())
   const id = await makeIdentity(t, { hybrid: false })
   const paper = join(t.dir, 'keys', 'paper')
@@ -2721,8 +2722,9 @@ describe('security: one-source built-in root rule for all reader paths', () => {
     const branch = 'main'
     const atk = await buildAttackerBundle(project, branch)
     const victim = await makeActor('victim-null')
+    victim.t.env = { ...victim.t.env, bootstrap: null }
 
-    // Even inside downloadDir containing attacker root.json + release + evidence, default ROOT_BOOTSTRAP (null)
+    // Even inside downloadDir containing attacker root.json + release + evidence, bootstrap: null
     // MUST return D-NO-ROOT (exit 3) and never write root.json or checkpoint.json!
     const res = await runActor(victim, atk.downloadDir, [
       'verify',

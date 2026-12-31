@@ -444,8 +444,12 @@ describe('a root file', () => {
   })
 
   describe('the built-in root file constant and its hex decoder', () => {
-    it('keeps ROOT_BOOTSTRAP null until the real root exists', () => {
-      expect(ROOT_BOOTSTRAP).toBeNull()
+    it('pins the live ceremony ROOT_BOOTSTRAP and decodes cleanly to the owner root policy ID', async () => {
+      expect(typeof ROOT_BOOTSTRAP).toBe('string')
+      const loaded = await loadBootstrapHex(ROOT_BOOTSTRAP!)
+      expect(loaded.pin.project).toBe('xpscapes')
+      expect(loaded.pin.branch).toBe('root')
+      expect(loaded.pin.first.id).toBe('policy1:800499cc352c9d20cd0a8ab12e3e0ea7dd251b727aea96a5e1a243bd1de705a6')
     })
 
     it('decodes lower-case hex into fresh bytes each time and loads the root file', async () => {

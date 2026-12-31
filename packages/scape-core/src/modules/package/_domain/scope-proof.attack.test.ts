@@ -389,8 +389,8 @@ describe('attack: root pinning cannot be redirected by evidence, trust, or offer
     expect(resB.opened).toBeUndefined()
   })
 
-  it('6. ignores an evidence file of an attacker root when ROOT_BOOTSTRAP is null (still returns D-NO-ROOT)', async () => {
-    expect(ROOT_BOOTSTRAP).toBeNull()
+  it('6. ignores an evidence file of an attacker root when bootstrap is null (D-NO-ROOT) or pinned to ROOT_BOOTSTRAP', async () => {
+    expect(typeof ROOT_BOOTSTRAP).toBe('string')
     const w = await base()
     const bootHex = toHex(w.boot.bytes)
     const { pkg, proof } = await signedPackage({ sequence: 0, previous: null, step: w.s1, signers: [w.Ann] })
@@ -403,14 +403,19 @@ describe('attack: root pinning cannot be redirected by evidence, trust, or offer
         logs: [w.O.snap(), w.H.snap(), w.Ann.snap()],
       }),
     )
-    const res = await openScoped(pkg.data, proof, trust, { now: NOW, evidence: ev })
-    expect(res.check).toEqual({
+    const resNull = await openScoped(pkg.data, proof, trust, { now: NOW, evidence: ev, bootstrap: null })
+    expect(resNull.check).toEqual({
       status: 'cannot-verify',
       code: 'D-NO-ROOT',
       reason: noRootText(SW),
       need: [],
     })
-    expect(res.opened).toBeUndefined()
+    expect(resNull.opened).toBeUndefined()
+
+    const resPinned = await openScoped(pkg.data, proof, trust, { now: NOW, evidence: ev })
+    expect(resPinned.check.status).toBe('invalid')
+    expect(resPinned.check.status !== 'verified' && resPinned.check.code).toBe('D-ROOT')
+    expect(resPinned.opened).toBeUndefined()
   })
 })
 
@@ -958,7 +963,11 @@ describe('attack: role projects never reach the plain reader (openRelease, readT
       await expect(readTrust(trust), `readTrust ${proj}`).rejects.toThrow(expectedErr)
       await expect(mergeTrust(trust, {}), `mergeTrust ${proj}`).rejects.toThrow(expectedErr)
       const prefix = proj.includes('Bad') || proj.includes('-bad') ? 'invalid — ' : 'cannot-verify — '
-      await expect(openRelease(pkg.data, proof, trust), `openRelease ${proj}`).rejects.toThrow(prefix + expectedErr)
+      await expect(
+        openRelease(pkg.data, proof, trust, undefined, { bootstrap: null }),
+        `openRelease ${proj}`,
+      ).rejects.toThrow(prefix + expectedErr)
+      await expect(openRelease(pkg.data, proof, trust), `openRelease pinned ${proj}`).rejects.toThrow()
     }
   })
 

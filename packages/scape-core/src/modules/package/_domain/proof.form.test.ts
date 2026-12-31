@@ -188,9 +188,10 @@ describe('a trust under a root', () => {
       heads: [],
     })
     const proof = JSON.stringify({ bytes: 'AAAA', signatures: [] })
-    await expect(openRelease(new Uint8Array(), proof, trust)).rejects.toThrow(
+    await expect(openRelease(new Uint8Array(), proof, trust, undefined, { bootstrap: null })).rejects.toThrow(
       `cannot-verify — ${noRootText('software:xp-cli')}`,
     )
+    await expect(openRelease(new Uint8Array(), proof, trust)).rejects.toThrow(/requires the current time/)
     await expect(readTrust(trust)).rejects.toThrow(noRootText('software:xp-cli'))
     await expect(mergeTrust(trust, {})).rejects.toThrow(noRootText('software:xp-cli'))
   })

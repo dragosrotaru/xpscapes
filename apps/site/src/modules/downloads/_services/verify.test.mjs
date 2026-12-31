@@ -52,14 +52,18 @@ test('compare local bytes with a separate checksum without opening the archive',
   await assert.rejects(checkDigest(new File([], name), sha256), /nonempty/)
 })
 
-test('default site pin equals ROOT_BOOTSTRAP and refuses without a plain fallback', async () => {
+test('default site pin equals ROOT_BOOTSTRAP and refuses synthetic or null root without a plain fallback', async () => {
   assert.equal(CLI_BOOTSTRAP, ROOT_BOOTSTRAP)
-  assert.equal(ROOT_BOOTSTRAP, null)
+  assert.equal(typeof ROOT_BOOTSTRAP, 'string')
   const trusted = await scopedSoftware()
   await assert.rejects(
-    verifySoftware(archive, { file: trusted.file, proof: trusted.proof, evidence: trusted.evidence }),
+    verifySoftware(archive, { file: trusted.file, proof: trusted.proof, evidence: trusted.evidence }, readerFor(null)),
     (error) =>
       error instanceof ScopeRefusal && error.problem.status === 'cannot-verify' && error.problem.code === 'D-NO-ROOT',
+  )
+  await assert.rejects(
+    verifySoftware(archive, { file: trusted.file, proof: trusted.proof, evidence: trusted.evidence }),
+    (error) => error instanceof ScopeRefusal && error.problem.status !== 'verified',
   )
 })
 

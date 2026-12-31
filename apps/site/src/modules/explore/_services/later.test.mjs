@@ -72,16 +72,17 @@ test('an unsupported root or missing bootstrap blocks owner review, playback and
   const { trust } = await underRoot(files.trust)
   const plainStop = { message: 'This place is under a root. This version of the program cannot check it yet.' }
   await rejects(reviewOwners({ file: trust }), plainStop)
-  await rejects(
-    examine({ file: files.file }, { proof: files.proof, trust }),
-    /cannot-verify — This program holds no root/,
-  )
+  await rejects(examine({ file: files.file }, { proof: files.proof, trust }), /invalid — .*not for the pinned root/)
   const scape = await signedStatement('project1:iris', 'content/glow.pal', () => 0.5)
   const scapeRoot = await underRoot(scape.trust)
   await rejects(examine({ file: scape.file }, { proof: scape.proof, trust: scapeRoot.trust }), /invalid — /)
   await rejects(
-    verifyRegistry({ file: files.file, proof: files.proof, trust }),
+    verifyRegistry({ file: files.file, proof: files.proof, trust }, { bootstrap: null }),
     (error) => error instanceof ScopeRefusal && error.problem.code === 'D-NO-ROOT',
+  )
+  await rejects(
+    verifyRegistry({ file: files.file, proof: files.proof, trust }),
+    (error) => error instanceof ScopeRefusal && error.problem.status !== 'verified',
   )
   equal(calls.mock.callCount(), 0)
 })

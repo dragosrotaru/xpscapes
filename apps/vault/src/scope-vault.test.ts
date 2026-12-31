@@ -161,11 +161,11 @@ describe('Vault scoped root bootstrap pinning, registry re-verification, and che
     const defaultNodes = new NodesService({ repo, checkpoints })
     const defaultScapes = new ScapesService(checkpoints)
 
-    // Built-in default equals protocol ROOT_BOOTSTRAP (null until the root ceremony).
+    // Built-in default equals protocol ROOT_BOOTSTRAP (pinned live ceremony root).
     expect(VAULT_ROOT_BOOTSTRAP).toBe(ROOT_BOOTSTRAP)
     expect(defaultNodes.rootBootstrapHex).toBe(ROOT_BOOTSTRAP)
     expect(defaultScapes.rootBootstrapHex).toBe(ROOT_BOOTSTRAP)
-    expect(ROOT_BOOTSTRAP).toBeNull()
+    expect(typeof ROOT_BOOTSTRAP).toBe('string')
 
     // Build an attacker root and attacker-signed registry package.
     const attackerRootOwner = await makeScopePerson('attacker-root-owner')
@@ -226,10 +226,16 @@ describe('Vault scoped root bootstrap pinning, registry re-verification, and che
       ],
     })
 
-    // 1. Default Vault (ROOT_BOOTSTRAP === null) answers D-NO-ROOT even when request supplies attacker trust/root/bootstrap.
-    const defaultApp = await startVaultApp({ homeDir: makeHome(), host: '127.0.0.1', port: 0, scryptN: 1024 })
-    runningApps.push(defaultApp)
-    const noRootRes = await authedPost(defaultApp, '/api/nodes/registry', {
+    // 1a. Vault with null bootstrap answers D-NO-ROOT even when request supplies attacker trust/root/bootstrap.
+    const noRootApp = await startVaultApp({
+      homeDir: makeHome(),
+      host: '127.0.0.1',
+      port: 0,
+      scryptN: 1024,
+      rootBootstrapHex: null,
+    })
+    runningApps.push(noRootApp)
+    const noRootRes = await authedPost(noRootApp, '/api/nodes/registry', {
       packageBase64: encodeB64(attackerPkg.pkg.data),
       proof: attackerPkg.proof,
       evidence: attackerEvidence,
@@ -244,6 +250,33 @@ describe('Vault scoped root bootstrap pinning, registry re-verification, and che
     const noRootBody = (await noRootRes.json()) as { code?: string; error?: string }
     expect(noRootBody.code).toBe('D-NO-ROOT')
     expect(noRootBody.error).toBe(noRootText(OFFICIAL_REGISTRY_PROJECT))
+    expect(
+      existsSync(
+        join(
+          noRootApp.homeDir,
+          'releases',
+          folderName(OFFICIAL_REGISTRY_PROJECT),
+          folderName(OFFICIAL_REGISTRY_BRANCH),
+          'root.json',
+        ),
+      ),
+    ).toBe(false)
+
+    // 1b. Default Vault (pinned to live ROOT_BOOTSTRAP) also refuses attacker trust/root/bootstrap in HTTP body.
+    const defaultApp = await startVaultApp({ homeDir: makeHome(), host: '127.0.0.1', port: 0, scryptN: 1024 })
+    runningApps.push(defaultApp)
+    const pinnedRejectRes = await authedPost(defaultApp, '/api/nodes/registry', {
+      packageBase64: encodeB64(attackerPkg.pkg.data),
+      proof: attackerPkg.proof,
+      evidence: attackerEvidence,
+      trust: {
+        policy: attackerDelegatePolicy,
+        logs: [attackerDelegate.snap().map((e) => ({ bytes: encodeB64(e.bytes), signatures: [...e.signatures] }))],
+      },
+      root: attackerRoot,
+      bootstrap: encodeHex(attackerBoot.bytes),
+    })
+    expect(pinnedRejectRes.status).toBe(422)
     expect(
       existsSync(
         join(

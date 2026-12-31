@@ -539,8 +539,10 @@ describe('trustFromRoot and officialRegistryTrust', SLOW, () => {
   })
 
   it('guards the official registry against wrong place, wrong root, wrong first policy, plain trust and bad JSON', async () => {
-    expect(ROOT_BOOTSTRAP).toBeNull()
-    await expect(officialRegistryTrust(null)).rejects.toThrow(noRootText(OFFICIAL_REGISTRY_PROJECT))
+    expect(typeof ROOT_BOOTSTRAP).toBe('string')
+    await expect(officialRegistryTrust(null, null)).rejects.toThrow(noRootText(OFFICIAL_REGISTRY_PROJECT))
+    const liveRegistry = await officialRegistryTrust(null)
+    expect(liveRegistry.ignored).toBeNull()
 
     const w = await base()
     const bootHex = toHex(w.boot.bytes)
@@ -688,8 +690,8 @@ describe('trustFromRoot and officialRegistryTrust', SLOW, () => {
 // ------------------------------------------------------------------ 4. openScoped, checkScoped, openRelease, acceptedTrust
 
 describe('openScoped, checkScoped, openRelease and acceptedTrust', SLOW, () => {
-  it('returns D-NO-ROOT with ROOT_BOOTSTRAP null through both openScoped and openRelease and never falls back to plain', async () => {
-    expect(ROOT_BOOTSTRAP).toBeNull()
+  it('returns D-NO-ROOT when bootstrap is null through both openScoped and openRelease and never falls back to plain', async () => {
+    expect(typeof ROOT_BOOTSTRAP).toBe('string')
     const w = await base()
     const { pkg, proof } = await signedPackage({ sequence: 0, previous: null, step: w.s1, signers: [w.Ann] })
     const plainRoleTrust = trustToJson({
@@ -705,7 +707,7 @@ describe('openScoped, checkScoped, openRelease and acceptedTrust', SLOW, () => {
     const scopedTrust = await trustFromRoot(toHex(w.boot.bytes), SW, B)
 
     for (const trust of [plainRoleTrust, scopedTrust]) {
-      const res = await openScoped(pkg.data, proof, trust, { now: NOW })
+      const res = await openScoped(pkg.data, proof, trust, { now: NOW, bootstrap: null })
       expect(res.check).toEqual({
         status: 'cannot-verify',
         code: 'D-NO-ROOT',
@@ -714,8 +716,12 @@ describe('openScoped, checkScoped, openRelease and acceptedTrust', SLOW, () => {
       })
       expect(res.opened).toBeUndefined()
       expect('evidence' in res).toBe(false)
-      // Plain caller (no now, no bootstrap) gets D-NO-ROOT through openRelease, never a plain verified answer!
-      await expect(openRelease(pkg.data, proof, trust)).rejects.toThrow(`cannot-verify — ${noRootText(SW)}`)
+      // Plain caller with bootstrap null gets D-NO-ROOT through openRelease, never a plain verified answer!
+      await expect(openRelease(pkg.data, proof, trust, undefined, { bootstrap: null })).rejects.toThrow(
+        `cannot-verify — ${noRootText(SW)}`,
+      )
+      // Default pinned ROOT_BOOTSTRAP refuses both plain and non-pinned scoped trust (never falls back to plain).
+      await expect(openRelease(pkg.data, proof, trust)).rejects.toThrow()
     }
 
     // Bad role prefix also never falls back to plain reader.

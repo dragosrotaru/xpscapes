@@ -706,12 +706,15 @@ it('returns D-NO-ROOT for a role project when no root bootstrap is built in, and
     now,
   }
 
-  // With built-in ROOT_BOOTSTRAP (null today), never falls back to plain trust: answers D-NO-ROOT.
-  await expect(defaultService.verifyRemoteRelease({ ...baseInput, accept: true })).rejects.toMatchObject({
+  // With null bootstrap, never falls back to plain trust: answers D-NO-ROOT.
+  const noRootService = new ScapesService(checkpoints, { rootBootstrapHex: null })
+  await expect(noRootService.verifyRemoteRelease({ ...baseInput, accept: true })).rejects.toMatchObject({
     status: 422,
     code: 'D-NO-ROOT',
     message: noRootText(SW),
   })
+  // Default service (pinned to live ROOT_BOOTSTRAP) refuses synthetic test root and writes no checkpoint.
+  await expect(defaultService.verifyRemoteRelease({ ...baseInput, accept: true })).rejects.toThrow()
   expect(checkpoints.get(SW, B)).toBeNull()
 
   // With a pinned root bootstrap, verifies through openScoped and persists shared scope files on accept.

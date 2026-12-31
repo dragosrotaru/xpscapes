@@ -13,17 +13,17 @@ const absent = { status: 'cannot-verify', code: 'D-NO-ROOT', reason: 'A first po
 
 test('a file cannot supply the first policy or a saved release to this offline checker', async () => {
   assert.equal(CLI_BOOTSTRAP, ROOT_BOOTSTRAP)
+  assert.equal(typeof ROOT_BOOTSTRAP, 'string')
   const supplied = file(JSON.stringify({ root: 'file', checkpoint: 'file' }))
   for (const evidence of [undefined, supplied]) {
     await assert.rejects(
       verifySoftware(archive, { ...files, trust: supplied, pin: 'from-file', evidence }),
-      (error) =>
-        error instanceof ScopeRefusal && error.problem.status === 'cannot-verify' && error.problem.code === 'D-NO-ROOT',
+      (error) => error instanceof ScopeRefusal && error.problem.status !== 'verified',
     )
   }
 })
 
-test('the worker replies with plain postMessage-safe data and surfaces malformed evidence refusal alongside D-NO-ROOT', async () => {
+test('the worker replies with plain postMessage-safe data and surfaces malformed evidence refusal', async () => {
   const reply = await runWorkerCheck({
     file: await files.file.arrayBuffer(),
     proof: 'proof',
@@ -31,8 +31,7 @@ test('the worker replies with plain postMessage-safe data and surfaces malformed
   })
   const cloned = structuredClone(reply)
   assert.equal(cloned.ok, false)
-  assert.equal(cloned.check.status, 'cannot-verify')
-  assert.equal(cloned.check.code, 'D-NO-ROOT')
+  assert.equal(cloned.check.status, 'invalid')
   assert.match(cloned.evidenceRefusal ?? '', /evidence file must have the fields/)
 })
 

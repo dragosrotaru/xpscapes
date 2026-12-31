@@ -82,7 +82,10 @@ it('stops at a role project or a trust file under a root before it checks the re
   })
   const proof = JSON.stringify({ bytes: 'AAAA', signatures: [] })
   const data = new Uint8Array(new ArrayBuffer(4))
-  await expect(openRelease(data, proof, roleTrust)).rejects.toThrow(`cannot-verify — ${noRootText('software:xp-cli')}`)
+  await expect(openRelease(data, proof, roleTrust, undefined, { bootstrap: null })).rejects.toThrow(
+    `cannot-verify — ${noRootText('software:xp-cli')}`,
+  )
+  await expect(openRelease(data, proof, roleTrust)).rejects.toThrow(/requires the current time/)
   await expect(openRelease(data, proof, nonRoleRootTrust)).rejects.toThrow(`invalid — ${noRoleText('project1:plain')}`)
   // The page shows the text of the refusal as it is, and saves no trust file.
   const main = readFileSync(join(import.meta.dirname, 'main.ts'), 'utf8')

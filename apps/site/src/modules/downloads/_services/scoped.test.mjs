@@ -24,7 +24,7 @@ const ordinary = (project) => signedStatement(project, 'statements/software.json
 test('site built-in bootstrap pins match the protocol ROOT_BOOTSTRAP constant', () => {
   assert.equal(CLI_BOOTSTRAP, ROOT_BOOTSTRAP)
   assert.equal(REGISTRY_BOOTSTRAP, ROOT_BOOTSTRAP)
-  assert.equal(ROOT_BOOTSTRAP, null)
+  assert.equal(typeof ROOT_BOOTSTRAP, 'string')
 })
 
 for (const project of ['software:xpscapes-cli', 'registry:xpscapes']) {
@@ -44,8 +44,12 @@ for (const project of ['software:xpscapes-cli', 'registry:xpscapes']) {
     assert.equal(initial.heads.length, 0)
     assert.equal(initial.checkpoint, undefined)
 
-    // Without bootstrap (default ROOT_BOOTSTRAP === null), role projects always answer D-NO-ROOT.
-    const noRoot = await checkScoped(data, proof, rootOnlyTrust, { now: new Date(at), evidence: evidenceText })
+    // With bootstrap: null, role projects always answer D-NO-ROOT.
+    const noRoot = await checkScoped(data, proof, rootOnlyTrust, {
+      now: new Date(at),
+      evidence: evidenceText,
+      bootstrap: null,
+    })
     assert.equal(noRoot.status, 'cannot-verify')
     assert.equal(noRoot.code, 'D-NO-ROOT')
 
