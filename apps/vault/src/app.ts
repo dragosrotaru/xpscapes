@@ -32,6 +32,7 @@ import { IdentityRepo } from './modules/identity/_repo/identity-repo.ts'
 import { IdentityService } from './modules/identity/_services/identity-service.ts'
 import { RecoveryService } from './modules/identity/_services/recovery-service.ts'
 import type { ReleaseSignature } from '@xpscapes/protocol/release'
+import type { OfficialSeedNode } from '@xpscapes/protocol/scope'
 import { InboxRepo, type StoredOffer } from './modules/inbox/_repo/inbox-repo.ts'
 import { InboxService } from './modules/inbox/_services/inbox-service.ts'
 import { NodesRepo } from './modules/nodes/_repo/nodes-repo.ts'
@@ -60,6 +61,11 @@ export type VaultAppOptions = {
    * Defaults to `ROOT_BOOTSTRAP` from `@xpscapes/protocol/scope` and is never read from any HTTP request.
    */
   readonly rootBootstrapHex?: string | null
+  /**
+   * Injectable official seed nodes strictly for automated tests.
+   * Defaults to `OFFICIAL_SEED_NODES` from `@xpscapes/protocol/scope`.
+   */
+  readonly officialSeedNodes?: readonly OfficialSeedNode[]
 }
 
 export type RunningVaultApp = {
@@ -142,6 +148,7 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
     repo: nodesRepo,
     checkpoints: checkpointsRepo,
     ...(options.rootBootstrapHex !== undefined ? { rootBootstrapHex: options.rootBootstrapHex } : {}),
+    ...(options.officialSeedNodes !== undefined ? { officialSeedNodes: options.officialSeedNodes } : {}),
   })
   const vaultRepo = new LocalVaultRepo(homeDir)
   const vaultService = new LocalVaultService({
@@ -677,6 +684,10 @@ export async function startVaultApp(options: VaultAppOptions = {}): Promise<Runn
     // Multi-node pool, signed Node Registry, and Hedged Parallel K=3 failover
     if (req.method === 'GET' && pathname === '/api/nodes') {
       sendVaultJson(res, 200, await nodesService.status())
+      return
+    }
+    if (req.method === 'POST' && pathname === '/api/nodes/official/sync') {
+      sendVaultJson(res, 200, await nodesService.syncOfficialNetwork())
       return
     }
     if (req.method === 'POST' && pathname === '/api/nodes/personal') {

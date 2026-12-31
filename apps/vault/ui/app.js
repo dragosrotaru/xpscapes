@@ -1,10 +1,23 @@
 const csrf = document.querySelector('meta[name="xp-csrf"]')?.getAttribute('content') ?? ''
 let vaultSessionToken = ''
-let defaultNodeUrl = 'http://127.0.0.1:4180'
+const DEFAULT_OFFICIAL_NODE_URL = 'https://ulysses.xpscapes.net'
+let defaultNodeUrl = DEFAULT_OFFICIAL_NODE_URL
 let currentMeetUri = ''
 let currentReceiptQrUri = ''
 let pendingMeetImport = null
 let toastTimer = null
+let latestIdentityState = null
+let identityDrawersInitialized = false
+
+const officialNetworkState = {
+  officialNodes: [],
+  activeNodes: [],
+  registryStatus: 'none',
+  probesByOrigin: new Map(),
+  syncing: false,
+  autoSyncAttempted: false,
+  lastMessage: '',
+}
 
 const ONBOARDING_STORAGE_KEY = 'xp-vault-onboarding-dismissed'
 const onboardingState = {
@@ -455,6 +468,8 @@ function renderOnboarding() {
 document.getElementById('onboarding-step-identity')?.addEventListener('click', () => {
   window.location.hash = 'identity'
   activateTab('identity')
+  const settingsDrawer = document.getElementById('identity-settings-drawer')
+  if (settingsDrawer) settingsDrawer.open = true
   document.querySelector('#config-form input[name="displayName"]')?.focus()
 })
 
@@ -500,6 +515,71 @@ document.getElementById('friends-show-meet-qr-btn')?.addEventListener('click', (
   document.getElementById('show-meet-qr-btn')?.click()
 })
 
+function friendlyServerName(nodeUrl) {
+  const clean = String(nodeUrl || '').replace(/\/+$/, '')
+  for (const node of officialNetworkState.officialNodes) {
+    if (String(node.origin || '').replace(/\/+$/, '') === clean) return node.name
+  }
+  try {
+    const host = new URL(clean).hostname.toLowerCase()
+    if (host === 'ulysses.xpscapes.net') return 'Ulysses'
+    if (host === 'odysseus.xpscapes.org') return 'Odysseus'
+    return host
+  } catch {
+    return clean || 'Ulysses'
+  }
+}
+
+function initialsFromName(name) {
+  const parts = String(name || '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+  if (!parts.length) return 'XP'
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
+  return (parts[0][0] + parts[1][0]).toUpperCase()
+}
+
+function updateHeaderAndStatus() {
+  const pill = document.getElementById('header-network-pill')
+  const dot = document.getElementById('header-network-dot')
+  const text = document.getElementById('header-network-text')
+  const registryNodes = officialNetworkState.activeNodes.filter((n) => n.source === 'registry')
+  const verifiedCount = registryNodes.length || officialNetworkState.officialNodes.length
+
+  if (pill && dot && text) {
+    pill.classList.remove('is-verified', 'is-offline')
+    dot.classList.remove('is-online', 'is-checking', 'is-offline', 'is-idle')
+    if (officialNetworkState.syncing) {
+      dot.classList.add('is-checking')
+      text.textContent = 'Checking Official Network…'
+    } else if (officialNetworkState.registryStatus === 'active') {
+      pill.classList.add('is-verified')
+      dot.classList.add('is-online')
+      text.textContent = `Official Network · ${verifiedCount} ${verifiedCount === 1 ? 'node' : 'nodes'} verified`
+    } else {
+      dot.classList.add('is-idle')
+      text.textContent = 'Connect Official Network'
+    }
+  }
+
+  const strip = document.getElementById('status-strip')
+  if (strip && latestIdentityState) {
+    if (latestIdentityState.initialized) {
+      const displayName = latestIdentityState.config?.displayName?.trim()
+      const netSummary =
+        officialNetworkState.registryStatus === 'active'
+          ? 'Official Network ready'
+          : latestIdentityState.hasHardwareKey
+            ? 'Hardware key active'
+            : 'Ready on this device'
+      strip.textContent = displayName ? `Signed in as ${displayName} · ${netSummary}` : `Signed in · ${netSummary}`
+    } else {
+      strip.textContent = 'Welcome — set up your identity to get started.'
+    }
+  }
+}
+
 function syncDefaultNodeInputs(nodeUrl) {
   for (const selector of [
     '#publish-scape-form input[name="nodeUrl"]',
@@ -514,50 +594,103 @@ function syncDefaultNodeInputs(nodeUrl) {
   }
 }
 
+function createStatusBadge(text, variant = '') {
+  const pill = document.createElement('span')
+  pill.className = variant ? `status-pill ${variant}` : 'status-pill'
+  pill.textContent = text
+  return pill
+}
+
 async function refreshIdentity() {
   const [id, doc] = await Promise.all([api('/api/identity'), api('/api/doctor')])
+  latestIdentityState = id
   onboardingState.identityLoaded = true
   onboardingState.hasIdentity = Boolean(id.initialized)
   renderOnboarding()
 
-  const strip = document.getElementById('status-strip')
-  if (strip) {
-    strip.textContent = id.initialized
-      ? `Ready on this device · ${id.config.displayName ?? id.person.slice(0, 18)} (${id.hasHardwareKey ? 'Security Key' : 'Device Key'})`
-      : 'Welcome — set up your identity to get started.'
-  }
   if (id.config.defaultNode) defaultNodeUrl = id.config.defaultNode
   syncDefaultNodeInputs(defaultNodeUrl)
+  updateHeaderAndStatus()
+
+  const isPasskey = Array.isArray(id.suites) && id.suites.includes('webauthn-sk-ecdsa-sha2-nistp256@openssh.com')
+  const hasPq =
+    Boolean(id.config?.pqKeyPath) ||
+    (Array.isArray(id.suites) && id.suites.some((s) => /mldsa|slhdsa/i.test(String(s))))
+  const activeServer = id.config.defaultNode || defaultNodeUrl
+  const serverLabel = friendlyServerName(activeServer)
+
+  const avatar = document.getElementById('identity-avatar')
+  if (avatar) {
+    avatar.textContent = id.initialized ? initialsFromName(id.config.displayName || 'Me') : 'XP'
+  }
+  const heroName = document.getElementById('identity-hero-name')
+  if (heroName) {
+    heroName.textContent = id.initialized
+      ? id.config.displayName?.trim() || 'Your Local Identity'
+      : 'Welcome to XP Scapes'
+  }
+  const heroSubtitle = document.getElementById('identity-hero-subtitle')
+  if (heroSubtitle) {
+    heroSubtitle.textContent = id.initialized
+      ? 'Your keys stay on this device. Share your Meet QR to connect with friends or browse the Official Network.'
+      : 'Your identity lives on this device and your security key. No account server controls your name or keys.'
+  }
+
+  const badgesEl = document.getElementById('identity-badges')
+  if (badgesEl) {
+    badgesEl.replaceChildren()
+    if (id.initialized) {
+      badgesEl.append(
+        createStatusBadge(
+          id.hasHardwareKey ? 'Hardware key active' : isPasskey ? 'Passkey active' : 'Device key active',
+          'is-ok',
+        ),
+      )
+      if (hasPq) {
+        badgesEl.append(createStatusBadge('Post-quantum ready', 'is-info'))
+      }
+      badgesEl.append(createStatusBadge(`Connected to ${serverLabel}`, 'is-info'))
+    } else {
+      badgesEl.append(createStatusBadge('Not set up yet'))
+    }
+  }
+
+  const heroActions = document.getElementById('identity-hero-actions')
+  const welcomeChooser = document.getElementById('identity-welcome-chooser')
+  if (heroActions) heroActions.classList.toggle('hidden', !id.initialized)
+  if (welcomeChooser) welcomeChooser.classList.toggle('hidden', Boolean(id.initialized))
+
+  if (!identityDrawersInitialized) {
+    identityDrawersInitialized = true
+    const settingsDrawer = document.getElementById('identity-settings-drawer')
+    const passkeyDrawer = document.getElementById('passkey-drawer')
+    const recoveryDrawer = document.getElementById('social-recovery-drawer')
+    if (settingsDrawer) settingsDrawer.open = !id.initialized
+    if (passkeyDrawer) passkeyDrawer.open = false
+    if (recoveryDrawer) recoveryDrawer.open = false
+  }
 
   const overview = document.getElementById('identity-overview')
   if (overview) {
     overview.replaceChildren()
-    const isPasskey = Array.isArray(id.suites) && id.suites.includes('webauthn-sk-ecdsa-sha2-nistp256@openssh.com')
-    const chips = [
-      ['Name', id.config.displayName || (id.initialized ? 'Not named yet' : 'Not set up yet')],
-      [
-        'Security Key',
-        id.initialized
-          ? id.hasHardwareKey
-            ? 'Hardware key ready'
-            : isPasskey
-              ? 'Passkey ready'
-              : 'Device key ready'
-          : 'Not set up yet',
-      ],
-      ['Home Server', id.config.defaultNode || defaultNodeUrl],
-    ]
-    for (const [labelText, valueText] of chips) {
-      const chip = document.createElement('div')
-      chip.className = 'overview-chip'
-      const lbl = document.createElement('span')
-      lbl.className = 'overview-label'
-      lbl.textContent = labelText
-      const val = document.createElement('span')
-      val.className = 'overview-value'
-      val.textContent = valueText
-      chip.append(lbl, val)
-      overview.append(chip)
+    if (!id.initialized) {
+      const chips = [
+        ['Name', 'Not set up yet'],
+        ['Security Key', 'Not set up yet'],
+        ['Home Server', serverLabel],
+      ]
+      for (const [labelText, valueText] of chips) {
+        const chip = document.createElement('div')
+        chip.className = 'overview-chip'
+        const lbl = document.createElement('span')
+        lbl.className = 'overview-label'
+        lbl.textContent = labelText
+        const val = document.createElement('span')
+        val.className = 'overview-value'
+        val.textContent = valueText
+        chip.append(lbl, val)
+        overview.append(chip)
+      }
     }
   }
 
@@ -590,17 +723,34 @@ async function refreshIdentity() {
     pqForm.elements.pqKeyPath.value = id.config.pqKeyPath ?? ''
   }
 
+  const checks = Array.isArray(doc.checks) ? doc.checks : []
+  const warnChecks = checks.filter((c) => c.status !== 'ok')
+  const okChecks = checks.filter((c) => c.status === 'ok')
+  const docSummary = document.getElementById('doctor-summary')
+  if (docSummary) {
+    docSummary.classList.remove('is-ok', 'is-warn')
+    if (!checks.length) {
+      docSummary.textContent = 'No checks reported'
+    } else if (warnChecks.length === 0) {
+      docSummary.classList.add('is-ok')
+      docSummary.textContent = `All ${okChecks.length} checks passed`
+    } else {
+      docSummary.classList.add('is-warn')
+      docSummary.textContent = `${warnChecks.length} ${warnChecks.length === 1 ? 'item needs' : 'items need'} attention`
+    }
+  }
+
   const docList = document.getElementById('doctor-list')
   if (docList) {
     docList.replaceChildren()
-    for (const check of doc.checks) {
+    for (const check of warnChecks) {
       const li = document.createElement('li')
-      li.className = 'item'
+      li.className = 'item doctor-item-warn'
       const title = document.createElement('div')
       title.className = 'item-title'
       const badge = document.createElement('span')
-      badge.className = check.status === 'ok' ? 'pill-ok' : 'pill-warn'
-      badge.textContent = check.status === 'ok' ? 'Ready · ' : 'Needs setup · '
+      badge.className = 'pill-warn'
+      badge.textContent = 'Needs setup · '
       const friendlyName = DOCTOR_LABELS[check.tool] ?? check.tool
       title.append(badge, friendlyName)
       const detail = document.createElement('div')
@@ -609,8 +759,50 @@ async function refreshIdentity() {
       li.append(title, detail)
       docList.append(li)
     }
+    for (const check of okChecks) {
+      const li = document.createElement('li')
+      li.className = 'item doctor-item-compact'
+      const title = document.createElement('span')
+      title.className = 'item-title'
+      title.textContent = DOCTOR_LABELS[check.tool] ?? check.tool
+      const badge = document.createElement('span')
+      badge.className = 'status-pill is-ok'
+      badge.textContent = 'Ready'
+      li.append(title, badge)
+      docList.append(li)
+    }
   }
 }
+
+document.getElementById('welcome-passkey-btn')?.addEventListener('click', () => {
+  const drawer = document.getElementById('passkey-drawer')
+  if (drawer) drawer.open = true
+  document.querySelector('#passkey-create-form input[name="displayName"]')?.focus()
+})
+
+document.getElementById('welcome-hwkey-btn')?.addEventListener('click', () => {
+  const drawer = document.getElementById('identity-settings-drawer')
+  if (drawer) drawer.open = true
+  document.querySelector('#config-form input[name="primaryKeyPath"]')?.focus()
+})
+
+document.getElementById('hero-copy-invite-btn')?.addEventListener('click', async () => {
+  try {
+    const form = document.getElementById('config-form')
+    const nodeOverride = String(form?.elements.defaultNode.value ?? '').trim() || defaultNodeUrl
+    const query = nodeOverride ? `?nodeUrl=${encodeURIComponent(nodeOverride)}` : ''
+    const data = await api(`/api/identity/meet-uri${query}`)
+    currentMeetUri = data.uri
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(data.uri)
+      showToast('Copied your invite link to clipboard.')
+    } else {
+      showToast('Invite link ready. Select Show Meet QR to view it.')
+    }
+  } catch (err) {
+    showToast(err.message)
+  }
+})
 
 async function refreshCheckpoints() {
   const { checkpoints } = await api('/api/scapes/checkpoints')
@@ -619,8 +811,8 @@ async function refreshCheckpoints() {
   el.replaceChildren()
   if (!checkpoints.length) {
     const empty = document.createElement('div')
-    empty.className = 'muted'
-    empty.textContent = 'No saved Scapes yet. Browse a Home Server to check and save one.'
+    empty.className = 'empty-state'
+    empty.textContent = 'No saved Scapes yet. Browse the Official Network or a Home Server to check and save one.'
     el.append(empty)
     return
   }
@@ -742,7 +934,7 @@ async function refreshContacts() {
     el.replaceChildren()
     if (!contacts.length) {
       const empty = document.createElement('div')
-      empty.className = 'muted'
+      empty.className = 'empty-state'
       empty.textContent = 'No friends saved yet. Paste an invite link above or show your Meet QR.'
       el.append(empty)
     } else {
@@ -1900,9 +2092,16 @@ function releaseActions(parent, latest, meta) {
   button.addEventListener('click', () => check())
 }
 
-document.getElementById('catalog-form')?.addEventListener('submit', async (e) => {
-  e.preventDefault()
-  const nodeUrl = String(new FormData(e.currentTarget).get('nodeUrl') ?? '').replace(/\/+$/, '')
+async function loadCatalogFromNode(rawNodeUrl) {
+  const nodeUrl = String(rawNodeUrl ?? '').replace(/\/+$/, '')
+  if (!nodeUrl) {
+    showToast('Enter a Home Server address first.')
+    return
+  }
+  const catalogForm = document.getElementById('catalog-form')
+  if (catalogForm?.elements?.nodeUrl) {
+    catalogForm.elements.nodeUrl.value = nodeUrl
+  }
   try {
     const data = await api('/api/scapes/catalog', { method: 'POST', body: JSON.stringify({ nodeUrl }) })
     const el = document.getElementById('catalog-list')
@@ -1911,8 +2110,8 @@ document.getElementById('catalog-form')?.addEventListener('submit', async (e) =>
     const repos = data.repos ?? []
     if (!repos.length) {
       const empty = document.createElement('div')
-      empty.className = 'muted'
-      empty.textContent = 'No published Scapes found on this Home Server yet.'
+      empty.className = 'empty-state'
+      empty.textContent = `No published Scapes found on ${friendlyServerName(nodeUrl)} yet.`
       el.append(empty)
       return
     }
@@ -1937,6 +2136,12 @@ document.getElementById('catalog-form')?.addEventListener('submit', async (e) =>
   } catch (err) {
     showToast(err.message)
   }
+}
+
+document.getElementById('catalog-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const nodeUrl = String(new FormData(e.currentTarget).get('nodeUrl') ?? '').replace(/\/+$/, '')
+  await loadCatalogFromNode(nodeUrl)
 })
 
 document.getElementById('fetch-contact-form')?.addEventListener('submit', async (e) => {
@@ -2124,7 +2329,7 @@ document.getElementById('load-expressions-btn')?.addEventListener('click', async
           : `${expr.entry} (lang ${expr.language})`
         const meta = document.createElement('div')
         meta.className = 'muted'
-        meta.textContent = expr.id
+        meta.textContent = `Shared word · …${String(expr.id ?? '').slice(-10)}`
         div.append(title, meta)
         el.append(div)
       }
@@ -2161,8 +2366,180 @@ document.getElementById('seal-form')?.addEventListener('submit', async (e) => {
   }
 })
 
-async function refreshNodes() {
-  const data = await api('/api/nodes')
+function renderOfficialNetwork() {
+  const badge = document.getElementById('official-network-badge')
+  const listEl = document.getElementById('official-nodes-list')
+  const msgEl = document.getElementById('official-network-message')
+  const syncBtn = document.getElementById('sync-official-network-btn')
+  const heroSyncBtn = document.getElementById('hero-sync-network-btn')
+
+  if (syncBtn) syncBtn.disabled = officialNetworkState.syncing
+  if (heroSyncBtn) heroSyncBtn.disabled = officialNetworkState.syncing
+
+  const verifiedOrigins = new Set(
+    officialNetworkState.activeNodes.filter((n) => n.source === 'registry').map((n) => n.origin),
+  )
+
+  if (badge) {
+    badge.classList.remove('is-ok', 'is-info', 'is-warn')
+    if (officialNetworkState.syncing) {
+      badge.classList.add('is-info')
+      badge.textContent = 'Checking…'
+    } else if (officialNetworkState.registryStatus === 'active') {
+      const onlineCount = [...officialNetworkState.probesByOrigin.values()].filter(
+        (p) => p.ok && p.nodeKeyVerified,
+      ).length
+      badge.classList.add('is-ok')
+      badge.textContent =
+        onlineCount > 0
+          ? `Verified · ${onlineCount} online`
+          : `Verified · ${verifiedOrigins.size || officialNetworkState.officialNodes.length} nodes`
+    } else if (officialNetworkState.registryStatus === 'expired') {
+      badge.classList.add('is-warn')
+      badge.textContent = 'Refresh needed'
+    } else {
+      badge.textContent = 'Ready to sync'
+    }
+  }
+
+  if (msgEl) {
+    if (officialNetworkState.lastMessage) {
+      msgEl.textContent = officialNetworkState.lastMessage
+      msgEl.classList.remove('hidden')
+    } else {
+      msgEl.textContent = ''
+      msgEl.classList.add('hidden')
+    }
+  }
+
+  if (!listEl) return
+  listEl.replaceChildren()
+  const nodes = officialNetworkState.officialNodes
+  if (!nodes.length) {
+    const empty = document.createElement('div')
+    empty.className = 'empty-state'
+    empty.textContent = 'Official XP Scapes servers will appear here once loaded.'
+    listEl.append(empty)
+    return
+  }
+
+  for (const node of nodes) {
+    const cleanOrigin = String(node.origin || '').replace(/\/+$/, '')
+    const probe = officialNetworkState.probesByOrigin.get(cleanOrigin)
+    const isVerifiedInRegistry = verifiedOrigins.has(cleanOrigin)
+    const isOnlineVerified = Boolean(probe?.ok && probe?.nodeKeyVerified)
+
+    const tile = document.createElement('div')
+    tile.className = isOnlineVerified ? 'official-node-tile is-online' : 'official-node-tile'
+
+    const head = document.createElement('div')
+    head.className = 'official-node-head'
+    const nameEl = document.createElement('span')
+    nameEl.className = 'official-node-name'
+    nameEl.textContent = node.name
+
+    const statusPill = document.createElement('span')
+    statusPill.className = 'status-pill'
+    const dot = document.createElement('span')
+    dot.className = 'status-dot'
+    dot.setAttribute('aria-hidden', 'true')
+    const statusText = document.createElement('span')
+
+    if (officialNetworkState.syncing) {
+      dot.classList.add('is-checking')
+      statusPill.classList.add('is-info')
+      statusText.textContent = 'Checking…'
+    } else if (isOnlineVerified) {
+      dot.classList.add('is-online')
+      statusPill.classList.add('is-ok')
+      statusText.textContent = `Verified · Online`
+    } else if (probe && !probe.ok) {
+      dot.classList.add('is-offline')
+      statusPill.classList.add('is-warn')
+      statusText.textContent = 'Offline'
+    } else if (isVerifiedInRegistry) {
+      dot.classList.add('is-online')
+      statusPill.classList.add('is-ok')
+      statusText.textContent = 'Verified'
+    } else {
+      dot.classList.add('is-idle')
+      statusText.textContent = 'Official seed'
+    }
+    statusPill.append(dot, statusText)
+    head.append(nameEl, statusPill)
+
+    const urlEl = document.createElement('div')
+    urlEl.className = 'official-node-url'
+    urlEl.textContent = cleanOrigin
+
+    const meta = document.createElement('div')
+    meta.className = 'official-node-meta'
+    const region = document.createElement('span')
+    region.textContent = `Region: ${node.region}`
+    meta.append(region)
+    if (probe?.ok && typeof probe.latencyMs === 'number') {
+      const lat = document.createElement('span')
+      lat.textContent = `· ${probe.latencyMs} ms`
+      meta.append(lat)
+    }
+
+    const actions = document.createElement('div')
+    actions.className = 'row'
+
+    const browseBtn = document.createElement('button')
+    browseBtn.type = 'button'
+    browseBtn.className = 'btn btn-sm accent'
+    browseBtn.textContent = 'Browse Catalog'
+    browseBtn.addEventListener('click', () => {
+      void loadCatalogFromNode(cleanOrigin)
+    })
+
+    const useBtn = document.createElement('button')
+    useBtn.type = 'button'
+    useBtn.className = 'btn btn-sm'
+    useBtn.textContent = defaultNodeUrl.replace(/\/+$/, '') === cleanOrigin ? 'Active Home Server' : 'Use as Home'
+    useBtn.addEventListener('click', async () => {
+      defaultNodeUrl = cleanOrigin
+      const configForm = document.getElementById('config-form')
+      if (configForm?.elements?.defaultNode) {
+        configForm.elements.defaultNode.value = cleanOrigin
+      }
+      for (const selector of [
+        '#publish-scape-form input[name="nodeUrl"]',
+        '#catalog-form input[name="nodeUrl"]',
+        '#pull-inbox-form input[name="nodeUrl"]',
+        '#fetch-contact-form input[name="nodeUrl"]',
+      ]) {
+        const input = document.querySelector(selector)
+        if (input) input.value = cleanOrigin
+      }
+      if (latestIdentityState?.initialized) {
+        try {
+          await api('/api/identity/config', {
+            method: 'POST',
+            body: JSON.stringify({ defaultNode: cleanOrigin }),
+          })
+          await refreshIdentity()
+        } catch (err) {
+          showToast(err.message)
+          return
+        }
+      }
+      showToast(`Home Server set to ${node.name} (${cleanOrigin}).`)
+      renderOfficialNetwork()
+    })
+
+    actions.append(browseBtn, useBtn)
+    tile.append(head, urlEl, meta, actions)
+    listEl.append(tile)
+  }
+}
+
+function applyNodesStatus(data) {
+  officialNetworkState.officialNodes = Array.isArray(data.officialNodes) ? data.officialNodes : []
+  officialNetworkState.activeNodes = Array.isArray(data.activeNodes) ? data.activeNodes : []
+  officialNetworkState.registryStatus = data.registryStatus ?? 'none'
+
   const box = document.getElementById('nodes-status-box')
   if (box) {
     let regLine = 'No signed Node Registry imported yet (using personal servers).'
@@ -2185,7 +2562,80 @@ async function refreshNodes() {
   if (form) {
     form.elements.urls.value = (data.personalNodes ?? []).join('\n')
   }
+  updateHeaderAndStatus()
+  renderOfficialNetwork()
 }
+
+async function syncOfficialNetwork({ silent = false } = {}) {
+  if (officialNetworkState.syncing) return
+  officialNetworkState.syncing = true
+  updateHeaderAndStatus()
+  renderOfficialNetwork()
+  try {
+    const res = await api('/api/nodes/official/sync', { method: 'POST', body: JSON.stringify({}) })
+    officialNetworkState.probesByOrigin.clear()
+    for (const probe of res.probes ?? []) {
+      const clean = String(probe.origin || '').replace(/\/+$/, '')
+      if (clean) officialNetworkState.probesByOrigin.set(clean, probe)
+    }
+    officialNetworkState.lastMessage = res.message ?? ''
+    if (res.status) {
+      applyNodesStatus(res.status)
+    }
+    if (!silent && res.message) {
+      showToast(res.message)
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    officialNetworkState.lastMessage = 'Could not reach the Official Network right now.'
+    if (!silent) {
+      showToast(`Official Network sync failed: ${msg}`)
+    }
+  } finally {
+    officialNetworkState.syncing = false
+    updateHeaderAndStatus()
+    renderOfficialNetwork()
+  }
+}
+
+async function refreshNodes() {
+  const data = await api('/api/nodes')
+  applyNodesStatus(data)
+  if (
+    !officialNetworkState.autoSyncAttempted &&
+    data.registryStatus === 'none' &&
+    Array.isArray(data.officialNodes) &&
+    data.officialNodes.length > 0
+  ) {
+    officialNetworkState.autoSyncAttempted = true
+    void syncOfficialNetwork({ silent: true })
+  }
+}
+
+document.getElementById('header-network-pill')?.addEventListener('click', () => {
+  void syncOfficialNetwork({ silent: false })
+})
+
+document.getElementById('hero-sync-network-btn')?.addEventListener('click', () => {
+  void syncOfficialNetwork({ silent: false })
+})
+
+document.getElementById('sync-official-network-btn')?.addEventListener('click', () => {
+  void syncOfficialNetwork({ silent: false })
+})
+
+document.getElementById('browse-official-catalog-btn')?.addEventListener('click', () => {
+  let targetOrigin = DEFAULT_OFFICIAL_NODE_URL
+  for (const node of officialNetworkState.officialNodes) {
+    const clean = String(node.origin || '').replace(/\/+$/, '')
+    const probe = officialNetworkState.probesByOrigin.get(clean)
+    if (probe?.ok) {
+      targetOrigin = clean
+      break
+    }
+  }
+  void loadCatalogFromNode(targetOrigin)
+})
 
 document.getElementById('personal-nodes-form')?.addEventListener('submit', async (e) => {
   e.preventDefault()
@@ -2545,7 +2995,7 @@ function renderGuardianCheckboxes(containerId, contacts) {
     cb.name = 'guardianPerson'
     cb.value = c.person
     const text = document.createElement('span')
-    text.textContent = `${c.displayName} (${c.person.slice(0, 18)}…)`
+    text.textContent = c.displayName
     label.append(cb, text)
     el.append(label)
   }

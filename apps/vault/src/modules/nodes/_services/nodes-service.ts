@@ -8,12 +8,14 @@ import {
   loadBootstrapHex,
   mayKeep,
   noRootText,
+  OFFICIAL_SEED_NODES,
   ROOT_BOOTSTRAP,
   roleOf,
   SCOPE_LIMITS,
   usableText,
   type Expiry,
   type LoadedBootstrap,
+  type OfficialSeedNode,
   type RootBootstrap,
   type RootRef,
   type ScopeCheck,
@@ -81,6 +83,7 @@ export type ActiveSignedRegistrySummary = {
 }
 
 export type NodesStatus = {
+  readonly officialNodes: readonly OfficialSeedNode[]
   readonly personalNodes: readonly string[]
   readonly registryStatus: 'none' | 'active' | 'expired' | 'unverified'
   readonly registryCode: ScopeCode | null
@@ -105,6 +108,29 @@ export type NodesStatus = {
   }
 }
 
+export type NodeProbeResult = {
+  readonly name?: string
+  readonly origin: string
+  readonly source: 'explicit' | 'personal' | 'registry' | 'official-seed'
+  readonly ok: boolean
+  readonly nodeKey?: string | null
+  readonly expectedNodeKey?: string | null
+  readonly nodeKeyVerified: boolean
+  readonly operator?: string | null
+  readonly capabilities?: string[]
+  readonly latencyMs: number
+  readonly error?: string
+}
+
+export type OfficialNetworkSyncResult = {
+  readonly ok: boolean
+  readonly syncedFrom: string | null
+  readonly message: string
+  readonly attempts: readonly { readonly name: string; readonly origin: string; readonly outcome: string }[]
+  readonly status: NodesStatus
+  readonly probes: readonly NodeProbeResult[]
+}
+
 export type NodesServiceOptions = {
   readonly repo: NodesRepo
   readonly checkpoints?: CheckpointsRepo
@@ -113,6 +139,11 @@ export type NodesServiceOptions = {
    * Defaults to `ROOT_BOOTSTRAP` from `@xpscapes/protocol/scope` and is never read from any HTTP request.
    */
   readonly rootBootstrapHex?: string | null
+  /**
+   * Injectable official seed nodes strictly for automated tests.
+   * Defaults to `OFFICIAL_SEED_NODES` from `@xpscapes/protocol/scope`.
+   */
+  readonly officialSeedNodes?: readonly OfficialSeedNode[]
   /** Registry scope project (must be `registry:<name>`). Defaults to `registry:xpscapes`. */
   readonly registryProject?: string
   readonly fanoutK?: number
@@ -253,6 +284,89 @@ function throwScopeCheckError(
 
 const SMALL_JSON_LIMIT = 64 * 1024
 const NODE_JSON_LIMIT = 2 * 1024 * 1024
+const EXACT_UTF8_DECODER = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+
+function resolveSameOriginUrl(origin: string, rawPath: string): string {
+  const parsedOrigin = new URL(origin)
+  const resolved = new URL(rawPath, parsedOrigin)
+  if (resolved.origin !== parsedOrigin.origin) {
+    throw new Error(`Refused cross-origin artifact URL from ${origin}.`)
+  }
+  return resolved.toString()
+}
+
+type CatalogReleasePointer = {
+  readonly sequence: number
+  readonly packagePath: string
+  readonly proofPath: string
+}
+
+function findRegistryReleaseInCatalog(catalog: unknown, project: string, branch: string): CatalogReleasePointer | null {
+  if (!catalog || typeof catalog !== 'object' || Array.isArray(catalog)) return null
+  const doc = catalog as {
+    releases?: unknown
+    repos?: unknown
+  }
+  let best: CatalogReleasePointer | null = null
+
+  if (Array.isArray(doc.releases)) {
+    for (const item of doc.releases) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+      const r = item as Record<string, unknown>
+      if (r.project !== project || r.branch !== branch) continue
+      const sequence = typeof r.sequence === 'number' && Number.isSafeInteger(r.sequence) ? r.sequence : -1
+      const packagePath =
+        typeof r.scapeUrl === 'string' && r.scapeUrl
+          ? r.scapeUrl
+          : typeof r.packageUrl === 'string' && r.packageUrl
+            ? r.packageUrl
+            : ''
+      const proofPath = typeof r.proofUrl === 'string' && r.proofUrl ? r.proofUrl : ''
+      if (sequence < 0 || !packagePath || !proofPath) continue
+      if (!best || sequence > best.sequence) {
+        best = { sequence, packagePath, proofPath }
+      }
+    }
+  }
+
+  if (best) return best
+
+  if (Array.isArray(doc.repos)) {
+    for (const item of doc.repos) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue
+      const repo = item as Record<string, unknown>
+      const repoBranch = typeof repo.releaseBranch === 'string' ? repo.releaseBranch : repo.branch
+      const directMatch = repo.project === project && repoBranch === branch
+      const branchMatch =
+        Array.isArray(repo.branches) &&
+        repo.branches.some(
+          (b) =>
+            b &&
+            typeof b === 'object' &&
+            (b as Record<string, unknown>).project === project &&
+            ((b as Record<string, unknown>).releaseBranch ?? (b as Record<string, unknown>).branch) === branch,
+        )
+      if (!directMatch && !branchMatch) continue
+      const latest = repo.latest
+      if (!latest || typeof latest !== 'object' || Array.isArray(latest)) continue
+      const l = latest as Record<string, unknown>
+      const sequence = typeof l.sequence === 'number' && Number.isSafeInteger(l.sequence) ? l.sequence : -1
+      const packagePath =
+        typeof l.scapeUrl === 'string' && l.scapeUrl
+          ? l.scapeUrl
+          : typeof l.packageUrl === 'string' && l.packageUrl
+            ? l.packageUrl
+            : ''
+      const proofPath = typeof l.proofUrl === 'string' && l.proofUrl ? l.proofUrl : ''
+      if (sequence < 0 || !packagePath || !proofPath) continue
+      if (!best || sequence > best.sequence) {
+        best = { sequence, packagePath, proofPath }
+      }
+    }
+  }
+
+  return best
+}
 
 async function fetchWithTimeout(url: string, init: RequestInit | undefined, timeoutMs: number): Promise<Response> {
   const controller = new AbortController()
@@ -317,16 +431,19 @@ export class NodesService {
   private readonly repo: NodesRepo
   private readonly checkpoints: CheckpointsRepo
   readonly rootBootstrapHex: string | null
+  readonly officialSeedNodes: readonly OfficialSeedNode[]
   readonly registryProject: string
   readonly registryBranch: string
   private readonly fanoutK: number
   private readonly hedgeDelayMs: number
   private readonly timeoutMs: number
+  private readonly syncTimeoutMs: number
 
   constructor(options: NodesServiceOptions) {
     this.repo = options.repo
     this.checkpoints = options.checkpoints ?? new CheckpointsRepo(options.repo.homeDir)
     this.rootBootstrapHex = options.rootBootstrapHex === undefined ? ROOT_BOOTSTRAP : options.rootBootstrapHex
+    this.officialSeedNodes = options.officialSeedNodes ?? OFFICIAL_SEED_NODES
     const project = options.registryProject ?? OFFICIAL_REGISTRY_PROJECT
     if (roleOf(project) !== 'registry') {
       throw new Error(`Invalid registry scope project: ${project}`)
@@ -336,6 +453,7 @@ export class NodesService {
     this.fanoutK = Math.max(1, options.fanoutK ?? FAILOVER_POLICY.fanoutK)
     this.hedgeDelayMs = Math.max(0, options.hedgeDelayMs ?? FAILOVER_POLICY.hedgeDelayMs)
     this.timeoutMs = Math.max(100, options.timeoutMs ?? FAILOVER_POLICY.timeoutMs)
+    this.syncTimeoutMs = Math.max(this.timeoutMs, options.timeoutMs ?? 5000)
   }
 
   private scopeFiles(): { scopeRepo: ScopeFilesRepo; branchRepo: BranchTrustRepo } {
@@ -617,6 +735,7 @@ export class NodesService {
     }
 
     return {
+      officialNodes: this.officialSeedNodes,
       personalNodes: state.personalNodes,
       registryStatus,
       registryCode,
@@ -993,59 +1112,304 @@ export class NodesService {
     return [...explicitAndPersonal, ...orderDistinctOperatorCandidates(registryCandidates)]
   }
 
+  private async probeCandidate(
+    c: {
+      readonly name?: string
+      readonly origin: string
+      readonly expectedNodeKey?: string
+      readonly operator?: string
+      readonly source: 'explicit' | 'personal' | 'registry' | 'official-seed'
+    },
+    timeoutMs = this.timeoutMs,
+  ): Promise<NodeProbeResult> {
+    const started = Date.now()
+    try {
+      const healthRes = await fetchWithTimeout(`${c.origin}/api/v1/health`, undefined, timeoutMs)
+      if (!healthRes.ok) {
+        void healthRes.body?.cancel().catch(() => {})
+        return {
+          ...(c.name ? { name: c.name } : {}),
+          origin: c.origin,
+          source: c.source,
+          ok: false,
+          nodeKeyVerified: false,
+          expectedNodeKey: c.expectedNodeKey ?? null,
+          latencyMs: Date.now() - started,
+          error: `HTTP ${healthRes.status}`,
+        }
+      }
+      const health = (await readBoundedJson(healthRes, SMALL_JSON_LIMIT)) as {
+        nodeKey?: string
+        operator?: string | null
+        capabilities?: string[]
+      }
+      const targetKey = c.expectedNodeKey ?? health.nodeKey
+      let nodeKeyVerified = false
+      if (targetKey) {
+        await verifyLiveNodeKey(c.origin, targetKey, timeoutMs)
+        nodeKeyVerified = true
+      }
+      return {
+        ...(c.name ? { name: c.name } : {}),
+        origin: c.origin,
+        source: c.source,
+        ok: true,
+        nodeKey: health.nodeKey ?? null,
+        expectedNodeKey: c.expectedNodeKey ?? null,
+        nodeKeyVerified,
+        operator: health.operator ?? c.operator ?? null,
+        capabilities: health.capabilities ?? [],
+        latencyMs: Date.now() - started,
+      }
+    } catch (err) {
+      return {
+        ...(c.name ? { name: c.name } : {}),
+        origin: c.origin,
+        source: c.source,
+        ok: false,
+        nodeKeyVerified: false,
+        expectedNodeKey: c.expectedNodeKey ?? null,
+        latencyMs: Date.now() - started,
+        error: err instanceof Error ? err.message : String(err),
+      }
+    }
+  }
+
+  /**
+   * Fetches the live signed `registry:xpscapes` release (`.scape` + `.proof.json`) and live scope evidence
+   * from the canonical `OFFICIAL_SEED_NODES` (falling back from Ulysses to Odysseus), strictly verifies
+   * everything against the pinned `ROOT_BOOTSTRAP` via `importSignedRegistryRelease`, and probes live Ed25519
+   * liveness on the verified nodes. Returns a clean human-readable result even when offline or unverified.
+   */
+  async syncOfficialNetwork(now = new Date()): Promise<OfficialNetworkSyncResult> {
+    let rootRef: RootRef
+    try {
+      const pinned = await this.loadPinnedRoot()
+      rootRef = pinned.rootRef
+    } catch (error) {
+      const status = await this.status(now)
+      return {
+        ok: false,
+        syncedFrom: null,
+        message: error instanceof Error ? error.message : 'No built-in XP Scapes root is configured on this build.',
+        attempts: [],
+        status,
+        probes: [],
+      }
+    }
+
+    const attempts: { name: string; origin: string; outcome: string }[] = []
+    let syncedFrom: string | null = null
+    let syncedName: string | null = null
+
+    for (const seed of this.officialSeedNodes) {
+      let seedOrigin: string
+      try {
+        seedOrigin = normalizeVaultNodeOrigin(seed.origin)
+      } catch (err) {
+        attempts.push({
+          name: seed.name,
+          origin: seed.origin,
+          outcome: err instanceof Error ? err.message : 'Invalid seed node origin.',
+        })
+        continue
+      }
+
+      try {
+        const catalogRes = await fetchWithTimeout(`${seedOrigin}/api/v1/catalog`, undefined, this.syncTimeoutMs)
+        if (!catalogRes.ok) {
+          void catalogRes.body?.cancel().catch(() => {})
+          attempts.push({
+            name: seed.name,
+            origin: seedOrigin,
+            outcome: `Catalog unavailable (HTTP ${catalogRes.status})`,
+          })
+          continue
+        }
+        const catalog = await readBoundedJson(catalogRes, NODE_JSON_LIMIT)
+        const pointer = findRegistryReleaseInCatalog(catalog, this.registryProject, this.registryBranch)
+        if (!pointer) {
+          attempts.push({
+            name: seed.name,
+            origin: seedOrigin,
+            outcome: `No published ${this.registryProject} release listed yet`,
+          })
+          continue
+        }
+
+        const packageUrl = resolveSameOriginUrl(seedOrigin, pointer.packagePath)
+        const proofUrl = resolveSameOriginUrl(seedOrigin, pointer.proofPath)
+        const scopeParams = new URLSearchParams({
+          rootProject: rootRef.project,
+          rootBranch: rootRef.branch,
+          chain: rootRef.chain,
+          project: this.registryProject,
+          branch: this.registryBranch,
+        })
+        const scopeUrl = `${seedOrigin}/api/v1/scope?${scopeParams.toString()}`
+
+        const [pkgRes, proofRes, scopeRes] = await Promise.all([
+          fetchWithTimeout(packageUrl, undefined, this.syncTimeoutMs),
+          fetchWithTimeout(proofUrl, undefined, this.syncTimeoutMs),
+          fetchWithTimeout(scopeUrl, undefined, this.syncTimeoutMs),
+        ])
+
+        if (!pkgRes.ok) {
+          void pkgRes.body?.cancel().catch(() => {})
+          void proofRes.body?.cancel().catch(() => {})
+          void scopeRes.body?.cancel().catch(() => {})
+          attempts.push({
+            name: seed.name,
+            origin: seedOrigin,
+            outcome: `Package download failed (HTTP ${pkgRes.status})`,
+          })
+          continue
+        }
+        if (!proofRes.ok) {
+          void pkgRes.body?.cancel().catch(() => {})
+          void proofRes.body?.cancel().catch(() => {})
+          void scopeRes.body?.cancel().catch(() => {})
+          attempts.push({
+            name: seed.name,
+            origin: seedOrigin,
+            outcome: `Proof download failed (HTTP ${proofRes.status})`,
+          })
+          continue
+        }
+        if (!scopeRes.ok) {
+          void pkgRes.body?.cancel().catch(() => {})
+          void proofRes.body?.cancel().catch(() => {})
+          void scopeRes.body?.cancel().catch(() => {})
+          attempts.push({
+            name: seed.name,
+            origin: seedOrigin,
+            outcome: `Scope evidence unavailable (HTTP ${scopeRes.status})`,
+          })
+          continue
+        }
+
+        const [pkgBytes, proofRaw, scopeBytes] = await Promise.all([
+          readBoundedBytes(pkgRes, MAX_PROOF),
+          readBoundedJson(proofRes, NODE_JSON_LIMIT),
+          readBoundedBytes(scopeRes, SCOPE_LIMITS.evidenceBytes),
+        ])
+
+        const proofObj = proofRaw as { bytes?: unknown; signatures?: unknown } | null
+        if (
+          !proofObj ||
+          typeof proofObj !== 'object' ||
+          Array.isArray(proofObj) ||
+          typeof proofObj.bytes !== 'string' ||
+          !Array.isArray(proofObj.signatures)
+        ) {
+          attempts.push({ name: seed.name, origin: seedOrigin, outcome: 'Malformed registry proof JSON' })
+          continue
+        }
+        const evidence = EXACT_UTF8_DECODER.decode(scopeBytes)
+
+        await this.importSignedRegistryRelease({
+          packageBase64: encodeB64(pkgBytes),
+          proof: {
+            bytes: proofObj.bytes,
+            signatures: proofObj.signatures as ReleaseSignature[],
+          },
+          evidence,
+          now,
+        })
+
+        syncedFrom = seedOrigin
+        syncedName = seed.name
+        attempts.push({ name: seed.name, origin: seedOrigin, outcome: 'verified' })
+        break
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err)
+        attempts.push({ name: seed.name, origin: seedOrigin, outcome: msg })
+      }
+    }
+
+    const status = await this.status(now)
+    const seedNameByOrigin = new Map<string, string>()
+    for (const seed of this.officialSeedNodes) {
+      try {
+        seedNameByOrigin.set(normalizeVaultNodeOrigin(seed.origin), seed.name)
+      } catch {
+        seedNameByOrigin.set(seed.origin, seed.name)
+      }
+    }
+
+    const probeTargets: Array<{
+      readonly name?: string
+      readonly origin: string
+      readonly expectedNodeKey?: string
+      readonly operator?: string
+      readonly source: 'explicit' | 'personal' | 'registry' | 'official-seed'
+    }> = []
+    const seen = new Set<string>()
+
+    for (const node of status.activeNodes) {
+      if (node.source !== 'registry') continue
+      if (seen.has(node.origin)) continue
+      seen.add(node.origin)
+      probeTargets.push({
+        name: seedNameByOrigin.get(node.origin),
+        origin: node.origin,
+        expectedNodeKey: node.expectedNodeKey,
+        operator: node.operator,
+        source: 'registry',
+      })
+    }
+
+    for (const seed of this.officialSeedNodes) {
+      let origin = seed.origin
+      try {
+        origin = normalizeVaultNodeOrigin(seed.origin)
+      } catch {
+        // keep original
+      }
+      if (seen.has(origin)) continue
+      seen.add(origin)
+      probeTargets.push({
+        name: seed.name,
+        origin,
+        expectedNodeKey: seed.nodeKey,
+        source: 'official-seed',
+      })
+    }
+
+    const probes = await Promise.all(probeTargets.map((target) => this.probeCandidate(target, this.syncTimeoutMs)))
+    const onlineVerifiedCount = probes.filter((p) => p.ok && p.nodeKeyVerified).length
+
+    let message: string
+    if (syncedFrom) {
+      message =
+        onlineVerifiedCount > 0
+          ? `Official Network verified via ${syncedName ?? syncedFrom} (${onlineVerifiedCount} of ${probes.length} nodes online).`
+          : `Official Network verified via ${syncedName ?? syncedFrom}.`
+    } else if (status.registryStatus === 'active') {
+      message =
+        onlineVerifiedCount > 0
+          ? `Using your verified Official Network list (${onlineVerifiedCount} of ${probes.length} nodes online).`
+          : 'Could not refresh the Official Network right now. Using your saved verified list.'
+    } else {
+      message =
+        onlineVerifiedCount > 0
+          ? `Reached ${onlineVerifiedCount} Official Network server(s), but no verified node directory was returned yet.`
+          : 'Could not reach the Official Network right now. Check your connection and try again.'
+    }
+
+    return {
+      ok: syncedFrom !== null,
+      syncedFrom,
+      message,
+      attempts,
+      status,
+      probes,
+    }
+  }
+
   async probeNodes(extraNodeUrl?: string, now = new Date()) {
     const candidates = await this.buildCandidatePool(extraNodeUrl, now)
-    const results = await Promise.all(
-      candidates.map(async (c) => {
-        const started = Date.now()
-        try {
-          const healthRes = await fetchWithTimeout(`${c.origin}/api/v1/health`, undefined, this.timeoutMs)
-          if (!healthRes.ok) {
-            void healthRes.body?.cancel().catch(() => {})
-            return {
-              origin: c.origin,
-              source: c.source,
-              ok: false,
-              nodeKeyVerified: false,
-              latencyMs: Date.now() - started,
-              error: `HTTP ${healthRes.status}`,
-            }
-          }
-          const health = (await readBoundedJson(healthRes, SMALL_JSON_LIMIT)) as {
-            nodeKey?: string
-            operator?: string | null
-            capabilities?: string[]
-          }
-          const targetKey = c.expectedNodeKey ?? health.nodeKey
-          let nodeKeyVerified = false
-          if (targetKey) {
-            await verifyLiveNodeKey(c.origin, targetKey, this.timeoutMs)
-            nodeKeyVerified = true
-          }
-          return {
-            origin: c.origin,
-            source: c.source,
-            ok: true,
-            nodeKey: health.nodeKey ?? null,
-            expectedNodeKey: c.expectedNodeKey ?? null,
-            nodeKeyVerified,
-            operator: health.operator ?? c.operator ?? null,
-            capabilities: health.capabilities ?? [],
-            latencyMs: Date.now() - started,
-          }
-        } catch (err) {
-          return {
-            origin: c.origin,
-            source: c.source,
-            ok: false,
-            nodeKeyVerified: false,
-            expectedNodeKey: c.expectedNodeKey ?? null,
-            latencyMs: Date.now() - started,
-            error: err instanceof Error ? err.message : String(err),
-          }
-        }
-      }),
-    )
+    const results = await Promise.all(candidates.map((c) => this.probeCandidate(c)))
     return { probedAt: new Date().toISOString(), results }
   }
 

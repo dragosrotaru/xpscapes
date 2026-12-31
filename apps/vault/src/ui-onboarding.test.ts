@@ -582,6 +582,28 @@ describe('apps/vault consumer UX, 6-tab navigation, and 3-step onboarding', () =
       expect(html).toContain(`id="${requiredId}"`)
     }
 
+    // Default UI placeholders and node URLs use Official Seed Node (Ulysses), never localhost:4180
+    expect(html).not.toContain('http://127.0.0.1:4180')
+    expect(appJs).not.toContain('http://127.0.0.1:4180')
+    expect(html).toContain('https://ulysses.xpscapes.net')
+    expect(appJs).toContain('https://ulysses.xpscapes.net')
+
+    // Official Network UX controls and collapsible consumer drawers
+    for (const uxId of [
+      'header-network-pill',
+      'identity-hero-card',
+      'identity-settings-drawer',
+      'passkey-drawer',
+      'social-recovery-drawer',
+      'official-network-card',
+      'sync-official-network-btn',
+      'browse-official-catalog-btn',
+      'official-nodes-list',
+      'publish-scape-drawer',
+    ]) {
+      expect(html).toContain(`id="${uxId}"`)
+    }
+
     // Preserve #publish-file-inventory direct parent <details class="hidden">
     expect(html).toMatch(
       /<details class="hidden">\s*<summary>[^<]+<\/summary>\s*<pre id="publish-file-inventory"[^>]*><\/pre>\s*<\/details>/,
