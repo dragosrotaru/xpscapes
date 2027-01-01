@@ -351,7 +351,7 @@ async function playLocalScapeFile(file) {
 
   try {
     await mountSandboxedViewer({ file })
-    setPlayerBadge('verified', 'Local .scape verified & playing')
+    setPlayerBadge('verified', 'Local .scape · archive integrity verified')
   } catch (error) {
     setPlayerBadge('refused', 'Could not open')
     if (notice) {
@@ -584,7 +584,8 @@ function renderMarkdownBlocks(container, markdown) {
     if (headingMatch) {
       const level = headingMatch[1].length
       const h = document.createElement(`h${level}`)
-      appendInlineMarkdown(h, headingMatch[2].trim())
+      const cleanHeading = headingMatch[2].trim().replace(/\s*\{#[a-z0-9_-]+\}\s*$/i, '')
+      appendInlineMarkdown(h, cleanHeading)
       container.appendChild(h)
       i += 1
       continue
@@ -1090,7 +1091,11 @@ async function startLiveStudio(restart = false) {
   } catch (error) {
     showToast(error instanceof Error ? error.message : 'Could not start Live Studio.')
   } finally {
-    if (toggleBtn) toggleBtn.disabled = false
+    if (toggleBtn) {
+      toggleBtn.disabled = Boolean(
+        latestStatus?.studio?.studioServer?.running && !latestStatus?.studio?.studioServer?.managed,
+      )
+    }
     if (heroBtn) {
       heroBtn.disabled = false
       heroBtn.textContent = 'Start Live Studio'

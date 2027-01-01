@@ -294,7 +294,12 @@
         <p id="studio-pack-result" class="notice workspace-notice hidden"></p>
 
         <div id="studio-live-wrap" class="stage-frame-wrap hidden">
-          <iframe id="studio-frame" class="workspace-iframe" title="XP Scapes Live Studio"></iframe>
+          <iframe
+            id="studio-frame"
+            class="workspace-iframe"
+            allow="autoplay; fullscreen; midi; microphone; clipboard-write"
+            title="XP Scapes Live Studio"
+          ></iframe>
         </div>
 
         <div id="studio-launch-empty" class="studio-launch-wrap">
@@ -344,7 +349,13 @@
 
       <!-- SPACE 3: 100% REAL FULL VAULT -->
       <section id="space-vault" class="space space-workspace" role="tabpanel" aria-label="Vault">
-        <iframe id="vault-frame" class="workspace-iframe" src="/embedded-vault/" title="XP Scapes Vault"></iframe>
+        <iframe
+          id="vault-frame"
+          class="workspace-iframe"
+          src="/embedded-vault/"
+          allow="fullscreen; clipboard-write; publickey-credentials-get; publickey-credentials-create"
+          title="XP Scapes Vault"
+        ></iframe>
       </section>
 
       <!-- SPACE 4: BUILT-IN DOCS & MANIFESTO -->

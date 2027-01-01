@@ -22,7 +22,16 @@ export type VaultBridgeSummary = {
   readonly publishedScapesCount: number
 }
 
-const FORWARDED_REQUEST_HEADERS = ['accept', 'content-type', 'content-length', 'x-xp-vault-session'] as const
+const FORWARDED_REQUEST_HEADERS = [
+  'accept',
+  'content-type',
+  'content-length',
+  'x-xp-vault-session',
+  'x-xp-manifest',
+  'x-xp-repo',
+  'x-xp-node',
+  'x-xp-object-format',
+] as const
 
 const FORWARDED_RESPONSE_HEADERS = [
   'content-type',
@@ -35,7 +44,7 @@ const FORWARDED_RESPONSE_HEADERS = [
   'cross-origin-resource-policy',
 ] as const
 
-const VAULT_BRIDGE_TIMEOUT_MS = 30_000
+const VAULT_BRIDGE_TIMEOUT_MS = 120_000
 const VAULT_API_PATH_RE = /^\/api\/[a-z0-9/_-]+$/i
 const UNSAFE_PATH_RE = /(?:\/\/|\\|\p{Cc}|%(?:2e|2f|5c|00))/iu
 

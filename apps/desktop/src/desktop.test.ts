@@ -646,6 +646,11 @@ describe('@xpscapes/desktop app', () => {
     // Human-centered Explore shows Curated Venues only (raw catalog lives in Developer & Advanced)
     expect(htmlRes.text).not.toContain('explore-scapes-grid')
     expect(htmlRes.text).toContain('dev-catalog-grid')
+    // Embedded Studio & Vault iframes carry explicit Permissions-Policy allow attributes
+    expect(htmlRes.text).toContain('allow="autoplay; fullscreen; midi; microphone; clipboard-write"')
+    expect(htmlRes.text).toContain(
+      'allow="fullscreen; clipboard-write; publickey-credentials-get; publickey-credentials-create"',
+    )
 
     const cssRes = await desktopGet(app, '/styles.css')
     expect(cssRes.status).toBe(200)
@@ -799,6 +804,33 @@ describe('@xpscapes/desktop app', () => {
       const res = await desktopGet(app, bad)
       expect(res.status, `Expected 400 for ${bad}`).toBe(400)
     }
+
+    // P0-2 regression: VaultBridge forwards x-xp-manifest, x-xp-repo, x-xp-node, and x-xp-object-format
+    const publishBody = Buffer.from('test-scape-bytes', 'utf8')
+    const badFormatRes = await rawHttp({
+      port: app.port,
+      path: '/embedded-vault/api/scapes/publish',
+      method: 'POST',
+      headers: {
+        Host: `127.0.0.1:${app.port}`,
+        Origin: `http://127.0.0.1:${app.port}`,
+        'Sec-Fetch-Site': 'same-origin',
+        'X-XP-Token': app.csrfToken,
+        'Content-Type': 'application/octet-stream',
+        'Content-Length': String(publishBody.byteLength),
+        'X-XP-Manifest': `sha256:${'a'.repeat(64)}`,
+        'X-XP-Repo': 'signal-ark',
+        'X-XP-Node': 'http://127.0.0.1:4192',
+        'X-XP-Object-Format': 'md5',
+      },
+      body: publishBody.toString('utf8'),
+    })
+    expect(badFormatRes.status).toBe(400)
+    const badFormatJson = JSON.parse(badFormatRes.text) as Record<string, unknown>
+    // Proves x-xp-manifest, x-xp-repo, x-xp-node were NOT dropped (otherwise Vault returns "Choose the package, repository and node again.")
+    // AND proves x-xp-object-format arrived and failed Vault's own sha1/sha256 validation!
+    expect(String(badFormatJson.error)).not.toContain('Choose the package, repository and node again')
+    expect(String(badFormatJson.error)).toMatch(/sha1|sha256|format/i)
   })
 
   it('verifies and opens Explore Scapes via POST /api/desktop/explore/open-scape, supports inspectOnly, and fails closed on tampering', async () => {
@@ -1051,6 +1083,82 @@ describe('@xpscapes/desktop app', () => {
       slug: 'signal-ark',
     })
     expect(badNode.status).toBe(400)
+
+    // 7) P0-1 + P1-3: Cross-port / cross-origin catalog URLs & non-protocol catalogs are refused with ZERO requests to secondary listener
+    let secondaryHits = 0
+    const secondaryListenerUrl = await startMockHttp((_req, res) => {
+      secondaryHits += 1
+      res.writeHead(200)
+      res.end('should-never-be-fetched')
+    })
+
+    const ssrfCatalogNodeUrl = await startMockHttp((req, res) => {
+      if (req.url === '/api/v1/catalog') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(
+          JSON.stringify({
+            protocol: 'xpscapes-node@1',
+            identities: 1,
+            expressions: 0,
+            repos: [
+              {
+                name: 'ssrf-scape.git',
+                slug: 'ssrf-scape',
+                title: 'SSRF Scape',
+                owner: person,
+                branch: 'main',
+                project,
+                releaseBranch: branch,
+                policyId: ownerPolicy.id,
+                branches: [
+                  { branch: 'main', project, releaseBranch: branch, policyId: ownerPolicy.id, isPrimary: true },
+                ],
+                gitUrl: '/git/ssrf-scape.git',
+                mirrorUrl: '/mirrors/ssrf-scape.git',
+                latestReleaseId: releaseId,
+                latestManifest: packed.id,
+                latest: {
+                  id: releaseId,
+                  sequence: 0,
+                  manifest: packed.id,
+                  packageUrl: `${secondaryListenerUrl}/evil.scape`,
+                  proofUrl: `${secondaryListenerUrl}/evil.proof.json`,
+                  trustUrl: `${secondaryListenerUrl}/evil.trust.json`,
+                },
+              },
+            ],
+            releases: [
+              {
+                repo: 'ssrf-scape.git',
+                project,
+                branch,
+                sequence: 0,
+                id: releaseId,
+                manifest: packed.id,
+                packageUrl: `${secondaryListenerUrl}/evil.scape`,
+                proofUrl: `${secondaryListenerUrl}/evil.proof.json`,
+                trustUrl: `${secondaryListenerUrl}/evil.trust.json`,
+              },
+            ],
+          }),
+        )
+        return
+      }
+      if (req.url === '/api/v1/venues') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ venues: [] }))
+        return
+      }
+      res.writeHead(404)
+      res.end()
+    })
+
+    const ssrfOpen = await desktopPost(app, '/api/desktop/explore/open-scape', {
+      nodeUrl: ssrfCatalogNodeUrl,
+      slug: 'ssrf-scape',
+    })
+    expect(ssrfOpen.status).toBe(404)
+    expect(secondaryHits).toBe(0)
   })
 
   it('starts and stops managed Studio cleanly, sets CSP frame-src for validated loopback studioUrl, and detects folder changes', async () => {

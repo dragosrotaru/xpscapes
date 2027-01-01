@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process'
 import { join } from 'node:path'
 import { startNode, type RunningNode } from '@xpscapes/node/src/app.ts'
 import { nodeOrigin } from '@xpscapes/protocol/node/address'
-import { matchesSelection, parseCatalog, type CatalogSelection } from '@xpscapes/protocol/node/catalog'
+import { isSelection, matchesSelection, parseCatalog, type CatalogSelection } from '@xpscapes/protocol/node/catalog'
 import { unpack } from '@xpscapes/scape-core/package'
 import { openRelease } from '@xpscapes/scape-core/proof'
 import { header } from '@xpscapes/scape-core/scape/header'
@@ -157,6 +157,7 @@ const MAX_REMOTE_SCAPE_BYTES = 64 * 1024 * 1024
 const MAX_HYDRATED_VENUES = 12
 const RUST_NODE_START_TIMEOUT_MS = 6_000
 const RUST_NODE_STOP_GRACE_MS = 3_000
+const VENUE_ID_RE = /^venue1:[0-9a-f]{64}$/
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true })
 
 function sleep(ms: number): Promise<void> {
@@ -177,9 +178,10 @@ function numOrNull(value: unknown): number | null {
 
 function resolveSameOriginEndpoint(origin: string, raw: unknown): string | null {
   if (typeof raw !== 'string' || !raw.trim()) return null
+  if (/[\0\r\n\t\\]/.test(raw)) return null
   const trimmed = raw.trim()
   if (trimmed.startsWith('/')) {
-    if (trimmed.startsWith('//') || /[\0\r\n\\]/.test(trimmed)) return null
+    if (trimmed.startsWith('//')) return null
     try {
       const parsed = new URL(trimmed, origin)
       if (parsed.origin !== origin) return null
@@ -468,135 +470,90 @@ function resolveCatalogRelease(
   rawCatalog: Record<string, unknown>,
   query: { readonly slug: string | null; readonly releaseId: string | null; readonly manifest: string | null },
 ): ResolvedCatalogRelease | null {
-  // Prefer strict `@xpscapes/protocol/node/catalog` validation whenever the node serves a full catalog.
+  // Strictly fail closed: require a protocol-valid `xpscapes-node@1` catalog from `parseCatalog`.
+  let parsed
   try {
-    const parsed = parseCatalog(origin, rawCatalog)
-    const rawRepos = Array.isArray(rawCatalog.repos) ? (rawCatalog.repos as Record<string, unknown>[]) : []
-    const slugByName = new Map<string, string>()
-    for (const r of rawRepos) {
-      if (r && typeof r === 'object' && typeof r.name === 'string') {
-        slugByName.set(r.name, strOrNull(r.slug) ?? stripGitSuffix(r.name))
-      }
-    }
-
-    const candidates: Array<{
-      repo: (typeof parsed.repos)[number]
-      slug: string
-      release: NonNullable<(typeof parsed.repos)[number]['latest']>
-    }> = []
-    for (const repo of parsed.repos) {
-      const repoSlug = slugByName.get(repo.name) ?? stripGitSuffix(repo.name)
-      for (const rel of repo.releases) {
-        candidates.push({ repo, slug: repoSlug, release: rel })
-      }
-    }
-
-    const matches = (entry: (typeof candidates)[number]): boolean => {
-      if (query.releaseId && entry.release.id !== query.releaseId) return false
-      if (query.manifest && entry.release.manifest !== query.manifest) return false
-      if (query.slug) {
-        const s = query.slug
-        if (
-          entry.slug !== s &&
-          entry.repo.name !== s &&
-          entry.repo.name !== `${s}.git` &&
-          entry.release.project !== s
-        ) {
-          return false
-        }
-      }
-      return true
-    }
-
-    // Prefer the repo's advertised `latest` release when only `slug` is specified.
-    if (query.slug && !query.releaseId && !query.manifest) {
-      const matchedRepo = parsed.repos.find((repo) => {
-        const repoSlug = slugByName.get(repo.name) ?? stripGitSuffix(repo.name)
-        return (
-          repoSlug === query.slug ||
-          repo.name === query.slug ||
-          repo.name === `${query.slug}.git` ||
-          repo.latest?.project === query.slug
-        )
-      })
-      if (matchedRepo?.latest) {
-        const repoSlug = slugByName.get(matchedRepo.name) ?? stripGitSuffix(matchedRepo.name)
-        return {
-          slug: repoSlug,
-          title: matchedRepo.latest.title ?? matchedRepo.title ?? repoSlug,
-          project: matchedRepo.latest.project,
-          branch: matchedRepo.latest.branch,
-          releaseId: matchedRepo.latest.id,
-          manifest: matchedRepo.latest.manifest,
-          sequence: matchedRepo.latest.sequence,
-          packageUrl: matchedRepo.latest.packageUrl,
-          proofUrl: matchedRepo.latest.proofUrl,
-          trustUrl: matchedRepo.latest.previewUrl ?? null,
-        }
-      }
-    }
-
-    const hit = candidates.find(matches)
-    if (hit) {
-      return {
-        slug: hit.slug,
-        title: hit.release.title ?? hit.repo.title ?? hit.slug,
-        project: hit.release.project,
-        branch: hit.release.branch,
-        releaseId: hit.release.id,
-        manifest: hit.release.manifest,
-        sequence: hit.release.sequence,
-        packageUrl: hit.release.packageUrl,
-        proofUrl: hit.release.proofUrl,
-        trustUrl: hit.release.previewUrl ?? null,
-      }
-    }
-    return null
+    parsed = parseCatalog(origin, rawCatalog)
   } catch {
-    // Fallback for lightweight/minimal catalogs: still enforce strict same-origin endpoint validation.
-    const flatReleases = Array.isArray(rawCatalog.releases)
-      ? rawCatalog.releases.filter(
-          (r): r is Record<string, unknown> => Boolean(r) && typeof r === 'object' && !Array.isArray(r),
-        )
-      : []
-    const rawRepos = Array.isArray(rawCatalog.repos)
-      ? rawCatalog.repos.filter(
-          (r): r is Record<string, unknown> => Boolean(r) && typeof r === 'object' && !Array.isArray(r),
-        )
-      : []
-    const normalized = rawRepos
-      .map((r) => normalizeExploreRepo(r, flatReleases, origin))
-      .filter((r): r is ExploreRepoView => r !== null)
+    return null
+  }
 
-    const hit = normalized.find((repo) => {
-      if (query.releaseId && repo.latest?.id !== query.releaseId) return false
-      if (query.manifest && repo.latest?.manifest !== query.manifest) return false
-      if (query.slug) {
-        if (
-          repo.slug !== query.slug &&
-          repo.name !== query.slug &&
-          repo.name !== `${query.slug}.git` &&
-          repo.project !== query.slug
-        ) {
-          return false
-        }
-      }
-      return Boolean(repo.latest?.packageUrl)
-    })
-    if (!hit || !hit.latest?.packageUrl) return null
-    return {
-      slug: hit.slug,
-      title: hit.latest.title ?? hit.title,
-      project: hit.latest.project ?? hit.project,
-      branch: hit.latest.branch ?? hit.releaseBranch,
-      releaseId: hit.latest.id,
-      manifest: hit.latest.manifest,
-      sequence: hit.latest.sequence,
-      packageUrl: hit.latest.packageUrl,
-      proofUrl: hit.latest.proofUrl,
-      trustUrl: hit.latest.trustUrl ?? hit.latest.previewUrl,
+  const rawRepos = Array.isArray(rawCatalog.repos) ? (rawCatalog.repos as Record<string, unknown>[]) : []
+  const slugByName = new Map<string, string>()
+  for (const r of rawRepos) {
+    if (r && typeof r === 'object' && typeof r.name === 'string') {
+      slugByName.set(r.name, strOrNull(r.slug) ?? stripGitSuffix(r.name))
     }
   }
+
+  const candidates: Array<{
+    repo: (typeof parsed.repos)[number]
+    slug: string
+    release: NonNullable<(typeof parsed.repos)[number]['latest']>
+  }> = []
+  for (const repo of parsed.repos) {
+    const repoSlug = slugByName.get(repo.name) ?? stripGitSuffix(repo.name)
+    for (const rel of repo.releases) {
+      candidates.push({ repo, slug: repoSlug, release: rel })
+    }
+  }
+
+  const matches = (entry: (typeof candidates)[number]): boolean => {
+    if (query.releaseId && entry.release.id !== query.releaseId) return false
+    if (query.manifest && entry.release.manifest !== query.manifest) return false
+    if (query.slug) {
+      const s = query.slug
+      if (entry.slug !== s && entry.repo.name !== s && entry.repo.name !== `${s}.git` && entry.release.project !== s) {
+        return false
+      }
+    }
+    return true
+  }
+
+  // Prefer the repo's advertised `latest` release when only `slug` is specified.
+  if (query.slug && !query.releaseId && !query.manifest) {
+    const matchedRepo = parsed.repos.find((repo) => {
+      const repoSlug = slugByName.get(repo.name) ?? stripGitSuffix(repo.name)
+      return (
+        repoSlug === query.slug ||
+        repo.name === query.slug ||
+        repo.name === `${query.slug}.git` ||
+        repo.latest?.project === query.slug
+      )
+    })
+    if (matchedRepo?.latest) {
+      const repoSlug = slugByName.get(matchedRepo.name) ?? stripGitSuffix(matchedRepo.name)
+      return {
+        slug: repoSlug,
+        title: matchedRepo.latest.title ?? matchedRepo.title ?? repoSlug,
+        project: matchedRepo.latest.project,
+        branch: matchedRepo.latest.branch,
+        releaseId: matchedRepo.latest.id,
+        manifest: matchedRepo.latest.manifest,
+        sequence: matchedRepo.latest.sequence,
+        packageUrl: matchedRepo.latest.packageUrl,
+        proofUrl: matchedRepo.latest.proofUrl,
+        trustUrl: matchedRepo.latest.previewUrl ?? null,
+      }
+    }
+  }
+
+  const hit = candidates.find(matches)
+  if (hit) {
+    return {
+      slug: hit.slug,
+      title: hit.release.title ?? hit.repo.title ?? hit.slug,
+      project: hit.release.project,
+      branch: hit.release.branch,
+      releaseId: hit.release.id,
+      manifest: hit.release.manifest,
+      sequence: hit.release.sequence,
+      packageUrl: hit.release.packageUrl,
+      proofUrl: hit.release.proofUrl,
+      trustUrl: hit.release.previewUrl ?? null,
+    }
+  }
+  return null
 }
 
 function extractScapeInspection(files: ReadonlyMap<string, Uint8Array<ArrayBuffer>>, fallbackTitle: string) {
@@ -1025,7 +982,7 @@ export class LocalNodeController {
           : []
         const venues = await Promise.all(
           rawVenueHints.map(async (hint) => {
-            const venueId = typeof hint.venue === 'string' && hint.venue.length > 0 ? hint.venue : null
+            const venueId = typeof hint.venue === 'string' && VENUE_ID_RE.test(hint.venue) ? hint.venue : null
             const hydrated = venueId
               ? await fetchJsonWithTimeout(`${origin}/api/v1/venues/${encodeURIComponent(venueId)}`, 3500)
               : null
@@ -1199,17 +1156,28 @@ export class LocalNodeController {
       return refused(error instanceof Error ? error.message : 'Package archive verification failed.')
     }
 
-    if (resolved.project && resolved.branch && resolved.releaseId && resolved.manifest && resolved.sequence !== null) {
-      const expected: CatalogSelection = {
-        id: resolved.releaseId,
-        manifest: resolved.manifest,
-        project: resolved.project,
-        branch: resolved.branch,
-        sequence: resolved.sequence,
-      }
-      if (!matchesSelection(expected, opened)) {
-        return refused('Signed release does not match the catalog selection.')
-      }
+    // Unconditionally enforce catalog selection integrity (`isSelection` + `matchesSelection`).
+    const expectedCandidate = {
+      id: resolved.releaseId,
+      manifest: resolved.manifest,
+      project: resolved.project,
+      branch: resolved.branch,
+      sequence: resolved.sequence,
+    }
+    if (!isSelection(expectedCandidate)) {
+      return refused('Catalog release entry is missing required signed selection fields.')
+    }
+    const expected: CatalogSelection = expectedCandidate
+    if (!matchesSelection(expected, opened)) {
+      return refused('Signed release does not match the catalog selection.')
+    }
+
+    // Defense-in-depth: assert any caller-provided releaseId and manifest match the verified release.
+    if (releaseId && opened.release.id !== releaseId) {
+      return refused('Verified release ID does not match the requested releaseId.')
+    }
+    if (manifest && opened.item.id !== manifest) {
+      return refused('Verified manifest digest does not match the requested manifest.')
     }
 
     const inspection = extractScapeInspection(opened.item.files, resolved.title)
