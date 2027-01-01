@@ -77,8 +77,8 @@ export function PathwaysPage() {
           </article>
 
           {/* Surface 2 — XP Scapes App */}
-          <article className={styles.pathwayCard} id="companion">
-            <div className={styles.pathwayCardTop} id="app">
+          <article className={styles.pathwayCard} id="app">
+            <div className={styles.pathwayCardTop} id="companion">
               <span className={styles.eyebrow}>02 / Desktop</span>
               <span className={styles.pathwayAudience}>TypeScript &amp; Rust versions</span>
             </div>

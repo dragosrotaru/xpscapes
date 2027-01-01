@@ -48,6 +48,7 @@ export function Feature({
   const first = useRef(false)
   const accept = useRef(false)
   const [aboard, board] = useState(-1)
+  const [entering, enter] = useState(false)
   const [caption, say] = useState<number>()
   const [playing, setPlaying] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -170,6 +171,7 @@ export function Feature({
   function clearIntro() {
     first.current = false
     accept.current = false
+    enter(false)
     say(undefined)
   }
   function stop() {
@@ -186,6 +188,7 @@ export function Feature({
       if (openingScene && session.hasIntro) {
         first.current = true
         accept.current = advanceAfter
+        enter(advanceAfter)
         await session.play({
           caption: say,
           finish() {
@@ -239,10 +242,29 @@ export function Feature({
     window.addEventListener('hashchange', receive)
     return () => window.removeEventListener('hashchange', receive)
   })
+  async function skipIntro() {
+    if (!session || busy || !story.scenes[1]) return
+    go({ ...draft, index: 1 })
+    setBusy(true)
+    try {
+      await session.play()
+      setPlaying(true)
+    } catch {
+      setPlaying(false)
+      notify('Sound could not start. Check audio access and try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
   function advance() {
     if (openingScene && session?.hasIntro) {
       if (first.current) {
-        accept.current = true
+        if (accept.current) {
+          void skipIntro()
+        } else {
+          accept.current = true
+          enter(true)
+        }
       } else void toggle(true)
       return
     }
@@ -490,11 +512,12 @@ export function Feature({
           <div className="actions">
             <button
               className="button green"
+              aria-busy={entering}
               disabled={!session || busy}
               onClick={finale ? () => edit('Write') : advance}
             >
               <Icon name="next" size={17} />
-              <span>{finale ? 'Write the ending' : cta}</span>
+              <span>{entering ? 'Continuing…' : finale ? 'Write the ending' : cta}</span>
             </button>
             <button
               className="button glass"

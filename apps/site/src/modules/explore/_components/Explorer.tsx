@@ -363,7 +363,7 @@ export default function Explorer({ recovery, showRecovery, toggleRecovery }: Pro
                 type="button"
                 className={`${styles.nodePill} ${showNodeCatalog ? styles.nodePillActive : ''}`}
                 aria-expanded={showNodeCatalog}
-                aria-controls="direct-node-catalog"
+                aria-controls={showNodeCatalog ? 'direct-node-catalog' : undefined}
                 onClick={() => setShowNodeCatalog((open) => !open)}
               >
                 <span>Node Catalog (Advanced)</span>
@@ -479,6 +479,7 @@ export default function Explorer({ recovery, showRecovery, toggleRecovery }: Pro
                   {playableRepos.map((repo) => {
                     const slug = repoSlug(repo)
                     const latest = repo.latest ?? repo.releases.at(-1)
+                    const expressionCount = latest && 'expressionCount' in latest ? latest.expressionCount : undefined
                     const playUrl = scapeHref({ slug, origin: catalog.origin, mode: 'play' })
                     const inspectUrl = scapeHref({ slug, origin: catalog.origin, mode: 'inspect' })
                     return (
@@ -499,8 +500,8 @@ export default function Explorer({ recovery, showRecovery, toggleRecovery }: Pro
                         <p className={styles.cardMetaLine}>
                           <code title={repo.owner}>{shortCuratorId(repo.owner)}</code>
                           {latest?.publishedAt && ` · ${formatVenueExpiry(latest.publishedAt)}`}
-                          {repo.latest?.expressionCount !== undefined &&
-                            ` · ${repo.latest.expressionCount} ${repo.latest.expressionCount === 1 ? 'expression' : 'expressions'}`}
+                          {expressionCount !== undefined &&
+                            ` · ${expressionCount} ${expressionCount === 1 ? 'expression' : 'expressions'}`}
                         </p>
 
                         <div className={styles.cardActions}>

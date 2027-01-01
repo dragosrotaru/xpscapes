@@ -73,7 +73,7 @@ Instead of asking people to figure out how separate tools fit together, XP Scape
 
 ---
 
-## 3. Unified Ecosystem: Packages, Libraries, Registry, Skills & Prompts
+## 3. Ecosystem: Packages, Libraries, Registry, Skills & Prompts
 
 We intentionally hold off on building out the standalone Gear Library (`TASK-1145`) until one shared packaging and registry format covers **all** reusable ecosystem artifacts: plugins, Pal expressions, open content, hardware setup guides, artist skills, and prompts.
 
