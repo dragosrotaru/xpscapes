@@ -25,6 +25,14 @@ use xpscapes_protocol::csexp1::{
     decode_canonical, encode_canonical, read_canonical_record, CanonicalValue,
 };
 use xpscapes_protocol::keylog::{verify_log, LogState, SignedKeylogEntry};
+use xpscapes_protocol::pkg::{
+    is_package_id, read_package_record, validate_verified_pkg_bytes, verify_pkg_signature_only,
+    PackageKind, PackageSigner, PreviousPackage, SignedPackageStatement, VerifiedPackageStatement,
+};
+use xpscapes_protocol::prompt::{
+    read_prompt_body, validate_verified_prompt_bytes, verify_prompt_signature_only, PromptSigner,
+    PromptVisibility, SignedPromptStatement, VerifiedPromptStatement,
+};
 use xpscapes_protocol::release_policy::{compare_logs, signer_at, LogRelation, SignerCheck};
 use xpscapes_protocol::sha256::{is_valid_keylog_id, sha256, statement_id, to_hex};
 use xpscapes_protocol::sshsig::{
@@ -115,6 +123,12 @@ struct StoredVenue {
     history: Vec<VerifiedVenueStatement>,
 }
 
+#[derive(Debug, Clone)]
+struct StoredPackage {
+    tip: VerifiedPackageStatement,
+    history: Vec<VerifiedPackageStatement>,
+}
+
 struct NodeState {
     config: NodeConfig,
     origin: String,
@@ -122,6 +136,8 @@ struct NodeState {
     started_at: Instant,
     identities: BTreeMap<String, LogState>,
     venues: BTreeMap<String, StoredVenue>,
+    packages: BTreeMap<String, StoredPackage>,
+    prompts: BTreeMap<String, VerifiedPromptStatement>,
     repos: BTreeMap<String, CatalogRepo>,
     vault_count: usize,
 }
@@ -159,6 +175,8 @@ impl NodeServer {
             &["vault", "cipher1"][..],
             &["vault", "env1"][..],
             &["venues"][..],
+            &["packages"][..],
+            &["prompts"][..],
             &["identities"][..],
         ] {
             fs::create_dir_all(safe_data_join(&config.data_dir, sub)?)
@@ -194,6 +212,10 @@ impl NodeServer {
 
         let identities = load_persisted_identities(&config.data_dir)?;
         let venues = load_persisted_venues(&config.data_dir, &identities, config.require_hardware);
+        let packages =
+            load_persisted_packages(&config.data_dir, &identities, config.require_hardware);
+        let prompts =
+            load_persisted_prompts(&config.data_dir, &identities, config.require_hardware);
         let existing_vault_count =
             count_files(&safe_data_join(&config.data_dir, &["vault", "cipher1"])?)
                 + count_files(&safe_data_join(&config.data_dir, &["vault", "env1"])?);
@@ -206,6 +228,8 @@ impl NodeServer {
             started_at: Instant::now(),
             identities,
             venues,
+            packages,
+            prompts,
             repos: BTreeMap::new(),
             vault_count: existing_vault_count,
         }));
@@ -727,7 +751,19 @@ fn route_request(req: &HttpRequest, state: &Arc<RwLock<NodeState>>) -> HttpRespo
         ("POST", "/api/v1/identities") => handle_identity_register(&req.body, state),
         ("GET", "/api/v1/venues") => handle_venues_list(state),
         ("POST", "/api/v1/venues") => handle_venue_publish(&req.body, state),
+        ("GET", "/api/v1/packages") => handle_packages_list(&req.query, state),
+        ("POST", "/api/v1/packages") => handle_package_publish(&req.body, state),
+        ("GET", "/api/v1/prompts") => handle_prompts_list(&req.query, state),
+        ("POST", "/api/v1/prompts") => handle_prompt_publish(&req.body, state),
         _ => {
+            if let Some(rest) = req.path.strip_prefix("/api/v1/packages/") {
+                if !rest.contains('/') && req.method == "GET" {
+                    return match decode_percent(rest) {
+                        Ok(id) => handle_package_get(&id, state),
+                        Err((s, m)) => HttpResponse::error(s, &m),
+                    };
+                }
+            }
             if let Some(rest) = req.path.strip_prefix("/api/v1/venues/") {
                 if let Some(raw_id) = rest.strip_suffix("/history") {
                     if req.method == "GET" {
@@ -761,7 +797,7 @@ fn route_request(req: &HttpRequest, state: &Arc<RwLock<NodeState>>) -> HttpRespo
 }
 
 fn capabilities_json() -> &'static str {
-    "[\"catalog\",\"curated-venues\",\"vault-cas\",\"identities-keylog2\",\"offline-verify\"]"
+    "[\"catalog\",\"curated-venues\",\"packages\",\"prompts\",\"vault-cas\",\"identities-keylog2\",\"offline-verify\"]"
 }
 
 fn handle_health(state: &Arc<RwLock<NodeState>>) -> HttpResponse {
@@ -825,11 +861,13 @@ fn handle_catalog(state: &Arc<RwLock<NodeState>>) -> HttpResponse {
     HttpResponse::json(
         200,
         format!(
-            "{{\"protocol\":\"{NODE_PROTOCOL}\",\"engine\":\"rust\",\"origin\":\"{}\",\"repos\":{repos_json},\"counts\":{{\"repos\":{},\"identities\":{},\"venues\":{},\"vaultObjects\":{}}}}}",
+            "{{\"protocol\":\"{NODE_PROTOCOL}\",\"engine\":\"rust\",\"origin\":\"{}\",\"repos\":{repos_json},\"counts\":{{\"repos\":{},\"identities\":{},\"venues\":{},\"packages\":{},\"prompts\":{},\"vaultObjects\":{}}}}}",
             escape_json(&st.origin),
             st.repos.len(),
             st.identities.len(),
             st.venues.len(),
+            st.packages.len(),
+            st.prompts.len(),
             st.vault_count,
         ),
     )
@@ -1203,6 +1241,482 @@ fn handle_venue_history(venue_id: &str, state: &Arc<RwLock<NodeState>>) -> HttpR
             escape_json(venue_id),
             escape_json(&stored.tip.id),
             stored.history.len(),
+        ),
+    )
+}
+
+fn parse_query_params(query: &str) -> Result<BTreeMap<String, String>, (u16, String)> {
+    let mut out = BTreeMap::new();
+    if query.is_empty() {
+        return Ok(out);
+    }
+    for (idx, part) in query.split('&').enumerate() {
+        if idx >= 32 {
+            return Err((400, "Too many query parameters.".into()));
+        }
+        if part.is_empty() {
+            continue;
+        }
+        let (raw_k, raw_v) = match part.split_once('=') {
+            Some((k, v)) => (k, v),
+            None => (part, ""),
+        };
+        let k = decode_percent(&raw_k.replace('+', " "))?;
+        let v = decode_percent(&raw_v.replace('+', " "))?;
+        out.insert(k, v);
+    }
+    Ok(out)
+}
+
+fn serialize_string_array_json(items: &[String]) -> String {
+    let mut out = String::from("[");
+    for (i, s) in items.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push('"');
+        out.push_str(&escape_json(s));
+        out.push('"');
+    }
+    out.push(']');
+    out
+}
+
+fn serialize_package_item_json(stored: &StoredPackage) -> String {
+    let tip = &stored.tip;
+    let b = &tip.record.body;
+    let tags_json = serialize_string_array_json(b.tags.as_deref().unwrap_or(&[]));
+    format!(
+        "{{\"id\":\"{}\",\"package\":\"{}\",\"name\":\"{}\",\"kind\":\"{}\",\"version\":\"{}\",\"title\":\"{}\",\"description\":\"{}\",\"runtime\":\"{}\",\"license\":\"{}\",\"author\":\"{}\",\"tree\":\"{}\",\"manifest\":\"{}\",\"tags\":{tags_json},\"sequence\":{},\"historyCount\":{},\"issued\":\"{}\",\"statement\":{{\"recordBytesBase64\":\"{}\",\"signer\":{{\"key\":\"{}\",\"keylog\":\"{}\",\"signature\":\"{}\"}}}}}}",
+        escape_json(&tip.id),
+        escape_json(&tip.record.package),
+        escape_json(&b.name),
+        escape_json(b.package_kind.as_str()),
+        escape_json(&b.version),
+        escape_json(&b.title),
+        escape_json(&b.description),
+        escape_json(b.runtime.as_str()),
+        escape_json(&b.license),
+        escape_json(&b.author),
+        escape_json(&b.tree),
+        escape_json(&b.manifest),
+        b.sequence,
+        stored.history.len(),
+        escape_json(&b.issued),
+        escape_json(&tip.statement.record_bytes_base64),
+        escape_json(&tip.statement.signer.key),
+        escape_json(&tip.statement.signer.keylog),
+        escape_json(&tip.statement.signer.signature),
+    )
+}
+
+fn serialize_package_history_json(history: &[VerifiedPackageStatement]) -> String {
+    let mut arr = String::from("[");
+    for (i, item) in history.iter().enumerate() {
+        if i > 0 {
+            arr.push(',');
+        }
+        arr.push_str(&format!(
+            "{{\"id\":\"{}\",\"statement\":{{\"recordBytesBase64\":\"{}\",\"signer\":{{\"key\":\"{}\",\"keylog\":\"{}\",\"signature\":\"{}\"}}}}}}",
+            escape_json(&item.id),
+            escape_json(&item.statement.record_bytes_base64),
+            escape_json(&item.statement.signer.key),
+            escape_json(&item.statement.signer.keylog),
+            escape_json(&item.statement.signer.signature),
+        ));
+    }
+    arr.push(']');
+    arr
+}
+
+fn handle_packages_list(query: &str, state: &Arc<RwLock<NodeState>>) -> HttpResponse {
+    let params = match parse_query_params(query) {
+        Ok(p) => p,
+        Err((s, m)) => return HttpResponse::error(s, &m),
+    };
+    let kind_filter = match params.get("kind").filter(|s| !s.is_empty()) {
+        Some(raw) => match PackageKind::parse(raw) {
+            Some(k) => Some(k),
+            None => {
+                return HttpResponse::error(400, &format!("Invalid package kind filter: {raw}"));
+            }
+        },
+        None => None,
+    };
+    let tag_filter = params
+        .get("tag")
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_ascii_lowercase());
+    let q_filter = params
+        .get("q")
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_ascii_lowercase());
+
+    let Ok(st) = state.read() else {
+        return HttpResponse::error(500, "Internal server error.");
+    };
+
+    let mut arr = String::from("[");
+    let mut first = true;
+    for stored in st.packages.values() {
+        let b = &stored.tip.record.body;
+        if let Some(k) = kind_filter {
+            if b.package_kind != k {
+                continue;
+            }
+        }
+        if let Some(ref tag) = tag_filter {
+            let has_tag = b
+                .tags
+                .as_deref()
+                .unwrap_or(&[])
+                .iter()
+                .any(|t| t == tag);
+            if !has_tag {
+                continue;
+            }
+        }
+        if let Some(ref q) = q_filter {
+            let in_meta = b.name.to_ascii_lowercase().contains(q)
+                || b.title.to_ascii_lowercase().contains(q)
+                || b.description.to_ascii_lowercase().contains(q)
+                || b.attribution.author.to_ascii_lowercase().contains(q)
+                || b.tags
+                    .as_deref()
+                    .unwrap_or(&[])
+                    .iter()
+                    .any(|t| t.to_ascii_lowercase().contains(q));
+            if !in_meta {
+                continue;
+            }
+        }
+        if !first {
+            arr.push(',');
+        }
+        first = false;
+        arr.push_str(&serialize_package_item_json(stored));
+    }
+    arr.push(']');
+    HttpResponse::json(200, format!("{{\"packages\":{arr},\"nextCursor\":null}}"))
+}
+
+fn handle_package_get(pkg_id: &str, state: &Arc<RwLock<NodeState>>) -> HttpResponse {
+    if !is_package_id(pkg_id) {
+        return HttpResponse::error(400, "Invalid package ID (expected pkg1:<64 hex>).");
+    }
+    let Ok(st) = state.read() else {
+        return HttpResponse::error(500, "Internal server error.");
+    };
+    let Some(stored) = st.packages.get(pkg_id) else {
+        return HttpResponse::error(404, "Package not found.");
+    };
+    HttpResponse::json(200, serialize_package_item_json(stored))
+}
+
+fn handle_package_publish(body: &[u8], state: &Arc<RwLock<NodeState>>) -> HttpResponse {
+    let Ok(text) = std::str::from_utf8(body) else {
+        return HttpResponse::error(400, "Package statement must be UTF-8 JSON.");
+    };
+    let val = match parse_json(text) {
+        Ok(v) => v,
+        Err(e) => return HttpResponse::error(400, &format!("Invalid JSON: {e}")),
+    };
+    let Some(record_bytes_base64) = val.get("recordBytesBase64").and_then(JsonValue::as_str) else {
+        return HttpResponse::error(
+            400,
+            "Expected package statement object with recordBytesBase64 and signer.",
+        );
+    };
+    let Some(signer_val) = val.get("signer") else {
+        return HttpResponse::error(400, "Malformed package statement payload.");
+    };
+    let (Some(key), Some(keylog), Some(signature)) = (
+        signer_val.get("key").and_then(JsonValue::as_str),
+        signer_val.get("keylog").and_then(JsonValue::as_str),
+        signer_val.get("signature").and_then(JsonValue::as_str),
+    ) else {
+        return HttpResponse::error(400, "Malformed signer in package statement.");
+    };
+
+    let stmt = SignedPackageStatement {
+        record_bytes_base64: record_bytes_base64.to_owned(),
+        signer: PackageSigner {
+            key: key.to_owned(),
+            keylog: keylog.to_owned(),
+            signature: signature.to_owned(),
+        },
+    };
+
+    // STRICT VERIFY-BEFORE-PARSE outside the write lock!
+    let pre = match verify_pkg_signature_only(&stmt) {
+        Ok(v) => v,
+        Err(e) => return HttpResponse::error(e.http_status(), e.message()),
+    };
+    let decoded_preview = match read_package_record(&pre.record_bytes) {
+        Ok(r) => r,
+        Err(e) => return HttpResponse::error(e.http_status(), e.message()),
+    };
+    let now_ms = now_unix_ms();
+
+    let (pkg_id, stmt_id, name, version, sequence, history_snapshot, data_dir) = {
+        let Ok(mut st) = state.write() else {
+            return HttpResponse::error(500, "Internal server error.");
+        };
+        let require_hw = st.config.require_hardware;
+        let prev = st.packages.get(&decoded_preview.package).map(|existing| PreviousPackage {
+            id: existing.tip.id.clone(),
+            package: existing.tip.record.package.clone(),
+            name: existing.tip.record.body.name.clone(),
+            sequence: existing.tip.record.body.sequence,
+            author: existing.tip.record.body.author.clone(),
+        });
+        let verified = match validate_verified_pkg_bytes(
+            &stmt,
+            &pre,
+            prev.as_ref(),
+            now_ms,
+            require_hw,
+            |author| st.identities.get(author).cloned(),
+        ) {
+            Ok(v) => v,
+            Err(e) => return HttpResponse::error(e.http_status(), e.message()),
+        };
+
+        let pkg_id = verified.record.package.clone();
+        let stmt_id = verified.id.clone();
+        let name = verified.record.body.name.clone();
+        let version = verified.record.body.version.clone();
+        let sequence = verified.record.body.sequence;
+        let entry = st
+            .packages
+            .entry(pkg_id.clone())
+            .or_insert_with(|| StoredPackage {
+                tip: verified.clone(),
+                history: Vec::new(),
+            });
+        entry.tip = verified.clone();
+        entry.history.push(verified);
+        (
+            pkg_id,
+            stmt_id,
+            name,
+            version,
+            sequence,
+            entry.history.clone(),
+            st.config.data_dir.clone(),
+        )
+    };
+
+    // Persist package history atomically (`0600`) outside the write lock.
+    if let Some(hex) = pkg_id.strip_prefix("pkg1:") {
+        if let Ok(path) = safe_data_join(&data_dir, &["packages", &format!("{hex}.json")]) {
+            let payload = serialize_package_history_json(&history_snapshot);
+            let _ = write_atomic_0600(&path, payload.as_bytes());
+        }
+    }
+
+    HttpResponse::json(
+        201,
+        format!(
+            "{{\"id\":\"{}\",\"package\":\"{}\",\"name\":\"{}\",\"version\":\"{}\",\"sequence\":{},\"historyCount\":{}}}",
+            escape_json(&stmt_id),
+            escape_json(&pkg_id),
+            escape_json(&name),
+            escape_json(&version),
+            sequence,
+            history_snapshot.len(),
+        ),
+    )
+}
+
+fn serialize_prompt_item_json(verified: &VerifiedPromptStatement) -> String {
+    let r = &verified.record;
+    let title_json = r
+        .title
+        .as_deref()
+        .map(|t| format!("\"{}\"", escape_json(t)))
+        .unwrap_or_else(|| "null".into());
+    let attachment_json = r
+        .attachment
+        .as_deref()
+        .map(|a| format!("\"{}\"", escape_json(a)))
+        .unwrap_or_else(|| "null".into());
+    let tags_json = serialize_string_array_json(r.tags.as_deref().unwrap_or(&[]));
+    let skills_json = serialize_string_array_json(r.skills.as_deref().unwrap_or(&[]));
+    let packages_json = serialize_string_array_json(r.packages.as_deref().unwrap_or(&[]));
+    format!(
+        "{{\"id\":\"{}\",\"prompt\":\"{}\",\"author\":\"{}\",\"title\":{title_json},\"text\":\"{}\",\"tags\":{tags_json},\"skills\":{skills_json},\"packages\":{packages_json},\"attachment\":{attachment_json},\"visibility\":\"{}\",\"issued\":\"{}\",\"statement\":{{\"recordBytesBase64\":\"{}\",\"signer\":{{\"key\":\"{}\",\"keylog\":\"{}\",\"signature\":\"{}\"}}}}}}",
+        escape_json(&verified.id),
+        escape_json(&verified.prompt_id),
+        escape_json(&r.author),
+        escape_json(&r.text),
+        escape_json(r.visibility.as_str()),
+        escape_json(&r.issued),
+        escape_json(&verified.statement.record_bytes_base64),
+        escape_json(&verified.statement.signer.key),
+        escape_json(&verified.statement.signer.keylog),
+        escape_json(&verified.statement.signer.signature),
+    )
+}
+
+fn handle_prompts_list(query: &str, state: &Arc<RwLock<NodeState>>) -> HttpResponse {
+    let params = match parse_query_params(query) {
+        Ok(p) => p,
+        Err((s, m)) => return HttpResponse::error(s, &m),
+    };
+    let tag_filter = params
+        .get("tag")
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_ascii_lowercase());
+    let author_filter = match params.get("author").filter(|s| !s.is_empty()) {
+        Some(a) => {
+            if !is_valid_keylog_id(a) {
+                return HttpResponse::error(
+                    400,
+                    "Invalid author filter (expected keylog1:<64 hex>).",
+                );
+            }
+            Some(a.as_str())
+        }
+        None => None,
+    };
+
+    let Ok(st) = state.read() else {
+        return HttpResponse::error(500, "Internal server error.");
+    };
+    let mut arr = String::from("[");
+    let mut first = true;
+    for verified in st.prompts.values() {
+        // Defense in depth: never expose private prompts on public endpoint.
+        if verified.record.visibility == PromptVisibility::Private {
+            continue;
+        }
+        if let Some(a) = author_filter {
+            if verified.record.author != a {
+                continue;
+            }
+        }
+        if let Some(ref tag) = tag_filter {
+            let has_tag = verified
+                .record
+                .tags
+                .as_deref()
+                .unwrap_or(&[])
+                .iter()
+                .any(|t| t == tag);
+            if !has_tag {
+                continue;
+            }
+        }
+        if !first {
+            arr.push(',');
+        }
+        first = false;
+        arr.push_str(&serialize_prompt_item_json(verified));
+    }
+    arr.push(']');
+    HttpResponse::json(200, format!("{{\"prompts\":{arr},\"nextCursor\":null}}"))
+}
+
+fn handle_prompt_publish(body: &[u8], state: &Arc<RwLock<NodeState>>) -> HttpResponse {
+    let Ok(text) = std::str::from_utf8(body) else {
+        return HttpResponse::error(400, "Prompt statement must be UTF-8 JSON.");
+    };
+    let val = match parse_json(text) {
+        Ok(v) => v,
+        Err(e) => return HttpResponse::error(400, &format!("Invalid JSON: {e}")),
+    };
+    let Some(record_bytes_base64) = val.get("recordBytesBase64").and_then(JsonValue::as_str) else {
+        return HttpResponse::error(
+            400,
+            "Expected prompt statement object with recordBytesBase64 and signer.",
+        );
+    };
+    let Some(signer_val) = val.get("signer") else {
+        return HttpResponse::error(400, "Malformed prompt statement payload.");
+    };
+    let (Some(key), Some(keylog), Some(signature)) = (
+        signer_val.get("key").and_then(JsonValue::as_str),
+        signer_val.get("keylog").and_then(JsonValue::as_str),
+        signer_val.get("signature").and_then(JsonValue::as_str),
+    ) else {
+        return HttpResponse::error(400, "Malformed signer in prompt statement.");
+    };
+
+    let stmt = SignedPromptStatement {
+        record_bytes_base64: record_bytes_base64.to_owned(),
+        signer: PromptSigner {
+            key: key.to_owned(),
+            keylog: keylog.to_owned(),
+            signature: signature.to_owned(),
+        },
+    };
+
+    // STRICT VERIFY-BEFORE-PARSE outside the write lock!
+    let pre = match verify_prompt_signature_only(&stmt) {
+        Ok(v) => v,
+        Err(e) => return HttpResponse::error(e.http_status(), e.message()),
+    };
+    let decoded_preview = match read_prompt_body(&pre.record_bytes) {
+        Ok(r) => r,
+        Err(e) => return HttpResponse::error(e.http_status(), e.message()),
+    };
+    if decoded_preview.visibility == PromptVisibility::Private {
+        return HttpResponse::error(
+            400,
+            "Private prompts cannot be published to a public node endpoint.",
+        );
+    }
+
+    let now_ms = now_unix_ms();
+    let (status, verified, data_dir) = {
+        let Ok(mut st) = state.write() else {
+            return HttpResponse::error(500, "Internal server error.");
+        };
+        let require_hw = st.config.require_hardware;
+        let verified = match validate_verified_prompt_bytes(
+            &stmt,
+            &pre,
+            now_ms,
+            require_hw,
+            |author| st.identities.get(author).cloned(),
+        ) {
+            Ok(v) => v,
+            Err(e) => return HttpResponse::error(e.http_status(), e.message()),
+        };
+        let existed = st.prompts.contains_key(&verified.prompt_id);
+        if !existed {
+            st.prompts
+                .insert(verified.prompt_id.clone(), verified.clone());
+        }
+        let status = if existed { 200u16 } else { 201u16 };
+        (status, verified, st.config.data_dir.clone())
+    };
+
+    if status == 201 {
+        if let Some(hex) = verified.prompt_id.strip_prefix("prompt1:") {
+            if let Ok(path) = safe_data_join(&data_dir, &["prompts", &format!("{hex}.json")]) {
+                let payload = format!(
+                    "{{\"id\":\"{}\",\"statement\":{{\"recordBytesBase64\":\"{}\",\"signer\":{{\"key\":\"{}\",\"keylog\":\"{}\",\"signature\":\"{}\"}}}}}}",
+                    escape_json(&verified.id),
+                    escape_json(&verified.statement.record_bytes_base64),
+                    escape_json(&verified.statement.signer.key),
+                    escape_json(&verified.statement.signer.keylog),
+                    escape_json(&verified.statement.signer.signature),
+                );
+                let _ = write_atomic_0600(&path, payload.as_bytes());
+            }
+        }
+    }
+
+    HttpResponse::json(
+        status,
+        format!(
+            "{{\"id\":\"{}\",\"prompt\":\"{}\",\"author\":\"{}\",\"visibility\":\"{}\"}}",
+            escape_json(&verified.id),
+            escape_json(&verified.prompt_id),
+            escape_json(&verified.record.author),
+            escape_json(verified.record.visibility.as_str()),
         ),
     )
 }
@@ -1623,6 +2137,160 @@ fn load_persisted_venues(
     out
 }
 
+fn load_persisted_packages(
+    data_dir: &Path,
+    identities: &BTreeMap<String, LogState>,
+    require_hardware: bool,
+) -> BTreeMap<String, StoredPackage> {
+    let mut out = BTreeMap::new();
+    let Ok(dir) = safe_data_join(data_dir, &["packages"]) else {
+        return out;
+    };
+    let Ok(rd) = fs::read_dir(&dir) else {
+        return out;
+    };
+    let now_ms = now_unix_ms();
+    for ent in rd.flatten() {
+        let path = ent.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(raw) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(JsonValue::Array(items)) = parse_json(&raw) else {
+            continue;
+        };
+        let mut chain: Vec<VerifiedPackageStatement> = Vec::new();
+        let mut ok = true;
+        for item in items {
+            let Some(stmt_val) = item.get("statement") else {
+                ok = false;
+                break;
+            };
+            let (Some(b64), Some(sv)) = (
+                stmt_val.get("recordBytesBase64").and_then(JsonValue::as_str),
+                stmt_val.get("signer"),
+            ) else {
+                ok = false;
+                break;
+            };
+            let (Some(k), Some(kl), Some(sig)) = (
+                sv.get("key").and_then(JsonValue::as_str),
+                sv.get("keylog").and_then(JsonValue::as_str),
+                sv.get("signature").and_then(JsonValue::as_str),
+            ) else {
+                ok = false;
+                break;
+            };
+            let stmt = SignedPackageStatement {
+                record_bytes_base64: b64.to_owned(),
+                signer: PackageSigner {
+                    key: k.to_owned(),
+                    keylog: kl.to_owned(),
+                    signature: sig.to_owned(),
+                },
+            };
+            let prev = chain.last().map(|p| PreviousPackage {
+                id: p.id.clone(),
+                package: p.record.package.clone(),
+                name: p.record.body.name.clone(),
+                sequence: p.record.body.sequence,
+                author: p.record.body.author.clone(),
+            });
+            match verify_pkg_signature_only(&stmt).and_then(|pre| {
+                validate_verified_pkg_bytes(
+                    &stmt,
+                    &pre,
+                    prev.as_ref(),
+                    now_ms,
+                    require_hardware,
+                    |author| identities.get(author).cloned(),
+                )
+            }) {
+                Ok(verified) => chain.push(verified),
+                Err(_) => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if ok {
+            if let Some(tip) = chain.last().cloned() {
+                out.insert(
+                    tip.record.package.clone(),
+                    StoredPackage {
+                        tip,
+                        history: chain,
+                    },
+                );
+            }
+        }
+    }
+    out
+}
+
+fn load_persisted_prompts(
+    data_dir: &Path,
+    identities: &BTreeMap<String, LogState>,
+    require_hardware: bool,
+) -> BTreeMap<String, VerifiedPromptStatement> {
+    let mut out = BTreeMap::new();
+    let Ok(dir) = safe_data_join(data_dir, &["prompts"]) else {
+        return out;
+    };
+    let Ok(rd) = fs::read_dir(&dir) else {
+        return out;
+    };
+    let now_ms = now_unix_ms();
+    for ent in rd.flatten() {
+        let path = ent.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(raw) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(val) = parse_json(&raw) else {
+            continue;
+        };
+        let Some(stmt_val) = val.get("statement") else {
+            continue;
+        };
+        let (Some(b64), Some(sv)) = (
+            stmt_val.get("recordBytesBase64").and_then(JsonValue::as_str),
+            stmt_val.get("signer"),
+        ) else {
+            continue;
+        };
+        let (Some(k), Some(kl), Some(sig)) = (
+            sv.get("key").and_then(JsonValue::as_str),
+            sv.get("keylog").and_then(JsonValue::as_str),
+            sv.get("signature").and_then(JsonValue::as_str),
+        ) else {
+            continue;
+        };
+        let stmt = SignedPromptStatement {
+            record_bytes_base64: b64.to_owned(),
+            signer: PromptSigner {
+                key: k.to_owned(),
+                keylog: kl.to_owned(),
+                signature: sig.to_owned(),
+            },
+        };
+        if let Ok(verified) = verify_prompt_signature_only(&stmt).and_then(|pre| {
+            validate_verified_prompt_bytes(&stmt, &pre, now_ms, require_hardware, |author| {
+                identities.get(author).cloned()
+            })
+        }) {
+            if verified.record.visibility != PromptVisibility::Private {
+                out.insert(verified.prompt_id.clone(), verified);
+            }
+        }
+    }
+    out
+}
+
 fn escape_json(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
@@ -1927,6 +2595,369 @@ mod tests {
         assert_eq!(st, 409);
         server2.shutdown();
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Pure-Rust `sk-ssh-ed25519@openssh.com` hardware test key + SSHSIG signer (UP + UV flags).
+    struct TestHwKey {
+        seed: [u8; 32],
+        blob: Vec<u8>,
+        pub_line: String,
+    }
+
+    impl TestHwKey {
+        fn new(seed: [u8; 32]) -> Self {
+            use xpscapes_protocol::ed25519::public_key_from_seed;
+            use xpscapes_protocol::sshsig::SK_ED25519;
+
+            let pk = public_key_from_seed(&seed);
+            let mut blob = Vec::new();
+            let push_str = |out: &mut Vec<u8>, s: &[u8]| {
+                out.extend_from_slice(&(s.len() as u32).to_be_bytes());
+                out.extend_from_slice(s);
+            };
+            push_str(&mut blob, SK_ED25519.as_bytes());
+            push_str(&mut blob, &pk);
+            push_str(&mut blob, XPSCAPES_APPLICATION.as_bytes());
+            let pub_line = format!("{SK_ED25519} {}", encode_base64(&blob));
+            Self {
+                seed,
+                blob,
+                pub_line,
+            }
+        }
+
+        fn sign_sshsig(&self, namespace: &str, message: &[u8], counter: u32) -> String {
+            use xpscapes_protocol::ed25519;
+            use xpscapes_protocol::sha512::sha512;
+            use xpscapes_protocol::sshsig::{armor_signature, PRESENT, SK_ED25519, VERIFIED};
+
+            let push_str = |out: &mut Vec<u8>, s: &[u8]| {
+                out.extend_from_slice(&(s.len() as u32).to_be_bytes());
+                out.extend_from_slice(s);
+            };
+            let hashed = sha512(message);
+            let mut data = Vec::new();
+            data.extend_from_slice(b"SSHSIG");
+            push_str(&mut data, namespace.as_bytes());
+            push_str(&mut data, b"");
+            push_str(&mut data, b"sha512");
+            push_str(&mut data, &hashed);
+
+            let flags = PRESENT | VERIFIED;
+            let mut signed = Vec::with_capacity(69);
+            signed.extend_from_slice(&sha256(XPSCAPES_APPLICATION.as_bytes()));
+            signed.push(flags);
+            signed.extend_from_slice(&counter.to_be_bytes());
+            signed.extend_from_slice(&sha256(&data));
+
+            let raw_sig = ed25519::sign(&self.seed, &signed);
+
+            let mut inner_sig = Vec::new();
+            push_str(&mut inner_sig, SK_ED25519.as_bytes());
+            push_str(&mut inner_sig, &raw_sig);
+            inner_sig.push(flags);
+            inner_sig.extend_from_slice(&counter.to_be_bytes());
+
+            let mut env = Vec::new();
+            env.extend_from_slice(b"SSHSIG");
+            env.extend_from_slice(&1u32.to_be_bytes());
+            push_str(&mut env, &self.blob);
+            push_str(&mut env, namespace.as_bytes());
+            push_str(&mut env, b"");
+            push_str(&mut env, b"sha512");
+            push_str(&mut env, &inner_sig);
+
+            armor_signature(&env)
+        }
+    }
+
+    fn build_hw_keylog_inception(hw: &TestHwKey) -> (String, Vec<SignedKeylogEntry>) {
+        use xpscapes_protocol::csexp1::c_record;
+        use xpscapes_protocol::release_policy::KEYLOG_NAMESPACE;
+        use xpscapes_protocol::sha256::keylog_id;
+        use xpscapes_protocol::sha512::sha384_id;
+        use xpscapes_protocol::sshsig::SK_ED25519;
+
+        let next_a = TestHwKey::new([0x21u8; 32]);
+        let next_b = TestHwKey::new([0x22u8; 32]);
+
+        let mut fields = BTreeMap::new();
+        fields.insert(
+            "devices".to_owned(),
+            CanonicalValue::List(vec![CanonicalValue::Str(hw.pub_line.clone())]),
+        );
+        fields.insert("kind".to_owned(), CanonicalValue::Str("inception".into()));
+        fields.insert(
+            "next".to_owned(),
+            CanonicalValue::List(vec![
+                CanonicalValue::Str(sha384_id(&next_a.blob)),
+                CanonicalValue::Str(sha384_id(&next_b.blob)),
+            ]),
+        );
+        fields.insert("previous".to_owned(), CanonicalValue::Null);
+        fields.insert("retain".to_owned(), CanonicalValue::List(vec![]));
+        fields.insert("seq".to_owned(), CanonicalValue::Int(0));
+        fields.insert(
+            "suites".to_owned(),
+            CanonicalValue::List(vec![CanonicalValue::Str(SK_ED25519.into())]),
+        );
+        fields.insert("v".to_owned(), CanonicalValue::Int(2));
+        let root = c_record("map@1", fields).unwrap();
+        let bytes = encode_canonical(&root).unwrap();
+        let person = keylog_id(&bytes);
+        let sig = hw.sign_sshsig(KEYLOG_NAMESPACE, &bytes, 1);
+        (
+            person,
+            vec![SignedKeylogEntry {
+                bytes,
+                signatures: vec![sig],
+            }],
+        )
+    }
+
+    #[test]
+    fn packages_and_prompts_publish_filter_refuse_private_and_persist_across_restart() {
+        use xpscapes_protocol::pkg::{
+            encode_package_record, PackageAttribution, PackageRecordBody, PackageRuntime,
+            PKG_NAMESPACE,
+        };
+        use xpscapes_protocol::prompt::{encode_prompt_body, PromptRecord, PROMPT_NAMESPACE};
+
+        let dir = temp_node_dir("pkg-prompt-e2e");
+        let cfg = NodeConfig::local(&dir);
+        let server = NodeServer::bind(cfg.clone()).unwrap();
+        let addr = server.addr();
+
+        // 0. GET /api/v1/info advertises "packages" and "prompts" capabilities
+        let (st, info_body) = http_call(addr, "GET", "/api/v1/info", &[]);
+        assert_eq!(st, 200);
+        let info_str = std::str::from_utf8(&info_body).unwrap();
+        assert!(info_str.contains("\"packages\""));
+        assert!(info_str.contains("\"prompts\""));
+
+        // 1. Register a real hardware-backed KeyLog v2 identity
+        let hw = TestHwKey::new([0x11u8; 32]);
+        let (person, keylog_entries) = build_hw_keylog_inception(&hw);
+        let (st, _) = http_call(
+            addr,
+            "POST",
+            "/api/v1/identities",
+            serialize_keylog_entries_json(&keylog_entries).as_bytes(),
+        );
+        assert_eq!(st, 201);
+
+        let stmt_json = |bytes: &[u8], sig: &str| -> Vec<u8> {
+            format!(
+                "{{\"recordBytesBase64\":\"{}\",\"signer\":{{\"key\":\"{}\",\"keylog\":\"{}\",\"signature\":\"{}\"}}}}",
+                encode_base64(bytes),
+                escape_json(&hw.pub_line),
+                escape_json(&person),
+                escape_json(sig),
+            )
+            .into_bytes()
+        };
+
+        // 2. Publish genesis package (seq 0) -> 201 Created
+        let pkg0_body = PackageRecordBody {
+            v: 1,
+            kind: "package".into(),
+            package: None,
+            sequence: 0,
+            previous: None,
+            author: person.clone(),
+            name: "ambient-lighting-skill".into(),
+            package_kind: PackageKind::Skill,
+            version: "1.0.0".into(),
+            title: "Ambient Lighting Skill".into(),
+            description: "Guide for smooth Pal LFO color swells.".into(),
+            runtime: PackageRuntime::Markdown,
+            license: "CC-BY-4.0".into(),
+            tree: format!("tree1:{}", "1".repeat(64)),
+            manifest: format!("sha256:{}", "2".repeat(64)),
+            attribution: PackageAttribution {
+                author: "Studio Author".into(),
+                person: Some(person.clone()),
+                sources: vec![],
+            },
+            tags: Some(vec!["ambient".into(), "lighting".into()]),
+            issued: "2026-06-01T00:00:00Z".into(),
+        };
+        let pkg0_bytes = encode_package_record(&pkg0_body).unwrap();
+        let pkg0_sig = hw.sign_sshsig(PKG_NAMESPACE, &pkg0_bytes, 2);
+        let (st, resp0) = http_call(addr, "POST", "/api/v1/packages", &stmt_json(&pkg0_bytes, &pkg0_sig));
+        assert_eq!(st, 201, "pkg0 publish failed: {}", String::from_utf8_lossy(&resp0));
+        let resp0_val = parse_json(std::str::from_utf8(&resp0).unwrap()).unwrap();
+        let pkg_id = resp0_val.get("package").unwrap().as_str().unwrap().to_owned();
+        let stmt0_id = resp0_val.get("id").unwrap().as_str().unwrap().to_owned();
+
+        // Publish update (seq 1) -> 201 Created
+        let mut pkg1_body = pkg0_body.clone();
+        pkg1_body.package = Some(pkg_id.clone());
+        pkg1_body.sequence = 1;
+        pkg1_body.previous = Some(stmt0_id.clone());
+        pkg1_body.version = "1.1.0".into();
+        let pkg1_bytes = encode_package_record(&pkg1_body).unwrap();
+        let pkg1_sig = hw.sign_sshsig(PKG_NAMESPACE, &pkg1_bytes, 3);
+        let (st, _) = http_call(addr, "POST", "/api/v1/packages", &stmt_json(&pkg1_bytes, &pkg1_sig));
+        assert_eq!(st, 201);
+
+        // Replaying seq 1 -> 409 Conflict (sequence continuity!)
+        let (st, _) = http_call(addr, "POST", "/api/v1/packages", &stmt_json(&pkg1_bytes, &pkg1_sig));
+        assert_eq!(st, 409);
+
+        // Tampered package signature -> 403 Forbidden (verify-before-parse!)
+        let (st, _) = http_call(
+            addr,
+            "POST",
+            "/api/v1/packages",
+            &stmt_json(b"NOT_CANONICAL", &pkg1_sig),
+        );
+        assert_eq!(st, 403);
+
+        // Publish second package of kind `expression`
+        let expr_body = PackageRecordBody {
+            v: 1,
+            kind: "package".into(),
+            package: None,
+            sequence: 0,
+            previous: None,
+            author: person.clone(),
+            name: "slow-swell".into(),
+            package_kind: PackageKind::Expression,
+            version: "0.5.0".into(),
+            title: "Slow Swell".into(),
+            description: "Pal envelope expression.".into(),
+            runtime: PackageRuntime::Pal,
+            license: "MIT".into(),
+            tree: format!("tree1:{}", "3".repeat(64)),
+            manifest: format!("sha256:{}", "4".repeat(64)),
+            attribution: PackageAttribution {
+                author: "Studio Author".into(),
+                person: Some(person.clone()),
+                sources: vec![],
+            },
+            tags: Some(vec!["envelope".into()]),
+            issued: "2026-06-01T00:00:00Z".into(),
+        };
+        let expr_bytes = encode_package_record(&expr_body).unwrap();
+        let expr_sig = hw.sign_sshsig(PKG_NAMESPACE, &expr_bytes, 4);
+        let (st, _) = http_call(addr, "POST", "/api/v1/packages", &stmt_json(&expr_bytes, &expr_sig));
+        assert_eq!(st, 201);
+
+        // Filter GET /api/v1/packages?kind=skill&tag=lighting&q=ambient
+        let (st, body) = http_call(
+            addr,
+            "GET",
+            "/api/v1/packages?kind=skill&tag=lighting&q=ambient",
+            &[],
+        );
+        assert_eq!(st, 200);
+        let body_str = std::str::from_utf8(&body).unwrap();
+        assert!(body_str.contains("ambient-lighting-skill"));
+        assert!(body_str.contains("\"version\":\"1.1.0\""));
+        assert!(!body_str.contains("slow-swell"));
+
+        // Invalid kind filter -> 400
+        let (st, _) = http_call(addr, "GET", "/api/v1/packages?kind=bogus", &[]);
+        assert_eq!(st, 400);
+
+        // 3. Prompts: publish `venue` prompt -> 201
+        let pub_prompt = PromptRecord {
+            v: 1,
+            kind: "prompt".into(),
+            author: person.clone(),
+            title: Some("Sunrise Study".into()),
+            text: "Create a calm sunrise Pal scene with warm amber washes.".into(),
+            tags: Some(vec!["sunrise".into(), "ambient".into()]),
+            skills: Some(vec!["@studio/ambient-lighting-skill".into()]),
+            packages: Some(vec![pkg_id.clone()]),
+            attachment: None,
+            visibility: PromptVisibility::Venue,
+            issued: "2026-06-01T00:00:00Z".into(),
+        };
+        let pub_prompt_bytes = encode_prompt_body(&pub_prompt).unwrap();
+        let pub_prompt_sig = hw.sign_sshsig(PROMPT_NAMESPACE, &pub_prompt_bytes, 5);
+        let (st, _) = http_call(
+            addr,
+            "POST",
+            "/api/v1/prompts",
+            &stmt_json(&pub_prompt_bytes, &pub_prompt_sig),
+        );
+        assert_eq!(st, 201);
+
+        // Private prompt MUST be refused on public node endpoint with 400 Bad Request!
+        let mut priv_prompt = pub_prompt.clone();
+        priv_prompt.visibility = PromptVisibility::Private;
+        let priv_bytes = encode_prompt_body(&priv_prompt).unwrap();
+        let priv_sig = hw.sign_sshsig(PROMPT_NAMESPACE, &priv_bytes, 6);
+        let (st, err_body) = http_call(
+            addr,
+            "POST",
+            "/api/v1/prompts",
+            &stmt_json(&priv_bytes, &priv_sig),
+        );
+        assert_eq!(st, 400);
+        assert!(std::str::from_utf8(&err_body)
+            .unwrap()
+            .contains("Private prompts"));
+
+        // Invalid prompt signature -> 403
+        let (st, _) = http_call(
+            addr,
+            "POST",
+            "/api/v1/prompts",
+            &stmt_json(b"BAD_PROMPT", &pub_prompt_sig),
+        );
+        assert_eq!(st, 403);
+
+        // Filter GET /api/v1/prompts?tag=sunrise&author=<person>
+        let (st, pbody) = http_call(
+            addr,
+            "GET",
+            &format!("/api/v1/prompts?tag=sunrise&author={person}"),
+            &[],
+        );
+        assert_eq!(st, 200);
+        assert!(std::str::from_utf8(&pbody)
+            .unwrap()
+            .contains("Sunrise Study"));
+
+        let (st, pbody_none) = http_call(addr, "GET", "/api/v1/prompts?tag=nonexistent", &[]);
+        assert_eq!(st, 200);
+        assert!(std::str::from_utf8(&pbody_none)
+            .unwrap()
+            .contains("\"prompts\":[]"));
+
+        server.shutdown();
+
+        // 4. Restart NodeServer on same data_dir — packages + prompts MUST persist and re-verify!
+        let server2 = NodeServer::bind(cfg).unwrap();
+        let addr2 = server2.addr();
+
+        let (st, pkgs_after) = http_call(addr2, "GET", "/api/v1/packages", &[]);
+        assert_eq!(st, 200);
+        let pkgs_after_s = std::str::from_utf8(&pkgs_after).unwrap();
+        assert!(pkgs_after_s.contains("ambient-lighting-skill"));
+        assert!(pkgs_after_s.contains("\"historyCount\":2"));
+        assert!(pkgs_after_s.contains("slow-swell"));
+
+        // Sequence continuity still enforced after restart!
+        let (st, _) = http_call(
+            addr2,
+            "POST",
+            "/api/v1/packages",
+            &stmt_json(&pkg1_bytes, &pkg1_sig),
+        );
+        assert_eq!(st, 409);
+
+        let (st, prompts_after) = http_call(addr2, "GET", "/api/v1/prompts", &[]);
+        assert_eq!(st, 200);
+        assert!(std::str::from_utf8(&prompts_after)
+            .unwrap()
+            .contains("Sunrise Study"));
+
+        server2.shutdown();
         let _ = fs::remove_dir_all(&dir);
     }
 }

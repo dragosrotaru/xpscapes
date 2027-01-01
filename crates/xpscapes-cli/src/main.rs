@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use xpscapes_core::archive::MAX_BYTES;
 use xpscapes_core::{
-    inspect_scape_files, pack_scape_dir, unpack_scape, verify_scape_manifest, ScapeInventory,
+    inspect_scape_files, pack_scape_dir, unpack_scape, validate_package_dir, verify_scape_manifest,
+    ScapeInventory, ValidatedPackage,
 };
 use xpscapes_node::{NodeConfig, NodeServer};
 use xpscapes_protocol::codec::{decode_base64, parse_json, JsonValue};
@@ -40,11 +41,15 @@ COMMANDS (Grouped by the 5 Functional Pillars):
      bench <dir-or-file.scape> [--frames 240] [--width 320] [--height 180] [--json]
          Evaluate Pal Lisp v2 controls and render deterministic headless RGBA frames with latency telemetry.
 
-  3. STUDIO / CORE (xpscapes-core)
+  3. STUDIO / CORE & PACKAGES (xpscapes-core)
      inspect <dir-or-file.scape> [--json]
          Inspect title, language version, :used capabilities, scenes, tempo, and manifest SHA-256.
      pack <dir> --out <file.scape>
          Pack a Scape directory into a canonical XPSCAPE1 .scape archive.
+     pkg validate <dir> [--json]
+         Validate xpscapes.pkg.json manifest, open SPDX license, references, and entrypoints.
+     pkg inspect <dir> [--json]
+         Inspect package metadata, attribution, references, dependencies, entrypoints, and files.
 
   4. VAULT (xpscapes-vault)
      vault status [--home <dir>] [--json]
@@ -85,6 +90,7 @@ fn run(args: &[String]) -> Result<(), String> {
         "verify" => cmd_verify(&args[1..]),
         "inspect" => cmd_inspect(&args[1..]),
         "pack" => cmd_pack(&args[1..]),
+        "pkg" => cmd_pkg(&args[1..]),
         "bench" => cmd_bench(&args[1..]),
         "vault" => cmd_vault(&args[1..]),
         "node" => cmd_node(&args[1..]),
@@ -495,6 +501,210 @@ fn cmd_pack(args: &[String]) -> Result<(), String> {
         packed.data.len(),
         out.display()
     );
+    Ok(())
+}
+
+fn format_pkg_inspect_json(v: &ValidatedPackage) -> String {
+    let m = &v.manifest;
+    let tags: Vec<String> = m
+        .tags
+        .iter()
+        .map(|t| format!("\"{}\"", escape_json(t)))
+        .collect();
+    let caps: Vec<String> = m
+        .capabilities
+        .iter()
+        .map(|c| format!("\"{}\"", escape_json(c)))
+        .collect();
+    let refs: Vec<String> = m
+        .references
+        .iter()
+        .map(|r| {
+            let mut fields = vec![
+                format!("\"kind\":\"{}\"", escape_json(r.kind.as_str())),
+                format!("\"title\":\"{}\"", escape_json(&r.title)),
+            ];
+            if let Some(u) = &r.url {
+                fields.push(format!("\"url\":\"{}\"", escape_json(u)));
+            }
+            if let Some(rf) = &r.ref_id {
+                fields.push(format!("\"ref\":\"{}\"", escape_json(rf)));
+            }
+            if let Some(p) = &r.publisher {
+                fields.push(format!("\"publisher\":\"{}\"", escape_json(p)));
+            }
+            if let Some(n) = &r.notes {
+                fields.push(format!("\"notes\":\"{}\"", escape_json(n)));
+            }
+            format!("{{{}}}", fields.join(","))
+        })
+        .collect();
+    let deps: Vec<String> = m
+        .dependencies
+        .iter()
+        .map(|(k, val)| format!("\"{}\":\"{}\"", escape_json(k), escape_json(val)))
+        .collect();
+    let eps: Vec<String> = m
+        .entrypoints
+        .iter()
+        .map(|(k, val)| format!("\"{}\":\"{}\"", escape_json(k), escape_json(val)))
+        .collect();
+    let files: Vec<String> = v
+        .files
+        .iter()
+        .map(|f| {
+            format!(
+                "{{\"path\":\"{}\",\"bytes\":{},\"sha256\":\"{}\"}}",
+                escape_json(&f.path),
+                f.bytes,
+                escape_json(&f.sha256),
+            )
+        })
+        .collect();
+    let person_json = m
+        .attribution
+        .person
+        .as_deref()
+        .map(|p| format!("\"{}\"", escape_json(p)))
+        .unwrap_or_else(|| "null".into());
+    format!(
+        "{{\"format\":\"{}\",\"name\":\"{}\",\"kind\":\"{}\",\"version\":\"{}\",\"title\":\"{}\",\"description\":\"{}\",\"runtime\":\"{}\",\"license\":\"{}\",\"author\":\"{}\",\"person\":{},\"manifest_sha256\":\"{}\",\"total_bytes\":{},\"tags\":[{}],\"capabilities\":[{}],\"references\":[{}],\"dependencies\":{{{}}},\"entrypoints\":{{{}}},\"files\":[{}]}}",
+        escape_json(&m.format),
+        escape_json(&m.name),
+        escape_json(m.kind.as_str()),
+        escape_json(&m.version),
+        escape_json(&m.title),
+        escape_json(&m.description),
+        escape_json(m.runtime.as_str()),
+        escape_json(&m.license),
+        escape_json(&m.attribution.author),
+        person_json,
+        escape_json(&v.manifest_sha256),
+        v.total_bytes,
+        tags.join(","),
+        caps.join(","),
+        refs.join(","),
+        deps.join(","),
+        eps.join(","),
+        files.join(","),
+    )
+}
+
+fn cmd_pkg(args: &[String]) -> Result<(), String> {
+    if args.is_empty() {
+        return Err("Usage: xpscapes-rs pkg <validate|inspect> <dir> [--json]".into());
+    }
+    let sub = args[0].as_str();
+    if !matches!(sub, "validate" | "inspect") {
+        return Err(format!(
+            "Unknown pkg subcommand \"{sub}\". Usage: xpscapes-rs pkg <validate|inspect> <dir> [--json]"
+        ));
+    }
+
+    let mut target: Option<PathBuf> = None;
+    let mut as_json = false;
+    for arg in &args[1..] {
+        match arg.as_str() {
+            "--json" => as_json = true,
+            flag if flag.starts_with('-') => {
+                return Err(format!("Unknown flag for pkg {sub}: {flag}"));
+            }
+            pos => {
+                if target.is_some() {
+                    return Err(format!("Unexpected extra argument to pkg {sub}."));
+                }
+                target = Some(PathBuf::from(pos));
+            }
+        }
+    }
+    let dir = target.ok_or_else(|| format!("Usage: xpscapes-rs pkg {sub} <dir> [--json]"))?;
+    let validated = validate_package_dir(&dir).map_err(|e| e.to_string())?;
+    let m = &validated.manifest;
+
+    if sub == "validate" {
+        if as_json {
+            println!(
+                "{{\"ok\":true,\"format\":\"{}\",\"name\":\"{}\",\"kind\":\"{}\",\"version\":\"{}\",\"runtime\":\"{}\",\"license\":\"{}\",\"manifest_sha256\":\"{}\",\"files\":{},\"total_bytes\":{}}}",
+                escape_json(&m.format),
+                escape_json(&m.name),
+                escape_json(m.kind.as_str()),
+                escape_json(&m.version),
+                escape_json(m.runtime.as_str()),
+                escape_json(&m.license),
+                escape_json(&validated.manifest_sha256),
+                validated.files.len(),
+                validated.total_bytes,
+            );
+        } else {
+            println!("OK — validated {}@{} ({})", m.name, m.version, dir.display());
+            println!("  Kind:     {} ({})", m.kind, m.runtime);
+            println!("  License:  {}", m.license);
+            println!("  Manifest: {}", validated.manifest_sha256);
+            println!(
+                "  Files:    {} ({} bytes)",
+                validated.files.len(),
+                validated.total_bytes
+            );
+        }
+        return Ok(());
+    }
+
+    // `pkg inspect`
+    if as_json {
+        println!("{}", format_pkg_inspect_json(&validated));
+    } else {
+        println!("Name:         {}@{}", m.name, m.version);
+        println!("Title:        {}", m.title);
+        println!("Description:  {}", m.description);
+        println!("Kind:         {} (runtime: {})", m.kind, m.runtime);
+        println!("License:      {}", m.license);
+        println!("Author:       {}", m.attribution.author);
+        if let Some(p) = &m.attribution.person {
+            println!("Person:       {p}");
+        }
+        if !m.attribution.sources.is_empty() {
+            println!("Sources:      {} upstream attribution(s)", m.attribution.sources.len());
+        }
+        println!("Manifest:     {}", validated.manifest_sha256);
+        println!(
+            "Files:        {} ({} bytes)",
+            validated.files.len(),
+            validated.total_bytes
+        );
+        if !m.tags.is_empty() {
+            println!("Tags:         {}", m.tags.join(", "));
+        }
+        if !m.capabilities.is_empty() {
+            println!("Capabilities: {}", m.capabilities.join(", "));
+        }
+        if !m.entrypoints.is_empty() {
+            let eps: Vec<String> = m
+                .entrypoints
+                .iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect();
+            println!("Entrypoints:  {}", eps.join(", "));
+        }
+        if !m.dependencies.is_empty() {
+            let deps: Vec<String> = m
+                .dependencies
+                .iter()
+                .map(|(k, v)| format!("{k} ({v})"))
+                .collect();
+            println!("Dependencies: {}", deps.join(", "));
+        }
+        if !m.references.is_empty() {
+            println!("References:   {}", m.references.len());
+            for r in &m.references {
+                let target = r
+                    .url
+                    .as_deref()
+                    .or(r.ref_id.as_deref())
+                    .unwrap_or("");
+                println!("  - [{}] {} -> {}", r.kind, r.title, target);
+            }
+        }
+    }
     Ok(())
 }
 
@@ -915,5 +1125,189 @@ mod tests {
         .is_err());
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn cli_pkg_validate_and_inspect_accept_valid_and_reject_unsafe_packages() {
+        let base = env::temp_dir().join(format!("xps-cli-pkg-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+
+        // 1. Valid skill package
+        let skill_dir = base.join("skill-pkg");
+        fs::create_dir_all(&skill_dir).unwrap();
+        fs::write(
+            skill_dir.join("xpscapes.pkg.json"),
+            r#"{
+                "format": "xpscapes-pkg@1",
+                "name": "pal-choreography",
+                "kind": "skill",
+                "version": "1.0.0",
+                "title": "Pal Choreography",
+                "description": "Skill for authoring synchronized Pal scenes.",
+                "runtime": "markdown",
+                "license": "CC-BY-4.0",
+                "attribution": { "author": "Studio Collective" },
+                "tags": ["pal", "choreography"],
+                "references": [
+                    {
+                        "kind": "docs",
+                        "title": "Pal Language Manual",
+                        "url": "https://docs.example.org/pal"
+                    }
+                ],
+                "entrypoints": { "skill": "SKILL.md" }
+            }"#,
+        )
+        .unwrap();
+        fs::write(skill_dir.join("SKILL.md"), "# Pal Choreography\nKeep tempos clean.\n").unwrap();
+        let skill_str = skill_dir.to_string_lossy().into_owned();
+        run(&["pkg".into(), "validate".into(), skill_str.clone()]).unwrap();
+        run(&["pkg".into(), "validate".into(), skill_str.clone(), "--json".into()]).unwrap();
+        run(&["pkg".into(), "inspect".into(), skill_str.clone()]).unwrap();
+        run(&["pkg".into(), "inspect".into(), skill_str, "--json".into()]).unwrap();
+
+        // 2. Valid content package
+        let content_dir = base.join("content-pkg");
+        fs::create_dir_all(content_dir.join("assets")).unwrap();
+        fs::write(
+            content_dir.join("xpscapes.pkg.json"),
+            r#"{
+                "format": "xpscapes-pkg@1",
+                "name": "dawn-stems",
+                "kind": "content",
+                "version": "0.2.0",
+                "title": "Dawn Stems",
+                "description": "Free-to-use ambient audio loops.",
+                "runtime": "data",
+                "license": "CC0-1.0",
+                "attribution": { "author": "Open Sound" },
+                "entrypoints": { "main": "assets/loop.txt" }
+            }"#,
+        )
+        .unwrap();
+        fs::write(content_dir.join("assets/loop.txt"), "stem-data").unwrap();
+        run(&[
+            "pkg".into(),
+            "validate".into(),
+            content_dir.to_string_lossy().into_owned(),
+            "--json".into(),
+        ])
+        .unwrap();
+
+        // 3. Valid expression package
+        let expr_dir = base.join("expr-pkg");
+        fs::create_dir_all(&expr_dir).unwrap();
+        fs::write(
+            expr_dir.join("xpscapes.pkg.json"),
+            r#"{
+                "format": "xpscapes-pkg@1",
+                "name": "slow-swell",
+                "kind": "expression",
+                "version": "1.1.0",
+                "title": "Slow Swell",
+                "description": "Reusable Pal Lisp envelope helper.",
+                "runtime": "pal",
+                "license": "MIT",
+                "attribution": { "author": "Ada" },
+                "entrypoints": { "pal": "swell.pal" },
+                "requires": { "scapeCore": "^2.0.0" }
+            }"#,
+        )
+        .unwrap();
+        fs::write(expr_dir.join("swell.pal"), "(define (swell t) (sig/lfo 0.1 t))\n").unwrap();
+        run(&[
+            "pkg".into(),
+            "inspect".into(),
+            expr_dir.to_string_lossy().into_owned(),
+            "--json".into(),
+        ])
+        .unwrap();
+
+        // 4. Rejects unknown field `postinstall`
+        let bad_postinstall = base.join("bad-postinstall");
+        fs::create_dir_all(&bad_postinstall).unwrap();
+        fs::write(
+            bad_postinstall.join("xpscapes.pkg.json"),
+            r#"{
+                "format": "xpscapes-pkg@1",
+                "name": "bad-pkg",
+                "kind": "expression",
+                "version": "1.0.0",
+                "title": "Bad",
+                "description": "Has postinstall.",
+                "runtime": "pal",
+                "license": "MIT",
+                "attribution": { "author": "Mallory" },
+                "postinstall": "echo pwned"
+            }"#,
+        )
+        .unwrap();
+        let err = run(&[
+            "pkg".into(),
+            "validate".into(),
+            bad_postinstall.to_string_lossy().into_owned(),
+        ])
+        .unwrap_err();
+        assert!(err.contains("postinstall"));
+
+        // 5. Rejects `http://` reference URL
+        let bad_http = base.join("bad-http");
+        fs::create_dir_all(&bad_http).unwrap();
+        fs::write(
+            bad_http.join("xpscapes.pkg.json"),
+            r#"{
+                "format": "xpscapes-pkg@1",
+                "name": "bad-http",
+                "kind": "content",
+                "version": "1.0.0",
+                "title": "Bad HTTP",
+                "description": "Insecure reference.",
+                "runtime": "data",
+                "license": "MIT",
+                "attribution": { "author": "Bob" },
+                "references": [
+                    {
+                        "kind": "docs",
+                        "title": "Insecure Guide",
+                        "url": "http://insecure.example.org/doc"
+                    }
+                ]
+            }"#,
+        )
+        .unwrap();
+        assert!(run(&[
+            "pkg".into(),
+            "validate".into(),
+            bad_http.to_string_lossy().into_owned(),
+        ])
+        .is_err());
+
+        // 6. Rejects missing declared entrypoint
+        let bad_ep = base.join("bad-ep");
+        fs::create_dir_all(&bad_ep).unwrap();
+        fs::write(
+            bad_ep.join("xpscapes.pkg.json"),
+            r#"{
+                "format": "xpscapes-pkg@1",
+                "name": "missing-ep",
+                "kind": "expression",
+                "version": "1.0.0",
+                "title": "Missing Entrypoint",
+                "description": "Points to absent file.",
+                "runtime": "pal",
+                "license": "MIT",
+                "attribution": { "author": "Bob" },
+                "entrypoints": { "pal": "does-not-exist.pal" }
+            }"#,
+        )
+        .unwrap();
+        assert!(run(&[
+            "pkg".into(),
+            "validate".into(),
+            bad_ep.to_string_lossy().into_owned(),
+        ])
+        .is_err());
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

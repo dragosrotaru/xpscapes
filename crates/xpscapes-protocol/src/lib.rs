@@ -16,12 +16,15 @@ pub mod devices;
 pub mod ed25519;
 pub mod keylog;
 pub mod keylog_form;
+pub mod lock;
 pub mod mldsa;
 #[cfg(test)]
 mod nist_vectors;
 pub mod p256;
 pub mod p384;
 pub mod pal;
+pub mod pkg;
+pub mod prompt;
 pub mod release_policy;
 pub mod rotation;
 pub mod rsa;

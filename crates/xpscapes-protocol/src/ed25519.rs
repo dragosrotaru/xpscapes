@@ -344,6 +344,15 @@ impl ExtPoint {
         self.x.mul(other.z).eq_canonical(other.x.mul(self.z))
             && self.y.mul(other.z).eq_canonical(other.y.mul(self.z))
     }
+
+    fn compress(self) -> [u8; 32] {
+        let z_inv = self.z.inv();
+        let x = self.x.mul(z_inv);
+        let y = self.y.mul(z_inv);
+        let mut out = y.to_bytes();
+        out[31] |= (x.to_bytes()[0] & 1) << 7;
+        out
+    }
 }
 
 /// Ed25519 base point `B` (`y = 4/5 mod p`, even `x`).
@@ -458,6 +467,94 @@ pub(crate) fn valid_public_key(bytes: &[u8; 32]) -> bool {
         && ExtPoint::decompress(bytes, edwards_d(), sqrt_minus_one()).is_some()
 }
 
+/// Derive the RFC 8032 Ed25519 32-byte public key from a 32-byte private seed.
+pub fn public_key_from_seed(seed: &[u8; 32]) -> [u8; 32] {
+    let mut h = Sha512::new();
+    h.update(seed);
+    let digest = h.finalize();
+    let mut a = [0u8; 32];
+    a.copy_from_slice(&digest[..32]);
+    a[0] &= 248;
+    a[31] &= 127;
+    a[31] |= 64;
+
+    let d = edwards_d();
+    let d2 = d.add(d);
+    let b_pt = base_point(d, sqrt_minus_one());
+    b_pt.scalar_mul(&a, d2).compress()
+}
+
+/// Produce a deterministic RFC 8032 pure Ed25519 signature (`R || S`) from a 32-byte seed.
+pub fn sign(seed: &[u8; 32], message: &[u8]) -> [u8; 64] {
+    let mut h = Sha512::new();
+    h.update(seed);
+    let digest = h.finalize();
+    let mut a = [0u8; 32];
+    a.copy_from_slice(&digest[..32]);
+    a[0] &= 248;
+    a[31] &= 127;
+    a[31] |= 64;
+    let prefix = &digest[32..64];
+
+    let d = edwards_d();
+    let d2 = d.add(d);
+    let b_pt = base_point(d, sqrt_minus_one());
+    let pub_key = b_pt.scalar_mul(&a, d2).compress();
+
+    let mut hr = Sha512::new();
+    hr.update(prefix);
+    hr.update(message);
+    let r = reduce_scalar_mod_l(&hr.finalize());
+    let r_bytes = b_pt.scalar_mul(&r, d2).compress();
+
+    let mut hk = Sha512::new();
+    hk.update(&r_bytes);
+    hk.update(&pub_key);
+    hk.update(message);
+    let k = reduce_scalar_mod_l(&hk.finalize());
+
+    // Compute (r + k * a) mod L in 512 bits (little-endian 8 x u64 limbs) then reduce mod L.
+    let to_limbs = |b: &[u8; 32]| -> [u64; 4] {
+        [
+            u64::from_le_bytes(b[0..8].try_into().unwrap()),
+            u64::from_le_bytes(b[8..16].try_into().unwrap()),
+            u64::from_le_bytes(b[16..24].try_into().unwrap()),
+            u64::from_le_bytes(b[24..32].try_into().unwrap()),
+        ]
+    };
+    let kl = to_limbs(&k);
+    let al = to_limbs(&a);
+    let rl = to_limbs(&r);
+
+    let mut prod = [0u64; 8];
+    for i in 0..4 {
+        let mut carry = 0u128;
+        for j in 0..4 {
+            let acc = (prod[i + j] as u128) + (kl[i] as u128) * (al[j] as u128) + carry;
+            prod[i + j] = acc as u64;
+            carry = acc >> 64;
+        }
+        prod[i + 4] = carry as u64;
+    }
+    let mut carry = 0u128;
+    for i in 0..8 {
+        let r_limb = if i < 4 { rl[i] as u128 } else { 0 };
+        let acc = (prod[i] as u128) + r_limb + carry;
+        prod[i] = acc as u64;
+        carry = acc >> 64;
+    }
+    let mut wide = [0u8; 64];
+    for (i, limb) in prod.iter().enumerate() {
+        wide[i * 8..(i + 1) * 8].copy_from_slice(&limb.to_le_bytes());
+    }
+    let s = reduce_scalar_mod_l(&wide);
+
+    let mut sig = [0u8; 64];
+    sig[0..32].copy_from_slice(&r_bytes);
+    sig[32..64].copy_from_slice(&s);
+    sig
+}
+
 /// Verify an RFC 8032 pure Ed25519 signature (`[S]B == R + [k]A`).
 pub fn verify(public_key: &[u8; 32], message: &[u8], signature: &[u8; 64]) -> bool {
     let r_bytes: [u8; 32] = signature[0..32].try_into().unwrap();
@@ -500,6 +597,11 @@ mod tests {
     #[test]
     fn rfc_8032_section_7_1_test_vectors() {
         // Test 1: empty message
+        let seed1: [u8; 32] =
+            from_hex("9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60")
+                .unwrap()
+                .try_into()
+                .unwrap();
         let pk1: [u8; 32] =
             from_hex("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
                 .unwrap()
@@ -512,6 +614,8 @@ mod tests {
         .unwrap()
         .try_into()
         .unwrap();
+        assert_eq!(public_key_from_seed(&seed1), pk1);
+        assert_eq!(sign(&seed1, b""), sig1);
         assert!(verify(&pk1, b"", &sig1));
         assert!(!verify(&pk1, b"x", &sig1));
 

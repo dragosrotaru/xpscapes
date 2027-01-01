@@ -10,6 +10,7 @@ pub mod archive;
 pub mod eval;
 pub mod header;
 pub mod pal;
+pub mod pkg;
 
 pub use archive::{
     file_role, is_packed_path, pack_scape, pack_scape_dir, unpack_scape, verify_scape_manifest,
@@ -23,4 +24,8 @@ pub use header::{
 pub use pal::{
     parse_pal, parse_pal_with_spans, print_pal, split_arguments, PalArgs, PalError, PalExpr, Span,
     SpannedExpr, MAX_PARSE_DEPTH, PAL_LANGUAGE,
+};
+pub use pkg::{
+    collect_attributions, validate_package_dir, AttributionCredit, PkgDirError, ValidatedPackage,
+    ValidatedPackageFile, DEFAULT_SKILL_ENTRYPOINT, PKG_MANIFEST_FILENAME,
 };

@@ -19,6 +19,7 @@ use crate::csexp1::{
     c_record, decode_canonical, encode_canonical, read_canonical_record, CanonicalValue,
 };
 use crate::keylog::LogState;
+use crate::pkg::{is_open_spdx_license, is_valid_slug, parse_semver, PackageKind, MAX_PKG_TAGS};
 use crate::release_policy::{signer_at, SignerCheck};
 use crate::sha256::{
     domain_sha256, is_prefixed_hex64, is_valid_keylog_id, is_valid_sha256_id, is_valid_stmt_id,
@@ -60,6 +61,11 @@ pub struct VenueItem {
     pub topic: Option<String>,
     pub note: Option<String>,
     pub hints: Option<Vec<String>>,
+    pub kind: Option<PackageKind>,
+    pub slug: Option<String>,
+    pub version: Option<String>,
+    pub license: Option<String>,
+    pub tags: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -337,8 +343,9 @@ fn parse_venue_item(raw: &CanonicalValue) -> Result<VenueItem, VenueError> {
     let rec = read_canonical_record(raw, Some("map@1"))
         .map_err(|_| VenueError::BadRequest("Each venue item must be an object.".into()))?;
     const REQUIRED: [&str; 5] = ["release", "project", "branch", "manifest", "author"];
-    const ALLOWED: [&str; 9] = [
+    const ALLOWED: [&str; 14] = [
         "release", "project", "branch", "manifest", "author", "title", "topic", "note", "hints",
+        "kind", "slug", "version", "license", "tags",
     ];
     for key in rec.fields.keys() {
         if !is_nfc(key) {
@@ -463,6 +470,79 @@ fn parse_venue_item(raw: &CanonicalValue) -> Result<VenueItem, VenueError> {
         None
     };
 
+    let kind = if let Some(v) = rec.fields.get("kind") {
+        let s = require_str(v, "Invalid venue item.kind.")?;
+        let parsed = PackageKind::parse(s)
+            .ok_or_else(|| VenueError::BadRequest(format!("Invalid venue item.kind: {s}")))?;
+        Some(parsed)
+    } else {
+        None
+    };
+
+    let slug = if let Some(v) = rec.fields.get("slug") {
+        let s = require_str(v, "Invalid venue item.slug.")?;
+        if !is_valid_slug(s) {
+            return Err(VenueError::BadRequest(format!(
+                "Invalid venue item.slug: {s}"
+            )));
+        }
+        Some(s.to_owned())
+    } else {
+        None
+    };
+
+    let version = if let Some(v) = rec.fields.get("version") {
+        let s = require_str(v, "Invalid venue item.version.")?;
+        parse_semver(s).map_err(|e| VenueError::BadRequest(e.message().to_owned()))?;
+        Some(s.to_owned())
+    } else {
+        None
+    };
+
+    let license = if let Some(v) = rec.fields.get("license") {
+        let s = require_str(v, "Invalid venue item.license.")?;
+        if !is_open_spdx_license(s) {
+            return Err(VenueError::BadRequest(format!(
+                "venue item.license must be an open SPDX license: {s}"
+            )));
+        }
+        Some(s.to_owned())
+    } else {
+        None
+    };
+
+    let tags = if let Some(v) = rec.fields.get("tags") {
+        let CanonicalValue::List(list) = v else {
+            return Err(VenueError::BadRequest(format!(
+                "venue item.tags must be a list of at most {MAX_PKG_TAGS} slugs."
+            )));
+        };
+        if list.len() > MAX_PKG_TAGS {
+            return Err(VenueError::BadRequest(format!(
+                "venue item.tags must contain at most {MAX_PKG_TAGS} tags."
+            )));
+        }
+        let mut seen = BTreeSet::new();
+        let mut out = Vec::with_capacity(list.len());
+        for t in list {
+            let s = require_str(t, "Every venue item tag must be a string.")?;
+            if !is_valid_slug(s) {
+                return Err(VenueError::BadRequest(format!(
+                    "Invalid venue item tag: {s}"
+                )));
+            }
+            if !seen.insert(s) {
+                return Err(VenueError::BadRequest(format!(
+                    "Duplicate venue item tag: {s}"
+                )));
+            }
+            out.push(s.to_owned());
+        }
+        Some(out)
+    } else {
+        None
+    };
+
     for field in [
         Some(project),
         Some(branch),
@@ -495,6 +575,11 @@ fn parse_venue_item(raw: &CanonicalValue) -> Result<VenueItem, VenueError> {
         topic,
         note,
         hints,
+        kind,
+        slug,
+        version,
+        license,
+        tags,
     })
 }
 
@@ -522,6 +607,15 @@ pub fn encode_venue_body(body: &VenueBody) -> Result<Vec<u8>, VenueError> {
                 ),
             );
         }
+        if let Some(kind) = item.kind {
+            m.insert(
+                "kind".to_owned(),
+                CanonicalValue::Str(kind.as_str().to_owned()),
+            );
+        }
+        if let Some(license) = &item.license {
+            m.insert("license".to_owned(), CanonicalValue::Str(license.clone()));
+        }
         m.insert(
             "manifest".to_owned(),
             CanonicalValue::Str(item.manifest.clone()),
@@ -537,11 +631,27 @@ pub fn encode_venue_body(body: &VenueBody) -> Result<Vec<u8>, VenueError> {
             "release".to_owned(),
             CanonicalValue::Str(item.release.clone()),
         );
+        if let Some(slug) = &item.slug {
+            m.insert("slug".to_owned(), CanonicalValue::Str(slug.clone()));
+        }
+        if let Some(tags) = &item.tags {
+            m.insert(
+                "tags".to_owned(),
+                CanonicalValue::List(
+                    tags.iter()
+                        .map(|t| CanonicalValue::Str(t.clone()))
+                        .collect(),
+                ),
+            );
+        }
         if let Some(title) = &item.title {
             m.insert("title".to_owned(), CanonicalValue::Str(title.clone()));
         }
         if let Some(topic) = &item.topic {
             m.insert("topic".to_owned(), CanonicalValue::Str(topic.clone()));
+        }
+        if let Some(version) = &item.version {
+            m.insert("version".to_owned(), CanonicalValue::Str(version.clone()));
         }
         item_values.push(
             c_record("map@1", m).map_err(|e| VenueError::BadRequest(e.to_string()))?,
@@ -1048,6 +1158,11 @@ mod tests {
                 topic: Some("ambient".into()),
                 note: Some("Starter piece".into()),
                 hints: Some(vec![sample_node_key()]),
+                kind: None,
+                slug: None,
+                version: None,
+                license: None,
+                tags: None,
             }],
             issued: "2026-06-01T00:00:00Z".into(),
             expires: "2026-06-20T00:00:00Z".into(),
@@ -1208,5 +1323,44 @@ mod tests {
         .unwrap_err();
         assert_eq!(err2.http_status(), 403);
         assert!(err2.message().contains("human custody"));
+    }
+
+    #[test]
+    fn multi_artifact_venue_item_roundtrips_and_preserves_legacy_bytes() {
+        let now_ms = parse_iso_ms("2026-06-02T00:00:00Z", "now").unwrap();
+        let legacy = sample_body();
+        let legacy_bytes = encode_venue_body(&legacy).unwrap();
+        // Legacy items MUST NOT emit any optional package keys when None.
+        let legacy_str = String::from_utf8_lossy(&legacy_bytes);
+        assert!(!legacy_str.contains("4:kslug"));
+        assert!(!legacy_str.contains("7:kversion"));
+        assert!(!legacy_str.contains("7:klicense"));
+        assert!(!legacy_str.contains("4:ktags"));
+
+        let mut multi = sample_body();
+        multi.items[0].kind = Some(PackageKind::Skill);
+        multi.items[0].slug = Some("pal-lighting-skill".into());
+        multi.items[0].version = Some("1.0.0".into());
+        multi.items[0].license = Some("CC-BY-4.0".into());
+        multi.items[0].tags = Some(vec!["lighting".into(), "skill".into()]);
+        let multi_bytes = encode_venue_body(&multi).unwrap();
+        let decoded = decode_venue_record(&multi_bytes, now_ms).unwrap();
+        assert_eq!(decoded.body.items[0].kind, Some(PackageKind::Skill));
+        assert_eq!(
+            decoded.body.items[0].slug.as_deref(),
+            Some("pal-lighting-skill")
+        );
+        assert_eq!(decoded.body.items[0].version.as_deref(), Some("1.0.0"));
+        assert_eq!(decoded.body.items[0].license.as_deref(), Some("CC-BY-4.0"));
+        assert_eq!(
+            decoded.body.items[0].tags.as_deref(),
+            Some(&["lighting".to_owned(), "skill".to_owned()][..])
+        );
+
+        // Proprietary license in venue item rejected!
+        let mut bad_lic = multi.clone();
+        bad_lic.items[0].license = Some("PROPRIETARY".into());
+        let bad_bytes = encode_venue_body(&bad_lic).unwrap();
+        assert!(read_venue_body(&bad_bytes, now_ms).is_err());
     }
 }
