@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Required by V8 (Node 24 sidecar) and WKWebView JS engine under Hardened Runtime. -->
+  <key>com.apple.security.cs.allow-jit</key>
+  <true/>
+  <!-- Required for V8 executable code pages in the Node 24 sidecar under Hardened Runtime. -->
+  <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+  <true/>
+  <!-- Required for loopback (127.0.0.1) desktop daemon traffic and outbound HTTPS node sync. -->
+  <key>com.apple.security.network.client</key>
+  <true/>
+  <!-- Required for audio-reactive Scapes and Studio audio input under Hardened Runtime. -->
+  <key>com.apple.security.device.audio-input</key>
+  <true/>
+  <!--
+    Intentionally omitted for least privilege:
+    - Library validation stays enabled.
+    - Debugger attachment, dyld environment injection, and broad filesystem access remain disabled.
+  -->
+</dict>
+</plist>

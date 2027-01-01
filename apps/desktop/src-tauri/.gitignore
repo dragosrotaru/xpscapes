@@ -1,0 +1,5 @@
+# Generated daemon bundle, bundled Node sidecar binary, Tauri build schemas, and Cargo build artifacts
+/target
+/gen/
+/resources/
+/binaries/
