@@ -239,6 +239,71 @@ export {
   type Delegate,
   type Signature as PersonSignature,
 } from '@xpscapes/protocol/people/records'
+export { VENUE_ID_RE, venueItemKind, type VenueItem, type VenueRecord } from '@xpscapes/protocol/people/venue'
+export {
+  MAX_PKG_RECORD_BYTES,
+  PKG_FORMAT,
+  PKG_ID_RE,
+  PKG_KINDS,
+  PKG_NAMESPACE,
+  PKG_RUNTIMES,
+  PKG_SLUG_RE,
+  PKG_TAG_RE,
+  SPDX_LICENSE_RE,
+  derivePackageId,
+  encodePackageRecord,
+  formatPackageRef,
+  isOpenSpdxLicense,
+  parsePackageRef,
+  parseSemverRange,
+  readPackageManifest,
+  readPackageRecord,
+  type PackageAttribution,
+  type PackageBody,
+  type PackageKind,
+  type PackageManifest,
+  type PackageRecord,
+  type PackageReference,
+  type PackageRuntime,
+  type ParsedPackageRef,
+  type SignedPackageStatement,
+} from '@xpscapes/protocol/pkg'
+export {
+  LOCK_FORMAT,
+  applyLockUpdatePlan,
+  planLockUpdate,
+  readLockfile,
+  serializeLockfile,
+  type LockChannel,
+  type LockEntry,
+  type LockUpdateAction,
+  type LockUpdateCandidate,
+  type LockUpdatePlan,
+  type Lockfile,
+} from '@xpscapes/protocol/lock'
+export {
+  MAX_PROMPT_RECORD_BYTES,
+  PROMPT_ID_RE,
+  PROMPT_NAMESPACE,
+  PROMPT_VISIBILITIES,
+  derivePromptId,
+  encodePromptBody,
+  readPromptBody,
+  type PromptRecord,
+  type PromptVisibility,
+  type SignedPromptStatement,
+} from '@xpscapes/protocol/prompt'
+export { collectAttributions, type AttributionRollup } from '@xpscapes/scape-core/ecosystem/attribution'
+export {
+  LOCKFILE_FILENAME,
+  PKG_MANIFEST_FILENAME,
+  readLockfileFromDir,
+  readPackageManifestFile,
+  validatePackageDirectory,
+  writeLockfileToDir,
+  writePackageManifestFile,
+  type PackageDirectoryValidation,
+} from '@xpscapes/scape-core/ecosystem/project'
 
 // Packages, proofs and reuse.
 export {

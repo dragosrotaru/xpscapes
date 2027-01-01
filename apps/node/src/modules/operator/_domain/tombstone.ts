@@ -10,10 +10,12 @@ const STMT_ID_RE = /^stmt1:[0-9a-f]{64}$/
 const REPO_NAME_RE = /^[a-z0-9][a-z0-9._-]{0,63}$/
 const VAULT_ID_RE = /^(?:cipher1|env1):[0-9a-f]{64}$/
 const VENUE_ID_RE = /^venue1:[0-9a-f]{64}$/
+const PKG_ID_RE = /^pkg1:[0-9a-f]{64}$/
+const PROMPT_ID_RE = /^prompt1:[0-9a-f]{64}$/
 const MAX_TOMBSTONE_RECORD_BYTES = 16 * 1024
 const MAX_CLOCK_SKEW_MS = 15 * 60 * 1000
 
-export type TombstoneTargetKind = 'repo' | 'vault' | 'venue'
+export type TombstoneTargetKind = 'repo' | 'vault' | 'venue' | 'package' | 'prompt'
 
 export type NodeTombstoneRecord = {
   readonly v: 1
@@ -53,6 +55,12 @@ function validateTargetId(kind: TombstoneTargetKind, id: string): void {
   }
   if (kind === 'venue' && !VENUE_ID_RE.test(id)) {
     throw new HttpError(400, 'Tombstone venue targetId must be venue1:<64 hex>.')
+  }
+  if (kind === 'package' && !PKG_ID_RE.test(id)) {
+    throw new HttpError(400, 'Tombstone package targetId must be pkg1:<64 hex>.')
+  }
+  if (kind === 'prompt' && !PROMPT_ID_RE.test(id)) {
+    throw new HttpError(400, 'Tombstone prompt targetId must be prompt1:<64 hex>.')
   }
 }
 
@@ -104,8 +112,14 @@ export function decodeNodeTombstoneRecord(recordBytes: Uint8Array, now = new Dat
   if (typeof obj.operator !== 'string' || !PERSON_ID_RE.test(obj.operator)) {
     throw new HttpError(400, 'node-tombstone requires operator: keylog1:<64 hex>.')
   }
-  if (obj.targetKind !== 'repo' && obj.targetKind !== 'vault' && obj.targetKind !== 'venue') {
-    throw new HttpError(400, 'node-tombstone targetKind must be "repo", "vault", or "venue".')
+  if (
+    obj.targetKind !== 'repo' &&
+    obj.targetKind !== 'vault' &&
+    obj.targetKind !== 'venue' &&
+    obj.targetKind !== 'package' &&
+    obj.targetKind !== 'prompt'
+  ) {
+    throw new HttpError(400, 'node-tombstone targetKind must be "repo", "vault", "venue", "package", or "prompt".')
   }
   if (typeof obj.targetId !== 'string') {
     throw new HttpError(400, 'node-tombstone requires string targetId.')

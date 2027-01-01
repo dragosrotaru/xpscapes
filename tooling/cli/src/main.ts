@@ -55,6 +55,14 @@ export const COMMANDS: Readonly<Record<string, Entry>> = {
     summary: 'Send a signed release to a node.',
     load: () => import('./modules/publish/publish.ts'),
   },
+  pkg: {
+    summary: 'Create, validate, discover, lock, update, credit, and publish packages.',
+    load: () => import('./modules/pkg/pkg.ts'),
+  },
+  prompt: {
+    summary: 'Create signed creative prompts and browse public venue prompts.',
+    load: () => import('./modules/prompt/prompt.ts'),
+  },
   delegate: {
     summary: 'Let an agent key sign a limited number of drafts.',
     load: () => import('./modules/delegate/delegate.ts'),
@@ -84,7 +92,7 @@ export const COMMANDS: Readonly<Record<string, Entry>> = {
     load: () => import('./modules/node/node.ts'),
   },
   app: {
-    summary: 'Launch the XP Scapes Unified App (Vault, Studio, and Local Node).',
+    summary: 'Launch the XP Scapes App (Vault, Studio, and Local Node).',
     load: () => import('./modules/app/app.ts'),
   },
 }
@@ -110,7 +118,7 @@ export const HELP_PILLARS: readonly HelpPillar[] = [
   },
   {
     title: 'Publishing & Sharing',
-    commands: ['publish', 'owners', 'scope'],
+    commands: ['publish', 'pkg', 'prompt', 'owners', 'scope'],
   },
   {
     title: 'Local Node & App',

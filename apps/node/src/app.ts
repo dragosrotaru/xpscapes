@@ -24,6 +24,10 @@ import { OperatorService } from './modules/operator/_services/operator-service.t
 import { MAX_OWNERS_FILE_BYTES } from './modules/owners/_domain/owners.ts'
 import { OwnersRepo } from './modules/owners/_repo/owners-repo.ts'
 import { OwnersService } from './modules/owners/_services/owners-service.ts'
+import { PackagesRepo } from './modules/packages/_repo/packages-repo.ts'
+import { PackagesService } from './modules/packages/_services/packages-service.ts'
+import { PromptsRepo } from './modules/prompts/_repo/prompts-repo.ts'
+import { PromptsService } from './modules/prompts/_services/prompts-service.ts'
 import { ReleasesRepo } from './modules/releases/_repo/releases-repo.ts'
 import { ReleasesService } from './modules/releases/_services/releases-service.ts'
 import { allRepoBranches, DEFAULT_GIT_OBJECT_FORMAT } from './modules/repos/_domain/policy.ts'
@@ -78,6 +82,8 @@ export async function startNode(
   const vaultRepo = new VaultRepo(config.dataDir)
   const grantsRepo = new GrantsRepo(config.dataDir)
   const venuesRepo = new VenuesRepo(config.dataDir)
+  const packagesRepo = new PackagesRepo(config.dataDir)
+  const promptsRepo = new PromptsRepo(config.dataDir)
   const ownersRepo = new OwnersRepo(config.dataDir)
   const scopeRepo = new ScopeRepo(config.dataDir)
 
@@ -156,6 +162,19 @@ export async function startNode(
     grants: grantsService,
     operator: operatorService,
   })
+  const packagesService = new PackagesService({
+    repo: packagesRepo,
+    identities: identitiesService,
+    grants: grantsService,
+    operator: operatorService,
+  })
+  const promptsService = new PromptsService({
+    repo: promptsRepo,
+    identities: identitiesService,
+    grants: grantsService,
+    operator: operatorService,
+  })
+  const MAX_ECOSYSTEM_BODY_BYTES = 256 * 1024
   const gitService = new GitHttpService({
     reposRepo,
     grants: grantsService,
@@ -228,7 +247,7 @@ export async function startNode(
       return
     }
 
-    if (req.method === 'GET' && pathname === '/api/v1/health') {
+    if (req.method === 'GET' && (pathname === '/api/v1/health' || pathname === '/api/v1/info')) {
       const opStmt = operatorService.getOperatorStatement()
       sendJson(res, 200, {
         ok: true,
@@ -249,6 +268,8 @@ export async function startNode(
           'multi-branch-repos',
           'host-grants',
           'curated-venues',
+          'packages',
+          'prompts',
           'node-tombstones',
           'policy-rotation',
           'source-tree',
@@ -256,6 +277,8 @@ export async function startNode(
           'git-sha256',
           'release-source-bundle',
         ],
+        packages: true,
+        prompts: true,
         maxPackageBytes: config.maxPackageBytes,
         maxGitPushBytes: config.maxGitPushBytes,
         maxVaultBytes: config.maxVaultBytes,
@@ -312,6 +335,10 @@ export async function startNode(
           grantsService.removeVaultObjectEverywhere(stored.record.targetId)
         } else if (stored.record.targetKind === 'venue') {
           deleted = venuesRepo.delete(stored.record.targetId)
+        } else if (stored.record.targetKind === 'package') {
+          deleted = packagesRepo.delete(stored.record.targetId)
+        } else if (stored.record.targetKind === 'prompt') {
+          deleted = promptsRepo.delete(stored.record.targetId)
         }
         sendJson(res, 201, { ...stored, deleted })
         return
@@ -368,6 +395,60 @@ export async function startNode(
       return
     }
 
+    // Signed Multi-Artifact Packages (`xpscapes-pkg@1`)
+    if (pathname === '/api/v1/packages') {
+      if (req.method === 'GET') {
+        sendJson(res, 200, packagesService.list(url.searchParams, options.now?.()), 'no-store')
+        return
+      }
+      if (req.method === 'POST') {
+        const body = await readStrictJsonBody(req, Math.min(config.maxJsonBytes, MAX_ECOSYSTEM_BODY_BYTES))
+        const view = await packagesService.publish(body, options.now?.())
+        sendJson(res, 201, view)
+        return
+      }
+    }
+    const pkgHistoryMatch = /^\/api\/v1\/packages\/([^/]+)\/history$/.exec(pathname)
+    if (req.method === 'GET' && pkgHistoryMatch) {
+      sendJson(
+        res,
+        200,
+        packagesService.history(decodeSegment(pkgHistoryMatch[1]!), url.searchParams, options.now?.()),
+        'no-store',
+      )
+      return
+    }
+    const pkgSingleMatch = /^\/api\/v1\/packages\/([^/]+)$/.exec(pathname)
+    if (req.method === 'GET' && pkgSingleMatch) {
+      const pkgId = decodeSegment(pkgSingleMatch[1]!)
+      const view = packagesService.get(pkgId, options.now?.())
+      if (!view) throw new HttpError(404, 'Package not found.')
+      sendJson(res, 200, view, 'no-store')
+      return
+    }
+
+    // Signed Public Venue Prompts (`xpscapes-prompt@1`, strictly visibility === 'venue')
+    if (pathname === '/api/v1/prompts') {
+      if (req.method === 'GET') {
+        sendJson(res, 200, promptsService.list(url.searchParams), 'no-store')
+        return
+      }
+      if (req.method === 'POST') {
+        const body = await readStrictJsonBody(req, Math.min(config.maxJsonBytes, MAX_ECOSYSTEM_BODY_BYTES))
+        const stored = await promptsService.publish(body, options.now?.())
+        sendJson(res, 201, stored)
+        return
+      }
+    }
+    const promptSingleMatch = /^\/api\/v1\/prompts\/([^/]+)$/.exec(pathname)
+    if (req.method === 'GET' && promptSingleMatch) {
+      const promptId = decodeSegment(promptSingleMatch[1]!)
+      const stored = promptsService.get(promptId)
+      if (!stored) throw new HttpError(404, 'Prompt not found.')
+      sendJson(res, 200, stored, 'no-store')
+      return
+    }
+
     if (req.method === 'GET' && pathname === '/api/v1/metrics') {
       const repos = reposService.list()
       let releaseCount = 0
@@ -385,6 +466,8 @@ export async function startNode(
           expressions: expressionsService.list().length,
           vaultObjects: vaultRepo.count(),
           venues: venuesService.list().length,
+          packages: packagesService.count(options.now?.()),
+          prompts: promptsService.count(),
         },
         requests: { ...stats },
       })
