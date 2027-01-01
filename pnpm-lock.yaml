@@ -34,6 +34,21 @@ importers:
         specifier: ^5.0.5
         version: 5.1.2(@types/node@25.9.13)(vite@8.4.3(@types/node@25.9.13))
 
+  apps/desktop:
+    dependencies:
+      '@xpscapes/node':
+        specifier: workspace:*
+        version: link:../node
+      '@xpscapes/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      '@xpscapes/scape-core':
+        specifier: workspace:*
+        version: link:../../packages/scape-core
+      '@xpscapes/vault':
+        specifier: workspace:*
+        version: link:../vault
+
   apps/node:
     dependencies:
       '@xpscapes/protocol':
@@ -138,6 +153,15 @@ importers:
       '@xpscapes/protocol':
         specifier: workspace:*
         version: link:../protocol
+
+  packages/viewer:
+    dependencies:
+      '@xpscapes/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      '@xpscapes/scape-core':
+        specifier: workspace:*
+        version: link:../scape-core
 
   tooling/cli:
     dependencies:

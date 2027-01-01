@@ -8,6 +8,7 @@ export default defineConfig({
       'apps/player/src/**/*.test.ts',
       'apps/node/src/**/*.test.ts',
       'apps/vault/src/**/*.test.ts',
+      'apps/desktop/src/**/*.test.ts',
       'tooling/cli/**/*.test.ts',
     ],
   },

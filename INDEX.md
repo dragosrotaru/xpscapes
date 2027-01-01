@@ -7,6 +7,7 @@ User-facing apps and deployable services.
 - [apps/site](apps/site/README.md) — public website on Vercel (`xpscapes.com`): manifesto, playable demo Scape, embedded viewer, CLI downloads, node explorer
 - [apps/player](apps/player/README.md) — live music and visuals studio, TV output, phone remote, and standalone single-file `.scape` viewer
 - [apps/vault](apps/vault/README.md) — local-first identity, social discovery, inbox, and hybrid post-quantum vault daemon (`127.0.0.1:4191`) with Web UI and Tauri desktop shell
+- [apps/desktop](apps/desktop/README.md) (`@xpscapes/desktop`) — unified XP Scapes desktop app (`127.0.0.1:4190`) composing Explore, Studio, Vault, a 1-click built-in Local Node (`@xpscapes/node`), and side-by-side TypeScript vs Rust benchmarking
 - [apps/node](apps/node/README.md) — self-hostable multi-user accountless Git host, dumb-HTTP static mirror, `.scape` publisher, shared-expression store, and ciphertext-only vault store (`xpscapes-node@1`)
   - [Adversarial network simulations](apps/node/tools/simulations/) — deterministic Node ESM stress tests (`discovery-sybil.mjs`, `network-resilience.mjs`, `upgrade-rollout.mjs`) and `node --test` regression suite (`simulations.test.mjs`)
   - [Weird machines & differential fuzzing suite](apps/node/tools/fuzz/) — deterministic zero-dependency fuzzing harnesses (`csexp`, `sshsig`, `scape-container`, `pal-differential`, `action-monitor`, `media-codecs`), CLI runner (`run-fuzz.mjs`), and `node --test` suite (`fuzz.test.mjs`) ([guide](docs/weird-machines-fuzzing.md))
@@ -20,6 +21,18 @@ Shared pnpm workspace packages. Each package organizes code into `src/modules/<f
   - [Lean 4 formal verification suite](packages/protocol/formal/XpScapes.lean) — zero-dependency Lean 4 (`v4.23.0`) mechanized safety proofs for checkpoints, key logs, policy handovers, and scoped delegation ([guide](docs/formal-verification.md))
 - [packages/scape-core](packages/scape-core/package.json) (`@xpscapes/scape-core`) — Pal Lisp parser/evaluator/runtime, Scape header/content/inventory model, `.scape` archive packaging, `borrow()` shared-expression reuse, grammar, conformance suites, and environment `doctor`
 - [packages/plugins](packages/plugins/README.md) (`@xpscapes/plugins`) — built-in WGSL visual layers (`rings`, `visuals`) and audio synthesis voices (`synthesis`)
+- [packages/viewer](packages/viewer/README.md) (`@xpscapes/viewer`) — embeddable verified `.scape` playback SDK (`<xpscapes-viewer>` Web Component, `mountScapeViewer`, `loadVerifiedScape`) for any website or app
+
+## `crates/`
+
+Zero-dependency pure-Rust Cargo workspace mirroring all five functional pillars plus the `xpscapes-rs` CLI:
+
+- [crates/xpscapes-protocol](crates/xpscapes-protocol/README.md) — pure-Rust `csexp1`, SSHSIG/ML-DSA/SLH-DSA/FIDO2 attestation, KeyLog, release policy, `tree1:`, Curated Venues (`xpscapes-venue@1`), and PQ vault envelope headers
+- [crates/xpscapes-core](crates/xpscapes-core/README.md) — Pal Lisp v2 parser/evaluator, Scape header inspector, and bit-exact `XPSCAPE1` `.scape` archive codec
+- [crates/xpscapes-viewer](crates/xpscapes-viewer/README.md) — read-only Scape playback runtime (`RenderBackend`/`AudioBackend` traits + deterministic headless renderer & benchmark telemetry)
+- [crates/xpscapes-vault](crates/xpscapes-vault/README.md) — local-first identity keylog verifier, contacts, venue subscriptions, and private/shared `.scape` index
+- [crates/xpscapes-node](crates/xpscapes-node/README.md) — standalone or embeddable pure-Rust `xpscapes-node@1` HTTP/1.1 server (identities, Curated Venues, authenticated ciphertext CAS)
+- [crates/xpscapes-cli](crates/xpscapes-cli/README.md) (`xpscapes-rs`) — Rust CLI for `verify`, `inspect`, `pack`, `bench`, `vault status`, and `node start`
 
 ## `tooling/`
 

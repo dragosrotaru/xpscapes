@@ -170,10 +170,10 @@ To validate the entire Curated Venues protocol end-to-end on real infrastructure
 
 | Ticket | Scope | Status |
 |---|---|---|
-| `TASK-1159` | **Scape Migration & Normalization** — migrate the 18 legacy GitHub `origin/scape/*` branches onto Ulysses & Odysseus and normalize them to the 5-layer Pal v2 + Stdlib v2 architecture. | Planned |
-| `TASK-1160` | **Unified Distribution × Functionality Matrix & Dual TS/Rust Packages** — decompose into clean `@xpscapes/*` (npm) and `xpscapes-*` (Cargo) pillars, unify Vault + Studio + Local Node into one app (TS & Rust tracks), and align `xpscapes.com` + CLI. | Planned |
+| `TASK-1159` | **Scape Migration & Normalization** — migrate the approved legacy GitHub `origin/scape/*` branches onto Ulysses & Odysseus and normalize them to the 5-layer Pal v2 + Stdlib v2 architecture. | Done |
+| `TASK-1160` | **Unified Distribution × Functionality Matrix & Dual TS/Rust Packages** — decompose into clean `@xpscapes/*` (npm) and `xpscapes-*` (Cargo) pillars, unify Vault + Studio + Local Node into one app (TS & Rust tracks), and align `xpscapes.com` + CLI. | Done |
 | `TASK-1161` | **Unified Ecosystem Libraries, `xpscapes-pkg@1` Manifest, Official/3P Registry, Skills & Shareable Prompts** — lock the manifest spec, registry publishing over nodes, open-content attribution pipeline, artist/hardware skills, and Prompt posts with "Try". | Planned |
-| `TASK-1162` | **First Live Curated Venue** — stand up and verify a live Curated Venue end-to-end on Ulysses, Odysseus, Vault, and `xpscapes.com`. | Planned |
+| `TASK-1162` | **First Live Curated Venue** — stand up and verify a live Curated Venue end-to-end on Ulysses, Odysseus, Vault, and `xpscapes.com`. | Done |
 | `TASK-1145` | **Gear Library** — re-scoped as hardware setup `skill` packages under `xpscapes-pkg@1`. | Deferred until `TASK-1161` |
 | `TASK-1148` | **Native Desktop Hardware Host (Rust CoreAudio/CoreMIDI/wgpu)** — feeds directly into the Rust edition of the Unified App (`TASK-1160`). | Planned |
 | `TASK-1149` | **Migrate `odysseus` to independent GCP VM** — geographic/infrastructure diversity for the two official seed nodes. | Planned |
