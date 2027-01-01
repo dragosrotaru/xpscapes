@@ -35,7 +35,10 @@
     "./people/venue-pages": "./src/modules/people/_services/venue-pages.ts",
     "./people/venue": "./src/modules/people/_domain/venue.ts",
     "./people/records": "./src/modules/people/_domain/records.ts",
-    "./people/attention": "./src/modules/people/_domain/attention.ts"
+    "./people/attention": "./src/modules/people/_domain/attention.ts",
+    "./pkg": "./src/modules/ecosystem/_domain/pkg.ts",
+    "./lock": "./src/modules/ecosystem/_domain/lock.ts",
+    "./prompt": "./src/modules/ecosystem/_domain/prompt.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

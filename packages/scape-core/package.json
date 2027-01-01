@@ -44,7 +44,9 @@
     "./ai/qa": "./src/modules/ai/_domain/qa-sweep.ts",
     "./ai/prompt": "./src/modules/ai/_domain/prompt-prefix.ts",
     "./ai/helium": "./src/modules/ai/_services/helium-client.ts",
-    "./ai/variants": "./src/modules/ai/_services/variants.ts"
+    "./ai/variants": "./src/modules/ai/_services/variants.ts",
+    "./ecosystem/attribution": "./src/modules/ecosystem/_domain/attribution.ts",
+    "./ecosystem/project": "./src/modules/ecosystem/_services/pkg-project.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit",

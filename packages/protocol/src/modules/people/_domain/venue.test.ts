@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { encodeRecord, type Value } from '../../release/_domain/record.ts'
-import { MAX_VENUE_HISTORY, readVenueBody, venueStatus } from './venue.ts'
+import { MAX_VENUE_HISTORY, readVenueBody, venueItemKind, venueStatus } from './venue.ts'
 
 const now = new Date('2026-12-01T00:00:00.000Z')
 const at = (offset: number) => new Date(now.getTime() + offset).toISOString()
@@ -74,5 +74,47 @@ describe('The shared venue reader', () => {
     expect(() => decode({ items: [item, second] })).toThrow()
     expect(() => decode({ items: [item, item], maxPerAuthor: 2 })).toThrow()
     expect(decode({ items: [item, second], maxPerAuthor: 2 }).items.length).toBe(2)
+  })
+  it('supports optional multi-artifact metadata while preserving legacy scape-only compatibility', () => {
+    const legacy = decode()
+    expect(legacy.items[0]?.kind).toBeUndefined()
+    expect(venueItemKind(legacy.items[0]!)).toBe('scape')
+    expect(Object.hasOwn(legacy.items[0]!, 'kind')).toBe(false)
+    expect(Object.hasOwn(legacy.items[0]!, 'slug')).toBe(false)
+
+    const enriched = decode({
+      items: [
+        {
+          ...item,
+          kind: 'skill',
+          slug: 'tx6-rig',
+          version: '1.0.0',
+          license: 'CC-BY-4.0',
+          tags: ['midi', 'hardware'],
+        },
+      ],
+    })
+    expect(enriched.items[0]).toMatchObject({
+      kind: 'skill',
+      slug: 'tx6-rig',
+      version: '1.0.0',
+      license: 'CC-BY-4.0',
+      tags: ['midi', 'hardware'],
+    })
+    expect(venueItemKind(enriched.items[0]!)).toBe('skill')
+
+    const badMeta: Record<string, Value>[] = [
+      { kind: 'widget' },
+      { slug: 'Bad_Slug' },
+      { version: 'v1.0.0' },
+      { license: 'bad license with spaces' },
+      { tags: ['dup', 'dup'] },
+      { tags: Array.from({ length: 13 }, (_, i) => `t-${i}`) },
+    ]
+    for (const patch of badMeta) {
+      expect(() => decode({ items: [{ ...item, ...patch }] })).toThrow()
+    }
+    // VEN-5 anti-Sybil cap stays enforced on v: 1
+    expect(() => decode({ maxPerAuthor: 4 })).toThrow()
   })
 })

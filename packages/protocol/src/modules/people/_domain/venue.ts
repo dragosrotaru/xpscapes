@@ -1,5 +1,13 @@
 import { decodeRecord } from '../../release/_domain/record.ts'
 import { parseIsoMs } from '../../../lib/iso.ts'
+import {
+  PKG_KINDS,
+  PKG_SLUG_RE,
+  PKG_TAG_RE,
+  SPDX_LICENSE_RE,
+  parseSemver,
+  type PackageKind,
+} from '../../ecosystem/_domain/pkg.ts'
 
 export const VENUE_NAMESPACE = 'xpscapes-venue@1'
 export const VENUE_ID_RE = /^venue1:[0-9a-f]{64}$/
@@ -15,6 +23,8 @@ const PERSON_ID_RE = /^keylog1:[0-9a-f]{64}$/
 const NODE_KEY_RE = /^nodekey1:[0-9a-f]{64}$/
 const STMT_ID_RE = /^stmt1:[0-9a-f]{64}$/
 const MANIFEST_RE = /^sha256:[0-9a-f]{64}$/
+const PKG_KIND_SET: ReadonlySet<string> = new Set(PKG_KINDS)
+export const MAX_VENUE_ITEM_TAGS = 12
 
 export type VenueItem = {
   readonly release: string
@@ -26,6 +36,16 @@ export type VenueItem = {
   readonly topic?: string
   readonly note?: string
   readonly hints?: readonly string[]
+  readonly kind?: PackageKind
+  readonly slug?: string
+  readonly version?: string
+  readonly license?: string
+  readonly tags?: readonly string[]
+}
+
+/** Semantic artifact kind of a venue item; omitted items default to `'scape'` for backwards compatibility. */
+export function venueItemKind(item: Pick<VenueItem, 'kind'>): PackageKind {
+  return item.kind ?? 'scape'
 }
 
 export type VenueRecord = VenueBody & { readonly venue: string }
@@ -72,7 +92,18 @@ function parseVenueItem(raw: unknown): VenueItem {
   }
   const it = raw as Record<string, unknown>
   const required = ['release', 'project', 'branch', 'manifest', 'author']
-  const allowed = new Set([...required, 'title', 'topic', 'note', 'hints'])
+  const allowed = new Set([
+    ...required,
+    'title',
+    'topic',
+    'note',
+    'hints',
+    'kind',
+    'slug',
+    'version',
+    'license',
+    'tags',
+  ])
   for (const k of Object.keys(it)) {
     if (!allowed.has(k)) throw Error(`Unexpected field in venue item: ${k}`)
   }
@@ -129,6 +160,50 @@ function parseVenueItem(raw: unknown): VenueItem {
       hints.push(h)
     }
   }
+  let kind: PackageKind | undefined
+  if (it.kind !== undefined) {
+    if (typeof it.kind !== 'string' || !PKG_KIND_SET.has(it.kind)) {
+      throw Error('venue item.kind must be a valid package kind.')
+    }
+    kind = it.kind as PackageKind
+  }
+  let slug: string | undefined
+  if (it.slug !== undefined) {
+    if (typeof it.slug !== 'string' || !PKG_SLUG_RE.test(it.slug)) {
+      throw Error('venue item.slug must be a valid package slug.')
+    }
+    slug = it.slug
+  }
+  let version: string | undefined
+  if (it.version !== undefined) {
+    if (typeof it.version !== 'string') {
+      throw Error('venue item.version must be a strict SemVer string.')
+    }
+    version = parseSemver(it.version).raw
+  }
+  let license: string | undefined
+  if (it.license !== undefined) {
+    if (typeof it.license !== 'string' || !SPDX_LICENSE_RE.test(it.license)) {
+      throw Error('venue item.license must be a valid SPDX identifier.')
+    }
+    license = it.license
+  }
+  let tags: string[] | undefined
+  if (it.tags !== undefined) {
+    if (!Array.isArray(it.tags) || it.tags.length > MAX_VENUE_ITEM_TAGS) {
+      throw Error(`venue item.tags must contain at most ${MAX_VENUE_ITEM_TAGS} tags.`)
+    }
+    const seenTags = new Set<string>()
+    tags = []
+    for (const tag of it.tags) {
+      if (typeof tag !== 'string' || !PKG_TAG_RE.test(tag)) {
+        throw Error('Each venue item tag must match /^[a-z0-9][a-z0-9-]{0,31}$/.')
+      }
+      if (seenTags.has(tag)) throw Error(`Duplicate venue item tag: ${tag}`)
+      seenTags.add(tag)
+      tags.push(tag)
+    }
+  }
   for (const field of [it.project, it.branch, title, topic, note]) {
     if (field !== undefined && !safeText(field)) throw Error('Venue item text contains control characters.')
   }
@@ -143,6 +218,11 @@ function parseVenueItem(raw: unknown): VenueItem {
     ...(topic !== undefined ? { topic } : {}),
     ...(note !== undefined ? { note } : {}),
     ...(hints !== undefined ? { hints } : {}),
+    ...(kind !== undefined ? { kind } : {}),
+    ...(slug !== undefined ? { slug } : {}),
+    ...(version !== undefined ? { version } : {}),
+    ...(license !== undefined ? { license } : {}),
+    ...(tags !== undefined ? { tags } : {}),
   }
 }
 
