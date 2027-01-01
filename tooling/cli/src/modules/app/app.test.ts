@@ -21,26 +21,26 @@ describe('xpscapes app flags & help', () => {
     const out = t.takeOut()
     expect(out).toContain('xpscapes app [--port <n>]')
     expect(out).toContain('127.0.0.1')
-    expect(out).toContain('4190')
+    expect(out).toContain('4195')
     expect(out).not.toMatch(/\bplayers\b/i)
   })
 
-  it('defaults to loopback 127.0.0.1, port 4190, and open=false', () => {
+  it('defaults to loopback 127.0.0.1, port 4195, and open=false', () => {
     expect(parseAppArgs([], t.env)).toEqual({
       options: { host: DEFAULT_APP_HOST, port: DEFAULT_APP_PORT, open: false },
       json: false,
     })
-    expect(validateAppPort(undefined)).toBe(4190)
+    expect(validateAppPort(undefined)).toBe(4195)
     expect(validateAppPort('0')).toBe(0)
     expect(validateAppPort('65535')).toBe(65535)
   })
 
   it('accepts only strict loopback URLs for openBrowser', () => {
-    expect(isSafeLoopbackAppUrl('http://127.0.0.1:4190')).toBe(true)
-    expect(isSafeLoopbackAppUrl('http://localhost:4190')).toBe(true)
-    expect(isSafeLoopbackAppUrl('http://[::1]:4190')).toBe(true)
-    expect(isSafeLoopbackAppUrl('https://evil.example:4190')).toBe(false)
-    expect(isSafeLoopbackAppUrl('http://127.0.0.1:4190/extra')).toBe(false)
+    expect(isSafeLoopbackAppUrl('http://127.0.0.1:4195')).toBe(true)
+    expect(isSafeLoopbackAppUrl('http://localhost:4195')).toBe(true)
+    expect(isSafeLoopbackAppUrl('http://[::1]:4195')).toBe(true)
+    expect(isSafeLoopbackAppUrl('https://evil.example:4195')).toBe(false)
+    expect(isSafeLoopbackAppUrl('http://127.0.0.1:4195/extra')).toBe(false)
     expect(isSafeLoopbackAppUrl('file:///etc/passwd')).toBe(false)
   })
 

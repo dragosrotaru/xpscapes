@@ -59,7 +59,7 @@ export async function startDesktopApp(options: DesktopAppOptions = {}): Promise<
     throw new Error(`XP Scapes Desktop must bind strictly to loopback (127.0.0.1), refusing host "${requestedHost}".`)
   }
   const bindHost = '127.0.0.1'
-  const port = options.port ?? Number(process.env.XPS_DESKTOP_PORT ?? 4190)
+  const port = options.port ?? Number(process.env.XPS_DESKTOP_PORT ?? 4195)
   if (!Number.isSafeInteger(port) || port < 0 || port > 65_535) {
     throw new Error(`Invalid XPS_DESKTOP_PORT "${port}". Expected 0..65535.`)
   }
