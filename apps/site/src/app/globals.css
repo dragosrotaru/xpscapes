@@ -140,6 +140,7 @@ em {
 .mast nav a {
   padding-block: 1rem;
   color: #d3cfdd;
+  white-space: nowrap;
 }
 .mast nav a:is(:hover, [aria-current]) {
   color: white;

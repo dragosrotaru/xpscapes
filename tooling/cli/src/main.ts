@@ -79,15 +79,62 @@ export const COMMANDS: Readonly<Record<string, Entry>> = {
     summary: 'Add a person whose key log you accept, or show your contacts.',
     load: () => import('./modules/contacts/contact.ts'),
   },
+  node: {
+    summary: 'Start a local XP Scapes node or check the status of any node.',
+    load: () => import('./modules/node/node.ts'),
+  },
+  app: {
+    summary: 'Launch the XP Scapes Unified App (Vault, Studio, and Local Node).',
+    load: () => import('./modules/app/app.ts'),
+  },
 }
+
+export type HelpPillar = {
+  readonly title: string
+  readonly commands: readonly (keyof typeof COMMANDS)[]
+}
+
+/** The 5 functional pillars used to organize `xpscapes --help`. */
+export const HELP_PILLARS: readonly HelpPillar[] = [
+  {
+    title: 'Identity & Vault',
+    commands: ['init', 'rotate', 'recover', 'contact', 'delegate'],
+  },
+  {
+    title: 'Studio & Authoring',
+    commands: ['new', 'dev', 'mcp', 'borrow', 'pack', 'doctor'],
+  },
+  {
+    title: 'Verification',
+    commands: ['verify', 'sign'],
+  },
+  {
+    title: 'Publishing & Sharing',
+    commands: ['publish', 'owners', 'scope'],
+  },
+  {
+    title: 'Local Node & App',
+    commands: ['node', 'app'],
+  },
+]
 
 export function usage(): string {
   const width = Math.max(...Object.keys(COMMANDS).map((name) => name.length))
+  const sections: string[] = []
+  for (const pillar of HELP_PILLARS) {
+    sections.push(`${pillar.title}:`)
+    for (const name of pillar.commands) {
+      const entry = COMMANDS[name]
+      if (entry) sections.push(`  ${name.padEnd(width)}  ${entry.summary}`)
+    }
+    sections.push('')
+  }
   return [
     'xpscapes <command> [options]',
     '',
-    ...Object.entries(COMMANDS).map(([name, { summary }]) => `  ${name.padEnd(width)}  ${summary}`),
+    'Create, verify, publish, and host XP Scapes from your terminal.',
     '',
+    ...sections,
     'Run xpscapes <command> --help for the options of a command.',
     '',
     'Settings of the environment:',

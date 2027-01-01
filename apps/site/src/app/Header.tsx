@@ -9,7 +9,7 @@ const links = [
   ['/sandbox', 'Sandbox'],
   ['/manifesto', 'Manifesto'],
   ['/docs', 'Docs'],
-  ['/tools', 'Tools'],
+  ['/tools', 'Get XP Scapes'],
 ] as const
 
 export function Header() {
@@ -40,11 +40,14 @@ export function Header() {
         XP SCAPES
       </a>
       <nav aria-label="Site" id="primary">
-        {links.map(([url, name]) => (
-          <a key={url} href={url} aria-current={path === url ? 'page' : undefined}>
-            {name}
-          </a>
-        ))}
+        {links.map(([url, name]) => {
+          const current = path === url || (url === '/tools' && path === '/packages')
+          return (
+            <a key={url} href={url} aria-current={current ? 'page' : undefined}>
+              {name}
+            </a>
+          )
+        })}
       </nav>
       <a className="identity-link" href="/identity" aria-current={path === '/identity' ? 'page' : undefined}>
         <Icon name="key" size={18} />

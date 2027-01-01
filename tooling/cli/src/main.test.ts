@@ -2,7 +2,7 @@ import { execFile, spawn } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { fileProblem, start } from './main.ts'
+import { COMMANDS, HELP_PILLARS, fileProblem, start, usage as cliUsage } from './main.ts'
 import { testEnv, type TestEnv } from './testing.ts'
 import { VERSION } from './version.ts'
 
@@ -76,6 +76,35 @@ describe('start', () => {
   it('keeps the message of a fault for another error', async () => {
     expect(await start(['--version'], { ...t.env, io: { ...t.env.io, out: broken } })).toBe(1)
     expect(t.takeErr()).toBe('xpscapes stopped on a fault: broken')
+  })
+})
+
+describe('usage (--help 5-pillar grouping)', () => {
+  it('groups every registered command cleanly across the 5 pillars with no players wording', async () => {
+    expect(await start(['--help'], t.env)).toBe(0)
+    const out = t.takeOut()
+    expect(out).toBe(cliUsage())
+
+    for (const pillar of [
+      'Identity & Vault:',
+      'Studio & Authoring:',
+      'Verification:',
+      'Publishing & Sharing:',
+      'Local Node & App:',
+    ]) {
+      expect(out).toContain(pillar)
+    }
+
+    const listed = HELP_PILLARS.flatMap((pillar) => pillar.commands)
+    expect(new Set(listed).size).toBe(listed.length)
+    expect(listed.toSorted()).toEqual(Object.keys(COMMANDS).toSorted())
+
+    for (const name of Object.keys(COMMANDS)) {
+      expect(out).toContain(`  ${name}`)
+    }
+    expect(out).toContain('node')
+    expect(out).toContain('app')
+    expect(out).not.toMatch(/\bplayers\b/i)
   })
 })
 

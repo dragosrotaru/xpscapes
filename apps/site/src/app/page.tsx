@@ -30,7 +30,7 @@ export default function Home() {
             Learn how Scapes work <Icon name="next" />
           </a>
           <a className="text-link" href="/tools">
-            Take the tools <Icon name="download" />
+            Get XP Scapes <Icon name="download" />
           </a>
         </div>
       </section>
