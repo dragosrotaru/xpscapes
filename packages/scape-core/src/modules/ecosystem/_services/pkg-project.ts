@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { constants } from 'node:fs'
+import { constants, type BigIntStats } from 'node:fs'
 import { lstat, open, opendir, readlink, realpath, rename, unlink } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { compareUtf8 } from '@xpscapes/protocol/canonical'
@@ -14,6 +14,8 @@ import {
 export const PKG_MANIFEST_FILENAME = 'xpscapes.pkg.json'
 export const LOCKFILE_FILENAME = 'xpscapes.lock.json'
 export const MAX_PKG_DIR_FILES = 4096
+export const MAX_PKG_DIR_ENTRIES = 8192
+export const MAX_PKG_DIR_DEPTH = 32
 export const MAX_PKG_DIR_BYTES = 128 * 1024 * 1024
 export const MAX_SKILL_DOC_BYTES = 256 * 1024
 
@@ -29,35 +31,47 @@ export type PackageDirectoryValidation = {
 
 export type ValidatePackageDirectoryOptions = {
   readonly maxFiles?: number
+  readonly maxEntries?: number
+  readonly maxDepth?: number
   readonly maxBytes?: number
 }
 
+function stripTrailingSeparators(dir: string): string {
+  if (dir.length <= 1) return dir
+  const trimmed = dir.replace(/[/\\]+$/, '')
+  return trimmed.length === 0 ? '/' : trimmed
+}
+
+function assertPositiveBudget(value: number, name: string): number {
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw Error(`${name} must be a positive safe integer.`)
+  }
+  return value
+}
+
 async function resolveVerifiedDirectory(dir: string): Promise<string> {
-  const dirStat = await lstat(dir)
+  const normalized = stripTrailingSeparators(dir)
+  const dirStat = await lstat(normalized)
   if (dirStat.isSymbolicLink()) {
     throw Error('Refusing symlinked package directory.')
   }
   if (!dirStat.isDirectory()) {
     throw Error('Path is not a directory.')
   }
-  return realpath(dir)
+  return realpath(normalized)
 }
 
 function isWithinRoot(root: string, candidate: string): boolean {
   const rel = relative(root, candidate)
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
+  return rel === '' || (rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel))
 }
 
-/**
- * Strictly opens and reads a single regular, non-symlink file inside `root`,
- * enforcing `O_RDONLY | O_NOFOLLOW | O_NONBLOCK`, regular file check, and byte ceiling.
- */
-async function readBoundedRegularFile(root: string, relativePath: string, maxBytes: number): Promise<Uint8Array> {
+async function resolveVerifiedRelativeFilePath(root: string, relativePath: string): Promise<string> {
   const parts = relativePath.split('/')
   let current = root
   for (let i = 0; i < parts.length; i++) {
     const part = parts[i]!
-    if (!part || part === '.' || part === '..' || part.includes('\\')) {
+    if (!part || part === '.' || part === '..' || part === '.git' || part.includes('\\')) {
       throw Error(`Invalid relative file path: ${relativePath}`)
     }
     current = join(current, part)
@@ -68,6 +82,64 @@ async function readBoundedRegularFile(root: string, relativePath: string, maxByt
       }
     }
   }
+  return current
+}
+
+async function verifyParentAndInode(
+  root: string,
+  current: string,
+  expected: BigIntStats,
+  label: string,
+): Promise<void> {
+  const realParent = await realpath(dirname(current))
+  if (!isWithinRoot(root, realParent)) {
+    throw Error(`Ancestor directory escaped package root for: ${label}`)
+  }
+  const pathStat = await lstat(current, { bigint: true })
+  if (
+    pathStat.isSymbolicLink() ||
+    !pathStat.isFile() ||
+    pathStat.dev !== expected.dev ||
+    pathStat.ino !== expected.ino
+  ) {
+    throw Error(`File ${label} changed or became a symlink while being accessed.`)
+  }
+}
+
+/**
+ * Stat-only verification for regular non-symlink entrypoints without loading file contents into RAM.
+ */
+async function verifyRegularFileStat(root: string, relativePath: string, maxBytes: number): Promise<void> {
+  const current = await resolveVerifiedRelativeFilePath(root, relativePath)
+  let handle
+  try {
+    handle = await open(current, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ELOOP') throw Error(`Refusing symlink file: ${relativePath}`, { cause: error })
+    throw error
+  }
+  try {
+    const st = await handle.stat({ bigint: true })
+    if (!st.isFile()) {
+      throw Error(`Refusing non-regular file: ${relativePath}`)
+    }
+    if (st.size > BigInt(maxBytes)) {
+      throw Error(`File ${relativePath} exceeds ${maxBytes} bytes.`)
+    }
+    await verifyParentAndInode(root, current, st, relativePath)
+  } finally {
+    await handle.close()
+  }
+}
+
+/**
+ * Strictly opens and reads a single regular, non-symlink file inside `root`,
+ * enforcing `O_RDONLY | O_NOFOLLOW | O_NONBLOCK`, regular file check, byte ceiling,
+ * mtime/ctime/inode stability, and ancestor containment.
+ */
+async function readBoundedRegularFile(root: string, relativePath: string, maxBytes: number): Promise<Uint8Array> {
+  const current = await resolveVerifiedRelativeFilePath(root, relativePath)
 
   let handle
   try {
@@ -99,9 +171,17 @@ async function readBoundedRegularFile(root: string, relativePath: string, maxByt
       chunks.push(Uint8Array.from(buf.subarray(0, bytesRead)))
     }
     const second = await handle.stat({ bigint: true })
-    if (second.dev !== first.dev || second.ino !== first.ino || second.size !== BigInt(total)) {
+    if (
+      second.dev !== first.dev ||
+      second.ino !== first.ino ||
+      second.size !== first.size ||
+      second.size !== BigInt(total) ||
+      second.mtimeNs !== first.mtimeNs ||
+      second.ctimeNs !== first.ctimeNs
+    ) {
       throw Error(`File ${relativePath} changed while being read.`)
     }
+    await verifyParentAndInode(root, current, first, relativePath)
     const out = new Uint8Array(total)
     let offset = 0
     for (const chunk of chunks) {
@@ -205,10 +285,14 @@ export async function validatePackageDirectory(
   dir: string,
   options?: ValidatePackageDirectoryOptions,
 ): Promise<PackageDirectoryValidation> {
-  const maxFiles = options?.maxFiles ?? MAX_PKG_DIR_FILES
-  const maxBytes = options?.maxBytes ?? MAX_PKG_DIR_BYTES
+  const maxFiles = assertPositiveBudget(options?.maxFiles ?? MAX_PKG_DIR_FILES, 'maxFiles')
+  const maxEntries = assertPositiveBudget(options?.maxEntries ?? MAX_PKG_DIR_ENTRIES, 'maxEntries')
+  const maxDepth = assertPositiveBudget(options?.maxDepth ?? MAX_PKG_DIR_DEPTH, 'maxDepth')
+  const maxBytes = assertPositiveBudget(options?.maxBytes ?? MAX_PKG_DIR_BYTES, 'maxBytes')
+
   const errors: string[] = []
   const files: string[] = []
+  let totalEntries = 0
   let totalBytes = 0
   let manifest: PackageManifest | undefined
 
@@ -231,20 +315,41 @@ export async function validatePackageDirectory(
   }
 
   let limitExceeded = false
-  async function walk(currentDir: string, depth: number): Promise<void> {
+  async function walk(currentDir: string, depth: number, before: BigIntStats): Promise<void> {
     if (limitExceeded) return
+    if (depth > maxDepth) {
+      errors.push(`Package directory exceeds maximum nesting depth (${maxDepth}).`)
+      limitExceeded = true
+      return
+    }
     const stream = await opendir(currentDir)
     const names: string[] = []
     for await (const entry of stream) {
+      totalEntries++
+      if (totalEntries > maxEntries) {
+        errors.push(`Package directory exceeds maximum entry count (${maxEntries}).`)
+        limitExceeded = true
+        break
+      }
       names.push(entry.name)
     }
+    if (limitExceeded) return
+
+    const after = await lstat(currentDir, { bigint: true })
+    if (!after.isDirectory() || after.isSymbolicLink() || after.dev !== before.dev || after.ino !== before.ino) {
+      const relDir = relative(root, currentDir).split(sep).join('/') || '.'
+      errors.push(`Directory changed while being walked: ${relDir}`)
+      limitExceeded = true
+      return
+    }
+
     names.sort(compareUtf8)
 
     for (const name of names) {
       if (limitExceeded) return
       const fullPath = join(currentDir, name)
       const relPath = relative(root, fullPath).split(sep).join('/')
-      const st = await lstat(fullPath)
+      const st = await lstat(fullPath, { bigint: true })
 
       if (depth === 0 && name === '.git' && st.isDirectory() && !st.isSymbolicLink()) {
         continue
@@ -258,7 +363,7 @@ export async function validatePackageDirectory(
       }
 
       if (st.isDirectory()) {
-        await walk(fullPath, depth + 1)
+        await walk(fullPath, depth + 1, st)
         continue
       }
 
@@ -272,7 +377,7 @@ export async function validatePackageDirectory(
         limitExceeded = true
         return
       }
-      totalBytes += st.size
+      totalBytes += Number(st.size)
       if (totalBytes > maxBytes) {
         errors.push(`Package directory exceeds maximum total size (${maxBytes} bytes).`)
         limitExceeded = true
@@ -283,16 +388,23 @@ export async function validatePackageDirectory(
   }
 
   try {
-    await walk(root, 0)
+    const topStat = await lstat(root, { bigint: true })
+    await walk(root, 0, topStat)
   } catch (error) {
     errors.push(`Directory walk failed: ${error instanceof Error ? error.message : String(error)}`)
   }
 
+  const filesSet = new Set(files)
+
   if (manifest) {
     if (manifest.entrypoints) {
       for (const [key, epPath] of Object.entries(manifest.entrypoints)) {
+        if (!filesSet.has(epPath)) {
+          errors.push(`Entrypoint "${key}" (${epPath}) is missing from validated package files.`)
+          continue
+        }
         try {
-          await readBoundedRegularFile(root, epPath, maxBytes)
+          await verifyRegularFileStat(root, epPath, maxBytes)
         } catch (error) {
           errors.push(
             `Entrypoint "${key}" (${epPath}) is missing or invalid: ${error instanceof Error ? error.message : String(error)}`,

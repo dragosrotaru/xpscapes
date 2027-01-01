@@ -84,6 +84,20 @@ describe('Cryptographic lockfile (xpscapes-lock@1)', () => {
     const serA = serializeLockfile(lockA)
     const serB = serializeLockfile(lockB)
     expect(serA).toBe(serB)
+
+    // nodeHints sorting determinism
+    const node2 = 'nodekey1:' + '9'.repeat(64)
+    const lockH1 = readLockfile({
+      format: LOCK_FORMAT,
+      channels: { xpscapes: { venue: VENUE_1, nodeHints: [node2, NODE_1] } },
+      packages: [],
+    })
+    const lockH2 = readLockfile({
+      format: LOCK_FORMAT,
+      channels: { xpscapes: { venue: VENUE_1, nodeHints: [NODE_1, node2] } },
+      packages: [],
+    })
+    expect(serializeLockfile(lockH1)).toBe(serializeLockfile(lockH2))
     expect(readLockfileBytes(new TextEncoder().encode(serA))).toEqual({
       format: LOCK_FORMAT,
       channels: {
@@ -124,6 +138,21 @@ describe('Cryptographic lockfile (xpscapes-lock@1)', () => {
     ).toThrow()
     // Duplicate refs
     expect(() => makeLock([makeEntry(), makeEntry({ release: REL_2 })])).toThrow()
+    // attribution.person spoofing mismatch against entry.author
+    expect(() => makeLock([makeEntry({ attribution: { author: 'Spoofed', person: AUTHOR_B } })])).toThrow(
+      /attribution\.person/,
+    )
+    // Conflicting digests across distinct ref spellings for same (author, name, version)
+    expect(() =>
+      makeLock([
+        makeEntry({ ref: '@xpscapes/acid-bassline', manifest: MANIFEST_1 }),
+        makeEntry({
+          ref: `${AUTHOR_A}/acid-bassline`,
+          channel: undefined,
+          manifest: MANIFEST_2,
+        }),
+      ]),
+    ).toThrow(/Conflicting digests/)
     // Unknown top-level field
     expect(() => readLockfile({ format: LOCK_FORMAT, channels: {}, packages: [], extra: true })).toThrow()
     // Oversize file
@@ -224,5 +253,29 @@ describe('planLockUpdate & applyLockUpdatePlan security invariants', () => {
     const kindSwap = planLockUpdate(lock, [makeEntry({ kind: 'plugin', version: '1.2.4', release: REL_2 })])
     expect(kindSwap.hasBlocked).toBe(true)
     expect(kindSwap.actions[0]).toMatchObject({ status: 'blocked', reason: 'kind-mismatch' })
+
+    // Range violation on ADD candidate (P1-1)
+    const addOutOfRange = planLockUpdate(
+      lock,
+      [makeEntry({ ref: '@xpscapes/new-voice', name: 'new-voice', version: '2.0.0', release: REL_2 })],
+      { ranges: { '@xpscapes/new-voice': '^1.0.0' } },
+    )
+    expect(addOutOfRange.hasBlocked).toBe(true)
+    expect(addOutOfRange.actions[0]).toMatchObject({ status: 'blocked', reason: 'range-mismatch' })
+
+    // Stale plan TOCTOU rejection in applyLockUpdatePlan (P1-2)
+    const patchPlan = planLockUpdate(lock, [makeEntry({ version: '1.2.4', release: REL_2 })])
+    const mutatedLock = makeLock([makeEntry({ version: '1.2.4', release: REL_3 })])
+    expect(() => applyLockUpdatePlan(mutatedLock, patchPlan)).toThrow(/Stale lock update plan/)
+
+    // Forged plan with hasBlocked: false still rejected per-action (P1-2)
+    expect(() => applyLockUpdatePlan(lock, { ...down, hasBlocked: false })).toThrow(/blocked/)
+
+    // Duplicate add against already-existing lock entry rejected (P1-2)
+    const addPlan = planLockUpdate(makeLock([]), [makeEntry()])
+    expect(() => applyLockUpdatePlan(lock, addPlan)).toThrow(/already exists/)
+
+    // Malformed candidate validated before sorting (P2)
+    expect(() => planLockUpdate(lock, [{ ref: 123 } as unknown as LockEntry])).toThrow()
   })
 })

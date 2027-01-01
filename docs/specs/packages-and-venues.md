@@ -35,17 +35,17 @@ Export: `@xpscapes/protocol/pkg` (`xpscapes.pkg.json`, maximum size 64 KiB).
 
 Required fields:
 
-| Field         | Rule                                                                                                                        |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `format`      | Exact string `'xpscapes-pkg@1'`                                                                                             |
-| `name`        | Portable slug (`PKG_SLUG_RE`)                                                                                               |
-| `kind`        | One of `scape`, `plugin`, `expression`, `content`, `skill`, `prompt`                                                        |
-| `version`     | Strict SemVer (`major.minor.patch` with optional `-prerelease`, no leading zeroes on numeric parts)                         |
-| `title`       | Safe single-line NFC text, 1..120 characters                                                                                |
-| `description` | Safe single-line NFC text, 0..512 characters                                                                                |
-| `runtime`     | One of `pal`, `ts`, `rust`, `wasm`, `markdown`, `data`                                                                      |
-| `license`     | Strict SPDX identifier (`/^[A-Za-z0-9][A-Za-z0-9.+-]{1,63}$/`); `isOpenSpdxLicense()` identifies the standard open licenses |
-| `attribution` | `{ author, person?, sources? }` with optional `keylog1:` ID and up to 32 external sources                                   |
+| Field         | Rule                                                                                                                                                                                                                          |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `format`      | Exact string `'xpscapes-pkg@1'`                                                                                                                                                                                               |
+| `name`        | Portable slug (`PKG_SLUG_RE`)                                                                                                                                                                                                 |
+| `kind`        | One of `scape`, `plugin`, `expression`, `content`, `skill`, `prompt`                                                                                                                                                          |
+| `version`     | Strict SemVer (`major.minor.patch` with optional `-prerelease`, no leading zeroes on numeric parts)                                                                                                                           |
+| `title`       | Safe single-line NFC text, 1..120 characters                                                                                                                                                                                  |
+| `description` | Safe single-line NFC text, 0..512 characters                                                                                                                                                                                  |
+| `runtime`     | One of `pal`, `ts`, `rust`, `wasm`, `markdown`, `data`                                                                                                                                                                        |
+| `license`     | Strict SPDX identifier (`/^[A-Za-z0-9][A-Za-z0-9.+-]{1,63}$/`); `isOpenSpdxLicense()` identifies the standard open licenses                                                                                                   |
+| `attribution` | `{ author, person?, sources? }` with optional `keylog1:` ID (must match record/lock `author` when set) and up to 32 external sources (each source `license` is a valid SPDX ID, `'public-domain'`, or `'external-reference'`) |
 
 Optional fields:
 
@@ -53,14 +53,15 @@ Optional fields:
 - `capabilities`: up to 32 unique versioned capability IDs (for example `voice/rings@1`)
 - `references`: up to 32 generalized references (see Section 3)
 - `dependencies`: up to 64 map entries (`parsePackageRef` key -> strict SemVer range value: exact `1.2.3`, caret `^1.2.3`, tilde `~1.2.3`, or `*`)
-- `entrypoints`: up to 16 relative forward-slash paths inside the package directory (no leading `/`, no `\`, no `.` or `..` segments)
+- `entrypoints`: up to 16 relative forward-slash paths inside the package directory (no leading `/`, no `\`, no `.`, `..`, or `.git` segments)
 - `requires`: `{ scapeCore?: <semver-range> }`
 
-Unknown fields are strictly rejected. Package manifests NEVER allow `scripts`, `postinstall`, or arbitrary lifecycle commands.
+Unknown fields are strictly rejected. Package manifests NEVER allow `scripts`, `postinstall`, or arbitrary lifecycle commands. Single-line text fields forbid leading or trailing whitespace so canonical `csexp1` records always round-trip byte-for-byte.
 
 ### Signed Package Statement (`xpscapes-pkg@1`)
 
 - Namespace: `xpscapes-pkg@1`
+- Limits: `MAX_PKG_RECORD_BYTES` = 128 KiB checked before decode; `MAX_PKG_CLOCK_SKEW_MS` = 15 minutes
 - Genesis ID: `pkg1:` + `domainSha256('xpscapes:pkg1', genesisRecordBytes)` where `sequence: 0`, `package: null`, `previous: null`
 - Subsequent releases (`sequence > 0`) carry `package: pkg1:<64-hex>` and `previous: stmt1:<64-hex>`
 - Every record commits to `author` (`keylog1:`), `manifest` (`PackageManifest`), `tree` (`tree1:`), optional `archiveDigest` (`sha256:`), `issued` (ISO-8601), and optional `expires` (strictly after `issued`)
@@ -134,4 +135,4 @@ Export: `@xpscapes/scape-core/ecosystem/project`.
 
 - `readPackageManifestFile(dir)` and `readLockfileFromDir(dir)` open files strictly with `O_RDONLY | O_NOFOLLOW | O_NONBLOCK`, verify regular file type before reading, enforce byte ceilings (`64 KiB` / `512 KiB`), and reject symlinks or files that change during read.
 - `writePackageManifestFile(dir, manifest)` and `writeLockfileToDir(dir, lock)` write deterministically through a `0600` temporary file (`O_CREAT | O_EXCL | O_NOFOLLOW`), call `fsync`, and atomically rename into place.
-- `validatePackageDirectory(dir)` checks `xpscapes.pkg.json`, rejects symlinks (including escaping symlinks) and special files, enforces file-count and total-byte caps, verifies every declared entrypoint is a regular non-symlink file inside `dir`, and verifies `skill` packages include a readable non-empty `SKILL.md` (or declared `entrypoints.skill`).
+- `validatePackageDirectory(dir)` checks `xpscapes.pkg.json`, rejects symlinks (including trailing-slash symlinked roots and escaping/internal symlinks) and special files, enforces `MAX_PKG_DIR_DEPTH` (32), `MAX_PKG_DIR_ENTRIES` (8192), `MAX_PKG_DIR_FILES` (4096), and `MAX_PKG_DIR_BYTES` (128 MiB), verifies every declared entrypoint by stat-only regular-file check inside `dir`, and verifies `skill` packages include a readable non-empty `SKILL.md` (or declared `entrypoints.skill`).

@@ -46,7 +46,10 @@ describe('Signed PromptRecord (xpscapes-prompt@1)', () => {
     for (const visibility of PROMPT_VISIBILITIES) {
       const prompt = samplePrompt({ visibility })
       const bytes = encodePromptBody(prompt)
-      expect(readPromptBody(bytes, NOW)).toEqual(prompt)
+      const decoded = readPromptBody(bytes, NOW)
+      expect(decoded).toEqual(prompt)
+      // Strict canonical round-trip byte-for-byte
+      expect(encodePromptBody(decoded)).toEqual(bytes)
     }
 
     const bytes = encodePromptBody(samplePrompt())
@@ -77,6 +80,7 @@ describe('Signed PromptRecord (xpscapes-prompt@1)', () => {
     expect(() => encodePromptBody(samplePrompt({ text: 'nul\u0000byte' }))).toThrow()
     expect(() => encodePromptBody(samplePrompt({ text: 'bidi\u202eoverride' }))).toThrow()
     expect(() => encodePromptBody(samplePrompt({ title: 'bad\ntitle' }))).toThrow()
+    expect(() => encodePromptBody(samplePrompt({ title: ' padded ' }))).toThrow()
     expect(() => encodePromptBody(samplePrompt({ skills: ['not-a-ref'] }))).toThrow()
     expect(() => encodePromptBody(samplePrompt({ packages: ['@xpscapes/a', '@xpscapes/a'] }))).toThrow()
     expect(() => encodePromptBody(samplePrompt({ tags: ['dup', 'dup'] }))).toThrow()

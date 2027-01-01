@@ -105,10 +105,12 @@ describe('Local package manifest and lockfile I/O', () => {
       writeLockfileToDir(dir, readLockfile({ format: LOCK_FORMAT, channels: {}, packages: [] })),
     ).rejects.toThrow(/symlink/i)
 
-    // Symlinked directory itself refused
+    // Symlinked directory itself refused (including trailing slash bypass!)
     const linkDir = join(outside, 'linked-pkg')
     await symlink(dir, linkDir)
     await expect(readPackageManifestFile(linkDir)).rejects.toThrow(/symlink/i)
+    await expect(readPackageManifestFile(linkDir + '/')).rejects.toThrow(/symlink/i)
+    expect((await validatePackageDirectory(linkDir + '/')).ok).toBe(false)
 
     // Oversized manifest and lockfile refused
     const bigDir = await makeTempDir()
@@ -192,5 +194,21 @@ describe('validatePackageDirectory', () => {
     const tooBig = await validatePackageDirectory(dir, { maxBytes: 10 })
     expect(tooBig.ok).toBe(false)
     expect(tooBig.errors.some((e) => e.includes('maximum total size'))).toBe(true)
+
+    // Depth cap (P0-1)
+    const deep = join(dir, 'a', 'b', 'c')
+    await mkdir(deep, { recursive: true })
+    const tooDeep = await validatePackageDirectory(dir, { maxDepth: 2 })
+    expect(tooDeep.ok).toBe(false)
+    expect(tooDeep.errors.some((e) => e.includes('maximum nesting depth'))).toBe(true)
+
+    // Entry count cap including empty directories (P0-1)
+    const tooManyEntries = await validatePackageDirectory(dir, { maxEntries: 2 })
+    expect(tooManyEntries.ok).toBe(false)
+    expect(tooManyEntries.errors.some((e) => e.includes('maximum entry count'))).toBe(true)
+
+    // Invalid budget options throw (P2)
+    await expect(validatePackageDirectory(dir, { maxFiles: 0 })).rejects.toThrow(/positive safe integer/)
+    await expect(validatePackageDirectory(dir, { maxBytes: -5 })).rejects.toThrow(/positive safe integer/)
   })
 })

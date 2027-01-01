@@ -143,10 +143,13 @@ function addReferences(
     const existing = buckets.get(key)
     if (existing) {
       existing.usedBy.add(scope)
-      if (!existing.reference.publisher && ref.publisher) {
+      if (
+        ref.publisher &&
+        (!existing.reference.publisher || compareUtf8(ref.publisher, existing.reference.publisher) < 0)
+      ) {
         existing.reference = { ...existing.reference, publisher: ref.publisher }
       }
-      if (!existing.reference.notes && ref.notes) {
+      if (ref.notes && (!existing.reference.notes || compareUtf8(ref.notes, existing.reference.notes) < 0)) {
         existing.reference = { ...existing.reference, notes: ref.notes }
       }
       continue
@@ -199,7 +202,8 @@ export function collectAttributions(
     const sortedEntries = [...lockfile.packages].toSorted((a, b) => compareUtf8(a.ref, b.ref))
     for (const entry of sortedEntries) {
       licenseSet.add(entry.license)
-      addCreator(creatorBuckets, entry.attribution, entry.ref, entry.author)
+      // Key lockfile creator strictly on the verified cryptographic entry.author.
+      addCreator(creatorBuckets, { ...entry.attribution, person: entry.author }, entry.ref)
       addSources(sourceBuckets, licenseSet, entry.attribution.sources, entry.ref)
       packageList.push({
         ref: entry.ref,
@@ -243,7 +247,10 @@ export function collectAttributions(
     }))
     .toSorted(
       (a, b) =>
-        compareUtf8(a.label, b.label) || compareUtf8(a.url ?? '', b.url ?? '') || compareUtf8(a.license, b.license),
+        compareUtf8(a.label, b.label) ||
+        compareUtf8(a.author ?? '', b.author ?? '') ||
+        compareUtf8(a.url ?? '', b.url ?? '') ||
+        compareUtf8(a.license, b.license),
     )
 
   const references: CreditedReference[] = [...referenceBuckets.values()]

@@ -56,6 +56,10 @@ function assertObject(raw: unknown, label: string): Record<string, unknown> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw Error(`${label} must be an object.`)
   }
+  const proto = Object.getPrototypeOf(raw)
+  if (proto !== Object.prototype && proto !== null) {
+    throw Error(`${label} must be a plain object.`)
+  }
   return raw as Record<string, unknown>
 }
 
@@ -78,7 +82,10 @@ function readSingleLine(raw: unknown, field: string, maxLen: number): string {
   if (typeof raw !== 'string' || !raw.trim() || raw.length > maxLen || !isSafeSingleLineText(raw)) {
     throw Error(`${field} must be 1..${maxLen} safe characters.`)
   }
-  return raw.trim()
+  if (raw !== raw.trim()) {
+    throw Error(`${field} must not have leading or trailing whitespace.`)
+  }
+  return raw
 }
 
 function readRefList(raw: unknown, field: string, max: number): string[] {

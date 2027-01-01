@@ -94,7 +94,7 @@ export type LockUpdateAction =
       readonly ref: string
       readonly reason: LockUpdateBlockReason
       readonly change?: SemverUpdateKind
-      readonly current: LockEntry
+      readonly current?: LockEntry
       readonly candidate: LockEntry
       readonly message: string
     }
@@ -119,6 +119,10 @@ export type LockUpdateOptions = {
 function assertObject(raw: unknown, label: string): Record<string, unknown> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw Error(`${label} must be an object.`)
+  }
+  const proto = Object.getPrototypeOf(raw)
+  if (proto !== Object.prototype && proto !== null) {
+    throw Error(`${label} must be a plain object.`)
   }
   return raw as Record<string, unknown>
 }
@@ -149,12 +153,13 @@ function readLockChannel(raw: unknown, alias: string): LockChannel {
     if (
       typeof obj.label !== 'string' ||
       !obj.label.trim() ||
+      obj.label !== obj.label.trim() ||
       obj.label.length > 120 ||
       !isSafeSingleLineText(obj.label)
     ) {
-      throw Error(`lock channel "${alias}".label must be 1..120 safe characters.`)
+      throw Error(`lock channel "${alias}".label must be 1..120 safe characters without leading/trailing whitespace.`)
     }
-    label = obj.label.trim()
+    label = obj.label
   }
   let nodeHints: string[] | undefined
   if (obj.nodeHints !== undefined) {
@@ -213,6 +218,11 @@ export function readLockEntry(raw: unknown, channels?: Readonly<Record<string, L
     throw Error('lock entry.license must be a valid SPDX identifier.')
   }
   const attribution = readPackageAttribution(obj.attribution)
+  if (attribution.person !== undefined && attribution.person !== obj.author) {
+    throw Error(
+      'lock entry.attribution.person must match lock entry.author when set (use attribution.sources for third-party credits).',
+    )
+  }
 
   let venue: string | undefined
   if (obj.venue !== undefined) {
@@ -301,6 +311,7 @@ export function readLockfile(raw: unknown): Lockfile {
     throw Error(`lockfile.packages must be an array of at most ${MAX_LOCK_ENTRIES} entries.`)
   }
   const seenRefs = new Set<string>()
+  const digestByIdentity = new Map<string, string>()
   const packages: LockEntry[] = []
   for (const rawEntry of obj.packages) {
     const entry = readLockEntry(rawEntry, channels)
@@ -308,6 +319,13 @@ export function readLockfile(raw: unknown): Lockfile {
       throw Error(`Duplicate package ref in lockfile.packages: ${entry.ref}`)
     }
     seenRefs.add(entry.ref)
+    const identityKey = `${entry.author}\0${entry.name}\0${entry.version}`
+    const digestTuple = `${entry.release}\0${entry.tree}\0${entry.manifest}`
+    const prevTuple = digestByIdentity.get(identityKey)
+    if (prevTuple !== undefined && prevTuple !== digestTuple) {
+      throw Error(`Conflicting digests in lockfile.packages for (${entry.author}, ${entry.name}, ${entry.version}).`)
+    }
+    digestByIdentity.set(identityKey, digestTuple)
     packages.push(entry)
   }
 
@@ -335,7 +353,12 @@ export function serializeLockfile(lock: Lockfile): string {
   const valid = readLockfile(lock)
   const sortedChannels: Record<string, LockChannel> = {}
   for (const key of Object.keys(valid.channels).toSorted(compareUtf8)) {
-    sortedChannels[key] = valid.channels[key]!
+    const ch = valid.channels[key]!
+    sortedChannels[key] = {
+      venue: ch.venue,
+      ...(ch.label !== undefined ? { label: ch.label } : {}),
+      ...(ch.nodeHints !== undefined ? { nodeHints: [...ch.nodeHints].toSorted(compareUtf8) } : {}),
+    }
   }
   const sortedPackages = [...valid.packages].toSorted((a, b) => compareUtf8(a.ref, b.ref))
   return (
@@ -382,8 +405,12 @@ export function planLockUpdate(
   const currentByRef = new Map<string, LockEntry>()
   for (const entry of validLock.packages) currentByRef.set(entry.ref, entry)
 
+  const validatedCandidates = candidates.map((rawCandidate) => ({
+    candidate: stripCandidateToEntry(rawCandidate, validLock.channels),
+    handover: rawCandidate.handover,
+  }))
   const seenCandidates = new Set<string>()
-  const sortedCandidates = [...candidates].toSorted((a, b) => compareUtf8(a.ref, b.ref))
+  const sortedCandidates = validatedCandidates.toSorted((a, b) => compareUtf8(a.candidate.ref, b.candidate.ref))
   const actions: LockUpdateAction[] = []
 
   let add = 0
@@ -393,15 +420,30 @@ export function planLockUpdate(
   let major = 0
   let blocked = 0
 
-  for (const rawCandidate of sortedCandidates) {
-    const candidate = stripCandidateToEntry(rawCandidate, validLock.channels)
+  for (const { candidate, handover } of sortedCandidates) {
     if (seenCandidates.has(candidate.ref)) {
       throw Error(`Duplicate update candidate for ref: ${candidate.ref}`)
     }
     seenCandidates.add(candidate.ref)
 
+    const declaredRange =
+      options?.ranges !== undefined && Object.hasOwn(options.ranges, candidate.ref)
+        ? options.ranges[candidate.ref]
+        : undefined
+
     const current = currentByRef.get(candidate.ref)
     if (!current) {
+      if (declaredRange !== undefined && !satisfiesSemverRange(candidate.version, declaredRange)) {
+        blocked++
+        actions.push({
+          status: 'blocked',
+          ref: candidate.ref,
+          reason: 'range-mismatch',
+          candidate,
+          message: `Version ${candidate.version} does not satisfy declared range "${declaredRange}".`,
+        })
+        continue
+      }
       add++
       actions.push({ status: 'add', ref: candidate.ref, candidate })
       continue
@@ -410,7 +452,7 @@ export function planLockUpdate(
     // 1. KeyLog / author continuity check (refuse silent author key swap!).
     let handoverRotation: string | undefined
     if (candidate.author !== current.author) {
-      if (!hasValidHandover(rawCandidate.handover, current.author, candidate.author)) {
+      if (!hasValidHandover(handover, current.author, candidate.author)) {
         blocked++
         actions.push({
           status: 'blocked',
@@ -422,7 +464,7 @@ export function planLockUpdate(
         })
         continue
       }
-      handoverRotation = rawCandidate.handover.rotation
+      handoverRotation = handover.rotation
     }
 
     // 2. Name & kind continuity.
@@ -490,7 +532,6 @@ export function planLockUpdate(
       continue
     }
 
-    const declaredRange = options?.ranges?.[candidate.ref]
     if (declaredRange !== undefined && !satisfiesSemverRange(candidate.version, declaredRange)) {
       blocked++
       actions.push({
@@ -540,16 +581,35 @@ export function applyLockUpdatePlan(
   for (const entry of validLock.packages) byRef.set(entry.ref, entry)
 
   for (const action of plan.actions) {
+    if (action.status === 'blocked') {
+      throw Error(`Cannot apply blocked lock update action for ${action.ref}: ${action.reason}.`)
+    }
     if (action.status === 'add') {
-      byRef.set(action.ref, action.candidate)
+      if (byRef.has(action.ref)) {
+        throw Error(`Stale lock update plan: ref ${action.ref} already exists in lockfile.`)
+      }
+      const validCandidate = readLockEntry(action.candidate, validLock.channels)
+      byRef.set(action.ref, validCandidate)
     } else if (action.status === 'update') {
+      const existing = byRef.get(action.ref)
+      if (
+        !existing ||
+        existing.author !== action.current.author ||
+        existing.version !== action.current.version ||
+        existing.release !== action.current.release ||
+        existing.tree !== action.current.tree ||
+        existing.manifest !== action.current.manifest
+      ) {
+        throw Error(`Stale lock update plan: current lock entry for ${action.ref} no longer matches plan baseline.`)
+      }
       if (action.change === 'major' && !options?.allowMajor) {
         throw Error(`Major update for ${action.ref} requires explicit allowMajor approval.`)
       }
       if (action.handoverRotation !== undefined && !options?.allowHandover) {
         throw Error(`Author handover for ${action.ref} requires explicit allowHandover approval.`)
       }
-      byRef.set(action.ref, action.candidate)
+      const validCandidate = readLockEntry(action.candidate, validLock.channels)
+      byRef.set(action.ref, validCandidate)
     }
   }
 

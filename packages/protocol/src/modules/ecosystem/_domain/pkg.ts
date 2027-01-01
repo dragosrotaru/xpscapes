@@ -52,7 +52,8 @@ const SHA256_RE = /^sha256:[0-9a-f]{64}$/
 const PACKAGE_REF_ID_RE = /^(?:pkg1|venue1|stmt1):[0-9a-f]{64}$/
 const SEMVER_RE = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/
 const NUMERIC_IDENT_RE = /^[0-9]+$/
-const SINGLE_LINE_FORBIDDEN_RE = /[\p{Cc}\p{Bidi_Control}]/u
+const SINGLE_LINE_FORBIDDEN_RE = /[\p{Cc}\p{Bidi_Control}\u2028\u2029]/u
+const INVISIBLE_FORMAT_RE = /\p{Cf}/u
 const FORBIDDEN_MAP_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
 const PKG_KIND_SET: ReadonlySet<string> = new Set(PKG_KINDS)
@@ -165,17 +166,20 @@ export function validateHttpsUrl(raw: unknown, field: string): string {
   if (typeof raw !== 'string' || raw.length === 0 || raw.length > 512) {
     throw Error(`${field} must be an https:// URL of 1..512 characters.`)
   }
-  if (!isSafeSingleLineText(raw) || raw !== raw.trim() || /\s/.test(raw)) {
-    throw Error(`${field} contains forbidden control, direction, or whitespace characters.`)
+  if (!isSafeSingleLineText(raw) || INVISIBLE_FORMAT_RE.test(raw) || raw !== raw.trim() || /\s/.test(raw)) {
+    throw Error(`${field} contains forbidden control, invisible format, direction, or whitespace characters.`)
   }
   if (!raw.startsWith('https://')) {
     throw Error(`${field} must use strictly https://.`)
   }
+  if (raw.includes('\\')) {
+    throw Error(`${field} must not contain backslashes.`)
+  }
   const afterScheme = raw.slice('https://'.length)
   const authorityEnd = afterScheme.search(/[/?#]/)
   const authority = authorityEnd === -1 ? afterScheme : afterScheme.slice(0, authorityEnd)
-  if (authority.includes('@') || authority.includes('\\')) {
-    throw Error(`${field} must not contain embedded credentials or backslashes.`)
+  if (!authority || authority.includes('@')) {
+    throw Error(`${field} must have a non-empty authority without embedded credentials.`)
   }
   let parsed: URL
   try {
@@ -359,6 +363,10 @@ function assertPlainObject(raw: unknown, label: string): Record<string, unknown>
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw Error(`${label} must be an object.`)
   }
+  const proto = Object.getPrototypeOf(raw)
+  if (proto !== Object.prototype && proto !== null) {
+    throw Error(`${label} must be a plain object.`)
+  }
   return raw as Record<string, unknown>
 }
 
@@ -384,10 +392,15 @@ function readSafeString(raw: unknown, field: string, minLen: number, maxLen: num
   if (!isSafeSingleLineText(raw)) {
     throw Error(`${field} contains forbidden control, direction, or non-NFC characters.`)
   }
-  if (minLen > 0 && !raw.trim()) {
-    throw Error(`${field} must not be blank.`)
+  if (minLen > 0) {
+    if (!raw.trim()) {
+      throw Error(`${field} must not be blank.`)
+    }
+    if (raw !== raw.trim()) {
+      throw Error(`${field} must not have leading or trailing whitespace.`)
+    }
   }
-  return minLen > 0 ? raw.trim() : raw
+  return raw
 }
 
 function readSpdxLicense(raw: unknown, field: string): string {
@@ -489,8 +502,8 @@ function validateSafeRelativePath(raw: unknown, field: string): string {
   }
   const parts = raw.split('/')
   for (const part of parts) {
-    if (!part || part === '.' || part === '..') {
-      throw Error(`${field} must not contain empty, ".", or ".." path segments.`)
+    if (!part || part === '.' || part === '..' || part === '.git') {
+      throw Error(`${field} must not contain empty, ".", "..", or ".git" path segments.`)
     }
   }
   return raw
@@ -685,6 +698,11 @@ function validatePackageBody(raw: unknown, now?: Date): PackageBody {
     throw Error('package author must be keylog1:<64 hex>.')
   }
   const manifest = readPackageManifest(r.manifest)
+  if (manifest.attribution.person !== undefined && manifest.attribution.person !== r.author) {
+    throw Error(
+      'manifest.attribution.person must match package author when set (use attribution.sources for third-party credits).',
+    )
+  }
   if (typeof r.tree !== 'string' || !TREE_ID_RE.test(r.tree)) {
     throw Error('package tree must be tree1:<64 hex>.')
   }

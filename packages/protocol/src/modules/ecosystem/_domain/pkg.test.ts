@@ -252,6 +252,10 @@ describe('HTTPS URL validation, generalized references[], and SPDX licenses', ()
       'https://user:pass@example.org/secret',
       'https://user@example.org/secret',
       'https://@example.org/empty-cred',
+      'https:///@example.org',
+      'https:///:@example.org',
+      'https://example.org/a\\b',
+      'https://ex\u00adample.org/soft-hyphen',
       'https://example.org/bad\u202ename',
       'https://example.org/has space',
       'https://example.org/' + 'a'.repeat(500),
@@ -317,6 +321,13 @@ describe('PackageManifest (xpscapes-pkg@1) and adversarial defenses', () => {
     expect(() => baseManifest({ entrypoints: { main: '/etc/passwd' } })).toThrow()
     expect(() => baseManifest({ entrypoints: { main: 'content\\win.pal' } })).toThrow()
     expect(() => baseManifest({ entrypoints: { main: 'content/./a.pal' } })).toThrow()
+    expect(() => baseManifest({ entrypoints: { main: '.git/config' } })).toThrow()
+    expect(() => baseManifest({ entrypoints: { main: 'sub/.git/HEAD' } })).toThrow()
+    expect(() => baseManifest({ title: ' LeadingSpace' })).toThrow()
+    expect(() => baseManifest({ title: 'TrailingSpace ' })).toThrow()
+    expect(() => baseManifest({ title: 'Line\u2028Sep' })).toThrow()
+    expect(() => baseManifest({ title: 'Para\u2029Sep' })).toThrow()
+    expect(() => readPackageManifest(new Map() as unknown)).toThrow()
     expect(() => baseManifest({ tags: ['acid', 'acid'] })).toThrow()
     expect(() => baseManifest({ capabilities: ['voice/rings@1', 'voice/rings@1'] })).toThrow()
     expect(() => baseManifest({ title: 'Cafe\u0301' })).toThrow() // NFD rejected
@@ -350,6 +361,8 @@ describe('Signed PackageRecord (csexp1) and pkg1: genesis binding', () => {
     const bytes = encodePackageRecord(genesis)
     const decoded = readPackageRecord(bytes, NOW)
     expect(decoded).toEqual(genesis)
+    // Strict canonical round-trip byte-for-byte
+    expect(encodePackageRecord(decoded)).toEqual(bytes)
 
     const pkgId = await derivePackageId(bytes)
     expect(pkgId).toMatch(/^pkg1:[0-9a-f]{64}$/)
@@ -403,6 +416,16 @@ describe('Signed PackageRecord (csexp1) and pkg1: genesis binding', () => {
       issued: '2026-12-01T00:16:00.000Z',
     })
     expect(() => readPackageRecord(futureBytes, NOW)).toThrow()
+    // attribution.person spoofing rejected when person !== record.author
+    const otherAuthor = 'keylog1:' + '9'.repeat(64)
+    expect(() =>
+      encodePackageRecord({
+        ...validBase,
+        v: 1,
+        kind: 'package',
+        manifest: baseManifest({ attribution: { author: 'Spoofed', person: otherAuthor } }),
+      }),
+    ).toThrow(/attribution\.person/)
     // oversized bytes refused before decode
     expect(() => readPackageRecord(new Uint8Array(MAX_PKG_RECORD_BYTES + 1))).toThrow()
   })

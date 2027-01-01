@@ -146,6 +146,44 @@ describe('Attribution roll-up (collectAttributions)', () => {
     expect(rollup.packages.map((p) => p.ref)).toEqual(['@xpscapes/alpha-osc', '@xpscapes/zeta-delay'])
   })
 
+  it('produces order-independent publisher/notes merges and source author tie-breaking', () => {
+    const refA = {
+      kind: 'docs' as const,
+      title: 'Shared Guide',
+      url: 'https://example.org/shared',
+      publisher: 'Zeta Press',
+      notes: 'Z note',
+    }
+    const refB = {
+      kind: 'docs' as const,
+      title: 'Shared Guide',
+      url: 'https://example.org/shared',
+      publisher: 'Alpha Press',
+      notes: 'A note',
+    }
+    const srcA = { label: 'Sample', author: 'Zara', url: 'https://example.org/s', license: 'MIT' }
+    const srcB = { label: 'Sample', author: 'Ada', url: 'https://example.org/s', license: 'MIT' }
+
+    const first = collectAttributions(
+      {
+        attribution: { author: 'Alice', person: ALICE, sources: [srcA, srcB] },
+        references: [refA, refB],
+      },
+      null,
+    )
+    const second = collectAttributions(
+      {
+        attribution: { author: 'Alice', person: ALICE, sources: [srcB, srcA] },
+        references: [refB, refA],
+      },
+      null,
+    )
+    expect(first).toEqual(second)
+    expect(first.references[0]?.publisher).toBe('Alpha Press')
+    expect(first.references[0]?.notes).toBe('A note')
+    expect(first.sources.map((s) => s.author)).toEqual(['Ada', 'Zara'])
+  })
+
   it('handles empty inputs gracefully', () => {
     expect(collectAttributions(null, null)).toEqual({
       creators: [],
