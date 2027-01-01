@@ -31,8 +31,8 @@ use xpscapes_protocol::pkg::{
     MAX_PKG_STATEMENT_JSON_BYTES,
 };
 use xpscapes_protocol::prompt::{
-    read_prompt_body, validate_verified_prompt_bytes, verify_prompt_signature_only, PromptSigner,
-    PromptVisibility, SignedPromptStatement, VerifiedPromptStatement,
+    is_prompt_id, read_prompt_body, validate_verified_prompt_bytes, verify_prompt_signature_only,
+    PromptSigner, PromptVisibility, SignedPromptStatement, VerifiedPromptStatement,
     MAX_PROMPT_STATEMENT_JSON_BYTES,
 };
 use xpscapes_protocol::release_policy::{compare_logs, signer_at, LogRelation, SignerCheck};
@@ -137,6 +137,13 @@ struct StoredVenue {
 struct StoredPackage {
     tip: VerifiedPackageStatement,
     history: Vec<VerifiedPackageStatement>,
+    saved_at: String,
+}
+
+#[derive(Debug, Clone)]
+struct StoredPrompt {
+    verified: VerifiedPromptStatement,
+    saved_at: String,
 }
 
 struct NodeState {
@@ -147,7 +154,7 @@ struct NodeState {
     identities: BTreeMap<String, LogState>,
     venues: BTreeMap<String, StoredVenue>,
     packages: BTreeMap<String, StoredPackage>,
-    prompts: BTreeMap<String, VerifiedPromptStatement>,
+    prompts: BTreeMap<String, StoredPrompt>,
     repos: BTreeMap<String, CatalogRepo>,
     vault_count: usize,
 }
@@ -453,6 +460,29 @@ fn now_unix_ms() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+/// Formats a Unix millisecond timestamp as canonical UTC ISO-8601 (`YYYY-MM-DDTHH:MM:SSZ`).
+fn format_utc_iso(ms: i64) -> String {
+    let secs = ms.div_euclid(1000);
+    let days = secs.div_euclid(86_400);
+    let sod = secs.rem_euclid(86_400);
+    let hour = sod / 3600;
+    let minute = (sod % 3600) / 60;
+    let second = sod % 60;
+
+    // Howard Hinnant's civil-from-days algorithm (exact Gregorian proleptic calendar).
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    format!("{year:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
 fn decode_percent(input: &str) -> Result<String, (u16, String)> {
@@ -770,13 +800,21 @@ fn route_request(req: &HttpRequest, state: &Arc<RwLock<NodeState>>) -> HttpRespo
                 if let Some(raw_id) = rest.strip_suffix("/history") {
                     if req.method == "GET" {
                         return match decode_percent(raw_id) {
-                            Ok(id) => handle_package_history(&id, state),
+                            Ok(id) => handle_package_history(&id, &req.query, state),
                             Err((s, m)) => HttpResponse::error(s, &m),
                         };
                     }
                 } else if !rest.contains('/') && req.method == "GET" {
                     return match decode_percent(rest) {
                         Ok(id) => handle_package_get(&id, state),
+                        Err((s, m)) => HttpResponse::error(s, &m),
+                    };
+                }
+            }
+            if let Some(rest) = req.path.strip_prefix("/api/v1/prompts/") {
+                if !rest.contains('/') && req.method == "GET" {
+                    return match decode_percent(rest) {
+                        Ok(id) => handle_prompt_get(&id, state),
                         Err((s, m)) => HttpResponse::error(s, &m),
                     };
                 }
@@ -1317,36 +1355,152 @@ fn parse_list_limit(params: &BTreeMap<String, String>) -> Result<usize, (u16, St
     }
 }
 
-fn serialize_package_item_json(stored: &StoredPackage) -> String {
-    let tip = &stored.tip;
-    let b = &tip.record.body;
-    let m = &b.manifest;
-    let tags_json = serialize_string_array_json(m.tags.as_deref().unwrap_or(&[]));
-    let archive_json = b
-        .archive_digest
+fn parse_list_cursor(params: &BTreeMap<String, String>) -> Result<usize, (u16, String)> {
+    match params.get("cursor").filter(|s| !s.is_empty()) {
+        Some(raw) => raw
+            .parse::<usize>()
+            .map_err(|_| (400, "Invalid cursor query parameter (expected non-negative integer).".to_owned())),
+        None => Ok(0),
+    }
+}
+
+fn serialize_package_manifest_json(m: &xpscapes_protocol::pkg::PackageManifest) -> String {
+    let mut fields = vec![
+        format!("\"format\":\"{}\"", escape_json(&m.format)),
+        format!("\"name\":\"{}\"", escape_json(&m.name)),
+        format!("\"kind\":\"{}\"", escape_json(m.kind.as_str())),
+        format!("\"version\":\"{}\"", escape_json(&m.version)),
+        format!("\"title\":\"{}\"", escape_json(&m.title)),
+        format!("\"description\":\"{}\"", escape_json(&m.description)),
+        format!("\"runtime\":\"{}\"", escape_json(m.runtime.as_str())),
+        format!("\"license\":\"{}\"", escape_json(&m.license)),
+    ];
+
+    let mut attr_fields = vec![format!(
+        "\"author\":\"{}\"",
+        escape_json(&m.attribution.author)
+    )];
+    if let Some(p) = &m.attribution.person {
+        attr_fields.push(format!("\"person\":\"{}\"", escape_json(p)));
+    }
+    if let Some(sources) = &m.attribution.sources {
+        let srcs: Vec<String> = sources
+            .iter()
+            .map(|s| {
+                let mut sf = vec![format!("\"label\":\"{}\"", escape_json(&s.label))];
+                if let Some(a) = &s.author {
+                    sf.push(format!("\"author\":\"{}\"", escape_json(a)));
+                }
+                if let Some(u) = &s.url {
+                    sf.push(format!("\"url\":\"{}\"", escape_json(u)));
+                }
+                sf.push(format!("\"license\":\"{}\"", escape_json(&s.license)));
+                format!("{{{}}}", sf.join(","))
+            })
+            .collect();
+        attr_fields.push(format!("\"sources\":[{}]", srcs.join(",")));
+    }
+    fields.push(format!("\"attribution\":{{{}}}", attr_fields.join(",")));
+
+    if let Some(tags) = &m.tags {
+        fields.push(format!("\"tags\":{}", serialize_string_array_json(tags)));
+    }
+    if let Some(caps) = &m.capabilities {
+        fields.push(format!(
+            "\"capabilities\":{}",
+            serialize_string_array_json(caps)
+        ));
+    }
+    if let Some(refs) = &m.references {
+        let rjson: Vec<String> = refs
+            .iter()
+            .map(|r| {
+                let mut rf = vec![
+                    format!("\"kind\":\"{}\"", escape_json(r.kind.as_str())),
+                    format!("\"title\":\"{}\"", escape_json(&r.title)),
+                ];
+                if let Some(u) = &r.url {
+                    rf.push(format!("\"url\":\"{}\"", escape_json(u)));
+                }
+                if let Some(rid) = &r.ref_id {
+                    rf.push(format!("\"ref\":\"{}\"", escape_json(rid)));
+                }
+                if let Some(p) = &r.publisher {
+                    rf.push(format!("\"publisher\":\"{}\"", escape_json(p)));
+                }
+                if let Some(n) = &r.notes {
+                    rf.push(format!("\"notes\":\"{}\"", escape_json(n)));
+                }
+                format!("{{{}}}", rf.join(","))
+            })
+            .collect();
+        fields.push(format!("\"references\":[{}]", rjson.join(",")));
+    }
+    if let Some(deps) = &m.dependencies {
+        let djson: Vec<String> = deps
+            .iter()
+            .map(|(k, v)| format!("\"{}\":\"{}\"", escape_json(k), escape_json(v)))
+            .collect();
+        fields.push(format!("\"dependencies\":{{{}}}", djson.join(",")));
+    }
+    if let Some(eps) = &m.entrypoints {
+        let ejson: Vec<String> = eps
+            .iter()
+            .map(|(k, v)| format!("\"{}\":\"{}\"", escape_json(k), escape_json(v)))
+            .collect();
+        fields.push(format!("\"entrypoints\":{{{}}}", ejson.join(",")));
+    }
+    if let Some(req) = &m.requires {
+        let mut qf = Vec::new();
+        if let Some(sc) = &req.scape_core {
+            qf.push(format!("\"scapeCore\":\"{}\"", escape_json(sc)));
+        }
+        fields.push(format!("\"requires\":{{{}}}", qf.join(",")));
+    }
+    format!("{{{}}}", fields.join(","))
+}
+
+fn serialize_package_record_json(rec: &xpscapes_protocol::pkg::PackageRecord) -> String {
+    let b = &rec.body;
+    let prev_json = b
+        .previous
         .as_deref()
-        .map(|d| format!("\"{}\"", escape_json(d)))
+        .map(|p| format!("\"{}\"", escape_json(p)))
         .unwrap_or_else(|| "null".into());
+    let mut fields = vec![
+        format!("\"v\":{}", b.v),
+        format!("\"kind\":\"{}\"", escape_json(&b.kind)),
+        format!("\"package\":\"{}\"", escape_json(&rec.package)),
+        format!("\"sequence\":{}", b.sequence),
+        format!("\"previous\":{prev_json}"),
+        format!("\"author\":\"{}\"", escape_json(&b.author)),
+        format!("\"manifest\":{}", serialize_package_manifest_json(&b.manifest)),
+        format!("\"tree\":\"{}\"", escape_json(&b.tree)),
+    ];
+    if let Some(ad) = &b.archive_digest {
+        fields.push(format!("\"archiveDigest\":\"{}\"", escape_json(ad)));
+    }
+    fields.push(format!("\"issued\":\"{}\"", escape_json(&b.issued)));
+    if let Some(exp) = &b.expires {
+        fields.push(format!("\"expires\":\"{}\"", escape_json(exp)));
+    }
+    format!("{{{}}}", fields.join(","))
+}
+
+/// Canonical package view matching TS `apps/node`: `{ id, package, record, statement, savedAt, historyCount }`.
+fn serialize_package_view_json(stored: &StoredPackage) -> String {
+    let tip = &stored.tip;
     format!(
-        "{{\"id\":\"{}\",\"package\":\"{}\",\"name\":\"{}\",\"kind\":\"{}\",\"version\":\"{}\",\"title\":\"{}\",\"description\":\"{}\",\"runtime\":\"{}\",\"license\":\"{}\",\"author\":\"{}\",\"tree\":\"{}\",\"archiveDigest\":{archive_json},\"tags\":{tags_json},\"sequence\":{},\"historyCount\":{},\"issued\":\"{}\",\"statement\":{{\"recordBytesBase64\":\"{}\",\"signer\":{{\"key\":\"{}\",\"keylog\":\"{}\",\"signature\":\"{}\"}}}}}}",
+        "{{\"id\":\"{}\",\"package\":\"{}\",\"record\":{},\"statement\":{{\"recordBytesBase64\":\"{}\",\"signer\":{{\"key\":\"{}\",\"keylog\":\"{}\",\"signature\":\"{}\"}}}},\"savedAt\":\"{}\",\"historyCount\":{}}}",
         escape_json(&tip.id),
         escape_json(&tip.record.package),
-        escape_json(&m.name),
-        escape_json(m.kind.as_str()),
-        escape_json(&m.version),
-        escape_json(&m.title),
-        escape_json(&m.description),
-        escape_json(m.runtime.as_str()),
-        escape_json(&m.license),
-        escape_json(&b.author),
-        escape_json(&b.tree),
-        b.sequence,
-        stored.history.len(),
-        escape_json(&b.issued),
+        serialize_package_record_json(&tip.record),
         escape_json(&tip.statement.record_bytes_base64),
         escape_json(&tip.statement.signer.key),
         escape_json(&tip.statement.signer.keylog),
         escape_json(&tip.statement.signer.signature),
+        escape_json(&stored.saved_at),
+        stored.history.len(),
     )
 }
 
@@ -1378,6 +1532,10 @@ fn handle_packages_list(query: &str, state: &Arc<RwLock<NodeState>>) -> HttpResp
         Ok(n) => n,
         Err((s, m)) => return HttpResponse::error(s, &m),
     };
+    let cursor = match parse_list_cursor(&params) {
+        Ok(c) => c,
+        Err((s, m)) => return HttpResponse::error(s, &m),
+    };
     let kind_filter = match params.get("kind").filter(|s| !s.is_empty()) {
         Some(raw) => match PackageKind::parse(raw) {
             Some(k) => Some(k),
@@ -1385,6 +1543,18 @@ fn handle_packages_list(query: &str, state: &Arc<RwLock<NodeState>>) -> HttpResp
                 return HttpResponse::error(400, &format!("Invalid package kind filter: {raw}"));
             }
         },
+        None => None,
+    };
+    let author_filter = match params.get("author").filter(|s| !s.is_empty()) {
+        Some(a) => {
+            if !is_valid_keylog_id(a) {
+                return HttpResponse::error(
+                    400,
+                    "Invalid author filter (expected keylog1:<64 hex>).",
+                );
+            }
+            Some(a.as_str())
+        }
         None => None,
     };
     let tag_filter = params
@@ -1400,51 +1570,67 @@ fn handle_packages_list(query: &str, state: &Arc<RwLock<NodeState>>) -> HttpResp
         return HttpResponse::error(500, "Internal server error.");
     };
 
+    let matched: Vec<&StoredPackage> = st
+        .packages
+        .values()
+        .filter(|stored| {
+            let b = &stored.tip.record.body;
+            let m = &b.manifest;
+            if let Some(k) = kind_filter {
+                if m.kind != k {
+                    return false;
+                }
+            }
+            if let Some(a) = author_filter {
+                if b.author != a {
+                    return false;
+                }
+            }
+            if let Some(ref tag) = tag_filter {
+                let has_tag = m.tags.as_deref().unwrap_or(&[]).iter().any(|t| t == tag);
+                if !has_tag {
+                    return false;
+                }
+            }
+            if let Some(ref q) = q_filter {
+                let in_meta = m.name.to_ascii_lowercase().contains(q)
+                    || m.title.to_ascii_lowercase().contains(q)
+                    || m.description.to_ascii_lowercase().contains(q)
+                    || m.attribution.author.to_ascii_lowercase().contains(q)
+                    || m.tags
+                        .as_deref()
+                        .unwrap_or(&[])
+                        .iter()
+                        .any(|t| t.to_ascii_lowercase().contains(q));
+                if !in_meta {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect();
+
+    let total = matched.len();
+    let start = cursor.min(total);
+    let end = start.saturating_add(limit).min(total);
+    let next_cursor_json = if end < total {
+        format!("\"{end}\"")
+    } else {
+        "null".into()
+    };
+
     let mut arr = String::from("[");
-    let mut emitted = 0usize;
-    for stored in st.packages.values() {
-        if emitted >= limit {
-            break;
-        }
-        let m = &stored.tip.record.body.manifest;
-        if let Some(k) = kind_filter {
-            if m.kind != k {
-                continue;
-            }
-        }
-        if let Some(ref tag) = tag_filter {
-            let has_tag = m
-                .tags
-                .as_deref()
-                .unwrap_or(&[])
-                .iter()
-                .any(|t| t == tag);
-            if !has_tag {
-                continue;
-            }
-        }
-        if let Some(ref q) = q_filter {
-            let in_meta = m.name.to_ascii_lowercase().contains(q)
-                || m.title.to_ascii_lowercase().contains(q)
-                || m.description.to_ascii_lowercase().contains(q)
-                || m.attribution.author.to_ascii_lowercase().contains(q)
-                || m.tags
-                    .as_deref()
-                    .unwrap_or(&[])
-                    .iter()
-                    .any(|t| t.to_ascii_lowercase().contains(q));
-            if !in_meta {
-                continue;
-            }
-        }
-        if emitted > 0 {
+    for (i, stored) in matched[start..end].iter().enumerate() {
+        if i > 0 {
             arr.push(',');
         }
-        emitted += 1;
-        arr.push_str(&serialize_package_item_json(stored));
+        arr.push_str(&serialize_package_view_json(stored));
     }
     arr.push(']');
-    HttpResponse::json(200, format!("{{\"packages\":{arr},\"nextCursor\":null}}"))
+    HttpResponse::json(
+        200,
+        format!("{{\"packages\":{arr},\"total\":{total},\"nextCursor\":{next_cursor_json}}}"),
+    )
 }
 
 fn handle_package_get(pkg_id: &str, state: &Arc<RwLock<NodeState>>) -> HttpResponse {
@@ -1457,27 +1643,50 @@ fn handle_package_get(pkg_id: &str, state: &Arc<RwLock<NodeState>>) -> HttpRespo
     let Some(stored) = st.packages.get(pkg_id) else {
         return HttpResponse::error(404, "Package not found.");
     };
-    HttpResponse::json(200, serialize_package_item_json(stored))
+    HttpResponse::json(200, serialize_package_view_json(stored))
 }
 
-fn handle_package_history(pkg_id: &str, state: &Arc<RwLock<NodeState>>) -> HttpResponse {
+fn handle_package_history(
+    pkg_id: &str,
+    query: &str,
+    state: &Arc<RwLock<NodeState>>,
+) -> HttpResponse {
     if !is_package_id(pkg_id) {
         return HttpResponse::error(400, "Invalid package ID (expected pkg1:<64 hex>).");
     }
+    let params = match parse_query_params(query) {
+        Ok(p) => p,
+        Err((s, m)) => return HttpResponse::error(s, &m),
+    };
+    let limit = match parse_list_limit(&params) {
+        Ok(n) => n,
+        Err((s, m)) => return HttpResponse::error(s, &m),
+    };
+    let cursor = match parse_list_cursor(&params) {
+        Ok(c) => c,
+        Err((s, m)) => return HttpResponse::error(s, &m),
+    };
     let Ok(st) = state.read() else {
         return HttpResponse::error(500, "Internal server error.");
     };
     let Some(stored) = st.packages.get(pkg_id) else {
         return HttpResponse::error(404, "Package history is not available.");
     };
-    let arr = serialize_package_history_json(&stored.history);
+    let total = stored.history.len();
+    let start = cursor.min(total);
+    let end = start.saturating_add(limit).min(total);
+    let next_cursor_json = if end < total {
+        format!("\"{end}\"")
+    } else {
+        "null".into()
+    };
+    let arr = serialize_package_history_json(&stored.history[start..end]);
     HttpResponse::json(
         200,
         format!(
-            "{{\"package\":\"{}\",\"tip\":\"{}\",\"historyCount\":{},\"history\":{arr},\"nextCursor\":null}}",
+            "{{\"package\":\"{}\",\"tip\":\"{}\",\"historyCount\":{total},\"history\":{arr},\"nextCursor\":{next_cursor_json}}}",
             escape_json(pkg_id),
             escape_json(&stored.tip.id),
-            stored.history.len(),
         ),
     )
 }
@@ -1529,8 +1738,9 @@ fn handle_package_publish(body: &[u8], state: &Arc<RwLock<NodeState>>) -> HttpRe
         Err(e) => return HttpResponse::error(e.http_status(), e.message()),
     };
     let now_ms = now_unix_ms();
+    let saved_at = format_utc_iso(now_ms);
 
-    let (pkg_id, stmt_id, name, version, sequence, history_len) = {
+    let stored_view = {
         let Ok(mut st) = state.write() else {
             return HttpResponse::error(500, "Internal server error.");
         };
@@ -1560,11 +1770,6 @@ fn handle_package_publish(body: &[u8], state: &Arc<RwLock<NodeState>>) -> HttpRe
         };
 
         let pkg_id = verified.record.package.clone();
-        let stmt_id = verified.id.clone();
-        let name = verified.record.body.manifest.name.clone();
-        let version = verified.record.body.manifest.version.clone();
-        let sequence = verified.record.body.sequence;
-
         let mut next_history = st
             .packages
             .get(&pkg_id)
@@ -1586,72 +1791,94 @@ fn handle_package_publish(body: &[u8], state: &Arc<RwLock<NodeState>>) -> HttpRe
             return HttpResponse::error(500, &format!("Failed to persist package: {e}"));
         }
 
-        let history_len = next_history.len();
-        st.packages.insert(
-            pkg_id.clone(),
-            StoredPackage {
-                tip: verified,
-                history: next_history,
-            },
-        );
-        (pkg_id, stmt_id, name, version, sequence, history_len)
+        let stored = StoredPackage {
+            tip: verified,
+            history: next_history,
+            saved_at,
+        };
+        let json = serialize_package_view_json(&stored);
+        st.packages.insert(pkg_id, stored);
+        json
     };
 
-    HttpResponse::json(
-        201,
-        format!(
-            "{{\"id\":\"{}\",\"package\":\"{}\",\"name\":\"{}\",\"version\":\"{}\",\"sequence\":{},\"historyCount\":{}}}",
-            escape_json(&stmt_id),
-            escape_json(&pkg_id),
-            escape_json(&name),
-            escape_json(&version),
-            sequence,
-            history_len,
-        ),
+    HttpResponse::json(201, stored_view)
+}
+
+fn serialize_prompt_record_json(r: &xpscapes_protocol::prompt::PromptRecord) -> String {
+    let mut fields = vec![
+        format!("\"v\":{}", r.v),
+        format!("\"kind\":\"{}\"", escape_json(&r.kind)),
+        format!("\"author\":\"{}\"", escape_json(&r.author)),
+    ];
+    if let Some(t) = &r.title {
+        fields.push(format!("\"title\":\"{}\"", escape_json(t)));
+    }
+    fields.push(format!("\"text\":\"{}\"", escape_json(&r.text)));
+    if let Some(tags) = &r.tags {
+        fields.push(format!("\"tags\":{}", serialize_string_array_json(tags)));
+    }
+    if let Some(skills) = &r.skills {
+        fields.push(format!("\"skills\":{}", serialize_string_array_json(skills)));
+    }
+    if let Some(pkgs) = &r.packages {
+        fields.push(format!(
+            "\"packages\":{}",
+            serialize_string_array_json(pkgs)
+        ));
+    }
+    if let Some(att) = &r.attachment {
+        let mut af = vec![
+            format!("\"release\":\"{}\"", escape_json(&att.release)),
+            format!("\"manifest\":\"{}\"", escape_json(&att.manifest)),
+            format!("\"project\":\"{}\"", escape_json(&att.project)),
+            format!("\"branch\":\"{}\"", escape_json(&att.branch)),
+        ];
+        if let Some(t) = &att.title {
+            af.push(format!("\"title\":\"{}\"", escape_json(t)));
+        }
+        if let Some(s) = &att.slug {
+            af.push(format!("\"slug\":\"{}\"", escape_json(s)));
+        }
+        fields.push(format!("\"attachment\":{{{}}}", af.join(",")));
+    }
+    fields.push(format!(
+        "\"visibility\":\"{}\"",
+        escape_json(r.visibility.as_str())
+    ));
+    fields.push(format!("\"issued\":\"{}\"", escape_json(&r.issued)));
+    format!("{{{}}}", fields.join(","))
+}
+
+/// Canonical prompt view matching TS `apps/node`: `{ id, prompt, record, statement, savedAt }`.
+fn serialize_prompt_view_json(stored: &StoredPrompt) -> String {
+    let v = &stored.verified;
+    format!(
+        "{{\"id\":\"{}\",\"prompt\":\"{}\",\"record\":{},\"statement\":{{\"recordBytesBase64\":\"{}\",\"signer\":{{\"key\":\"{}\",\"keylog\":\"{}\",\"signature\":\"{}\"}}}},\"savedAt\":\"{}\"}}",
+        escape_json(&v.id),
+        escape_json(&v.prompt_id),
+        serialize_prompt_record_json(&v.record),
+        escape_json(&v.statement.record_bytes_base64),
+        escape_json(&v.statement.signer.key),
+        escape_json(&v.statement.signer.keylog),
+        escape_json(&v.statement.signer.signature),
+        escape_json(&stored.saved_at),
     )
 }
 
-fn serialize_prompt_item_json(verified: &VerifiedPromptStatement) -> String {
-    let r = &verified.record;
-    let title_json = r
-        .title
-        .as_deref()
-        .map(|t| format!("\"{}\"", escape_json(t)))
-        .unwrap_or_else(|| "null".into());
-    let attachment_json = match &r.attachment {
-        Some(att) => {
-            let mut fields = vec![
-                format!("\"release\":\"{}\"", escape_json(&att.release)),
-                format!("\"manifest\":\"{}\"", escape_json(&att.manifest)),
-                format!("\"project\":\"{}\"", escape_json(&att.project)),
-                format!("\"branch\":\"{}\"", escape_json(&att.branch)),
-            ];
-            if let Some(t) = &att.title {
-                fields.push(format!("\"title\":\"{}\"", escape_json(t)));
-            }
-            if let Some(s) = &att.slug {
-                fields.push(format!("\"slug\":\"{}\"", escape_json(s)));
-            }
-            format!("{{{}}}", fields.join(","))
-        }
-        None => "null".into(),
+fn handle_prompt_get(prompt_id: &str, state: &Arc<RwLock<NodeState>>) -> HttpResponse {
+    if !is_prompt_id(prompt_id) {
+        return HttpResponse::error(400, "Invalid prompt ID (expected prompt1:<64 hex>).");
+    }
+    let Ok(st) = state.read() else {
+        return HttpResponse::error(500, "Internal server error.");
     };
-    let tags_json = serialize_string_array_json(r.tags.as_deref().unwrap_or(&[]));
-    let skills_json = serialize_string_array_json(r.skills.as_deref().unwrap_or(&[]));
-    let packages_json = serialize_string_array_json(r.packages.as_deref().unwrap_or(&[]));
-    format!(
-        "{{\"id\":\"{}\",\"prompt\":\"{}\",\"author\":\"{}\",\"title\":{title_json},\"text\":\"{}\",\"tags\":{tags_json},\"skills\":{skills_json},\"packages\":{packages_json},\"attachment\":{attachment_json},\"visibility\":\"{}\",\"issued\":\"{}\",\"statement\":{{\"recordBytesBase64\":\"{}\",\"signer\":{{\"key\":\"{}\",\"keylog\":\"{}\",\"signature\":\"{}\"}}}}}}",
-        escape_json(&verified.id),
-        escape_json(&verified.prompt_id),
-        escape_json(&r.author),
-        escape_json(&r.text),
-        escape_json(r.visibility.as_str()),
-        escape_json(&r.issued),
-        escape_json(&verified.statement.record_bytes_base64),
-        escape_json(&verified.statement.signer.key),
-        escape_json(&verified.statement.signer.keylog),
-        escape_json(&verified.statement.signer.signature),
-    )
+    let Some(stored) = st.prompts.get(prompt_id) else {
+        return HttpResponse::error(404, "Prompt not found.");
+    };
+    if stored.verified.record.visibility != PromptVisibility::Venue {
+        return HttpResponse::error(404, "Prompt not found.");
+    }
+    HttpResponse::json(200, serialize_prompt_view_json(stored))
 }
 
 fn handle_prompts_list(query: &str, state: &Arc<RwLock<NodeState>>) -> HttpResponse {
@@ -1663,8 +1890,16 @@ fn handle_prompts_list(query: &str, state: &Arc<RwLock<NodeState>>) -> HttpRespo
         Ok(n) => n,
         Err((s, m)) => return HttpResponse::error(s, &m),
     };
+    let cursor = match parse_list_cursor(&params) {
+        Ok(c) => c,
+        Err((s, m)) => return HttpResponse::error(s, &m),
+    };
     let tag_filter = params
         .get("tag")
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_ascii_lowercase());
+    let q_filter = params
+        .get("q")
         .filter(|s| !s.is_empty())
         .map(|s| s.to_ascii_lowercase());
     let author_filter = match params.get("author").filter(|s| !s.is_empty()) {
@@ -1683,40 +1918,88 @@ fn handle_prompts_list(query: &str, state: &Arc<RwLock<NodeState>>) -> HttpRespo
     let Ok(st) = state.read() else {
         return HttpResponse::error(500, "Internal server error.");
     };
+
+    let matched: Vec<&StoredPrompt> = st
+        .prompts
+        .values()
+        .filter(|stored| {
+            let r = &stored.verified.record;
+            // Strict public privacy gate: ONLY `venue` prompts may ever appear on public endpoints.
+            if r.visibility != PromptVisibility::Venue {
+                return false;
+            }
+            if let Some(a) = author_filter {
+                if r.author != a {
+                    return false;
+                }
+            }
+            if let Some(ref tag) = tag_filter {
+                let has_tag = r.tags.as_deref().unwrap_or(&[]).iter().any(|t| t == tag);
+                if !has_tag {
+                    return false;
+                }
+            }
+            if let Some(ref q) = q_filter {
+                let in_meta = r
+                    .title
+                    .as_deref()
+                    .is_some_and(|t| t.to_ascii_lowercase().contains(q))
+                    || r.text.to_ascii_lowercase().contains(q)
+                    || r.tags
+                        .as_deref()
+                        .unwrap_or(&[])
+                        .iter()
+                        .any(|t| t.to_ascii_lowercase().contains(q))
+                    || r.skills
+                        .as_deref()
+                        .unwrap_or(&[])
+                        .iter()
+                        .any(|s| s.to_ascii_lowercase().contains(q))
+                    || r.packages
+                        .as_deref()
+                        .unwrap_or(&[])
+                        .iter()
+                        .any(|p| p.to_ascii_lowercase().contains(q))
+                    || r.attachment.as_ref().is_some_and(|att| {
+                        att.project.to_ascii_lowercase().contains(q)
+                            || att
+                                .title
+                                .as_deref()
+                                .is_some_and(|t| t.to_ascii_lowercase().contains(q))
+                            || att
+                                .slug
+                                .as_deref()
+                                .is_some_and(|s| s.to_ascii_lowercase().contains(q))
+                    });
+                if !in_meta {
+                    return false;
+                }
+            }
+            true
+        })
+        .collect();
+
+    let total = matched.len();
+    let start = cursor.min(total);
+    let end = start.saturating_add(limit).min(total);
+    let next_cursor_json = if end < total {
+        format!("\"{end}\"")
+    } else {
+        "null".into()
+    };
+
     let mut arr = String::from("[");
-    let mut emitted = 0usize;
-    for verified in st.prompts.values() {
-        if emitted >= limit {
-            break;
-        }
-        if verified.record.visibility == PromptVisibility::Private {
-            continue;
-        }
-        if let Some(a) = author_filter {
-            if verified.record.author != a {
-                continue;
-            }
-        }
-        if let Some(ref tag) = tag_filter {
-            let has_tag = verified
-                .record
-                .tags
-                .as_deref()
-                .unwrap_or(&[])
-                .iter()
-                .any(|t| t == tag);
-            if !has_tag {
-                continue;
-            }
-        }
-        if emitted > 0 {
+    for (i, stored) in matched[start..end].iter().enumerate() {
+        if i > 0 {
             arr.push(',');
         }
-        emitted += 1;
-        arr.push_str(&serialize_prompt_item_json(verified));
+        arr.push_str(&serialize_prompt_view_json(stored));
     }
     arr.push(']');
-    HttpResponse::json(200, format!("{{\"prompts\":{arr},\"nextCursor\":null}}"))
+    HttpResponse::json(
+        200,
+        format!("{{\"prompts\":{arr},\"total\":{total},\"nextCursor\":{next_cursor_json}}}"),
+    )
 }
 
 fn handle_prompt_publish(body: &[u8], state: &Arc<RwLock<NodeState>>) -> HttpResponse {
@@ -1765,15 +2048,17 @@ fn handle_prompt_publish(body: &[u8], state: &Arc<RwLock<NodeState>>) -> HttpRes
         Ok(r) => r,
         Err(e) => return HttpResponse::error(e.http_status(), e.message()),
     };
-    if decoded_preview.visibility == PromptVisibility::Private {
+    // Strict privacy gate: ONLY `venue` prompts are allowed on public node endpoints!
+    if decoded_preview.visibility != PromptVisibility::Venue {
         return HttpResponse::error(
             400,
-            "Private prompts cannot be published to a public node endpoint.",
+            "Only venue-visibility prompts may be published to a public node endpoint (private and circle prompts stay in the vault).",
         );
     }
 
     let now_ms = now_unix_ms();
-    let (status, verified) = {
+    let saved_at = format_utc_iso(now_ms);
+    let (status, view_json) = {
         let Ok(mut st) = state.write() else {
             return HttpResponse::error(500, "Internal server error.");
         };
@@ -1788,8 +2073,9 @@ fn handle_prompt_publish(body: &[u8], state: &Arc<RwLock<NodeState>>) -> HttpRes
             Ok(v) => v,
             Err(e) => return HttpResponse::error(e.http_status(), e.message()),
         };
-        let existed = st.prompts.contains_key(&verified.prompt_id);
-        if !existed {
+        if let Some(existing) = st.prompts.get(&verified.prompt_id) {
+            (200u16, serialize_prompt_view_json(existing))
+        } else {
             if st.prompts.len() >= MAX_STORED_PROMPTS {
                 return HttpResponse::error(503, "Node prompt capacity reached.");
             }
@@ -1804,8 +2090,9 @@ fn handle_prompt_publish(body: &[u8], state: &Arc<RwLock<NodeState>>) -> HttpRes
                     }
                 };
             let payload = format!(
-                "{{\"id\":\"{}\",\"statement\":{{\"recordBytesBase64\":\"{}\",\"signer\":{{\"key\":\"{}\",\"keylog\":\"{}\",\"signature\":\"{}\"}}}}}}",
+                "{{\"id\":\"{}\",\"savedAt\":\"{}\",\"statement\":{{\"recordBytesBase64\":\"{}\",\"signer\":{{\"key\":\"{}\",\"keylog\":\"{}\",\"signature\":\"{}\"}}}}}}",
                 escape_json(&verified.id),
+                escape_json(&saved_at),
                 escape_json(&verified.statement.record_bytes_base64),
                 escape_json(&verified.statement.signer.key),
                 escape_json(&verified.statement.signer.keylog),
@@ -1814,23 +2101,15 @@ fn handle_prompt_publish(body: &[u8], state: &Arc<RwLock<NodeState>>) -> HttpRes
             if let Err(e) = write_atomic_0600(&path, payload.as_bytes()) {
                 return HttpResponse::error(500, &format!("Failed to persist prompt: {e}"));
             }
-            st.prompts
-                .insert(verified.prompt_id.clone(), verified.clone());
+            let pid = verified.prompt_id.clone();
+            let stored = StoredPrompt { verified, saved_at };
+            let json = serialize_prompt_view_json(&stored);
+            st.prompts.insert(pid, stored);
+            (201u16, json)
         }
-        let status = if existed { 200u16 } else { 201u16 };
-        (status, verified)
     };
 
-    HttpResponse::json(
-        status,
-        format!(
-            "{{\"id\":\"{}\",\"prompt\":\"{}\",\"author\":\"{}\",\"visibility\":\"{}\"}}",
-            escape_json(&verified.id),
-            escape_json(&verified.prompt_id),
-            escape_json(&verified.record.author),
-            escape_json(verified.record.visibility.as_str()),
-        ),
-    )
+    HttpResponse::json(status, view_json)
 }
 
 /// CAS layout matching `apps/node`: `vault/<prefix>/<hex>.bin`.
@@ -2349,11 +2628,13 @@ fn load_persisted_packages(
         }
         if ok {
             if let Some(tip) = chain.last().cloned() {
+                let saved_at = tip.record.body.issued.clone();
                 out.insert(
                     tip.record.package.clone(),
                     StoredPackage {
                         tip,
                         history: chain,
+                        saved_at,
                     },
                 );
             }
@@ -2366,7 +2647,7 @@ fn load_persisted_prompts(
     data_dir: &Path,
     identities: &BTreeMap<String, LogState>,
     require_hardware: bool,
-) -> BTreeMap<String, VerifiedPromptStatement> {
+) -> BTreeMap<String, StoredPrompt> {
     let mut out = BTreeMap::new();
     let Ok(dir) = safe_data_join(data_dir, &["prompts"]) else {
         return out;
@@ -2415,8 +2696,13 @@ fn load_persisted_prompts(
                 identities.get(author).cloned()
             })
         }) {
-            if verified.record.visibility != PromptVisibility::Private {
-                out.insert(verified.prompt_id.clone(), verified);
+            if verified.record.visibility == PromptVisibility::Venue {
+                let saved_at = val
+                    .get("savedAt")
+                    .and_then(JsonValue::as_str)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| verified.record.issued.clone());
+                out.insert(verified.prompt_id.clone(), StoredPrompt { verified, saved_at });
             }
         }
     }
@@ -2934,6 +3220,21 @@ mod tests {
         let resp0_val = parse_json(std::str::from_utf8(&resp0).unwrap()).unwrap();
         let pkg_id = resp0_val.get("package").unwrap().as_str().unwrap().to_owned();
         let stmt0_id = resp0_val.get("id").unwrap().as_str().unwrap().to_owned();
+        // Canonical response includes `record.manifest`, `statement`, `savedAt`, `historyCount`!
+        assert_eq!(
+            resp0_val
+                .get("record")
+                .unwrap()
+                .get("manifest")
+                .unwrap()
+                .get("name")
+                .unwrap()
+                .as_str()
+                .unwrap(),
+            "ambient-lighting-skill"
+        );
+        assert!(resp0_val.get("savedAt").and_then(JsonValue::as_str).is_some());
+        assert!(resp0_val.get("statement").is_some());
 
         // Publish update (seq 1) -> 201 Created
         let mut pkg1_body = pkg0_body.clone();
@@ -2947,10 +3248,47 @@ mod tests {
             http_call(addr, "POST", "/api/v1/packages", &stmt_json(&pkg1_bytes, &pkg1_sig));
         assert_eq!(st, 201);
 
-        // GET /api/v1/packages/<pkg1:...>/history returns both issues
-        let (st, hist_body) = http_call(addr, "GET", &format!("/api/v1/packages/{pkg_id}/history"), &[]);
+        // GET /api/v1/packages/<pkg1:...> returns canonical package view
+        let (st, single_pkg) = http_call(addr, "GET", &format!("/api/v1/packages/{pkg_id}"), &[]);
         assert_eq!(st, 200);
-        assert!(std::str::from_utf8(&hist_body).unwrap().contains("\"historyCount\":2"));
+        let single_val = parse_json(std::str::from_utf8(&single_pkg).unwrap()).unwrap();
+        assert_eq!(single_val.get("historyCount").unwrap().as_f64().unwrap() as usize, 2);
+        assert_eq!(
+            single_val
+                .get("record")
+                .unwrap()
+                .get("manifest")
+                .unwrap()
+                .get("version")
+                .unwrap()
+                .as_str()
+                .unwrap(),
+            "1.1.0"
+        );
+
+        // GET /api/v1/packages/<pkg1:...>/history supports ?limit= & ?cursor= pagination
+        let (st, hist_p1) = http_call(
+            addr,
+            "GET",
+            &format!("/api/v1/packages/{pkg_id}/history?limit=1&cursor=0"),
+            &[],
+        );
+        assert_eq!(st, 200);
+        let hist_p1_val = parse_json(std::str::from_utf8(&hist_p1).unwrap()).unwrap();
+        assert_eq!(hist_p1_val.get("historyCount").unwrap().as_f64().unwrap() as usize, 2);
+        assert_eq!(hist_p1_val.get("history").unwrap().as_array().unwrap().len(), 1);
+        assert_eq!(hist_p1_val.get("nextCursor").unwrap().as_str().unwrap(), "1");
+
+        let (st, hist_p2) = http_call(
+            addr,
+            "GET",
+            &format!("/api/v1/packages/{pkg_id}/history?limit=1&cursor=1"),
+            &[],
+        );
+        assert_eq!(st, 200);
+        let hist_p2_val = parse_json(std::str::from_utf8(&hist_p2).unwrap()).unwrap();
+        assert_eq!(hist_p2_val.get("history").unwrap().as_array().unwrap().len(), 1);
+        assert_eq!(hist_p2_val.get("nextCursor").unwrap(), &JsonValue::Null);
 
         // Replaying seq 1 -> 409 Conflict (sequence continuity!)
         let (st, _) =
@@ -3011,17 +3349,18 @@ mod tests {
             http_call(addr, "POST", "/api/v1/packages", &stmt_json(&expr_bytes, &expr_sig));
         assert_eq!(st, 201);
 
-        // Filter GET /api/v1/packages?kind=skill&tag=lighting&q=ambient&limit=10
+        // Filter GET /api/v1/packages?kind=skill&tag=lighting&author=<person>&q=ambient&limit=10
         let (st, body) = http_call(
             addr,
             "GET",
-            "/api/v1/packages?kind=skill&tag=lighting&q=ambient&limit=10",
+            &format!("/api/v1/packages?kind=skill&tag=lighting&author={person}&q=ambient&limit=10"),
             &[],
         );
         assert_eq!(st, 200);
         let body_str = std::str::from_utf8(&body).unwrap();
         assert!(body_str.contains("ambient-lighting-skill"));
         assert!(body_str.contains("\"version\":\"1.1.0\""));
+        assert!(body_str.contains("\"total\":1"));
         assert!(!body_str.contains("slow-swell"));
 
         // Invalid kind filter -> 400
@@ -3051,29 +3390,46 @@ mod tests {
         };
         let pub_prompt_bytes = encode_prompt_body(&pub_prompt).unwrap();
         let pub_prompt_sig = hw.sign_sshsig(PROMPT_NAMESPACE, &pub_prompt_bytes, 5);
-        let (st, _) = http_call(
+        let (st, pcreate_body) = http_call(
             addr,
             "POST",
             "/api/v1/prompts",
             &stmt_json(&pub_prompt_bytes, &pub_prompt_sig),
         );
         assert_eq!(st, 201);
+        let pcreate_val = parse_json(std::str::from_utf8(&pcreate_body).unwrap()).unwrap();
+        let prompt_id = pcreate_val.get("prompt").unwrap().as_str().unwrap().to_owned();
+        assert!(pcreate_val.get("record").is_some());
+        assert!(pcreate_val.get("statement").is_some());
+        assert!(pcreate_val.get("savedAt").and_then(JsonValue::as_str).is_some());
 
-        // Private prompt MUST be refused on public node endpoint with 400 Bad Request!
-        let mut priv_prompt = pub_prompt.clone();
-        priv_prompt.visibility = PromptVisibility::Private;
-        let priv_bytes = encode_prompt_body(&priv_prompt).unwrap();
-        let priv_sig = hw.sign_sshsig(PROMPT_NAMESPACE, &priv_bytes, 6);
-        let (st, err_body) = http_call(
+        // Idempotent duplicate publish -> 200 OK with full canonical prompt view
+        let (st, pdup_body) = http_call(
             addr,
             "POST",
             "/api/v1/prompts",
-            &stmt_json(&priv_bytes, &priv_sig),
+            &stmt_json(&pub_prompt_bytes, &pub_prompt_sig),
         );
-        assert_eq!(st, 400);
-        assert!(std::str::from_utf8(&err_body)
-            .unwrap()
-            .contains("Private prompts"));
+        assert_eq!(st, 200);
+        assert!(std::str::from_utf8(&pdup_body).unwrap().contains(&prompt_id));
+
+        // GET /api/v1/prompts/<prompt1:...> returns single prompt view
+        let (st, pget_body) = http_call(addr, "GET", &format!("/api/v1/prompts/{prompt_id}"), &[]);
+        assert_eq!(st, 200);
+        assert!(std::str::from_utf8(&pget_body).unwrap().contains("Sunrise Study"));
+
+        // BOTH `private` AND `circle` prompts MUST be refused on public node endpoint with 400!
+        for forbidden_vis in [PromptVisibility::Private, PromptVisibility::Circle] {
+            let mut non_public = pub_prompt.clone();
+            non_public.visibility = forbidden_vis;
+            let nb = encode_prompt_body(&non_public).unwrap();
+            let ns = hw.sign_sshsig(PROMPT_NAMESPACE, &nb, 6);
+            let (st, err_body) = http_call(addr, "POST", "/api/v1/prompts", &stmt_json(&nb, &ns));
+            assert_eq!(st, 400, "expected 400 for visibility={forbidden_vis}");
+            assert!(std::str::from_utf8(&err_body)
+                .unwrap()
+                .contains("venue-visibility"));
+        }
 
         // Invalid prompt signature -> 403
         let (st, _) = http_call(
@@ -3084,17 +3440,18 @@ mod tests {
         );
         assert_eq!(st, 403);
 
-        // Filter GET /api/v1/prompts?tag=sunrise&author=<person>
+        // Filter GET /api/v1/prompts?tag=sunrise&author=<person>&q=amber
         let (st, pbody) = http_call(
             addr,
             "GET",
-            &format!("/api/v1/prompts?tag=sunrise&author={person}"),
+            &format!("/api/v1/prompts?tag=sunrise&author={person}&q=amber"),
             &[],
         );
         assert_eq!(st, 200);
         let pbody_s = std::str::from_utf8(&pbody).unwrap();
         assert!(pbody_s.contains("Sunrise Study"));
         assert!(pbody_s.contains("\"project\":\"first-light\""));
+        assert!(pbody_s.contains("\"total\":1"));
 
         let (st, pbody_none) = http_call(addr, "GET", "/api/v1/prompts?tag=nonexistent", &[]);
         assert_eq!(st, 200);
