@@ -124,8 +124,9 @@ function sanitizeSources(raw: unknown): AttributionSource[] {
     const license = safeText(s.license, 64)
     if (!label || !license) continue
     const author = safeText(s.author, 120)
-    const url = s.url !== undefined ? sanitizeReferenceUrl(s.url) : undefined
-    if (s.url !== undefined && !url) continue
+    const hasUrl = s.url !== undefined && s.url !== null
+    const url = hasUrl ? sanitizeReferenceUrl(s.url) : undefined
+    if (hasUrl && !url) continue
     out.push({
       label,
       license,

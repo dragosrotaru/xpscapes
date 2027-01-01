@@ -11,6 +11,7 @@ import {
   PROMPT_VISIBILITIES,
   type PromptVisibility,
 } from '../../../../../../packages/protocol/src/modules/ecosystem/_domain/prompt.ts'
+import { sanitizeNodeOrigin } from '../../explore/_domain/scape-route.ts'
 import type { Venue } from '../../explore/_services/venues.ts'
 
 export const MAX_TRY_URL_PROMPT_LEN = 1800
@@ -260,7 +261,7 @@ export function sanitizeNodePrompt(raw: unknown): SitePromptItem | null {
 
   const text = cleanMultiline(record.text, MAX_PROMPT_TEXT_LEN)
   if (!text) return null
-  const id = cleanSingleLine(obj.id ?? record.id, 80) ?? `prompt-${text.slice(0, 24)}`
+  const id = cleanSingleLine(obj.prompt ?? obj.id ?? record.id, 80) ?? `prompt-${text.slice(0, 24)}`
   const title = cleanSingleLine(record.title, MAX_TRY_URL_TITLE_LEN)
   const authorId = cleanSingleLine(record.author ?? obj.author, 80)
   const rawVis = record.visibility ?? obj.visibility
@@ -326,6 +327,19 @@ export function venueItemsToPrompts(venues: readonly Venue[]): SitePromptItem[] 
     }
   }
   return out
+}
+
+export type ParsedPromptsQuery = {
+  readonly query: string
+  readonly node: ReturnType<typeof sanitizeNodeOrigin>
+}
+
+export function parsePromptsQueryParams(search: string): ParsedPromptsQuery {
+  const params = new URLSearchParams(search)
+  const rawQ = params.get('q') ?? ''
+  const query = rawQ.replace(CONTROL_OR_BIDI_RE, '').trim().slice(0, 120)
+  const node = sanitizeNodeOrigin(params.get('node'))
+  return { query, node }
 }
 
 export function filterPrompts(

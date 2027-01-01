@@ -13,10 +13,24 @@ export type PromptsChannelResult = {
   readonly promptsEndpointAvailable: boolean
 }
 
-async function fetchNodePromptsSoft(
-  origin: string,
-  signal: AbortSignal,
-): Promise<{ readonly items: SitePromptItem[]; readonly available: boolean }> {
+type NodePromptsFetchResult = {
+  readonly items: SitePromptItem[]
+  readonly available: boolean
+  readonly reachable: boolean
+  readonly error?: string
+}
+
+type VenuesFetchResult = {
+  readonly venues: Venue[]
+  readonly reachable: boolean
+  readonly error?: string
+}
+
+function isAbortError(cause: unknown, signal: AbortSignal): boolean {
+  return signal.aborted || (cause instanceof Error && (cause.name === 'AbortError' || cause.name === 'TimeoutError'))
+}
+
+async function fetchNodePromptsSoft(origin: string, signal: AbortSignal): Promise<NodePromptsFetchResult> {
   try {
     const response = await fetch(`${origin}/api/v1/prompts`, {
       method: 'GET',
@@ -29,15 +43,20 @@ async function fetchNodePromptsSoft(
     })
     if (response.status === 404 || response.status === 501) {
       void response.body?.cancel().catch(() => {})
-      return { items: [], available: false }
+      return { items: [], available: false, reachable: false }
     }
     if (!response.ok) {
       void response.body?.cancel().catch(() => {})
-      return { items: [], available: false }
+      return {
+        items: [],
+        available: false,
+        reachable: false,
+        error: `Channel node returned HTTP ${response.status}.`,
+      }
     }
     const json = await readBoundedJson(response, MAX_PROMPTS_JSON_BYTES)
     if (!json || typeof json !== 'object' || Array.isArray(json)) {
-      return { items: [], available: true }
+      return { items: [], available: true, reachable: true }
     }
     const rawList = Array.isArray((json as Record<string, unknown>).prompts)
       ? ((json as Record<string, unknown>).prompts as unknown[])
@@ -47,31 +66,47 @@ async function fetchNodePromptsSoft(
     const items = rawList
       .map((entry) => sanitizeNodePrompt(entry))
       .filter((item): item is SitePromptItem => item !== null)
-    return { items, available: true }
+    return { items, available: true, reachable: true }
   } catch (cause) {
-    if (signal.aborted || (cause instanceof Error && (cause.name === 'AbortError' || cause.name === 'TimeoutError'))) {
-      throw cause
+    if (isAbortError(cause, signal)) throw cause
+    return {
+      items: [],
+      available: false,
+      reachable: false,
+      error: cause instanceof Error ? cause.message : 'Could not reach channel node.',
     }
-    return { items: [], available: false }
   }
 }
 
-async function fetchVenuesSoft(origin: string, signal: AbortSignal): Promise<Venue[]> {
+async function fetchVenuesSoft(origin: string, signal: AbortSignal): Promise<VenuesFetchResult> {
   try {
     const res = await readVenues(nodeApi(origin, signal, 'venues').read, Date.now())
-    return res.venues
+    return { venues: res.venues, reachable: true }
   } catch (cause) {
-    if (signal.aborted || (cause instanceof Error && (cause.name === 'AbortError' || cause.name === 'TimeoutError'))) {
-      throw cause
+    if (isAbortError(cause, signal)) throw cause
+    return {
+      venues: [],
+      reachable: false,
+      error: cause instanceof Error ? cause.message : 'Could not reach channel node.',
     }
-    return []
   }
 }
 
+/**
+ * Loads signed Prompts strictly from a validated Venue channel node (`nodeOrigin`).
+ * Treats 404/501 on `/api/v1/prompts` as soft-unavailable when `/api/v1/venues` is reachable,
+ * and throws when neither endpoint reached the node so OFFICIAL_NODES failover triggers cleanly.
+ */
 export async function readPromptsChannel(address: string, signal: AbortSignal): Promise<PromptsChannelResult> {
   const origin = nodeOrigin(address)
-  const [venues, nodeRes] = await Promise.all([fetchVenuesSoft(origin, signal), fetchNodePromptsSoft(origin, signal)])
-  const venuePrompts = venueItemsToPrompts(venues)
+  const [venuesRes, nodeRes] = await Promise.all([
+    fetchVenuesSoft(origin, signal),
+    fetchNodePromptsSoft(origin, signal),
+  ])
+  if (!venuesRes.reachable && !nodeRes.reachable) {
+    throw new Error(venuesRes.error ?? nodeRes.error ?? 'Could not reach this Venue channel node.')
+  }
+  const venuePrompts = venueItemsToPrompts(venuesRes.venues)
   const seen = new Set<string>()
   const merged: SitePromptItem[] = []
   for (const item of [...venuePrompts, ...nodeRes.items]) {
@@ -81,7 +116,7 @@ export async function readPromptsChannel(address: string, signal: AbortSignal): 
   }
   return {
     origin,
-    venues,
+    venues: venuesRes.venues,
     prompts: merged,
     promptsEndpointAvailable: nodeRes.available,
   }

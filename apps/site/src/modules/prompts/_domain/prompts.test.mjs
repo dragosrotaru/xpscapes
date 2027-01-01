@@ -7,6 +7,7 @@ import {
   MAX_TRY_URL_PROMPT_LEN,
   buildTryPromptHref,
   filterPrompts,
+  parsePromptsQueryParams,
   parseStoredNotebook,
   parseTryPromptParams,
   sanitizeNodePrompt,
@@ -78,7 +79,8 @@ test('parseStoredNotebook and sanitizeNodePrompt reject malformed entries and fi
   assert.equal(stored.length, 1)
 
   const nodePrompt = sanitizeNodePrompt({
-    id: 'prompt1:' + 'a'.repeat(64),
+    prompt: 'prompt1:' + 'a'.repeat(64),
+    id: 'stmt1:' + '9'.repeat(64),
     record: {
       title: 'Dub Chord Space',
       text: 'Minimal dub techno chord stabs with echoing reverb.',
@@ -90,7 +92,13 @@ test('parseStoredNotebook and sanitizeNodePrompt reject malformed entries and fi
     },
   })
   assert.ok(nodePrompt)
+  assert.equal(nodePrompt.id, 'prompt1:' + 'a'.repeat(64))
   assert.equal(nodePrompt.attachment?.slug, 'dub-room')
+
+  const q = parsePromptsQueryParams('?q=dub&node=https://friend.example.org/')
+  assert.equal(q.query, 'dub')
+  assert.deepEqual(q.node, { status: 'valid', origin: 'https://friend.example.org', isOfficial: false })
+  assert.equal(parsePromptsQueryParams('?node=javascript:alert(1)').node.status, 'invalid')
 
   const combined = [...stored, nodePrompt]
   assert.equal(filterPrompts(combined, { query: 'reverb' }).length, 1)

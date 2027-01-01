@@ -77,6 +77,12 @@ test('sanitizeNodePackageRecord validates attribution, filters unsafe references
             license: 'external-reference',
           },
           {
+            label: 'Offline Print Credit',
+            author: 'Studio Press',
+            url: null,
+            license: 'CC0-1.0',
+          },
+          {
             label: 'Bad Source',
             url: 'javascript:alert(1)',
             license: 'MIT',
@@ -110,8 +116,10 @@ test('sanitizeNodePackageRecord validates attribution, filters unsafe references
   assert.equal(pkg.version, '1.2.0')
   assert.equal(pkg.isOpenLicense, true)
   assert.equal(pkg.attribution.author, 'Nadia Synth')
-  assert.equal(pkg.attribution.sources?.length, 1)
+  assert.equal(pkg.attribution.sources?.length, 2)
   assert.equal(pkg.attribution.sources?.[0]?.url, 'https://www.elektron.se/support')
+  assert.equal(pkg.attribution.sources?.[1]?.label, 'Offline Print Credit')
+  assert.equal(pkg.attribution.sources?.[1]?.url, undefined)
   assert.equal(pkg.references.length, 2)
   assert.equal(pkg.references[0]?.url, 'https://cdn.elektron.se/manual.pdf')
   assert.equal(pkg.references[1]?.ref, PKG_ID)

@@ -183,8 +183,9 @@ function sanitizeSources(raw: unknown): AttributionSource[] {
     const license = safeSingleLine(obj.license, 64)
     if (!label || !license) continue
     const author = safeSingleLine(obj.author, 120)
-    const url = obj.url !== undefined ? sanitizeHttpsUrl(obj.url) : undefined
-    if (obj.url !== undefined && !url) continue
+    const hasUrl = obj.url !== undefined && obj.url !== null
+    const url = hasUrl ? sanitizeHttpsUrl(obj.url) : undefined
+    if (hasUrl && !url) continue
     out.push({
       label,
       license,
@@ -558,6 +559,25 @@ export function validateTryHandoffInput(body: Record<string, unknown>): DesktopP
   }
 }
 
+function sanitizeSkillRefList(raw: unknown, max: number): string[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const entry of raw) {
+    const clean = safeSingleLine(entry, 160)
+    if (!clean || seen.has(clean)) continue
+    try {
+      parsePackageRef(clean)
+    } catch {
+      if (!SAFE_SKILL_SLUG_RE.test(clean)) continue
+    }
+    seen.add(clean)
+    out.push(clean)
+    if (out.length >= max) break
+  }
+  return out
+}
+
 export function sanitizeRemotePrompt(raw: unknown): DesktopPromptEntry | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
   const obj = raw as Record<string, unknown>
@@ -568,7 +588,7 @@ export function sanitizeRemotePrompt(raw: unknown): DesktopPromptEntry | null {
 
   const text = safeMultiline(record.text, MAX_PROMPT_TEXT_LEN)
   if (!text) return null
-  const id = safeSingleLine(obj.id ?? record.id, 96) ?? `node-${text.slice(0, 24)}`
+  const id = safeSingleLine(obj.prompt ?? obj.id ?? record.id, 96) ?? `node-${text.slice(0, 24)}`
   const title = safeSingleLine(record.title, 120)
   const authorId = safeSingleLine(record.author ?? obj.author, 80)
   const rawVis = record.visibility ?? obj.visibility
@@ -593,8 +613,8 @@ export function sanitizeRemotePrompt(raw: unknown): DesktopPromptEntry | null {
     title,
     text,
     tags: sanitizeStringArray(record.tags, MAX_PROMPT_TAGS, 32),
-    skills: sanitizeStringArray(record.skills, MAX_PROMPT_SKILLS, 160),
-    packages: sanitizeStringArray(record.packages, MAX_PROMPT_PACKAGES, 160),
+    skills: sanitizeSkillRefList(record.skills, MAX_PROMPT_SKILLS),
+    packages: sanitizeSkillRefList(record.packages, MAX_PROMPT_PACKAGES),
     visibility,
     authorLabel: authorId ? shortId(authorId) : 'Channel Author',
     authorId,

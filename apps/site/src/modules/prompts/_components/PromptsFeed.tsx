@@ -11,6 +11,7 @@ import {
   MAX_LOCAL_NOTEBOOK_ITEMS,
   buildTryPromptHref,
   filterPrompts,
+  parsePromptsQueryParams,
   parseStoredNotebook,
   validateLocalPromptDraft,
   type SitePromptItem,
@@ -32,6 +33,7 @@ export function PromptsFeed() {
   const [customOpen, setCustomOpen] = useState(false)
   const [customAddress, setCustomAddress] = useState('')
   const [customError, setCustomError] = useState('')
+  const [pendingConsentOrigin, setPendingConsentOrigin] = useState<string | null>(null)
 
   const [channelPrompts, setChannelPrompts] = useState<readonly SitePromptItem[]>([])
   const [localNotebook, setLocalNotebook] = useState<SitePromptItem[]>([])
@@ -69,6 +71,7 @@ export function PromptsFeed() {
     const timeout = setTimeout(() => controller.abort(), 15_000)
 
     setSelectedOrigin(address)
+    setPendingConsentOrigin(null)
     setLoading(true)
     setError(undefined)
 
@@ -97,6 +100,25 @@ export function PromptsFeed() {
   }, [])
 
   useEffect(() => {
+    const parsed = parsePromptsQueryParams(typeof window !== 'undefined' ? window.location.search : '')
+    if (parsed.query) setQuery(parsed.query)
+
+    if (parsed.node.status === 'invalid') {
+      setError(parsed.node.message)
+      setLoading(false)
+      return
+    }
+    if (parsed.node.status === 'valid' && !parsed.node.isOfficial) {
+      setSelectedOrigin(parsed.node.origin)
+      setPendingConsentOrigin(parsed.node.origin)
+      setLoading(false)
+      return
+    }
+    if (parsed.node.status === 'valid' && parsed.node.isOfficial) {
+      void connectChannel(parsed.node.origin)
+      return
+    }
+
     const controller = new AbortController()
     activeRef.current = controller
     let cancelled = false
@@ -139,7 +161,7 @@ export function PromptsFeed() {
       controller.abort()
       if (activeRef.current === controller) activeRef.current = null
     }
-  }, [])
+  }, [connectChannel])
 
   function handleCustomSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -228,7 +250,11 @@ export function PromptsFeed() {
         {(item.skills.length > 0 || item.packages.length > 0) && (
           <div className={styles.badges}>
             {[...item.skills, ...item.packages].map((ref) => (
-              <Link key={ref} href={libraryHref({ query: ref })} className={styles.skillLink}>
+              <Link
+                key={ref}
+                href={libraryHref({ query: ref, origin: connectedOrigin || selectedOrigin })}
+                className={styles.skillLink}
+              >
                 {ref}
               </Link>
             ))}
@@ -352,6 +378,31 @@ export function PromptsFeed() {
             </p>
           )}
         </form>
+      )}
+
+      {pendingConsentOrigin && (
+        <div className={styles.vaultNote} role="region" aria-label="Confirm custom channel node">
+          <span>
+            Connect directly to external Venue channel node <code>{pendingConsentOrigin}</code>? Your browser will share
+            your IP address with that node.
+          </span>
+          <div className={styles.badges}>
+            <button
+              type="button"
+              className={styles.primaryBtn}
+              onClick={() => void connectChannel(pendingConsentOrigin)}
+            >
+              Connect to channel →
+            </button>
+            <button
+              type="button"
+              className={styles.secondaryBtn}
+              onClick={() => void connectChannel(OFFICIAL_NODES[0]!.origin)}
+            >
+              Use Official Venue
+            </button>
+          </div>
+        </div>
       )}
 
       <div className={styles.vaultNote}>
@@ -506,7 +557,7 @@ export function PromptsFeed() {
           </div>
         )}
 
-        {!loading && !error && filteredChannel.length === 0 && (
+        {!loading && !error && !pendingConsentOrigin && filteredChannel.length === 0 && (
           <div className={styles.calmNote}>
             {channelPrompts.length === 0
               ? 'No signed prompts are published in this Venue channel yet. Draft one in your notebook above and click Try to build a fresh Scape in the Sandbox.'

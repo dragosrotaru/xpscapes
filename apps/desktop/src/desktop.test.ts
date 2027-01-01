@@ -1,5 +1,15 @@
 import { createHmac } from 'node:crypto'
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer, request as httpRequest, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -1535,13 +1545,14 @@ process.on('SIGINT', stop);
           JSON.stringify({
             prompts: [
               {
-                id: 'prompt1:' + 'e'.repeat(64),
+                prompt: 'prompt1:' + 'e'.repeat(64),
+                id: 'stmt1:' + '0'.repeat(64),
                 record: {
                   title: 'Solstice Drift',
                   text: 'Warm generative horizon with slow harmonic drift.',
                   author: 'keylog1:' + 'f'.repeat(64),
                   tags: ['ambient'],
-                  skills: ['@xpscapes/harmonic-pad'],
+                  skills: ['@xpscapes/harmonic-pad', 'not valid skill!'],
                   visibility: 'venue',
                 },
               },
@@ -1601,7 +1612,10 @@ process.on('SIGINT', stop);
     expect(listRes.status).toBe(200)
     const listJson = JSON.parse(listRes.text) as Record<string, unknown>
     expect((listJson.local as Array<Record<string, unknown>>)[0]?.id).toBe(promptId)
-    expect((listJson.channel as Array<Record<string, unknown>>)[0]?.title).toBe('Solstice Drift')
+    const firstChannel = (listJson.channel as Array<Record<string, unknown>>)[0]
+    expect(firstChannel?.id).toBe('prompt1:' + 'e'.repeat(64))
+    expect(firstChannel?.title).toBe('Solstice Drift')
+    expect(firstChannel?.skills).toEqual(['@xpscapes/harmonic-pad'])
 
     // Stage Studio "Try from scratch" handoff and verify in /api/desktop/status + clear via DELETE
     const staged = await desktopPost(app, '/api/desktop/prompts/try', {
@@ -1625,6 +1639,23 @@ process.on('SIGINT', stop);
     expect(deleted.status).toBe(200)
     const deletedAgain = await desktopDelete(app, `/api/desktop/prompts/${promptId}`)
     expect(deletedAgain.status).toBe(404)
+
+    // Symlink refusal for prompts.json (file symlink)
+    const decoyFile = join(makeHome(), 'decoy.json')
+    writeFileSync(decoyFile, JSON.stringify({ version: 1, prompts: [] }), 'utf8')
+    rmSync(promptsFilePath, { force: true })
+    symlinkSync(decoyFile, promptsFilePath)
+    expect((await desktopGet(app, '/api/desktop/prompts')).status).toBe(500)
+    expect((await desktopPost(app, '/api/desktop/prompts', { text: 'Should refuse symlink' })).status).toBe(500)
+    rmSync(promptsFilePath, { force: true })
+
+    // Symlink refusal for parent desktopDir
+    const decoyDir = makeHome()
+    const desktopDir = join(app.homeDir, 'desktop')
+    rmSync(desktopDir, { recursive: true, force: true })
+    symlinkSync(decoyDir, desktopDir)
+    expect((await desktopGet(app, '/api/desktop/prompts')).status).toBe(500)
+    unlinkSync(desktopDir)
   })
 
   it('keeps Desktop UI assets free of XSS sinks, <details> accordions, blue buttons, and forbidden wording', () => {

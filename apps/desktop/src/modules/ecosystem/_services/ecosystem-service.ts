@@ -123,6 +123,17 @@ async function fetchNodeJsonStrict(
 }
 
 async function readPrivatePromptFile(filePath: string): Promise<DesktopPromptEntry[]> {
+  let dirStat
+  try {
+    dirStat = await lstat(dirname(filePath))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw error
+  }
+  if (dirStat.isSymbolicLink() || !dirStat.isDirectory()) {
+    throw new DesktopHttpError(500, 'Refusing symbolic link or non-directory at desktop prompts directory.')
+  }
+
   let st
   try {
     st = await lstat(filePath)
