@@ -1,0 +1,21 @@
+{
+  "name": "@xpscapes/viewer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "XP Scapes Pillar 2 (Viewing): cryptographically verified, sandboxed .scape embed controller and <xpscapes-viewer> Web Component.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./verify": "./src/modules/verify/_services/load-verified.ts",
+    "./embed": "./src/modules/embed/_services/mount-viewer.ts",
+    "./element": "./src/modules/element/_components/xpscapes-viewer-element.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@xpscapes/protocol": "workspace:*",
+    "@xpscapes/scape-core": "workspace:*"
+  }
+}
